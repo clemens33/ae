@@ -496,6 +496,14 @@ pub(crate) fn observed_lab(id: &str) -> Option<&'static str> {
 mod spec;
 
 #[cfg(test)]
+#[path = "profile_supplement_spec.rs"]
+#[allow(
+    clippy::expect_used,
+    reason = "the frozen supplement requires valid constant fixtures"
+)]
+mod supplement_spec;
+
+#[cfg(test)]
 mod tests {
     use super::observed_lab;
 
