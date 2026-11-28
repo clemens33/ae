@@ -267,9 +267,9 @@ mod tests {
         entry
     }
 
-    /// The app's reader reads a session's needs only when it runs and asks
-    /// for attention (`app/loader.rs`, the needs fold); the web fold reads the
-    /// same sessions, so its needy count is the sidebar's.
+    /// The app's reader reads a session's needs only when the session has
+    /// attention and is not stopped (`app/loader.rs`, the needs fold); the
+    /// web fold reads the same sessions, so its needy count is the sidebar's.
     #[test]
     fn the_fold_reads_needs_only_where_the_apps_reader_does() {
         let now = Timestamp::from_epoch(1_000);
@@ -332,7 +332,8 @@ mod tests {
     }
 
     /// The fleet is read for IDLE from a page's ask and not after (the plan:
-    /// an ask reads for IDLE from now); a dropped watch ends the thread.
+    /// an ask reads for IDLE from now); once the last strong slot reference
+    /// drops, `due` answers None.
     #[test]
     fn the_fleet_is_due_for_idle_after_an_ask_and_not_after() {
         let clock = ManualClock::new(1_000);
@@ -353,7 +354,7 @@ mod tests {
         assert_eq!(
             due(&shared, &clock),
             None,
-            "a dropped watch ends the thread"
+            "due is None once the slot is dropped"
         );
     }
 }
