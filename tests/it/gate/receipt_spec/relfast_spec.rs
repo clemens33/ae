@@ -49,7 +49,8 @@ fn set_version(root: &Path, prior: &str, version: &str) {
 
 impl FastFixture {
     fn new(tag: &str) -> Self {
-        let mut proof = ProofFixture::new(&format!("fast-{tag}"));
+        // The fixture path becomes part of the bounded macOS Unix socket path.
+        let mut proof = ProofFixture::new(&format!("r{tag}"));
         let old = &proof.old;
         let hp = old.base.join("hp");
         let hp_receipts = hp.join(".local/gate-receipts");
@@ -252,7 +253,7 @@ exec "$(dirname "$0")/cargo-proof" "$@"
 
 #[test]
 fn multiple_ordinary_commits_are_one_fast_release() {
-    let fixture = FastFixture::new("ordinary");
+    let fixture = FastFixture::new("or");
     fixture.change("frozen tests");
     let (head, tree) = fixture.change("implementation");
     fixture.matching(&head, &tree);
@@ -261,7 +262,7 @@ fn multiple_ordinary_commits_are_one_fast_release() {
 
 #[test]
 fn exact_whole_proof_wins_over_a_valid_merge_gate_receipt() {
-    let fixture = FastFixture::new("whole-first");
+    let fixture = FastFixture::new("wf");
     let (head, tree) = fixture.change("candidate");
     fixture.matching(&head, &tree);
     fixture.accepted(&fixture.base_head);
@@ -276,7 +277,7 @@ fn exact_whole_proof_wins_over_a_valid_merge_gate_receipt() {
 
 #[test]
 fn a_stale_whole_base_receipt_cannot_vouch_for_the_delta() {
-    let fixture = FastFixture::new("stale-base");
+    let fixture = FastFixture::new("sb");
     let (head, tree) = fixture.change("candidate");
     fixture.matching(&head, &tree);
     fixture.accepted(&fixture.base_head);
@@ -295,7 +296,7 @@ fn a_stale_whole_base_receipt_cannot_vouch_for_the_delta() {
 
 #[test]
 fn whole_proof_must_name_the_bases_committed_build_inputs() {
-    let fixture = FastFixture::new("base-inputs");
+    let fixture = FastFixture::new("bi");
     let (head, tree) = fixture.change("candidate");
     fixture.matching(&head, &tree);
     fixture.accepted(&fixture.base_head);
@@ -310,7 +311,7 @@ fn whole_proof_must_name_the_bases_committed_build_inputs() {
 
 #[test]
 fn a_whole_receipt_from_a_sibling_branch_cannot_vouch_for_the_delta() {
-    let fixture = FastFixture::new("sibling");
+    let fixture = FastFixture::new("si");
     let (head, tree) = fixture.change("candidate");
     let original = fixture.matching(&head, &tree);
     fixture.accepted(&fixture.base_head);
@@ -325,7 +326,7 @@ fn a_whole_receipt_from_a_sibling_branch_cannot_vouch_for_the_delta() {
 
 #[test]
 fn a_valid_older_whole_base_cannot_displace_a_newer_valid_whole_base() {
-    let fixture = FastFixture::new("newest");
+    let fixture = FastFixture::new("ne");
     let (middle_head, middle_tree) = fixture.change("newer whole base");
     let (head, tree) = fixture.change("candidate");
     fixture.matching(&head, &tree);
@@ -342,7 +343,7 @@ fn a_valid_older_whole_base_cannot_displace_a_newer_valid_whole_base() {
 
 #[test]
 fn the_merge_receipt_must_name_both_commit_and_tree() {
-    let fixture = FastFixture::new("identity");
+    let fixture = FastFixture::new("id");
     let (head, tree) = fixture.change("candidate");
     let body = fixture.matching(&head, &tree);
     fixture.accepted(&fixture.base_head);
@@ -358,7 +359,7 @@ fn the_merge_receipt_must_name_both_commit_and_tree() {
 
 #[test]
 fn the_merge_receipt_must_match_the_candidate_build_facts_host_and_clock() {
-    let fixture = FastFixture::new("mfacts");
+    let fixture = FastFixture::new("mf");
     let (head, tree) = fixture.change("candidate");
     let body = fixture.matching(&head, &tree);
     fixture.accepted(&fixture.base_head);
@@ -410,7 +411,7 @@ fn the_merge_receipt_must_match_the_candidate_build_facts_host_and_clock() {
 
 #[test]
 fn first_parent_bound_allows_63_commits_and_refuses_64() {
-    let fixture = FastFixture::new("bound");
+    let fixture = FastFixture::new("bd");
     fixture.change("one real change");
     for _ in 1..63 {
         fixture.git(&["commit", "-qm", "ordinary empty commit", "--allow-empty"]);
@@ -435,7 +436,7 @@ fn first_parent_bound_allows_63_commits_and_refuses_64() {
 
 #[test]
 fn a_merge_on_the_first_parent_path_refuses_fast_proof() {
-    let fixture = FastFixture::new("merge");
+    let fixture = FastFixture::new("me");
     let (head, tree) = fixture.change("candidate");
     fixture.matching(&head, &tree);
     fixture.accepted(&fixture.base_head);
@@ -454,7 +455,7 @@ fn a_merge_on_the_first_parent_path_refuses_fast_proof() {
 
 #[test]
 fn a_verified_whole_release_bump_is_the_newest_effective_base() {
-    for (tag, marker) in [("marked", true), ("legacy", false)] {
+    for (tag, marker) in [("mk", true), ("lg", false)] {
         let fixture = FastFixture::new(tag);
         let marker =
             marker.then(|| format!("Release proof: hp whole receipt of {}", fixture.base_tree));
@@ -486,7 +487,7 @@ fn a_verified_whole_release_bump_is_the_newest_effective_base() {
 
 #[test]
 fn a_release_bump_cannot_inherit_from_a_receipt_for_the_wrong_parent_tree() {
-    let fixture = FastFixture::new("bad-parent-marker");
+    let fixture = FastFixture::new("bp");
     let marker = format!("Release proof: hp whole receipt of {}", "c".repeat(40));
     let (bump, bump_tree) = fixture.bump(101, Some(&marker), false);
     let (head, tree) = fixture.change("candidate");
@@ -497,7 +498,7 @@ fn a_release_bump_cannot_inherit_from_a_receipt_for_the_wrong_parent_tree() {
 
 #[test]
 fn one_earlier_merge_gate_bump_spends_the_whole_base() {
-    let fixture = FastFixture::new("spent");
+    let fixture = FastFixture::new("sp");
     let (head, tree) = fixture.change("first candidate since the nightly receipt");
     fixture.matching(&head, &tree);
     let first = fixture.accepted(&fixture.base_head);
@@ -519,7 +520,7 @@ fn one_earlier_merge_gate_bump_spends_the_whole_base() {
 
 #[test]
 fn two_whole_release_bumps_are_independently_refused() {
-    let fixture = FastFixture::new("two-bumps");
+    let fixture = FastFixture::new("tb");
     // The first bump's parent has no surviving whole receipt. Inheritance cannot
     // make either bump a competing newer base in this two-bump test.
     fixture.change("unreceipted ordinary change");
@@ -535,7 +536,7 @@ fn two_whole_release_bumps_are_independently_refused() {
 
 #[test]
 fn a_release_subject_does_not_excuse_a_nonversion_change() {
-    let outside = FastFixture::new("stray-path");
+    let outside = FastFixture::new("sx");
     let (head, tree) = outside.change("candidate control");
     outside.matching(&head, &tree);
     outside.accepted(&outside.base_head);
@@ -543,7 +544,7 @@ fn a_release_subject_does_not_excuse_a_nonversion_change() {
     outside.matching_whole(&head, &tree);
     outside.refused("canonical release subject with a seventh changed path");
 
-    let inside = FastFixture::new("stray-prose");
+    let inside = FastFixture::new("sr");
     let (head, tree) = inside.change("candidate control");
     inside.matching(&head, &tree);
     inside.accepted(&inside.base_head);
@@ -559,7 +560,7 @@ fn a_release_subject_does_not_excuse_a_nonversion_change() {
 
 #[test]
 fn a_nonversion_bump_cannot_inherit_its_parents_whole_proof() {
-    let fixture = FastFixture::new("stray-inheritance");
+    let fixture = FastFixture::new("sh");
     let (bump, bump_tree) = fixture.bump(101, None, true);
     let (head, tree) = fixture.change("candidate");
     let measured_from_bump = fixture.merge_receipt(&head, &tree, &bump, &bump_tree);
@@ -569,7 +570,7 @@ fn a_nonversion_bump_cannot_inherit_its_parents_whole_proof() {
 
 #[test]
 fn malformed_merge_receipts_refuse_with_a_good_whole_base() {
-    let fixture = FastFixture::new("malformed");
+    let fixture = FastFixture::new("ma");
     let (head, tree) = fixture.change("candidate");
     let body = fixture.matching(&head, &tree);
     fixture.accepted(&fixture.base_head);
@@ -621,7 +622,7 @@ fn malformed_merge_receipts_refuse_with_a_good_whole_base() {
 
 #[test]
 fn affected_writes_only_after_a_steady_green_run_and_pins_resolved_base() {
-    let fixture = FastFixture::new("writer");
+    let fixture = FastFixture::new("wr");
     fixture.git(&["branch", "gate-base"]);
     let (head, tree) = fixture.change("writer candidate");
     let base = "gate-base";
@@ -678,7 +679,7 @@ fn affected_writes_only_after_a_steady_green_run_and_pins_resolved_base() {
 
 #[test]
 fn an_affected_whole_verdict_records_its_zero_gap() {
-    let fixture = FastFixture::new("whole-writer");
+    let fixture = FastFixture::new("ww");
     fixture.change("unreceipted ordinary change");
     fixture.bump(101, None, false);
     let (_, tree) = fixture.change("writer candidate after bump");
@@ -702,7 +703,7 @@ fn an_affected_whole_verdict_records_its_zero_gap() {
 
 #[test]
 fn release_records_fast_proof_in_the_new_changelog_entry_and_notes() {
-    let fixture = FastFixture::new("release");
+    let fixture = FastFixture::new("re");
     let (head, tree) = fixture.change("ready to release");
     fixture.matching(&head, &tree);
     fixture.accepted(&fixture.base_head);
