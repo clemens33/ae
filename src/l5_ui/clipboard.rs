@@ -79,6 +79,9 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
     }
     out
 }
+/// The largest image a draft takes: the clipboard read's own cap.
+pub(crate) const IMAGE_MAX: usize = 20 * 1024 * 1024;
+
 type Answer = Result<PathBuf, String>;
 pub(crate) type Job<T> = Option<(T, Receiver<Answer>)>;
 
@@ -127,7 +130,18 @@ pub(crate) fn sweep(input: &mut crate::console::input::Input) {
 }
 
 fn fetch(dir: &Path) -> Answer {
-    let bytes = crate::transport::run_clipboard_image()?;
+    save(dir, crate::transport::run_clipboard_image()?)
+}
+
+/// Save image `bytes` read for a draft as a new 0600 PNG under `dir`'s
+/// `messages/`: the TUI's clipboard read and the web page's paste both land
+/// here. Refuses empty bytes and anything that is not a PNG.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "the caller hands its read over; the publication keeps the exact call text \
+              tests/it/doors.rs pins for this file"
+)]
+pub(crate) fn save(dir: &Path, bytes: Vec<u8>) -> Answer {
     if bytes.is_empty() {
         return Err("no image on the clipboard".to_owned());
     }

@@ -289,6 +289,26 @@ narrow screen the hint sits under the bar.
 An Enter that confirms an input method's candidate never sends, a held Enter sends once, and Ctrl
 or Cmd with Enter sends like Enter. Selecting a topic keeps the draft and the focus.
 
+A paste (Cmd+V or Ctrl+V) of a clipboard image into the draft works like `^V` in the TUI chat
+([chat](chat.md), "Input"). A paste that carries an image is the image, also when it carries
+text as well; a paste without an image is an ordinary text paste. The page posts the image to
+`POST /api/paste`, and ae web saves it with the TUI chat's own store: a PNG of at most 20 MiB,
+mode 0600, under the orchestrator session's `messages/`. The draft then shows `[Image #N]` at
+the caret, with a space where needed; N counts on from the highest image the draft holds. Only
+the label the page put in is an image: a `[Image #N]` typed by hand stays text. The label is one
+unit: Backspace at its end or Delete at its start erases it whole, Left and Right pass it, and a
+caret put inside it moves after it. A send carries `[Image #N: "/abs/path"]`, so the seat reads
+the absolute path, and the chat shows the label `[Image #N]` only.
+
+An image erased from the draft before a send is removed at once (`POST /api/paste/drop`, which
+removes only an image this listener saved and still remembers, the last 256); a sent one stays,
+and so does one the listener no longer remembers. Another edit that breaks a label leaves its
+rest as plain text and removes the image, and an undo brings back the text only. A draft holds
+at most 32 images. A paste that is not a PNG, is over 20 MiB or would be the 33rd image shows
+its reason (`clipboard image is not a PNG`, `clipboard image over 20 MiB`,
+`draft already holds 32 attachments`), and the draft stays as it was. One image is saved at a
+time, and **Send** waits for it.
+
 - Every draft gets one draft id from `GET /api/nonce`. The page posts the text, the draft id and
   the route it shows (`POST /api/send`) and repeats that same post until it gets a receipt, so a
   lost answer or a restarted listener never sends the draft twice. When no receipt comes in about
@@ -411,6 +431,8 @@ outcome, and does not resend automatically. An older charter may still read the 
   deviation from [RFC 9112 §3.2.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2.2), which
   asks a server to accept it, because no browser sends absolute-form to an origin. A `GET` whose
   `Content-Length` is positive gets `400`, or `413` when the length is over the 64 KiB body limit.
+  Only `POST /api/paste` takes a body up to 20 MiB, and the listener reads such a body only after
+  its `Host`, `Origin` and bearer passed.
 - The page's icon is `/assets/icon.svg`, a static image served like the other files, so the
   browser asks for no `/favicon.ico` and logs no error for it. A `data:` icon would break the
   content security policy (`img-src 'self'`). Every form field has a name.

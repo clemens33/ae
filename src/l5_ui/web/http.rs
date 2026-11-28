@@ -19,8 +19,12 @@ pub const LINE_MAX: usize = 8192;
 pub const FIELDS_MAX: usize = 16384;
 /// The most header field rows.
 pub const FIELD_ROWS_MAX: usize = 64;
-/// The most bytes of a request body.
+/// The most bytes of a request body, but a pasted image's.
 pub const BODY_MAX: usize = 65536;
+/// The one path whose POST body is a pasted image.
+pub const PASTE_PATH: &str = "/api/paste";
+/// The most bytes of a pasted image: the clipboard read's own cap.
+pub const PASTE_MAX: usize = crate::clipboard::IMAGE_MAX;
 
 /// The Content-Security-Policy every response carries.
 pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
@@ -100,7 +104,7 @@ pub enum Parsed {
 /// is not `/` followed by visible ASCII, or a GET whose `Content-Length` is
 /// positive and at most [`BODY_MAX`], 405 another method, 411 a body without
 /// `Content-Length` or any `Transfer-Encoding`, 413 a body over [`BODY_MAX`]
-/// (a GET's too), 414 a request line over [`LINE_MAX`], 431 header fields over
+/// (a GET's too; a `POST` to [`PASTE_PATH`] over [`PASTE_MAX`]), 414 a request line over [`LINE_MAX`], 431 header fields over
 /// [`FIELDS_MAX`] or [`FIELD_ROWS_MAX`], 505 a version other than `HTTP/1.1`.
 /// The target check is not exactly RFC 9112 origin-form: a raw `#` passes, and
 /// refusing absolute-form is a deliberate deviation from RFC 9112 section
@@ -268,7 +272,12 @@ fn body_len(head: &Head) -> Result<usize, u16> {
             text.parse::<usize>().map_err(|_| 413_u16)?
         }
     };
-    if length > BODY_MAX {
+    let cap = if head.method == Method::Post && head.path() == PASTE_PATH {
+        PASTE_MAX
+    } else {
+        BODY_MAX
+    };
+    if length > cap {
         return Err(413);
     }
     if head.method == Method::Get && length > 0 {

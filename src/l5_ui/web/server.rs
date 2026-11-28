@@ -22,6 +22,7 @@ use super::auth::{self, Auth};
 use super::clock::Clock;
 use super::files;
 use super::http::{self, Csp, Head, Method, Parsed, Response};
+use super::paste::Pastes;
 use super::send::{self, Epoch, Sending, Sends};
 use super::state::{self, Source};
 use crate::json::Value;
@@ -232,6 +233,8 @@ struct Shared {
     cache: state::Cache,
     /// The send half, when this listener sends.
     sending: Option<Arc<Sending>>,
+    /// The paste routes, when this listener sends.
+    pastes: Option<Pastes>,
     last_link: Mutex<Option<Instant>>,
     waiting: AtomicUsize,
     stop: Arc<AtomicBool>,
@@ -269,6 +272,7 @@ fn start_inner(options: Options, sends: Option<Sends>) -> Result<Running, StartE
         .map_err(|why| StartError::Bind(why.to_string()))?;
     let stop = Arc::new(AtomicBool::new(false));
     let epoch = Epoch::new(Arc::clone(&options.clock));
+    let pastes = sends.as_ref().map(|sends| Pastes::new(sends.root.clone()));
     let (sending, jobs) = match sends {
         Some(sends) => {
             let (sending, jobs) = Sending::new(sends, key, epoch);
@@ -288,6 +292,7 @@ fn start_inner(options: Options, sends: Option<Sends>) -> Result<Running, StartE
         random,
         cache: state::Cache::default(),
         sending: sending.clone(),
+        pastes,
         last_link: Mutex::new(None),
         waiting: AtomicUsize::new(0),
         stop: Arc::clone(&stop),
@@ -403,6 +408,8 @@ fn work(worker: usize, shared: &Shared, taken: &Mutex<Receiver<TcpStream>>) {
 enum Stop {
     /// It broke the subset: answer this status.
     Refuse(u16),
+    /// Its head is refused before its body is read: answer this.
+    Answer(Response),
     /// The connection was cut.
     Cut(Cut),
     /// The server stops: close without a word.
@@ -414,6 +421,7 @@ fn serve(worker: usize, shared: &Shared, mut stream: TcpStream) {
     let (response, csp) = match read_request(worker, shared, &mut stream) {
         Ok((head, body)) => answer(shared, &head, &body),
         Err(Stop::Refuse(status)) => (Response::refusal(status, http::reason(status)), Csp::Pinned),
+        Err(Stop::Answer(response)) => (response, Csp::Pinned),
         Err(Stop::Cut(why)) => {
             shared.probe.saw(Seen::Cut { worker, why });
             if why == Cut::RequestDeadline {
@@ -481,6 +489,14 @@ fn read_request(
                     head_len,
                     body_len,
                 }) => {
+                    // Only a pasted image may be this long: it is read only
+                    // after its head passed every check an API body needs.
+                    if body_len > http::BODY_MAX
+                        && let Some(refused) =
+                            host_origin(shared, &head).or_else(|| bearer_gate(shared, &head))
+                    {
+                        return Err(Stop::Answer(refused));
+                    }
                     want = Some((head, head_len, head_len + body_len));
                     continue;
                 }
@@ -581,18 +597,39 @@ fn write_response(
     Ok(())
 }
 
-/// The answer to one whole request and the policy its head carries: Host,
-/// then Origin for a POST, then the file route, which needs no session, then
-/// the bearer for every API route but the code exchange, then the route.
-fn answer(shared: &Shared, head: &Head, body: &[u8]) -> (Response, Csp) {
+/// The refusal of a request head by Host, then by Origin for a POST.
+fn host_origin(shared: &Shared, head: &Head) -> Option<Response> {
     let Some(host) = head
         .header("host")
         .filter(|host| auth::host_ok(host, shared.port))
     else {
-        return (Response::refusal(421, "wrong host"), Csp::Pinned);
+        return Some(Response::refusal(421, "wrong host"));
     };
     if head.method == Method::Post && !auth::origin_ok(head.header("origin"), host) {
-        return (Response::refusal(403, "wrong origin"), Csp::Pinned);
+        return Some(Response::refusal(403, "wrong origin"));
+    }
+    None
+}
+
+/// The refusal of a request head without a live bearer, on every API route
+/// but the code exchange.
+fn bearer_gate(shared: &Shared, head: &Head) -> Option<Response> {
+    let path = head.path();
+    let api = path == "/api" || path.starts_with("/api/");
+    let exchange = head.method == Method::Post && path == "/api/session";
+    if api && !exchange && !shared.bearer(head) {
+        shared.fresh_link();
+        return Some(Response::refusal(401, NO_SESSION));
+    }
+    None
+}
+
+/// The answer to one whole request and the policy its head carries: Host,
+/// then Origin for a POST, then the file route, which needs no session, then
+/// the bearer for every API route but the code exchange, then the route.
+fn answer(shared: &Shared, head: &Head, body: &[u8]) -> (Response, Csp) {
+    if let Some(refused) = host_origin(shared, head) {
+        return (refused, Csp::Pinned);
     }
     let path = head.path();
     if let Some(encoded) = files::target(path) {
@@ -608,15 +645,21 @@ fn answer(shared: &Shared, head: &Head, body: &[u8]) -> (Response, Csp) {
 }
 
 /// The answer of every route but the file route, after the Host and Origin
-/// checks.
+/// checks: the bearer first, then the route.
 fn route(shared: &Shared, head: &Head, path: &str, body: &[u8]) -> Response {
+    if let Some(refused) = bearer_gate(shared, head) {
+        return refused;
+    }
     if head.method == Method::Post && path == "/api/session" {
         return shared.session(body);
     }
     if path == "/api" || path.starts_with("/api/") {
-        if !shared.bearer(head) {
-            shared.fresh_link();
-            return Response::refusal(401, NO_SESSION);
+        if let Some(answer) = shared
+            .pastes
+            .as_ref()
+            .and_then(|pastes| pastes.route(head.method, path, body))
+        {
+            return answer;
         }
         if let Some(slug) = path.strip_prefix("/api/topic/") {
             return match head.method {

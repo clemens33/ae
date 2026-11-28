@@ -1776,6 +1776,87 @@ function NewTopic({ lines, route, desk }) {
   </form>`;
 }
 
+// Pasted images, as the TUI chat's ^V: the server saves each through the TUI's
+// own store and answers its absolute path. The draft shows the label
+// "[Image #N]" and sends the wire token '[Image #N: "/abs/path"]'. The page
+// holds each image as { n, path, at }: `at` is where its label starts in the
+// draft, so only the label the page put in is an image; one typed by hand is text.
+const IMAGE_MAX = 20 * 1024 * 1024;
+const IMAGE_SLOTS = 32;
+
+function imageLabel(n) {
+  return "[Image #" + n + "]";
+}
+
+function labelEnd(image) {
+  return image.at + imageLabel(image.n).length;
+}
+
+// The held images after one edit turned `prev` into `next`, with the caret at
+// `caret` after it. The edit is one replaced range that ends at the caret or,
+// when the text after the caret is not the old text's end, at the longest
+// common end. An image before the range stays, one after it moves with it,
+// and one the range touches is released, as is one whose label is not there.
+function moveImages(held, prev, next, caret) {
+  let tail = next.length - caret;
+  if (!(tail >= 0 && tail <= prev.length && prev.endsWith(next.slice(caret)))) {
+    tail = 0;
+    while (
+      tail < prev.length &&
+      tail < next.length &&
+      prev[prev.length - 1 - tail] === next[next.length - 1 - tail]
+    ) {
+      tail += 1;
+    }
+  }
+  const most = Math.min(prev.length, next.length) - tail;
+  let from = 0;
+  while (from < most && prev[from] === next[from]) {
+    from += 1;
+  }
+  const to = prev.length - tail;
+  const shift = next.length - prev.length;
+  const kept = [];
+  const released = [];
+  for (const image of held) {
+    let moved = null;
+    if (labelEnd(image) <= from) {
+      moved = image;
+    } else if (image.at >= to) {
+      moved = { n: image.n, path: image.path, at: image.at + shift };
+    }
+    if (moved && next.startsWith(imageLabel(moved.n), moved.at)) {
+      kept.push(moved);
+    } else {
+      released.push(image);
+    }
+  }
+  return { kept, released };
+}
+
+// The text as sent: each held image's label, where the page put it, as its
+// wire token. Any other "[Image #N]" stays text.
+function wired(text, held) {
+  let out = text;
+  for (const image of [...held].sort((a, b) => b.at - a.at)) {
+    if (out.startsWith(imageLabel(image.n), image.at)) {
+      const wire = "[Image #" + image.n + ': "' + image.path + '"]';
+      out = out.slice(0, image.at) + wire + out.slice(labelEnd(image));
+    }
+  }
+  return out;
+}
+
+// Ask the server to remove an image the draft let go of before a send.
+function dropImage(path) {
+  api("paste/drop", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  }).catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
 // The owner's composer. One draft id (nonce) per draft, and one attempt per
 // draft id: the exact body first posted (text, route and id) is posted again
 // verbatim on every retry and every later check until an answer settles it,
@@ -1791,22 +1872,44 @@ function Composer({ route, slug, untagged, setUntagged }) {
   const [attempt, setAttempt] = useState("");
   const [carried, setCarried] = useState("");
   const [note, setNote] = useState(null);
+  const [pasting, setPasting] = useState(false);
   const box = useRef(null);
   // Set before the first await of a send, so two Enters before a redraw make one attempt.
   const busy = useRef(false);
+  // The images this draft holds ({ n, path, at }), the draft text their
+  // places refer to, and whether an image is being saved.
+  const held = useRef([]);
+  const shown = useRef("");
+  const saving = useRef(false);
   const frozen = sending || Boolean(attempt);
   const tag = untagged ? "" : slug;
   const chip = frozen ? carried : tag;
-  const ready = Boolean(attempt || (route && text.trim()));
+  const ready = Boolean(attempt || (route && text.trim() && !pasting));
+
+  // Every edit of the draft, read from the field after it: the held images
+  // move with the text, and one the edit touched is released and removed.
+  const edit = (field) => {
+    const next = field.value;
+    const { kept, released } = moveImages(held.current, shown.current, next, field.selectionEnd);
+    held.current = kept;
+    shown.current = next;
+    setText(next);
+    for (const image of released) {
+      dropImage(image.path);
+    }
+  };
 
   // A receipt settles the attempt. A refused draft stays to be edited and
   // sent as a new one; one that was sent or may have landed leaves the
   // composer, so it is not sent twice.
   const settle = (receipt) => {
-    const shown = receiptNote(receipt);
+    const said = receiptNote(receipt);
     setAttempt("");
-    setNote(shown);
-    if (shown.kind !== "refused") {
+    setNote(said);
+    if (said.kind !== "refused") {
+      // A sent image stays on disk: the seat reads it by its path.
+      held.current = [];
+      shown.current = "";
       setText("");
       setUntagged(false);
     }
@@ -1820,7 +1923,8 @@ function Composer({ route, slug, untagged, setUntagged }) {
     if (!route || !text.trim()) {
       return "";
     }
-    const made = await draft(route, tag ? "#" + tag + ": " + text : text);
+    const sent = wired(text, held.current);
+    const made = await draft(route, tag ? "#" + tag + ": " + sent : sent);
     if (!made.body) {
       setNote(made.note);
       return "";
@@ -1864,9 +1968,116 @@ function Composer({ route, slug, untagged, setUntagged }) {
     }
   };
 
+  // A paste that carries an image is the image, also when it carries text.
+  // Its first image is saved and its label put in at the caret, with a space
+  // where the neighbour is not one. A refusal leaves the draft as it was. A
+  // paste without an image is the browser's own. One image is saved at a time.
+  const onPaste = (event) => {
+    const data = event.clipboardData;
+    const item = Array.from((data && data.items) || []).find(
+      (each) => each.kind === "file" && each.type.startsWith("image/"),
+    );
+    const file = item ? item.getAsFile() : null;
+    if (!file) {
+      return;
+    }
+    event.preventDefault();
+    if (frozen || saving.current) {
+      return;
+    }
+    if (held.current.length >= IMAGE_SLOTS) {
+      setNote(line("error", "draft already holds " + IMAGE_SLOTS + " attachments"));
+      return;
+    }
+    if (file.size > IMAGE_MAX) {
+      setNote(line("error", "clipboard image over 20 MiB"));
+      return;
+    }
+    attach(file);
+  };
+
+  const attach = async (file) => {
+    saving.current = true;
+    setPasting(true);
+    try {
+      const answer = await api("paste", {
+        method: "POST",
+        headers: { "Content-Type": "image/png" },
+        body: file,
+      });
+      if (answer.status !== 200) {
+        setNote(line("error", answer.status === 401 ? NO_SESSION : await refusal(answer)));
+        return;
+      }
+      const saved = await answer.json();
+      const path = saved && typeof saved.path === "string" ? saved.path : "";
+      const field = box.current;
+      if (!path.startsWith("/") || !field) {
+        setNote(line("error", "ae web gave no image path"));
+        return;
+      }
+      // N counts on from the highest image the draft holds, as in the TUI.
+      const n = held.current.reduce((top, image) => Math.max(top, image.n), 0) + 1;
+      const value = field.value;
+      const start = field.selectionStart;
+      const end = field.selectionEnd;
+      const gap = (ch) => ch !== undefined && ch !== " " && ch !== "\n";
+      const lead = gap(value[start - 1]) ? " " : "";
+      field.setRangeText(lead + imageLabel(n) + (gap(value[end]) ? " " : ""), start, end, "end");
+      edit(field);
+      held.current = [...held.current, { n, path, at: start + lead.length }];
+    } catch (_) {
+      setNote(line("error", UNREACHABLE));
+    } finally {
+      saving.current = false;
+      setPasting(false);
+    }
+  };
+
+  // A label is one unit: Backspace at its end and Delete at its start erase it
+  // whole, Left and Right pass it whole, and a caret put inside it moves to its end.
+  const unitKey = (event) => {
+    const field = event.currentTarget;
+    const plain = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    const erase = event.key === "Backspace" || event.key === "Delete";
+    const walk = event.key === "ArrowLeft" || event.key === "ArrowRight";
+    if (!plain || !(erase || walk) || field.selectionStart !== field.selectionEnd) {
+      return false;
+    }
+    const back = event.key === "Backspace" || event.key === "ArrowLeft";
+    const at = field.selectionStart;
+    const image = held.current.find((each) => (back ? labelEnd(each) : each.at) === at);
+    if (!image) {
+      return false;
+    }
+    event.preventDefault();
+    if (walk) {
+      const to = back ? image.at : labelEnd(image);
+      field.setSelectionRange(to, to);
+    } else if (!field.readOnly) {
+      field.setRangeText("", image.at, labelEnd(image), "end");
+      edit(field);
+    }
+    return true;
+  };
+
+  const snap = (event) => {
+    const field = event.currentTarget;
+    const at = field.selectionStart;
+    if (at === field.selectionEnd) {
+      const image = held.current.find((each) => each.at < at && at < labelEnd(each));
+      if (image) {
+        field.setSelectionRange(labelEnd(image), labelEnd(image));
+      }
+    }
+  };
+
   // Enter sends; Alt+Enter and Shift+Enter start a new line. Shift+Enter is the
   // textarea's own; Alt+Enter has no portable default, so the break is put in here.
   const onKeyDown = (event) => {
+    if (unitKey(event)) {
+      return;
+    }
     const asks = enterKey(event);
     if (asks === "send") {
       event.preventDefault();
@@ -1876,7 +2087,7 @@ function Composer({ route, slug, untagged, setUntagged }) {
       const field = event.currentTarget;
       if (!field.readOnly) {
         field.setRangeText("\n", field.selectionStart, field.selectionEnd, "end");
-        setText(field.value);
+        edit(field);
       }
     }
   };
@@ -1920,8 +2131,12 @@ function Composer({ route, slug, untagged, setUntagged }) {
         placeholder=${route ? "Message " + route.seat + " in " + route.to : NO_ROUTE}
         value=${text}
         readOnly=${frozen}
-        onInput=${(event) => setText(event.currentTarget.value)}
+        onInput=${(event) => edit(event.currentTarget)}
         onKeyDown=${onKeyDown}
+        onKeyUp=${snap}
+        onClick=${snap}
+        onSelect=${snap}
+        onPaste=${onPaste}
       ></textarea>
       <button type="submit" class="send" disabled=${sending || !ready}>
         ${sending ? "Sending" : attempt ? "Check again" : "Send"}
