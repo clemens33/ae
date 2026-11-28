@@ -243,3 +243,117 @@ fn due(shared: &Weak<Mutex<Slot>>, clock: &dyn Clock) -> Option<bool> {
         .is_none_or(|(at, _)| now.saturating_duration_since(at) >= CADENCE);
     Some(wanted && old)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use super::{Count, IDLE, STALE, Slot, Watch, due, fold};
+    use crate::attention::Reason;
+    use crate::digest::{SessionEntry, Status};
+    use crate::listing::World;
+    use crate::theme::FleetOrder;
+    use crate::time::Timestamp;
+    use crate::web::clock::{Clock, ManualClock};
+
+    const TICK: Duration = Duration::from_nanos(1);
+
+    fn entry(name: &str, status: Status, attention: Option<Reason>) -> SessionEntry {
+        let mut entry = SessionEntry::new(name, status);
+        entry.attention = attention;
+        entry
+    }
+
+    /// The app's reader reads a session's needs only when it runs and asks
+    /// for attention (`app/loader.rs`, the needs fold); the web fold reads the
+    /// same sessions, so its needy count is the sidebar's.
+    #[test]
+    fn the_fold_reads_needs_only_where_the_apps_reader_does() {
+        let now = Timestamp::from_epoch(1_000);
+        let world = World::new(
+            now,
+            vec![
+                entry("asks", Status::Running, Some(Reason::WaitingUser)),
+                entry("quiet", Status::Running, None),
+                entry("gone", Status::Stopped, Some(Reason::WaitingUser)),
+            ],
+        );
+        let dirs: BTreeMap<String, PathBuf> = ["asks", "quiet", "gone"]
+            .into_iter()
+            .map(|name| (name.to_owned(), PathBuf::from(name)))
+            .collect();
+        let mut read = Vec::new();
+        let mut needs = |name: &str, _: &Path| {
+            read.push(name.to_owned());
+            Err("no needs in this test".to_owned())
+        };
+        let count = fold(
+            &world,
+            &dirs,
+            None,
+            None,
+            &FleetOrder::default(),
+            now,
+            &mut needs,
+        );
+        assert_eq!(read, ["asks"], "only the running session that asks is read");
+        assert_eq!(count.needy, 0, "an unread section needs nobody");
+    }
+
+    /// A count is kept while it is younger than STALE, and none from then on
+    /// (the plan: the newest read's count while younger than STALE, else none).
+    #[test]
+    fn a_count_is_kept_while_it_is_younger_than_stale() {
+        let clock = Arc::new(ManualClock::new(1_000));
+        let count = Count {
+            agents: 2,
+            working: 1,
+            needy: 0,
+            partial: false,
+        };
+        let watch = Watch {
+            slot: Arc::new(Mutex::new(Slot {
+                kept: Some((clock.now(), Some(count))),
+                asked: None,
+            })),
+            clock: Arc::clone(&clock) as Arc<dyn Clock>,
+        };
+        clock.advance(
+            STALE
+                .checked_sub(TICK)
+                .expect("STALE is longer than a tick"),
+        );
+        assert_eq!(watch.count(), Some(count), "just younger than STALE");
+        clock.advance(TICK);
+        assert_eq!(watch.count(), None, "a count STALE old is none");
+    }
+
+    /// The fleet is read for IDLE from a page's ask and not after (the plan:
+    /// an ask reads for IDLE from now); a dropped watch ends the thread.
+    #[test]
+    fn the_fleet_is_due_for_idle_after_an_ask_and_not_after() {
+        let clock = ManualClock::new(1_000);
+        let slot = Arc::new(Mutex::new(Slot {
+            kept: None,
+            asked: Some(clock.now()),
+        }));
+        let shared = Arc::downgrade(&slot);
+        clock.advance(IDLE.checked_sub(TICK).expect("IDLE is longer than a tick"));
+        assert_eq!(due(&shared, &clock), Some(true), "just inside IDLE");
+        clock.advance(TICK);
+        assert_eq!(
+            due(&shared, &clock),
+            Some(false),
+            "an ask IDLE old reads nothing"
+        );
+        drop(slot);
+        assert_eq!(
+            due(&shared, &clock),
+            None,
+            "a dropped watch ends the thread"
+        );
+    }
+}
