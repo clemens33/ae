@@ -708,7 +708,7 @@ fn baseline_from_body(body: &[u8]) -> Option<usize> {
 }
 
 /// The stored request body IF it is a readable regular file, else `None`.
-fn read_body_regular(path_bytes: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn read_body_regular(path_bytes: &[u8]) -> Option<Vec<u8>> {
     let path = Path::new(OsStr::from_bytes(path_bytes));
     if !crate::archive::regular_file(path) {
         return None;

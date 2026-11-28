@@ -250,6 +250,53 @@ impl InputModel {
     }
 }
 
+/// How a harness folds a long paste into ONE chip, and what the chip counts.
+/// A harness without a measured form has [`PasteChip::None`]: its pasted text
+/// is proved as text or not at all. Measured over ae's own paste path, where
+/// `paste-buffer -p` sends every LF as CR.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PasteChip {
+    /// No measured form.
+    None,
+    /// claude 2.1.332: `[Pasted text #K +N lines]`, N the CR and LF characters
+    /// pasted (a CRLF counts two, a trailing break one), and `[Pasted text #K]`
+    /// where there is none. K numbers the pastes of one conversation.
+    Breaks,
+    /// codex 0.172.0: `[Pasted Content N chars]`, N the Unicode scalar values
+    /// pasted: no bytes, no UTF-16 units, a CRLF counts two.
+    Scalars,
+}
+
+impl PasteChip {
+    /// Whether `drawn` is exactly the chip this harness draws for `payload`.
+    pub(crate) fn stands_for(self, drawn: &str, payload: &str) -> bool {
+        match self {
+            Self::None => false,
+            Self::Breaks => {
+                let breaks = payload.matches(['\r', '\n']).count();
+                let Some(inner) = drawn
+                    .strip_prefix("[Pasted text #")
+                    .and_then(|rest| rest.strip_suffix(']'))
+                else {
+                    return false;
+                };
+                let number = if breaks == 0 {
+                    Some(inner)
+                } else {
+                    inner.strip_suffix(&format!(" +{breaks} lines"))
+                };
+                number.is_some_and(is_paste_number)
+            }
+            Self::Scalars => drawn == format!("[Pasted Content {} chars]", payload.chars().count()),
+        }
+    }
+}
+
+/// A paste's number as claude writes it: decimal, from 1, no leading zero.
+fn is_paste_number(text: &str) -> bool {
+    !text.starts_with('0') && !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 /// Which drawn composer geometry an unmodelled readiness check looks for.
 ///
 /// The CHOICE lives here, beside the markers it pairs with; the GEOMETRY
@@ -432,6 +479,8 @@ impl Composed {
 pub(crate) struct InputSpec {
     /// The grammar used to observe the input box.
     pub(crate) model: InputModel,
+    /// The chip this harness folds a long paste into.
+    pub(crate) paste_chip: PasteChip,
     /// The whole unmodelled composed signal: the markers AND the drawn
     /// geometry that owns them ([`Composed`]). Each marker is tested INSIDE
     /// the bottom-most composer structure
@@ -1246,6 +1295,7 @@ const CLAUDE: ToolAdapter = ToolAdapter {
     capture: CaptureSpec::None,
     input: InputSpec {
         model: InputModel::BorderDelimited,
+        paste_chip: PasteChip::Breaks,
         composed: Composed::NONE,
         wait_for_process: true,
         paste_initial_on_resume: false,
@@ -1366,6 +1416,7 @@ const CODEX: ToolAdapter = ToolAdapter {
     capture: CaptureSpec::HandshakeRolloutOrTui,
     input: InputSpec {
         model: InputModel::StyleDelimited,
+        paste_chip: PasteChip::Scalars,
         composed: Composed::NONE,
         wait_for_process: true,
         paste_initial_on_resume: true,
@@ -1479,6 +1530,7 @@ const GEMINI: ToolAdapter = ToolAdapter {
     capture: CaptureSpec::ChatHistory,
     input: InputSpec {
         model: InputModel::Unmodelled,
+        paste_chip: PasteChip::None,
         composed: Composed::NONE,
         wait_for_process: false,
         paste_initial_on_resume: false,
@@ -1541,6 +1593,7 @@ const AGY: ToolAdapter = ToolAdapter {
     capture: CaptureSpec::ConversationDatabaseOrLog,
     input: InputSpec {
         model: InputModel::Unmodelled,
+        paste_chip: PasteChip::None,
         // MEASURED on agy 1.2.6 (2026-09-18, private probe panes, 80x24 and
         // 200x50): the boot frame is BLANK for ~0.5 s, then a "Signing in..."
         // spinner until ~+3 s, and the composer settles at ~+5 s (the account
@@ -1648,6 +1701,7 @@ const GROK: ToolAdapter = ToolAdapter {
     capture: CaptureSpec::None,
     input: InputSpec {
         model: InputModel::Unmodelled,
+        paste_chip: PasteChip::None,
         // MEASURED on grok 1.0.34 (2026-09-18, private probe panes, 80x24 and
         // 200x50): the boot frame is BLANK until ~+1 s and the composer is
         // drawn and stable from ~+2 s. The structural anchor is the rounded
@@ -1739,6 +1793,7 @@ const MUSE: ToolAdapter = ToolAdapter {
         // full-width rule. Proven against real captures — stuck, occupied,
         // accepted, idle — in `tests/fixtures/muse-composer/`.
         model: InputModel::BorderDelimited,
+        paste_chip: PasteChip::None,
         composed: Composed::NONE,
         wait_for_process: false,
         paste_initial_on_resume: false,
@@ -1804,6 +1859,7 @@ const OPENCODE: ToolAdapter = ToolAdapter {
     capture: CaptureSpec::SessionList,
     input: InputSpec {
         model: InputModel::Unmodelled,
+        paste_chip: PasteChip::None,
         // MEASURED on opencode 1.18.31 (2026-09-15, ae-dev panes, 80x24;
         // 2026-09-19, private probes, 60x15 to 200x50): the boot frame is
         // BLANK for the first ~2.7 s — stable but not composed — while the
@@ -1897,6 +1953,7 @@ const UNKNOWN: ToolAdapter = ToolAdapter {
     capture: CaptureSpec::None,
     input: InputSpec {
         model: InputModel::Unmodelled,
+        paste_chip: PasteChip::None,
         composed: Composed::NONE,
         wait_for_process: false,
         paste_initial_on_resume: false,
@@ -2285,6 +2342,68 @@ impl ToolKind {
 mod tests {
     use super::*;
 
+    /// The measured chip forms, each exact: what the count counts, and that
+    /// nothing but the one harness's own token matches.
+    #[test]
+    fn a_paste_chip_stands_for_a_payload_of_exactly_its_count() {
+        let claude = ToolKind::Claude.adapter().input.paste_chip;
+        let codex = ToolKind::Codex.adapter().input.paste_chip;
+        for (payload, breaks, scalars) in [
+            ("a\nb\nc", 2, 5),
+            ("a\nb\nc\n", 3, 6),
+            ("a\r\nb\r\nc", 4, 7),
+            ("a\rb\nc", 2, 5),
+            ("ä⟦😀\n", 1, 4),
+        ] {
+            for off in [-1, 0, 1] {
+                let exact = off == 0;
+                let drawn = format!("[Pasted text #8 +{} lines]", breaks + off);
+                assert_eq!(claude.stands_for(&drawn, payload), exact, "{drawn}");
+                assert!(!codex.stands_for(&drawn, payload), "{drawn}");
+                let drawn = format!("[Pasted Content {} chars]", scalars + off);
+                assert_eq!(codex.stands_for(&drawn, payload), exact, "{drawn}");
+                assert!(!claude.stands_for(&drawn, payload), "{drawn}");
+            }
+        }
+        assert!(claude.stands_for("[Pasted text #12]", "one long line"));
+        for drawn in [
+            "[Pasted text #12 +0 lines]",
+            "[Pasted text #]",
+            "[Pasted text #0]",
+            "[Pasted text #012]",
+            "[Pasted text #1x]",
+            "[Pasted text #1",
+            "Pasted text #1]",
+            "[Pasted text #1] ",
+            " [Pasted text #1]",
+            "[Pasted text #1 +1 lines]",
+        ] {
+            assert!(!claude.stands_for(drawn, "one long line"), "{drawn}");
+        }
+        for drawn in [
+            "[Pasted text #1]",
+            "[Pasted text #1 +01 lines]",
+            "[Pasted text #1 +1 line]",
+            "[Pasted text # +1 lines]",
+            "[...Truncated text #1 +1 lines...]",
+        ] {
+            assert!(!claude.stands_for(drawn, "a\nb"), "{drawn}");
+        }
+        for drawn in [
+            "[Pasted Content 03 chars]",
+            "[Pasted Content 3 chars] #2",
+            "[Pasted Content 3 chars",
+            "[Pasted Content 3]",
+        ] {
+            assert!(!codex.stands_for(drawn, "a\nb"), "{drawn}");
+        }
+        for tool in [ToolKind::Muse, ToolKind::Gemini, ToolKind::Unknown] {
+            let chip = tool.adapter().input.paste_chip;
+            assert!(!chip.stands_for("[Pasted Content 3 chars]", "a\nb"));
+            assert!(!chip.stands_for("[Pasted text #1 +1 lines]", "a\nb"));
+        }
+    }
+
     /// One classifier proves a provider from the command alone, and fails
     /// toward none: a tool that can switch labs in its pane, an unknown tool,
     /// and any word that reroutes a backend prove nothing (#305).
@@ -2596,6 +2715,7 @@ mod tests {
                     capture: CaptureSpec::None,
                     input: InputSpec {
                         model: InputModel::BorderDelimited,
+                        paste_chip: PasteChip::Breaks,
                         composed: Composed::NONE,
                         wait_for_process: true,
                         paste_initial_on_resume: false,
@@ -2703,6 +2823,7 @@ mod tests {
                     capture: CaptureSpec::HandshakeRolloutOrTui,
                     input: InputSpec {
                         model: InputModel::StyleDelimited,
+                        paste_chip: PasteChip::Scalars,
                         composed: Composed::NONE,
                         wait_for_process: true,
                         paste_initial_on_resume: true,
@@ -2802,6 +2923,7 @@ mod tests {
                     capture: CaptureSpec::ChatHistory,
                     input: InputSpec {
                         model: InputModel::Unmodelled,
+                        paste_chip: PasteChip::None,
                         composed: Composed::NONE,
                         wait_for_process: false,
                         paste_initial_on_resume: false,
@@ -2861,6 +2983,7 @@ mod tests {
                     capture: CaptureSpec::ConversationDatabaseOrLog,
                     input: InputSpec {
                         model: InputModel::Unmodelled,
+                        paste_chip: PasteChip::None,
                         composed: Composed {
                             anchor: ComposerAnchor::RuledPrompt,
                             markers: &["? for shortcuts"],
@@ -2951,6 +3074,7 @@ mod tests {
                     capture: CaptureSpec::None,
                     input: InputSpec {
                         model: InputModel::Unmodelled,
+                        paste_chip: PasteChip::None,
                         composed: Composed {
                             anchor: ComposerAnchor::RoundedBox,
                             markers: &["❯"],
@@ -3018,6 +3142,7 @@ mod tests {
                     capture: CaptureSpec::MuseDatedSessions,
                     input: InputSpec {
                         model: InputModel::BorderDelimited,
+                        paste_chip: PasteChip::None,
                         composed: Composed::NONE,
                         wait_for_process: false,
                         paste_initial_on_resume: false,
@@ -3077,6 +3202,7 @@ mod tests {
                     capture: CaptureSpec::SessionList,
                     input: InputSpec {
                         model: InputModel::Unmodelled,
+                        paste_chip: PasteChip::None,
                         composed: Composed {
                             anchor: ComposerAnchor::HeavyRail,
                             markers: &["Ask anything…"],
@@ -3152,6 +3278,7 @@ mod tests {
                 capture: CaptureSpec::None,
                 input: InputSpec {
                     model: InputModel::Unmodelled,
+                    paste_chip: PasteChip::None,
                     composed: Composed::NONE,
                     wait_for_process: false,
                     paste_initial_on_resume: false,

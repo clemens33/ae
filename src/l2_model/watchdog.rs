@@ -1776,6 +1776,10 @@ pub(crate) const DESK_TICK_ACTION: &str = "desk-tick";
 
 /// The journal action of an automatic reseat notice or continuation.
 pub const AUTO_RESEAT_NOTICE_ACTION: &str = "auto-reseat-notice";
+/// The action that submits a reseat continuation an earlier cycle left in the
+/// orchestrator's composer: the watchdog's helper call carries it, and so does
+/// the row journaled before its one Enter, which allows no second.
+pub(crate) const AUTO_RESEAT_RECOVER_ACTION: &str = "auto-reseat-recover";
 /// The action of the one turn that hands a running orchestrator seat the
 /// current charter (D5): its own, so it never reads as a nudge or an overview.
 pub(crate) const CHARTER_UPDATE_ACTION: &str = "charter-update";

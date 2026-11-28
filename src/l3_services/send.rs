@@ -41,6 +41,8 @@
 //! an unconfirmed delivery records the same event with its uncertainty marked.
 //! An event that could not be written after either outcome is reported as
 //! exactly that gap and exits non-zero.
+mod recover;
+
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -60,6 +62,15 @@ pub const ACTION: &str = "send";
 /// advisory or the checkpoint ask — that was proven refused before submission.
 /// The watchdog retries only this exact marker.
 pub(crate) const RETRYABLE_MARKER: &str = "ae-send: retryable-before-submit";
+
+/// The stdout line a helper writes when a watchdog overview or continuation
+/// was pasted and the composer does not show it whole and alone
+/// ([`deliver::Failure::Unproved`]): the watchdog tells the human once.
+pub(crate) const UNPROVED_MARKER: &str = "ae-send: unproved-before-submit";
+
+/// The stdout line of a continuation recovery that pressed nothing and asks
+/// for another cycle. Any other unconfirmed recovery ends with the human.
+pub(crate) const RECOVERY_HELD_MARKER: &str = "ae-send: recovery-held";
 
 /// What the argv said.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -392,6 +403,11 @@ pub(crate) fn run_with_seat(
     if private && env.action.as_deref() == Some(crate::autoreseat::ATTEMPT_ACTION) {
         return crate::autoreseat::leg::trigger(dir, &parsed.target, own_session, now, err);
     }
+    // The continuation recovery: the action selects it, and it re-derives the
+    // obligation, the body and the composer's proof.
+    if private && env.action.as_deref() == Some(crate::watchdog::AUTO_RESEAT_RECOVER_ACTION) {
+        return recover::run(dir, &parsed.target, own_session, env, now, out, err);
+    }
     // The session-notice leg: the action selects it, and it re-derives what
     // is due and the text from the journal and the meta.
     if private && env.action.as_deref() == Some(crate::session_notice::TRIGGER_ACTION) {
@@ -546,6 +562,9 @@ fn write_retryable_marker(
     if retryable {
         writeln!(out, "{RETRYABLE_MARKER}")?;
     }
+    if matches!(delivery, Err(deliver::Failure::Unproved { .. })) {
+        writeln!(out, "{UNPROVED_MARKER}")?;
+    }
     Ok(())
 }
 
@@ -582,6 +601,7 @@ fn pre_paste_reason(failure: &deliver::Failure) -> Option<&'static str> {
         deliver::Failure::Refused { .. }
         | deliver::Failure::Abandoned { .. }
         | deliver::Failure::Paste { .. }
+        | deliver::Failure::Unproved { .. }
         | deliver::Failure::Unconfirmed { .. } => None,
     }
 }
@@ -607,11 +627,14 @@ fn record_send_delivery(
             delivered.verification,
             false,
         ),
-        Err(deliver::Failure::Unconfirmed {
-            body_file,
-            framed,
-            notice: false,
-        }) => (
+        Err(
+            deliver::Failure::Unconfirmed {
+                body_file,
+                framed,
+                notice: false,
+            }
+            | deliver::Failure::Unproved { body_file, framed },
+        ) => (
             body_file,
             framed,
             deliver::DeliveryVerification::Verified,

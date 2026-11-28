@@ -621,7 +621,40 @@ impl Cycle<'_> {
         if let Some((previous, claim)) = desk {
             self.settle_desk(&previous, &claim, &delivery, err)?;
         }
+        self.tell_unproved_overview(on, &delivery, err)?;
         self.record_overview(on, state, overview, delivery.code == Some(0), err)
+    }
+
+    /// Tell the human that an overview's text waits in a composer ae may not
+    /// submit ([`crate::send::UNPROVED_MARKER`]). The attempt is booked like
+    /// every other, so the same overview is never pasted or told again.
+    fn tell_unproved_overview(
+        &self,
+        on: &Acting<'_>,
+        delivery: &transport::Delivery,
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
+        let unproved = delivery
+            .stdout
+            .lines()
+            .any(|line| line == crate::send::UNPROVED_MARKER);
+        if !unproved {
+            return Ok(());
+        }
+        Journal {
+            meta_dir: self.meta_dir,
+            session: self.session,
+        }
+        .record_referring(
+            "chat",
+            "",
+            "overview-unproved",
+            &format!(
+                "The fleet overview for {} was not submitted: pane {} does not show exactly its text. Check the pane: edit the text and press Enter to send it, or clear it (Ctrl-U).",
+                on.agent, on.pane
+            ),
+            err,
+        )
     }
 
     /// Whether an overview turn that carries no desk claim may still paste:

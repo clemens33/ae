@@ -5,6 +5,7 @@
 //! oversize notice with its on-screen proof, and the submit verification.
 
 pub mod notice;
+mod payload;
 pub mod region;
 pub(crate) mod trust;
 
@@ -18,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::harness_state::{CODEX_SERVICE_WAIT_REASON, Dictation, codex_service_wait};
 use crate::inventory::ServerId;
 use crate::tmux::{Key, Styling};
-use crate::tool::{Composed, InputModel, ToolKind};
+use crate::tool::{Composed, InputModel, PasteChip, ToolKind};
 use crate::transport;
 use crate::watchdog::HumanPrompt;
 use region::Occupancy;
@@ -301,6 +302,15 @@ pub enum Failure {
         /// `delivery-abandoned` diagnostic, an interrupt as `delivery-failed`.
         notice: bool,
     },
+    /// A watchdog overview or reseat continuation whose payload the composer
+    /// did not show whole and alone before an Enter, so ae pressed no further
+    /// key. The text stays where it is; nothing of it is sent again.
+    Unproved {
+        /// The published recovery body, still readable.
+        body_file: String,
+        /// Exactly what was framed and pasted.
+        framed: String,
+    },
     /// The seat was not the current one it was bound to: one `refused` audit, no key after `stage`.
     Refused { body_file: String, stage: Stage },
 }
@@ -378,6 +388,7 @@ impl Failure {
             | Self::NotComposed { body_file, .. }
             | Self::Unproven { body_file }
             | Self::Unconfirmed { body_file, .. }
+            | Self::Unproved { body_file, .. }
             | Self::Refused { body_file, .. } => body_file,
         }
     }
@@ -737,6 +748,8 @@ struct TargetInput {
     /// The tool whose running turn refuses this delivery at the last read
     /// before the paste: set for a fleet overview only.
     turn: Option<ToolKind>,
+    /// The chip the target folds a long paste into.
+    chip: PasteChip,
 }
 
 /// The input-box grammar this pane draws — `ae_target_tool` — and the tool
@@ -760,6 +773,23 @@ fn carries_overview(action: &str, body: &str) -> bool {
     action == crate::watchdog::SWEEP_NUDGE_ACTION
         || (action == crate::watchdog::AUTO_RESEAT_NOTICE_ACTION
             && body.contains(crate::watchdog::OVERVIEW_TRAILER))
+}
+
+/// Whether every Enter of a delivery needs the proof that the composer shows
+/// its payload whole and alone: a fleet overview, and the orchestrator's own
+/// reseat continuation, which its meta holds under the launch `request` names.
+/// Neither ever drains a leftover chip.
+fn proves_payload(request: &Request<'_>) -> bool {
+    match request.action {
+        crate::watchdog::SWEEP_NUDGE_ACTION => true,
+        crate::watchdog::AUTO_RESEAT_NOTICE_ACTION => {
+            crate::meta::read_bytes(&target_meta_dir(request))
+                .ok()
+                .and_then(|bytes| crate::meta::reseat_continuation(&bytes))
+                .is_some_and(|owed| owed.launch == request.reference)
+        }
+        _ => false,
+    }
 }
 
 /// The tool a delivery names: the recorded binary, else the live command.
@@ -814,6 +844,7 @@ fn choose_input(recorded: &str, command: &str) -> TargetInput {
             "other"
         },
         turn: None,
+        chip: adapter.input.paste_chip,
     }
 }
 
@@ -1218,7 +1249,7 @@ fn wait_for_quiet_paced(
         // an unreadable one holds none it can prove, and its settle wait would
         // poll the pane for the whole deferral for nothing. A later read that
         // finds the chip still flushes, because `flushed` stays false here.
-        if held == DeferHeld::ComposerOccupied && !flushed {
+        if held == DeferHeld::ComposerOccupied && !flushed && !proves_payload(request) {
             flushed = true;
             let budget = request.defer.saturating_sub(pace.waited());
             let chip = (model, budget, Stage::BeforeInput);
@@ -2114,42 +2145,27 @@ fn submit(
             }));
         }
     }
-    let voiced = std::cell::Cell::new(None);
-    let may_press = |stage, capture: Option<&str>| {
-        if !guard.is_none_or(|guard| guard.check_at(stage, err).unwrap_or(false)) {
-            return false;
-        }
-        voiced.set(gate.held_by(capture));
-        voiced.get().is_none()
-    };
-    match submit_staged_with(server, pane, (model, gate), may_press) {
+    let proves = model.is_modelled() && proves_payload(request);
+    match press_staged(
+        request,
+        input,
+        proves.then_some(payload),
+        (body_file, framed),
+        (guard, gate),
+        err,
+    )? {
         Ok(SubmitState::Submitted) => return Ok(Ok(DeliveryVerification::Verified)),
         Ok(SubmitState::Unknown(reason)) => {
             return Ok(Ok(DeliveryVerification::Unverifiable(reason)));
         }
         Ok(SubmitState::StillStaged) => {}
-        Err(stage) => {
-            let Some(voice) = voiced.get() else {
-                return Ok(Err(refused(body_file, stage)));
-            };
-            let held = DeferHeld::of_voice(voice).halves();
-            let clause = stage.clause();
-            writeln!(
-                err,
-                "ae: submit HELD for pane {pane} ({diagnostic}) — {held}; {clause}."
-            )?;
-            return Ok(Err(Failure::Unconfirmed {
-                body_file: body_file.to_owned(),
-                framed: framed.to_owned(),
-                notice: false,
-            }));
-        }
+        Err(failure) => return Ok(Err(failure)),
     }
     // The box took the paste. If it still holds exactly an ae-staged chip, the
     // harness refused the TURN (Muse's "turn-submit backlog full"): the same
     // bounded retry the quiet gate uses, so a spawn's brief lands without an
     // interrupt.
-    if staged_chip_present(server, pane, model) {
+    if !proves && staged_chip_present(server, pane, model) {
         let chip = (model, request.defer, Stage::Entered);
         let clock = &mut WallClock(Instant::now());
         match flush_staged_chip(server, pane, chip, (guard, gate), clock, err)? {
@@ -2174,6 +2190,89 @@ fn submit(
             "ae: submit UNCONFIRMED to pane {pane} ({diagnostic}) — message may not have sent. Re-send."
         )?;
     }
+    Ok(Err(Failure::Unconfirmed {
+        body_file: body_file.to_owned(),
+        framed: framed.to_owned(),
+        notice: false,
+    }))
+}
+
+/// [`submit`]'s Enters: what the composer read after them, or the failure its
+/// line was written for. With `proven` given, the composer shows exactly that
+/// payload right before every Enter ([`Proof`]).
+fn press_staged(
+    request: &Request<'_>,
+    input: TargetInput,
+    proven: Option<&str>,
+    (body_file, framed): (&str, &str),
+    (guard, gate): (Option<&crate::tracked::AddressGuard<'_>>, VoiceGate),
+    err: &mut impl Write,
+) -> io::Result<Result<SubmitState, Failure>> {
+    let (server, pane, model) = (request.server, request.pane, input.model);
+    let diagnostic = input.diagnostic;
+    let unproved = || Failure::Unproved {
+        body_file: body_file.to_owned(),
+        framed: framed.to_owned(),
+    };
+    let proof = proven.map(|payload| Proof {
+        server,
+        pane,
+        model,
+        chip: input.chip,
+        payload,
+    });
+    let mut proved = None;
+    if let Some(proof) = &proof {
+        proved = proof.wait(notice_budget(request.defer));
+        if proved.is_none() {
+            unproved_line(request, diagnostic, Stage::Pasted, err)?;
+            return Ok(Err(unproved()));
+        }
+    }
+    let voiced = std::cell::Cell::new(None);
+    let lost = std::cell::Cell::new(None);
+    let may_press = |stage, capture: Option<&str>| {
+        if !guard.is_none_or(|guard| guard.check_at(stage, err).unwrap_or(false)) {
+            return false;
+        }
+        voiced.set(gate.held_by(capture));
+        if voiced.get().is_some() {
+            return false;
+        }
+        // Last of all, so that nothing slow sits between the read and the key.
+        lost.set(
+            proof
+                .as_ref()
+                .zip(proved.as_ref())
+                .and_then(|(proof, proved)| proof.lost(proved)),
+        );
+        lost.get().is_none()
+    };
+    let stage = match submit_staged_with(server, pane, (model, gate), may_press) {
+        Ok(state) => return Ok(Ok(state)),
+        Err(stage) => stage,
+    };
+    match (lost.get(), stage) {
+        // The Enter already sent took effect after the read that asked for
+        // another: the box is empty or gone, which is that Enter's verdict.
+        (Some(seen @ (SubmitState::Submitted | SubmitState::Unknown(_))), Stage::Entered) => {
+            return Ok(Ok(seen));
+        }
+        (Some(_), _) => {
+            unproved_line(request, diagnostic, stage, err)?;
+            return Ok(Err(unproved()));
+        }
+        (None, _) => {}
+    }
+    let Some(voice) = voiced.get() else {
+        return Ok(Err(refused(body_file, stage)));
+    };
+    let held = DeferHeld::of_voice(voice).halves();
+    let clause = stage.clause();
+    writeln!(
+        err,
+        "ae: submit HELD for pane {pane} ({diagnostic}) — {held}; {clause}."
+    )?;
     Ok(Err(Failure::Unconfirmed {
         body_file: body_file.to_owned(),
         framed: framed.to_owned(),
@@ -2780,6 +2879,158 @@ fn unproven_line(target: &str, pane: &str, unproven: Unproven, budget: Duration)
     }
 }
 
+/// Where a proved delivery reads its own payload back.
+struct Proof<'a> {
+    server: &'a ServerId,
+    pane: &'a str,
+    model: InputModel,
+    chip: PasteChip,
+    payload: &'a str,
+}
+
+impl Proof<'_> {
+    /// One fresh capture, and what it proves.
+    fn read(&self) -> (Option<String>, Option<payload::Shown>) {
+        let drawing = payload::Drawing {
+            model: self.model,
+            chip: self.chip,
+            columns: transport::observe_pane_size(self.server, self.pane).map(|size| size.width),
+        };
+        let capture = transport::capture_screen(self.server, self.pane, Styling::Escapes);
+        let shown = capture
+            .as_deref()
+            .and_then(|region| payload::shown(region, drawing, self.payload));
+        (capture, shown)
+    }
+
+    /// Wait for the payload to be drawn, polling until `budget` as
+    /// [`prove_notice`] does and typing nothing: an empty or unreadable box
+    /// keeps the wait going, and other text that stops changing ends it.
+    fn wait(&self, budget: Duration) -> Option<payload::Shown> {
+        let started = Instant::now();
+        let mut stable: Option<String> = None;
+        loop {
+            std::thread::sleep(NOTICE_POLL);
+            let (capture, shown) = self.read();
+            if shown.is_some() {
+                return shown;
+            }
+            if staged_verdict(capture.as_deref(), self.model) == SubmitState::StillStaged {
+                if stable.is_some() && stable == capture {
+                    return None;
+                }
+                stable = capture;
+            } else {
+                stable = None;
+            }
+            if started.elapsed() >= budget {
+                return None;
+            }
+        }
+    }
+
+    /// `None` while the box still shows exactly what was `proved`; otherwise
+    /// what the same capture says of the box.
+    fn lost(&self, proved: &payload::Shown) -> Option<SubmitState> {
+        let (capture, shown) = self.read();
+        (shown.as_ref() != Some(proved)).then(|| staged_verdict(capture.as_deref(), self.model))
+    }
+}
+
+/// Write the operator's line for a payload the composer does not show whole
+/// and alone.
+fn unproved_line(
+    request: &Request<'_>,
+    diagnostic: &str,
+    stage: Stage,
+    err: &mut impl Write,
+) -> io::Result<()> {
+    writeln!(
+        err,
+        "ae: {} to {} UNPROVED — pane {} ({diagnostic}) does not show exactly the pasted text; {}. Left untouched: check the pane.",
+        request.action,
+        request.logged_target,
+        request.pane,
+        stage.clause()
+    )
+}
+
+/// What the recovery of one staged payload did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Recovery {
+    /// The pane cannot take a key now, or a turn runs: no key, ask again.
+    Held,
+    /// The composer does not show exactly the payload, or the seat moved: no
+    /// key, and no later read makes it ae's to submit.
+    Lost,
+    /// One Enter was sent: what the composer read afterwards.
+    Pressed(SubmitState),
+}
+
+/// Submit `payload`, left in the composer by an earlier delivery, with one
+/// Enter and nothing else, under the send lock the caller holds.
+///
+/// The composer must show exactly the text, twice: before `record`, which the
+/// caller makes durable so that no later cycle presses again, and once more
+/// right before the key. A chip proves nothing here: an earlier delivery's
+/// paste into an empty box is no longer this read's to vouch for.
+pub(crate) fn recover_staged(
+    request: &Request<'_>,
+    payload: &str,
+    guard: &crate::tracked::AddressGuard<'_>,
+    record: impl FnOnce() -> bool,
+    err: &mut impl Write,
+) -> io::Result<Recovery> {
+    let probe = transport::observe_pane_probe(request.server, request.pane).unwrap_or_default();
+    let (input, tool) = target_input(request, &probe.command);
+    let dir = target_meta_dir(request);
+    if !input.model.is_modelled()
+        || refuses_as_dead(pane_liveness_at(&dir, request.pane_slot, &probe))
+        || !guard.check(err)?
+    {
+        return Ok(Recovery::Lost);
+    }
+    let proof = Proof {
+        server: request.server,
+        pane: request.pane,
+        model: input.model,
+        chip: PasteChip::None,
+        payload,
+    };
+    let Some(shown) = proof.wait(NOTICE_FLOOR) else {
+        return Ok(Recovery::Lost);
+    };
+    let gate = VoiceGate::of(&dir, request.pane_slot, tool);
+    if recovery_held(request, tool, gate) || !record() {
+        return Ok(Recovery::Held);
+    }
+    if !guard.check_at(Stage::Pasted, err)? || proof.lost(&shown).is_some() {
+        return Ok(Recovery::Lost);
+    }
+    if !transport::send_key(request.server, request.pane, Key::Enter) {
+        return Ok(Recovery::Pressed(SubmitState::StillStaged));
+    }
+    let mut seen = SubmitState::StillStaged;
+    for _ in 0..=VERIFY_RETRIES {
+        std::thread::sleep(VERIFY_POLL);
+        seen = still_staged(request.server, request.pane, input.model);
+        if seen != SubmitState::StillStaged {
+            break;
+        }
+    }
+    Ok(Recovery::Pressed(seen))
+}
+
+/// Whether a person, a dictation or a running turn holds the recovery's key.
+fn recovery_held(request: &Request<'_>, tool: Option<ToolKind>, gate: VoiceGate) -> bool {
+    let capture = transport::capture_screen(request.server, request.pane, Styling::Escapes);
+    recently_viewed(request.server, request.pane).is_some()
+        || gate.held_by(capture.as_deref()).is_some()
+        || tool.zip(capture.as_deref()).is_none_or(|(tool, frame)| {
+            crate::harness_state::classify(&printed_rows(frame), tool).is_busy()
+        })
+}
+
 /// The tmux buffer this delivery stages in, named per-pane as well as
 /// per-process so two concurrent deliveries from one
 /// process cannot share one.
@@ -3022,6 +3273,7 @@ mod tests {
                 model: InputModel::BorderDelimited,
                 diagnostic: "claude",
                 turn: None,
+                chip: crate::tool::PasteChip::Breaks,
             }
         );
         assert_eq!(
@@ -3030,6 +3282,7 @@ mod tests {
                 model: InputModel::StyleDelimited,
                 diagnostic: "codex",
                 turn: None,
+                chip: crate::tool::PasteChip::Scalars,
             }
         );
         assert_eq!(
@@ -3038,6 +3291,7 @@ mod tests {
                 model: InputModel::Unmodelled,
                 diagnostic: "other",
                 turn: None,
+                chip: crate::tool::PasteChip::None,
             }
         );
     }

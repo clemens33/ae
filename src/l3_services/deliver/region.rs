@@ -404,6 +404,44 @@ pub fn occupancy(region: &str, model: InputModel) -> Occupancy {
     read(region, model).occupancy
 }
 
+/// The rows of the LIVE composer exactly as drawn, from its prompt row to the
+/// row before its end: the prompt row without its ornament and the blank beside
+/// it, every later row without the same text indent. Also the column the text
+/// starts at. `None` when no drawn box can be read, when it holds claude's
+/// queued hint, or when a row breaks the indent: such a row is no row of one
+/// draft.
+pub(super) fn box_rows(region: &str, model: InputModel) -> Option<(usize, Vec<String>)> {
+    let segments = parse(region);
+    let found = gather(&segments, model).filter(|found| found.boxed && !found.queued)?;
+    let live = match model {
+        InputModel::StyleDelimited => prompt(&segments, true, &["›"]),
+        InputModel::BorderDelimited => prompt(&segments, false, &["❯", ">", "▌"]),
+        InputModel::Unmodelled => None,
+    }?;
+    let first = segments.get(live.index)?.line;
+    let printed = plain_rows(&segments);
+    let mut drawn = printed.split('\n').skip(first);
+    let row = drawn.next()?;
+    let text = row.trim_start_matches(' ');
+    let column = row.len() - text.len() + 2;
+    let text = text.strip_prefix(live.ornament)?;
+    let mut rows = vec![match text.strip_prefix([' ', '\u{a0}']) {
+        Some(text) => text.to_owned(),
+        None if text.is_empty() => String::new(),
+        None => return None,
+    }];
+    let indent = " ".repeat(column);
+    for _ in first + 1..found.end {
+        let row = drawn.next().unwrap_or_default();
+        rows.push(match row.strip_prefix(indent.as_str()) {
+            Some(text) => text.to_owned(),
+            None if row.is_empty() => String::new(),
+            None => return None,
+        });
+    }
+    Some((column, rows))
+}
+
 /// Does the LIVE composer POSITIVELY hold `pasted` — ae's own paste, unsent?
 ///
 /// The row must sit inside a drawn box (see `Gathered::boxed`), so a

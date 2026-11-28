@@ -9,6 +9,9 @@ use crate::meta::{
 use crate::watchdog::MAIN_SLOT;
 use std::io::Write;
 
+/// The message words of the recovery's helper call, which reads none of them.
+const RECOVER_PLACEHOLDER: &str = "the recovery reads its text from the stored body";
+
 /// The normal sweep still decides if an overview is due. The continuation
 /// owns its own delivery gate and uses the same turn when both are due.
 #[cfg(test)]
@@ -104,12 +107,7 @@ impl Cycle<'_> {
             leg::continuation(fate)
         };
         if owed.phase == ContinuationPhase::Claimed {
-            if confirmed(on.events, on.agent, &owed.launch, &summary) {
-                self.advance_continuation(owed, ContinuationStep::Confirm, err)?;
-            } else {
-                self.tell_unknown_continuation(owed, on, err)?;
-            }
-            return Ok(());
+            return self.settle_claimed(owed, &summary, on, err);
         }
         let mut overview = on.overview.filter(|_| overview);
         if !self.advance_continuation(owed, ContinuationStep::Claim, err)? {
@@ -160,6 +158,9 @@ impl Cycle<'_> {
         let new_events = events.get(on.events.len()..).unwrap_or_default();
         let delivered =
             delivery.code == Some(0) && confirmed(new_events, on.agent, &claimed.launch, &summary);
+        // A paste left in the composer is judged by the next cycle, which
+        // submits exactly that text or tells the human.
+        let left_staged = !delivered && staged(new_events, on.agent, &claimed.launch, &summary);
         let refused_before_paste = !delivered
             && delivery.code.is_some_and(|code| code != 0)
             && delivery
@@ -185,16 +186,57 @@ impl Cycle<'_> {
                     )?;
                 }
             }
-        } else {
+        } else if !left_staged {
             self.tell_unknown_continuation(&claimed, on, err)?;
         }
         // A joined overview the helper refused before its paste was never
         // attempted: it stays due, unbooked, and rides the retried
-        // continuation instead of waiting out a failed overview's retry.
+        // continuation instead of waiting out a failed overview's retry. One
+        // left in the composer was, and no second paste carries it.
         if let Some(overview) = overview.filter(|_| !refused_before_paste) {
-            self.record_overview(on, state, overview, delivered, err)?;
+            self.record_overview(on, state, overview, delivered || left_staged, err)?;
         }
         Ok(())
+    }
+
+    /// A claimed continuation no row confirms: submit the exact text it left
+    /// in the composer, once, or tell the human once.
+    fn settle_claimed(
+        &self,
+        owed: &ReseatContinuation,
+        summary: &str,
+        on: &Acting<'_>,
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
+        if confirmed(on.events, on.agent, &owed.launch, summary) {
+            self.advance_continuation(owed, ContinuationStep::Confirm, err)?;
+            return Ok(());
+        }
+        if staged(on.events, on.agent, &owed.launch, summary)
+            && !told(on.events, &unknown_reference(owed))
+        {
+            let delivery = self.deliver(
+                on.agent,
+                RECOVER_PLACEHOLDER,
+                crate::watchdog::AUTO_RESEAT_RECOVER_ACTION,
+                summary,
+                Some(&owed.launch),
+                Some(on.slot),
+            );
+            let events = super::read_events(self.meta_dir);
+            if confirmed(&events, on.agent, &owed.launch, summary) {
+                self.advance_continuation(owed, ContinuationStep::Confirm, err)?;
+                return Ok(());
+            }
+            if delivery
+                .stdout
+                .lines()
+                .any(|line| line == crate::send::RECOVERY_HELD_MARKER)
+            {
+                return Ok(());
+            }
+        }
+        self.tell_unknown_continuation(owed, on, err)
     }
 
     fn advance_continuation(
@@ -225,10 +267,10 @@ impl Cycle<'_> {
         self.tell_continuation(
             owed,
             on,
-            &format!("reseat-continuation:{}", owed.launch),
+            &unknown_reference(owed),
             &format!(
-                "{} may have received its automatic reseat continuation. Check the pane before sending another turn.",
-                on.agent
+                "{} (pane {}) may have received its automatic reseat continuation. Check the pane before sending another turn: press Enter there to send what its composer holds, or clear it (Ctrl-U).",
+                on.agent, on.pane
             ),
             err,
         )
@@ -242,13 +284,7 @@ impl Cycle<'_> {
         message: &str,
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
-        let told = on.events.iter().any(|event| {
-            event.actor == ACTOR
-                && event.action == "chat"
-                && event.target.is_none()
-                && event.reference.as_deref() == Some(reference)
-        });
-        if !told && self.read_reseat_continuation().as_ref() == Some(owed) {
+        if !told(on.events, reference) && self.read_reseat_continuation().as_ref() == Some(owed) {
             Journal {
                 meta_dir: self.meta_dir,
                 session: self.session,
@@ -257,6 +293,33 @@ impl Cycle<'_> {
         }
         Ok(())
     }
+}
+
+/// The `ref` of the one warning about a continuation ae cannot account for.
+fn unknown_reference(owed: &ReseatContinuation) -> String {
+    format!("reseat-continuation:{}", owed.launch)
+}
+
+/// Whether the human was already told under `reference`.
+fn told(events: &[Event], reference: &str) -> bool {
+    events.iter().any(|event| {
+        event.actor == ACTOR
+            && event.action == "chat"
+            && event.target.is_none()
+            && event.reference.as_deref() == Some(reference)
+    })
+}
+
+/// Whether `events` hold an unconfirmed paste of the continuation.
+fn staged(events: &[Event], agent: &str, launch: &str, summary: &str) -> bool {
+    let unconfirmed = crate::tracked::unconfirmed_summary(summary);
+    events.iter().any(|event| {
+        event.actor == ACTOR
+            && event.action == NOTICE_ACTION
+            && event.target.as_deref() == Some(agent)
+            && event.reference.as_deref() == Some(launch)
+            && event.summary.as_deref() == Some(unconfirmed.as_str())
+    })
 }
 
 fn confirmed(events: &[Event], agent: &str, launch: &str, summary: &str) -> bool {
