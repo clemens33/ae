@@ -606,6 +606,15 @@ fn pre_paste_reason(failure: &deliver::Failure) -> Option<&'static str> {
     }
 }
 
+/// What the operator does about an unconfirmed paste.
+const fn unconfirmed_advice(unproved: bool) -> &'static str {
+    if unproved {
+        "its composer is left to the owner."
+    } else {
+        "re-send only if peek shows the body still in the input box."
+    }
+}
+
 /// Record a send after its body was delivered or its submit was left
 /// unconfirmed. A notice proof failure is not an ambiguous submit — nothing
 /// was submitted — so it is a failed delivery with a `delivery-abandoned`
@@ -704,28 +713,18 @@ fn record_send_delivery(
         tracked::delivery_event_line(&fields, verification, cross_session.is_some())
     };
     if let Err(why) = tracked::append_delivery_event(dir, &line, cross_session) {
-        if unconfirmed {
-            writeln!(
-                err,
-                "ae: {action} to {target_name} was pasted but its event was not emitted: {why}"
-            )?;
-        } else {
-            writeln!(
-                err,
-                "ae: {action} to {target_name} was delivered but its event was not emitted: {why}"
-            )?;
-        }
+        let landed = if unconfirmed { "pasted" } else { "delivered" };
+        writeln!(
+            err,
+            "ae: {action} to {target_name} was {landed} but its event was not emitted: {why}"
+        )?;
         return Ok(EXIT_FAILED);
     }
-    if unproved {
+    if unconfirmed {
+        let advice = unconfirmed_advice(unproved);
         writeln!(
             err,
-            "ae: {action} to {target_name} recorded as unconfirmed; its composer is left to the owner."
-        )?;
-    } else if unconfirmed {
-        writeln!(
-            err,
-            "ae: {action} to {target_name} recorded as unconfirmed; re-send only if peek shows the body still in the input box."
+            "ae: {action} to {target_name} recorded as unconfirmed; {advice}"
         )?;
     }
     Ok(0)

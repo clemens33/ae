@@ -171,12 +171,13 @@ impl Cycle<'_> {
                 .any(|line| line == crate::send::RETRYABLE_MARKER);
         if delivered {
             self.advance_continuation(&claimed, ContinuationStep::Confirm, err)?;
-        } else if refused_before_paste {
-            if self.advance_continuation(&claimed, ContinuationStep::Reopen, err)? {
-                let previous = state.continuation_refused.replace(owed.launch.clone());
-                if previous.as_ref() == Some(&owed.launch) {
-                    let reason = refusal_reason(new_events, on.agent, &owed.launch, &summary);
-                    self.tell_continuation(
+        } else if refused_before_paste
+            && self.advance_continuation(&claimed, ContinuationStep::Reopen, err)?
+        {
+            let previous = state.continuation_refused.replace(owed.launch.clone());
+            if previous.as_ref() == Some(&owed.launch) {
+                let reason = refusal_reason(new_events, on.agent, &owed.launch, &summary);
+                self.tell_continuation(
                         owed,
                         on,
                         &format!("reseat-continuation-held:{}", owed.launch),
@@ -186,7 +187,6 @@ impl Cycle<'_> {
                         ),
                         err,
                     )?;
-                }
             }
         }
         // A joined overview the helper refused before its paste was never
