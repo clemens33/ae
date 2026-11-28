@@ -2933,11 +2933,24 @@ release:
     proof_record="$(mktemp)"
     proof_status=0
     nest just release-proof "expect=$proof_head:$proof_tree" hp=run "record=$proof_record" || proof_status=$?
-    proof_line=""
-    IFS= read -r proof_line <"$proof_record" || proof_line=""
+    # The record is exactly one canonical line and its LF, at most 512 bytes; an (A) line names
+    # exactly the tree proved here.
+    proof_text=""
+    if [[ -f "$proof_record" && ! -L "$proof_record" ]] && (($(wc -c <"$proof_record") <= 512)); then
+        proof_text="$(cat "$proof_record" && printf x)" || proof_text=""
+    fi
     rm -f "$proof_record"
     ((proof_status == 0)) || exit "$proof_status"
+    proof_text="${proof_text%x}"
+    proof_lf=$'\n'
+    proof_line="${proof_text%"$proof_lf"}"
+    if [[ "$proof_line" == "$proof_text" || "$proof_line" == *"$proof_lf"* ]]; then
+        proof_refuse "release-proof handed over no record of exactly one LF-terminated line"
+    fi
     proof_line_kind "$proof_line" || proof_refuse "release-proof handed over no canonical proof line: '$proof_line'"
+    if [[ "$proof_kind" == whole && "$proof_line_tree" != "$proof_tree" ]]; then
+        proof_refuse "the proof line names tree $proof_line_tree, not the proved tree $proof_tree"
+    fi
 
     # Gate 3: Supply chain on every release; advisory DB needs network, so offline refuses before the version is written.
     nest just rust-deny
@@ -3083,16 +3096,18 @@ release:
     nest_capture RELEASE_BODY just _cliff-run --tag "$TAG" --unreleased --strip header
     RELEASE_BODY="${RELEASE_BODY:-Release $TAG}"
     # THE PROOF LINE: right below the one `## [$TAG] - ` heading, which must be the file's first
-    # entry heading. `release-proof` (B) reads a bump's marker exactly there, from the bump commit's
-    # own CHANGELOG.md, so the next full regeneration cannot erase it. The notes open with it too.
+    # entry heading, and the only `Release proof:` line of that entry. `release-proof` (B) reads a
+    # bump's marker exactly there, from the bump commit's own CHANGELOG.md, so the next full
+    # regeneration cannot erase it. The notes open with it too.
     cp -p CHANGELOG.md "CHANGELOG.md.proof.$$"
     if ! awk -v heading="## [$TAG] - " -v line="$proof_line" '
-        /^## \[/ { entries++; if (entries == 1 && index($0, heading) != 1) bad = 1 }
+        /^## \[/ { entries++; inside = (entries == 1); if (entries == 1 && index($0, heading) != 1) bad = 1 }
+        inside && /^Release proof:/ { bad = 1 }
         index($0, heading) == 1 { found++; print; print line; next }
         { print }
         END { if (found != 1 || bad) exit 3 }' CHANGELOG.md >"CHANGELOG.md.proof.$$"; then
         rm -f "CHANGELOG.md.proof.$$"
-        echo "Error: CHANGELOG.md does not open with exactly one ## [$TAG] entry for the release proof line" >&2
+        echo "Error: CHANGELOG.md does not open with exactly one ## [$TAG] entry free of Release proof: lines for the release proof line" >&2
         exit 1
     fi
     mv "CHANGELOG.md.proof.$$" CHANGELOG.md
@@ -4614,17 +4629,65 @@ MERGE_PROOF := '''
             merge_why="the release bump $r changes Cargo.toml beyond its version"
             return 1
         fi
-        # Cargo.lock and fuzz/Cargo.lock: the ae package's version line.
-        for path in Cargo.lock fuzz/Cargo.lock; do
-            if ! git cat-file blob "$r^:$path" 2>/dev/null | awk -v version="$new" '
-                /^\[\[package\]\]$/ { ae = 0 }
-                /^name = "ae"$/ { ae = 1 }
-                ae && /^version = / { $0 = "version = \"" version "\""; ae = 0 }
-                { print }' >"$before" || ! git cat-file blob "$r:$path" >"$after" 2>/dev/null || ! cmp -s "$before" "$after"; then
-                merge_why="the release bump $r changes $path beyond the ae version"
-                return 1
-            fi
-        done
+        # Cargo.lock: exactly the transform of `just bump`, a copy of its awk that must stay
+        # byte-identical: the version of the one source-less root `ae` package, and a refusal
+        # of zero or several roots. A source-backed `ae` dependency keeps its version.
+        if ! git cat-file blob "$r^:Cargo.lock" 2>/dev/null | awk -v version="$new" '
+            function flush(    i, name, source, versions, replaced) {
+                if (n == 0) return
+                name = ""
+                source = 0
+                versions = 0
+                for (i = 1; i <= n; i++) {
+                    if (lines[i] == "name = \"ae\"") name = "ae"
+                    if (lines[i] ~ /^source = /) source = 1
+                    if (lines[i] ~ /^version = "/) versions++
+                }
+                if (name == "ae" && !source) {
+                    roots++
+                    if (versions != 1) invalid = 1
+                    if (roots == 1) {
+                        replaced = 0
+                        for (i = 1; i <= n; i++) {
+                            if (!replaced && lines[i] ~ /^version = "/) {
+                                print "version = \"" version "\""
+                                replaced = 1
+                            } else {
+                                print lines[i]
+                            }
+                        }
+                        if (!replaced) invalid = 1
+                    } else {
+                        for (i = 1; i <= n; i++) print lines[i]
+                    }
+                } else {
+                    for (i = 1; i <= n; i++) print lines[i]
+                }
+                delete lines
+                n = 0
+            }
+            /^\[\[package\]\]$/ {
+                flush()
+                lines[++n] = $0
+                next
+            }
+            { lines[++n] = $0 }
+            END {
+                flush()
+                if (roots != 1 || invalid) exit 1
+            }' >"$before" || ! git cat-file blob "$r:Cargo.lock" >"$after" 2>/dev/null || ! cmp -s "$before" "$after"; then
+            merge_why="the release bump $r changes Cargo.lock beyond the version of its one root ae package"
+            return 1
+        fi
+        # fuzz/Cargo.lock: exactly the release's own fuzz-lock check, the ae package's version line.
+        if ! git cat-file blob "$r^:fuzz/Cargo.lock" 2>/dev/null | awk -v version="$new" '
+            /^\[\[package\]\]$/ { ae = 0 }
+            /^name = "ae"$/ { ae = 1 }
+            ae && /^version = / { $0 = "version = \"" version "\""; ae = 0 }
+            { print }' >"$before" || ! git cat-file blob "$r:fuzz/Cargo.lock" >"$after" 2>/dev/null || ! cmp -s "$before" "$after"; then
+            merge_why="the release bump $r changes fuzz/Cargo.lock beyond the ae version"
+            return 1
+        fi
         # README.md and docs/index.md: exactly the release badge line.
         old_badge="[![Release: $old](https://img.shields.io/badge/release-$old-blue.svg)](https://github.com/clemens33/ae/releases)"
         new_badge="[![Release: $new](https://img.shields.io/badge/release-$new-blue.svg)](https://github.com/clemens33/ae/releases)"

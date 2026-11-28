@@ -82,7 +82,7 @@ just rust-stress 'test(=menu::x)' 20 600  # one named filter, repeated, bounded 
 just version          # current AE_VERSION
 just bundles          # both platform bundles + release SHA256SUMS into ./dist
 just test-macos       # the Mac boundary subset (.config/macos-subset); print=yes prints it, runs nothing
-just release-proof    # the hp's whole green receipt over ssh, plus a Mac receipt or just test-macos
+just release-proof    # the hp's whole green receipt (or its merge gate on a whole-green base) over ssh, plus a Mac receipt or just test-macos
 just release          # check → release-proof → rust-deny → CalVer → bundles → smoke → tag → gh release
 just docs             # serve the docs site locally on http://localhost:8000
 just docs-build       # build the static site into ./site
@@ -176,8 +176,8 @@ Every `just` recipe of the Rust lanes and what it is. AGENTS.md carries the shor
 | Recipe | What it is |
 |---|---|
 | `just rust-setup` | bootstrap: toolchain + pinned tools. Idempotent, and CI asserts it |
-| `just test` / `just rust-check` | **the whole gate**: `rust-fmt-check` + `rust-lint` + `rust-fuzz-check` + `rust-test`. The hp runs it for every release ([Release proof](#release-proof)) |
-| `just test-affected [base=<ref>] [print=yes]` | **the merge gate** (M1, one hop): `rust-fmt-check` + `rust-lint` + `rust-fuzz-check`, then every unit test, the `doors`, `floor` and `gate` guard modules and the integration modules the change reaches, through the lane's filtered arm, plus the doctests when a `src/` file changed and `just check` when `install` changed. The whole lane when the selector cannot place the change. A clean committed tree that does not move, no receipt. `print=yes` measures the working tree and prints the selection. It runs no test but may compile the selector, so run it inside a lane claim or at low load (see [The merge gate](#the-merge-gate)) |
+| `just test` / `just rust-check` | **the whole gate**: `rust-fmt-check` + `rust-lint` + `rust-fuzz-check` + `rust-test`. The hp runs it for a release, unless the hp's merge gate on a whole-green base proves the tree ([Release proof](#release-proof)) |
+| `just test-affected [base=<ref>] [print=yes]` | **the merge gate** (M1, one hop): `rust-fmt-check` + `rust-lint` + `rust-fuzz-check`, then every unit test, the `doors`, `floor` and `gate` guard modules and the integration modules the change reaches, through the lane's filtered arm, plus the doctests when a `src/` file changed and `just check` when `install` changed. The whole lane when the selector cannot place the change. A clean committed tree that does not move; a green run writes the merge-gate receipt `merge-<tree hash>`, never the whole receipt. `print=yes` measures the working tree and prints the selection. It runs no test but may compile the selector, so run it inside a lane claim or at low load (see [The merge gate](#the-merge-gate)) |
 | `just pre` | **ADVISORY, NOT the gate**, never cited as it: `rust-fmt-check` + `rust-lint` + the unit tests + the guard tests of `just guards`, through the lane's filtered arm. No doctests, no fuzz compile, no retries; `just test` stays exact |
 | `just guards` | **ADVISORY, NOT the gate**, never cited as it: `rust-fmt-check` + the `doors`, `floor` and `gate` guard modules of `tests/it` + `copilot_spec::the_watchdog_neither_fetches_nor_feeds_copilot`, one justfile variable (`GUARD_FILTER`) that `just pre` reads too. No unit tests, lint, doctests, fuzz compile or retries. On a shared host it takes a lane claim like any multi-file filter |
 | `just lane-lock claim <name> [secs]` / `release <name>` / `cancel-wait <name>` / `status` | the gate lane lock, one gate per machine: the MAIN checkout's `.local/locks/gate` directory (resolved from a linked worktree), whose `owner` line the recipe creates EXCLUSIVELY: that create is the claim, because `mkdir` is not atomic on every host (Ubuntu 26.04's uutils reports success for a directory that exists) and there the hand protocol has no owner proof; the `next` file. Same on-disk protocol as the hand one. A claim with `secs` above 0 takes a ticket in `.local/locks/queue/` and claims first come, first served across every worktree and session; a `next` written outside the queue still outranks it, and `status` lists the queue (see The lane lock). A won claim prints `bind runs to this claim: export AE_LANE_CLAIM=<name>`. `release` refuses any other owner; it never steals or clears a stale lock, it reports one (`status` exit 1 while held). `claim` refuses, taking no lock, when a volume it is about to fill has less than `AE_LANE_MIN_FREE_GIB` free (see The lane lock). `claim` and `release` print the package temperature and throttle count, and a claim cools before it takes a free gate while the package is above `AE_LANE_MAX_TEMP_C` (default 75 °C, at most 10 min; see The lane lock). `cancel-wait <name>` stops a claim that is still waiting, never a holder (see The lane lock) |
@@ -193,7 +193,7 @@ Every `just` recipe of the Rust lanes and what it is. AGENTS.md carries the shor
 | `just rust-stress <filterset> [count=10] [secs=900]` | the BOUNDED repeat run: nextest `--stress-count` over ONE named filterset (a module or a test, never the suite), through the isolated lane. Refuses to start above load1 14 or when load1 cannot be read (status 1), refuses an empty or `all()` filter, a count or bound that is not a plain integer, or a host without `timeout`/`gtimeout` (status 2); threads are the lane's sizing (below), cargo runs at nice 10 under `timeout -k 5 <secs>` (status 124 when the bound ends it) and the lane reaps what it started. It judges the run's own JUnit report, not nextest's exit status alone: status 100 when any iteration failed, status 1 when one did not run or the report is missing (nextest 0.9.143 exits 0 when only the last iteration passed). Never in the gate, CI or mutants. See Stress runs |
 | `just rust-prune` / `rust-prune apply=yes` | THIS checkout's stale `ae` build output: the report is the default and removes nothing, `apply=yes` runs six fixed `cargo clean -p ae` cleans, each proved by a `--dry-run` path check first. Refuses a redirected target dir, a non-root cwd, a linked tree, a process using the checkout or a dry run it cannot prove (a stdout line that is not an absolute path inside its tree, no single valid `Summary`). Own tree only, never during a gate (`docs/development.md`) |
 | `just test-macos` / `test-macos print=yes` | the Mac boundary subset: every unit test, the integration tests `.config/macos-subset` names, and the `gate::macos_subset` guard. A whole green run on a steady, clean Mac checkout writes a subset receipt. `print=yes` lists the filterset and tests. A malformed manifest refuses. [Release proof](#release-proof) |
-| `just release-proof [expect=<head>:<tree>]` | the hp's whole green receipt for this clean HEAD over ssh, plus a matching Mac subset receipt or `just test-macos`. Needs `AE_RELEASE_HP` and `AE_RELEASE_HP_ROOT`. [Release proof](#release-proof) |
+| `just release-proof [expect=<head>:<tree>] [hp=run] [record=<file>]` | the hp's whole green receipt for this clean HEAD over ssh, tried first, or else the hp's merge-gate receipt of this tree on a whole-green base; plus a matching Mac subset receipt or `just test-macos`. It prints one canonical `Release proof:` line and writes it to `record=<file>`. Needs `AE_RELEASE_HP` and `AE_RELEASE_HP_ROOT`. [Release proof](#release-proof) |
 | `just release` | the whole release, locally: check, `release-proof`, rust-deny and an identity recheck before the bump. Pre-flight refuses before any state is written, a missing hp destination included |
 | `just rust-linux` / `rust-linux-26` / `rust-linux-smoke` | ON DEMAND, never reached by `just test`, `just pre` or `just release`: the gate on real Linux, native arm64, in a local container (read-only checkout, `ae-linux-arm64-*` cache volumes, non-root, the mounted source checked against the host's HEAD, tree and dirty count) / the same on Ubuntu 26.04, own `ae-linux26-arm64-*` volumes; `rust-linux-26` (bus `stall`, the default since that arm went green, #267) adds a stalling session bus proved before the build, `rust-linux-26 off` is the validated-host arm / the x86_64 musl release bundle from `./dist` executed in an amd64 container. arm64 only: the x86_64 proof of Ubuntu 26.04 is a human run on x86_64 hardware |
 | `just harness-smoke [control]` | ON-DEMAND live smoke of the adapter rows against the REAL harness binaries and logins (a few short turns per tool); never in the gate, CI or mutants; control = hang shim, no spend |
@@ -204,7 +204,8 @@ Every `just` recipe of the Rust lanes and what it is. AGENTS.md carries the shor
 **The whole test surface is Rust.** `just rust-check` is format, lint, a locked stable
 `cargo check --bins` of every fuzz target, `cargo nextest` over
 the unit tests and the single `tests/it` integration target, and `cargo test --doc` for the
-doctests. `just test` is that same command, the whole gate, and the hp runs it for every release.
+doctests. `just test` is that same command, the whole gate, and the hp runs it for a release unless
+the hp's merge gate on a whole-green base proves the tree.
 A merge runs `just test-affected`, the same checks with only the tests the change reaches (see
 [The merge gate](#the-merge-gate)). `just rust-mutants`
 asks the harder question: whether those tests would ever go red (see Mutation testing below). The `menu` module drives a
@@ -827,8 +828,8 @@ ALL of these hold:
   commit is whole-green with a valid hp whole receipt of its own (the strict (A) grammar; its tree and
   HEAD; `lock_hash` and `toolchain_pin` from that commit's own `Cargo.lock` and
   `rust-toolchain.toml`; `rustc` and `nextest` equal to the merge-gate receipt's; the same hp; at most
-  24 h old). A canonical release bump is also whole-green when its parent is, and it inherits that
-  receipt's age; its own CHANGELOG.md marker must then be absent or the (A) line naming its parent's
+  24 h old). A canonical release bump is also whole-green when its parent holds a valid hp whole receipt of its
+  own, as above, and it inherits that receipt's age (never a receipt its parent inherited); its own CHANGELOG.md marker must then be absent or the (A) line naming its parent's
   tree. A newer whole-green commit refuses with `run the merge gate with base=<it>`. An `error`
   status, or a receipt reported present that the hp then does not hand over, refuses (B); a receipt
   handed over but invalid is skipped;
@@ -839,8 +840,10 @@ ALL of these hold:
 A canonical bump has one parent and the subject `chore(release): v<YYYY.M.N>` (four-digit year,
 month 1 to 12 and sequence above 0, without padding). It changes exactly the six version paths, each a
 regular `100644` file. `Cargo.toml`, `Cargo.lock`, `fuzz/Cargo.lock`, `README.md` and
-`docs/index.md` equal, byte for byte, the bump's own transform of the parent's file (the `[package]`
-version, the `name = "ae"` lock entries and the one release badge line). `CHANGELOG.md` opens with
+`docs/index.md` equal, byte for byte, the transform of the parent's file that `just bump` and the
+release apply: the first `version` line of `Cargo.toml`, the one source-less root `ae` package of
+`Cargo.lock` (a source-backed `ae` dependency keeps its version), the `ae` entry of
+`fuzz/Cargo.lock` and the one release badge line. `CHANGELOG.md` opens with
 the `## [v<new>] - <date>` entry, and its proof marker is the line right below that heading. A legacy
 bump without a marker counts as whole.
 
@@ -1245,7 +1248,7 @@ recovered with `just bump-recover`.
 
 1. Pre-flight: clean working tree; on `main`; `gh` authenticated **and** `repos/<owner>/<repo>` reporting `permissions.push=true`; the musl cross compiler present; a usable `AE_RELEASE_HP` and `AE_RELEASE_HP_ROOT`; fetch tags, pull rebase.
 2. `just check` (shellcheck + shfmt).
-3. `just release-proof hp=run` proves the hp whole suite over ssh and the Mac boundary subset for this commit. It starts the hp run if its receipt is missing. The Mac reuses a matching receipt or runs `just test-macos`. fmt-check, lint, fuzz-check and the doctests run again after the bump. [Release proof](#release-proof)
+3. `just release-proof hp=run` proves the hp whole suite over ssh, or else the hp merge gate on a whole-green base, and the Mac boundary subset for this commit. It starts the hp run if neither hp proof holds. Its one `Release proof:` line goes into the new CHANGELOG.md entry and the notes. The Mac reuses a matching receipt or runs `just test-macos`. fmt-check, lint, fuzz-check and the doctests run again after the bump. [Release proof](#release-proof)
 4. `just rust-deny` audits advisories, licenses, bans and sources (`cargo deny --locked check`). The advisory DB needs network; an offline release refuses here, before the bump. The identity recheck follows: the checkout must still be clean on the proved HEAD and tree.
 5. `just bump` updates the version — `Cargo.toml` and `Cargo.lock`, which since slice Z3 are the only files that hold one — and rewrites the README and docs/index release badges. It refuses to proceed if the pre-release badge or the obsolete checkout-install prose is still standing in either file; a real build-from-source section is not what it is looking for.
 6. `just bundles` builds both halves into `dist/` and proves them; a bounded smoke (`--version` and `doctor`, 10 s each) of the native binary follows.
