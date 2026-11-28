@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.11.135] - 2026-11-28
+- Split app/draw.rs by screen into draw/ child modules
+- Split meta.rs into parse, seat_target and store children
+- Refuse builds on a MacBook only when its main checkout opts in with a marker file
+- Make the format-version guard, the alert-meaning table and three determinism checks able to fail
+- Pin the row handling of every count-backed tmux format reader
+- Read every count-backed tmux row through one Fields reader
+
 ## [v2026.11.134] - 2026-11-28
 - Use a neutral session name and path in the doc examples
 - Pin every Key invariants owner reference to a declared item
