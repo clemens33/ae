@@ -357,6 +357,83 @@ fn the_merge_receipt_must_name_both_commit_and_tree() {
 }
 
 #[test]
+fn the_merge_receipt_must_match_the_candidate_build_facts_host_and_clock() {
+    let fixture = FastFixture::new("mfacts");
+    let (head, tree) = fixture.change("candidate");
+    let body = fixture.matching(&head, &tree);
+    fixture.accepted(&fixture.base_head);
+    for (key, value) in [
+        ("lock_hash", &"a".repeat(64)[..]),
+        ("toolchain_pin", &"b".repeat(64)[..]),
+        ("host", "another-hp"),
+    ] {
+        fixture.put_affected(&tree, &replace_field(&body, key, value));
+        fixture.refused(key);
+    }
+    for (key, value) in [
+        ("rustc", "rustc 0.0.0 (wrong)"),
+        ("nextest", "cargo-nextest 0.0.0"),
+    ] {
+        // Keep the two hp receipts mutually consistent. Only the checks
+        // against this checkout's compiler and pin can reject these cases.
+        fixture.put_whole(
+            &fixture.base_tree,
+            &replace_field(fixture.base_whole(), key, value),
+        );
+        fixture.put_affected(&tree, &replace_field(&body, key, value));
+        fixture.refused(key);
+    }
+    fixture.put_whole(&fixture.base_tree, fixture.base_whole());
+    let stamp = body
+        .lines()
+        .find_map(|line| line.strip_prefix("time="))
+        .and_then(stamp_secs)
+        .expect("merge receipt time");
+    for offset in [240, -MAX_AGE_SECS + 60] {
+        fixture.put_affected(
+            &tree,
+            &replace_field(&body, "time", &secs_to_stamp(stamp + offset)),
+        );
+        fixture.accepted(&fixture.base_head);
+    }
+    for (case, offset) in [
+        ("future skew", 360),
+        ("stale merge receipt", -MAX_AGE_SECS - 60),
+    ] {
+        fixture.put_affected(
+            &tree,
+            &replace_field(&body, "time", &secs_to_stamp(stamp + offset)),
+        );
+        fixture.refused(case);
+    }
+}
+
+#[test]
+fn first_parent_bound_allows_63_commits_and_refuses_64() {
+    let fixture = FastFixture::new("bound");
+    fixture.change("one real change");
+    for _ in 1..63 {
+        fixture.git(&["commit", "-qm", "ordinary empty commit", "--allow-empty"]);
+    }
+    let count = format!("{}..HEAD", fixture.base_head);
+    assert_eq!(
+        fixture.git(&["rev-list", "--first-parent", "--count", &count]),
+        "63"
+    );
+    let (head, tree) = fixture.proof.old.tree_head();
+    fixture.matching(&head, &tree);
+    fixture.accepted(&fixture.base_head);
+    fixture.git(&["commit", "-qm", "64th ordinary commit", "--allow-empty"]);
+    assert_eq!(
+        fixture.git(&["rev-list", "--first-parent", "--count", &count]),
+        "64"
+    );
+    let (head, tree) = fixture.proof.old.tree_head();
+    fixture.matching(&head, &tree);
+    fixture.refused("the base is 64 first-parent commits away");
+}
+
+#[test]
 fn a_merge_on_the_first_parent_path_refuses_fast_proof() {
     let fixture = FastFixture::new("merge");
     let (head, tree) = fixture.change("candidate");
