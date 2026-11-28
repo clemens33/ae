@@ -580,8 +580,10 @@ by default) and runs, in this order:
 
 The checkout must be clean (untracked files count), and HEAD and its tree must stay the same from
 the start to the end. Otherwise, and when git cannot say, the recipe prints one
-`test-affected: refused: <why>` line and exits 1. It never writes a gate receipt: only a whole
-`just test` vouches for a tree.
+`test-affected: refused: <why>` line and exits 1. A green run writes a merge-gate receipt, never the
+whole gate receipt: only a whole `just test` vouches for a tree as a whole (see
+[The gate receipt](#the-gate-receipt)). A release may stand on the merge-gate receipt of its exact
+tree when its base is whole-green ([Release proof](#release-proof), proof B).
 
 The recipe needs bash 4.4 or newer. Under an older bash, such as the macOS stock `/bin/bash` 3.2,
 its first command prints `test-affected: refused: needs bash 4.4 or newer, found <version>` and
@@ -627,7 +629,9 @@ A slice that touched the justfile, `fuzz/`, `.config/macos-subset` or a `tests/i
 runs `just guards`, under a lane claim on a shared host, before its first whole-lane gate, so a
 missing registration fails in minutes.
 
-**The M1 gaps.** The human accepted three, with the release's whole hp run as the backstop:
+**The M1 gaps.** The human accepted three, with the release's whole hp run as the backstop. A
+release under the merge-gate proof (owner decision D37) has no such backstop for the change since
+its whole-green base, and its CHANGELOG.md entry names the gap instead:
 
 - a test that reaches a changed module only through another module (A → B → C);
 - a test that drives only the binary: most integration tests run `ae` as a process and name no
@@ -729,6 +733,22 @@ tmux version, `subset_hash` (SHA-256 of `.config/macos-subset`), toolchain pin h
 Print-only, partial, failed and dirty runs leave existing receipts alone. The hp requires the separate
 whole-suite receipt.
 
+A green `just test-affected` writes the merge-gate receipt `.local/gate-receipts/merge-<tree>` in the
+main checkout, under the whole receipt's conditions: the run started on a clean committed tree, every
+step ended green, and right before the publish HEAD and the tree are the same and still clean. A
+`print=yes`, red or refused run, and a run whose selection named no merge-base, write none and leave an
+existing one alone; a problem is one `gate-receipt: not written: <why>` line and the gate keeps its
+exit status. The file holds fifteen `key=value` lines in this order, printable ASCII, one LF each, at
+most 8192 bytes: `kind=merge-gate version=1 tree head base base_tree verdict selected not_selected
+lock_hash toolchain_pin rustc nextest host time`. `base` is the merge-base commit the selection
+measured from (not the ref name) and `base_tree` its tree. `verdict` is `subset` or `whole`. A subset
+records the selector's counts (`selected` plus `not_selected` at most 999999999); a whole verdict
+records `selected=all` and `not_selected=0`. The rest are the whole receipt's facts. The strict reader
+refuses any other shape: a missing, duplicate or reordered key, an unknown version, a CR, NUL or
+non-ASCII byte, an overlong file and counts out of bounds. It is the same bounded shell reader as for
+the whole receipt and gets no cargo-fuzz target (lead ruling). `tests/it/gate/receipt_spec/relfast_spec.rs`
+pins the writer and the reader.
+
 ### Release proof
 
 The human ruled the split on 2026-11-12: during a merge only the relevant tests run, and during a
@@ -736,6 +756,13 @@ release the full suite runs only on the hp and the relevant macOS boundary subse
 (docs/history.md §10, "Release tests on two machines"). `just release` therefore never runs the whole suite on the Mac. It calls
 `just release-proof expect=<head>:<tree> hp=run` with the clean pre-bump identity, after `just check`
 and before `just rust-deny`.
+
+The hp proves the tree in one of two ways, tried in this order (owner decision D37):
+
+- **(A) the whole receipt** of this exact tree, as described below. An (A) receipt that exists but
+  fails a check refuses, and never falls back to (B).
+- **(B) the merge-gate proof**, only when the hp positively has no whole receipt for this tree: the
+  hp's merge-gate receipt of this exact tree, measured from the newest whole-green ancestor.
 
 **The hp half.** Run a whole green `just test` on the hp at exactly the commit you will release. It
 writes `.local/gate-receipts/<tree hash>` in the hp's main checkout. `release-proof` reads that receipt
@@ -780,6 +807,60 @@ that run is left. An interrupt reaches the Mac subset exactly as it does without
 `just release` refuses before the bump. The Mac lane lock
 stays with the caller of `just release`: the release itself claims none.
 `tests/it/gate/receipt_spec/parallel_spec.rs` is the frozen acceptance for this path.
+
+**The merge-gate proof (B).** When the hp answered the (A) query (not a timeout and not exit 255) but
+handed over no receipt, `release-proof` asks the hp once more, with one fixed POSIX `sh` program on
+stdin (`/bin/sh -s -- <root> <name>...`, bounded like the (A) query). The program answers the hp's
+host name, then `absent`, `present` or `error` for each name: the whole receipt of this tree, its
+`merge-<tree>` receipt and the whole receipts of the first-parent commits `HEAD^` to `HEAD~64`. Every
+receipt it reports present is then fetched exactly like the (A) receipt. (B) is accepted only when
+ALL of these hold:
+
+- the whole receipt of this tree is `absent`, and the merge-gate receipt is `present` and parses
+  strictly;
+- the merge-gate receipt names this clean HEAD and tree; its `lock_hash`, `toolchain_pin` and `rustc`
+  equal this Mac's, its `nextest` token equals `NEXTEST_VERSION`, its `host` is the hp that answered
+  and not this Mac, and it is at most 24 h old and at most 300 s in the future;
+- its `base` is on the first-parent path `HEAD^` to `HEAD~63`, with the tree `base_tree`, and no merge
+  commit lies between it and HEAD;
+- W, the newest whole-green commit on that path from `HEAD^` down to `base`, is exactly `base`. A
+  commit is whole-green with a valid hp whole receipt of its own (the strict (A) grammar; its tree and
+  HEAD; `lock_hash` and `toolchain_pin` from that commit's own `Cargo.lock` and
+  `rust-toolchain.toml`; `rustc` and `nextest` equal to the merge-gate receipt's; the same hp; at most
+  24 h old). A canonical release bump is also whole-green when its parent is, and it inherits that
+  receipt's age; its own CHANGELOG.md marker must then be absent or the (A) line naming its parent's
+  tree. A newer whole-green commit refuses with `run the merge gate with base=<it>`. An `error`
+  status, or a receipt reported present that the hp then does not hand over, refuses (B); a receipt
+  handed over but invalid is skipped;
+- between W and HEAD lies at most one commit whose subject starts `chore(release)`, and that one is a
+  canonical bump whose own CHANGELOG.md entry carries no merge-gate line. One merge-gate release
+  therefore spends its base: the next release needs a new whole receipt.
+
+A canonical bump has one parent and the subject `chore(release): v<YYYY.M.N>` (four-digit year,
+month 1 to 12 and sequence above 0, without padding). It changes exactly the six version paths, each a
+regular `100644` file. `Cargo.toml`, `Cargo.lock`, `fuzz/Cargo.lock`, `README.md` and
+`docs/index.md` equal, byte for byte, the bump's own transform of the parent's file (the `[package]`
+version, the `name = "ae"` lock entries and the one release badge line). `CHANGELOG.md` opens with
+the `## [v<new>] - <date>` entry, and its proof marker is the line right below that heading. A legacy
+bump without a marker counts as whole.
+
+Without (B), the proof goes on as before: with `hp=run` it starts the hp whole run, else it refuses.
+The refusal reason of (B) is printed first as one `release-proof: no merge-gate proof: <why>` line.
+
+**The proof line.** Every proof prints one canonical line, prefixed `release-proof: `:
+
+- `Release proof: hp whole receipt of <tree>` for (A), also after the parallel hp leg;
+- `Release proof: hp merge gate on base <W>, whole receipt age <s>s, not selected: <N> of <M>` for
+  (B); a whole merge-gate verdict prints `not selected: 0 of all`, and a base receipt dated up to
+  300 s in the future prints age `0s`;
+- `Release proof: DEVIATION, whole suite on this Mac (AE_RELEASE_HP=local)` for the human-only
+  override.
+
+`release-proof record=<file>` also writes that line to the file. `just release` passes a temporary
+file, so the progress of the proof stays live on stdout. It checks the line before `just rust-deny`,
+writes it right below the one `## [v<version>] - ` heading of the new CHANGELOG.md entry after
+git-cliff, and opens the release notes with it. The guard above reads a bump's marker from that
+bump commit's own CHANGELOG.md, so a later git-cliff run cannot erase it.
 
 **The Mac half.** `release-proof` reuses the local subset receipt when it parses strictly, is at most
 24 h old, and matches the current HEAD, tree, host, Darwin, architecture, tmux version, subset hash

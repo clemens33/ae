@@ -765,7 +765,11 @@ BASH_FLOOR := '''
 # integration tests the subset leaves out (the M1 gap). A change it cannot place runs the whole
 # lane, and so does any failure of the producer or the selector. The checkout must be clean, and
 # HEAD and its tree must not move from the start to the end, or the recipe refuses. It never
-# writes a gate receipt: only a whole `just test` vouches for a tree. `base=<ref>` (default main)
+# writes the whole gate receipt: only a whole `just test` vouches for a tree. A green gate ends
+# by writing the MERGE-GATE RECEIPT `<main checkout>/.local/gate-receipts/merge-<tree>`, which
+# names HEAD, its tree, the merge-base it measured from, the verdict and the counts; `just
+# release-proof` reads the hp's copy for proof (B) (docs/development.md "Release proof"). Like the
+# whole receipt it is a report and never a failure. `base=<ref>` (default main)
 # measures the change from the merge-base with that ref. `print=yes` measures the working tree
 # instead, dirt included, and prints the selector's answer with every reason. It runs no test but
 # may compile the selector, so run it inside a lane claim or at low load.
@@ -778,7 +782,9 @@ test-affected *args: _build-host
     {{ NEST }}
     {{ DETACHED }}
     {{ SIZING }}
+    {{ RECEIPT }}
     base=main
+    measured_base=""
     print=no
     for arg in "$@"; do
         case "$arg" in
@@ -841,6 +847,7 @@ test-affected *args: _build-host
         local -A seen=()
         records=0
         merge_base="$(git merge-base HEAD "$base" 2>/dev/null)" || { why="git finds no merge-base of HEAD and $base"; return 1; }
+        measured_base="$merge_base"
         head="$(git rev-parse HEAD 2>/dev/null)" || { why="git cannot name HEAD"; return 1; }
         if [[ "$mode" == gate ]]; then
             git diff -z --no-color --no-ext-diff --name-status -M "$merge_base" HEAD >"$scratch/diff" 2>/dev/null &&
@@ -1009,6 +1016,54 @@ test-affected *args: _build-host
         nest just check
     fi
     steady "while the tests ran"
+
+    # THE MERGE-GATE RECEIPT, written under the conditions of the whole receipt: the run started
+    # on a clean committed tree (refused above otherwise), every step ended green (set -e), and
+    # HEAD and the tree are the same and still clean at the end (`steady` above) and once more
+    # right before the publish. A run whose producer never named a merge-base writes none. The
+    # file is built in the same directory, read back by the strict reader, then moved into place.
+    # Whatever goes wrong is one `gate-receipt: not written:` line, and the gate stays green.
+    merge_receipt_write() {
+        local common root dir file tmp head tree base_tree key out
+        read -r head tree <<<"$start"
+        if [[ -z "$measured_base" ]]; then receipt_why="the selection named no merge-base"; return 1; fi
+        base_tree="$(git rev-parse --verify -q "$measured_base^{tree}" 2>/dev/null)" || { receipt_why="git cannot name the tree of the merge-base $measured_base"; return 1; }
+        common="$(git rev-parse --git-common-dir 2>/dev/null)" && root="$(receipt_root "$common")" || { receipt_why="not inside a git checkout"; return 1; }
+        dir="$root/.local/gate-receipts"
+        file="$dir/merge-$tree"
+        if [[ -L "$root/.local" || -L "$dir" || -L "$file" ]] || [[ -e "$file" && ! -f "$file" ]]; then
+            receipt_why="$file or a directory above it is not a plain file or directory"
+            return 1
+        fi
+        if ! mkdir -p "$dir" 2>/dev/null || ! tmp="$(mktemp "$dir/.tmp.merge.XXXXXX" 2>/dev/null)"; then
+            receipt_why="$dir is not a writable directory"
+            return 1
+        fi
+        out="kind=merge-gate"$'\n'"version=1"$'\n'"tree=$tree"$'\n'"head=$head"$'\n'
+        out+="base=$measured_base"$'\n'"base_tree=$base_tree"$'\n'"verdict=$verdict"$'\n'
+        if [[ "$verdict" == whole ]]; then
+            out+="selected=all"$'\n'"not_selected=0"$'\n'
+        else
+            out+="selected=$((total - not_selected))"$'\n'"not_selected=$not_selected"$'\n'
+        fi
+        for key in lock_hash toolchain_pin rustc nextest host time; do
+            receipt_fact "$key" || { rm -f "$tmp"; return 1; }
+            out+="$key=$fact"$'\n'
+        done
+        if ! printf '%s' "$out" >"$tmp" || ! merge_receipt_parse "$tmp"; then
+            rm -f "$tmp"
+            receipt_why="the receipt did not read back: ${receipt_why:-it could not be written}"
+            return 1
+        fi
+        if ! identity || [[ "$now" != "$start" ]]; then
+            rm -f "$tmp"
+            receipt_why="${why:-HEAD or its tree moved} before the publish"
+            return 1
+        fi
+        mv "$tmp" "$file" || { rm -f "$tmp"; receipt_why="$file could not be published"; return 1; }
+        receipt_note "wrote $file"
+    }
+    merge_receipt_write || receipt_note "not written: $receipt_why"
     echo "test-affected: green ($verdict)" >&2
 
 # ── Lane lock ────────────────────────────────────────────────────────
@@ -2867,11 +2922,22 @@ release:
     # receipt over ssh and checks for a fresh local subset receipt. With hp=run and no hp receipt
     # yet, it starts the hp whole run and runs the subset beside it if needed. It never falls
     # back to the whole suite here (docs/development.md, "Release proof"). The identity it
-    # proves is snapshotted now, after the rebase, and named to it.
+    # proves is snapshotted now, after the rebase, and named to it. Without an hp whole receipt,
+    # the hp's merge gate on a whole-green base may prove it instead (proof B). The proof hands its
+    # one canonical `Release proof:` line over in a file, so its progress stays live on stdout;
+    # the line is checked here, before anything is written, and goes into the new CHANGELOG.md
+    # entry and the release notes below.
     proof_identity || proof_refuse "$proof_why"
     proof_head="$id_head"
     proof_tree="$id_tree"
-    nest just release-proof "expect=$proof_head:$proof_tree" hp=run
+    proof_record="$(mktemp)"
+    proof_status=0
+    nest just release-proof "expect=$proof_head:$proof_tree" hp=run "record=$proof_record" || proof_status=$?
+    proof_line=""
+    IFS= read -r proof_line <"$proof_record" || proof_line=""
+    rm -f "$proof_record"
+    ((proof_status == 0)) || exit "$proof_status"
+    proof_line_kind "$proof_line" || proof_refuse "release-proof handed over no canonical proof line: '$proof_line'"
 
     # Gate 3: Supply chain on every release; advisory DB needs network, so offline refuses before the version is written.
     nest just rust-deny
@@ -3016,6 +3082,21 @@ release:
     nest just _cliff-run --tag "$TAG" -o CHANGELOG.md
     nest_capture RELEASE_BODY just _cliff-run --tag "$TAG" --unreleased --strip header
     RELEASE_BODY="${RELEASE_BODY:-Release $TAG}"
+    # THE PROOF LINE: right below the one `## [$TAG] - ` heading, which must be the file's first
+    # entry heading. `release-proof` (B) reads a bump's marker exactly there, from the bump commit's
+    # own CHANGELOG.md, so the next full regeneration cannot erase it. The notes open with it too.
+    cp -p CHANGELOG.md "CHANGELOG.md.proof.$$"
+    if ! awk -v heading="## [$TAG] - " -v line="$proof_line" '
+        /^## \[/ { entries++; if (entries == 1 && index($0, heading) != 1) bad = 1 }
+        index($0, heading) == 1 { found++; print; print line; next }
+        { print }
+        END { if (found != 1 || bad) exit 3 }' CHANGELOG.md >"CHANGELOG.md.proof.$$"; then
+        rm -f "CHANGELOG.md.proof.$$"
+        echo "Error: CHANGELOG.md does not open with exactly one ## [$TAG] entry for the release proof line" >&2
+        exit 1
+    fi
+    mv "CHANGELOG.md.proof.$$" CHANGELOG.md
+    RELEASE_BODY="$proof_line"$'\n\n'"$RELEASE_BODY"
 
     # THE BUMP PROOF. The release proof is evidence about the PRE-BUMP tree, so the
     # release must show the bump left it alone: every tracked path that differs from
@@ -3111,7 +3192,14 @@ release:
 # 2. This Mac proves the boundary subset with a fresh matching local Mac receipt or runs
 #    `just test-macos`.
 #
-# With `hp=run` (the release passes it) and no receipt for the tree on the hp, the two halves run
+# (B) When the hp has no whole receipt for this tree, the MERGE-GATE PROOF (`MERGE_PROOF`) may
+# stand in for it: the hp's merge-gate receipt for exactly this tree, measured from the newest
+# whole-green ancestor, whose whole receipt is at most 24 h old, with at most one canonical release
+# bump in between. It prints one `Release proof: hp merge gate on base <W>, whole receipt age <s>s,
+# not selected: <N> of <M>` line. Proof (A), the whole receipt, is always tried first, and an
+# extant whole receipt that fails its checks still refuses.
+#
+# With `hp=run` (the release passes it) and neither proof, the two halves run
 # at the same time when needed: HP_LEG's hp_parallel starts the hp whole run, checks the local
 # receipt and runs the subset on a miss. Then this recipe checks the hp receipt as above.
 #
@@ -3120,8 +3208,12 @@ release:
 # back to the whole suite on the Mac. AE_RELEASE_HP=local is the HUMAN-ONLY override for a
 # release without the hp: a DEVIATION line, then a fresh local receipt of this tree vouches, or
 # the whole `just test` runs here. Agents never set it.
+#
+# Every proof ends with one canonical `Release proof: …` line (`proof_line_kind`); `record=<file>`
+# also writes it to that file, which `just release` reads into the new CHANGELOG.md entry and the
+# release notes. The progress lines stay on stdout as they happen.
 
-# Prove the hp whole suite plus the Mac subset for this clean commit (AE_RELEASE_HP, AE_RELEASE_HP_ROOT)
+# Prove the hp whole suite (or its merge gate) plus the Mac subset for this clean commit (AE_RELEASE_HP, AE_RELEASE_HP_ROOT)
 release-proof *args: _build-host
     #!/usr/bin/env bash
     set -euo pipefail
@@ -3129,13 +3221,17 @@ release-proof *args: _build-host
     {{ RECEIPT }}
     {{ PROOF }}
     {{ MAC_RECEIPT }}
+    {{ MERGE_PROOF }}
+    proof_nextest_pin="{{ NEXTEST_VERSION }}"
     expect=""
     hp_run=no
+    record=""
     for arg in "$@"; do
         case "$arg" in
             expect=*) expect="${arg#expect=}" ;;
             hp=run) hp_run=yes ;;
-            *) proof_refuse "unknown argument '$arg' (usage: just release-proof [expect=<head>:<tree>] [hp=run])" ;;
+            record=?*) record="${arg#record=}" ;;
+            *) proof_refuse "unknown argument '$arg' (usage: just release-proof [expect=<head>:<tree>] [hp=run] [record=<file>])" ;;
         esac
     done
     proof_destination || proof_refuse "$proof_why"
@@ -3157,6 +3253,9 @@ release-proof *args: _build-host
             nest just test || proof_refuse "the whole gate failed on this Mac"
         fi
         proof_same "$head" "$tree" || proof_refuse "$proof_why while the whole Mac gate ran"
+        proof_line="Release proof: DEVIATION, whole suite on this Mac (AE_RELEASE_HP=local)"
+        echo "release-proof: $proof_line"
+        proof_record_write
         echo "release-proof: ok: DEVIATION, the whole suite ran on this Mac for HEAD $head"
         exit 0
     fi
@@ -3175,7 +3274,22 @@ release-proof *args: _build-host
     hp_query
     parallel=no
     mac_reused=no
+    proof=whole
     if ((status != 0)); then
+        # No whole receipt could be read: proof (B), when the hp positively has none and its
+        # merge gate vouches for this tree. Anything else goes on as without (B).
+        query_status=$status
+        if [[ "$query_status" != 124 && "$query_status" != 255 ]]; then
+            echo "release-proof: the hp handed over no whole receipt for tree $tree: trying its merge-gate receipt"
+            if merge_proof; then
+                proof=merge
+            else
+                echo "release-proof: no merge-gate proof: $merge_why"
+            fi
+        fi
+        status=$query_status
+    fi
+    if [[ "$proof" == whole ]] && ((status != 0)); then
         # With hp=run (the release passes it), a receipt the hp provably does not have yet is
         # made now: hp_parallel starts the hp whole run before proving the Mac subset.
         # A timeout or an unreachable hp still refuses, and so does anything the missing-only
@@ -3200,38 +3314,50 @@ release-proof *args: _build-host
             proof_refuse "the hp leg ended green, but its receipt for tree $tree cannot be read (exit $status)"
         fi
     fi
-    hp_host="$(head -n 1 "$reply_dir/reply")"
-    tail -n +2 "$reply_dir/reply" >"$reply_dir/receipt"
-    host_re='^[A-Za-z0-9][A-Za-z0-9.-]*$'
-    [[ "$hp_host" =~ $host_re ]] || proof_refuse "the hp answered no plain host name on its first line"
-    size="$(wc -c <"$reply_dir/receipt" | tr -d ' ')"
-    ((size <= 8192)) || proof_refuse "the hp receipt is larger than 8192 bytes"
-    receipt_parse "$reply_dir/receipt" || proof_refuse "the hp receipt is $receipt_why"
-    [[ "$r_tree" == "$tree" ]] || proof_refuse "the hp receipt names tree $r_tree, not $tree"
-    [[ "$r_head" == "$head" ]] || proof_refuse "the hp receipt names HEAD $r_head, not $head"
-    for key in lock_hash toolchain_pin rustc; do
-        receipt_fact "$key" || proof_refuse "this Mac cannot read its $key: $receipt_why"
-        name="r_$key"
-        [[ "${!name}" == "$fact" ]] || proof_refuse "$key differs (hp: ${!name}; this Mac: $fact)"
-    done
-    hp_nextest="${r_nextest#cargo-nextest }"
-    if [[ "$hp_nextest" == "$r_nextest" || "${hp_nextest%% *}" != "{{ NEXTEST_VERSION }}" ]]; then
-        proof_refuse "the hp ran $r_nextest, not the pinned cargo-nextest {{ NEXTEST_VERSION }}"
+    if [[ "$proof" == whole ]]; then
+        hp_host="$(head -n 1 "$reply_dir/reply")"
+        tail -n +2 "$reply_dir/reply" >"$reply_dir/receipt"
+        host_re='^[A-Za-z0-9][A-Za-z0-9.-]*$'
+        [[ "$hp_host" =~ $host_re ]] || proof_refuse "the hp answered no plain host name on its first line"
+        size="$(wc -c <"$reply_dir/receipt" | tr -d ' ')"
+        ((size <= 8192)) || proof_refuse "the hp receipt is larger than 8192 bytes"
+        receipt_parse "$reply_dir/receipt" || proof_refuse "the hp receipt is $receipt_why"
+        [[ "$r_tree" == "$tree" ]] || proof_refuse "the hp receipt names tree $r_tree, not $tree"
+        [[ "$r_head" == "$head" ]] || proof_refuse "the hp receipt names HEAD $r_head, not $head"
+        for key in lock_hash toolchain_pin rustc; do
+            receipt_fact "$key" || proof_refuse "this Mac cannot read its $key: $receipt_why"
+            name="r_$key"
+            [[ "${!name}" == "$fact" ]] || proof_refuse "$key differs (hp: ${!name}; this Mac: $fact)"
+        done
+        hp_nextest="${r_nextest#cargo-nextest }"
+        if [[ "$hp_nextest" == "$r_nextest" || "${hp_nextest%% *}" != "{{ NEXTEST_VERSION }}" ]]; then
+            proof_refuse "the hp ran $r_nextest, not the pinned cargo-nextest {{ NEXTEST_VERSION }}"
+        fi
+        [[ "$r_host" == "$hp_host" ]] || proof_refuse "the receipt was written on $r_host, but the hp answered as $hp_host"
+        receipt_fact host || proof_refuse "this Mac cannot read its host name: $receipt_why"
+        [[ "$r_host" != "$fact" ]] || proof_refuse "the receipt was written on this Mac ($fact), not on the hp"
+        age=$(($(date -u +%s) - $(receipt_epoch "$r_time")))
+        ((age >= -300)) || proof_refuse "the hp receipt is dated $((-age)) s in the future, beyond the 300 s of clock skew allowed"
+        ((age <= 86400)) || proof_refuse "the hp receipt is stale: $((age / 3600)) h old, the limit is 24 h"
+        proof_same "$head" "$tree" || proof_refuse "$proof_why while the hp was asked"
+        echo "release-proof: the hp ($r_host) ran the whole suite green on this tree $((age / 60)) min ago"
+        proof_line="Release proof: hp whole receipt of $tree"
+    else
+        proof_same "$head" "$tree" || proof_refuse "$proof_why while the hp was asked"
+        echo "release-proof: the hp ($merge_host) ran the merge gate on this tree $((merge_gate_age / 60)) min ago, measured from $merge_base_commit"
     fi
-    [[ "$r_host" == "$hp_host" ]] || proof_refuse "the receipt was written on $r_host, but the hp answered as $hp_host"
-    receipt_fact host || proof_refuse "this Mac cannot read its host name: $receipt_why"
-    [[ "$r_host" != "$fact" ]] || proof_refuse "the receipt was written on this Mac ($fact), not on the hp"
-    age=$(($(date -u +%s) - $(receipt_epoch "$r_time")))
-    ((age >= -300)) || proof_refuse "the hp receipt is dated $((-age)) s in the future, beyond the 300 s of clock skew allowed"
-    ((age <= 86400)) || proof_refuse "the hp receipt is stale: $((age / 3600)) h old, the limit is 24 h"
-    proof_same "$head" "$tree" || proof_refuse "$proof_why while the hp was asked"
-    echo "release-proof: the hp ($r_host) ran the whole suite green on this tree $((age / 60)) min ago"
+    echo "release-proof: $proof_line"
     if [[ "$parallel" == no ]] && ! mac_receipt_reuse; then
         echo "release-proof: running the Mac boundary subset, just test-macos"
         nest just test-macos || proof_refuse "the Mac boundary subset failed"
         proof_same "$head" "$tree" || proof_refuse "$proof_why while the Mac subset ran"
     fi
-    if [[ "$mac_reused" == yes ]]; then
+    proof_record_write
+    if [[ "$proof" == merge && "$mac_reused" == yes ]]; then
+        echo "release-proof: ok: the hp merge gate on a whole-green base and the Mac receipt prove this tree, on HEAD $head"
+    elif [[ "$proof" == merge ]]; then
+        echo "release-proof: ok: the hp merge gate on a whole-green base and this Mac the boundary subset, on HEAD $head"
+    elif [[ "$mac_reused" == yes ]]; then
         echo "release-proof: ok: the hp ran the whole suite and the Mac receipt proves the boundary subset, on HEAD $head"
     elif [[ "$parallel" == yes ]]; then
         echo "release-proof: ok: the hp ran the whole suite and this Mac the boundary subset at the same time, on HEAD $head"
@@ -3997,6 +4123,8 @@ LEDGER := '''
 RECEIPT := '''
     receipt_keys=(version tree head lock_hash toolchain_pin rustc nextest tmux harness inventory inventory_count scratch host time)
     receipt_harnesses=(claude codex gemini agy grok muse opencode)
+    # The merge-gate receipt (`test-affected`, read by `release-proof`): fifteen keys in this order.
+    merge_receipt_keys=(kind version tree head base base_tree verdict selected not_selected lock_hash toolchain_pin rustc nextest host time)
     receipt_note() { echo "gate-receipt: $*" >&2; }
     # printable ASCII with no edge blanks: what the strict reader accepts
     receipt_clean() { LC_ALL=C tr -cd '[:print:]' | sed -e 's/^ *//' -e 's/ *$//'; }
@@ -4116,9 +4244,12 @@ RECEIPT := '''
     receipt_value_ok() {
         local key="$1" value="$2" re i name part rest
         case "$key" in
-            kind) [[ "$value" == macos-subset ]] ;;
+            kind) [[ "$value" == "${receipt_kind:-macos-subset}" ]] ;;
             version) [[ "$value" == 1 ]] ;;
-            tree | head) re='^[0-9a-f]{40}$'; [[ "$value" =~ $re ]] ;;
+            verdict) [[ "$value" == subset || "$value" == whole ]] ;;
+            selected) re='^(all|0|[1-9][0-9]{0,8})$'; [[ "$value" =~ $re ]] ;;
+            not_selected) re='^(0|[1-9][0-9]{0,8})$'; [[ "$value" =~ $re ]] ;;
+            tree | head | base | base_tree) re='^[0-9a-f]{40}$'; [[ "$value" =~ $re ]] ;;
             lock_hash | toolchain_pin | inventory | subset_hash) re='^[0-9a-f]{64}$'; [[ "$value" =~ $re ]] ;;
             inventory_count) re='^(0|[1-9][0-9]{0,17})$'; [[ "$value" =~ $re ]] ;;
             time) [[ -n "$(receipt_epoch "$value")" ]] ;;
@@ -4187,6 +4318,37 @@ RECEIPT := '''
             name="r_$key"
             if [[ "$fact" != "${!name}" ]]; then receipt_why="$key differs (receipt: ${!name}; now: $fact)"; return 1; fi
         done
+    }
+    # THE MERGE-GATE READER: merge_receipt_parse <file> leaves the fifteen values in r_<key>, or
+    # returns 1 with $receipt_why. At most 8192 bytes and exactly fifteen LF-terminated lines, then
+    # the strict reader above with the merge-gate keys and `kind=merge-gate`. A whole verdict
+    # names `selected=all` and `not_selected=0`; a subset names two counts whose sum, the
+    # selector's integration total, is at most 999999999.
+    merge_receipt_parse() {
+        local receipt_keys=("${merge_receipt_keys[@]}") receipt_kind=merge-gate counts lines size
+        receipt_why=""
+        if [[ ! -e "$1" && ! -L "$1" ]]; then receipt_why="missing"; return 1; fi
+        if [[ -L "$1" || ! -f "$1" || ! -r "$1" ]]; then receipt_why="unreadable"; return 1; fi
+        counts="$(LC_ALL=C wc -lc <"$1" 2>/dev/null)" || { receipt_why="unreadable"; return 1; }
+        read -r lines size <<<"$counts"
+        if ((size > 8192)); then receipt_why="larger than 8192 bytes"; return 1; fi
+        if ((lines != ${#receipt_keys[@]})); then
+            receipt_why="malformed: expected ${#receipt_keys[@]} LF-terminated lines"
+            return 1
+        fi
+        receipt_parse "$1" || return 1
+        if [[ "$r_verdict" == whole ]]; then
+            if [[ "$r_selected" != all || "$r_not_selected" != 0 ]]; then
+                receipt_why="malformed: a whole verdict names selected=all and not_selected=0"
+                return 1
+            fi
+        elif [[ "$r_selected" == all ]]; then
+            receipt_why="malformed: a subset verdict names a count of selected tests"
+            return 1
+        elif ((r_selected + r_not_selected > 999999999)); then
+            receipt_why="malformed: the selected and not selected counts sum above 999999999"
+            return 1
+        fi
     }
 '''
 
@@ -4287,6 +4449,369 @@ PROOF := '''
         if [[ ! "$hp" =~ $user_re && ! "$hp" =~ $host_re ]]; then proof_why="AE_RELEASE_HP is not host or user@host: $hp"; return 1; fi
         if [[ -z "$root" ]]; then proof_why="AE_RELEASE_HP_ROOT is unset: name the hp main checkout, there is no default"; return 1; fi
         if [[ ! "$root" =~ $root_re || "$root/" == *"/../"* ]]; then proof_why="AE_RELEASE_HP_ROOT is not an absolute path without .. segments: $root"; return 1; fi
+    }
+    # THE PROOF LINE a release carries in its CHANGELOG.md entry, right below the heading, and
+    # in its notes. proof_line_kind <line>: whole, merge or deviation in $proof_kind (for whole,
+    # the tree in $proof_line_tree), or return 1 when the line is none of the three.
+    proof_line_kind() {
+        local whole_re='^Release proof: hp whole receipt of ([0-9a-f]{40})$'
+        local merge_re='^Release proof: hp merge gate on base [0-9a-f]{40}, whole receipt age (0|[1-9][0-9]{0,4})s, not selected: (0 of all|(0|[1-9][0-9]{0,8}) of (0|[1-9][0-9]{0,8}))$'
+        proof_kind=""
+        proof_line_tree=""
+        if [[ "$1" =~ $whole_re ]]; then
+            proof_kind=whole
+            proof_line_tree="${BASH_REMATCH[1]}"
+        elif [[ "$1" =~ $merge_re ]]; then
+            proof_kind=merge
+        elif [[ "$1" == "Release proof: DEVIATION, whole suite on this Mac (AE_RELEASE_HP=local)" ]]; then
+            proof_kind=deviation
+        else
+            return 1
+        fi
+    }
+    # proof_record_write: the proof line into the record= file (temp + mv), when one was named
+    proof_record_write() {
+        [[ -n "$record" ]] || return 0
+        if ! printf '%s\n' "$proof_line" >"$record.tmp.$$" || ! mv "$record.tmp.$$" "$record"; then
+            rm -f "$record.tmp.$$"
+            proof_refuse "the proof line cannot be written to $record"
+        fi
+    }
+'''
+
+# THE MERGE-GATE PROOF, proof (B) of `release-proof` (docs/development.md, "Release proof"), tried
+# only when the hp has no whole receipt for this tree. It stands in for the hp whole run when:
+#
+# 1. The hp has a merge-gate receipt `merge-<tree>` for exactly this clean HEAD and tree (the
+#    strict fifteen-line reader, the deciding facts of this Mac, the pinned nextest, at most 24 h
+#    old and 300 s in the future), and the whole receipt of this tree is positively absent.
+# 2. Its merge-base M.base is on the first-parent path HEAD^ ... HEAD~63, its tree matches, and no
+#    merge commit lies in M.base..HEAD.
+# 3. W, the newest commit on HEAD^ ... M.base that is whole-green, is exactly M.base. A commit is
+#    whole-green when the hp holds a valid whole receipt for it (strict, its tree and HEAD, its own
+#    Cargo.lock and rust-toolchain.toml blobs, the merge gate's rustc and nextest, at most 24 h old),
+#    or when it is a canonical release bump whose marker is absent or the whole line naming its
+#    parent's tree, and its parent has such a receipt: the bump inherits that receipt and its age.
+# 4. W..HEAD holds no merge commit and at most one `chore(release)` commit, and that one is a
+#    canonical bump whose marker is not the merge-gate line.
+#
+# A canonical bump: one parent; subject `chore(release): v<calver>`; exactly the six version paths
+# changed, five of them byte for byte as the release writes them from the parent (Cargo.toml's
+# first version line, the ae package's version in Cargo.lock and fuzz/Cargo.lock, the release
+# badge line of README.md and docs/index.md); its CHANGELOG.md opens with `## [v<calver>] - <date>`,
+# and the line right below is its marker. A legacy entry without a marker counts as whole.
+#
+# The hp is asked with bounded `timeout 30 ssh` calls only: one fixed POSIX sh program reports
+# `absent`, `present` or `error` for each receipt name, and each receipt it needs is read with the
+# same `hostname -s; head -c 8193` form as proof (A). merge_proof never refuses: it returns 1 with
+# $merge_why, and release-proof then goes on as without it.
+#
+# bash 3.2 safe (a Mac's /bin/bash): no associative arrays, no mapfile, no empty "${a[@]}".
+MERGE_PROOF := '''
+    merge_status_sh='root=$1
+        shift
+        l=$root/.local
+        d=$l/gate-receipts
+        hostname -s || exit 9
+        ok=yes
+        if [ -L "$l" ] || [ -L "$d" ]; then ok=no
+        elif [ -e "$d" ]; then if [ -d "$d" ] && [ -r "$d" ] && [ -x "$d" ]; then :; else ok=no; fi
+        elif [ -e "$l" ]; then if [ -d "$l" ] && [ -x "$l" ]; then :; else ok=no; fi
+        elif [ -d "$root" ] && [ -x "$root" ]; then :
+        else ok=no
+        fi
+        for n in "$@"; do
+            f=$d/$n
+            if [ "$ok" = no ] || [ -L "$f" ]; then echo "error $n"
+            elif [ -f "$f" ] && [ -r "$f" ]; then echo "present $n"
+            elif [ -e "$f" ]; then echo "error $n"
+            else echo "absent $n"
+            fi
+        done'
+    # merge_text_ok <file> <bytes>: non-empty, at most <bytes>, printable ASCII and LF, LF-terminated
+    merge_text_ok() {
+        local size stray
+        size="$(wc -c <"$1" 2>/dev/null | tr -d ' ')" || return 1
+        [[ -n "$size" ]] && ((size > 0 && size <= $2)) || return 1
+        stray="$(LC_ALL=C tr -d '[:print:]\n' <"$1" | wc -c | tr -d ' ')" || return 1
+        [[ "$stray" == 0 && -z "$(tail -c 1 "$1")" ]]
+    }
+    # merge_fetch <name> <out>: one receipt, read as proof (A) reads it, the hp's first line checked.
+    # Returns 2 when the hp did not hand it over, which leaves the receipt unknown, and 1 when the
+    # bytes it handed over exceed 8192, which makes it invalid.
+    merge_fetch() {
+        local code=0 first size
+        "$bound" 30 ssh -o BatchMode=yes -o ConnectTimeout=10 -- "$AE_RELEASE_HP" \
+            "hostname -s; head -c 8193 $AE_RELEASE_HP_ROOT/.local/gate-receipts/$1" \
+            >"$reply_dir/m-fetch" 2>"$reply_dir/m-err" || code=$?
+        if ((code != 0)); then merge_why="the hp did not hand over the receipt $1 (exit $code)"; return 2; fi
+        first="$(head -n 1 "$reply_dir/m-fetch")"
+        if [[ "$first" != "$merge_host" ]]; then merge_why="the hp answered as $first, before as $merge_host"; return 2; fi
+        tail -n +2 "$reply_dir/m-fetch" >"$2" || { merge_why="the receipt $1 cannot be copied"; return 2; }
+        size="$(wc -c <"$2" | tr -d ' ')"
+        if ((size > 8192)); then merge_why="the receipt $1 is larger than 8192 bytes"; return 1; fi
+    }
+    # merge_age <stamp>: its age in $merge_age_s, or return 1 with $merge_why (24 h, 300 s skew)
+    merge_age() {
+        local stamp
+        stamp="$(receipt_epoch "$1")"
+        [[ -n "$stamp" ]] || { merge_why="a receipt time is not a real instant"; return 1; }
+        merge_age_s=$(($(date -u +%s) - stamp))
+        if ((merge_age_s < -300)); then merge_why="a receipt is dated $((-merge_age_s)) s in the future, beyond the 300 s of clock skew allowed"; return 1; fi
+        if ((merge_age_s > 86400)); then merge_why="a receipt is stale: $((merge_age_s / 3600)) h old, the limit is 24 h"; return 1; fi
+    }
+    # merge_whole_ok <index>: the hp whole receipt of candidate <index> is fetched and valid;
+    # its age in $merge_age_s. Else 1 with $merge_why for an invalid receipt, or 2 when the hp did
+    # not hand it over: an unknown receipt, which refuses (B).
+    merge_whole_ok() {
+        local c="${m_commits[$1]}" t="${m_trees[$1]}" file="$reply_dir/m-whole-$1" want
+        merge_fetch "$t" "$file" || return $?
+        if ! receipt_parse "$file"; then merge_why="the whole receipt of $c is $receipt_why"; return 1; fi
+        if [[ "$r_tree" != "$t" || "$r_head" != "$c" ]]; then merge_why="the whole receipt of tree $t names another commit or tree"; return 1; fi
+        want="$(git cat-file blob "$c:Cargo.lock" 2>/dev/null | receipt_sha | cut -d' ' -f1)" || want=""
+        if [[ -z "$want" || "$r_lock_hash" != "$want" ]]; then merge_why="the whole receipt of $c names another Cargo.lock"; return 1; fi
+        want="$(git cat-file blob "$c:rust-toolchain.toml" 2>/dev/null | receipt_sha | cut -d' ' -f1)" || want=""
+        if [[ -z "$want" || "$r_toolchain_pin" != "$want" ]]; then merge_why="the whole receipt of $c names another rust-toolchain.toml"; return 1; fi
+        if [[ "$r_rustc" != "$m_rustc" || "$r_nextest" != "$m_nextest" ]]; then merge_why="the whole receipt of $c ran another rustc or nextest than the merge gate"; return 1; fi
+        if [[ "$r_host" != "$merge_host" ]]; then merge_why="the whole receipt of $c was written on $r_host, but the hp answered as $merge_host"; return 1; fi
+        merge_age "$r_time" || return 1
+    }
+    # merge_bump <commit>: 0 when <commit> is a canonical release bump, its marker kind in
+    # $bump_marker (none, whole, deviation or merge); else return 1 with $merge_why
+    merge_bump() {
+        local r="$1" subject parents new old line state=pre count=0 marker="" ptree
+        local calver_re='^chore\(release\): v([0-9]{4}\.([1-9]|1[0-2])\.[1-9][0-9]*)$'
+        local heading_re='^## \[v([0-9]{4}\.([1-9]|1[0-2])\.[1-9][0-9]*)\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$'
+        local before="$reply_dir/m-before" after="$reply_dir/m-after" path old_badge new_badge
+        local raw_re=$'^:([0-7]{6}) ([0-7]{6}) [0-9a-f]+ [0-9a-f]+ ([AM])\t(.+)$'
+        bump_marker=""
+        subject="$(git log -1 --format=%s "$r" 2>/dev/null)" || subject=""
+        if [[ ! "$subject" =~ $calver_re ]]; then merge_why="the release bump $r has no canonical subject"; return 1; fi
+        new="${BASH_REMATCH[1]}"
+        parents="$(git rev-list --parents -n 1 "$r" 2>/dev/null)" || parents=""
+        set -- $parents
+        if (($# != 2)); then merge_why="the release bump $r does not have exactly one parent"; return 1; fi
+        if [[ "$(git diff --no-renames --name-only "$r^" "$r" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')" != "CHANGELOG.md Cargo.lock Cargo.toml README.md docs/index.md fuzz/Cargo.lock " ]]; then
+            merge_why="the release bump $r does not change exactly the six version paths"
+            return 1
+        fi
+        # The blob comparisons below see bytes only: every path stays a regular 100644 file.
+        git diff --no-renames --raw "$r^" "$r" >"$before" 2>/dev/null || { merge_why="git cannot list the modes of the release bump $r"; return 1; }
+        while IFS= read -r line; do
+            if [[ ! "$line" =~ $raw_re ]]; then merge_why="the release bump $r changes a path in a way a bump never does"; return 1; fi
+            if [[ "${BASH_REMATCH[2]}" != 100644 ]] || [[ "${BASH_REMATCH[3]}" == M && "${BASH_REMATCH[1]}" != 100644 ]] ||
+                [[ "${BASH_REMATCH[3]}" == A && "${BASH_REMATCH[4]}" != CHANGELOG.md ]]; then
+                merge_why="the release bump $r changes the mode or kind of ${BASH_REMATCH[4]}"
+                return 1
+            fi
+        done <"$before"
+        old="$(git cat-file blob "$r^:Cargo.toml" 2>/dev/null | awk '/^version = "/ { v = $0; sub(/^version = "/, "", v); sub(/"$/, "", v); print v; exit }')" || old=""
+        if [[ -z "$old" ]]; then merge_why="the parent of the release bump $r names no version"; return 1; fi
+        # Cargo.toml: the first version line, as `just bump` writes it.
+        if ! git cat-file blob "$r^:Cargo.toml" 2>/dev/null | awk -v version="$new" '
+            !done && /^version = "/ { print "version = \"" version "\""; done = 1; next }
+            { print }' >"$before" || ! git cat-file blob "$r:Cargo.toml" >"$after" 2>/dev/null || ! cmp -s "$before" "$after"; then
+            merge_why="the release bump $r changes Cargo.toml beyond its version"
+            return 1
+        fi
+        # Cargo.lock and fuzz/Cargo.lock: the ae package's version line.
+        for path in Cargo.lock fuzz/Cargo.lock; do
+            if ! git cat-file blob "$r^:$path" 2>/dev/null | awk -v version="$new" '
+                /^\[\[package\]\]$/ { ae = 0 }
+                /^name = "ae"$/ { ae = 1 }
+                ae && /^version = / { $0 = "version = \"" version "\""; ae = 0 }
+                { print }' >"$before" || ! git cat-file blob "$r:$path" >"$after" 2>/dev/null || ! cmp -s "$before" "$after"; then
+                merge_why="the release bump $r changes $path beyond the ae version"
+                return 1
+            fi
+        done
+        # README.md and docs/index.md: exactly the release badge line.
+        old_badge="[![Release: $old](https://img.shields.io/badge/release-$old-blue.svg)](https://github.com/clemens33/ae/releases)"
+        new_badge="[![Release: $new](https://img.shields.io/badge/release-$new-blue.svg)](https://github.com/clemens33/ae/releases)"
+        for path in README.md docs/index.md; do
+            if ! git cat-file blob "$r^:$path" 2>/dev/null | awk -v old="$old_badge" -v new="$new_badge" '
+                $0 == old { $0 = new; n++ }
+                { print }
+                END { if (n != 1) exit 3 }' >"$before" || ! git cat-file blob "$r:$path" >"$after" 2>/dev/null || ! cmp -s "$before" "$after"; then
+                merge_why="the release bump $r changes $path beyond its release badge"
+                return 1
+            fi
+        done
+        # CHANGELOG.md: its own entry first, and the marker right below the heading.
+        git cat-file blob "$r:CHANGELOG.md" >"$after" 2>/dev/null || { merge_why="the CHANGELOG.md of the release bump $r cannot be read"; return 1; }
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            case "$state" in
+                pre)
+                    [[ "$line" == "## ["* ]] || continue
+                    if [[ ! "$line" =~ $heading_re || "${BASH_REMATCH[1]}" != "$new" ]]; then
+                        merge_why="the CHANGELOG.md of the release bump $r does not open with the entry of v$new"
+                        return 1
+                    fi
+                    state=first
+                    ;;
+                first)
+                    [[ "$line" != "## ["* ]] || break
+                    if [[ "$line" == "Release proof:"* ]]; then marker="$line"; count=1; fi
+                    state=entry
+                    ;;
+                entry)
+                    [[ "$line" != "## ["* ]] || break
+                    [[ "$line" != "Release proof:"* ]] || count=$((count + 1))
+                    ;;
+            esac
+        done <"$after"
+        if [[ "$state" == pre ]]; then merge_why="the CHANGELOG.md of the release bump $r has no entry"; return 1; fi
+        if [[ -z "$marker" ]]; then
+            if ((count != 0)); then merge_why="the CHANGELOG.md entry of the release bump $r carries a proof line away from its heading"; return 1; fi
+            bump_marker=none
+            return 0
+        fi
+        if ((count != 1)) || ! proof_line_kind "$marker"; then
+            merge_why="the CHANGELOG.md entry of the release bump $r carries a malformed proof line"
+            return 1
+        fi
+        bump_marker="$proof_kind"
+        if [[ "$bump_marker" == whole ]]; then
+            ptree="$(git rev-parse --verify -q "$r^^{tree}" 2>/dev/null)" || ptree=""
+            if [[ "$proof_line_tree" != "$ptree" ]]; then merge_why="the proof line of the release bump $r names another tree than its parent's"; return 1; fi
+        fi
+    }
+    merge_proof() {
+        local names=() states=() line c t i n k j code size w="" w_age="" a_name m_name inherit
+        local host_re='^[A-Za-z0-9][A-Za-z0-9.-]*$' pair_re='^([0-9a-f]{40}) ([0-9a-f]{40})$'
+        local m_tree m_head m_base m_base_tree m_verdict m_selected m_not_selected m_time key name pin bumps parents subject
+        m_commits=()
+        m_trees=()
+        merge_why=""
+        # The first-parent chain HEAD^ ... HEAD~64 and its trees, from this checkout.
+        if git rev-parse -q --verify 'HEAD^' >/dev/null 2>&1; then
+            git log --first-parent --format='%H %T' -n 64 'HEAD^' >"$reply_dir/m-chain" 2>/dev/null || { merge_why="git cannot list the first-parent chain"; return 1; }
+            while IFS= read -r line; do
+                [[ "$line" =~ $pair_re ]] || { merge_why="git listed a malformed chain line"; return 1; }
+                m_commits+=("${BASH_REMATCH[1]}")
+                m_trees+=("${BASH_REMATCH[2]}")
+            done <"$reply_dir/m-chain"
+        fi
+        n=${#m_commits[@]}
+        a_name="$tree"
+        m_name="merge-$tree"
+        names=("$a_name" "$m_name")
+        i=0
+        while ((i < n)); do names+=("${m_trees[$i]}"); i=$((i + 1)); done
+        k=${#names[@]}
+        # One fixed program reports absent, present or error for every name.
+        code=0
+        printf '%s\n' "$merge_status_sh" |
+            "$bound" 30 ssh -o BatchMode=yes -o ConnectTimeout=10 -- "$AE_RELEASE_HP" /bin/sh -s -- "$AE_RELEASE_HP_ROOT" "${names[@]}" \
+            >"$reply_dir/m-status" 2>"$reply_dir/m-err" || code=$?
+        if ((code != 0)); then merge_why="the receipt status program on the hp failed (exit $code)"; return 1; fi
+        merge_text_ok "$reply_dir/m-status" 16384 || { merge_why="the receipt status answer is not plain LF-terminated text of at most 16384 bytes"; return 1; }
+        i=0
+        while IFS= read -r line; do
+            if ((i == 0)); then
+                [[ "$line" =~ $host_re ]] || { merge_why="the receipt status answer names no plain host first"; return 1; }
+                merge_host="$line"
+            elif ((i > k)); then
+                merge_why="the receipt status answer has more lines than names"
+                return 1
+            elif [[ "$line" == "absent ${names[$((i - 1))]}" || "$line" == "present ${names[$((i - 1))]}" || "$line" == "error ${names[$((i - 1))]}" ]]; then
+                states+=("${line%% *}")
+            else
+                merge_why="line $((i + 1)) of the receipt status answer is not the status of ${names[$((i - 1))]}"
+                return 1
+            fi
+            i=$((i + 1))
+        done <"$reply_dir/m-status"
+        if ((i != k + 1)); then merge_why="the receipt status answer has $i lines, not $((k + 1))"; return 1; fi
+        receipt_fact host || { merge_why="this Mac cannot read its host name: $receipt_why"; return 1; }
+        if [[ "$merge_host" == "$fact" ]]; then merge_why="the hp answered as this Mac ($fact)"; return 1; fi
+        if [[ "${states[0]}" != absent ]]; then merge_why="the whole receipt of tree $tree is ${states[0]} on the hp, not absent"; return 1; fi
+        if [[ "${states[1]}" != present ]]; then merge_why="the hp has no merge-gate receipt for tree $tree (${states[1]})"; return 1; fi
+        # The merge-gate receipt of this tree.
+        merge_fetch "$m_name" "$reply_dir/m-merge" || return 1
+        merge_receipt_parse "$reply_dir/m-merge" || { merge_why="the merge-gate receipt is $receipt_why"; return 1; }
+        m_tree="$r_tree" m_head="$r_head" m_base="$r_base" m_base_tree="$r_base_tree" m_verdict="$r_verdict"
+        m_selected="$r_selected" m_not_selected="$r_not_selected" m_rustc="$r_rustc" m_nextest="$r_nextest" m_time="$r_time"
+        if [[ "$m_tree" != "$tree" || "$m_head" != "$head" ]]; then merge_why="the merge-gate receipt names another HEAD or tree"; return 1; fi
+        for key in lock_hash toolchain_pin rustc; do
+            receipt_fact "$key" || { merge_why="this Mac cannot read its $key: $receipt_why"; return 1; }
+            name="r_$key"
+            if [[ "${!name}" != "$fact" ]]; then merge_why="$key differs (merge gate: ${!name}; this Mac: $fact)"; return 1; fi
+        done
+        pin="${m_nextest#cargo-nextest }"
+        if [[ "$pin" == "$m_nextest" || "${pin%% *}" != "$proof_nextest_pin" ]]; then merge_why="the merge gate ran $m_nextest, not the pinned cargo-nextest $proof_nextest_pin"; return 1; fi
+        if [[ "$r_host" != "$merge_host" ]]; then merge_why="the merge-gate receipt was written on $r_host, but the hp answered as $merge_host"; return 1; fi
+        merge_age "$m_time" || return 1
+        merge_gate_age="$merge_age_s"
+        # M.base on the first-parent path, its tree, and a linear range.
+        j=-1
+        i=0
+        while ((i < n && i < 63)); do
+            if [[ "${m_commits[$i]}" == "$m_base" ]]; then j=$i; break; fi
+            i=$((i + 1))
+        done
+        if ((j < 0)); then merge_why="the merge base $m_base is not on the first-parent path HEAD^ ... HEAD~63"; return 1; fi
+        if [[ "${m_trees[$j]}" != "$m_base_tree" ]]; then merge_why="the merge base $m_base has another tree than the receipt names"; return 1; fi
+        if [[ "$(git rev-list --merges --count "$m_base..HEAD" 2>/dev/null)" != 0 ]]; then merge_why="a merge commit lies between the merge base and HEAD"; return 1; fi
+        # W: the newest whole-green commit on HEAD^ ... M.base, by its own receipt or as a canonical
+        # bump that inherits its parent's receipt.
+        # A receipt the status program could not classify, or one it reported present that the hp
+        # then did not hand over, is unknown and refuses; one handed over but invalid is skipped.
+        i=0
+        while ((i <= j)); do
+            c="${m_commits[$i]}"
+            if [[ "${states[$((i + 2))]}" == error ]]; then merge_why="the hp cannot tell whether $c has a whole receipt"; return 1; fi
+            if [[ "${states[$((i + 2))]}" == present ]]; then
+                code=0
+                merge_whole_ok "$i" || code=$?
+                ((code != 2)) || return 1
+                if ((code == 0)); then
+                    w="$c"
+                    w_age="$merge_age_s"
+                    break
+                fi
+            fi
+            inherit=no
+            subject="$(git log -1 --format=%s "$c" 2>/dev/null)" || subject=""
+            if ((i + 1 < n)) && [[ "$subject" == "chore(release)"* ]] && merge_bump "$c" && [[ "$bump_marker" == none || "$bump_marker" == whole ]]; then
+                if [[ "${states[$((i + 3))]}" == error ]]; then merge_why="the hp cannot tell whether ${m_commits[$((i + 1))]} has a whole receipt"; return 1; fi
+                if [[ "${states[$((i + 3))]}" == present ]]; then
+                    code=0
+                    merge_whole_ok "$((i + 1))" || code=$?
+                    ((code != 2)) || return 1
+                    ((code != 0)) || inherit=yes
+                fi
+            fi
+            if [[ "$inherit" == yes ]]; then
+                w="$c"
+                w_age="$merge_age_s"
+                break
+            fi
+            i=$((i + 1))
+        done
+        if [[ -z "$w" ]]; then merge_why="no commit from HEAD^ to the merge base $m_base is whole-green on the hp${merge_why:+ (last: $merge_why)}"; return 1; fi
+        if [[ "$w" != "$m_base" ]]; then merge_why="$w is whole-green and newer than the merge base $m_base: run the merge gate with base=$w"; return 1; fi
+        # W..HEAD: no merge, at most one canonical bump, and not one proved by a merge gate.
+        git log --format='%H %P%x09%s' "$w..HEAD" >"$reply_dir/m-range" 2>/dev/null || { merge_why="git cannot list $w..HEAD"; return 1; }
+        bumps=0
+        while IFS=$'\t' read -r parents subject; do
+            set -- $parents
+            if (($# != 2)); then merge_why="${1:-a commit} in $w..HEAD is a merge commit or has no parent"; return 1; fi
+            [[ "$subject" == "chore(release)"* ]] || continue
+            bumps=$((bumps + 1))
+            if ((bumps > 1)); then merge_why="more than one release bump lies between $w and HEAD"; return 1; fi
+            merge_bump "$1" || return 1
+            if [[ "$bump_marker" == merge ]]; then merge_why="the release bump $1 was itself proved by a merge gate"; return 1; fi
+        done <"$reply_dir/m-range"
+        if [[ "$m_verdict" == whole ]]; then
+            merge_counts="0 of all"
+        else
+            merge_counts="$m_not_selected of $((m_selected + m_not_selected))"
+        fi
+        ((w_age >= 0)) || w_age=0
+        merge_base_commit="$w"
+        merge_base_age="$w_age"
+        proof_line="Release proof: hp merge gate on base $w, whole receipt age ${w_age}s, not selected: $merge_counts"
     }
 '''
 
