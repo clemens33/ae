@@ -1,5 +1,6 @@
 // Frozen bgmark acceptance (.local/bgmark/freeze.tsv), installed byte-identically.
 include!("../../../tests/spec/bgmark_old_reader.rs");
+include!("../../../tests/spec/tmux_fields_characterization.rs");
 use super::{
     CLIENT_FORMAT, Key, ObservedClient, ObservedPaneProbe, PANE_PROBE_FORMAT, Styling,
     capture_screen_args, confirm_before_args, display_client_message_args, hotkey_picker_shell,
