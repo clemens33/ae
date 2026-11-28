@@ -101,17 +101,18 @@ impl App {
     /// before a frame replaced the layout is hit against the layout that frame
     /// replaced, one made on a frame the bound dropped is not taken.
     pub(super) fn frame_made(&mut self, mouse: Mouse, origin: Instant) -> bool {
-        if mouse.kind == MouseKind::Click && self.lost.is_some_and(|lost| origin <= lost) {
+        if mouse.kind == MouseKind::Click && self.frames.gone(origin) {
             return self.frame_gone();
         }
-        let seen = (self.history.iter()).position(|(replaced, _)| origin <= *replaced);
+        let seen = self.frames.seen(origin);
         let Some(at) = seen.filter(|_| mouse.kind == MouseKind::Click) else {
             return self.mouse(mouse);
         };
-        let older = std::mem::take(&mut self.history[at].1);
+        let older = self.frames.take(at);
         let current = std::mem::replace(&mut self.layout, older);
         let acted = self.mouse_in(mouse, false);
-        self.history[at].1 = std::mem::replace(&mut self.layout, current);
+        let older = std::mem::replace(&mut self.layout, current);
+        self.frames.put(at, older);
         acted
     }
 
@@ -133,8 +134,7 @@ impl App {
     pub(super) fn forget(&mut self, begun: Option<Instant>) {
         if self.queued.is_empty() {
             let floor = (self.deferred.iter().map(|(_, at)| *at).chain(begun)).min();
-            self.history
-                .retain(|(replaced, _)| floor.is_some_and(|floor| *replaced >= floor));
+            self.frames.forget(floor);
         }
     }
 

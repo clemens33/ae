@@ -69,7 +69,8 @@ src/l5_ui/app/            — `ae app`; src/l5_ui/app.rs is the coordinator (the
                       and the file reader, settings_flow.rs the settings overlay's
                       opening, reads and keys (each with its `App` members),
                       run.rs the run loop and its terminal handoffs, frame.rs the
-                      frame and its composer, modal.rs the menu and confirmation
+                      frame and its composer, frames.rs each column's replaced
+                      layouts and their bound, modal.rs the menu and confirmation
                       modals, lifecycle.rs the Start, Stop and End asks and the
                       records reads, mouse.rs the mouse and its drag state,
                       selection.rs which session, seat or item is selected and

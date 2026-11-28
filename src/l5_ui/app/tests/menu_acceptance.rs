@@ -343,7 +343,7 @@ fn pre_fleet_menu_and_enter_are_discarded_and_never_replayed() {
 fn historical_right_press_on_discarded_frame_refuses() {
     let (_root, mut app, _reader) = fixture("menu-lost");
     let origin = Instant::now();
-    app.lost = Some(origin);
+    app.frames.lose(origin);
     let mut decoder = crate::console::input::Keys::app();
     let keys = decoder.feed(b"\x1b[<2;9;6M", origin);
     assert_eq!(keys.len(), 1);

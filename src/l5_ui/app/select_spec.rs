@@ -249,7 +249,7 @@ fn stale_and_lost_frame_presses_clear_without_rearming() {
         let mut app = app();
         let end = drag(&mut app, "alphaZ");
         if lost {
-            app.lost = Some(Instant::now());
+            app.frames.lose(Instant::now());
         }
         let _ = app.mouse_made(
             Mouse {

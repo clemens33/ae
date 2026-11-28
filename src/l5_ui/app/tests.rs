@@ -2237,7 +2237,7 @@ fn a_click_split_across_reads_acts_on_the_row_it_was_begun_on() {
     let _outcome = framed(&mut app);
     read(&mut app, &click[click.len() - 1..]);
     assert_eq!(app.model.selected(), Some("api"), "no retarget");
-    assert!(app.history.is_empty(), "nothing kept once it landed");
+    assert!(app.frames.is_empty(), "nothing kept once it landed");
 }
 
 /// B2: a report that never ends keeps the eight newest frames and its click
@@ -2269,7 +2269,7 @@ fn the_frames_kept_for_an_unfinished_click_are_bounded() {
             let _frame = framed(&mut app);
             read(&mut app, b"0");
         }
-        assert_eq!(app.history.len(), kept, "{filler} bytes of one report");
+        assert_eq!(app.frames.len(), kept, "{filler} bytes of one report");
         read(&mut app, tail);
         assert_eq!(app.model.selected(), Some("api"), "no retarget");
         assert_eq!(app.note().as_deref(), said);

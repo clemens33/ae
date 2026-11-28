@@ -271,7 +271,7 @@ fn the_zoom_cut_still_refuses_after_the_history_bound_dropped_an_older_frame() {
     bytes(&mut app, b"X");
     paint(&mut app, 160);
     assert!(
-        app.lost.is_some_and(|lost| lost < made),
+        app.frames.lost().is_some_and(|lost| lost < made),
         "control: the bound dropped a frame older than the press, which refuses nothing"
     );
     app.flash = None;
@@ -312,7 +312,7 @@ fn a_press_at_the_replaced_layout_or_before_the_frame_is_shown_names_no_old_card
     let card = locate(&paint(&mut app, 160), OTHER);
     bytes(&mut app, b"X");
     paint(&mut app, 160);
-    let replaced = app.history.last().expect("the replaced layout").0;
+    let replaced = app.frames.newest().expect("the replaced layout");
     mouse_at(&mut app, MouseKind::Menu, card, replaced);
     assert!(app.modal.is_none(), "the press at the replaced layout");
 

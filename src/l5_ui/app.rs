@@ -88,6 +88,7 @@ pub mod fleet;
 mod fleet_spec;
 mod flight;
 mod frame;
+mod frames;
 #[cfg(test)]
 mod frames_spec;
 pub mod handover;
@@ -405,12 +406,8 @@ struct App {
     draft_view: View,
     draft: String,
     layout: draw::Layout,
-    /// Each layout a frame replaced, with the instant it did: kept until no held
-    /// key or queued ask can refer to the frame it was on screen in, and never
-    /// more than [`HISTORY`] of them.
-    history: Vec<(Instant, draw::Layout)>,
-    /// The instant of the newest layout the bound dropped.
-    lost: Option<Instant>,
+    /// The layouts the main column's frames replaced, for a press made on one.
+    frames: frames::Frames,
     /// The instant the newest frame that put another surface under the
     /// coordinates of the one before it (a zoom or unzoom of either column)
     /// was published. It belongs to the app, not to a column: a press made at
@@ -621,8 +618,7 @@ impl App {
             draft_view: View::default(),
             draft: String::new(),
             layout: draw::Layout::default(),
-            history: Vec::new(),
-            lost: None,
+            frames: frames::Frames::default(),
             zoom_cut: None,
             zoom_pending: false,
             ask,

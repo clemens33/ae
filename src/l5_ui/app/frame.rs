@@ -1,8 +1,8 @@
 //! The frame: the columns, the composer, the cards and the in-place draw.
 
 use super::{
-    App, Buffer, CellDiffOption, HISTORY, Instant, Item, Kind, Position, Rc, SessionEntry, Size,
-    Status, Terminal, Timestamp, Write, backend, console, draw, menu, theme,
+    App, Buffer, CellDiffOption, Instant, Item, Kind, Position, Rc, SessionEntry, Size, Status,
+    Terminal, Timestamp, Write, backend, console, draw, menu, theme,
 };
 
 /// One frame, drawn exactly as `Terminal::draw` draws it — autoresize, the
@@ -121,12 +121,9 @@ impl App {
         drawn.cards = cards.collect();
         let replaced = std::mem::replace(&mut self.layout, drawn);
         let replaced_at = Instant::now();
-        self.history.push((replaced_at, replaced));
+        self.frames.push(replaced, replaced_at);
         if self.zoom_pending {
             self.zoom_cut = self.zoom_cut.max(Some(replaced_at));
-        }
-        if self.history.len() > HISTORY {
-            self.lost = Some(self.history.remove(0).0);
         }
         self.model
             .settle(self.layout.list_start, self.layout.body_top);
@@ -254,9 +251,7 @@ impl App {
 
     /// The layout on screen when input read at `origin` was made.
     pub(super) fn layout_at(&self, origin: Instant) -> &draw::Layout {
-        (self.history.iter())
-            .find(|(replaced, _)| origin <= *replaced)
-            .map_or(&self.layout, |(_, layout)| layout)
+        self.frames.at(&self.layout, origin)
     }
 
     /// Spend every key read at or before `origin` on the modal it changed.

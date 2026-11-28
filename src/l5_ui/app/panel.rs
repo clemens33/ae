@@ -1,11 +1,12 @@
 //! The orchestrator panel: a second chat column on the orchestrator, which is no row of the list. Its state, its keys
 //! and its mouse live here; it is drawn and acted on through the chat column the main window uses.
 
+use super::frames::Frames;
 use super::handover::{self, OrchestratorView, PanelMode};
 use super::{
-    App, Arm, Armed, Buffer, Drawn, HISTORY, Instant, Key, Lane, Merged, Mouse, MouseKind, ORCH,
-    Position, QUIT_WINDOW, Rc, Refusal, SeatRef, Size, Timestamp, View, apply, draw, fleet, loader,
-    model, overview,
+    App, Arm, Armed, Buffer, Drawn, Instant, Key, Lane, Merged, Mouse, MouseKind, ORCH, Position,
+    QUIT_WINDOW, Rc, Refusal, SeatRef, Size, Timestamp, View, apply, draw, fleet, loader, model,
+    overview,
 };
 
 use crate::dictate::worker::{Finish, Note, Start, Worker};
@@ -181,8 +182,7 @@ pub(super) struct Column {
     draft: String,
     keyed: Option<(Rc<Lane>, Rc<[u64]>)>,
     pub(super) layout: draw::Layout,
-    history: Vec<(Instant, draw::Layout)>,
-    lost: Option<Instant>,
+    frames: Frames,
     drawn: Option<Drawn>,
 }
 
@@ -354,18 +354,16 @@ impl App {
         else {
             return Some(self.frame_gone());
         };
-        if panel.column.lost.is_some_and(|lost| origin <= lost) {
+        if panel.column.frames.gone(origin) {
             return Some(self.frame_gone());
         }
-        let seen = (panel.column.history.iter()).position(|(replaced, _)| origin <= *replaced)?;
-        let older = std::mem::take(&mut panel.column.history[seen].1);
+        let seen = panel.column.frames.seen(origin)?;
+        let older = panel.column.frames.take(seen);
         let current = std::mem::replace(&mut panel.column.layout, older);
         let acted = self.frame_made(mouse, origin);
         if let Some(panel) = self.orch.panel.as_mut() {
             let older = std::mem::replace(&mut panel.column.layout, current);
-            if let Some(entry) = panel.column.history.get_mut(seen) {
-                entry.1 = older;
-            }
+            panel.column.frames.put(seen, older);
         }
         Some(acted)
     }
@@ -396,8 +394,7 @@ impl App {
         std::mem::swap(&mut self.draft, &mut column.draft);
         std::mem::swap(&mut self.keyed, &mut column.keyed);
         std::mem::swap(&mut self.layout, &mut column.layout);
-        std::mem::swap(&mut self.history, &mut column.history);
-        std::mem::swap(&mut self.lost, &mut column.lost);
+        std::mem::swap(&mut self.frames, &mut column.frames);
         std::mem::swap(&mut self.drawn, &mut column.drawn);
         self.orch.active = !self.orch.active;
     }
@@ -1278,10 +1275,7 @@ impl App {
             // Its `pane` word opens what this frame read, whatever a later
             // read changes.
             app.layout.pane = bound.then(|| app.pane_target()).flatten();
-            app.history.push((Instant::now(), replaced));
-            if app.history.len() > HISTORY {
-                app.lost = Some(app.history.remove(0).0);
-            }
+            app.frames.push(replaced, Instant::now());
             app.settle_chat_scroll();
             app.drawn = Some(app.freeze(ORCH));
             app.model.set_columns(main);
