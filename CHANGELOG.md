@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.11.136] - 2026-11-28
+- Freeze the frame-binding acceptance for the per-column Frames type
+- Give each chat column one Frames type for its replaced layouts and their bound
+- Freeze the P2 desktop acceptance specs
+- Centre the desktop layout, send on one press and join the composer bar
+
 ## [v2026.11.135] - 2026-11-28
 - Split app/draw.rs by screen into draw/ child modules
 - Split meta.rs into parse, seat_target and store children
