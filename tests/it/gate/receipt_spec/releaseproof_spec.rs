@@ -2,6 +2,9 @@
 //! SSH and cargo are external dependencies. The real justfile makes every decision.
 use super::*;
 
+#[path = "relfast_spec.rs"]
+mod relfast_spec;
+
 struct ProofFixture {
     old: ReceiptFixture,
     env: Vec<(String, String)>,

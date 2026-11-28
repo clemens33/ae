@@ -622,8 +622,8 @@ impl ReceiptFixture {
         // Fake git-cliff: succeed, record argv, write the `-o` output.
         spec_install(
             &self.bin().join("git-cliff"),
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" >\"$AE_SPEC_CLIFF\"\nprev=; out=\nfor a in \"$@\"; do if [ \"$prev\" = -o ]; then out=$a; fi; prev=$a; done\n\
-             if [ -n \"$out\" ]; then printf '%s\\n' '# changelog fixture' >\"$out\"; else echo 'changelog fixture'; fi\nexit 0\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >\"$AE_SPEC_CLIFF\"\nprev=; out=; tag=\nfor a in \"$@\"; do if [ \"$prev\" = -o ]; then out=$a; fi; if [ \"$prev\" = --tag ]; then tag=$a; fi; prev=$a; done\n\
+             if [ -n \"$out\" ]; then printf '# changelog fixture\\n\\n## [%s] - 2026-01-01\\n- fixture change\\n' \"$tag\" >\"$out\"; else echo 'changelog fixture'; fi\nexit 0\n",
         );
         // Fake rustc, llvm-readobj and file: the static-proof lane needs them.
         spec_install(
