@@ -144,7 +144,7 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 /* The qualifier words the kind already says, and a turn's leading tag of the selected topic,
    stay in the page but are not shown. In All a leading tag is dim on a plain agent bubble. */
 .msg .who .q, .lead-tag.own { display: none; }
-.msg:not(.you, .system, .k-card, .k-needs_you) .lead-tag { color: var(--mute); }
+.msg:not(.you, .system, .k-card, .k-past_card, .k-needs_you) .lead-tag.dim { color: var(--mute); }
 .bub {
   background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); padding: 9px 12px;
   white-space: pre-wrap; overflow-wrap: anywhere;

@@ -287,12 +287,13 @@ function linked(text, links) {
   return parts;
 }
 
-// A turn's text whose first word is a tag of one of its topics: the tag and the
-// spaces after it in a span of their own, which the page dims in All and hides
-// while that topic is selected. The tag ends where the server's reader ends it:
-// at a space, a closing mark (which stays outside the span) or the text's end.
+// A turn's text whose first word is a tag of one of its topics: the tag and one
+// space, tab or line break after it in a span of their own, which the page dims
+// in All and hides while that topic is selected. The tag ends where the server's
+// reader ends it: at white space, a closing mark (which stays outside the span)
+// or the text's end. Further spaces stay, so an indented line keeps its indent.
 // A turn that is only the tag keeps it. The text itself is unchanged.
-const LEAD = /^#([a-z0-9][a-z0-9-]*)(?=$|[\s.,;:!?)\]}"'])\s*/;
+const LEAD = /^#([a-z0-9][a-z0-9-]*)(?=$|[\p{White_Space}.,;:!?)\]}"'])(?:\r?\n|[ \t])?/u;
 function lead(row, tag) {
   const parts = linked(row.body, row.links);
   const found = LEAD.exec(row.body);
@@ -300,9 +301,13 @@ function lead(row, tag) {
       parts[0].length < found[0].length) {
     return parts;
   }
-  const own = found[1] === tag && found[0].length < row.body.length;
-  const mark = html`<span class=${own ? "lead-tag own" : "lead-tag"}>${found[0]}</span>`;
-  return [mark, parts[0].slice(found[0].length), ...parts.slice(1)];
+  let mark = "lead-tag";
+  if (!tag) {
+    mark = "lead-tag dim";
+  } else if (found[1] === tag && found[0].length < row.body.length) {
+    mark = "lead-tag own";
+  }
+  return [html`<span class=${mark}>${found[0]}</span>`, parts[0].slice(found[0].length), ...parts.slice(1)];
 }
 
 // The qualifier words a turn's kind already says: an answer "answers", a said

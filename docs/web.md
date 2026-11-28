@@ -137,7 +137,7 @@ is the exception (see **Closed topics**). The panel and the card panel on the ri
 width, 24% of the window between 280 and 360 px (240 px below 1100 px), and the same top edge, so
 the chat sits in the middle. The chat column takes the rest of the window. On a desktop an agent's
 turn and the composer bar share both edges, your own turn is a box at the right edge under its
-label, a line of text is at most about 124 characters long, and a short chat sits at the bottom,
+label, a line of text is at most about 800 px long, and a short chat sits at the bottom,
 next to the composer. The panel scrolls on its own. A narrow screen (up
 to 759 px) shows one view at a time, chosen at the bottom: **Topics** (the panel), **Chat** or
 **Overview** (with a topic selected, **Topic**). The page opens on Chat, and a row press shows the
@@ -181,10 +181,11 @@ last group when its button has focus.
   decisions that wait on it. A turn is tagged with each `#<slug>` of a desk topic in the first 512
   bytes of its text, read as the board reads tags; a tag cut off by that limit does not count.
   `GET /api/state` names them in each row's `tags`. A topic with no tagged turn says so. A turn
-  that starts with the selected topic's tag shows its text without the tag; in All a leading tag
-  is dim on an agent's turn. A turn's label leaves out the words its kind already says ("answers",
-  "said", "to orchestrator") and keeps what follows them, and its time is on a 24-hour clock. While
-  the card loads, the panel shows the topic's title and `#<slug> · <group>`.
+  that starts with the selected topic's tag shows its text without the tag, unless the tag is its
+  whole text; in All a leading tag is dim on an agent's turn. A turn's label leaves out the words
+  its kind already says ("answers", "said", "to orchestrator") and keeps what follows them, and its
+  time is on a 24-hour clock. While the card loads, the panel shows the topic's title and
+  `#<slug> · <group>`.
 - `#reserved` marks a DECIDE item and names no topic.
 - A tag of digits only, such as `#1` or `#42`, names a topic only when a memo record files that slug.
 
