@@ -168,8 +168,9 @@ struct Slot {
 
 /// A thread that counts the fleet every [`CADENCE`] while a page asked within
 /// [`IDLE`], and keeps the newest count. With no page asking it reads nothing.
-/// The thread holds the slot only weakly and ends within [`WAKE`] after the
-/// watch is dropped.
+/// The thread holds the slot only weakly: between reads it ends within
+/// [`WAKE`] after the watch is dropped, and a read under way runs to its end
+/// and then ends the thread without keeping its count.
 pub struct Watch {
     slot: Arc<Mutex<Slot>>,
     clock: Arc<dyn Clock>,
@@ -207,11 +208,10 @@ impl Watch {
 
     /// A page polled: the fleet is read for [`IDLE`] from now.
     pub fn ask(&self) {
-        let now = self.clock.now();
-        self.slot
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .asked = Some(now);
+        // The moment is taken under the lock, so a later ask never loses to an
+        // earlier one that waited for the slot.
+        let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        slot.asked = Some(self.clock.now());
     }
 
     /// The newest read's count at once: `None` when no read has finished yet,
