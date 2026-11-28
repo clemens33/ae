@@ -40,6 +40,7 @@ mod composercopy_app_spec;
 mod f12panel_guards;
 mod f12panel_spec;
 mod flight;
+mod frames_app_spec;
 mod menu_acceptance;
 mod menu_records;
 mod menu_units;

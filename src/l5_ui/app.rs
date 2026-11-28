@@ -88,6 +88,8 @@ pub mod fleet;
 mod fleet_spec;
 mod flight;
 mod frame;
+#[cfg(test)]
+mod frames_spec;
 pub mod handover;
 pub mod highlight;
 pub mod instance;
