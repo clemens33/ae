@@ -4351,8 +4351,8 @@ RECEIPT := '''
         local receipt_keys=("${merge_receipt_keys[@]}") receipt_kind=merge-gate counts lines size
         receipt_why=""
         if [[ ! -e "$1" && ! -L "$1" ]]; then receipt_why="missing"; return 1; fi
-        if [[ -L "$1" || ! -f "$1" || ! -r "$1" ]]; then receipt_why="unreadable"; return 1; fi
-        counts="$(LC_ALL=C wc -lc <"$1" 2>/dev/null)" || { receipt_why="unreadable"; return 1; }
+        if [[ -L "$1" || ! -f "$1" || ! -r "$1" ]]; then receipt_why="unreadable: not a plain readable file"; return 1; fi
+        counts="$(LC_ALL=C wc -lc <"$1")" || { receipt_why="unreadable: wc -lc exited $?"; return 1; }
         read -r lines size <<<"$counts"
         if ((size > 8192)); then receipt_why="larger than 8192 bytes"; return 1; fi
         if ((lines != ${#receipt_keys[@]})); then
@@ -4570,8 +4570,10 @@ MERGE_PROOF := '''
         if ((code != 0)); then merge_why="the hp did not hand over the receipt $1 (exit $code)"; return 2; fi
         first="$(head -n 1 "$reply_dir/m-fetch")"
         if [[ "$first" != "$merge_host" ]]; then merge_why="the hp answered as $first, before as $merge_host"; return 2; fi
-        tail -n +2 "$reply_dir/m-fetch" >"$2" || { merge_why="the receipt $1 cannot be copied"; return 2; }
-        size="$(wc -c <"$2" | tr -d ' ')"
+        tail -n +2 "$reply_dir/m-fetch" >"$2" || { merge_why="the receipt $1 cannot be copied (tail exited $?)"; return 2; }
+        size="$(LC_ALL=C wc -c <"$2")" || { merge_why="the receipt $1 cannot be measured (wc -c exited $?)"; return 2; }
+        size="${size//[[:space:]]/}"
+        if [[ ! "$size" =~ ^[0-9]+$ ]]; then merge_why="the receipt $1 cannot be measured (wc -c printed '$size')"; return 2; fi
         if ((size > 8192)); then merge_why="the receipt $1 is larger than 8192 bytes"; return 1; fi
     }
     # merge_age <stamp>: its age in $merge_age_s, or return 1 with $merge_why (24 h, 300 s skew)
