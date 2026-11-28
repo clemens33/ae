@@ -1,5 +1,5 @@
 //! S1 acceptance. Oracles: issue #257's 2026-11-08 owner ruling, design §3,
-//! documented Grok and OpenCode syntax, and the measured Agy/Muse argv in
+//! documented Grok and `OpenCode` syntax, and the measured Agy/Muse argv in
 //! research §5. The literal expected values are independent of the parser.
 
 use std::path::Path;
@@ -12,12 +12,12 @@ use crate::tool::ToolKind;
 #[test]
 fn the_configured_argv_is_described_for_all_four_facts_only_harnesses() {
     let config = parse_identity(
-        r##"[profiles]
+        r#"[profiles]
 g = grok --always-approve -m grok-4.6 --effort high
 m = muse --provider meta --model muse-spark-1.3 --reasoning-effort minimal
 a = agy --model gemini-4-argon-high
 o = "opencode --agent build --model opencode-go/glm-5.3-flash#max"
-"##,
+"#,
     )
     .expect("valid configured commands");
     let rows = [
@@ -50,13 +50,13 @@ o = "opencode --agent build --model opencode-go/glm-5.3-flash#max"
 #[test]
 fn open_code_route_and_effort_come_from_the_single_model_word() {
     let config = parse_identity(
-        r##"[profiles]
+        r#"[profiles]
 go = "opencode --agent build --model opencode-go/glm-5.3-flash#max"
 other = "opencode --agent build -m openrouter/deepseek/deepseek-v4.1-flash"
 default = "opencode --agent build --model opencode-go/glm-5.3-flash#default"
 dup = "opencode --agent build -m opencode-go/x#high --model openrouter/y#max"
 m = muse --provider meta --model muse-spark-1.3
-"##,
+"#,
     )
     .expect("valid configured commands");
     let go = facts(&config, "go", None, None);
