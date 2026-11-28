@@ -13,6 +13,7 @@ use crate::config::{self, IdentityConfig};
 use crate::launch_cmd;
 use crate::meta::{self, Meta};
 use crate::roster::{self, SeatLines};
+use crate::session_launch;
 
 /// The unit separator that frames every record these entries print.
 pub const US: char = '\u{1f}';
@@ -178,7 +179,7 @@ pub fn launch_plan(
         });
     }
     let home = crate::doors::home();
-    let plan = match config::launch_plan(&cfg, flags.main.as_deref(), home.as_deref()) {
+    let plan = match session_launch::launch_plan(&cfg, flags.main.as_deref(), home.as_deref()) {
         Ok(plan) => plan,
         Err(violations) => {
             write!(err, "{}", config::render_violations(&violations))?;

@@ -149,7 +149,8 @@ fn r5_the_real_config_launch_plan_resolves_the_new_binding_only() {
             ("helper".to_owned(), "old".to_owned())
         ]
     );
-    let plan = ae::config::launch_plan(&after, Some("orchestrator"), None).expect("real resolver");
+    let plan =
+        ae::session_launch::launch_plan(&after, Some("orchestrator"), None).expect("real resolver");
     assert_eq!(plan.seats[0].profile, "new");
     assert_eq!(plan.seats[0].command.as_str(), "/bin/sleep 601");
 }
@@ -214,7 +215,7 @@ fn a2_success_keeps_mode_and_owner_and_makes_one_exact_backup() {
         );
         let identity =
             ae::config::read_identity(Some(&path), None).expect("published config reader");
-        let plan = ae::config::launch_plan(&identity, Some("orchestrator"), None)
+        let plan = ae::session_launch::launch_plan(&identity, Some("orchestrator"), None)
             .expect("published start resolver");
         assert_eq!(plan.seats[0].profile, "new");
     }

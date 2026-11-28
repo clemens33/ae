@@ -1,6 +1,8 @@
-//! Launch arguments: the `_launch` argv grammar, the working-copy mode and the environment the launch reads.
+//! Launch arguments: the `_launch` argv grammar, the working-copy mode and the environment the launch reads,
+//! and the seat plan a launch resolves from the identity config.
 
-use super::{PathBuf, ServerId, TEST_PRE_LOCK_MARKER};
+use super::{Path, PathBuf, ServerId, TEST_PRE_LOCK_MARKER};
+use crate::config::{ConfigError, IdentityConfig, Seat, Violation, name_defect, stated_seats};
 
 // ---------------------------------------------------------------------------
 // argv
@@ -546,6 +548,152 @@ pub(super) fn read_env(tail: &[String]) -> Result<(Env, Vec<String>), EnvError> 
     }
     Ok((env, rest.to_vec()))
 }
+
+// ---------------------------------------------------------------------------
+// seat plan
+// ---------------------------------------------------------------------------
+
+/// The seats a launch will create, main first, workers in config order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchPlan {
+    /// `seats[0]` is the main seat.
+    pub seats: Vec<Seat>,
+}
+
+/// One named seat → its [`Seat`], or `Ok(None)` when the seat's profile is
+/// undefined (its [`Violation::ProfileMissing`] is raised by the independent
+/// roster pass in [`launch_plan`], so this returns no seat and no duplicate).
+fn resolve_seat(
+    cfg: &IdentityConfig,
+    seat: &str,
+    name: &str,
+    slot: String,
+    home: Option<&Path>,
+) -> Result<Option<Seat>, Violation> {
+    let Some(profile) = cfg.roster_profile(name) else {
+        return Err(Violation::NotInRoster {
+            seat: seat.to_owned(),
+            name: name.to_owned(),
+        });
+    };
+    let command = cfg.command(profile, home).map_err(|error| {
+        let why = match error {
+            ConfigError::ClientHome { client, reason, .. } => {
+                format!("client '{client}': {reason}")
+            }
+            other => other.to_string(),
+        };
+        Violation::CommandResolution {
+            name: name.to_owned(),
+            profile: profile.to_owned(),
+            why,
+        }
+    })?;
+    let Some(command) = command else {
+        // Undefined profile: reported once by the independent roster pass.
+        return Ok(None);
+    };
+    let parsed = crate::launch_cmd::lex_simple_command(command.as_str()).map_err(|why| {
+        Violation::CommandRefused {
+            name: name.to_owned(),
+            profile: profile.to_owned(),
+            why,
+        }
+    })?;
+    let tool = parsed.tool();
+    Ok(Some(Seat {
+        slot,
+        name: name.to_owned(),
+        profile: profile.to_owned(),
+        client_override: None,
+        store_proven: false,
+        command,
+        assign_span: parsed.assign_span,
+        argv_span: parsed.argv_span,
+        binary: parsed.binary,
+        tool,
+    }))
+}
+
+/// Resolve the workspace seats into a [`LaunchPlan`], validating both
+/// directions: every seat name is in the grammar, bound once in `[roster]`,
+/// bound to a defined and lexable profile, and named for one seat only; and
+/// every `[roster]` row names a defined profile (a row bound to no seat is
+/// legal — it is what `use <name>` selects).
+///
+/// # Errors
+///
+/// Every [`Violation`] found, in the order the config states things — never
+/// just the first.
+pub fn launch_plan(
+    cfg: &IdentityConfig,
+    main_override: Option<&str>,
+    home: Option<&Path>,
+) -> Result<LaunchPlan, Vec<Violation>> {
+    let main_seat = if main_override.is_some() {
+        "use"
+    } else {
+        "workspace.main"
+    };
+    let (named, mut violations) = stated_seats(
+        main_seat,
+        main_override
+            .map(str::trim)
+            .or(cfg.main.as_deref().map(str::trim)),
+        cfg.workers.as_deref(),
+    );
+    // Validate EVERY roster profile binding independently, in config order,
+    // BEFORE resolving seats — so an unseated row with a missing profile is still
+    // reported (colead IMPORTANT-4), and a seat's profile is reported exactly once.
+    for (name, profile) in &cfg.roster {
+        if cfg.profile(profile).is_none() {
+            violations.push(Violation::ProfileMissing {
+                name: name.clone(),
+                profile: profile.clone(),
+            });
+        }
+    }
+    let mut seats = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    let mut worker_index = 0usize;
+    for (seat, name) in &named {
+        if let Some(violation) = name_defect(seat, name, &seen) {
+            violations.push(violation);
+            continue;
+        }
+        seen.push(name);
+        let slot = if seat == "workspace.workers" {
+            format!("worker.{worker_index}")
+        } else {
+            "main".to_owned()
+        };
+        match resolve_seat(cfg, seat, name, slot, home) {
+            // A resolved seat consumes its worker index; a profile-missing seat
+            // (Ok(None), already reported above) does not create a worker.
+            Ok(Some(resolved)) => {
+                if seat == "workspace.workers" {
+                    worker_index += 1;
+                }
+                seats.push(resolved);
+            }
+            Ok(None) => {}
+            Err(violation) => violations.push(violation),
+        }
+    }
+    // A roster row bound to no seat is NOT a violation (ruled 2026-09-02, reversing
+    // the v5 "dormant refuses" ruling): `[roster]` is the set of named agents this
+    // workspace MAY launch, main/workers pick the defaults, and `use <name>` picks
+    // another — which is only possible if an unseated row is legal. Its profile is
+    // still validated above, so a typo in the binding is still caught.
+    if violations.is_empty() {
+        Ok(LaunchPlan { seats })
+    } else {
+        Err(violations)
+    }
+}
+
+#[cfg(test)]
+mod launch_plan_spec;
 
 #[cfg(test)]
 mod tests {

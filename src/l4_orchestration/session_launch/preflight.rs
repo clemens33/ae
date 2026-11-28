@@ -993,7 +993,7 @@ pub(super) fn resolve_seats(
     if let Some(workers) = &plan.workers {
         cfg.workers = Some(workers.clone());
     }
-    match config::launch_plan(cfg, plan.main.as_deref(), home) {
+    match super::launch_plan(cfg, plan.main.as_deref(), home) {
         Ok(resolved) => Ok(ControlFlow::Continue(resolved.seats)),
         Err(violations) => {
             write!(err, "{}", config::render_violations(&violations))?;
@@ -1221,7 +1221,7 @@ pub(super) fn restore_roster(
 ///
 /// A spawned seat records a PROFILE NAME, and the resume looks that name up
 /// in whatever config is current — so the command it resolves to is one no
-/// earlier validation ever saw. `config::launch_plan` lexes the [roster]
+/// earlier validation ever saw. `plan::launch_plan` lexes the [roster]
 /// seats and `_spawn` lexes the profile it is handed, but this path did
 /// neither: it read `cfg.command()`, opened a pane, and let the pane shell
 /// run the string. A profile holding `touch m ; tail -f /dev/null` therefore

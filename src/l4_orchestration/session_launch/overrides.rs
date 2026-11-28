@@ -238,7 +238,7 @@ pub(super) fn reserved_launch_actor(
     if let Some(workers) = &plan.workers {
         cfg.workers = Some(workers.clone());
     }
-    config::launch_plan(&cfg, plan.main.as_deref(), crate::doors::home().as_deref())
+    super::launch_plan(&cfg, plan.main.as_deref(), crate::doors::home().as_deref())
         .ok()?
         .seats
         .into_iter()
@@ -1080,7 +1080,7 @@ fn restored_profiles_refusal(
         planned.workers = Some(workers.clone());
     }
     let home = crate::doors::home();
-    let mut seats = match config::launch_plan(&planned, plan.main.as_deref(), home.as_deref()) {
+    let mut seats = match super::launch_plan(&planned, plan.main.as_deref(), home.as_deref()) {
         Ok(resolved) => resolved.seats,
         Err(violations) => {
             return Some(config::render_violations(&violations).trim_end().to_owned());
