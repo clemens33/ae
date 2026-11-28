@@ -620,6 +620,7 @@ fn record_send_delivery(
 ) -> io::Result<u8> {
     let action = event.action;
     let target_name = event.target;
+    let unproved = matches!(delivery, Err(deliver::Failure::Unproved { .. }));
     let (body_file, framed, verification, unconfirmed) = match delivery {
         Ok(delivered) => (
             delivered.body_file,
@@ -669,7 +670,10 @@ fn record_send_delivery(
             return Ok(EXIT_FAILED);
         }
     };
-    let summary = delivered_summary(env, &framed);
+    let mut summary = delivered_summary(env, &framed);
+    if unproved {
+        summary.insert_str(0, tracked::UNPROVED_SUMMARY_PREFIX);
+    }
     let fields = EventFields {
         ts: event.ts,
         actor: event.actor,
@@ -713,7 +717,12 @@ fn record_send_delivery(
         }
         return Ok(EXIT_FAILED);
     }
-    if unconfirmed {
+    if unproved {
+        writeln!(
+            err,
+            "ae: {action} to {target_name} recorded as unconfirmed; its composer is left to the owner."
+        )?;
+    } else if unconfirmed {
         writeln!(
             err,
             "ae: {action} to {target_name} recorded as unconfirmed; re-send only if peek shows the body still in the input box."
@@ -1343,6 +1352,65 @@ mod tests {
         );
         let event = std::fs::read_to_string(dir.join("events.jsonl")).expect("the event ledger");
         assert!(event.contains("\"summary\":\"[unconfirmed] ⟦ae:msg from lead⟧ hello\""));
+        assert!(event.contains(&format!("\"body_file\":\"{body_file}\"")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test writes and reads its isolated event ledger"
+    )]
+    fn an_unproved_paste_is_recorded_apart_and_asks_for_no_resend() {
+        let dir = std::env::temp_dir().join(format!("ae-send-unproved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("the isolated state directory");
+        let event = EventFields {
+            ts: Timestamp::parse("2026-08-27T07:11:12Z").expect("the timestamp parses"),
+            actor: "lead",
+            action: "send",
+            target: "worker",
+            reference: "",
+            actor_slot: "main",
+            actor_session: "session",
+            target_slot: "worker.0",
+            target_session: "session",
+            actor_session_id: "",
+            target_session_id: "",
+            target_server: "",
+            target_pane: "",
+            target_session_uuid: "",
+            caller_server: "",
+            caller_pane: "",
+            caller_session_uuid: "",
+            identity_gap: "",
+            summary: "hello",
+            body_file: "",
+        };
+        let body_file = dir.join("messages/send.body.txt").display().to_string();
+        let mut err = Vec::new();
+        let code = record_send_delivery(
+            &dir,
+            &event,
+            Err(crate::deliver::Failure::Unproved {
+                body_file: body_file.clone(),
+                framed: "⟦ae:msg from lead⟧\nhello".to_owned(),
+            }),
+            &Env::default(),
+            None,
+            &mut err,
+        )
+        .expect("the pending send event is recorded");
+        assert_eq!(code, 0);
+        assert_eq!(
+            String::from_utf8(err).expect("the pending notice is utf-8"),
+            "ae: send to worker recorded as unconfirmed; its composer is left to the owner.\n"
+        );
+        let event = std::fs::read_to_string(dir.join("events.jsonl")).expect("the event ledger");
+        assert!(
+            event.contains("\"summary\":\"[unconfirmed] [unproved] ⟦ae:msg from lead⟧ hello\"")
+        );
         assert!(event.contains(&format!("\"body_file\":\"{body_file}\"")));
 
         let _ = std::fs::remove_dir_all(&dir);

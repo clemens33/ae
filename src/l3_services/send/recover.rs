@@ -255,6 +255,7 @@ mod tests {
             vec![notice("moved")],
             vec![notice(&pasted), notice("moved")],
             vec![notice(&pasted), spent()],
+            vec![notice(&tracked::unconfirmed_summary("[unproved] moved"))],
             vec![spent()],
             vec![notice(&tracked::unconfirmed_summary("another"))],
             vec![event("other", AUTO_RESEAT_NOTICE_ACTION, &pasted)],

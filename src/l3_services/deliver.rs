@@ -777,16 +777,14 @@ fn carries_overview(action: &str, body: &str) -> bool {
 
 /// Whether every Enter of a delivery needs the proof that the composer shows
 /// its payload whole and alone: a fleet overview, and the orchestrator's own
-/// reseat continuation, which its meta holds under the launch `request` names.
+/// reseat continuation, the one such notice whose reference is a launch
+/// token. The request alone decides, so no later read can downgrade it.
 /// Neither ever drains a leftover chip.
 fn proves_payload(request: &Request<'_>) -> bool {
     match request.action {
         crate::watchdog::SWEEP_NUDGE_ACTION => true,
         crate::watchdog::AUTO_RESEAT_NOTICE_ACTION => {
-            crate::meta::read_bytes(&target_meta_dir(request))
-                .ok()
-                .and_then(|bytes| crate::meta::reseat_continuation(&bytes))
-                .is_some_and(|owed| owed.launch == request.reference)
+            crate::archive::is_canonical_uuid(request.reference)
         }
         _ => false,
     }

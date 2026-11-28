@@ -289,7 +289,8 @@ Name resolution takes the exact name, `%pane-id`, or `session:agent` / `@session
 - **An overview and a reseat continuation press Enter only for their own text.** In a modelled composer, a fresh
   read right before every Enter must show exactly the pasted payload, or exactly the harness's own chip for it
   (`tool::PasteChip`, alone, with the payload's count); anything else refuses with the text left in place
-  (`deliver::Failure::Unproved`). A retry Enter of the same delivery accepts a chip only when the box holds the
+  (`deliver::Failure::Unproved`, journaled
+  apart, so no later cycle submits it). A retry Enter of the same delivery accepts a chip only when the box holds the
   identical chip text proved before the first Enter. A continuation's recovery in a later cycle accepts no chip.
   Neither delivery drains a leftover chip (`flush_staged_chip`); ordinary sends do, so a refused watchdog chip
   in a Codex box can be submitted by a later ordinary send. Named limits: a chip's count cannot tell two payloads

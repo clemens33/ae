@@ -910,8 +910,10 @@ includes any due overview after the continuation in one checked `send`.
 The helper records `auto-reseat-notice` with the launch token as the reference.
 A verified receipt closes the claim. A proven refusal before paste reopens
 it. If the helper refuses twice, chat tells the owner once what held the
-launch's turn. An ambiguous submit leaves the launch claimed. When the paste
-was recorded as unconfirmed, the next cycle asks the send helper to recover it
+launch's turn. An ambiguous submit leaves the launch claimed. A paste the
+composer did not show whole and alone is recorded as `[unconfirmed] [unproved]`:
+the owner is told at once, and no later cycle submits it. When the proof held and
+the paste was recorded as unconfirmed, the next cycle asks the send helper to recover it
 (`auto-reseat-recover`, `send/recover.rs`): under the target's send lock, with
 the launch, the claim and the stored body re-read, a composer that shows exactly
 that body, and nothing else, gets ONE Enter and no paste. The row

@@ -2497,6 +2497,11 @@ pub(crate) fn unconfirmed_summary(summary: &str) -> String {
     format!("{UNCONFIRMED_SUMMARY_PREFIX}{summary}")
 }
 
+/// What an unconfirmed row's summary adds when the composer did not show the
+/// pasted payload ([`crate::deliver::Failure::Unproved`]): no later cycle may
+/// submit that paste, whatever the composer shows then.
+pub(crate) const UNPROVED_SUMMARY_PREFIX: &str = "[unproved] ";
+
 pub(crate) fn summary_is_unconfirmed(summary: Option<&str>) -> bool {
     summary.is_some_and(|summary| summary.starts_with(UNCONFIRMED_SUMMARY_PREFIX))
 }

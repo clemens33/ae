@@ -158,9 +158,11 @@ impl Cycle<'_> {
         let new_events = events.get(on.events.len()..).unwrap_or_default();
         let delivered =
             delivery.code == Some(0) && confirmed(new_events, on.agent, &claimed.launch, &summary);
-        // A paste left in the composer is judged by the next cycle, which
-        // submits exactly that text or tells the human.
+        // A proved paste left in the composer is judged by the next cycle,
+        // which submits exactly that text or tells the human. One that failed
+        // its proof is the human's from here on.
         let left_staged = !delivered && staged(new_events, on.agent, &claimed.launch, &summary);
+        let unproved = unproved(new_events, on.agent, &claimed.launch);
         let refused_before_paste = !delivered
             && delivery.code.is_some_and(|code| code != 0)
             && delivery
@@ -194,7 +196,8 @@ impl Cycle<'_> {
         // continuation instead of waiting out a failed overview's retry. One
         // left in the composer was, and no second paste carries it.
         if let Some(overview) = overview.filter(|_| !refused_before_paste) {
-            self.record_overview(on, state, overview, delivered || left_staged, err)?;
+            let pasted = delivered || left_staged || unproved;
+            self.record_overview(on, state, overview, pasted, err)?;
         }
         Ok(())
     }
@@ -310,7 +313,20 @@ fn told(events: &[Event], reference: &str) -> bool {
     })
 }
 
-/// Whether `events` hold an unconfirmed paste of the continuation.
+/// Whether `events` hold a paste of the continuation that failed its proof.
+fn unproved(events: &[Event], agent: &str, launch: &str) -> bool {
+    let prefix = crate::tracked::unconfirmed_summary(crate::tracked::UNPROVED_SUMMARY_PREFIX);
+    events.iter().any(|event| {
+        event.actor == ACTOR
+            && event.action == NOTICE_ACTION
+            && event.target.as_deref() == Some(agent)
+            && event.reference.as_deref() == Some(launch)
+            && (event.summary.as_deref()).is_some_and(|summary| summary.starts_with(&prefix))
+    })
+}
+
+/// Whether `events` hold an unconfirmed paste of the continuation whose proof
+/// held: the only one a later cycle may submit.
 fn staged(events: &[Event], agent: &str, launch: &str, summary: &str) -> bool {
     let unconfirmed = crate::tracked::unconfirmed_summary(summary);
     events.iter().any(|event| {
