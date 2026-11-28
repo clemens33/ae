@@ -49,6 +49,17 @@ its tmux session proves its identity), `stopped` (it holds the role but is not p
 `absent` (no session holds the role) or `gap` (the role could not be read), with the reason, then
 the version as `ae <version>`. The standing word is bold, and in the need colour unless it is
 `proven`: only `proven` lets a send work. On a narrow screen the line shows in the **Topics** view.
+
+Under it, the fleet line counts the agents the way the `ae app` sidebar summary does
+([Layout](app.md#layout)): `Agents N · Working W`. `N` is the live agents of the running
+sessions; the orchestrator, a stopped session's saved seats and a dead seat are not counted. `W`
+is how many of them work or run background work. `+?` follows both counts while a running
+session's agents are unknown. The line's title adds how many agents do not work and how many
+sessions need you, with `at least` while the counts are partial. `Agents ?` means that no fresh
+complete fleet read exists: none has finished yet, a source of the read failed, or the newest
+read is older than 15 s. `ae web` reads the fleet every 5 s, but only while a signed-in page has
+asked for `/api/state` within the last minute, and no answer waits for the read. `GET /api/state`
+carries the counts as `fleet` (`agents`, `working`, `needy`, `partial`), or `null`.
 The chat column in the middle shows the newest 500 turns, oldest first, and one line per coverage
 gap. The page asks for
 changes every 2 s while it is visible and every 30 s while it is hidden; an unchanged answer is

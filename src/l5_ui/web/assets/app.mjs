@@ -813,12 +813,45 @@ function Standing({ state }) {
   const name = seat ? seat.name || "no orchestrator" : "";
   const words = seat ? name + " · " + seat.state + (seat.why ? " · " + seat.why : "") : "connecting";
   const version = state ? "ae " + state.version : "";
+  const fleet = fleetLine(state ? state.fleet : null);
   return html`<footer class="standing" data-role="standing" title=${version ? words + " · " + version : words}>
     <span data-role="seat">${seat
       ? html`${name} · <b class=${seat.state === "proven" ? "st-proven" : "st-other"}>${seat.state}</b>${seat.why ? " · " + seat.why : ""}`
       : words}</span>
     ${version ? html` <span class="mute" data-role="version">${version}</span>` : null}
+    ${state ? html`<span class="fleet" data-role="fleet" title=${fleet.title}>${fleet.text}</span>` : null}
   </footer>`;
+}
+
+// The fleet line: the agent counts of the app's sidebar summary (docs/app.md,
+// Layout) as `Agents N · Working W`, `+?` on both while a running session's
+// agents are unknown. The title says what the line leaves out: how many do not
+// work and how many sessions need you. A missing, failed or malformed count
+// reads `Agents ?`, never an old number.
+function fleetLine(fleet) {
+  const whole = (value) => Number.isInteger(value) && value >= 0;
+  if (!fleet || !whole(fleet.agents) || !whole(fleet.working) || !whole(fleet.needy) ||
+      fleet.working > fleet.agents) {
+    return { text: "Agents ?", title: "The fleet could not be read." };
+  }
+  const partial = fleet.partial === true;
+  const more = partial ? "+?" : "";
+  const least = partial ? "at least " : "";
+  const count = (value, one, many) => least + value + " " + (value === 1 ? one : many);
+  const sentence = (words) => words.charAt(0).toUpperCase() + words.slice(1) + ".";
+  const lines = [
+    sentence(count(fleet.agents, "live agent", "live agents") +
+      " in the running sessions, the orchestrator not counted: " +
+      least + fleet.working + " working, " + least + (fleet.agents - fleet.working) + " not working"),
+    sentence(count(fleet.needy, "session needs you", "sessions need you")),
+  ];
+  if (partial) {
+    lines.push("Some running sessions could not be read.");
+  }
+  return {
+    text: "Agents " + fleet.agents + more + " · Working " + fleet.working + more,
+    title: lines.join(" "),
+  };
 }
 
 function pause(ms) {

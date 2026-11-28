@@ -48,6 +48,7 @@ main {
 .standing b { font-weight: 600; }
 .standing .st-proven { color: var(--ink); }
 .standing .st-other { color: var(--need); }
+.standing .fleet { flex-basis: 100%; }
 .side ul { list-style: none; margin: 0; padding: 0; }
 .tab {
   display: grid; grid-template-columns: 9px minmax(0, 1fr) auto; align-content: center; align-items: start;
