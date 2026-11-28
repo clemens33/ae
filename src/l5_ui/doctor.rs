@@ -1711,9 +1711,10 @@ fn effort_floor_rows(global: &Path, local: Option<&Path>, document: &mut Report)
         .profiles
         .iter()
         .filter_map(|(profile, _)| {
-            let command = identity.command(profile, home.as_deref()).ok()??;
-            let tool = crate::tool::ToolKind::from_cmd(command.as_str());
-            crate::launch_cmd::model_flag_value(command.as_str(), tool)
+            crate::profile::facts(&identity, profile, None, home.as_deref())
+                .model
+                .known_from(crate::profile::Source::AdapterFlag)
+                .cloned()
         })
         .collect();
     let notes = crate::effort::floor_notes(&identity.effort_floor, &pinned);

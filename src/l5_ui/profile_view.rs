@@ -3,7 +3,8 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::tool::{ToolKind, UsageSource};
+use crate::profile::Source;
+use crate::tool::UsageSource;
 use crate::usage::{Coverage, SeatUsage, Tokens};
 
 pub(crate) struct Seat {
@@ -27,28 +28,6 @@ pub(crate) struct Audit {
 
 fn cell(text: &str) -> String {
     crate::board::terminal_text(text).replace(['\n', '\t'], " ")
-}
-
-/// Closed observed-ID grammar; labels, client names and configured pins never enter it.
-fn provider(id: &str) -> Option<&'static str> {
-    const PREFIXES: &[(&str, &str)] = &[
-        ("claude-fable-", "Anthropic"),
-        ("claude-opus-", "Anthropic"),
-        ("claude-sonnet-", "Anthropic"),
-        ("claude-haiku-", "Anthropic"),
-        ("muse-spark-", "Meta"),
-        ("muse-wonder-", "Meta"),
-    ];
-    if let Some(rest) = id.strip_prefix("gpt-")
-        && rest.starts_with(|ch: char| ch.is_ascii_digit())
-    {
-        return Some("OpenAI");
-    }
-    PREFIXES.iter().find_map(|(prefix, owner)| {
-        id.strip_prefix(prefix)
-            .filter(|rest| !rest.is_empty())
-            .map(|_| *owner)
-    })
 }
 
 struct Evidence<'a> {
@@ -77,10 +56,15 @@ fn evidence<'a>(seats: &[&'a Seat]) -> Evidence<'a> {
     };
     models.sort_unstable();
     models.dedup();
-    let mut owners: Vec<_> = models.iter().filter_map(|model| provider(model)).collect();
+    let mut owners: Vec<_> = models
+        .iter()
+        .filter_map(|model| crate::profile::observed_lab(model))
+        .collect();
     owners.sort_unstable();
     owners.dedup();
-    let partial = models.iter().any(|model| provider(model).is_none());
+    let partial = models
+        .iter()
+        .any(|model| crate::profile::observed_lab(model).is_none());
     Evidence {
         models,
         source,
@@ -108,15 +92,12 @@ pub(crate) fn render(
             .iter()
             .filter(|seat| &seat.profile == name)
             .collect();
-        let command = cfg.command(name, home).ok().flatten();
-        let raw = command.as_ref().map_or("", |command| command.as_str());
-        let tool = crate::launch_cmd::split_binary(raw)
-            .map(|split| ToolKind::from_binary_name(split.binary_name()));
-        let resolves = tool.is_some_and(ToolKind::is_known)
-            && crate::launch_cmd::lex_simple_command(raw).is_ok();
-        let model = tool
-            .and_then(|tool| crate::launch_cmd::sole_flag_value(raw, tool.adapter().model.flags()));
-        let effort = tool.and_then(|tool| crate::launch_cmd::effort_flag(raw, tool).ok());
+        let facts = crate::profile::facts(cfg, name, None, home);
+        let tool = facts.harness.known().copied();
+        let resolves = tool.is_some() && facts.simple;
+        // The adapter reading only: a facts-only spelling stays out of this report.
+        let model = facts.model.known_from(Source::AdapterFlag);
+        let effort = facts.effort.known_from(Source::AdapterFlag);
         let evidence = evidence(&seats);
         let seen = if evidence.models.is_empty() {
             "no".to_owned()
@@ -128,13 +109,9 @@ pub(crate) fn render(
             "{} resolves={} (syntax only) client={} configured-model={} effort={} observed-provider={} ({})",
             cell(name),
             if resolves { "yes" } else { "no" },
-            cell(
-                cfg.profile_client_label(name)
-                    .as_deref()
-                    .unwrap_or("unknown")
-            ),
-            cell(model.as_deref().unwrap_or("unknown")),
-            effort.map_or("unknown", crate::effort::Level::word),
+            cell(facts.client.known().map_or("unknown", String::as_str)),
+            cell(model.map_or("unknown", String::as_str)),
+            effort.map_or("unknown", String::as_str),
             evidence.provider,
             evidence.source
         );
@@ -273,7 +250,6 @@ fn seat_details(out: &mut String, seats: &[&Seat]) {
 
 #[cfg(test)]
 mod tests {
-    use super::provider;
 
     #[test]
     fn no_observations_have_no_evidence_source() {
@@ -298,32 +274,5 @@ mod tests {
             super::summary(&[&current, &retired], &[], false, false)
                 .contains("current-incarnation-lifetime=100s")
         );
-    }
-
-    #[test]
-    fn closed_observed_id_grammars_and_near_misses() {
-        for id in [
-            "claude-fable-5-1-20260901",
-            "claude-opus-5-5",
-            "claude-sonnet-5-5",
-            "claude-haiku-5-5",
-        ] {
-            assert_eq!(provider(id), Some("Anthropic"));
-        }
-        for id in ["muse-spark-1.3", "muse-wonder-1.0"] {
-            assert_eq!(provider(id), Some("Meta"));
-        }
-        assert_eq!(provider("gpt-5.6-luna"), Some("OpenAI"));
-        for id in [
-            "Opus 5 (1M context)",
-            "Grok 4.6",
-            "claude-opus-",
-            "xclaude-fable-5",
-            "gpt-sol",
-            "muse-spark-",
-            "gemini-4-argon",
-        ] {
-            assert_eq!(provider(id), None);
-        }
     }
 }

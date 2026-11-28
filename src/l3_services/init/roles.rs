@@ -167,7 +167,6 @@ impl Pick {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::effort::Level;
     use crate::entry::{DEFAULT_CONFIG, PROFILE_CATALOG};
     use crate::tool::{EffortSpec, ToolKind};
 
@@ -243,22 +242,29 @@ mod tests {
 
     #[test]
     fn every_generated_command_round_trips_its_model_and_effort() {
+        use crate::profile::{Fact, Source};
         for pick in picks() {
             let kind = ToolKind::from_binary_name(pick.harness.name);
             let command = pick.command();
+            let config = crate::config::parse_identity(&format!("[profiles]\np = {command}\n"))
+                .expect("a generated profile row parses");
+            let facts = crate::profile::facts(&config, "p", None, None);
             assert_eq!(
-                crate::launch_cmd::model_flag_value(&command, kind).as_deref(),
-                Some(pick.model.id),
+                facts.harness,
+                Fact::Known(kind, Source::Binary),
                 "{command}"
             );
             assert_eq!(
-                crate::launch_cmd::effort_flag(&command, kind)
-                    .ok()
-                    .map(Level::word),
-                Some(pick.effort),
+                facts.model,
+                Fact::Known(pick.model.id.to_owned(), Source::AdapterFlag),
                 "{command}"
             );
-            assert!(crate::launch_cmd::lex_simple_command(&command).is_ok());
+            assert_eq!(
+                facts.effort,
+                Fact::Known(pick.effort.to_owned(), Source::AdapterFlag),
+                "{command}"
+            );
+            assert!(facts.simple, "{command}");
         }
     }
 

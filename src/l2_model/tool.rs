@@ -673,6 +673,42 @@ impl EffortSpec {
     }
 }
 
+/// A harness's facts-only argv spellings ([`ToolKind::fact_spelling`]): what
+/// [`crate::profile::facts`] describes, never what a launch, drift or resume reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FactSpelling {
+    /// The model flag spellings, split or joined.
+    pub(crate) model: &'static [&'static str],
+    /// How the command spells an effort.
+    pub(crate) effort: FactEffort,
+    /// How the command names the route of a multi-provider harness.
+    pub(crate) route: FactRoute,
+}
+
+/// How a harness whose capability row reads no effort spells one in argv.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FactEffort {
+    /// A dedicated flag, split or joined.
+    Flag(&'static [&'static str]),
+    /// The model slug's last `-` part, when it is an effort word.
+    SlugSuffix,
+    /// The variant request after the model word's `#`, when it is an effort word.
+    Variant,
+    /// No spelling.
+    None,
+}
+
+/// How a multi-provider harness names the route in argv.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FactRoute {
+    /// A dedicated flag, split or joined.
+    Flag(&'static [&'static str]),
+    /// The model word's first `/` component.
+    Namespace,
+    /// No spelling.
+    None,
+}
+
 /// How one drawn model name is judged against the profile's pin.
 ///
 /// Data on the adapter row, next to [`ModelSpec`]: the drift decision matches
@@ -2106,6 +2142,41 @@ impl ToolKind {
             Self::Muse => &MUSE,
             Self::OpenCode => &OPENCODE,
             Self::Unknown => &UNKNOWN,
+        }
+    }
+
+    /// The argv spellings [`crate::profile::facts`] describes for this harness when its
+    /// capability row reads no model or effort: the shipped and configured profile rows'
+    /// syntax. Facts-only data: nothing launches, drifts or resumes from it, and a harness
+    /// whose row reads a model or an effort ([`ModelSpec`], [`EffortSpec`]) keeps that reading.
+    #[must_use]
+    pub(crate) const fn fact_spelling(self) -> FactSpelling {
+        match self {
+            Self::Grok => FactSpelling {
+                model: &["-m", "--model"],
+                effort: FactEffort::Flag(&["--effort"]),
+                route: FactRoute::None,
+            },
+            Self::Muse => FactSpelling {
+                model: &["--model"],
+                effort: FactEffort::Flag(&["--reasoning-effort"]),
+                route: FactRoute::Flag(&["--provider"]),
+            },
+            Self::Agy => FactSpelling {
+                model: &["--model"],
+                effort: FactEffort::SlugSuffix,
+                route: FactRoute::None,
+            },
+            Self::OpenCode => FactSpelling {
+                model: &["--model", "-m"],
+                effort: FactEffort::Variant,
+                route: FactRoute::Namespace,
+            },
+            Self::Claude | Self::Codex | Self::Gemini | Self::Unknown => FactSpelling {
+                model: &[],
+                effort: FactEffort::None,
+                route: FactRoute::None,
+            },
         }
     }
 

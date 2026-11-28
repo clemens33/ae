@@ -27,7 +27,7 @@ use crate::autoreseat::{REARM_GAP, Room};
 use crate::config::IdentityConfig;
 use crate::effort_journal::{decimal, epoch, well_formed_discard};
 use crate::events::{Event, SessionKey};
-use crate::launch_cmd::{EffortRefusal, effort_skeleton, model_flag_value};
+use crate::launch_cmd::{EffortRefusal, effort_skeleton};
 use crate::meta::RecordedClient;
 use crate::quota::{LONG_MINUTES, Status, WindowKey, proven_long};
 use crate::tool::ToolKind;
@@ -288,7 +288,11 @@ pub fn twin_from(
     let resolve = |name: &str| crate::run::read_seat_command(cfg, name, "", "", client, home).ok();
     let baseline = resolve(profile).ok_or(TwinRefusal::Unresolved)?;
     let (skeleton, level) = effort_skeleton(baseline.as_str(), tool).map_err(TwinRefusal::Flag)?;
-    let model = model_flag_value(baseline.as_str(), tool).unwrap_or_default();
+    let model = crate::profile::adapter(baseline.as_str(), tool)
+        .model
+        .known()
+        .cloned()
+        .unwrap_or_default();
     if model.is_empty() {
         return Err(TwinRefusal::Model);
     }

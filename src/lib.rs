@@ -54,6 +54,7 @@ pub use l2_model::memo;
 pub use l2_model::meta;
 pub use l2_model::model_drift;
 pub use l2_model::pairs;
+pub use l2_model::profile;
 pub use l2_model::requests;
 pub use l2_model::roster;
 pub(crate) use l2_model::session_tmux;

@@ -1,0 +1,528 @@
+//! The typed facts a configured profile states, derived read-only from its launch row (#257 S1).
+//!
+//! The `[profiles]` argv stays the only source of what runs; nothing here rewrites a row,
+//! builds a launch or decides drift. Each fact says where it came from, or why ae cannot say.
+//! Two readings stay apart: the ADAPTER reading is the model and effort flag grammar of the
+//! harness's own capability row (the reading drift, resume and the effort twin use), and a
+//! facts-only SPELLING is argv ae describes for a harness whose row reads no model or effort.
+//! A spelling never reaches a launch, a drift pin or a resume.
+//!
+//! Identity keeps three separate fields with no precedence: the lab a catalog claims, the lab
+//! a human declares, and what a seat's meta observed. No function here merges them, and none
+//! returns a lab that could satisfy a cross-provider review from a claim or a declaration.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+use crate::config::{IdentityConfig, OverrideError, ResolvedCommand};
+use crate::launch_cmd::{EffortRefusal, Resolved, SimpleCommand};
+use crate::tool::{FactEffort, FactRoute, ToolKind};
+
+/// One derived fact: a value with its source, why there is none, or the values a command
+/// lists without saying which one the harness honours.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Fact<T> {
+    /// The value and where it was read.
+    Known(T, Source),
+    /// Why ae cannot state the value.
+    Unknown(String),
+    /// Every candidate as written, in order; ae never picks one.
+    Ambiguous(Vec<T>),
+}
+
+impl<T> Fact<T> {
+    /// The value, whatever its source.
+    pub(crate) const fn known(&self) -> Option<&T> {
+        match self {
+            Self::Known(value, _) => Some(value),
+            Self::Unknown(_) | Self::Ambiguous(_) => None,
+        }
+    }
+
+    /// The value when it was read from exactly `source`.
+    pub(crate) fn known_from(&self, source: Source) -> Option<&T> {
+        match self {
+            Self::Known(value, from) if *from == source => Some(value),
+            _ => None,
+        }
+    }
+
+    fn unknown(why: impl Into<String>) -> Self {
+        Self::Unknown(why.into())
+    }
+}
+
+/// Where a known fact was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// The `[clients]` row the profile's launch word names.
+    LaunchWord,
+    /// The explicit `profile@client` label, on the same known harness.
+    Override,
+    /// The resolved command's binary word.
+    Binary,
+    /// The harness capability row's own model or effort flag.
+    AdapterFlag,
+    /// A facts-only argv spelling.
+    Spelling,
+    /// The account variable the command or its client sets.
+    AccountVariable,
+    /// The harness's default directory under the effective `HOME`.
+    DefaultHome,
+    /// The session meta's observed record.
+    Meta,
+}
+
+/// What one profile, resolved as it would launch, states.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Facts {
+    /// The `[clients]` label the launch resolves through.
+    pub(crate) client: Fact<String>,
+    /// The harness the resolved command runs.
+    pub(crate) harness: Fact<ToolKind>,
+    /// Whether the resolved command lexes as one simple command.
+    pub(crate) simple: bool,
+    /// The config home the harness would get.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "#257 S3 advice binds admission to the effective home"
+        )
+    )]
+    pub(crate) home: Fact<PathBuf>,
+    /// The exact configured model word.
+    pub(crate) model: Fact<String>,
+    /// The exact configured effort word.
+    pub(crate) effort: Fact<String>,
+    /// The route a multi-provider harness names.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "#257 S3 advice keys admission by route")
+    )]
+    pub(crate) route: Fact<String>,
+    /// The three identity fields.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "#257 S3 advice reads the identity")
+    )]
+    pub(crate) identity: Identity,
+}
+
+/// Three separate identity facts; none stands in for another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "#257 S2 fills claimed_lab from the catalog, S3 reads all three"
+    )
+)]
+pub(crate) struct Identity {
+    /// The lab a catalog claims for the model id. Empty until the catalog ships.
+    pub(crate) claimed_lab: Fact<String>,
+    /// The lab a human declares. Empty until a declaration grammar exists.
+    pub(crate) declared_lab: Fact<String>,
+    /// What one seat's meta observed. A profile alone has no incarnation.
+    pub(crate) observed: Fact<Observed>,
+}
+
+/// One seat's observed record. Meta stores no observation time, so `at` stays unknown and
+/// the record proves nothing about the current incarnation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "#257 S3 reads it for the cross-provider exclusion"
+    )
+)]
+pub(crate) struct Observed {
+    /// The observed model and effort with the profile's pins at that time.
+    pub(crate) pair: crate::meta::ObservedPair,
+    /// When it was observed.
+    pub(crate) at: Fact<i64>,
+}
+
+/// The adapter reading of one command for one EXPLICIT harness.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Adapter {
+    /// `tool`'s model flag, by `launch_cmd::model_flag_value`'s rule.
+    pub(crate) model: Fact<String>,
+    /// `tool`'s effort setting, by `launch_cmd::effort_flag`'s rule.
+    pub(crate) effort: Fact<String>,
+}
+
+const NO_INCARNATION: &str = "a profile has no incarnation";
+const NO_TIME: &str = "meta records no observation time";
+const NO_CATALOG: &str = "no model catalog";
+const NO_DECLARATION: &str = "no lab declaration grammar";
+const NO_ROUTE: &str = "the command names no route";
+const NO_EFFORT: &str = "the command names no effort";
+const NOT_SIMPLE: &str = "not one simple command";
+
+/// `tool`'s own model and effort flags over `text`: the reading drift, resume and the effort
+/// twin use, kept exact. The caller names the harness, so a seat reads with its RECORDED
+/// tool. A refusal for naming more than one lists the candidates.
+pub(crate) fn adapter(text: &str, tool: ToolKind) -> Adapter {
+    let model = match crate::launch_cmd::model_flag_read(text, tool) {
+        Ok(Some(value)) => Fact::Known(value, Source::AdapterFlag),
+        Ok(None) => Fact::unknown("no-model-flag"),
+        Err(word) => several(crate::launch_cmd::model_flag_candidates(text, tool), word),
+    };
+    let effort = match crate::launch_cmd::effort_flag(text, tool) {
+        Ok(level) => Fact::Known(level.word().to_owned(), Source::AdapterFlag),
+        Err(EffortRefusal::Ambiguous) => several(
+            crate::launch_cmd::effort_candidates(text, tool),
+            EffortRefusal::Ambiguous.word(),
+        ),
+        Err(refusal) => Fact::unknown(refusal.word()),
+    };
+    Adapter { model, effort }
+}
+
+/// Two or more listed candidates are ambiguous; anything else is the refusal `why`.
+fn several(candidates: Option<Vec<String>>, why: &str) -> Fact<String> {
+    match candidates {
+        Some(values) if values.len() > 1 => Fact::Ambiguous(values),
+        _ => Fact::unknown(why),
+    }
+}
+
+/// The facts of profile `name`, resolved as a launch would resolve it: through its own
+/// launch word, or through `client_override` (`profile@client`) on the same known harness.
+/// `home` is the `HOME` a `$HOME`-rooted client path expands under.
+pub(crate) fn facts(
+    cfg: &IdentityConfig,
+    name: &str,
+    client_override: Option<&str>,
+    home: Option<&Path>,
+) -> Facts {
+    let resolved = match client_override {
+        None => {
+            let client = cfg.profile_client_label(name).map_or_else(
+                || Fact::unknown("the launch word names no [clients] row"),
+                |label| Fact::Known(label, Source::LaunchWord),
+            );
+            match cfg.command(name, home) {
+                Ok(Some(command)) => Ok((command, client)),
+                Ok(None) => Err((client, format!("profile '{name}' is not configured"))),
+                Err(error) => Err((client, error.to_string())),
+            }
+        }
+        Some(label) => overridden(cfg, name, label, home)
+            .map(|command| (command, Fact::Known(label.to_owned(), Source::Override)))
+            .map_err(|why| (Fact::unknown(why.clone()), why)),
+    };
+    match resolved {
+        Ok((command, client)) => described(&command, client, home),
+        Err((client, why)) => Facts {
+            client,
+            harness: Fact::unknown(why.clone()),
+            simple: false,
+            home: Fact::unknown(why.clone()),
+            model: Fact::unknown(why.clone()),
+            effort: Fact::unknown(why.clone()),
+            route: Fact::unknown(why),
+            identity: Identity::of_profile(),
+        },
+    }
+}
+
+/// `name` resolved with its client replaced by `label`, refused unless both sides run the
+/// same known harness: the adapter rule a seat override must pass before it launches.
+fn overridden(
+    cfg: &IdentityConfig,
+    name: &str,
+    label: &str,
+    home: Option<&Path>,
+) -> Result<ResolvedCommand, String> {
+    let resolved = cfg
+        .command_with_client(name, label, home)
+        .map_err(|error| match error {
+            OverrideError::UnknownProfile => format!("profile '{name}' is not configured"),
+            OverrideError::UnknownClient => format!("no [clients] row names '{label}'"),
+            OverrideError::ProfileNotSimple(why) => format!("the profile command has {why}"),
+            OverrideError::Refused(error) => error.to_string(),
+        })?;
+    let original = ToolKind::from_known_binary_name(&resolved.original_binary);
+    let switched = crate::launch_cmd::lex_simple_command(resolved.command.as_str())
+        .ok()
+        .and_then(|parsed| ToolKind::from_known_binary_name(&parsed.binary));
+    match (original, switched) {
+        (Some(from), Some(to)) if from == to => Ok(resolved.command),
+        _ => Err(format!(
+            "client '{label}' runs another harness than profile '{name}'"
+        )),
+    }
+}
+
+/// The facts of one resolved command.
+fn described(command: &ResolvedCommand, client: Fact<String>, home: Option<&Path>) -> Facts {
+    let text = command.as_str();
+    let lexed = crate::launch_cmd::lex_simple_command(text).ok();
+    let simple = lexed.is_some();
+    let Some(tool) = crate::launch_cmd::split_binary(text)
+        .map(|split| ToolKind::from_binary_name(split.binary_name()))
+        .filter(|tool| tool.is_known())
+    else {
+        let why = "the command runs no known harness";
+        return Facts {
+            client,
+            harness: Fact::unknown(why),
+            simple,
+            home: Fact::unknown(why),
+            model: Fact::unknown(why),
+            effort: Fact::unknown(why),
+            route: Fact::unknown(why),
+            identity: Identity::of_profile(),
+        };
+    };
+    let spelling = tool.fact_spelling();
+    let read = adapter(text, tool);
+    let model = if tool.adapter().model.observes() {
+        read.model
+    } else {
+        spelled(lexed.as_ref(), spelling.model)
+    };
+    let effort = if tool.adapter().effort.supported() {
+        read.effort
+    } else {
+        match spelling.effort {
+            FactEffort::Flag(names) => spelled(lexed.as_ref(), names),
+            FactEffort::SlugSuffix => suffix_effort(&model),
+            FactEffort::Variant => variant(&model),
+            FactEffort::None => Fact::unknown(NO_EFFORT),
+        }
+    };
+    let route = match spelling.route {
+        FactRoute::Flag(names) => spelled(lexed.as_ref(), names),
+        FactRoute::Namespace => namespace(&model),
+        FactRoute::None => Fact::unknown(NO_ROUTE),
+    };
+    Facts {
+        client,
+        harness: Fact::Known(tool, Source::Binary),
+        simple,
+        home: config_home(command, tool, home),
+        model,
+        effort,
+        route,
+        identity: Identity::of_profile(),
+    }
+}
+
+impl Identity {
+    /// A profile's identity: nothing claimed, declared or observed.
+    fn of_profile() -> Self {
+        Self {
+            claimed_lab: Fact::unknown(NO_CATALOG),
+            declared_lab: Fact::unknown(NO_DECLARATION),
+            observed: Fact::unknown(NO_INCARNATION),
+        }
+    }
+}
+
+/// The occurrences of `names` after the binary and before a `--`, split (`-m x`) or joined
+/// (`--model=x`): one is known, several are ambiguous, none, a valueless or a flag-word value
+/// is unknown. A value must be non-empty and hold no control character or `$`.
+fn spelled(command: Option<&SimpleCommand>, names: &[&str]) -> Fact<String> {
+    let Some(command) = command else {
+        return Fact::unknown(NOT_SIMPLE);
+    };
+    let words = command
+        .operands()
+        .split(|word| word == "--")
+        .next()
+        .unwrap_or_default();
+    let mut values = Vec::new();
+    let mut rest = words.iter();
+    while let Some(word) = rest.next() {
+        let value = if names.contains(&word.as_str()) {
+            rest.next()
+                .map(String::as_str)
+                .filter(|next| !next.starts_with('-'))
+        } else if let Some(value) = names
+            .iter()
+            .find_map(|name| word.strip_prefix(name)?.strip_prefix('='))
+        {
+            Some(value)
+        } else {
+            continue;
+        };
+        match value.filter(|value| usable(value)) {
+            Some(value) => values.push(value.to_owned()),
+            None => return Fact::unknown(format!("{} has no usable value", flag_of(word))),
+        }
+    }
+    if values.len() > 1 {
+        return Fact::Ambiguous(values);
+    }
+    values.pop().map_or_else(
+        || Fact::unknown(format!("no {} word", names.join("/"))),
+        |value| Fact::Known(value, Source::Spelling),
+    )
+}
+
+fn usable(value: &str) -> bool {
+    !value.is_empty() && !value.contains(|ch: char| ch.is_control() || ch == '$')
+}
+
+/// The flag part of a split or joined occurrence, for a reason text.
+fn flag_of(word: &str) -> &str {
+    word.split_once('=').map_or(word, |(flag, _)| flag)
+}
+
+/// Agy's effort: the model slug's last `-` part, when it is an effort word.
+fn suffix_effort(model: &Fact<String>) -> Fact<String> {
+    let Some(slug) = model.known() else {
+        return Fact::unknown("no single model slug");
+    };
+    slug.rsplit_once('-')
+        .map(|(_, word)| word)
+        .filter(|word| crate::harness_state::is_effort_word(word))
+        .map_or_else(
+            || Fact::unknown("the model slug names no effort"),
+            |word| Fact::Known(word.to_owned(), Source::Spelling),
+        )
+}
+
+/// `OpenCode`'s effort: the variant request after the model word's `#`, when that request is
+/// an effort word. Any other request (`#default`) names no effort; the model word stays whole.
+fn variant(model: &Fact<String>) -> Fact<String> {
+    let Some(word) = model.known() else {
+        return Fact::unknown("no single model word");
+    };
+    match word.split_once('#') {
+        Some((_, request)) if crate::harness_state::is_effort_word(request) => {
+            Fact::Known(request.to_owned(), Source::Spelling)
+        }
+        Some(_) => Fact::unknown("the variant request names no effort"),
+        None => Fact::unknown("the model word carries no variant"),
+    }
+}
+
+/// `OpenCode`'s route: the model word's first `/` component.
+fn namespace(model: &Fact<String>) -> Fact<String> {
+    let Some(word) = model.known() else {
+        return Fact::unknown("no single model word");
+    };
+    match word.split_once('/') {
+        Some((route, _)) if !route.is_empty() => Fact::Known(route.to_owned(), Source::Spelling),
+        _ => Fact::unknown(NO_ROUTE),
+    }
+}
+
+/// The config home `command` gives `tool`, with `HOME` as the only pane variable known: the
+/// account variable reads as unset, and any other variable leaves the home unknown.
+fn config_home(command: &ResolvedCommand, tool: ToolKind, home: Option<&Path>) -> Fact<PathBuf> {
+    let account = tool.adapter().config_home_env;
+    let unknown_variable = RefCell::new(None);
+    let lookup = |name: &str| {
+        if name == "HOME" {
+            return home.map(|path| path.display().to_string());
+        }
+        if account != Some(name) {
+            unknown_variable
+                .borrow_mut()
+                .get_or_insert_with(|| name.to_owned());
+        }
+        None
+    };
+    let resolution = crate::launch_cmd::config_home_resolution(command, tool, &lookup);
+    if let Some(variable) = unknown_variable.into_inner() {
+        return Fact::unknown(format!("depends on pane variable {variable}"));
+    }
+    match resolution.home {
+        Resolved::Path(path) if resolution.explicit => Fact::Known(path, Source::AccountVariable),
+        Resolved::Path(path) => Fact::Known(path, Source::DefaultHome),
+        Resolved::Absent => Fact::unknown("no config home"),
+        Resolved::Unknown(why) => Fact::Unknown(why),
+    }
+}
+
+/// What `slot`'s meta observed, by [`crate::meta::Meta::observed_record`] alone. The record
+/// carries no observation time.
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "#257 S3 reads it for the cross-provider exclusion"
+    )
+)]
+pub(crate) fn observed(meta: &crate::meta::Meta, slot: &str) -> Fact<Observed> {
+    match meta.observed_record(slot) {
+        crate::meta::Rows::Valid(pair) => Fact::Known(
+            Observed {
+                pair,
+                at: Fact::unknown(NO_TIME),
+            },
+            Source::Meta,
+        ),
+        crate::meta::Rows::Absent => Fact::unknown("no observed record"),
+        crate::meta::Rows::Damaged(word) => Fact::unknown(format!("observed record {word}")),
+    }
+}
+
+/// The lab an OBSERVED model id belongs to, by a closed grammar; labels, client names and
+/// configured pins never enter it.
+pub(crate) fn observed_lab(id: &str) -> Option<&'static str> {
+    const PREFIXES: &[(&str, &str)] = &[
+        ("claude-fable-", "Anthropic"),
+        ("claude-opus-", "Anthropic"),
+        ("claude-sonnet-", "Anthropic"),
+        ("claude-haiku-", "Anthropic"),
+        ("muse-spark-", "Meta"),
+        ("muse-wonder-", "Meta"),
+    ];
+    if let Some(rest) = id.strip_prefix("gpt-")
+        && rest.starts_with(|ch: char| ch.is_ascii_digit())
+    {
+        return Some("OpenAI");
+    }
+    PREFIXES.iter().find_map(|(prefix, owner)| {
+        id.strip_prefix(prefix)
+            .filter(|rest| !rest.is_empty())
+            .map(|_| *owner)
+    })
+}
+
+#[cfg(test)]
+#[path = "profile_spec.rs"]
+#[allow(
+    clippy::expect_used,
+    reason = "the frozen spec requires valid constant fixtures"
+)]
+mod spec;
+
+#[cfg(test)]
+mod tests {
+    use super::observed_lab;
+
+    #[test]
+    fn closed_observed_id_grammars_and_near_misses() {
+        for id in [
+            "claude-fable-5-1-20260901",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+        ] {
+            assert_eq!(observed_lab(id), Some("Anthropic"));
+        }
+        for id in ["muse-spark-1.3", "muse-wonder-1.0"] {
+            assert_eq!(observed_lab(id), Some("Meta"));
+        }
+        assert_eq!(observed_lab("gpt-5.6-luna"), Some("OpenAI"));
+        for id in [
+            "Opus 5 (1M context)",
+            "Grok 4.6",
+            "claude-opus-",
+            "xclaude-fable-5",
+            "gpt-sol",
+            "muse-spark-",
+            "gemini-4-argon",
+        ] {
+            assert_eq!(observed_lab(id), None);
+        }
+    }
+}

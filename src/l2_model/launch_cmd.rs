@@ -333,27 +333,13 @@ fn sole_flag<'n>(
     let mut found: Option<ModelFlag<'n>> = None;
     for (index, word) in command.word_values.iter().enumerate() {
         for name in names {
-            let joined = word
-                .strip_prefix(name)
-                .and_then(|rest| rest.strip_prefix('='));
-            if *word != **name && joined.is_none() {
+            let Some(read) = flag_value_at(command, index, word, name) else {
                 continue;
-            }
+            };
             if found.is_some() {
                 return Err(ModelFlagError::Ambiguous);
             }
-            let (value, value_index) = if let Some(value) = joined {
-                (value.to_owned(), None)
-            } else {
-                // A split flag's value may not itself be a flag word.
-                let Some(next) = command.word_values.get(index + 1) else {
-                    return Err(ModelFlagError::MissingValue);
-                };
-                if next.is_empty() || next.starts_with('-') {
-                    return Err(ModelFlagError::MissingValue);
-                }
-                (next.clone(), Some(index + 1))
-            };
+            let (value, value_index) = read?;
             found = Some(ModelFlag {
                 index,
                 name,
@@ -363,6 +349,50 @@ fn sole_flag<'n>(
         }
     }
     found.ok_or(ModelFlagError::Absent)
+}
+
+/// Whether `word`, at `index`, is an occurrence of the flag `name`, and if so
+/// its value and, for the split form, the value's index. `None`: no occurrence.
+fn flag_value_at(
+    command: &SimpleCommand,
+    index: usize,
+    word: &str,
+    name: &str,
+) -> Option<Result<(String, Option<usize>), ModelFlagError>> {
+    let joined = word
+        .strip_prefix(name)
+        .and_then(|rest| rest.strip_prefix('='));
+    if word != name && joined.is_none() {
+        return None;
+    }
+    if let Some(value) = joined {
+        return Some(Ok((value.to_owned(), None)));
+    }
+    // A split flag's value may not itself be a flag word.
+    Some(match command.word_values.get(index + 1) {
+        Some(next) if !next.is_empty() && !next.starts_with('-') => {
+            Ok((next.clone(), Some(index + 1)))
+        }
+        _ => Err(ModelFlagError::MissingValue),
+    })
+}
+
+/// Every occurrence of `tool`'s model flag by [`sole_flag`]'s rule, in the
+/// order written, where the command lexes and every occurrence has a value;
+/// otherwise `None`. A description of what a refused command lists, never a
+/// reading anything launches, drifts or resumes from.
+pub(crate) fn model_flag_candidates(cmd: &str, tool: ToolKind) -> Option<Vec<String>> {
+    let command = lex_simple_command(cmd).ok()?;
+    let names = model_flag_names(tool);
+    let mut values = Vec::new();
+    for (index, word) in command.word_values.iter().enumerate() {
+        for name in names {
+            if let Some(read) = flag_value_at(&command, index, word, name) {
+                values.push(read.ok()?.0);
+            }
+        }
+    }
+    Some(values)
 }
 
 /// A command without its `flag value` pairs for `flags`, and those pairs as
@@ -445,11 +475,15 @@ pub(crate) fn profile_pins(
         .ok()
         .and_then(|cfg| cfg.command(profile, crate::doors::home().as_deref()).ok()?);
     command.map_or_else(crate::model_drift::Pins::default, |command| {
+        // The seat's RECORDED tool reads the flags, not the command's binary.
+        let read = crate::profile::adapter(command.as_str(), tool);
         crate::model_drift::Pins {
-            model: (!model_flag_names(tool).is_empty())
-                .then(|| model_flag_value(command.as_str(), tool))
-                .flatten(),
-            effort: effort_flag(command.as_str(), tool).ok(),
+            model: read.model.known().cloned(),
+            effort: read
+                .effort
+                .known()
+                .map(String::as_str)
+                .and_then(Level::parse),
         }
     })
 }
@@ -774,13 +808,27 @@ fn sole_effort(
     names: &[&str],
     key: Option<&str>,
 ) -> Result<EffortFlag, EffortRefusal> {
+    effort_occurrences(command, names, key, true)?
+        .pop()
+        .ok_or(EffortRefusal::Absent)
+}
+
+/// The effort occurrences [`sole_effort`] reads, in the order written. `sole`
+/// refuses a second one as ambiguous where it is met; otherwise every one is
+/// listed and only an unreadable word or a missing value refuses.
+fn effort_occurrences(
+    command: &SimpleCommand,
+    names: &[&str],
+    key: Option<&str>,
+    sole: bool,
+) -> Result<Vec<EffortFlag>, EffortRefusal> {
     let mut index = command.binary_index + 1;
     let operands = command.word_values[index..]
         .iter()
         .position(|word| word == "--");
     let values =
         &command.word_values[..operands.map_or(command.word_values.len(), |at| index + at)];
-    let mut found: Option<EffortFlag> = None;
+    let mut found: Vec<EffortFlag> = Vec::new();
     while let Some(word) = values.get(index) {
         let joined = names
             .iter()
@@ -820,13 +868,13 @@ fn sole_effort(
                 }
             },
         };
-        if found.is_some() {
+        if sole && !found.is_empty() {
             return Err(EffortRefusal::Ambiguous);
         }
         if level.is_empty() || (key.is_none() && width == 2 && level.starts_with('-')) {
             return Err(EffortRefusal::MissingValue);
         }
-        found = Some(EffortFlag {
+        found.push(EffortFlag {
             flag: index,
             value,
             head,
@@ -835,7 +883,66 @@ fn sole_effort(
         });
         index += width;
     }
-    found.ok_or(EffortRefusal::Absent)
+    Ok(found)
+}
+
+/// The adapter's effort grammar for one harness.
+struct EffortGrammar {
+    /// The flag spellings, or the config override's flag spellings.
+    names: &'static [&'static str],
+    /// The config key of a config override.
+    key: Option<&'static str>,
+    /// The levels the harness takes.
+    vocabulary: &'static [Level],
+    /// The variable that overrides the flag.
+    env: Option<&'static str>,
+}
+
+/// `tool`'s effort grammar, or `Unsupported` where ae reads none.
+fn effort_grammar(tool: ToolKind) -> Result<EffortGrammar, EffortRefusal> {
+    match tool.adapter().effort {
+        EffortSpec::Unsupported => Err(EffortRefusal::Unsupported),
+        EffortSpec::Flag {
+            names,
+            vocabulary,
+            env,
+        } => Ok(EffortGrammar {
+            names,
+            key: None,
+            vocabulary,
+            env,
+        }),
+        EffortSpec::ConfigPair {
+            flags,
+            key,
+            vocabulary,
+        } => Ok(EffortGrammar {
+            names: flags,
+            key: Some(key),
+            vocabulary,
+            env: None,
+        }),
+    }
+}
+
+/// Every effort level a command writes for `tool`, as written and in order,
+/// where [`effort_flag`] would refuse it only for naming more than one: the
+/// candidates of an ambiguous setting. `None` when the command does not lex,
+/// runs another harness, sets the overriding variable, or carries a word or
+/// a missing value ae cannot read. Descriptive only: nothing launches,
+/// drifts or resumes from it.
+pub(crate) fn effort_candidates(cmd: &str, tool: ToolKind) -> Option<Vec<String>> {
+    let grammar = effort_grammar(tool).ok()?;
+    let command = lex_simple_command(cmd).ok()?;
+    if command.tool() != tool
+        || grammar
+            .env
+            .is_some_and(|variable| prefix_mentions(&command, variable))
+    {
+        return None;
+    }
+    let found = effort_occurrences(&command, grammar.names, grammar.key, false).ok()?;
+    Some(found.into_iter().map(|flag| flag.level).collect())
 }
 
 /// A lexed command, its one effort occurrence and that occurrence's level.
@@ -843,30 +950,21 @@ fn effort_in(
     cmd: &str,
     tool: ToolKind,
 ) -> Result<(SimpleCommand, EffortFlag, Level), EffortRefusal> {
-    let (names, key, vocabulary, env) = match tool.adapter().effort {
-        EffortSpec::Unsupported => return Err(EffortRefusal::Unsupported),
-        EffortSpec::Flag {
-            names,
-            vocabulary,
-            env,
-        } => (names, None, vocabulary, env),
-        EffortSpec::ConfigPair {
-            flags,
-            key,
-            vocabulary,
-        } => (flags, Some(key), vocabulary, None),
-    };
+    let grammar = effort_grammar(tool)?;
     let command =
         lex_simple_command(cmd).map_err(|why| EffortRefusal::NotSimple(why.to_string()))?;
     if command.tool() != tool {
         return Err(EffortRefusal::Unsupported);
     }
-    if env.is_some_and(|variable| prefix_mentions(&command, variable)) {
+    if grammar
+        .env
+        .is_some_and(|variable| prefix_mentions(&command, variable))
+    {
         return Err(EffortRefusal::Environment);
     }
-    let flag = sole_effort(&command, names, key)?;
+    let flag = sole_effort(&command, grammar.names, grammar.key)?;
     let level = Level::parse(&flag.level)
-        .filter(|level| vocabulary.contains(level))
+        .filter(|level| grammar.vocabulary.contains(level))
         .ok_or_else(|| {
             EffortRefusal::UnknownLevel(
                 flag.level

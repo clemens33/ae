@@ -1155,3 +1155,54 @@ fn the_metadata_budget_counts_the_sessions_it_did_not_read() {
         &under,
     );
 }
+
+/// S1 adds descriptive facts for these harnesses. The existing report still
+/// has the same compatibility projection and does not infer a served model.
+#[test]
+fn facts_only_harnesses_do_not_change_the_existing_profile_columns() {
+    let rig = Rig::new("facts-compat");
+    rig.config(concat!(
+        "g = grok --always-approve -m grok-4.6 --effort high\n",
+        "m = muse --provider meta --model muse-spark-1.3 --reasoning-effort low\n",
+        "a = agy --model gemini-4-argon-high\n",
+        "o = \"opencode --agent build --model opencode-go/glm-5.3-flash#max\"\n",
+    ));
+    let text = rig.view();
+
+    for name in ["g", "m", "a", "o"] {
+        let lines = block(&text, name, &["g", "m", "a", "o"]);
+        assert_eq!(
+            lines[0],
+            format!(
+                "{name} resolves=yes (syntax only) client=unknown configured-model=unknown effort=unknown observed-provider=unknown (none)"
+            ),
+        );
+        assert_eq!(lines[1], "  coverage usage=no priced=no observed-model=no",);
+    }
+}
+
+/// The profile CLI historically reports a unique drift model even if the
+/// separate legacy drift-effort record is unusable for replay.
+#[test]
+fn a_damaged_effort_record_does_not_hide_the_existing_drift_model_cell() {
+    let rig = Rig::new("facts-drift");
+    rig.config("p = codex -m gpt-6.2-sol -c model_reasoning_effort=high\n");
+    let mut rows = rig.seat("main", "p", "codex", 112);
+    rows.push_str(concat!(
+        "observed_model.main=gpt-6.1-sol\n",
+        "observed_model_pin.main=gpt-6.2-sol\n",
+        "observed_effort.main=low\n",
+    ));
+    rig.session("drift", &rows);
+    let lines = block(&rig.view(), "p", &["p"]);
+    assert_eq!(
+        lines[0],
+        "p resolves=yes (syntax only) client=codex configured-model=gpt-6.2-sol effort=high observed-provider=OpenAI (drift)",
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line == "  observed-model-id=gpt-6.1-sol (drift)"),
+        "{lines:?}",
+    );
+}
