@@ -90,7 +90,7 @@ main {
   min-width: 0; overflow: auto; scrollbar-gutter: stable; padding: 12px 8px 24px;
   background: var(--bg); border-left: 1px solid var(--line);
 }
-.panel.card { padding: 12px 18px 32px; }
+.panel.card, .panel.pend { padding: 12px 18px 32px; }
 .grp {
   margin: 14px 8px 4px; font-size: .74em; letter-spacing: .09em; text-transform: uppercase; color: var(--mute);
   display: flex; justify-content: space-between;
@@ -116,10 +116,12 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .wait, .note { font-size: .86em; margin: 4px 8px 6px; padding-left: 9px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .wait { border-left: 3px solid var(--need); }
 .note { color: var(--mute); border-left: 3px solid var(--line); }
-.card .hd { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
-.card h2 { margin: 0; font-size: 1.25em; overflow-wrap: anywhere; min-width: 0; }
+.card .hd, .pend .hd { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
+.card h2, .pend h2 { margin: 0; font-size: 1.25em; overflow-wrap: anywhere; min-width: 0; }
 .card .hd .pin { flex: none; width: auto; min-height: 44px; text-align: center; white-space: nowrap; }
-.card .sub { color: var(--mute); font-size: .86em; margin: 2px 0 4px; }
+/* A topic whose card is still loading shows its name where the card will, the Pin's height kept. */
+.pend .hd { min-height: 44px; }
+.card .sub, .pend .sub { color: var(--mute); font-size: .86em; margin: 2px 0 4px; }
 .fld { margin-top: 16px; }
 .fld h3 {
   margin: 0 0 5px; font-size: .74em; letter-spacing: .09em; text-transform: uppercase; color: var(--mute);
@@ -139,6 +141,10 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .msg .who { font-size: .8em; color: var(--mute); margin: 0 2px 3px; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
 .msg .who b { color: var(--ink); font-weight: 600; }
 .msg.you .who { justify-content: flex-end; }
+/* The qualifier words the kind already says, and a turn's leading tag of the selected topic,
+   stay in the page but are not shown. In All a leading tag is dim on a plain agent bubble. */
+.msg .who .q, .lead-tag.own { display: none; }
+.msg:not(.you, .system, .k-card, .k-needs_you) .lead-tag { color: var(--mute); }
 .bub {
   background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); padding: 9px 12px;
   white-space: pre-wrap; overflow-wrap: anywhere;
@@ -278,9 +284,16 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
    keep the same scroll bar gutters. The chip has the draft's font and sits on its first line
    (the draft's 6 px top padding less the chip's 2 px overhang), Send sits at the bottom and
    moves to its own row when the row is too narrow, and the key hint sits inside the bar's
-   bottom edge. A slug longer than about 24 characters is cut. */
+   bottom edge. A slug longer than about 24 characters is cut. A short chat sits at the bottom,
+   next to the composer. Your own turn is a box at the right edge with its label over it, and a
+   line of text is at most 798 px long, about 124 characters, however wide the bubble is. */
 @media (min-width: 760px) {
   .stream { scrollbar-gutter: stable both-edges; }
+  .inner { min-height: 100%; display: flex; flex-direction: column; justify-content: flex-end; }
+  .day { margin: 0 0 10px; }
+  .msg.you { margin-left: 0; display: flex; flex-direction: column; align-items: flex-end; }
+  .bub { padding-right: max(12px, calc(100% - 812px)); }
+  .msg.you .bub { max-width: min(88%, 812px); padding-right: 12px; }
   .composer { overflow: hidden; scrollbar-gutter: stable both-edges; padding-bottom: 10px; }
   .composer .bar { flex-wrap: wrap; align-items: flex-start; padding-bottom: 22px; }
   .composer textarea { flex: 1 1 0; min-width: 40%; }

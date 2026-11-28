@@ -135,8 +135,10 @@ the last group also opens from All, the Revisit line or the strip. A selected to
 when it moves to another group, also into the last one, for example when its last wait ends. Closing
 is the exception (see **Closed topics**). The panel and the card panel on the right have one
 width, 24% of the window between 280 and 360 px (240 px below 1100 px), and the same top edge, so
-the chat sits in the middle. The chat column takes the rest of the window, and on a desktop its
-messages and the composer bar share both edges. The panel scrolls on its own. A narrow screen (up
+the chat sits in the middle. The chat column takes the rest of the window. On a desktop an agent's
+turn and the composer bar share both edges, your own turn is a box at the right edge under its
+label, a line of text is at most about 124 characters long, and a short chat sits at the bottom,
+next to the composer. The panel scrolls on its own. A narrow screen (up
 to 759 px) shows one view at a time, chosen at the bottom: **Topics** (the panel), **Chat** or
 **Overview** (with a topic selected, **Topic**). The page opens on Chat, and a row press shows the
 chat.
@@ -178,7 +180,11 @@ last group when its button has focus.
 - A selected topic shows the chat turns tagged with it, and the right panel its card with the
   decisions that wait on it. A turn is tagged with each `#<slug>` of a desk topic in the first 512
   bytes of its text, read as the board reads tags; a tag cut off by that limit does not count.
-  `GET /api/state` names them in each row's `tags`. A topic with no tagged turn says so.
+  `GET /api/state` names them in each row's `tags`. A topic with no tagged turn says so. A turn
+  that starts with the selected topic's tag shows its text without the tag; in All a leading tag
+  is dim on an agent's turn. A turn's label leaves out the words its kind already says ("answers",
+  "said", "to orchestrator") and keeps what follows them, and its time is on a 24-hour clock. While
+  the card loads, the panel shows the topic's title and `#<slug> · <group>`.
 - `#reserved` marks a DECIDE item and names no topic.
 - A tag of digits only, such as `#1` or `#42`, names a topic only when a memo record files that slug.
 
@@ -495,10 +501,18 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   wide cell checks the page's icon (`favicon`).
 - The layout fit cases follow on a listener of their own (`p7-*`). At 360 and 759 px the three
   views and the narrow composer stay as they were. At 3176, 1440 and 1920 px dark and 3176 and
-  1440 px light, the three columns fill the window, the owner's and the agent's bubbles share both
-  edges with the composer bar, and a 16-character tag beside a long draft shows whole with its
-  **×** inside the chip. The chip has the draft's font and first-line centre, and the hint sits
-  inside the bar.
+  1440 px light, the three columns fill the window, the agent's bubble shares both edges with the
+  composer bar and the owner's its right edge, and a 16-character tag beside a long draft shows
+  whole with its **×** inside the chip. The chip has the draft's font and first-line centre, and
+  the hint sits inside the bar.
+- The chat cases follow on a listener of their own (`pa-*`), with a journal ask, answer and said
+  line, a two-turn topic and a long owner and agent turn. The words a kind already says and the
+  selected topic's leading tag stay in the page but are not shown, a leading tag in All is dim on
+  an agent's turn, and times read `20:15` and `00:14` under a 12-hour locale. At 1920 px a line
+  holds 80 to 125 characters and the owner's bubble is at most 812 px wide. At 1588 x 671 the
+  owner's bubble sits at the bar's right edge beside its label, the agent's keeps both edges and
+  the topic's last turn ends at most 24 px above the composer. At 759 px the owner's bubble keeps
+  its width. A topic without a turn names the newest-turn limit.
 - The owner feedback cases follow (`p2-*`): equal side columns with one top edge that reach the
   window's edges, the chat in the middle, no header row, the standing line in view with `ae
   <version>`, Enter and the new-line keys in the composer and in every one-line field, one press

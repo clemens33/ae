@@ -258,6 +258,7 @@ function clock(micros) {
   return new Date(micros / 1000).toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",
+    hourCycle: "h23",
   });
 }
 
@@ -286,14 +287,49 @@ function linked(text, links) {
   return parts;
 }
 
-function Row({ row }) {
+// A turn's text whose first word is a tag of one of its topics: the tag and the
+// spaces after it in a span of their own, which the page dims in All and hides
+// while that topic is selected. The tag ends where the server's reader ends it:
+// at a space, a closing mark (which stays outside the span) or the text's end.
+// A turn that is only the tag keeps it. The text itself is unchanged.
+const LEAD = /^#([a-z0-9][a-z0-9-]*)(?=$|[\s.,;:!?)\]}"'])\s*/;
+function lead(row, tag) {
+  const parts = linked(row.body, row.links);
+  const found = LEAD.exec(row.body);
+  if (!found || !(row.tags || []).includes(found[1]) || typeof parts[0] !== "string" ||
+      parts[0].length < found[0].length) {
+    return parts;
+  }
+  const own = found[1] === tag && found[0].length < row.body.length;
+  const mark = html`<span class=${own ? "lead-tag own" : "lead-tag"}>${found[0]}</span>`;
+  return [mark, parts[0].slice(found[0].length), ...parts.slice(1)];
+}
+
+// The qualifier words a turn's kind already says: an answer "answers", a said
+// line "said", the owner's ask "to orchestrator". The page hides those words;
+// what follows them, such as a follow-up or a doubt, stays. A qualifier that is
+// only those words hides whole, so it leaves no gap.
+const SAID = new Map([["asked", "to orchestrator"], ["answer", "answers"], ["said", "said"]]);
+function qualifier(row) {
+  const words = SAID.get(row.kind) || "";
+  if (words && row.what === words) {
+    return html`<span class="what q">${row.what}</span>`;
+  }
+  if (words && row.what.startsWith(words + " · ")) {
+    const cut = words.length + 3;
+    return html`<span class="what"><span class="q">${row.what.slice(0, cut)}</span>${row.what.slice(cut)}</span>`;
+  }
+  return html`<span class="what">${row.what}</span>`;
+}
+
+function Row({ row, tag }) {
   return html`<article class=${"msg " + row.voice + " k-" + row.kind} data-tags=${(row.tags || []).join(" ")}>
     <div class="who">
       <b>${row.who}</b>
-      ${row.what ? html`<span>${row.what}</span>` : null}
+      ${row.what ? qualifier(row) : null}
       <time>${clock(row.micros)}</time>
     </div>
-    ${row.body ? html`<div class="bub">${linked(row.body, row.links)}</div>` : null}
+    ${row.body ? html`<div class="bub">${lead(row, tag)}</div>` : null}
   </article>`;
 }
 
@@ -339,13 +375,17 @@ function Stream({ chat, tag }) {
       shown = date;
       items.push(html`<div class="day" key=${"d" + date}>${date}</div>`);
     }
-    items.push(html`<${Row} key=${row.key} row=${row} />`);
+    items.push(html`<${Row} key=${row.key} row=${row} tag=${tag} />`);
   }
+  // A topic reads only the newest turns, so it names that limit and not the
+  // count of older turns, which belongs to All.
   return html`<div class="stream" ref=${box} onScroll=${onScroll}>
     <div class="inner">
-      ${chat.cut > 0 ? html`<p class="gap">${chat.cut} older turns are not shown.</p>` : null}
+      ${chat.cut > 0 && !tag ? html`<p class="gap">${chat.cut} older turns are not shown.</p>` : null}
       ${chat.coverage.map((gap) => html`<p class="gap" key=${"c" + gap}>coverage incomplete: ${gap}</p>`)}
-      ${tag && !rows.length ? html`<p class="gap">No messages with #${tag} yet.</p>` : null}
+      ${!rows.length
+        ? html`<p class="gap">${tag ? "No messages with #" + tag + " in the newest turns." : "No messages yet."}</p>`
+        : null}
       ${items}
       <div ref=${end}></div>
     </div>
@@ -2596,7 +2636,15 @@ function App() {
       pin=${pinTab}
     />`;
   } else if (active) {
-    panel = html`<aside class="panel" aria-label="Topic"><p class="note">Reading #${active}.</p></aside>`;
+    // While the card loads, the desk's row already names the topic and its group.
+    const group = desk ? desk.groups.find((one) => one.rows.some((row) => row.slug === active)) : null;
+    const row = group ? group.rows.find((one) => one.slug === active) : null;
+    panel = row
+      ? html`<aside class="panel pend" aria-label="Topic">
+          <div class="hd"><h2>${row.title || row.slug}</h2></div>
+          <p class="sub">#${row.slug} · ${GROUPS[group.group] || group.group}</p>
+        </aside>`
+      : html`<aside class="panel" aria-label="Topic"><p class="note">Reading #${active}.</p></aside>`;
   }
   return html`<div class=${"app view-" + view}>
     ${problem ? html`<p class="problem" role="status">${problem}</p>` : null}
