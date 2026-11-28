@@ -1526,14 +1526,24 @@ die "forward real tmux: $!";
         tool: &str,
         prompt: &str,
     ) -> (OwnedChild, Stepper, String) {
+        chatlag_unconfirmed_continuation_at(fixture, tool, prompt, || {
+            fixture.start_with_env("lag-recovery", &[("AE_SEND_DEFER_SEC", "0")])
+        })
+    }
+
+    fn chatlag_unconfirmed_continuation_at(
+        fixture: &Fixture,
+        tool: &str,
+        prompt: &str,
+        start: impl FnOnce() -> (OwnedChild, Stepper),
+    ) -> (OwnedChild, Stepper, String) {
         let rig = &fixture.rig;
         chatlag_sweep(fixture, Some(0));
         owe_reseat_continuation(fixture);
         chatlag_recovery_terminal(rig, tool);
         fs::write(rig.root.join("control.drop-submit"), [])
             .expect("terminal ignores the initial Enter");
-        let (watchdog, steps) =
-            fixture.start_with_env("lag-recovery", &[("AE_SEND_DEFER_SEC", "0")]);
+        let (watchdog, steps) = start();
         assert!(
             fixture.receipt().is_empty(),
             "the terminal accepted no turn"
@@ -1592,6 +1602,109 @@ die "forward real tmux: $!";
             chatlag_watchdog_chat(rig).is_empty(),
             "exact proof needs no escalation"
         );
+    }
+
+    const RECOVERY_VOICE_CAPTURE: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+my $real = $ENV{CHATLAG_REAL_TMUX};
+my $root = $ENV{CHATLAG_JOINED_ROOT};
+my $saved = "$root/voice-cut-frame";
+my @words = @ARGV;
+shift @words if @words && $words[0] eq '-u';
+if (@words == 9 && $words[0] eq '-S' && $words[1] eq $ENV{CHATLAG_JOINED_SOCKET}
+    && $words[2] eq 'capture-pane' && $words[3] eq '-e'
+    && $words[-1] eq $ENV{CHATLAG_VOICE_PANE} && -e "$root/voice-cut-armed"
+    && open(my $events, '<', $ENV{CHATLAG_VOICE_JOURNAL})) {
+    my $recorded = grep /"action":"auto-reseat-recover"/, <$events>;
+    close $events or die "close the private journal: $!";
+    if ($recorded) {
+        open my $capture, '-|', $real, @ARGV or die "real capture: $!";
+        local $/;
+        my $frame = <$capture>;
+        close $capture or die "capture failed: $?";
+        $frame =~ s/(bypass permissions on[^\n]*)/$1 · keep holding…/
+            or die "expected the Claude mode row in the last capture";
+        if (!-e $saved) {
+            open my $seen, '>', $saved or die "write the capture witness: $!";
+            print $seen $frame;
+            close $seen or die "close the capture witness: $!";
+        }
+        print $frame;
+        exit 0;
+    }
+}
+exec { $real } $real, @ARGV;
+die "forward real tmux: $!";
+"#;
+
+    fn chatlag_start_with_recovery_voice_cut(fixture: &Fixture) -> (OwnedChild, Stepper) {
+        let rig = &fixture.rig;
+        let shell = joined_load_env(rig);
+        fs::write(
+            rig.root.join("joined-load-bin/tmux"),
+            RECOVERY_VOICE_CAPTURE,
+        )
+        .expect("replace only the private capture wrapper");
+        let voice_journal = rig.tool.dir.join("events.jsonl");
+        let env = [
+            ("AE_SEND_DEFER_SEC", "0"),
+            ("CHATLAG_VOICE_PANE", rig.tool.pane.as_str()),
+            (
+                "CHATLAG_VOICE_JOURNAL",
+                voice_journal.to_str().expect("private journal path"),
+            ),
+        ];
+        let env = shell
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .chain(env)
+            .collect::<Vec<_>>();
+        fixture.start_with_env("lag-recovery-voice", &env)
+    }
+
+    #[test]
+    fn chatlag_recovery_refuses_dictation_on_the_last_capture_before_enter() {
+        use ae::harness_state::{Dictation, dictation};
+        use ae::tool::ToolKind;
+
+        let fixture = Fixture::new("lag-recovery-voice");
+        let rig = &fixture.rig;
+        let prompt = "❯\u{a0}";
+        let start = || chatlag_start_with_recovery_voice_cut(&fixture);
+        let (_watchdog, mut steps, body) =
+            chatlag_unconfirmed_continuation_at(&fixture, "claude", prompt, start);
+        assert!(chatlag_watchdog_chat(rig).is_empty());
+        let armed = rig.root.join("voice-cut-armed");
+        fs::write(&armed, []).expect("dictation begins after the next recovery row");
+        steps.step();
+        fs::remove_file(&armed).expect("dictation ends before the next watchdog cycle");
+
+        assert!(
+            chatlag_enters(rig).is_empty(),
+            "dictation prohibits the recovery Enter"
+        );
+        assert!(fixture.receipt().is_empty());
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        let captured = fs::read_to_string(rig.root.join("voice-cut-frame"))
+            .expect("the final capture saw dictation after the durable recovery row");
+        let draft = chatlag_rendered_draft(prompt, &body);
+        assert!(captured.contains(&draft));
+        assert_eq!(dictation(&captured, ToolKind::Claude), Dictation::Warming);
+        assert!(rig.screen(&rig.tool.pane).contains(&draft));
+        let notices = chatlag_watchdog_chat(rig);
+        let [notice] = notices.as_slice() else {
+            panic!("expected exactly one warning after losing recovery proof: {notices:?}");
+        };
+        assert!(notice.contains(&rig.tool.pane) || notice.contains(&rig.home));
+        assert!(notice.to_lowercase().contains("check"));
+
+        steps.steps(2);
+        assert!(rig.screen(&rig.tool.pane).contains(&draft));
+        assert!(fixture.receipt().is_empty());
+        assert!(chatlag_enters(rig).is_empty());
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        assert_eq!(chatlag_watchdog_chat(rig), notices);
     }
 
     #[test]
