@@ -28,7 +28,7 @@ fn set_version(root: &Path, prior: &str, version: &str) {
     for path in &PATHS[1..] {
         let file = root.join(path);
         let before = read(&file);
-        let after = if path.ends_with(".md") {
+        let after = if matches!(*path, "README.md" | "docs/index.md") {
             let badge = before
                 .lines()
                 .find(|line| line.starts_with("[![Release: "))
