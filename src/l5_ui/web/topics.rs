@@ -148,11 +148,12 @@ pub fn collect(root: &Path, sticky: &mut Sticky) -> Column {
         }
     }
     column.gaps.extend(sticky.over.values().cloned());
+    // The waits read which slugs a record files, so the records come first.
+    column.newest = newest(&memos);
     if let Some(seat) = &seat {
         decide_waits(seat, &mut column);
         ask_waits(seat, &mut column);
     }
-    column.newest = newest(&memos);
     column.groups = arrange(topic::cards(&memos), &column.waits);
     column
 }
@@ -399,11 +400,19 @@ pub fn is_reserved(text: &str) -> bool {
     topic::tags(text).contains(&RESERVED)
 }
 
-/// The topics `text` tags: its `#slug` tags without [`RESERVED`].
-fn topic_tags(text: &str) -> Vec<&str> {
+/// The topics `text` tags: its `#slug` tags without [`RESERVED`] and without
+/// a number that no record of `filed` names. A tag of digits only, `#1`, is
+/// an option or an issue number in a text, so it names a topic only once a
+/// record files that slug.
+fn topic_tags<'a>(text: &'a str, filed: &BTreeMap<String, topic::Origin>) -> Vec<&'a str> {
     let mut tags = topic::tags(text);
-    tags.retain(|tag| *tag != RESERVED);
+    tags.retain(|tag| *tag != RESERVED && (!is_number(tag) || filed.contains_key(*tag)));
     tags
+}
+
+/// Whether `tag` is digits only.
+fn is_number(tag: &str) -> bool {
+    tag.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// Add `wait` to each slug its text tags, or to the untagged list when
@@ -437,7 +446,7 @@ fn decide_waits(seat: &Seat, column: &mut Column) {
         if item.id.section != crate::desk::Section::Decide {
             continue;
         }
-        let tags = topic_tags(&item.text);
+        let tags = topic_tags(&item.text, &column.newest);
         let wait = Wait {
             kind: WaitKind::Decide,
             text: item.text.clone(),
@@ -493,7 +502,7 @@ fn ask_waits(seat: &Seat, column: &mut Column) {
             crate::console::lane::Body::Whole(text) => text,
             _ => opening.summary.clone().unwrap_or_default(),
         };
-        let tags = topic_tags(&text);
+        let tags = topic_tags(&text, &column.newest);
         let wait = Wait {
             kind: WaitKind::Ask,
             text: text.lines().next().unwrap_or_default().to_owned(),
@@ -613,11 +622,12 @@ mod tests {
     /// `#reserved` marks an item and names no topic; only the whole tag does.
     #[test]
     fn the_reserved_tag_marks_and_names_no_topic() {
+        let filed = BTreeMap::new();
         let text = "Go? #reserved #ship #reserved_extra";
         assert!(is_reserved(text));
-        assert_eq!(topic_tags(text), ["ship"]);
+        assert_eq!(topic_tags(text, &filed), ["ship"]);
         assert!(!is_reserved("Go? #reserved_extra #reserved-too #ship"));
-        assert_eq!(topic_tags("#reserved-too"), ["reserved-too"]);
+        assert_eq!(topic_tags("#reserved-too", &filed), ["reserved-too"]);
     }
 
     #[test]
@@ -935,5 +945,117 @@ mod tests {
         };
         assert_eq!(waiting("second-ask"), [LIVE], "{:?}", column.waits);
         assert!(waiting("first-ask").is_empty(), "{:?}", column.waits);
+    }
+
+    /// The texts of the waits on `slug`.
+    fn wait_texts<'a>(column: &'a Column, slug: &str) -> Vec<&'a str> {
+        column
+            .waits
+            .get(slug)
+            .into_iter()
+            .flatten()
+            .map(|wait| wait.text.as_str())
+            .collect()
+    }
+
+    /// The slugs of the Needs You cards.
+    fn needs(column: &Column) -> Vec<&str> {
+        column
+            .groups
+            .iter()
+            .filter(|(group, _)| *group == Group::NeedsYou)
+            .flat_map(|(_, cards)| cards)
+            .map(|card| card.slug.as_str())
+            .collect()
+    }
+
+    /// The owner's report of 2026-11-28: a draft on the topic `ci-speed` went
+    /// out as the owner ask `#ci-speed: #1 no go for it`, and the page showed a
+    /// topic `#1`. A tag of digits only is an option or an issue number: while
+    /// no record files `topic-1`, no card and no wait names it, so the ask
+    /// waits on `ci-speed` alone and a DECIDE item tagged only `#2` is answered
+    /// on All, as an untagged item is. A slug that is more than digits keeps
+    /// its bare card. Once a record files `topic-1`, the slug is a topic like
+    /// any other, and the open ask keeps it under Needs you, closed or not.
+    #[test]
+    fn a_number_tag_without_a_topic_record_makes_no_card_and_no_wait() {
+        const ASK: &str = "ae-20261128T184200Z-00000001";
+        let scratch = Scratch::new();
+        let root = &scratch.0;
+        let dir = seat(root, "owner-seat", FIRST);
+        let memo = dir.join(crate::store::MEMO);
+        let filed = "2026-11-28T18:00:00Z\tlead\ttopic-ci-speed\ttitle: CI speed | state: moving\n";
+        write(&memo, filed);
+        let event = Value::obj(
+            [
+                ("ts", "2026-11-28T18:42:00Z"),
+                ("actor", crate::tracked::CONSOLE_SINK),
+                ("action", "ask"),
+                ("target", "lead"),
+                ("target_slot", "main"),
+                ("target_session", "owner-seat"),
+                ("ref", ASK),
+                ("summary", "#ci-speed: #1 no go for it"),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key, Value::str(value))),
+        );
+        crate::store::open(&dir)
+            .append_event(&format!("{}\n", event.render()))
+            .unwrap_or_else(|error| panic!("append: {error}"));
+        let items = crate::desk::parse_input(
+            b"DECIDE\nD1 | Which lane? 1) m2 2) hp #2\nD2 | Gate it now? #ci-speed\n\
+              D3 | Plan it? #2026-plan\n",
+        )
+        .unwrap_or_else(|error| panic!("board: {error:?}"));
+        crate::deskstore::set(
+            &dir,
+            items,
+            crate::time::Timestamp::from_epoch(1_795_000_000),
+            "lead",
+        )
+        .unwrap_or_else(|error| panic!("publish board: {error}"));
+
+        let column = collect(root, &mut Sticky::default());
+        assert_eq!(
+            slugs(&column),
+            ["2026-plan", "ci-speed"],
+            "{:?}",
+            column.waits
+        );
+        assert_eq!(needs(&column), ["2026-plan", "ci-speed"]);
+        let waited: Vec<&str> = column.waits.keys().map(String::as_str).collect();
+        assert_eq!(waited, ["2026-plan", "ci-speed"]);
+        assert_eq!(
+            wait_texts(&column, "ci-speed"),
+            ["Gate it now? #ci-speed", "#ci-speed: #1 no go for it"]
+        );
+        assert_eq!(wait_texts(&column, "2026-plan"), ["Plan it? #2026-plan"]);
+        let untagged: Vec<&str> = column
+            .untagged
+            .iter()
+            .map(|wait| wait.text.as_str())
+            .collect();
+        assert_eq!(untagged, ["Which lane? 1) m2 2) hp #2"]);
+        let tags: Vec<Vec<&str>> = column
+            .decide
+            .iter()
+            .map(|item| item.tags.iter().map(String::as_str).collect())
+            .collect();
+        assert_eq!(tags, [vec![], vec!["ci-speed"], vec!["2026-plan"]]);
+
+        write(
+            &memo,
+            format!("{filed}2026-11-28T18:50:00Z\tlead\ttopic-1\tstate: closed\n"),
+        );
+        let column = collect(root, &mut Sticky::default());
+        assert_eq!(
+            slugs(&column),
+            ["1", "2026-plan", "ci-speed"],
+            "{:?}",
+            column.waits
+        );
+        assert_eq!(needs(&column), ["1", "2026-plan", "ci-speed"]);
+        assert_eq!(wait_texts(&column, "1"), ["#ci-speed: #1 no go for it"]);
     }
 }

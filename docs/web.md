@@ -146,6 +146,7 @@ last group when its button has focus.
   bytes of its text, read as the board reads tags; a tag cut off by that limit does not count.
   `GET /api/state` names them in each row's `tags`. A topic with no tagged turn says so.
 - `#reserved` marks a DECIDE item and names no topic.
+- A tag of digits only, such as `#1` or `#42`, names a topic only when a memo record files that slug.
 
 - A topic is a memo checkpoint under `topic-<slug>`, the slug `[a-z0-9][a-z0-9-]{0,47}`. One
   checkpoint line reads `title: Web UI | state: moving | what: … | last: … | next: … | src: … |
