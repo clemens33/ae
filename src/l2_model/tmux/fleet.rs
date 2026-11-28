@@ -1,6 +1,7 @@
 //! The fleet's tmux reads: the strip's panes and sessions, the watchdog's listing, and the picker's clients, agents, sessions, panes and pre-draw read.
 
 use super::control::{HUMAN_CLIENT, for_humans};
+use super::fields;
 use super::{
     FIELD_SEPARATOR, LOOK_FORMAT, LookOptions, Mark, SESSION_NAME_FORMAT, ServerId,
     interpret_display_value, interpret_look, interpret_sessions, is_view_session, server_args,
@@ -11,7 +12,7 @@ use super::{
 pub const FLEET_PANE_FORMAT: &str = "#{session_name} | #{pane_id} | #{@ae_agent}";
 
 /// How many [`FIELD_SEPARATOR`]-separated fields [`FLEET_PANE_FORMAT`] makes.
-const FLEET_PANE_FIELDS: usize = 3;
+const FLEET_PANE_FIELDS: usize = fields::count(FLEET_PANE_FORMAT, FIELD_SEPARATOR);
 
 /// One stamped pane of one session, as the caller's own server reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,18 +54,16 @@ pub fn interpret_fleet_panes(succeeded: bool, stdout: &str) -> Option<Vec<FleetP
             .map(|line| line.trim_end_matches('\r'))
             .filter(|line| !line.is_empty())
             .filter_map(|line| {
-                let fields: Vec<&str> = line.splitn(FLEET_PANE_FIELDS, FIELD_SEPARATOR).collect();
-                let [session, pane, agent] = fields.as_slice() else {
-                    return None;
-                };
+                let [session, pane, agent] =
+                    fields::bounded::<FLEET_PANE_FIELDS>(line, FIELD_SEPARATOR)?;
                 // A pane view's grouped session lists the real session's
                 // panes a second time; the real session alone owns them.
                 if is_view_session(session) {
                     return None;
                 }
                 Some(FleetPane {
-                    session: (*session).to_owned(),
-                    pane: (*pane).to_owned(),
+                    session: session.to_owned(),
+                    pane: pane.to_owned(),
                     agent: agent.trim_end().to_owned(),
                 })
             })
@@ -85,7 +84,7 @@ pub fn interpret_fleet_panes(succeeded: bool, stdout: &str) -> Option<Vec<FleetP
 pub const FLEET_SESSION_FORMAT: &str = "#{session_name} | #{session_id} | #{@ae_attn_rank}";
 
 /// How many fields [`FLEET_SESSION_FORMAT`] yields.
-const FLEET_SESSION_FIELDS: usize = 3;
+const FLEET_SESSION_FIELDS: usize = fields::count(FLEET_SESSION_FORMAT, FIELD_SEPARATOR);
 
 /// The highest rank a session may publish — [`crate::theme::Mark`]'s own count.
 const HIGHEST_RANK: u8 = 5;
@@ -126,11 +125,8 @@ pub fn interpret_fleet_sessions(succeeded: bool, stdout: &str) -> Option<Vec<Fle
             .map(|line| line.trim_end_matches(['\r', '\n']))
             .filter(|line| !line.is_empty())
             .filter_map(|line| {
-                let fields: Vec<&str> =
-                    line.splitn(FLEET_SESSION_FIELDS, FIELD_SEPARATOR).collect();
-                let [name, id, rank] = fields.as_slice() else {
-                    return None;
-                };
+                let [name, id, rank] =
+                    fields::bounded::<FLEET_SESSION_FIELDS>(line, FIELD_SEPARATOR)?;
                 // PROVEN, not trusted. Every field of this row is rendered into
                 // an option value the drawer reads `#[…]` out of, and the row
                 // comes from a session ae did not necessarily create: a name
@@ -169,7 +165,7 @@ pub fn interpret_fleet_sessions(succeeded: bool, stdout: &str) -> Option<Vec<Fle
 pub const FLEET_LISTING_FORMAT: &str = "#{session_name} | #{session_id} | #{@ae_attn_rank} | #{@ae_icons} | #{@ae_palette} | #{@ae_look} | #{@ae_motion}";
 
 /// How many fields [`FLEET_LISTING_FORMAT`] yields: three, then the look's four.
-pub(super) const FLEET_LISTING_FIELDS: usize = FLEET_SESSION_FIELDS + 4;
+pub(super) const FLEET_LISTING_FIELDS: usize = fields::count(FLEET_LISTING_FORMAT, FIELD_SEPARATOR);
 
 /// One ae session as the watchdog's fleet listing reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,11 +227,9 @@ pub fn interpret_fleet_listing(succeeded: bool, stdout: &str) -> Option<Vec<Flee
 /// three-field reader proves its own, because both are rendered into an option
 /// value the drawer reads `#[…]` out of.
 fn fleet_listing_row(line: &str) -> Option<FleetListingRow> {
-    let fields: Vec<&str> = line.split(FIELD_SEPARATOR).collect();
-    if fields.len() != FLEET_LISTING_FIELDS {
-        return None;
-    }
-    let (name, id, rank) = (fields[0].trim(), fields[1].trim(), fields[2].trim());
+    let [name, id, rank, icons, palette, drawn, motion] =
+        fields::exact::<FLEET_LISTING_FIELDS>(line, FIELD_SEPARATOR)?;
+    let (name, id, rank) = (name.trim(), id.trim(), rank.trim());
     if !crate::session_launch::name::is_session_name(name) || !is_session_id(id) {
         return None;
     }
@@ -249,7 +243,7 @@ fn fleet_listing_row(line: &str) -> Option<FleetListingRow> {
         _ => return None,
     };
     // The ONE look parser, over the tail rejoined exactly as tmux wrote it.
-    let look = interpret_look(true, &fields[FLEET_SESSION_FIELDS..].join(FIELD_SEPARATOR))?;
+    let look = interpret_look(true, &[icons, palette, drawn, motion].join(FIELD_SEPARATOR))?;
     Some(FleetListingRow {
         name: name.to_owned(),
         id: id.to_owned(),
@@ -353,7 +347,7 @@ pub fn interpret_picker_client_session(
 pub const MENU_CLIENT_FORMAT: &str = "#{client_name} | #{client_pid} | #{session_id} | #{session_name} | #{client_height} | #{client_width}";
 
 /// How many [`FIELD_SEPARATOR`]-separated fields [`MENU_CLIENT_FORMAT`] makes.
-const MENU_CLIENT_FIELDS: usize = 6;
+const MENU_CLIENT_FIELDS: usize = fields::count(MENU_CLIENT_FORMAT, FIELD_SEPARATOR);
 
 /// One exact menu client's live snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -391,14 +385,9 @@ pub fn interpret_menu_client(succeeded: bool, stdout: &str, client: &str) -> Opt
         return None;
     }
     let mut matches = stdout.lines().filter_map(|line| {
-        let fields: Vec<&str> = line.split(FIELD_SEPARATOR).collect();
-        if fields.len() != MENU_CLIENT_FIELDS {
-            return None;
-        }
-        let [found, pid, session_id, session_name, height, width] = fields.as_slice() else {
-            return None;
-        };
-        if *found != client
+        let [found, pid, session_id, session_name, height, width] =
+            fields::exact::<MENU_CLIENT_FIELDS>(line, FIELD_SEPARATOR)?;
+        if found != client
             || !session_id_is_valid(session_id)
             || !crate::session_launch::name::is_session_name(session_name)
             || !is_decimal(pid)
@@ -406,9 +395,9 @@ pub fn interpret_menu_client(succeeded: bool, stdout: &str, client: &str) -> Opt
             return None;
         }
         Some(MenuClient {
-            pid: (*pid).to_owned(),
-            session_id: (*session_id).to_owned(),
-            session_name: (*session_name).to_owned(),
+            pid: pid.to_owned(),
+            session_id: session_id.to_owned(),
+            session_name: session_name.to_owned(),
             height: height.parse().ok()?,
             width: width.parse().ok()?,
         })
@@ -476,7 +465,7 @@ pub(crate) fn is_decimal(text: &str) -> bool {
 pub const PICKER_SESSION_FORMAT: &str = "#{session_name} | #{session_id} | #{@ae_attn_rank} | #{@ae_attn_glyph} | #{@ae_main_pane} | #{s/#{l:[|[:cntrl:]]}//:@ae_branch_name} | #{s/#{l:[|[:cntrl:]]}/!/:@ae_agents} | #{session_activity} | #{session_created} | #{@ae_goal_status}";
 
 /// How many fields [`PICKER_SESSION_FORMAT`] yields.
-const PICKER_SESSION_FIELDS: usize = 10;
+const PICKER_SESSION_FIELDS: usize = fields::count(PICKER_SESSION_FORMAT, FIELD_SEPARATOR);
 
 /// How many fields the format yielded before the two session times were added
 /// ahead of the goal: such a line keeps its goal where it was.
@@ -779,41 +768,33 @@ pub fn interpret_picker_sessions(succeeded: bool, stdout: &str) -> Option<Vec<Pi
             .filter(|line| !line.is_empty())
             .filter_map(|line| {
                 let times = picker_times(line);
-                let mut fields = line.splitn(
-                    if times.is_some() {
-                        PICKER_SESSION_FIELDS
-                    } else {
-                        PICKER_LEGACY_FIELDS
-                    },
-                    FIELD_SEPARATOR,
-                );
-                let name = fields.next().unwrap_or_default().trim();
-                let id = fields.next().unwrap_or_default().trim();
-                let rank = fields.next().unwrap_or_default().trim();
+                // Both shapes bind the same eight cells: the current one
+                // leaves out its two times, which `picker_times` has read.
+                let cells = if times.is_some() {
+                    let [name, id, rank, glyph, main_pane, branch, agents, _, _, goal] =
+                        fields::padded::<PICKER_SESSION_FIELDS>(line, FIELD_SEPARATOR);
+                    [name, id, rank, glyph, main_pane, branch, agents, goal]
+                } else {
+                    fields::padded::<PICKER_LEGACY_FIELDS>(line, FIELD_SEPARATOR)
+                };
+                let [name, id, rank, glyph, main_pane, branch, agents, goal] = cells.map(str::trim);
                 let named = crate::session_launch::name::is_session_name(name);
                 let identified = session_id_is_valid(id);
                 let rank = rank.parse::<u8>().ok().filter(|rank| *rank <= HIGHEST_RANK);
                 (named && identified).then_some(())?;
                 let rank = rank?;
-                let glyph = fields.next().unwrap_or_default().trim().to_owned();
-                let main_pane = fields.next().unwrap_or_default().trim().to_owned();
-                let branch = fields.next().unwrap_or_default().trim().to_owned();
-                let agents = fields.next().unwrap_or_default().trim().to_owned();
-                if times.is_some() {
-                    fields.nth(1);
-                }
                 let (activity, created_at) = times.unwrap_or_default();
                 Some(PickerSession {
                     name: name.to_owned(),
                     id: id.to_owned(),
                     rank,
-                    glyph,
-                    main_pane,
-                    branch,
-                    agents,
+                    glyph: glyph.to_owned(),
+                    main_pane: main_pane.to_owned(),
+                    branch: branch.to_owned(),
+                    agents: agents.to_owned(),
                     activity,
                     created_at,
-                    goal: fields.next().unwrap_or_default().trim().to_owned(),
+                    goal: goal.to_owned(),
                 })
             })
             .collect(),
@@ -826,12 +807,8 @@ pub fn interpret_picker_sessions(succeeded: bool, stdout: &str) -> Option<Vec<Pi
 /// goal, pipes and all — a goal that merely looks like two numbers and a
 /// tail is the one line this reads wrong, and only a test can write one.
 fn picker_times(line: &str) -> Option<(Option<i64>, Option<i64>)> {
-    let pieces: Vec<&str> = line
-        .splitn(PICKER_SESSION_FIELDS, FIELD_SEPARATOR)
-        .collect();
-    if pieces.len() != PICKER_SESSION_FIELDS {
-        return None;
-    }
+    let [_, _, _, _, _, _, _, activity, created, _] =
+        fields::bounded::<PICKER_SESSION_FIELDS>(line, FIELD_SEPARATOR)?;
     let time = |piece: &str| {
         let piece = piece.trim();
         if piece.is_empty() {
@@ -842,7 +819,7 @@ fn picker_times(line: &str) -> Option<(Option<i64>, Option<i64>)> {
             None
         }
     };
-    Some((time(pieces[7])?, time(pieces[8])?))
+    Some((time(activity)?, time(created)?))
 }
 
 /// The one build-time membership snapshot: session id then pane id.

@@ -14,6 +14,7 @@ use crate::inventory::{QueryFailed, ServerId};
 use crate::meta::Selector;
 use crate::theme::Mark;
 pub mod control;
+mod fields;
 mod options;
 use options::{DISPLAY_MESSAGE_MS, option_target, set_option_words, unset_option_words};
 pub use options::{
@@ -625,7 +626,7 @@ pub const PANE_FORMAT: &str =
     "#{pane_dead} | #{@ae_slot} | #{@ae_observed} | #{pane_current_command}";
 
 /// How many [`FIELD_SEPARATOR`]-separated fields [`PANE_FORMAT`] produces per pane.
-pub const PANE_FIELDS: usize = 4;
+pub const PANE_FIELDS: usize = fields::count(PANE_FORMAT, FIELD_SEPARATOR);
 
 /// The full argument list for enumerating one session's panes.
 #[must_use]
@@ -699,25 +700,26 @@ fn read_pane(line: &str) -> ObservedPane {
         command: None,
         observed: crate::harness_state::HarnessState::Unknown,
     };
-    let fields: Vec<&str> = line.trim_end_matches('\r').split(FIELD_SEPARATOR).collect();
-    <[&str; PANE_FIELDS]>::try_from(fields.as_slice()).map_or(blank, pane_from_cells)
+    fields::exact::<PANE_FIELDS>(line.trim_end_matches('\r'), FIELD_SEPARATOR)
+        .map_or(blank, pane_from_cells)
 }
 
 /// The four cells of [`PANE_FORMAT`] as an [`ObservedPane`].
 fn pane_from_cells(cells: [&str; PANE_FIELDS]) -> ObservedPane {
+    let [dead, slot, observed, command] = cells;
     let usable = |value: &str| Some(value.to_owned()).filter(|v| !v.is_empty());
     ObservedPane {
         pane_id: None,
         pid: None,
         // `0`/`1` and nothing else.
-        dead: match cells[0] {
+        dead: match dead {
             "0" => Some(false),
             "1" => Some(true),
             _ => None,
         },
-        slot: usable(cells[1].trim_end()),
-        command: usable(cells[3].trim_end()),
-        observed: crate::harness_state::observed_from_option(cells[2].trim_end()),
+        slot: usable(slot.trim_end()),
+        command: usable(command.trim_end()),
+        observed: crate::harness_state::observed_from_option(observed.trim_end()),
     }
 }
 
@@ -728,7 +730,7 @@ fn pane_from_cells(cells: [&str; PANE_FIELDS]) -> ObservedPane {
 pub const ALL_PANES_FORMAT: &str = "#{session_name} | #{@ae_branch_name} | #{pane_dead} | #{@ae_slot} | #{@ae_observed} | #{pane_current_command} | #{pane_id} | #{pane_pid}";
 
 /// How many [`FIELD_SEPARATOR`]-separated fields [`ALL_PANES_FORMAT`] produces per row.
-const ALL_PANES_FIELDS: usize = PANE_FIELDS + 4;
+const ALL_PANES_FIELDS: usize = fields::count(ALL_PANES_FORMAT, FIELD_SEPARATOR);
 
 /// The full argument list for enumerating every pane on `server`.
 #[must_use]
@@ -783,9 +785,8 @@ pub fn interpret_all_panes(succeeded: bool, stdout: &str) -> Result<ServerPanes,
     }
     let mut sessions = std::collections::BTreeMap::<String, SessionPanes>::new();
     for line in stdout.lines() {
-        let fields: Vec<&str> = line.trim_end_matches('\r').split(FIELD_SEPARATOR).collect();
-        let Ok([name, branch, cells @ .., pane_id, pid]) =
-            <[&str; ALL_PANES_FIELDS]>::try_from(fields.as_slice())
+        let Some([name, branch, cells @ .., pane_id, pid]) =
+            fields::exact::<ALL_PANES_FIELDS>(line.trim_end_matches('\r'), FIELD_SEPARATOR)
         else {
             continue;
         };
@@ -854,7 +855,7 @@ pub const VIEWER_FORMAT: &str =
     "#{@ae_slot} | #{session_name} | #{@ae_agent} | #{@ae_session_uuid} | #{socket_path}";
 
 /// The number of fields [`VIEWER_FORMAT`] yields.
-const VIEWER_FIELDS: usize = 5;
+const VIEWER_FIELDS: usize = fields::count(VIEWER_FORMAT, FIELD_SEPARATOR);
 
 /// The arguments that read [`VIEWER_FORMAT`] off `pane` on `server`.
 #[must_use]
@@ -918,21 +919,19 @@ pub fn interpret_viewer(succeeded: bool, stdout: &str) -> Option<ObservedViewer>
     // itself contain the separator: split at the first four separators only,
     // so the path is never cut. Fewer than four separators cannot be five
     // fields and is refused.
-    let fields: Vec<&str> = line.splitn(VIEWER_FIELDS, FIELD_SEPARATOR).collect();
-    if fields.len() != VIEWER_FIELDS {
-        return None;
-    }
+    let [slot, session, agent, session_uuid, socket_path] =
+        fields::bounded::<VIEWER_FIELDS>(line, FIELD_SEPARATOR)?;
     let reading = |field: &str| (!field.is_empty()).then(|| field.to_owned());
     Some(ObservedViewer {
-        slot: reading(fields[0]),
-        session: reading(fields[1]),
-        agent: reading(fields[2]),
-        session_uuid: if fields[3].is_empty() {
+        slot: reading(slot),
+        session: reading(session),
+        agent: reading(agent),
+        session_uuid: if session_uuid.is_empty() {
             OptionReading::Vacant
         } else {
-            OptionReading::Set(fields[3].to_owned())
+            OptionReading::Set(session_uuid.to_owned())
         },
-        socket_path: reading(fields[4]),
+        socket_path: reading(socket_path),
     })
 }
 
@@ -1081,7 +1080,7 @@ const WATCH_PANE_SEPARATOR: &str = FIELD_SEPARATOR;
 pub const WATCH_PANE_FORMAT: &str = "#{pane_id} | #{@ae_slot} | #{@ae_agent} | #{pane_pid} | #{@ae_observed} | #{pane_current_command}";
 
 /// The number of fields [`WATCH_PANE_FORMAT`] yields.
-const WATCH_PANE_FIELDS: usize = 6;
+const WATCH_PANE_FIELDS: usize = fields::count(WATCH_PANE_FORMAT, WATCH_PANE_SEPARATOR);
 
 /// The arguments enumerating every pane of `session` on `server` for the
 /// watchdog — `list-panes -s -t <session> -F <WATCH_PANE_FORMAT>`, widened to
@@ -1147,19 +1146,15 @@ pub fn interpret_watch_panes(succeeded: bool, stdout: &str) -> Option<Vec<WatchP
     let reading = |field: &str| (!field.is_empty()).then(|| field.to_owned());
     let mut panes = Vec::new();
     for line in stdout.lines() {
-        let fields: Vec<&str> = line
-            .splitn(WATCH_PANE_FIELDS, WATCH_PANE_SEPARATOR)
-            .collect();
-        if fields.len() != WATCH_PANE_FIELDS {
-            return None;
-        }
+        let [pane_id, slot, agent, pid, observed, current_command] =
+            fields::bounded::<WATCH_PANE_FIELDS>(line, WATCH_PANE_SEPARATOR)?;
         panes.push(WatchPane {
-            pane_id: fields[0].to_owned(),
-            slot: reading(fields[1]),
-            agent: reading(fields[2]),
-            current_command: fields[5].to_owned(),
-            pane_pid: fields[3].parse::<u32>().ok(),
-            observed: fields[4].to_owned(),
+            pane_id: pane_id.to_owned(),
+            slot: reading(slot),
+            agent: reading(agent),
+            current_command: current_command.to_owned(),
+            pane_pid: pid.parse::<u32>().ok(),
+            observed: observed.to_owned(),
         });
     }
     if !stdout.is_empty() && panes.is_empty() {
@@ -1174,7 +1169,7 @@ pub(crate) const MOTION_PANE_FORMAT: &str =
     concat!("#{pane_id} | #{@ae_agent} | ", control::human_attached!());
 
 /// The number of fields [`MOTION_PANE_FORMAT`] yields.
-const MOTION_PANE_FIELDS: usize = 3;
+const MOTION_PANE_FIELDS: usize = fields::count(MOTION_PANE_FORMAT, FIELD_SEPARATOR);
 
 /// One pane as the motion ticker reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1217,16 +1212,11 @@ pub(crate) fn interpret_motion_panes(succeeded: bool, stdout: &str) -> Option<Ve
     }
     let mut panes = Vec::new();
     for line in stdout.lines() {
-        let fields: Vec<&str> = line.trim_end_matches('\r').split(FIELD_SEPARATOR).collect();
-        if fields.len() != MOTION_PANE_FIELDS {
-            return None;
-        }
-        let [pane_id, agent, session_attached] = fields.as_slice() else {
-            return None;
-        };
+        let [pane_id, agent, session_attached] =
+            fields::exact::<MOTION_PANE_FIELDS>(line.trim_end_matches('\r'), FIELD_SEPARATOR)?;
         panes.push(MotionPane {
-            pane_id: (*pane_id).to_owned(),
-            agent: (!agent.is_empty()).then(|| (*agent).to_owned()),
+            pane_id: pane_id.to_owned(),
+            agent: (!agent.is_empty()).then(|| agent.to_owned()),
             session_attached: session_attached.parse().ok()?,
         });
     }
@@ -2226,7 +2216,7 @@ pub fn interpret_stamped_clients(
 pub const WINDOW_PANE_FORMAT: &str = "#{pane_id} | #{window_id} | #{@ae_theme} | #{@ae_reader_src} | #{@ae_console} | #{pane_dead} | #{window_index} | #{pane_index} | #{@ae_agent}";
 
 /// The number of fields [`WINDOW_PANE_FORMAT`] yields.
-const WINDOW_PANE_FIELDS: usize = 9;
+const WINDOW_PANE_FIELDS: usize = fields::count(WINDOW_PANE_FORMAT, FIELD_SEPARATOR);
 
 /// One pane as the window grouping reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2277,7 +2267,6 @@ pub fn interpret_window_panes(succeeded: bool, stdout: &str) -> Option<Vec<Windo
                 // BOUNDED: the agent stamp is last and is the one field that
                 // could carry the separator, so a longer line is that name and
                 // not a corrupt row.
-                let fields: Vec<&str> = line.splitn(WINDOW_PANE_FIELDS, FIELD_SEPARATOR).collect();
                 let [
                     pane_id,
                     window_id,
@@ -2288,19 +2277,16 @@ pub fn interpret_window_panes(succeeded: bool, stdout: &str) -> Option<Vec<Windo
                     window,
                     pane,
                     agent,
-                ] = fields.as_slice()
-                else {
-                    return None;
-                };
+                ] = fields::bounded::<WINDOW_PANE_FIELDS>(line, FIELD_SEPARATOR)?;
                 let (Ok(window_index), Ok(pane_index)) = (window.parse(), pane.parse()) else {
                     return None;
                 };
                 let reader_src = reader_src.trim_end();
                 let agent = agent.trim_end();
                 Some(WindowPane {
-                    pane_id: (*pane_id).to_owned(),
-                    window_id: (*window_id).to_owned(),
-                    theme: (*theme).to_owned(),
+                    pane_id: pane_id.to_owned(),
+                    window_id: window_id.to_owned(),
+                    theme: theme.to_owned(),
                     reader_src: (!reader_src.is_empty()).then(|| reader_src.to_owned()),
                     console: (!console.trim_end().is_empty())
                         .then(|| console.trim_end().to_owned()),
@@ -2322,7 +2308,7 @@ pub fn interpret_window_panes(succeeded: bool, stdout: &str) -> Option<Vec<Windo
 pub const PANE_PROBE_FORMAT: &str = "#{pane_pid} | #{pane_current_command}";
 
 /// The number of fields [`PANE_PROBE_FORMAT`] renders.
-const PANE_PROBE_FIELDS: usize = 2;
+const PANE_PROBE_FIELDS: usize = fields::count(PANE_PROBE_FORMAT, FIELD_SEPARATOR);
 
 /// The readings of [`PANE_PROBE_FORMAT`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -2348,13 +2334,10 @@ pub fn interpret_pane_probe(succeeded: bool, stdout: &str) -> Option<ObservedPan
         return None;
     }
     let line = stdout.lines().next()?;
-    let fields: Vec<&str> = line.splitn(PANE_PROBE_FIELDS, FIELD_SEPARATOR).collect();
-    if fields.len() != PANE_PROBE_FIELDS {
-        return None;
-    }
+    let [pid, command] = fields::bounded::<PANE_PROBE_FIELDS>(line, FIELD_SEPARATOR)?;
     Some(ObservedPaneProbe {
-        command: fields[1].to_owned(),
-        pid: fields[0].parse().ok(),
+        command: command.to_owned(),
+        pid: pid.parse().ok(),
     })
 }
 
@@ -2525,7 +2508,7 @@ pub const CLIENT_FORMAT: &str =
     "#{client_name} | #{session_name} | #{pane_id} | #{client_activity}";
 
 /// The number of fields [`CLIENT_FORMAT`] renders.
-const CLIENT_FIELDS: usize = 4;
+const CLIENT_FIELDS: usize = fields::count(CLIENT_FORMAT, FIELD_SEPARATOR);
 
 /// One attached client's [`CLIENT_FORMAT`] readings.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2569,15 +2552,13 @@ pub fn interpret_clients(succeeded: bool, stdout: &str) -> Option<Vec<ObservedCl
             .lines()
             .filter(|line| !line.is_empty())
             .filter_map(|line| {
-                let fields: Vec<&str> = line.split(FIELD_SEPARATOR).collect();
-                if fields.len() != CLIENT_FIELDS {
-                    return None;
-                }
+                let [name, session, pane, activity] =
+                    fields::exact::<CLIENT_FIELDS>(line, FIELD_SEPARATOR)?;
                 Some(ObservedClient {
-                    name: fields[0].to_owned(),
-                    session: fields[1].to_owned(),
-                    pane: fields[2].to_owned(),
-                    activity: fields[3].parse().ok(),
+                    name: name.to_owned(),
+                    session: session.to_owned(),
+                    pane: pane.to_owned(),
+                    activity: activity.parse().ok(),
                 })
             })
             .collect(),
