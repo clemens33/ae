@@ -329,7 +329,7 @@ fn unproved(events: &[Event], agent: &str, launch: &str) -> bool {
 }
 
 /// Whether `events` hold an unconfirmed paste of the continuation whose proof
-/// held: the only one a later cycle may submit.
+/// held and whose body is stored: the only one a later cycle may submit.
 fn staged(events: &[Event], agent: &str, launch: &str, summary: &str) -> bool {
     let unconfirmed = crate::tracked::unconfirmed_summary(summary);
     events.iter().any(|event| {
@@ -338,6 +338,7 @@ fn staged(events: &[Event], agent: &str, launch: &str, summary: &str) -> bool {
             && event.target.as_deref() == Some(agent)
             && event.reference.as_deref() == Some(launch)
             && event.summary.as_deref() == Some(unconfirmed.as_str())
+            && event.body_file.is_some()
     })
 }
 
