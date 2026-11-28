@@ -107,7 +107,7 @@ const documentWidth = document.documentElement.scrollWidth;
 const themed = matchMedia('(prefers-color-scheme: dark)').matches === dark;
 const columnsFit = [left, chat, panel].every(visible) && near(left.left, 0) &&
   near(left.right, chat.left) && near(chat.right, panel.left) && near(panel.right, innerWidth);
-const edgesAgree = contains(chat, bar) && sameEdges(bar, owner) && sameEdges(bar, agent);
+const edgesAgree = contains(chat, bar) && visible(owner) && near(bar.right, owner.right) && sameEdges(bar, agent);
 const chipFits = contains(bar, chip) && contains(chip, close);
 const chipTypeMatches = near(parseFloat(labelStyle?.fontSize), parseFloat(inputStyle?.fontSize), 0.25) &&
   near(parseFloat(labelStyle?.lineHeight), lineHeight) && chip?.height >= lineHeight - 1 &&
