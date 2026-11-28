@@ -20,7 +20,8 @@ use ring::rand::{SecureRandom as _, SystemRandom};
 use super::assets;
 use super::auth::{self, Auth};
 use super::clock::Clock;
-use super::http::{self, Head, Method, Parsed, Response};
+use super::files;
+use super::http::{self, Csp, Head, Method, Parsed, Response};
 use super::send::{self, Epoch, Sending, Sends};
 use super::state::{self, Source};
 use crate::json::Value;
@@ -410,9 +411,9 @@ enum Stop {
 
 /// One connection: read its request, answer it, close.
 fn serve(worker: usize, shared: &Shared, mut stream: TcpStream) {
-    let response = match read_request(worker, shared, &mut stream) {
+    let (response, csp) = match read_request(worker, shared, &mut stream) {
         Ok((head, body)) => answer(shared, &head, &body),
-        Err(Stop::Refuse(status)) => Response::refusal(status, http::reason(status)),
+        Err(Stop::Refuse(status)) => (Response::refusal(status, http::reason(status)), Csp::Pinned),
         Err(Stop::Cut(why)) => {
             shared.probe.saw(Seen::Cut { worker, why });
             if why == Cut::RequestDeadline {
@@ -432,7 +433,7 @@ fn serve(worker: usize, shared: &Shared, mut stream: TcpStream) {
         }
     };
     let status = response.status;
-    match write_response(shared, &mut stream, &response) {
+    match write_response(shared, &mut stream, &response, csp) {
         Ok(()) => {
             shared.probe.saw(Seen::Answered { worker, status });
             linger(&mut stream);
@@ -538,12 +539,18 @@ fn waited(why: &io::Error) -> bool {
     )
 }
 
-/// Write `response` whole under [`RESPONSE_LIFE`] from the first write. The
-/// clock is asked after every socket call, timed out or not, so a client that
-/// stops reading is cut at the deadline however full its buffers are.
-fn write_response(shared: &Shared, stream: &mut TcpStream, response: &Response) -> Result<(), Cut> {
+/// Write `response` whole under [`RESPONSE_LIFE`] from the first write, its
+/// head with the policy `csp` says. The clock is asked after every socket
+/// call, timed out or not, so a client that stops reading is cut at the
+/// deadline however full its buffers are.
+fn write_response(
+    shared: &Shared,
+    stream: &mut TcpStream,
+    response: &Response,
+    csp: Csp,
+) -> Result<(), Cut> {
     let deadline = shared.clock.now() + RESPONSE_LIFE;
-    let head = http::head(response);
+    let head = http::head_with(response, csp);
     for part in [head.as_slice(), http::body(response)] {
         let mut sent = 0;
         while sent < part.len() {
@@ -574,19 +581,35 @@ fn write_response(shared: &Shared, stream: &mut TcpStream, response: &Response) 
     Ok(())
 }
 
-/// The answer to one whole request: Host, then Origin for a POST, then the
-/// bearer for every API route but the code exchange, then the route.
-fn answer(shared: &Shared, head: &Head, body: &[u8]) -> Response {
+/// The answer to one whole request and the policy its head carries: Host,
+/// then Origin for a POST, then the file route, which needs no session, then
+/// the bearer for every API route but the code exchange, then the route.
+fn answer(shared: &Shared, head: &Head, body: &[u8]) -> (Response, Csp) {
     let Some(host) = head
         .header("host")
         .filter(|host| auth::host_ok(host, shared.port))
     else {
-        return Response::refusal(421, "wrong host");
+        return (Response::refusal(421, "wrong host"), Csp::Pinned);
     };
     if head.method == Method::Post && !auth::origin_ok(head.header("origin"), host) {
-        return Response::refusal(403, "wrong origin");
+        return (Response::refusal(403, "wrong origin"), Csp::Pinned);
     }
     let path = head.path();
+    if let Some(encoded) = files::target(path) {
+        return match head.method {
+            Method::Get => shared.file(encoded),
+            Method::Post => (
+                Response::text(405, "ae web: only GET reads a file"),
+                Csp::Pinned,
+            ),
+        };
+    }
+    (route(shared, head, path, body), Csp::Pinned)
+}
+
+/// The answer of every route but the file route, after the Host and Origin
+/// checks.
+fn route(shared: &Shared, head: &Head, path: &str, body: &[u8]) -> Response {
     if head.method == Method::Post && path == "/api/session" {
         return shared.session(body);
     }
@@ -756,6 +779,15 @@ impl Shared {
             body,
             etag: Some(etag),
         }
+    }
+
+    /// `GET /file<encoded>`: the file a chat row of the shared snapshot links,
+    /// read only from the places the source names.
+    fn file(&self, encoded: &str) -> (Response, Csp) {
+        let snapshot = self
+            .cache
+            .get(&*self.clock, &*self.source, &self.version, &self.key);
+        files::serve(encoded, &snapshot.files, || self.source.places())
     }
 }
 

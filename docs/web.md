@@ -76,6 +76,36 @@ their text unchanged.
 While the chat shows its newest turn, it stays at the newest turn when a turn arrives, the window
 is resized or a narrow screen switches views. Scrolled up, it stays where it is.
 
+## Links
+
+A chat turn links what the `ae app` lane links ([Links](app.md#links)): a web URL (`http://` or
+`https://`) and a path: `src/…`, `docs/…`, `tests/…` or `.local/…` against the work dir that the
+orchestrator session's meta records, `~/…` against your home, and an absolute `/…` with at least
+two segments. A `:line` or `:line:col` suffix stays in the text and out of the link. The server
+finds the links with the app's own scanner in the text it serves, and `GET /api/state` carries
+them per row as `links`: each with its range in the row's text (`from`, `to`, in UTF-16 code
+units) and its `href`. Every other text stays plain.
+
+A click opens the link in a new tab (`target="_blank"`, `rel="noopener noreferrer"`). The new tab
+has no opener and no copy of the page's `sessionStorage`, so it never holds the session secret,
+and its address carries no code. A file link opens `GET /file/<path>`, the absolute path
+percent-encoded. That route needs no session and serves a path only when all of this holds:
+
+- the path is, exactly, a file link of a chat turn that the listener serves now: a path that left
+  the newest 500 turns, or one that no turn links, is refused (`404`);
+- its folder, proven by its real path, lies under the work dir that the meta of a placed ae session
+  of this state root records; your home and the folders above it never count, and a listener that
+  cannot prove your home serves no file (`403`);
+- the file is a regular file and at most 16 MiB: a symlink, a folder, a FIFO, a socket, a device,
+  a missing or unreadable file gets `404`, a larger one `413`.
+
+An `.html` or `.htm` file renders as a page with its own scripts and styles, without the content
+security policy of every other answer. An image (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`)
+shows as itself. Any other file shows as raw text when it is UTF-8 without a NUL byte: Markdown is
+not rendered. A PDF or any other file gets `415`. A refusal is one line of plain text that names
+the path and the reason. The real-path proof and the read are two steps: a process of your user
+that swaps the file or a folder between them can still change what the tab shows.
+
 ## Topic side panel
 
 A panel on the left lists the topics. **All** comes first and is selected when the page loads.
@@ -88,7 +118,10 @@ Below it come these groups; a topic is in the first one that fits, and an empty 
 3. **Pinned:** a pinned topic that fits no group above.
 4. **Unreadable:** a filed topic (one with a title, a state or a review) whose state word cannot
    be read.
-5. **Quiet, parked, closed:** every other topic.
+5. **Quiet, parked:** every other topic but a closed one.
+
+A closed topic that is not pinned and that nothing waits on is in no group: the panel leaves it
+out, and **All topics** lists it.
 
 Inside a group the topic with the newest activity comes first: the later of its last review and the
 newest chat turn that tags it. The last group starts folded. Its heading opens or folds it, and a
@@ -120,11 +153,11 @@ last group when its button has focus.
   the card says why. Your browser keeps the pins (see [Security](#security)). A pin can outlive its
   topic: when the limit is reached and no pinned topic shows, clearing the site's data in the
   browser frees the pins.
-- **Closed topics.** A closed topic is in the last group unless it is pinned or something waits for
-  you on it (see **Needs you**). When the selected topic closes with neither, the page shows All,
-  also when you had opened it from the last group. It also shows All when the last wait of a
-  selected closed topic ends and the topic is not pinned. A topic that is already closed and in the
-  last group when you open it stays selected until you select another one.
+- **Closed topics.** A closed topic leaves the panel unless it is pinned or something waits for
+  you on it (see **Needs you**); **All topics** still lists it. When the selected topic closes with
+  neither, the page shows All, also when you had opened it from the last group. It also shows All
+  when the last wait of a selected closed topic ends and the topic is not pinned. A topic that is
+  already closed when you open it from **All topics** stays selected until you select another one.
 - **Unread.** A row shows the number of turns with its tag that arrived since you last had the
   topic selected in this page; selecting it clears the number. Your own turns do not count. A tag
   that a turn gets after it arrived does not count either: a new topic can tag older turns. A turn
@@ -138,8 +171,9 @@ last group when its button has focus.
   every one.
 - **All** shows the whole chat. Its panel holds the new-topic line first, then the Revisit line,
   every DECIDE item under **Decisions**, **All topics** with a search over slug and title, and the
-  desk's gaps. **All topics** lists every topic in the side panel's order: its groups, the folded
-  one too, each newest activity first. A decision that tags no topic is answered there; a tagged one is listed with a link
+  desk's gaps. **All topics** lists every topic: the side panel's topics in its order (its groups,
+  the folded one too, each newest activity first) and also each closed topic that the panel leaves
+  out. A decision that tags no topic is answered there; a tagged one is listed with a link
   to each tag's topic.
 - A selected topic shows the chat turns tagged with it, and the right panel its card with the
   decisions that wait on it. A turn is tagged with each `#<slug>` of a desk topic in the first 512
@@ -344,7 +378,8 @@ outcome, and does not resend automatically. An older charter may still read the 
 - The listener binds `127.0.0.1` alone and answers only the `Host` values `127.0.0.1:<port>`,
   `localhost:<port>` and `[::1]:<port>` (anything else: `421`). Each `POST` must carry the matching
   `Origin` (`403`). Every `/api/` route but the code exchange needs the session secret as a bearer
-  header (`401`); no cookie exists, so another site's page cannot ride on a session.
+  header (`401`); no cookie exists, so another site's page cannot ride on a session. The file route
+  `GET /file/<path>` needs no session; [Links](#links) says what it serves.
 - The page keeps two things in the browser. The session secret is in the tab's `sessionStorage`,
   as above. The pins are in `localStorage` under the key `ae-web-pins`: a JSON list of topic slugs
   and nothing else, no chat, card or memo text. The browser keeps it for this profile and this
@@ -355,7 +390,9 @@ outcome, and does not resend automatically. An older charter may still read the 
   it is reloaded, and the page stops reading and writing the stored list.
 - Every answer carries `Cache-Control: no-store`, a content security policy without inline script
   or style, `nosniff`, `no-referrer` and same-origin opener and resource policies, and closes its
-  connection.
+  connection. The one exception: an HTML file of the file route has no content security policy, so
+  its scripts run in this origin. They have no session secret, so `/api/` refuses them, but they can
+  read other files that the chat links.
 - A request must arrive whole within 10 s and an answer must leave whole within 10 s; a slow
   client costs one of four readers for that long, and a full queue of 16 answers `503`.
 - The listener reads only a target that is `/` followed by visible ASCII. That is close to
@@ -452,10 +489,10 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   activation. They check focus when a row moves or leaves and when the draft has focus.
 - The desktop polish cases finish the run on a listener of their own (`p1-*`): the chat's newest
   turn across a resize and a view switch, the opened last group in view, **All topics** in the
-  panel's order, earlier records as fields, the card's provenance once, a name on every form
-  field, and the send controls off without a proven orchestrator. Every cell's console check
-  counts a `/favicon.ico` error like any other, and each wide cell checks the page's icon
-  (`favicon`).
+  panel's order with the one closed topic the panel leaves out, earlier records as fields, the
+  card's provenance once, a name on every form field, and the send controls off without a proven
+  orchestrator. Every cell's console check counts a `/favicon.ico` error like any other, and each
+  wide cell checks the page's icon (`favicon`).
 - The layout fit cases follow on a listener of their own (`p7-*`). At 360 and 759 px the three
   views and the narrow composer stay as they were. At 3176, 1440 and 1920 px dark and 3176 and
   1440 px light, the three columns fill the window, the owner's and the agent's bubbles share both
@@ -466,6 +503,11 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   window's edges, the chat in the middle, no header row, the standing line in view with `ae
   <version>`, Enter and the new-line keys in the composer and in every one-line field, one press
   that sends once, and the composer bar with its chip, focus ring and growth.
+- The file link cases follow on a listener of their own (`p5-*`): a chat turn with a file path, a
+  web address and hostile markup shows two links and literal text (`p5-chat-file-link`), a click
+  on the file link opens the report in a new tab that runs its own script and has no opener and
+  no session (`p5-report-new-tab`), and of three closed topics the side panel shows only the
+  pinned one and the waited-on one, while **All topics** lists all three (`p5-closed-topics`).
 - Each cell leaves a screenshot, and the run its log, in `.local/web-smoke/<UTC stamp>/`.
 
 `just web-smoke plant` serves `app.mjs` without the topic row's mousedown `preventDefault`, the

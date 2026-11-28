@@ -15,9 +15,11 @@ use std::time::{Duration, Instant};
 use super::chat::{self, Chat};
 use super::choice::{self, Choices};
 use super::clock::Clock;
+use super::files::{self, Places};
 use super::fleet;
 use super::topics::{self, Sticky, Wait};
 use crate::console::lane::Seat;
+use crate::console::link;
 use crate::console::{Console, Reach};
 use crate::events::Held;
 use crate::inventory::ServerId;
@@ -38,6 +40,12 @@ pub trait Source: Send + Sync {
     /// included. A source that reads the fleet keeps reading it while pages
     /// poll; the default does nothing.
     fn polled(&self) {}
+
+    /// Where the file route may read: the work dirs of the placed sessions
+    /// and the home. The default names none, so it serves no file.
+    fn places(&self) -> Places {
+        Places::default()
+    }
 }
 
 /// One read of the orchestrator.
@@ -54,6 +62,9 @@ pub struct Read {
     pub route: Option<RouteFacts>,
     /// The fleet's counts, `None` when no fresh fleet read holds them.
     pub fleet: Option<fleet::Count>,
+    /// Where a chat path that is not absolute resolves: the followed
+    /// session's recorded work dir and the home, as the app's lane has it.
+    pub base: link::Base,
 }
 
 /// The target a page's send is bound to, as one read proved it: the
@@ -223,6 +234,9 @@ pub struct Snapshot {
     pub read_at: i64,
     /// The read it renders, which the topic route answers from.
     pub read: Arc<Read>,
+    /// The path of every file link its chat rows carry: all the file route
+    /// may serve.
+    pub files: BTreeSet<String>,
 }
 
 /// How often the source may be read: once per this span of the monotonic
@@ -281,9 +295,10 @@ impl Cache {
 
 /// The state document of `read`, bounded at this boundary: the newest
 /// [`chat::ROWS_MAX`] rows, the rest counted in `cut`, every text made plain
-/// and capped, and the route tagged under listener key `key`. Written in one
-/// pass, because a legitimate snapshot reaches tens of MiB and is rendered
-/// while a page waits for its first byte.
+/// and capped, each row's links as [`link::found`] reads its served text, and
+/// the route tagged under listener key `key`. Written in one pass, because a
+/// legitimate snapshot reaches tens of MiB and is rendered while a page waits
+/// for its first byte.
 #[must_use]
 pub fn render(read: Arc<Read>, version: &str, read_at: i64, key: &[u8; 32]) -> Snapshot {
     use std::fmt::Write as _;
@@ -319,32 +334,7 @@ pub fn render(read: Arc<Read>, version: &str, read_at: i64, key: &[u8; 32]) -> S
     out.push_str(",\"why\":");
     string(&mut out, &chat::plain(&seat.why, chat::BODY_MAX));
     out.push_str("},\"chat\":{\"rows\":[");
-    for (at, row) in rows.iter().enumerate() {
-        if at > 0 {
-            out.push(',');
-        }
-        let _ = write!(
-            out,
-            "{{\"key\":\"{:016x}\",\"micros\":{}",
-            row.key, row.micros
-        );
-        for (name, text) in [
-            ("kind", &row.kind),
-            ("who", &row.who),
-            ("what", &row.what),
-            ("voice", &row.voice),
-        ] {
-            let _ = write!(out, ",\"{name}\":");
-            string(&mut out, &chat::words(text));
-        }
-        out.push_str(",\"body\":");
-        string(&mut out, &chat::plain(&row.body, chat::BODY_MAX));
-        // Read from the turn's own text, as the board reads an item's: removing
-        // a control character must not make a tag.
-        out.push_str(",\"tags\":");
-        slugs(&mut out, chat::row_tags(&row.body, &known));
-        out.push('}');
-    }
+    let files = chat_rows(&mut out, rows, &known, &read.base);
     out.push_str("],\"coverage\":[");
     for (at, gap) in chat.coverage.iter().enumerate() {
         if at > 0 {
@@ -387,7 +377,90 @@ pub fn render(read: Arc<Read>, version: &str, read_at: i64, key: &[u8; 32]) -> S
         etag,
         read_at,
         read,
+        files,
     }
+}
+
+/// The chat rows as JSON objects, comma-separated: each row's key, time, header
+/// words, served text, links and the topics of `known` it tags. Returns the
+/// path of every file link the rows carry.
+fn chat_rows(
+    out: &mut String,
+    rows: &[chat::Row],
+    known: &BTreeSet<&str>,
+    base: &link::Base,
+) -> BTreeSet<String> {
+    use std::fmt::Write as _;
+
+    let mut files = BTreeSet::new();
+    for (at, row) in rows.iter().enumerate() {
+        if at > 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            "{{\"key\":\"{:016x}\",\"micros\":{}",
+            row.key, row.micros
+        );
+        for (name, text) in [
+            ("kind", &row.kind),
+            ("who", &row.who),
+            ("what", &row.what),
+            ("voice", &row.voice),
+        ] {
+            let _ = write!(out, ",\"{name}\":");
+            string(out, &chat::words(text));
+        }
+        out.push_str(",\"body\":");
+        let text = chat::plain(&row.body, chat::BODY_MAX);
+        string(out, &text);
+        out.push_str(",\"links\":");
+        links(out, &text, base, &mut files);
+        // Read from the turn's own text, as the board reads an item's: removing
+        // a control character must not make a tag.
+        out.push_str(",\"tags\":");
+        slugs(out, chat::row_tags(&row.body, known));
+        out.push('}');
+    }
+    files
+}
+
+/// The links of the served row text `text` as a JSON array, each with its
+/// UTF-16 range in `text` (`from`, `to`) and its `href`: the file route for a
+/// file link, the URL for a web one. Every file link's path goes into `linked`.
+/// One cursor walks the ranges in order, so a row of many links stays linear;
+/// a text without a slash holds no link and is not scanned.
+fn links(out: &mut String, text: &str, base: &link::Base, linked: &mut BTreeSet<String>) {
+    use std::fmt::Write as _;
+
+    let units = |piece: Option<&str>| piece.map_or(0, |piece| piece.encode_utf16().count());
+    out.push('[');
+    if text.as_bytes().contains(&b'/') {
+        let (mut byte, mut unit, mut first) = (0, 0, true);
+        for (found, file) in link::found(text, base) {
+            let href = match &file {
+                Some(file) => {
+                    let Some(href) = files::href(&found.url) else {
+                        continue;
+                    };
+                    linked.insert(file.path.clone());
+                    href
+                }
+                None => found.url,
+            };
+            let from = unit + units(text.get(byte..found.start));
+            let to = from + units(text.get(found.start..found.end));
+            (byte, unit) = (found.end, to);
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            let _ = write!(out, "{{\"from\":{from},\"to\":{to},\"href\":");
+            string(out, &href);
+            out.push('}');
+        }
+    }
+    out.push(']');
 }
 
 /// The entity tag of `body`, quotes included.
@@ -917,6 +990,8 @@ struct Followed {
     uuid: Option<String>,
     console: Console,
     records: Held,
+    /// Where the chat's paths resolve, read once for this incarnation.
+    base: link::Base,
 }
 
 impl LiveSource {
@@ -947,6 +1022,27 @@ impl Source for LiveSource {
         }
     }
 
+    /// The recorded work dir of every placed session of the state root, its
+    /// meta read and only the meta, and the home.
+    fn places(&self) -> Places {
+        let scan =
+            crate::inventory::durable_meta_records(&crate::inventory::Roots::under(&self.root));
+        let work_dirs = scan
+            .records
+            .iter()
+            .filter(|record| record.meta_read == crate::inventory::MetaRead::Parsed)
+            .filter_map(|record| record.snapshot.meta.as_ref())
+            .filter(|meta| crate::migrate::placed(meta.meta_version(), meta.schema()).is_some())
+            .filter_map(|meta| meta.work_dir())
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+            .collect();
+        Places {
+            work_dirs,
+            home: crate::doors::home(),
+        }
+    }
+
     fn read(&self) -> Read {
         let fleet = self.watch.as_ref().and_then(fleet::Watch::count);
         let desk = {
@@ -963,6 +1059,7 @@ impl Source for LiveSource {
                 desk,
                 route,
                 fleet,
+                base: link::Base::default(),
             };
         };
         // Any change of name, place or incarnation opens a fresh console; an
@@ -973,6 +1070,7 @@ impl Source for LiveSource {
         if stale {
             *followed = Some(Followed {
                 console: Console::open_standing(name.clone(), dir.clone()),
+                base: base_of(&dir),
                 name,
                 dir,
                 uuid,
@@ -986,6 +1084,7 @@ impl Source for LiveSource {
                 desk,
                 route,
                 fleet,
+                base: link::Base::default(),
             };
         };
         Read {
@@ -994,7 +1093,22 @@ impl Source for LiveSource {
             desk,
             route,
             fleet,
+            base: kept.base.clone(),
         }
+    }
+}
+
+/// The link base of the session at state dir `dir`, as the app's lane has it
+/// (`app::overview::of`): the work dir its meta records and the home. Nothing
+/// is guessed: no recorded work dir, no base dir.
+fn base_of(dir: &Path) -> link::Base {
+    let work = crate::meta::read_bytes(dir)
+        .ok()
+        .map(|meta| crate::lifecycle::meta_value(&meta, "work_dir"))
+        .filter(|work| !work.is_empty());
+    link::Base {
+        dir: work,
+        home: crate::doors::home().and_then(|home| home.to_str().map(str::to_owned)),
     }
 }
 
@@ -1401,6 +1515,46 @@ mod tests {
         let row = rows.first().unwrap_or_else(|| panic!("no row: {text}"));
         assert_eq!(row.get_str("body"), Some("#smoke"), "{text}");
         assert!(array(row.get("tags")).is_empty(), "{text}");
+    }
+
+    /// docs/web.md "Links": a row's links carry UTF-16 ranges of its served
+    /// text, a file link the route's href without its `:line`, a web link its
+    /// URL; the snapshot names every file path, and a one-segment path stays
+    /// text.
+    #[test]
+    fn a_row_carries_its_links_in_utf16_ranges_and_the_snapshot_its_file_paths() {
+        let mut read = Read::default();
+        read.base.dir = Some("/w".to_owned());
+        read.chat.rows = vec![chat::Row {
+            body: "\u{fc}\u{1f600} /a/b.md:3 src/x.rs https://e.x/y /open".to_owned(),
+            ..chat::Row::default()
+        }];
+        let snapshot = render(Arc::new(read), "v", 0, &[7; 32]);
+        let text = String::from_utf8_lossy(&snapshot.body).into_owned();
+        let parsed = json::parse(&text).unwrap_or_else(|error| panic!("{error}: {text}"));
+        let rows = array(parsed.get("chat").and_then(|each| each.get("rows")));
+        let row = rows.first().unwrap_or_else(|| panic!("no row: {text}"));
+        let links: Vec<(Option<i64>, Option<i64>, Option<&str>)> = array(row.get("links"))
+            .iter()
+            .map(|link| {
+                let number = |key| match link.get(key) {
+                    Some(Value::Num(number)) => Some(*number),
+                    _ => None,
+                };
+                (number("from"), number("to"), link.get_str("href"))
+            })
+            .collect();
+        assert_eq!(
+            links,
+            [
+                (Some(4), Some(13), Some("/file/a/b.md")),
+                (Some(14), Some(22), Some("/file/w/src/x.rs")),
+                (Some(23), Some(36), Some("https://e.x/y")),
+            ],
+            "{text}"
+        );
+        let files: Vec<&str> = snapshot.files.iter().map(String::as_str).collect();
+        assert_eq!(files, ["/a/b.md", "/w/src/x.rs"]);
     }
 
     /// T1 wire: a DECIDE item says whether it is reserved and offers the

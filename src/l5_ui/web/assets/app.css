@@ -144,6 +144,7 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .msg.you .bub { background: var(--you); border-color: transparent; }
+.bub a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .msg.system { max-width: 100%; }
 .msg.system .bub { background: transparent; border-style: dashed; color: var(--mute); }
 .msg.k-card .bub, .msg.k-needs_you .bub { border-color: var(--need); background: var(--need-soft); }

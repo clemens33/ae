@@ -5,7 +5,8 @@
 //! is read under fixed limits counted in wire bytes, and anything outside the
 //! subset is refused by status: no chunked body, no keep-alive, no upgrade, no
 //! ranges. Every response closes its connection and carries the pinned
-//! security headers byte for byte.
+//! security headers byte for byte; an HTML file the file route serves goes
+//! without the content security policy alone ([`Csp::Off`]).
 
 use std::sync::Arc;
 
@@ -322,6 +323,31 @@ impl Response {
     pub fn refusal(status: u16, words: &str) -> Self {
         Self::json(status, &Value::obj([("error", Value::str(words))]))
     }
+
+    /// `words` and a line feed as plain UTF-8 text with status `status`: the
+    /// page a browser tab shows for a file it may not have.
+    #[must_use]
+    pub fn text(status: u16, words: &str) -> Self {
+        Self {
+            status,
+            content_type: TEXT,
+            body: format!("{words}\n").into_bytes().into(),
+            etag: None,
+        }
+    }
+}
+
+/// The media type of every plain text answer.
+pub const TEXT: &str = "text/plain; charset=utf-8";
+
+/// Whether an answer carries the pinned [`CSP`]. Only an HTML file the file
+/// route serves goes without it, so its own scripts and styles run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Csp {
+    /// The pinned policy, as every route but one sends it.
+    Pinned,
+    /// No policy header at all.
+    Off,
 }
 
 /// The reason phrase of `status`.
@@ -356,6 +382,13 @@ pub fn reason(status: u16) -> &'static str {
 /// length.
 #[must_use]
 pub fn head(response: &Response) -> Vec<u8> {
+    head_with(response, Csp::Pinned)
+}
+
+/// [`head`] with the policy header as `csp` says: [`Csp::Off`] leaves out
+/// only the `Content-Security-Policy` row.
+#[must_use]
+pub fn head_with(response: &Response, csp: Csp) -> Vec<u8> {
     use std::fmt::Write as _;
 
     let mut head = format!(
@@ -372,7 +405,9 @@ pub fn head(response: &Response) -> Vec<u8> {
         );
     }
     head.push_str("Cache-Control: no-store\r\n");
-    let _ = write!(head, "Content-Security-Policy: {CSP}\r\n");
+    if csp == Csp::Pinned {
+        let _ = write!(head, "Content-Security-Policy: {CSP}\r\n");
+    }
     head.push_str("X-Content-Type-Options: nosniff\r\n");
     head.push_str("Referrer-Policy: no-referrer\r\n");
     head.push_str("Cross-Origin-Opener-Policy: same-origin\r\n");

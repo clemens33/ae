@@ -261,6 +261,31 @@ function clock(micros) {
   });
 }
 
+// What a link the server found may open: its own file route, spelled exactly,
+// or a web page, whose scheme the server matches in any case.
+const opens = (url) =>
+  typeof url === "string" && (url.startsWith("/file/") || /^https?:\/\//i.test(url));
+
+// A turn's text with the links the server found in it: each one a link that
+// opens in a new tab, the rest plain text children. A link whose range or
+// href is not one the page expects stays text.
+function linked(text, links) {
+  const parts = [];
+  let at = 0;
+  for (const link of Array.isArray(links) ? links : []) {
+    const { from, to, href } = link || {};
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < at || to <= from ||
+        to > text.length || !opens(href)) {
+      continue;
+    }
+    parts.push(text.slice(at, from));
+    parts.push(html`<a href=${href} target="_blank" rel="noopener noreferrer">${text.slice(from, to)}</a>`);
+    at = to;
+  }
+  parts.push(text.slice(at));
+  return parts;
+}
+
 function Row({ row }) {
   return html`<article class=${"msg " + row.voice + " k-" + row.kind} data-tags=${(row.tags || []).join(" ")}>
     <div class="who">
@@ -268,7 +293,7 @@ function Row({ row }) {
       ${row.what ? html`<span>${row.what}</span>` : null}
       <time>${clock(row.micros)}</time>
     </div>
-    ${row.body ? html`<div class="bub">${row.body}</div>` : null}
+    ${row.body ? html`<div class="bub">${linked(row.body, row.links)}</div>` : null}
   </article>`;
 }
 
@@ -371,21 +396,27 @@ const decides = (row) => row.waits.filter((wait) => wait.kind === "decide").leng
 const decisionWords = (count) => count + (count === 1 ? " decision" : " decisions");
 
 // The side panel's groups, top to bottom. A topic sits in the first group whose
-// `has` it meets, so it is listed once. The last group is folded: a topic there
-// shows while the fold is open or while it is the selected one.
+// `has` it meets, so it is listed once. A closed topic that is neither pinned nor
+// waited on sits in the hidden group: the panel leaves it out, All topics lists
+// it. The last group is folded: a topic there shows while the fold is open or
+// while it is the selected one.
 const SIDE_GROUPS = [
   // A wait is an open DECIDE item or the owner's own open ask.
   { id: "needs", label: "Needs you", has: (row) => row.state === "needs" || row.waits.length > 0 },
   { id: "moving", label: "Moving", has: (row) => row.state === "moving" },
   { id: "pinned", label: "Pinned", has: (row, pins) => pins.includes(row.slug) },
   { id: "other", label: "Unreadable", has: (row) => row.state === null && filed(row) },
-  { id: "rest", label: "Quiet, parked, closed", fold: true, has: () => true },
+  { id: "closed", label: "Closed", hidden: true, has: (row) => row.state === "closed" },
+  { id: "rest", label: "Quiet, parked", fold: true, has: () => true },
 ];
 const groupOf = (row, pins) => SIDE_GROUPS.find((group) => group.has(row, pins));
 
-// Whether a topic has a row of its own, outside the fold; `keepsUnpinned` asks
-// the same as if the topic were not pinned.
-const keeps = (row, pins) => !groupOf(row, pins).fold;
+// Whether a topic has a row of its own, neither folded nor hidden; `keepsUnpinned`
+// asks the same as if the topic were not pinned.
+const keeps = (row, pins) => {
+  const group = groupOf(row, pins);
+  return !group.fold && !group.hidden;
+};
 const keepsUnpinned = (row) => keeps(row, []);
 
 function deskRow(desk, slug) {
@@ -573,7 +604,7 @@ function SidePanel({ lists, unread, active, select }) {
     onKeyDown=${moveSideFocus}
   >
     <ul><li><${SideRow} slug="" label="All" active=${!active} select=${pick} /></li></ul>
-    ${lists.map(({ group, topics }) => {
+    ${lists.filter(({ group }) => !group.hidden).map(({ group, topics }) => {
       const rows = group.fold && !unfolded ? topics.filter(({ row }) => row.slug === active) : topics;
       const heading = "side-" + group.id + "-head";
       const list = "side-" + group.id + "-list";
@@ -603,7 +634,7 @@ function SidePanel({ lists, unread, active, select }) {
 // grows on its own, so no control moves under the pointer. Every decision is
 // listed; one that tags no topic is answered here, a tagged one on its topic's card.
 // All topics lists every topic in the side panel's order (`lists`): its groups,
-// the folded one too, each newest activity first.
+// the hidden and the folded one too, each newest activity first.
 function AllPanel({ desk, lists, open, revisit, lines, route }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();

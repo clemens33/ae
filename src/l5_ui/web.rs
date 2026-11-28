@@ -8,6 +8,7 @@ pub mod chat;
 pub mod choice;
 pub mod claim;
 pub mod clock;
+pub mod files;
 pub mod fleet;
 pub mod http;
 pub mod nonce;
