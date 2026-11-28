@@ -25,10 +25,10 @@ body {
 }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 /* Three columns: the topic list and the card panel share one width, so the chat sits in the
-   middle. The block stops growing at two side columns and an 800 px chat, and is centred. */
+   middle and takes the rest of the window. */
 main {
   --side: clamp(280px, 24vw, 360px);
-  flex: 1; min-height: 0; width: 100%; max-width: calc(2 * var(--side) + 800px); margin: 0 auto;
+  flex: 1; min-height: 0; width: 100%;
   display: grid; grid-template-columns: var(--side) minmax(0, 1fr) var(--side);
 }
 /* The left column: the topic list in its own scroll box, the standing line under it.
@@ -132,10 +132,9 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .hist .src { display: block; text-align: left; }
 .views { display: none; }
 .stream { flex: 1; overflow: auto; padding: 18px 18px 8px; }
-.inner { max-width: 760px; margin: 0 auto; }
 .day { text-align: center; color: var(--mute); font-size: .8em; margin: 14px 0 10px; }
 .gap { color: var(--mute); font-size: .84em; border-left: 3px solid var(--line); padding-left: 9px; margin: 0 0 10px; }
-.msg { margin: 0 0 14px; max-width: 88%; }
+.msg { margin: 0 0 14px; }
 .msg.you { margin-left: auto; }
 .msg .who { font-size: .8em; color: var(--mute); margin: 0 2px 3px; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
 .msg .who b { color: var(--ink); font-weight: 600; }
@@ -149,31 +148,35 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .msg.system .bub { background: transparent; border-style: dashed; color: var(--mute); }
 .msg.k-card .bub, .msg.k-needs_you .bub { border-color: var(--need); background: var(--need-soft); }
 .composer { flex: none; border-top: 1px solid var(--line); padding: 10px 18px 6px; background: var(--panel); }
-.composer > * { max-width: 760px; margin-left: auto; margin-right: auto; }
 /* The composer is one bar: the tag chip, the draft and Send inside one border with one focus
-   ring. The draft grows with its lines up to 40% of the window, then scrolls. */
+   ring. The draft grows with its lines up to 40% of the window, then scrolls. The chip sits on
+   the draft's first line, Send at its bottom. */
 .composer .bar {
-  display: flex; align-items: flex-end; gap: 6px; padding: 4px 4px 4px 6px;
+  display: flex; align-items: flex-start; gap: 6px; padding: 4px 4px 4px 6px;
   background: var(--bg); border: 1px solid var(--edge); border-radius: var(--r);
 }
 .composer .bar:focus-within { outline: 2px solid var(--accent); outline-offset: -1px; }
 .composer textarea {
-  flex: 1 1 auto; display: block; min-width: 0; resize: none; field-sizing: content;
+  flex: 1 1 0; display: block; min-width: 40%; resize: none; field-sizing: content;
   min-height: calc(2.9em + 12px); max-height: 40vh; overflow-y: auto; margin: 0;
   font: inherit; color: var(--ink); background: transparent; border: 0; padding: 6px 6px; outline: none;
 }
 .composer textarea[readonly] { color: var(--mute); }
 .composer .keys { margin-top: 3px; margin-bottom: 0; text-align: right; font-size: .76em; }
+/* The chip has the draft's font and is 4 px taller than its first line, on the same centre:
+   the draft's 6 px top padding less the chip's 2 px overhang. */
 .composer .tag-chip {
-  flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 0; max-width: 40%; margin-bottom: 3px; padding-left: 10px;
-  border-radius: 99px; background: var(--accent-soft); font-size: .86em; white-space: nowrap;
+  flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 0; max-width: 40%;
+  height: calc(1.45em + 4px); margin-top: 4px; padding-left: 10px;
+  border-radius: 99px; background: var(--accent-soft); white-space: nowrap;
 }
-/* A long slug is cut with an ellipsis, so the remove button stays inside the chip. */
-.composer .tag-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.composer .tag-chip button { flex: none; min-width: 32px; min-height: 32px; font-size: 1.3em; line-height: 1; }
+/* A slug longer than about 24 characters is cut with an ellipsis, so the remove button stays
+   inside the chip. */
+.composer .tag-name { min-width: 0; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
+.composer .tag-chip button { flex: none; align-self: stretch; min-width: 28px; font-size: 1.2em; line-height: 1; }
 .composer .tag-chip button:disabled { opacity: .45; cursor: default; }
 .composer .send {
-  flex: none; min-height: 36px; padding: 6px 16px; border-radius: calc(var(--r) - 3px);
+  flex: none; align-self: flex-end; min-height: 36px; padding: 6px 16px; border-radius: calc(var(--r) - 3px);
   background: var(--accent); color: var(--panel); font-weight: 600;
 }
 .composer .send:disabled { opacity: .45; cursor: default; }
@@ -275,8 +278,13 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .dline .dq-text { margin: 0; }
 .dlinks { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin: 0; padding-left: 12px; }
 .dlinks .link { min-width: 44px; min-height: 44px; }
-@media (min-width: 1521px) {
-  main { border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+/* On a desktop the bubbles and the composer bar share both edges: the stream and the composer
+   keep the same scroll bar gutter, and the key hint sits inside the bar's bottom edge. */
+@media (min-width: 760px) {
+  .stream { scrollbar-gutter: stable; }
+  .composer { overflow: hidden; scrollbar-gutter: stable; padding-bottom: 10px; }
+  .composer .bar { padding-bottom: 22px; }
+  .composer .keys { position: relative; margin: -21px 6px 5px; line-height: 16px; }
 }
 @media (max-width: 1099px) {
   main { --side: 240px; }

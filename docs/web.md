@@ -102,11 +102,11 @@ the last group also opens from All, the Revisit line or the strip. A selected to
 when it moves to another group, also into the last one, for example when its last wait ends. Closing
 is the exception (see **Closed topics**). The panel and the card panel on the right have one
 width, 24% of the window between 280 and 360 px (240 px below 1100 px), and the same top edge, so
-the chat sits in the middle. The three columns stop growing at two side widths and an 800 px chat
-column and are centred in a wider window; the chat text is at most 760 px wide. The panel scrolls
-on its own. A narrow screen (up to 759 px) shows one view
-at a time, chosen at the bottom: **Topics** (the panel), **Chat** or **Overview** (with a topic
-selected, **Topic**). The page opens on Chat, and a row press shows the chat.
+the chat sits in the middle. The chat column takes the rest of the window, at every width, and its
+messages and the composer bar share both edges. The panel scrolls on its own. A narrow screen (up
+to 759 px) shows one view at a time, chosen at the bottom: **Topics** (the panel), **Chat** or
+**Overview** (with a topic selected, **Topic**). The page opens on Chat, and a row press shows the
+chat.
 
 The **Topics** navigation region gives each group a list named by its heading and marks the
 current row. Tab and Shift+Tab move through the controls. Up and Down on a row move focus
@@ -236,8 +236,10 @@ refusal shows verbatim. Its opening also records `origin` as `web:local`, and th
 With a topic selected, a chip names the tag, and the draft is sent as `#<slug>: <draft>`; the
 chip's **×** sends that one draft without it. While an attempt is open the chip shows the tag that
 attempt carries. The chip, the draft and **Send** sit in one bar with one focus ring, as wide as
-the chat text; the draft grows with its lines up to 40% of the window and then scrolls. Enter or
-**Send** sends; Alt+Enter or Shift+Enter starts a new line, and the hint under the bar says so.
+the messages; the draft grows with its lines up to 40% of the window and then scrolls. The chip
+has the draft's font and sits on its first line, and a slug longer than about 24 characters ends
+in an ellipsis. Enter or **Send** sends; Alt+Enter or Shift+Enter starts a new line, and the hint
+says so: inside the bar's bottom edge on a desktop, under the bar on a narrow screen.
 An Enter that confirms an input method's candidate never sends, a held Enter sends once, and Ctrl
 or Cmd with Enter sends like Enter. Selecting a topic keeps the draft and the focus.
 
