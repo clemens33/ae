@@ -4150,7 +4150,7 @@ RECEIPT := '''
     merge_receipt_keys=(kind version tree head base base_tree verdict selected not_selected lock_hash toolchain_pin rustc nextest host time)
     receipt_note() { echo "gate-receipt: $*" >&2; }
     # printable ASCII with no edge blanks: what the strict reader accepts
-    receipt_clean() { LC_ALL=C tr -cd '[:print:]' | sed -e 's/^ *//' -e 's/ *$//'; }
+    receipt_clean() { env LC_ALL=C tr -cd '[:print:]' | sed -e 's/^ *//' -e 's/ *$//'; }
     receipt_sha() {
         if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi
     }
@@ -4196,7 +4196,7 @@ RECEIPT := '''
     receipt_inventory() {
         local list
         [[ -z "${receipt_inv:-}" ]] || return 0
-        list="$(cargo nextest list --locked --all-features --message-format oneline 2>/dev/null | LC_ALL=C sort)" || list=""
+        list="$(cargo nextest list --locked --all-features --message-format oneline 2>/dev/null | env LC_ALL=C sort)" || list=""
         if [[ -z "$list" ]]; then
             receipt_why="cargo nextest list printed no tests"
             return 1
@@ -4248,7 +4248,7 @@ RECEIPT := '''
     }
     # UTC YYYY-MM-DDTHH:MM:SSZ to epoch seconds; nothing when it is not a real instant
     receipt_epoch() {
-        LC_ALL=C awk -v t="$1" 'BEGIN {
+        env LC_ALL=C awk -v t="$1" 'BEGIN {
             if (t !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/) exit
             y = substr(t, 1, 4) + 0; m = substr(t, 6, 2) + 0; d = substr(t, 9, 2) + 0
             h = substr(t, 12, 2) + 0; mi = substr(t, 15, 2) + 0; s = substr(t, 18, 2) + 0
@@ -4306,7 +4306,7 @@ RECEIPT := '''
         if [[ ! -e "$file" && ! -L "$file" ]]; then receipt_why="missing"; return 1; fi
         if [[ -L "$file" || ! -f "$file" || ! -r "$file" ]]; then receipt_why="unreadable"; return 1; fi
         if [[ ! -s "$file" ]]; then receipt_why="malformed: the receipt is empty"; return 1; fi
-        stray="$(LC_ALL=C tr -d '[:print:]\n' <"$file" | wc -c | tr -d ' ')" || stray=1
+        stray="$(env LC_ALL=C tr -d '[:print:]\n' <"$file" | wc -c | tr -d ' ')" || stray=1
         if [[ "$stray" != 0 ]]; then receipt_why="malformed: bytes outside printable ASCII and LF"; return 1; fi
         while IFS= read -r line || [[ -n "$line" ]]; do
             if ((n >= ${#receipt_keys[@]})); then receipt_why="malformed: more than ${#receipt_keys[@]} lines"; return 1; fi
@@ -4352,7 +4352,7 @@ RECEIPT := '''
         receipt_why=""
         if [[ ! -e "$1" && ! -L "$1" ]]; then receipt_why="missing"; return 1; fi
         if [[ -L "$1" || ! -f "$1" || ! -r "$1" ]]; then receipt_why="unreadable: not a plain readable file"; return 1; fi
-        counts="$(LC_ALL=C wc -lc <"$1")" || { receipt_why="unreadable: wc -lc exited $?"; return 1; }
+        counts="$(env LC_ALL=C wc -lc <"$1")" || { receipt_why="unreadable: wc -lc exited $?"; return 1; }
         read -r lines size <<<"$counts"
         if ((size > 8192)); then receipt_why="larger than 8192 bytes"; return 1; fi
         if ((lines != ${#receipt_keys[@]})); then
@@ -4399,7 +4399,7 @@ SUBSET := '''
         subset_why=""
         subset_filterset=""
         if [[ ! -f "$file" || ! -r "$file" ]]; then subset_why="$file is missing or unreadable"; return 1; fi
-        stray="$(LC_ALL=C tr -d '[:print:]\t\n' <"$file" | wc -c | tr -d ' ')" || stray=1
+        stray="$(env LC_ALL=C tr -d '[:print:]\t\n' <"$file" | wc -c | tr -d ' ')" || stray=1
         if [[ "$stray" != 0 ]]; then subset_why="$file holds bytes outside printable ASCII, tab and LF"; return 1; fi
         subset_module() { [[ "$seen_mod" == *"|$1|"* ]] || { seen_mod="$seen_mod$1|"; modules="${modules:+$modules|}$1"; }; }
         subset_exact() { [[ "$seen_exact" == *"|$1|"* ]] || { seen_exact="$seen_exact$1|"; exact="${exact:+$exact | }test(=$1)"; }; }
@@ -4556,7 +4556,7 @@ MERGE_PROOF := '''
         local size stray
         size="$(wc -c <"$1" 2>/dev/null | tr -d ' ')" || return 1
         [[ -n "$size" ]] && ((size > 0 && size <= $2)) || return 1
-        stray="$(LC_ALL=C tr -d '[:print:]\n' <"$1" | wc -c | tr -d ' ')" || return 1
+        stray="$(env LC_ALL=C tr -d '[:print:]\n' <"$1" | wc -c | tr -d ' ')" || return 1
         [[ "$stray" == 0 && -z "$(tail -c 1 "$1")" ]]
     }
     # merge_fetch <name> <out>: one receipt, read as proof (A) reads it, the hp's first line checked.
@@ -4571,7 +4571,7 @@ MERGE_PROOF := '''
         first="$(head -n 1 "$reply_dir/m-fetch")"
         if [[ "$first" != "$merge_host" ]]; then merge_why="the hp answered as $first, before as $merge_host"; return 2; fi
         tail -n +2 "$reply_dir/m-fetch" >"$2" || { merge_why="the receipt $1 cannot be copied (tail exited $?)"; return 2; }
-        size="$(LC_ALL=C wc -c <"$2")" || { merge_why="the receipt $1 cannot be measured (wc -c exited $?)"; return 2; }
+        size="$(env LC_ALL=C wc -c <"$2")" || { merge_why="the receipt $1 cannot be measured (wc -c exited $?)"; return 2; }
         size="${size//[[:space:]]/}"
         if [[ ! "$size" =~ ^[0-9]+$ ]]; then merge_why="the receipt $1 cannot be measured (wc -c printed '$size')"; return 2; fi
         if ((size > 8192)); then merge_why="the receipt $1 is larger than 8192 bytes"; return 1; fi
@@ -4616,7 +4616,7 @@ MERGE_PROOF := '''
         parents="$(git rev-list --parents -n 1 "$r" 2>/dev/null)" || parents=""
         set -- $parents
         if (($# != 2)); then merge_why="the release bump $r does not have exactly one parent"; return 1; fi
-        if [[ "$(git diff --no-renames --name-only "$r^" "$r" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')" != "CHANGELOG.md Cargo.lock Cargo.toml README.md docs/index.md fuzz/Cargo.lock " ]]; then
+        if [[ "$(git diff --no-renames --name-only "$r^" "$r" 2>/dev/null | env LC_ALL=C sort | tr '\n' ' ')" != "CHANGELOG.md Cargo.lock Cargo.toml README.md docs/index.md fuzz/Cargo.lock " ]]; then
             merge_why="the release bump $r does not change exactly the six version paths"
             return 1
         fi
@@ -4908,7 +4908,7 @@ MAC_RECEIPT := '''
     mac_receipt_parse() {
         local receipt_keys=(kind version tree head "${mac_boundary_keys[@]}" time)
         local counts lines size
-        counts="$(LC_ALL=C wc -lc <"$1")" || { receipt_why="unreadable"; return 1; }
+        counts="$(env LC_ALL=C wc -lc <"$1")" || { receipt_why="unreadable"; return 1; }
         read -r lines size <<<"$counts"
         if ((size > 8192)); then receipt_why="larger than 8192 bytes"; return 1; fi
         if ((lines != ${#receipt_keys[@]})); then
