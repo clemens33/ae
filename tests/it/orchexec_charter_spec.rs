@@ -1137,6 +1137,411 @@ die "forward real tmux: $!";
         steps.step();
         assert_eq!(fixture.receipt(), after);
     }
+
+    fn chatlag_wait_idle(rig: &Rig) {
+        rig.wait(&rig.tool.pane, "fixture composer idle", chatlag_is_idle);
+    }
+
+    fn chatlag_is_idle(screen: &str) -> bool {
+        screen.contains("Ask Codex to do anything")
+            && ae::harness_state::classify(screen, ae::tool::ToolKind::Codex)
+                == ae::harness_state::HarnessState::Idle
+    }
+
+    fn chatlag_enters(rig: &Rig) -> String {
+        fs::read_to_string(rig.root.join("enters")).expect("physical pane Enter log")
+    }
+
+    fn chatlag_recovery_script(source: &str) -> String {
+        const PASTE_END: &str = r"if ($buf =~ s/\e\[201~\z//) {";
+        const SUBMIT: &str = r#"if (!$pasting && ($ch eq "\r" || $ch eq "\n")) {"#;
+        const EVENT_LOOP: &str = "my $ch;\nwhile (1) {";
+        const FLATTEN_ROWS: &str = r"$content =~ s/[\r\n]/ /g;";
+        assert!(
+            source.contains(PASTE_END)
+                && source.contains(SUBMIT)
+                && source.contains(EVENT_LOOP)
+                && source.contains(FLATTEN_ROWS)
+        );
+        source
+            // Draw a hard newline as a new row at the composer's text column.
+            .replacen(FLATTEN_ROWS, r"$content =~ s/\n/\r\n  /g;", 1)
+            .replacen(
+                PASTE_END,
+                &format!(
+                    r#"{PASTE_END}
+            open(my $pastes, '>>', "$control.pastes") or die;
+            print $pastes "paste\n";
+            close($pastes) or die;
+            if (unlink "$control.mix-next-paste") {{
+                $buf = "I h" . $buf . "it";
+            }}
+    "#
+                ),
+                1,
+            )
+            .replacen(
+                SUBMIT,
+                &format!(
+                    r#"{SUBMIT}
+            if (-e "$control.drop-submit") {{
+                $buf =~ s/[\r\n]\z//;
+                draw($buf);
+                next;
+            }}
+    "#
+                ),
+                1,
+            )
+            .replacen(
+                EVENT_LOOP,
+                &format!(
+                    r#"{EVENT_LOOP}
+    if (unlink "$control.hide-composer") {{
+        print "\e[H\e[2JA new terminal screen has no readable composer\r\n";
+    }}
+    if (open(my $edit, '<', "$control.edit-composer")) {{
+        binmode($edit, ':raw');
+        local $/;
+        $buf = <$edit> // '';
+        close($edit) or die;
+        unlink("$control.edit-composer") or die;
+        draw($buf);
+    }}
+"#
+                ),
+                1,
+            )
+            .replace("• Fixture finished", "• Recovery fixture ready")
+            .replace(
+                "my $above = \"fake tui transcript\";",
+                "my $above = \"• Recovery fixture ready\";",
+            )
+    }
+
+    fn chatlag_recovery_terminal(rig: &Rig, tool: &str) {
+        let meta = rig.tool.dir.join("meta");
+        let settings = fs::read_to_string(&meta).expect("published orchestrator launch");
+        assert!(settings.contains("agent_bin.main=codex\n"));
+        fs::write(
+            &meta,
+            settings.replace(
+                "agent_bin.main=codex\n",
+                &format!("agent_bin.main={tool}\n"),
+            ),
+        )
+        .expect("record the fake terminal's composer model");
+        let script = rig.root.join("faketui.pl");
+        let source = fs::read_to_string(&script).expect("the private Codex terminal");
+        let revised = chatlag_recovery_script(&source);
+        fs::write(&script, revised).expect("arm the private terminal to ignore the initial submit");
+        rig.tmux(&[
+            "resize-window",
+            "-t",
+            &rig.tool.pane,
+            "-x",
+            "600",
+            "-y",
+            "40",
+        ]);
+        let mode = if tool == "claude" { "compact" } else { "''" };
+        let command = format!(
+            "exec perl {} {} {} 600 {tool} 0 {mode} {}",
+            script.display(),
+            rig.root.join("received").display(),
+            rig.root.join("enters").display(),
+            rig.root.join("control").display(),
+        );
+        rig.tmux(&["respawn-pane", "-k", "-t", &rig.tool.pane, &command]);
+        rig.wait(
+            &rig.tool.pane,
+            "the recovery terminal is running",
+            |screen| {
+                screen.contains("Recovery fixture ready")
+                    && if tool == "claude" {
+                        screen.lines().any(|row| row.trim() == "❯")
+                    } else {
+                        screen.contains("Ask Codex to do anything")
+                    }
+            },
+        );
+    }
+
+    fn chatlag_continuation_pastes(rig: &Rig) -> String {
+        fs::read_to_string(rig.root.join("control.pastes"))
+            .expect("terminal recorded its first paste")
+    }
+
+    fn chatlag_rendered_draft(prompt: &str, draft: &str) -> String {
+        format!("\n{prompt}{}\n", draft.replace('\n', "\n  "))
+    }
+
+    fn chatlag_watchdog_chat(rig: &Rig) -> Vec<String> {
+        rig.tool
+            .events()
+            .lines()
+            .filter_map(|row| ae::events::Event::parse_line(row).ok())
+            .filter(|event| event.actor == "watchdog" && event.action == "chat")
+            .filter_map(|event| event.summary)
+            .filter(|summary| {
+                let words = summary.to_ascii_lowercase();
+                words.contains("continuation")
+                    || words.contains("submit")
+                    || words.contains("unconfirmed")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn chatlag_mixed_overview_and_owner_draft_never_submits_and_warns_once() {
+        let fixture = Fixture::new("lag-mixed-overview");
+        let rig = &fixture.rig;
+        chatlag_recovery_terminal(rig, "codex");
+        fs::write(rig.root.join("control.mix-next-paste"), [])
+            .expect("the owner types across the next paste boundary");
+        fixture.event(
+            -55,
+            "state",
+            r#","ref":"blocked","summary":"mixed draft fixture need""#,
+        );
+
+        let (watchdog, mut steps) =
+            fixture.start_with_env("lag-mixed-overview", &[("AE_SEND_DEFER_SEC", "0")]);
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        assert!(
+            chatlag_enters(rig).is_empty(),
+            "the first Enter requires proof of the whole pasted payload"
+        );
+        assert!(fixture.receipt().is_empty());
+        let tail = format!("{OVERVIEW_TRAILER}it");
+        let captured = rig.wait(
+            &rig.tool.pane,
+            "the mixed draft remains visible",
+            |screen| {
+                screen.contains("›\u{a0}I h⟦ae:msg from watchdog⟧")
+                    && screen.contains("mixed draft fixture need")
+                    && screen.contains(&tail)
+            },
+        );
+
+        steps.steps(3);
+        assert!(fixture.receipt().is_empty(), "no mixed draft may submit");
+        assert!(chatlag_enters(rig).is_empty(), "no retry Enter");
+        assert_eq!(
+            chatlag_continuation_pastes(rig),
+            "paste\n",
+            "the watchdog must leave the mixed draft in place"
+        );
+        assert_eq!(rig.screen(&rig.tool.pane), captured, "the draft is intact");
+
+        let notices = chatlag_watchdog_chat(rig);
+        let [notice] = notices.as_slice() else {
+            panic!("expected one human-visible mixed-submit warning: {notices:?}");
+        };
+        let lower = notice.to_ascii_lowercase();
+        let identifies_pane = notice.contains(&rig.tool.pane) || notice.contains(&rig.home);
+        let actionable = ["check", "inspect", "open", "clear", "remove", "edit"]
+            .iter()
+            .any(|action| lower.contains(action));
+        assert!(
+            identifies_pane && actionable,
+            "the warning identifies the affected pane and gives the human an action: {notice}"
+        );
+
+        drop(watchdog);
+        rig.key(&rig.tool.pane, "C-u");
+        chatlag_wait_idle(rig);
+        let (_restarted, mut steps) =
+            fixture.start_with_env("lag-mixed-cleared", &[("AE_SEND_DEFER_SEC", "0")]);
+        steps.steps(2);
+        assert!(
+            fixture.receipt().is_empty(),
+            "clearing the draft does not retry the same overview"
+        );
+        assert!(chatlag_enters(rig).is_empty());
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        assert_eq!(chatlag_watchdog_chat(rig), notices);
+
+        let new_need = "New owner decision after the restart";
+        fixture.event(
+            -1,
+            "state",
+            &format!(r#","ref":"waiting-user","summary":"{new_need}""#),
+        );
+        steps.step();
+        let receipt = fixture.receipt();
+        assert!(
+            receipt.contains(new_need) && !receipt.contains("mixed draft fixture need"),
+            "a new NEEDS YOU change still reaches the idle pane: {receipt}"
+        );
+        assert_eq!(receipt.matches(OVERVIEW_TRAILER).count(), 1, "{receipt}");
+        assert_eq!(chatlag_enters(rig).lines().count(), 1);
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\npaste\n");
+        assert_eq!(chatlag_watchdog_chat(rig), notices);
+    }
+
+    fn chatlag_unconfirmed_continuation(
+        fixture: &Fixture,
+        tool: &str,
+        prompt: &str,
+    ) -> (OwnedChild, Stepper, String) {
+        let rig = &fixture.rig;
+        chatlag_sweep(fixture, Some(0));
+        owe_reseat_continuation(fixture);
+        chatlag_recovery_terminal(rig, tool);
+        fs::write(rig.root.join("control.drop-submit"), [])
+            .expect("terminal ignores the initial Enter");
+        let (watchdog, steps) =
+            fixture.start_with_env("lag-recovery", &[("AE_SEND_DEFER_SEC", "0")]);
+        assert!(
+            fixture.receipt().is_empty(),
+            "the terminal accepted no turn"
+        );
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        let event = rig
+            .tool
+            .events()
+            .lines()
+            .filter_map(|row| ae::events::Event::parse_line(row).ok())
+            .find(|event| {
+                event.action == ae::watchdog::AUTO_RESEAT_NOTICE_ACTION
+                    && event
+                        .summary
+                        .as_deref()
+                        .is_some_and(|text| text.starts_with("[unconfirmed]"))
+            })
+            .expect("the real watchdog preserved an unconfirmed first continuation");
+        let body = fs::read_to_string(event.body_file.expect("saved continuation body"))
+            .expect("read durable body from its send receipt");
+        assert!(
+            body.starts_with("⟦ae:msg from watchdog⟧\n")
+                && body.contains("Restore your state first"),
+            "{body:?}"
+        );
+        let rendered = chatlag_rendered_draft(prompt, &body);
+        rig.wait(
+            &rig.tool.pane,
+            "the pane shows the exact continuation",
+            |screen| screen.contains(&rendered),
+        );
+        fs::remove_file(rig.root.join("control.drop-submit"))
+            .expect("terminal will now accept Enter");
+        (watchdog, steps, body)
+    }
+
+    #[test]
+    fn chatlag_recovers_the_exact_first_reseat_payload_with_enter_only() {
+        let fixture = Fixture::new("lag-exact");
+        let rig = &fixture.rig;
+        let (_watchdog, mut steps, body) =
+            chatlag_unconfirmed_continuation(&fixture, "codex", "›\u{a0}");
+        steps.step();
+        assert_eq!(fixture.receipt(), body, "submit the existing exact payload");
+        assert_eq!(chatlag_enters(rig), "enter\n");
+        assert_eq!(
+            chatlag_continuation_pastes(rig),
+            "paste\n",
+            "no fresh paste"
+        );
+        steps.steps(2);
+        assert_eq!(fixture.receipt(), body, "later cycles do not resend");
+        assert_eq!(chatlag_enters(rig), "enter\n");
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        assert!(
+            chatlag_watchdog_chat(rig).is_empty(),
+            "exact proof needs no escalation"
+        );
+    }
+
+    #[test]
+    fn chatlag_unproved_composer_content_prevents_recovery_and_escalates_once() {
+        for case in [
+            "different",
+            "partial",
+            "unreadable",
+            "claude-chip",
+            "content-chip",
+        ] {
+            chatlag_unproved_composer(case);
+        }
+    }
+
+    fn chatlag_unproved_composer(case: &str) {
+        let fixture = Fixture::new(&format!("lag-{case}"));
+        let rig = &fixture.rig;
+        let (tool, prompt) = if case.ends_with("-chip") {
+            ("claude", "❯\u{a0}")
+        } else {
+            ("codex", "›\u{a0}")
+        };
+        let (_watchdog, mut steps, body) = chatlag_unconfirmed_continuation(&fixture, tool, prompt);
+        assert!(
+            chatlag_watchdog_chat(rig).is_empty(),
+            "{case}: any warning must follow the loss of proof"
+        );
+        let captured = if case == "unreadable" {
+            fs::write(rig.root.join("control.hide-composer"), [])
+                .expect("the terminal obscures its draft");
+            rig.wait(
+                &rig.tool.pane,
+                "the composer becomes unreadable",
+                |screen| screen.contains("no readable composer"),
+            )
+        } else {
+            let draft = match case {
+                "partial" => body
+                    .split_once("Restore your state first")
+                    .expect("partial body")
+                    .0
+                    .trim_end()
+                    .to_owned(),
+                "claude-chip" => "[Pasted text #8 +25 lines]".to_owned(),
+                "content-chip" => format!("[Pasted Content {} chars]", body.chars().count()),
+                _ => body.replacen("Restore your state first", "Restore  your state first", 1),
+            };
+            assert_ne!(draft, body);
+            let edit = rig.root.join("owner-edit");
+            fs::write(&edit, &draft).expect("stage the owner's draft in the terminal fixture");
+            fs::rename(edit, rig.root.join("control.edit-composer"))
+                .expect("publish the complete owner edit");
+            let rendered = chatlag_rendered_draft(prompt, &draft);
+            rig.wait(&rig.tool.pane, "the owner changed the draft", |screen| {
+                screen.contains(&rendered)
+            })
+        };
+        steps.steps(3);
+        assert!(fixture.receipt().is_empty(), "no ambiguous submit can land");
+        assert!(
+            chatlag_enters(rig).is_empty(),
+            "leave the owner edit in place"
+        );
+        assert_eq!(
+            chatlag_continuation_pastes(rig),
+            "paste\n",
+            "no automatic resend"
+        );
+        assert_eq!(
+            rig.screen(&rig.tool.pane),
+            captured,
+            "the owner edit is untouched"
+        );
+
+        let notices = chatlag_watchdog_chat(rig);
+        let [notice] = notices.as_slice() else {
+            panic!("{case}: expected one human-visible escalation: {notices:?}");
+        };
+        let lower = notice.to_ascii_lowercase();
+        let identifies_pane = notice.contains(&rig.tool.pane)
+            || notice.contains(&rig.home)
+            || lower.split_whitespace().any(|word| word == "lead");
+        let actionable = ["check", "inspect", "open", "press enter", "clear"]
+            .iter()
+            .any(|action| lower.contains(action));
+        assert!(
+            identifies_pane && actionable,
+            "the warning identifies the affected pane and gives the human an action: {notice}"
+        );
+    }
 }
 
 #[test]
