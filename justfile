@@ -2934,10 +2934,15 @@ release:
     proof_status=0
     nest just release-proof "expect=$proof_head:$proof_tree" hp=run "record=$proof_record" || proof_status=$?
     # The record is exactly one canonical line and its LF, at most 512 bytes; an (A) line names
-    # exactly the tree proved here.
+    # exactly the tree proved here. The canonical grammar is ASCII, so its length plus the LF must
+    # equal the file's byte count: bash drops a NUL from the text, never from that count.
     proof_text=""
-    if [[ -f "$proof_record" && ! -L "$proof_record" ]] && (($(wc -c <"$proof_record") <= 512)); then
-        proof_text="$(cat "$proof_record" && printf x)" || proof_text=""
+    proof_size=0
+    if [[ -f "$proof_record" && ! -L "$proof_record" ]]; then
+        proof_size="$(wc -c <"$proof_record" | tr -d ' ')" || proof_size=0
+        if ((proof_size <= 512)); then
+            proof_text="$(cat "$proof_record" && printf x)" || proof_text=""
+        fi
     fi
     rm -f "$proof_record"
     ((proof_status == 0)) || exit "$proof_status"
@@ -2948,6 +2953,9 @@ release:
         proof_refuse "release-proof handed over no record of exactly one LF-terminated line"
     fi
     proof_line_kind "$proof_line" || proof_refuse "release-proof handed over no canonical proof line: '$proof_line'"
+    if ((${#proof_line} + 1 != proof_size)); then
+        proof_refuse "the proof record holds $proof_size bytes, not the $((${#proof_line} + 1)) of its one line"
+    fi
     if [[ "$proof_kind" == whole && "$proof_line_tree" != "$proof_tree" ]]; then
         proof_refuse "the proof line names tree $proof_line_tree, not the proved tree $proof_tree"
     fi
