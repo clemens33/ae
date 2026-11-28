@@ -2,7 +2,7 @@
 
 `ae web` shows the orchestrator's chat in a browser tab on the same machine. It is the app's chat
 panel read the same way, not a second implementation: the page shows the same turns, the same
-header words and the same coverage lines as `ae app` shows for the orchestrator session.
+standing words and the same coverage lines as `ae app` shows for the orchestrator session.
 
 ## Start and stop
 
@@ -43,10 +43,14 @@ session secret, which it keeps in the tab's `sessionStorage`.
 
 ## What the page shows
 
-The header names the orchestrator session and its standing: `proven` (it runs and its tmux
-session proves its identity), `stopped` (it holds the role but is not proven live), `absent` (no
-session holds the role) or `gap` (the role could not be read), with the reason. Below it, the
-chat: the newest 500 turns, oldest first, and one line per coverage gap. The page asks for
+The page has no header row. The standing line at the bottom of the left column, under the topic
+list and always in view, names the orchestrator session and its standing: `proven` (it runs and
+its tmux session proves its identity), `stopped` (it holds the role but is not proven live),
+`absent` (no session holds the role) or `gap` (the role could not be read), with the reason, then
+the version as `ae <version>`. The standing word is bold, and in the need colour unless it is
+`proven`: only `proven` lets a send work. On a narrow screen the line shows in the **Topics** view.
+The chat column in the middle shows the newest 500 turns, oldest first, and one line per coverage
+gap. The page asks for
 changes every 2 s while it is visible and every 30 s while it is hidden; an unchanged answer is
 a `304` and costs no render.
 
@@ -83,8 +87,11 @@ last group scrolls it into view when it is cut off: whole when it fits, else its
 Selecting a row shows the topic's chat, tags the draft and shows its card on the right. A topic in
 the last group also opens from All, the Revisit line or the strip. A selected topic stays selected
 when it moves to another group, also into the last one, for example when its last wait ends. Closing
-is the exception (see **Closed topics**). The panel is 260 px
-wide (220 px below 1100 px) and scrolls on its own. A narrow screen (up to 759 px) shows one view
+is the exception (see **Closed topics**). The panel and the card panel on the right have one
+width, 24% of the window between 280 and 360 px (240 px below 1100 px), and the same top edge, so
+the chat sits in the middle. The three columns stop growing at two side widths and an 800 px chat
+column and are centred in a wider window; the chat text is at most 760 px wide. The panel scrolls
+on its own. A narrow screen (up to 759 px) shows one view
 at a time, chosen at the bottom: **Topics** (the panel), **Chat** or **Overview** (with a topic
 selected, **Topic**). The page opens on Chat, and a row press shows the chat.
 
@@ -215,7 +222,11 @@ refusal shows verbatim. Its opening also records `origin` as `web:local`, and th
 
 With a topic selected, a chip names the tag, and the draft is sent as `#<slug>: <draft>`; the
 chip's **×** sends that one draft without it. While an attempt is open the chip shows the tag that
-attempt carries. Ctrl+Enter or **Send** sends; selecting a topic keeps the draft and the focus.
+attempt carries. The chip, the draft and **Send** sit in one bar with one focus ring, as wide as
+the chat text; the draft grows with its lines up to 40% of the window and then scrolls. Enter or
+**Send** sends; Alt+Enter or Shift+Enter starts a new line, and the hint under the bar says so.
+An Enter that confirms an input method's candidate never sends, a held Enter sends once, and Ctrl
+or Cmd with Enter sends like Enter. Selecting a topic keeps the draft and the focus.
 
 - Every draft gets one draft id from `GET /api/nonce`. The page posts the text, the draft id and
   the route it shows (`POST /api/send`) and repeats that same post until it gets a receipt, so a
@@ -257,32 +268,40 @@ verbatim.
   - A text `Question? 1) a 2) b (recommend 2) #slug` offers the options as one choice. The options
     are numbered `1)` to at most `9)` in order, each at the start of a word, and `(recommend N)` or
     `(Empfehlung N)` may follow the last one. Trailing `#slug` words belong to no option. The
-    answer is the chosen number. **Pick the recommended** only selects it.
+    answer is the chosen number. Each option is a button: one click on it sends it, and one click
+    on **Pick the recommended** sends the recommended one. There is no second step.
   - Any other text takes a typed answer of 1 to 120 Unicode scalar values, with no control
     character, line break or paragraph break, and no space at either end (the page trims it as
-    Rust's `str::trim` does).
-  - **Answer** stays off while nothing valid is chosen or typed.
+    Rust's `str::trim` does). Enter or **Answer** sends it; **Answer** stays off while nothing
+    valid is typed.
   - `GET /api/state` names each item's `choices` (`null` for a typed answer) and `reserved`.
   - **Talk it over** sends a question or objection instead, as the ordinary chat line
-    `#<slug> D<n>: <text>` (without `#<slug> ` on All), with no countdown and no decision proof.
+    `#<slug> D<n>: <text>` (without `#<slug> ` on All), with no decision proof.
     It does not answer the item.
 - **Reserved items.** An item tagged `#reserved` is shown and cannot be answered here: confirm it
   in the orchestrator pane or on Telegram. This is the page's rule, not a server one.
-- **No proven orchestrator.** Without a proven orchestrator, **Pick the recommended**, **Talk it
-  over**, the talk line's **Send** and a card's **Close with one line** are off, and they say the
-  composer's words, `No proven orchestrator to send to`. An open attempt keeps **Check again**.
+- **No proven orchestrator.** Without a proven orchestrator, the options, **Pick the recommended**,
+  **Talk it over**, the talk line's **Send** and a card's **Close with one line** are off, and they
+  say the composer's words, `No proven orchestrator to send to`. An open attempt keeps **Check
+  again**.
 - **Ask for a new topic.** The box at the top of All's panel takes a title of 1 to 80 scalar values
   and suggests a slug: umlauts folded, lowercase, every other run of characters one hyphen, at most
   48 characters. **Edit slug** turns the slug into a field of its own, and it stays one. The line is
-  `#<slug> new <title>`, shown before it is sent. A slug that does not fit `[a-z0-9][a-z0-9-]*` or
-  that is a topic already cannot be sent. After a receipt the page shows `asked for #<slug>` until
+  `#<slug> new <title>`, shown before it is sent; Enter or **Ask** sends it. A slug that does not
+  fit `[a-z0-9][a-z0-9-]*` or that is a topic already cannot be sent. After a receipt the page shows `asked for #<slug>` until
   the orchestrator has filed that topic (a row with a title, a state or a review; the bare row
   that the open ask itself makes does not count), or for 10 minutes at most.
-- **Undo, 5 s.** A press sends nothing. The line counts down for 5 s with an **Undo**, and only
-  then does the page ask for a draft id and post. An Undo, a hidden page, a changed orchestrator
-  route, a changed decision and a new topic whose slug has become a topic cancel the line before
-  it is sent. The press keeps the route it was
-  made against and never retargets.
+- **One action sends.** One click or Enter asks for a draft id and posts at once; there is no
+  countdown and no Undo. A mis-click sends too: **Talk it over** or the orchestrator pane corrects
+  it. The press is checked against the board as the page holds it (the decision with that text,
+  the option offered, a route, a new topic's slug that has no row) and keeps the route it was made
+  against; it never retargets. From the press until a receipt or a refusal the line's controls are
+  off and a second press does nothing, so one press is one draft. The line's status shows
+  `sending`, then the server's `queued` or `busy, retrying`, then the receipt or the refusal
+  verbatim.
+- **Keys in a line.** In the answer, talk, new-topic and closing-reason lines Enter sends. These
+  lines hold one line only, so Alt+Enter and Shift+Enter do nothing there, and the browser never
+  submits a line on its own.
 - **Proof against the board.** The state names each decision with a `bind`, an HMAC under the
   listener's key over the item and its stored text. The post carries `decide:{item,bind}` and the
   line must be exactly `<item> <answer>`. The server refuses with `409 the decision changed,
@@ -290,7 +309,11 @@ verbatim.
   worker proves it again beside the route, so a board replaced while the draft waited settles as
   changed and nothing reaches the seat. Both are point-in-time proofs: the board can still change
   between the last proof and the seat reading the line. A card whose text differs from the
-  board's shows its text with **Answer** off until the next refresh.
+  board's shows its text with its controls off until the next refresh. When the board changes while
+  an answer is on its way, the new text shows no status of the old answer. An answer whose draft id
+  arrives after the change is not posted. Each answer that was posted warns, on the new text, that
+  an earlier answer may have reached the orchestrator, until the server refuses that answer; a
+  refusal of one answer never ends another's warning.
 - **Check again.** A lost receipt keeps the body and the draft id. **Check again** posts the same
   body once more and the claim answers with the outcome that landed.
 
@@ -386,14 +409,16 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   (`signed-out-resume`).
 - After the signed-out stage, a compose cell runs the owner lines on a second scratch listener, on
   the two phone sizes and then in 1440x900 dark (`s3a-*` checks): touch targets of at least 44 px
-  and 16 px inputs, the line and slug rules against the same cases as the server, Undo and a hidden
-  page, a card that is behind the board, a board that changes during the countdown, a route that
-  changes, a lost receipt and Check again, the chip of a new topic and a cap refusal. While the
+  and 16 px inputs, the line and slug rules against the same cases as the server, one press that
+  sends once, a card that is behind the board, a board and a route that change while an answer is
+  on its way to the listener, a lost receipt and Check again, the chip of a new topic and a cap
+  refusal. While the
   new topic waits, the rows its open ask adds appear without moving its form or **Check again**.
 - After the compose cell, the topic selection cases run on listeners of their own in 1440x900
   dark (`t1-*` and `tab-focus-kept`): which topics have a row, the chat each one shows, a row
   press that keeps the draft and its focus, choices with and without a recommendation, reserved
-  items, an answer by choice with Undo beside a discussion, a board that changes under a choice,
+  items, an answer by one click on an option or on **Pick the recommended** beside a discussion, a
+  board that changes under a choice,
   and tagged, untagged and verdict-like drafts as the fake TUI receives them.
 - After the selection cases, the lifecycle cases run on a listener of their own, in 1440x900 dark
   and 360x740 dark (`t2-*`): the mouse wheel over the panel, the selected row in view and a
@@ -414,14 +439,18 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   field, and the send controls off without a proven orchestrator. Every cell's console check
   counts a `/favicon.ico` error like any other, and each wide cell checks the page's icon
   (`favicon`).
+- The owner feedback cases follow (`p2-*`): equal side columns with one top edge, the chat in the
+  middle and the capped block centred, no header row, the standing line in view with `ae
+  <version>`, Enter and the new-line keys in the composer and in every one-line field, one press
+  that sends once, and the composer bar with its chip, focus ring and growth.
 - Each cell leaves a screenshot, and the run its log, in `.local/web-smoke/<UTC stamp>/`.
 
 `just web-smoke plant` serves `app.mjs` without the topic row's mousedown `preventDefault`, the
 guard that keeps the focus in the draft. The recipe passes only when that run fails at
 `focus-kept (1440x900 light)` and at no other check. `just web-smoke plant-walk` serves `app.mjs`
 with the walk's Keep sending the Ask line and passes only when the run fails at `walk-keep
-(1440x900 dark)` and at no other check. `just web-smoke plant-undo` serves `app.mjs` with the Undo
-of an owner line hiding the line while its countdown still sends it one second late, and passes
-only when the run fails at `s3a-undo (1440x900 dark)` and at no other check. `just web-smoke
+(1440x900 dark)` and at no other check. `just web-smoke plant-pick` serves `app.mjs` with **Pick
+the recommended** sending nothing, and passes only when the run fails at `t1-pick-recommended
+(1440x900 dark)` and at no other check. `just web-smoke
 plant-tab` serves `app.mjs` without the side panel row's mousedown `preventDefault` and passes
 only when the run fails at `tab-focus-kept (1440x900 dark)` and at no other check.

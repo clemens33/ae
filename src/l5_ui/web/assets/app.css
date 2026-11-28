@@ -19,27 +19,35 @@ body {
 }
 #root, .app { height: 100%; display: flex; flex-direction: column; }
 .mute { color: var(--mute); } .sm { font-size: .86em; }
-.top {
-  display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 48px; flex: none;
-  border-bottom: 1px solid var(--line); background: var(--panel);
-}
-.brand { font-weight: 700; letter-spacing: .02em; }
-.top .sp { flex: 1; }
-.chip {
-  display: inline-flex; align-items: center; border-radius: 99px; background: var(--accent-soft);
-  padding: 2px 10px; font-size: .84em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60vw;
-}
 .problem {
   margin: 0; padding: 8px 16px; background: var(--need-soft); color: var(--ink);
   border-bottom: 1px solid var(--need); flex: none;
 }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-/* The topic list, left of the chat in its own scroll box; on a narrow screen it is the Topics view. */
-main { flex: 1; min-height: 0; display: grid; grid-template-columns: 260px minmax(0, 1fr) clamp(300px, 34vw, 420px); }
-.side {
-  min-width: 0; min-height: 0; overflow: hidden auto; overflow-anchor: none; padding: 6px 8px 24px;
-  font-size: .93em; background: var(--bg); border-right: 1px solid var(--line);
+/* Three columns: the topic list and the card panel share one width, so the chat sits in the
+   middle. The block stops growing at two side columns and an 800 px chat, and is centred. */
+main {
+  --side: clamp(280px, 24vw, 360px);
+  flex: 1; min-height: 0; width: 100%; max-width: calc(2 * var(--side) + 800px); margin: 0 auto;
+  display: grid; grid-template-columns: var(--side) minmax(0, 1fr) var(--side);
 }
+/* The left column: the topic list in its own scroll box, the standing line under it.
+   On a narrow screen it is the Topics view. */
+.left {
+  min-width: 0; min-height: 0; display: flex; flex-direction: column;
+  background: var(--bg); border-right: 1px solid var(--line);
+}
+.side {
+  flex: 1; min-width: 0; min-height: 0; overflow: hidden auto; overflow-anchor: none; padding: 12px 8px 12px;
+  font-size: .93em;
+}
+.standing {
+  flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px;
+  padding: 6px 14px 8px; border-top: 1px solid var(--line); font-size: .8em; color: var(--mute); overflow-wrap: anywhere;
+}
+.standing b { font-weight: 600; }
+.standing .st-proven { color: var(--ink); }
+.standing .st-other { color: var(--need); }
 .side ul { list-style: none; margin: 0; padding: 0; }
 .tab {
   display: grid; grid-template-columns: 9px minmax(0, 1fr) auto; align-content: center; align-items: start;
@@ -78,10 +86,10 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: 260px minma
 .sgroup[data-group="needs"] .sg { color: var(--need); }
 .chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); }
 .panel {
-  min-width: 0; overflow: auto; scrollbar-gutter: stable; padding: 10px 8px 24px;
+  min-width: 0; overflow: auto; scrollbar-gutter: stable; padding: 12px 8px 24px;
   background: var(--bg); border-left: 1px solid var(--line);
 }
-.panel.card { padding: 16px 18px 32px; }
+.panel.card { padding: 12px 18px 32px; }
 .grp {
   margin: 14px 8px 4px; font-size: .74em; letter-spacing: .09em; text-transform: uppercase; color: var(--mute);
   display: flex; justify-content: space-between;
@@ -139,26 +147,34 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .msg.system { max-width: 100%; }
 .msg.system .bub { background: transparent; border-style: dashed; color: var(--mute); }
 .msg.k-card .bub, .msg.k-needs_you .bub { border-color: var(--need); background: var(--need-soft); }
-.composer { flex: none; border-top: 1px solid var(--line); padding: 10px 18px 12px; background: var(--panel); }
+.composer { flex: none; border-top: 1px solid var(--line); padding: 10px 18px 6px; background: var(--panel); }
 .composer > * { max-width: 760px; margin-left: auto; margin-right: auto; }
-.composer textarea {
-  display: block; width: 100%; resize: vertical; min-height: 64px; max-height: 40vh;
-  font: inherit; color: var(--ink); background: var(--bg);
-  border: 1px solid var(--edge); border-radius: var(--r); padding: 9px 12px;
+/* The composer is one bar: the tag chip, the draft and Send inside one border with one focus
+   ring. The draft grows with its lines up to 40% of the window, then scrolls. */
+.composer .bar {
+  display: flex; align-items: flex-end; gap: 6px; padding: 4px 4px 4px 6px;
+  background: var(--bg); border: 1px solid var(--edge); border-radius: var(--r);
 }
-.composer textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.composer .bar:focus-within { outline: 2px solid var(--accent); outline-offset: -1px; }
+.composer textarea {
+  flex: 1 1 auto; display: block; min-width: 0; resize: none; field-sizing: content;
+  min-height: calc(2.9em + 12px); max-height: 40vh; overflow-y: auto; margin: 0;
+  font: inherit; color: var(--ink); background: transparent; border: 0; padding: 6px 6px; outline: none;
+}
 .composer textarea[readonly] { color: var(--mute); }
-.composer .bar { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
-.composer .sp { flex: 1; }
+.composer .keys { margin-top: 3px; margin-bottom: 0; text-align: right; font-size: .76em; }
 .composer .tag-chip {
-  display: inline-flex; align-items: center; min-width: 0; padding-left: 10px;
+  flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 0; max-width: 40%; margin-bottom: 3px; padding-left: 10px;
   border-radius: 99px; background: var(--accent-soft); font-size: .86em; white-space: nowrap;
 }
 /* A long slug is cut with an ellipsis, so the remove button stays inside the chip. */
 .composer .tag-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .composer .tag-chip button { flex: none; min-width: 32px; min-height: 32px; font-size: 1.3em; line-height: 1; }
 .composer .tag-chip button:disabled { opacity: .45; cursor: default; }
-.composer .send { padding: 6px 16px; border-radius: var(--r); background: var(--accent); color: var(--panel); font-weight: 600; }
+.composer .send {
+  flex: none; min-height: 36px; padding: 6px 16px; border-radius: calc(var(--r) - 3px);
+  background: var(--accent); color: var(--panel); font-weight: 600;
+}
 .composer .send:disabled { opacity: .45; cursor: default; }
 .receipt {
   margin-top: 0; margin-bottom: 8px; padding-left: 9px; font-size: .88em;
@@ -239,16 +255,15 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .dq-preview { margin: 4px 0 0; font-size: .86em; color: var(--mute); overflow-wrap: anywhere; min-height: 1.45em; }
 .dq-asked { margin: 6px 0 0; padding-left: 9px; font-size: .88em; color: var(--accent); border-left: 3px solid var(--accent); overflow-wrap: anywhere; }
 .fld ul.dqs { padding-left: 0; list-style: none; }
-/* A decision's numbered options, one choice: the whole row is the target. */
+/* A decision's numbered options: each is one button, and one click sends it. */
 .dq-choices { min-width: 0; margin: 0 0 6px; padding: 0; border: 0; }
 .dq-choice {
-  display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0 0 4px; padding: 6px 10px;
-  border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer;
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; margin: 0 0 4px; padding: 6px 10px;
+  text-align: left; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer;
 }
 .dq-choice[data-recommended] { border-color: var(--accent); }
-.dq-choice input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
-.dq-choice input + span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.dq-choice input:checked + span { font-weight: 600; }
+.dq-choice:hover:enabled { background: var(--soft); }
+.dq-choice > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .dq-choices:disabled .dq-choice { opacity: .6; cursor: default; }
 .dq-rec { flex: none; font-size: .8em; color: var(--mute); }
 .dq-row .dq-btn { margin-top: 0; }
@@ -259,8 +274,11 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .dline .dq-text { margin: 0; }
 .dlinks { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin: 0; padding-left: 12px; }
 .dlinks .link { min-width: 44px; min-height: 44px; }
+@media (min-width: 1521px) {
+  main { border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+}
 @media (max-width: 1099px) {
-  main { grid-template-columns: 220px minmax(0, 1fr) 280px; }
+  main { --side: 240px; }
 }
 @media (max-width: 759px) {
   .pq {
@@ -272,9 +290,9 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   .stream { padding: 14px 12px 6px; }
   .composer { padding: 8px 12px 10px; }
   .msg { max-width: 94%; }
-  main { grid-template-columns: minmax(0, 1fr); }
-  .side, .chat, .panel { display: none; border: 0; }
-  .view-topics .side { display: block; }
+  main { grid-template-columns: minmax(0, 1fr); max-width: none; }
+  .left, .chat, .panel { display: none; border: 0; }
+  .view-topics .left { display: flex; }
   .view-chat .chat { display: flex; }
   .view-panel .panel { display: block; }
   .tab, .sg-fold { min-height: 44px; }

@@ -28,6 +28,33 @@ const LATE_MICROS = 120 * 1000 * 1000;
 // The most missing turns the unread book remembers: one full chat window.
 const MISSING_MAX = 500;
 
+// What an Enter keydown asks of a field that sends: "send", "newline" (Alt or
+// Shift) or "" for no action. An Enter that confirms an input-method candidate
+// (isComposing, or Safari's keyCode 229 just after it) and a held key's repeats
+// never send. Ctrl or Cmd with Enter sends like a plain Enter.
+function enterKey(event) {
+  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.repeat) {
+    return "";
+  }
+  return event.altKey || event.shiftKey ? "newline" : "send";
+}
+
+// The keydown of a one-line field that sends: an Enter is kept from the
+// browser, so a form is never submitted on its own, and only a plain Enter
+// sends. A line break has no place in such a field, so Alt or Shift with Enter
+// does nothing. An Enter inside an input-method composition is left to the
+// input method.
+function enterSends(send) {
+  return (event) => {
+    if (event.key === "Enter" && !event.isComposing) {
+      event.preventDefault();
+      if (enterKey(event) === "send") {
+        send();
+      }
+    }
+  };
+}
+
 // The stored pins: only slugs, each once, at most PINS_MAX. Any other value is no
 // pin. Null says the store cannot be read at all.
 function readPins() {
@@ -779,17 +806,19 @@ function Card({ card, closeLine, outcome, lines, route, decide, compose, pinned,
   </aside>`;
 }
 
-function Head({ state }) {
+// The standing line under the topic list: the orchestrator session, its
+// standing, which says whether a send can work, the reason, and the version.
+function Standing({ state }) {
   const seat = state ? state.orchestrator : null;
-  const words = seat
-    ? (seat.name || "no orchestrator") + " · " + seat.state + (seat.why ? " · " + seat.why : "")
-    : "connecting";
-  return html`<header class="top">
-    <div class="brand">ae</div>
-    <div class="chip">${words}</div>
-    <div class="sp"></div>
-    ${state ? html`<span class="mute sm">core ${state.version}</span>` : null}
-  </header>`;
+  const name = seat ? seat.name || "no orchestrator" : "";
+  const words = seat ? name + " · " + seat.state + (seat.why ? " · " + seat.why : "") : "connecting";
+  const version = state ? "ae " + state.version : "";
+  return html`<footer class="standing" data-role="standing" title=${version ? words + " · " + version : words}>
+    <span data-role="seat">${seat
+      ? html`${name} · <b class=${seat.state === "proven" ? "st-proven" : "st-other"}>${seat.state}</b>${seat.why ? " · " + seat.why : ""}`
+      : words}</span>
+    ${version ? html` <span class="mute" data-role="version">${version}</span>` : null}
+  </footer>`;
 }
 
 function pause(ms) {
@@ -887,14 +916,11 @@ async function carry(body, show) {
 
 // ---------------------------------------------------------------------------
 // Two owner lines sent from the desk: the answer to a decision (`D67 <answer>`)
-// and a new topic (`#<slug> new <title>`). Each is pressed, counted down for
-// UNDO_MS with an Undo, and only then drafted and carried; nothing is minted or
-// posted before the deadline. A press captures the route and, for a decision,
-// the bind of the text shown, and they are never retargeted. A changed route or
-// decision, a hidden page and an Undo cancel the line before it is sent.
+// and a new topic (`#<slug> new <title>`). One press sends: it is checked
+// against the board, then drafted and carried at once. A press captures the
+// route and, for a decision, the bind of the text shown, and they are never
+// retargeted.
 
-const UNDO_MS = 5000;
-const TICK_MS = 250;
 // How long a topic asked for is shown as asked: a filed topic that shows up ends it sooner.
 const ASKED_MS = 10 * 60 * 1000;
 // A row is a filed topic when the orchestrator recorded it: a title, a state or a review. The
@@ -977,7 +1003,6 @@ const BLANK = Object.freeze({
   line: "",
   item: "",
   bind: "",
-  deadline: 0,
 });
 
 // What the owner says about one decision before anything is sent.
@@ -986,9 +1011,9 @@ const QUIET_TALK = Object.freeze({ shown: false, text: "", phase: "idle", note: 
 const TALK_MAX = 500;
 
 // The lines in flight, one record per key: "<item> <bind>" for a decision and
-// "topic" for a new topic. A record is idle (editable), count (undo window),
-// send (drafting or carrying), open (no receipt: the same body is asked again)
-// or sent (a decision already answered). The decision's text is part of its
+// "topic" for a new topic. A record is idle (editable), send (drafting or
+// carrying), open (no receipt: the same body is asked again) or sent (a
+// decision already answered). The decision's text is part of its
 // key, so a board that changed the text starts a new record: an answer, a
 // receipt or a Check again never lands on text it was not made for. Every view
 // that shows one decision shares one record, and its talk, so an open attempt
@@ -1001,32 +1026,25 @@ function makeLines(live, redraw) {
     return live.recs.get(key);
   };
   const current = (item) => live.decide.find((row) => row.item === item) || null;
-  const ticking = () => {
-    const counting = [...live.recs.values()].some((r) => r.phase === "count");
-    if (counting && !live.tick) {
-      live.tick = setInterval(redraw, TICK_MS);
-    } else if (!counting && live.tick) {
-      clearInterval(live.tick);
-      live.tick = 0;
-    }
-  };
-  // A record whose text left the board: it ends with what it could say.
+  // A record whose text left the board: it ends with what it could say. One
+  // that was being sent, or may have been, is kept in `detached` as its own
+  // attempt; while any attempt for an item is kept there, the item warns that
+  // an earlier answer may have reached the orchestrator.
   const supersede = (key, r) => {
-    clearTimeout(r.timer);
     live.recs.delete(key);
-    if (r.phase === "count") {
-      live.said.set(r.item, line("error", "Cancelled: the decision changed, reload."));
-    } else if (r.phase === "open" || r.phase === "send") {
-      live.said.set(
-        r.item,
-        line("error", "An earlier answer to " + r.item + " may have reached the orchestrator: the decision changed, reload."),
-      );
-    } else if (r.phase === "idle" && (r.fields.answer || r.fields.choice)) {
+    if (r.phase === "open" || r.phase === "send") {
+      live.detached.add(r);
+    } else if (r.phase === "idle" && r.fields.answer) {
       live.said.set(r.item, line("error", "The decision changed: your answer was cleared."));
     }
-    ticking();
     redraw();
   };
+  // An attempt that certainly sent nothing (no POST was made, or the server
+  // refused that body) stops warning; it takes no other attempt's warning along.
+  const sentNothing = (r) => {
+    live.detached.delete(r);
+  };
+  const unsure = (item) => [...live.detached].some((one) => one.item === item);
   const talking = (item) => {
     if (!live.talks.has(item)) {
       live.talks.set(item, { ...QUIET_TALK });
@@ -1102,7 +1120,10 @@ function makeLines(live, redraw) {
     },
     key: (item, bind) => item + " " + bind,
     get: (key) => live.recs.get(key) || BLANK,
-    said: (item) => live.said.get(item) || null,
+    said: (item) =>
+      unsure(item)
+        ? line("error", "An earlier answer to " + item + " may have reached the orchestrator: the decision changed, reload.")
+        : live.said.get(item) || null,
     asked: () => live.asked.filter((one) => Date.now() - one.at < ASKED_MS && !live.known.has(one.slug)).map((one) => one.slug),
     set(key, name, value, owner) {
       api.setMany(key, { [name]: value }, owner);
@@ -1117,9 +1138,11 @@ function makeLines(live, redraw) {
       live.said.delete(r.item);
       redraw();
     },
-    // A decision is pressed only while the board's own row still holds its
-    // bind, is not reserved and offers `choice`, "" for a typed answer.
-    press(key, text, decide, slug, choice) {
+    // One press sends the line. A decision is sent only while the board's own
+    // row still holds its bind, is not reserved and offers `choice`, "" for a
+    // typed answer; a new topic only while its slug has no row. The record
+    // leaves idle before the first await, so a second press finds it busy.
+    async press(key, text, decide, slug, choice) {
       const r = rec(key, decide ? decide.item : "", decide ? decide.bind : "");
       if (r.phase !== "idle") {
         return;
@@ -1141,72 +1164,39 @@ function makeLines(live, redraw) {
         redraw();
         return;
       }
-      r.phase = "count";
+      if (slug && live.occupied.has(slug)) {
+        r.note = line("error", "Not sent: #" + slug + " is a topic already.");
+        redraw();
+        return;
+      }
+      r.phase = "send";
       r.line = text;
       r.decide = decide;
       r.slug = slug || "";
       r.route = live.route;
-      r.deadline = Date.now() + UNDO_MS;
-      r.note = null;
+      r.note = line("wait", "sending");
       r.body = "";
       live.said.delete(r.item);
-      r.timer = setTimeout(() => api.fire(key), UNDO_MS);
-      ticking();
-      redraw();
-    },
-    // The line is dropped before anything was sent; `why` is null for an Undo.
-    cancel(key, why) {
-      const r = live.recs.get(key);
-      if (!r || r.phase !== "count") {
-        return;
-      }
-      clearTimeout(r.timer);
-      r.phase = "idle";
-      r.note = why ? line("error", "Cancelled: " + why) : line("wait", "Undone: nothing was sent.");
-      ticking();
-      redraw();
-    },
-    cancelAll(why) {
-      for (const key of [...live.recs.keys()]) {
-        api.cancel(key, why);
-      }
-    },
-    async fire(key) {
-      const r = live.recs.get(key);
-      if (!r || r.phase !== "count") {
-        return;
-      }
-      const left = r.deadline - Date.now();
-      if (left > 0) {
-        r.timer = setTimeout(() => api.fire(key), left);
-        return;
-      }
-      if (document.hidden) {
-        api.cancel(key, "the page was hidden.");
-        return;
-      }
-      if (!live.route || live.route.id !== r.route.id) {
-        api.cancel(key, "the orchestrator changed, reload.");
-        return;
-      }
-      if (r.slug && live.occupied.has(r.slug)) {
-        api.cancel(key, "#" + r.slug + " is a topic already.");
-        return;
-      }
-      const row = r.decide ? current(r.decide.item) : null;
-      if (r.decide && (!row || row.bind !== r.decide.bind)) {
-        supersede(key, r);
-        return;
-      }
-      r.phase = "send";
-      r.note = line("wait", "sending");
-      ticking();
       redraw();
       try {
         const made = await draft(r.route, r.line, r.decide);
         if (!made.body) {
           r.phase = "idle";
           r.note = made.note;
+          sentNothing(r);
+          redraw();
+          return;
+        }
+        const now = r.decide ? current(r.decide.item) : null;
+        if (r.decide && (live.recs.get(key) !== r || !now || now.bind !== r.decide.bind)) {
+          // The decision changed while the draft id was asked for: its proof is
+          // stale, so nothing is posted. The board is read here, not only the
+          // record, because a snapshot reaches `live.decide` before the effect
+          // that retires the record runs; its fields go too, so that retiring
+          // it says nothing more than the detached path does.
+          r.phase = "idle";
+          r.fields = {};
+          sentNothing(r);
           redraw();
           return;
         }
@@ -1215,6 +1205,9 @@ function makeLines(live, redraw) {
       } catch (_) {
         r.phase = r.body ? "open" : "idle";
         r.note = line("error", UNREACHABLE + (r.body ? "; Check again asks once more" : ""));
+        if (!r.body) {
+          sentNothing(r);
+        }
         redraw();
       }
     },
@@ -1232,6 +1225,7 @@ function makeLines(live, redraw) {
           // Nothing was sent: the draft stays to be edited and sent as a new one.
           r.phase = "idle";
           r.note = shown;
+          sentNothing(r);
         } else if (r.decide) {
           r.phase = "sent";
           r.note =
@@ -1252,6 +1246,7 @@ function makeLines(live, redraw) {
       } else if (done.spent) {
         r.phase = "idle";
         r.note = done.note;
+        sentNothing(r);
       } else {
         r.phase = "open";
         r.note = done.note;
@@ -1289,16 +1284,10 @@ function makeLines(live, redraw) {
         }, Math.max(due, 0) + 10);
       }
     },
-    // A new snapshot: a counting line whose route moved is cancelled, a record
-    // whose decision text left the board ends, an asked topic that now has a
-    // row (or has waited too long) stops being shown.
+    // A new snapshot: a record whose decision text left the board ends, an
+    // asked topic that now has a row (or has waited too long) stops being shown.
     reconcile() {
       for (const [key, r] of [...live.recs]) {
-        if (r.phase === "count" && (!live.route || live.route.id !== r.route.id)) {
-          api.cancel(key, "the orchestrator changed, reload.");
-        } else if (r.phase === "count" && r.slug && live.occupied.has(r.slug)) {
-          api.cancel(key, "#" + r.slug + " is a topic already.");
-        }
         const row = r.item ? current(r.item) : null;
         if (r.item && (!row || row.bind !== r.bind)) {
           supersede(key, r);
@@ -1309,6 +1298,11 @@ function makeLines(live, redraw) {
           live.said.delete(item);
         }
       }
+      for (const r of [...live.detached]) {
+        if (!current(r.item)) {
+          live.detached.delete(r);
+        }
+      }
       api.sweepAsked();
     },
   };
@@ -1316,12 +1310,12 @@ function makeLines(live, redraw) {
 }
 
 // The lines in flight for the whole page, and what moves them: every snapshot
-// reconciles them, and a page that is hidden drops every counting line.
+// reconciles them.
 function useLines(state) {
   const [, setVersion] = useState(0);
   const box = useRef(null);
   if (box.current === null) {
-    const live = { recs: new Map(), talks: new Map(), said: new Map(), asked: [], askedTimer: 0, known: new Set(), occupied: new Set(), tick: 0, route: null, decide: [] };
+    const live = { recs: new Map(), talks: new Map(), said: new Map(), detached: new Set(), asked: [], askedTimer: 0, known: new Set(), occupied: new Set(), route: null, decide: [] };
     live.api = makeLines(live, () => setVersion((n) => n + 1));
     box.current = live;
   }
@@ -1337,35 +1331,22 @@ function useLines(state) {
   useEffect(() => {
     live.api.reconcile();
   }, [state]);
-  useEffect(() => {
-    const hide = () => {
-      if (document.hidden) {
-        live.api.cancelAll("the page was hidden.");
-      }
-    };
-    document.addEventListener("visibilitychange", hide);
-    return () => document.removeEventListener("visibilitychange", hide);
-  }, []);
   return live.api;
 }
 
-// What one line control says: a paste it refused, the countdown with the seat
-// the line will reach, or the note the last attempt left (or, for a record
-// that has none yet, what its predecessor on this item said).
+// What one line control says: a paste it refused, or the note the last
+// attempt left (or, for a record that has none yet, what its predecessor on
+// this item said).
 function lineNote(r, pasted, said) {
   if (pasted) {
     return line("error", pasted);
   }
-  if (r.phase === "count") {
-    const left = Math.max(1, Math.ceil((r.deadline - Date.now()) / 1000));
-    return line("wait", 'Sending "' + r.line + '" to ' + r.route.seat + " in " + r.route.to + ", " + left + " s left");
-  }
   return r.note || (r.phase === "idle" ? said : null);
 }
 
-function Note({ note, counting }) {
+function Note({ note }) {
   return note
-    ? html`<p class=${"receipt k-" + note.kind} data-role="status" role=${counting ? null : "status"}>
+    ? html`<p class=${"receipt k-" + note.kind} data-role="status" role="status">
         ${note.label ? html`<b>${note.label}</b>${note.words ? " " : ""}` : null}${note.words}
         ${note.id ? html` <span class="mute sm">${note.id}</span>` : null}
       </p>`
@@ -1385,25 +1366,9 @@ function refusesPaste(event) {
   return false;
 }
 
-// The controls of one line: the status, the Undo of a counting line and the
-// Check again of an open one.
-function LineActions({ lines, id, r, pasted, said, focus }) {
-  return html`<${Note} note=${lineNote(r, pasted, said)} counting=${r.phase === "count"} />
-    ${r.phase === "count"
-      ? html`<button
-          type="button"
-          class="dq-btn"
-          data-action="undo"
-          onClick=${() => {
-            lines.cancel(id, null);
-            if (focus.current) {
-              focus.current.focus();
-            }
-          }}
-        >
-          Undo
-        </button>`
-      : null}
+// The controls of one line: the status and the Check again of an open one.
+function LineActions({ lines, id, r, pasted, said }) {
+  return html`<${Note} note=${lineNote(r, pasted, said)} />
     ${r.phase === "open"
       ? html`<button type="button" class="dq-btn" data-action="check" onClick=${() => lines.check(id)}>
           Check again
@@ -1413,10 +1378,12 @@ function LineActions({ lines, id, r, pasted, said, focus }) {
 
 // One decision of the board with its answer. `decision` is the board's own row
 // for it, and the controls are live only when its text is the text shown here: a
-// card that is behind the board shows its text with Answer off. A reserved
-// decision is shown and never answered here. A text that reads as numbered
-// options is answered by one of them, as `D67 2`; any other by one line. `tag`
-// is the topic whose card shows it, for talk about it.
+// card that is behind the board shows its text with every control off. A
+// reserved decision is shown and never answered here. A text that reads as
+// numbered options is answered by one of them, as `D67 2`: one click on an
+// option or on Pick the recommended sends it. Any other text takes one typed
+// line, sent by Enter or Answer. `tag` is the topic whose card shows it, for
+// talk about it.
 function DecisionAnswer({ lines, route, item, text, decision, compose, mark, tag }) {
   const aligned = Boolean(decision) && decision.text === text;
   const reserved = aligned && decision.reserved;
@@ -1424,20 +1391,22 @@ function DecisionAnswer({ lines, route, item, text, decision, compose, mark, tag
   const key = aligned ? lines.key(item, decision.bind) : "";
   const r = aligned ? lines.get(key) : BLANK;
   const [pasted, setPasted] = useState("");
-  const input = useRef(null);
-  const form = useRef(null);
   const raw = r.fields.answer || "";
   const checked = lineText(raw, compose.answer_max);
-  const picked =
-    choices && choices.options.some((option) => String(option.n) === r.fields.choice) ? r.fields.choice : "";
-  const reply = choices ? picked : checked.problem ? "" : checked.text;
+  const typed = checked.problem ? "" : checked.text;
   const idle = r.phase === "idle";
-  const ready = aligned && idle && Boolean(route) && reply !== "";
-  const pick = (number) => lines.set(key, "choice", String(number), { item, bind: decision.bind });
+  const live = aligned && idle && Boolean(route) && !reserved;
+  // The one press that sends `<item> <reply>`; `choice` is the option's number, "" for a typed line.
+  const answer = (choice) => {
+    const reply = choice ? String(choice) : typed;
+    if (live && reply !== "") {
+      lines.press(key, item + " " + reply, { item, bind: decision.bind }, "", choice ? String(choice) : "");
+    }
+  };
   const submit = (event) => {
     event.preventDefault();
-    if (ready && !reserved) {
-      lines.press(key, item + " " + reply, { item, bind: decision.bind }, "", picked);
+    if (!choices) {
+      answer("");
     }
   };
   const heading = (words) =>
@@ -1449,48 +1418,42 @@ function DecisionAnswer({ lines, route, item, text, decision, compose, mark, tag
       <${Note} note=${lines.said(item)} />
     </form>`;
   }
-  const answer = html`<button type="submit" class="dq-go" data-action="answer" disabled=${!ready}>Answer</button>`;
-  return html`<form ref=${form} class="decision-answer dq" data-item=${item} tabIndex="-1" onSubmit=${submit}>
+  return html`<form class="decision-answer dq" data-item=${item} tabIndex="-1" onSubmit=${submit}>
     ${heading(choices ? choices.question : text)}
     ${choices
-      ? html`<fieldset class="dq-choices" data-role="choices" disabled=${!idle} aria-label=${"Options for " + item}>
+      ? html`<fieldset class="dq-choices" data-role="choices" disabled=${!live} aria-label=${"Options for " + item}>
             ${choices.options.map(
-              (option) => html`<label
+              (option) => html`<button
+                type="button"
                 key=${option.n}
                 class="dq-choice"
+                data-action="choose"
+                data-choice=${option.n}
                 data-recommended=${option.n === choices.recommend ? "" : null}
+                title=${route ? null : NO_ROUTE}
+                onClick=${() => answer(option.n)}
               >
-                <input
-                  type="radio"
-                  name=${"choice-" + item}
-                  data-choice=${option.n}
-                  value=${option.n}
-                  checked=${picked === String(option.n)}
-                  onChange=${() => pick(option.n)}
-                />
                 <span>${option.n}) ${option.label}</span>
                 ${option.n === choices.recommend ? html`<span class="dq-rec">recommended</span>` : null}
-              </label>`,
+              </button>`,
             )}
           </fieldset>
-          <div class="dq-row">
-            ${answer}
-            ${choices.recommend
-              ? html`<button
+          ${choices.recommend
+            ? html`<div class="dq-row">
+                <button
                   type="button"
                   class="dq-btn"
                   data-action="recommend"
-                  disabled=${!idle || !route}
+                  disabled=${!live}
                   title=${route ? null : NO_ROUTE}
-                  onClick=${() => pick(choices.recommend)}
+                  onClick=${() => answer(choices.recommend)}
                 >
                   Pick the recommended
-                </button>`
-              : null}
-          </div>`
+                </button>
+              </div>`
+            : null}`
       : html`<div class="dq-row">
           <input
-            ref=${input}
             class="dq-input"
             type="text"
             name=${"answer-" + item}
@@ -1513,12 +1476,13 @@ function DecisionAnswer({ lines, route, item, text, decision, compose, mark, tag
                 setPasted(PASTE_REFUSED);
               }
             }}
+            onKeyDown=${enterSends(() => answer(""))}
           />
-          ${answer}
+          <button type="submit" class="dq-go" data-action="answer" disabled=${!live || typed === ""}>Answer</button>
         </div>`}
     ${aligned && idle && !choices && checked.problem ? html`<p class="dq-hint" data-role="problem">${checked.problem}</p>` : null}
     ${aligned
-      ? html`<${LineActions} lines=${lines} id=${key} r=${r} pasted=${pasted} said=${lines.said(item)} focus=${choices ? form : input} />`
+      ? html`<${LineActions} lines=${lines} id=${key} r=${r} pasted=${pasted} said=${lines.said(item)} />`
       : html`<p class="dq-hint" data-role="problem">This text is not the board's now: waiting for the next refresh.</p>`}
     ${aligned ? html`<${Talk} lines=${lines} route=${route} item=${item} tag=${tag} />` : null}
     ${aligned && !route ? html`<p class="dq-hint" data-role="no-route">${NO_ROUTE}</p>` : null}
@@ -1564,14 +1528,7 @@ function Talk({ lines, route, item, tag }) {
                 setPasted(PASTE_REFUSED);
               }
             }}
-            onKeyDown=${(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                if (!event.isComposing) {
-                  send();
-                }
-              }
-            }}
+            onKeyDown=${enterSends(send)}
           />
           <button type="button" class="dq-btn" data-action="talk-send" disabled=${!ready} onClick=${send}>
             ${open ? "Check again" : "Send"}
@@ -1598,7 +1555,6 @@ function NewTopic({ lines, route, desk }) {
   const compose = desk.compose || COMPOSE;
   const r = lines.get("topic");
   const [pasted, setPasted] = useState("");
-  const input = useRef(null);
   const idle = r.phase === "idle";
   const manual = Boolean(r.fields.manual);
   const checked = lineText(r.fields.title || "", compose.title_max);
@@ -1615,22 +1571,25 @@ function NewTopic({ lines, route, desk }) {
   }
   const ready = idle && Boolean(route) && checked.text !== "" && !problem;
   const preview = checked.text && slugOk(slug, compose.slug_max) ? "#" + slug + " new " + checked.text : "";
-  const submit = (event) => {
-    event.preventDefault();
+  const ask = () => {
     if (ready) {
       lines.press("topic", preview, null, slug, "");
     }
+  };
+  const submit = (event) => {
+    event.preventDefault();
+    ask();
   };
   const onPaste = (event) => {
     if (refusesPaste(event)) {
       setPasted(PASTE_REFUSED);
     }
   };
+  const onKeyDown = enterSends(ask);
   const asked = lines.asked();
   return html`<form class="new-topic dq" onSubmit=${submit}>
     <div class="dq-row">
       <input
-        ref=${input}
         class="dq-input"
         type="text"
         name="topic-title"
@@ -1648,6 +1607,7 @@ function NewTopic({ lines, route, desk }) {
           lines.set("topic", "title", event.currentTarget.value);
         }}
         onPaste=${onPaste}
+        onKeyDown=${onKeyDown}
       />
       <button type="submit" class="dq-go" data-action="new-topic" disabled=${!ready}>Ask</button>
     </div>
@@ -1668,6 +1628,7 @@ function NewTopic({ lines, route, desk }) {
             lines.set("topic", "slug", event.currentTarget.value);
           }}
           onPaste=${onPaste}
+          onKeyDown=${onKeyDown}
         />`
       : null}
     <p class="dq-preview" data-role="preview">${preview}</p>
@@ -1683,7 +1644,7 @@ function NewTopic({ lines, route, desk }) {
         </button>`
       : null}
     ${idle && problem ? html`<p class="dq-hint" data-role="problem">${problem}</p>` : null}
-    <${LineActions} lines=${lines} id="topic" r=${r} pasted=${pasted} said=${null} focus=${input} />
+    <${LineActions} lines=${lines} id="topic" r=${r} pasted=${pasted} said=${null} />
     ${asked.map((name) => html`<p class="dq-asked" data-role="asked" key=${name}>asked for #${name}</p>`)}
   </form>`;
 }
@@ -1704,6 +1665,8 @@ function Composer({ route, slug, untagged, setUntagged }) {
   const [carried, setCarried] = useState("");
   const [note, setNote] = useState(null);
   const box = useRef(null);
+  // Set before the first await of a send, so two Enters before a redraw make one attempt.
+  const busy = useRef(false);
   const frozen = sending || Boolean(attempt);
   const tag = untagged ? "" : slug;
   const chip = frozen ? carried : tag;
@@ -1740,9 +1703,10 @@ function Composer({ route, slug, untagged, setUntagged }) {
   };
 
   const send = async () => {
-    if (sending || !ready) {
+    if (busy.current || sending || !ready) {
       return;
     }
+    busy.current = true;
     if (!attempt) {
       setCarried(tag);
     }
@@ -1768,16 +1732,31 @@ function Composer({ route, slug, untagged, setUntagged }) {
     } catch (_) {
       setNote(line("error", UNREACHABLE + "; Check again asks once more"));
     } finally {
+      busy.current = false;
       setSending(false);
     }
   };
 
+  // Enter sends; Alt+Enter and Shift+Enter start a new line. Shift+Enter is the
+  // textarea's own; Alt+Enter has no portable default, so the break is put in here.
   const onKeyDown = (event) => {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    const asks = enterKey(event);
+    if (asks === "send") {
       event.preventDefault();
       send();
+    } else if (asks === "newline" && event.altKey) {
+      event.preventDefault();
+      const field = event.currentTarget;
+      if (!field.readOnly) {
+        field.setRangeText("\n", field.selectionStart, field.selectionEnd, "end");
+        setText(field.value);
+      }
     }
   };
+
+  // The draft's rows: one per line, at least 1 and at most 8, for a browser
+  // that cannot size the box to its text; the style sheet caps the height.
+  const rows = Math.min(8, text.split("\n").length);
 
   return html`<form
     class="composer"
@@ -1792,18 +1771,7 @@ function Composer({ route, slug, untagged, setUntagged }) {
           ${note.id ? html` <span class="mute sm">${note.id}</span>` : null}
         </p>`
       : null}
-    <textarea
-      ref=${box}
-      name="draft"
-      rows="3"
-      aria-label="Message to the orchestrator"
-      placeholder=${route ? "Message " + route.seat + " in " + route.to : NO_ROUTE}
-      value=${text}
-      readOnly=${frozen}
-      onInput=${(event) => setText(event.currentTarget.value)}
-      onKeyDown=${onKeyDown}
-    ></textarea>
-    <div class="bar">
+    <div class="bar" data-role="composer-bar">
       ${chip
         ? html`<span class="tag-chip" data-role="tag-chip" data-slug=${chip}>
             <span class="tag-name" title=${"#" + chip}>#${chip}</span>
@@ -1817,12 +1785,22 @@ function Composer({ route, slug, untagged, setUntagged }) {
             >×</button>
           </span>`
         : null}
-      <span class="sp"></span>
-      <span class="mute sm">Ctrl+Enter</span>
+      <textarea
+        ref=${box}
+        name="draft"
+        rows=${rows}
+        aria-label="Message to the orchestrator"
+        placeholder=${route ? "Message " + route.seat + " in " + route.to : NO_ROUTE}
+        value=${text}
+        readOnly=${frozen}
+        onInput=${(event) => setText(event.currentTarget.value)}
+        onKeyDown=${onKeyDown}
+      ></textarea>
       <button type="submit" class="send" disabled=${sending || !ready}>
         ${sending ? "Sending" : attempt ? "Check again" : "Send"}
       </button>
     </div>
+    <p class="keys mute sm" data-role="keys">Enter sends · Alt+Enter new line</p>
   </form>`;
 }
 
@@ -2128,15 +2106,11 @@ function Walk({ walk, route, state, stop }) {
       setPasted(PASTE_REFUSED);
     }
   };
-  const onReasonKey = (event) => {
-    // Confirming an input-method candidate with Enter is no send.
-    if (event.key === "Enter" && !event.isComposing) {
-      event.preventDefault();
-      if (!problem) {
-        act("close");
-      }
+  const onReasonKey = enterSends(() => {
+    if (!problem) {
+      act("close");
     }
-  };
+  });
   const dismiss = (event) => {
     if (event.target === event.currentTarget && idle) {
       stop();
@@ -2561,11 +2535,13 @@ function App() {
     panel = html`<aside class="panel" aria-label="Topic"><p class="note">Reading #${active}.</p></aside>`;
   }
   return html`<div class=${"app view-" + view}>
-    <${Head} state=${state} />
     ${problem ? html`<p class="problem" role="status">${problem}</p>` : null}
     ${cardProblem ? html`<p class="problem" role="status">${cardProblem}</p>` : null}
     <main>
-      <${SidePanel} lists=${lists} unread=${unread} active=${active} select=${selectTab} />
+      <div class="left">
+        <${SidePanel} lists=${lists} unread=${unread} active=${active} select=${selectTab} />
+        <${Standing} state=${state} />
+      </div>
       <section class="chat" aria-label="Chat">
         ${current && !active && !walk
           ? html`<${Strip} entry=${current} count=${quiet.length} next=${nextRevisit} open=${openTopic} />`
