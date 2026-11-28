@@ -299,6 +299,55 @@ mod desklive_nudge {
     }
 
     #[test]
+    fn chatlag_a_warned_overview_whose_booking_was_lost_is_not_resent() {
+        let fixture = Fixture::new("lag-unbooked");
+        let rig = &fixture.rig;
+        chatlag_recovery_terminal(rig, "codex");
+        fs::write(rig.root.join("control.mix-next-paste"), [])
+            .expect("the owner types across the next paste boundary");
+        fixture.event(
+            -55,
+            "state",
+            r#","ref":"blocked","summary":"unbooked fixture need""#,
+        );
+        let (watchdog, _steps) =
+            fixture.start_with_env("lag-unbooked", &[("AE_SEND_DEFER_SEC", "0")]);
+        let notices = chatlag_watchdog_chat(rig);
+        assert_eq!(notices.len(), 1, "{notices:?}");
+
+        // The daemon stops between the warning and the booking.
+        drop(watchdog);
+        fs::remove_file(rig.tool.dir.join(ae::monitor::STATE_NAME))
+            .expect("the checkpoint was never written");
+        rig.key(&rig.tool.pane, "C-u");
+        chatlag_wait_idle(rig);
+        let (_restarted, mut steps) =
+            fixture.start_with_env("lag-unbooked-again", &[("AE_SEND_DEFER_SEC", "0")]);
+        steps.steps(2);
+        assert!(
+            fixture.receipt().is_empty(),
+            "the same overview is not resent"
+        );
+        assert!(chatlag_enters(rig).is_empty());
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        assert_eq!(chatlag_watchdog_chat(rig), notices);
+
+        let new_need = "New owner decision after the lost booking";
+        fixture.event(
+            -1,
+            "state",
+            &format!(r#","ref":"waiting-user","summary":"{new_need}""#),
+        );
+        steps.step();
+        let receipt = fixture.receipt();
+        assert!(
+            receipt.contains(new_need),
+            "a new need still lands: {receipt}"
+        );
+        assert_eq!(chatlag_enters(rig).lines().count(), 1);
+    }
+
+    #[test]
     fn chatlag_an_unmodelled_harness_keeps_the_plain_overview_delivery() {
         let fixture = Fixture::new("lag-unmodelled");
         let rig = &fixture.rig;

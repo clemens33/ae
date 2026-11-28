@@ -588,6 +588,11 @@ impl Cycle<'_> {
             // desk edge alone waits for one, unclaimed.
             return Ok(());
         }
+        // A stop between the owner's warning and the booking: this overview
+        // was pasted and is the owner's, so it is booked now, never resent.
+        if told_unproved(on.events, overview) {
+            return self.record_overview(on, state, overview, true, err);
+        }
         // A stale desk is told only under a stored claim: the observation's
         // booking, claimed over exactly what that observation read. A tick or
         // overview delivered since then holds this turn whole.
@@ -621,16 +626,19 @@ impl Cycle<'_> {
         if let Some((previous, claim)) = desk {
             self.settle_desk(&previous, &claim, &delivery, err)?;
         }
-        self.tell_unproved_overview(on, &delivery, err)?;
+        self.tell_unproved_overview(on, overview, &delivery, err)?;
         self.record_overview(on, state, overview, delivery.code == Some(0), err)
     }
 
     /// Tell the human that an overview's text waits in a composer ae may not
     /// submit ([`crate::send::UNPROVED_MARKER`]). The attempt is booked like
-    /// every other, so the same overview is never pasted or told again.
+    /// every other, and the row names the overview, so that a stop before the
+    /// booking books it next ([`told_unproved`]): the same overview is never
+    /// pasted or told again.
     fn tell_unproved_overview(
         &self,
         on: &Acting<'_>,
+        overview: &super::OverviewReading,
         delivery: &transport::Delivery,
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
@@ -648,7 +656,7 @@ impl Cycle<'_> {
         .record_referring(
             "chat",
             "",
-            "overview-unproved",
+            &unproved_reference(overview),
             &format!(
                 "The fleet overview for {} was not submitted: pane {} does not show exactly its text. Check the pane: edit the text and press Enter to send it, or clear it (Ctrl-U).",
                 on.agent, on.pane
@@ -1605,4 +1613,22 @@ fn sole_client_of(
         .map(|(label, _)| label);
     let first = of_tool.next()?;
     of_tool.next().is_none().then(|| first.clone())
+}
+
+/// The `ref` of the one warning about an overview that failed its proof.
+fn unproved_reference(overview: &super::OverviewReading) -> String {
+    format!("overview-unproved:{}", overview.hash)
+}
+
+/// Whether the owner was told of this very overview and no overview has been
+/// booked since: the same text may come due again after another one was.
+fn told_unproved(events: &[Event], overview: &super::OverviewReading) -> bool {
+    let reference = unproved_reference(overview);
+    events.iter().any(|event| {
+        event.actor == ACTOR
+            && event.action == "chat"
+            && event.target.is_none()
+            && event.reference.as_deref() == Some(reference.as_str())
+            && (overview.checkpoint.last_delivered_at).is_none_or(|last| event.ts.epoch() >= last)
+    })
 }

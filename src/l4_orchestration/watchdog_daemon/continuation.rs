@@ -188,8 +188,6 @@ impl Cycle<'_> {
                     )?;
                 }
             }
-        } else if !left_staged {
-            self.tell_unknown_continuation(&claimed, on, err)?;
         }
         // A joined overview the helper refused before its paste was never
         // attempted: it stays due, unbooked, and rides the retried
@@ -198,6 +196,11 @@ impl Cycle<'_> {
         if let Some(overview) = overview.filter(|_| !refused_before_paste) {
             let pasted = delivered || left_staged || unproved;
             self.record_overview(on, state, overview, pasted, err)?;
+        }
+        // After the booking: a stop in between leaves the warning to the next
+        // cycle, which reads the claim ([`Self::settle_claimed`]).
+        if !(delivered || refused_before_paste || left_staged) {
+            self.tell_unknown_continuation(&claimed, on, err)?;
         }
         Ok(())
     }
