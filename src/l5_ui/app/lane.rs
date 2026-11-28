@@ -1338,7 +1338,9 @@ mod tests {
     #[test]
     fn a_turn_key_names_the_item_it_was_made_from() {
         let one = said("one");
-        assert_eq!(key(&one), key(&one.clone()));
+        // A re-read builds a fresh item from the same record: equal fields,
+        // equal key.
+        assert_eq!(key(&one), key(&said("one")));
         let at = Item {
             micros: 2,
             ..one.clone()

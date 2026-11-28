@@ -406,14 +406,30 @@ fn bgmark_format_digest() -> String {
     ae::install::sha256_hex(rendered.as_bytes())
 }
 
+/// The baseline is one line, `<version> <digest>`: the rendered formats and the
+/// `FORMAT_VERSION` they were taken at. The first assertion is the rule: the
+/// version moves exactly when the formats move. The second keeps the first
+/// from going vacuous: a bump that leaves the baseline behind is red, as the
+/// 22 -> 23 bump should have been. A digest refreshed WITHOUT a bump stays
+/// green; only the baseline's diff shows that one.
 #[test]
 fn bgmark_format_version_changes_if_and_only_if_rendered_formats_change() {
     let baseline = include_str!("../spec/bgmark-formats-baseline.txt").trim();
-    let changed = bgmark_format_digest() != baseline;
+    let (version, digest) = baseline
+        .split_once(' ')
+        .expect("the baseline is one `<version> <digest>` line");
+    let current = bgmark_format_digest();
+    let now = ae::theme::FORMAT_VERSION;
     assert_eq!(
-        ae::theme::FORMAT_VERSION != "22",
-        changed,
-        "format version must move exactly when a layout or rendered format moves"
+        now == version,
+        current == digest,
+        "FORMAT_VERSION {now} against baseline {version}, digest {current} against {digest}: \
+         the version moves exactly when a layout or rendered format moves"
+    );
+    assert_eq!(
+        now, version,
+        "the bump commit refreshes the baseline: write `{now} {current}` to \
+         tests/spec/bgmark-formats-baseline.txt"
     );
 }
 

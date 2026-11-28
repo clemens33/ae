@@ -6504,8 +6504,6 @@ mod tests {
             );
         }
         assert_eq!(at(&rebooked, &CLEAR, due + 60), Decision::Attempt);
-        // The same journal, folded twice, gives the same verdict.
-        assert_eq!(fold(&rebooked), fold(&rebooked));
     }
 
     #[test]

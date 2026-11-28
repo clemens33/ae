@@ -2733,10 +2733,12 @@ mod tests {
         }
     }
 
-    /// #147: the whole `alert_meaning` mapping as ONE table — one row per
-    /// action the watchdog records plus each retraction — so deleting any arm
-    /// leaves rows holding a verdict the deleted arm used to spell, and the
-    /// suite turns red. The rows keep passing only while every arm exists.
+    /// #147: the whole `alert_meaning` mapping as ONE table — a row for each
+    /// arm, each retraction and the watchdog actions pinned so far — so
+    /// deleting any arm leaves rows holding a verdict the deleted arm used to
+    /// spell, and the suite turns red. The rows keep passing only while every
+    /// arm exists. The table is not exhaustive: some watchdog actions (for
+    /// example `desk-tick` and `target-moved`) have no row yet.
     #[test]
     fn sc_147_every_watchdog_action_carries_its_pinned_alert_meaning() {
         use crate::brief_retry::{DELIVERED_ACTION, GAVE_UP_ACTION, RETRY_ACTION};
@@ -2744,7 +2746,10 @@ mod tests {
             ADVISORY, ADVISORY_DROPPED, CHECKPOINT, CHECKPOINT_CANCELLED, CHECKPOINT_DROPPED,
         };
         use crate::tracked::ABANDONED_ACTION;
-        use crate::watchdog::{DONE_CHALLENGE_ACTION, SWEEP_NUDGE_ACTION, WAIT_CHALLENGE_ACTION};
+        use crate::watchdog::{
+            DONE_CHALLENGE_ACTION, DONE_HELD_ACTION, HOST_SUSPENDED_ACTION, LIMIT_WAKE_ACTION,
+            SWEEP_NUDGE_ACTION, WAIT_CHALLENGE_ACTION, WAIT_HELD_ACTION,
+        };
         // Actions with an owner constant are spelled by that constant, never a
         // second literal copy. The `alert_meaning` arm actions and `recover`
         // have no constant anywhere, and `nudge`, `watchdog-start` and
@@ -2784,6 +2789,10 @@ mod tests {
             (SWEEP_NUDGE_ACTION, Some(DEAD), AlertMeaning::Undefined),
             (DONE_CHALLENGE_ACTION, Some(DEAD), AlertMeaning::Undefined),
             (WAIT_CHALLENGE_ACTION, Some(DEAD), AlertMeaning::Undefined),
+            (DONE_HELD_ACTION, Some(DEAD), AlertMeaning::Undefined),
+            (WAIT_HELD_ACTION, Some(DEAD), AlertMeaning::Undefined),
+            (LIMIT_WAKE_ACTION, Some(DEAD), AlertMeaning::Undefined),
+            (HOST_SUSPENDED_ACTION, Some(DEAD), AlertMeaning::Undefined),
             (ADVISORY, Some(DEAD), AlertMeaning::Undefined),
             (ADVISORY_DROPPED, Some(DEAD), AlertMeaning::Undefined),
             (CHECKPOINT, Some(DEAD), AlertMeaning::Undefined),
@@ -2794,13 +2803,84 @@ mod tests {
             ("watchdog-start", Some(DEAD), AlertMeaning::Undefined),
             ("watchdog-stop", Some(DEAD), AlertMeaning::Undefined),
         ];
+        // The reverse direction: every row names an action that production
+        // source spells as a literal (a constant's value or a bare action)
+        // outside this module. A reader's literal counts as well as a booking
+        // site's, so this proves the name is real, not that it is still
+        // booked. The forward direction stays one-way: no single source lists
+        // every booked action, so a new action without a row is not caught.
+        let booked = booked_source();
         for (action, summary, want) in TABLE {
             assert_eq!(
                 event(action, *summary).alert_meaning(),
                 *want,
                 "{action}: an arm of `alert_meaning` changed under it"
             );
+            assert!(
+                booked.contains(&format!("\"{action}\"")),
+                "{action}: no production source outside events.rs spells it, so the row names \
+                 no action ae books or reads"
+            );
         }
+    }
+
+    /// The production text of every source file outside this module: the
+    /// test-only files (`*_spec.rs`, `*_tests.rs`, `tests.rs`, `*_fixture.rs`)
+    /// are skipped and each other file is cut at its inline `mod tests {`.
+    /// This file is left out whole, because the arms of `alert_meaning` spell
+    /// every action they classify and would vouch for themselves. A miss can
+    /// only make the check greener, never red.
+    fn booked_source() -> String {
+        fn walk(dir: &std::path::Path, text: &mut String) {
+            let mut paths: Vec<PathBuf> = fs::read_dir(dir)
+                .expect("the source tree reads")
+                .map(|entry| entry.expect("a directory entry").path())
+                .collect();
+            paths.sort();
+            for path in paths {
+                let name = path.to_string_lossy();
+                if path.is_dir() {
+                    walk(&path, text);
+                } else if name.ends_with(".rs")
+                    && !["_spec.rs", "_tests.rs", "/tests.rs", "_fixture.rs"]
+                        .iter()
+                        .any(|suffix| name.ends_with(suffix))
+                    && !name.ends_with("l2_model/events.rs")
+                {
+                    let source = fs::read_to_string(&path).expect("a source file reads");
+                    let cut = source
+                        .match_indices("\n#[cfg(test)]\n")
+                        .find(|(at, marker)| {
+                            source[at + marker.len()..]
+                                .lines()
+                                .next()
+                                .is_some_and(|line| line.ends_with("mod tests {"))
+                        })
+                        .map_or(source.len(), |(at, _)| at);
+                    text.push_str(&source[..cut]);
+                }
+            }
+        }
+        let mut text = String::new();
+        walk(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut text,
+        );
+        // Non-vacuity: the walk reached the watchdog's production half, and
+        // neither this module nor an inline test module (`mod tests {` and
+        // `pub(crate) mod tests {`) leaked in.
+        assert!(text.contains("pub const WATCHDOG_ACTOR: &str = \"watchdog\";"));
+        for test in [
+            "fn sc_147_every_watchdog_action_carries_its_pinned_alert_meaning",
+            "fn the_hash_is_stable_over_identical_content_and_moves_on_real_output",
+            "fn a_chat_folds_only_with_a_terminal_both_ways",
+        ] {
+            assert!(
+                !text.contains(test),
+                "{test}: test code leaked into the scan"
+            );
+        }
+        text
     }
 
     #[test]

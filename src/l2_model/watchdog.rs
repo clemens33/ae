@@ -7256,7 +7256,11 @@ tail line
     #[test]
     fn the_hash_is_stable_over_identical_content_and_moves_on_real_output() {
         let pane = "the agent is thinking\n";
-        assert_eq!(quiet_hash(pane), quiet_hash(pane), "deterministic");
+        // Deterministic across processes: FNV-1a 64 of the filtered bytes,
+        // computed by an independent implementation that reproduces the
+        // published vectors ("a" -> 0xaf63dc4c8601ec8c).
+        assert_eq!(quiet_filter(pane), pane, "ordinary content passes whole");
+        assert_eq!(quiet_hash(pane), 0xeb90_b775_4e44_7149, "deterministic");
         assert_eq!(
             quiet_hash(pane),
             quiet_hash("the agent is thinking\n"),
