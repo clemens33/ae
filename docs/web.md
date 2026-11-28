@@ -236,10 +236,11 @@ refusal shows verbatim. Its opening also records `origin` as `web:local`, and th
 With a topic selected, a chip names the tag, and the draft is sent as `#<slug>: <draft>`; the
 chip's **×** sends that one draft without it. While an attempt is open the chip shows the tag that
 attempt carries. The chip, the draft and **Send** sit in one bar with one focus ring, as wide as
-the messages; the draft grows with its lines up to 40% of the window and then scrolls. The chip
-has the draft's font and sits on its first line, and a slug longer than about 24 characters ends
-in an ellipsis. Enter or **Send** sends; Alt+Enter or Shift+Enter starts a new line, and the hint
-says so: inside the bar's bottom edge on a desktop, under the bar on a narrow screen.
+the messages; the draft grows with its lines up to 40% of the window and then scrolls. Enter or
+**Send** sends; Alt+Enter or Shift+Enter starts a new line, and a hint says so. On a desktop the
+chip has the draft's font and sits on its first line, a slug longer than about 24 characters ends
+in an ellipsis, and the hint sits inside the bar's bottom edge; on a narrow screen it sits under
+the bar.
 An Enter that confirms an input method's candidate never sends, a held Enter sends once, and Ctrl
 or Cmd with Enter sends like Enter. Selecting a topic keeps the draft and the focus.
 

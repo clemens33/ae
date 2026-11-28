@@ -149,34 +149,29 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .msg.k-card .bub, .msg.k-needs_you .bub { border-color: var(--need); background: var(--need-soft); }
 .composer { flex: none; border-top: 1px solid var(--line); padding: 10px 18px 6px; background: var(--panel); }
 /* The composer is one bar: the tag chip, the draft and Send inside one border with one focus
-   ring. The draft grows with its lines up to 40% of the window, then scrolls. The chip sits on
-   the draft's first line, Send at its bottom. */
+   ring. The draft grows with its lines up to 40% of the window, then scrolls. */
 .composer .bar {
-  display: flex; align-items: flex-start; gap: 6px; padding: 4px 4px 4px 6px;
+  display: flex; align-items: flex-end; gap: 6px; padding: 4px 4px 4px 6px;
   background: var(--bg); border: 1px solid var(--edge); border-radius: var(--r);
 }
 .composer .bar:focus-within { outline: 2px solid var(--accent); outline-offset: -1px; }
 .composer textarea {
-  flex: 1 1 0; display: block; min-width: 40%; resize: none; field-sizing: content;
+  flex: 1 1 auto; display: block; min-width: 0; resize: none; field-sizing: content;
   min-height: calc(2.9em + 12px); max-height: 40vh; overflow-y: auto; margin: 0;
   font: inherit; color: var(--ink); background: transparent; border: 0; padding: 6px 6px; outline: none;
 }
 .composer textarea[readonly] { color: var(--mute); }
 .composer .keys { margin-top: 3px; margin-bottom: 0; text-align: right; font-size: .76em; }
-/* The chip has the draft's font and is 4 px taller than its first line, on the same centre:
-   the draft's 6 px top padding less the chip's 2 px overhang. */
 .composer .tag-chip {
-  flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 0; max-width: 40%;
-  height: calc(1.45em + 4px); margin-top: 4px; padding-left: 10px;
-  border-radius: 99px; background: var(--accent-soft); white-space: nowrap;
+  flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 0; max-width: 40%; margin-bottom: 3px; padding-left: 10px;
+  border-radius: 99px; background: var(--accent-soft); font-size: .86em; white-space: nowrap;
 }
-/* A slug longer than about 24 characters is cut with an ellipsis, so the remove button stays
-   inside the chip. */
-.composer .tag-name { min-width: 0; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
-.composer .tag-chip button { flex: none; align-self: stretch; min-width: 28px; font-size: 1.2em; line-height: 1; }
+/* A long slug is cut with an ellipsis, so the remove button stays inside the chip. */
+.composer .tag-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.composer .tag-chip button { flex: none; min-width: 32px; min-height: 32px; font-size: 1.3em; line-height: 1; }
 .composer .tag-chip button:disabled { opacity: .45; cursor: default; }
 .composer .send {
-  flex: none; align-self: flex-end; min-height: 36px; padding: 6px 16px; border-radius: calc(var(--r) - 3px);
+  flex: none; min-height: 36px; padding: 6px 16px; border-radius: calc(var(--r) - 3px);
   background: var(--accent); color: var(--panel); font-weight: 600;
 }
 .composer .send:disabled { opacity: .45; cursor: default; }
@@ -279,11 +274,19 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .dlinks { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin: 0; padding-left: 12px; }
 .dlinks .link { min-width: 44px; min-height: 44px; }
 /* On a desktop the bubbles and the composer bar share both edges: the stream and the composer
-   keep the same scroll bar gutter, and the key hint sits inside the bar's bottom edge. */
+   keep the same scroll bar gutters. The chip has the draft's font and sits on its first line
+   (the draft's 6 px top padding less the chip's 2 px overhang), Send sits at the bottom and
+   moves to its own row when the row is too narrow, and the key hint sits inside the bar's
+   bottom edge. A slug longer than about 24 characters is cut. */
 @media (min-width: 760px) {
-  .stream { scrollbar-gutter: stable; }
-  .composer { overflow: hidden; scrollbar-gutter: stable; padding-bottom: 10px; }
-  .composer .bar { padding-bottom: 22px; }
+  .stream { scrollbar-gutter: stable both-edges; }
+  .composer { overflow: hidden; scrollbar-gutter: stable both-edges; padding-bottom: 10px; }
+  .composer .bar { flex-wrap: wrap; align-items: flex-start; padding-bottom: 22px; }
+  .composer textarea { flex: 1 1 0; min-width: 40%; }
+  .composer .tag-chip { flex: none; height: calc(1.45em + 4px); margin: 4px 0 0; font-size: inherit; }
+  .composer .tag-name { max-width: 24ch; }
+  .composer .tag-chip button { align-self: stretch; min-width: 28px; min-height: 0; font-size: 1.2em; }
+  .composer .send { align-self: flex-end; margin-left: auto; }
   .composer .keys { position: relative; margin: -21px 6px 5px; line-height: 16px; }
 }
 @media (max-width: 1099px) {
