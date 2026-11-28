@@ -7,17 +7,34 @@
     status, headers: {"Content-Type": "application/json"}
   });
   const s = window.__s3 = {
-    nonce: 0, posts: [], topics: 0, state: null, stateCount: 0, loss: false,
-    skew: null, holdState: false, cap: null, realReceipt: null, firstClick: null
+    nonce: 0, posts: [], topics: 0, state: null, loss: false,
+    skew: null, holdState: false, cap: null, realReceipt: null, firstClick: null,
+    parser: false, parserRefusal: "fixture captured the parser case", postGate: null
   };
   s.reset = () => {
     s.nonce = 0;
     s.posts = [];
     s.realReceipt = null;
     s.firstClick = null;
+    s.lastStatus = null;
+    s.error = null;
+    s.nonceStatus = null;
+  };
+  s.holdPosts = () => {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    s.postGate = gate;
+    s.releasePosts = () => {
+      if (s.postGate === gate) s.postGate = null;
+      release();
+    };
+  };
+  s.holdNonce = (reject) => {
+    s.rejectNonce = reject;
+    s.nonceGate = new Promise(resolve => { s.releaseNonce = resolve; });
   };
   document.addEventListener("click", event => {
-    if (event.target.closest('button[data-action="answer"], button[data-action="new-topic"]')) {
+    if (event.target.closest('button[data-action="answer"], button[data-action="new-topic"], button[data-action="recommend"], button[data-action="choose"]')) {
       if (s.firstClick === null) s.firstClick = performance.now();
     }
   }, true);
@@ -27,7 +44,6 @@
       const headers = new Headers(init?.headers);
       if (!s.state) headers.delete("If-None-Match");
       const response = await real(url, {...init, headers});
-      s.stateCount += 1;
       if (response.status === 200) s.state = await response.clone().json();
       return response;
     }
@@ -42,10 +58,24 @@
       if (wait && s.skew !== "missing") wait.text = s.skew;
       return reply(response.status, value);
     }
-    if (url === "/api/nonce") s.nonce += 1;
+    if (url === "/api/nonce") {
+      s.nonce += 1;
+      if (s.nonceGate) {
+        await s.nonceGate;
+        s.nonceGate = null;
+        const response = s.rejectNonce === null
+          ? await real(url, init)
+          : reply(s.rejectNonce, {error: "fixture refused the draft id"});
+        s.nonceStatus = response.status;
+        return response;
+      }
+    }
     if (url !== "/api/send") return real(url, init);
 
-    s.posts.push({body: init.body, elapsed: performance.now() - s.firstClick});
+    const post = {body: init.body, elapsed: performance.now() - s.firstClick};
+    s.posts.push(post);
+    if (s.parser) return reply(200, {outcome: "refused", words: s.parserRefusal});
+    if (s.postGate) await s.postGate;
     const lose = s.loss;
     s.loss = false;
     let response = await real(url, init);
@@ -59,6 +89,8 @@
       if (response.status === 200) s.realReceipt = await response.clone().json();
       if (s.realReceipt?.outcome === "sent") return reply(408, {error: "fixture lost the reply"});
     }
+    if (response.status === 409) s.error = (await response.clone().json()).error;
+    post.status = response.status;
     s.lastStatus = response.status;
     if (response.status === 200) {
       const receipt = await response.clone().json();
@@ -100,14 +132,4 @@
     return event.defaultPrevented;
   };
   s.wake = () => document.dispatchEvent(new Event("visibilitychange"));
-  s.hidden = (hidden) => {
-    if (hidden) {
-      Object.defineProperty(document, "hidden", {configurable: true, value: true});
-      Object.defineProperty(document, "visibilityState", {configurable: true, value: "hidden"});
-    } else {
-      delete document.hidden;
-      delete document.visibilityState;
-    }
-    s.wake();
-  };
 })()

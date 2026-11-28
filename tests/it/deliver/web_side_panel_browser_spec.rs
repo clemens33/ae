@@ -135,9 +135,11 @@ const right = document.querySelector('main .panel')?.getBoundingClientRect();
 const bounds = side?.getBoundingClientRect();
 const saw = {sideWidth: bounds?.width, chatWidth: chat?.width, rightWidth: right?.width,
   leftOfChat: bounds?.right <= chat?.left + 1, rightOfChat: chat?.right <= right?.left + 1,
+  tops: [bounds?.top, right?.top],
   sideScrolls: side?.scrollHeight > side?.clientHeight && /auto|scroll/.test(getComputedStyle(side).overflowY),
   page: [document.documentElement.scrollWidth, document.documentElement.scrollHeight], viewport: [innerWidth, innerHeight]};
-return {ok: Math.abs(saw.sideWidth - Number(want)) <= 2 && saw.chatWidth >= 259 && saw.rightWidth > 0 &&
+return {ok: Math.abs(saw.sideWidth - Number(want)) <= 2 && saw.chatWidth >= 259 &&
+  Math.abs(saw.sideWidth - saw.rightWidth) <= 2 && Math.abs(saw.tops[0] - saw.tops[1]) <= 1 &&
   saw.leftOfChat && saw.rightOfChat && saw.sideScrolls && saw.page[0] <= innerWidth && saw.page[1] <= innerHeight, saw};
 ";
 
@@ -449,7 +451,7 @@ fn opened(tab: &mut Tab) -> Checked {
 
 fn layout(tab: &mut Tab) -> Checked {
     const CHECK: &str = "t4-layout";
-    for (width, panel) in [(1440, "260"), (1000, "220"), (760, "220")] {
+    for (width, panel) in [(1440, "346"), (1000, "240"), (760, "240")] {
         let cell = Cell { width, ..WIDE };
         tab.view(cell);
         wait(tab, CHECK, LAYOUT, panel)?;
@@ -914,7 +916,7 @@ fn structure(tab: &mut Tab) -> Checked {
 fn keys(tab: &mut Tab) -> Checked {
     const CHECK: &str = "t5-keys";
     // On a freshly loaded page nothing has the focus, and the first Tab
-    // reaches All: the header before the panel holds no control.
+    // reaches All in the Topics landmark.
     script(tab, CHECK, "window.__aeStale = 1")?;
     tab.call("Page.reload", Value::Obj(Vec::new()));
     wait(tab, CHECK, READY, "")?;

@@ -1,7 +1,5 @@
 //! S3a browser acceptance. One live listener and fake seat deliver both lines.
 
-use std::time::{Duration, Instant};
-
 use ae::json::Value;
 
 use super::{
@@ -17,6 +15,7 @@ const TITLE: &str = "Übergabe | #note";
 const SLUG: &str = "uebergabe-note";
 const TOPIC_LINE: &str = "#uebergabe-note new Übergabe | #note";
 const CASE: &str = "s3a-compose";
+const PARITY: &str = "s3a-parser-parity";
 const INSTALL: &str = include_str!("web_compose_browser_fixture.js");
 
 fn script(tab: &mut Tab, check: &'static str, code: &str) -> Checked {
@@ -140,16 +139,35 @@ fn phone(tab: &mut Tab, cell: Cell) -> Checked {
     Ok(())
 }
 
+fn parity_attempt(tab: &mut Tab, which: &str, action: &str, expected: &str) -> Checked {
+    script(tab, PARITY, "__s3.reset()")?;
+    let press = format!("__s3.press('{which}', '{action}')");
+    script(tab, PARITY, &press)?;
+    if expected.is_empty() {
+        return no_requests(tab, PARITY);
+    }
+    wait(
+        tab,
+        PARITY,
+        &format!(
+            "const p = __s3.posts.map(post => JSON.parse(post.body)); \
+             const saw = {{nonce: __s3.nonce, p, elapsed: __s3.posts[0]?.elapsed, status: __s3.status('{which}')}}; \
+             return {{ok: saw.nonce === 1 && p.length === 1 && p[0].text === want && saw.elapsed < 3000 && \
+             saw.status.includes(__s3.parserRefusal), saw}};"
+        ),
+        expected,
+    )
+}
+
 fn controls_and_parser_parity(tab: &mut Tab) -> Checked {
-    const CHECK: &str = "s3a-parser-parity";
+    script(tab, PARITY, "__s3.parser = true")?;
     edit(tab, "topic", "title", "Übergabe Mac mini")?;
     tab.holds(
-        CHECK,
+        PARITY,
         "const saw = __s3.preview(); return {ok: saw === want, saw};",
         "#uebergabe-mac-mini new Übergabe Mac mini",
     )?;
-    click(tab, CHECK, TOPIC, "edit-slug")?;
-
+    click(tab, PARITY, TOPIC, "edit-slug")?;
     let slugs = [
         "".to_owned(),
         "x".repeat(48),
@@ -166,25 +184,25 @@ fn controls_and_parser_parity(tab: &mut Tab) -> Checked {
     ];
     for slug in slugs {
         edit(tab, "topic", "slug", &slug)?;
-        tab.verdict(
-            CHECK,
-            "await __s3.press('topic', 'new-topic'); const saw = !!__s3.button('topic', 'undo'); \
-             if (saw) await __s3.press('topic', 'undo'); return {ok: saw === (want === 'true'), saw};",
-            if ae::topic::is_slug(&slug) { "true" } else { "false" },
-        ).map_err(|why| Failed::new(CHECK, format!("slug {slug:?}: {}", why.detail)))?;
+        let expected = if ae::topic::is_slug(&slug) {
+            format!("#{slug} new Übergabe Mac mini")
+        } else {
+            String::new()
+        };
+        parity_attempt(tab, "topic", "new-topic", &expected)
+            .map_err(|why| Failed::new(PARITY, format!("slug {slug:?}: {}", why.detail)))?;
     }
 
     // A real Closed row is an occupied slug, even though the desk has no
     // open work for it. Slug parity above uses values absent from the desk.
     edit(tab, "topic", "slug", "s2-closed")?;
-    tab.holds(CHECK,
-        "await __s3.press('topic', 'new-topic'); const saw = !!__s3.button('topic', 'undo');          return {ok: !saw, saw};", "")?;
+    parity_attempt(tab, "topic", "new-topic", "")?;
     edit(tab, "topic", "slug", "s3-parity-only")?;
 
-    for (which, field, action, limit) in [
-        ("desk", "answer", "answer", 120),
-        ("card", "answer", "answer", 120),
-        ("topic", "title", "new-topic", 80),
+    for (which, field, action, limit, prefix) in [
+        ("desk", "answer", "answer", 120, "D67 "),
+        ("card", "answer", "answer", 120, "D67 "),
+        ("topic", "title", "new-topic", 80, "#s3-parity-only new "),
     ] {
         let cases = [
             ("🧭".repeat(limit), true),
@@ -201,19 +219,23 @@ fn controls_and_parser_parity(tab: &mut Tab) -> Checked {
         ];
         for (input, accepted) in cases {
             edit(tab, which, field, &input)?;
-            let shown = input.trim();
-            let expectation = Value::str(shown).render();
-            let body = format!(
-                "const button = __s3.button('{which}', '{action}'); \
-                 const available = '{field}' !== 'answer' || (!!button && button.disabled === !{accepted}); \
-                 await __s3.press('{which}', '{action}'); \
-                 const saw = !!__s3.button('{which}', 'undo'); const status = __s3.status('{which}'); \
-                 if (saw) await __s3.press('{which}', 'undo'); \
-                 const bounded = !saw || status.includes({expectation}); \
-                 return {{ok: available && saw === {accepted} && bounded, saw: {{available, saw, status}}}};"
-            );
-            tab.holds(CHECK, &body, "")
-                .map_err(|why| Failed::new(CHECK, format!("{field} {input:?}: {}", why.detail)))?;
+            if field == "answer" {
+                tab.holds(
+                    PARITY,
+                    &format!(
+                        "const b = __s3.button('{which}', '{action}'); \
+                         return {{ok: !!b && b.disabled === !{accepted}, saw: b?.disabled}};"
+                    ),
+                    "",
+                )?;
+            }
+            let expected = if accepted {
+                format!("{prefix}{}", input.trim())
+            } else {
+                String::new()
+            };
+            parity_attempt(tab, which, action, &expected)
+                .map_err(|why| Failed::new(PARITY, format!("{field} {input:?}: {}", why.detail)))?;
         }
 
         edit(tab, which, field, "original")?;
@@ -233,7 +255,9 @@ fn controls_and_parser_parity(tab: &mut Tab) -> Checked {
             )?;
         }
     }
-    no_requests(tab, CHECK)
+    edit(tab, "topic", "slug", SLUG)?;
+    script(tab, PARITY, "__s3.parser = false; __s3.reset()")?;
+    no_requests(tab, PARITY)
 }
 
 fn no_requests(tab: &mut Tab, check: &'static str) -> Checked {
@@ -243,19 +267,6 @@ fn no_requests(tab: &mut Tab, check: &'static str) -> Checked {
          return {ok: saw.nonce === 0 && saw.posts === 0, saw};",
         "",
     )
-}
-
-fn no_carry_for(tab: &mut Tab, rig: &Rig, check: &'static str, until: Instant) -> Checked {
-    if let Some(remaining) = until.checked_duration_since(Instant::now()) {
-        std::thread::sleep(remaining);
-    }
-    no_requests(tab, check)?;
-    assert_eq!(
-        rig.enter_count(),
-        0,
-        "an undone or cancelled draft reached the seat"
-    );
-    Ok(())
 }
 
 fn both_buttons(tab: &mut Tab, check: &'static str, enabled: bool) -> Checked {
@@ -278,53 +289,6 @@ fn enable_aligned_answers(tab: &mut Tab, check: &'static str) -> Checked {
     edit(tab, "desk", "answer", "1")?;
     edit(tab, "card", "answer", "1")?;
     both_buttons(tab, check, true)
-}
-
-fn undo_and_hide(tab: &mut Tab, rig: &Rig, cell: Cell) -> Checked {
-    const CHECK: &str = "s3a-undo";
-    enable_aligned_answers(tab, CHECK)?;
-    let until = Instant::now() + Duration::from_secs(7);
-    click(tab, CHECK, DESK, "answer")?;
-    both_buttons(tab, CHECK, false)?;
-    click(tab, CHECK, DESK, "undo")?;
-    enable_aligned_answers(tab, CHECK)?;
-    edit(tab, "topic", "title", TITLE)?;
-    if tab
-        .verdict(
-            CHECK,
-            "return {ok: !!__s3.field('topic','slug'), saw: 'manual field'};",
-            "",
-        )
-        .is_ok()
-    {
-        edit(tab, "topic", "slug", SLUG)?;
-    }
-    let topic_until = Instant::now() + Duration::from_secs(7);
-    click(tab, CHECK, TOPIC, "new-topic")?;
-    tab.holds(
-        CHECK,
-        "return {ok: !__s3.chip(want), saw: __s3.status('topic')};",
-        SLUG,
-    )?;
-    click(tab, CHECK, TOPIC, "undo")?;
-    no_carry_for(tab, rig, CHECK, until.max(topic_until))?;
-    ok(CHECK, cell);
-
-    const HIDDEN: &str = "s3a-hidden";
-    edit(tab, "desk", "answer", "1")?;
-    let until = Instant::now() + Duration::from_secs(7);
-    click(tab, HIDDEN, DESK, "answer")?;
-    script(tab, HIDDEN, "__s3.hidden(true)")?;
-    wait(
-        tab,
-        HIDDEN,
-        "const saw = __s3.status('desk'); return {ok: /cancelled/i.test(saw), saw};",
-        "",
-    )?;
-    script(tab, HIDDEN, "__s3.hidden(false)")?;
-    no_carry_for(tab, rig, HIDDEN, until)?;
-    ok(HIDDEN, cell);
-    Ok(())
 }
 
 fn both_literals(tab: &mut Tab, check: &'static str, text: &str) -> Checked {
@@ -397,38 +361,162 @@ fn card_skew(tab: &mut Tab, rig: &Rig, cell: Cell) -> Checked {
     Ok(())
 }
 
-fn cancel_on_board_poll(tab: &mut Tab, rig: &Rig, cell: Cell) -> Checked {
+fn stale_board(tab: &mut Tab, rig: &Rig, cell: Cell) -> Checked {
     const CHECK: &str = "s3a-board-poll";
     edit(tab, "desk", "answer", "1")?;
-    let until = Instant::now() + Duration::from_secs(7);
+    script(tab, CHECK, "__s3.reset(); __s3.holdPosts()")?;
     click(tab, CHECK, DESK, "answer")?;
-    tab.holds(
-        CHECK,
-        "__s3.pollBefore = __s3.stateCount; __s3.wake(); return {ok: true};",
-        "",
-    )?;
     wait(
         tab,
         CHECK,
-        "const saw = __s3.stateCount; return {ok: saw > __s3.pollBefore, saw};",
+        "const saw = __s3.posts; return {ok: saw.length === 1 && saw[0].elapsed < 3000 && __s3.nonce === 1, saw};",
         "",
     )?;
-    tab.holds(
+    both_buttons(tab, CHECK, false)?;
+    publish_board(rig, QUESTION);
+    both_literals(tab, CHECK, QUESTION)?;
+    // The new question renders while the previous proof is still in flight.
+    // Release the original body to the real listener after publishing the new board.
+    script(tab, CHECK, "__s3.releasePosts()")?;
+    wait(
+        tab,
         CHECK,
-        "const saw = __s3.status('desk'); return {ok: !!__s3.button('desk','undo'), saw};",
+        "const saw = {status: __s3.lastStatus, error: __s3.error, posts: __s3.posts.length}; \
+         return {ok: saw.status === 409 && /decision changed/i.test(saw.error) && saw.posts === 1, saw};",
+        "",
+    )?;
+    at_panel(tab, CHECK, "desk")?;
+    wait(
+        tab,
+        CHECK,
+        "const root = __s3.root('desk'); const saw = __s3.status('desk'); \
+         return {ok: !!root && !saw.trim() && \
+         !root.querySelector('[data-action=check]'), saw};",
+        "",
+    )?;
+    assert_eq!(
+        rig.enter_count(),
+        0,
+        "a superseded decision reached the seat"
+    );
+    script(tab, CHECK, "__s3.reset()")?;
+    enable_aligned_answers(tab, CHECK)?;
+    ok(CHECK, cell);
+    Ok(())
+}
+
+fn warning_ownership(tab: &mut Tab, rig: &Rig, cell: Cell) -> Checked {
+    const CHECK: &str = "s3a-warning-ownership";
+    const THIRD: &str = "Third question #smoke #calm";
+    edit(tab, "desk", "answer", "first answer")?;
+    script(
+        tab,
+        CHECK,
+        "__s3.reset(); __s3.holdPosts(); __s3.releaseFirst = __s3.releasePosts",
+    )?;
+    click(tab, CHECK, DESK, "answer")?;
+    wait(
+        tab,
+        CHECK,
+        "const saw = __s3.posts; return {ok: saw.length === 1 && saw[0].elapsed < 3000, saw};",
         "",
     )?;
 
-    publish_board(rig, QUESTION);
+    publish_board(rig, REPLACEMENT);
+    both_literals(tab, CHECK, REPLACEMENT)?;
+    edit(tab, "desk", "answer", "second answer")?;
+    script(tab, CHECK, "__s3.holdPosts()")?;
+    click(tab, CHECK, DESK, "answer")?;
     wait(
         tab,
         CHECK,
-        "const saw = __s3.status('desk'); return {ok: /the decision changed/i.test(saw), saw};",
+        "const saw = __s3.posts; return {ok: saw.length === 2 && __s3.nonce === 2 && saw[0].body !== saw[1].body, saw};",
         "",
     )?;
-    no_carry_for(tab, rig, CHECK, until)?;
-    enable_aligned_answers(tab, CHECK)?;
+
+    publish_board(rig, THIRD);
+    both_literals(tab, CHECK, THIRD)?;
+    at_panel(tab, CHECK, "desk")?;
+    wait(
+        tab,
+        CHECK,
+        "const saw = __s3.status('desk'); return {ok: /may have reached/.test(saw), saw};",
+        "",
+    )?;
+    script(tab, CHECK, "__s3.releaseFirst()")?;
+    wait(
+        tab,
+        CHECK,
+        "const saw = __s3.posts.map(p => p.status); return {ok: saw[0] === 409 && saw[1] === undefined, saw};",
+        "",
+    )?;
+    tab.holds(
+        CHECK,
+        "await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); \
+         const saw = {first: __s3.posts[0].status, warning: __s3.status('desk')}; \
+         return {ok: /may have reached/.test(saw.warning), saw};",
+        "",
+    )?;
+    script(tab, CHECK, "__s3.releasePosts()")?;
+    wait(
+        tab,
+        CHECK,
+        "const saw = {replies: __s3.posts.map(p => p.status), note: __s3.status('desk')}; \
+         return {ok: saw.replies.length === 2 && saw.replies.every(code => code === 409) && !saw.note.trim(), saw};",
+        "",
+    )?;
+    assert_eq!(rig.enter_count(), 0, "a superseded answer reached the seat");
     ok(CHECK, cell);
+    Ok(())
+}
+
+fn late_nonce(tab: &mut Tab, rig: &Rig, cell: Cell, next: &str, refusal: Option<i64>) -> Checked {
+    let check = if refusal.is_some() {
+        "s3a-refused-nonce"
+    } else {
+        "s3a-stale-nonce"
+    };
+    let status = refusal.unwrap_or(200).to_string();
+    let reject = refusal.map_or(Value::Null, Value::Num).render();
+    edit(tab, "desk", "answer", "answer still getting a nonce")?;
+    script(
+        tab,
+        check,
+        &format!("__s3.reset(); __s3.holdNonce({reject})"),
+    )?;
+    click(tab, check, DESK, "answer")?;
+    wait(
+        tab,
+        check,
+        "const saw = __s3.nonce; return {ok: saw === 1 && __s3.posts.length === 0, saw};",
+        "",
+    )?;
+    publish_board(rig, next);
+    both_literals(tab, check, next)?;
+    at_panel(tab, check, "desk")?;
+    script(tab, check, "__s3.releaseNonce()")?;
+    wait(
+        tab,
+        check,
+        "const saw = {status: __s3.nonceStatus, posts: __s3.posts, note: __s3.status('desk')}; \
+         return {ok: saw.status === Number(want) && !saw.posts.length && !saw.note.trim(), saw};",
+        &status,
+    )?;
+    tab.holds(
+        check,
+        "await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); \
+         const saw = {posts: __s3.posts, note: __s3.status('desk')}; \
+         return {ok: !saw.posts.length && !saw.note.trim(), saw};",
+        "",
+    )?;
+    assert_eq!(
+        rig.enter_count(),
+        0,
+        "an answer for superseded text reached the seat"
+    );
+    script(tab, check, "__s3.reset()")?;
+    enable_aligned_answers(tab, check)?;
+    ok(check, cell);
     Ok(())
 }
 
@@ -470,25 +558,22 @@ fn route_moves(tab: &mut Tab, rig: &Rig, cell: Cell) -> Checked {
     const CHECK: &str = "s3a-route";
     edit(tab, "desk", "answer", "1")?;
     edit(tab, "topic", "title", TITLE)?;
-    let until = Instant::now() + Duration::from_secs(7);
-    for (root, action) in [(DESK, "answer"), (TOPIC, "new-topic")] {
-        click(tab, CHECK, root, action)?;
-    }
-    change_route(rig, "seat.worker.0=side-old", "seat.worker.0=side-s3a");
-    both_statuses(tab, CHECK, ["desk", "topic"], "the orchestrator changed")?;
-    no_carry_for(tab, rig, CHECK, until)?;
-
     script(
         tab,
         CHECK,
-        "__s3.reset(); __s3.oldRoute = __s3.state.route.id; __s3.holdState = true;",
+        "__s3.reset(); __s3.oldRoute = __s3.state.route.id; __s3.holdState = true; __s3.holdPosts();",
     )?;
-    edit(tab, "desk", "answer", "1")?;
-    edit(tab, "topic", "title", TITLE)?;
     for (root, action) in [(DESK, "answer"), (TOPIC, "new-topic")] {
         click(tab, CHECK, root, action)?;
     }
-    change_route(rig, "seat.worker.0=side-s3a", "seat.worker.0=side-old");
+    wait(
+        tab,
+        CHECK,
+        "const saw = __s3.posts; return {ok: saw.length === 2 && saw.every(p => p.elapsed < 3000) && __s3.nonce === 2, saw};",
+        "",
+    )?;
+    change_route(rig, "seat.worker.0=side-old", "seat.worker.0=side-s3a");
+    script(tab, CHECK, "__s3.releasePosts()")?;
     both_statuses(tab, CHECK, ["desk", "topic"], "the orchestrator changed")?;
     tab.holds(
         CHECK,
@@ -545,11 +630,16 @@ fn check_again(tab: &mut Tab, rig: &Rig, cell: Cell, decision: bool) -> Checked 
         script(tab, check, "__s3.holdState = true;")?;
     }
     click(tab, check, root, action)?;
-    let body = format!(
-        "const saw = __s3.status('{which}'); return {{ok: \
-         !!__s3.button('{which}', 'undo') && saw.includes(want), saw}};"
-    );
-    tab.holds(check, &body, line)?;
+    wait(
+        tab,
+        check,
+        &format!(
+            "const saw = {{posts: __s3.posts, status: __s3.status('{which}')}}; \
+             return {{ok: saw.posts.length === 1 && saw.posts[0].elapsed < 3000 && \
+             !__s3.button('{which}', 'undo') && JSON.parse(saw.posts[0].body).text === want, saw}};"
+        ),
+        line,
+    )?;
     if decision {
         both_buttons(tab, check, false)?;
     }
@@ -609,7 +699,7 @@ fn check_again(tab: &mut Tab, rig: &Rig, cell: Cell, decision: bool) -> Checked 
         "const proof = !('decide' in body);"
     };
     let body = format!(
-        "const [first, second] = __s3.posts, body = JSON.parse(first?.body || '{{}}');          {proof}          const saw = {{count: __s3.posts.length, nonce: __s3.nonce, elapsed: first?.elapsed, body, proof}};          return {{ok: saw.count === 2 && saw.nonce === 1 && first.body === second?.body &&          first.elapsed >= 4990 && first.elapsed < 7200 && body.text === want && proof && \
+        "const [first, second] = __s3.posts, body = JSON.parse(first?.body || '{{}}');          {proof}          const saw = {{count: __s3.posts.length, nonce: __s3.nonce, elapsed: first?.elapsed, body, proof}};          return {{ok: saw.count === 2 && saw.nonce === 1 && first.body === second?.body &&          first.elapsed < 3000 && body.text === want && proof && \
          !__s3.spent?.includes(body.nonce), saw}};"
     );
     tab.holds(check, &body, line)?;
@@ -787,9 +877,11 @@ pub(super) fn check_s3a(tab: &mut Tab) -> Checked {
         script(tab, CASE, INSTALL)?;
         both_buttons(tab, "s3a-answer-disabled", false)?;
         controls_and_parser_parity(tab)?;
-        undo_and_hide(tab, &rig, wide)?;
         card_skew(tab, &rig, wide)?;
-        cancel_on_board_poll(tab, &rig, wide)?;
+        stale_board(tab, &rig, wide)?;
+        warning_ownership(tab, &rig, wide)?;
+        late_nonce(tab, &rig, wide, REPLACEMENT, None)?;
+        late_nonce(tab, &rig, wide, QUESTION, Some(403))?;
         route_moves(tab, &rig, wide)?;
         check_again(tab, &rig, wide, true)?;
         check_again(tab, &rig, wide, false)?;

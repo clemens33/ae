@@ -408,13 +408,13 @@ fn s3a_nonce_verification_precedes_board_checks_and_binding_is_listener_local() 
 }
 
 #[test]
-fn s3a_docs_name_the_owner_lines_undo_charter_and_cap() {
+fn s3a_docs_name_the_owner_lines_keyboard_charter_and_cap() {
     let docs = include_str!("../../../docs/web.md");
     for expected in [
         "D67 1",
         "#<slug> new <title>",
-        "Undo",
-        "5 s",
+        "There is no second step.",
+        "Alt+Enter",
         "charter",
         "D20",
     ] {

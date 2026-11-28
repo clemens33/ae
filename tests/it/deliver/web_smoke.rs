@@ -44,10 +44,9 @@
 //! `AE_WEB_SMOKE_PLANT=walk` serves `app.mjs` with the walk's Keep sending the
 //! Ask line. That run must fail at `walk-keep (1440x900 dark)`: `just web-smoke
 //! plant-walk` passes only when it fails there and nowhere else.
-//! `AE_WEB_SMOKE_PLANT=undo` serves `app.mjs` with the Undo of a counting owner
-//! line hiding the line but leaving its countdown to send it one second after
-//! its deadline. That run must fail at `s3a-undo (1440x900 dark)`: `just
-//! web-smoke plant-undo` passes only when it fails there and nowhere else.
+//! `AE_WEB_SMOKE_PLANT=pick` serves `app.mjs` without the recommended option's
+//! send. That run must fail at `t1-pick-recommended (1440x900 dark)`: `just
+//! web-smoke plant-pick` passes only when it fails there and nowhere else.
 //! `AE_WEB_SMOKE_PLANT=tab` serves `app.mjs` without the side panel row's
 //! mousedown `preventDefault`. That run must fail at `tab-focus-kept (1440x900 dark)`:
 //! `just web-smoke plant-tab` passes only when it fails there and nowhere else.
@@ -110,11 +109,10 @@ const ROW_PLANTED: &str = "onClick=${() => choose(row.slug)}";
 const WALK_GUARD: &str = "onClick=${() => act(\"keep\")}";
 const WALK_PLANTED: &str = "onClick=${() => act(\"ask\")}";
 
-/// An owner line's Undo as `app.mjs` serves it: the countdown is stopped and the
-/// line is idle. The undo plant serves the same Undo with the countdown left
-/// running, so the line is sent a second after its deadline.
-const UNDO_GUARD: &str = "clearTimeout(r.timer);\n      r.phase = \"idle\";";
-const UNDO_PLANTED: &str = "r.phase = \"idle\";\n      setTimeout(() => {\n        r.phase = \"count\";\n        api.fire(key);\n      }, Math.max(0, r.deadline - Date.now()) + 1000);";
+/// The recommended option sends on its click. The plant keeps the button and
+/// removes its send action.
+const PICK_GUARD: &str = "onClick=${() => answer(choices.recommend)}";
+const PICK_PLANTED: &str = "onClick=${() => null}";
 
 /// A side panel row's focus guard as `app.mjs` serves it, and what the tab plant
 /// serves instead: the same row without its mousedown `preventDefault`.
@@ -129,7 +127,7 @@ const PRELUDE: &str = "const tag = (el) => (el ? el.tagName + (el.className ? '.
      .find((b) => b.querySelector('.ln').textContent.startsWith('#smoke')); const box = () => \
      document.querySelector('.composer textarea');";
 
-const READY: &str = "const chip = document.querySelector('.top .chip'); const rows = \
+const READY: &str = "const chip = document.querySelector('[data-role=standing] [data-role=seat]'); const rows = \
      document.querySelectorAll('button.row').length; const ok = window.__aeStale === undefined \
      && !!chip && chip.textContent.includes(' · proven') && rows >= 2 && !!box() && \
      box().placeholder.startsWith('Message '); return { ok, saw: { stale: window.__aeStale === 1, \
@@ -316,11 +314,11 @@ fn planted() -> Option<&'static str> {
         None => None,
         Some("focus") => Some("focus"),
         Some("walk") => Some("walk"),
-        Some("undo") => Some("undo"),
+        Some("pick") => Some("pick"),
         Some("tab") => Some("tab"),
         Some(other) => {
             panic!(
-                "web-smoke: {PLANT}={other:?}; the planted faults are `focus`, `walk`, `undo` and `tab`"
+                "web-smoke: {PLANT}={other:?}; the planted faults are `focus`, `walk`, `pick` and `tab`"
             )
         }
     }
@@ -581,6 +579,10 @@ fn live_web_smoke() {
         let ran = web_p1_browser_spec::check_p1(&mut tab);
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }
+    if failure.is_none() {
+        let ran = web_p2_browser_spec::check_p2(&mut tab, out.as_deref());
+        failure = later_stage(&mut tab, out.as_deref(), ran);
+    }
     // A checked failure ends Chrome the way a pass does, before it is told:
     // the kill on drop stays for a protocol failure that panicked mid-cell.
     tab.close();
@@ -592,7 +594,7 @@ fn live_web_smoke() {
     println!(
         "web-smoke PASS: 4 cells, sends in the one send cell, then the signed-out stage, the \
          compose cases, the topic tab cases, the tab lifecycle cases, the side panel cases and \
-         the side panel's accessibility and keyboard cases, then desktop polish"
+         the side panel's accessibility and keyboard cases, then both desktop slices"
     );
 }
 
@@ -1018,7 +1020,7 @@ struct Tab {
     problems: Vec<String>,
     /// How many times the plant served its `app.mjs`.
     planted: usize,
-    /// The planted fault, when the run has one: `focus`, `walk`, `undo` or
+    /// The planted fault, when the run has one: `focus`, `walk`, `pick` or
     /// `tab`.
     fault: Option<&'static str>,
 }
@@ -1108,7 +1110,7 @@ impl Tab {
 
     /// The planted fault: `app.mjs` served with its topic row's or side panel
     /// row's focus guard removed, with the walk's Keep sending the Ask line, or with
-    /// an owner line's Undo leaving its countdown running; every other byte and
+    /// the recommended option's send removed; every other byte and
     /// header as the listener sent them.
     fn plant(&mut self, params: &Value) {
         let id = params.get_str("requestId").unwrap_or_default().to_owned();
@@ -1125,7 +1127,7 @@ impl Tab {
         };
         let (guard, planted, what) = match self.fault {
             Some("walk") => (WALK_GUARD, WALK_PLANTED, "walk Keep buttons"),
-            Some("undo") => (UNDO_GUARD, UNDO_PLANTED, "owner line Undo cancels"),
+            Some("pick") => (PICK_GUARD, PICK_PLANTED, "recommended option sends"),
             Some("tab") => (TAB_GUARD, TAB_PLANTED, "side panel row focus guards"),
             _ => (ROW_GUARD, ROW_PLANTED, "topic row focus guards"),
         };
@@ -1163,11 +1165,10 @@ impl Tab {
             ]),
         );
         self.planted += 1;
-        if self.fault == Some("undo") {
+        if self.fault == Some("pick") {
             println!(
-                "web-smoke plant: /assets/app.mjs served without the owner line's stopped \
-                 countdown (Undo hides the line and the countdown still sends it, 1 site); \
-                 s3a-undo must fail"
+                "web-smoke plant: /assets/app.mjs served without the recommended option's \
+                 send (1 site); t1-pick-recommended must fail"
             );
         } else if self.fault == Some("tab") {
             println!(
@@ -1459,3 +1460,6 @@ mod web_side_panel_browser_spec;
 
 #[path = "web_p1_browser_spec.rs"]
 mod web_p1_browser_spec;
+
+#[path = "web_p2_browser_spec.rs"]
+mod web_p2_browser_spec;

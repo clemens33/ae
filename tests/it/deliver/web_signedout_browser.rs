@@ -73,7 +73,7 @@ const DIAGNOSIS: &str = "JSON.stringify({ asked: window.__aeAsked, resources: \
 const AT_LEAST: &str = "const n = window.__aeAsked; return { ok: n >= Number(want), saw: { n } };";
 
 /// Signed in and drawn: the chip proves the seat and no refusal shows.
-const SIGNED_IN: &str = "const chip = document.querySelector('.top .chip'); const p = \
+const SIGNED_IN: &str = "const chip = document.querySelector('[data-role=standing] [data-role=seat]'); const p = \
      document.querySelector('p.problem'); return { ok: !!chip && chip.textContent.includes(' · \
      proven') && !p && location.hash === '', saw: { chip: chip ? chip.textContent : null, \
      problem: p ? p.textContent : null, hash: location.hash } };";

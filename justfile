@@ -5312,8 +5312,8 @@ harness-smoke mode="": _build-host
 # `just web-smoke plant` serves app.mjs without the topic row's focus guard and passes only
 # when the run fails at focus-kept and at no other check; `just web-smoke plant-walk` serves the
 # walk's Keep sending the Ask line and passes only when the run fails at walk-keep;
-# `just web-smoke plant-undo` serves the owner line's Undo with its countdown left running and
-# passes only when the run fails at s3a-undo; `just web-smoke plant-tab` serves app.mjs without
+# `just web-smoke plant-pick` serves the recommended option without its send action and
+# passes only when the run fails at t1-pick-recommended; `just web-smoke plant-tab` serves app.mjs without
 # the topic tab's focus guard and passes only when the run fails at tab-focus-kept.
 # tests/it/gate.rs pins the filter, the gate variable and both run lines byte for byte: change
 # them together.
@@ -5324,9 +5324,9 @@ web-smoke mode="":
         "") plant="" ;;
         plant) plant=focus ;;
         plant-walk) plant=walk ;;
-        plant-undo) plant=undo ;;
+        plant-pick) plant=pick ;;
         plant-tab) plant=tab ;;
-        *) echo "usage: just web-smoke [plant|plant-walk|plant-undo|plant-tab]" >&2; exit 2 ;;
+        *) echo "usage: just web-smoke [plant|plant-walk|plant-pick|plant-tab]" >&2; exit 2 ;;
     esac
     chrome="${AE_WEB_SMOKE_CHROME:-}"
     if [[ -z "$chrome" ]]; then
@@ -5353,12 +5353,12 @@ web-smoke mode="":
     cat "$out/run.log"
     # The plant passes only when the run failed, said the fault was served, and every failure it
     # reports is the one check its fault must break: the focus check of the first cell, or the
-    # walk's Keep check of the one cell that sends, the owner line's undo check of the compose cell,
+    # walk's Keep check of the one cell that sends, the recommended option's send check of the topic tab cases,
     # or the tab focus check of the topic tab cases.
     case "$plant" in
         focus) check='focus-kept (1440x900 light)' ;;
         walk) check='walk-keep (1440x900 dark)' ;;
-        undo) check='s3a-undo (1440x900 dark)' ;;
+        pick) check='t1-pick-recommended (1440x900 dark)' ;;
         tab) check='tab-focus-kept (1440x900 dark)' ;;
     esac
     caught="web-smoke FAILED at $check: "

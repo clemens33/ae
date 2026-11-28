@@ -91,7 +91,7 @@ return {ok: shown && Object.keys(badges).length === Object.keys(expected).length
 ";
 
 const ROLE_ABSENT: &str = r"
-const chip = document.querySelector('.top .chip')?.textContent;
+const chip = document.querySelector('[data-role=standing] [data-role=seat]')?.textContent;
 const rows = document.querySelectorAll('article.msg').length;
 return {ok: chip === 'no orchestrator · absent' && rows === 0, saw: {chip, rows}};
 ";

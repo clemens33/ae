@@ -1,7 +1,5 @@
 //! T1 in the real browser, listener and fake orchestrator seat.
 
-use std::time::Duration;
-
 use ae::json::Value;
 
 use super::{
@@ -20,10 +18,23 @@ const CELL: Cell = Cell {
 };
 const RECORD: &str = r"(() => {
   const send = window.fetch.bind(window);
-  const proof = window.__t1 = {posts: [], nonces: 0, firstClick: 0};
+  const proof = window.__t1 = {posts: [], nonces: 0, firstClick: 0, gate: null};
+  proof.statuses = [];
+  new MutationObserver(() => {
+    const rows = [...document.querySelectorAll('form[data-item=D61] > [data-role=status]')];
+    const state = rows.map(row => row.textContent.trim());
+    if (state.length && JSON.stringify(state) !== JSON.stringify(proof.statuses.at(-1))) {
+      proof.statuses.push(state);
+    }
+  }).observe(document.body, {childList: true, subtree: true, characterData: true});
+  proof.hold = () => {
+    proof.gate = new Promise(resolve => {
+      proof.release = () => { proof.gate = null; resolve(); };
+    });
+  };
   addEventListener('click', event => {
-    if (event.target.closest('form[data-item=D61] [data-action=answer]')) {
-      proof.firstClick = performance.now();
+    if (event.target.closest('form[data-item=D61] :is([data-action=recommend],[data-action=choose],input[data-choice])')) {
+      if (!proof.firstClick) proof.firstClick = performance.now();
     }
   }, true);
   window.fetch = async (url, init) => {
@@ -38,7 +49,13 @@ const RECORD: &str = r"(() => {
     if (url !== '/api/send') return send(url, init);
     const post = {body: JSON.parse(init.body), elapsed: performance.now() - proof.firstClick};
     proof.posts.push(post);
+    if (post.body.decide && proof.gate) await proof.gate;
+    if (post.body.decide && proof.responses?.length) {
+      return new Response(null, {status: proof.responses.shift()});
+    }
     const response = await send(url, init);
+    post.status = response.status;
+    if (response.status === 409) post.error = (await response.clone().json()).error;
     if (response.status === 200) post.receipt = await response.clone().json();
     return response;
   };
@@ -228,9 +245,9 @@ fn tabs_and_filter(tab: &mut Tab, rig: &Rig) -> Checked {
             "t1-choice-grammar",
             &format!(
                 "const form = document.querySelector({selector}); \
-                 const radios = [...(form?.querySelectorAll('input[type=radio][data-choice]') || [])]; \
-                 const recommended = form?.querySelector('[data-recommended] input'); \
-                 const saw = {{n: radios.map(r => r.dataset.choice), rec: recommended?.dataset.choice || '', text: form?.textContent}}; \
+                 const choices = [...(form?.querySelectorAll('button[data-action=choose][data-choice]') || [])]; \
+                 const recommended = form?.querySelector('[data-recommended][data-choice], [data-recommended] [data-choice]'); \
+                 const saw = {{n: choices.map(r => r.dataset.choice), rec: recommended?.dataset.choice || '', text: form?.textContent}}; \
                  return {{ok: saw.n.join(',') === '1,2' && saw.rec === want && \
                  (Boolean(want) || (saw.text.includes('part2) #C') && saw.text.includes('#reserved_extra'))), saw}};"
             ),
@@ -294,8 +311,144 @@ fn reserved(tab: &mut Tab, item: &str) -> Checked {
     )
 }
 
+fn picked(tab: &mut Tab, check: &'static str, expected: &str) -> Checked {
+    wait(
+        tab,
+        check,
+        r"
+const answers = __t1.posts.filter(post => post.body.decide);
+const form = document.querySelector('form[data-item=D61]');
+const status = form?.querySelectorAll(':scope > [data-role=status]') || [];
+const first = answers[0], bind = __t1.state?.desk.decide.find(d => d.item === 'D61')?.bind;
+const saw = {answers, status: [...status].map(node => node.textContent)};
+return {ok: !!first && first.elapsed < 3000 && first.body.text === want &&
+    first.body.decide.item === 'D61' && /^[0-9a-f]{64}$/.test(bind) &&
+    first.body.decide.bind === bind && answers.every(p => p.body.nonce === first.body.nonce &&
+        p.body.text === want && p.body.decide.bind === bind) &&
+    !!form && !form.querySelector('[data-action=answer],[data-action=undo]') &&
+    status.length === 1, saw};
+",
+        expected,
+    )
+}
+
+fn sent(tab: &mut Tab, check: &'static str, expected: &str) -> Checked {
+    tab.until(
+        check,
+        "const saw = __t1.posts; \
+         return {ok: saw.some(p => p.body.text === want && p.receipt?.outcome === 'sent'), saw};",
+        expected,
+        SEND_WAIT,
+    )
+    .map(drop)
+}
+
+fn recommended(tab: &mut Tab, rig: &Rig) -> Checked {
+    const CHECK: &str = "t1-recommended-flow";
+    const PICK: &str = "t1-pick-recommended";
+    script(tab, CHECK, "__t1.hold(); __t1.responses = [503, 202]")?;
+    tab.click_selector(CHECK, &format!("{D61} [data-action=recommend]"))?;
+    wait(
+        tab,
+        PICK,
+        "const saw = __t1.posts; return {ok: saw.some(post => post.body.decide), saw};",
+        "",
+    )?;
+    ok(PICK, CELL);
+    picked(tab, CHECK, "D61 2")?;
+    tab.holds(
+        CHECK,
+        "const form = document.querySelector('form[data-item=D61]'); \
+         const actions = [...form.querySelectorAll('[data-action=recommend],[data-action=choose]')]; \
+         actions.forEach(button => button.click()); const saw = __t1.posts; \
+         return {ok: actions.length === 3 && actions.every(b => b.matches(':disabled')) && \
+         saw.length === 1 && __t1.nonces === 1, saw};",
+        "",
+    )?;
+
+    // Discussion is a plain send independent of the outstanding answer.
+    tab.click_selector(CHECK, &format!("{D61} [data-action=talk]"))?;
+    tab.click_selector(CHECK, &format!("{D61} [data-field=talk]"))?;
+    tab.call(
+        "Input.insertText",
+        Value::obj([("text", Value::str("Please explain"))]),
+    );
+    super::web_p2_browser_spec::enter(tab, 0);
+    sent(tab, CHECK, "#smoke D61: Please explain")?;
+    tab.holds(
+        CHECK,
+        "const talk = __t1.posts.filter(p => !p.body.decide); \
+         return {ok: __t1.nonces === 2 && talk.length >= 1 && talk.every(p => \
+         p.body.text === want && p.body.nonce === talk[0].body.nonce), saw: talk};",
+        "#smoke D61: Please explain",
+    )?;
+    assert_eq!(
+        rig.enter_count(),
+        1,
+        "discussion reached the seat before the answer"
+    );
+    script(tab, CHECK, "__t1.release()")?;
+    sent(tab, CHECK, "D61 2")?;
+    tab.holds(
+        CHECK,
+        r"
+const saw = __t1.statuses;
+const options = __t1.posts.filter(post => post.body.decide).map(post => post.body);
+return {ok: saw.every(row => row.length === 1) && saw.some(row => row[0] === 'busy, retrying') &&
+  saw.some(row => row[0] === 'queued') && options.length >= 3 &&
+  new Set(options.map(body => JSON.stringify(body))).size === 1, saw};
+",
+        "",
+    )?;
+    assert_eq!(
+        rig.enter_count(),
+        2,
+        "one recommended answer and one discussion sent"
+    );
+    ok(CHECK, CELL);
+    Ok(())
+}
+
+fn has_first_choice(tab: &mut Tab, check: &'static str, expected: &str) -> Checked {
+    wait(
+        tab,
+        check,
+        "const first = document.querySelector('form[data-item=D61] [data-choice=\"1\"]'); \
+         const saw = first?.textContent?.trim(); return {ok: !!first && saw === want, saw};",
+        expected,
+    )
+}
+
+fn changed_choice(tab: &mut Tab, rig: &Rig) -> Checked {
+    const CHECK: &str = "t1-choice-changed";
+    aboard(rig, "Go soon");
+    has_first_choice(tab, CHECK, "1) Go soon")?;
+    script(
+        tab,
+        CHECK,
+        "__t1.posts.length = 0; __t1.nonces = 0; __t1.firstClick = 0; __t1.hold()",
+    )?;
+    tab.click_selector(CHECK, &format!(r#"{D61} [data-choice="1"]"#))?;
+    picked(tab, CHECK, "D61 1")?;
+    aboard(rig, "Go later");
+    has_first_choice(tab, CHECK, "1) Go later")?;
+    script(tab, CHECK, "__t1.release()")?;
+    wait(
+        tab,
+        CHECK,
+        "const saw = __t1.posts; return {ok: saw.length === 1 && __t1.nonces === 1 && \
+         saw[0].status === 409 && /decision changed/i.test(saw[0].error), saw};",
+        "",
+    )?;
+    assert_eq!(rig.enter_count(), 2, "a stale choice added no seat input");
+    aboard(rig, "Go");
+    has_first_choice(tab, CHECK, "1) Go")?;
+    ok(CHECK, CELL);
+    Ok(())
+}
+
 fn decision(tab: &mut Tab, rig: &Rig) -> Checked {
-    const CHECK: &str = "t1-choice-and-undo";
+    const CHECK: &str = "t1-choice-send";
     choose(tab, CHECK, "smoke")?;
     reserved(tab, "D63")?;
     wait(
@@ -304,7 +457,7 @@ fn decision(tab: &mut Tab, rig: &Rig) -> Checked {
         "const forms = ['D66','D69'].map(id => document.querySelector('form[data-item=' + id + ']')); \
          const saw = forms.map(f => f?.textContent); \
          return {ok: forms.every(f => f?.querySelector('input[data-field=answer]') && \
-         !f.querySelector('input[type=radio]')), saw};",
+         !f.querySelector('[data-choice]')), saw};",
         "",
     )?;
     let texts = Value::Arr(vec![Value::str(QUESTION), Value::str(OPTION)]).render();
@@ -313,123 +466,48 @@ fn decision(tab: &mut Tab, rig: &Rig) -> Checked {
         CHECK,
         &format!(
             "const form = document.querySelector('{D61}'); const saw = form?.textContent; \
-             const radios = [...(form?.querySelectorAll('input[type=radio][data-choice]') || [])]; \
+             const options = [...(form?.querySelectorAll('button[data-action=choose][data-choice]') || [])]; \
              const [question, option] = {texts}; \
              return {{ok: saw?.includes(question) && saw.includes(option) && \
-             radios.map(r => r.dataset.choice).join(',') === '1,2' && radios[0].name === radios[1].name && \
-             !form.querySelector('[data-t1-hostile], input[type=checkbox], input:checked') && \
-             !!form.querySelector('[data-recommended] input[data-choice=\"2\"]'), saw}};"
+             options.map(r => r.dataset.choice).join(',') === '1,2' && \
+             !form.querySelector('[data-t1-hostile], input[type=checkbox], input:checked, input[type=radio]') && \
+             !!form.querySelector('[data-recommended][data-choice=\"2\"], [data-recommended] [data-choice=\"2\"]'), saw}};"
         ),
         "",
     )?;
-    tab.click_selector(CHECK, &format!("{D61} [data-action=recommend]"))?;
-    wait(
-        tab,
-        CHECK,
-        "const picked = [...document.querySelectorAll('form[data-item=D61] input:checked')].map(n => n.dataset.choice); \
-         const saw = {picked, nonces: __t1.nonces, posts: __t1.posts.length}; \
-         return {ok: picked.join('') === '2' && saw.nonces === 0 && saw.posts === 0, saw};",
-        "",
-    )?;
-    tab.click_selector(CHECK, &format!("{D61} [data-action=answer]"))?;
-    wait(
-        tab,
-        CHECK,
-        "const form = document.querySelector('form[data-item=D61]'); const saw = form?.textContent; \
-         return {ok: !!form.querySelector('[data-action=undo]') && saw.includes('D61 2') && __t1.nonces === 0, saw};",
-        "",
-    )?;
+    recommended(tab, rig)?;
+    changed_choice(tab, rig)?;
 
-    // Discussion is an independent plain send during the answer countdown.
-    tab.click_selector(CHECK, &format!("{D61} [data-action=talk]"))?;
-    tab.click_selector(CHECK, &format!("{D61} [data-field=talk]"))?;
-    tab.call(
-        "Input.insertText",
-        Value::obj([("text", Value::str("Please explain"))]),
-    );
-    tab.click_selector(CHECK, &format!("{D61} [data-action=talk-send]"))?;
-    tab.click_selector(CHECK, &format!("{D61} [data-action=undo]"))?;
-    std::thread::sleep(Duration::from_secs(6));
-    tab.until(
-        CHECK,
-        "const saw = __t1.posts; \
-         return {ok: saw.some(p => p.body.text === want && p.receipt?.outcome === 'sent'), saw};",
-        "#smoke D61: Please explain",
-        SEND_WAIT,
-    )?;
-    tab.holds(
-        CHECK,
-        "const saw = __t1.posts.map(p => p.body); return {ok: __t1.nonces === 1 && saw.length >= 1 && \
-         saw.every(b => b.text === want && !('decide' in b) && b.nonce === saw[0].nonce), saw};",
-        "#smoke D61: Please explain",
-    )?;
-
-    script(tab, CHECK, "__t1.posts.length = 0; __t1.nonces = 0;")?;
-    const CHANGED: &str = "t1-choice-changed";
-    tab.click_selector(CHANGED, &format!("{D61} input[data-choice=\"1\"]"))?;
-    tab.click_selector(CHANGED, &format!("{D61} [data-action=answer]"))?;
-    aboard(rig, "Go later");
-    wait(
+    script(
         tab,
-        CHANGED,
-        "const form = document.querySelector('form[data-item=D61]'); const saw = form?.textContent; \
-         return {ok: saw?.includes('Go later') && /decision changed/i.test(saw) && \
-         !form.querySelector('[data-action=undo]'), saw};",
-        "",
+        CHECK,
+        "__t1.posts.length = 0; __t1.nonces = 0; __t1.firstClick = 0; __t1.hold()",
     )?;
-    std::thread::sleep(Duration::from_secs(6));
-    tab.holds(
-        CHANGED,
-        "const saw = {posts: __t1.posts, nonces: __t1.nonces}; \
-         return {ok: saw.posts.length === 0 && saw.nonces === 0, saw};",
-        "",
-    )?;
-    assert_eq!(rig.enter_count(), 1, "only the discussion reached the seat");
-    aboard(rig, "Go");
-    wait(
-        tab,
-        CHANGED,
-        "const form = document.querySelector('form[data-item=D61]'); const saw = form?.textContent; \
-         return {ok: !!form.querySelector('input[data-choice=\"1\"]:enabled') && !saw.includes('Go later'), saw};",
-        "",
-    )?;
-    ok(CHANGED, CELL);
-
-    tab.click_selector(CHECK, &format!("{D61} input[data-choice=\"1\"]"))?;
-    tab.click_selector(CHECK, &format!("{D61} [data-action=answer]"))?;
+    tab.click_selector(CHECK, &format!(r#"{D61} [data-choice="1"]"#))?;
+    picked(tab, CHECK, "D61 1")?;
     choose(tab, CHECK, "calm")?;
     choose(tab, CHECK, "smoke")?;
-    wait(
-        tab,
-        CHECK,
-        "const saw = document.querySelector('form[data-item=D61] [data-role=status]')?.textContent; \
-         return {ok: saw?.includes('D61 1') && !!document.querySelector('form[data-item=D61] [data-action=undo]'), saw};",
-        "",
-    )?;
-    tab.until(
-        CHECK,
-        "const [first] = __t1.posts; const saw = __t1.posts; \
-         return {ok: !!first && first.elapsed >= 4990 && first.body.text === want && \
-         first.body.decide?.item === 'D61' && /^[0-9a-f]{64}$/.test(first.body.decide?.bind) && \
-         first.body.decide.bind === __t1.state?.desk.decide.find(d => d.item === 'D61')?.bind && \
-         __t1.nonces === 1 && saw.every(p => JSON.stringify(p.body) === JSON.stringify(first.body)) && \
-         saw.some(p => p.receipt?.outcome === 'sent'), saw};",
-        "D61 1",
-        SEND_WAIT,
-    )?;
+    picked(tab, CHECK, "D61 1")?;
+    script(tab, CHECK, "__t1.release()")?;
+    sent(tab, CHECK, "D61 1")?;
     assert_eq!(
         rig.enter_count(),
-        2,
-        "discussion and one selected answer reached the seat"
+        3,
+        "discussion and both selected answers reached the seat"
     );
-    for words in ["#smoke D61: Please explain", "D61 1"] {
+    let actual = rig.submitted();
+    for words in ["#smoke D61: Please explain", "D61 2", "D61 1"] {
         let line = format!(" from human:chat: {words}\n");
-        assert_eq!(
-            rig.submitted().matches(&line).count(),
-            1,
-            "carried {words:?}"
-        );
+        assert_eq!(actual.matches(&line).count(), 1, "carried {words:?}");
     }
+    tab.holds(
+        CHECK,
+        "const form = document.querySelector('form[data-item=D61]'); \
+         const notes = [...form.querySelectorAll(':scope > [data-role=status]')]; \
+         const saw = notes.map(note => note.textContent); \
+         return {ok: __t1.nonces === 1 && notes.length === 1 && /sent|answered/i.test(saw[0]), saw};",
+        "",
+    )?;
     ok(CHECK, CELL);
     Ok(())
 }
