@@ -2239,14 +2239,14 @@ fn press_staged(
         if voiced.get().is_some() {
             return false;
         }
-        // Last of all, so that nothing slow sits between the read and the key.
-        lost.set(
-            proof
-                .as_ref()
-                .zip(proved.as_ref())
-                .and_then(|(proof, proved)| proof.lost(proved)),
-        );
-        lost.get().is_none()
+        // Last of all, so that nothing slow sits between the read and the key;
+        // a dictation that began since is read from that same frame.
+        if let Some((proof, proved)) = proof.as_ref().zip(proved.as_ref()) {
+            let (frame, off) = proof.lost(proved);
+            voiced.set(gate.held_by(frame.as_deref()));
+            lost.set(off);
+        }
+        voiced.get().is_none() && lost.get().is_none()
     };
     let stage = match submit_staged_with(server, pane, (model, gate), may_press) {
         Ok(state) => return Ok(Ok(state)),
@@ -2929,11 +2929,13 @@ impl Proof<'_> {
         }
     }
 
-    /// `None` while the box still shows exactly what was `proved`; otherwise
-    /// what the same capture says of the box.
-    fn lost(&self, proved: &payload::Shown) -> Option<SubmitState> {
+    /// One fresh capture, with `None` while its box still shows exactly what
+    /// was `proved`, and otherwise what that capture says of the box.
+    fn lost(&self, proved: &payload::Shown) -> (Option<String>, Option<SubmitState>) {
         let (capture, shown) = self.read();
-        (shown.as_ref() != Some(proved)).then(|| staged_verdict(capture.as_deref(), self.model))
+        let off = (shown.as_ref() != Some(proved))
+            .then(|| staged_verdict(capture.as_deref(), self.model));
+        (capture, off)
     }
 }
 
@@ -3001,10 +3003,17 @@ pub(crate) fn recover_staged(
         return Ok(Recovery::Lost);
     };
     let gate = VoiceGate::of(&dir, request.pane_slot, tool);
-    if recovery_held(request, tool, gate) || !record() {
+    let held = |frame: Option<&str>| recovery_held(request, tool, gate, frame);
+    let frame = transport::capture_screen(request.server, request.pane, Styling::Escapes);
+    if held(frame.as_deref()) || !record() {
         return Ok(Recovery::Held);
     }
-    if !guard.check_at(Stage::Pasted, err)? || proof.lost(&shown).is_some() {
+    if !guard.check_at(Stage::Pasted, err)? {
+        return Ok(Recovery::Lost);
+    }
+    // The last read: a hold that began since the record is final too.
+    let (frame, off) = proof.lost(&shown);
+    if off.is_some() || held(frame.as_deref()) {
         return Ok(Recovery::Lost);
     }
     if !transport::send_key(request.server, request.pane, Key::Enter) {
@@ -3021,14 +3030,19 @@ pub(crate) fn recover_staged(
     Ok(Recovery::Pressed(seen))
 }
 
-/// Whether a person, a dictation or a running turn holds the recovery's key.
-fn recovery_held(request: &Request<'_>, tool: Option<ToolKind>, gate: VoiceGate) -> bool {
-    let capture = transport::capture_screen(request.server, request.pane, Styling::Escapes);
-    recently_viewed(request.server, request.pane).is_some()
-        || gate.held_by(capture.as_deref()).is_some()
-        || tool.zip(capture.as_deref()).is_none_or(|(tool, frame)| {
+/// Whether a person, or a dictation or running turn `frame` shows, holds the
+/// recovery's key.
+fn recovery_held(
+    request: &Request<'_>,
+    tool: Option<ToolKind>,
+    gate: VoiceGate,
+    frame: Option<&str>,
+) -> bool {
+    gate.held_by(frame).is_some()
+        || tool.zip(frame).is_none_or(|(tool, frame)| {
             crate::harness_state::classify(&printed_rows(frame), tool).is_busy()
         })
+        || recently_viewed(request.server, request.pane).is_some()
 }
 
 /// The tmux buffer this delivery stages in, named per-pane as well as
