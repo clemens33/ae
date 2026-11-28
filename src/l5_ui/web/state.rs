@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use super::chat::{self, Chat};
 use super::choice::{self, Choices};
 use super::clock::Clock;
+use super::fleet;
 use super::topics::{self, Sticky, Wait};
 use crate::console::lane::Seat;
 use crate::console::{Console, Reach};
@@ -32,6 +33,11 @@ const STAGES_MAX: usize = 8;
 pub trait Source: Send + Sync {
     /// The orchestrator and its chat as they are now.
     fn read(&self) -> Read;
+
+    /// A page session polled `/api/state`: an authenticated poll, a 304
+    /// included. A source that reads the fleet keeps reading it while pages
+    /// poll; the default does nothing.
+    fn polled(&self) {}
 }
 
 /// One read of the orchestrator.
@@ -46,6 +52,8 @@ pub struct Read {
     /// What a send would be bound to: present only while the orchestrator is
     /// proven live and its main seat names a launch.
     pub route: Option<RouteFacts>,
+    /// The fleet's counts, `None` when no fresh fleet read holds them.
+    pub fleet: Option<fleet::Count>,
 }
 
 /// The target a page's send is bound to, as one read proved it: the
@@ -357,6 +365,17 @@ pub fn render(read: Arc<Read>, version: &str, read_at: i64, key: &[u8; 32]) -> S
             out.push_str(",\"seat\":");
             label(&mut out, &facts.seat);
             out.push('}');
+        }
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"fleet\":");
+    match read.fleet {
+        Some(count) => {
+            let _ = write!(
+                out,
+                "{{\"agents\":{},\"working\":{},\"needy\":{},\"partial\":{}}}",
+                count.agents, count.working, count.needy, count.partial
+            );
         }
         None => out.push_str("null"),
     }
@@ -888,6 +907,8 @@ pub struct LiveSource {
     followed: Mutex<Option<Followed>>,
     /// What the desk keeps for the listener's life.
     sticky: Mutex<Sticky>,
+    /// The fleet counter, when this source counts the fleet.
+    watch: Option<fleet::Watch>,
 }
 
 struct Followed {
@@ -907,12 +928,27 @@ impl LiveSource {
             global,
             followed: Mutex::new(None),
             sticky: Mutex::new(Sticky::default()),
+            watch: None,
         }
+    }
+
+    /// This source with the fleet counted by `watch`.
+    #[must_use]
+    pub fn counting(mut self, watch: fleet::Watch) -> Self {
+        self.watch = Some(watch);
+        self
     }
 }
 
 impl Source for LiveSource {
+    fn polled(&self) {
+        if let Some(watch) = &self.watch {
+            watch.ask();
+        }
+    }
+
     fn read(&self) -> Read {
+        let fleet = self.watch.as_ref().and_then(fleet::Watch::count);
         let desk = {
             let mut sticky = self.sticky.lock().unwrap_or_else(PoisonError::into_inner);
             topics::collect(&self.root, &mut sticky)
@@ -926,6 +962,7 @@ impl Source for LiveSource {
                 chat: Chat::default(),
                 desk,
                 route,
+                fleet,
             };
         };
         // Any change of name, place or incarnation opens a fresh console; an
@@ -948,6 +985,7 @@ impl Source for LiveSource {
                 chat: Chat::default(),
                 desk,
                 route,
+                fleet,
             };
         };
         Read {
@@ -955,6 +993,7 @@ impl Source for LiveSource {
             chat: kept.chat(&self.global),
             desk,
             route,
+            fleet,
         }
     }
 }

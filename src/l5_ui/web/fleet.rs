@@ -1,0 +1,245 @@
+//! The fleet line of `ae web`: the counts the app's sidebar summary shows
+//! (`Agents N · Working W · Needs you K`), folded by the app's own model from
+//! the same reads, on a thread of its own so no page poll waits for tmux.
+//!
+//! `fold` feeds the app's [`crate::app::fleet::rows`] exactly as the app's
+//! reader does and counts them with `crate::app::fleet::summary`. A [`Watch`]
+//! reads every [`CADENCE`] while a page asked within [`IDLE`], and keeps the
+//! newest count; a count older than [`STALE`] is no count, so a read that
+//! hangs reads as unknown, never as an old number.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant};
+
+use super::clock::Clock;
+use crate::console::needs::Section;
+use crate::console::{self, Panes};
+use crate::digest::Status;
+use crate::inventory::ServerId;
+use crate::listing::World;
+use crate::theme::FleetOrder;
+use crate::time::Timestamp;
+use crate::tmux::PickerSession;
+
+/// How often the fleet is read while a page asks: the app's own refresh.
+pub const CADENCE: Duration = Duration::from_secs(crate::board::follow::POLL_SECS);
+
+/// A count older than this is none: three missed reads.
+pub const STALE: Duration = Duration::from_secs(3 * crate::board::follow::POLL_SECS);
+
+/// How long after a page's last ask the fleet is still read.
+pub const IDLE: Duration = Duration::from_mins(1);
+
+/// How often the watch's thread looks whether a read is due or it is gone.
+const WAKE: Duration = Duration::from_millis(250);
+
+/// The fleet in numbers, as the app's sidebar summary counts it: the live
+/// agents of the running sessions, how many of them work or run background
+/// work, how many sessions need the human; `partial` when a running session's
+/// seats are unknown, so `agents` and `working` are lower bounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Count {
+    /// Live seats of the running sessions.
+    pub agents: usize,
+    /// Of them, the seats that work or run background work.
+    pub working: usize,
+    /// Sessions that need the human.
+    pub needy: usize,
+    /// A running session's seats are unknown.
+    pub partial: bool,
+}
+
+/// The [`Count`] of one fleet read, folded as the app's reader folds it: the
+/// seat facts of every session that is not stopped, the needs of every such
+/// session that asks for attention, read by `needs`, the sidebar rows without
+/// the proved role `holder`, then the sidebar's summary over every row,
+/// stopped ones included.
+#[must_use]
+pub(crate) fn fold(
+    world: &World,
+    dirs: &BTreeMap<String, PathBuf>,
+    picker: Option<&[PickerSession]>,
+    holder: Option<&str>,
+    order: &FleetOrder,
+    now: Timestamp,
+    needs: &mut dyn FnMut(&str, &Path) -> Result<Section, String>,
+) -> Count {
+    let facts = world
+        .sessions
+        .iter()
+        .filter(|entry| entry.status != Status::Stopped)
+        .map(|entry| (entry.name.clone(), crate::app::facts_of(entry, picker, now)))
+        .collect();
+    let sections = world
+        .sessions
+        .iter()
+        .filter(|entry| entry.attention.is_some() && entry.status != Status::Stopped)
+        .filter_map(|entry| {
+            let dir = dirs.get(&entry.name)?;
+            let section = needs(&entry.name, dir).ok()?;
+            Some((entry.name.clone(), section))
+        })
+        .collect();
+    let rows = crate::app::fleet::rows(
+        world,
+        holder,
+        &facts,
+        &BTreeMap::new(),
+        order,
+        &sections,
+        None,
+        now,
+    );
+    let sum = crate::app::fleet::summary(&rows);
+    Count {
+        agents: sum.agents,
+        working: sum.working,
+        needy: sum.needy,
+        partial: sum.unknown,
+    }
+}
+
+/// The fleet under state root `root` counted now, from the reads the app's
+/// reader takes: one fleet read, the seats `server` publishes, the role
+/// census and the human's fleet order; each session's needs from that read's
+/// own records and pane listings. `None` when a source of the fleet read
+/// failed to enumerate (`World::losses`): the fleet itself is not known.
+#[must_use]
+pub fn read(root: &Path, server: Option<&ServerId>) -> Option<Count> {
+    let now = Timestamp::now();
+    let read = crate::fleet_read::world_read(root, &mut crate::session::RecordSnapshot::read);
+    if read.world.losses > 0 {
+        return None;
+    }
+    let records: BTreeMap<&Path, _> = read
+        .snapshot
+        .sessions
+        .iter()
+        .filter_map(|session| session.candidate.durable.as_ref())
+        .map(|durable| (durable.path.as_path(), &durable.snapshot))
+        .collect();
+    let dirs: BTreeMap<String, PathBuf> = read
+        .snapshot
+        .sessions
+        .iter()
+        .filter_map(|session| {
+            let durable = session.candidate.durable.as_ref()?;
+            Some((session.candidate.name.clone(), durable.path.clone()))
+        })
+        .collect();
+    let picker = server.and_then(crate::transport::observe_picker_sessions);
+    // A failed or damaged census proves no holder: nothing is hidden, as in
+    // the app's sidebar.
+    let holder = crate::settings_menu::role_holder(root).ok().flatten();
+    // As the app's reader: tmux is asked again only for a session this read
+    // holds no record of.
+    let mut needs = |name: &str, dir: &Path| {
+        let Some(snapshot) = records.get(dir) else {
+            return console::needs_of(name, dir);
+        };
+        let panes = read
+            .panes
+            .get(dir)
+            .cloned()
+            .map_or(Panes::Observe, Panes::Listed);
+        console::lead_pair_at(dir)
+            .and_then(|lead_pair| console::needs_in(name, dir, snapshot, lead_pair, panes))
+    };
+    Some(fold(
+        &read.world,
+        &dirs,
+        picker.as_deref(),
+        holder.as_deref(),
+        &crate::fleet_order(),
+        now,
+        &mut needs,
+    ))
+}
+
+/// What a watch and its thread share: the newest read's count (`None` for a
+/// failed read) with the moment it finished, and the moment a page last asked.
+#[derive(Default)]
+struct Slot {
+    kept: Option<(Instant, Option<Count>)>,
+    asked: Option<Instant>,
+}
+
+/// A thread that counts the fleet every [`CADENCE`] while a page asked within
+/// [`IDLE`], and keeps the newest count. With no page asking it reads nothing.
+/// The thread holds the slot only weakly and ends within [`WAKE`] after the
+/// watch is dropped.
+pub struct Watch {
+    slot: Arc<Mutex<Slot>>,
+    clock: Arc<dyn Clock>,
+}
+
+impl Watch {
+    /// Start counting with `read`, every moment taken from `clock`.
+    ///
+    /// # Errors
+    ///
+    /// Why the thread could not be started.
+    pub fn start(
+        clock: Arc<dyn Clock>,
+        mut read: impl FnMut() -> Option<Count> + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let slot: Arc<Mutex<Slot>> = Arc::default();
+        let (shared, stamp) = (Arc::downgrade(&slot), Arc::clone(&clock));
+        std::thread::Builder::new()
+            .name("ae-web-fleet".to_owned())
+            .spawn(move || {
+                while let Some(due) = due(&shared, stamp.as_ref()) {
+                    if due {
+                        let count = read();
+                        let Some(held) = shared.upgrade() else {
+                            return;
+                        };
+                        held.lock().unwrap_or_else(PoisonError::into_inner).kept =
+                            Some((stamp.now(), count));
+                    }
+                    std::thread::sleep(WAKE);
+                }
+            })?;
+        Ok(Self { slot, clock })
+    }
+
+    /// A page polled: the fleet is read for [`IDLE`] from now.
+    pub fn ask(&self) {
+        let now = self.clock.now();
+        self.slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .asked = Some(now);
+    }
+
+    /// The newest read's count at once: `None` when no read has finished yet,
+    /// the newest failed, or it is older than [`STALE`].
+    #[must_use]
+    pub fn count(&self) -> Option<Count> {
+        let now = self.clock.now();
+        let kept = self
+            .slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .kept;
+        let (at, count) = kept?;
+        count.filter(|_| now.saturating_duration_since(at) < STALE)
+    }
+}
+
+/// Whether the thread reads now: a page asked within [`IDLE`] and no read
+/// finished within [`CADENCE`]. `None` once the watch is gone.
+fn due(shared: &Weak<Mutex<Slot>>, clock: &dyn Clock) -> Option<bool> {
+    let held = shared.upgrade()?;
+    let slot = held.lock().unwrap_or_else(PoisonError::into_inner);
+    let now = clock.now();
+    let wanted = slot
+        .asked
+        .is_some_and(|at| now.saturating_duration_since(at) < IDLE);
+    let old = slot
+        .kept
+        .is_none_or(|(at, _)| now.saturating_duration_since(at) >= CADENCE);
+    Some(wanted && old)
+}

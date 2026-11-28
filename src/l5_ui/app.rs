@@ -893,7 +893,7 @@ fn proven_pane(
 }
 
 /// What the picker's read says of `entry`'s seats.
-fn facts_of(
+pub(crate) fn facts_of(
     entry: &SessionEntry,
     picker: Option<&[tmux::PickerSession]>,
     now: Timestamp,

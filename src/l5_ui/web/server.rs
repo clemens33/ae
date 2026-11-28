@@ -725,6 +725,9 @@ impl Shared {
 
     /// `GET /api/state`: the shared snapshot, or 304 when the page has it.
     fn state(&self, head: &Head) -> Response {
+        // Before the cache: a poll it answers from the kept snapshot, or with
+        // a 304, is still a page that wants the fleet read.
+        self.source.polled();
         let snapshot = self
             .cache
             .get(&*self.clock, &*self.source, &self.version, &self.key);

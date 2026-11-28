@@ -8,6 +8,7 @@ pub mod chat;
 pub mod choice;
 pub mod claim;
 pub mod clock;
+pub mod fleet;
 pub mod http;
 pub mod nonce;
 pub mod send;
@@ -141,11 +142,24 @@ pub fn run(
     // and a full queue drops the line rather than holding up an answer.
     let (say, said) = mpsc::sync_channel::<Line>(LINES_QUEUED);
     let links = say.clone();
+    let source = LiveSource::new(root.clone(), global);
+    // The app's server: the declared checkout override, or ae's own.
+    let seats_on = crate::doors::launch_target(crate::doors::declared_server(shape).as_ref());
+    let counted = root.clone();
+    let source = match fleet::Watch::start(Arc::new(SystemClock), move || {
+        fleet::read(&counted, seats_on.as_ref())
+    }) {
+        Ok(watch) => source.counting(watch),
+        Err(why) => {
+            writeln!(err, "ae web: cannot count the fleet: {why}")?;
+            source
+        }
+    };
     let running = server::start_with(
         Options {
             port: args.port,
             clock: Arc::new(SystemClock),
-            source: Arc::new(LiveSource::new(root.clone(), global)),
+            source: Arc::new(source),
             probe: Arc::new(NoProbe),
             links: Arc::new(move |line: &str| drop(links.try_send(Line::Out(line.to_owned())))),
             version: crate::shape::VERSION.to_owned(),

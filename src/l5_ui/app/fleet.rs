@@ -539,7 +539,7 @@ pub(crate) fn micros_age(micros: Option<i64>, now: Timestamp) -> Option<i64> {
 /// (`Mark::Working` and `Mark::Background`); `unknown` makes `agents` and `working` lower bounds (a running session
 /// published no seat facts).
 #[derive(Debug, Default)]
-pub(super) struct Summary {
+pub(crate) struct Summary {
     pub agents: usize,
     pub working: usize,
     pub needy: usize,
@@ -547,7 +547,7 @@ pub(super) struct Summary {
 }
 
 /// The fleet's [`Summary`], counted from each row's seat counts, never its mark.
-pub(super) fn summary(fleet: &Fleet) -> Summary {
+pub(crate) fn summary(fleet: &Fleet) -> Summary {
     let mut sum = Summary::default();
     for row in &fleet.rows {
         sum.needy += usize::from(row.needy);
