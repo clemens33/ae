@@ -488,6 +488,10 @@ fn start_listener_with(root: &Path, links: Arc<dyn Fn(&str) + Send + Sync>) -> R
 
 /// The live smoke; see the module docs.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "every browser stage runs in one Chrome session in a fixed order"
+)]
 #[ignore = "live: starts headless Chrome against a real listener; needs AE_WEB_SMOKE=1 and AE_WEB_SMOKE_CHROME (just web-smoke)"]
 fn live_web_smoke() {
     if !gated() {
@@ -594,6 +598,11 @@ fn live_web_smoke() {
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }
     failure = failure.or_else(|| web_pc_browser_spec::check_pc(&mut tab, out.as_deref()));
+    if failure.is_none() {
+        let base = format!("http://{}/", listen.addr());
+        let ran = web_p6_browser_spec::check_p6(&mut tab, &rig.dir, &base, out.as_deref());
+        failure = later_stage(&mut tab, out.as_deref(), ran);
+    }
     // A checked failure ends Chrome the way a pass does, before it is told:
     // the kill on drop stays for a protocol failure that panicked mid-cell.
     tab.close();
@@ -1482,6 +1491,17 @@ mod web_pc_browser_spec;
 
 #[path = "web_p5_links_spec.rs"]
 mod web_p5_links_spec;
+
+#[allow(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "the frozen image-paste script keeps the bytes nav froze; a lint finding is not a reason to edit them"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the frozen image-paste script is one sequence so a step name stays on the failure"
+)]
+#[path = "web_p6_browser_spec.rs"]
+mod web_p6_browser_spec;
 
 #[path = "web_p7_browser_spec.rs"]
 mod web_p7_browser_spec;

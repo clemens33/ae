@@ -34,6 +34,13 @@ use super::support::{PANE_WAIT, SETUP_WAIT, first_pane, is_shell, observe, pane_
 
 mod d54_voice;
 mod web_fleet_spec;
+#[allow(
+    clippy::format_push_string,
+    clippy::manual_assert,
+    clippy::map_unwrap_or,
+    reason = "the frozen image-paste wire spec keeps the bytes nav froze; a lint finding is not a reason to edit them"
+)]
+mod web_paste_spec;
 mod web_send_spec;
 mod web_smoke;
 

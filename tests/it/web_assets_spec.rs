@@ -219,8 +219,10 @@ fn application_network_calls_use_the_api_prefix_and_literal_endpoint_names() {
             .split_once(quote)
             .unwrap_or_else(|| panic!("unterminated API path"));
         assert!(
-            (matches!(path, "session" | "state" | "nonce" | "send")
-                && rest.starts_with([',', ')']))
+            (matches!(
+                path,
+                "session" | "state" | "nonce" | "send" | "paste" | "paste/drop"
+            ) && rest.starts_with([',', ')']))
                 || (path == "topic/" && rest.starts_with('+')),
             "unexpected API path: {path}"
         );
