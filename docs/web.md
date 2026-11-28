@@ -102,7 +102,7 @@ the last group also opens from All, the Revisit line or the strip. A selected to
 when it moves to another group, also into the last one, for example when its last wait ends. Closing
 is the exception (see **Closed topics**). The panel and the card panel on the right have one
 width, 24% of the window between 280 and 360 px (240 px below 1100 px), and the same top edge, so
-the chat sits in the middle. The chat column takes the rest of the window, at every width, and its
+the chat sits in the middle. The chat column takes the rest of the window, and on a desktop its
 messages and the composer bar share both edges. The panel scrolls on its own. A narrow screen (up
 to 759 px) shows one view at a time, chosen at the bottom: **Topics** (the panel), **Chat** or
 **Overview** (with a topic selected, **Topic**). The page opens on Chat, and a row press shows the
@@ -235,12 +235,12 @@ refusal shows verbatim. Its opening also records `origin` as `web:local`, and th
 
 With a topic selected, a chip names the tag, and the draft is sent as `#<slug>: <draft>`; the
 chip's **×** sends that one draft without it. While an attempt is open the chip shows the tag that
-attempt carries. The chip, the draft and **Send** sit in one bar with one focus ring, as wide as
-the messages; the draft grows with its lines up to 40% of the window and then scrolls. Enter or
-**Send** sends; Alt+Enter or Shift+Enter starts a new line, and a hint says so. On a desktop the
-chip has the draft's font and sits on its first line, a slug longer than about 24 characters ends
-in an ellipsis, and the hint sits inside the bar's bottom edge; on a narrow screen it sits under
-the bar.
+attempt carries. The chip, the draft and **Send** sit in one bar with one focus ring; the draft
+grows with its lines up to 40% of the window and then scrolls. Enter or **Send** sends; Alt+Enter
+or Shift+Enter starts a new line, and a hint names Enter and Alt+Enter. On a desktop the bar is as
+wide as the messages, the chip has the draft's font and sits on its first line, a slug longer than
+about 24 characters ends in an ellipsis, and the hint sits inside the bar's bottom edge; on a
+narrow screen the hint sits under the bar.
 An Enter that confirms an input method's candidate never sends, a held Enter sends once, and Ctrl
 or Cmd with Enter sends like Enter. Selecting a topic keeps the draft and the focus.
 
@@ -455,8 +455,14 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   field, and the send controls off without a proven orchestrator. Every cell's console check
   counts a `/favicon.ico` error like any other, and each wide cell checks the page's icon
   (`favicon`).
-- The owner feedback cases follow (`p2-*`): equal side columns with one top edge, the chat in the
-  middle and the capped block centred, no header row, the standing line in view with `ae
+- The layout fit cases follow on a listener of their own (`p7-*`). At 360 and 759 px the three
+  views and the narrow composer stay as they were. At 3176, 1440 and 1920 px dark and 3176 and
+  1440 px light, the three columns fill the window, the owner's and the agent's bubbles share both
+  edges with the composer bar, and a 16-character tag beside a long draft shows whole with its
+  **×** inside the chip. The chip has the draft's font and first-line centre, and the hint sits
+  inside the bar.
+- The owner feedback cases follow (`p2-*`): equal side columns with one top edge that reach the
+  window's edges, the chat in the middle, no header row, the standing line in view with `ae
   <version>`, Enter and the new-line keys in the composer and in every one-line field, one press
   that sends once, and the composer bar with its chip, focus ring and growth.
 - Each cell leaves a screenshot, and the run its log, in `.local/web-smoke/<UTC stamp>/`.

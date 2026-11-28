@@ -579,6 +579,7 @@ fn live_web_smoke() {
         let ran = web_p1_browser_spec::check_p1(&mut tab);
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }
+    failure = failure.or_else(|| web_p7_browser_spec::check_p7(&mut tab, out.as_deref()));
     if failure.is_none() {
         let ran = web_p2_browser_spec::check_p2(&mut tab, out.as_deref());
         failure = later_stage(&mut tab, out.as_deref(), ran);
@@ -595,11 +596,7 @@ fn live_web_smoke() {
     if let Some(words) = failure {
         panic!("{words}");
     }
-    println!(
-        "web-smoke PASS: 4 cells, sends in the one send cell, then the signed-out stage, the \
-         compose cases, the topic tab cases, the tab lifecycle cases, the side panel cases and \
-         the side panel's accessibility and keyboard cases, then both desktop slices and the fleet counts"
-    );
+    println!("web-smoke PASS: signed-out, composer, topics, layout, keyboard and fleet");
 }
 
 /// One stage after the cells, in the wide dark viewport they end in, and its
@@ -1470,3 +1467,6 @@ mod web_p2_browser_spec;
 
 #[path = "web_p3_browser_spec.rs"]
 mod web_p3_browser_spec;
+
+#[path = "web_p7_browser_spec.rs"]
+mod web_p7_browser_spec;

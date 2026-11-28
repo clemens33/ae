@@ -21,12 +21,13 @@ while (outer?.parentElement && outer.parentElement !== main) outer = outer.paren
 const rect = node => node?.getBoundingClientRect()?.toJSON();
 const a = rect(outer), b = rect(main?.querySelector('.chat')), c = rect(main?.querySelector('.panel'));
 const near = (x, y) => Math.abs(x - y) <= 1;
-const saw = {a, b, c, chatWidth: Math.round(b?.width), innerWidth, scrollWidth: document.documentElement.scrollWidth};
+const saw = {a, b, c, innerWidth, scrollWidth: document.documentElement.scrollWidth};
 return {ok: !!a && !!b && !!c && Math.abs(innerWidth - Number(want)) <= 1 &&
     a.width > 0 && b.width > 0 && c.width > 0 && near(a.width, c.width) &&
     near(a.top, c.top) && near(a.top, b.top) && a.right <= b.left + 1 &&
     b.right <= c.left + 1 && near(b.left - a.right, c.left - b.right) &&
     near(b.left + b.right, innerWidth) && near(a.left + c.right, innerWidth) &&
+    near(a.left, 0) && near(c.right, innerWidth) &&
     saw.scrollWidth <= innerWidth, saw};
 ";
 
@@ -52,7 +53,6 @@ fn page(tab: &mut Tab, run: impl FnOnce(&mut Tab, &Rig) -> Checked) -> Checked {
 
 fn layout(tab: &mut Tab, out: Option<&Path>) -> Checked {
     const CHECK: &str = "p2-desktop-layout";
-    let mut wide_chat = 0;
     for width in [1100, 1200, 1440, 1920, 2400] {
         let height = if width == 1200 { 800 } else { WIDE.height };
         let cell = Cell {
@@ -61,34 +61,14 @@ fn layout(tab: &mut Tab, out: Option<&Path>) -> Checked {
             ..WIDE
         };
         tab.view(cell);
-        let seen = tab.until(CHECK, LAYOUT, &width.to_string(), PAGE_WAIT)?;
-        let chat = seen.get("saw").and_then(|value| value.get("chatWidth"));
+        tab.until(CHECK, LAYOUT, &width.to_string(), PAGE_WAIT)?;
         if width == 1200 {
             tab.shot(out, cell, false)
                 .map_err(|why| Failed::new(CHECK, why))?;
         }
-        if width == 1920 {
-            wide_chat = chat.and_then(pixels).unwrap_or_default();
-        }
-        if width == 2400 {
-            let current = chat.and_then(pixels).unwrap_or_default();
-            if !(600..=800).contains(&wide_chat) || wide_chat.abs_diff(current) > 1 {
-                return Err(Failed::new(
-                    CHECK,
-                    format!("chat width grew from {wide_chat} px to {current} px on widening"),
-                ));
-            }
-        }
     }
     ok(CHECK, WIDE);
     Ok(())
-}
-
-fn pixels(value: &Value) -> Option<u64> {
-    match value {
-        Value::Num(n) => u64::try_from(*n).ok(),
-        _ => None,
-    }
 }
 
 fn status(tab: &mut Tab, rig: &Rig) -> Checked {
@@ -453,9 +433,8 @@ const saw = {height: Math.round(a.height), bottom: Math.round(a.bottom),
     border, shared: outline(bar), fieldOutline: outline(input), focused};
 return {ok: [b, s, c].every(enclosed) && bar.contains(input) && bar.contains(send) && bar.contains(chip) &&
     c.left < b.left && s.left >= b.right && s.right >= a.right - 12 &&
-    a.width <= 760 + 1 && Math.abs(a.left + a.right - layout.left - layout.right) <= 2 &&
-    a.width >= Math.min(layout.width - 48, 760) && layout.bottom - a.bottom < 40 &&
-    h.top >= a.bottom - 1 && h.bottom <= layout.bottom && border > 0 &&
+    Math.abs(a.left + a.right - layout.left - layout.right) <= 2 &&
+    layout.bottom - a.bottom < 40 && enclosed(h) && border > 0 &&
     saw.shared === focused && !saw.fieldOutline &&
     (want !== 'focused' || focused), saw};
 ";
