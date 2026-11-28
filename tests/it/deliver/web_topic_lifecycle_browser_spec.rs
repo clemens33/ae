@@ -166,6 +166,15 @@ const saw = {all, gone};
 return {ok: all === 'true' && gone && !!document.querySelector('[data-panel=all]'), saw};
 "#;
 
+const CLOSED_REOPENED: &str = r#"
+const side = document.querySelector('nav[aria-label=Topics]');
+const row = side?.querySelector('button[data-role=side-row][data-slug="' + want + '"]');
+const panel = document.querySelector('[data-panel=topic]');
+const closed = [...(panel?.querySelectorAll('.fld p.raw') || [])].some(p => p.textContent === 'closed');
+const saw = {side: !!side, row: !!row, card: panel?.dataset.slug, closed};
+return {ok: saw.side && !saw.row && saw.card === want && saw.closed, saw};
+"#;
+
 const CAP: &str = r#"
 const panel = document.querySelector('[data-panel=topic][data-slug="' + want + '"]');
 const button = panel?.querySelector('button[data-action=pin]');
@@ -426,7 +435,9 @@ fn pins_and_close(tab: &mut Tab, rig: &Rig) -> Checked {
         "state: closed | close: T2 temporary close",
     );
     wait(tab, CLOSE, LEFT_BAR, "t2-manual")?;
-    open_row(tab, CLOSE, "t2-manual")?;
+    tab.holds(CLOSE, MARK_ROW, "t2-manual")?;
+    tab.click_selector(CLOSE, r#"[data-t2-row="t2-manual"]"#)?;
+    wait(tab, CLOSE, CLOSED_REOPENED, "t2-manual")?;
     select(tab, CLOSE, "t2-99")?;
     memo(
         rig,

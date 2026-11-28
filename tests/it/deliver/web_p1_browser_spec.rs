@@ -231,10 +231,14 @@ const ORDER: &str = r"
 const slug = (node) => node.querySelector('.ln').textContent.match(/^#([a-z0-9-]+)/)?.[1];
 const left = [...document.querySelectorAll('nav[aria-label=Topics] [data-role=side-row]')].map(row => row.dataset.slug);
 const right = [...document.querySelectorAll('[data-panel=all] button.row')].map(slug);
+const closed = 's2-closed';
+const closedCount = right.filter(slug => slug === closed).length;
+const shared = right.filter(slug => slug !== closed);
 const expected = want ? left.filter(slug => slug.includes(want)) : left;
 const ordered = left.indexOf('p1-order-a') < left.indexOf('p1-order-z') && left.includes('p1-order-a');
 const pinned = !!document.querySelector('[data-group=pinned] [data-slug=p1-pin]');
-return {ok: ordered && pinned && expected.length > 1 && JSON.stringify(right) === JSON.stringify(expected), saw: {expected, right, pinned}};
+return {ok: ordered && pinned && !left.includes(closed) && closedCount === (want ? 0 : 1) &&
+  expected.length > 1 && JSON.stringify(shared) === JSON.stringify(expected), saw: {expected, right, pinned, closedCount}};
 ";
 
 fn order(tab: &mut Tab) -> Checked {

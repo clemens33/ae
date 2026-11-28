@@ -340,7 +340,7 @@ fn groups(tab: &mut Tab, rig: &Rig) -> Checked {
       ["needs","Needs you",["s2-a","smoke","t4-bare","t4-choice","t4-priority","t4-waiting"]],
       ["moving","Moving",["calm","t4-moving-pin","t4-order-a","t4-order-z"]],
       ["other","Unreadable",["t4-other","t4-pinned-other"]],
-      ["rest","Quiet, parked, closed",[]]
+      ["rest","Quiet, parked",[]]
     ]"#,
     )?;
     tab.holds(CHECK, ASK_ONLY, "")?;
@@ -350,7 +350,7 @@ fn groups(tab: &mut Tab, rig: &Rig) -> Checked {
         tab,
         CHECK,
         FOLDED,
-        r#"["true","s2-closed s2-m s2-parked s2-z t4-pinned",""]"#,
+        r#"["true","s2-m s2-parked s2-z t4-pinned",""]"#,
     )?;
     tab.click_selector(CHECK, FOLD)?;
     wait(tab, CHECK, FOLDED, r#"["false","",""]"#)?;
@@ -372,7 +372,7 @@ dispatchEvent(new StorageEvent('storage', {key, storageArea: localStorage}));
       ["moving","Moving",["calm","t4-moving-pin","t4-order-a","t4-order-z"]],
       ["pinned","Pinned",["t4-pinned","t4-pinned-other"]],
       ["other","Unreadable",["t4-other"]],
-      ["rest","Quiet, parked, closed",[]]
+      ["rest","Quiet, parked",[]]
     ]"#,
     )?;
     memo(rig, "03", "t4-other", "state: moving");
@@ -384,7 +384,7 @@ dispatchEvent(new StorageEvent('storage', {key, storageArea: localStorage}));
       ["needs","Needs you",["s2-a","smoke","t4-bare","t4-choice","t4-priority","t4-waiting"]],
       ["moving","Moving",["calm","t4-moving-pin","t4-order-a","t4-order-z","t4-other"]],
       ["pinned","Pinned",["t4-pinned","t4-pinned-other"]],
-      ["rest","Quiet, parked, closed",[]]
+      ["rest","Quiet, parked",[]]
     ]"#,
     )?;
     ae::console::close(&rig.dir, &rig.session, Some(ASK))
@@ -397,7 +397,7 @@ dispatchEvent(new StorageEvent('storage', {key, storageArea: localStorage}));
       ["needs","Needs you",["smoke","t4-choice","t4-priority"]],
       ["moving","Moving",["calm","t4-moving-pin","t4-order-a","t4-order-z","t4-other","t4-waiting"]],
       ["pinned","Pinned",["t4-pinned","t4-pinned-other"]],
-      ["rest","Quiet, parked, closed",[]]
+      ["rest","Quiet, parked",[]]
     ]"#,
     )?;
     tab.click_selector(CHECK, FOLD)?;
@@ -405,7 +405,7 @@ dispatchEvent(new StorageEvent('storage', {key, storageArea: localStorage}));
         tab,
         CHECK,
         FOLDED,
-        r#"["true","s2-a s2-closed s2-m s2-parked s2-z",""]"#,
+        r#"["true","s2-a s2-m s2-parked s2-z",""]"#,
     )?;
     tab.click_selector(CHECK, FOLD)?;
     wait(tab, CHECK, FOLDED, r#"["false","",""]"#)?;
@@ -426,7 +426,7 @@ fn opened(tab: &mut Tab) -> Checked {
         tab,
         CHECK,
         FOLDED,
-        r#"["true","s2-a s2-closed s2-m s2-parked s2-z",""]"#,
+        r#"["true","s2-a s2-m s2-parked s2-z",""]"#,
     )?;
     script(tab, CHECK, "window.__aeStale = 1")?;
     tab.call("Page.reload", Value::Obj(Vec::new()));
@@ -437,7 +437,7 @@ fn opened(tab: &mut Tab) -> Checked {
         tab,
         CHECK,
         FOLDED,
-        r#"["true","s2-a s2-closed s2-m s2-parked s2-z",""]"#,
+        r#"["true","s2-a s2-m s2-parked s2-z",""]"#,
     )?;
     tab.click_selector(CHECK, "[data-group=rest] [data-slug=s2-parked]")?;
     wait(tab, CHECK, CARD, "s2-parked")?;
@@ -509,7 +509,7 @@ fn wait_ends(tab: &mut Tab, rig: &Rig) -> Checked {
         tab,
         CONTROL,
         FOLDED,
-        r#"["true","s2-a s2-closed s2-m s2-parked s2-z",""]"#,
+        r#"["true","s2-a s2-m s2-parked s2-z",""]"#,
     )?;
     tab.click_selector(CONTROL, "[data-group=rest] [data-slug=s2-parked]")?;
     wait(tab, CONTROL, CARD, "s2-parked")?;
@@ -744,7 +744,7 @@ return {ok: document.activeElement === box() && saw.value === want, saw};
 /// Groups as the fresh T4 fixture shows them, with each list's name in the
 /// accessibility tree containing the group's label in any case: the headings'
 /// CSS uppercases the label, and Chrome names the list with the shown text.
-const LABELS: [&str; 4] = ["Needs you", "Moving", "Unreadable", "Quiet, parked, closed"];
+const LABELS: [&str; 4] = ["Needs you", "Moving", "Unreadable", "Quiet, parked"];
 
 /// One key, down and up, as a keyboard sends it: `text` makes the key press
 /// that activates a button.
@@ -893,7 +893,7 @@ fn structure(tab: &mut Tab) -> Checked {
     let want = Value::Arr(vec![Value::str(""), Value::str("false"), Value::Num(0)]).render();
     tab.holds(CHECK, &format!("{SHAPE}{BROKEN_SHAPES}"), &want)?;
     tab.click_selector(CHECK, FOLD)?;
-    shape_holds(tab, CHECK, "", "true", 5)?;
+    shape_holds(tab, CHECK, "", "true", 4)?;
     tree(tab, CHECK)?;
     tab.click_selector(CHECK, FOLD)?;
     shape_holds(tab, CHECK, "", "false", 0)?;
@@ -904,7 +904,7 @@ fn structure(tab: &mut Tab) -> Checked {
         CHECK,
         "[data-group=rest] button[data-role=side-row][data-slug=s2-parked]",
     )?;
-    shape_holds(tab, CHECK, "s2-parked", "true", 5)?;
+    shape_holds(tab, CHECK, "s2-parked", "true", 4)?;
     tab.click_selector(CHECK, FOLD)?;
     shape_holds(tab, CHECK, "s2-parked", "false", 1)?;
     tab.click_selector(CHECK, ALL)?;

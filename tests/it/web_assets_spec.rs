@@ -225,6 +225,10 @@ fn application_network_calls_use_the_api_prefix_and_literal_endpoint_names() {
             "unexpected API path: {path}"
         );
     }
+    // A chat link can navigate from its new-tab anchor. Every other URL sink
+    // still goes through the checks below, including any second anchor.
+    let chat_anchor = r#"<ahref=${href}target="_blank"rel="noopenernoreferrer">"#;
+    let app = app.replacen(chat_anchor, "<a>", 1);
     for forbidden in [
         "://",
         r#""//"#,
