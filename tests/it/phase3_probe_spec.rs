@@ -30,6 +30,7 @@ pub(super) fn expected_production_files() -> Vec<String> {
         "src/l4_orchestration/lifecycle/compaction.rs",
         "src/l4_orchestration/lifecycle/end.rs",
         "src/l2_model/meta.rs",
+        "src/l2_model/meta/store.rs",
         "src/l4_orchestration/migrate.rs",
         "src/l5_ui/monitor.rs",
         "src/l3_services/quota.rs",

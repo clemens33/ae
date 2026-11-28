@@ -1,0 +1,1311 @@
+//! The guarded write path of the session meta: every function that locks,
+//! journals or publishes it, and the pure replacement text those writers
+//! compute.
+
+use std::fs;
+use std::io::{self, Write};
+use std::path::Path;
+
+use super::{
+    CLIENT_PREFIX, CONFIG_HOME_BASE_PREFIX, CONFIG_HOME_PREFIX, ContextStamp, ContinuationFate,
+    ContinuationPhase, ContinuationStep, Conversation, Discard, EffortProof, FILE, Fallback,
+    HARNESS_SESSION_PREFIX, HARNESS_SESSION_PRIOR_PREFIX, LAUNCH_ID_PREFIX, LAUNCH_TIME_PREFIX,
+    LAUNCHED_EFFORT_PREFIX, LAUNCHED_MODEL_PREFIX, LAUNCHED_PREFIX, Meta, MetaAgentRole,
+    OBSERVED_EFFORT_PIN_PREFIX, OBSERVED_EFFORT_PREFIX, OBSERVED_MODEL_PIN_PREFIX,
+    OBSERVED_MODEL_PREFIX, ObservedEdit, PROFILE_PREFIX, RESEAT_CONTINUATION, RESEAT_ORIGIN,
+    ROSTER_BIN_PREFIX, ReseatContinuation, RewriteError, SEAT_PREFIX, SERVER_KEY, SERVER_KIND_KEY,
+    SeatMove, ServerSelector, VERSION_PREFIX, VOICE_PREFIX, claims_effort, effort_claims,
+    effort_identity, first_value, is_observed_row_value, meta_agent_role, prior_with, raw_key,
+    raw_lines, read_bytes, reseat_continuation, sole_value,
+};
+
+fn continuation_value(phase: ContinuationPhase, fate: ContinuationFate, launch: &str) -> String {
+    format!("{}:{}:{launch}", phase.word(), fate.word())
+}
+
+/// Apply one transition under the same lock as launch publication. Only the
+/// exact current obligation can change, including when a replacement races it.
+pub(crate) fn advance_reseat_continuation(
+    dir: &Path,
+    expected: &ReseatContinuation,
+    step: ContinuationStep,
+) -> Result<bool, RewriteError> {
+    let (from, to) = match step {
+        ContinuationStep::Claim => (ContinuationPhase::Owed, Some(ContinuationPhase::Claimed)),
+        ContinuationStep::Reopen => (ContinuationPhase::Claimed, Some(ContinuationPhase::Owed)),
+        ContinuationStep::Confirm => (ContinuationPhase::Claimed, None),
+    };
+    let changed = std::cell::Cell::new(false);
+    rewrite_under_lock(dir, |current| {
+        if expected.phase != from
+            || reseat_continuation(current.as_bytes()).as_ref() != Some(expected)
+        {
+            return None;
+        }
+        let value = to.map(|phase| continuation_value(phase, expected.fate, &expected.launch));
+        changed.set(true);
+        Some(rewritten(current, RESEAT_CONTINUATION, value.as_deref()))
+    })?;
+    Ok(changed.get())
+}
+
+fn moved_continuation(text: &str, move_to: &SeatMove<'_>) -> Option<String> {
+    if !move_to.orchestrator_continuation || meta_agent_role(text.as_bytes()) != MetaAgentRole::Role
+    {
+        return None;
+    }
+    let fate = match move_to.conversation {
+        Conversation::Carried { .. } => ContinuationFate::Carried,
+        Conversation::Kept => ContinuationFate::Kept,
+        Conversation::Fresh { .. } => return None,
+    };
+    Some(continuation_value(
+        ContinuationPhase::Owed,
+        fate,
+        move_to.launch_id,
+    ))
+}
+
+/// The seat's rows after that move — PURE, so every one of them is pinnable
+/// without a session on disk.
+///
+/// WRITES the profile, the tool, the conversation the new tool
+/// starts on, its launch token and its capture floor, and appends the OLD
+/// conversation to the predecessor list tagged with the tool that owns it
+/// ([`prior_with`]) — the whole point of the tag, since the successor's tool
+/// reads a different store.
+///
+/// REMOVES as deliberately as it writes: the config home and its implicit base,
+/// which belong to the tool that is LEAVING (`_run` records the new tool's own
+/// at its first start, and a stale row would point the successor's reader at
+/// the predecessor's store); the launch time, which would date a launch that
+/// has not happened; the observed model with its pin, which would read as
+/// drift the moment the new tool answers; and the recorded CLIENT override,
+/// which a launch's `profile@client` put there for a profile this seat no
+/// longer runs. The row is removed rather than emptied, because an empty
+/// override is not the same fact as no override.
+///
+/// A PAIR move ([`SeatMove::pair`]) instead WRITES its client, collapsing any
+/// earlier rows to one, and the replacement names the account it selects in
+/// every arm: a FRESH move writes the pair's `config_home.<slot>` and implicit
+/// base itself; a CARRIED move writes the account it was copied into, which
+/// the caller builds from the same resolved account; a KEPT move leaves the
+/// recorded rows, which the caller's keep proof found equal to it. So the
+/// client is never published without its store.
+#[cfg(test)]
+pub(crate) fn reseated(text: &str, slot: &str, move_to: &SeatMove<'_>) -> String {
+    reseated_from(text, slot, move_to, false)
+}
+
+/// [`reseated`], for a move whose origin is `requested`: the orchestrator's
+/// own queued reseat writes the launch-bound [`RESEAT_ORIGIN`] row beside its
+/// continuation, and every other move of `main` clears it.
+pub(crate) fn reseated_from(
+    text: &str,
+    slot: &str,
+    move_to: &SeatMove<'_>,
+    requested: bool,
+) -> String {
+    let mut rows: Vec<(String, Option<String>)> = vec![
+        (
+            format!("{PROFILE_PREFIX}{slot}"),
+            Some(move_to.profile.to_owned()),
+        ),
+        (
+            format!("{ROSTER_BIN_PREFIX}{slot}"),
+            Some(move_to.binary.to_owned()),
+        ),
+        (format!("{CLIENT_PREFIX}{slot}"), None),
+        (
+            format!("launch_id.{slot}"),
+            Some(move_to.launch_id.to_owned()),
+        ),
+        (format!("{LAUNCH_TIME_PREFIX}{slot}"), None),
+        (format!("{OBSERVED_MODEL_PREFIX}{slot}"), None),
+        (format!("{OBSERVED_MODEL_PIN_PREFIX}{slot}"), None),
+        (format!("{OBSERVED_EFFORT_PREFIX}{slot}"), None),
+        (format!("{OBSERVED_EFFORT_PIN_PREFIX}{slot}"), None),
+        (format!("{LAUNCHED_PREFIX}{slot}"), None),
+        (format!("{LAUNCHED_MODEL_PREFIX}{slot}"), None),
+        (format!("{LAUNCHED_EFFORT_PREFIX}{slot}"), None),
+        // The release belongs to the harness that LEFT; the successor's own
+        // start measures its own.
+        (format!("{VERSION_PREFIX}{slot}"), None),
+    ];
+    if slot == crate::watchdog::MAIN_SLOT {
+        let continuation = moved_continuation(text, move_to);
+        let origin = continuation
+            .as_ref()
+            .filter(|_| requested)
+            .map(|_| format!("requested:{}", move_to.launch_id));
+        rows.push((RESEAT_CONTINUATION.to_owned(), continuation));
+        rows.push((RESEAT_ORIGIN.to_owned(), origin));
+    }
+    match &move_to.conversation {
+        Conversation::Fresh { id, capture_floor } => {
+            let value = |key: &str| crate::lifecycle::meta_value(text.as_bytes(), key);
+            let old_id = value(&format!("{HARNESS_SESSION_PREFIX}{slot}"));
+            let old_binary = value(&format!("{ROSTER_BIN_PREFIX}{slot}"));
+            let parsed = Meta::parse(text);
+            let priors = parsed.harness_session_prior(slot);
+            // A bare successor's store rows go: `_run` records its own at the
+            // first start. A PAIR successor's account is already proven, and it
+            // is published HERE, with the client that selects it.
+            let pair = move_to.pair.as_ref();
+            rows.push((
+                format!("{CONFIG_HOME_PREFIX}{slot}"),
+                pair.map(|pair| pair.config_home.to_owned()),
+            ));
+            rows.push((
+                format!("{CONFIG_HOME_BASE_PREFIX}{slot}"),
+                pair.and_then(|pair| pair.config_home_base.map(str::to_owned)),
+            ));
+            rows.push((
+                format!("{HARNESS_SESSION_PREFIX}{slot}"),
+                Some((*id).to_owned()),
+            ));
+            rows.push((
+                format!("capture_floor.{slot}"),
+                Some(capture_floor.to_string()),
+            ));
+            // A fresh conversation has been handed no context yet: the stamp
+            // of the setup that left is no claim about it. `_run` records its
+            // own at the first start.
+            rows.push((format!("context.{slot}"), None));
+            // A predecessor row is written only when there is a conversation to
+            // keep: a seat whose id never resolved has nothing to hand on, and
+            // `prior_with` refuses an id it cannot judge rather than recording
+            // a guess.
+            if let Some(row) = prior_with(&priors, &old_id, &old_binary) {
+                rows.push((format!("{HARNESS_SESSION_PRIOR_PREFIX}{slot}"), Some(row)));
+            }
+        }
+        // EVERY ROW THE FRESH ARM TOUCHES IS LEFT ALONE HERE, deliberately:
+        // `harness_session.<slot>` because the seat still holds it,
+        // `capture_floor.<slot>` because a retained exact conversation keeps
+        // the floor it was born under, and `harness_session_prior.<slot>`
+        // because nothing was abandoned. The store rows are the only ones that
+        // move, and they move together.
+        Conversation::Carried {
+            config_home,
+            config_home_base,
+        } => {
+            rows.push((
+                format!("{CONFIG_HOME_PREFIX}{slot}"),
+                Some((*config_home).to_owned()),
+            ));
+            rows.push((
+                format!("{CONFIG_HOME_BASE_PREFIX}{slot}"),
+                config_home_base.map(str::to_owned),
+            ));
+        }
+        Conversation::Kept => {}
+    }
+    // A pair's client is written AFTER the removal above, so whatever rows the
+    // seat had collapse to exactly one. Its account is in this same replacement
+    // in every arm: the fresh arm writes it, a carried one names the account it
+    // was copied into, and a kept one stays in the account `keeps` proved is it.
+    if let Some(pair) = move_to.pair.as_ref() {
+        rows.push((
+            format!("{CLIENT_PREFIX}{slot}"),
+            Some(pair.client.to_owned()),
+        ));
+    }
+    let next = rows.iter().fold(text.to_owned(), |document, (key, value)| {
+        rewritten(&document, key, value.as_deref())
+    });
+    // The effort record belongs to the setup that is leaving, carried or not.
+    String::from_utf8_lossy(&without_effort(next.as_bytes(), slot)).into_owned()
+}
+
+/// Publish [`reseated`] as ONE guarded replacement: the seat must still be the
+/// one the caller proved, or nothing is written.
+///
+/// The guard is the shape `record_observed_model` uses. A reseat holds the
+/// session's lifecycle lock across its whole sequence, so this cannot race a
+/// second reseat; what it CAN race is a `retire` plus a re-`spawn` landing a
+/// different seat on the slot, and that successor must not inherit the move.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the guard does not hold, or the lock,
+/// read, write, sync or rename failed.
+#[cfg(test)]
+pub(crate) fn publish_seat_move(
+    dir: &Path,
+    slot: &str,
+    agent: &str,
+    move_to: &SeatMove<'_>,
+) -> Result<(), RewriteError> {
+    publish_seat_move_from(dir, slot, agent, move_to, false)
+}
+
+/// [`publish_seat_move`] for a move whose origin is `requested`
+/// ([`reseated_from`]): one rewrite publishes the launch and its origin.
+pub(crate) fn publish_seat_move_from(
+    dir: &Path,
+    slot: &str,
+    agent: &str,
+    move_to: &SeatMove<'_>,
+    requested: bool,
+) -> Result<(), RewriteError> {
+    rewrite_journaled(
+        dir,
+        |current| seat_move_from(current, slot, agent, move_to, requested),
+        |current| {
+            effort_discard(
+                dir,
+                current,
+                slot,
+                agent,
+                crate::effort_journal::Discarded::Reseat,
+            )
+        },
+    )
+}
+
+/// Journal the end of the seat's effort record before a reseat or a retire drops
+/// it: ONE watchdog `effort-discarded`, ref the record's episode (empty for a
+/// damaged record), summary `why`, decided and appended under the journal lock.
+/// The caller holds the meta lock. A seat without an `effort.<slot>` line reads
+/// no journal. A journal that already ends the record's episode — this path's
+/// own discard or another path's one whose publish failed — is reused, never
+/// written twice; an unterminated tail is terminated first
+/// ([`journal_records`]), so the watchdog reads exactly one ending. `Err` when
+/// the journal could not be read or appended: the caller then publishes
+/// nothing.
+pub(crate) fn effort_discard(
+    dir: &Path,
+    current: &str,
+    slot: &str,
+    agent: &str,
+    why: crate::effort_journal::Discarded,
+) -> io::Result<()> {
+    let bytes = current.as_bytes();
+    if effort_claims(bytes, slot).is_empty() {
+        return Ok(());
+    }
+    let parsed = Meta::parse(current);
+    let episode = parsed.effort(slot).episode();
+    let session = String::from_utf8_lossy(first_value(bytes, "session").unwrap_or_default());
+    let session_id = parsed.session_id().unwrap_or_default();
+    let seat = crate::effort_journal::DiscardSeat {
+        session: &session,
+        session_id,
+        slot,
+        agent,
+    };
+    let line =
+        crate::effort_journal::discard_line(crate::time::Timestamp::now(), &seat, episode, why);
+    let key = crate::events::SessionKey::new(&session, session_id);
+    let appended = crate::store::open(dir).append_event_decided(|journal| {
+        let bytes = match journal {
+            crate::store::SourceRead::Absent => Vec::new(),
+            crate::store::SourceRead::Ready(bytes) => bytes,
+            crate::store::SourceRead::Invalid(why) | crate::store::SourceRead::Unreadable(why) => {
+                return Err(Some(why));
+            }
+        };
+        let (events, settle) = journal_records(&bytes);
+        if crate::effort_journal::ended(&events, key, slot, agent, episode) {
+            // An ending in the unterminated tail becomes a complete record.
+            return if settle {
+                Ok("\n".to_owned())
+            } else {
+                Err(None)
+            };
+        }
+        Ok(format!("{}{line}\n", if settle { "\n" } else { "" }))
+    });
+    match appended {
+        Ok(Ok(()) | Err(None)) => Ok(()),
+        Ok(Err(Some(why))) => Err(io::Error::other(format!(
+            "the journal is unreadable: {why}"
+        ))),
+        Err(why) => Err(io::Error::other(why.to_string())),
+    }
+}
+
+/// The journal's records as the effort reseat judges them: every complete
+/// (LF-terminated) record, as `watchdog_daemon::read_events` frames them, then
+/// the unterminated tail when it parses as a record; and whether the journal
+/// ends without an LF, so the next append must first terminate that tail. A
+/// tail that parses becomes the complete record it claims to be; one that
+/// does not becomes its own damaged line instead of gluing onto the append.
+fn journal_records(bytes: &[u8]) -> (Vec<crate::events::Event>, bool) {
+    let parse = |line: &[u8]| crate::events::Event::parse_line(&String::from_utf8_lossy(line)).ok();
+    let mut events: Vec<crate::events::Event> = crate::event_text::read_lines(bytes)
+        .into_iter()
+        .filter_map(parse)
+        .collect();
+    let complete = bytes
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |at| at + 1);
+    let tail = &bytes[complete..];
+    events.extend(parse(tail));
+    (events, !tail.is_empty())
+}
+
+/// The guarded replacement itself — PURE, so the guard is pinnable without a
+/// session on disk. `None` means WRITE NOTHING: either a different seat holds
+/// the slot now, or the move changes not one byte.
+#[cfg(test)]
+pub(super) fn seat_move_for(
+    current: &str,
+    slot: &str,
+    agent: &str,
+    move_to: &SeatMove<'_>,
+) -> Option<String> {
+    seat_move_from(current, slot, agent, move_to, false)
+}
+
+/// [`seat_move_for`] for a move whose origin is `requested`.
+fn seat_move_from(
+    current: &str,
+    slot: &str,
+    agent: &str,
+    move_to: &SeatMove<'_>,
+    requested: bool,
+) -> Option<String> {
+    let seated = crate::lifecycle::meta_value(current.as_bytes(), &format!("{SEAT_PREFIX}{slot}"));
+    if seated != agent {
+        return None;
+    }
+    let next = reseated_from(current, slot, move_to, requested);
+    (next != current).then_some(next)
+}
+
+/// `text` with `key` set to `value`, or removed when `value` is `None` — the
+/// frozen helpers' awk, byte for byte (measured against it):
+#[must_use]
+pub fn rewritten(text: &str, key: &str, value: Option<&str>) -> String {
+    let mut out = String::new();
+    let mut updated = false;
+    let mut records: Vec<&str> = text.split('\n').collect();
+    // A final empty segment is the terminator of the last record, not a record.
+    if records.last() == Some(&"") {
+        records.pop();
+    }
+    for record in records {
+        let record_key = record.split_once('=').map_or(record, |(k, _)| k);
+        if record_key == key {
+            if let Some(value) = value {
+                out.push_str(key);
+                out.push('=');
+                out.push_str(value);
+                out.push('\n');
+                updated = true;
+            }
+            continue;
+        }
+        out.push_str(record);
+        out.push('\n');
+    }
+    if let Some(value) = value
+        && !updated
+    {
+        out.push_str(key);
+        out.push('=');
+        out.push_str(value);
+        out.push('\n');
+    }
+    out
+}
+
+/// Set (`Some`) or remove (`None`) `key` in the `meta` at `dir`, under
+/// `meta.lock`, by rewriting a temp file and renaming it over, durably: the
+/// temp is synced before the
+/// rename, and the directory is synced after it, because a synced inode
+/// behind an unsynced directory entry is a meta that can revert on a crash
+/// while the event announcing it survives.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when nothing visible changed — the lock not
+/// acquired within the bound, an absent meta on a SET (an unset of an absent
+/// meta is `Ok`),
+/// or any read, write, sync or rename failure. [`RewriteError::Unknown`] when
+/// the rename returned but the directory sync did not.
+pub fn rewrite(dir: &Path, key: &str, value: Option<&str>) -> Result<(), RewriteError> {
+    rewrite_rows(dir, &[(key, value)])
+}
+
+/// Set (`Some`) or clear (`None`) `context.<slot>`, the context version the
+/// start of `launch_id` handed that seat, under the meta lock and only while
+/// that start is still the seat's current one: the slot must still be seated
+/// and `launch_id.<slot>` must still be `launch_id`. An old start can therefore
+/// neither stamp nor clear the seat a later launch replaced. Every claim of the
+/// row is replaced by one, so a repeated row never survives a write, and a row
+/// that already says it is left as it is.
+///
+/// Returns whether the guard held: `false` means nothing was written because
+/// this start no longer owns the slot.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename
+/// failed.
+pub(crate) fn set_context(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    version: Option<u32>,
+) -> Result<bool, RewriteError> {
+    let held = std::cell::Cell::new(false);
+    rewrite_under_lock(dir, |current| {
+        let seated = Meta::parse(current)
+            .roster()
+            .iter()
+            .any(|entry| entry.slot == slot);
+        let recorded = sole_value(current.as_bytes(), &format!("launch_id.{slot}"));
+        if !seated || launch_id.is_empty() || recorded != Some(launch_id.as_bytes()) {
+            return None;
+        }
+        held.set(true);
+        let key = format!("context.{slot}");
+        let parsed = Meta::parse(current).context_stamp(slot);
+        let cleared = rewritten(current, &key, None);
+        match (version, parsed) {
+            (Some(version), ContextStamp::Valid(now)) if now == version => None,
+            (Some(version), _) => Some(rewritten(&cleared, &key, Some(&version.to_string()))),
+            (None, _) => (cleared != current).then_some(cleared),
+        }
+    })?;
+    Ok(held.get())
+}
+
+/// Record what the tool start `launch_id` measured of the harness in `slot`:
+/// `version.<slot>`, replaced whole, or removed when `seen` is `None`
+/// (`version_probe` is off, so a row an earlier start wrote no longer
+/// describes this one). Guarded like [`set_context`]: nothing is written
+/// unless the slot is a roster seat and `launch_id.<slot>` is still
+/// `launch_id`, so an old start can neither stamp nor clear the seat a later
+/// launch replaced. A row that already says it is left as it is.
+///
+/// Returns whether the guard held.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename
+/// failed.
+pub(crate) fn set_version(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    seen: Option<&crate::toolversion::Seen>,
+) -> Result<bool, RewriteError> {
+    let held = std::cell::Cell::new(false);
+    rewrite_under_lock(dir, |current| {
+        let seated = Meta::parse(current)
+            .roster()
+            .iter()
+            .any(|entry| entry.slot == slot);
+        let recorded = sole_value(current.as_bytes(), &format!("launch_id.{slot}"));
+        if !seated || launch_id.is_empty() || recorded != Some(launch_id.as_bytes()) {
+            return None;
+        }
+        held.set(true);
+        let key = format!("{VERSION_PREFIX}{slot}");
+        let cleared = rewritten(current, &key, None);
+        let next = match seen {
+            Some(seen) => rewritten(&cleared, &key, Some(&seen.row())),
+            None => cleared,
+        };
+        (next != current).then_some(next)
+    })?;
+    Ok(held.get())
+}
+
+/// Record that the seat at `slot`, launch `launch_id`, holds charter
+/// `version`: `charter.<slot>` and `charter_launch.<slot>`, with no pending
+/// claim left. Guarded like [`set_context`]: nothing is written unless
+/// `launch_id.<slot>` is still `launch_id`, which the return says.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename
+/// failed.
+pub(crate) fn set_charter(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    version: u32,
+) -> Result<bool, RewriteError> {
+    charter_rewrite(dir, slot, launch_id, |current| {
+        let next = rewritten(
+            current,
+            &format!("charter.{slot}"),
+            Some(&version.to_string()),
+        );
+        let next = rewritten(&next, &format!("charter_launch.{slot}"), Some(launch_id));
+        rewritten(&next, &format!("charter_pending.{slot}"), None)
+    })
+}
+
+/// Claim the one charter update of launch `launch_id` before its first key:
+/// `charter_pending.<slot>`. A watchdog that restarts between the submit and
+/// the stamp finds the claim and never sends the update again. The claim is
+/// granted, under the meta lock, only while `launch_id.<slot>` is still
+/// `launch_id`, no claim of that launch exists, and the launch does not
+/// already hold charter `version`; the return says whether this call took it.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename
+/// failed.
+pub(crate) fn claim_charter(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    version: u32,
+) -> Result<bool, RewriteError> {
+    let claimed = std::cell::Cell::new(false);
+    rewrite_under_lock(dir, |current| {
+        let bytes = current.as_bytes();
+        let row = |key: &str| sole_value(bytes, &format!("{key}.{slot}"));
+        let ours = Some(launch_id.as_bytes());
+        if launch_id.is_empty() || row("launch_id") != ours || row("charter_pending") == ours {
+            return None;
+        }
+        let holds = row("charter_launch") == ours
+            && row("charter")
+                .and_then(|value| std::str::from_utf8(value).ok())
+                .and_then(|value| value.parse::<u32>().ok())
+                .is_some_and(|held| held >= version);
+        if holds {
+            return None;
+        }
+        claimed.set(true);
+        Some(rewritten(
+            current,
+            &format!("charter_pending.{slot}"),
+            Some(launch_id),
+        ))
+    })?;
+    Ok(claimed.get())
+}
+
+/// Drop the claim of launch `launch_id` after a refusal that provably came
+/// before any submit, so a later cycle may try again. Guarded like
+/// [`set_charter`]; a claim of another launch stays.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename
+/// failed.
+pub(crate) fn release_charter(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+) -> Result<bool, RewriteError> {
+    let key = format!("charter_pending.{slot}");
+    charter_rewrite(dir, slot, launch_id, |current| {
+        if sole_value(current.as_bytes(), &key) == Some(launch_id.as_bytes()) {
+            rewritten(current, &key, None)
+        } else {
+            current.to_owned()
+        }
+    })
+}
+
+/// Record (`proved`) or drop the voice proof of launch `launch_id` in `slot`.
+/// Guarded like [`set_charter`]: nothing is written unless `launch_id.<slot>`
+/// is still `launch_id`, which the return says; an unchanged row writes
+/// nothing.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename
+/// failed.
+pub(crate) fn set_voice(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    proved: bool,
+) -> Result<bool, RewriteError> {
+    let key = format!("{VOICE_PREFIX}{slot}");
+    charter_rewrite(dir, slot, launch_id, |current| {
+        rewritten(current, &key, proved.then_some(launch_id))
+    })
+}
+
+/// One guarded charter write: `edit` runs only while `launch_id.<slot>` is
+/// still `launch_id`, and an unchanged text writes nothing.
+fn charter_rewrite(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    edit: impl FnOnce(&str) -> String,
+) -> Result<bool, RewriteError> {
+    let held = std::cell::Cell::new(false);
+    rewrite_under_lock(dir, |current| {
+        let recorded = sole_value(current.as_bytes(), &format!("launch_id.{slot}"));
+        if launch_id.is_empty() || recorded != Some(launch_id.as_bytes()) {
+            return None;
+        }
+        held.set(true);
+        let next = edit(current);
+        (next != current).then_some(next)
+    })?;
+    Ok(held.get())
+}
+
+/// Publish a config-home row and its optional implicit-HOME base in one
+/// replacement. No reader can observe an implicit store without its base.
+pub(crate) fn record_config_home(
+    dir: &Path,
+    slot: &str,
+    value: &str,
+    base: Option<&str>,
+) -> Result<(), RewriteError> {
+    let home_key = format!("{CONFIG_HOME_PREFIX}{slot}");
+    let base_key = format!("{CONFIG_HOME_BASE_PREFIX}{slot}");
+    rewrite_rows(dir, &[(&home_key, Some(value)), (&base_key, base)])
+}
+
+/// Record what a resume FALLBACK decided, as ONE atomic, guarded replacement:
+/// the predecessor list gains the passed-over conversation (when usable) and
+/// `harness_session.<slot>` becomes the fresh conversation's id — the `minted`
+/// id for a launch-id tool, `pending` otherwise. No reader sees the new row
+/// without the predecessor that explains it.
+///
+/// The compare-and-swap guard is the shape `capture::commit_inner` uses, plus
+/// the conversation itself: under the meta lock, the slot must still name
+/// `agent`, still hold `tool`, its `launch_id.<slot>` must still be
+/// `launch_id`, AND `harness_session.<slot>` must still be `read_id` — the
+/// row `_run` composed from. A guard miss means another writer moved the seat
+/// under the compose, so the mint names nothing and the caller launches
+/// unnamed instead.
+///
+/// A capture tool's fallback also republishes `capture_floor.<slot>` with the
+/// fallback moment, in that SAME replacement. Transition-only — an
+/// already-`pending` row keeps its floor — and only where the slot's own
+/// recorded binary says a capture is needed.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the mint is not well-formed, the guard
+/// does not hold, or the lock, read, write, sync or rename failed.
+pub(crate) fn record_fallback_fresh(
+    dir: &Path,
+    slot: &str,
+    agent: &str,
+    tool: crate::tool::ToolKind,
+    launch_id: &str,
+    read_id: &str,
+    minted: Option<&str>,
+) -> Result<(), RewriteError> {
+    let seat = Fallback {
+        slot,
+        agent,
+        tool,
+        launch_id,
+        read_id,
+        minted,
+    };
+    fallback_fresh(dir, &seat, None).0
+}
+
+/// [`record_fallback_fresh`] that also drops the seat's effort record in the
+/// SAME replacement — only when `proof` still holds and `line` was journaled
+/// first. A proof miss or a failed append still publishes the fallback and
+/// keeps the record; a fallback guard miss writes nothing.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "record_fallback_fresh's seven guard facts plus the proof and its record"
+)]
+pub(crate) fn record_fallback_fresh_discarding(
+    dir: &Path,
+    slot: &str,
+    agent: &str,
+    tool: crate::tool::ToolKind,
+    launch_id: &str,
+    read_id: &str,
+    minted: Option<&str>,
+    proof: &EffortProof<'_>,
+    line: &str,
+) -> (Result<(), RewriteError>, Discard) {
+    let seat = Fallback {
+        slot,
+        agent,
+        tool,
+        launch_id,
+        read_id,
+        minted,
+    };
+    fallback_fresh(dir, &seat, Some((proof, line)))
+}
+
+/// The ONE fallback replacement. Without `effort` the [`Discard`] is
+/// meaningless and dropped.
+fn fallback_fresh(
+    dir: &Path,
+    seat: &Fallback<'_>,
+    effort: Option<(&EffortProof<'_>, &str)>,
+) -> (Result<(), RewriteError>, Discard) {
+    let Fallback {
+        slot,
+        agent,
+        tool,
+        launch_id,
+        read_id,
+        minted,
+    } = *seat;
+    let refused = |why: &str| {
+        let why = io::Error::new(io::ErrorKind::InvalidInput, why.to_owned());
+        (Err(RewriteError::NotWritten(why)), Discard::Moved)
+    };
+    if minted.is_some_and(|id| !crate::archive::is_canonical_uuid(id)) {
+        return refused("the fresh conversation id is not well-formed");
+    }
+    let path = crate::store::open(dir).meta_path();
+    let held = crate::store::lock(
+        &crate::store::open(dir).meta_lock(),
+        crate::store::LOCK_WAIT,
+    );
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a door: the meta read, for its guarded rewrite — see clippy.toml"
+    )]
+    let read = held.and_then(|held| Ok((held, fs::read_to_string(&path)?)));
+    let (_held, current) = match read {
+        Ok(read) => read,
+        Err(why) => {
+            let said = Discard::NotJournaled(why.to_string());
+            return (Err(RewriteError::NotWritten(why)), said);
+        }
+    };
+    let parsed = Meta::parse(&current);
+    let Some(entry) = parsed.roster().iter().find(|entry| entry.slot == slot) else {
+        return refused("the slot is no longer seated");
+    };
+    if entry.name != agent
+        || crate::tool::ToolKind::from_binary_name(entry.binary.as_deref().unwrap_or_default())
+            != tool
+    {
+        return refused("the slot moved to another seat");
+    }
+    // The launch arm is commit_inner's rule, including absent == absent: a
+    // seat that predates launch ids still records its fallback.
+    let launch_key = format!("launch_id.{slot}");
+    let first_launch = first_value(current.as_bytes(), &launch_key);
+    let sole_launch = sole_value(current.as_bytes(), &launch_key);
+    if first_launch.is_some() && sole_launch.is_none() {
+        return refused("the seat records two launch ids");
+    }
+    let recorded_launch = sole_launch
+        .map(String::from_utf8_lossy)
+        .map(std::borrow::Cow::into_owned)
+        .unwrap_or_default();
+    if recorded_launch != launch_id {
+        return refused("the seat was re-created after the compose");
+    }
+    let session_key = format!("{HARNESS_SESSION_PREFIX}{slot}");
+    // An absent row reads as the empty string, exactly as `_run` read it.
+    if first_value(current.as_bytes(), &session_key).unwrap_or_default() != read_id.as_bytes() {
+        return refused("the conversation moved under the compose");
+    }
+    // A resume fallback never crosses tools, so the conversation it passes
+    // over belongs to the slot's own recorded binary.
+    let binary = entry.binary.as_deref().unwrap_or_default();
+    let mut next = current.clone();
+    if let Some(list) = prior_with(&parsed.harness_session_prior(slot), read_id, binary) {
+        next = rewritten(
+            &next,
+            &format!("{HARNESS_SESSION_PRIOR_PREFIX}{slot}"),
+            Some(&list),
+        );
+    }
+    let transitioned = read_id.as_bytes() != crate::launch::PENDING.as_bytes();
+    let current_id = minted.unwrap_or(crate::launch::PENDING);
+    next = rewritten(&next, &session_key, Some(current_id));
+    if transitioned
+        && crate::tool::ToolKind::from_binary_name(binary)
+            .adapter()
+            .capture
+            .is_needed()
+    {
+        next = rewritten(
+            &next,
+            &format!("capture_floor.{slot}"),
+            Some(&crate::time::Timestamp::now().epoch().to_string()),
+        );
+    }
+    let mut discard = Discard::Moved;
+    if let Some((proof, line)) = effort {
+        discard = journal_discard(dir, current.as_bytes(), proof, line);
+        if matches!(discard, Discard::Done) {
+            next = String::from_utf8_lossy(&without_effort(next.as_bytes(), slot)).into_owned();
+        }
+    }
+    if next == current {
+        return (Ok(()), discard);
+    }
+    let published = publish_bytes(dir, &path, next.as_bytes());
+    if let (Err(why), Discard::Done) = (&published, &discard) {
+        discard = discard_error(why);
+    }
+    (published, discard)
+}
+
+/// The [`Discard`] a failed publication after a good append is.
+pub(crate) fn discard_error(why: &RewriteError) -> Discard {
+    match why {
+        RewriteError::NotWritten(cause) => Discard::NotPublished(cause.to_string()),
+        RewriteError::Unknown(cause) => Discard::Unsynced(cause.to_string()),
+    }
+}
+
+/// Whether `current` still holds exactly the seat and the rows `proof` read:
+/// one canonical `session_id`, one `seat.<slot>`, one `agent_bin.<slot>` of
+/// that tool, one `launch_id.<slot>`, and the same raw effort lines.
+fn effort_proof_holds(current: &[u8], proof: &EffortProof<'_>) -> bool {
+    let sole = |key: String| sole_value(current, &key);
+    let text = |value: &[u8]| String::from_utf8_lossy(value).into_owned();
+    let session_id =
+        sole("session_id".to_owned()).map(|row| crate::archive::canonical_uuid(&text(row)));
+    let tool = sole(format!("{ROSTER_BIN_PREFIX}{}", proof.slot))
+        .map(|row| crate::tool::ToolKind::from_binary_name(&text(row)));
+    let rows: Vec<&[u8]> = proof.rows.iter().map(Vec::as_slice).collect();
+    !proof.session_id.is_empty()
+        && session_id.as_deref() == Some(proof.session_id)
+        && sole(format!("{SEAT_PREFIX}{}", proof.slot)) == Some(proof.agent.as_bytes())
+        && tool == Some(proof.tool)
+        && sole(format!("{LAUNCH_ID_PREFIX}{}", proof.slot)) == Some(proof.launch_id.as_bytes())
+        && effort_claims(current, proof.slot) == rows
+}
+
+/// `bytes` without any `effort.<slot>` line; every other line byte for byte.
+fn without_effort(bytes: &[u8], slot: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    for line in raw_lines(bytes).filter(|line| !claims_effort(line, slot)) {
+        out.extend_from_slice(line);
+        out.push(b'\n');
+    }
+    out
+}
+
+/// The journal half of a discard, inside the caller's hold of `meta.lock`:
+/// `Done` once `line` is journaled against a `current` that still proves
+/// `proof`; nothing is written otherwise.
+fn journal_discard(dir: &Path, current: &[u8], proof: &EffortProof<'_>, line: &str) -> Discard {
+    if !effort_proof_holds(current, proof) {
+        return Discard::Moved;
+    }
+    match crate::store::open(dir).append_event(&format!("{line}\n")) {
+        Ok(()) => Discard::Done,
+        Err(why) => Discard::NotJournaled(why.to_string()),
+    }
+}
+
+/// Drop the seat's effort record as ONE owned write, under ONE hold of
+/// `meta.lock`: prove `proof` still holds, journal `line`, then publish the
+/// meta without the seat's raw effort lines. Nothing is published unless the
+/// journal took the record first, and a stale proof writes nothing at all.
+pub(crate) fn discard_effort(dir: &Path, proof: &EffortProof<'_>, line: &str) -> Discard {
+    let _held = match lock(dir) {
+        Ok(held) => held,
+        Err(why) => return Discard::NotJournaled(why.to_string()),
+    };
+    let current = match read_bytes(dir) {
+        Ok(current) => current,
+        Err(why) => return Discard::NotJournaled(why.to_string()),
+    };
+    let journaled = journal_discard(dir, &current, proof, line);
+    if !matches!(journaled, Discard::Done) {
+        return journaled;
+    }
+    let next = without_effort(&current, proof.slot);
+    if next == current {
+        return Discard::Done;
+    }
+    match publish_bytes(dir, &crate::store::open(dir).meta_path(), &next) {
+        Ok(()) => Discard::Done,
+        Err(why) => discard_error(&why),
+    }
+}
+
+/// Replace the seat's effort record with `row`, or drop it on `None`, in ONE
+/// write under `meta.lock` while `proof` and the `identity` rows hold. The leg
+/// journals after it.
+pub(crate) fn publish_effort(
+    dir: &Path,
+    proof: &EffortProof<'_>,
+    identity: &[Vec<u8>],
+    row: Option<&str>,
+) -> bool {
+    let Ok(_held) = lock(dir) else {
+        return false;
+    };
+    let Ok(current) = read_bytes(dir) else {
+        return false;
+    };
+    if !effort_proof_holds(&current, proof) || effort_identity(&current, proof.slot) != identity {
+        return false;
+    }
+    let mut next = without_effort(&current, proof.slot);
+    if let Some(row) = row {
+        next.extend_from_slice(
+            format!("{}{}={row}\n", crate::effort::META_PREFIX, proof.slot).as_bytes(),
+        );
+    }
+    publish_bytes(dir, &crate::store::open(dir).meta_path(), &next).is_ok()
+}
+
+/// The ONE locked read-modify-write the row writers share: take `meta.lock`,
+/// read the document, hand it to `transform`, and publish what it returns.
+/// `None` means nothing to write; an ABSENT meta is handed over as an empty
+/// document and a write refused with the read's own `NotFound`.
+fn rewrite_under_lock(
+    dir: &Path,
+    transform: impl FnOnce(&str) -> Option<String>,
+) -> Result<(), RewriteError> {
+    rewrite_journaled(dir, transform, |_| Ok(()))
+}
+
+/// [`rewrite_under_lock`] that runs `journal` over the current meta after
+/// `transform` decided a change and before the publish, under the same hold:
+/// a `journal` failure publishes nothing.
+fn rewrite_journaled(
+    dir: &Path,
+    transform: impl FnOnce(&str) -> Option<String>,
+    journal: impl FnOnce(&str) -> io::Result<()>,
+) -> Result<(), RewriteError> {
+    let path = crate::store::open(dir).meta_path();
+    let _held = crate::store::lock(
+        &crate::store::open(dir).meta_lock(),
+        crate::store::LOCK_WAIT,
+    )
+    .map_err(RewriteError::NotWritten)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a door: the meta read, for its locked rewrite — see clippy.toml"
+    )]
+    let read = fs::read_to_string(&path);
+    let (current, absent) = match read {
+        Ok(text) => (text, None),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => (String::new(), Some(why)),
+        Err(why) => return Err(RewriteError::NotWritten(why)),
+    };
+    let Some(next) = transform(&current) else {
+        return Ok(());
+    };
+    if let Some(why) = absent {
+        return Err(RewriteError::NotWritten(why));
+    }
+    journal(&current).map_err(RewriteError::NotWritten)?;
+    publish_bytes(dir, &path, next.as_bytes())
+}
+
+fn rewrite_rows(dir: &Path, rows: &[(&str, Option<&str>)]) -> Result<(), RewriteError> {
+    rewrite_under_lock(dir, |current| {
+        let mut next = current.to_owned();
+        for (key, value) in rows {
+            next = rewritten(&next, key, *value);
+        }
+        (next != current).then_some(next)
+    })
+}
+
+/// The rows one [`ObservedEdit`] sets (`Some`) or removes (`None`); `None`
+/// for [`ObservedEdit::Keep`].
+fn edit_rows(slot: &str, edit: ObservedEdit) -> Option<Vec<(String, Option<String>)>> {
+    let key = |prefix: &str| format!("{prefix}{slot}");
+    let pair_keys = [
+        OBSERVED_MODEL_PREFIX,
+        OBSERVED_MODEL_PIN_PREFIX,
+        OBSERVED_EFFORT_PREFIX,
+        OBSERVED_EFFORT_PIN_PREFIX,
+    ];
+    let launched_keys = [
+        LAUNCHED_PREFIX,
+        LAUNCHED_MODEL_PREFIX,
+        LAUNCHED_EFFORT_PREFIX,
+    ];
+    let set = |prefixes: &[&str], values: Vec<Option<String>>| -> Vec<_> {
+        prefixes
+            .iter()
+            .map(|prefix| key(prefix))
+            .zip(values)
+            .collect()
+    };
+    let (mut rows, drop_launched) = match edit {
+        ObservedEdit::Keep => return None,
+        ObservedEdit::Retire { drop_launched } => (set(&pair_keys, vec![None; 4]), drop_launched),
+        ObservedEdit::DropLaunched => (Vec::new(), true),
+        ObservedEdit::Record {
+            pair,
+            drop_launched,
+        } => {
+            let (drawn, pin) = pair.effort.map_or((None, None), |(drawn, pin)| {
+                (Some(drawn.word().to_owned()), Some(pin.word().to_owned()))
+            });
+            let values = vec![Some(pair.model), pair.model_pin, drawn, pin];
+            (set(&pair_keys, values), drop_launched)
+        }
+        ObservedEdit::Launch(launched) => {
+            let values = vec![
+                Some(launched.start),
+                Some(launched.model.unwrap_or_else(|| "-".to_owned())),
+                Some(
+                    launched
+                        .effort
+                        .map_or("-", crate::effort::Level::word)
+                        .to_owned(),
+                ),
+            ];
+            (set(&launched_keys, values), false)
+        }
+    };
+    if drop_launched {
+        rows.extend(set(&launched_keys, vec![None; 3]));
+    }
+    Some(rows)
+}
+
+/// Apply ONE [`ObservedEdit`], decided from the meta as it stands under the
+/// lock, as one atomic guarded rewrite: no reader meets half a record.
+///
+/// The compare-and-swap guard is the shape `capture::commit_inner` uses: under
+/// the meta lock, the slot must still name `agent`, still hold `tool`, and its
+/// `launch_id.<slot>` must still be `launch_id`. A slot re-created by a later
+/// spawn or resume therefore cannot inherit the old seat's observation.
+///
+/// A write that would not change the meta is a no-op, so an observer may call
+/// this every cycle.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the rows are not well-formed, the guard
+/// does not hold, or the lock, read, write, sync or rename failed.
+pub(crate) fn rewrite_observed(
+    dir: &Path,
+    slot: &str,
+    agent: &str,
+    tool: crate::tool::ToolKind,
+    launch_id: &str,
+    decide: impl FnOnce(&[u8]) -> ObservedEdit,
+) -> Result<(), RewriteError> {
+    let refused = |why: &str| {
+        RewriteError::NotWritten(io::Error::new(io::ErrorKind::InvalidInput, why.to_owned()))
+    };
+    if launch_id.is_empty() {
+        return Err(refused("the seat records no launch id to guard the write"));
+    }
+    let path = crate::store::open(dir).meta_path();
+    let _held = crate::store::lock(
+        &crate::store::open(dir).meta_lock(),
+        crate::store::LOCK_WAIT,
+    )
+    .map_err(RewriteError::NotWritten)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a door: the meta read, for its guarded rewrite — see clippy.toml"
+    )]
+    let current = fs::read_to_string(&path).map_err(RewriteError::NotWritten)?;
+    let parsed = Meta::parse(&current);
+    let Some(entry) = parsed.roster().iter().find(|entry| entry.slot == slot) else {
+        return Err(refused("the slot is no longer seated"));
+    };
+    if entry.name != agent
+        || crate::tool::ToolKind::from_binary_name(entry.binary.as_deref().unwrap_or_default())
+            != tool
+    {
+        return Err(refused("the slot moved to another seat"));
+    }
+    let launch_key = format!("launch_id.{slot}");
+    let recorded_launch = sole_value(current.as_bytes(), &launch_key).map(String::from_utf8_lossy);
+    if recorded_launch.as_deref() != Some(launch_id) {
+        return Err(refused("the seat was re-created after the observation"));
+    }
+    let Some(rows) = edit_rows(slot, decide(current.as_bytes())) else {
+        return Ok(());
+    };
+    if rows.iter().any(|(_, value)| {
+        value
+            .as_deref()
+            .is_some_and(|value| !is_observed_row_value(value))
+    }) {
+        return Err(refused("the observed model rows are not well-formed"));
+    }
+    let mut next = current.clone();
+    for (key, value) in &rows {
+        // A sole `key=` row is rewritten IN PLACE, so a start never reorders
+        // the meta; every other claim — a repeat, a bare or CR-ended key — is
+        // removed first and replaced by ONE.
+        let claims = raw_lines(next.as_bytes()).filter(|line| raw_key(line) == key.as_bytes());
+        let in_place = matches!(claims.collect::<Vec<_>>().as_slice(), [line]
+            if line.starts_with(format!("{key}=").as_bytes()));
+        if value.is_none() || !in_place {
+            next = next
+                .split_inclusive('\n')
+                .filter(|line| raw_key(line.trim_end_matches('\n').as_bytes()) != key.as_bytes())
+                .collect();
+        }
+        if value.is_some() {
+            next = rewritten(&next, key, value.as_deref());
+        }
+    }
+    if next == current {
+        return Ok(());
+    }
+    publish_bytes(dir, &path, next.as_bytes())
+}
+
+/// Backfill the proven socket spelling for a legacy meta that predates the
+/// typed server pair, publishing both rows in one atomic replacement.
+///
+/// This is deliberately narrower than a general selector writer: the only
+/// permitted caller has already asked the historical server for its own
+/// absolute socket path. A malformed path is rejected before the meta lock is
+/// taken, and no intermediate one-row document is ever visible.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when `socket` is not an absolute, single-line
+/// path, when the lock or meta read fails, or when publication does not become
+/// visible. [`RewriteError::Unknown`] when the replacement became visible but
+/// the directory sync failed.
+pub fn backfill_server_socket(dir: &Path, socket: &str) -> Result<(), RewriteError> {
+    if !Path::new(socket).is_absolute() || socket.contains(['\n', '\r']) {
+        return Err(RewriteError::NotWritten(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the proven tmux socket path must be absolute and single-line",
+        )));
+    }
+    let path = crate::store::open(dir).meta_path();
+    let _held = crate::store::lock(
+        &crate::store::open(dir).meta_lock(),
+        crate::store::LOCK_WAIT,
+    )
+    .map_err(RewriteError::NotWritten)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a door: the legacy meta read, for its locked atomic server-pair backfill — see clippy.toml"
+    )]
+    let current = fs::read_to_string(&path).map_err(RewriteError::NotWritten)?;
+    if Meta::parse(&current).server_selector() != ServerSelector::Missing {
+        return Err(RewriteError::NotWritten(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "legacy tmux server backfill requires metadata with no server pair",
+        )));
+    }
+    let with_kind = rewritten(&current, SERVER_KIND_KEY, Some("socket"));
+    let next = rewritten(&with_kind, SERVER_KEY, Some(socket));
+    publish_bytes(dir, &path, next.as_bytes())
+}
+
+/// The whole INITIAL meta, published as one document under the meta lock — the
+/// core side of `_meta-init`.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the lock is not acquired, a meta already
+/// exists, or any write/sync/rename fails; [`RewriteError::Unknown`] when the
+/// rename returned but the directory sync did not.
+pub fn init(dir: &Path, content: &str) -> Result<(), RewriteError> {
+    let path = crate::store::open(dir).meta_path();
+    let _held = crate::store::lock(
+        &crate::store::open(dir).meta_lock(),
+        crate::store::LOCK_WAIT,
+    )
+    .map_err(RewriteError::NotWritten)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a door: init must not clobber a live meta, so it lstats the target (never following) before publishing — see clippy.toml"
+    )]
+    let existing = std::fs::symlink_metadata(&path);
+    match existing {
+        Ok(_) => {
+            return Err(RewriteError::NotWritten(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "meta already exists — init publishes the first meta only",
+            )));
+        }
+        Err(why) if why.kind() == io::ErrorKind::NotFound => {}
+        Err(why) => return Err(RewriteError::NotWritten(why)),
+    }
+    publish_bytes(dir, &path, content.as_bytes())
+}
+
+/// The whole meta, published OVER whatever is there — [`init`]'s sibling for a
+/// caller that MEANS to replace an existing document.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the lock is not acquired or any write,
+/// sync or rename fails; [`RewriteError::Unknown`] when the rename returned but
+/// the directory sync did not.
+pub fn replace(dir: &Path, content: &str) -> Result<(), RewriteError> {
+    let path = crate::store::open(dir).meta_path();
+    let _held = crate::store::lock(
+        &crate::store::open(dir).meta_lock(),
+        crate::store::LOCK_WAIT,
+    )
+    .map_err(RewriteError::NotWritten)?;
+    publish_bytes(dir, &path, content.as_bytes())
+}
+
+/// Take the `meta.lock` beside `dir`'s meta — the same lock [`rewrite`],
+/// [`init`] and [`replace`] take for themselves — and hold it until the
+/// returned handle is dropped.
+///
+/// # Errors
+///
+/// The underlying [`io::Error`] — the lock not acquired within
+/// [`crate::store::LOCK_WAIT`], or the lock file not openable.
+pub fn lock(dir: &Path) -> io::Result<fs::File> {
+    crate::store::lock(
+        &crate::store::open(dir).meta_lock(),
+        crate::store::LOCK_WAIT,
+    )
+}
+
+/// Publish `content` as the whole meta, for a caller that ALREADY HOLDS
+/// [`lock`].
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when any write, sync or rename fails;
+/// [`RewriteError::Unknown`] when the rename returned but the directory sync
+/// did not.
+pub fn publish_locked(dir: &Path, content: &str) -> Result<(), RewriteError> {
+    publish_bytes(
+        dir,
+        &crate::store::open(dir).meta_path(),
+        content.as_bytes(),
+    )
+}
+
+/// Stage `bytes` to a per-process temp beside `path`, fsync it, rename it over
+/// `path`, then fsync the directory so the entry is durable.
+fn publish_bytes(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), RewriteError> {
+    static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let temp = dir.join(format!(
+        "{FILE}.tmp.{}.{}",
+        std::process::id(),
+        NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let staged = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp, path)
+    })();
+    if staged.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    staged.map_err(RewriteError::NotWritten)?;
+    // Visible now.
+    fs::OpenOptions::new()
+        .read(true)
+        .open(dir)
+        .and_then(|directory| directory.sync_all())
+        .map_err(RewriteError::Unknown)
+}
