@@ -77,24 +77,44 @@ format:
 
 # ── Build hosts ──────────────────────────────────────────────────────
 
-# THE MACBOOK NEVER BUILDS ae; the hp and m2 do (docs/development.md, "Build hosts"). Releases
-# and whole gates that ran on the MacBook filled `target/` there until the disk was full. A
-# MacBook is a Mac with an internal battery: `pmset -g batt` names `InternalBattery` there, and
-# not on a Mac mini (m2), whose answer is only the power source line. Nothing else matches, so a
-# UPS does not refuse either, and Linux has no `pmset`. ANY DOUBT DOES NOT REFUSE: no `pmset`, a
-# failed one or any other answer lets the recipe run, so the hp, m2 and CI never break.
+# A MACBOOK THAT OPTED IN NEVER BUILDS ae; the hp and m2 do (docs/development.md, "Build hosts").
+# Releases and whole gates that ran on the MacBook filled `target/` there until the disk was full.
+# That is a preference of ae's own development, not a rule for users, so the guard refuses only
+# when both of these hold:
+#
+# 1. The main checkout holds the marker file `.local/build-host-refuse`: this machine's opt-in.
+#    The main checkout comes from `git rev-parse --git-common-dir`, as the lane lock finds it, so
+#    a linked worktree meets the marker of its main checkout. `CDPATH` is unset for that `cd`:
+#    an exported one would redirect the relative `.git` or print a second path. Without a
+#    readable marker nothing refuses, so a public user who builds from source on a MacBook is
+#    never stopped.
+# 2. `pmset -g batt` names `InternalBattery`: the Mac has an internal battery, so it is a
+#    MacBook. A Mac mini (m2) answers with the power source line only. Nothing else matches, so a
+#    UPS does not refuse either, and Linux has no `pmset`.
+#
+# ANY DOUBT DOES NOT REFUSE: no repository, a common dir that is not `<checkout>/.git`, no marker
+# file or an unreadable one, no `pmset`, a failed one or any other answer lets the recipe run, so
+# the hp, m2 and CI never break.
 #
 # Every recipe that compiles or runs the workspace names `_build-host` as its first dependency,
 # or has such a recipe first, or only calls such recipes through `just`: `just` runs dependencies
 # first and in order, so the refusal comes before any cargo call. `release` opens with the same
 # text as its first command instead, because release specs read its header line exactly.
+# `install` is the one exception: it builds one release binary, and it never refuses, so whoever
+# builds ae from source installs it on any machine.
 # `tests/it/gate/build_host.rs` derives that set from this file and pins it.
 # `AE_ALLOW_MACBOOK_BUILD=1` is the human-only override; agents never set it.
 BUILD_HOST := '''
-    if [ "${AE_ALLOW_MACBOOK_BUILD:-}" != 1 ] && batt="$(pmset -g batt 2>/dev/null </dev/null)"; then
+    if [ "${AE_ALLOW_MACBOOK_BUILD:-}" != 1 ] \
+        && build_common="$(git rev-parse --git-common-dir 2>/dev/null </dev/null)" \
+        && build_common="$(unset CDPATH; cd -P -- "$build_common" 2>/dev/null && pwd -P)" \
+        && [ "${build_common##*/}" = .git ] \
+        && build_marker="${build_common%/.git}/.local/build-host-refuse" \
+        && [ -f "$build_marker" ] && [ -r "$build_marker" ] \
+        && batt="$(pmset -g batt 2>/dev/null </dev/null)"; then
         case "$batt" in
             *InternalBattery*)
-                echo "build-host: refused: this Mac has an internal battery (a MacBook), and ae is not built on the MacBook: run this on the hp or m2; AE_ALLOW_MACBOOK_BUILD=1 is the human-only override" >&2
+                printf "build-host: refused: this Mac has an internal battery (a MacBook), and %s is this machine's opt-in to refuse ae builds: run this on the hp or m2, or remove that file to opt this machine out; AE_ALLOW_MACBOOK_BUILD=1 is the human-only override\n" "$build_marker" >&2
                 exit 1
                 ;;
         esac
@@ -3442,7 +3462,10 @@ bundles: _build-host
 # would download a release over the developer's own build. Bundling the local
 # binary first keeps `bundle` the ONE spelling of what a bundle is, and the
 # checkout then publishes through `_install` exactly as a downloaded one does.
-install: _build-host
+#
+# NO `_build-host`: whoever builds ae from source installs it on any machine, a MacBook included,
+# even one that opted in to refuse every other build ("Build hosts").
+install:
     #!/usr/bin/env bash
     set -euo pipefail
     version="$(just version)"

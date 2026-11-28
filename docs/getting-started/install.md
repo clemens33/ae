@@ -53,9 +53,7 @@ cd ~/.local/share/ae
 just install
 ```
 
-On a Mac with an internal battery (a MacBook), `just install` refuses before it compiles
-anything, unless a human sets `AE_ALLOW_MACBOOK_BUILD=1` for that run. Build on another machine
-or install the release bundle instead.
+`just install` builds and installs on any supported machine, a MacBook included.
 
 This runs the same canonical installer from a checkout, publishing a versioned immutable artifact under `~/.ae/versions` and atomically pointing `~/.local/bin/ae` at that version's `ae-core`. It compiles a native binary for this machine; static musl is a property of the CI-built release bundles.
 

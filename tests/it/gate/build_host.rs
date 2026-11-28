@@ -1,18 +1,25 @@
-//! D59: the `MacBook` never builds ae; the hp and m2 do.
+//! D59, relaxed by the owner on 2026-11-28: a `MacBook` that opted in never
+//! builds ae; the hp and m2 do. A public user who builds from source is never
+//! stopped.
 //!
 //! Releases and whole gates that ran on the `MacBook` filled `target/` there until
-//! the disk was full. `_build-host` refuses on a Mac with an internal battery and
-//! is silent everywhere else. Pinned here:
+//! the disk was full. `_build-host` refuses only when both hold: the main
+//! checkout holds the marker file `.local/build-host-refuse` (this machine's
+//! opt-in), and `pmset -g batt` names an internal battery. It is silent
+//! everywhere else. Pinned here:
 //!
 //! - every recipe that compiles or runs the workspace, directly or through a
 //!   recipe that does, refuses before any cargo call of its own runs. The set
 //!   is DERIVED from the justfile text, so a new such recipe is covered or the
-//!   test is red;
+//!   test is red. `install` is the one exception: it never meets the guard;
 //! - the lightweight recipes (the bash lane, formatting, the lane lock and the
 //!   like) never reach the guard;
-//! - the detector refuses a `pmset -g batt` that names an internal battery and
-//!   nothing else: a Mac mini, a failed or unreadable `pmset`, no `pmset` at all,
-//!   and the human override all pass;
+//! - the detector refuses an opted-in Mac whose `pmset -g batt` names an
+//!   internal battery and nothing else: no marker, an unreadable marker, a
+//!   marker in a linked worktree only, no repository, a Mac mini, a failed or
+//!   unreadable `pmset`, no `pmset` at all and the human override all pass;
+//! - the refusal names the main checkout's marker file, also when it runs in a
+//!   linked worktree or under an exported `CDPATH`;
 //! - every derived recipe, run for real in a scratch copy, refuses before any
 //!   tool it would drive runs.
 //!
@@ -39,6 +46,18 @@ const GUARD_TEXT: &str = "{{ BUILD_HOST }}";
 
 /// What the guard says first.
 const REFUSAL: &str = "build-host: refused: ";
+
+/// The marker file, relative to the main checkout: this machine's opt-in to
+/// the refusal. The lead creates it on the `MacBook`; a public checkout has none.
+const MARKER: &str = ".local/build-host-refuse";
+
+/// What the refusal says the marker is, so a reader knows where the rule
+/// comes from and how to undo it.
+const OPT_IN: &str = "this machine's opt-in";
+
+/// The recipes that build and never meet the guard: whoever builds ae from
+/// source installs it on any machine.
+const UNGUARDED: [&str; 1] = ["install"];
 
 /// The recipes that compile or run the workspace today. The derivation must
 /// still find each: a detector that goes blind cannot pass.
@@ -363,7 +382,10 @@ fn every_recipe_that_builds_the_workspace_refuses_on_the_macbook_first() {
         blind.is_empty(),
         "the scan must see each recipe that builds today; it misses {blind:?} in {built:?}"
     );
-    let open = uncovered(&justfile);
+    let open: Vec<String> = uncovered(&justfile)
+        .into_iter()
+        .filter(|name| !UNGUARDED.contains(&name.as_str()))
+        .collect();
     assert!(
         open.is_empty(),
         "these recipes compile or run the workspace and can do so before `{GUARD}`: {open:?}. \
@@ -379,6 +401,53 @@ fn every_recipe_that_builds_the_workspace_refuses_on_the_macbook_first() {
             "`{name}` builds nothing and stays allowed on the MacBook"
         );
     }
+}
+
+#[test]
+fn install_never_meets_the_guard() {
+    let justfile = read(&root().join("justfile"));
+    let all = recipes(&justfile);
+    let built = building(&all);
+    for name in UNGUARDED {
+        assert!(
+            built.contains(name),
+            "the scan must still see that `{name}` builds"
+        );
+        assert!(
+            !reaches_guard(&all, name),
+            "`{name}` must not name `{GUARD}`: whoever builds from source installs on any machine"
+        );
+    }
+
+    // Run for real on an opted-in MacBook: it compiles and does not refuse.
+    let bench = Bench::new("bhinstall");
+    bench.record(&["cargo"]);
+    bench.pmset(MACBOOK, 0);
+    bench.opt_in();
+    // A supported platform and a version to read, so the recipe reaches cargo
+    // on any host that runs this test.
+    put_executable(
+        &bench.bin.join("uname"),
+        "#!/bin/sh\ncase \"$1\" in -s) echo Darwin ;; -m) echo arm64 ;; *) exit 64 ;; esac\n",
+    );
+    std::fs::write(
+        bench.work.join("Cargo.toml"),
+        "[package]\nname = \"ae\"\nversion = \"0.0.0\"\n",
+    )
+    .unwrap_or_else(|why| panic!("the fixture Cargo.toml: {why}"));
+    let ran = bench.just(&["install"], SYSTEM, None);
+    assert!(
+        !ran.err.contains(REFUSAL) && !ran.out.contains(REFUSAL),
+        "`install` must not refuse on an opted-in MacBook: {} {}",
+        ran.err,
+        ran.out
+    );
+    assert_eq!(
+        bench.calls().lines().next(),
+        Some("cargo build --release --locked"),
+        "`install` must compile: {}",
+        ran.err
+    );
 }
 
 #[test]
@@ -498,6 +567,14 @@ struct Ran {
     err: String,
 }
 
+/// The first `name` on the PATH this test runs with.
+fn on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|file| file.is_file())
+}
+
 fn put_executable(path: &Path, body: &str) {
     std::fs::write(path, body)
         .and_then(|()| std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)))
@@ -513,20 +590,69 @@ impl Bench {
         }
         std::fs::write(work.join("justfile"), read(&root().join("justfile")))
             .unwrap_or_else(|why| panic!("the fixture justfile: {why}"));
-        // No real git. These tests run real recipe bodies when a guard is
-        // missing, and `release` must then reach no repository, not even one
-        // that encloses the scratch root. It records nothing: the justfile's own
-        // variables ask git on every `just` call.
-        put_executable(&bin.join("git"), "#!/bin/sh\nexit 128\n");
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let Some(just) = std::env::split_paths(&path)
-            .map(|dir| dir.join("just"))
-            .find(|file| file.is_file())
-        else {
+        let Some(just) = on_path("just") else {
             panic!("just must be on PATH");
         };
         symlink(just, bin.join("just")).unwrap_or_else(|why| panic!("the linked just: {why}"));
-        Self { base, work, bin }
+        let bench = Self { base, work, bin };
+        bench.git(None);
+        bench
+    }
+
+    /// No real git. These tests run real recipe bodies when a guard is
+    /// missing, and `release` must then reach no repository, not even one that
+    /// encloses the scratch root. It records nothing: the justfile's own
+    /// variables ask git on every `just` call. With `Some(common)` it answers
+    /// `rev-parse --git-common-dir`, and only that, with `common`, as git does
+    /// at the top of a main checkout; every other call fails as outside any
+    /// repository.
+    fn git(&self, common: Option<&str>) {
+        let answer = common.map_or_else(String::new, |dir| {
+            format!("[ \"$*\" = 'rev-parse --git-common-dir' ] && {{ printf '%s\\n' '{dir}'; exit 0; }}\n")
+        });
+        put_executable(
+            &self.bin.join("git"),
+            &format!("#!/bin/sh\n{answer}exit 128\n"),
+        );
+    }
+
+    /// This machine opts in: the scratch checkout gets a `.git` and the marker
+    /// file, and `git` names that `.git`. The marker's physical path, as the
+    /// refusal names it.
+    fn opt_in(&self) -> PathBuf {
+        for dir in [self.work.join(".git"), self.work.join(".local")] {
+            std::fs::create_dir_all(&dir).unwrap_or_else(|why| panic!("{}: {why}", dir.display()));
+        }
+        let marker = self.work.join(MARKER);
+        std::fs::write(&marker, "").unwrap_or_else(|why| panic!("the marker: {why}"));
+        self.git(Some(".git"));
+        self.work
+            .canonicalize()
+            .unwrap_or_else(|why| panic!("the scratch checkout: {why}"))
+            .join(MARKER)
+    }
+
+    /// Stubs for `tools` that only record their call. `list-sessions` fails
+    /// so that no cleanup waits for a server.
+    fn record(&self, tools: &[&str]) {
+        for tool in tools {
+            put_executable(
+                &self.bin.join(tool),
+                &format!(
+                    "#!/bin/sh\necho \"{tool} $*\" >>\"$CALLS\"\n\
+                     case \"$*\" in *list-sessions*) exit 1 ;; esac\nexit 0\n"
+                ),
+            );
+        }
+    }
+
+    /// What the stubs recorded since the last look. The record starts empty
+    /// again.
+    fn calls(&self) -> String {
+        let record = self.base.join("calls");
+        let calls = std::fs::read_to_string(&record).unwrap_or_default();
+        let _ = std::fs::remove_file(record);
+        calls
     }
 
     /// A `pmset` that answers `-g batt`, and only that, with `text` and `status`.
@@ -540,8 +666,23 @@ impl Bench {
         );
     }
 
-    /// `just <words>` with nothing inherited. `system` is the PATH after `bin`.
+    /// `just <words>` in the scratch checkout with nothing inherited. `system`
+    /// is the PATH after `bin`.
     fn just(&self, words: &[&str], system: &str, human: Option<&str>) -> Ran {
+        self.just_in(&self.work, words, system, human)
+    }
+
+    /// [`Bench::just`] in `cwd`.
+    fn just_in(&self, cwd: &Path, words: &[&str], system: &str, human: Option<&str>) -> Ran {
+        let human: Vec<(&str, &str)> = human
+            .map(|value| ("AE_ALLOW_MACBOOK_BUILD", value))
+            .into_iter()
+            .collect();
+        self.just_env(cwd, words, system, &human)
+    }
+
+    /// [`Bench::just_in`] with `env` as the only variables beyond the bench's own.
+    fn just_env(&self, cwd: &Path, words: &[&str], system: &str, env: &[(&str, &str)]) -> Ran {
         let mut run = Invocation::new("just")
             .env_cleared()
             .env("PATH", format!("{}:{system}", self.bin.display()))
@@ -551,15 +692,15 @@ impl Bench {
             .env("AE_TEST_TMPDIR", &*self.base)
             .env("AE_WEB_SMOKE_CHROME", self.bin.join("chrome"))
             .env("CALLS", self.base.join("calls"));
-        if let Some(value) = human {
-            run = run.env("AE_ALLOW_MACBOOK_BUILD", value);
+        for (key, value) in env {
+            run = run.env(key, value);
         }
         for word in words {
             run = run.arg(word);
         }
         let (out, err) = (self.base.join("out"), self.base.join("err"));
-        let ran = raw::run(&run, &self.work, &out, &err)
-            .unwrap_or_else(|why| panic!("just {words:?}: {why}"));
+        let ran =
+            raw::run(&run, cwd, &out, &err).unwrap_or_else(|why| panic!("just {words:?}: {why}"));
         Ran {
             code: match ran.outcome() {
                 ExitOutcome::Code(code) => code,
@@ -582,21 +723,52 @@ fn refused(ran: &Ran) -> bool {
 }
 
 #[test]
-fn the_guard_refuses_a_mac_with_an_internal_battery_and_nothing_else() {
+fn the_guard_refuses_an_opted_in_mac_with_an_internal_battery_and_nothing_else() {
     let bench = Bench::new("bhdetect");
+    bench.record(&["cargo"]);
+    let marker = bench.opt_in().display().to_string();
 
     bench.pmset(MACBOOK, 0);
-    let ran = bench.just(&[GUARD], SYSTEM, None);
-    assert!(
-        refused(&ran),
-        "a MacBook is refused: {} {}",
-        ran.code,
-        ran.err
-    );
-    for word in ["the hp or m2", "AE_ALLOW_MACBOOK_BUILD=1", "human"] {
+    for recipe in [GUARD, "rust-build-release"] {
+        let ran = bench.just(&[recipe], SYSTEM, None);
         assert!(
-            ran.err.contains(word),
-            "the line must say {word:?}: {}",
+            refused(&ran),
+            "{recipe}: an opted-in MacBook is refused: {} {}",
+            ran.code,
+            ran.err
+        );
+        for word in [
+            "the hp or m2",
+            "AE_ALLOW_MACBOOK_BUILD=1",
+            "human",
+            marker.as_str(),
+            OPT_IN,
+        ] {
+            assert!(
+                ran.err.contains(word),
+                "{recipe}: the line must say {word:?}: {}",
+                ran.err
+            );
+        }
+        assert_eq!(bench.calls(), "", "{recipe} refuses before cargo");
+    }
+    // An exported CDPATH neither garbles nor redirects the main checkout: with
+    // `.` or a decoy checkout on it, the refusal still names this checkout's
+    // marker, in one line. The decoy opted in too, so a redirect would refuse
+    // with the wrong file.
+    let decoy = bench.base.join("decoy");
+    for dir in [decoy.join(".git"), decoy.join(".local")] {
+        std::fs::create_dir_all(&dir).unwrap_or_else(|why| panic!("{}: {why}", dir.display()));
+    }
+    std::fs::write(decoy.join(MARKER), "").unwrap_or_else(|why| panic!("the decoy: {why}"));
+    let decoy = decoy.display().to_string();
+    for cdpath in [".", decoy.as_str()] {
+        let ran = bench.just_env(&bench.work, &[GUARD], SYSTEM, &[("CDPATH", cdpath)]);
+        assert!(
+            refused(&ran) && ran.err.contains(&marker),
+            "CDPATH={cdpath}: the refusal must name {marker}: {} {:?} {:?}",
+            ran.code,
+            ran.out,
             ran.err
         );
     }
@@ -612,7 +784,7 @@ fn the_guard_refuses_a_mac_with_an_internal_battery_and_nothing_else() {
         "the human override passes silently"
     );
 
-    // ANY DOUBT DOES NOT REFUSE.
+    // ANY DOUBT DOES NOT REFUSE, with the marker in place.
     for (what, text, status) in [
         ("m2, a Mac mini", MAC_MINI, 0),
         (
@@ -648,23 +820,140 @@ fn the_guard_refuses_a_mac_with_an_internal_battery_and_nothing_else() {
 }
 
 #[test]
-fn every_recipe_that_builds_refuses_before_it_drives_any_tool() {
-    let bench = Bench::new("bhrecipes");
-    for tool in DRIVEN {
-        // `list-sessions` fails so that no cleanup waits for a server.
-        put_executable(
-            &bench.bin.join(tool),
-            &format!(
-                "#!/bin/sh\necho \"{tool} $*\" >>\"$CALLS\"\n\
-                 case \"$*\" in *list-sessions*) exit 1 ;; esac\nexit 0\n"
-            ),
+fn a_macbook_without_the_marker_builds() {
+    let bench = Bench::new("bhoptout");
+    bench.record(&["cargo"]);
+    bench.pmset(MACBOOK, 0);
+    let marker = bench.opt_in();
+    std::fs::remove_file(&marker).unwrap_or_else(|why| panic!("the marker: {why}"));
+
+    // A public checkout: the MacBook builds, and the guard says nothing.
+    let ran = bench.just(&[GUARD], SYSTEM, None);
+    assert_eq!(
+        (ran.code, ran.out.as_str(), ran.err.as_str()),
+        (0, "", ""),
+        "no marker, no refusal"
+    );
+    let ran = bench.just(&["rust-build-release"], SYSTEM, None);
+    assert!(
+        !ran.err.contains(REFUSAL),
+        "no marker, no refusal: {}",
+        ran.err
+    );
+    assert_eq!(
+        bench.calls(),
+        "cargo build --release --locked\n",
+        "{}",
+        ran.err
+    );
+
+    // ANY DOUBT DOES NOT REFUSE: the marker is in place, but no repository
+    // names the main checkout.
+    std::fs::write(&marker, "").unwrap_or_else(|why| panic!("the marker: {why}"));
+    bench.git(None);
+    let ran = bench.just(&[GUARD], SYSTEM, None);
+    assert_eq!(
+        (ran.code, ran.out.as_str(), ran.err.as_str()),
+        (0, "", ""),
+        "outside a repository the marker cannot be found and nothing refuses"
+    );
+
+    // An unreadable marker is a doubt too. A user who reads every file anyway
+    // (root) cannot show it, so the arm runs only where the file is unreadable.
+    bench.git(Some(".git"));
+    std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(0o000))
+        .unwrap_or_else(|why| panic!("the marker: {why}"));
+    if std::fs::File::open(&marker).is_err() {
+        let ran = bench.just(&[GUARD], SYSTEM, None);
+        assert_eq!(
+            (ran.code, ran.out.as_str(), ran.err.as_str()),
+            (0, "", ""),
+            "an unreadable marker must not refuse"
         );
     }
-    let calls = || std::fs::read_to_string(bench.base.join("calls")).unwrap_or_default();
+    std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(0o644))
+        .unwrap_or_else(|why| panic!("the marker: {why}"));
+    let ran = bench.just(&[GUARD], SYSTEM, None);
+    assert!(
+        refused(&ran),
+        "the readable marker refuses again: {} {}",
+        ran.code,
+        ran.err
+    );
+}
+
+#[test]
+fn a_linked_worktree_meets_the_marker_of_its_main_checkout() {
+    // Real git, so that git itself resolves the main checkout.
+    let (_scratch, main, linked) = super::lane_lock_checkouts("buildhost");
+    let bench = Bench::new("bhlinked");
     bench.pmset(MACBOOK, 0);
+    std::fs::remove_file(bench.bin.join("git")).unwrap_or_else(|why| panic!("the git stub: {why}"));
+    let Some(git) = on_path("git") else {
+        panic!("git must be on PATH");
+    };
+    let Some(git_dir) = git.parent() else {
+        panic!("{} has no directory", git.display());
+    };
+    let system = format!("{}:{SYSTEM}", git_dir.display());
+    let put_marker = |checkout: &Path| {
+        let marker = checkout.join(MARKER);
+        std::fs::create_dir_all(checkout.join(".local"))
+            .and_then(|()| std::fs::write(&marker, ""))
+            .unwrap_or_else(|why| panic!("{}: {why}", marker.display()));
+        marker
+    };
+
+    let marker = put_marker(&main);
+    let named = main
+        .canonicalize()
+        .unwrap_or_else(|why| panic!("the main checkout: {why}"))
+        .join(MARKER);
+    for checkout in [&linked, &main] {
+        let ran = bench.just_in(checkout, &[GUARD], &system, None);
+        assert!(
+            refused(&ran),
+            "{}: the main checkout's marker refuses: {} {}",
+            checkout.display(),
+            ran.code,
+            ran.err
+        );
+        assert!(
+            ran.err.contains(&named.display().to_string()),
+            "{}: the line must name {}: {}",
+            checkout.display(),
+            named.display(),
+            ran.err
+        );
+    }
+
+    // Only the main checkout's marker counts: one in the linked worktree alone
+    // refuses nowhere.
+    std::fs::remove_file(&marker).unwrap_or_else(|why| panic!("the marker: {why}"));
+    put_marker(&linked);
+    for checkout in [&linked, &main] {
+        let ran = bench.just_in(checkout, &[GUARD], &system, None);
+        assert_eq!(
+            (ran.code, ran.out.as_str(), ran.err.as_str()),
+            (0, "", ""),
+            "{}: a linked worktree's own marker does not opt in",
+            checkout.display()
+        );
+    }
+}
+
+#[test]
+fn every_recipe_that_builds_refuses_before_it_drives_any_tool() {
+    let bench = Bench::new("bhrecipes");
+    bench.record(&DRIVEN);
+    bench.pmset(MACBOOK, 0);
+    bench.opt_in();
     let justfile = read(&bench.work.join("justfile"));
     let mut open = Vec::new();
     for name in building(&recipes(&justfile)) {
+        if UNGUARDED.contains(&name.as_str()) {
+            continue;
+        }
         let mut words = vec![name.as_str()];
         if let Some((_, arguments)) = ARGUMENTS.iter().find(|(recipe, _)| *recipe == name) {
             words.extend_from_slice(arguments);
@@ -679,18 +968,17 @@ fn every_recipe_that_builds_refuses_before_it_drives_any_tool() {
                 ran.code, ran.err, ran.out
             ));
         }
-        let ran_tools = calls();
+        let ran_tools = bench.calls();
         if !ran_tools.is_empty() {
             open.push(format!(
                 "{name} drove a tool before it refused: {ran_tools:?}"
             ));
-            let _ = std::fs::remove_file(bench.base.join("calls"));
         }
     }
     assert!(open.is_empty(), "{open:#?}");
 
-    // The stubs do record: the same recipe builds for the human override and on a
-    // Mac mini.
+    // The stubs do record: on the opted-in machine the same recipe builds for
+    // the human override and on a Mac mini.
     for (battery, human) in [(MACBOOK, Some("1")), (MAC_MINI, None)] {
         bench.pmset(battery, 0);
         let ran = bench.just(&["rust-build-release"], SYSTEM, human);
@@ -699,7 +987,11 @@ fn every_recipe_that_builds_refuses_before_it_drives_any_tool() {
             "no refusal here ({human:?}): {}",
             ran.err
         );
-        assert_eq!(calls(), "cargo build --release --locked\n", "{}", ran.err);
-        let _ = std::fs::remove_file(bench.base.join("calls"));
+        assert_eq!(
+            bench.calls(),
+            "cargo build --release --locked\n",
+            "{}",
+            ran.err
+        );
     }
 }
