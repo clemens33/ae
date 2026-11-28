@@ -583,6 +583,10 @@ fn live_web_smoke() {
         let ran = web_p2_browser_spec::check_p2(&mut tab, out.as_deref());
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }
+    if failure.is_none() {
+        let ran = web_p3_browser_spec::check_p3(&mut tab, out.as_deref());
+        failure = later_stage(&mut tab, out.as_deref(), ran);
+    }
     // A checked failure ends Chrome the way a pass does, before it is told:
     // the kill on drop stays for a protocol failure that panicked mid-cell.
     tab.close();
@@ -594,7 +598,7 @@ fn live_web_smoke() {
     println!(
         "web-smoke PASS: 4 cells, sends in the one send cell, then the signed-out stage, the \
          compose cases, the topic tab cases, the tab lifecycle cases, the side panel cases and \
-         the side panel's accessibility and keyboard cases, then both desktop slices"
+         the side panel's accessibility and keyboard cases, then both desktop slices and the fleet counts"
     );
 }
 
@@ -1463,3 +1467,6 @@ mod web_p1_browser_spec;
 
 #[path = "web_p2_browser_spec.rs"]
 mod web_p2_browser_spec;
+
+#[path = "web_p3_browser_spec.rs"]
+mod web_p3_browser_spec;
