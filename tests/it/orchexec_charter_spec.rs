@@ -243,6 +243,98 @@ mod desklive_nudge {
     }
 
     #[test]
+    fn chatlag_recovers_an_oversize_continuation_by_its_recomposed_pointer() {
+        let fixture = Fixture::new("lag-oversize");
+        let rig = &fixture.rig;
+        let (_watchdog, mut steps, body) =
+            chatlag_unconfirmed_continuation(&fixture, "codex", "›\u{a0}");
+        // The same launch's stored body, as a joined overview makes it: too
+        // long to paste, so its pointer is what the composer holds.
+        let long = format!(
+            "{body}\n{}",
+            "a fleet row of the joined overview\n".repeat(300)
+        );
+        assert!(long.len() > 8192);
+        let messages = rig.tool.dir.join("messages");
+        let name = rig
+            .tool
+            .events()
+            .lines()
+            .filter_map(|row| ae::events::Event::parse_line(row).ok())
+            .find(|event| event.action == ae::watchdog::AUTO_RESEAT_NOTICE_ACTION)
+            .and_then(|event| event.body_file)
+            .and_then(|path| {
+                Some(
+                    std::path::Path::new(&path)
+                        .file_name()?
+                        .to_str()?
+                        .to_owned(),
+                )
+            })
+            .expect("the stored body's name");
+        fs::write(messages.join(&name), &long).expect("the oversize body of the same paste");
+        let pointer = format!(
+            "⟦ae:msg from watchdog⟧[-] LONG BODY {} B in your session dir: messages/{name} — read it first ⟧-⟧",
+            long.len()
+        );
+        let edit = rig.root.join("owner-edit");
+        fs::write(&edit, &pointer).expect("stage the pointer in the terminal fixture");
+        fs::rename(edit, rig.root.join("control.edit-composer")).expect("publish the pointer");
+        rig.wait(&rig.tool.pane, "the composer holds the pointer", |screen| {
+            screen.contains(&pointer)
+        });
+
+        steps.step();
+        assert_eq!(fixture.receipt(), pointer, "submit the staged pointer");
+        assert_eq!(chatlag_enters(rig), "enter\n");
+        steps.steps(2);
+        assert_eq!(fixture.receipt(), pointer, "later cycles do not resend");
+        assert_eq!(chatlag_enters(rig), "enter\n");
+        assert_eq!(
+            chatlag_continuation_pastes(rig),
+            "paste\n",
+            "no fresh paste"
+        );
+        assert!(chatlag_watchdog_chat(rig).is_empty(), "the proof held");
+    }
+
+    #[test]
+    fn chatlag_an_unmodelled_harness_keeps_the_plain_overview_delivery() {
+        let fixture = Fixture::new("lag-unmodelled");
+        let rig = &fixture.rig;
+        chatlag_recovery_terminal(rig, "codex");
+        let meta = rig.tool.dir.join("meta");
+        let settings = fs::read_to_string(&meta).expect("published orchestrator launch");
+        fs::write(
+            &meta,
+            settings.replace("agent_bin.main=codex\n", "agent_bin.main=gemini\n"),
+        )
+        .expect("record a harness whose composer ae does not model");
+        fixture.event(
+            -55,
+            "state",
+            r#","ref":"blocked","summary":"unmodelled fixture need""#,
+        );
+
+        let (_watchdog, mut steps) =
+            fixture.start_with_env("lag-unmodelled", &[("AE_SEND_DEFER_SEC", "0")]);
+        let shown = fixture.receipt();
+        assert!(
+            shown.starts_with("⟦ae:msg from watchdog⟧\n")
+                && shown.contains("unmodelled fixture need")
+                && shown.ends_with(OVERVIEW_TRAILER),
+            "{shown:?}"
+        );
+        assert_eq!(shown.matches(OVERVIEW_TRAILER).count(), 1, "{shown:?}");
+        assert_eq!(chatlag_enters(rig), "enter\n");
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        steps.steps(2);
+        assert_eq!(fixture.receipt(), shown, "the overview is not repeated");
+        assert_eq!(chatlag_enters(rig), "enter\n");
+        assert!(chatlag_watchdog_chat(rig).is_empty(), "no proof warning");
+    }
+
+    #[test]
     fn desklive_nudge_uses_the_one_due_reseat_continuation_and_overview_turn() {
         let fixture = Fixture::new("deskcontinuation");
         owe_reseat_continuation(&fixture);
