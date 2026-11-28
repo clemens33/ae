@@ -33,6 +33,7 @@ use super::phase2::run_tmux;
 use super::support::{PANE_WAIT, SETUP_WAIT, first_pane, is_shell, observe, pane_command};
 
 mod d54_voice;
+mod web_fleet_spec;
 mod web_send_spec;
 mod web_smoke;
 
