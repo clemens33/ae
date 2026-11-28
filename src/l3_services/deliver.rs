@@ -368,6 +368,10 @@ impl fmt::Debug for Failure {
                 .field("body_file", body_file)
                 .field("notice", notice)
                 .finish(),
+            Self::Unproved { body_file, .. } => formatter
+                .debug_struct("Unproved")
+                .field("body_file", body_file)
+                .finish(),
             Self::Refused { body_file, stage } => formatter
                 .debug_struct("Refused")
                 .field("body_file", body_file)
@@ -2196,12 +2200,12 @@ fn submit(
 }
 
 /// [`submit`]'s Enters: what the composer read after them, or the failure its
-/// line was written for. With `proven` given, the composer shows exactly that
+/// line was written for. With `expected` given, the composer shows exactly that
 /// payload right before every Enter ([`Proof`]).
 fn press_staged(
     request: &Request<'_>,
     input: TargetInput,
-    proven: Option<&str>,
+    expected: Option<&str>,
     (body_file, framed): (&str, &str),
     (guard, gate): (Option<&crate::tracked::AddressGuard<'_>>, VoiceGate),
     err: &mut impl Write,
@@ -2212,7 +2216,7 @@ fn press_staged(
         body_file: body_file.to_owned(),
         framed: framed.to_owned(),
     };
-    let proof = proven.map(|payload| Proof {
+    let proof = expected.map(|payload| Proof {
         server,
         pane,
         model,

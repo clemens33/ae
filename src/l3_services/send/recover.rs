@@ -201,8 +201,8 @@ pub(super) fn run(
         }
         Recovery::Lost | Recovery::Pressed(SubmitState::StillStaged) => return Ok(EXIT_FAILED),
     };
-    let sent = (AUTO_RESEAT_NOTICE_ACTION, summary);
-    let event = row(now, (target, launch), sent, &body_file);
+    let landed = (AUTO_RESEAT_NOTICE_ACTION, summary);
+    let event = row(now, (target, launch), landed, &body_file);
     let line = tracked::delivery_event_line(&event, submitted, false);
     if let Err(why) = store::open(dir).append_event(&line) {
         writeln!(
