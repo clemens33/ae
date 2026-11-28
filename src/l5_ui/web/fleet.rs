@@ -55,14 +55,14 @@ pub struct Count {
 /// seat facts of every session that is not stopped, the needs of every such
 /// session that asks for attention, read by `needs`, the sidebar rows without
 /// the proved role `holder`, then the sidebar's summary over every row,
-/// stopped ones included.
+/// stopped ones included. The human's fleet order only arranges the rows and
+/// the summary adds them all, so the count reads no order.
 #[must_use]
 pub(crate) fn fold(
     world: &World,
     dirs: &BTreeMap<String, PathBuf>,
     picker: Option<&[PickerSession]>,
     holder: Option<&str>,
-    order: &FleetOrder,
     now: Timestamp,
     needs: &mut dyn FnMut(&str, &Path) -> Result<Section, String>,
 ) -> Count {
@@ -87,7 +87,7 @@ pub(crate) fn fold(
         holder,
         &facts,
         &BTreeMap::new(),
-        order,
+        &FleetOrder::EMPTY,
         &sections,
         None,
         now,
@@ -102,10 +102,10 @@ pub(crate) fn fold(
 }
 
 /// The fleet under state root `root` counted now, from the reads the app's
-/// reader takes: one fleet read, the seats `server` publishes, the role
-/// census and the human's fleet order; each session's needs from that read's
-/// own records and pane listings. `None` when a source of the fleet read
-/// failed to enumerate (`World::losses`): the fleet itself is not known.
+/// reader takes: one fleet read, the seats `server` publishes and the role
+/// census; each session's needs from that read's own records and pane
+/// listings. `None` when a source of the fleet read failed to enumerate
+/// (`World::losses`): the fleet itself is not known.
 #[must_use]
 pub fn read(root: &Path, server: Option<&ServerId>) -> Option<Count> {
     let now = Timestamp::now();
@@ -152,7 +152,6 @@ pub fn read(root: &Path, server: Option<&ServerId>) -> Option<Count> {
         &dirs,
         picker.as_deref(),
         holder.as_deref(),
-        &crate::fleet_order(),
         now,
         &mut needs,
     ))
@@ -255,7 +254,6 @@ mod tests {
     use crate::attention::Reason;
     use crate::digest::{SessionEntry, Status};
     use crate::listing::World;
-    use crate::theme::FleetOrder;
     use crate::time::Timestamp;
     use crate::web::clock::{Clock, ManualClock};
 
@@ -290,15 +288,7 @@ mod tests {
             read.push(name.to_owned());
             Err("no needs in this test".to_owned())
         };
-        let count = fold(
-            &world,
-            &dirs,
-            None,
-            None,
-            &FleetOrder::default(),
-            now,
-            &mut needs,
-        );
+        let count = fold(&world, &dirs, None, None, now, &mut needs);
         assert_eq!(read, ["asks"], "only the running session that asks is read");
         assert_eq!(count.needy, 0, "an unread section needs nobody");
     }
