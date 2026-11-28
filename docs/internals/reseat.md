@@ -910,10 +910,17 @@ includes any due overview after the continuation in one checked `send`.
 The helper records `auto-reseat-notice` with the launch token as the reference.
 A verified receipt closes the claim. A proven refusal before paste reopens
 it. If the helper refuses twice, chat tells the owner once what held the
-launch's turn. An ambiguous submit leaves the launch claimed through later
-cycles and tells the owner once in chat. The watchdog reconciles the
-claim against the journal until it finds a verified receipt or the launch
-changes. A replacement launch cannot receive the earlier launch's continuation.
+launch's turn. An ambiguous submit leaves the launch claimed. When the paste
+was recorded as unconfirmed, the next cycle asks the send helper to recover it
+(`auto-reseat-recover`, `send/recover.rs`): under the target's send lock, with
+the launch, the claim and the stored body re-read, a composer that shows exactly
+that body, and nothing else, gets ONE Enter and no paste. The row
+`auto-reseat-recover` is synced before that Enter, so no later cycle or daemon
+presses again. A running turn, a person at the pane, a dictation or a held send
+lock waits for another cycle. Anything else, or an Enter that did not clear the
+box, tells the owner once in chat, with the pane and how to clear it. The watchdog
+reconciles the claim against the journal until it finds a verified receipt or the
+launch changes. A replacement launch cannot receive the earlier launch's continuation.
 
 The orchestrator's sweep holds while a human-only prompt is visible. The
 existing trust proof still admits an eligible trust answer. A dialog that
@@ -924,7 +931,8 @@ The records are `auto-reseat` (the attempt, quoting from and to),
 `auto-reseat-held` (a hold before an attempt, or a transient refusal of one),
 `auto-reseat-done` (the seat moved, `ref` the profile left),
 `auto-reseat-refused` and `auto-reseat-failed` (no attempt this round; a limit
-episode tries again after its cooldown until its third), and `auto-reseat-notice` (one per delivery). A move interrupted
+episode tries again after its cooldown until its third), `auto-reseat-notice` (one per delivery), and
+`auto-reseat-recover` (the one Enter for a continuation left in the composer). A move interrupted
 between the stop and the tool starting is finished the same way a manual one
 is: `relaunch <agent>` — the failed notice says so by name. A record's summary
 is one clean line of at most `SUMMARY_CHARS` (160, `leg::bounded`), with two

@@ -283,8 +283,18 @@ Name resolution takes the exact name, `%pane-id`, or `session:agent` / `@session
 | **Exact resume** | `--resume UUID` | `resume UUID` (subcommand; the profile's `-c` pairs ride behind the id) | `--resume UUID` | `--conversation UUID` | `--resume UUID` | `resume UUID` (subcommand; no positional context turn) | `--session ID` |
 | **Resume fallback** | fresh start (mints `--session-id`) | fresh start | fresh start | fresh start | fresh start (mints `--session-id`) | fresh start | fresh start |
 | **TUI modelled for delivery** | yes | yes | no | no | no | yes | no |
+| **Paste chip** (`InputSpec::paste_chip`) | `[Pasted text #K +N lines]`, N = the payload's CR plus LF characters; `[Pasted text #K]` for none (2.1.332) | `[Pasted Content N chars]`, N = the payload's Unicode scalar values (0.172.0) | none | none | none | none: unmeasured, exact text only | none |
 | **`_run` re-run** | exact resume when the recorded id passes the tool's store probe (or the tool has no probe); a gone conversation takes the fallback above; the installed pane line names the command link, so the re-run survives `ae upgrade`. The `relaunch` helper is that re-run performed FOR a proven-dead seat, under the lifecycle lock | same | same | same | same | same | same |
 
+- **An overview and a reseat continuation press Enter only for their own text.** In a modelled composer, a fresh
+  read right before every Enter must show exactly the pasted payload, or exactly the harness's own chip for it
+  (`tool::PasteChip`, alone, with the payload's count); anything else refuses with the text left in place
+  (`deliver::Failure::Unproved`). A retry Enter of the same delivery accepts a chip only when the box holds the
+  identical chip text proved before the first Enter. A continuation's recovery in a later cycle accepts no chip.
+  Neither delivery drains a leftover chip (`flush_staged_chip`); ordinary sends do, so a refused watchdog chip
+  in a Codex box can be submitted by a later ordinary send. Named limits: a chip's count cannot tell two payloads
+  of the same count apart; blanks at a soft wrap and at a row's end are not drawn, so they are not proved; the
+  read and the key are two tmux commands; an unmodelled composer is not proved and behaves as before.
 - A drawn input box is not an initialized tool. Paste-driven delivery is gated by
   `src/l3_services/deliver.rs::input_ready` / `wait_input_ready`; a timeout is a loud, durable failure.
 - **codex's rollout does not exist until the first USER turn.** Measured on codex-cli

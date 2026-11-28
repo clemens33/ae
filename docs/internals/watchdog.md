@@ -206,7 +206,12 @@ under the send lock. It refuses, deletes the staged buffer and pastes nothing
 when the composer holds text, reads unreadable or shows a dictation. The
 capture and the paste are still two tmux commands: a human keystroke that
 arrives between them is not seen, and its text can mix with the paste. ae does
-not claim that this window is closed.
+not claim that this window is closed. An overview's Enter then needs the
+composer to show exactly its text or its chip
+([Agent tool capabilities](../reference/contract.md#agent-tool-capabilities)).
+Otherwise ae presses nothing, leaves the text and writes one chat row that names
+the pane and how to clear it. The attempt is booked like any other, so the same
+overview is never pasted again, a daemon restart included.
 
 Launch also persists `[workspace] quota_every_secs` (default 300, `0` disables) for every session,
 and the canonical `[workspace] quota` awareness (`on` by default) beside it.
