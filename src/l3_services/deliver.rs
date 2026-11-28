@@ -2969,8 +2969,10 @@ pub(crate) enum Recovery {
     Pressed(SubmitState),
 }
 
-/// Submit `payload`, left in the composer by an earlier delivery, with one
-/// Enter and nothing else, under the send lock the caller holds.
+/// Submit what an earlier delivery of `action` pasted from the stored body
+/// `(path, framed text)`, with one Enter and nothing else, under the send lock
+/// the caller holds. An oversize body's paste was its pointer, composed again
+/// from the same file.
 ///
 /// The composer must show exactly the text, twice: before `record`, which the
 /// caller makes durable so that no later cycle presses again, and once more
@@ -2978,7 +2980,8 @@ pub(crate) enum Recovery {
 /// paste into an empty box is no longer this read's to vouch for.
 pub(crate) fn recover_staged(
     request: &Request<'_>,
-    payload: &str,
+    action: &str,
+    (body_file, framed): (&Path, &str),
     guard: &crate::tracked::AddressGuard<'_>,
     record: impl FnOnce() -> bool,
     err: &mut impl Write,
@@ -2992,6 +2995,22 @@ pub(crate) fn recover_staged(
     {
         return Ok(Recovery::Lost);
     }
+    let pasted = notice::prepare(
+        input.model,
+        action,
+        request.reference,
+        envelope_actor(request),
+        request.target_session,
+        request.own_session,
+        body_file,
+        framed.len() as u64,
+        request.dir,
+    );
+    let payload = match &pasted {
+        Ok(notice::Mode::Direct) => framed,
+        Ok(notice::Mode::Notice(pointer)) => pointer,
+        Err(notice::Refused) => return Ok(Recovery::Lost),
+    };
     let proof = Proof {
         server: request.server,
         pane: request.pane,

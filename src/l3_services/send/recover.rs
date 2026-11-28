@@ -50,9 +50,9 @@ fn stored(dir: &Path, name: &str) -> Option<String> {
 
     let path = dir.join("messages").join(name);
     let bytes = crate::compact::read_body_regular(path.as_os_str().as_bytes())?;
-    String::from_utf8(bytes).ok().filter(|body| {
-        !body.is_empty() && u64::try_from(body.len()).is_ok_and(|len| len <= deliver::notice::LIMIT)
-    })
+    String::from_utf8(bytes)
+        .ok()
+        .filter(|body| !body.is_empty())
 }
 
 /// The stored body of the continuation `launch` still owes and whose paste is
@@ -148,7 +148,7 @@ pub(super) fn run(
         server: &server,
         pane: &resolved.pane,
         logged_target: target,
-        target_session: own_session,
+        target_session: &resolved.session,
         pane_slot: &resolved.slot,
         own_session,
         action: AUTO_RESEAT_RECOVER_ACTION,
@@ -169,7 +169,8 @@ pub(super) fn run(
     let Some((name, body)) = claimed_body(dir, target, launch, summary) else {
         return Ok(EXIT_FAILED);
     };
-    let body_file = dir.join("messages").join(name).display().to_string();
+    let path = dir.join("messages").join(name);
+    let body_file = path.display().to_string();
     let spent = (
         AUTO_RESEAT_RECOVER_ACTION,
         "one Enter for the continuation in the composer",
@@ -180,7 +181,16 @@ pub(super) fn run(
             .append_event(&tracked::event_line(&event))
             .is_ok()
     };
-    let submitted = match deliver::recover_staged(&request, &body, &guard, record, err)? {
+    let stored = (path.as_path(), body.as_str());
+    let recovered = deliver::recover_staged(
+        &request,
+        AUTO_RESEAT_NOTICE_ACTION,
+        stored,
+        &guard,
+        record,
+        err,
+    )?;
+    let submitted = match recovered {
         Recovery::Held => {
             writeln!(out, "{RECOVERY_HELD_MARKER}")?;
             return Ok(EXIT_FAILED);
@@ -202,4 +212,65 @@ pub(super) fn run(
         return Ok(EXIT_FAILED);
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::staged;
+    use crate::events::Event;
+    use crate::time::Timestamp;
+    use crate::tracked;
+    use crate::watchdog::{AUTO_RESEAT_NOTICE_ACTION, AUTO_RESEAT_RECOVER_ACTION};
+
+    const LAUNCH: &str = "11111111-1111-4111-8111-111111111111";
+
+    fn event(target: &str, action: &str, summary: &str) -> Event {
+        let fields = super::row(
+            Timestamp::from_epoch(1),
+            (target, LAUNCH),
+            (action, summary),
+            "/any/where/messages/body.txt",
+        );
+        Event::parse_line(tracked::event_line(&fields).trim_end()).expect("a written row parses")
+    }
+
+    #[test]
+    fn only_the_newest_unconfirmed_paste_of_this_launch_names_a_body() {
+        let pasted = tracked::unconfirmed_summary("moved");
+        let notice = |summary: &str| event("lead", AUTO_RESEAT_NOTICE_ACTION, summary);
+        let spent = || event("lead", AUTO_RESEAT_RECOVER_ACTION, "one Enter");
+        let body = Some("body.txt".to_owned());
+        let of = |events: &[Event]| staged(events, ("lead", LAUNCH, "moved"));
+        assert_eq!(of(&[notice(&pasted)]), body);
+        assert_eq!(of(&[notice("moved"), notice(&pasted)]), body);
+        assert_eq!(
+            of(&[
+                notice(&pasted),
+                event("other", AUTO_RESEAT_NOTICE_ACTION, "moved")
+            ]),
+            body
+        );
+        for events in [
+            vec![],
+            vec![notice("moved")],
+            vec![notice(&pasted), notice("moved")],
+            vec![notice(&pasted), spent()],
+            vec![spent()],
+            vec![notice(&tracked::unconfirmed_summary("another"))],
+            vec![event("other", AUTO_RESEAT_NOTICE_ACTION, &pasted)],
+        ] {
+            assert_eq!(of(&events), None, "{events:?}");
+        }
+        let other = "22222222-2222-4222-8222-222222222222";
+        assert_eq!(staged(&[notice(&pasted)], ("lead", other, "moved")), None);
+        let mut foreign = notice(&pasted);
+        "human".clone_into(&mut foreign.actor);
+        assert_eq!(of(&[foreign]), None);
+        let mut unread = notice(&pasted);
+        unread.unverifiable = Some("unreadable".to_owned());
+        assert_eq!(of(&[unread]), None);
+        let mut bodyless = notice(&pasted);
+        bodyless.body_file = None;
+        assert_eq!(of(&[bodyless]), None);
+    }
 }
