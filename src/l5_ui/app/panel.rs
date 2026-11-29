@@ -6,7 +6,7 @@ use super::handover::{self, OrchestratorView, PanelMode};
 use super::{
     App, Arm, Armed, Buffer, Drawn, Instant, Key, Lane, Merged, Mouse, MouseKind, ORCH, Position,
     QUIT_WINDOW, Rc, Refusal, SeatRef, Size, Timestamp, View, apply, draw, fleet, loader, model,
-    overview,
+    overview, topics,
 };
 
 use crate::dictate::worker::{Finish, Note, Start, Worker};
@@ -210,6 +210,9 @@ pub(super) struct Orch {
     flash: Option<Instant>,
     /// The newest voice read of the seat's pane, with the incarnation it read.
     pub(super) voice: Option<(String, draw::Mic)>,
+    /// The full panel's topic list: its fold, its scroll and its newest read.
+    /// It outlives the panel, so its fold lasts for the run.
+    pub(super) topics: topics::Shelf,
 }
 
 impl Orch {
@@ -548,6 +551,7 @@ impl App {
                 .as_ref()
                 .map(|panel| (panel.full, panel.focused)),
             zoom: self.model.zoom(),
+            topics: self.topics_shown().is_some(),
             ..model::Columns::default()
         }
     }
@@ -1193,7 +1197,11 @@ impl App {
                 self.open_settings();
                 return true;
             }
+            Some(draw::Hit::TopicsFold) => return self.fold_topics(),
             _ => {}
+        }
+        if let Some(acted) = self.topics_mouse(mouse) {
+            return acted;
         }
         if mouse.kind == MouseKind::Click {
             self.focus_column(true);
@@ -1201,6 +1209,101 @@ impl App {
         self.in_panel(|app| app.route(mouse, fresh))
             .unwrap_or(false)
             || mouse.kind == MouseKind::Click
+    }
+
+    /// Whether the panel stands over the whole frame bound to its running
+    /// seat: the one state the topic list reads and draws in. A panel that
+    /// lost or never proved its seat is a status column even while it keeps
+    /// its pin, and a side panel or its narrow fallback has no list.
+    pub(super) fn topics_bound(&self) -> bool {
+        self.orch.panel.as_ref().is_some_and(|panel| panel.full) && self.panel_line().is_none()
+    }
+
+    /// The read the topic list draws: the newest, while the panel is
+    /// [`App::topics_bound`] and the list not folded, when it is a read of the
+    /// incarnation the panel is pinned to and lists a topic. `None` draws no
+    /// list, and the frame is the one it was without topics.
+    pub(super) fn topics_shown(&self) -> Option<&topics::TopicRead> {
+        if !self.topics_bound() || self.orch.topics.folded {
+            return None;
+        }
+        let pin = self.orch.panel.as_ref().and_then(Panel::pin)?;
+        (self.orch.topics.read.as_ref())
+            .filter(|read| read.seat.as_deref() == Some(pin) && topics::count(&read.column) > 0)
+    }
+
+    /// Tell the reader whether the topic list wants its read: while the panel
+    /// is [`App::topics_bound`], the list not folded, no settings overlay
+    /// covering the frame and the frame of `area` at the app's floor. A frame
+    /// too small for the list still reads, so its header can say what the
+    /// list needs. Said on a change only, and counted said once it was sent.
+    pub(super) fn tell_topics(&mut self, area: ratatui_core::layout::Rect) {
+        let wanted = self.topics_bound()
+            && !self.orch.topics.folded
+            && !self.model.settings_open()
+            && draw::floor_met(area);
+        if wanted == self.orch.topics.told {
+            return;
+        }
+        let sent = (self.ask.as_ref())
+            .is_some_and(|ask| ask.send(loader::Request::Topics(wanted)).is_ok());
+        if sent {
+            self.orch.topics.told = wanted;
+        }
+    }
+
+    /// One read of the topic list landed. One that adds or drops the list
+    /// moves the chat's cells, so a selection they drew ends.
+    pub(super) fn topics_landed(&mut self, read: topics::TopicRead) {
+        let before = self.topics_shown().is_some();
+        self.orch.topics.read = Some(read);
+        if self.topics_shown().is_some() != before {
+            self.model.reshaped();
+        }
+    }
+
+    /// `T` and the header's topic control: fold the topic list away, or show
+    /// it again, for the rest of this run. Whether the frame is due.
+    pub(super) fn fold_topics(&mut self) -> bool {
+        let before = self.topics_shown().is_some();
+        self.orch.topics.folded = !self.orch.topics.folded;
+        if self.topics_shown().is_some() != before {
+            self.model.reshaped();
+        }
+        true
+    }
+
+    /// A mouse event on the cells the topic list drew in the frame resolved
+    /// against, `None` off them: the wheel scrolls the list, a click on its
+    /// `Quiet, parked` row opens or closes that fold, and no click, wheel or
+    /// menu press there reaches the chat. A drag and a release go on to the
+    /// chat, which ends a selection it started. Whether the frame is due.
+    fn topics_mouse(&mut self, mouse: Mouse) -> Option<bool> {
+        let layout = &self.orch.panel.as_ref()?.column.layout;
+        let on = (layout.topics)?.contains(Position::new(mouse.column, mouse.row));
+        if !on || matches!(mouse.kind, MouseKind::Drag | MouseKind::Release) {
+            return None;
+        }
+        let (max, quiet) = (
+            layout.topics_max,
+            matches!(layout.hit(mouse), Some(draw::Hit::TopicsQuiet)),
+        );
+        let shelf = &mut self.orch.topics;
+        Some(match mouse.kind {
+            MouseKind::WheelUp | MouseKind::WheelDown => {
+                let top = if mouse.kind == MouseKind::WheelUp {
+                    shelf.top.saturating_sub(topics::WHEEL_ROWS)
+                } else {
+                    (shelf.top + topics::WHEEL_ROWS).min(max)
+                };
+                std::mem::replace(&mut shelf.top, top) != top
+            }
+            MouseKind::Click if quiet => {
+                shelf.quiet = !shelf.quiet;
+                true
+            }
+            _ => false,
+        })
     }
 
     /// Draw the open panel over its cells of `buf`, from its own column; a
@@ -1225,6 +1328,25 @@ impl App {
         let mic = (self.orch.voice.as_ref())
             .filter(|(id, _)| pin.as_deref() == Some(id.as_str()))
             .map(|(_, mic)| *mic);
+        // The topic list's rows, or its fold while the human folded it.
+        let shelf = &self.orch.topics;
+        let rows = (self.topics_shown()).map(|read| {
+            (
+                topics::rows(&read.column, shelf.quiet),
+                topics::count(&read.column),
+            )
+        });
+        let folded = self.topics_bound() && shelf.folded;
+        let top = shelf.top;
+        let listing = match &rows {
+            Some((rows, count)) => Some(topics::Listing::Listed {
+                rows,
+                count: *count,
+                top,
+            }),
+            None if folded => Some(topics::Listing::Folded),
+            None => None,
+        };
         let cursor = self.in_panel(|app| {
             app.show();
             app.model.set_columns(columns);
@@ -1269,6 +1391,7 @@ impl App {
                 md: Some(&app.md),
                 work: Some(fleet::Work::of(&app.world)),
                 mic: mic.filter(|_| bound),
+                topics: listing,
             };
             let drawn = draw::draw_panel(&screen, wait, buf);
             let replaced = std::mem::replace(&mut app.layout, drawn);
@@ -1288,6 +1411,11 @@ impl App {
         let (cursor, cells, links) = cursor.unwrap_or_default();
         if let Some(cursor) = cursor {
             self.layout.cursor = Some(cursor);
+        }
+        // The list keeps a scroll its rows still reach.
+        if let Some(panel) = self.orch.panel.as_ref() {
+            let max = panel.column.layout.topics_max;
+            self.orch.topics.top = self.orch.topics.top.min(max);
         }
         self.layout.panel = cells;
         // The panel drew into this frame's cells, so its runs are already in

@@ -43,6 +43,35 @@ pub(super) const LANE_FLOOR: u16 = 3;
 /// The fewest cells each of the main column and a side panel keeps.
 const PANEL_FLOOR: u16 = 40;
 
+/// The cells the full panel's topic list takes left of its chat, its rule
+/// included.
+pub(super) const TOPICS_WIDTH: u16 = 32;
+
+/// The fewest cells the full panel's chat keeps beside the topic list.
+const TOPICS_CHAT: u16 = 60;
+
+/// The smallest frame that draws the topic list: below it the header says
+/// what the list needs.
+pub(super) const TOPICS_MIN: (u16, u16) = (TOPICS_WIDTH + TOPICS_CHAT, 20);
+
+/// Whether a frame of `area` is large enough for the topic list.
+pub(super) fn topics_fit(area: Rect) -> bool {
+    area.width >= TOPICS_MIN.0 && area.height >= TOPICS_MIN.1
+}
+
+/// The cells the topic list takes at the left of the panel `columns` stands
+/// in `area`: [`TOPICS_WIDTH`] while the panel asked for the whole frame,
+/// lists topics and the frame fits them, else none. Never beside a side
+/// panel, in its narrow fallback, under a zoomed main column or with no panel.
+pub(super) fn topics_width(area: Rect, columns: Columns) -> u16 {
+    let full = matches!(columns.panel, Some((true, _)));
+    if full && columns.topics && topics_fit(area) {
+        TOPICS_WIDTH
+    } else {
+        0
+    }
+}
+
 /// The column the main column starts at in `area` split as `split`: right of
 /// the sidebar's rule, or the frame's first column where no sidebar is drawn.
 fn chat_start(area: Rect, split: Split, zoomed: bool) -> u16 {
@@ -158,9 +187,11 @@ pub(crate) fn column_width(area: Rect, split: Split, columns: Columns) -> usize 
     let width = match stand(area, split, columns) {
         Stand::Side { border, end } if columns.drawing_panel => end - border - 1,
         Stand::Side { border, .. } => border - chat_start(area, split, false),
-        Stand::Full { .. } if columns.drawing_panel => {
-            panel_area(area, split, columns).map_or(0, |panel| panel.width)
-        }
+        // The topic list takes the left of a full panel: its chat keeps the rest.
+        Stand::Full { .. } if columns.drawing_panel => panel_area(area, split, columns)
+            .map_or(0, |panel| {
+                panel.width.saturating_sub(topics_width(area, columns))
+            }),
         Stand::Closed | Stand::Full { .. } => {
             return draft_room(area, chat_start(area, split, columns.zoomed()));
         }

@@ -168,6 +168,7 @@ mod stats_spec;
 mod tools_keys_tests;
 #[cfg(test)]
 mod tools_spec;
+mod topics;
 mod tty;
 pub mod upgrade;
 #[cfg(test)]
@@ -696,6 +697,7 @@ impl App {
                 | Answer::Orchestrator(_)
                 | Answer::ComposerRole { .. }
                 | Answer::Seat { .. }
+                | Answer::Topics(_)
         );
         if paints && (!self.parked.is_empty() || self.holds_lane()) {
             return self.park(answer);
@@ -776,6 +778,7 @@ impl App {
                 (self.orch.holder, self.orch.route) = (holder, route);
             }
             Answer::Seat { generation, said } => self.seated(generation, said),
+            Answer::Topics(read) => self.topics_landed(*read),
         }
     }
 

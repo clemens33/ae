@@ -102,6 +102,9 @@ pub(super) enum Request {
     /// The panel opened with no orchestrator running, under this generation:
     /// start or resume the canonical seat, or say why none starts.
     Seat(u64),
+    /// The full panel's topic list wants its read (`true`), every refresh,
+    /// or no more of it.
+    Topics(bool),
 }
 
 /// What an open peek panel asks the reader to capture, every refresh: the
@@ -305,6 +308,8 @@ pub(super) enum Answer {
         id: String,
         mic: super::draw::Mic,
     },
+    /// One read of the topic list, sent by its own thread.
+    Topics(Box<super::topics::TopicRead>),
 }
 
 /// Whether the orchestrator a fleet read found is one incarnation, proven by
@@ -623,6 +628,10 @@ pub(super) struct Reader {
     answered: BTreeSet<String>,
     /// Each session's lead-pair quota pressure as last read, with when.
     pressure: BTreeMap<String, (Instant, Pressure)>,
+    /// The clock of the topic list's read, which runs on a thread of its own.
+    topics: super::topics::Leg,
+    /// What that read reads: the web page's collector, a test's stand-in.
+    topics_read: super::topics::TopicsRead,
 }
 
 /// How long a session's seat pressure stands before its quota files are read
@@ -705,6 +714,8 @@ impl Reader {
             tools_cache: None,
             answered: BTreeSet::new(),
             pressure: BTreeMap::new(),
+            topics: super::topics::Leg::default(),
+            topics_read: super::topics::READ,
         }
     }
 
@@ -735,6 +746,14 @@ impl Reader {
         self
     }
 
+    /// A reader whose topic list reads through `read` instead of the web
+    /// page's collector: a test holds and counts it.
+    #[cfg(test)]
+    pub(super) fn with_topics_read(mut self, read: super::topics::TopicsRead) -> Self {
+        self.topics_read = read;
+        self
+    }
+
     /// Read until the UI is gone.
     fn run(mut self, asks: &Receiver<Request>, wake: &Sender<Wake>) {
         let send = |answer| wake.send(Wake::Answer(Box::new(answer))).is_ok();
@@ -762,6 +781,7 @@ impl Reader {
                 return;
             }
             let now = Instant::now();
+            self.topics_leg(now, wake);
             let job = self.next(now);
             let fleet = matches!(job, Job::Fleet);
             let answers = match job {
@@ -775,6 +795,8 @@ impl Reader {
                 Job::Stats => self.stats_read(now).into_iter().collect(),
                 Job::Tools => self.tools_step(now).into_iter().collect(),
                 Job::Wait(until) => {
+                    // The topic list's next read is not kept waiting either.
+                    let until = self.topics.due(now).map_or(until, |due| until.min(due));
                     match asks.recv_timeout(until.saturating_duration_since(Instant::now())) {
                         Ok(request) => self.take(request),
                         Err(RecvTimeoutError::Timeout) => {}
@@ -872,6 +894,7 @@ impl Reader {
                 self.endings.push(*ask);
             }
             Request::Seat(generation) => self.seat = Some(generation),
+            Request::Topics(wanted) => self.topics.want(wanted),
             // Hidden, the watch goes; shown, a fresh one is due at once and
             // answers whatever it reads. A stale overlay's arm is dropped.
             Request::Stats { generation, shown } => {
@@ -1873,6 +1896,27 @@ impl Reader {
             asked_at,
             done,
         });
+    }
+
+    /// Start the topic list's read when it is due, on its own thread and
+    /// detached: the reader never waits on it, so no key, fleet or lane read
+    /// does. The thread answers on `wake` itself, then sends the read's cache
+    /// back for the next one; one that does not start drops the cache, and the
+    /// next read starts on a fresh one.
+    fn topics_leg(&mut self, now: Instant, wake: &Sender<Wake>) {
+        self.topics.land();
+        let Some((mut sticky, back)) = self.topics.start(now) else {
+            return;
+        };
+        let (root, read, wake) = (self.root.clone(), self.topics_read, wake.clone());
+        let _ = std::thread::Builder::new()
+            .name("ae-app-topics".to_owned())
+            .spawn(move || {
+                let (column, seat) = read(&root, &mut sticky);
+                let read = super::topics::TopicRead { column, seat };
+                let _ = wake.send(Wake::Answer(Box::new(Answer::Topics(Box::new(read)))));
+                let _ = back.send(sticky);
+            });
     }
 
     /// Ask for the orchestrator seat of panel `generation` on its own thread,

@@ -126,6 +126,13 @@ struct Seat {
 
 /// The desk column of state root `root`.
 pub fn collect(root: &Path, sticky: &mut Sticky) -> Column {
+    collect_seated(root, sticky).0
+}
+
+/// [`collect`] and the `session_id` of the live seat it read: the incarnation
+/// the column is of. `None` when no proven seat was read or its meta records
+/// no `session_id`.
+pub fn collect_seated(root: &Path, sticky: &mut Sticky) -> (Column, Option<String>) {
     let mut column = Column::default();
     let seat = live_seat(root, &mut column.gaps);
     let mut sources = archived(root, seat.as_ref(), sticky, &mut column);
@@ -155,7 +162,8 @@ pub fn collect(root: &Path, sticky: &mut Sticky) -> Column {
         ask_waits(seat, &mut column);
     }
     column.groups = arrange(topic::cards(&memos), &column.waits);
-    column
+    let uuid = seat.map(|seat| seat.uuid).filter(|uuid| !uuid.is_empty());
+    (column, uuid)
 }
 
 /// One record seen by [`newest`]: its rank, its memo and its timestamp.

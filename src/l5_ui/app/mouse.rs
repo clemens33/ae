@@ -311,14 +311,16 @@ impl App {
                 self.open_settings();
                 return true;
             }
-            // `PanelPane` is the panel's own: its route takes the word before
-            // the chat's, so the chat never sees it.
+            // `PanelPane` and the topic list's targets are the panel's own: its
+            // route takes them before the chat's, so the chat never sees them.
             draw::Hit::SettingsTab(_)
             | draw::Hit::StatsTab(_)
             | draw::Hit::SettingsClose
             | draw::Hit::PeekClose
             | draw::Hit::PanelPane
-            | draw::Hit::PanelMic => {
+            | draw::Hit::PanelMic
+            | draw::Hit::TopicsFold
+            | draw::Hit::TopicsQuiet => {
                 return held;
             }
             draw::Hit::Item(_) | draw::Hit::Modal => return held,

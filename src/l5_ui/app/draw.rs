@@ -28,13 +28,14 @@ mod paint;
 mod readers;
 mod settings_tabs;
 mod sidebar;
+mod topics;
 
 mod accounts_summary;
 mod stats_body;
 mod tool_body;
 
 use chat::chat_column;
-use geometry::{MIN, SIDEBAR_MIN, Stand, dragged, rule_line, sidebar_width, stand};
+use geometry::{MIN, SIDEBAR_MIN, Stand, dragged, rule_line, sidebar_width, stand, topics_width};
 use overlay::{keys_row, overlay_open};
 use sidebar::sidebar;
 
@@ -166,6 +167,9 @@ pub(crate) struct Wait<'a> {
     /// The panel header's mic, as the last voice read of the bound seat saw
     /// it; with none, no read has answered and no mic is drawn.
     pub(crate) mic: Option<Mic>,
+    /// The full panel's topic list; with none, the panel draws no list and
+    /// its header no control of one.
+    pub(crate) topics: Option<super::topics::Listing<'a>>,
 }
 
 /// What the panel header's mic says about the orchestrator seat's dictation,
@@ -350,7 +354,15 @@ pub(crate) fn draw_panel(screen: &Screen<'_>, wait: Wait<'_>, buf: &mut Buffer) 
         rule_line(buf, from, 0..height, border);
         from + 1
     } else {
-        from
+        // A full panel that lists topics draws them left of its chat.
+        let list = topics_width(area, columns);
+        if let Some(super::topics::Listing::Listed { rows, count, top }) = wait.topics
+            && list > 0
+        {
+            let list_cells = Rect::new(from, 0, list, height);
+            topics::topic_list(&ctx, buf, list_cells, (rows, count, top), &mut layout);
+        }
+        from + list
     };
     layout.chat = Rect::new(left, 0, width - left, height);
     layout.seats_session = ctx.screen.selected.map(|entry| entry.name.clone());

@@ -392,6 +392,9 @@ pub(super) fn browse_byte(app: &mut App, byte: u8, origin: Instant) -> Option<bo
             b'F' => return Some(app.flip_panel() || disarmed),
             b'X' => return Some(app.flip_zoom() || disarmed),
             b'!' => return Some(app.next_need() || disarmed),
+            // The topic list's fold, only where the list stands: anywhere else
+            // `T` does what it did before the list.
+            b'T' if app.topics_bound() => return Some(app.fold_topics() || disarmed),
             _ => {}
         }
         if app.panel_focused() {

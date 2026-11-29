@@ -249,6 +249,7 @@ Browsing:
 | `O`, click `◆` | open the orchestrator panel beside the chat, or hide it ([Orchestrator panel](#orchestrator-panel)) |
 | `F`, click `F full` / `F side` | the open panel over the whole frame, the sidebar hidden, or side by side again ([Zoom](#zoom)) |
 | `X`, click `X zoom` / `X unzoom` | the column that holds the keys over the whole frame, the sidebar hidden, or back; text while writing ([Zoom](#zoom)) |
+| `T`, click `T hide` / `T topics` | with the orchestrator panel over the whole frame: fold the topic list left of its chat, or show it again; text while writing ([Topic list](#topic-list)) |
 | `oo`, click `pane` in the panel header | open the highlighted seat's pane: the first `o` only arms (`o again to open <seat>`), the second within 2 seconds opens that same seat. While the orchestrator panel holds the keys, `oo` and the click open the orchestrator's pane ([Orchestrator panel](#orchestrator-panel)) |
 | `m`, right-click a card | the session menu on that card ([Session menu](#session-menu)) |
 | Click a seat, or `v` on the highlighted seat | inside tmux: watch that seat's live screen in the chat column, read-only ([Peeking at an agent](#peeking-at-an-agent)); outside tmux a click works in the seat itself ([Working in a seat](#working-in-a-seat)) |
@@ -777,6 +778,32 @@ opened by a session, handed over on a restart or started in an agent seat starts
 nothing. `[workspace] orchestrator_autostart = off` and `AE_NO_AUTOSTART=1`
 switch it off.
 
+### Topic list
+
+With the orchestrator panel over the whole frame (`F`), and only then, a
+column of 32 cells left of its chat lists the orchestrator's topics: the
+same read the [web page](web.md) shows (`web::topics::collect`), never a
+second reader of the memo or the board. Its heading is `Topics N`; below it
+the groups Needs you, Moving and Unreadable, each topic on one row with its
+dot (`●` `◐` `?`, `!` `>` `?` with `icons = off`), its title (the slug when it
+has none) and, right-aligned, the DECIDE items that tag it (`2 decisions`).
+Quiet and parked topics stand folded under `▸ Quiet, parked (N)` (`+` with
+`icons = off`); a click opens or closes that fold. Closed topics are not
+listed. The wheel over the list scrolls it, and no click or wheel there
+reaches the chat. `T` or a click on the panel header's `T hide` folds the list
+and gives the chat its width back; `T` or `T topics` shows it again. The fold
+lasts while the app runs, through `F` and through hiding the panel.
+
+The list draws only while the panel is bound to its running seat and the
+newest read is of that same incarnation and lists a topic; otherwise the
+panel is the one it was without it. It needs a frame of 92 columns and 20
+rows: the chat keeps 60. Smaller, the header says `topics need 92` or
+`topics need 20 rows`. A side panel, its narrow fallback, the zoomed main
+column and a closed panel draw no list, and `T` does nothing there. The read
+runs on a thread of its own, every 5 seconds and one at a time, only while
+the list is wanted: the panel full and bound, the list not folded and no
+settings overlay open. No key and no lane read waits on it.
+
 ### Orchestrator board
 
 The orchestrator's board is one record of what needs the human, in its session
@@ -792,9 +819,9 @@ The chat's `/board` and the Telegram message also show the live part of the
 fleet below the board: seat states, ages, reasons and open asks to you,
 computed by ae itself ([Chat](chat.md#what-it-shows)).
 
-This app draws no board column, board tab, board keys or `desk` cue: the
-panel keeps its whole width, and its header names the work of the fleet
-([Orchestrator panel](#orchestrator-panel)). The record, the `desk` helper and
+This app draws no board column, board tab, board keys or `desk` cue: its
+header names the work of the fleet ([Orchestrator panel](#orchestrator-panel)),
+and in full mode the [topic list](#topic-list) shows the DECIDE items per topic. The record, the `desk` helper and
 the watchdog's notices about it are unchanged. A view saved by a core that still
 drew the column may carry its width, its hidden state and its tab. The app reads
 such a view whole, keeps every other setting and writes it back without them.

@@ -11,7 +11,7 @@ use crate::digest::Status;
 use crate::event_text::clip_tail;
 use crate::theme::Mark;
 
-use super::geometry::{Stand, stand};
+use super::geometry::{Stand, TOPICS_MIN, stand, topics_fit};
 use super::layout::{Hit, Layout};
 use super::paint::{aged, cells, put, put_line};
 use super::{Composer, Ctx};
@@ -249,6 +249,16 @@ fn panel_head(
     put(buf, from, 0, label, width, ctx.paint.fg(|p| p.title));
     layout.record(buf, Rect::new(from, 0, width, 1), Hit::PanelMode);
     let mut stop = from.saturating_sub(2);
+    let (topics, note) = topics_head(ctx, buf.area, &stand);
+    if let Some(topics) = topics {
+        let need = cells(topics.chars().count());
+        if stop >= left + need {
+            let at = stop - need;
+            put(buf, at, 0, topics, need, ctx.paint.fg(|p| p.title));
+            layout.record(buf, Rect::new(at, 0, need, 1), Hit::TopicsFold);
+            stop = at.saturating_sub(2);
+        }
+    }
     // A panel bound to a running seat offers its pane; a status column draws
     // no session and so no target.
     let pane = cells(PANE_WORD.chars().count());
@@ -270,7 +280,10 @@ fn panel_head(
             }
         }
     }
-    if let Stand::Full { note: Some(note) } = stand {
+    if let Some(note) = note.or(match stand {
+        Stand::Full { note: Some(note) } => Some(note),
+        _ => None,
+    }) {
         let need = cells(note.chars().count());
         if stop >= left + need {
             put(buf, stop - need, 0, &note, need, ctx.paint.fg(|p| p.dim));
@@ -278,6 +291,31 @@ fn panel_head(
         }
     }
     stop.max(left)
+}
+
+/// The full panel header's topic control and its note: `T hide` while the
+/// list stands left of the chat, `T topics` while the human folded it, and
+/// while the frame is too small for a list that has rows no control but the
+/// note of what it needs. Nothing beside a side panel, in its narrow
+/// fallback, or while no list is offered: the header is then the one it was.
+fn topics_head(
+    ctx: &Ctx<'_, '_>,
+    area: Rect,
+    stand: &Stand,
+) -> (Option<&'static str>, Option<String>) {
+    use crate::app::topics::Listing;
+    if *stand != (Stand::Full { note: None }) {
+        return (None, None);
+    }
+    match ctx.wait.topics {
+        None => (None, None),
+        Some(Listing::Folded) => (Some("T topics"), None),
+        Some(Listing::Listed { .. }) if topics_fit(area) => (Some("T hide"), None),
+        Some(Listing::Listed { .. }) if area.width < TOPICS_MIN.0 => {
+            (None, Some(format!("topics need {}", TOPICS_MIN.0)))
+        }
+        Some(Listing::Listed { .. }) => (None, Some(format!("topics need {} rows", TOPICS_MIN.1))),
+    }
 }
 
 /// The fewest cells the header's reason or work segment, or a directory beside

@@ -128,6 +128,7 @@ impl App {
         self.model
             .settle(self.layout.list_start, self.layout.body_top);
         self.frame_panel(buf);
+        self.tell_topics(buf.area);
         self.settle_chat_scroll();
         self.settings_due();
         if let Some(open) = self.model.settings() {
@@ -212,6 +213,7 @@ impl App {
             md: Some(&self.md),
             work: None,
             mic: None,
+            topics: None,
         };
         draw::draw_with_layout(&screen, wait, buf)
     }

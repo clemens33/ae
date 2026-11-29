@@ -56,6 +56,10 @@ pub(crate) enum Hit {
     PanelMode,
     /// The main column header's zoom label: zoom the column or leave the zoom.
     Zoom,
+    /// The full panel header's topic control: folds the topic list or shows it.
+    TopicsFold,
+    /// The topic list's `Quiet, parked` row: opens or closes that fold.
+    TopicsQuiet,
 }
 
 /// A border as drawn: its edge, where it stands, its own cells and the cells
@@ -153,6 +157,11 @@ pub(crate) struct Layout {
     /// incarnation's roster named then. Set by the app after the draw, only
     /// for a panel bound to a running orchestrator.
     pub(in crate::l5_ui::app) pane: Option<(String, Option<crate::console::needs::SeatRef>)>,
+    /// The cells the full panel's topic list drew, `None` while it drew none:
+    /// a press or a wheel there is the list's and never reaches the chat.
+    pub(crate) topics: Option<Rect>,
+    /// The furthest first body row the topic list could draw.
+    pub(crate) topics_max: usize,
 }
 
 impl Layout {
