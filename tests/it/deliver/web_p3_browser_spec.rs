@@ -18,7 +18,7 @@ const FIXTURE: &str = r"
     if (answer.status !== 200) return answer;
     const state = await answer.json();
     const hostile = '<span id=p3-foreign>fixture text</span>';
-    state.fleet = {agents: 7, working: 3, needy: 2, partial: arm === 'partial', name: hostile};
+    state.fleet = {sessions: 2, agents: 7, working: 3, needy: 2, partial: arm === 'partial', name: hostile};
     if (arm === 'failed') state.fleet = null;
     if (arm === 'hostile') state.fleet.agents = hostile;
     if (arm === 'absent') delete state.fleet;
@@ -91,6 +91,10 @@ fn still(tab: &mut Tab, out: Option<&Path>, case: &'static str) -> Checked {
         .map_err(|why| Failed::new(case, why))
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "the frozen arms run in one ordered browser session"
+)]
 pub(super) fn check_p3(tab: &mut Tab, out: Option<&Path>) -> Checked {
     drop(tab.call(
         "Page.navigate",
@@ -126,7 +130,12 @@ pub(super) fn check_p3(tab: &mut Tab, out: Option<&Path>) -> Checked {
         if let Some(error) = loaded.get_str("errorText") {
             return Err(Failed::new("p3-fleet-fixture", error));
         }
-        standing(tab, "p3-fleet-counts", "known", "Agents 7 · Working 3")?;
+        standing(
+            tab,
+            "p3-fleet-counts",
+            "known",
+            "Sessions 2 · Agents 7 · Working 3",
+        )?;
         still(tab, out, "p3-fleet-counts")?;
         ok("p3-fleet-counts", wide);
 
@@ -135,7 +144,7 @@ pub(super) fn check_p3(tab: &mut Tab, out: Option<&Path>) -> Checked {
             tab,
             "p3-fleet-partial",
             "partial",
-            "Agents 7+? · Working 3+?",
+            "Sessions 2+? · Agents 7+? · Working 3+?",
         )?;
         ok("p3-fleet-partial", wide);
 
@@ -146,7 +155,7 @@ pub(super) fn check_p3(tab: &mut Tab, out: Option<&Path>) -> Checked {
 const line = document.querySelector('[data-role=standing] [data-role=fleet]');
 const saw = {arm: window.__p3Fleet?.seen, text: line?.textContent,
   foreign: !!document.querySelector('#p3-foreign')};
-const handled = saw.text === 'Agents ?' || saw.text?.includes('<span id=p3-foreign>');
+const handled = saw.text === 'Sessions ?' || saw.text?.includes('<span id=p3-foreign>');
 return {ok: saw.arm === 'hostile' && handled && !saw.foreign, saw};
 ",
             "",
@@ -155,16 +164,26 @@ return {ok: saw.arm === 'hostile' && handled && !saw.foreign, saw};
         ok("p3-fleet-inert", wide);
 
         arm(tab, "known")?;
-        standing(tab, "p3-fleet-recovered", "known", "Agents 7 · Working 3")?;
+        standing(
+            tab,
+            "p3-fleet-recovered",
+            "known",
+            "Sessions 2 · Agents 7 · Working 3",
+        )?;
         arm(tab, "failed")?;
-        standing(tab, "p3-fleet-failed", "failed", "Agents ?")?;
+        standing(tab, "p3-fleet-failed", "failed", "Sessions ?")?;
         still(tab, out, "p3-fleet-failed")?;
         ok("p3-fleet-failed", wide);
 
         arm(tab, "known")?;
-        standing(tab, "p3-fleet-recovered", "known", "Agents 7 · Working 3")?;
+        standing(
+            tab,
+            "p3-fleet-recovered",
+            "known",
+            "Sessions 2 · Agents 7 · Working 3",
+        )?;
         arm(tab, "absent")?;
-        standing(tab, "p3-fleet-absent", "absent", "Agents ?")?;
+        standing(tab, "p3-fleet-absent", "absent", "Sessions ?")?;
         ok("p3-fleet-absent", wide);
         tab.flush();
         if !tab.problems.is_empty() {

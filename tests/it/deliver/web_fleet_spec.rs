@@ -333,6 +333,7 @@ fn web_fleet_distinguishes_a_complete_empty_read_from_a_source_failure() {
         "missing fleet field"
     );
     let zero = Value::obj([
+        ("sessions", Value::Num(0)),
         ("agents", Value::Num(0)),
         ("working", Value::Num(0)),
         ("needy", Value::Num(0)),
@@ -412,8 +413,9 @@ fn web_fleet_matches_the_live_sidebar_and_polls_during_a_held_read() {
     let Some(Value::Obj(count)) = value.get("fleet") else {
         panic!("web fleet count against app sidebar {sidebar:?}");
     };
-    assert_eq!(count.len(), 4, "fleet sends only four aggregate fields");
+    assert_eq!(count.len(), 5, "fleet sends only five aggregate fields");
     for (key, expected) in [
+        ("sessions", Value::Num(2)),
         ("agents", Value::Num(3)),
         ("working", Value::Num(2)),
         ("needy", Value::Num(1)),

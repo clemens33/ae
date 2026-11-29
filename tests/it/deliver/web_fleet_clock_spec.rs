@@ -118,6 +118,7 @@ fn a_held_refresh_keeps_a_fresh_count_and_expires_a_stale_count() {
     let root = cli::OwnedScratch::root("wp3", "stale");
     let clock = Arc::new(ManualClock::new(1_795_000_000));
     let known = Count {
+        sessions: 1,
         agents: 4,
         working: 2,
         needy: 1,

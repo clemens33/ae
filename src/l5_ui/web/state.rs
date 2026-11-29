@@ -1517,6 +1517,48 @@ mod tests {
         assert!(array(row.get("tags")).is_empty(), "{text}");
     }
 
+    /// Oracle: the footer's session count is on the wire with the four fields the
+    /// page already read, first in the object; no fresh count stays null.
+    #[test]
+    fn the_fleet_object_carries_the_session_count_first() {
+        let read = Read {
+            fleet: Some(super::fleet::Count {
+                sessions: 5,
+                agents: 28,
+                working: 9,
+                needy: 2,
+                partial: true,
+            }),
+            ..Read::default()
+        };
+        let snapshot = render(Arc::new(read), "v", 0, &[7; 32]);
+        let text = String::from_utf8_lossy(&snapshot.body).into_owned();
+        let parsed = json::parse(&text).unwrap_or_else(|error| panic!("{error}: {text}"));
+        let Some(Value::Obj(fleet)) = parsed.get("fleet") else {
+            panic!("no fleet object: {text}");
+        };
+        let seen: Vec<(&str, String)> = fleet
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.render()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("sessions", "5".to_owned()),
+                ("agents", "28".to_owned()),
+                ("working", "9".to_owned()),
+                ("needy", "2".to_owned()),
+                ("partial", "true".to_owned()),
+            ],
+            "{text}"
+        );
+        let read = Read::default();
+        let snapshot = render(Arc::new(read), "v", 0, &[7; 32]);
+        let text = String::from_utf8_lossy(&snapshot.body).into_owned();
+        let parsed = json::parse(&text).unwrap_or_else(|error| panic!("{error}: {text}"));
+        assert_eq!(parsed.get("fleet"), Some(&Value::Null), "{text}");
+    }
+
     /// docs/web.md "Links": a row's links carry UTF-16 ranges of its served
     /// text, a file link the route's href without its `:line`, a web link its
     /// URL; the snapshot names every file path, and a one-segment path stays

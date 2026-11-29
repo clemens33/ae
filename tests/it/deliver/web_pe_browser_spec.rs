@@ -124,7 +124,7 @@ const seen = {seat: !!seat, version: version?.textContent.trim(),
   fleet: fleet?.textContent.trim(), placeholder: box()?.placeholder,
   proven: /\bproven\b/.test(foot?.textContent || '')};
 return {ok: !!foot && !seat && !!version && /^ae /.test(seen.version || '') &&
-  !!fleet && /^Agents /.test(seen.fleet || '') &&
+  !!fleet && /^Sessions /.test(seen.fleet || '') &&
   (seen.placeholder || '').startsWith('Message ') && !seen.proven, seen};
 ";
 

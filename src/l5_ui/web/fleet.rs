@@ -293,12 +293,88 @@ mod tests {
         assert_eq!(count.needy, 0, "an unread section needs nobody");
     }
 
+    /// Oracle (owner words 2026-11-29 16:35Z, "how many ae sessions"): the session
+    /// count is the running sessions whose seats the agent count sums. The proved
+    /// role holder and a stopped session do not count; unknown liveness is no
+    /// running session but lowers every count; a namesake without the role counts
+    /// once, a session with no seat facts included.
+    #[test]
+    fn the_session_count_is_the_running_sessions_the_agent_count_sums() {
+        let now = Timestamp::from_epoch(1_000);
+        let world = World::new(
+            now,
+            vec![
+                SessionEntry::new("a", Status::Running),
+                SessionEntry::new("b", Status::Running),
+                SessionEntry::new("c", Status::Unknown),
+                SessionEntry::new("d", Status::Stopped),
+                SessionEntry::new("orch", Status::Running),
+            ],
+        );
+        let dirs = BTreeMap::new();
+        let mut needs = |_: &str, _: &Path| Err("no needs in this test".to_owned());
+        let held = fold(&world, &dirs, None, Some("orch"), now, &mut needs);
+        assert_eq!(
+            held.sessions, 2,
+            "two running sessions, the proved holder not counted"
+        );
+        assert_eq!(held.agents, 0, "no seat facts are counted");
+        assert!(held.partial, "an unread session lowers every count");
+        let bare = fold(&world, &dirs, None, None, now, &mut needs);
+        assert_eq!(
+            bare.sessions, 3,
+            "a namesake without the role is an ordinary session"
+        );
+        let empty = fold(
+            &World::new(now, Vec::new()),
+            &dirs,
+            None,
+            None,
+            now,
+            &mut needs,
+        );
+        assert_eq!(empty.sessions, 0);
+        assert!(!empty.partial);
+    }
+
+    /// Oracle: an unknown-liveness session whose seats the listener's server
+    /// publishes is no running session, but the existing agent rule counts its
+    /// seat, so the read must be partial: the session count is a lower bound and
+    /// the footer says so. Without this arm the `partial` OR is dead code.
+    #[test]
+    fn an_unproven_liveness_with_published_seats_still_lowers_the_counts() {
+        let now = Timestamp::from_epoch(1_000);
+        let world = World::new(now, vec![SessionEntry::new("half", Status::Unknown)]);
+        let picker = [crate::tmux::PickerSession {
+            name: "half".to_owned(),
+            id: "$1".to_owned(),
+            rank: 0,
+            glyph: String::new(),
+            main_pane: String::new(),
+            branch: String::new(),
+            agents: "v1;1000;3600;seat:profile:working:%1".to_owned(),
+            activity: None,
+            created_at: None,
+            goal: String::new(),
+        }];
+        let dirs = BTreeMap::new();
+        let mut needs = |_: &str, _: &Path| Err("no needs in this test".to_owned());
+        let count = fold(&world, &dirs, Some(&picker), None, now, &mut needs);
+        assert_eq!(count.sessions, 0, "unknown liveness is no running session");
+        assert_eq!(count.agents, 1, "the agent rule counts its published seat");
+        assert!(
+            count.partial,
+            "the session count is therefore a lower bound"
+        );
+    }
+
     /// A count is kept while it is younger than STALE, and none from then on
     /// (the plan: the newest read's count while younger than STALE, else none).
     #[test]
     fn a_count_is_kept_while_it_is_younger_than_stale() {
         let clock = Arc::new(ManualClock::new(1_000));
         let count = Count {
+            sessions: 1,
             agents: 2,
             working: 1,
             needy: 0,
