@@ -33,23 +33,24 @@ main {
   flex: 1; min-height: 0; width: 100%;
   display: grid; grid-template-columns: var(--side) minmax(0, 1fr) var(--side);
 }
-/* The left column: the topic list in its own scroll box, the standing line under it.
-   On a narrow screen it is the Topics view. */
+/* The left column: the topic list in its own scroll box, its "Topics" heading at the top of that
+   box, so the box stays level with the right panel, and the standing line under it. The heading
+   has the rows' text size in the ink colour, so it is not read as one more uppercase group
+   heading. On a narrow screen it is the Topics view. */
 .left {
   min-width: 0; min-height: 0; display: flex; flex-direction: column;
   background: var(--bg); border-right: 1px solid var(--line);
 }
 .side {
-  flex: 1; min-width: 0; min-height: 0; overflow: hidden auto; overflow-anchor: none; padding: 12px 8px 12px;
+  flex: 1; min-width: 0; min-height: 0; overflow: hidden auto; overflow-anchor: none; padding: 8px 8px 12px;
   font-size: .93em;
 }
+.side-head { margin: 0; padding: 0 8px 8px; font-size: 1em; font-weight: 600; line-height: 1.45; }
 .standing {
   flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px;
   padding: 6px 14px 8px; border-top: 1px solid var(--line); font-size: .8em; color: var(--mute); overflow-wrap: anywhere;
 }
-.standing b { font-weight: 600; }
-.standing .st-proven { color: var(--ink); }
-.standing .st-other { color: var(--need); }
+.standing .st-need { color: var(--need); }
 .standing .fleet { flex-basis: 100%; }
 .side ul { list-style: none; margin: 0; padding: 0; }
 .tab {

@@ -18,7 +18,7 @@ const SEND_TRIES = 120;
 const UNREACHABLE = "ae web is not reachable";
 // Why nothing can be sent: the composer's words, also on every control that
 // would send without a route.
-const NO_ROUTE = "No proven orchestrator to send to";
+const NO_ROUTE = "No orchestrator to send to";
 // The one thing the browser keeps beyond the session: the slugs of the pinned topics, nothing else.
 const PINS_KEY = "ae-web-pins";
 const PINS_MAX = 32;
@@ -529,6 +529,8 @@ function SideRow({ slug, label, title, group, pinned, unread, decisions, active,
   </button>`;
 }
 
+// The tooltip of the side panel's first row, the chat without a topic.
+const WHOLE_CHAT = "The whole orchestrator chat. A message from here has no topic.";
 const SIDE_ROWS = "button:is([data-role=side-all],[data-role=side-row])";
 const CURRENT_SIDE_ROW = SIDE_ROWS + "[aria-current=true]";
 
@@ -561,7 +563,10 @@ function offBy(panel, element) {
 // How far the panel has to scroll to show its selected row whole.
 const cutOff = (panel) => offBy(panel, panel.querySelector(CURRENT_SIDE_ROW));
 
-// All first, then the groups; `active` is "" for All. The panel scrolls to show
+// The "Topics" heading and the orchestrator row first, then the groups; `active`
+// is "" for that row, the whole orchestrator chat without a topic. The heading
+// is inside the panel, so the panel's top stays level with the right panel's,
+// and it shares a first child with the row. The panel scrolls to show
 // the selected row when the selection changes, and when a change would push a row
 // it showed whole out of view. A row the owner scrolled away from stays away.
 // While a narrow screen hides the panel, it neither scrolls nor reads a scroll.
@@ -651,7 +656,10 @@ function SidePanel({ lists, unread, active, select }) {
     onScroll=${scrolled}
     onKeyDown=${moveSideFocus}
   >
-    <ul><li><${SideRow} slug="" label="All" active=${!active} select=${pick} /></li></ul>
+    <div class="side-top">
+      <h2 class="side-head">Topics</h2>
+      <ul><li><${SideRow} slug="" label="orchestrator" title=${WHOLE_CHAT} active=${!active} select=${pick} /></li></ul>
+    </div>
     ${lists.filter(({ group }) => !group.hidden).map(({ group, topics }) => {
       const rows = group.fold && !unfolded ? topics.filter(({ row }) => row.slug === active) : topics;
       const heading = "side-" + group.id + "-head";
@@ -905,18 +913,39 @@ function Card({ card, closeLine, outcome, lines, route, decide, compose, pinned,
   </aside>`;
 }
 
-// The standing line under the topic list: the orchestrator session, its
-// standing, which says whether a send can work, the reason, and the version.
+// Why a send cannot work, as one plain sentence, and the detail its tooltip
+// adds: the session's name and ae's own reason. Null while the page has a
+// route, because then a send can work and there is nothing to say.
+function cannotSend(state) {
+  if (state.route) {
+    return null;
+  }
+  const seat = state.orchestrator || {};
+  const name = typeof seat.name === "string" ? seat.name : "";
+  const why = typeof seat.why === "string" ? seat.why : "";
+  if (seat.state === "absent") {
+    return { words: "Cannot send: there is no orchestrator.", tip: "No ae session is the orchestrator." };
+  }
+  if (seat.state === "stopped") {
+    const who = name ? name + " is the orchestrator but" : "The orchestrator";
+    return { words: "Cannot send: the orchestrator is stopped.", tip: who + " does not run" + (why ? ": " + why : ".") };
+  }
+  if (seat.state === "proven") {
+    return { words: "Cannot send: the orchestrator is not ready.", tip: "ae cannot send to " + (name || "it") + " now." };
+  }
+  // A gap, or a word this page does not know.
+  return { words: "Cannot send: ae cannot check the orchestrator.", tip: name && why ? name + ": " + why : why || name };
+}
+
+// The standing line under the topic list: nothing about the orchestrator while
+// a send can work, else why it cannot; then the version and the fleet line.
 function Standing({ state }) {
-  const seat = state ? state.orchestrator : null;
-  const name = seat ? seat.name || "no orchestrator" : "";
-  const words = seat ? name + " · " + seat.state + (seat.why ? " · " + seat.why : "") : "connecting";
+  const blocked = state ? cannotSend(state) : null;
   const version = state ? "ae " + state.version : "";
   const fleet = fleetLine(state ? state.fleet : null);
-  return html`<footer class="standing" data-role="standing" title=${version ? words + " · " + version : words}>
-    <span data-role="seat">${seat
-      ? html`${name} · <b class=${seat.state === "proven" ? "st-proven" : "st-other"}>${seat.state}</b>${seat.why ? " · " + seat.why : ""}`
-      : words}</span>
+  return html`<footer class="standing" data-role="standing">
+    ${state ? null : html`<span data-role="seat">connecting</span>`}
+    ${blocked ? html`<span class="st-need" data-role="seat" title=${blocked.tip || null}>${blocked.words}</span>` : null}
     ${version ? html` <span class="mute" data-role="version">${version}</span>` : null}
     ${state ? html`<span class="fleet" data-role="fleet" title=${fleet.title}>${fleet.text}</span>` : null}
   </footer>`;
@@ -976,7 +1005,7 @@ function receiptNote(receipt) {
   const words = typeof receipt.words === "string" ? receipt.words : "";
   const id = typeof receipt.id === "string" ? receipt.id : "";
   if (receipt.outcome === "sent") {
-    return { kind: "sent", label: "sent to " + receipt.seat + " in " + receipt.to, words, id };
+    return { kind: "sent", label: "Delivered", words, id };
   }
   if (receipt.outcome === "refused") {
     return { kind: "refused", label: "refused", words, id };
@@ -987,6 +1016,11 @@ function receiptNote(receipt) {
 function line(kind, words) {
   return { kind, label: "", words, id: "" };
 }
+
+// A delivered note is final, so its request id is only in its tooltip; a
+// refused or unknown one shows the id, which a check may need.
+const idTip = (note) => (note.kind === "sent" && note.id ? "Request id " + note.id : null);
+const idShown = (note) => (note.id && note.kind !== "sent" ? note.id : "");
 
 // A new draft: the draft id (nonce) is minted and the exact body, text, route
 // and id, is fixed. Resolves to { body } or, when no draft could be made, to
@@ -1478,9 +1512,9 @@ function lineNote(r, pasted, said) {
 
 function Note({ note }) {
   return note
-    ? html`<p class=${"receipt k-" + note.kind} data-role="status" role="status">
+    ? html`<p class=${"receipt k-" + note.kind} data-role="status" role="status" title=${idTip(note)}>
         ${note.label ? html`<b>${note.label}</b>${note.words ? " " : ""}` : null}${note.words}
-        ${note.id ? html` <span class="mute sm">${note.id}</span>` : null}
+        ${idShown(note) ? html` <span class="mute sm">${note.id}</span>` : null}
       </p>`
     : null;
 }
@@ -2095,9 +2129,9 @@ function Composer({ route, slug, untagged, setUntagged }) {
     }}
   >
     ${note
-      ? html`<p class=${"receipt k-" + note.kind} role="status">
+      ? html`<p class=${"receipt k-" + note.kind} role="status" title=${idTip(note)}>
           ${note.label ? html`<b>${note.label}</b>${note.words ? " " : ""}` : null}${note.words}
-          ${note.id ? html` <span class="mute sm">${note.id}</span>` : null}
+          ${idShown(note) ? html` <span class="mute sm">${note.id}</span>` : null}
         </p>`
       : null}
     <div class="bar" data-role="composer-bar">
@@ -2361,12 +2395,12 @@ function Walk({ walk, route, state, stop }) {
     }
     if (single && shown.kind === "sent") {
       // The dialog goes, and its card keeps what happened.
-      stop({ slug, text: "Closing line sent for #" + slug + ": " + shown.label + "." });
+      stop({ slug, text: "Closing line for #" + slug + " delivered." });
       return;
     }
     const words =
       shown.kind === "sent"
-        ? sent.name + ": " + DONE[sent.kind] + (sent.kind === "close" ? ": " + sent.reason : "") + ", " + shown.label
+        ? sent.name + ": " + DONE[sent.kind] + (sent.kind === "close" ? ": " + sent.reason : "") + ", delivered"
         : sent.name + ": " + shown.words;
     next(words);
   };
@@ -2481,7 +2515,7 @@ function Walk({ walk, route, state, stop }) {
         : null}
       ${why ? html`<p class="w-gone">${why}</p>` : null}
       ${stale && loaded
-        ? html`<p class="w-hint mute sm">${route && sendTo ? "The orchestrator changed since this opened: stop, then open it again." : "No proven orchestrator to send to."}</p>`
+        ? html`<p class="w-hint mute sm">${route && sendTo ? "The orchestrator changed since this opened: stop, then open it again." : NO_ROUTE + "."}</p>`
         : null}
       ${note ? html`<p class="w-note" role="status">${note.words}</p>` : null}
       ${refused && note && note.words.startsWith("cap-full")

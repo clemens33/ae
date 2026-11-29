@@ -2,7 +2,8 @@
 
 `ae web` shows the orchestrator's chat in a browser tab on the same machine. It is the app's chat
 panel read the same way, not a second implementation: the page shows the same turns, the same
-standing words and the same coverage lines as `ae app` shows for the orchestrator session.
+coverage lines as `ae app` shows for the orchestrator session. The standing line under the topic
+list says when a send cannot work.
 
 ## Start and stop
 
@@ -44,11 +45,14 @@ session secret, which it keeps in the tab's `sessionStorage`.
 ## What the page shows
 
 The page has no header row. The standing line at the bottom of the left column, under the topic
-list and always in view, names the orchestrator session and its standing: `proven` (it runs and
-its tmux session proves its identity), `stopped` (it holds the role but is not proven live),
-`absent` (no session holds the role) or `gap` (the role could not be read), with the reason, then
-the version as `ae <version>`. The standing word is bold, and in the need colour unless it is
-`proven`: only `proven` lets a send work. On a narrow screen the line shows in the **Topics** view.
+list and always in view, says nothing about the orchestrator while a send can work. When the page
+has no route to send to, it shows one sentence in the need colour, with the session's name and
+ae's own reason in its tooltip: `Cannot send: there is no orchestrator.` (no session holds the
+role), `Cannot send: the orchestrator is stopped.` (it holds the role but does not run), `Cannot
+send: ae cannot check the orchestrator.` (the role or its session could not be read) or `Cannot
+send: the orchestrator is not ready.` (it runs, but ae finds no route to it). `connecting` shows
+until the first state arrives. Then come the version as `ae <version>` and the fleet line. On a
+narrow screen the line shows in the **Topics** view.
 
 Under it, the fleet line counts the agents the way the `ae app` sidebar summary does
 ([Layout](app.md#layout)): `Agents N · Working W`. `N` is the live agents of the running
@@ -108,7 +112,8 @@ that swaps the file or a folder between them can still change what the tab shows
 
 ## Topic side panel
 
-A panel on the left lists the topics. **All** comes first and is selected when the page loads.
+A panel on the left lists the topics under the heading **Topics**. Its first row, **orchestrator**,
+is the whole orchestrator chat without a topic and is selected when the page loads.
 Below it come these groups; a topic is in the first one that fits, and an empty group is not shown:
 
 1. **Needs you:** the state `needs`, or something waits for you on it: an open DECIDE item or your
@@ -133,7 +138,7 @@ both. It is in the need colour, and in the text colour on a selected or hovered 
 last group scrolls it into view when it is cut off: whole when it fits, else its heading at the top.
 
 Selecting a row shows the topic's chat, tags the draft and shows its card on the right. A topic in
-the last group also opens from All, the Revisit line or the strip. A selected topic stays selected
+the last group also opens from the orchestrator row's panel, the Revisit line or the strip. A selected topic stays selected
 when it moves to another group, also into the last one, for example when its last wait ends. Closing
 is the exception (see **Closed topics**). The panel and the card panel on the right have one
 width, 24% of the window between 280 and 360 px (240 px below 1100 px), and the same top edge, so
@@ -159,7 +164,8 @@ last group when its button has focus.
   topic shows, clearing the site's data in the browser frees the pins.
 - **Closed topics.** A closed topic leaves the panel unless it is pinned or something waits for
   you on it (see **Needs you**); **All topics** still lists it. When the selected topic closes with
-  neither, the page shows All, also when you had opened it from the last group. It also shows All
+  neither, the page shows **orchestrator**, also when you had opened it from the last group. It also
+shows **orchestrator**
   when the last wait of a selected closed topic ends and the topic is not pinned. A topic that is
   already closed when you open it from **All topics** stays selected until you select another one.
 - **Unread.** A row shows the number of turns with its tag that arrived since you last had the
@@ -173,7 +179,7 @@ last group when its button has focus.
   select scrolls into view, and stays in view when rows move around it. When you scroll away from
   it, the panel does not pull you back. With many topics, **All topics** and its search reach
   every one.
-- **All** shows the whole chat. Its panel holds the new-topic line first, then every DECIDE item
+- **orchestrator** shows the whole chat. Its panel holds the new-topic line first, then every DECIDE item
   under **Decisions**, then the Revisit line, **All topics** with a search over slug and title, and
   the desk's gaps. The new-topic line never moves; a decision that arrives moves the Revisit line
   down. **All topics** lists every topic: the side panel's topics in its order (its groups, the
@@ -185,8 +191,8 @@ last group when its button has focus.
   bytes of its text, read as the board reads tags; a tag cut off by that limit does not count.
   `GET /api/state` names them in each row's `tags`. A topic with no tagged turn says so. A turn
   that starts with the selected topic's tag shows its text without the tag and a colon right
-  after it (`#<slug>: `), unless the tag is its whole text; in All a leading tag is dim on an
-  agent's turn. A turn's label leaves out the words its kind already says ("answers", "said",
+  after it (`#<slug>: `), unless the tag is its whole text; under **orchestrator** a leading tag is
+  dim on an agent's turn. A turn's label leaves out the words its kind already says ("answers", "said",
   "to orchestrator") and keeps what follows them, and its time is on a 24-hour clock. While the
   card loads, the panel shows the topic's title and `#<slug> · <group>`.
 - `#reserved` marks a DECIDE item and names no topic.
@@ -221,9 +227,9 @@ the same snapshot as the chat.
 
 ## Revisit and the walk
 
-All holds the Revisit line: one quiet topic by name, with its next step (else its last
+The orchestrator row's panel holds the Revisit line: one quiet topic by name, with its next step (else its last
 state, else what it is), its last review time, **Open topic**, **Next** and **Walk the quiet
-topics (n)**. On a narrow screen the same line also sits above the chat while All is selected. The
+topics (n)**. On a narrow screen the same line also sits above the chat while **orchestrator** is selected. The
 shown topic lives only in the browser tab, and one that stops being quiet falls back to the first.
 
 - Quiet topics are ordered by last review, the oldest first. A review time that is no
@@ -345,8 +351,8 @@ Two more lines go to the orchestrator's main seat through the same send path, th
 the same admission as the composer, so the cap of five open asks holds and a cap refusal shows
 verbatim.
 
-- **Answer a decision.** A DECIDE item is answered on the card of each topic it tags, or on All
-  when it tags none. The page sends one chat line, `D<n> <answer>`: for example the item `D67` and
+- **Answer a decision.** A DECIDE item is answered on the card of each topic it tags, or in the
+  orchestrator row's panel when it tags none. The page sends one chat line, `D<n> <answer>`: for example the item `D67` and
   the answer `1` send `D67 1`.
   - A text `Question? 1) a 2) b (recommend 2) #slug` offers the options as one choice. The options
     are numbered `1)` to at most `9)` in order, each at the start of a word, and `(recommend N)` or
@@ -359,14 +365,14 @@ verbatim.
     valid is typed.
   - `GET /api/state` names each item's `choices` (`null` for a typed answer) and `reserved`.
   - **Talk it over** sends a question or objection instead, as the ordinary chat line
-    `#<slug> D<n>: <text>` (without `#<slug> ` on All), with no decision proof.
+    `#<slug> D<n>: <text>` (without `#<slug> ` there), with no decision proof.
     It does not answer the item.
 - **Reserved items.** An item tagged `#reserved` is shown and cannot be answered here: confirm it
   in the orchestrator pane or on Telegram. This is the page's rule, not a server one.
-- **No proven orchestrator.** Without a proven orchestrator, the options, **Talk it over**, the
-  talk line's **Send** and a card's **Close with one line** are off, and they say the composer's
-  words, `No proven orchestrator to send to`. An open attempt keeps **Check again**.
-- **Ask for a new topic.** The box at the top of All's panel takes a title of 1 to 80 scalar values
+- **No orchestrator to send to.** Without a route to a proven orchestrator, the options, **Talk it
+  over**, the talk line's **Send** and a card's **Close with one line** are off, and they say the
+  composer's words, `No orchestrator to send to`. An open attempt keeps **Check again**.
+- **Ask for a new topic.** The box at the top of the orchestrator row's panel takes a title of 1 to 80 scalar values
   and suggests a slug: umlauts folded, lowercase, every other run of characters one hyphen, at most
   48 characters. **Edit slug** turns the slug into a field of its own, and it stays one. The line is
   `#<slug> new <title>`, shown before it is sent; Enter or **Ask** sends it. A slug that does not
@@ -470,7 +476,8 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
 - Every cell checks the Revisit line: the oldest quiet topic shows, Next cycles through the
   fixture's three quiet topics and wraps (`revisit`), and on a narrow screen the walk dialog fits
   the viewport with the focus on Keep (`walk-fits`).
-- The 1440x900 dark cell selects All, clicks Send and waits for the `sent to …` receipt with its request id;
+- The 1440x900 dark cell selects **orchestrator**, clicks Send and waits for the `Delivered` receipt with
+  its request id in its tooltip;
   the fake TUI must have received the draft once (`sent`). It then walks the three quiet topics,
   each verdict reaching the fake TUI once as the exact line (`walk-keep`, `walk-ask`,
   `walk-close`), and runs the edge cases against a held send endpoint: no dismissal while a
@@ -515,7 +522,7 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   asks and after one closes), their order and the fold, newest activity first, a long hostile title
   in two lines, the need colour and its contrast in both schemes, a topic opened from the folded
   group, the columns at 1440, 1000 and 760 px, and the three views at 360x740. The `t4c-*` cases
-  end them: the selected topic that closes shows All, and the one whose last wait ends stays
+  end them: the selected topic that closes shows **orchestrator**, and the one whose last wait ends stays
   selected in the folded group.
 - The Topics accessibility cases follow (`t5-*`). They check the landmark and named
   lists in Chrome's accessibility tree, the fold and current row, and keyboard navigation and
@@ -535,7 +542,7 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
 - The chat cases follow on a listener of their own (`pa-*`), with a journal ask, answer and said
   line, a two-turn topic and a long owner and agent turn. The words a kind already says and the
   selected topic's leading tag with its colon stay in the page but are not shown, so the turn
-  starts with its first word, a leading tag in All is dim on
+  starts with its first word, a leading tag under **orchestrator** is dim on
   an agent's turn, and times read `20:15` and `00:14` under a 12-hour locale. At 1920 px a line
   holds 80 to 125 characters and the owner's bubble is at most 812 px wide. At 1588 x 671 the
   owner's bubble sits at the bar's right edge beside its label, the agent's keeps both edges and
@@ -550,13 +557,19 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   on the file link opens the report in a new tab that runs its own script and has no opener and
   no session (`p5-report-new-tab`), and of three closed topics the side panel shows only the
   pinned one and the waited-on one, while **All topics** lists all three (`p5-closed-topics`).
-- The list and frame cases end the run on a listener of their own (`pc-*`). At 1588 x 671 All
-  shows the new-topic line, then two decisions, the first at most 140 px below the panel's top,
+- The list and frame cases follow on a listener of their own (`pc-*`). At 1588 x 671 the
+  orchestrator row's panel shows the new-topic line, then two decisions, the first at most 140 px below the panel's top,
   then the Revisit line. A tagged decision shows its question or its text without the trailing
   tag, and its topic link is compact on a desktop and 44 px high on a phone. The search box lines
   up with the new-topic line, and an empty preview takes no room. The scroll bars are thin, and a disabled Send, Ask and
   Answer have no fill and muted text at 4.5:1. A Needs-you row with one decision is one line
   high, its count in the need colour at rest and in the text colour when hovered or selected.
+- The plain label cases end the run on a listener of their own (`pe-*`). At 1588 x 671 the side
+  panel starts with the **Topics** heading and the **orchestrator** row, which is selected and
+  shows the whole chat. The topic rows keep their size and sit at most 32 px lower than without
+  the heading. The standing line says nothing about the orchestrator while a send can work, and
+  a sent message shows **Delivered** with its request id only in the tooltip. A stopped and an
+  absent orchestrator each show one `Cannot send:` sentence. At 360x740 the three views stay.
 - Each cell leaves a screenshot, and the run its log, in `.local/web-smoke/<UTC stamp>/`.
 
 `just web-smoke plant` serves `app.mjs` without the topic row's mousedown `preventDefault`, the
