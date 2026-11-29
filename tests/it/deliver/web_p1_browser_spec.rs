@@ -474,7 +474,7 @@ fn route(tab: &mut Tab, rig: &Rig) -> Checked {
         tab,
         CHECK,
         "const saw = box()?.placeholder; return {ok: saw === want, saw};",
-        "No proven orchestrator to send to",
+        "No orchestrator to send to",
     )?;
     let stopped = actions(tab, CHECK)?;
     let saw = Value::Arr([Value::Arr(proven.into()), Value::Arr(stopped.into())].into());

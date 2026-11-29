@@ -25,9 +25,9 @@
 //!   keeps its text and the focus.
 //! - narrow cells, `draft-kept`: the same draft survives Overview, the topic
 //!   and the way back to Chat.
-//! - `sent`, in the 1440x900 dark cell only: on the All tab, a click on Send
-//!   shows the receipt with its request id, and the fake TUI received the draft
-//!   once.
+//! - `sent`, in the 1440x900 dark cell only: on the orchestrator row, a click
+//!   on Send shows the `Delivered` receipt with its request id in the receipt's
+//!   title, and the fake TUI received the draft once.
 //!
 //! After the four cells one signed-out stage runs in the same tab (see
 //! `web_signedout_browser`): a page whose session is gone asks the listener
@@ -36,7 +36,9 @@
 //! (`web_topic_tabs_browser_spec`), the tab lifecycle cases
 //! (`web_topic_lifecycle_browser_spec`), the side panel cases and then the
 //! side panel's accessibility and keyboard cases (both in
-//! `web_side_panel_browser_spec`) follow, each on listeners of their own.
+//! `web_side_panel_browser_spec`) follow, each on listeners of their own. The
+//! plain-label cases of slice E (`web_pe_browser_spec`) run last, also on a
+//! listener of their own.
 //!
 //! `AE_WEB_SMOKE_PLANT=focus` serves `app.mjs` without the topic row's
 //! mousedown `preventDefault`. That run must fail at `focus-kept`: `just
@@ -127,11 +129,13 @@ const PRELUDE: &str = "const tag = (el) => (el ? el.tagName + (el.className ? '.
      .find((b) => b.querySelector('.ln').textContent.startsWith('#smoke')); const box = () => \
      document.querySelector('.composer textarea');";
 
-const READY: &str = "const chip = document.querySelector('[data-role=standing] [data-role=seat]'); const rows = \
-     document.querySelectorAll('button.row').length; const ok = window.__aeStale === undefined \
-     && !!chip && chip.textContent.includes(' · proven') && rows >= 2 && !!box() && \
-     box().placeholder.startsWith('Message '); return { ok, saw: { stale: window.__aeStale === 1, \
-     chip: chip ? chip.textContent : null, rows, placeholder: box() ? box().placeholder : null } };";
+const READY: &str = "const foot = document.querySelector('[data-role=standing]'); const seat = \
+     foot?.querySelector('[data-role=seat]'); const version = foot?.querySelector('[data-role=version]'); \
+     const rows = document.querySelectorAll('button.row').length; const ok = window.__aeStale === \
+     undefined && !!foot && !seat && !!version && /^ae /.test(version.textContent) && rows >= 2 \
+     && !!box() && box().placeholder.startsWith('Message '); return { ok, saw: { stale: \
+     window.__aeStale === 1, seat: !!seat, version: version ? version.textContent : null, rows, \
+     placeholder: box() ? box().placeholder : null } };";
 
 const MODULES: &str = "const served = await fetch('/', { cache: 'no-store' }); const csp = \
      served.headers.get('content-security-policy') || ''; const inline = \
@@ -177,11 +181,11 @@ const VIEW: &str = "const app = document.querySelector('.app'); return { ok: !!a
      app.classList.contains(want), saw: { app: app ? app.className : null } };";
 
 const RECEIPT: &str = "const sent = document.querySelector('.composer .receipt.k-sent'); const \
-     any = document.querySelector('.composer .receipt'); const id = sent && \
-     sent.querySelector('.mute') ? sent.querySelector('.mute').textContent.trim() : ''; return { \
-     ok: !!sent && sent.textContent.trim().startsWith(want) && box().value === '', saw: { \
-     receipt: any ? any.className + ': ' + any.textContent.trim() : null, value: box().value }, \
-     id };";
+     any = document.querySelector('.composer .receipt'); const title = sent ? \
+     (sent.getAttribute('title') || '') : ''; const id = (title.match(/ae-\\d{8}T\\d{6}Z-[0-9a-f]+/) \
+     || [''])[0]; return { ok: !!sent && sent.textContent.trim() === want && box().value === '', \
+     saw: { receipt: any ? any.className + ': ' + any.textContent.trim() : null, title, value: \
+     box().value }, id };";
 
 /// The centre of `want`'s element and whether a press there lands on it.
 const SPOT: &str = "const el = want === 'box' ? box() : want === 'row' ? row() : want === 'send' \
@@ -604,6 +608,7 @@ fn live_web_smoke() {
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }
     failure = failure.or_else(|| web_pb_browser_spec::check_pb(&mut tab, out.as_deref()));
+    failure = failure.or_else(|| web_pe_browser_spec::check_pe(&mut tab, out.as_deref()));
     // A checked failure ends Chrome the way a pass does, before it is told:
     // the kill on drop stays for a protocol failure that panicked mid-cell.
     tab.close();
@@ -695,7 +700,7 @@ fn run_cell(tab: &mut Tab, rig: &Rig, cell: Cell, url: Option<&str>, send: bool)
         ok("draft-kept", cell);
     }
     if send {
-        // On the All tab the draft goes as typed, and the walk is there.
+        // On the orchestrator row the draft goes as typed, and the walk is there.
         show_all(tab, "sent")?;
         sent(tab, rig)?;
         ok("sent", cell);
@@ -711,7 +716,7 @@ fn run_cell(tab: &mut Tab, rig: &Rig, cell: Cell, url: Option<&str>, send: bool)
     Ok(())
 }
 
-/// A real click on the All row, until the draft carries no topic tag.
+/// A real click on the orchestrator row, until the draft carries no topic tag.
 fn show_all(tab: &mut Tab, check: &'static str) -> Checked {
     tab.click_selector(check, "button[data-role=side-all]")?;
     tab.until(
@@ -725,11 +730,11 @@ fn show_all(tab: &mut Tab, check: &'static str) -> Checked {
 }
 
 /// A real click on Send, its receipt in the page, and the draft once in the
-/// seat's input.
+/// seat's input. The receipt reads `Delivered`; its request id sits in the
+/// receipt's title and nowhere in its text.
 fn sent(tab: &mut Tab, rig: &Rig) -> Checked {
     tab.click("sent", "send")?;
-    let want = format!("sent to tui in {}", rig.session);
-    let seen = tab.until("sent", RECEIPT, &want, SEND_WAIT)?;
+    let seen = tab.until("sent", RECEIPT, "Delivered", SEND_WAIT)?;
     let id = seen.get_str("id").unwrap_or_default();
     if !ae::tracked::is_request_id(id) {
         return Err(Failed::new(
@@ -1512,3 +1517,6 @@ mod web_pa_browser_spec;
 
 #[path = "web_pb_browser_spec.rs"]
 mod web_pb_browser_spec;
+
+#[path = "web_pe_browser_spec.rs"]
+mod web_pe_browser_spec;

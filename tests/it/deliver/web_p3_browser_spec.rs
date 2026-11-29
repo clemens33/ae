@@ -62,7 +62,7 @@ const tooltip = arm === 'known' ? hint.includes('4 not working') &&
   arm === 'partial' ? hint.includes('at least 4 not working') &&
     hint.includes('at least 2 sessions need you') && hint.includes(detail) && !hint.includes('+?') :
   !hint.includes('not working') && !hint.includes('sessions need you');
-return {ok: saw.seen === arm && saw.visible && !!saw.seat && /^ae /.test(saw.version || '') &&
+return {ok: saw.seen === arm && saw.visible && !saw.seat && /^ae /.test(saw.version || '') &&
   saw.text === text && !footer.textContent.toLowerCase().includes('needs you') &&
   !saw.foreign && !saw.interactive && tooltip, saw};
 ";

@@ -79,22 +79,20 @@ const main = document.querySelector('main');
 let left = document.querySelector('nav[aria-label=Topics]');
 while (left?.parentElement && left.parentElement !== main) left = left.parentElement;
 const text = node => node?.innerText?.trim().replace(/\s+/g, ' ') || '';
-const wanted = node => {
-  const body = text(node);
-  return body.includes('ae ' + version) && body.includes(name) && body.includes(standing);
-};
-const nodes = [...left?.querySelectorAll('*') || []].filter(wanted);
-const line = nodes.findLast(n => ![...n.children].some(wanted)) || (wanted(left) ? left : null);
+const line = left?.querySelector('[data-role=standing]');
 const box = line?.getBoundingClientRect(), outer = left?.getBoundingClientRect();
 const top = document.querySelector('.app > header, .app > [role=banner], .app > .top');
-const seat = line?.querySelector('[data-role=seat]')?.textContent || '';
+const seat = line?.querySelector('[data-role=seat]');
+const seatText = seat?.textContent.replace(/\s+/g, ' ').trim() || '';
+const seatTitle = seat?.getAttribute('title') || '';
 const versionText = line?.querySelector('[data-role=version]')?.textContent || '';
-const expectedSeat = name + ' · ' + standing;
-const reason = seat.slice(expectedSeat.length + 3).trim();
-const shownSeat = standing === 'proven' ? seat === expectedSeat :
-    seat.startsWith(expectedSeat + ' · ') && !!reason &&
-    (standing !== 'gap' || reason.includes('damaged meta_agent role claim'));
-const saw = {top: !!top, line: text(line), seat, box: box?.toJSON(), outer: outer?.toJSON()};
+const quiet = !seat && !/\bproven\b/.test(text(line));
+const stopped = seatText === 'Cannot send: the orchestrator is stopped.' &&
+    seatTitle.startsWith(name + ' is the orchestrator but does not run: ');
+const gap = seatText === 'Cannot send: ae cannot check the orchestrator.' &&
+    seatTitle.includes('damaged meta_agent role claim');
+const shownSeat = standing === 'proven' ? quiet : standing === 'stopped' ? stopped : gap;
+const saw = {top: !!top, line: text(line), seat: seatText, title: seatTitle, box: box?.toJSON(), outer: outer?.toJSON()};
 return {ok: !!box && !!outer && !top && shownSeat && outer.top <= 2 && box.height > 0 &&
     box.bottom <= innerHeight && outer.bottom - box.bottom <= 40 &&
     versionText === 'ae ' + version && !/\bcore\b/i.test(text(line)) &&
@@ -105,7 +103,7 @@ const buttons = [...document.querySelectorAll('[data-item=D61] [data-action=choo
 const disabled = want === 'stopped';
 const saw = buttons.map(b => ({disabled: b.matches(':disabled'), reason: b.title}));
 return {ok: saw.length === 2 && saw.every(b => b.disabled === disabled &&
-    b.reason === (disabled ? 'No proven orchestrator to send to' : '')), saw};
+    b.reason === (disabled ? 'No orchestrator to send to' : '')), saw};
 ";
     let expected = |standing: &str| {
         let name = if standing == "gap" {

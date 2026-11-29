@@ -41,7 +41,7 @@ const saw = {
   ])
 };
 const expected = JSON.parse(want);
-return {ok: saw.all === 'All' && saw.selected === 'true' && saw.vertical &&
+return {ok: saw.all === 'orchestrator' && saw.selected === 'true' && saw.vertical &&
   saw.groups.length === expected.length && expected.every(([id, label, slugs], at) => {
     const [actualId, actualLabel, actualSlugs] = saw.groups[at];
     return actualId === id && actualLabel === label &&
@@ -577,8 +577,8 @@ pub(super) fn check_t4(tab: &mut Tab) -> Checked {
 }
 
 /// The side panel's structure, read from `side` alone so that it also judges a
-/// detached copy: a navigation landmark named Topics with no tab roles, All as
-/// the first row, every row a button in a list item of a list, each group's one
+/// detached copy: a navigation landmark named Topics with no tab roles, the
+/// orchestrator row first, every row a button in a list item of a list, each group's one
 /// list named by a heading of that group outside the list, exactly one element
 /// with `aria-current`, the selected row with the value `true`, and the fold
 /// button outside every list, its `aria-expanded` as wanted and its
@@ -605,7 +605,7 @@ const shape = (side, [current, expanded, rest]) => {
   const saw = {
     nav: side.tagName === 'NAV' && !side.hasAttribute('role') && side.getAttribute('aria-label') === 'Topics',
     tabRoles: side.querySelectorAll('[role=tab],[role=tablist],[role=tabpanel],[aria-selected],[aria-orientation]').length,
-    allFirst: rows[0]?.dataset.role === 'side-all' && rows[0].textContent.trim() === 'All' &&
+    allFirst: rows[0]?.dataset.role === 'side-all' && rows[0].textContent.trim() === 'orchestrator' &&
       rows.slice(1).every(row => row.dataset.role === 'side-row'),
     listed: rows.length > 1 && rows.every(listed),
     named: named.length > 0 && named.every(Boolean),
@@ -680,7 +680,7 @@ return {ok: !!side && whole.ok && Object.values(saw).every(seen => seen.rejected
 
 /// Where the focus is, which rows carry `aria-current`, which panel shows and
 /// whether the last group is open, against `[focus, current, card, expanded]`.
-/// A row reads `row:<slug>:<group>`, All reads `all`, the fold button `fold`.
+/// A row reads `row:<slug>:<group>`, the no-topic row reads `all`, the fold button `fold`.
 const KEYS_STATE: &str = r"
 const side = document.querySelector('nav[aria-label=Topics]');
 const name = el => !el ? 'none' : el.matches('[data-action=toggle-group]') ? 'fold' :
@@ -798,7 +798,7 @@ fn shape_holds(
 }
 
 /// The accessibility tree Chrome builds for the page: one navigation landmark
-/// named Topics, no tab, tab list or tab panel, a button named All, and one
+/// named Topics, no tab, tab list or tab panel, a button named orchestrator, and one
 /// list per group whose name holds the group's label, compared without case.
 fn tree(tab: &mut Tab, check: &'static str) -> Checked {
     tab.try_call("Accessibility.enable", Value::Obj(Vec::new()))
@@ -832,7 +832,7 @@ fn tree(tab: &mut Tab, check: &'static str) -> Checked {
         .into_iter()
         .map(|role| count(role, &|_| true))
         .sum::<usize>();
-    let all = count("button", &|name| name == "All");
+    let all = count("button", &|name| name == "orchestrator");
     let lists: Vec<usize> = LABELS
         .into_iter()
         .map(|label| {
@@ -853,7 +853,7 @@ fn tree(tab: &mut Tab, check: &'static str) -> Checked {
     Err(Failed::new(
         check,
         format!(
-            "landmarks {landmarks}, tab roles {tabs}, All buttons {all}, lists {lists:?}: {roles:?}"
+            "landmarks {landmarks}, tab roles {tabs}, orchestrator buttons {all}, lists {lists:?}: {roles:?}"
         ),
     ))
 }
@@ -916,7 +916,7 @@ fn structure(tab: &mut Tab) -> Checked {
 fn keys(tab: &mut Tab) -> Checked {
     const CHECK: &str = "t5-keys";
     // On a freshly loaded page nothing has the focus, and the first Tab
-    // reaches All in the Topics landmark.
+    // reaches the orchestrator row in the Topics landmark.
     script(tab, CHECK, "window.__aeStale = 1")?;
     tab.call("Page.reload", Value::Obj(Vec::new()));
     wait(tab, CHECK, READY, "")?;

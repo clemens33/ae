@@ -93,7 +93,7 @@ return {ok: shown && Object.keys(badges).length === Object.keys(expected).length
 const ROLE_ABSENT: &str = r"
 const chip = document.querySelector('[data-role=standing] [data-role=seat]')?.textContent;
 const rows = document.querySelectorAll('article.msg').length;
-return {ok: chip === 'no orchestrator · absent' && rows === 0, saw: {chip, rows}};
+return {ok: chip === 'Cannot send: there is no orchestrator.' && rows === 0, saw: {chip, rows}};
 ";
 
 const PRIOR: &str = r"
