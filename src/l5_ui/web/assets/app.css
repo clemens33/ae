@@ -174,69 +174,84 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .hist-box .cnt { font-size: .74em; }
 .hist-box .hist { margin-top: 6px; }
 .views { display: none; }
-.stream { flex: 1; overflow: auto; padding: 18px 18px 8px; }
-.day { text-align: center; color: var(--mute); font-size: .8em; margin: 14px 0 10px; }
-.gap { color: var(--mute); font-size: .84em; border-left: 3px solid var(--line); padding-left: 9px; margin: 0 0 10px; }
-.msg { margin: 0 0 14px; }
+/* The chat is read, not boxed: an agent's turn is text on the chat's own surface, its name over
+   it, and its text starts where the draft's does. Only your own turn and a decision have a tone
+   behind them. */
+.stream { flex: 1; overflow: auto; padding: 20px 18px; }
+.day {
+  display: flex; align-items: center; gap: 12px; text-align: center; color: var(--mute); font-size: var(--small);
+  margin: 20px 13px 16px;
+}
+.day::before, .day::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.gap { color: var(--mute); font-size: var(--small); margin: 0 13px 12px; }
+.msg { margin: 0 0 22px; }
 .msg.you { margin-left: auto; }
-.msg .who { font-size: .8em; color: var(--mute); margin: 0 2px 3px; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
-.msg .who b { color: var(--ink); font-weight: 600; }
-.msg.you .who { justify-content: flex-end; }
+.msg .who {
+  font-size: var(--small); line-height: 20px; color: var(--mute); margin: 0 13px 2px;
+  display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; font-variant-numeric: tabular-nums;
+}
+.msg .who b { color: var(--strong); font-size: var(--ui); font-weight: 600; }
+.msg.you .who { justify-content: flex-end; margin: 0 2px 4px; }
+.msg.you .who b { color: var(--mute); font-size: var(--small); font-weight: 500; }
 /* The qualifier words the kind already says, and a turn's leading tag of the selected topic,
    stay in the page but are not shown. In All a leading tag is dim on a plain agent bubble. */
 .msg .who .q, .lead-tag.own { display: none; }
 .msg:not(.you, .system, .k-card, .k-past_card, .k-needs_you) .lead-tag.dim { color: var(--mute); }
-.bub {
-  background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); padding: 9px 12px;
-  white-space: pre-wrap; overflow-wrap: anywhere;
+.bub { padding: 0 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.you .bub { padding: 8px 14px; background: var(--you); border-radius: var(--r); line-height: 1.5; }
+.bub a {
+  color: var(--link); text-decoration: underline; text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
 }
-.msg.you .bub { background: var(--you); border-color: transparent; }
-.bub a { color: var(--link); text-decoration: underline; text-underline-offset: 2px; }
+.bub a:hover { text-decoration-color: currentColor; }
 .msg.you .bub a { color: var(--strong); }
 .msg.system { max-width: 100%; }
-.msg.system .bub { background: transparent; border-style: dashed; color: var(--mute); }
-.msg.k-card .bub, .msg.k-needs_you .bub { border-color: var(--need); background: var(--need-soft); }
-.composer { flex: none; border-top: 1px solid var(--line); padding: 10px 18px 6px; background: var(--read); }
+.msg.system .who b { color: var(--mute); font-size: var(--small); font-weight: 500; }
+.msg.system .bub { color: var(--mute); font-size: var(--ui); }
+.msg.k-card .bub, .msg.k-needs_you .bub {
+  padding-block: 9px; background: var(--need-soft); box-shadow: inset 2px 0 var(--need); border-radius: var(--r-s);
+}
+.composer { flex: none; padding: 8px 18px 12px; background: var(--read); }
 /* The composer is one bar: the tag chip, the draft and Send inside one border. The bar has a
    1 px focus ring while anything in it has focus, and a halo only while the draft has; the
    chip's remove button and Send show their own 2 px ring. The draft grows with its lines up to
    40% of the window, then scrolls. */
 .composer .bar {
   display: flex; align-items: flex-end; gap: 6px; padding: 4px 4px 4px 6px;
-  background: var(--bg); border: 1px solid var(--edge); border-radius: var(--r);
+  background: var(--raise); border: 1px solid var(--edge); border-radius: var(--r);
 }
 .composer .bar:focus-within { outline: 1px solid var(--focus); outline-offset: -1px; }
 .composer .bar:has(textarea:focus) { box-shadow: 0 0 0 3px var(--halo); }
 .composer textarea {
   flex: 1 1 auto; display: block; min-width: 0; resize: none; field-sizing: content;
   min-height: calc(3em + 12px); max-height: 40vh; overflow-y: auto; margin: 0;
-  font: inherit; color: var(--ink); background: transparent; border: 0; padding: 6px 6px; outline: none;
+  font: inherit; color: var(--strong); background: transparent; border: 0; padding: 6px 6px; outline: none;
 }
 .composer textarea[readonly] { color: var(--mute); }
 .composer .tag-chip {
   flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 0; max-width: 40%; margin-bottom: 3px; padding-left: 10px;
-  border-radius: 99px; background: var(--accent-soft); font-size: .86em; white-space: nowrap;
+  border-radius: var(--r-s); background: var(--accent-soft); color: var(--strong); font-size: .86em; white-space: nowrap;
 }
 /* A long slug is cut with an ellipsis, so the remove button stays inside the chip. */
 .composer .tag-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.composer .tag-chip button { flex: none; min-width: 32px; min-height: 32px; font-size: 1.3em; line-height: 1; }
-.composer .tag-chip button:disabled { opacity: .45; cursor: default; }
+.composer .tag-chip button { flex: none; min-width: 32px; min-height: 32px; font-size: 1.2em; line-height: 1; color: var(--ink); }
+.composer .tag-chip button:hover:enabled { color: var(--strong); }
+.composer .tag-chip button:disabled { color: var(--mute); cursor: default; }
 .composer .send {
-  flex: none; min-height: 36px; padding: 6px 16px; border-radius: calc(var(--r) - 3px);
-  background: var(--accent); color: var(--on-accent); font-weight: 600; border: 1px solid var(--accent);
+  flex: none; min-height: 36px; padding: 6px 16px; border-radius: var(--r-s);
+  background: var(--accent); color: var(--on-accent); font-size: var(--ui); font-weight: 500; border: 1px solid var(--accent);
 }
 :is(.composer .send, .dq-go, .btn.pri, .dq-choice[data-recommended]):hover:enabled { filter: brightness(1.08); }
 /* A disabled Send, Ask or Answer has no fill: a line border and muted text, still 4.5:1. */
 .composer .send:disabled, .dq-go:disabled {
   background: transparent; border-color: var(--line); color: var(--mute); cursor: default;
 }
-.receipt {
-  margin-top: 0; margin-bottom: 8px; padding-left: 9px; font-size: .88em;
-  border-left: 3px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere;
-}
-.receipt.k-sent { border-color: var(--accent); }
-.receipt.k-refused, .receipt.k-unknown, .receipt.k-error { border-color: var(--need); color: var(--need); }
-.receipt.k-wait { color: var(--mute); }
+/* A receipt is one small line on the draft's text axis: muted while it waits or once delivered,
+   in the need colour when the send failed. */
+.receipt { margin: 0 13px 8px; font-size: var(--small); white-space: pre-wrap; overflow-wrap: anywhere; }
+.receipt b { font-weight: 500; }
+.receipt.k-sent, .receipt.k-wait { color: var(--mute); }
+.receipt.k-refused, .receipt.k-unknown, .receipt.k-error { color: var(--need); }
 .link { color: var(--link); text-align: left; overflow-wrap: anywhere; }
 .link:hover:enabled { text-decoration: underline; text-underline-offset: 3px; }
 .link:disabled { color: var(--mute); cursor: default; }
@@ -346,25 +361,31 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
    DOM order, puts the draft first, so Tab from the draft still reaches Send. The chip's column
    shrinks before Send leaves its row, and a slug longer than about 24 characters is cut. An
    empty draft is one line, and its placeholder is cut with an ellipsis on a short row. A short
-   chat sits at the bottom, next to the composer. Your own turn is a box at the right edge with
-   its label over it, and a line of text is at most 798 px long, about 124 characters, however
-   wide the bubble is. A tagged decision's topic links in All are one compact line. */
+   chat sits at the bottom, next to the composer: the last turn ends 20 px above the composer and
+   28 px above the bar. Your own turn is a box of at most 720 px at the
+   right edge with its label over it. An agent's line of text is at most 798 px long, about 124
+   characters, however wide the column is. An agent's text, the draft and the chip's name start
+   13 px in from the bar's outer edge. A tagged decision's topic links in All are one compact line. */
 @media (min-width: 760px) {
   .stream { scrollbar-gutter: stable both-edges; }
   .inner { min-height: 100%; display: flex; flex-direction: column; justify-content: flex-end; }
-  .day { margin: 0 0 10px; }
+  .inner > .msg:last-of-type { margin-bottom: 0; }
+  .day { margin: 0 13px 16px; }
   .msg.you { margin-left: 0; display: flex; flex-direction: column; align-items: flex-end; }
-  .bub { padding-right: max(12px, calc(100% - 812px)); }
-  .msg.you .bub { max-width: min(88%, 812px); padding-right: 12px; }
-  .composer { overflow: hidden; scrollbar-gutter: stable both-edges; padding-bottom: 10px; }
-  .composer .bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; row-gap: 0; }
+  .bub { padding-right: max(13px, calc(100% - 811px)); }
+  .msg.you .bub { max-width: min(82%, 720px); padding-right: 14px; }
+  .composer { overflow: hidden; scrollbar-gutter: stable both-edges; }
+  .composer .bar {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; row-gap: 0; padding: 4px 6px;
+  }
   .composer textarea { grid-area: 1 / 1 / 2 / 3; min-height: calc(1.5em + 12px); }
   .composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .composer .tag-chip {
-    grid-area: 2 / 1; justify-self: start; max-width: 100%; height: calc(1.5em + 4px); margin: 0; font-size: inherit;
+    grid-area: 2 / 1; justify-self: start; max-width: 100%; height: calc(1.5em + 4px); margin: 0; padding-left: 6px;
+    font-size: inherit;
   }
   .composer .tag-name { max-width: 24ch; }
-  .composer .tag-chip button { align-self: stretch; min-width: 28px; min-height: 0; font-size: 1.2em; }
+  .composer .tag-chip button { align-self: stretch; min-width: 28px; min-height: 0; }
   .composer .send { grid-area: 2 / 2; min-height: 32px; padding: 4px 14px; }
   .dlinks .link { min-height: 24px; }
   /* A mouse needs no 44 px target: the desk's controls are 34 px with 14 px text. */
