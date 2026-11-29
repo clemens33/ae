@@ -2,8 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.11.142] - 2026-11-29
+Release proof: hp whole receipt of 765910288fbc985bde27146070d5c60fa17962f7
+- Freeze the slice D acceptance spec for the ae web composer
+- Put the ae web desktop composer's draft over the full bar with the chip and Send under it, and drop the key hint line
+- Pin the R1 restyle frame, type, palette and focus in a browser spec
+- Restyle the web frame: quiet tokens, type scale and one focus ring
+- Describe the R1 focus rings and restyle cases in the web docs
+- Freeze the S1 acceptance spec for the full panel's topic list
+- List the orchestrator's topics left of the full panel's chat
+- Name no incarnation for a topic read whose seat moved during the read
+- Keep the web's topic read to one seat proof
+- Name the topics request in the app tests' request matches
+- Answer the topic list's pedantic lints: names, a derived default and a shorter panel frame
+- Pin when a topic read or the list's fold moves the chat's cells
+
 ## [v2026.11.141] - 2026-11-29
-Release proof: hp merge gate on base 56504ce8dc70860e33e1e433ce5a2a7fdc2f0fa2, whole receipt age 10536s, not selected: 0 of all
 - Take model facts and list prices from a dated models.dev snapshot
 - Freeze the reduced landing 2b acceptance specs
 - Prove the overview and continuation on screen before every Enter, recover a continuation with one Enter, and warn once
