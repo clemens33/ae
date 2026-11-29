@@ -399,8 +399,8 @@ function Stream({ chat, tag }) {
   </div>`;
 }
 
-// A memo record's time as the reader's local date and time, or the text as
-// written when it is no time.
+// A memo record's time as the reader's local date and time on a 24-hour clock,
+// or the text as written when it is no time.
 function when(text) {
   const parsed = new Date(text);
   if (!text || Number.isNaN(parsed.getTime())) {
@@ -411,6 +411,7 @@ function when(text) {
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
+    hourCycle: "h23",
   });
 }
 
@@ -779,9 +780,9 @@ function AllPanel({ desk, lists, open, revisit, lines, route }) {
   </aside>`;
 }
 
-// Every shown field of a card, each with the record it came from.
+// Every shown field of a card, each with the record it came from. The title is
+// the card's heading, so it is no field.
 const FIELDS = [
-  ["title", "Title"],
   ["state", "State"],
   ["what", "What"],
   ["last", "Last"],
@@ -797,12 +798,14 @@ const WAITS = [
   ["ask", "Owed to you"],
 ];
 
-// A record's source: its session and its time; the tooltip holds its
+// Whether a recorded state says what the card's group already says: `needs`
+// under Needs you, or the group's own word. Such a state is not shown again.
+const sameState = (state, group) => (state === "needs" ? group === "needs_you" : state === group);
+
+// A record's source: its time; the tooltip holds its session, its
 // incarnation's uuid and the time as written.
 function Source({ origin }) {
-  return html`<span class="src" title=${origin.uuid + " · " + origin.at}>
-    ${origin.session} · ${when(origin.at)}
-  </span>`;
+  return html`<span class="src" title=${origin.session + " · " + origin.uuid + " · " + origin.at}>${when(origin.at)}</span>`;
 }
 
 // Whether two records come from the same session, incarnation and time.
@@ -810,12 +813,14 @@ const sameOrigin = (one, other) =>
   Boolean(one && other) && one.session === other.session && one.uuid === other.uuid && one.at === other.at;
 
 // The selected topic's panel: its card and the decisions that wait on it. The
-// header names the source of the newest record once; a field or an earlier
-// record names its own only when it differs from that one.
+// header shows the time of the newest record once, its source in the tooltip; a
+// field or an earlier record shows its own only when it differs from that one.
+// The title is the heading and a state the group already says is not repeated.
 function Card({ card, closeLine, outcome, lines, route, decide, compose, pinned, full, pin }) {
   const fields = card.fields;
   const origin = card.origin || null;
   const own = (record) => (sameOrigin(record, origin) ? null : html`<${Source} origin=${record} />`);
+  const shown = ([key]) => fields[key] && !(key === "state" && sameState(fields.state.value, card.group));
   // Only Quiet, Moving and Parked cards can be closed from here; a card with a
   // wait shows the button disabled and says why, a closed or unreadable one
   // shows none.
@@ -827,18 +832,18 @@ function Card({ card, closeLine, outcome, lines, route, decide, compose, pinned,
       <h2>${fields.title ? fields.title.value : card.slug}</h2>
       <button
         type="button"
-        class="btn pin"
+        class="pin"
         data-action="pin"
         aria-pressed=${pinned ? "true" : "false"}
         disabled=${full}
         onMouseDown=${(down) => down.preventDefault()}
         onClick=${() => pin(card.slug, !pinned)}
-      >${pinned ? "Unpin topic" : "Pin topic"}</button>
+      ><span aria-hidden="true">${pinned ? "★" : "☆"}</span> ${pinned ? "Pinned" : "Pin"}</button>
     </div>
     ${full ? html`<p class="note">${PINS_MAX} topics are pinned; unpin one first.</p>` : null}
     <p class="sub">
-      #${card.slug} · ${GROUPS[card.group] || card.group} · reviewed ${when(card.reviewed)}${origin
-        ? html` · <span data-role="card-origin" title=${origin.uuid}>${origin.session}</span>`
+      #${card.slug} · ${GROUPS[card.group] || card.group}${card.reviewed
+        ? html` · <span data-role="card-origin" title=${origin ? origin.session + " · " + origin.uuid : null}>${when(card.reviewed)}</span>`
         : null}
     </p>
     ${WAITS.map(([kind, name]) => {
@@ -866,15 +871,15 @@ function Card({ card, closeLine, outcome, lines, route, decide, compose, pinned,
     ${card.unreadable !== null
       ? html`<div class="fld need"><h3>Unreadable checkpoint</h3><p class="raw">${card.unreadable}</p></div>`
       : null}
-    ${FIELDS.filter(([key]) => fields[key]).map(
+    ${FIELDS.filter(shown).map(
       ([key, name]) => html`<div class="fld" key=${key}>
         <h3><span>${name}</span>${own(fields[key])}</h3>
         <p class="raw">${fields[key].value}</p>
       </div>`,
     )}
     ${card.history.length
-      ? html`<div class="fld">
-          <h3>Earlier records</h3>
+      ? html`<details class="fld hist-box">
+          <summary><h3>Earlier records</h3> <span class="cnt">${card.history.length}</span></summary>
           <ul class="hist">${card.history.map(
             (entry, at) => html`<li key=${"h" + at}>
               ${own(entry)}
@@ -883,11 +888,11 @@ function Card({ card, closeLine, outcome, lines, route, decide, compose, pinned,
               )}
             </li>`,
           )}</ul>
-        </div>`
+        </details>`
       : null}
     ${closable || blocked
       ? html`<div class="cact">
-          <button class="btn cl-line" disabled=${!closable || !route} title=${stranded ? NO_ROUTE : null} onClick=${closeLine}>
+          <button class="dq-btn cl-line" disabled=${!closable || !route} title=${stranded ? NO_ROUTE : null} onClick=${closeLine}>
             Close with one line
           </button>
         </div>`
@@ -1508,8 +1513,8 @@ function LineActions({ lines, id, r, pasted, said }) {
 // card that is behind the board shows its text with every control off. A
 // reserved decision is shown and never answered here. A text that reads as
 // numbered options is answered by one of them, as `D67 2`: one click on an
-// option or on Pick the recommended sends it. Any other text takes one typed
-// line, sent by Enter or Answer. `tag` is the topic whose card shows it, for
+// option sends it, and the recommended one is filled. Any other text takes one
+// typed line, sent by Enter or Answer. `tag` is the topic whose card shows it, for
 // talk about it.
 function DecisionAnswer({ lines, route, item, text, decision, compose, mark, tag }) {
   const aligned = Boolean(decision) && decision.text === text;
@@ -1564,21 +1569,7 @@ function DecisionAnswer({ lines, route, item, text, decision, compose, mark, tag
                 ${option.n === choices.recommend ? html`<span class="dq-rec">recommended</span>` : null}
               </button>`,
             )}
-          </fieldset>
-          ${choices.recommend
-            ? html`<div class="dq-row">
-                <button
-                  type="button"
-                  class="dq-btn"
-                  data-action="recommend"
-                  disabled=${!live}
-                  title=${route ? null : NO_ROUTE}
-                  onClick=${() => answer(choices.recommend)}
-                >
-                  Pick the recommended
-                </button>
-              </div>`
-            : null}`
+          </fieldset>`
       : html`<div class="dq-row">
           <input
             class="dq-input"

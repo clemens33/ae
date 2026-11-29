@@ -124,9 +124,17 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .note { color: var(--mute); border-left: 3px solid var(--line); }
 .card .hd, .pend .hd { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
 .card h2, .pend h2 { margin: 0; font-size: 1.25em; overflow-wrap: anywhere; min-width: 0; }
-.card .hd .pin { flex: none; width: auto; min-height: 44px; text-align: center; white-space: nowrap; }
-/* A topic whose card is still loading shows its name where the card will, the Pin's height kept. */
-.pend .hd { min-height: 44px; }
+/* Pin is a light control beside the title: its 44 px hit area overhangs the header, so the
+   header is as tall as the title. A topic whose card is still loading shows its name where the
+   card will. */
+.card .hd .pin {
+  flex: none; min-width: 44px; min-height: 44px; margin: -9px 0 -11px; padding: 0 4px;
+  color: var(--accent); font-size: .86em; white-space: nowrap;
+}
+.card .hd .pin:disabled { color: var(--mute); cursor: default; }
+.card .hd .pin:focus-visible, .dq-talk > .dq-btn:focus-visible, .hist-box > summary:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px;
+}
 .card .sub, .pend .sub { color: var(--mute); font-size: .86em; margin: 2px 0 4px; }
 .fld { margin-top: 16px; }
 .fld h3 {
@@ -135,9 +143,17 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 }
 .fld.need h3 { color: var(--need); }
 .fld ul { margin: 0; padding-left: 18px; } .fld li { margin: 3px 0; }
-.src { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--accent); font-size: .92em; overflow-wrap: anywhere; text-align: right; }
+.src { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--mute); font-size: 1em; overflow-wrap: anywhere; text-align: right; }
 .raw { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.hist .src { display: block; text-align: left; }
+.hist .src { display: block; text-align: left; font-size: .86em; }
+/* Earlier records are folded under their heading and count, closed until opened. */
+.hist-box > summary { display: flex; align-items: baseline; gap: 6px; cursor: pointer; list-style: none; color: var(--mute); }
+.hist-box > summary::-webkit-details-marker { display: none; }
+.hist-box > summary::before { content: "\25b8"; font-size: .86em; }
+.hist-box[open] > summary::before { content: "\25be"; }
+.hist-box > summary h3 { margin: 0; }
+.hist-box .cnt { font-size: .74em; }
+.hist-box .hist { margin-top: 6px; }
 .views { display: none; }
 .stream { flex: 1; overflow: auto; padding: 18px 18px 8px; }
 .day { text-align: center; color: var(--mute); font-size: .8em; margin: 14px 0 10px; }
@@ -215,7 +231,7 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .revisit .meta { margin: 0 0 6px; color: var(--mute); font-size: .84em; }
 .revisit .acts { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: .9em; }
 .pq { display: none; }
-.cact { margin-top: 18px; }
+.cact { margin-top: 18px; display: flex; justify-content: center; }
 .walk-back {
   position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
   padding: 16px; background: rgba(0, 0, 0, .4);
@@ -243,11 +259,17 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .walk .w-hint { margin: 4px 0 0; overflow-wrap: anywhere; }
 .walk .w-done { margin: 14px 0 0; padding-left: 18px; }
 .walk .w-done li { margin: 3px 0; overflow-wrap: anywhere; }
-/* Owner lines from the desk: a decision's answer and a new topic. Every control is
-   at least 44 px each way and its input 16 px, so a phone neither misses it nor zooms. */
+/* Owner lines from the desk: a decision's answer and a new topic. Below 760 px every control
+   is at least 44 px each way and its input 16 px, so a phone neither misses it nor zooms. A
+   decision's question is body text, and a rule parts one decision from the next. */
 .dq { margin: 4px 8px 10px; }
 .card .dq { margin: 0; }
 .dq-text { margin: 0 0 4px; font-size: .9em; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid var(--need); padding-left: 9px; }
+.decision-answer .dq-text { margin-bottom: 8px; font-size: 1em; }
+.fld ul.dqs > li { margin: 0; }
+.fld ul.dqs > li + li, [data-section="untagged"] > .dq + .dq {
+  margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line);
+}
 .dq-row { display: flex; gap: 6px; align-items: stretch; }
 .panel .dq .dq-input {
   flex: 1 1 auto; min-width: 0; width: auto; margin: 0; min-height: 44px; font-size: 16px; line-height: 1.3;
@@ -270,21 +292,26 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .dq-preview:empty { display: none; }
 .dq-asked { margin: 6px 0 0; padding-left: 9px; font-size: .88em; color: var(--accent); border-left: 3px solid var(--accent); overflow-wrap: anywhere; }
 .fld ul.dqs { padding-left: 0; list-style: none; }
-/* A decision's numbered options: each is one button, and one click sends it. */
+/* A decision's numbered options: each is one button, and one click sends it. The recommended
+   one is filled. */
 .dq-choices { min-width: 0; margin: 0 0 6px; padding: 0; border: 0; }
 .dq-choice {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; margin: 0 0 4px; padding: 6px 10px;
-  text-align: left; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer;
+  text-align: left; border: 1px solid var(--edge); border-radius: 8px; background: var(--panel); cursor: pointer;
 }
-.dq-choice[data-recommended] { border-color: var(--accent); }
 .dq-choice:hover:enabled { background: var(--soft); }
+.dq-choice[data-recommended] { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+.dq-choice[data-recommended]:hover:enabled { background: var(--accent); filter: brightness(1.08); }
 .dq-choice > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .dq-choices:disabled .dq-choice { opacity: .6; cursor: default; }
 .dq-rec { flex: none; font-size: .8em; color: var(--mute); }
-.dq-row .dq-btn { margin-top: 0; }
+.dq-choice[data-recommended] .dq-rec { color: inherit; }
+.dq-row .dq-btn, .cact .cl-line { margin-top: 0; }
 .dq-reserved { margin: 0; font-size: .86em; color: var(--need); }
-.dq-talk { margin-top: 8px; }
-.dq-talk > .dq-btn { margin-top: 0; }
+/* Talk it over is a plain link under the options; Close with one line is a button of its own size. */
+.dq-talk { margin-top: 4px; }
+.dq-talk > .dq-btn { margin-top: 0; min-width: 0; padding: 0 2px; border: 0; background: none; font-weight: 400; font-size: .86em; }
+.cl-line { padding: 0 16px; }
 .dline { margin: 4px 8px 10px; }
 .dline .dq-text { margin: 0; }
 .dlinks { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin: 0; padding-left: 12px; }
@@ -313,6 +340,9 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   .composer .send { align-self: flex-end; margin-left: auto; }
   .composer .keys { position: relative; margin: -21px 6px 5px; line-height: 16px; }
   .dlinks .link { min-height: 24px; }
+  /* A mouse needs no 44 px target: the desk's controls are 34 px with 14 px text. */
+  .dq-choice, .dq-go, .dq-btn, .panel .dq .dq-input { min-height: 34px; font-size: 14px; }
+  .dq-talk > .dq-btn { min-height: 28px; }
 }
 @media (max-width: 1099px) {
   main { --side: 240px; }

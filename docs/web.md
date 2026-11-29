@@ -150,13 +150,13 @@ current row. Tab and Shift+Tab move through the controls. Up and Down on a row m
 between visible rows, including across groups. Enter and Space select a focused row or toggle the
 last group when its button has focus.
 
-- **Pins.** The button at the top of a topic's card pins or unpins it. A pinned topic is marked
-  with a star and stays out of the last group, whatever its state, until you unpin it. When you
-  unpin the selected topic and no group above fits it, it stays selected until you select another
-  one or it closes. At most 32 topics are pinned: then the button of another topic is disabled and
-  the card says why. Your browser keeps the pins (see [Security](#security)). A pin can outlive its
-  topic: when the limit is reached and no pinned topic shows, clearing the site's data in the
-  browser frees the pins.
+- **Pins.** **☆ Pin** beside a topic's title on its card pins it, and **★ Pinned** unpins it. A
+  pinned topic is marked with a star and stays out of the last group, whatever its state, until
+  you unpin it. When you unpin the selected topic and no group above fits it, it stays selected
+  until you select another one or it closes. At most 32 topics are pinned: then the button of
+  another topic is disabled and the card says why. Your browser keeps the pins (see
+  [Security](#security)). A pin can outlive its topic: when the limit is reached and no pinned
+  topic shows, clearing the site's data in the browser frees the pins.
 - **Closed topics.** A closed topic leaves the panel unless it is pinned or something waits for
   you on it (see **Needs you**); **All topics** still lists it. When the selected topic closes with
   neither, the page shows All, also when you had opened it from the last group. It also shows All
@@ -199,11 +199,13 @@ last group when its button has focus.
 - The memos come from the orchestrator seat's session and from every kept archive that the seat
   published, renamed or not. Each field shows the newest record that carries it; later
   incarnations rank above earlier ones and, within one memo, later lines above earlier ones. The
-  other records are the card's history, **Earlier records**, each shown as its fields, one
-  `name: value` line per field.
-- The card's header names the session and time of the topic's newest record once; its tooltip
-  holds that incarnation's uuid. A field or an earlier record names its own session and time only
-  when its record has another origin than the header's.
+  other records are the card's history, **Earlier records**, folded with their count until you
+  open it, each shown as its fields, one `name: value` line per field.
+- The card's title is its heading, and under it `#<slug> · <group> · <time>`. The time is that of
+  the topic's newest record, on a 24-hour clock; its tooltip names that record's session and
+  incarnation uuid. The title is no field again, and the state is a field only when it differs
+  from the group (`needs` matches **Needs you**). A field or an earlier record shows its own time,
+  muted, only when its record has another origin than the header's; its tooltip names the session.
 - **Last reviewed** is the time of the topic's newest record, whatever it carries.
 - A topic needs you when its state is `needs` or when something waits for you on it: a DECIDE item
   on the orchestrator's board, or your own open ask from `ae chat`, whose text tags it with
@@ -349,8 +351,8 @@ verbatim.
   - A text `Question? 1) a 2) b (recommend 2) #slug` offers the options as one choice. The options
     are numbered `1)` to at most `9)` in order, each at the start of a word, and `(recommend N)` or
     `(Empfehlung N)` may follow the last one. Trailing `#slug` words belong to no option. The
-    answer is the chosen number. Each option is a button: one click on it sends it, and one click
-    on **Pick the recommended** sends the recommended one. There is no second step.
+    answer is the chosen number. Each option is a button: one click on it sends it, and the
+    recommended one is filled. There is no second step.
   - Any other text takes a typed answer of 1 to 120 Unicode scalar values, with no control
     character, line break or paragraph break, and no space at either end (the page trims it as
     Rust's `str::trim` does). Enter or **Answer** sends it; **Answer** stays off while nothing
@@ -361,10 +363,9 @@ verbatim.
     It does not answer the item.
 - **Reserved items.** An item tagged `#reserved` is shown and cannot be answered here: confirm it
   in the orchestrator pane or on Telegram. This is the page's rule, not a server one.
-- **No proven orchestrator.** Without a proven orchestrator, the options, **Pick the recommended**,
-  **Talk it over**, the talk line's **Send** and a card's **Close with one line** are off, and they
-  say the composer's words, `No proven orchestrator to send to`. An open attempt keeps **Check
-  again**.
+- **No proven orchestrator.** Without a proven orchestrator, the options, **Talk it over**, the
+  talk line's **Send** and a card's **Close with one line** are off, and they say the composer's
+  words, `No proven orchestrator to send to`. An open attempt keeps **Check again**.
 - **Ask for a new topic.** The box at the top of All's panel takes a title of 1 to 80 scalar values
   and suggests a slug: umlauts folded, lowercase, every other run of characters one hyphen, at most
   48 characters. **Edit slug** turns the slug into a field of its own, and it stays one. The line is
@@ -503,7 +504,7 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
 - After the compose cell, the topic selection cases run on listeners of their own in 1440x900
   dark (`t1-*` and `tab-focus-kept`): which topics have a row, the chat each one shows, a row
   press that keeps the draft and its focus, choices with and without a recommendation, reserved
-  items, an answer by one click on an option or on **Pick the recommended** beside a discussion, a
+  items, an answer by one click on the recommended option beside a discussion, a
   board that changes under a choice,
   and tagged, untagged and verdict-like drafts as the fake TUI receives them.
 - After the selection cases, the lifecycle cases run on a listener of their own, in 1440x900 dark
@@ -562,8 +563,8 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
 guard that keeps the focus in the draft. The recipe passes only when that run fails at
 `focus-kept (1440x900 light)` and at no other check. `just web-smoke plant-walk` serves `app.mjs`
 with the walk's Keep sending the Ask line and passes only when the run fails at `walk-keep
-(1440x900 dark)` and at no other check. `just web-smoke plant-pick` serves `app.mjs` with **Pick
-the recommended** sending nothing, and passes only when the run fails at `t1-pick-recommended
+(1440x900 dark)` and at no other check. `just web-smoke plant-pick` serves `app.mjs` with the
+recommended option sending nothing, and passes only when the run fails at `t1-pick-recommended
 (1440x900 dark)` and at no other check. `just web-smoke
 plant-tab` serves `app.mjs` without the side panel row's mousedown `preventDefault` and passes
 only when the run fails at `tab-focus-kept (1440x900 dark)` and at no other check.
