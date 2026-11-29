@@ -239,6 +239,22 @@ impl SimpleCommand {
     }
 }
 
+/// `cmd` up to its first bare `--` operand: the words a harness reads as options. A command
+/// the lexer refuses is returned whole.
+#[must_use]
+pub(crate) fn option_scope(cmd: &str) -> &str {
+    let Ok(command) = lex_simple_command(cmd) else {
+        return cmd;
+    };
+    let end = command
+        .word_values
+        .iter()
+        .zip(&command.word_spans)
+        .skip(command.binary_index + 1)
+        .find(|(word, _)| *word == "--");
+    end.map_or(cmd, |(_, (start, _))| cmd[..*start].trim_end())
+}
+
 /// The model flag spellings ae may READ for a tool. Empty means ae never
 /// reads or touches this tool's model.
 ///
@@ -2028,6 +2044,19 @@ mod tests {
         let sc = lex_simple_command("'A=1' claude").unwrap();
         assert_eq!(sc.assign_span, "");
         assert_eq!(sc.argv_span, "'A=1' claude");
+    }
+
+    #[test]
+    fn the_option_scope_ends_at_the_first_bare_double_dash_operand() {
+        for (cmd, scope) in [
+            ("claude --model a", "claude --model a"),
+            ("claude -- --model=a", "claude"),
+            ("A=-- env -i claude -p '--' x -- y", "A=-- env -i claude -p"),
+            ("claude --x=-- ---", "claude --x=-- ---"),
+            ("claude; -- x", "claude; -- x"),
+        ] {
+            assert_eq!(super::option_scope(cmd), scope, "{cmd:?}");
+        }
     }
 
     #[test]

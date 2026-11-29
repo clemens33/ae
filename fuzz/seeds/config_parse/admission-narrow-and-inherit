@@ -1,0 +1,13 @@
+[admission]
+base = roles=build explicit_efforts=max use=explicit
+heir = like=base use=sparing roles=judge efforts=max
+base = hold="twice"
+[roles]
+build = base@claude
+judge = heir
+judge = base
+1bad = heir
+[session_data]
+aedev = Private
+aedev = private
+../up = private

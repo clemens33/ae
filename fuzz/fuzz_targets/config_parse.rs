@@ -9,7 +9,8 @@ use libfuzzer_sys::fuzz_target;
 // `[model_tiers]` rows too), and so does the strict effort switch. The
 // approved-pair list and the profile successor table are hand-edited global
 // text read through `section_entries`, so their pure entries take the same
-// bytes. Telegram also reads the global text before opening its token file.
+// bytes. The admission policy reads it the same way, and a project text may only
+// narrow it. Telegram also reads the global text before opening its token file.
 // The reserved-guard keys write into every lead seat's instructions, so the
 // target also puts the input after each key and judges what the parser
 // accepts.
@@ -101,6 +102,74 @@ fuzz_target!(|data: &[u8]| {
         successors.notes(),
         successors.is_empty(),
     ));
+    // The admission policy: the text as the whole config, as one row's value and as a
+    // project narrowing, judged blind and sighted. No reason carries a control character,
+    // and no project text admits a profile the global text alone withholds.
+    let config = std::path::Path::new("config");
+    let seen = ae::admission::Subject {
+        effort: Some("high"),
+        client: Some("claude"),
+        model: ae::admission::Model::Named("claude-opus-5-5"),
+    };
+    let blind = ae::admission::Subject {
+        effort: None,
+        client: None,
+        model: ae::admission::Model::Unreadable,
+    };
+    let row = format!("[admission]\nbase = {text}\nheir = like=base roles=build\n");
+    let open =
+        "[admission]\nbase = roles=build\nheir = like=base\n[session_data]\naedev = private\n";
+    for (global, project) in [
+        (&*text, &*text),
+        (row.as_str(), ""),
+        (open, &*text),
+        (open, row.as_str()),
+    ] {
+        let Ok(alone) = ae::admission::parse_in(config, global, &[]) else {
+            continue;
+        };
+        for role in alone.known_roles() {
+            assert!(ae::admission::is_role(role), "{role:?}");
+            let _ = std::hint::black_box(alone.order(role));
+        }
+        for note in alone.notes() {
+            assert!(!note.chars().any(char::is_control), "{note:?}");
+        }
+        let _ = std::hint::black_box((alone.data_of("aedev"), alone.data_refusal("aedev")));
+        let Ok(narrowed) = ae::admission::parse_in(config, global, &[(config, project)]) else {
+            continue;
+        };
+        for profile in alone.profiles() {
+            assert!(narrowed.names(profile), "{profile:?}");
+            for subject in [&seen, &blind] {
+                for session in [None, Some("aedev")] {
+                    let query = ae::admission::Query {
+                        role: "build",
+                        class: ae::admission::Class::Reserved,
+                        session,
+                    };
+                    let before = alone.judge(profile, subject, &query);
+                    let after = narrowed.judge(profile, subject, &query);
+                    let reasons = match &after {
+                        ae::admission::Verdict::NoPolicy => unreachable!("{profile:?} is keyed"),
+                        ae::admission::Verdict::Unusable(why) => vec![(*why).to_owned()],
+                        ae::admission::Verdict::Withheld(reasons) => reasons.clone(),
+                        ae::admission::Verdict::Admitted(_, reasons) => {
+                            assert!(
+                                matches!(before, ae::admission::Verdict::Admitted(..)),
+                                "a project admitted {profile:?}"
+                            );
+                            reasons.clone()
+                        }
+                    };
+                    assert!(!reasons.is_empty(), "{profile:?}");
+                    for reason in reasons {
+                        assert!(!reason.chars().any(char::is_control), "{reason:?}");
+                    }
+                }
+            }
+        }
+    }
     let _ = std::hint::black_box(ae::telegram::validate_settings_in(
         std::path::Path::new("config"),
         &text,

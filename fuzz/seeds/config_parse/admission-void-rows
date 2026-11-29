@@ -1,0 +1,17 @@
+[admission]
+a = roles=build roles=judge
+b = roles=build,,judge
+c = roles=build color=red
+d = roles=build hold="open # comment"
+e = roles=build hold="x"y
+f = roles=build efforts=high explicit_efforts=high
+g = like=g
+h = like=gone
+i = like=j roles=build
+j = like=k
+k = roles=build
+k = roles=build
+bad@key = roles=build
+l =
+[admission]
+m = hold=""

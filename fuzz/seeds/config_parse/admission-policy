@@ -1,0 +1,14 @@
+[clients]
+claude = claude
+[profiles]
+opus55x = claude --model claude-opus-5-5 --effort xhigh
+opus55h = claude --model claude-opus-5-5 --effort high
+[admission]
+opus55x = tier=top roles=build,judge efforts=medium,high,xhigh sessions=aedev clients=claude
+opus55h = like=opus55x use=sparing explicit_efforts=max data=private hold="route unfunded (2026-10-19)" model=claude-opus-5-5 declared_lab=Anthropic # note
+[roles]
+build = opus55x, opus55h, opus55x
+[session_data]
+aedev = private
+mic-a = mic
+cust = customer

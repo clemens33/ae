@@ -150,6 +150,16 @@ impl ApprovedPairs {
         }
     }
 
+    /// Every usable row in file order: the profile and the clients it may run on,
+    /// in written order. A void row and an unreadable section approve nothing.
+    pub(crate) fn approved(&self) -> impl Iterator<Item = (&str, &[String])> {
+        let rows = self.rows.iter().filter(|_| self.unreadable.is_none());
+        rows.filter_map(|(profile, row)| match row {
+            Row::Usable(clients) => Some((profile.as_str(), clients.as_slice())),
+            Row::Void(_) => None,
+        })
+    }
+
     /// The list as guidance for an agent that must pick a pair, `None` when the
     /// list says nothing (no section, or one with no row).
     ///
@@ -294,6 +304,20 @@ mod tests {
         assert_eq!(list.judge("opus", "cc-p"), Verdict::Approved);
         assert_eq!(list.judge("opus", "cc"), unlisted(&["cc-work", "cc-p"]));
         assert_eq!(list.judge("other", "cc-work"), unlisted(&[]));
+    }
+
+    #[test]
+    fn the_approvals_are_the_usable_rows_alone_in_file_order() {
+        let list = pairs("z = cc-work, cc-p\nvoid = cc,,\na = cc\n");
+        let approved: Vec<(&str, &[String])> = list.approved().collect();
+        assert_eq!(
+            approved,
+            [
+                ("z", &["cc-work".to_owned(), "cc-p".to_owned()][..]),
+                ("a", &["cc".to_owned()][..]),
+            ]
+        );
+        assert_eq!(ApprovedPairs::default().approved().count(), 0);
     }
 
     #[test]

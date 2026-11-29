@@ -30,11 +30,21 @@ const CONFIG_MAX_BYTES: u64 = 1024 * 1024;
 
 /// Read one selected INI file through the shared bounded config door.
 pub(crate) fn read_selected(file: &Path) -> Result<String, ConfigError> {
+    read_present(file)?.ok_or_else(|| ConfigError::Unreadable(file.to_owned()))
+}
+
+/// [`read_selected`] for a file that may be absent: `None` is no file, and every other failure
+/// is [`ConfigError::Unreadable`].
+pub(crate) fn read_present(file: &Path) -> Result<Option<String>, ConfigError> {
     #[allow(
         clippy::disallowed_methods,
         reason = "a door: one bounded reader owns selected INI config loading"
     )]
-    let opened = std::fs::File::open(file).map_err(|_| ConfigError::Unreadable(file.to_owned()))?;
+    let opened = match std::fs::File::open(file) {
+        Ok(opened) => opened,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(ConfigError::Unreadable(file.to_owned())),
+    };
     let metadata = opened
         .metadata()
         .map_err(|_| ConfigError::Unreadable(file.to_owned()))?;
@@ -49,7 +59,9 @@ pub(crate) fn read_selected(file: &Path) -> Result<String, ConfigError> {
     if u64::try_from(bytes.len()).unwrap_or(CONFIG_MAX_BYTES + 1) > CONFIG_MAX_BYTES {
         return Err(ConfigError::Unreadable(file.to_owned()));
     }
-    String::from_utf8(bytes).map_err(|_| ConfigError::Unreadable(file.to_owned()))
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| ConfigError::Unreadable(file.to_owned()))
 }
 
 /// The seat template ae seeds at `<state home>/orchestrator.config`.
@@ -1344,8 +1356,18 @@ pub fn parse_identity(text: &str) -> Result<IdentityConfig, ConfigError> {
 ///
 /// The same errors as [`read_identity`] for a file with this text.
 pub fn parse_identity_in(file: &Path, text: &str) -> Result<IdentityConfig, ConfigError> {
+    parse_identity_layers(&[(file, text)])
+}
+
+/// [`read_identity`] over texts already read, the global one first: each later
+/// text layers over the earlier ones key by key.
+pub(crate) fn parse_identity_layers(
+    layers: &[(&Path, &str)],
+) -> Result<IdentityConfig, ConfigError> {
     let mut cfg = IdentityConfig::default();
-    overlay_identity_text(file, text, &mut cfg)?;
+    for (file, text) in layers {
+        overlay_identity_text(file, text, &mut cfg)?;
+    }
     validate_client_conflicts(&cfg)?;
     Ok(cfg)
 }
@@ -2786,8 +2808,42 @@ pub struct SectionEntry {
 ///
 /// The text is not config text.
 pub fn section_entries(file: &Path, text: &str, wanted: &str) -> Result<Vec<SectionEntry>, String> {
+    let entries = section_claims(file, text, wanted)?.into_iter();
+    Ok(entries
+        .map(|(line, key, claim)| SectionEntry {
+            key: key.to_owned(),
+            value: entry_value(claim),
+            line,
+        })
+        .collect())
+}
+
+/// [`section_entries`] for a row grammar of its own: each key with the text after its `=` as
+/// written, cut at `#` and trimmed. No outer quotes are taken off, so a whole value in quotes
+/// is the row grammar's to judge.
+pub(crate) fn section_rows<'a>(
+    file: &'a Path,
+    text: &'a str,
+    wanted: &str,
+) -> Result<Vec<(&'a str, &'a str)>, String> {
+    let rows = section_claims(file, text, wanted)?.into_iter();
+    Ok(rows
+        .map(|(_, key, claim)| {
+            let value = claim.split_once('=').map_or("", |(_, value)| value);
+            let value = value.split_once('#').map_or(value, |(value, _)| value);
+            (key, value.trim())
+        })
+        .collect())
+}
+
+/// Every key-claiming line of `[section]`: its 1-based number, its key and the trimmed line.
+fn section_claims<'a>(
+    file: &'a Path,
+    text: &'a str,
+    wanted: &str,
+) -> Result<Vec<(usize, &'a str, &'a str)>, String> {
     let mut section = String::new();
-    let mut entries = Vec::new();
+    let mut claims = Vec::new();
     for item in config_lines(file, text) {
         let ConfigLine::Plain(line, raw) = item.map_err(|why| why.to_string())? else {
             continue;
@@ -2795,20 +2851,13 @@ pub fn section_entries(file: &Path, text: &str, wanted: &str) -> Result<Vec<Sect
         let trimmed = raw.trim();
         if let Some(name) = section_header(trimmed) {
             section = name;
-            continue;
-        }
-        if section != wanted {
-            continue;
-        }
-        if let Some(key) = key_claim(trimmed) {
-            entries.push(SectionEntry {
-                key: key.to_owned(),
-                value: entry_value(trimmed),
-                line,
-            });
+        } else if section == wanted
+            && let Some(key) = key_claim(trimmed)
+        {
+            claims.push((line, key, trimmed));
         }
     }
-    Ok(entries)
+    Ok(claims)
 }
 
 /// Read `[workspace]` keys and report whether the local file carries legacy
@@ -2907,6 +2956,65 @@ pub(crate) mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
         }
+    }
+
+    #[test]
+    fn only_a_missing_file_reads_as_absent() {
+        let file = NamedTemp::new("read-present", "[profiles]\n");
+        assert_eq!(
+            read_present(file.path()),
+            Ok(Some("[profiles]\n".to_owned()))
+        );
+        assert_eq!(read_selected(file.path()), Ok("[profiles]\n".to_owned()));
+        let absent = file.path().with_extension("absent");
+        assert_eq!(read_present(&absent), Ok(None));
+        assert_eq!(
+            read_selected(&absent),
+            Err(ConfigError::Unreadable(absent.clone()))
+        );
+        for unreadable in [std::env::temp_dir(), file.path().join("under")] {
+            assert_eq!(
+                read_present(&unreadable),
+                Err(ConfigError::Unreadable(unreadable.clone()))
+            );
+        }
+    }
+
+    #[test]
+    fn a_row_keeps_its_own_quotes_and_ends_at_a_comment() {
+        let text = "[other]\na = no\n[rows]\na = \"b c\"  # d\nb = \"c # d\"\n# c = no\nd =\n\
+                    bare\ne = f = g\n[prompt]\ninstructions = \"\"\"\n[rows]\nf = no\n\"\"\"\n";
+        let file = Path::new("config");
+        assert_eq!(
+            section_rows(file, text, "rows"),
+            Ok(vec![
+                ("a", "\"b c\""),
+                ("b", "\"c"),
+                ("d", ""),
+                ("e", "f = g")
+            ])
+        );
+        let keys: Vec<String> = section_entries(file, text, "rows")
+            .expect("config text")
+            .into_iter()
+            .map(|entry| entry.key)
+            .collect();
+        assert_eq!(keys, ["a", "b", "d", "e"]);
+    }
+
+    #[test]
+    fn a_later_text_layers_over_an_earlier_one_key_by_key() {
+        let global = (Path::new("global"), "[profiles]\na = x\nb = y\n");
+        let project = (Path::new("project"), "[profiles]\nb = z\nc = w\n");
+        let layered = parse_identity_layers(&[global, project]).expect("both parse");
+        for (profile, command) in [("a", "x"), ("b", "z"), ("c", "w")] {
+            assert_eq!(layered.profile(profile), Some(command));
+        }
+        let alone = parse_identity_layers(&[global]).expect("parses");
+        assert_eq!(alone.profile("b"), Some("y"));
+        let conflict =
+            "[clients]\ncc = claude config_home=/h\n[profiles]\nb = CLAUDE_CONFIG_DIR=/i cc\n";
+        assert!(parse_identity_layers(&[global, (Path::new("project"), conflict)]).is_err());
     }
 
     /// A fresh directory tree removed with the test that owns it.

@@ -36,6 +36,7 @@ pub use l1_platform::procs;
 pub use l1_platform::shape;
 pub use l1_platform::tmux_floor;
 pub use l1_platform::transport;
+pub use l2_model::admission;
 pub use l2_model::archive;
 pub use l2_model::birth;
 pub use l2_model::catalog;
@@ -71,6 +72,7 @@ pub use l2_model::tracked;
 pub use l2_model::vendorblock;
 pub use l2_model::wait_on;
 pub use l2_model::watchdog;
+pub use l3_services::advice;
 pub use l3_services::autoupgrade;
 pub use l3_services::board;
 pub use l3_services::brief;
@@ -412,6 +414,7 @@ pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Resul
     // Worktree cleanup reads git and durable session records only — no tmux
     // fact — so a missing server never blocks the listing or its removal.
     let observational = match args.first().map(String::as_str) {
+        Some("profiles") => Some(run_public_profiles(shape, &args[1..], out, err)?),
         Some("quota") => Some(run_public_quota(shape, &args[1..], out, err)?),
         Some("usage") => Some(run_public_usage(shape, &args[1..], out, err)?),
         Some("worktree") => Some(run_public_worktree(shape, &args[1..], out, err)?),
@@ -484,6 +487,51 @@ fn run_public_quota(
             now: time::Timestamp::now().epoch(),
         },
         format,
+        out,
+        err,
+    )
+}
+
+/// `ae profiles --for <role>`: usage first (exit 2 before any state is read), then the
+/// read-only advice. Without `--session`, the caller's own session counts only when its
+/// recorded tmux server proves the calling pane; the working directory never names one.
+fn run_public_profiles(
+    shape: &shape::Shape,
+    tail: &[String],
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<u8> {
+    let mut ask = match advice::parse_args(tail) {
+        Ok(ask) => ask,
+        Err(why) => {
+            writeln!(err, "ae profiles: {why}")?;
+            writeln!(err, "{}", advice::USAGE)?;
+            return Ok(entry::EXIT_USAGE);
+        }
+    };
+    let Some(root) = doors::state_root(shape) else {
+        writeln!(err, "ae: {NO_STATE_ROOT}")?;
+        return Ok(EXIT_UNAVAILABLE);
+    };
+    if ask.session.is_none()
+        && let Some(pane) = doors::calling_pane_id()
+    {
+        let server = doors::caller_server();
+        ask.session = lifecycle::recorded_caller_session(&root, server.as_ref(), &pane);
+    }
+    let global = doors::config_file(shape, &root);
+    let local = doors::local_config(&doors::cwd(), Some(&global));
+    let home = doors::home();
+    let roots = inventory::Roots::under(&root);
+    advice::run(
+        &quota::Inputs {
+            home: home.as_deref(),
+            global: Some(&global),
+            local: local.as_deref(),
+            sessions: Some(roots.sessions()),
+            now: time::Timestamp::now().epoch(),
+        },
+        &ask,
         out,
         err,
     )

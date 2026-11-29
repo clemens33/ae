@@ -1,5 +1,6 @@
 //! Layer 3 (services): its modules, which src/lib.rs re-exports by name.
 
+pub mod advice;
 pub mod autoupgrade;
 pub mod board;
 pub mod brief;

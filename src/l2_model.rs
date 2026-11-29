@@ -1,5 +1,6 @@
 //! Layer 2 (state and model): its modules, which src/lib.rs re-exports by name.
 
+pub mod admission;
 pub mod archive;
 pub mod birth;
 pub mod catalog;
