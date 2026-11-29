@@ -1317,6 +1317,16 @@ die "forward real tmux: $!";
             if (unlink "$control.mix-next-paste") {{
                 $buf = "I h" . $buf . "it";
             }}
+            if (open(my $chip, '<', "$control.draw-chip")) {{
+                local $/;
+                my $visible = <$chip>;
+                close($chip) or die;
+                unlink("$control.draw-chip") or die;
+                $chatlag_visible_chip = $visible;
+                draw($visible);
+                $pasting = 0;
+                next;
+            }}
     "#
                 ),
                 1,
@@ -1337,7 +1347,8 @@ die "forward real tmux: $!";
             .replacen(
                 EVENT_LOOP,
                 &format!(
-                    r#"{EVENT_LOOP}
+                    r#"my $chatlag_visible_chip = '';
+{EVENT_LOOP}
     if (unlink "$control.hide-composer") {{
         print "\e[H\e[2JA new terminal screen has no readable composer\r\n";
     }}
@@ -1351,6 +1362,21 @@ die "forward real tmux: $!";
     }}
 "#
                 ),
+                1,
+            )
+            .replacen(
+                r"next if transition_frame('onenter', $buf);",
+                r#"if ($chatlag_visible_chip ne '' && open(my $plan, '<', "$control.retry-chip")) {
+            my $next = <$plan>;
+            close($plan) or die;
+            if ($next ne 'keep') {
+                unlink("$control.retry-chip") or die;
+                $chatlag_visible_chip = $next;
+            }
+            draw($chatlag_visible_chip);
+            next;
+        }
+next if transition_frame('onenter', $buf);"#,
                 1,
             )
             .replace("• Fixture finished", "• Recovery fixture ready")
@@ -1385,7 +1411,25 @@ die "forward real tmux: $!";
             "-y",
             "40",
         ]);
-        let mode = if tool == "claude" { "compact" } else { "''" };
+        let mode = match tool {
+            "claude" => "compact",
+            "muse" => {
+                const FRAME: &str =
+                    include_str!("../fixtures/runtime-identity/muse-idle-plain-80x24.txt");
+                let (_, composer) = FRAME
+                    .split_once("\n── Voice input")
+                    .expect("measured Muse composer and footer");
+                fs::write(
+                    rig.root.join("control"),
+                    format!("• Recovery fixture ready\n── Voice input{composer}"),
+                )
+                .expect("draw the measured Muse composer under a neutral transcript");
+                fs::write(rig.root.join("control.show-overview-paste"), [])
+                    .expect("render the actual Muse paste within the measured frame");
+                "frame"
+            }
+            _ => "''",
+        };
         let command = format!(
             "exec perl {} {} {} 600 {tool} 0 {mode} {}",
             script.display(),
@@ -1398,12 +1442,20 @@ die "forward real tmux: $!";
             &rig.tool.pane,
             "the recovery terminal is running",
             |screen| {
-                screen.contains("Recovery fixture ready")
-                    && if tool == "claude" {
-                        screen.lines().any(|row| row.trim() == "❯")
-                    } else {
-                        screen.contains("Ask Codex to do anything")
-                    }
+                if tool == "muse" {
+                    ae::harness_state::current_identity(screen, ae::tool::ToolKind::Muse)
+                        .model
+                        .as_deref()
+                        == Some("muse-spark-1.3")
+                        && screen.lines().any(|row| row.trim() == "❯")
+                } else {
+                    screen.contains("Recovery fixture ready")
+                        && if tool == "claude" {
+                            screen.lines().any(|row| row.trim() == "❯")
+                        } else {
+                            screen.contains("Ask Codex to do anything")
+                        }
+                }
             },
         );
     }
@@ -1431,6 +1483,265 @@ die "forward real tmux: $!";
                     || words.contains("unconfirmed")
             })
             .collect()
+    }
+
+    // The argv body deliberately mixes CRLF and LF and ends with LF. The
+    // real helper still frames, stages, verifies and submits the turn.
+    fn chatlag_chip_body() -> String {
+        format!(
+            "A new NEEDS YOU from the fresh-delivery chip fixture. 🧭\r\n{}\n{}\n— {OVERVIEW_TRAILER}\n",
+            "one more row\n".repeat(12),
+            "x".repeat(1_200)
+        )
+    }
+
+    fn chatlag_chip_send_env(rig: &Rig, body: &str) -> [(&'static str, String); 3] {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let helper = rig.tool.dir.join("send");
+        fs::remove_file(&helper).expect("unlink the fixture's helper symlink first");
+        fs::write(
+            &helper,
+            r#"#!/usr/bin/perl
+use strict;
+use warnings;
+if (($ENV{_AE_EVENT_ACTION} // '') eq 'sweep-nudge') {
+    die "expected the watchdog's target and message" unless @ARGV == 2;
+    open(my $payload, '<', $ENV{CHATLAG_CHIP_BODY}) or die "chip payload: $!";
+    binmode($payload, ':raw');
+    local $/;
+    $ARGV[1] = <$payload>;
+    close($payload) or die "close chip payload: $!";
+}
+my $ae = $ENV{CHATLAG_CHIP_AE};
+exec { $ae } $0, @ARGV;
+die "run the real send helper: $!";
+"#,
+        )
+        .expect("the fixture supplies the count specimen at the helper boundary");
+        fs::set_permissions(helper, fs::Permissions::from_mode(0o755))
+            .expect("executable fixture shim");
+        let payload = rig.root.join("count-specimen");
+        fs::write(&payload, body).expect("preserve count specimen bytes");
+        [
+            ("CHATLAG_CHIP_AE", env!("CARGO_BIN_EXE_ae").to_owned()),
+            (
+                "CHATLAG_CHIP_BODY",
+                payload.to_str().expect("private path").to_owned(),
+            ),
+            ("AE_SEND_DEFER_SEC", "0".to_owned()),
+        ]
+    }
+
+    #[derive(Clone, Copy)]
+    enum FreshChip {
+        Exact,
+        BesideOwnerText,
+        WrongCount,
+        TwoChips,
+    }
+
+    fn chatlag_fresh_chip_label(tool: &str, index: u8, count: usize) -> String {
+        match tool {
+            "claude" => format!("[Pasted text #{index} +{count} lines]"),
+            "codex" | "muse" => format!("[Pasted Content {count} chars]"),
+            _ => panic!("this fixture needs a declared harness capability: {tool}"),
+        }
+    }
+
+    fn chatlag_fresh_chip_draw(tool: &str, count: usize, case: FreshChip) -> String {
+        let exact = chatlag_fresh_chip_label(tool, 8, count);
+        match case {
+            FreshChip::Exact => exact,
+            FreshChip::BesideOwnerText => format!("{exact} owner text"),
+            FreshChip::WrongCount => chatlag_fresh_chip_label(tool, 8, count + 1),
+            FreshChip::TwoChips => format!("{exact} {}", chatlag_fresh_chip_label(tool, 9, count)),
+        }
+    }
+
+    fn chatlag_fresh_chip(case: FreshChip) {
+        // Literal counts come from the measured Claude and Codex rules, not
+        // from the product's capability. The body assertion pins the input
+        // to that measurement, including the CRLF and terminal LF.
+        for (tool, count) in [("claude", 18), ("codex", 1_464)] {
+            chatlag_fresh_chip_harness(tool, count, case);
+        }
+    }
+
+    fn chatlag_assert_chip_warning(rig: &Rig, drawn: &str) {
+        let notices = chatlag_watchdog_chat(rig);
+        let [notice] = notices.as_slice() else {
+            panic!("one actionable warning for {drawn}: {notices:?}");
+        };
+        assert!(
+            notice.contains(&rig.tool.pane) || notice.contains(&rig.home),
+            "{notice}"
+        );
+        let lower = notice.to_ascii_lowercase();
+        assert!(
+            ["check", "inspect", "open", "clear", "remove", "edit"]
+                .iter()
+                .any(|action| lower.contains(action)),
+            "{notice}"
+        );
+    }
+
+    fn chatlag_fresh_chip_harness(tool: &str, count: usize, case: FreshChip) {
+        let fixture = Fixture::new(&format!("lag-fresh-chip-{tool}"));
+        let rig = &fixture.rig;
+        chatlag_recovery_terminal(rig, tool);
+        let body = chatlag_chip_body();
+        let env = chatlag_chip_send_env(rig, &body);
+        let env = env.each_ref().map(|(key, value)| (*key, value.as_str()));
+        let drawn = chatlag_fresh_chip_draw(tool, count, case);
+        fs::write(rig.root.join("control.draw-chip"), &drawn)
+            .expect("draw the chip only at the end of the real paste");
+        fixture.event(
+            -55,
+            "state",
+            r#","ref":"blocked","summary":"one fresh chip fixture need""#,
+        );
+
+        let (_watchdog, mut steps) = fixture.start_with_env("lag-fresh-chip", &env);
+        let original = rig
+            .tool
+            .events()
+            .lines()
+            .filter_map(|row| ae::events::Event::parse_line(row).ok())
+            .find(|event| event.action == "sweep-nudge")
+            .and_then(|event| event.body_file)
+            .expect("the actual send leg kept its staged payload");
+        let framed = fs::read_to_string(original).expect("exact framed payload");
+        assert_eq!(framed, format!("⟦ae:msg from watchdog⟧\n{body}"));
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        if matches!(case, FreshChip::Exact) && tool != "muse" {
+            let receipt = fixture.receipt();
+            assert_eq!(receipt.matches(OVERVIEW_TRAILER).count(), 1, "{receipt}");
+            assert_eq!(chatlag_enters(rig), "enter\n");
+            steps.steps(2);
+            assert_eq!(fixture.receipt(), receipt);
+            assert_eq!(chatlag_enters(rig), "enter\n");
+            assert!(chatlag_watchdog_chat(rig).is_empty());
+        } else {
+            assert!(
+                chatlag_enters(rig).is_empty(),
+                "fresh chip is not proof: {drawn}"
+            );
+            assert!(fixture.receipt().is_empty());
+            assert!(rig.screen(&rig.tool.pane).contains(&drawn));
+            steps.steps(2);
+            assert!(chatlag_enters(rig).is_empty(), "no retry Enter: {drawn}");
+            assert!(fixture.receipt().is_empty());
+            assert!(rig.screen(&rig.tool.pane).contains(&drawn));
+            chatlag_assert_chip_warning(rig, &drawn);
+        }
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+    }
+
+    fn chatlag_muse_inline_control() {
+        let fixture = Fixture::new("lag-muse-inline");
+        let rig = &fixture.rig;
+        chatlag_recovery_terminal(rig, "muse");
+        let body = format!("A new NEEDS YOU from the Muse fixture.\n— {OVERVIEW_TRAILER}");
+        let env = chatlag_chip_send_env(rig, &body);
+        let env = env.each_ref().map(|(key, value)| (*key, value.as_str()));
+        fixture.event(
+            -55,
+            "state",
+            r#","ref":"blocked","summary":"exact Muse text fixture need""#,
+        );
+        let (_watchdog, mut steps) = fixture.start_with_env("lag-muse-inline", &env);
+        let receipt = fixture.receipt();
+        assert_eq!(receipt, format!("⟦ae:msg from watchdog⟧\n{body}"));
+        steps.steps(2);
+        assert_eq!(fixture.receipt(), receipt);
+        assert_eq!(chatlag_enters(rig), "enter\n");
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        assert!(chatlag_watchdog_chat(rig).is_empty());
+    }
+
+    #[test]
+    fn chatlag_fresh_delivery_accepts_one_exact_harness_chip() {
+        chatlag_fresh_chip(FreshChip::Exact);
+        chatlag_muse_inline_control();
+        // Muse's matching-looking count has no measured chip capability.
+        chatlag_fresh_chip_harness("muse", 1_464, FreshChip::Exact);
+    }
+
+    #[test]
+    fn chatlag_fresh_delivery_refuses_a_chip_beside_owner_text() {
+        chatlag_fresh_chip(FreshChip::BesideOwnerText);
+    }
+
+    #[test]
+    fn chatlag_fresh_delivery_refuses_a_chip_off_by_one() {
+        chatlag_fresh_chip(FreshChip::WrongCount);
+    }
+
+    #[test]
+    fn chatlag_fresh_delivery_refuses_two_chips() {
+        chatlag_fresh_chip(FreshChip::TwoChips);
+    }
+
+    #[test]
+    fn chatlag_fresh_delivery_retries_only_the_identical_chip_within_the_existing_bound() {
+        // A different Claude chip index with the same count must refuse.
+        // Codex has no index. Its changed chip has a different count.
+        for (tool, count) in [("claude", 18), ("codex", 1_464)] {
+            let first = chatlag_fresh_chip_label(tool, 8, count);
+            let changed = if tool == "claude" {
+                chatlag_fresh_chip_label(tool, 9, count)
+            } else {
+                chatlag_fresh_chip_label(tool, 8, count + 1)
+            };
+            chatlag_retry_chip(tool, &first, &first, 2, true);
+            chatlag_retry_chip(tool, &first, &changed, 1, false);
+            chatlag_retry_chip(tool, &first, "keep", 3, false);
+        }
+    }
+
+    fn chatlag_retry_chip(tool: &str, first: &str, plan: &str, enters: usize, delivered: bool) {
+        let fixture = Fixture::new(&format!("lag-retry-chip-{tool}"));
+        let rig = &fixture.rig;
+        chatlag_recovery_terminal(rig, tool);
+        let body = chatlag_chip_body();
+        let env = chatlag_chip_send_env(rig, &body);
+        let env = env.each_ref().map(|(key, value)| (*key, value.as_str()));
+        fs::write(rig.root.join("control.draw-chip"), first).expect("initial chip");
+        fs::write(rig.root.join("control.retry-chip"), plan).expect("retain the chip on Enter");
+        fixture.event(
+            -55,
+            "state",
+            r#","ref":"blocked","summary":"retry chip fixture need""#,
+        );
+        let (_watchdog, mut steps) = fixture.start_with_env("lag-retry-chip", &env);
+        let receipt = fixture.receipt();
+        assert_eq!(
+            chatlag_enters(rig).lines().count(),
+            enters,
+            "physical Enters in one delivery: {tool}, {plan}"
+        );
+        let visible = if plan == "keep" { first } else { plan };
+        if delivered {
+            assert_eq!(receipt.matches(OVERVIEW_TRAILER).count(), 1, "{receipt}");
+        } else {
+            assert!(receipt.is_empty(), "{receipt}");
+            assert!(rig.screen(&rig.tool.pane).contains(visible), "{visible}");
+        }
+        steps.steps(2);
+        assert_eq!(
+            chatlag_enters(rig).lines().count(),
+            enters,
+            "{tool}, {plan}"
+        );
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        assert_eq!(fixture.receipt(), receipt);
+        if delivered {
+            assert!(chatlag_watchdog_chat(rig).is_empty());
+        } else {
+            assert!(rig.screen(&rig.tool.pane).contains(visible), "{visible}");
+            chatlag_assert_chip_warning(rig, visible);
+        }
     }
 
     #[test]

@@ -111,7 +111,7 @@ sub record_wire {
     }
 }
 sub transition_frame {
-    my ($when) = @_;
+    my ($when, $draft) = @_;
     return unless $mode eq 'frame' && open(my $next, '<', "$control.$when");
     binmode($next, ':raw');
     local $/;
@@ -122,7 +122,7 @@ sub transition_frame {
     print $current $screen;
     close($current);
     unlink("$control.$when") or die;
-    draw('');
+    draw(-e "$control.show-overview-paste" ? ($draft // '') : '');
     $frame_changed = $when;
     open(my $history, '>>', "$control.transitions") or die;
     print $history "$when\n";
@@ -150,6 +150,12 @@ sub draw {
         my $screen = <$frame>;
         close($frame);
         $screen =~ s/[ \t\r\n]+\z//;
+        if ($content ne '' && -e "$control.show-overview-paste") {
+            my $paste = $_[0];
+            $paste =~ s/\n/\n  /g;
+            $screen =~ s/^(\xe2\x9d\xaf(?:\xc2\xa0| )*)$/$1$paste/m
+                or die "expected an empty Claude composer in the fixture frame";
+        }
         $screen =~ s/\r?\n/\r\n/g;
         print "\e[H\e[2J$screen";
         return;
@@ -271,7 +277,7 @@ while (1) {
         # The Enter itself is already IN the buffer: strip it before any
         # question is asked of what the composer holds.
         $buf =~ s/[\r\n]\z//;
-        next if transition_frame('onenter');
+        next if transition_frame('onenter', $buf);
         if ($mode eq 'staged' && $buf eq "[Pasted Content 42 chars]") {
             # The harness drains a staged chip on Enter: the box clears, and
             # the earlier paste is not this turn's receipt.

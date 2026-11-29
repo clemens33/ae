@@ -106,6 +106,8 @@ fn overview(rig: &Rig, body: &str, env: &[(&str, &str)]) -> (Option<i32>, String
 #[test]
 fn overview_holds_for_live_claude_warming_and_delivers_when_clear() {
     let rig = orchestrator("voice-overview", "claude", &with_footer(WARMUP));
+    fs::write(rig.scratch.join("control.show-overview-paste"), [])
+        .expect("the frame renders the actual staged overview");
     let (code, why) = overview(&rig, "overview marker", &[]);
     assert_ne!(code, Some(0), "a warming pane refuses overview: {why}");
     rig.frame_barrier();
@@ -128,6 +130,8 @@ fn overview_requires_a_readable_voice_footer_only_on_the_proved_claude_seat() {
     let (composer, _) = IDLE.rsplit_once("  ⏵⏵").expect("measured mode row");
     let frame = format!("{composer}unknown local footer\n");
     let unproved = orchestrator("voice-unread-control", "claude", &frame);
+    fs::write(unproved.scratch.join("control.show-overview-paste"), [])
+        .expect("the frame renders the actual staged overview");
     let (code, why) = overview(&unproved, "unproved unread marker", &[]);
     assert_eq!(
         code,
@@ -427,10 +431,9 @@ fn a_warming_frame_after_paste_prevents_the_first_enter() {
 #[test]
 fn a_warming_frame_after_the_first_enter_prevents_a_retry_enter() {
     let rig = orchestrator("voice-after-enter", "claude", IDLE);
-    let staged = IDLE.replace("❯\u{a0}", "❯\u{a0}overview marker");
-    rig.arm_frame("onpaste", &staged);
-    let warming = with_footer(WARMUP).replace("❯\u{a0}", "❯\u{a0}overview marker");
-    rig.arm_frame("onenter", &warming);
+    fs::write(rig.scratch.join("control.show-overview-paste"), [])
+        .expect("the frame renders the actual staged overview");
+    rig.arm_frame("onenter", &with_footer(WARMUP));
     let (code, why) = overview(&rig, "overview marker", &[]);
     rig.frame_barrier();
     assert!(
@@ -840,8 +843,8 @@ fn assert_measured_upper_voice_pre_paste_refusal(
 const MEASURED_PASTE_HINT: &str =
     include_str!("../../../fixtures/harness-state/claude-voice-paste-hint-2.1.332-199x38.esc");
 
-fn voicehint_body() -> String {
-    format!("{}Final fixture line.", "Fixture line.\n".repeat(25))
+fn voicehint_body(lines: usize) -> String {
+    format!("{}Final fixture line.", "Fixture line.\n".repeat(lines))
 }
 
 fn voicehint_rig(rig: Rig, after_paste: &str) -> Rig {
@@ -871,7 +874,8 @@ fn voicehint_watchdog_send_submits_the_just_pasted_claude_chip() {
         orchestrator("voicehint-send", "claude", IDLE),
         MEASURED_PASTE_HINT,
     );
-    let (code, why) = overview(&rig, &voicehint_body(), &[]);
+    // The watchdog envelope supplies the twenty-fifth break in the chip.
+    let (code, why) = overview(&rig, &voicehint_body(24), &[]);
     assert!(rig.transitions().starts_with("onpaste\n"));
     assert_eq!(rig.enter_count(), 1, "the pasted chip must submit: {why}");
     assert!(rig.transitions().contains("onenter\n"));
@@ -887,7 +891,7 @@ fn voicehint_guarded_submit_accepts_the_just_pasted_claude_chip() {
         Rig::with_frame("voicehint-guard", "claude", IDLE),
         MEASURED_PASTE_HINT,
     );
-    let result = voicehint_guarded(&rig, &voicehint_body());
+    let result = voicehint_guarded(&rig, &voicehint_body(25));
     assert!(matches!(result, Ok(Outcome::Sent(_))), "{result:?}");
     assert!(rig.transitions().starts_with("onpaste\n"));
     assert_eq!(
@@ -904,7 +908,7 @@ fn voicehint_both_submit_paths_still_hold_for_recording_and_transcribing() {
     use ae::deliver::{Outcome, SubmitState};
 
     for (name, frame) in [("rec", super::HOLD), ("trans", super::TRANSCRIBING)] {
-        let body = voicehint_body();
+        let body = voicehint_body(25);
         let rig = voicehint_rig(
             orchestrator(&format!("vh-send-{name}"), "claude", IDLE),
             frame,
@@ -931,6 +935,8 @@ fn voicehint_both_submit_paths_still_hold_for_recording_and_transcribing() {
 #[test]
 fn chatlag_a_draft_started_during_overview_staging_receives_no_bytes() {
     let rig = orchestrator("lag-draft-race", "claude", IDLE);
+    fs::write(rig.scratch.join("control.show-overview-paste"), [])
+        .expect("the frame renders the actual staged overview");
     let draft_text = "I have an unfinished owner note.";
     let draft = super::with_draft(draft_text);
     let mut setup = before_paste_env(&rig.scratch, &rig.sock);

@@ -53,7 +53,7 @@ pub(super) fn turn_fixture(rig: &Rig) {
     let banner = r#"print "fake tui transcript\r\n";"#;
     let draw_turn = format!(
         "print (-e \"$control.busy\" ? \"{BUSY}\\r\\n\" : \"{IDLE}\\r\\n\");\
-         \n$content = \"\\e[2m{PLACEHOLDER}\\e[0m\" if $content eq '';"
+         \n$content = $_[0];\n$content =~ s/\\n/\\r\\n  /g;\n$content = \"\\e[2m{PLACEHOLDER}\\e[0m\" if $content eq '';"
     );
     assert!(stock.contains(banner));
     assert!(stock.contains("fake-model  ~/x"));
@@ -62,12 +62,21 @@ pub(super) fn turn_fixture(rig: &Rig) {
         .replace("  fake-model  ~/x", FOOTER);
     fs::write(&script, measured).expect("draw measured frames in the private fake TUI");
     let command = format!(
-        "exec perl {} {} {} 400 codex 0 '' {}",
+        "exec perl {} {} {} 600 codex 0 '' {}",
         script.display(),
         rig.root.join("received").display(),
         rig.root.join("enters").display(),
         rig.root.join("control").display(),
     );
+    rig.tmux(&[
+        "resize-window",
+        "-t",
+        &rig.tool.pane,
+        "-x",
+        "600",
+        "-y",
+        "40",
+    ]);
     rig.tmux(&["respawn-pane", "-k", "-t", &rig.tool.pane, &command]);
     rig.wait(&rig.tool.pane, "real idle frame", |screen| {
         screen.contains(IDLE) && classify(screen, ToolKind::Codex) == HarnessState::Idle
