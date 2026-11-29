@@ -58,10 +58,7 @@ impl Pastes {
                 // The store saves only under a UTF-8 directory, so this is the path.
                 let text = path.to_string_lossy().into_owned();
                 let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-                held.push_back(path);
-                if held.len() > HELD {
-                    held.pop_front();
-                }
+                remember(&mut held, path);
                 Response::json(200, &Value::obj([("path", Value::str(text))]))
             }
             Err(words) => Response::refusal(400, &words),
@@ -86,5 +83,53 @@ impl Pastes {
             let _ = std::fs::remove_file(path);
         }
         Response::json(200, &Value::obj([("dropped", Value::Bool(true))]))
+    }
+}
+
+/// Remember `path` for a later drop; past [`HELD`] the oldest is forgotten,
+/// its file kept.
+fn remember(held: &mut VecDeque<PathBuf>, path: PathBuf) {
+    held.push_back(path);
+    if held.len() > HELD {
+        held.pop_front();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::path::PathBuf;
+
+    use super::{DROP_PATH, HELD, Method, Pastes, http, remember};
+
+    /// Each paste route answers any method but POST with 405, as every other
+    /// API route does, and leaves every other path to the routes after it.
+    #[test]
+    fn the_paste_routes_refuse_every_method_but_post() {
+        let pastes = Pastes::new(PathBuf::from("/nonexistent/ae-root"));
+        for path in [http::PASTE_PATH, DROP_PATH] {
+            let status = pastes
+                .route(Method::Get, path, b"")
+                .map(|response| response.status);
+            assert_eq!(status, Some(405), "{path}");
+        }
+        assert!(pastes.route(Method::Post, "/api/state", b"").is_none());
+    }
+
+    /// The listener remembers the last `HELD` pasted images for a drop: the
+    /// one past that forgets the oldest and keeps the count.
+    #[test]
+    fn the_drop_memory_keeps_the_last_held_images() {
+        let image = |n: usize| PathBuf::from(format!("/m/img-{n}.png"));
+        let mut held = VecDeque::new();
+        for n in 0..HELD {
+            remember(&mut held, image(n));
+        }
+        assert_eq!((held.len(), held.front()), (HELD, Some(&image(0))));
+        remember(&mut held, image(HELD));
+        assert_eq!(
+            (held.len(), held.front(), held.back()),
+            (HELD, Some(&image(1)), Some(&image(HELD)))
+        );
     }
 }
