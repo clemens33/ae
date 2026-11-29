@@ -3456,6 +3456,33 @@ mod tests {
         assert!(clock.waited() >= gap, "waited {:?}", clock.waited());
     }
 
+    /// Either half alone holds the recovery's key: a running turn where no
+    /// dictation is read, and a dictation seat's unreadable footer where no
+    /// turn runs.
+    #[test]
+    fn a_running_turn_or_an_unread_voice_footer_alone_holds_the_recovery_key() {
+        use super::{Dictation, VoiceGate, recovery_held};
+        let busy = include_str!("../../tests/fixtures/harness-state/claude-busy-167x40.txt");
+        let idle = include_str!("../../tests/fixtures/harness-state/claude-idle-167x40.txt");
+        let claude = Some(ToolKind::Claude);
+        assert!(recovery_held(claude, VoiceGate::OPEN, Some(busy)));
+        assert!(!recovery_held(claude, VoiceGate::OPEN, Some(idle)));
+        assert!(recovery_held(claude, VoiceGate::OPEN, None));
+        // A proved dictation seat whose frame shows no composer at all: the
+        // footer cannot be read, and no turn is seen either.
+        let gate = VoiceGate {
+            tool: claude,
+            proved: true,
+        };
+        let unread = "a screen that draws no composer";
+        assert_eq!(gate.held_by(Some(unread)), Some(Dictation::Unread));
+        assert!(!crate::harness_state::classify(unread, ToolKind::Claude).is_busy());
+        assert!(recovery_held(claude, gate, Some(unread)));
+        let voice_idle =
+            include_str!("../../tests/fixtures/harness-state/claude-voice-idle-2.1.332-120x40.txt");
+        assert!(!recovery_held(claude, gate, Some(voice_idle)));
+    }
+
     /// A deferral that is not a whole number of gaps still ends ON its
     /// deadline: the last gap is clamped to the time left, never past it.
     #[test]

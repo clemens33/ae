@@ -2488,6 +2488,189 @@ die "forward real tmux: $!";
         assert_eq!(chatlag_watchdog_chat(rig), notices);
     }
 
+    /// The same footer as [`RECOVERY_VOICE_CAPTURE`] draws, from the recovery
+    /// helper's first capture on and for no other process: the watchdog's own
+    /// reads must still see an idle seat, or no recovery is attempted.
+    const RECOVERY_VOICE_FROM_THE_START: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+my $real = $ENV{CHATLAG_REAL_TMUX};
+my $root = $ENV{CHATLAG_JOINED_ROOT};
+my @words = @ARGV;
+shift @words if @words && $words[0] eq '-u';
+if (@words == 9 && $words[0] eq '-S' && $words[1] eq $ENV{CHATLAG_JOINED_SOCKET}
+    && $words[2] eq 'capture-pane' && $words[3] eq '-e'
+    && $words[-1] eq $ENV{CHATLAG_VOICE_PANE} && -e "$root/voice-held-armed"
+    && ($ENV{_AE_EVENT_ACTION} // '') eq 'auto-reseat-recover') {
+    open my $capture, '-|', $real, @ARGV or die "real capture: $!";
+    local $/;
+    my $frame = <$capture>;
+    close $capture or die "capture failed: $?";
+    $frame =~ s/(bypass permissions on[^\n]*)/$1 · keep holding…/
+        or die "expected the Claude mode row in the recovery's capture";
+    open my $seen, '>', "$root/voice-held-frame" or die "write the capture witness: $!";
+    print $seen $frame;
+    close $seen or die "close the capture witness: $!";
+    print $frame;
+    exit 0;
+}
+exec { $real } $real, @ARGV;
+die "forward real tmux: $!";
+"#;
+
+    #[test]
+    fn chatlag_a_dictation_before_the_recovery_row_only_delays_the_one_enter() {
+        use ae::harness_state::{Dictation, dictation};
+        use ae::tool::ToolKind;
+
+        let fixture = Fixture::new("lag-recovery-held");
+        let rig = &fixture.rig;
+        let prompt = "❯\u{a0}";
+        let start = || {
+            let shell = joined_load_env(rig);
+            fs::write(
+                rig.root.join("joined-load-bin/tmux"),
+                RECOVERY_VOICE_FROM_THE_START,
+            )
+            .expect("replace only the private capture wrapper");
+            let env = shell
+                .iter()
+                .map(|(key, value)| (*key, value.as_str()))
+                .chain([
+                    ("AE_SEND_DEFER_SEC", "0"),
+                    ("CHATLAG_VOICE_PANE", rig.tool.pane.as_str()),
+                ])
+                .collect::<Vec<_>>();
+            fixture.start_with_env("lag-recovery-held", &env)
+        };
+        let (_watchdog, mut steps, body) =
+            chatlag_unconfirmed_continuation_at(&fixture, "claude", prompt, start);
+        let armed = rig.root.join("voice-held-armed");
+        fs::write(&armed, []).expect("the owner is already dictating");
+        steps.step();
+        fs::remove_file(&armed).expect("the dictation ends");
+
+        let seen = fs::read_to_string(rig.root.join("voice-held-frame"))
+            .expect("the recovery read the dictation");
+        assert_eq!(dictation(&seen, ToolKind::Claude), Dictation::Warming);
+        assert!(chatlag_enters(rig).is_empty());
+        assert!(
+            !rig.tool.events().contains("auto-reseat-recover"),
+            "a hold before the row spends nothing"
+        );
+        assert!(
+            chatlag_watchdog_chat(rig).is_empty(),
+            "a hold that can end is not the owner's problem yet"
+        );
+        assert!(
+            rig.screen(&rig.tool.pane)
+                .contains(&chatlag_rendered_draft(prompt, &body))
+        );
+
+        steps.step();
+        assert_eq!(fixture.receipt(), body, "the next cycle submits it");
+        assert_eq!(chatlag_enters(rig), "enter\n");
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        assert!(chatlag_watchdog_chat(rig).is_empty());
+    }
+
+    #[test]
+    fn chatlag_a_joined_overview_left_in_the_composer_is_booked_at_once() {
+        const LEFT: &str = "Joined fleet decision waits for its Enter";
+        let fixture = Fixture::new("lag-joined-booked");
+        let rig = &fixture.rig;
+        chatlag_need(&fixture, -55, LEFT);
+        let (_watchdog, mut steps, body) =
+            chatlag_unconfirmed_continuation(&fixture, "codex", "›\u{a0}");
+        assert!(body.contains(LEFT) && body.contains(OVERVIEW_TRAILER));
+        let Value::Obj(fields) = fixture.checkpoint() else {
+            panic!("watchdog checkpoint object");
+        };
+        let booked = fields
+            .iter()
+            .find(|(key, _)| key == "overview_last_delivered_at")
+            .map(|(_, at)| at);
+        assert!(
+            matches!(booked, Some(Value::Num(_))),
+            "the pasted overview is booked before its Enter lands: {booked:?}"
+        );
+        steps.steps(3);
+        assert_eq!(fixture.receipt(), body);
+        assert_eq!(chatlag_enters(rig), "enter\n");
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+    }
+
+    const CHATLAG_CHIP_ARRIVES: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+my $root = $ENV{CHATLAG_CHIP_ROOT};
+if (($ENV{_AE_EVENT_ACTION} // '') eq 'sweep-nudge' && -e "$root/chip-edit") {
+    rename("$root/chip-edit", "$root/control.edit-composer") or die "publish the chip: $!";
+    my $shown = 0;
+    for (1 .. 100) {
+        open(my $screen, '-|', 'tmux', '-u', '-S', $ENV{CHATLAG_CHIP_SOCKET},
+            'capture-pane', '-p', '-t', $ENV{CHATLAG_CHIP_PANE}) or die "capture: $!";
+        local $/;
+        my $rows = <$screen> // '';
+        close($screen);
+        if (index($rows, $ENV{CHATLAG_CHIP_DRAWN}) >= 0) { $shown = 1; last; }
+        select(undef, undef, undef, 0.05);
+    }
+    die "the chip never appeared" unless $shown;
+    open(my $seen, '>', "$root/chip-arrived") or die "witness: $!";
+    close($seen) or die "witness close: $!";
+}
+my $ae = $ENV{CHATLAG_CHIP_AE};
+exec { $ae } $0, @ARGV;
+die "run the real send helper: $!";
+"#;
+
+    #[test]
+    fn chatlag_an_overview_never_submits_a_chip_already_in_the_composer() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let fixture = Fixture::new("lag-leftover-chip");
+        let rig = &fixture.rig;
+        chatlag_sweep(&fixture, Some(0));
+        chatlag_recovery_terminal(rig, "codex");
+        let helper = rig.tool.dir.join("send");
+        fs::remove_file(&helper).expect("unlink the fixture's helper symlink first");
+        fs::write(&helper, CHATLAG_CHIP_ARRIVES).expect("the owner pastes before the helper reads");
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o755))
+            .expect("executable fixture shim");
+        let chip = chatlag_fresh_chip_label("codex", 8, 1_200);
+        fs::write(rig.root.join("chip-edit"), &chip).expect("the owner's own chip");
+        chatlag_need(&fixture, -55, "leftover chip fixture need");
+        let (root, socket) = (
+            rig.root.display().to_string(),
+            rig.socket.display().to_string(),
+        );
+        let env = [
+            ("AE_SEND_DEFER_SEC", "0"),
+            ("CHATLAG_CHIP_AE", env!("CARGO_BIN_EXE_ae")),
+            ("CHATLAG_CHIP_ROOT", root.as_str()),
+            ("CHATLAG_CHIP_SOCKET", socket.as_str()),
+            ("CHATLAG_CHIP_PANE", rig.tool.pane.as_str()),
+            ("CHATLAG_CHIP_DRAWN", chip.as_str()),
+        ];
+        let (_watchdog, mut steps) = fixture.start_with_env("lag-leftover-chip", &env);
+        steps.steps(2);
+        assert!(
+            rig.root.join("chip-arrived").exists(),
+            "the helper ran into the chip"
+        );
+        assert!(
+            chatlag_enters(rig).is_empty(),
+            "an overview drains no chip it did not paste"
+        );
+        assert!(fixture.receipt().is_empty());
+        assert!(rig.screen(&rig.tool.pane).contains(&chip));
+        assert!(
+            !rig.root.join("control.pastes").exists(),
+            "and pastes nothing beside it"
+        );
+    }
+
     #[test]
     fn chatlag_unproved_composer_content_prevents_recovery_and_escalates_once() {
         for case in [

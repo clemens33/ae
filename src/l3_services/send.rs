@@ -776,8 +776,8 @@ fn record_send_delivery(
 #[cfg(test)]
 mod tests {
     use super::{
-        Env, EventFields, Parsed, RETRYABLE_MARKER, Usage, actor, delivered_summary, delivery_env,
-        envelope_sender, extract_req_id, fields, parse, record_send_delivery,
+        Env, EventFields, Parsed, RETRYABLE_MARKER, STAGED_MARKER, Usage, actor, delivered_summary,
+        delivery_env, envelope_sender, extract_req_id, fields, parse, record_send_delivery,
         write_retryable_marker,
     };
     use crate::deliver::DeferHeld;
@@ -1115,6 +1115,31 @@ mod tests {
                 };
                 assert_eq!(out, expected.as_bytes(), "{action}");
             }
+        }
+    }
+
+    #[test]
+    fn the_staged_marker_names_only_a_bare_overview_the_owner_may_have_to_submit() {
+        use crate::deliver::Failure;
+        let unconfirmed = |notice| Failure::Unconfirmed {
+            body_file: "/m/body".to_owned(),
+            framed: "body".to_owned(),
+            notice,
+        };
+        for (action, notice, expected) in [
+            (crate::watchdog::SWEEP_NUDGE_ACTION, false, true),
+            (crate::watchdog::SWEEP_NUDGE_ACTION, true, false),
+            ("send", false, false),
+        ] {
+            let mut out = Vec::new();
+            write_retryable_marker(action, &Err(unconfirmed(notice)), &mut out)
+                .expect("marker output");
+            let expected = if expected {
+                format!("{STAGED_MARKER}\n")
+            } else {
+                String::new()
+            };
+            assert_eq!(out, expected.as_bytes(), "{action} notice={notice}");
         }
     }
 
