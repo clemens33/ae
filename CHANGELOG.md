@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.11.137] - 2026-11-29
+- Move launch_plan from config into the session launch plan
+- Derive typed profile facts read-only and read them in quota, init, drift, twin and doctor
+- Pin the facts spellings, provenance and adapter ambiguity the first mutants run left open
+- Fix clippy findings in the frozen profile spec
+- Freeze the P3 fleet count acceptance specs
+- Count the fleet for ae web as the app sidebar does
+- Freeze the P3 fleet line browser acceptance specs
+- Show the fleet line under the standing line in ae web
+- Say when ae web has no fresh fleet counts
+- Take the fleet ask moment under the slot lock
+- Pin the fleet watch's time bounds and needs filter
+- Word the fleet test comments as the code behaves
+- Count the fleet for ae web without reading the human's order
+- Fit the web chat to the window and align the composer with the messages
+- Keep the narrow web layout and centre the composer between equal gutters
+- Pin the web layout fit in the browser smoke and document it
+- Keep a digits-only tag from making an ae web topic without a record
+
 ## [v2026.11.136] - 2026-11-28
 - Freeze the frame-binding acceptance for the per-column Frames type
 - Give each chat column one Frames type for its replaced layouts and their bound
