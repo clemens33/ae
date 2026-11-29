@@ -142,13 +142,16 @@ the last group also opens from the orchestrator row's panel, the Revisit line or
 when it moves to another group, also into the last one, for example when its last wait ends. Closing
 is the exception (see **Closed topics**). The panel and the card panel on the right have one
 width, 24% of the window between 280 and 360 px (240 px below 1100 px), and the same top edge, so
-the chat sits in the middle. The chat column takes the rest of the window. On a desktop an agent's
-turn and the composer bar share both edges, your own turn is a box at the right edge under its
-label, a line of text is at most about 800 px long, and a short chat sits at the bottom,
-next to the composer. The panel scrolls on its own. A narrow screen (up
-to 759 px) shows one view at a time, chosen at the bottom: **Topics** (the panel), **Chat** or
-**Overview** (with a topic selected, **Topic**). The page opens on Chat, and a row press shows the
-chat.
+the chat sits in the middle. The chat column takes the rest of the window. An agent's turn has no
+box: its text stands on the chat's own surface under its name. On a desktop that text starts where
+the draft's text and the chip's name start, and the turn and the composer bar share both edges.
+Your own turn is a box of at most 720 px at the right edge under its label, a line of text is at
+most about 800 px long, and a short chat sits at the bottom, next to the composer. A new day
+starts under its date between two thin rules, a decision that waits for you has a warm tint with a
+mark at its left, and a receipt is one small line over the bar. The panel scrolls on its own. A
+narrow screen (up to 759 px) shows one view at a time, chosen at the bottom: **Topics** (the
+panel), **Chat** or **Overview** (with a topic selected, **Topic**). The page opens on Chat, and a
+row press shows the chat.
 
 The **Topics** navigation region gives each group a list named by its heading and marks the
 current row. Tab and Shift+Tab move through the controls. Up and Down on a row move focus
@@ -595,6 +598,15 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   2 px focus ring without a halo, the search field and the draft's bar a 1 px ring with a 3 px
   halo, and every ring reaches 3:1. The empty composer is at most 100 px high. A hovered
   **All topics** row has the soft fill and its time keeps 4.5:1.
+- The chat restyle cases follow on a listener of their own (`rs-r2-*`), at 1588 x 671 dark and
+  light, with a two-day transcript, a journal system line and a waiting decision. An agent's and
+  a system turn have no border, shadow or fill of their own, and your own turn keeps its tinted
+  10 px box at the bar's right edge. Each day label sits between two 1 px rules, and a waiting
+  decision has the need tint with a 2 px mark. The empty composer is at most 100 px high with a
+  1 px edge and a 10 px radius. The agent's text, its name, the draft and the chip's name start
+  13 px in from the bar's edge, and the chip and **Send** have a 6 px radius with 14 px text on
+  **Send**. A real send leaves a `Delivered` receipt, and a draft over the size limit a terminal
+  error. Both receipts are 12.5 px lines without a bar, muted and in the need colour.
 - Each cell leaves a screenshot, and the run its log, in `.local/web-smoke/<UTC stamp>/`.
 
 `just web-smoke plant` serves `app.mjs` without the topic row's mousedown `preventDefault`, the
