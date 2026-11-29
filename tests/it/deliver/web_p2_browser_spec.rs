@@ -168,9 +168,11 @@ fn keyboard(tab: &mut Tab, rig: &Rig) -> Checked {
     const DRAFT: &str = "P2 keyboard draft";
     tab.holds(
         CHECK,
-        r"const saw = document.querySelector('.composer')?.innerText;
-        return {ok: /\bEnter\b/.test(saw) && /\bAlt\s*\+\s*Enter\b/.test(saw) &&
-          !/\b(?:Ctrl|Control)\s*\+\s*Enter\b/.test(saw), saw};",
+        r"const form = document.querySelector('.composer');
+        const hint = form?.querySelector('[data-role=keys]');
+        const saw = {text: form?.innerText, placeholder: form?.querySelector('textarea')?.placeholder,
+          hint: hint?.textContent};
+        return {ok: !!form && !hint && !/\bEnter\b/.test(saw.text + ' ' + saw.placeholder), saw};",
         "",
     )?;
     tab.click_selector(CHECK, COMPOSER)?;
@@ -417,10 +419,10 @@ const hint = form?.querySelector('[data-role=keys]');
 const input = form?.querySelector('textarea'), send = form?.querySelector('button.send');
 const chip = form?.querySelector('[data-role=tag-chip][data-slug=smoke]');
 const chat = document.querySelector('main .chat');
-if (!bar || !input || !send || !chip || !hint || !chat) return {ok: false, saw: form?.outerHTML};
+if (!bar || !input || !send || !chip || !chat) return {ok: false, saw: form?.outerHTML};
 const bounds = node => node.getBoundingClientRect();
 const a = bounds(bar), b = bounds(input), s = bounds(send), c = bounds(chip);
-const h = bounds(hint), layout = bounds(chat);
+const layout = bounds(chat);
 const enclosed = r => r.left >= a.left && r.right <= a.right && r.top >= a.top && r.bottom <= a.bottom;
 const outline = node => getComputedStyle(node).outlineStyle !== 'none' &&
     parseFloat(getComputedStyle(node).outlineWidth) > 0;
@@ -430,9 +432,10 @@ const saw = {height: Math.round(a.height), bottom: Math.round(a.bottom),
     scroll: input.scrollHeight, available: input.clientHeight, width: Math.round(a.width),
     border, shared: outline(bar), fieldOutline: outline(input), focused};
 return {ok: [b, s, c].every(enclosed) && bar.contains(input) && bar.contains(send) && bar.contains(chip) &&
-    c.left < b.left && s.left >= b.right && s.right >= a.right - 12 &&
+    c.top >= b.bottom - 1 && s.top >= b.bottom - 1 && c.right <= s.left + 1 &&
+    s.right >= a.right - 12 &&
     Math.abs(a.left + a.right - layout.left - layout.right) <= 2 &&
-    layout.bottom - a.bottom < 40 && enclosed(h) && border > 0 &&
+    layout.bottom - a.bottom < 40 && !hint && border > 0 &&
     saw.shared === focused && !saw.fieldOutline &&
     (want !== 'focused' || focused), saw};
 ";

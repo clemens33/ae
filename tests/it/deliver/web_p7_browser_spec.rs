@@ -84,6 +84,7 @@ const label = chipNode?.querySelector('.tag-name');
 const close = rect(chipNode?.querySelector('[data-action=untag]'));
 const input = find('.composer textarea');
 const inputBox = rect(input);
+const send = rect(find('.composer button.send'));
 const hintNode = find('.composer [data-role=keys]');
 const hint = rect(hintNode);
 const rows = [...(stream?.querySelectorAll('[data-tags]') ?? [])]
@@ -92,8 +93,6 @@ const bubble = selector => rect(rows.findLast(row => row.matches(selector))?.que
 const owner = bubble('.msg.you'), agent = bubble('.msg.k-assistant');
 const inputStyle = input && getComputedStyle(input);
 const lineHeight = parseFloat(inputStyle?.lineHeight);
-const draftCentre = inputBox?.top + parseFloat(inputStyle?.borderTopWidth) +
-  parseFloat(inputStyle?.paddingTop) - input?.scrollTop + lineHeight / 2;
 const chipCentre = chip && (chip.top + chip.bottom) / 2;
 const labelStyle = label && getComputedStyle(label);
 const range = document.createRange();
@@ -112,16 +111,19 @@ const chipFits = contains(bar, chip) && contains(chip, close);
 const chipTypeMatches = near(parseFloat(labelStyle?.fontSize), parseFloat(inputStyle?.fontSize), 0.25) &&
   near(parseFloat(labelStyle?.lineHeight), lineHeight) && chip?.height >= lineHeight - 1 &&
   chip?.height <= lineHeight + 5;
-const firstLineAligned = input?.scrollTop <= 1 && near(chipCentre, draftCentre, 2);
-const hintInside = !visible(hint) || contains(bar, hint);
+const draftStartsAtTop = input?.scrollTop <= 1;
+const controlsBelow = contains(bar, inputBox) && contains(bar, send) &&
+  chip?.top >= inputBox.bottom - 1 && send?.top >= inputBox.bottom - 1 &&
+  chip?.right <= send.left + 1 && near(chipCentre, (send.top + send.bottom) / 2, 2);
+const hintAbsent = !hintNode;
 const transcriptOverflows = stream?.scrollHeight > stream?.clientHeight;
-const checks = {columnsFit, edgesAgree, tagFits, chipFits, chipTypeMatches, firstLineAligned,
-  hintInside, transcriptOverflows, themed, draftPresent: input?.value === draft,
+const checks = {columnsFit, edgesAgree, tagFits, chipFits, chipTypeMatches, draftStartsAtTop,
+  controlsBelow, hintAbsent, transcriptOverflows, themed, draftPresent: input?.value === draft,
   viewportFits: innerWidth === width && documentWidth <= width};
 return {ok: Object.values(checks).every(Boolean), saw: {width: innerWidth, documentWidth, checks,
   left, chat, panel, bar, owner, agent, chip, close, labelBox, tagWidth: tagText.width,
   labelWidth: label?.clientWidth, labelScroll: label?.scrollWidth,
-  inputBox, lineHeight, draftCentre, chipCentre, hint, streamGutter: stream?.offsetWidth - stream?.clientWidth}};
+  inputBox, lineHeight, chipCentre, send, hint, streamGutter: stream?.offsetWidth - stream?.clientWidth}};
 ";
 
 const MOBILE_BOXES: &str = r"
@@ -143,17 +145,17 @@ const input = find('.composer textarea');
 const chip = find('[data-role=tag-chip]');
 const chipBox = rect(chip);
 const bar = rect(find('[data-role=composer-bar]'));
-const hint = rect(find('[data-role=keys]'));
+const hint = find('.composer [data-role=keys]');
 const agent = rect([...document.querySelectorAll('.msg.k-assistant .bub')].at(-1));
 const owner = rect([...document.querySelectorAll('.msg.you .bub')].at(-1));
 const ratio = parseFloat(getComputedStyle(chip).fontSize) / parseFloat(getComputedStyle(input).fontSize);
-const chatLayout = visible(bar) && visible(hint) && visible(chipBox) && visible(agent) && visible(owner) &&
-  near(bar.left, 12) && near(bar.right, width - 12) && hint.top >= bar.bottom - 1 &&
+const chatLayout = visible(bar) && !hint && visible(chipBox) && visible(agent) && visible(owner) &&
+  near(bar.left, 12) && near(bar.right, width - 12) &&
   near(chipBox.height, 32) && Math.abs(ratio - 0.86) <= 0.01 &&
   near(agent.left, bar.left) && near(owner.right, bar.right) &&
   near(agent.width, bar.width * 0.94) && near(owner.width, bar.width * 0.94);
 return {ok: frame && oneView && chatLayout, saw: {width: innerWidth, view, views, panels,
-  bar, hint, chipBox, ratio, agent, owner}};
+  bar, hint: hint?.textContent, chipBox, ratio, agent, owner}};
 ";
 
 fn mobile(tab: &mut Tab) -> Checked {
