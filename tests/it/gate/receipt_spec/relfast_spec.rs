@@ -707,8 +707,31 @@ fn release_records_fast_proof_in_the_new_changelog_entry_and_notes() {
     let (head, tree) = fixture.change("ready to release");
     fixture.matching(&head, &tree);
     fixture.accepted(&fixture.base_head);
+    let old = &fixture.proof.old;
+    // The fixture already supplies both binaries. Give the real bundle
+    // recipes their Apple Silicon host facts on Linux as well.
+    spec_install(
+        &old.bin().join("uname"),
+        r#"#!/bin/sh
+[ "$#" -eq 1 ] || exit 96
+case "$1" in
+    -s) value=Darwin ;;
+    -m) value=arm64 ;;
+    *) exit 96 ;;
+esac
+printf '%s\n' "$1" >> "$HOME/release-uname" || exit 96
+printf '%s\n' "$value"
+"#,
+    );
     let (code, out, err) = fixture.proof.release(&[]);
     assert_eq!(code, 0, "{out}{err}");
+    let host_probes = read(&old.base.join("release-uname"));
+    for flag in ["-s", "-m"] {
+        assert!(
+            host_probes.lines().any(|probe| probe == flag),
+            "the release must use the fixture uname {flag}: {host_probes}"
+        );
+    }
     let release_head = fixture.git(&["log", "-1", "--format=%s"]);
     let tag = release_head
         .strip_prefix("chore(release): ")
