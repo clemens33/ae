@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.11.144] - 2026-11-29
+Release proof: hp merge gate on base 2e2c9660cf28714f09ed250acf4af7ddbcb1f38d, whole receipt age 7584s, not selected: 0 of all
+- Freeze the slice F acceptance for the web footer session count
+- Show the running session count in the web footer
+
 ## [v2026.11.143] - 2026-11-29
-Release proof: hp whole receipt of 427f71fe411f12f51268c5435ad16b0a9638b8e3
 - Pin the R2 chat stream and composer restyle in a browser spec
 - Restyle the web chat: unboxed agent turns, day rules, a decision tint and a quiet composer
 - Describe the unboxed chat turns and the R2 restyle cases in the web docs
