@@ -1915,6 +1915,476 @@ die "run the real send helper: $!";
         );
     }
 
+    fn chatlag_append(path: &std::path::Path, bytes: &[u8]) {
+        fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .expect("the existing private journal")
+            .write_all(bytes)
+            .expect("append the crash fixture bytes");
+    }
+
+    fn chatlag_recovery_key_shell(rig: &Rig) -> [(&'static str, String); 4] {
+        const PASTE: &str = "    if ($words[2] eq 'paste-buffer') {";
+        const TRACE: &str = r#"
+    if (@words == 6 && $words[2] eq 'send-keys' && $words[3] eq '-t'
+        && $words[5] eq 'Enter' && -e "$root/recovery-keys") {
+        open my $keys, '>>', "$root/recovery-keys" or die "key trace: $!";
+        print $keys "Enter\n";
+        close $keys or die "key trace close: $!";
+        if (!-e "$root/before-recovery-enter") {
+            open my $journal, '<', $ENV{CHATLAG_REPAIR_JOURNAL} or die "journal: $!";
+            open my $witness, '>', "$root/before-recovery-enter" or die "witness: $!";
+            print $witness $_ while <$journal>;
+            close $journal or die "journal close: $!";
+            close $witness or die "witness close: $!";
+        }
+    }
+"#;
+        let shell = joined_load_env(rig);
+        assert!(JOINED_LOAD_TMUX.contains(PASTE));
+        fs::write(
+            rig.root.join("joined-load-bin/tmux"),
+            JOINED_LOAD_TMUX.replacen(PASTE, &format!("{TRACE}{PASTE}"), 1),
+        )
+        .expect("log actual recovery keys and the journal before the first one");
+        shell
+    }
+
+    fn chatlag_recovery_key_env<'a>(
+        shell: &'a [(&'static str, String); 4],
+        journal: &'a std::path::Path,
+    ) -> Vec<(&'a str, &'a str)> {
+        shell
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .chain([
+                ("AE_SEND_DEFER_SEC", "0"),
+                (
+                    "CHATLAG_REPAIR_JOURNAL",
+                    journal.to_str().expect("private journal path"),
+                ),
+            ])
+            .collect()
+    }
+
+    #[test]
+    fn chatlag_recovery_waits_for_a_complete_journal_and_spends_only_one_enter() {
+        let fixture = Fixture::new("lag-torn-recovery");
+        let rig = &fixture.rig;
+        let journal = rig.tool.dir.join("events.jsonl");
+        let shell = chatlag_recovery_key_shell(rig);
+        let env = chatlag_recovery_key_env(&shell, &journal);
+        let start = || fixture.start_with_env("lag-torn-recovery", &env);
+        let (watchdog, mut steps, body) =
+            chatlag_unconfirmed_continuation_at(&fixture, "codex", "›\u{a0}", start);
+        let complete = fs::read(&journal).expect("the committed first paste");
+        assert!(complete.ends_with(b"\n"));
+        let torn = b"{\"ts\":";
+        chatlag_append(&journal, torn);
+        let keys = rig.root.join("recovery-keys");
+        fs::write(&keys, []).expect("begin counting physical recovery Enters");
+        steps.step();
+
+        let observed = fs::read_to_string(&keys).expect("physical recovery Enters");
+        assert!(observed.is_empty(), "a torn journal must hold recovery");
+        assert!(fixture.receipt().is_empty());
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        assert!(chatlag_watchdog_chat(rig).is_empty());
+        assert!(
+            fs::read(&journal)
+                .expect("preserved journal")
+                .ends_with(torn)
+        );
+        assert!(
+            fs::read_to_string(rig.root.join("lag-torn-recovery.err"))
+                .expect("watchdog recovery diagnostic")
+                .contains("does not end at a record boundary; no Enter was sent")
+        );
+
+        fs::write(&journal, complete).expect("restore the complete journal prefix");
+        fs::write(rig.root.join("control.drop-submit"), [])
+            .expect("the terminal swallows the one recovery Enter too");
+        steps.step();
+        assert_eq!(fs::read_to_string(&keys).expect("key trace"), "Enter\n");
+        assert!(fixture.receipt().is_empty());
+        let witness = fs::read_to_string(rig.root.join("before-recovery-enter"))
+            .expect("journal at the physical Enter, before the owner note");
+        assert_eq!(
+            witness
+                .lines()
+                .filter_map(|row| ae::events::Event::parse_line(row).ok())
+                .filter(|event| event.action == "auto-reseat-recover")
+                .count(),
+            1,
+            "the Enter needs its own complete marker record"
+        );
+        drop(watchdog);
+        fs::write(&journal, witness).expect("restore the cut after the Enter and before the note");
+        fs::remove_file(rig.root.join("control.drop-submit")).expect("the next Enter would land");
+        let (_watchdog, mut steps) = fixture.start_with_env("lag-torn-restart", &env);
+        steps.steps(2);
+        assert_eq!(fs::read_to_string(&keys).expect("key trace"), "Enter\n");
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        assert!(fixture.receipt().is_empty());
+        assert!(
+            rig.screen(&rig.tool.pane)
+                .contains(&chatlag_rendered_draft("›\u{a0}", &body))
+        );
+        assert_eq!(chatlag_watchdog_chat(rig).len(), 1);
+    }
+
+    const CHATLAG_SWEEP: &str = "sweep-nudge";
+    const CHATLAG_CONTINUATION: &str = ae::watchdog::AUTO_RESEAT_NOTICE_ACTION;
+    const CHATLAG_FAST_SEND: &[(&str, &str)] = &[("AE_SEND_DEFER_SEC", "0")];
+
+    fn chatlag_need(fixture: &Fixture, age: i64, detail: &str) {
+        fixture.event(
+            age,
+            "state",
+            &format!(r#","ref":"blocked","summary":"{detail}""#),
+        );
+    }
+
+    fn chatlag_reported_attempt(rig: &Rig, action: &str) -> ae::events::Event {
+        rig.tool
+            .events()
+            .lines()
+            .rev()
+            .filter_map(|line| ae::events::Event::parse_line(line).ok())
+            .find(|event| event.actor == "watchdog" && event.action == action)
+            .expect("the real send helper recorded the attempted delivery")
+    }
+
+    fn chatlag_mix_paste(rig: &Rig) {
+        fs::write(rig.root.join("control.mix-next-paste"), [])
+            .expect("owner input crosses the next paste");
+    }
+
+    fn chatlag_clear_box(rig: &Rig) {
+        rig.key(&rig.tool.pane, "C-u");
+        chatlag_wait_idle(rig);
+    }
+
+    fn chatlag_long_fleet(fixture: &Fixture) {
+        let rig = &fixture.rig;
+        let world = ManuallyDrop::new(World {
+            root: rig.root.clone(),
+            sock: rig.socket.clone(),
+        });
+        let reason = "waiting for an owner boundary  "
+            .repeat(18)
+            .trim_end()
+            .to_owned();
+        for index in 0..16 {
+            let name = format!("large-peer-{index:02}");
+            let seat = world.session(&name, "worker", "mode=local\nlayout=vertical\n");
+            fs::write(
+                seat.dir.join(".launch-attempt"),
+                (fixture.now - 1_800).to_string(),
+            )
+            .expect("the peer launch predates its need");
+            rig.tmux(&["set-environment", "-t", &name, "AE_SESSION", &name]);
+            rig.tmux(&[
+                "set-environment",
+                "-t",
+                &name,
+                "AE_HOME",
+                rig.root.to_str().expect("private state root"),
+            ]);
+            let ts = Timestamp::from_epoch(fixture.now - 55);
+            let uuid = uuid_of(&name);
+            fs::write(
+                seat.dir.join("events.jsonl"),
+                format!(
+                    r#"{{"ts":"{ts}","actor":"worker","action":"state","actor_slot":"main","actor_session":"{name}","actor_session_id":"{uuid}","actor_launch_id":"tok-{name}","ref":"blocked","summary":"{reason}"}}"#
+                ) + "\n",
+            )
+            .expect("journal the real roster actor's long need");
+        }
+    }
+
+    #[test]
+    fn chatlag_an_unproved_oversize_overview_warns_once_and_is_not_repasted() {
+        let fixture = Fixture::new("lag-mixed-pointer");
+        let rig = &fixture.rig;
+        chatlag_recovery_terminal(rig, "codex");
+        chatlag_long_fleet(&fixture);
+        chatlag_mix_paste(rig);
+
+        let (watchdog, _steps) = fixture.start_with_env("lag-mixed-pointer", CHATLAG_FAST_SEND);
+        let before = rig.screen(&rig.tool.pane);
+        assert!(
+            before.contains("I h⟦ae:msg from watchdog⟧") && before.contains(" LONG BODY "),
+            "{before}"
+        );
+        assert!(before.contains("⟧-⟧it"), "{before}");
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        assert!(fixture.receipt().is_empty());
+        assert!(chatlag_enters(rig).is_empty());
+
+        let notices = chatlag_watchdog_chat(rig);
+        assert_eq!(
+            notices.len(),
+            1,
+            "a mixed pointer owes the same note as inline text"
+        );
+        let event = chatlag_reported_attempt(rig, CHATLAG_SWEEP);
+        let stored = fs::read_to_string(event.body_file.expect("oversize report body"))
+            .expect("read the stored report");
+        assert!(
+            stored.len() > 8_192 && stored.contains("large-peer-15"),
+            "{}",
+            stored.len()
+        );
+        assert!(
+            event
+                .summary
+                .as_deref()
+                .is_some_and(|summary| summary.starts_with("[unconfirmed] [unproved]")),
+            "a pointer that failed proof is left to the owner"
+        );
+        assert_eq!(rig.screen(&rig.tool.pane), before);
+
+        drop(watchdog);
+        fs::remove_file(rig.tool.dir.join(ae::monitor::STATE_NAME))
+            .expect("simulate a stop before this overview's booking");
+        chatlag_clear_box(rig);
+        let (_restarted, mut steps) =
+            fixture.start_with_env("lag-mixed-pointer-restart", CHATLAG_FAST_SEND);
+        steps.steps(2);
+        assert!(fixture.receipt().is_empty());
+        assert!(chatlag_enters(rig).is_empty());
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        assert_eq!(chatlag_watchdog_chat(rig), notices);
+    }
+
+    fn chatlag_same_second_booking(mut prior: Value, reported_at: Timestamp) -> String {
+        let Value::Obj(fields) = &mut prior else {
+            panic!("watchdog checkpoint object");
+        };
+        let (_, last) = fields
+            .iter_mut()
+            .find(|(key, _)| key == "overview_last_delivered_at")
+            .expect("previous successful booking");
+        *last = Value::Num(reported_at.epoch());
+        prior.render()
+    }
+
+    #[test]
+    fn chatlag_an_unbooked_solo_overview_does_not_join_the_next_continuation() {
+        const OLD: &str = "First fleet decision was submitted";
+        const LEFT: &str = "Second fleet decision is with the owner";
+        let fixture = Fixture::new("lag-unbooked-then-joined");
+        let rig = &fixture.rig;
+        chatlag_recovery_terminal(rig, "codex");
+        chatlag_need(&fixture, -65, OLD);
+        let (watchdog, mut steps) = fixture.start_with_env("lag-unbooked-solo", CHATLAG_FAST_SEND);
+        let submitted = fixture.receipt();
+        assert!(submitted.contains(OLD), "{submitted}");
+        let prior = fixture.checkpoint();
+        chatlag_wait_idle(rig);
+
+        chatlag_mix_paste(rig);
+        chatlag_need(&fixture, -55, LEFT);
+        steps.step();
+        let warned = chatlag_reported_attempt(rig, CHATLAG_SWEEP);
+        assert!(rig.screen(&rig.tool.pane).contains(LEFT));
+        assert_eq!(chatlag_enters(rig), "enter\n");
+        assert_eq!(chatlag_watchdog_chat(rig).len(), 1);
+        drop(watchdog);
+
+        // This cut preserves A's earlier booking but loses B's. A change
+        // to NEEDS YOU permits both attempts in the same clock second.
+        fs::write(
+            rig.tool.dir.join(ae::monitor::STATE_NAME),
+            chatlag_same_second_booking(prior, warned.ts),
+        )
+        .expect("restore the previous overview's equal-second booking");
+        owe_reseat_continuation(&fixture);
+        chatlag_clear_box(rig);
+        let (_watchdog, mut steps) =
+            fixture.start_with_env("lag-unbooked-then-joined", CHATLAG_FAST_SEND);
+        steps.steps(2);
+
+        let continuation = fixture.receipt();
+        let continuation = continuation
+            .strip_prefix(&submitted)
+            .expect("first receipt kept");
+        assert!(
+            continuation.contains("Restore your state first"),
+            "{continuation}"
+        );
+        assert!(
+            !continuation.contains(LEFT) && !continuation.contains(OVERVIEW_TRAILER),
+            "the continuation must not repaste an overview left to the owner: {continuation}"
+        );
+        assert_eq!(chatlag_enters(rig), "enter\nenter\n");
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\npaste\npaste\n");
+        assert_eq!(chatlag_watchdog_chat(rig).len(), 1);
+    }
+
+    #[test]
+    fn chatlag_an_unbooked_joined_overview_does_not_return_as_a_solo_paste() {
+        const LEFT: &str = "Joined fleet decision is with the owner";
+        let fixture = Fixture::new("lag-unbooked-joined");
+        let rig = &fixture.rig;
+        owe_reseat_continuation(&fixture);
+        chatlag_recovery_terminal(rig, "codex");
+        chatlag_mix_paste(rig);
+        chatlag_need(&fixture, -55, LEFT);
+        let (watchdog, _steps) = fixture.start_with_env("lag-unbooked-joined", CHATLAG_FAST_SEND);
+        let send = chatlag_reported_attempt(rig, CHATLAG_CONTINUATION);
+        assert!(
+            send.summary
+                .as_deref()
+                .is_some_and(|line| line.contains("[unproved]"))
+        );
+        let screen = rig.screen(&rig.tool.pane);
+        assert!(screen.contains(LEFT) && screen.contains(OVERVIEW_TRAILER));
+        assert!(chatlag_enters(rig).is_empty());
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        drop(watchdog);
+
+        // Preserve the send row and claim. The watchdog stopped before
+        // booking the overview or publishing the continuation warning.
+        let journal = rig.tool.dir.join("events.jsonl");
+        let raw = fs::read_to_string(&journal).expect("private journal after the joined paste");
+        let prefix = raw
+            .lines()
+            .take_while(|line| {
+                !ae::events::Event::parse_line(line)
+                    .is_ok_and(|event| event.actor == "watchdog" && event.action == "chat")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(prefix.contains("[unproved]") && prefix.contains("auto-reseat-notice"));
+        fs::write(journal, format!("{prefix}\n")).expect("restore the post-paste journal");
+        fs::remove_file(rig.tool.dir.join(ae::monitor::STATE_NAME))
+            .expect("the stopped writer did not book this overview");
+        let peer = fixture.leaf.dir.join("events.jsonl");
+        let dated = fs::read_to_string(&peer).expect("live peer declarations");
+        let earlier = Timestamp::from_epoch(fixture.now - 55).to_string();
+        let older = Timestamp::from_epoch(fixture.now - 355).to_string();
+        assert!(dated.contains(&earlier));
+        fs::write(peer, dated.replace(&earlier, &older)).expect("only the displayed age changed");
+        chatlag_clear_box(rig);
+
+        let (_watchdog, mut steps) =
+            fixture.start_with_env("lag-unbooked-now-solo", CHATLAG_FAST_SEND);
+        steps.steps(2);
+        assert!(
+            fixture.receipt().is_empty(),
+            "the joined overview must not return as a solo paste"
+        );
+        assert!(chatlag_enters(rig).is_empty());
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        assert_eq!(chatlag_watchdog_chat(rig).len(), 1);
+
+        let new = "New fleet decision after the lost joined booking";
+        chatlag_need(&fixture, -1, new);
+        steps.step();
+        let receipt = fixture.receipt();
+        assert!(
+            receipt.contains(new) && !receipt.contains(LEFT),
+            "{receipt}"
+        );
+        assert_eq!(receipt.matches(OVERVIEW_TRAILER).count(), 1);
+        assert_eq!(chatlag_enters(rig), "enter\n");
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\npaste\n");
+        assert_eq!(chatlag_watchdog_chat(rig).len(), 1);
+    }
+
+    const CHATLAG_HOLD_NOTE: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+my $ae = $ENV{CHATLAG_REAL_AE};
+my $journal = $ENV{CHATLAG_REPAIR_JOURNAL};
+if (($ENV{_AE_EVENT_ACTION} // '') eq 'sweep-nudge' && unlink "$journal.deny-next-note") {
+    system { $ae } $0, @ARGV;
+    my $result = $?;
+    chmod 0444, $journal or die "protect the committed send row: $!";
+    die "send helper could not exit: $result" if $result < 0 || ($result & 127);
+    exit($result >> 8);
+}
+exec { $ae } $0, @ARGV;
+die "forward send helper: $!";
+"#;
+
+    fn chatlag_install_warning_cut(rig: &Rig) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let send = rig.tool.dir.join("send");
+        fs::remove_file(&send).expect("unlink the send helper before writing the fixture");
+        fs::write(&send, CHATLAG_HOLD_NOTE).expect("private post-send cut");
+        fs::set_permissions(&send, fs::Permissions::from_mode(0o700))
+            .expect("private send wrapper executable");
+        fs::write(rig.tool.dir.join("events.jsonl.deny-next-note"), [])
+            .expect("fail the first owner warning write");
+    }
+
+    #[test]
+    fn chatlag_a_warning_owed_after_a_refused_append_survives_the_next_overview() {
+        use std::os::unix::fs::PermissionsExt;
+
+        const OLD: &str = "This paste owes a warning";
+        const NEW: &str = "This later overview should still submit";
+        let fixture = Fixture::new("lag-owed-warning");
+        let rig = &fixture.rig;
+        chatlag_recovery_terminal(rig, "codex");
+        chatlag_install_warning_cut(rig);
+        chatlag_mix_paste(rig);
+        chatlag_need(&fixture, -55, OLD);
+        let journal = rig.tool.dir.join("events.jsonl");
+        let path = journal.to_str().expect("private journal");
+        let env = [
+            ("AE_SEND_DEFER_SEC", "0"),
+            ("CHATLAG_REAL_AE", env!("CARGO_BIN_EXE_ae")),
+            ("CHATLAG_REPAIR_JOURNAL", path),
+        ];
+
+        let (watchdog, _steps) = fixture.start_with_env("lag-owed-warning", &env);
+        let mode = fs::metadata(&journal)
+            .expect("the send wrote a journal")
+            .permissions()
+            .mode();
+        fs::set_permissions(&journal, fs::Permissions::from_mode(0o600))
+            .expect("journal writes are possible on the next cycle");
+        assert_eq!(mode & 0o777, 0o444);
+        let attempted = chatlag_reported_attempt(rig, CHATLAG_SWEEP);
+        assert!(
+            attempted
+                .summary
+                .as_deref()
+                .is_some_and(|line| line.contains("[unproved]"))
+        );
+        assert!(chatlag_watchdog_chat(rig).is_empty());
+        assert!(fixture.receipt().is_empty());
+        assert!(chatlag_enters(rig).is_empty());
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        assert!(rig.screen(&rig.tool.pane).contains(OLD));
+        drop(watchdog);
+
+        chatlag_clear_box(rig);
+        chatlag_need(&fixture, -1, NEW);
+        let (_watchdog, mut steps) = fixture.start_with_env("lag-warning-retry", &env);
+        steps.steps(2);
+        let receipt = fixture.receipt();
+        assert!(receipt.contains(NEW) && !receipt.contains(OLD), "{receipt}");
+        assert_eq!(receipt.matches(OVERVIEW_TRAILER).count(), 1);
+        assert_eq!(chatlag_enters(rig), "enter\n");
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\npaste\n");
+
+        let notices = chatlag_watchdog_chat(rig);
+        let [notice] = notices.as_slice() else {
+            panic!("the other successful delivery must not erase the owed note: {notices:?}");
+        };
+        assert!(notice.contains(&rig.tool.pane) || notice.contains(&rig.home));
+        assert!(notice.to_ascii_lowercase().contains("check"));
+        steps.steps(2);
+        assert_eq!(chatlag_watchdog_chat(rig), notices);
+    }
+
     const RECOVERY_VOICE_CAPTURE: &str = r#"#!/usr/bin/perl
 use strict;
 use warnings;
