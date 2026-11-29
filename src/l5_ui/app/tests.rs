@@ -2690,6 +2690,7 @@ fn a_composer_write_asks_for_a_home_reread() {
             | loader::Request::Stats { .. }
             | loader::Request::Tools { .. }
             | loader::Request::Seat(_)
+            | loader::Request::Topics(_)
             | loader::Request::Settings { .. } => None,
         })
         .collect();
@@ -2964,6 +2965,7 @@ fn every_change_of_selection_is_told_to_the_reader() {
                 | loader::Request::Stats { .. }
                 | loader::Request::Tools { .. }
                 | loader::Request::Seat(_)
+                | loader::Request::Topics(_)
                 | loader::Request::Settings { .. } => None,
             })
             .collect()
@@ -2999,6 +3001,7 @@ fn settings_requests(asks: &std::sync::mpsc::Receiver<loader::Request>) -> Vec<(
             | loader::Request::Stats { .. }
             | loader::Request::Tools { .. }
             | loader::Request::Seat(_)
+            | loader::Request::Topics(_)
             | loader::Request::Writing(_) => None,
         })
         .collect()
@@ -3038,6 +3041,7 @@ fn settings_open_tells_the_current_selection_first() {
                 | loader::Request::Stats { .. }
                 | loader::Request::Tools { .. }
                 | loader::Request::Seat(_)
+                | loader::Request::Topics(_)
                 | loader::Request::Writing(_) => String::new(),
             })
             .collect()
