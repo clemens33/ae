@@ -173,7 +173,7 @@ fn decode(encoded: &str) -> Option<String> {
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{decode, href, serve, target};
+    use super::{Csp, FILE_MAX, decode, href, serve, target, typed};
 
     /// The route reads only `/file/…`, and a file URL maps onto it whole.
     #[test]
@@ -207,5 +207,34 @@ mod tests {
         assert_eq!(decode("/a%zz"), None);
         assert_eq!(decode("/a%+1"), None);
         assert_eq!(decode("/a%FF"), None);
+    }
+
+    /// Each image type the route serves goes out as its registered media type
+    /// with the pinned policy, whatever the case of its extension.
+    #[test]
+    fn each_image_extension_is_served_as_its_registered_type() {
+        // A NUL keeps the bytes from passing as text, as real image bytes do.
+        let image = b"\x00image".to_vec();
+        for (path, content_type) in [
+            ("/w/a.png", "image/png"),
+            ("/w/a.jpg", "image/jpeg"),
+            ("/w/a.JPEG", "image/jpeg"),
+            ("/w/a.gif", "image/gif"),
+            ("/w/a.webp", "image/webp"),
+            ("/w/a.svg", "image/svg+xml"),
+        ] {
+            let (response, csp) = typed(path, image.clone());
+            assert_eq!(
+                (response.status, response.content_type, csp),
+                (200, content_type, Csp::Pinned),
+                "{path}"
+            );
+        }
+    }
+
+    /// The route reads at most 16 MiB of a file, the cap its contract names.
+    #[test]
+    fn the_read_cap_is_sixteen_mebibytes() {
+        assert_eq!(FILE_MAX, 16 << 20);
     }
 }
