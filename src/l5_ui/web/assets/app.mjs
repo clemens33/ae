@@ -9,6 +9,8 @@ const html = htm.bind(h);
 const KEY = "ae-web-session";
 const VISIBLE_MS = 2000;
 const HIDDEN_MS = 30000;
+// A topic card read with no answer this long is a failed read.
+const READ_MS = 10000;
 const NO_SESSION = "open the newest link from ae web";
 // A queued or busy send is asked again this often, at most this many times,
 // before the page stops asking; the draft id stays, so a later send asks once
@@ -2600,6 +2602,10 @@ function App() {
   const [view, setView] = useState("chat");
   const [cardProblem, setCardProblem] = useState("");
   const cardTag = useRef("");
+  // The selected topic's last read failed, though not for a missing topic: an
+  // unchanged poll then asks again, by a new `retry`.
+  const cardMissed = useRef(false);
+  const [retry, setRetry] = useState(0);
   const desk = state && state.desk ? state.desk : null;
   const chosenRow = chosen ? deskRow(desk, chosen) : null;
   // A selected topic that lost its place shows All at once.
@@ -2716,21 +2722,38 @@ function App() {
     }
   }, [state, pins]);
 
-  // The open card follows every new snapshot: it is read from the same one.
+  // The open card follows every new snapshot: it is read from the same one,
+  // and again after an unchanged poll while its last read failed.
   useEffect(() => {
     if (!active) {
+      cardMissed.current = false;
       return undefined;
     }
     let gone = false;
-    // A failed read shows All and says why.
-    const fail = (why) => {
+    // A read under way is not asked again: only one that failed is.
+    cardMissed.current = false;
+    // A good read clears the note of a failed one.
+    const good = () => {
+      setCardProblem("");
+    };
+    // A missing topic shows All and says why.
+    const lost = () => {
       leave();
+      setCardProblem("#" + active + ": no such topic");
+    };
+    // Any other failed read keeps the topic, its card and its draft's tag, and
+    // says why until a read succeeds.
+    const fail = (why) => {
+      cardMissed.current = true;
       setCardProblem("#" + active + ": " + why);
     };
+    // A read with no answer in READ_MS is a failed one.
+    const quit = new AbortController();
+    const timer = setTimeout(() => quit.abort(), READ_MS);
     const read = async () => {
       try {
         const headers = cardTag.current ? { "If-None-Match": cardTag.current } : {};
-        const answer = await api("topic/" + active, { headers });
+        const answer = await api("topic/" + active, { headers, signal: quit.signal });
         if (gone) {
           return;
         }
@@ -2741,22 +2764,27 @@ function App() {
           }
           cardTag.current = answer.headers.get("ETag") || "";
           setCard(next);
+          good();
+        } else if (answer.status === 304) {
+          good();
         } else if (answer.status === 404) {
-          fail("no such topic");
-        } else if (answer.status !== 304) {
+          lost();
+        } else {
           fail("ae web answered " + answer.status);
         }
       } catch (_) {
         if (!gone) {
           fail("ae web is not reachable");
         }
+      } finally {
+        clearTimeout(timer);
       }
     };
     read();
     return () => {
       gone = true;
     };
-  }, [active, state]);
+  }, [active, state, retry]);
 
   useEffect(() => {
     let stopped = false;
@@ -2773,6 +2801,14 @@ function App() {
     // a wake, until a code is redeemed in this tab; asking a listener that
     // refuses every request only prints it more links.
     let halted = false;
+    // Failed polls in a row: one blip shows nothing, the second says why.
+    let missed = 0;
+    const failed = (why) => {
+      missed += 1;
+      if (missed >= 2) {
+        setProblem(why);
+      }
+    };
     const later = (ms) => {
       clearTimeout(timer);
       timer = setTimeout(poll, ms);
@@ -2798,6 +2834,7 @@ function App() {
           if (stored() === used) {
             keep("");
             tag.current = "";
+            missed = 0;
             setProblem(NO_SESSION);
             halted = true;
           } else {
@@ -2806,15 +2843,22 @@ function App() {
         } else if (answer.status === 200) {
           const next = await answer.json();
           tag.current = answer.headers.get("ETag") || "";
+          missed = 0;
           setState(next);
           setProblem("");
         } else if (answer.status === 304) {
+          missed = 0;
           setProblem("");
+          // An unchanged snapshot reads no card: ask again for one whose
+          // last read failed.
+          if (cardMissed.current) {
+            setRetry((count) => count + 1);
+          }
         } else {
-          setProblem("ae web answered " + answer.status);
+          failed("ae web answered " + answer.status);
         }
       } catch (_) {
-        setProblem("ae web is not reachable");
+        failed("ae web is not reachable");
       }
       busy = false;
       if (stopped) {

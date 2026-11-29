@@ -76,7 +76,10 @@ orchestrator included), so the two can differ.
 The chat column in the middle shows the newest 500 turns, oldest first, and one line per coverage
 gap. The page asks for
 changes every 2 s while it is visible and every 30 s while it is hidden; an unchanged answer is
-a `304` and costs no render.
+a `304` and costs no render. One failed poll shows nothing; the second in a row shows why at the
+top of the page, and a `401` shows the no-session line at once. A card read that fails or has no
+answer in 10 s keeps the topic, its tag and the draft and says why there until a good read; each
+good poll, even a `304`, reads the card again, and only a `404` shows All.
 
 Every text from an agent is shown as plain text, never as markup: control characters are removed,
 a turn's text is capped at 64 KiB and a speaker or qualifier at 200 characters. An `ae web` one-time
