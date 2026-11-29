@@ -1153,6 +1153,42 @@ mod tests {
     }
 
     #[test]
+    fn a_decision_within_its_bytes_says_no_more() {
+        let whole = format!("Pick one {}", "x".repeat(BODY_BYTES - "Pick one ".len()));
+        for body in ["Ship it? 1) yes 2) no", whole.as_str()] {
+            let mut rows = Rows {
+                room: 400,
+                out: Vec::new(),
+            };
+            decision(&mut rows, Some("D7"), body);
+            let shown = text(&rows.out);
+            assert!(
+                !shown.iter().any(|row| row.as_str() == MORE),
+                "{} bytes: {shown:?}",
+                body.len()
+            );
+        }
+    }
+
+    #[test]
+    fn a_body_of_several_parts_reads_its_first_bytes_in_all_and_says_more() {
+        let mut rows = Rows {
+            room: 400,
+            out: Vec::new(),
+        };
+        let (first, second) = ("x".repeat(6 * 1024), "y".repeat(4 * 1024));
+        rows.wrap(
+            (0, 0),
+            &[(Ink::Text, first.as_str()), (Ink::Text, second.as_str())],
+        );
+        let copied: usize = (rows.out.iter().flat_map(|row| &row.0))
+            .map(|(_, run)| run.len())
+            .sum();
+        assert!(copied <= BODY_BYTES + 256, "{copied} bytes copied");
+        assert_eq!(text(&rows.out).last().map(String::as_str), Some(MORE));
+    }
+
+    #[test]
     fn the_detail_lists_the_newest_twenty_earlier_records() {
         let mut column = column(&[(Group::Moving, &["t"])]);
         card_mut(&mut column, "t").history = (0..25)

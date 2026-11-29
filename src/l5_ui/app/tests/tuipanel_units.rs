@@ -237,6 +237,18 @@ fn a_click_on_a_topic_row_while_writing_selects_it_and_keeps_the_keys_with_the_d
 }
 
 #[test]
+fn the_detail_alone_in_a_frame_under_136_stands_in_the_left_slot() {
+    let (_root, mut app) = listed("tpu-detail-slot");
+    press(&mut app, Key::Text(b"T".to_vec()));
+    let frame = paint(&mut app, 120, 30);
+    let in_slot = (0..frame.area.height).any(|y| {
+        let cells: String = row_text(&frame, y).chars().take(31).collect();
+        cells.contains("Decisions")
+    });
+    assert!(in_slot, "the folded list leaves the detail the left slot");
+}
+
+#[test]
 fn a_read_or_a_fold_moves_the_chat_cells_only_when_the_list_comes_or_goes() {
     let (_root, mut app) = bound("tpu-epoch");
     let fold = |app: &mut App| {
