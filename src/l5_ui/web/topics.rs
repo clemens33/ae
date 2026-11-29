@@ -126,7 +126,7 @@ struct Seat {
 
 /// The desk column of state root `root`.
 pub fn collect(root: &Path, sticky: &mut Sticky) -> Column {
-    collect_seated(root, sticky).0
+    gather(root, sticky, live_seat).0
 }
 
 /// [`collect`] and the `session_id` of the live seat it read: the incarnation
@@ -138,12 +138,33 @@ pub fn collect_seated(root: &Path, sticky: &mut Sticky) -> (Column, Option<Strin
 }
 
 /// [`collect_seated`] over `seat_of`, the seat proof it takes before its reads
-/// and again after them.
+/// and again after them. The reads went through the seat's directory, which
+/// its next incarnation reuses: the column is of the incarnation proven first
+/// only while the proof still names it after them, and otherwise of none.
 fn seated(
     root: &Path,
     sticky: &mut Sticky,
     mut seat_of: impl FnMut(&Path, &mut Vec<String>) -> Option<Seat>,
 ) -> (Column, Option<String>) {
+    let (column, seat) = gather(root, sticky, &mut seat_of);
+    let still = seat_of(root, &mut Vec::new());
+    let uuid = seat
+        .filter(|first| {
+            still
+                .as_ref()
+                .is_some_and(|now| now.dir == first.dir && now.uuid == first.uuid)
+        })
+        .map(|seat| seat.uuid)
+        .filter(|uuid| !uuid.is_empty());
+    (column, uuid)
+}
+
+/// The column of `root` and the seat `seat_of` proved before its reads.
+fn gather(
+    root: &Path,
+    sticky: &mut Sticky,
+    seat_of: impl FnOnce(&Path, &mut Vec<String>) -> Option<Seat>,
+) -> (Column, Option<Seat>) {
     let mut column = Column::default();
     let seat = seat_of(root, &mut column.gaps);
     let mut sources = archived(root, seat.as_ref(), sticky, &mut column);
@@ -173,19 +194,7 @@ fn seated(
         ask_waits(seat, &mut column);
     }
     column.groups = arrange(topic::cards(&memos), &column.waits);
-    // The reads above went through the seat's directory, which its next
-    // incarnation reuses. The column is of the incarnation proven first only
-    // while the proof still names it after them; otherwise it names none.
-    let still = seat_of(root, &mut Vec::new());
-    let uuid = seat
-        .filter(|first| {
-            still
-                .as_ref()
-                .is_some_and(|now| now.dir == first.dir && now.uuid == first.uuid)
-        })
-        .map(|seat| seat.uuid)
-        .filter(|uuid| !uuid.is_empty());
-    (column, uuid)
+    (column, seat)
 }
 
 /// One record seen by [`newest`]: its rank, its memo and its timestamp.
