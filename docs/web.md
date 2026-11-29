@@ -288,8 +288,10 @@ refusal shows verbatim. Its opening also records `origin` as `web:local`, and th
 
 With a topic selected, a chip names the tag, and the draft is sent as `#<slug>: <draft>`; the
 chip's **×** sends that one draft without it. While an attempt is open the chip shows the tag that
-attempt carries. The chip, the draft and **Send** sit in one bar with one focus ring; the draft
-grows with its lines up to 40% of the window and then scrolls. Enter or **Send** sends; Alt+Enter
+attempt carries. The chip, the draft and **Send** sit in one bar. The bar shows a 1 px focus ring
+while any of them has focus, and a halo only while the draft has it. Under keyboard focus, the
+chip's **×** and **Send** also show their own 2 px ring. The draft grows with its lines up to 40%
+of the window and then scrolls. Enter or **Send** sends; Alt+Enter
 or Shift+Enter starts a new line. No hint line names the keys. The placeholder names the route:
 `Message <seat>`, followed by ` in <session>` only when the session's name differs from the seat's.
 On a desktop the bar is as wide as the messages and has two rows: the draft over the bar's full
@@ -574,7 +576,7 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   the heading. The standing line says nothing about the orchestrator while a send can work, and
   a sent message shows **Delivered** with its request id only in the tooltip. A stopped and an
   absent orchestrator each show one `Cannot send:` sentence. At 360x740 the three views stay.
-- The composer cases end the run on a listener of their own (`pd-*`), with a 24-character tag
+- The composer cases follow on a listener of their own (`pd-*`), with a 24-character tag
   and one agent turn. At 1588 x 671 and 1440 x 900 px dark and light and at 760 px, the empty
   composer is at most 100 px high: the draft is one line over the bar's full width, and under it
   the chip at the left and **Send** at the right share one centre. The bar keeps the agent turn's
@@ -583,6 +585,16 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   and its padding, the placeholder names the route, and no hint line shows. A three-line draft
   grows the field with the row under it kept in the bar, and a resize from 759 to 760 px and back
   keeps the one field, its draft, caret and focus.
+- The restyle cases run last, on a listener of their own (`rs-*`), at 1588 x 671 dark and light.
+  The side columns have the rail colour and the chat and composer the reading colour, with no
+  column border; the selected row has the selection tint and no left bar. The side column, the
+  **All topics** panel and the draft use at most six font sizes, among them 12.5, 14 and 15 px;
+  the group heads are in sentence case without letter spacing, and counts use tabular numbers.
+  Each named colour pair reaches 4.5:1 for text and 3:1 for edges, focus and the moving dot, and
+  so do the sampled labels, links, placeholders and disabled controls. Buttons and links show one
+  2 px focus ring without a halo, the search field and the draft's bar a 1 px ring with a 3 px
+  halo, and every ring reaches 3:1. The empty composer is at most 100 px high. A hovered
+  **All topics** row has the soft fill and its time keeps 4.5:1.
 - Each cell leaves a screenshot, and the run its log, in `.local/web-smoke/<UTC stamp>/`.
 
 `just web-smoke plant` serves `app.mjs` without the topic row's mousedown `preventDefault`, the
