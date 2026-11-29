@@ -3514,14 +3514,11 @@ fn record_tracked_delivery_with_launches(
     let target_name = fields.target;
     let (body_file, verification, unconfirmed) = match delivery {
         Ok(delivered) => (delivered.body_file, delivered.verification, false),
-        Err(
-            crate::deliver::Failure::Unconfirmed {
-                body_file,
-                notice: false,
-                ..
-            }
-            | crate::deliver::Failure::Unproved { body_file, .. },
-        ) => (
+        Err(crate::deliver::Failure::Unconfirmed {
+            body_file,
+            notice: false,
+            ..
+        }) => (
             body_file,
             crate::deliver::DeliveryVerification::Verified,
             true,

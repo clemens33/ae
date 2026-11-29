@@ -64,9 +64,10 @@ pub const ACTION: &str = "send";
 pub(crate) const RETRYABLE_MARKER: &str = "ae-send: retryable-before-submit";
 
 /// The stdout line a helper writes when a watchdog overview or continuation
-/// was pasted and the composer does not show it whole and alone
-/// ([`deliver::Failure::Unproved`]): the watchdog tells the human once.
-pub(crate) const UNPROVED_MARKER: &str = "ae-send: unproved-before-submit";
+/// was pasted and stays in the composer, unproved
+/// ([`deliver::Failure::Unproved`]) or after its last Enter: the watchdog
+/// tells the human once about such an overview.
+pub(crate) const STAGED_MARKER: &str = "ae-send: left-in-composer";
 
 /// The stdout line of a continuation recovery that pressed nothing and asks
 /// for another cycle. Any other unconfirmed recovery ends with the human.
@@ -562,8 +563,15 @@ fn write_retryable_marker(
     if retryable {
         writeln!(out, "{RETRYABLE_MARKER}")?;
     }
-    if matches!(delivery, Err(deliver::Failure::Unproved { .. })) {
-        writeln!(out, "{UNPROVED_MARKER}")?;
+    let staged = match delivery {
+        Err(deliver::Failure::Unproved { .. }) => true,
+        Err(deliver::Failure::Unconfirmed { notice, .. }) => {
+            !notice && action == crate::watchdog::SWEEP_NUDGE_ACTION
+        }
+        _ => false,
+    };
+    if staged {
+        writeln!(out, "{STAGED_MARKER}")?;
     }
     Ok(())
 }

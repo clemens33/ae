@@ -2225,7 +2225,7 @@ fn press_staged(
     });
     let mut proved = None;
     if let Some(proof) = &proof {
-        proved = proof.wait(notice_budget(request.defer));
+        proved = proof.wait(notice_budget(request.defer).min(PROOF_CAP));
         if proved.is_none() {
             unproved_line(request, diagnostic, Stage::Pasted, err)?;
             return Ok(Err(unproved()));
@@ -2880,6 +2880,10 @@ fn unproven_line(target: &str, pane: &str, unproven: Unproven, budget: Duration)
         ),
     }
 }
+
+/// The longest a proved delivery waits for its paste to be drawn. The seat was
+/// idle right before the paste, and the watchdog's cycle waits with it.
+const PROOF_CAP: Duration = Duration::from_secs(5);
 
 /// Where a proved delivery reads its own payload back.
 struct Proof<'a> {

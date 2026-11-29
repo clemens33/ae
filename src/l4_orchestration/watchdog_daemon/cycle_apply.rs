@@ -590,7 +590,7 @@ impl Cycle<'_> {
         }
         // A stop between the owner's warning and the booking: this overview
         // was pasted and is the owner's, so it is booked now, never resent.
-        if told_unproved(on.events, overview) {
+        if told_staged(on.events, overview) {
             return self.record_overview(on, state, overview, true, err);
         }
         // A stale desk is told only under a stored claim: the observation's
@@ -626,27 +626,27 @@ impl Cycle<'_> {
         if let Some((previous, claim)) = desk {
             self.settle_desk(&previous, &claim, &delivery, err)?;
         }
-        self.tell_unproved_overview(on, overview, &delivery, err)?;
+        self.tell_staged_overview(on, overview, &delivery, err)?;
         self.record_overview(on, state, overview, delivery.code == Some(0), err)
     }
 
     /// Tell the human that an overview's text waits in a composer ae may not
-    /// submit ([`crate::send::UNPROVED_MARKER`]). The attempt is booked like
+    /// submit ([`crate::send::STAGED_MARKER`]). The attempt is booked like
     /// every other, and the row names the overview, so that a stop before the
-    /// booking books it next ([`told_unproved`]): the same overview is never
+    /// booking books it next ([`told_staged`]): the same overview is never
     /// pasted or told again.
-    fn tell_unproved_overview(
+    fn tell_staged_overview(
         &self,
         on: &Acting<'_>,
         overview: &super::OverviewReading,
         delivery: &transport::Delivery,
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
-        let unproved = delivery
+        let staged = delivery
             .stdout
             .lines()
-            .any(|line| line == crate::send::UNPROVED_MARKER);
-        if !unproved {
+            .any(|line| line == crate::send::STAGED_MARKER);
+        if !staged {
             return Ok(());
         }
         Journal {
@@ -656,9 +656,9 @@ impl Cycle<'_> {
         .record_referring(
             "chat",
             "",
-            &unproved_reference(overview),
+            &staged_reference(overview),
             &format!(
-                "The fleet overview for {} was not submitted: pane {} does not show exactly its text. Check the pane: edit the text and press Enter to send it, or clear it (Ctrl-U).",
+                "The submit of the fleet overview for {} is unconfirmed: pane {} may still hold its text, alone or with other text. Check the pane: edit the text and press Enter to send it, or clear it (Ctrl-U).",
                 on.agent, on.pane
             ),
             err,
@@ -1615,15 +1615,15 @@ fn sole_client_of(
     of_tool.next().is_none().then(|| first.clone())
 }
 
-/// The `ref` of the one warning about an overview that failed its proof.
-fn unproved_reference(overview: &super::OverviewReading) -> String {
-    format!("overview-unproved:{}", overview.hash)
+/// The `ref` of the one warning about an overview left in the composer.
+fn staged_reference(overview: &super::OverviewReading) -> String {
+    format!("overview-unconfirmed:{}", overview.hash)
 }
 
 /// Whether the owner was told of this very overview and no overview has been
 /// booked since: the same text may come due again after another one was.
-fn told_unproved(events: &[Event], overview: &super::OverviewReading) -> bool {
-    let reference = unproved_reference(overview);
+fn told_staged(events: &[Event], overview: &super::OverviewReading) -> bool {
+    let reference = staged_reference(overview);
     events.iter().any(|event| {
         event.actor == ACTOR
             && event.action == "chat"
