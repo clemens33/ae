@@ -2,8 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.11.143] - 2026-11-29
+Release proof: hp whole receipt of 427f71fe411f12f51268c5435ad16b0a9638b8e3
+- Pin the R2 chat stream and composer restyle in a browser spec
+- Restyle the web chat: unboxed agent turns, day rules, a decision tint and a quiet composer
+- Describe the unboxed chat turns and the R2 restyle cases in the web docs
+- Pin the R3 card, decision, Revisit, walk and phone restyle in a browser spec
+- Restyle the web card: sections without boxes, plain decisions, an unboxed Revisit and a rail-coloured walk
+- Describe the R3 card, decision, Revisit and walk looks and restyle cases in the web docs
+
 ## [v2026.11.142] - 2026-11-29
-Release proof: hp whole receipt of 765910288fbc985bde27146070d5c60fa17962f7
 - Freeze the slice D acceptance spec for the ae web composer
 - Put the ae web desktop composer's draft over the full bar with the chip and Send under it, and drop the key hint line
 - Pin the R1 restyle frame, type, palette and focus in a browser spec
