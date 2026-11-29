@@ -130,11 +130,22 @@ pub fn collect(root: &Path, sticky: &mut Sticky) -> Column {
 }
 
 /// [`collect`] and the `session_id` of the live seat it read: the incarnation
-/// the column is of. `None` when no proven seat was read or its meta records
-/// no `session_id`.
+/// the column is of. `None` when no proven seat was read, its meta records no
+/// `session_id`, or the seat proof no longer names that incarnation once the
+/// reads are done.
 pub fn collect_seated(root: &Path, sticky: &mut Sticky) -> (Column, Option<String>) {
+    seated(root, sticky, live_seat)
+}
+
+/// [`collect_seated`] over `seat_of`, the seat proof it takes before its reads
+/// and again after them.
+fn seated(
+    root: &Path,
+    sticky: &mut Sticky,
+    mut seat_of: impl FnMut(&Path, &mut Vec<String>) -> Option<Seat>,
+) -> (Column, Option<String>) {
     let mut column = Column::default();
-    let seat = live_seat(root, &mut column.gaps);
+    let seat = seat_of(root, &mut column.gaps);
     let mut sources = archived(root, seat.as_ref(), sticky, &mut column);
     if let Some(seat) = &seat {
         sources.push((
@@ -162,7 +173,18 @@ pub fn collect_seated(root: &Path, sticky: &mut Sticky) -> (Column, Option<Strin
         ask_waits(seat, &mut column);
     }
     column.groups = arrange(topic::cards(&memos), &column.waits);
-    let uuid = seat.map(|seat| seat.uuid).filter(|uuid| !uuid.is_empty());
+    // The reads above went through the seat's directory, which its next
+    // incarnation reuses. The column is of the incarnation proven first only
+    // while the proof still names it after them; otherwise it names none.
+    let still = seat_of(root, &mut Vec::new());
+    let uuid = seat
+        .filter(|first| {
+            still
+                .as_ref()
+                .is_some_and(|now| now.dir == first.dir && now.uuid == first.uuid)
+        })
+        .map(|seat| seat.uuid)
+        .filter(|uuid| !uuid.is_empty());
     (column, uuid)
 }
 
@@ -625,6 +647,56 @@ mod tests {
 
     fn write(path: &std::path::Path, bytes: impl AsRef<[u8]>) {
         std::fs::write(path, bytes).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    }
+
+    /// [`super::seated`] in `root` over two seat proofs: the one before the
+    /// reads and the one after them, each `(session_id, seat directory)`.
+    fn seated_over(
+        root: &std::path::Path,
+        proofs: [Option<(&str, &std::path::Path)>; 2],
+    ) -> (Column, Option<String>) {
+        let mut proofs = proofs.into_iter().map(|proof| {
+            proof.map(|(uuid, dir)| super::Seat {
+                name: "orchestrator".to_owned(),
+                dir: dir.to_path_buf(),
+                uuid: uuid.to_owned(),
+            })
+        });
+        super::seated(root, &mut Sticky::default(), |_, _| proofs.next().flatten())
+    }
+
+    /// A new incarnation reuses the seat's directory, so reads that went
+    /// through it are of the incarnation proven first only while the proof
+    /// still names it after them. Otherwise the column names no incarnation,
+    /// and the column itself stays the one read.
+    #[test]
+    fn a_seat_replaced_during_the_reads_names_no_incarnation() {
+        let scratch = Scratch::new();
+        let dir = scratch.0.join("sessions").join("orchestrator");
+        let other = scratch.0.join("sessions").join("orchestrator-2");
+        std::fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("seat: {error}"));
+        write(
+            &dir.join(crate::store::MEMO),
+            "2026-11-29T10:00:00Z\tlead\ttopic-fresh\tstate: moving\n",
+        );
+        let (kept, uuid) = seated_over(&scratch.0, [Some(("A", &dir)), Some(("A", &dir))]);
+        assert_eq!(uuid.as_deref(), Some("A"), "control: an unmoved seat");
+        assert!(
+            (kept.groups.iter())
+                .flat_map(|(_, cards)| cards)
+                .any(|card| card.slug == "fresh"),
+            "control: the live memo was read: {kept:?}"
+        );
+        for (why, after) in [
+            ("a new incarnation", Some(("B", dir.as_path()))),
+            ("no seat any more", None),
+            ("another directory", Some(("A", other.as_path()))),
+        ] {
+            let (column, uuid) = seated_over(&scratch.0, [Some(("A", &dir)), after]);
+            assert_eq!(uuid, None, "{why}");
+            assert_eq!(column, kept, "{why}: the column is unchanged");
+        }
+        assert_eq!(seated_over(&scratch.0, [None, Some(("A", &dir))]).1, None);
     }
 
     /// `#reserved` marks an item and names no topic; only the whole tag does.
