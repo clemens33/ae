@@ -287,13 +287,15 @@ function linked(text, links) {
   return parts;
 }
 
-// A turn's text whose first word is a tag of one of its topics: the tag and one
-// space, tab or line break after it in a span of their own, which the page dims
-// in All and hides while that topic is selected. The tag ends where the server's
-// reader ends it: at white space, a closing mark (which stays outside the span)
-// or the text's end. Further spaces stay, so an indented line keeps its indent.
-// A turn that is only the tag keeps it. The text itself is unchanged.
-const LEAD = /^#([a-z0-9][a-z0-9-]*)(?=$|[\p{White_Space}.,;:!?)\]}"'])(?:\r?\n|[ \t])?/u;
+// A turn's text whose first word is a tag of one of its topics: the tag and what
+// separates it from the text in a span of their own, which the page dims in All
+// and hides while that topic is selected. The tag ends where the server's reader
+// ends it: at white space, a closing mark or the text's end. The separator is a
+// colon right after the tag with the spaces and tabs after it ("#slug: text"), or
+// else one space, tab or line break, so an indented next line keeps its indent.
+// Any other closing mark stays outside the span. A turn that is only the tag
+// keeps it. The text itself is unchanged.
+const LEAD = /^#([a-z0-9][a-z0-9-]*)(?=$|[\p{White_Space}.,;:!?)\]}"'])(?::[ \t]*|\r?\n|[ \t])?/u;
 function lead(row, tag) {
   const parts = linked(row.body, row.links);
   const found = LEAD.exec(row.body);

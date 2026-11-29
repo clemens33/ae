@@ -181,11 +181,11 @@ last group when its button has focus.
   decisions that wait on it. A turn is tagged with each `#<slug>` of a desk topic in the first 512
   bytes of its text, read as the board reads tags; a tag cut off by that limit does not count.
   `GET /api/state` names them in each row's `tags`. A topic with no tagged turn says so. A turn
-  that starts with the selected topic's tag shows its text without the tag, unless the tag is its
-  whole text; in All a leading tag is dim on an agent's turn. A turn's label leaves out the words
-  its kind already says ("answers", "said", "to orchestrator") and keeps what follows them, and its
-  time is on a 24-hour clock. While the card loads, the panel shows the topic's title and
-  `#<slug> · <group>`.
+  that starts with the selected topic's tag shows its text without the tag and a colon right
+  after it (`#<slug>: `), unless the tag is its whole text; in All a leading tag is dim on an
+  agent's turn. A turn's label leaves out the words its kind already says ("answers", "said",
+  "to orchestrator") and keeps what follows them, and its time is on a 24-hour clock. While the
+  card loads, the panel shows the topic's title and `#<slug> · <group>`.
 - `#reserved` marks a DECIDE item and names no topic.
 - A tag of digits only, such as `#1` or `#42`, names a topic only when a memo record files that slug.
 
@@ -508,7 +508,8 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   the hint sits inside the bar.
 - The chat cases follow on a listener of their own (`pa-*`), with a journal ask, answer and said
   line, a two-turn topic and a long owner and agent turn. The words a kind already says and the
-  selected topic's leading tag stay in the page but are not shown, a leading tag in All is dim on
+  selected topic's leading tag with its colon stay in the page but are not shown, so the turn
+  starts with its first word, a leading tag in All is dim on
   an agent's turn, and times read `20:15` and `00:14` under a 12-hour locale. At 1920 px a line
   holds 80 to 125 characters and the owner's bubble is at most 812 px wide. At 1588 x 671 the
   owner's bubble sits at the bar's right edge beside its label, the agent's keeps both edges and
