@@ -639,6 +639,34 @@ fn carried_overview<'a>(env: &'a Env, fields: &EventFields<'_>) -> Option<&'a st
         .filter(|_| fields.actor == crate::watchdog::WATCHDOG_ACTOR)
 }
 
+/// Every other refused delivery has already said what happened and where the
+/// body is; only a watchdog challenge refused before its paste is recorded, as
+/// an unconfirmed attempt of that challenge, which both episode folds count
+/// toward `undelivered_max` (#148).
+fn record_refused_challenge(
+    dir: &Path,
+    event: &EventFields<'_>,
+    failure: &deliver::Failure,
+    err: &mut impl Write,
+) -> io::Result<()> {
+    let (action, target) = (event.action, event.target);
+    let Some(why) = refused_before_paste(action, failure) else {
+        return Ok(());
+    };
+    let summary = format!("{}{REFUSED_PRE_PASTE}{why}", event.summary);
+    let line = tracked::unconfirmed_event_line(&EventFields {
+        summary: &summary,
+        ..*event
+    });
+    if let Err(why) = store::open(dir).append_event(&line) {
+        writeln!(
+            err,
+            "ae: {action} to {target} was refused but its record was not emitted: {why}"
+        )?;
+    }
+    Ok(())
+}
+
 /// Record a send after its body was delivered or its submit was left
 /// unconfirmed. A notice proof failure is not an ambiguous submit — nothing
 /// was submitted — so it is a failed delivery with a `delivery-abandoned`
@@ -683,23 +711,7 @@ fn record_send_delivery(
             return tracked::record_unproven_notice(dir, event, err);
         }
         Err(failure) => {
-            // Every other refused delivery has already said what happened and
-            // where the body is; only a watchdog challenge refused before its
-            // paste is recorded, as an unconfirmed attempt of that challenge,
-            // which both episode folds count toward `undelivered_max` (#148).
-            if let Some(why) = refused_before_paste(action, &failure) {
-                let summary = format!("{}{REFUSED_PRE_PASTE}{why}", event.summary);
-                let line = tracked::unconfirmed_event_line(&EventFields {
-                    summary: &summary,
-                    ..*event
-                });
-                if let Err(why) = store::open(dir).append_event(&line) {
-                    writeln!(
-                        err,
-                        "ae: {action} to {target_name} was refused but its record was not emitted: {why}"
-                    )?;
-                }
-            }
+            record_refused_challenge(dir, event, &failure, err)?;
             return Ok(EXIT_FAILED);
         }
     };

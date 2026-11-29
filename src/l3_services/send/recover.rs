@@ -138,6 +138,21 @@ fn row<'a>(
     }
 }
 
+/// Spend the one Enter on `event`'s row: read, judged and appended under one
+/// hold, so the row stands alone and is readable before the key, or there is
+/// no key.
+fn spend(
+    dir: &Path,
+    event: &EventFields<'_>,
+    claim: (&str, &str, &str),
+    name: &str,
+) -> Result<(), Unspent> {
+    let line = tracked::event_line(event);
+    store::open(dir)
+        .append_event_decided(|journal| spendable(journal, claim, name).map(|()| line))
+        .unwrap_or(Err(Unspent::Journal("could not be written")))
+}
+
 /// The leg. Exit 0 only once the continuation is journaled as delivered; a
 /// [`RECOVERY_HELD_MARKER`] line asks for another cycle, and any other end
 /// leaves the composer to the human.
@@ -211,20 +226,14 @@ pub(super) fn run(
     );
     let event = row(now, (target, launch), spent, &body_file);
     let mut unspent = None;
-    // Read, judged and appended under one hold: the row stands alone and is
-    // readable before the key, or there is no key.
     let record = || {
-        let line = tracked::event_line(&event);
-        let decided = store::open(dir).append_event_decided(|journal| {
-            spendable(journal, (target, launch, summary), &name).map(|()| line)
-        });
-        match decided {
-            Ok(Ok(())) => return Ok(()),
-            Ok(Err(Unspent::Moved)) => return Err(Recovery::Lost),
-            Ok(Err(Unspent::Journal(why))) => unspent = Some(why),
-            Err(_) => unspent = Some("could not be written"),
-        }
-        Err(Recovery::Held)
+        spend(dir, &event, (target, launch, summary), &name).map_err(|why| match why {
+            Unspent::Moved => Recovery::Lost,
+            Unspent::Journal(why) => {
+                unspent = Some(why);
+                Recovery::Held
+            }
+        })
     };
     let stored = (path.as_path(), body.as_str());
     let recovered = deliver::recover_staged(
@@ -254,11 +263,22 @@ pub(super) fn run(
     };
     let landed = (AUTO_RESEAT_NOTICE_ACTION, summary);
     let event = row(now, (target, launch), landed, &body_file);
-    let line = tracked::delivery_event_line(&event, submitted, false);
+    record_landed(dir, &event, submitted, err)
+}
+
+/// The row of a submitted continuation, and the leg's exit.
+fn record_landed(
+    dir: &Path,
+    event: &EventFields<'_>,
+    submitted: deliver::DeliveryVerification,
+    err: &mut impl Write,
+) -> io::Result<u8> {
+    let line = tracked::delivery_event_line(event, submitted, false);
     if let Err(why) = store::open(dir).append_event(&line) {
         writeln!(
             err,
-            "ae: {AUTO_RESEAT_NOTICE_ACTION} to {target} was submitted but its event was not emitted: {why}"
+            "ae: {AUTO_RESEAT_NOTICE_ACTION} to {} was submitted but its event was not emitted: {why}",
+            event.target
         )?;
         return Ok(EXIT_FAILED);
     }
