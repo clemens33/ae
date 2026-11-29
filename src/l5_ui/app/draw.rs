@@ -43,7 +43,7 @@ use sidebar::sidebar;
 
 pub(crate) use geometry::{
     column_width, composer_pane, detail_room, dragged_to, floor_met, panel_area, panel_full,
-    stepped,
+    stepped, topics_fit,
 };
 pub(super) use layout::FileHit;
 pub(crate) use layout::{Hit, Layout};

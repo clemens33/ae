@@ -820,7 +820,8 @@ Decisions and its open Asks with their request ids, an unreadable
 checkpoint's raw text, its fields (State, What, Last, Next, Sources, Closed
 because) and its earlier records, the newest 20 with their session and age.
 Every control and bidirectional character draws as a blank. One body stops
-after 200 rows with `… more not shown`. The detail stands while the read lists
+after 200 rows or its first 8 KiB with `… more not shown`, and nothing after
+that is read. The detail stands while the read lists
 a topic or the board holds a decision, so a board with no topic still shows
 All without a list.
 
@@ -831,16 +832,18 @@ header's `D hide` folds the detail; `D` or `D decisions` shows it again. With
 both folded the read stops.
 
 `Tab` gives the panel's keys to the list, the detail and the chat in turn,
-past a column that does not stand; with none standing it does nothing. With
+past a column that does not stand; with none standing, or in a frame too
+small for the columns, it does nothing. A column that holds the keys gives
+them back to the chat when the frame becomes too small for it. With
 the list holding them, `j`/`k`, the arrows and `PgUp`/`PgDn` move the
 selection over All and each topic row, and the detail follows at once; the
 panel stays full, nothing is sent and the chat, its draft and its scroll stay
 as they were. `Enter` gives the keys to the detail, where the same keys scroll
 it. `Esc` gives them back to the chat; a second `Esc` hides the panel as
 before. A click on a row selects it, a click in either column gives it the
-keys, and the wheel scrolls the column under it. While a draft is written,
-`Tab`, `T` and `D` are draft text, and a click in a column selects but keeps
-the keys with the draft. A refresh keeps the selected topic, also when it
+keys, a click on the chat gives them back, and the wheel scrolls the column
+under it. While a draft is written, `Tab` does nothing, `T` and `D` are draft
+text, and a click in a column selects but keeps the keys with the draft. A refresh keeps the selected topic, also when it
 changes group; one the newest read no longer lists falls back to All. A click
 selects the topic its own frame drew under it.
 

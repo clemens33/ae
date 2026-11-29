@@ -1208,6 +1208,8 @@ impl App {
             return acted;
         }
         if mouse.kind == MouseKind::Click {
+            // A press on the chat gives it the keys a topic column held.
+            self.focus_topic(None);
             self.focus_column(true);
         }
         self.in_panel(|app| app.route(mouse, fresh))
@@ -1259,10 +1261,17 @@ impl App {
         }
     }
 
+    /// Whether the topic column `side` can take the panel's keys: it stands,
+    /// and the frame the panel last drew in is big enough for a topic column.
+    /// From 92 to 135 columns both can, the slot showing the one that has them.
+    fn reachable(&self, side: Side) -> bool {
+        self.stands(side) && draw::topics_fit(self.orch.topics.area)
+    }
+
     /// The topic column that holds the panel's keys: the one the human gave
-    /// them to, while it stands and the panel holds the keys.
+    /// them to, while it is [`App::reachable`] and the panel holds the keys.
     pub(super) fn topic_focus(&self) -> Option<Side> {
-        (self.orch.topics.focus).filter(|side| self.panel_focused() && self.stands(*side))
+        (self.orch.topics.focus).filter(|side| self.panel_focused() && self.reachable(*side))
     }
 
     /// Give the panel's keys to the topic column `side`, `None` to its chat.
@@ -1352,7 +1361,7 @@ impl App {
         }
         let focus = self.topic_focus();
         if *key == Key::Tab {
-            let next = topics::next_focus(focus, |side| self.stands(side));
+            let next = topics::next_focus(focus, |side| self.reachable(side));
             if next == focus {
                 return None;
             }
@@ -1365,7 +1374,7 @@ impl App {
                 self.focus_topic(None);
                 return Some(true);
             }
-            Key::Enter if side == Side::List && self.stands(Side::Detail) => {
+            Key::Enter if side == Side::List && self.reachable(Side::Detail) => {
                 self.focus_topic(Some(Side::Detail));
                 return Some(true);
             }
@@ -1462,7 +1471,7 @@ impl App {
                     }
                     _ => {}
                 }
-                if !self.composing() && self.stands(side) {
+                if !self.composing() && self.reachable(side) {
                     self.focus_topic(Some(side));
                 }
                 Some(true)
@@ -1522,6 +1531,13 @@ impl App {
     /// Draw the open panel over its cells of `buf`, from its own column; a
     /// panel the main column covers draws nothing and sees no turn.
     pub(super) fn frame_panel(&mut self, buf: &mut Buffer) {
+        // A topic column the frame can no longer stand gives the keys back.
+        self.orch.topics.area = buf.area;
+        if let Some(side) = self.orch.topics.focus
+            && !self.reachable(side)
+        {
+            self.focus_topic(None);
+        }
         let mut columns = self.columns();
         if draw::panel_area(buf.area, self.model.split(), columns).is_none() {
             return;

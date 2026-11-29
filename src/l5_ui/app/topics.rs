@@ -6,13 +6,14 @@
 //!
 //! The rows are pure. The read runs on a thread of its own the reader starts
 //! ([`Leg`]), never on the reader's one thread. The detail's rows are built
-//! on the UI thread, bounded per body and kept until the read, the selection,
-//! the width or the minute changes.
+//! on the UI thread, bounded in bytes and rows per body and kept until the
+//! read, the selection, the width or the minute changes.
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Instant;
 
+use ratatui_core::layout::Rect;
 use ratatui_core::text::Span;
 
 use crate::time::Timestamp;
@@ -118,6 +119,9 @@ pub(super) struct Shelf {
     pub(super) slot: Side,
     /// The detail's first row drawn.
     pub(super) detail_top: usize,
+    /// The frame the panel last drew in: a topic column takes the keys only
+    /// while it is big enough for one to stand.
+    pub(super) area: Rect,
     /// The detail's rows and what they were built from.
     built: Option<(Built, Vec<DetailRow>)>,
 }
@@ -266,6 +270,11 @@ const FOLDED: [Group; 2] = [Group::Quiet, Group::Parked];
 /// The rows one body of the detail wraps to at most: a field, an unreadable
 /// checkpoint, an earlier record, a decision's question or an ask.
 const BODY_ROWS: usize = 200;
+
+/// The bytes of one body the detail reads at most: a longer body ends on the
+/// row that says more were left out, and none of its later bytes is split,
+/// measured or copied. A decision's parse reads no more of it either.
+const BODY_BYTES: usize = 8 * 1024;
 
 /// The earlier records the detail lists at most, the newest first.
 const EARLIER_MAX: usize = 20;
@@ -555,18 +564,19 @@ fn all(rows: &mut Rows, column: &Column) {
 
 /// One DECIDE item: its id and question, its numbered options with the
 /// recommended one marked, then the topics it tags and its reserved mark.
-fn decision(rows: &mut Rows, id: Option<&str>, text: &str) {
+fn decision(rows: &mut Rows, id: Option<&str>, whole: &str) {
+    let text = head(whole, BODY_BYTES);
     let choices = crate::web::choice::parse(text);
     let question = choices
         .as_ref()
         .map_or(text, |choices| choices.question.as_str());
     let indent = id.map_or(0, |id| width(id) + 1);
-    let mut head = Vec::with_capacity(2);
+    let mut opening = Vec::with_capacity(2);
     if let Some(id) = id {
-        head.push((Ink::Need, id));
+        opening.push((Ink::Need, id));
     }
-    head.push((Ink::Text, question));
-    rows.wrap((0, indent), &head);
+    opening.push((Ink::Text, question));
+    rows.wrap((0, indent), &opening);
     let mut marks: Vec<String> = Vec::new();
     if let Some(choices) = &choices {
         for (at, option) in choices.options.iter().enumerate() {
@@ -592,6 +602,9 @@ fn decision(rows: &mut Rows, id: Option<&str>, text: &str) {
             .map(|mark| (Ink::Dim, mark.as_str()))
             .collect();
         rows.wrap((indent, indent), &parts);
+    }
+    if text.len() < whole.len() {
+        rows.more_once();
     }
 }
 
@@ -704,6 +717,16 @@ fn age(at: &str, now: i64) -> String {
     )
 }
 
+/// The longest start of `text` of at most `bytes` bytes that ends on a
+/// character.
+fn head(text: &str, bytes: usize) -> &str {
+    let mut end = bytes.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.get(..end).unwrap_or_default()
+}
+
 /// The cells `text` takes.
 fn width(text: &str) -> usize {
     Span::raw(text).width()
@@ -750,17 +773,30 @@ impl Rows {
         self.out.push(DetailRow(vec![(Ink::Dim, MORE.to_owned())]));
     }
 
+    /// The row that says a bound left more out, unless the last row says so.
+    fn more_once(&mut self) {
+        let said = (self.out.last())
+            .is_some_and(|row| matches!(row.0.as_slice(), [(_, run)] if run == MORE));
+        if !said {
+            self.more();
+        }
+    }
+
     /// `parts` as one body: their words in their inks, wrapped at blanks, a
     /// new row at each line break, the first row `first` cells in and the
     /// rest `rest`. A word wider than a row is cut. Every control and
     /// bidirectional character is a blank, so only glyphs reach a cell. At
-    /// most [`BODY_ROWS`] rows: past them one row says more are not shown,
-    /// and no word after it is read.
+    /// most [`BODY_ROWS`] rows of its first [`BODY_BYTES`] bytes: past either
+    /// one row says more are not shown, and nothing after it is read.
     fn wrap(&mut self, (first, rest): (usize, usize), parts: &[(Ink, &str)]) {
         let cut = self.room.saturating_sub(first.max(rest)).max(1);
         let mut line = Spans::indented(first);
-        let mut taken = 0;
-        for (ink, text) in parts {
+        let (mut taken, mut budget, mut clipped) = (0, BODY_BYTES, false);
+        for (ink, whole) in parts {
+            // Only the body's first bytes are split, measured or copied.
+            let text = head(whole, budget);
+            budget -= text.len();
+            clipped = text.len() < whole.len();
             for (at, part) in text.split('\n').enumerate() {
                 if at > 0 && line.words > 0 && !self.end(&mut line, &mut taken, rest) {
                     return;
@@ -777,9 +813,15 @@ impl Rows {
                     }
                 }
             }
+            if clipped {
+                break;
+            }
         }
         if line.words > 0 {
             self.out.push(DetailRow(line.runs));
+        }
+        if clipped {
+            self.more();
         }
     }
 
@@ -1072,6 +1114,42 @@ mod tests {
         assert!(rows.iter().all(|row| width(row) <= 20), "{rows:?}");
         let wide = rows.iter().filter(|row| row.contains('界')).count();
         assert_eq!(wide, 4, "61 cells in rows of 20: {rows:?}");
+    }
+
+    #[test]
+    fn a_long_zero_width_body_copies_only_its_first_bytes_and_says_more() {
+        let mut column = column(&[(Group::Unreadable, &["wide"])]);
+        // 8 MiB of combining marks on one base: one token of no width.
+        let raw = format!("a{}", "\u{301}".repeat(4 * 1024 * 1024));
+        card_mut(&mut column, "wide").unreadable = Some(raw);
+        let rows = detail_rows(&column, Some("wide"), 41, 0);
+        let copied: usize = (rows.iter().flat_map(|row| &row.0))
+            .map(|(_, run)| run.len())
+            .sum();
+        // The bound is 8 KiB of the body; its rows add a few headings.
+        assert!(copied < 16 * 1024, "{copied} bytes copied");
+        let text = text(&rows);
+        let checkpoint = (text.iter().position(|row| row == "Unreadable checkpoint"))
+            .expect("the checkpoint heading");
+        assert_eq!(text.get(checkpoint + 2).map(String::as_str), Some(MORE));
+    }
+
+    #[test]
+    fn a_decision_past_its_bytes_is_parsed_from_its_first_ones_and_says_more() {
+        // Rows of 400 cells: the row bound is far, only the byte bound cuts.
+        let mut rows = Rows {
+            room: 400,
+            out: Vec::new(),
+        };
+        let long = format!("Pick one {}", "x".repeat(32 * 1024));
+        decision(&mut rows, Some("D7"), &long);
+        let copied: usize = (rows.out.iter().flat_map(|row| &row.0))
+            .map(|(_, run)| run.len())
+            .sum();
+        assert!(copied <= 8 * 1024 + 256, "{copied} bytes copied");
+        let shown = text(&rows.out);
+        let said = shown.iter().filter(|row| row.as_str() == MORE).count();
+        assert_eq!((shown.last().map(String::as_str), said), (Some(MORE), 1));
     }
 
     #[test]

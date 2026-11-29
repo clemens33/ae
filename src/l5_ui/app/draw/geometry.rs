@@ -55,7 +55,7 @@ const TOPICS_CHAT: u16 = 60;
 pub(super) const TOPICS_MIN: (u16, u16) = (TOPICS_WIDTH + TOPICS_CHAT, 20);
 
 /// Whether a frame of `area` is large enough for the topic list.
-pub(super) fn topics_fit(area: Rect) -> bool {
+pub(crate) fn topics_fit(area: Rect) -> bool {
     area.width >= TOPICS_MIN.0 && area.height >= TOPICS_MIN.1
 }
 

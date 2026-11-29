@@ -1,5 +1,6 @@
 //! The full panel's topic columns past the frozen acceptance: when the
-//! chat's cells move under a selection.
+//! chat's cells move under a selection, a frame too small for a topic column
+//! never gives it the keys, and a press on the chat takes them back.
 
 #![allow(
     clippy::expect_used,
@@ -9,6 +10,7 @@
 use super::o7app_units::orchestrated;
 use super::orchhead_spec::{paint, row_text};
 use super::*;
+use crate::app::model::Side;
 use crate::app::topics::TopicRead;
 use crate::orchestrator::ORCHESTRATOR_SESSION as ORCH;
 use crate::topic::{Card, Group};
@@ -48,6 +50,81 @@ fn moves(app: &mut App, act: impl FnOnce(&mut App)) -> bool {
     let before = app.model.epoch();
     act(app);
     app.model.epoch() != before
+}
+
+/// An orchestrator panel as [`bound`], with [`one_topic`] read: both topic
+/// columns stand in a frame of 160 by 32.
+fn listed(tag: &str) -> (Root, App) {
+    let (root, mut app) = bound(tag);
+    app.answer(Answer::Topics(Box::new(one_topic())));
+    let frame = paint(&mut app, 160, 32);
+    assert!(
+        row_text(&frame, 0).contains("Topics 1"),
+        "the fixture stands the list: {}",
+        row_text(&frame, 0)
+    );
+    (root, app)
+}
+
+fn press(app: &mut App, key: Key) {
+    assert!(take_keys(app, vec![(key, Instant::now())]).is_some());
+}
+
+fn click(app: &mut App, (column, row): (u16, u16)) {
+    for kind in [MouseKind::Click, MouseKind::Release] {
+        let key = Key::Mouse(Mouse { kind, column, row });
+        assert!(take_keys(app, vec![(key, Instant::now())]).is_some());
+    }
+}
+
+#[test]
+fn tab_and_enter_reach_no_topic_column_in_a_frame_too_small_for_it() {
+    for (width, height) in [(91, 30), (136, 19)] {
+        let (_root, mut app) = listed("tpu-small");
+        let _ = paint(&mut app, width, height);
+        press(&mut app, Key::Tab);
+        assert_eq!(app.orch.topics.focus, None, "{width}x{height}");
+        press(&mut app, Key::Enter);
+        assert!(app.composing(), "Enter is the chat's at {width}x{height}");
+    }
+}
+
+#[test]
+fn a_topic_column_gives_the_keys_back_when_the_frame_shrinks_below_it() {
+    let (_root, mut app) = listed("tpu-shrink");
+    press(&mut app, Key::Tab);
+    assert_eq!(app.orch.topics.focus, Some(Side::List));
+    let _ = paint(&mut app, 120, 30);
+    assert_eq!(
+        app.orch.topics.focus,
+        Some(Side::List),
+        "one slot still has it"
+    );
+    let _ = paint(&mut app, 91, 30);
+    assert_eq!(app.orch.topics.focus, None);
+    let _ = paint(&mut app, 160, 32);
+    assert_eq!(
+        app.orch.topics.focus, None,
+        "a wider frame gives nothing back"
+    );
+    press(&mut app, Key::Enter);
+    assert!(app.composing(), "Enter is the chat's again");
+}
+
+#[test]
+fn a_press_on_the_chat_takes_the_keys_back_from_a_topic_column() {
+    let (_root, mut app) = listed("tpu-chat");
+    press(&mut app, Key::Tab);
+    press(&mut app, Key::Tab);
+    assert_eq!(app.orch.topics.focus, Some(Side::Detail));
+    // The chat stands between the list's 32 cells and the detail's 44.
+    click(&mut app, (80, 10));
+    assert_eq!(app.orch.topics.focus, None);
+    assert_eq!(
+        app.orch.topics.slot,
+        Side::Detail,
+        "the slot keeps its side"
+    );
 }
 
 #[test]
