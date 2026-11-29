@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.11.139] - 2026-11-29
+Release proof: hp whole receipt of 3d299a8f8cef6717c1054c159feb07fd536406a9
+- Freeze the D37 acceptance for the merge-gate release proof
+- Freeze the D37 acceptance v2: the 63-commit boundary and the merge receipt build facts
+- Freeze the D37 acceptance v3: shorter fixture tags
+- Freeze the D37 acceptance v4: a lint-clean badge path test
+- Freeze the D37 acceptance v5: a fixture uname for the release host
+- Let a release stand on the hp merge gate of a whole-green base
+- Verify the root lock bump exactly and bind the release proof record
+- Bind the release proof record to its exact byte count
+- Pin the shared release fixture helper in the Mac subset manifest
+- Name why a merge-gate receipt cannot be read
+- Keep the release-proof path from restoring a locale in a subshell
+- Freeze the slice C acceptance spec for the ae web lists and frame
+- Polish the ae web lists and frame: decisions before Revisit in All, the decision count on the row's first line, thin scroll bars, unfilled disabled Send, Ask and Answer
+- Describe the ae web list and frame smoke cases
+
 ## [v2026.11.138] - 2026-11-29
 - Freeze the P5 acceptance specs for ae web file links and closed topics
 - Link chat file paths to a guarded file route in ae web and keep closed topics out of the side panel
