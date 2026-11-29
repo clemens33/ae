@@ -1288,22 +1288,45 @@ impl App {
             layout.topics_max,
             matches!(layout.hit(mouse), Some(draw::Hit::TopicsQuiet)),
         );
-        let shelf = &mut self.orch.topics;
+        let list = &mut self.orch.topics;
         Some(match mouse.kind {
             MouseKind::WheelUp | MouseKind::WheelDown => {
                 let top = if mouse.kind == MouseKind::WheelUp {
-                    shelf.top.saturating_sub(topics::WHEEL_ROWS)
+                    list.top.saturating_sub(topics::WHEEL_ROWS)
                 } else {
-                    (shelf.top + topics::WHEEL_ROWS).min(max)
+                    (list.top + topics::WHEEL_ROWS).min(max)
                 };
-                std::mem::replace(&mut shelf.top, top) != top
+                std::mem::replace(&mut list.top, top) != top
             }
             MouseKind::Click if quiet => {
-                shelf.quiet = !shelf.quiet;
+                list.quiet = !list.quiet;
                 true
             }
             _ => false,
         })
+    }
+
+    /// The topic list's rows this frame and how many topics they list (`None`
+    /// while it draws none), its first body row, and whether the human folded
+    /// it on a panel where it would stand.
+    fn topic_rows(&self) -> (Option<(Vec<topics::Row>, usize)>, usize, bool) {
+        let kept = &self.orch.topics;
+        let rows = (self.topics_shown()).map(|read| {
+            (
+                topics::rows(&read.column, kept.quiet),
+                topics::count(&read.column),
+            )
+        });
+        (rows, kept.top, self.topics_bound() && kept.folded)
+    }
+
+    /// Keep the topic list's scroll at a row the frame just drawn still
+    /// reaches.
+    fn keep_topics_scroll(&mut self) {
+        if let Some(panel) = self.orch.panel.as_ref() {
+            let max = panel.column.layout.topics_max;
+            self.orch.topics.top = self.orch.topics.top.min(max);
+        }
     }
 
     /// Draw the open panel over its cells of `buf`, from its own column; a
@@ -1329,23 +1352,14 @@ impl App {
             .filter(|(id, _)| pin.as_deref() == Some(id.as_str()))
             .map(|(_, mic)| *mic);
         // The topic list's rows, or its fold while the human folded it.
-        let shelf = &self.orch.topics;
-        let rows = (self.topics_shown()).map(|read| {
-            (
-                topics::rows(&read.column, shelf.quiet),
-                topics::count(&read.column),
-            )
-        });
-        let folded = self.topics_bound() && shelf.folded;
-        let top = shelf.top;
+        let (rows, top, folded) = self.topic_rows();
         let listing = match &rows {
             Some((rows, count)) => Some(topics::Listing::Listed {
                 rows,
                 count: *count,
                 top,
             }),
-            None if folded => Some(topics::Listing::Folded),
-            None => None,
+            None => folded.then_some(topics::Listing::Folded),
         };
         let cursor = self.in_panel(|app| {
             app.show();
@@ -1412,11 +1426,7 @@ impl App {
         if let Some(cursor) = cursor {
             self.layout.cursor = Some(cursor);
         }
-        // The list keeps a scroll its rows still reach.
-        if let Some(panel) = self.orch.panel.as_ref() {
-            let max = panel.column.layout.topics_max;
-            self.orch.topics.top = self.orch.topics.top.min(max);
-        }
+        self.keep_topics_scroll();
         self.layout.panel = cells;
         // The panel drew into this frame's cells, so its runs are already in
         // the frame's coordinates, and the backend wraps what the frame

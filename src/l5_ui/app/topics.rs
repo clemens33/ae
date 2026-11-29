@@ -35,6 +35,7 @@ pub(crate) struct TopicRead {
 /// and comes home on its own channel: while it is out, no other read starts.
 /// A read that ends without sending it back leaves a fresh one, so a lost
 /// thread never stops the reads.
+#[derive(Default)]
 pub(super) struct Leg {
     wanted: bool,
     /// The cache while no read is out.
@@ -43,17 +44,6 @@ pub(super) struct Leg {
     flight: Option<Receiver<Sticky>>,
     /// When the last read started.
     started: Option<Instant>,
-}
-
-impl Default for Leg {
-    fn default() -> Self {
-        Self {
-            wanted: false,
-            home: Sticky::default(),
-            flight: None,
-            started: None,
-        }
-    }
 }
 
 impl Leg {
