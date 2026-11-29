@@ -2579,10 +2579,22 @@ die "forward real tmux: $!";
         const LEFT: &str = "Joined fleet decision waits for its Enter";
         let fixture = Fixture::new("lag-joined-booked");
         let rig = &fixture.rig;
+        owe_reseat_continuation(&fixture);
+        chatlag_recovery_terminal(rig, "codex");
+        fs::write(rig.root.join("control.drop-submit"), [])
+            .expect("terminal ignores the initial Enter");
         chatlag_need(&fixture, -55, LEFT);
-        let (_watchdog, mut steps, body) =
-            chatlag_unconfirmed_continuation(&fixture, "codex", "›\u{a0}");
+        let (_watchdog, mut steps) = fixture.start_with_env("lag-joined-booked", CHATLAG_FAST_SEND);
+        let sent = chatlag_reported_attempt(rig, CHATLAG_CONTINUATION);
+        let summary = sent.summary.expect("the send row's summary");
+        assert!(
+            summary.starts_with("[unconfirmed]") && !summary.contains("[unproved]"),
+            "a proved paste whose Enter was swallowed: {summary}"
+        );
+        let body = fs::read_to_string(sent.body_file.expect("saved continuation body"))
+            .expect("read durable body from its send receipt");
         assert!(body.contains(LEFT) && body.contains(OVERVIEW_TRAILER));
+        assert!(fixture.receipt().is_empty());
         let Value::Obj(fields) = fixture.checkpoint() else {
             panic!("watchdog checkpoint object");
         };
@@ -2594,6 +2606,8 @@ die "forward real tmux: $!";
             matches!(booked, Some(Value::Num(_))),
             "the pasted overview is booked before its Enter lands: {booked:?}"
         );
+        fs::remove_file(rig.root.join("control.drop-submit"))
+            .expect("terminal will now accept Enter");
         steps.steps(3);
         assert_eq!(fixture.receipt(), body);
         assert_eq!(chatlag_enters(rig), "enter\n");
@@ -2631,7 +2645,6 @@ die "run the real send helper: $!";
 
         let fixture = Fixture::new("lag-leftover-chip");
         let rig = &fixture.rig;
-        chatlag_sweep(&fixture, Some(0));
         chatlag_recovery_terminal(rig, "codex");
         let helper = rig.tool.dir.join("send");
         fs::remove_file(&helper).expect("unlink the fixture's helper symlink first");
