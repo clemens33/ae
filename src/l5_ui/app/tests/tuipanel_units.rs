@@ -148,6 +148,94 @@ fn d_away_from_a_full_panel_folds_no_topic_column() {
     );
 }
 
+/// The row whose list cells, left of the list's rule, show `text`.
+fn list_row(frame: &ratatui_core::buffer::Buffer, text: &str) -> u16 {
+    (0..frame.area.height)
+        .find(|y| {
+            let cells: String = row_text(frame, *y).chars().take(31).collect();
+            cells.contains(text)
+        })
+        .expect("the list draws the row")
+}
+
+#[test]
+fn a_topic_column_that_stops_standing_holds_no_keys_before_the_next_frame() {
+    let (_root, mut app) = listed("tpu-foreign");
+    press(&mut app, Key::Tab);
+    assert_eq!(app.orch.topics.focus, Some(Side::List));
+    let foreign = TopicRead {
+        seat: Some("another-incarnation".to_owned()),
+        ..one_topic()
+    };
+    app.answer(Answer::Topics(Box::new(foreign)));
+    press(&mut app, Key::Enter);
+    assert!(
+        app.composing(),
+        "no column stands for a read of another seat, so Enter is the chat's"
+    );
+}
+
+#[test]
+fn folding_the_other_topic_column_leaves_the_keys_where_they_are() {
+    for (tabs, fold, kept) in [(2, b'T', Side::Detail), (1, b'D', Side::List)] {
+        let (_root, mut app) = listed("tpu-other-fold");
+        for _ in 0..tabs {
+            press(&mut app, Key::Tab);
+        }
+        assert_eq!(app.orch.topics.focus, Some(kept));
+        press(&mut app, Key::Text(vec![fold]));
+        let _ = paint(&mut app, 160, 32);
+        assert_eq!(
+            app.orch.topics.focus,
+            Some(kept),
+            "{} folds the other column",
+            char::from(fold)
+        );
+    }
+}
+
+#[test]
+fn enter_on_the_list_with_the_detail_folded_keeps_the_keys_on_the_list() {
+    let (_root, mut app) = listed("tpu-enter-folded");
+    press(&mut app, Key::Text(b"D".to_vec()));
+    press(&mut app, Key::Tab);
+    assert_eq!(app.orch.topics.focus, Some(Side::List));
+    press(&mut app, Key::Enter);
+    let _ = paint(&mut app, 160, 32);
+    assert_eq!(
+        app.orch.topics.focus,
+        Some(Side::List),
+        "a folded detail does not stand, so Enter gives it nothing"
+    );
+    assert!(!app.composing(), "Enter is the list's");
+}
+
+#[test]
+fn a_click_on_a_topic_row_selects_it_and_gives_the_list_the_keys() {
+    let (_root, mut app) = listed("tpu-click");
+    let frame = paint(&mut app, 160, 32);
+    click(&mut app, (2, list_row(&frame, "release")));
+    assert_eq!(app.orch.topics.selected.as_deref(), Some("release"));
+    assert_eq!(app.orch.topics.focus, Some(Side::List));
+}
+
+#[test]
+fn a_click_on_a_topic_row_while_writing_selects_it_and_keeps_the_keys_with_the_draft() {
+    let (_root, mut app) = listed("tpu-click-writing");
+    let frame = paint(&mut app, 160, 32);
+    press(&mut app, Key::Enter);
+    assert!(app.composing(), "Enter writes in the chat");
+    click(&mut app, (2, list_row(&frame, "release")));
+    assert_eq!(app.orch.topics.selected.as_deref(), Some("release"));
+    press(&mut app, Key::Escape);
+    assert!(!app.composing(), "Esc ends the writing");
+    press(&mut app, Key::Enter);
+    assert!(
+        app.composing(),
+        "the keys stayed with the chat, so Enter writes again"
+    );
+}
+
 #[test]
 fn a_read_or_a_fold_moves_the_chat_cells_only_when_the_list_comes_or_goes() {
     let (_root, mut app) = bound("tpu-epoch");
