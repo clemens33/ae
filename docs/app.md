@@ -250,6 +250,8 @@ Browsing:
 | `F`, click `F full` / `F side` | the open panel over the whole frame, the sidebar hidden, or side by side again ([Zoom](#zoom)) |
 | `X`, click `X zoom` / `X unzoom` | the column that holds the keys over the whole frame, the sidebar hidden, or back; text while writing ([Zoom](#zoom)) |
 | `T`, click `T hide` / `T topics` | with the orchestrator panel over the whole frame: fold the topic list left of its chat, or show it again; text while writing ([Topic list](#topic-list)) |
+| `D`, click `D hide` / `D decisions` | with the orchestrator panel over the whole frame: fold the topic detail right of its chat, or show it again; text while writing ([Topic detail](#topic-detail)) |
+| `Tab` | with the orchestrator panel over the whole frame: the panel's keys to the topic list, the detail, the chat in turn ([Topic detail](#topic-detail)) |
 | `oo`, click `pane` in the panel header | open the highlighted seat's pane: the first `o` only arms (`o again to open <seat>`), the second within 2 seconds opens that same seat. While the orchestrator panel holds the keys, `oo` and the click open the orchestrator's pane ([Orchestrator panel](#orchestrator-panel)) |
 | `m`, right-click a card | the session menu on that card ([Session menu](#session-menu)) |
 | Click a seat, or `v` on the highlighted seat | inside tmux: watch that seat's live screen in the chat column, read-only ([Peeking at an agent](#peeking-at-an-agent)); outside tmux a click works in the seat itself ([Working in a seat](#working-in-a-seat)) |
@@ -783,8 +785,8 @@ switch it off.
 With the orchestrator panel over the whole frame (`F`), and only then, a
 column of 32 cells left of its chat lists the orchestrator's topics: the
 same read the [web page](web.md) shows (`web::topics::collect`), never a
-second reader of the memo or the board. Its heading is `Topics N`; below it
-the groups Needs you, Moving and Unreadable, each topic on one row with its
+second reader of the memo or the board. Its heading is `Topics N · All`;
+below it the groups Needs you, Moving and Unreadable, each topic on one row with its
 dot (`●` `◐` `?`, `!` `>` `?` with `icons = off`), its title (the slug when it
 has none) and, right-aligned, the DECIDE items that tag it (`2 decisions`).
 Quiet and parked topics stand folded under `▸ Quiet, parked (N)` (`+` with
@@ -799,10 +801,48 @@ newest read is of that same incarnation and lists a topic; otherwise the
 panel is the one it was without it. It needs a frame of 92 columns and 20
 rows: the chat keeps 60. Smaller, the header says `topics need 92` or
 `topics need 20 rows`. A side panel, its narrow fallback, the zoomed main
-column and a closed panel draw no list, and `T` does nothing there. The read
-runs on a thread of its own, every 5 seconds and one at a time, only while
-the list is wanted: the panel full and bound, the list not folded and no
-settings overlay open. No key and no lane read waits on it.
+column and a closed panel draw no list, and `T` and `D` do nothing there. The
+read runs on a thread of its own, every 5 seconds and one at a time, only
+while a topic column is wanted: the panel full and bound, the list or the
+detail not folded and no settings overlay open. No key and no lane read
+waits on it.
+
+#### Topic detail
+
+Right of the chat, a column of 44 cells shows the selected topic, or All
+while the heading row `Topics N · All` is selected, which it is at first.
+All is headed `Decisions N` and lists every DECIDE item of the board once, in
+board order, also those that tag no topic: its id (`D4`), its question, its
+numbered options with `recommended` beside the recommended one, the topics it
+tags and `reserved` for a reserved item; with none it says `No decisions`. A
+topic shows its title, `#slug · group` and `reviewed <age>`, then its
+Decisions and its open Asks with their request ids, an unreadable
+checkpoint's raw text, its fields (State, What, Last, Next, Sources, Closed
+because) and its earlier records, the newest 20 with their session and age.
+Every control and bidirectional character draws as a blank. One body stops
+after 200 rows with `… more not shown`. The detail stands while the read lists
+a topic or the board holds a decision, so a board with no topic still shows
+All without a list.
+
+At 136 columns or wider both columns stand beside the chat, which keeps 60.
+From 92 to 135 one slot of 32 cells at the left shows one of them: the column
+that holds the keys, else the one it showed last. `D` or a click on the
+header's `D hide` folds the detail; `D` or `D decisions` shows it again. With
+both folded the read stops.
+
+`Tab` gives the panel's keys to the list, the detail and the chat in turn,
+past a column that does not stand; with none standing it does nothing. With
+the list holding them, `j`/`k`, the arrows and `PgUp`/`PgDn` move the
+selection over All and each topic row, and the detail follows at once; the
+panel stays full, nothing is sent and the chat, its draft and its scroll stay
+as they were. `Enter` gives the keys to the detail, where the same keys scroll
+it. `Esc` gives them back to the chat; a second `Esc` hides the panel as
+before. A click on a row selects it, a click in either column gives it the
+keys, and the wheel scrolls the column under it. While a draft is written,
+`Tab`, `T` and `D` are draft text, and a click in a column selects but keeps
+the keys with the draft. A refresh keeps the selected topic, also when it
+changes group; one the newest read no longer lists falls back to All. A click
+selects the topic its own frame drew under it.
 
 ### Orchestrator board
 
@@ -821,7 +861,8 @@ computed by ae itself ([Chat](chat.md#what-it-shows)).
 
 This app draws no board column, board tab, board keys or `desk` cue: its
 header names the work of the fleet ([Orchestrator panel](#orchestrator-panel)),
-and in full mode the [topic list](#topic-list) shows the DECIDE items per topic. The record, the `desk` helper and
+and in full mode the [topic list](#topic-list) counts the DECIDE items per
+topic and the [topic detail](#topic-detail) lists them. The record, the `desk` helper and
 the watchdog's notices about it are unchanged. A view saved by a core that still
 drew the column may carry its width, its hidden state and its tab. The app reads
 such a view whole, keeps every other setting and writes it back without them.

@@ -320,7 +320,10 @@ impl App {
             | draw::Hit::PanelPane
             | draw::Hit::PanelMic
             | draw::Hit::TopicsFold
-            | draw::Hit::TopicsQuiet => {
+            | draw::Hit::TopicsQuiet
+            | draw::Hit::TopicsAll
+            | draw::Hit::Topic(_)
+            | draw::Hit::DetailFold => {
                 return held;
             }
             draw::Hit::Item(_) | draw::Hit::Modal => return held,

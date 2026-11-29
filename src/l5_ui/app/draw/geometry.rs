@@ -7,7 +7,7 @@ use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::Rect;
 use ratatui_core::style::Style;
 
-use crate::app::model::{Columns, Drag, Edge, Model, Split};
+use crate::app::model::{Columns, Drag, Edge, Model, Side, Sides, Split};
 use crate::console::input::{Mouse, ROWS_MAX};
 
 use super::paint::{cells, put};
@@ -59,16 +59,56 @@ pub(super) fn topics_fit(area: Rect) -> bool {
     area.width >= TOPICS_MIN.0 && area.height >= TOPICS_MIN.1
 }
 
-/// The cells the topic list takes at the left of the panel `columns` stands
-/// in `area`: [`TOPICS_WIDTH`] while the panel asked for the whole frame,
-/// lists topics and the frame fits them, else none. Never beside a side
-/// panel, in its narrow fallback, under a zoomed main column or with no panel.
-pub(super) fn topics_width(area: Rect, columns: Columns) -> u16 {
+/// The cells the topic detail takes at the right of the full panel, its rule
+/// included.
+pub(super) const DETAIL_WIDTH: u16 = 44;
+
+/// The narrowest frame that stands the list and the detail side by side:
+/// narrower, from [`TOPICS_MIN`] on, one slot of [`TOPICS_WIDTH`] shows one
+/// of them.
+const TOPICS_BOTH: u16 = TOPICS_WIDTH + TOPICS_CHAT + DETAIL_WIDTH;
+
+/// Where the topic columns of the panel `columns` stands in `area` go: what
+/// the [`TOPICS_WIDTH`] cells at its left show, and whether the detail takes
+/// [`DETAIL_WIDTH`] cells at its right. Both only from [`TOPICS_BOTH`] on;
+/// narrower, the one slot at the left shows the side the app chose. Neither
+/// unless the panel asked for the whole frame and the frame fits
+/// [`TOPICS_MIN`]: never beside a side panel, in its narrow fallback, under a
+/// zoomed main column or with no panel.
+pub(crate) fn topics_cut(area: Rect, columns: Columns) -> (Option<Side>, bool) {
     let full = matches!(columns.panel, Some((true, _)));
-    if full && columns.topics && topics_fit(area) {
-        TOPICS_WIDTH
-    } else {
-        0
+    if !full || !topics_fit(area) {
+        return (None, false);
+    }
+    let wide = area.width >= TOPICS_BOTH;
+    match columns.topics {
+        Sides::None => (None, false),
+        Sides::List => (Some(Side::List), false),
+        Sides::Detail if wide => (None, true),
+        Sides::Both(_) if wide => (Some(Side::List), true),
+        Sides::Detail => (Some(Side::Detail), false),
+        Sides::Both(side) => (Some(side), false),
+    }
+}
+
+/// The cells the topic columns take at the left and at the right of the
+/// full panel ([`topics_cut`]).
+pub(super) fn topics_widths(area: Rect, columns: Columns) -> (u16, u16) {
+    let (slot, right) = topics_cut(area, columns);
+    (
+        if slot.is_some() { TOPICS_WIDTH } else { 0 },
+        if right { DETAIL_WIDTH } else { 0 },
+    )
+}
+
+/// The cells one row of the topic detail wraps its words to in `area`, `None`
+/// while no detail stands: its column less its rule and a blank cell each
+/// side, the slot keeping the list's blank cell before its rule.
+pub(crate) fn detail_room(area: Rect, columns: Columns) -> Option<u16> {
+    match topics_cut(area, columns) {
+        (_, true) => Some(DETAIL_WIDTH - 3),
+        (Some(Side::Detail), false) => Some(TOPICS_WIDTH - 2),
+        _ => None,
     }
 }
 
@@ -187,11 +227,14 @@ pub(crate) fn column_width(area: Rect, split: Split, columns: Columns) -> usize 
     let width = match stand(area, split, columns) {
         Stand::Side { border, end } if columns.drawing_panel => end - border - 1,
         Stand::Side { border, .. } => border - chat_start(area, split, false),
-        // The topic list takes the left of a full panel: its chat keeps the rest.
-        Stand::Full { .. } if columns.drawing_panel => panel_area(area, split, columns)
-            .map_or(0, |panel| {
-                panel.width.saturating_sub(topics_width(area, columns))
-            }),
+        // The topic columns take the left and the right of a full panel: its
+        // chat keeps the rest.
+        Stand::Full { .. } if columns.drawing_panel => {
+            panel_area(area, split, columns).map_or(0, |panel| {
+                let (left, right) = topics_widths(area, columns);
+                panel.width.saturating_sub(left + right)
+            })
+        }
         Stand::Closed | Stand::Full { .. } => {
             return draft_room(area, chat_start(area, split, columns.zoomed()));
         }

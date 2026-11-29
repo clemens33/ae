@@ -16,7 +16,7 @@ use super::{accounts_summary, stats_body};
 
 /// The browse keys the Keys tab lists, in the order it shows them: the keys
 /// and what they do.
-const BROWSE_KEYS: [(&str, &str); 23] = [
+const BROWSE_KEYS: [(&str, &str); 24] = [
     ("1-9", "select the Nth session"),
     ("j/k Up/Down", "previous / next session"),
     ("!", "next session needing you"),
@@ -25,7 +25,8 @@ const BROWSE_KEYS: [(&str, &str); 23] = [
         "O F X",
         "orchestrator panel; F, X: zoom or unzoom; click pane",
     ),
-    ("T", "full panel: fold or show the topic list"),
+    ("T D", "full panel: fold or show the topic list, detail"),
+    ("Tab", "full panel: keys to the chat, topics, detail"),
     ("m", "session menu; right-click a card too"),
     ("s", "start / stop the selected session"),
     ("z", "show / hide stopped sessions"),

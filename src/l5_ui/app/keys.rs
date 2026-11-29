@@ -298,6 +298,13 @@ pub(super) fn browse(app: &mut App, key: &Key, origin: Instant) -> Option<bool> 
         }
         return Some(redraw);
     }
+    // A full panel's topic columns take `Tab`, and a column that holds the
+    // keys its own.
+    if !app.orch.active
+        && let Some(redraw) = app.column_key(key)
+    {
+        return Some(redraw);
+    }
     // With the panel holding the keys, Esc hides it, the arrows step the
     // list (a full panel turns side first), and the rest is the panel's chat.
     let mut turned = false;
@@ -392,10 +399,15 @@ pub(super) fn browse_byte(app: &mut App, byte: u8, origin: Instant) -> Option<bo
             b'F' => return Some(app.flip_panel() || disarmed),
             b'X' => return Some(app.flip_zoom() || disarmed),
             b'!' => return Some(app.next_need() || disarmed),
-            // The topic list's fold, only where the list stands: anywhere else
-            // `T` does what it did before the list.
+            // The topic columns' folds, only where they would stand: anywhere
+            // else `T` and `D` do what they did before the columns.
             b'T' if app.topics_bound() => return Some(app.fold_topics() || disarmed),
+            b'D' if app.topics_bound() => return Some(app.fold_detail() || disarmed),
             _ => {}
+        }
+        // `j` and `k` are the cursor of a topic column that holds the keys.
+        if let Some(redraw) = app.column_byte(byte) {
+            return Some(redraw || disarmed);
         }
         if app.panel_focused() {
             match app.panel_byte(byte) {

@@ -60,6 +60,14 @@ pub(crate) enum Hit {
     TopicsFold,
     /// The topic list's `Quiet, parked` row: opens or closes that fold.
     TopicsQuiet,
+    /// The topic list's heading row: selects All.
+    TopicsAll,
+    /// A topic's row in the list, with the slug the frame drew there: selects
+    /// that topic.
+    Topic(String),
+    /// The full panel header's detail control: folds the topic detail or
+    /// shows it.
+    DetailFold,
 }
 
 /// A border as drawn: its edge, where it stands, its own cells and the cells
@@ -162,6 +170,15 @@ pub(crate) struct Layout {
     pub(crate) topics: Option<Rect>,
     /// The furthest first body row the topic list could draw.
     pub(crate) topics_max: usize,
+    /// The body rows the topic list drew: one page of its cursor.
+    pub(crate) topics_page: usize,
+    /// The cells the full panel's topic detail drew, `None` while it drew
+    /// none: a press or a wheel there is the detail's.
+    pub(crate) detail: Option<Rect>,
+    /// The furthest first row the topic detail could draw.
+    pub(crate) detail_max: usize,
+    /// The rows the topic detail drew.
+    pub(crate) detail_page: usize,
 }
 
 impl Layout {

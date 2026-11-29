@@ -249,15 +249,22 @@ fn panel_head(
     put(buf, from, 0, label, width, ctx.paint.fg(|p| p.title));
     layout.record(buf, Rect::new(from, 0, width, 1), Hit::PanelMode);
     let mut stop = from.saturating_sub(2);
-    let (topics, note) = topics_head(ctx, buf.area, &stand);
-    if let Some(topics) = topics {
-        let need = cells(topics.chars().count());
-        if stop >= left + need {
-            let at = stop - need;
-            put(buf, at, 0, topics, need, ctx.paint.fg(|p| p.title));
-            layout.record(buf, Rect::new(at, 0, need, 1), Hit::TopicsFold);
-            stop = at.saturating_sub(2);
+    let (controls, note) = topics_head(ctx, buf.area, &stand);
+    for (label, hit, focused) in controls {
+        let need = cells(label.chars().count());
+        if stop < left + need {
+            break;
         }
+        let at = stop - need;
+        // The control of the column that holds the panel's keys says so.
+        let ink = if focused {
+            ctx.paint.selected()
+        } else {
+            ctx.paint.fg(|p| p.title)
+        };
+        put(buf, at, 0, label, need, ink);
+        layout.record(buf, Rect::new(at, 0, need, 1), hit);
+        stop = at.saturating_sub(2);
     }
     // A panel bound to a running seat offers its pane; a status column draws
     // no session and so no target.
@@ -293,29 +300,52 @@ fn panel_head(
     stop.max(left)
 }
 
-/// The full panel header's topic control and its note: `T hide` while the
-/// list stands left of the chat, `T topics` while the human folded it, and
-/// while the frame is too small for a list that has rows no control but the
-/// note of what it needs. Nothing beside a side panel, in its narrow
-/// fallback, or while no list is offered: the header is then the one it was.
-fn topics_head(
-    ctx: &Ctx<'_, '_>,
-    area: Rect,
-    stand: &Stand,
-) -> (Option<&'static str>, Option<String>) {
-    use crate::app::topics::Listing;
-    if *stand != (Stand::Full { note: None }) {
-        return (None, None);
-    }
-    match ctx.wait.topics {
-        None => (None, None),
-        Some(Listing::Folded) => (Some("T topics"), None),
-        Some(Listing::Listed { .. }) if topics_fit(area) => (Some("T hide"), None),
-        Some(Listing::Listed { .. }) if area.width < TOPICS_MIN.0 => {
-            (None, Some(format!("topics need {}", TOPICS_MIN.0)))
+/// One control of the full panel header: its label, its target, and whether
+/// its column holds the panel's keys.
+type Control = (&'static str, Hit, bool);
+
+/// The full panel header's topic controls, the list's first, and their note:
+/// `T hide` while the list stands, `T topics` while the human folded it, and
+/// `D hide` / `D decisions` the same for the detail. While the frame is too
+/// small for a column that has rows, no control of it but the note of what
+/// the columns need. Nothing beside a side panel, in its narrow fallback, or
+/// while no column is offered: the header is then the one it was.
+fn topics_head(ctx: &Ctx<'_, '_>, area: Rect, stand: &Stand) -> (Vec<Control>, Option<String>) {
+    use crate::app::model::Side;
+    use crate::app::topics::{Detailing, Listing};
+    let Some(topics) = ctx
+        .wait
+        .topics
+        .filter(|_| *stand == (Stand::Full { note: None }))
+    else {
+        return (Vec::new(), None);
+    };
+    let (fit, focus) = (topics_fit(area), topics.focus);
+    let (mut controls, mut short) = (Vec::new(), false);
+    match topics.list {
+        Some(Listing::Folded) => controls.push(("T topics", Hit::TopicsFold, false)),
+        Some(Listing::Listed { .. }) if fit => {
+            controls.push(("T hide", Hit::TopicsFold, focus == Some(Side::List)));
         }
-        Some(Listing::Listed { .. }) => (None, Some(format!("topics need {} rows", TOPICS_MIN.1))),
+        Some(Listing::Listed { .. }) => short = true,
+        None => {}
     }
+    match topics.detail {
+        Some(Detailing::Folded) => controls.push(("D decisions", Hit::DetailFold, false)),
+        Some(Detailing::Shown { .. }) if fit => {
+            controls.push(("D hide", Hit::DetailFold, focus == Some(Side::Detail)));
+        }
+        Some(Detailing::Shown { .. }) => short = true,
+        None => {}
+    }
+    let note = short.then(|| {
+        if area.width < TOPICS_MIN.0 {
+            format!("topics need {}", TOPICS_MIN.0)
+        } else {
+            format!("topics need {} rows", TOPICS_MIN.1)
+        }
+    });
+    (controls, note)
 }
 
 /// The fewest cells the header's reason or work segment, or a directory beside

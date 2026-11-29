@@ -69,10 +69,11 @@ src/l5_ui/app/            — `ae app`; src/l5_ui/app.rs is the coordinator (the
                       tty.rs the terminal door (rustix termios); settings.rs the
                       settings-overlay bodies, read by the loader through `config`;
                       upgrade.rs the follow-the-link restart verdicts;
-                      panel.rs the orchestrator panel, topics.rs the topic list of its
-                      full mode (rows from `web::topics::collect`, the run's fold, and the
-                      clock of the one read in flight on its own thread; its cells are
-                      draw/topics.rs), viewer.rs the peek panel
+                      panel.rs the orchestrator panel, topics.rs the topic list and detail of
+                      its full mode (rows from `web::topics::collect`, the run's folds,
+                      selection and column focus, the bounded detail rows and their cache,
+                      and the clock of the one read in flight on its own thread; their
+                      cells are draw/topics.rs), viewer.rs the peek panel
                       and the file reader, settings_flow.rs the settings overlay's
                       opening, reads and keys (each with its `App` members),
                       run.rs the run loop and its terminal handoffs, frame.rs the

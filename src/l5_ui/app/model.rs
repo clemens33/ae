@@ -313,10 +313,6 @@ impl Chat {
 /// How the orchestrator panel stands in the frame, written by the App before
 /// each draw: the button's ink, and the open panel's mode and focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "independent facts of one frame's columns, no flag pair names a mode"
-)]
 pub(crate) struct Columns {
     /// The button wears the needs-you mark.
     pub(crate) needy: bool,
@@ -327,9 +323,28 @@ pub(crate) struct Columns {
     pub(crate) drawing_panel: bool,
     /// The main column's own zoom ([`Model::zoom`]).
     pub(crate) zoom: bool,
-    /// The full panel lists topics left of its chat: a read of the bound
-    /// incarnation holds one, and the human has not folded the list.
-    pub(crate) topics: bool,
+    /// The topic columns the full panel stands beside its chat.
+    pub(crate) topics: Sides,
+}
+
+/// One topic column of the full panel: the list of topics or the detail of
+/// the selected one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Side {
+    #[default]
+    List,
+    Detail,
+}
+
+/// The topic columns the full panel stands: neither, one, or both, the side
+/// in `Both` being the one a frame too narrow for both shows in its one slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Sides {
+    #[default]
+    None,
+    List,
+    Detail,
+    Both(Side),
 }
 
 /// The surface that fills the frame ([`Columns::surface`]).

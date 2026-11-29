@@ -35,12 +35,15 @@ mod stats_body;
 mod tool_body;
 
 use chat::chat_column;
-use geometry::{MIN, SIDEBAR_MIN, Stand, dragged, rule_line, sidebar_width, stand, topics_width};
+use geometry::{
+    MIN, SIDEBAR_MIN, Stand, dragged, rule_line, sidebar_width, stand, topics_cut, topics_widths,
+};
 use overlay::{keys_row, overlay_open};
 use sidebar::sidebar;
 
 pub(crate) use geometry::{
-    column_width, composer_pane, dragged_to, floor_met, panel_area, panel_full, stepped,
+    column_width, composer_pane, detail_room, dragged_to, floor_met, panel_area, panel_full,
+    stepped,
 };
 pub(super) use layout::FileHit;
 pub(crate) use layout::{Hit, Layout};
@@ -167,9 +170,9 @@ pub(crate) struct Wait<'a> {
     /// The panel header's mic, as the last voice read of the bound seat saw
     /// it; with none, no read has answered and no mic is drawn.
     pub(crate) mic: Option<Mic>,
-    /// The full panel's topic list; with none, the panel draws no list and
-    /// its header no control of one.
-    pub(crate) topics: Option<super::topics::Listing<'a>>,
+    /// The full panel's topic columns; with none, the panel draws no list or
+    /// detail and its header no control of them.
+    pub(crate) topics: Option<super::topics::TopicFrame<'a>>,
 }
 
 /// What the panel header's mic says about the orchestrator seat's dictation,
@@ -349,24 +352,23 @@ pub(crate) fn draw_panel(screen: &Screen<'_>, wait: Wait<'_>, buf: &mut Buffer) 
     }
     layout.panel = Some(panel);
     buf.set_style(panel, ctx.paint.ground(|p| p.ink));
-    let left = if let Stand::Side { .. } = stand {
+    let (left, right) = if let Stand::Side { .. } = stand {
         let border = ctx.paint.rule(dragged(screen.model, Edge::Panel));
         rule_line(buf, from, 0..height, border);
-        from + 1
+        (from + 1, width)
     } else {
-        // A full panel that lists topics draws them left of its chat.
-        let list = topics_width(area, columns);
-        if let Some(super::topics::Listing::Listed { rows, count, top }) = wait.topics
-            && list > 0
-        {
-            let list_cells = Rect::new(from, 0, list, height);
-            topics::topic_list(&ctx, buf, list_cells, (rows, count, top), &mut layout);
+        // A full panel that offers topics draws its list or the slot left of
+        // its chat and the detail right of it.
+        let (list, detail) = topics_widths(area, columns);
+        if let Some(topics) = wait.topics {
+            let cut = topics_cut(area, columns);
+            topics::topic_columns(&ctx, buf, panel, cut, topics, &mut layout);
         }
-        from + list
+        (from + list, width - detail)
     };
-    layout.chat = Rect::new(left, 0, width - left, height);
+    layout.chat = Rect::new(left, 0, right - left, height);
     layout.seats_session = ctx.screen.selected.map(|entry| entry.name.clone());
-    chat_column(&ctx, buf, left + 2..width - 2, &mut layout);
+    chat_column(&ctx, buf, left + 2..right - 2, &mut layout);
     layout
 }
 
