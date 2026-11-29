@@ -151,6 +151,9 @@ sub spin {
     $row =~ s/\@/$cell/;
     print "\e[1;1H$row\e[K";
 }
+open(my $pidfile, '>', "__PID__") or die;
+print $pidfile $$;
+close($pidfile);
 mark("__RECEIVED__");
 draw_composed() unless draw_fixture("__START_FRAME__");
 spin();
@@ -158,6 +161,7 @@ mark("__COMPOSED__");
 my $switched = 0;
 while (1) {
     if (-e "__EXIT__") {
+        select(undef, undef, undef, 0.5) if -e "__LINGER__";
         exit 0;
     }
     spin();
@@ -188,6 +192,10 @@ struct OcControl {
     switched: PathBuf,
     switch: PathBuf,
     exit: PathBuf,
+    /// The fake's own pid, written before it draws.
+    pid: PathBuf,
+    /// Present: the fake leaves half a second after it sees [`Self::exit`].
+    linger: PathBuf,
     received: PathBuf,
 }
 
@@ -480,6 +488,8 @@ impl Rig {
             switched: self.scratch.join("oc-switched"),
             switch: self.scratch.join("oc-switch"),
             exit: self.scratch.join("oc-exit"),
+            pid: self.scratch.join("oc-pid"),
+            linger: self.scratch.join("oc-linger"),
             received: self.scratch.join("oc-received"),
         };
         let bin = self.scratch.join("opencode");
@@ -494,6 +504,8 @@ impl Rig {
             .replace("__SWITCHED__", &control.switched.display().to_string())
             .replace("__SWITCH__", &control.switch.display().to_string())
             .replace("__EXIT__", &control.exit.display().to_string())
+            .replace("__PID__", &control.pid.display().to_string())
+            .replace("__LINGER__", &control.linger.display().to_string())
             .replace("__RECEIVED__", &control.received.display().to_string());
         assert!(std::fs::write(&bin, body).is_ok(), "the fake opencode");
         assert!(
@@ -768,6 +780,35 @@ fn wait_for_agent_gone(rig: &Rig, slot: &str, binary: &str) -> String {
         std::thread::sleep(Duration::from_millis(25));
     }
     panic!("the {slot} pane's agent never went away");
+}
+
+/// Wait, bounded, until the opencode fake's OWN process has left the process
+/// table: its recorded pid, not its name. The fake is a shebang script, which
+/// `ps` names by its interpreter on macOS (`/usr/bin/perl`), so a walk for
+/// "opencode" finds nothing there and [`wait_for_agent_gone`] would return at
+/// once. Returns the pane id.
+fn wait_for_fake_gone(rig: &Rig, slot: &str, control: &OcControl) -> String {
+    let Some(pid) = std::fs::read_to_string(&control.pid)
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok())
+    else {
+        panic!("the fake recorded no pid at {}", control.pid.display());
+    };
+    for _ in 0..240 {
+        let pane = rig
+            .panes()
+            .into_iter()
+            .find(|(_, pane_slot, _)| pane_slot == slot)
+            .map(|(pane, _, _)| pane)
+            .unwrap_or_default();
+        if !pane.is_empty()
+            && ae::procs::snapshot().is_some_and(|table| table.iter().all(|row| row.pid != pid))
+        {
+            return pane;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    panic!("the {slot} pane's fake never exited");
 }
 
 /// The whole operation, end to end: seat, window, stamps, manifest, launch
@@ -1812,7 +1853,7 @@ fn a_dead_agent_with_a_stale_composer_cannot_take_the_brief() {
         // the agent dies with the delivery past both.
         rig.wait_for_stored_brief("spawned.0");
         assert!(std::fs::write(&control.exit, "").is_ok(), "the exit");
-        let pane = wait_for_agent_gone(&rig, "spawned.0", "opencode");
+        let pane = wait_for_fake_gone(&rig, "spawned.0", &control);
         let screen = rig.tmux(&["capture-pane", "-p", "-t", &pane]).1;
         assert!(
             screen.contains("Ask anything…"),
@@ -1845,6 +1886,51 @@ fn a_dead_agent_with_a_stale_composer_cannot_take_the_brief() {
         !canary.exists(),
         "the brief must never reach the shell: the canary would mean EXECUTION"
     );
+}
+
+/// The same trap when the agent exits LATE: it sees the exit request and lives
+/// half a second longer. The wait before the lock opens must outlast that, or
+/// the delivery probes a live agent and the brief is typed into the shell that
+/// takes the pane a moment later (#357).
+#[test]
+fn a_lingering_agent_exit_still_refuses_the_brief() {
+    let present = tmux_present(&super::cli::OwnedScratch::root("sp", "probe-oclinger"));
+    if !present {
+        return;
+    }
+    let rig = Rig::new("oclinger");
+    let control = rig.enable_opencode_profile();
+    assert!(
+        std::fs::write(&control.linger, "").is_ok(),
+        "the fake lingers on exit"
+    );
+    let canary = rig.scratch.join("canary");
+    let task = format!("/usr/bin/touch {}", canary.display());
+    let mut locks = rig.hold_delivery_locks();
+
+    let (code, stdout, stderr) = std::thread::scope(|scope| {
+        let spawned = scope.spawn(|| {
+            rig.run(
+                ae::cli::SPAWN,
+                &["oclinger", "--using", "ocfake", "--", &task],
+            )
+        });
+        wait_for_path(&control.composed, "the composed frame");
+        rig.wait_for_stored_brief("spawned.0");
+        assert!(std::fs::write(&control.exit, "").is_ok(), "the exit");
+        let pane = wait_for_fake_gone(&rig, "spawned.0", &control);
+        let screen = rig.tmux(&["capture-pane", "-p", "-t", &pane]).1;
+        assert!(screen.contains("Ask anything…"), "stale composer: {screen}");
+        locks.clear();
+        spawned.join().expect("the spawn thread")
+    });
+
+    assert_eq!(code, Some(1), "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        stderr.contains("the pane is a shell, not a running agent"),
+        "{stderr}"
+    );
+    assert!(!canary.exists(), "the shell must never execute the brief");
 }
 
 #[test]
@@ -1931,7 +2017,7 @@ fn an_unreadable_meta_with_a_stale_composer_cannot_take_the_brief() {
         // The agent dies AND the seat's recorded binary goes away: the pane is
         // a shell ae cannot attribute, with the composer still drawn.
         assert!(std::fs::write(&control.exit, "").is_ok(), "the exit");
-        let pane = wait_for_agent_gone(&rig, "spawned.0", "opencode");
+        let pane = wait_for_fake_gone(&rig, "spawned.0", &control);
         let screen = rig.tmux(&["capture-pane", "-p", "-t", &pane]).1;
         assert!(screen.contains("Ask anything…"), "stale composer: {screen}");
         let meta = std::fs::read_to_string(rig.dir.join("meta")).unwrap_or_default();
