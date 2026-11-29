@@ -59,6 +59,7 @@ mod orchhead_spec;
 mod orchpane_spec;
 mod panelgrip_spec;
 mod s2_exec_spec;
+mod tuipanel_spec;
 
 pub(in crate::l5_ui::app) const ID: &str = "0199c0de-1234-4890-abcd-ef0123456789";
 
