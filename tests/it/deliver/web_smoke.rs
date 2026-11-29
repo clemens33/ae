@@ -580,6 +580,7 @@ fn live_web_smoke() {
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }
     failure = failure.or_else(|| web_p7_browser_spec::check_p7(&mut tab, out.as_deref()));
+    failure = failure.or_else(|| web_pa_browser_spec::check_pa(&mut tab, out.as_deref()));
     if failure.is_none() {
         let ran = web_p2_browser_spec::check_p2(&mut tab, out.as_deref());
         failure = later_stage(&mut tab, out.as_deref(), ran);
@@ -1480,3 +1481,6 @@ mod web_p5_links_spec;
 
 #[path = "web_p7_browser_spec.rs"]
 mod web_p7_browser_spec;
+
+#[path = "web_pa_browser_spec.rs"]
+mod web_pa_browser_spec;
