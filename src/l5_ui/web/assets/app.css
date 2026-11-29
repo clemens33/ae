@@ -24,6 +24,8 @@ body {
   border-bottom: 1px solid var(--need); flex: none;
 }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+/* Thin scroll bars without a track. The composer has the stream's, so their gutters stay equal. */
+.side, .stream, .panel, .composer, textarea { scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
 /* Three columns: the topic list and the card panel share one width, so the chat sits in the
    middle and takes the rest of the window. */
 main {
@@ -52,7 +54,7 @@ main {
 .side ul { list-style: none; margin: 0; padding: 0; }
 .tab {
   display: grid; grid-template-columns: 9px minmax(0, 1fr) auto; align-content: center; align-items: start;
-  gap: 2px 8px; width: 100%; padding: 6px 8px 6px 6px; text-align: left;
+  gap: 2px 8px; width: 100%; padding: 6px 8px 6px 6px; text-align: left; background: var(--bg);
   border-left: 3px solid transparent; border-radius: 6px;
 }
 .tab:hover { background: var(--soft); }
@@ -68,10 +70,14 @@ main {
   grid-column: 3; grid-row: 1; min-width: 18px; padding: 0 5px; border-radius: 9px; text-align: center;
   font-size: .78em; line-height: 18px; background: var(--accent); color: var(--panel);
 }
+/* The decision count sits on the title's first line, under the unread number when both show.
+   It has the row's own colour behind it, and ink where the row is lit, so it keeps 4.5:1. */
 .tab .dc {
-  grid-column: 2 / 4; justify-self: start; padding: 0 6px; border-left: 3px solid var(--need);
-  background: var(--need-soft); color: var(--ink); font-size: .82em; line-height: 18px;
+  grid-column: 3; grid-row: 1; justify-self: end; background: inherit; color: var(--need);
+  font-size: .82em; line-height: 20px; white-space: nowrap;
 }
+.tab .n + .dc { grid-row: 2; }
+.tab:is(:hover, [aria-current="true"]) .dc { color: var(--ink); }
 .sg {
   display: flex; gap: 6px; width: 100%; margin: 12px 0 2px; padding: 0 8px; text-align: left;
   font-size: .78em; font-weight: normal; letter-spacing: .09em; text-transform: uppercase; color: var(--mute);
@@ -111,7 +117,7 @@ main {
 input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .allp > input {
   font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px;
-  padding: 5px 8px; width: 100%; margin: 2px 0 6px;
+  padding: 5px 8px; width: calc(100% - 16px); margin: 2px 8px 6px;
 }
 .wait, .note { font-size: .86em; margin: 4px 8px 6px; padding-left: 9px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .wait { border-left: 3px solid var(--need); }
@@ -179,9 +185,12 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .composer .tag-chip button:disabled { opacity: .45; cursor: default; }
 .composer .send {
   flex: none; min-height: 36px; padding: 6px 16px; border-radius: calc(var(--r) - 3px);
-  background: var(--accent); color: var(--panel); font-weight: 600;
+  background: var(--accent); color: var(--panel); font-weight: 600; border: 1px solid var(--accent);
 }
-.composer .send:disabled { opacity: .45; cursor: default; }
+/* A disabled Send, Ask or Answer has no fill: a line border and muted text, still 4.5:1. */
+.composer .send:disabled, .dq-go:disabled {
+  background: transparent; border-color: var(--line); color: var(--mute); cursor: default;
+}
 .receipt {
   margin-top: 0; margin-bottom: 8px; padding-left: 9px; font-size: .88em;
   border-left: 3px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere;
@@ -253,12 +262,12 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   background: var(--panel); font-weight: 600; flex: none;
 }
 .dq-go { background: var(--accent); border-color: var(--accent); color: var(--panel); }
-.dq-go:disabled { opacity: .45; cursor: default; }
 .dq-btn { margin-top: 6px; color: var(--accent); }
 .dq-btn:disabled { color: var(--mute); cursor: default; }
 .dq .receipt { margin: 6px 0 0; }
 .dq-hint { margin: 4px 0 0; font-size: .86em; color: var(--mute); overflow-wrap: anywhere; }
 .dq-preview { margin: 4px 0 0; font-size: .86em; color: var(--mute); overflow-wrap: anywhere; min-height: 1.45em; }
+.dq-preview:empty { display: none; }
 .dq-asked { margin: 6px 0 0; padding-left: 9px; font-size: .88em; color: var(--accent); border-left: 3px solid var(--accent); overflow-wrap: anywhere; }
 .fld ul.dqs { padding-left: 0; list-style: none; }
 /* A decision's numbered options: each is one button, and one click sends it. */
@@ -286,7 +295,8 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
    moves to its own row when the row is too narrow, and the key hint sits inside the bar's
    bottom edge. A slug longer than about 24 characters is cut. A short chat sits at the bottom,
    next to the composer. Your own turn is a box at the right edge with its label over it, and a
-   line of text is at most 798 px long, about 124 characters, however wide the bubble is. */
+   line of text is at most 798 px long, about 124 characters, however wide the bubble is.
+   A tagged decision's topic links in All are one compact line. */
 @media (min-width: 760px) {
   .stream { scrollbar-gutter: stable both-edges; }
   .inner { min-height: 100%; display: flex; flex-direction: column; justify-content: flex-end; }
@@ -302,6 +312,7 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   .composer .tag-chip button { align-self: stretch; min-width: 28px; min-height: 0; font-size: 1.2em; }
   .composer .send { align-self: flex-end; margin-left: auto; }
   .composer .keys { position: relative; margin: -21px 6px 5px; line-height: 16px; }
+  .dlinks .link { min-height: 24px; }
 }
 @media (max-width: 1099px) {
   main { --side: 240px; }

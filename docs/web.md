@@ -127,7 +127,9 @@ Inside a group the topic with the newest activity comes first: the later of its 
 newest chat turn that tags it. The last group starts folded. Its heading opens or folds it, and a
 reload folds it again; while folded, it still shows the selected topic. A row shows the state dot,
 the title in at most two lines (the row's tooltip has the whole title, the slug, the state and the
-counts), the unread number and the number of open DECIDE items that tag the topic. Opening the
+counts), the unread number and the number of open DECIDE items that tag the topic ("1 decision").
+The count is at the right of the title's first line, under the unread number when the row shows
+both. It is in the need colour, and in the text colour on a selected or hovered row. Opening the
 last group scrolls it into view when it is cut off: whole when it fits, else its heading at the top.
 
 Selecting a row shows the topic's chat, tags the draft and shows its card on the right. A topic in
@@ -171,12 +173,13 @@ last group when its button has focus.
   select scrolls into view, and stays in view when rows move around it. When you scroll away from
   it, the panel does not pull you back. With many topics, **All topics** and its search reach
   every one.
-- **All** shows the whole chat. Its panel holds the new-topic line first, then the Revisit line,
-  every DECIDE item under **Decisions**, **All topics** with a search over slug and title, and the
-  desk's gaps. **All topics** lists every topic: the side panel's topics in its order (its groups,
-  the folded one too, each newest activity first) and also each closed topic that the panel leaves
-  out. A decision that tags no topic is answered there; a tagged one is listed with a link
-  to each tag's topic.
+- **All** shows the whole chat. Its panel holds the new-topic line first, then every DECIDE item
+  under **Decisions**, then the Revisit line, **All topics** with a search over slug and title, and
+  the desk's gaps. The new-topic line never moves; a decision that arrives moves the Revisit line
+  down. **All topics** lists every topic: the side panel's topics in its order (its groups, the
+  folded one too, each newest activity first) and also each closed topic that the panel leaves
+  out. A decision that tags no topic is answered there. A tagged one shows its question when it
+  offers options, else its text without the trailing tags, and a link to each tag's topic.
 - A selected topic shows the chat turns tagged with it, and the right panel its card with the
   decisions that wait on it. A turn is tagged with each `#<slug>` of a desk topic in the first 512
   bytes of its text, read as the board reads tags; a tag cut off by that limit does not count.

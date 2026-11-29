@@ -677,11 +677,28 @@ function SidePanel({ lists, unread, active, select }) {
   </nav>`;
 }
 
-// The All row's panel. The new-topic line comes first, above every list that
-// grows on its own, so no control moves under the pointer. Every decision is
-// listed; one that tags no topic is answered here, a tagged one on its topic's card.
-// All topics lists every topic in the side panel's order (`lists`): its groups,
-// the hidden and the folded one too, each newest activity first.
+// A tagged decision's text as All shows it: without its trailing words that are
+// one of its tags, or `#reserved` on a reserved one, because its links and its
+// "reserved" mark say them. A text that is only such words stays whole.
+function decisionLine(row) {
+  // Words at even places, the white space between them at odd ones.
+  const words = row.text.trimEnd().split(/(\s+)/);
+  const said = (word) =>
+    word.startsWith("#") && (row.tags.includes(word.slice(1)) || (row.reserved && word === "#reserved"));
+  let end = words.length;
+  while (end > 0 && said(words[end - 1])) {
+    end -= 2;
+  }
+  const kept = end > 0 ? words.slice(0, end).join("") : "";
+  return kept.trim() ? kept : row.text;
+}
+
+// The All row's panel. The new-topic line comes first, so it never moves. Then
+// what waits for the owner: every decision, one that tags no topic answered here,
+// a tagged one by its question with a link to its topic's card. A decision that
+// arrives moves the Revisit line under it down. All topics lists every topic in
+// the side panel's order (`lists`): its groups, the hidden and the folded one too,
+// each newest activity first.
 function AllPanel({ desk, lists, open, revisit, lines, route }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
@@ -700,15 +717,11 @@ function AllPanel({ desk, lists, open, revisit, lines, route }) {
   const left = skipped.claimed + skipped.unproven + skipped.invalid;
   return html`<aside class="panel allp" data-panel="all" aria-label="All topics">
     <${NewTopic} lines=${lines} route=${route} desk=${desk} />
-    ${revisit.entry
-      ? html`<${Revisit} entry=${revisit.entry} count=${revisit.count} next=${revisit.next} open=${open} walk=${revisit.walk} />`
-      : null}
     ${desk.decide.length
       ? html`<section class="decisions" data-section="decisions">
           <div class="grp need"><span>Decisions</span><span>${desk.decide.length}</span></div>
           ${untagged.length
             ? html`<div data-section="untagged">
-                <div class="grp"><span>Decisions without a topic</span></div>
                 ${untagged.map(
                   (row) => html`<${DecisionAnswer}
                     key=${row.item}
@@ -725,7 +738,7 @@ function AllPanel({ desk, lists, open, revisit, lines, route }) {
             : null}
           ${tagged.map(
             (row) => html`<div class="dline" key=${row.item} data-item=${row.item}>
-              <p class="dq-text"><span class="mute sm">${row.item}</span> ${row.text}</p>
+              <p class="dq-text"><span class="mute sm">${row.item}</span> ${row.choices ? row.choices.question : decisionLine(row)}</p>
               <p class="dlinks">
                 ${row.reserved ? html`<span class="mute sm">reserved</span>` : null}
                 ${row.tags.map(
@@ -742,6 +755,9 @@ function AllPanel({ desk, lists, open, revisit, lines, route }) {
             </div>`,
           )}
         </section>`
+      : null}
+    ${revisit.entry
+      ? html`<${Revisit} entry=${revisit.entry} count=${revisit.count} next=${revisit.next} open=${open} walk=${revisit.walk} />`
       : null}
     <div class="grp"><span>All topics</span><span>${all.length}</span></div>
     <input
