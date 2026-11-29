@@ -9,6 +9,9 @@
     reason = "acceptance owns private state roots and terminal buffers"
 )]
 
+#[path = "tuipanel_detail_spec.rs"]
+mod detail;
+
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
@@ -223,6 +226,7 @@ fn full_gives_the_list_exactly_thirty_two_cells_and_keeps_the_chat() {
     let unread = rig.frame(WIDTH, HEIGHT);
     no_list(&unread);
     let uncut = rig.chat_width();
+    bytes(&mut rig.app, b"D");
     rig.read_topics();
     let open = rig.frame(WIDTH, HEIGHT);
     assert_eq!(cell(&open, "Topics 1"), (0, 0));
@@ -256,6 +260,7 @@ fn the_chat_header_shortens_the_fleet_segment_by_whole_steps() {
         .filter(|&width| row_text(&rig.frame(width, HEIGHT), 0).contains(steps[0]))
         .collect();
     assert!(!baseline.is_empty(), "control: the whole segment fits");
+    bytes(&mut rig.app, b"D");
     rig.memo(&[("release", "Release controls", "moving")]);
     rig.read_topics();
     let wide = rig.frame(200, HEIGHT);
@@ -861,6 +866,7 @@ fn a_held_read_leaves_keys_and_lane_reads_live_and_runs_single_flight_only_when_
             release: Mutex::new(Some(released)),
         }),
     ));
+    bytes(&mut rig.app, b"D");
     rig.start(rig.live_reader().with_topics_read(held_topics));
     let still_loading = rig.frame(WIDTH, HEIGHT);
     let first_at = entries
