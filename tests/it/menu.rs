@@ -8349,7 +8349,8 @@ fn the_uuid_outcome_reports_the_final_state_not_a_cause() {
     );
 }
 
-/// Draw one dialog for a direct client; return its terminal bytes.
+/// Draw one dialog for a direct client; return its terminal bytes, with the
+/// scratch path masked so no assertion can match the fixture's own path.
 fn dialog_text(
     tag: &str,
     view: &str,
@@ -8384,7 +8385,10 @@ fn dialog_text(
         .unwrap_or_else(|_| panic!("{tag} drew no {title} dialog"));
     let _ = child.kill();
     let _ = child.wait();
-    String::from_utf8_lossy(&raw).into_owned()
+    // util-linux `script` echoes its COMMAND, socket path included, into the
+    // record, and the scratch name encodes the start time (`WgAT9…` is
+    // 2026-11-29 09h), so a short negative literal could match it (#356).
+    String::from_utf8_lossy(&raw).replace(&scratch.display().to_string(), "<scratch>")
 }
 
 /// `show --activity` draws human records plus Close; a tick never renders.
