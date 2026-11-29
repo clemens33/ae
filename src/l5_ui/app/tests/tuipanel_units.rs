@@ -1,6 +1,7 @@
 //! The full panel's topic columns past the frozen acceptance: when the
 //! chat's cells move under a selection, a frame too small for a topic column
-//! never gives it the keys, and a press on the chat takes them back.
+//! never gives it the keys, a press on the chat takes them back, and `D`
+//! away from a full panel folds nothing.
 
 #![allow(
     clippy::expect_used,
@@ -124,6 +125,26 @@ fn a_press_on_the_chat_takes_the_keys_back_from_a_topic_column() {
         app.orch.topics.slot,
         Side::Detail,
         "the slot keeps its side"
+    );
+}
+
+#[test]
+fn d_away_from_a_full_panel_folds_no_topic_column() {
+    let (_root, mut app) = listed("tpu-d-side");
+    press(&mut app, Key::Text(b"F".to_vec()));
+    let _ = paint(&mut app, 160, 32);
+    assert!(!app.topics_bound(), "F stands the panel at the side");
+    press(&mut app, Key::Text(b"D".to_vec()));
+    assert!(!app.orch.topics.folded.detail, "D on a side panel");
+    press(&mut app, Key::Text(b"F".to_vec()));
+    let _ = paint(&mut app, 160, 32);
+    assert!(
+        app.topics_bound(),
+        "F stands the panel over the whole frame"
+    );
+    assert!(
+        app.stands(Side::Detail),
+        "the detail stands as it did before the side panel"
     );
 }
 
