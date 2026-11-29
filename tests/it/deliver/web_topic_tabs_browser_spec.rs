@@ -347,7 +347,7 @@ fn recommended(tab: &mut Tab, rig: &Rig) -> Checked {
     const CHECK: &str = "t1-recommended-flow";
     const PICK: &str = "t1-pick-recommended";
     script(tab, CHECK, "__t1.hold(); __t1.responses = [503, 202]")?;
-    tab.click_selector(CHECK, &format!("{D61} [data-action=recommend]"))?;
+    tab.click_selector(CHECK, &format!("{D61} [data-recommended]"))?;
     wait(
         tab,
         PICK,
@@ -359,9 +359,9 @@ fn recommended(tab: &mut Tab, rig: &Rig) -> Checked {
     tab.holds(
         CHECK,
         "const form = document.querySelector('form[data-item=D61]'); \
-         const actions = [...form.querySelectorAll('[data-action=recommend],[data-action=choose]')]; \
+         const actions = [...form.querySelectorAll('[data-action=choose]')]; \
          actions.forEach(button => button.click()); const saw = __t1.posts; \
-         return {ok: actions.length === 3 && actions.every(b => b.matches(':disabled')) && \
+         return {ok: actions.length === 2 && actions.every(b => b.matches(':disabled')) && \
          saw.length === 1 && __t1.nonces === 1, saw};",
         "",
     )?;

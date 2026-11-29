@@ -145,9 +145,11 @@ const PINNED_STATE: &str = r#"
 const [slug, state] = JSON.parse(want);
 const panel = document.querySelector('[data-panel=topic][data-slug="' + slug + '"]');
 const selected = document.querySelector('button[data-role=side-row][aria-current=true][data-slug="' + slug + '"]');
+const label = {needs: 'Needs you', moving: 'Moving', quiet: 'Quiet', parked: 'Parked', closed: 'Closed'}[state] || state;
+const sub = panel?.querySelector('.sub')?.textContent || '';
 const fields = [...(panel?.querySelectorAll('.fld p.raw') || [])].map(p => p.textContent);
-const saw = {pinned: !!selected?.hasAttribute('data-pinned'), fields};
-return {ok: saw.pinned && fields.includes(state), saw};
+const saw = {pinned: !!selected?.hasAttribute('data-pinned'), sub, fields};
+return {ok: saw.pinned && sub.includes(label) && !fields.includes(state), saw};
 "#;
 
 const CLOSED_DECISION: &str = r#"
@@ -170,7 +172,7 @@ const CLOSED_REOPENED: &str = r#"
 const side = document.querySelector('nav[aria-label=Topics]');
 const row = side?.querySelector('button[data-role=side-row][data-slug="' + want + '"]');
 const panel = document.querySelector('[data-panel=topic]');
-const closed = [...(panel?.querySelectorAll('.fld p.raw') || [])].some(p => p.textContent === 'closed');
+const closed = (panel?.querySelector('.sub')?.textContent || '').includes('Closed');
 const saw = {side: !!side, row: !!row, card: panel?.dataset.slug, closed};
 return {ok: saw.side && !saw.row && saw.card === want && saw.closed, saw};
 "#;

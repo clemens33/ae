@@ -109,10 +109,10 @@ const ROW_PLANTED: &str = "onClick=${() => choose(row.slug)}";
 const WALK_GUARD: &str = "onClick=${() => act(\"keep\")}";
 const WALK_PLANTED: &str = "onClick=${() => act(\"ask\")}";
 
-/// The recommended option sends on its click. The plant keeps the button and
-/// removes its send action.
-const PICK_GUARD: &str = "onClick=${() => answer(choices.recommend)}";
-const PICK_PLANTED: &str = "onClick=${() => null}";
+/// The recommended option sends on its click. The plant keeps every option
+/// button and skips only the recommended option's send.
+const PICK_GUARD: &str = "onClick=${() => answer(option.n)}";
+const PICK_PLANTED: &str = "onClick=${() => option.n === choices.recommend || answer(option.n)}";
 
 /// A side panel row's focus guard as `app.mjs` serves it, and what the tab plant
 /// serves instead: the same row without its mousedown `preventDefault`.
@@ -603,6 +603,7 @@ fn live_web_smoke() {
         let ran = web_p6_browser_spec::check_p6(&mut tab, &rig.dir, &base, out.as_deref());
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }
+    failure = failure.or_else(|| web_pb_browser_spec::check_pb(&mut tab, out.as_deref()));
     // A checked failure ends Chrome the way a pass does, before it is told:
     // the kill on drop stays for a protocol failure that panicked mid-cell.
     tab.close();
@@ -1508,3 +1509,6 @@ mod web_p7_browser_spec;
 
 #[path = "web_pa_browser_spec.rs"]
 mod web_pa_browser_spec;
+
+#[path = "web_pb_browser_spec.rs"]
+mod web_pb_browser_spec;

@@ -170,7 +170,7 @@ fn history(tab: &mut Tab) -> Checked {
     select(tab, CHECK, CARD, "p1-card")?;
     tab.holds(CHECK, r"
 const heading = [...document.querySelectorAll('.card h3')].find(node => node.textContent === 'Earlier records');
-const record = heading?.parentElement.querySelector('li');
+const record = heading?.closest('.hist-box')?.querySelector('li');
 const lines = ['title: Old card', 'what: ' + want + ' | remains: here', 'audit: a\\b'];
 const shown = (element) => element.textContent.replace(/\s+/g, ' ').trim();
 const rows = record ? [...record.querySelectorAll('*')].filter(node => lines.includes(shown(node))) : [];
@@ -198,30 +198,32 @@ fn provenance(tab: &mut Tab, rig: &Rig) -> Checked {
             .collect(),
     )
     .render();
-    for (locator, slug, earlier) in [(CARD, "p1-card", "Last"), (NOTE, "p1-note", "State,Title")] {
+    for (locator, slug, earlier) in [(CARD, "p1-card", "Last"), (NOTE, "p1-note", "State")] {
         select(tab, CHECK, locator, slug)?;
         let want = format!("[{origin},\"{earlier}\"]");
-        tab.holds(CHECK, r#"
+        tab.holds(CHECK, r"
 const [[session, uuid, current, earlier], expected] = JSON.parse(want);
 const card = document.querySelector('.card');
 const sub = card?.querySelector('.sub');
-const origin = sub?.querySelector('[title*="' + uuid + '"]');
+const origin = sub?.querySelector('[data-role=card-origin]');
 const words = (node) => node?.textContent.replace(/\s+/g, ' ').trim();
-const clock = (at) => new Date(at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}).replace(/\s+/g, ' ');
-const currentTime = clock(current);
-const earlierTime = clock(earlier);
-const fields = [...card.querySelectorAll('.fld > h3')];
-const prior = fields.filter(node => node.querySelector('[title*="' + uuid + '"]'));
+const when = (at) => new Date(at).toLocaleString([], {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}).replace(/\s+/g, ' ');
+const currentTime = when(current);
+const earlierTime = when(earlier);
+const prior = [...card.querySelectorAll('.fld > h3')].filter(node => node.querySelector('.src'));
 const labels = prior.map(node => node.querySelector('span')?.textContent).sort().join(',');
 const header = words(sub);
-const times = prior.map(words);
-const history = fields.find(node => words(node) === 'Earlier records')?.parentElement;
-const historySources = history?.querySelectorAll('[title*="' + uuid + '"]').length;
-const once = header?.split(session).length === 2 && header?.split(currentTime).length === 2;
-const earlierCorrect = times.every(text => text.includes(session) && text.includes(earlierTime));
+const sources = prior.map(node => node.querySelector('.src'));
+const times = sources.map(words);
+const tips = sources.map(node => node?.getAttribute('title') || '');
+const history = [...card.querySelectorAll('.hist-box')].find(node => words(node.querySelector('h3')) === 'Earlier records');
+const historySources = history?.querySelectorAll('.src').length;
+const once = !header?.includes(session) && header?.split(currentTime)?.length === 2;
+const earlierCorrect = times.every(text => !text.includes(session) && text.includes(earlierTime)) && tips.every(tip => tip.includes(session) && tip.includes(uuid));
 const literal = card.textContent.includes(uuid);
-return {ok: !!origin && once && labels === expected && earlierCorrect && historySources === (expected === 'Last' ? 1 : 0) && !literal, saw: {header, labels, times, historySources, literal}};
-"#, &want)?;
+const originTip = origin?.getAttribute('title') || '';
+return {ok: !!origin && originTip.includes(session) && originTip.includes(uuid) && once && labels === expected && earlierCorrect && historySources === (expected === 'Last' ? 1 : 0) && !literal, saw: {header, labels, times, historySources, literal, originTip}};
+", &want)?;
     }
     ok(CHECK, WIDE);
     Ok(())
@@ -437,7 +439,7 @@ fn form_names(tab: &mut Tab) -> Checked {
 const ACTIONS: &str = r"
 const reason = box()?.placeholder;
 const region = document.querySelector(want);
-const buttons = [...region?.querySelectorAll('[data-action=recommend],[data-action=talk],button.cl-line') || []];
+const buttons = [...region?.querySelectorAll('[data-action=talk],button.cl-line') || []];
 return {reason, buttons: buttons.map(button => ({label: button.textContent.trim(), disabled: button.matches(':disabled'), reason: button.title === reason || (region?.textContent || '').includes(reason)}))};
 ";
 
@@ -478,10 +480,10 @@ fn route(tab: &mut Tab, rig: &Rig) -> Checked {
     let saw = Value::Arr([Value::Arr(proven.into()), Value::Arr(stopped.into())].into());
     tab.holds(CHECK, r"
 const [proven, stopped] = JSON.parse(want);
-const labels = ['Pick the recommended', 'Talk it over', 'Close with one line'];
+const labels = ['Talk it over', 'Close with one line'];
 const live = proven.flatMap(arm => arm.buttons);
 const idle = stopped.flatMap(arm => arm.buttons);
-const ok = live.length === 3 && idle.length === 3 && labels.every(label => live.some(button => button.label === label && !button.disabled) && idle.some(button => button.label === label && button.disabled && button.reason));
+const ok = live.length === 2 && idle.length === 2 && labels.every(label => live.some(button => button.label === label && !button.disabled) && idle.some(button => button.label === label && button.disabled && button.reason));
 return {ok, saw: {proven, stopped}};
 ", &saw.render())?;
     ok(CHECK, WIDE);
