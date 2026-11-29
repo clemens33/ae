@@ -2,8 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.11.140] - 2026-11-29
+Release proof: hp whole receipt of 522ebf2d503eea29fa5adb3109996e3227721f35
+- Freeze the P6 acceptance specs for ae web image paste
+- Paste a clipboard image into the ae web composer through the TUI store
+- Pin the paste routes' method refusal and the drop memory bound
+- Freeze the slice B acceptance for the ae web topic card and decisions
+- Polish the ae web topic card and decisions: no repeated title or state, a muted provenance time, a light Pin, folded earlier records, compact decisions with the recommended option filled, no Pick the recommended button, 24-hour card times
+- Keep a click on the ae web card's sub line off the Pin's overhanging hit area
+
 ## [v2026.11.139] - 2026-11-29
-Release proof: hp whole receipt of 3d299a8f8cef6717c1054c159feb07fd536406a9
 - Freeze the D37 acceptance for the merge-gate release proof
 - Freeze the D37 acceptance v2: the 63-commit boundary and the merge receipt build facts
 - Freeze the D37 acceptance v3: shorter fixture tags
