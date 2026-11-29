@@ -44,15 +44,22 @@ session secret, which it keeps in the tab's `sessionStorage`.
 
 ## What the page shows
 
-The page has no header row. The standing line at the bottom of the left column, under the topic
-list and always in view, says nothing about the orchestrator while a send can work. When the page
-has no route to send to, it shows one sentence in the need colour, with the session's name and
-ae's own reason in its tooltip: `Cannot send: there is no orchestrator.` (no session holds the
-role), `Cannot send: the orchestrator is stopped.` (it holds the role but does not run), `Cannot
-send: ae cannot check the orchestrator.` (the role or its session could not be read) or `Cannot
-send: the orchestrator is not ready.` (it runs, but ae finds no route to it). `connecting` shows
-until the first state arrives. Then come the version as `ae <version>` and the fleet line. On a
-narrow screen the line shows in the **Topics** view.
+The page has no page-level header row. The standing line at the bottom of the left column, under
+the topic list and always in view, says nothing about the orchestrator while a send can work.
+`connecting` shows until the first state arrives. When the page has no route to send to, the line
+shows one of four sentences in the need colour, and its tooltip adds what ae knows:
+
+- `Cannot send: there is no orchestrator.` No session holds the role, and the tooltip reads
+  `No ae session is the orchestrator.`
+- `Cannot send: the orchestrator is stopped.` The session that holds the role does not run, and
+  the tooltip names that session with ae's reason: `Session <name> does not run: <reason>.`
+- `Cannot send: ae cannot check the orchestrator.` ae cannot read the role or its session, and the
+  tooltip gives ae's reason, after the session's name when ae knows it.
+- `Cannot send: the orchestrator is not ready.` The session runs but ae finds no route to it, and
+  the tooltip reads `ae cannot send to <name> now.`
+
+Then come the version as `ae <version>` and the fleet line. On a narrow screen the line shows in
+the **Topics** view.
 
 Under it, the fleet line counts the sessions and the agents: `Sessions S · Agents N · Working W`.
 `S` is the sessions that the fleet read proves running, each counted once, even with no live
@@ -148,18 +155,18 @@ both. It is in the need colour, and in the text colour on a selected or hovered 
 last group scrolls it into view when it is cut off: whole when it fits, else its heading at the top.
 
 Selecting a row shows the topic's chat, tags the draft and shows its card on the right. A topic in
-the last group also opens from the orchestrator row's panel, the Revisit line or the strip. A selected topic stays selected
-when it moves to another group, also into the last one, for example when its last wait ends. Closing
-is the exception (see **Closed topics**). The panel and the card panel on the right have one
-width, 24% of the window between 280 and 360 px (240 px below 1100 px), and the same top edge, so
-the chat sits in the middle. The chat column takes the rest of the window. An agent's turn has no
-box: its text stands on the chat's own surface under its name. On a desktop that text starts where
-the draft's text and the chip's name start, and the turn and the composer bar share both edges.
-Your own turn is a box of at most 720 px at the right edge under its label, a line of text is at
-most about 800 px long, and a short chat sits at the bottom, next to the composer. A new day
-starts under its date between two thin rules, a decision that waits for you has a warm tint with a
-mark at its left, and a receipt is one small line over the bar. The panel scrolls on its own. A
-narrow screen (up to 759 px) shows one view at a time, chosen at the bottom: **Topics** (the
+the last group also opens from the orchestrator row's panel, the Revisit line or the strip. A
+selected topic stays selected when it moves to another group, also into the last one, for example
+when its last wait ends. Closing is the exception (see **Closed topics**). The panel and the card
+panel on the right have one width, 24% of the window between 280 and 360 px (240 px below 1100 px),
+and the same top edge, so the chat sits in the middle. The chat column takes the rest of the window.
+An agent's turn has no box: its text stands on the chat's own surface under its name. On a desktop
+that text starts where the draft's text and the chip's name start, and the turn and the composer bar
+share both edges. Your own turn is a box of at most 720 px at the right edge under its label, a line
+of text is at most about 800 px long, and a short chat sits at the bottom, next to the composer. A
+new day starts under its date between two thin rules, a decision that waits for you has a warm tint
+with a mark at its left, and a receipt is one small line over the bar. The panel scrolls on its own.
+A narrow screen (up to 759 px) shows one view at a time, chosen at the bottom: **Topics** (the
 panel), **Chat** or **Overview** (with a topic selected, **Topic**). The page opens on Chat, and a
 row press shows the chat.
 
@@ -192,10 +199,10 @@ shows **orchestrator**
   select scrolls into view, and stays in view when rows move around it. When you scroll away from
   it, the panel does not pull you back. With many topics, **All topics** and its search reach
   every one.
-- **orchestrator** shows the whole chat. Its panel holds the new-topic line first, then every DECIDE item
-  under **Decisions**, then the Revisit line, **All topics** with a search over slug and title, and
-  the desk's gaps. The new-topic line never moves; a decision that arrives moves the Revisit line
-  down. **All topics** lists every topic: the side panel's topics in its order (its groups, the
+- **orchestrator** shows the whole chat. Its panel holds the new-topic line first, then every DECIDE
+  item under **Decisions**, then the Revisit line, **All topics** with a search over slug and title,
+  and the desk's gaps. The new-topic line never moves; a decision that arrives moves the Revisit
+  line down. **All topics** lists every topic: the side panel's topics in its order (its groups, the
   folded one too, each newest activity first) and also each closed topic that the panel leaves
   out. A decision that tags no topic is answered there. A tagged one shows its question when it
   offers options, else its text without the trailing tags, and a link to each tag's topic.
@@ -205,11 +212,12 @@ shows **orchestrator**
   `GET /api/state` names them in each row's `tags`. A topic with no tagged turn says so. A turn
   that starts with the selected topic's tag shows its text without the tag and a colon right
   after it (`#<slug>: `), unless the tag is its whole text; under **orchestrator** a leading tag is
-  dim on an agent's turn. A turn's label leaves out the words its kind already says ("answers", "said",
-  "to orchestrator") and keeps what follows them, and its time is on a 24-hour clock. While the
-  card loads, the panel shows the topic's title and `#<slug> · <group>`.
+  dim on an agent's turn. A turn's label leaves out the words its kind already says ("answers",
+  "said", "to orchestrator") and keeps what follows them, and its time is on a 24-hour clock. While
+  the card loads, the panel shows the topic's title and `#<slug> · <group>`.
 - `#reserved` marks a DECIDE item and names no topic.
-- A tag of digits only, such as `#1` or `#42`, names a topic only when a memo record files that slug.
+- A tag of digits only, such as `#1` or `#42`, names a topic only when a memo record files that
+  slug.
 
 - A topic is a memo checkpoint under `topic-<slug>`, the slug `[a-z0-9][a-z0-9-]{0,47}`. One
   checkpoint line reads `title: Web UI | state: moving | what: … | last: … | next: … | src: … |
@@ -245,12 +253,13 @@ the same snapshot as the chat.
 
 ## Revisit and the walk
 
-The orchestrator row's panel holds the Revisit line: one quiet topic by name, with its next step (else its last
-state, else what it is), its last review time, **Open topic**, **Next** and **Walk the quiet
-topics (n)**. On a narrow screen the same line also sits above the chat while **orchestrator** is selected. The
-shown topic lives only in the browser tab, and one that stops being quiet falls back to the first.
-The Revisit line is a section of the panel with a small heading, not a box. The walk is a dialog
-in the rail colour with a thin step bar in the moving colour.
+The orchestrator row's panel holds the Revisit line: one quiet topic by name, with its next step
+(else its last state, else what it is), its last review time, **Open topic**, **Next** and **Walk
+the quiet topics (n)**. On a narrow screen the same line also sits above the chat while
+**orchestrator** is selected. The shown topic lives only in the browser tab, and one that stops
+being quiet falls back to the first. The Revisit line is a section of the panel with a small
+heading, not a box. The walk is a dialog in the rail colour with a thin step bar in the moving
+colour.
 
 - Quiet topics are ordered by last review, the oldest first. A review time that is no
   `YYYY-MM-DDTHH:MM:SSZ` (empty or hand-edited) counts as the oldest, and equal times go by slug.
@@ -290,8 +299,9 @@ in the rail colour with a thin step bar in the moving colour.
   dialog on a `sent` receipt and leaves the result, `Closing line sent for #<slug>: …`, on that
   card as a status line. When the orchestrator changes while a step is open, the walk sends no new
   line: the open attempt still checks its own receipt with its first body, and every later step
-  waits until the walk is opened again. With five asks open the console refuses with `cap-full: 5/5 …` and the walk waits
-  at that step: answer or withdraw one open ask, then press **Try again**.
+  waits until the walk is opened again. With five asks open the console refuses with
+  `cap-full: 5/5 …` and the walk waits at that step: answer or withdraw one open ask, then press
+  **Try again**.
 - Without any receipt (about two minutes, or ae web not reachable) the step shows **Check again**,
   which posts the same body and draft id once more. Until a receipt arrives, **Stop**, Escape and a
   click outside the dialog do nothing. Reloading the page is the only other way out; it ends the
@@ -391,8 +401,8 @@ the same admission as the composer, so the cap of five open asks holds and a cap
 verbatim.
 
 - **Answer a decision.** A DECIDE item is answered on the card of each topic it tags, or in the
-  orchestrator row's panel when it tags none. The page sends one chat line, `D<n> <answer>`: for example the item `D67` and
-  the answer `1` send `D67 1`.
+  orchestrator row's panel when it tags none. The page sends one chat line, `D<n> <answer>`: for
+  example the item `D67` and the answer `1` send `D67 1`.
   - A text `Question? 1) a 2) b (recommend 2) #slug` offers the options as one choice. The options
     are numbered `1)` to at most `9)` in order, each at the start of a word, and `(recommend N)` or
     `(Empfehlung N)` may follow the last one. Trailing `#slug` words belong to no option. The
@@ -411,13 +421,14 @@ verbatim.
 - **No orchestrator to send to.** Without a route to a proven orchestrator, the options, **Talk it
   over**, the talk line's **Send** and a card's **Close with one line** are off, and they say the
   composer's words, `No orchestrator to send to`. An open attempt keeps **Check again**.
-- **Ask for a new topic.** The box at the top of the orchestrator row's panel takes a title of 1 to 80 scalar values
-  and suggests a slug: umlauts folded, lowercase, every other run of characters one hyphen, at most
-  48 characters. **Edit slug** turns the slug into a field of its own, and it stays one. The line is
-  `#<slug> new <title>`, shown before it is sent; Enter or **Ask** sends it. A slug that does not
-  fit `[a-z0-9][a-z0-9-]*` or that is a topic already cannot be sent. After a receipt the page shows `asked for #<slug>` until
-  the orchestrator has filed that topic (a row with a title, a state or a review; the bare row
-  that the open ask itself makes does not count), or for 10 minutes at most.
+- **Ask for a new topic.** The box at the top of the orchestrator row's panel takes a title of 1 to
+  80 scalar values and suggests a slug: umlauts folded, lowercase, every other run of characters one
+  hyphen, at most 48 characters. **Edit slug** turns the slug into a field of its own, and it stays
+  one. The line is `#<slug> new <title>`, shown before it is sent; Enter or **Ask** sends it. A slug
+  that does not fit `[a-z0-9][a-z0-9-]*` or that is a topic already cannot be sent. After a receipt
+  the page shows `asked for #<slug>` until the orchestrator has filed that topic (a row with a
+  title, a state or a review; the bare row that the open ask itself makes does not count), or for 10
+  minutes at most.
 - **One action sends.** One click or Enter asks for a draft id and posts at once; there is no
   countdown and no Undo. A mis-click sends too: **Talk it over** or the orchestrator pane corrects
   it. The press is checked against the board as the page holds it (the decision with that text,

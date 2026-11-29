@@ -916,8 +916,10 @@ function Card({ card, closeLine, outcome, lines, route, decide, compose, pinned,
 }
 
 // Why a send cannot work, as one plain sentence, and the detail its tooltip
-// adds: the session's name and ae's own reason. Null while the page has a
-// route, because then a send can work and there is nothing to say.
+// adds: what ae knows of the session and its own reason. A tooltip that names
+// the session never calls it the orchestrator, so a session named
+// `orchestrator` reads plainly too. Null while the page has a route, because
+// then a send can work and there is nothing to say.
 function cannotSend(state) {
   if (state.route) {
     return null;
@@ -929,8 +931,8 @@ function cannotSend(state) {
     return { words: "Cannot send: there is no orchestrator.", tip: "No ae session is the orchestrator." };
   }
   if (seat.state === "stopped") {
-    const who = name ? name + " is the orchestrator but" : "The orchestrator";
-    return { words: "Cannot send: the orchestrator is stopped.", tip: who + " does not run" + (why ? ": " + why : ".") };
+    const who = name ? "Session " + name : "The orchestrator";
+    return { words: "Cannot send: the orchestrator is stopped.", tip: who + " does not run" + (why ? ": " + why : "") + "." };
   }
   if (seat.state === "proven") {
     return { words: "Cannot send: the orchestrator is not ready.", tip: "ae cannot send to " + (name || "it") + " now." };
