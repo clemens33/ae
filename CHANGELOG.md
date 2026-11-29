@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.11.138] - 2026-11-29
+- Freeze the P5 acceptance specs for ae web file links and closed topics
+- Link chat file paths to a guarded file route in ae web and keep closed topics out of the side panel
+- Pin the file route's image media types and its 16 MiB read cap
+- Freeze the slice A acceptance spec for the ae web chat
+- Check only the right edge of the owner's ae web bubble in the P7 layout spec
+- Polish the ae web chat: owner turns at the right, a text measure, short chats at the bottom, no repeated tag or qualifier, 24-hour times
+- Dim a leading ae web tag in All only, keep the indent after it and match the server's tag boundary
+- Hide the colon after a hidden leading ae web tag
+
 ## [v2026.11.137] - 2026-11-29
 - Move launch_plan from config into the session launch plan
 - Derive typed profile facts read-only and read them in quota, init, drift, twin and doctor
