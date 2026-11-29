@@ -1,4 +1,5 @@
-//! The fleet line of `ae web`: the counts the app's sidebar summary shows
+//! The fleet line of `ae web` (`Sessions S · Agents N · Working W`): the running
+//! sessions of the fleet read and the counts the app's sidebar summary shows
 //! (`Agents N · Working W · Needs you K`), folded by the app's own model from
 //! the same reads, on a thread of its own so no page poll waits for tmux.
 //!
@@ -35,19 +36,24 @@ pub const IDLE: Duration = Duration::from_mins(1);
 /// How often the watch's thread looks whether a read is due or it is gone.
 const WAKE: Duration = Duration::from_millis(250);
 
-/// The fleet in numbers, as the app's sidebar summary counts it: the live
-/// agents of the running sessions, how many of them work or run background
-/// work, how many sessions need the human; `partial` when a running session's
-/// seats are unknown, so `agents` and `working` are lower bounds.
+/// The fleet in numbers: the running sessions, then as the app's sidebar
+/// summary counts it the live agents of the running sessions, how many of them
+/// work or run background work, how many sessions need the human; `partial`
+/// when a running session's seats or a non-holder session's liveness are
+/// unknown, so `sessions`, `agents` and `working` are lower bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Count {
+    /// Sessions the read proves running, the proved orchestrator not among
+    /// them; each counts once, whatever its seats.
+    pub sessions: usize,
     /// Live seats of the running sessions.
     pub agents: usize,
     /// Of them, the seats that work or run background work.
     pub working: usize,
     /// Sessions that need the human.
     pub needy: usize,
-    /// A running session's seats are unknown.
+    /// A running session's seats or a non-holder session's liveness are
+    /// unknown: `sessions`, `agents` and `working` are lower bounds.
     pub partial: bool,
 }
 
@@ -57,6 +63,11 @@ pub struct Count {
 /// the proved role `holder`, then the sidebar's summary over every row,
 /// stopped ones included. The human's fleet order only arranges the rows and
 /// the summary adds them all, so the count reads no order.
+///
+/// `sessions` counts the running sessions of the same `world`, `holder` not
+/// among them. A non-holder session whose liveness is unknown is not counted,
+/// though the summary counts any seats it publishes, so it makes the count
+/// `partial` as a running session with unknown seats does.
 #[must_use]
 pub(crate) fn fold(
     world: &World,
@@ -93,11 +104,20 @@ pub(crate) fn fold(
         now,
     );
     let sum = crate::app::fleet::summary(&rows);
+    let others = || {
+        world
+            .sessions
+            .iter()
+            .filter(|entry| Some(entry.name.as_str()) != holder)
+    };
     Count {
+        sessions: others()
+            .filter(|entry| entry.status == Status::Running)
+            .count(),
         agents: sum.agents,
         working: sum.working,
         needy: sum.needy,
-        partial: sum.unknown,
+        partial: sum.unknown || others().any(|entry| entry.status == Status::Unknown),
     }
 }
 

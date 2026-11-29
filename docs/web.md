@@ -54,17 +54,24 @@ send: the orchestrator is not ready.` (it runs, but ae finds no route to it). `c
 until the first state arrives. Then come the version as `ae <version>` and the fleet line. On a
 narrow screen the line shows in the **Topics** view.
 
-Under it, the fleet line counts the agents the way the `ae app` sidebar summary does
-([Layout](app.md#layout)): `Agents N · Working W`. `N` is the live agents of the running
-sessions; the orchestrator, a stopped session's saved seats and a dead seat are not counted. `W`
-is how many of them work or run background work. `+?` follows both counts while a running
-session's agents are unknown. The line's title adds how many agents do not work and how many
-sessions need you, with `at least` while the counts are partial. `Agents ?` means that the
-listener has no fresh fleet counts: no read has finished yet, a source of the read failed, or
-the newest read is older than 15 s. `ae web` reads the fleet every 5 s, but only while a
-signed-in page has asked for `/api/state` within the last minute, and no answer waits for the
-read. `GET /api/state` carries the counts as `fleet` (`agents`, `working`, `needy`, `partial`),
-or `null`.
+Under it, the fleet line counts the sessions and the agents: `Sessions S · Agents N · Working W`.
+`S` is the sessions that the fleet read proves running, each counted once, even with no live
+agent. The orchestrator, a stopped session and a session whose liveness is unknown are not
+counted. `N` and `W` count the agents the way the `ae app` sidebar summary does
+([Layout](app.md#layout)). `N` is the live agents of the running sessions; the orchestrator, a
+stopped session's saved seats and a dead seat are not counted. `W` is how many of them work or run
+background work. `+?` follows all three counts while a running session's agents or a session's
+liveness are unknown, because each count can then be low. The line's title adds how many agents
+do not work and how many sessions need you, with `at least` while the counts are partial. At
+1588 px the line and the version share one row with known counts at today's scale; a partial line
+or a three-digit count may move the version to a second row, and nothing is cut. `Sessions ?` means
+that the listener has no fresh fleet counts: no read has finished yet, a source of the read
+failed, or the newest read is older than 15 s. `ae web` reads the fleet every 5 s, but only while
+a signed-in page has asked for `/api/state` within the last minute, and no answer waits for the
+read. `GET /api/state` carries the counts as `fleet` (`sessions`, `agents`, `working`, `needy`,
+`partial`), or `null`. The `ae app` sidebar summary shows no session count; the `≡ N sessions` of
+its orchestrator panel header is another count (every running session `ae list` reads, the
+orchestrator included), so the two can differ.
 
 The chat column in the middle shows the newest 500 turns, oldest first, and one line per coverage
 gap. The page asks for
@@ -595,7 +602,7 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   and its padding, the placeholder names the route, and no hint line shows. A three-line draft
   grows the field with the row under it kept in the bar, and a resize from 759 to 760 px and back
   keeps the one field, its draft, caret and focus.
-- The restyle cases run last, on a listener of their own (`rs-*`), at 1588 x 671 dark and light.
+- The restyle cases follow on a listener of their own (`rs-*`), at 1588 x 671 dark and light.
   The side columns have the rail colour and the chat and composer the reading colour, with no
   column border; the selected row has the selection tint and no left bar. The side column, the
   **All topics** panel and the draft use at most six font sizes, among them 12.5, 14 and 15 px;
@@ -626,6 +633,11 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   colour, a 12 px radius and a 3 px step bar; its reason field has the field colour, 15 px text
   and a 1 px focus ring with a 3 px halo. At 360 and 759 px the selected view button has a 2 px
   stripe in the link colour, and the decision targets stay 44 px high with a 16 px answer field.
+- The session count cases run last, on a listener of their own (`pf-*`), at 1588 x 671 dark, each
+  with one fleet object in the state reply. Known counts read `Sessions 5 · Agents 28 · Working 9`
+  in one row with the version, no taller than the old `Agents 28 · Working 9` line; one session,
+  zero, partial (`+?` on all three) and three-digit counts read as the line above says, the fleet
+  text on one line and nothing cut; a missing, failed or malformed count reads `Sessions ?`.
 - Each cell leaves a screenshot, and the run its log, in `.local/web-smoke/<UTC stamp>/`.
 
 `just web-smoke plant` serves `app.mjs` without the topic row's mousedown `preventDefault`, the

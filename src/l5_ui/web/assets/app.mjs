@@ -951,16 +951,17 @@ function Standing({ state }) {
   </footer>`;
 }
 
-// The fleet line: the agent counts of the app's sidebar summary (docs/app.md,
-// Layout) as `Agents N · Working W`, `+?` on both while a running session's
-// agents are unknown. The title says what the line leaves out: how many do not
-// work and how many sessions need you. A missing, failed or malformed count
-// reads `Agents ?`, never an old number.
+// The fleet line: the running sessions, the orchestrator not counted, then the
+// agent counts of the app's sidebar summary (docs/app.md, Layout) as
+// `Sessions S · Agents N · Working W`, `+?` on all three while a session's
+// liveness or a running session's agents are unknown. The title says what the
+// line leaves out: how many do not work and how many sessions need you. A
+// missing, failed or malformed count reads `Sessions ?`, never an old number.
 function fleetLine(fleet) {
   const whole = (value) => Number.isInteger(value) && value >= 0;
-  if (!fleet || !whole(fleet.agents) || !whole(fleet.working) || !whole(fleet.needy) ||
-      fleet.working > fleet.agents) {
-    return { text: "Agents ?", title: "The fleet could not be read." };
+  if (!fleet || !whole(fleet.sessions) || !whole(fleet.agents) || !whole(fleet.working) ||
+      !whole(fleet.needy) || fleet.working > fleet.agents) {
+    return { text: "Sessions ?", title: "The fleet could not be read." };
   }
   const partial = fleet.partial === true;
   const more = partial ? "+?" : "";
@@ -968,8 +969,9 @@ function fleetLine(fleet) {
   const count = (value, one, many) => least + value + " " + (value === 1 ? one : many);
   const sentence = (words) => words.charAt(0).toUpperCase() + words.slice(1) + ".";
   const lines = [
-    sentence(count(fleet.agents, "live agent", "live agents") +
-      " in the running sessions, the orchestrator not counted: " +
+    sentence(count(fleet.agents, "live agent", "live agents") + " in " +
+      count(fleet.sessions, "running session", "running sessions") +
+      ", the orchestrator not counted: " +
       least + fleet.working + " working, " + least + (fleet.agents - fleet.working) + " not working"),
     sentence(count(fleet.needy, "session needs you", "sessions need you")),
   ];
@@ -977,7 +979,8 @@ function fleetLine(fleet) {
     lines.push("Some running sessions could not be read.");
   }
   return {
-    text: "Agents " + fleet.agents + more + " · Working " + fleet.working + more,
+    text: "Sessions " + fleet.sessions + more + " · Agents " + fleet.agents + more +
+      " · Working " + fleet.working + more,
     title: lines.join(" "),
   };
 }

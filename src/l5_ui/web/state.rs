@@ -363,8 +363,8 @@ pub fn render(read: Arc<Read>, version: &str, read_at: i64, key: &[u8; 32]) -> S
         Some(count) => {
             let _ = write!(
                 out,
-                "{{\"agents\":{},\"working\":{},\"needy\":{},\"partial\":{}}}",
-                count.agents, count.working, count.needy, count.partial
+                "{{\"sessions\":{},\"agents\":{},\"working\":{},\"needy\":{},\"partial\":{}}}",
+                count.sessions, count.agents, count.working, count.needy, count.partial
             );
         }
         None => out.push_str("null"),
