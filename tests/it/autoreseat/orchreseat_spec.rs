@@ -684,6 +684,65 @@ fn quota(home: &Path, percent: u8) -> Timestamp {
     reset
 }
 
+/// Put a measured Claude paste chip in this rig's idle composer until Enter.
+/// The underlying fake continues to log every input and exercise the real
+/// reseat, and other rigs continue to use its original frame.
+fn show_carried_continuation_pastes(rig: &Rig) {
+    const BEFORE_DRAW: &str = "my $shown = busy_now();";
+    const EMPTY_COMPOSER: &str = r#"print $draft ? "$caret half a sentence\r\n" : "$caret \r\n";"#;
+    const END_OF_INPUT: &str = "        close($fh);\n    }\n}\n";
+    const PASTE_STATE: &str = r#"my $paste_chip = '';
+my $paste_number = 0;
+my $pending = '';
+my $paste_start = "\e[200~";
+my $paste_end = "\e[201~";
+"#;
+    const SHOW_INPUT: &str = r#"        close($fh);
+        $pending .= $chunk;
+        while (length($pending)) {
+            if (index($pending, $paste_start) == 0) {
+                my $prefix = length($paste_start);
+                my $end = index($pending, $paste_end, $prefix);
+                last if $end < 0;
+                my $payload = substr($pending, $prefix, $end - $prefix);
+                substr($pending, 0, $end + length($paste_end), '');
+                my $breaks = () = $payload =~ /[\r\n]/g;
+                my $lines = $breaks ? " +$breaks lines" : '';
+                $paste_chip = "[Pasted text #" . ++$paste_number . "$lines]";
+                draw($shown);
+            } elsif (index($paste_start, $pending) == 0) {
+                last;
+            } else {
+                my $byte = substr($pending, 0, 1, '');
+                if ($byte eq "\r" && $paste_chip ne '') {
+                    $paste_chip = '';
+                    draw($shown);
+                }
+            }
+        }
+    }
+}
+"#;
+
+    let path = rig.scratch.join("claude.pl");
+    let script = fs::read_to_string(&path).expect("private Claude fixture");
+    for anchor in ["sub draw {", BEFORE_DRAW, EMPTY_COMPOSER, END_OF_INPUT] {
+        assert_eq!(script.matches(anchor).count(), 1, "fixture anchor {anchor}");
+    }
+    let script = script
+        .replace("sub draw {", &format!("{PASTE_STATE}sub draw {{"))
+        .replace(
+            BEFORE_DRAW,
+            &format!("print \"\\e[?2004h\";\n{BEFORE_DRAW}"),
+        )
+        .replace(
+            EMPTY_COMPOSER,
+            r#"print $draft ? "$caret half a sentence\r\n" : "$caret $paste_chip\r\n";"#,
+        )
+        .replace(END_OF_INPUT, SHOW_INPUT);
+    fs::write(path, script).expect("draw the staged chip in this fixture");
+}
+
 fn await_carried_continuation(seat: &SeatRig) {
     let rig = &seat.rig;
     let (created, pane) = rig.tmux(&[
@@ -728,7 +787,11 @@ fn await_carried_continuation(seat: &SeatRig) {
 
 #[test]
 fn orchreseat_watchdog_skips_a_fresh_candidate_and_carries_the_main_conversation() {
-    let seat = SeatRig::new("orcarry", true, "fake-opencode, fake-claude-b");
+    let rig = Rig::new("orcarry");
+    pin_profile(&rig, "fake-claude-a", "claude-opus-5");
+    pin_profile(&rig, "fake-claude-b", "claude-opus-5");
+    show_carried_continuation_pastes(&rig);
+    let seat = SeatRig::with_rig(rig, true, "fake-opencode, fake-claude-b");
     let rig = &seat.rig;
     let desk = ae::desk::parse_input(b"DECIDE\nD7 | first draft\n").expect("fixture desk");
     ae::deskstore::set(&rig.dir, desk, Timestamp::now(), seat.name).expect("saved desk");
