@@ -191,7 +191,6 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   font: inherit; color: var(--ink); background: transparent; border: 0; padding: 6px 6px; outline: none;
 }
 .composer textarea[readonly] { color: var(--mute); }
-.composer .keys { margin-top: 3px; margin-bottom: 0; text-align: right; font-size: .76em; }
 .composer .tag-chip {
   flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 0; max-width: 40%; margin-bottom: 3px; padding-left: 10px;
   border-radius: 99px; background: var(--accent-soft); font-size: .86em; white-space: nowrap;
@@ -318,13 +317,14 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .dlinks { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin: 0; padding-left: 12px; }
 .dlinks .link { min-width: 44px; min-height: 44px; }
 /* On a desktop the bubbles and the composer bar share both edges: the stream and the composer
-   keep the same scroll bar gutters. The chip has the draft's font and sits on its first line
-   (the draft's 6 px top padding less the chip's 2 px overhang), Send sits at the bottom and
-   moves to its own row when the row is too narrow, and the key hint sits inside the bar's
-   bottom edge. A slug longer than about 24 characters is cut. A short chat sits at the bottom,
-   next to the composer. Your own turn is a box at the right edge with its label over it, and a
-   line of text is at most 798 px long, about 124 characters, however wide the bubble is.
-   A tagged decision's topic links in All are one compact line. */
+   keep the same scroll bar gutters. The bar has two rows: the draft over its full width, and
+   under it the chip at the left and Send at the right, on one centre. Grid placement, not the
+   DOM order, puts the draft first, so Tab from the draft still reaches Send. The chip's column
+   shrinks before Send leaves its row, and a slug longer than about 24 characters is cut. An
+   empty draft is one line, and its placeholder is cut with an ellipsis on a short row. A short
+   chat sits at the bottom, next to the composer. Your own turn is a box at the right edge with
+   its label over it, and a line of text is at most 798 px long, about 124 characters, however
+   wide the bubble is. A tagged decision's topic links in All are one compact line. */
 @media (min-width: 760px) {
   .stream { scrollbar-gutter: stable both-edges; }
   .inner { min-height: 100%; display: flex; flex-direction: column; justify-content: flex-end; }
@@ -333,13 +333,15 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   .bub { padding-right: max(12px, calc(100% - 812px)); }
   .msg.you .bub { max-width: min(88%, 812px); padding-right: 12px; }
   .composer { overflow: hidden; scrollbar-gutter: stable both-edges; padding-bottom: 10px; }
-  .composer .bar { flex-wrap: wrap; align-items: flex-start; padding-bottom: 22px; }
-  .composer textarea { flex: 1 1 0; min-width: 40%; }
-  .composer .tag-chip { flex: none; height: calc(1.45em + 4px); margin: 4px 0 0; font-size: inherit; }
+  .composer .bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; row-gap: 0; }
+  .composer textarea { grid-area: 1 / 1 / 2 / 3; min-height: calc(1.45em + 12px); }
+  .composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .composer .tag-chip {
+    grid-area: 2 / 1; justify-self: start; max-width: 100%; height: calc(1.45em + 4px); margin: 0; font-size: inherit;
+  }
   .composer .tag-name { max-width: 24ch; }
   .composer .tag-chip button { align-self: stretch; min-width: 28px; min-height: 0; font-size: 1.2em; }
-  .composer .send { align-self: flex-end; margin-left: auto; }
-  .composer .keys { position: relative; margin: -21px 6px 5px; line-height: 16px; }
+  .composer .send { grid-area: 2 / 2; min-height: 32px; padding: 4px 14px; }
   .dlinks .link { min-height: 24px; }
   /* A mouse needs no 44 px target: the desk's controls are 34 px with 14 px text. */
   .dq-choice, .dq-go, .dq-btn, .panel .dq .dq-input { min-height: 34px; font-size: 14px; }

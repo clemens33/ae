@@ -1881,6 +1881,14 @@ function dropImage(path) {
   }).catch(() => {});
 }
 
+// The composer's placeholder: the seat, and its session only when the two names
+// differ ("Message orchestrator", "Message main in aeweb"), so a route never
+// repeats a name. Without a proven route it says why nothing can be sent.
+function addressee(route) {
+  if (!route) return NO_ROUTE;
+  return "Message " + route.seat + (route.to === route.seat ? "" : " in " + route.to);
+}
+
 // ---------------------------------------------------------------------------
 // The owner's composer. One draft id (nonce) per draft, and one attempt per
 // draft id: the exact body first posted (text, route and id) is posted again
@@ -2153,7 +2161,7 @@ function Composer({ route, slug, untagged, setUntagged }) {
         name="draft"
         rows=${rows}
         aria-label="Message to the orchestrator"
-        placeholder=${route ? "Message " + route.seat + " in " + route.to : NO_ROUTE}
+        placeholder=${addressee(route)}
         value=${text}
         readOnly=${frozen}
         onInput=${(event) => edit(event.currentTarget)}
@@ -2167,7 +2175,6 @@ function Composer({ route, slug, untagged, setUntagged }) {
         ${sending ? "Sending" : attempt ? "Check again" : "Send"}
       </button>
     </div>
-    <p class="keys mute sm" data-role="keys">Enter sends · Alt+Enter new line</p>
   </form>`;
 }
 

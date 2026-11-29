@@ -290,10 +290,12 @@ With a topic selected, a chip names the tag, and the draft is sent as `#<slug>: 
 chip's **×** sends that one draft without it. While an attempt is open the chip shows the tag that
 attempt carries. The chip, the draft and **Send** sit in one bar with one focus ring; the draft
 grows with its lines up to 40% of the window and then scrolls. Enter or **Send** sends; Alt+Enter
-or Shift+Enter starts a new line, and a hint names Enter and Alt+Enter. On a desktop the bar is as
-wide as the messages, the chip has the draft's font and sits on its first line, a slug longer than
-about 24 characters ends in an ellipsis, and the hint sits inside the bar's bottom edge; on a
-narrow screen the hint sits under the bar.
+or Shift+Enter starts a new line. No hint line names the keys. The placeholder names the route:
+`Message <seat>`, followed by ` in <session>` only when the session's name differs from the seat's.
+On a desktop the bar is as wide as the messages and has two rows: the draft over the bar's full
+width, and under it the chip at the left and **Send** at the right. An empty draft is one line, a
+long placeholder ends in an ellipsis, and so does a slug longer than about 24 characters. On a
+narrow screen the chip, the draft and **Send** share one row.
 An Enter that confirms an input method's candidate never sends, a held Enter sends once, and Ctrl
 or Cmd with Enter sends like Enter. Selecting a topic keeps the draft and the focus.
 
@@ -534,11 +536,12 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   orchestrator. Every cell's console check counts a `/favicon.ico` error like any other, and each
   wide cell checks the page's icon (`favicon`).
 - The layout fit cases follow on a listener of their own (`p7-*`). At 360 and 759 px the three
-  views and the narrow composer stay as they were. At 3176, 1440 and 1920 px dark and 3176 and
-  1440 px light, the three columns fill the window, the agent's bubble shares both edges with the
-  composer bar and the owner's its right edge, and a 16-character tag beside a long draft shows
-  whole with its **×** inside the chip. The chip has the draft's font and first-line centre, and
-  the hint sits inside the bar.
+  views stay as they were, and the narrow composer keeps the chip, the draft and **Send** in one
+  row. At 3176, 1440 and 1920 px dark and 3176 and 1440 px light, the three columns fill the
+  window, the agent's bubble shares both edges with the composer bar and the owner's its right
+  edge, and under a long draft a 16-character tag shows whole with its **×** inside the chip. The
+  chip has the draft's font and sits under the draft at the left, **Send** sits under the draft
+  at the right, and no hint line shows at any width.
 - The chat cases follow on a listener of their own (`pa-*`), with a journal ask, answer and said
   line, a two-turn topic and a long owner and agent turn. The words a kind already says and the
   selected topic's leading tag with its colon stay in the page but are not shown, so the turn
@@ -550,8 +553,9 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   its width. A topic without a turn names the newest-turn limit.
 - The owner feedback cases follow (`p2-*`): equal side columns with one top edge that reach the
   window's edges, the chat in the middle, no header row, the standing line in view with `ae
-  <version>`, Enter and the new-line keys in the composer and in every one-line field, one press
-  that sends once, and the composer bar with its chip, focus ring and growth.
+  <version>`, Enter and the new-line keys in the composer, which names no keys, and in every
+  one-line field, one press that sends once, and the composer bar with its chip and **Send** under
+  the draft, its focus ring and growth.
 - The file link cases follow on a listener of their own (`p5-*`): a chat turn with a file path, a
   web address and hostile markup shows two links and literal text (`p5-chat-file-link`), a click
   on the file link opens the report in a new tab that runs its own script and has no opener and
@@ -564,12 +568,21 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   up with the new-topic line, and an empty preview takes no room. The scroll bars are thin, and a disabled Send, Ask and
   Answer have no fill and muted text at 4.5:1. A Needs-you row with one decision is one line
   high, its count in the need colour at rest and in the text colour when hovered or selected.
-- The plain label cases end the run on a listener of their own (`pe-*`). At 1588 x 671 the side
+- The plain label cases follow on a listener of their own (`pe-*`). At 1588 x 671 the side
   panel starts with the **Topics** heading and the **orchestrator** row, which is selected and
   shows the whole chat. The topic rows keep their size and sit at most 32 px lower than without
   the heading. The standing line says nothing about the orchestrator while a send can work, and
   a sent message shows **Delivered** with its request id only in the tooltip. A stopped and an
   absent orchestrator each show one `Cannot send:` sentence. At 360x740 the three views stay.
+- The composer cases end the run on a listener of their own (`pd-*`), with a 24-character tag
+  and one agent turn. At 1588 x 671 and 1440 x 900 px dark and light and at 760 px, the empty
+  composer is at most 100 px high: the draft is one line over the bar's full width, and under it
+  the chip at the left and **Send** at the right share one centre. The bar keeps the agent turn's
+  edges, and no hint line shows. At 760 px the tag and an enabled **Send** share that row. At 759
+  and 360 px the chip, the draft and **Send** share one row, the field keeps its two-line minimum
+  and its padding, the placeholder names the route, and no hint line shows. A three-line draft
+  grows the field with the row under it kept in the bar, and a resize from 759 to 760 px and back
+  keeps the one field, its draft, caret and focus.
 - Each cell leaves a screenshot, and the run its log, in `.local/web-smoke/<UTC stamp>/`.
 
 `just web-smoke plant` serves `app.mjs` without the topic row's mousedown `preventDefault`, the
