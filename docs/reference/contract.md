@@ -13,6 +13,10 @@ src/                — Rust sources. main.rs is thin (argv in, exit code out). 
                       birth.rs is the worker birth family: its journal wire and one reader.
                       pairs.rs is the approved `profile@client` list (`[client_pairs]`):
                       global config only, fail closed, read by `spawn` and later `reseat`.
+                      admission.rs is the per-profile policy (`[admission]`, `[roles]`,
+                      `[session_data]`): global config only, a project only narrows, fail
+                      closed; read by advice.rs (l3), the read-only `ae profiles`, and by no
+                      launch, spawn or reseat.
                       successors.rs is the profile successor table (`[profile_successors]`):
                       global config only, one hop, same client and provider, read by a resume,
                       `ae list` and `ae doctor`.
@@ -150,12 +154,12 @@ A file may name its own layer and the layers below it. A `crate::` path that nam
 - **2 state and model** — what config, session files, journals, tmux addressing and the agent-tool
   capability rows say, and the pure classifiers and verdicts over them. Modules: `config`, `meta`,
   `tool`, `harness_state`, `launch_cmd`, `theme`, `store`, `events`, `effort_journal`, `state`,
-  `requests`, `inventory`, `tracked`, `desk`, `roster`, `pairs`, `profile`, `catalog`, `tmux`, `session_tmux`,
+  `requests`, `inventory`, `tracked`, `desk`, `roster`, `pairs`, `admission`, `profile`, `catalog`, `tmux`, `session_tmux`,
   `archive`, `digest`, `filters`, `memo`, `goal`, `wait_on`, `birth`, `model_drift`, `liveness`,
   `conversation`, `topic`, `watchdog`, `vendorblock`, `toolversion`, `successors`.
 - **3 services** — one capability each over that state: delivery and the helper verbs, the board,
   usage and Statistics reads, Telegram, launch builders, install and upgrade. Modules: `deliver`,
-  `send`, `reply`, `relay`, `brief`, `brief_retry`, `board`, `deskcheck`, `deskcmd`, `desklive`, `deskstore`, `desktick`, `dictate`, `quota`, `usage`, `watchdog_state`,
+  `send`, `reply`, `relay`, `brief`, `brief_retry`, `board`, `deskcheck`, `deskcmd`, `desklive`, `deskstore`, `desktick`, `dictate`, `quota`, `advice`, `usage`, `watchdog_state`,
   `go_usage`, `muse_usage`, `stats`, `stats_store`, `tool_stats`, `telegram`, `render`, `listing`, `fleet_read`, `fleetfeed`,
   `session`, `launch`, `run`, `install`, `upgrade`, `autoupgrade`, `init`, `compact`, `carry`,
   `opencode_variant`.
@@ -595,6 +599,16 @@ sol6x = opus55x, spark13cm  # where sol6x may move, best first; a profile keyed 
 [client_pairs]             # global only; a project .ae/config never approves
 opus55x = cc-work, cc-alt  # profiles that `spawn --using profile@client` may run on another account;
                            # a row ae cannot read in full, or a profile keyed twice, approves nothing
+
+[admission]                # global only; advice for `ae profiles`, which no launch or spawn reads
+opus55x = tier=top roles=build,judge efforts=high,xhigh  # a row ae cannot read in full admits nothing;
+                           # a project .ae/config may only withhold (hold="reason"), never admit
+
+[roles]                    # global only; order, never admission
+build = opus55x, sol62x
+
+[session_data]             # global only; private, mic or customer, anything else is unknown
+aedev = private
 
 [profile_successors]       # global only; a stopped seat on the left resumes on the right
 sol61x = sol62x            # same [clients] label, harness and served provider, one hop; a refused row is

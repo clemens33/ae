@@ -36,6 +36,9 @@ ae brief [name] [--all] [--since <dur>] [--full] [--seat <agent>]
                        declared state, and who is waiting on you. Read-only.
                        --full cuts nothing and adds a uuid line and each waiting seat's declaration view token.
                        --seat prints ONE seat's seed pack instead of the cards
+ae profiles --for ROLE [--class bounded|ordinary|reserved] [--session NAME]
+                       The profiles your [admission] policy admits for a role, in your
+                       [roles] order, and why it excludes the others. Advice only, read-only
 ae quota [--json]      Show bounded local quota snapshots for every configured account;
                        --json prints the same rows as one JSON document
 ae quota clear STEM [-y]
@@ -1366,6 +1369,67 @@ sessions are running. After `git pull`, run `just install` (checkout mode), or u
 ae doctor --refresh         # all sessions
 ae doctor --refresh my-fix  # one session
 ```
+
+## `ae profiles`
+
+```bash
+ae profiles --for build
+ae profiles --for judge --class reserved
+ae profiles --for chore --session my-feature
+```
+
+Prints every profile your policy admits for a role, with the rules it passed, and every profile
+it excludes, with all its reasons. The policy is the `[admission]`, `[roles]` and
+`[session_data]` sections of the GLOBAL config (see
+[Config](../getting-started/config.md#admission-roles-and-session_data-policy-as-data)).
+
+It is **advice only**. `spawn`, `reseat`, a launch and the drift reads never look at it, a
+withheld profile still spawns when you name it, and your written spend policy governs. The
+command starts no harness, asks no vendor and writes nothing. The one process it may ask is tmux,
+for the session of the calling pane, when you name no `--session`. It does not read quota, so it
+says `Quota not applied`, and `ae quota` stays the place for that.
+
+```
+Profile advice: role=build class=ordinary session=aedev data=private
+Advice only: spawn and reseat do not read it; the written spend policy governs.
+Quota not applied (ae quota shows it). A claimed or declared lab never gates rule 11.
+Order: [roles] build, then other admitted profiles in [profiles] order.
+candidate 1 sonnet55x tier=build client=claude model=claude-sonnet-5-5 effort=xhigh route=none lab=Anthropic (claimed)
+  because roles=build; effort xhigh in efforts=; [roles] build #1
+excluded fablex: roles= omits build; use=sparing: class ordinary is not reserved
+excluded orflash: roles= omits build; hold: OpenRouter unfunded
+excluded (no policy; prose governs): sol61x, mimo26pgo
+note: [roles] build names no profile 'spark13m'
+```
+
+Every configured profile appears once, and so does every `profile@client` pair `[client_pairs]`
+approves, configured clients in `[clients]` order first. An approval whose profile or client no row
+configures does not resolve. A profile without an `[admission]` row, and its pairs, land on the one
+`no policy` line. These checks come first, and the first that fails is the only reason: the profile
+does not resolve to one known harness, a project config redefines it, or its row cannot be read.
+After them every failing rule is listed, in this order: `roles=`, `use=explicit`, the effort lists,
+`use=sparing` (needs `--class reserved`), `data=private`, `sessions=`, `clients=`, holds, and a
+`model=` that contradicts the command. An effort, client or session ae does not know never passes a
+limit on it, and an operand an expansion could turn into a flag leaves model, effort and route
+unknown. Rules run before the order: a place in `[roles]` admits nobody.
+
+At most 32 notes are printed, and one more line then says that others are not shown.
+
+A `lab` is `(claimed)` by the model catalog or `(declared)` by your row. Neither proves which
+provider served a seat, so neither satisfies a cross-provider review.
+
+`--class` defaults to `ordinary`. `--session` names the session the seat would join. Without it,
+inside tmux, the session of the calling pane counts when its recorded tmux server proves it; in a
+bare terminal no session is known, whatever the directory. With a session, ae reads the config
+files that session recorded and its project files; without one, the files `ae quota` reads.
+
+Exit 0 also when no candidate is left (`no candidate for build`). Exit 2 is a usage error: no
+`--for`, an unknown argument, a value outside its grammar, or a role no `[admission]` row and no
+`[roles]` key names (the refusal lists the known roles). Exit 1 is a config ae cannot read, or a
+session whose record does not prove the name: it is not the sessions directory's own child, or its
+`session`, `config`, `origin` or `local_config` row is missing where required, written twice, or a
+relative path. A recorded overlay that is gone is exit 1 too, while a project without an
+`.ae/config` adds nothing.
 
 ## `ae quota`
 

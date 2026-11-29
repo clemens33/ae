@@ -160,6 +160,66 @@ no pair, and a file without the section adds nothing. The list is written when `
 rendered (launch, spawn, retire, rename), so an edit shows after the next render.
 See [Spawn on another account](../reference/helpers.md#spawn-on-another-account).
 
+### `[admission]`, `[roles]` and `[session_data]`: policy as data
+
+These optional sections write down which profile you want for which work. `ae profiles --for
+<role>` reads them and prints advice. Nothing else reads them: no launch, spawn or reseat changes,
+and your written spend policy stays the authority. Only the GLOBAL config declares them.
+
+```toml
+[admission]
+opus55x = tier=top roles=build,judge efforts=medium,high,xhigh
+opus55h = like=opus55x
+fable52h = tier=top roles=judge use=sparing
+orflash = tier=chore roles=chore data=private hold="OpenRouter unfunded"
+
+[roles]
+build = sonnet55x, opus55x      # the order you prefer, best first
+
+[session_data]
+notes = private                 # private, mic or customer
+```
+
+An `[admission]` row is `key=value` tokens, each at most once, a value bare or in one pair of
+double quotes:
+
+| Token | Meaning |
+|---|---|
+| `roles=a,b` | the roles the profile is offered for; without it the profile is never offered |
+| `tier=top\|build\|chore` | shown beside the candidate |
+| `efforts=a,b` | the efforts that may be offered; any other or unknown effort is withheld |
+| `explicit_efforts=a` | efforts only a human names |
+| `use=explicit` / `use=sparing` | never offered / offered only with `--class reserved` |
+| `data=private` | offered only in a session declared `private` |
+| `sessions=a,b`, `clients=a,b` | the sessions and `[clients]` labels it may be offered for |
+| `hold="reason"` | withheld, with your reason |
+| `model=x` | the model of a command that names none; another model in the command, or one ae cannot read, withholds it |
+| `declared_lab=x` | the lab you declare; it never satisfies a cross-provider review |
+| `like=<profile>` | start from that profile's row, one hop |
+
+An heir's own roles, efforts, sessions, clients, tier, model and lab replace the inherited ones.
+Its restrictions only add: `use=` takes the stricter word, `explicit_efforts=` adds, and an
+inherited `data=private` or hold stays (an own `hold=` replaces the text). Efforts may not be in
+both lists of the combined row.
+
+A row ae cannot read in full admits nothing and says why: an unknown or repeated token, an empty
+value or entry, a stray or open quote, quotes around the whole row, a control character, a row
+over 1024 bytes, a profile keyed twice, or a `like=` to itself, to a missing or unreadable row, or
+to another heir. The other rows stay usable. A `#` starts a comment before the tokens are read, so
+`hold="a # b"` is an open quote. A role word is lowercase letters, digits, `_` and `-`, at most
+32, and starts with a letter.
+
+`[roles]` gives an order, never admission. A list with an empty entry, a word that is no profile
+name, or a role keyed twice orders nothing, and the `[profiles]` order is used. A session without
+a readable `[session_data]` row is `unknown`, which never counts as private.
+
+A project `.ae/config` may only narrow: a `hold="reason"` in its `[admission]` withholds that
+profile and every heir, and so does a row of it ae cannot read. Any other token there, and its
+`[roles]` and `[session_data]`, is ignored with a note. A project that makes a profile resolve to
+another command or client withholds that profile.
+
+See [`ae profiles`](../reference/commands.md#ae-profiles).
+
 A client row also takes `manual_resets=<0-9>`, in any order beside `config_home=`:
 
 ```toml
