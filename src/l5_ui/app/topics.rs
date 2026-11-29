@@ -1154,7 +1154,9 @@ mod tests {
 
     #[test]
     fn a_decision_within_its_bytes_says_no_more() {
-        let whole = format!("Pick one {}", "x".repeat(BODY_BYTES - "Pick one ".len()));
+        // The id and the question are one body: together they fill 8 KiB.
+        let fill = BODY_BYTES - "D7".len() - "Pick one ".len();
+        let whole = format!("Pick one {}", "x".repeat(fill));
         for body in ["Ship it? 1) yes 2) no", whole.as_str()] {
             let mut rows = Rows {
                 room: 400,
