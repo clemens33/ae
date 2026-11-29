@@ -671,6 +671,14 @@ impl EffortSpec {
     pub(crate) const fn supported(self) -> bool {
         !matches!(self, Self::Unsupported)
     }
+
+    /// The levels this harness's effort setting takes.
+    pub(crate) const fn vocabulary(self) -> &'static [Level] {
+        match self {
+            Self::Unsupported => &[],
+            Self::Flag { vocabulary, .. } | Self::ConfigPair { vocabulary, .. } => vocabulary,
+        }
+    }
 }
 
 /// A harness's facts-only argv spellings ([`ToolKind::fact_spelling`]): what
@@ -683,6 +691,18 @@ pub(crate) struct FactSpelling {
     pub(crate) effort: FactEffort,
     /// How the command names the route of a multi-provider harness.
     pub(crate) route: FactRoute,
+    /// The model words this harness itself expands, with the exact catalog id of each.
+    pub(crate) aliases: &'static [(&'static str, &'static str)],
+}
+
+impl FactSpelling {
+    /// The catalog id `word` launches: the harness's own alias, else `word`.
+    pub(crate) fn catalog_id(self, word: &str) -> &str {
+        self.aliases
+            .iter()
+            .find(|(alias, _)| *alias == word)
+            .map_or(word, |(_, id)| id)
+    }
 }
 
 /// How a harness whose capability row reads no effort spells one in argv.
@@ -2156,26 +2176,38 @@ impl ToolKind {
                 model: &["-m", "--model"],
                 effort: FactEffort::Flag(&["--effort"]),
                 route: FactRoute::None,
+                aliases: &[],
             },
             Self::Muse => FactSpelling {
                 model: &["--model"],
                 effort: FactEffort::Flag(&["--reasoning-effort"]),
                 route: FactRoute::Flag(&["--provider"]),
+                aliases: &[],
             },
             Self::Agy => FactSpelling {
                 model: &["--model"],
                 effort: FactEffort::SlugSuffix,
                 route: FactRoute::None,
+                aliases: &[],
             },
             Self::OpenCode => FactSpelling {
                 model: &["--model", "-m"],
                 effort: FactEffort::Variant,
                 route: FactRoute::Namespace,
+                aliases: &[],
             },
-            Self::Claude | Self::Codex | Self::Gemini | Self::Unknown => FactSpelling {
+            Self::Claude => FactSpelling {
                 model: &[],
                 effort: FactEffort::None,
                 route: FactRoute::None,
+                // Design #257 §4: Claude Code's `fable` alias launches claude-fable-5-1.
+                aliases: &[("fable", "claude-fable-5-1")],
+            },
+            Self::Codex | Self::Gemini | Self::Unknown => FactSpelling {
+                model: &[],
+                effort: FactEffort::None,
+                route: FactRoute::None,
+                aliases: &[],
             },
         }
     }

@@ -86,6 +86,11 @@ pub(crate) fn render(
     let mut out = String::from(
         "Profiles: policy eligibility not known to ae; resolves (syntax only).\nHost canonical sessions only; archives and nested legacy layouts excluded.\nDescriptive seat observations, ordered by last recorded sign of life; no liveness probe.\nAPI-equivalent list-price spend is separate from subscription cash and quota.\n",
     );
+    let _ = writeln!(
+        out,
+        "Model catalog snapshot {} (models.dev): model facts, no entitlement.",
+        crate::catalog::SNAPSHOT_DATE
+    );
     for (name, _) in &cfg.profiles {
         let seats: Vec<_> = audit
             .seats
@@ -112,9 +117,18 @@ pub(crate) fn render(
             cell(facts.client.known().map_or("unknown", String::as_str)),
             cell(model.map_or("unknown", String::as_str)),
             effort.map_or("unknown", String::as_str),
-            evidence.provider,
+            cell(evidence.provider),
             evidence.source
         );
+        if let (Some(tool), Some(model), Some(effort)) = (tool, model, effort)
+            && crate::init::catalog_omits(tool, model, effort)
+        {
+            let _ = writeln!(
+                out,
+                "  catalog snapshot={} omits configured effort {effort}",
+                crate::catalog::SNAPSHOT_DATE
+            );
+        }
         let rows: Vec<_> = seats.iter().flat_map(|seat| &seat.rows).collect();
         let available: Vec<_> = rows
             .iter()

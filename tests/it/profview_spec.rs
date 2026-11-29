@@ -554,8 +554,8 @@ fn served_provider_comes_from_transcript_ids_never_from_the_client() {
 #[test]
 fn drift_rows_are_secondary_and_display_labels_name_no_provider() {
     let rig = Rig::new("drift");
-    rig.config("opusd = claude --model fable\nmuseq = muse --model muse-spark-1.3\ngrokd = grok --model grok-4.6\nlongd = claude --model fable\n");
-    let all = ["opusd", "museq", "grokd", "longd"];
+    rig.config("opusd = claude --model fable\nmuseq = muse --model muse-spark-1.3\nmusek = muse --model muse-spark-1.3\ngrokd = grok --model grok-4.6\nlongd = claude --model fable\n");
+    let all = ["opusd", "museq", "musek", "grokd", "longd"];
     let mut rows = rig.seat("main", "opusd", "claude", 30);
     rows.push_str("observed_model.main=Opus 5 (1M context)\nobserved_model_pin.main=fable\n");
     rows.push_str(&rig.seat("worker.0", "museq", "muse", 31));
@@ -570,11 +570,14 @@ fn drift_rows_are_secondary_and_display_labels_name_no_provider() {
         "observed_model.spawned.1=muse-spark-{}",
         "9".repeat(300)
     );
+    rows.push_str(&rig.seat("spawned.2", "musek", "muse", 34));
+    rows.push_str("observed_model.spawned.2=muse-spark-1.3\n");
     rig.session("drift", &rows);
     let text = rig.view();
     for (profile, expected) in [
         ("opusd", "unknown"),
-        ("museq", "Meta"),
+        ("museq", "unknown"),
+        ("musek", "Meta"),
         ("grokd", "unknown"),
     ] {
         let lines = block(&text, profile, &all);
@@ -583,9 +586,16 @@ fn drift_rows_are_secondary_and_display_labels_name_no_provider() {
         let ok = has(&lines, "observed-model=yes/drift");
         pin(ok, "drift evidence", &lines);
     }
-    let muse = block(&text, "museq", &all);
-    let ok = muse[0].contains("observed-provider=Meta (drift)");
-    pin(ok, "drift label", &muse);
+    let unlisted = block(&text, "museq", &all);
+    assert!(
+        unlisted[0].contains("observed-provider=unknown (drift)"),
+        "{unlisted:?}"
+    );
+    let listed = block(&text, "musek", &all);
+    assert!(
+        listed[0].contains("observed-provider=Meta (drift)"),
+        "{listed:?}"
+    );
     let long = block(&text, "longd", &all);
     let ok = has(&long, "observed-model=no") && provider(&long).as_deref() == Some("unknown");
     pin(ok, "refused drift row is no evidence", &long);
@@ -652,8 +662,21 @@ fn coverage_and_seat_summary_agree_with_the_usage_reader_and_never_invent_zero()
     pin(ok, "observed counts as planted", &lines);
     let ok = !numeric(&lines, "API-equivalent-USD");
     pin(ok, "unpriced: no spend number", &lines);
-    let ok = provider(&lines).as_deref() == Some("Anthropic");
-    pin(ok, "id", &lines);
+    let ok = lines[0].contains("observed-provider=unknown (transcript)");
+    pin(
+        ok,
+        "an unlisted transcript id gives unknown provider",
+        &lines,
+    );
+    pin(has(&lines, "client=claude"), "configured client", &lines);
+    let ok = lines
+        .iter()
+        .any(|line| line == "  observed-model-id=claude-opus-9-9 (transcript)");
+    pin(ok, "exact unlisted id", &lines);
+    let ok = lines
+        .iter()
+        .any(|line| line == "  coverage usage=yes priced=no observed-model=yes/transcript partial");
+    pin(ok, "partial coverage", &lines);
 
     let lines = block(&text, "grok46", &all);
     let ok = has(&lines, "usage=no") && says(&lines, "unsupported");
@@ -1204,5 +1227,97 @@ fn a_damaged_effort_record_does_not_hide_the_existing_drift_model_cell() {
             .iter()
             .any(|line| line == "  observed-model-id=gpt-6.1-sol (drift)"),
         "{lines:?}",
+    );
+}
+
+/// Exact observed IDs can identify a catalog lab that the old prefix list
+/// missed. A configured pin and a close-looking observed ID supply no proof.
+#[test]
+fn observed_provider_joins_the_exact_id_and_keeps_the_evidence_source() {
+    let rig = Rig::new("catalog-observed");
+    rig.config(concat!(
+        "known = claude --model claude-opus-5-5\n",
+        "near = codex -m gpt-6.2-sol\n",
+        "idle = codex -m gpt-6.2-sol\n",
+    ));
+    let mut rows = rig.seat("main", "known", "claude", 113);
+    rig.claude(113, claude_line("grok-4.6", 10, 3).as_bytes());
+    rows.push_str(&rig.seat("worker.0", "near", "codex", 114));
+    rows.push_str("observed_model.worker.0=gpt-6.2-sol-catalog-sentinel\n");
+    let session = rig.session("catalog-observed", &rows);
+    let reference = rig.reference("catalog-observed", &session, now());
+    assert!(reference.iter().any(|seat| seat.model == "grok-4.6"));
+
+    let text = rig.view();
+    let names = ["known", "near", "idle"];
+    let known = block(&text, "known", &names);
+    let near = block(&text, "near", &names);
+    let idle = block(&text, "idle", &names);
+    assert!(
+        known[0].contains("observed-provider=xAI (transcript)"),
+        "{known:?}"
+    );
+    assert!(
+        near[0].contains("observed-provider=unknown (drift)"),
+        "{near:?}"
+    );
+    assert!(
+        idle[0].contains("observed-provider=unknown (none)"),
+        "{idle:?}"
+    );
+}
+
+/// Init accepts ultra for Sol 6.2. The dated catalog omits that word, so the
+/// profile view reports the omission beside the configured effort.
+#[test]
+fn the_facts_view_reports_the_dated_catalog_effort_disagreement() {
+    let rig = Rig::new("catalog-effort-disagreement");
+    rig.config("outside = codex -m gpt-6.2-sol -c model_reasoning_effort=ultra\n");
+    let text = rig.view();
+    let outside = block(&text, "outside", &["outside"]);
+    assert!(outside[0].contains("effort=ultra"), "{outside:?}");
+    let omitted: Vec<_> = outside
+        .iter()
+        .skip(1)
+        .filter(|line| line.contains("omits configured effort"))
+        .collect();
+    assert_eq!(omitted.len(), 1, "{outside:?}");
+    assert!(
+        omitted[0].contains("2026-11-28") && omitted[0].contains("omits configured effort ultra"),
+        "{outside:?}"
+    );
+}
+
+#[test]
+fn the_facts_view_omits_the_disagreement_for_offered_or_rejected_effort() {
+    let rig = Rig::new("catalog-effort-no-disagreement");
+    rig.config(concat!(
+        "offered = codex -m gpt-6.2-sol -c model_reasoning_effort=max\n",
+        "rejected = codex -m gpt-6-luna -c model_reasoning_effort=ultra\n",
+    ));
+    let text = rig.view();
+    let names = ["offered", "rejected"];
+    for name in names {
+        let lines = block(&text, name, &names);
+        assert!(
+            lines
+                .iter()
+                .all(|line| !line.contains("omits configured effort")),
+            "{lines:?}"
+        );
+    }
+}
+
+#[test]
+fn the_profile_report_header_shows_the_snapshot_date_without_an_omitted_effort() {
+    let rig = Rig::new("catalog-date");
+    rig.config("p = codex -m gpt-6.2-sol -c model_reasoning_effort=max\n");
+    let text = rig.view();
+    let (header, _) = text.split_once("\np ").expect("first profile row");
+    assert!(
+        header.lines().any(|line| {
+            line.to_ascii_lowercase().contains("catalog") && line.contains("2026-11-28")
+        }),
+        "{header}"
     );
 }

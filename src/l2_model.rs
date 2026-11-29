@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub mod birth;
+pub mod catalog;
 pub mod config;
 pub mod conversation;
 pub mod desk;

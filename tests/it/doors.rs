@@ -1220,20 +1220,47 @@ fn a_live_session_file_is_named_in_exactly_one_place() {
                 "{name} spells {literal} itself; a live session file is named in src/l2_model/store.rs"
             );
         }
-        // `meta` is checked as a RAW string rather than in one path-building
-        // spelling, because it reaches paths through arrays and variables too
-        // and a `.join("meta")` check sees none of those. The one production
-        // occurrence outside the two owners is a `[workspace]` CONFIG KEY that
-        // happens to be spelled the same, so it is pinned by count: a second
-        // one is a review, not a diff.
-        let occurrences = code.matches("\"meta\"").count();
-        let allowed = usize::from(name == "src/l4_orchestration/session_launch/preflight.rs");
+        let occurrences = session_meta_spellings(&name, &code);
+        let config_key = usize::from(name == "src/l4_orchestration/session_launch/preflight.rs");
         assert_eq!(
-            occurrences, allowed,
-            "{name} spells \"meta\" {occurrences} time(s); the file is named in src/l2_model/store.rs \
-             and an archive's copy of it in src/l2_model/archive/store.rs"
+            occurrences, config_key,
+            "{name} has {occurrences} non-catalog \"meta\" spelling(s); the file is named in \
+             src/l2_model/store.rs and an archive's copy of it in src/l2_model/archive/store.rs"
         );
     }
+}
+
+const CATALOG_SNAPSHOT: &str = "src/l2_model/catalog/snapshot.rs";
+
+fn session_meta_spellings(name: &str, code: &str) -> usize {
+    // Raw literals can reach path joins through arrays and variables. Exempt
+    // only the two fields that use the native provider namespace as data.
+    let occurrences = code.matches("\"meta\"").count();
+    if name != CATALOG_SNAPSHOT {
+        return occurrences;
+    }
+    let catalog_fields = code
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| {
+            line.starts_with("Model { kind: Kind::Native, namespace: \"meta\", id: ")
+                || (line.starts_with("Model { kind: Kind::Route, namespace: ")
+                    && line.contains(", canonical: Some((\"meta\", "))
+        })
+        .count();
+    occurrences - catalog_fields
+}
+
+#[test]
+fn catalog_namespace_literals_do_not_exempt_a_session_file_path() {
+    let fields = r#"
+        Model { kind: Kind::Native, namespace: "meta", id: "spark", lab: Some("Meta"), canonical: None },
+        Model { kind: Kind::Route, namespace: "opencode-go", id: "spark", lab: Some("Meta"), canonical: Some(("meta", "spark")) },
+    "#;
+    assert_eq!(session_meta_spellings(CATALOG_SNAPSHOT, fields), 0);
+    let with_path = format!("{fields}\nstore.join(\"meta\");");
+    assert_eq!(session_meta_spellings(CATALOG_SNAPSHOT, &with_path), 1);
+    assert_eq!(session_meta_spellings("src/l2_model/profile.rs", fields), 2);
 }
 
 #[test]

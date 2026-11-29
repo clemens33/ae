@@ -1,5 +1,7 @@
-//! Bundled API-equivalent list prices and fixed-point price arithmetic.
+//! API-equivalent list prices (the catalog snapshot, overlaid by `[prices]`) and fixed-point price
+//! arithmetic. Base service tier and context, five-minute cache writes.
 
+use crate::catalog::{Join, Request};
 use crate::usage::Tokens;
 use std::path::{Path, PathBuf};
 
@@ -12,95 +14,6 @@ pub struct Price {
     pub output: u64,
 }
 
-// Source: https://raw.githubusercontent.com/BerriAI/litellm/89813239c4dadc032818ea0567bb13795ad5ee5c/model_prices_and_context_window.json
-// Commit observed 2026-11-28. Base service tier/context and five-minute cache writes only.
-const PRICES: &[(&str, Price)] = &[
-    // Each row uses: input_cost_per_token, cache_creation_input_token_cost,
-    // cache_read_input_token_cost, output_cost_per_token.
-    // Source key: claude-fable-5-1
-    (
-        "claude-fable-5-1",
-        Price::new(10_000_000, 12_500_000, 250_000, 50_000_000),
-    ),
-    // Source key: claude-fable-5
-    (
-        "claude-fable-5",
-        Price::new(10_000_000, 12_500_000, 1_000_000, 50_000_000),
-    ),
-    // Source key: claude-opus-5
-    (
-        "claude-opus-5",
-        Price::new(5_000_000, 6_250_000, 500_000, 25_000_000),
-    ),
-    // Source key: claude-opus-4-8
-    (
-        "claude-opus-4-8",
-        Price::new(5_000_000, 6_250_000, 500_000, 25_000_000),
-    ),
-    // Source key: claude-sonnet-5
-    (
-        "claude-sonnet-5",
-        Price::new(2_000_000, 2_500_000, 200_000, 10_000_000),
-    ),
-    // Source key: claude-opus-5-5
-    (
-        "claude-opus-5-5",
-        Price::new(4_000_000, 5_000_000, 200_000, 20_000_000),
-    ),
-    // Source key: claude-sonnet-5-5
-    (
-        "claude-sonnet-5-5",
-        Price::new(2_000_000, 2_500_000, 100_000, 10_000_000),
-    ),
-    // Source key: claude-haiku-5-5
-    (
-        "claude-haiku-5-5",
-        Price::new(100_000, 125_000, 10_000, 500_000),
-    ),
-    // Source key: claude-haiku-4-5
-    (
-        "claude-haiku-4-5",
-        Price::new(1_000_000, 1_250_000, 100_000, 5_000_000),
-    ),
-    // Source key: gpt-5.6-sol
-    (
-        "gpt-5.6-sol",
-        Price::new(4_000_000, 5_000_000, 400_000, 20_000_000),
-    ),
-    // Source key: gpt-5.6-luna
-    (
-        "gpt-5.6-luna",
-        Price::new(200_000, 250_000, 20_000, 1_200_000),
-    ),
-    // Source key: gpt-5.6-terra
-    (
-        "gpt-5.6-terra",
-        Price::new(2_000_000, 2_500_000, 200_000, 12_000_000),
-    ),
-    // Source key: gpt-6-astra
-    (
-        "gpt-6-astra",
-        Price::new(10_000_000, 12_500_000, 1_000_000, 50_000_000),
-    ),
-    // Source key: gpt-6.1-sol
-    (
-        "gpt-6.1-sol",
-        Price::new(2_000_000, 2_500_000, 100_000, 10_000_000),
-    ),
-    // Source key: gpt-6-luna
-    ("gpt-6-luna", Price::new(100_000, 125_000, 10_000, 500_000)),
-    // Source key: gpt-6.2-sol
-    (
-        "gpt-6.2-sol",
-        Price::new(2_000_000, 2_500_000, 100_000, 10_000_000),
-    ),
-    // Source key: gpt-6.2-astra
-    (
-        "gpt-6.2-astra",
-        Price::new(8_000_000, 10_000_000, 400_000, 40_000_000),
-    ),
-];
-
 /// Bundled prices overlaid by validated `[prices]` aliases.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Book {
@@ -108,7 +21,7 @@ pub struct Book {
 }
 
 impl Book {
-    /// Exact override wins, then the immutable bundled table.
+    /// Exact override wins, then the catalog.
     #[must_use]
     pub fn price(&self, model: &str) -> Option<Price> {
         self.overrides
@@ -265,27 +178,21 @@ impl Price {
     }
 }
 
-/// Exact model id, or that exact id with a `-YYYYMMDD` release suffix.
+/// The native catalog rates of an exact recorded model id (or of its one named transcript alias),
+/// when the catalog lists all four.
 #[must_use]
 pub fn lookup(model: &str) -> Option<Price> {
-    PRICES
-        .iter()
-        .find(|(name, _)| *name == model)
-        .or_else(|| {
-            PRICES
-                .iter()
-                .filter(|(name, _)| dated_variant(model, name))
-                .max_by_key(|(name, _)| name.len())
-        })
-        .map(|(_, price)| *price)
-}
-
-fn dated_variant(model: &str, base: &str) -> bool {
-    model.strip_prefix(base).is_some_and(|suffix| {
-        suffix.len() == 9
-            && suffix.starts_with('-')
-            && suffix[1..].bytes().all(|byte| byte.is_ascii_digit())
-    })
+    let id = crate::catalog::transcript_id(model);
+    let Join::One(row) = crate::catalog::join(Request::Native(id)) else {
+        return None;
+    };
+    let rates = row.rates;
+    Some(Price::new(
+        rates.input?,
+        rates.cache_write?,
+        rates.cache_read?,
+        rates.output?,
+    ))
 }
 
 /// Convert four USD-per-million-token decimal fields into fixed-point rates.

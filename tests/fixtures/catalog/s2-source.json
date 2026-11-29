@@ -1,0 +1,58 @@
+{
+  "openai": {
+    "id": "openai",
+    "name": "OpenAI",
+    "api": "https://unused.example/ignored-provider-field",
+    "models": {
+      "Catalog-Mixed.Case": {
+        "id": "Catalog-Mixed.Case",
+        "canonical_model_id": "openai/Catalog-Mixed.Case",
+        "reasoning_options": [
+          { "type": "effort", "values": ["none", "high", "max"] },
+          { "type": "toggle" }
+        ],
+        "cost": {
+          "input": 0.123456,
+          "output": 9.25,
+          "cache_read": 0,
+          "image": 9999999,
+          "tiers": [
+            { "input": 7, "output": 8, "tier": { "type": "context", "size": 2048 } }
+          ]
+        },
+        "limit": { "context": 4096, "input": 3072, "output": 1024 },
+        "benchmarks": [
+          { "name": "ignored-benchmark-field", "value": 9999999 }
+        ],
+        "description": "ignored-model-field"
+      }
+    }
+  },
+  "anthropic": {
+    "id": "anthropic",
+    "name": "Anthropic",
+    "models": {
+      "Catalog-Mixed.Case": {
+        "id": "Catalog-Mixed.Case",
+        "canonical_model_id": "anthropic/Catalog-Mixed.Case",
+        "reasoning_options": [{ "type": "effort", "values": ["medium", "high"] }],
+        "cost": { "input": 1, "output": 2, "cache_read": 25e-2, "cache_write": 0.5 },
+        "limit": { "context": 8192 }
+      }
+    }
+  },
+  "opencode-go": {
+    "id": "opencode-go",
+    "name": "Ignored Route Label",
+    "models": {
+      "route/model": {
+        "id": "route/model",
+        "canonical_model_id": "openai/Catalog-Mixed.Case"
+      },
+      "unresolved": {
+        "id": "unresolved",
+        "canonical_model_id": "missing/Catalog-Mixed.Case"
+      }
+    }
+  }
+}

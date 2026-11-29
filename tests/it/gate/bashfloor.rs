@@ -528,6 +528,7 @@ fn an_inline_exit_trap_keeps_the_status_of_the_run_it_cleans_up_after() {
         [
             "test-affected",
             "release-proof",
+            "catalog-refresh",
             "_linux-gate",
             "rust-linux-smoke"
         ],
@@ -539,7 +540,7 @@ fn an_inline_exit_trap_keeps_the_status_of_the_run_it_cleans_up_after() {
             let dir = base.join(format!("{name}-{want}"));
             std::fs::create_dir_all(&dir).unwrap_or_else(|why| panic!("{}: {why}", dir.display()));
             let script = format!(
-                "set -euo pipefail\nscratch={0} reply_dir={0} lane={0}\ntrap '{handler}' EXIT\n{body}\n",
+                "set -euo pipefail\nscratch={0} reply_dir={0} stage={0} lane={0}\ntrap '{handler}' EXIT\n{body}\n",
                 dir.display()
             );
             let file = base.join(format!("{name}-{want}.sh"));

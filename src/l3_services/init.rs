@@ -590,6 +590,7 @@ fn ask(
     label: &str,
     default: &str,
     options: &[&str],
+    unoffered: &[&str],
     solo: bool,
 ) -> io::Result<String> {
     let tail = if solo { " or 'solo'" } else { "" };
@@ -599,11 +600,20 @@ fn ask(
     if answer.is_empty() {
         default.clone_into(&mut answer);
     }
-    if options.contains(&answer.as_str()) || (solo && answer == "solo") {
+    if options.contains(&answer.as_str())
+        || unoffered.contains(&answer.as_str())
+        || (solo && answer == "solo")
+    {
         Ok(answer)
     } else {
         Err(io::ErrorKind::InvalidData.into())
     }
+}
+
+/// Whether init takes `effort` for `tool`'s model row `model` while the catalog's row for it lists
+/// other words.
+pub(crate) fn catalog_omits(tool: crate::tool::ToolKind, model: &str, effort: &str) -> bool {
+    roles::omits(tool, model, effort)
 }
 
 /// A role's harness, then its model, then its effort; a flag settles its own
@@ -618,13 +628,14 @@ fn prompt_role(
     out: &mut impl Write,
 ) -> io::Result<Option<Seat>> {
     let kept = current.and_then(Seat::pick);
-    let mut say = |step: &str, default: &str, options: &[&str], solo: bool| {
+    let mut say = |step: &str, default: &str, options: &[&str], unoffered: &[&str], solo: bool| {
         ask(
             input,
             out,
             &format!("{role:?} {step}"),
             default,
             options,
+            unoffered,
             solo,
         )
     };
@@ -635,7 +646,7 @@ fn prompt_role(
             .filter(|tool| is_found(found, tool))
             .collect();
         let default = current.map_or("solo", Seat::harness);
-        let answer = say("harness", default, &options, role == Role::Colead)?;
+        let answer = say("harness", default, &options, &[], role == Role::Colead)?;
         let extra = EXTRA_ORDER.into_iter().find(|(tool, _)| *tool == answer);
         if answer == "solo" || extra.is_some() {
             // Neither has a model or effort, so a flagged one would be dropped.
@@ -657,7 +668,7 @@ fn prompt_role(
             .filter(|pick| pick.harness == base.harness)
             .unwrap_or(&base);
         let options: Vec<&str> = base.harness.models.iter().map(|row| row.id).collect();
-        model = Some(say("model", default.model.id, &options, false)?);
+        model = Some(say("model", default.model.id, &options, &[], false)?);
     }
     let mut effort = parts.effort.clone();
     if effort.is_none() {
@@ -665,7 +676,9 @@ fn prompt_role(
         let default = kept
             .filter(|pick| pick.model == base.model)
             .unwrap_or(&base);
-        effort = Some(say("effort", default.effort, base.model.efforts, false)?);
+        let offered = base.harness.offered(base.model);
+        let accepted = base.harness.accepted(base.model);
+        effort = Some(say("effort", default.effort, &offered, &accepted, false)?);
     }
     resolve(model.as_deref(), effort.as_deref()).map(|pick| Some(Seat::Pick(pick)))
 }
@@ -1358,6 +1371,55 @@ mod tests {
             String::from_utf8_lossy(&out).into_owned(),
             accepted,
         )
+    }
+
+    /// The 2026-11-28 native `OpenAI` catalog offers low through max for these
+    /// models. A typed word can still be valid outside that list.
+    #[test]
+    fn catalog_effort_options_omit_ultra_on_sol62_and_astra62() {
+        for model in ["gpt-6.2-sol", "gpt-6.2-astra"] {
+            let script = format!("codex\n{model}\nmax\nsolo\nnone\n\n");
+            let (choices, out, accepted) = prompted(&["codex"], &script);
+            assert!(accepted, "{model}: {out}");
+            assert!(
+                out.contains("Lead effort [high] (low, medium, high, xhigh, max): "),
+                "{model}: {out}"
+            );
+            let command = choices.lead.pick().expect("explicit model pick").command();
+            assert_eq!(
+                command,
+                format!("codex --yolo -m {model} -c model_reasoning_effort=max")
+            );
+        }
+    }
+
+    /// The native catalog advertises `none` for Luna. The adapter has no
+    /// effort setting with that word, so the prompt must still offer low to max.
+    #[test]
+    fn a_catalog_word_the_adapter_cannot_render_is_not_offered() {
+        let (choices, out, accepted) =
+            prompted(&["codex"], "codex\ngpt-6-luna\nmax\nsolo\nnone\n\n");
+        assert!(accepted, "{out}");
+        assert!(
+            out.contains("Lead effort [high] (low, medium, high, xhigh, max): "),
+            "{out}"
+        );
+        assert_eq!(choices.lead.name(), "luna6-max");
+    }
+
+    #[test]
+    fn manually_entered_ultra_remains_valid_outside_the_catalog_options() {
+        for (model, stem) in [("gpt-6.2-sol", "sol62"), ("gpt-6.2-astra", "astra62")] {
+            let script = format!("codex\n{model}\nultra\nsolo\nnone\n\n");
+            let (choices, out, accepted) = prompted(&["codex"], &script);
+            assert!(accepted, "{model}: {out}");
+            assert_eq!(choices.lead.name(), format!("{stem}-ultra"));
+            let command = choices.lead.pick().expect("explicit model pick").command();
+            assert_eq!(
+                command,
+                format!("codex --yolo -m {model} -c model_reasoning_effort=ultra")
+            );
+        }
     }
 
     #[test]

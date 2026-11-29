@@ -59,6 +59,7 @@ mod brief_retry;
 mod callerident;
 mod calver;
 mod capture;
+mod catalog_gen_spec;
 mod chat_first_spec;
 mod chat_look_spec;
 mod chat_midturn_spec;

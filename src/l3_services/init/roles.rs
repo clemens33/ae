@@ -1,8 +1,13 @@
 //! The per-role pick `ae init` renders: a harness, one of its models and an
 //! effort that model takes, chosen separately and rendered as one profile.
 //!
-//! The table is a dated snapshot, not a live probe (init runs no child): a
-//! model added later needs one row here, or a hand-written profile.
+//! Launch words, ids and name stems are ae's own table, not a live probe (init
+//! runs no child): a model added later needs one row here, or a hand-written
+//! profile. The efforts a prompt OFFERS come from the model catalog; the words a
+//! row lists stay accepted when typed or flagged.
+
+use crate::catalog::{self, Join, Request};
+use crate::tool::ToolKind;
 
 /// The two standing seats a pick is made for; `Debug` is the prompt label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +31,8 @@ pub(super) struct Model {
     pub(super) id: &'static str,
     /// Stem of the generated profile name; unique across the whole table.
     code: &'static str,
+    /// The words the harness itself was measured to take, accepted whether or not the
+    /// catalog lists them.
     pub(super) efforts: &'static [&'static str],
 }
 
@@ -52,10 +59,64 @@ pub(super) struct Harness {
     pub(super) models: &'static [Model],
 }
 
+impl Harness {
+    fn tool(&self) -> ToolKind {
+        ToolKind::from_binary_name(self.name)
+    }
+
+    /// `model`'s exact catalog row, through the harness's own alias.
+    fn row(&self, model: &Model) -> Option<&'static catalog::Model> {
+        let id = self.tool().fact_spelling().catalog_id(model.id);
+        match catalog::join(Request::Native(id)) {
+            Join::One(row) => Some(row),
+            Join::None | Join::Several(_) => None,
+        }
+    }
+
+    /// The efforts a prompt offers for `model`: the catalog row's, in its order, as far as this
+    /// harness's setting can spell them; without a row, the model's own list.
+    pub(super) fn offered(&self, model: &Model) -> Vec<&'static str> {
+        let Some(row) = self.row(model) else {
+            return model.efforts.to_vec();
+        };
+        let vocabulary = self.tool().adapter().effort.vocabulary();
+        row.efforts
+            .iter()
+            .copied()
+            .filter(|word| vocabulary.iter().any(|level| level.word() == *word))
+            .collect()
+    }
+
+    /// Every effort `model` takes: its own list, then what the catalog adds.
+    pub(super) fn accepted(&self, model: &Model) -> Vec<&'static str> {
+        let mut words = model.efforts.to_vec();
+        for word in self.offered(model) {
+            if !words.contains(&word) {
+                words.push(word);
+            }
+        }
+        words
+    }
+}
+
+/// Whether `tool`'s row `id` takes `effort` while the catalog's row for it lists other words.
+pub(super) fn omits(tool: ToolKind, id: &str, effort: &str) -> bool {
+    HARNESSES
+        .iter()
+        .filter(|harness| harness.tool() == tool)
+        .flat_map(|harness| harness.models.iter().map(move |model| (harness, model)))
+        .any(|(harness, model)| {
+            model.id == id
+                && harness.accepted(model).contains(&effort)
+                && harness
+                    .row(model)
+                    .is_some_and(|row| !row.efforts.contains(&effort))
+        })
+}
+
 // Harness vocabulary: `claude --help` (Claude Code 2.1.312, 2026-10-28) lists
 // `--effort <level>` as low, medium, high, xhigh, max. That is the harness's
-// vocabulary, not per-model server eligibility; ids are the ones
-// `src/l3_services/usage/prices.rs` prices, and `fable` is the alias `fablex` pins.
+// vocabulary, not per-model server eligibility; `fable` is the alias `fablex` pins.
 const CLAUDE: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 // codex 0.172.0 `~/.codex/models_cache.json` (fetched 2026-11-27),
 // `supported_reasoning_levels` of each listed row.
@@ -137,7 +198,7 @@ impl Pick {
         }
         .ok_or_else(|| model_arg.unwrap_or(wanted).to_owned())?;
         let effort = match effort_arg {
-            Some(word) => model.efforts.iter().copied().find(|e| *e == word),
+            Some(word) => harness.accepted(model).into_iter().find(|e| *e == word),
             None => Some(model.effort_for(role)),
         }
         .ok_or_else(|| effort_arg.unwrap_or_default().to_owned())?;
@@ -168,7 +229,7 @@ impl Pick {
 mod tests {
     use super::*;
     use crate::entry::{DEFAULT_CONFIG, PROFILE_CATALOG};
-    use crate::tool::{EffortSpec, ToolKind};
+    use crate::tool::EffortSpec;
 
     fn picks() -> Vec<Pick> {
         let mut all = Vec::new();

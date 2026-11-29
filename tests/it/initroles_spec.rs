@@ -396,3 +396,25 @@ fn role_choices_use_existing_proposal_and_force_backup_rules() {
     assert_eq!(backups.len(), 1);
     assert_eq!(std::fs::read(&backups[0]).expect("backup"), b"original\n");
 }
+
+#[test]
+fn explicit_ultra_flags_keep_their_existing_meaning() {
+    let rig = Rig::new("roles-ultra", &["codex"]);
+    let text = written(
+        &rig,
+        &[
+            "init",
+            "--yes",
+            "--lead-model",
+            "gpt-6.2-sol",
+            "--lead-effort",
+            "ultra",
+            "--colead-model",
+            "gpt-6.2-astra",
+            "--colead-effort",
+            "ultra",
+        ],
+    );
+    assert_role(&text, "lead", "codex", "gpt-6.2-sol", "ultra");
+    assert_role(&text, "colead", "codex", "gpt-6.2-astra", "ultra");
+}

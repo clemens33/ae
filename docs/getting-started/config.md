@@ -221,8 +221,10 @@ The key is an arbitrary config-safe alias because model ids may contain dots. Th
 decimal places. Project rows overlay global rows by alias. If two surviving aliases name the same
 model, `ae usage` refuses with exit 2 and names both aliases rather than choosing one silently.
 
-An override wins over the bundled exact model row. Bundled rows also match an exact `-YYYYMMDD`
-release suffix; broader prefixes do not match. These are API-equivalent reference prices for the
+An override wins over the bundled exact model row. Bundled rows come from a dated models.dev catalog
+snapshot and match an exact model id only, with one named exception: the dated transcript id
+`claude-fable-5-1-20260901` counts as `claude-fable-5-1`. Any other dated release the catalog does not
+list needs an override. These are API-equivalent reference prices for the
 base service tier, base context window and five-minute cache writes. Long-context surcharges and
 priority or flex tiers are not modelled. Subscription access incurs no additional charge from an
 `ae usage` report: ae reads local transcripts offline and is not a billing system.

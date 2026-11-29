@@ -210,20 +210,25 @@ roster is derived from the found harnesses:
 | Neither; Grok + agy, with or without others | `grok46` | `agy` | `grok46` |
 | Neither; other combinations | first found | second found, or solo | first found |
 
-Models and efforts are a dated table in `src/l3_services/init/roles.rs`, not a live probe (init runs no
-child). Claude: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `fable`, each with
-`low` to `max`; that is `claude --help`'s vocabulary for the harness, not a check that a given
+Models and the efforts each accepts are a dated table in `src/l3_services/init/roles.rs`, not a live
+probe (init runs no child). Claude: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`,
+`fable`, each with `low` to `max`; that is `claude --help`'s vocabulary for the harness, not a check that a given
 model accepts each level. Codex, as `codex` 0.172.0 listed its model cache: `gpt-6.2-sol`,
 `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-astra`, `gpt-6-sol` take `low` to `max`
 and `ultra`; `gpt-6-luna` stops at `max`. Grok, agy, OpenCode and Gemini have no table and keep their one catalog profile. A
 model not in the table is refused; write its profile by hand in the config.
 
+A prompt offers the efforts of the model's row in the models.dev catalog snapshot, as far as the
+harness's effort setting can spell them; a model without a row offers its table efforts. A table
+effort the row omits is not offered but still works when you type it or pass it as a flag:
+`gpt-6.2-sol` and `gpt-6.2-astra` offer `low` to `max`, and both still take `ultra`.
+
 `--lead-harness/--lead-model/--lead-effort` (and `--colead-*`) set one choice each; a model
 alone names its harness, a missing model is the harness's first, a missing effort is the role's
 (lead `high`, colead `xhigh`). `--lead <profile>` and `--colead <profile>` still bind a catalog
 profile and cannot be combined with that role's trio; nor can `--solo` with `--colead-*`. An
-unknown or unsupported harness, model or effort, or a pair the table does not hold (a Codex
-model on Claude, `ultra` on Claude or `gpt-6-luna`), exits 2 and writes nothing. On a terminal
+unknown or unsupported harness, model or effort, or a pair neither the table nor the offer holds
+(a Codex model on Claude, `ultra` on Claude or `gpt-6-luna`), exits 2 and writes nothing. On a terminal
 each role asks harness, model, effort in turn (a harness change recomputes the other defaults;
 answer `solo` at the colead's harness to drop it), skipping any step a flag settled.
 
@@ -1893,10 +1898,13 @@ preserve enough typed identity to retain a worker row after its roster entry is 
 Build, Antigravity, OpenCode and Gemini have no adapter in this slice.
 
 Prices answer one narrow question: what the same tokens would cost at API list price. A subscription
-seat pays nothing extra, and ae neither meters nor bills it. Bundled rates are reference prices for
-the base service tier, base context window and five-minute cache writes. Long-context surcharges and
-priority or flex tiers are not modelled. Exact model ids and their exact `-YYYYMMDD` releases match;
-unknown models keep tokens and show `?` cost. `[prices]` aliases can override exact model ids.
+seat pays nothing extra, and ae neither meters nor bills it. Bundled rates come from a dated
+models.dev catalog snapshot: reference prices for the base service tier, base context window and
+five-minute cache writes. Long-context surcharges and priority or flex tiers are not modelled. Only
+an exact model id with all four rates matches (one named alias: the dated transcript id
+`claude-fable-5-1-20260901` counts as `claude-fable-5-1`); every other model, any other dated release
+the catalog does not list included, keeps its tokens and shows `?` cost. `[prices]` aliases can
+override exact model ids.
 
 Metadata, event and rollout discovery use per-seat bounds of 4,096 filesystem entries, 16 MiB and
 two seconds. Claude transcripts stream line by line under a 512 MiB total cap per seat; a line over

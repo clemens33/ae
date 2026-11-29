@@ -182,11 +182,14 @@ fn a_missing_or_cross_harness_override_does_not_describe_an_effective_account() 
 }
 
 #[test]
-fn a_profile_infers_no_lab_or_observation_and_meta_is_read_per_slot() {
+fn a_catalog_claim_stays_separate_from_each_incarnations_observed_meta() {
     let config = parse_identity("[profiles]\np = codex -m gpt-6.2-sol\n").expect("valid profile");
     let profile = facts(&config, "p", None, None);
     assert!(matches!(profile.model, Fact::Known(value, _) if value == "gpt-6.2-sol"));
-    assert!(matches!(profile.identity.claimed_lab, Fact::Unknown(_)));
+    assert!(matches!(
+        profile.identity.claimed_lab,
+        Fact::Known(ref held, Source::Catalog) if held == "OpenAI"
+    ));
     assert!(matches!(profile.identity.declared_lab, Fact::Unknown(_)));
     assert!(matches!(profile.identity.observed, Fact::Unknown(_)));
 

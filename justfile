@@ -6142,6 +6142,50 @@ rust-deny:
 rust-vet:
     cargo vet --locked
 
+# DEV-TIME ONLY and the one recipe that fetches the model catalog (#257): regenerate
+# `src/l2_model/catalog/snapshot.rs` from models.dev. No other recipe, no gate, release or CI lane
+# reaches it, and no test needs the network. Everything is staged under `.local/catalog`; the
+# snapshot is replaced only after the fetch, the projection and the format check all succeed.
+# `input=<file>.json` regenerates from a pinned capture instead, with its response headers in
+# `<file>.headers`. The header of the snapshot records the URL, the response date, the SHA-256 of
+# the exact bytes and the source's licence. Review the diff like code: a rate that moves changes
+# `ae usage`, and an effort list that moves changes what `ae init` offers.
+catalog-refresh *args: _build-host
+    #!/usr/bin/env bash
+    {{ BASH_FLOOR }}
+    set -euo pipefail
+    {{ NEST }}
+    {{ DETACHED }}
+    {{ SIZING }}
+    url=https://models.dev/api.json
+    input=
+    for arg in "$@"; do
+        case "$arg" in
+            input=?*.json) input="${arg#input=}" ;;
+            *) echo "usage: just catalog-refresh [input=<file>.json]" >&2; exit 2 ;;
+        esac
+    done
+    sums() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; }
+    mkdir -p .local/catalog
+    stage="$(mktemp -d .local/catalog/refresh.XXXXXX)"
+    trap 'status=$?; rm -rf -- "$stage" || true; exit "$status"' EXIT
+    if [[ -n "$input" ]]; then
+        cp -- "$input" "$stage/api.json"
+        cp -- "${input%.json}.headers" "$stage/headers"
+    else
+        curl --proto '=https' --fail --silent --show-error --max-time 120 \
+            --dump-header "$stage/headers" --output "$stage/api.json" "$url"
+    fi
+    date="$(tr -d '\r' <"$stage/headers" | awk 'tolower($1) == "date:" { sub(/^[^ ]* */, ""); print }')"
+    [[ -n "$date" && "$date" != *$'\n'* ]] || { echo "catalog-refresh: the response names no single Date" >&2; exit 1; }
+    sha="$(sums <"$stage/api.json")"
+    size_counts
+    detached nice -n 10 cargo run --locked --quiet --example catalog_gen -- \
+        "$url" "$date" "${sha%% *}" <"$stage/api.json" >"$stage/snapshot.rs"
+    rustfmt --check --edition 2024 "$stage/snapshot.rs"
+    mv -- "$stage/snapshot.rs" src/l2_model/catalog/snapshot.rs
+    git --no-pager diff --stat -- src/l2_model/catalog/snapshot.rs
+
 # Reclaim THIS checkout's stale ae build output and keep the compiled dependencies.
 # Every CalVer bump and source edit leaves another version's units behind
 # (docs/development.md, Build disk); `cargo clean -p ae` drops the ae package's

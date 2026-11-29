@@ -185,7 +185,7 @@ fn codex_malformed_counters_never_become_zero_and_last_valid_survives() {
 }
 
 #[test]
-fn bundled_prices_match_exact_then_longest_prefix_and_unknown_stays_unpriced() {
+fn bundled_prices_match_exact_named_aliases_and_unknown_stays_unpriced() {
     assert_eq!(
         prices::lookup("claude-opus-5").map(|p| p.output),
         Some(25_000_000)
@@ -1604,4 +1604,143 @@ fleet    total  -     -      0    0        0        0    0.00  -
         }
         let _ = std::fs::remove_dir_all(root);
     }
+}
+
+/// The complete set of exact model IDs priced before S2. The independent
+/// coverage table in the S2 evidence records each prior rate and its snapshot
+/// counterpart. New reviewed snapshots can change rates without losing coverage.
+#[test]
+fn catalog_keeps_all_previously_priced_exact_model_ids() {
+    let legacy_ids = [
+        "claude-fable-5-1",
+        "claude-fable-5",
+        "claude-opus-5",
+        "claude-opus-4-8",
+        "claude-sonnet-5",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+        "claude-haiku-4-5",
+        "claude-haiku-4-5-20251001",
+        "gpt-5.6-sol",
+        "gpt-5.6-luna",
+        "gpt-5.6-terra",
+        "gpt-6-astra",
+        "gpt-6.1-sol",
+        "gpt-6-luna",
+        "gpt-6.2-sol",
+        "gpt-6.2-astra",
+    ];
+    let missing: Vec<_> = legacy_ids
+        .into_iter()
+        .filter(|id| prices::lookup(id).is_none())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "legacy price coverage lost: {missing:?}"
+    );
+}
+
+/// `models.dev/api.json`, 2026-11-28, official `openai` and `anthropic` rows.
+/// Terra previously had no bundled rate. Opus's rates differ from marketplace
+/// rows with the identical bare model ID. Astra has separate long-context rates.
+#[test]
+fn catalog_prices_use_native_vendor_base_rates() {
+    let book = prices::Book::default();
+    for (id, [input, cache_write, cache_read, output]) in [
+        ("gpt-6.1-terra", [1_000_000, 1_250_000, 50_000, 5_000_000]),
+        (
+            "claude-opus-5-5",
+            [4_000_000, 5_000_000, 200_000, 20_000_000],
+        ),
+        (
+            "gpt-6-astra",
+            [10_000_000, 12_500_000, 1_000_000, 50_000_000],
+        ),
+    ] {
+        assert_eq!(
+            book.price(id),
+            Some(prices::Price {
+                input,
+                cache_write,
+                cache_read,
+                output
+            }),
+            "{id}",
+        );
+    }
+}
+
+/// `models.dev/api.json`, 2026-11-28. The Zhipu AI row explicitly lists
+/// zero cache-write cost. The `openai` row has no cache-write rate.
+#[test]
+fn a_zero_rate_can_be_priced() {
+    assert_eq!(
+        prices::Book::default().price("glm-5.3-flash"),
+        Some(prices::Price {
+            input: 119_520,
+            cache_write: 0,
+            cache_read: 34_360,
+            output: 418_310,
+        }),
+    );
+}
+
+#[test]
+fn a_native_row_with_a_missing_rate_stays_unpriced() {
+    assert_eq!(prices::Book::default().price("gpt-4o"), None);
+}
+
+/// An exact human override is allowed for an ID that has no exact catalog row.
+/// Calling the lookup for a neighbor may never supply that override or infer a
+/// price merely because the string looks like a dated release of a known ID.
+#[test]
+fn catalog_rejects_unknown_dated_ids_and_exact_override_wins() {
+    let model = "claude-opus-5-5";
+    let unlisted = "claude-opus-5-5-20990101";
+    let neighbor = "claude-opus-5-5-20990102";
+    assert_eq!(prices::Book::default().price(unlisted), None);
+
+    let root = super::cli::OwnedScratch::root("usage", "catalog-override");
+    let config = root.path().join("config");
+    std::fs::write(
+        &config,
+        format!("[prices]\nreal = {model},1,2,3,4\nunknown = {unlisted},5,6,7,8\n"),
+    )
+    .expect("price overrides");
+    let book = prices::read(Some(&config), None).expect("valid exact overrides");
+    for (id, [input, cache_write, cache_read, output]) in [
+        (model, [1_000_000, 2_000_000, 3_000_000, 4_000_000]),
+        (unlisted, [5_000_000, 6_000_000, 7_000_000, 8_000_000]),
+    ] {
+        assert_eq!(
+            book.price(id),
+            Some(prices::Price {
+                input,
+                cache_write,
+                cache_read,
+                output
+            }),
+            "{id}",
+        );
+    }
+    assert_eq!(book.price(neighbor), None);
+}
+
+/// The dated Fable transcript ID is a named compatibility alias. A nearby
+/// date is not a second alias. These are the native Fable 5.1 base rates.
+#[test]
+fn only_the_named_fable_release_alias_keeps_native_rates() {
+    let book = prices::Book::default();
+    assert_eq!(
+        book.price("claude-fable-5-1-20260901"),
+        Some(prices::Price {
+            input: 10_000_000,
+            cache_write: 12_500_000,
+            cache_read: 250_000,
+            output: 50_000_000,
+        }),
+    );
+    assert_eq!(book.price("claude-fable-5-1-20260902"), None);
+    assert_eq!(book.price("fable"), None);
 }

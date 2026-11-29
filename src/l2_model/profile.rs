@@ -14,6 +14,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
+use crate::catalog::{Join, Request};
 use crate::config::{IdentityConfig, OverrideError, ResolvedCommand};
 use crate::launch_cmd::{EffortRefusal, Resolved, SimpleCommand};
 use crate::tool::{FactEffort, FactRoute, ToolKind};
@@ -71,6 +72,8 @@ pub(crate) enum Source {
     DefaultHome,
     /// The session meta's observed record.
     Meta,
+    /// The shipped model catalog's exact row.
+    Catalog,
 }
 
 /// What one profile, resolved as it would launch, states.
@@ -113,13 +116,11 @@ pub(crate) struct Facts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(
     not(test),
-    allow(
-        dead_code,
-        reason = "#257 S2 fills claimed_lab from the catalog, S3 reads all three"
-    )
+    allow(dead_code, reason = "#257 S3 advice reads the identity fields")
 )]
 pub(crate) struct Identity {
-    /// The lab a catalog claims for the model id. Empty until the catalog ships.
+    /// The lab the catalog claims for the exact configured model. It never satisfies a
+    /// cross-provider review.
     pub(crate) claimed_lab: Fact<String>,
     /// The lab a human declares. Empty until a declaration grammar exists.
     pub(crate) declared_lab: Fact<String>,
@@ -155,7 +156,8 @@ pub(crate) struct Adapter {
 
 const NO_INCARNATION: &str = "a profile has no incarnation";
 const NO_TIME: &str = "meta records no observation time";
-const NO_CATALOG: &str = "no model catalog";
+const NO_ROW: &str = "no exact catalog row";
+const NO_MODEL: &str = "no single model word";
 const NO_DECLARATION: &str = "no lab declaration grammar";
 const NO_ROUTE: &str = "the command names no route";
 const NO_EFFORT: &str = "the command names no effort";
@@ -223,8 +225,8 @@ pub(crate) fn facts(
             home: Fact::unknown(why.clone()),
             model: Fact::unknown(why.clone()),
             effort: Fact::unknown(why.clone()),
-            route: Fact::unknown(why),
-            identity: Identity::of_profile(),
+            route: Fact::unknown(why.clone()),
+            identity: Identity::of_profile(Fact::unknown(why)),
         },
     }
 }
@@ -275,7 +277,7 @@ fn described(command: &ResolvedCommand, client: Fact<String>, home: Option<&Path
             model: Fact::unknown(why),
             effort: Fact::unknown(why),
             route: Fact::unknown(why),
-            identity: Identity::of_profile(),
+            identity: Identity::of_profile(Fact::unknown(why)),
         };
     };
     let spelling = tool.fact_spelling();
@@ -300,6 +302,7 @@ fn described(command: &ResolvedCommand, client: Fact<String>, home: Option<&Path
         FactRoute::Namespace => namespace(&model),
         FactRoute::None => Fact::unknown(NO_ROUTE),
     };
+    let identity = Identity::of_profile(claimed_lab(tool, lexed.as_ref(), &model, &route));
     Facts {
         client,
         harness: Fact::Known(tool, Source::Binary),
@@ -308,19 +311,93 @@ fn described(command: &ResolvedCommand, client: Fact<String>, home: Option<&Path
         model,
         effort,
         route,
-        identity: Identity::of_profile(),
+        identity,
+    }
+}
+
+/// The lab the catalog claims for the configured model: a routed word joins its exact route row, a
+/// flagged provider its exact native row, any other word (after the harness's own alias) the exact
+/// native row of its bare id.
+fn claimed_lab(
+    tool: ToolKind,
+    command: Option<&SimpleCommand>,
+    model: &Fact<String>,
+    route: &Fact<String>,
+) -> Fact<String> {
+    let Some(word) = model.known() else {
+        return Fact::unknown(NO_MODEL);
+    };
+    let spelling = tool.fact_spelling();
+    let request = match (spelling.route, route) {
+        (FactRoute::Namespace, Fact::Known(namespace, _)) => {
+            let id = word
+                .strip_prefix(namespace.as_str())
+                .and_then(|rest| rest.strip_prefix('/'))
+                .unwrap_or(word);
+            Request::Route {
+                namespace,
+                id: id.split_once('#').map_or(id, |(id, _)| id),
+            }
+        }
+        (FactRoute::Flag(_), Fact::Known(namespace, _)) => Request::Provider {
+            namespace,
+            id: word,
+        },
+        (FactRoute::Namespace, _) => return Fact::unknown(NO_ROUTE),
+        // A named provider ae cannot read is not a bare model word.
+        (FactRoute::Flag(names), _) if command.is_some_and(|words| spells(words, names)) => {
+            return Fact::unknown(NO_ROUTE);
+        }
+        (FactRoute::Flag(_) | FactRoute::None, _) => Request::Native(spelling.catalog_id(word)),
+    };
+    match crate::catalog::join(request) {
+        Join::One(row) => row.lab.map_or_else(
+            || Fact::unknown(NO_ROW),
+            |lab| Fact::Known(lab.to_owned(), Source::Catalog),
+        ),
+        Join::Several(rows) => {
+            let mut labs: Vec<String> = rows
+                .iter()
+                .filter_map(|row| row.lab)
+                .map(str::to_owned)
+                .collect();
+            labs.sort_unstable();
+            labs.dedup();
+            if labs.len() > 1 {
+                Fact::Ambiguous(labs)
+            } else {
+                Fact::unknown(NO_ROW)
+            }
+        }
+        Join::None => Fact::unknown(NO_ROW),
     }
 }
 
 impl Identity {
-    /// A profile's identity: nothing claimed, declared or observed.
-    fn of_profile() -> Self {
+    /// A profile's identity: the catalog's claim, nothing declared or observed.
+    fn of_profile(claimed_lab: Fact<String>) -> Self {
         Self {
-            claimed_lab: Fact::unknown(NO_CATALOG),
+            claimed_lab,
             declared_lab: Fact::unknown(NO_DECLARATION),
             observed: Fact::unknown(NO_INCARNATION),
         }
     }
+}
+
+/// Whether `command` names one of `names` after the binary and before a `--`.
+fn spells(command: &SimpleCommand, names: &[&str]) -> bool {
+    command
+        .operands()
+        .split(|word| word == "--")
+        .next()
+        .unwrap_or_default()
+        .iter()
+        .any(|word| {
+            names.iter().any(|name| {
+                word.strip_prefix(name)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+            })
+        })
 }
 
 /// The occurrences of `names` after the binary and before a `--`, split (`-m x`) or joined
@@ -391,7 +468,7 @@ fn suffix_effort(model: &Fact<String>) -> Fact<String> {
 /// an effort word. Any other request (`#default`) names no effort; the model word stays whole.
 fn variant(model: &Fact<String>) -> Fact<String> {
     let Some(word) = model.known() else {
-        return Fact::unknown("no single model word");
+        return Fact::unknown(NO_MODEL);
     };
     match word.split_once('#') {
         Some((_, request)) if crate::harness_state::is_effort_word(request) => {
@@ -405,7 +482,7 @@ fn variant(model: &Fact<String>) -> Fact<String> {
 /// `OpenCode`'s route: the model word's first `/` component.
 fn namespace(model: &Fact<String>) -> Fact<String> {
     let Some(word) = model.known() else {
-        return Fact::unknown("no single model word");
+        return Fact::unknown(NO_MODEL);
     };
     match word.split_once('/') {
         Some((route, _)) if !route.is_empty() => Fact::Known(route.to_owned(), Source::Spelling),
@@ -464,27 +541,13 @@ pub(crate) fn observed(meta: &crate::meta::Meta, slot: &str) -> Fact<Observed> {
     }
 }
 
-/// The lab an OBSERVED model id belongs to, by a closed grammar; labels, client names and
-/// configured pins never enter it.
+/// The lab an OBSERVED model id belongs to: its exact native catalog row (after the one named
+/// transcript alias). Labels, client names and configured pins never enter it.
 pub(crate) fn observed_lab(id: &str) -> Option<&'static str> {
-    const PREFIXES: &[(&str, &str)] = &[
-        ("claude-fable-", "Anthropic"),
-        ("claude-opus-", "Anthropic"),
-        ("claude-sonnet-", "Anthropic"),
-        ("claude-haiku-", "Anthropic"),
-        ("muse-spark-", "Meta"),
-        ("muse-wonder-", "Meta"),
-    ];
-    if let Some(rest) = id.strip_prefix("gpt-")
-        && rest.starts_with(|ch: char| ch.is_ascii_digit())
-    {
-        return Some("OpenAI");
+    match crate::catalog::join(Request::Native(crate::catalog::transcript_id(id))) {
+        Join::One(row) => row.lab,
+        Join::None | Join::Several(_) => None,
     }
-    PREFIXES.iter().find_map(|(prefix, owner)| {
-        id.strip_prefix(prefix)
-            .filter(|rest| !rest.is_empty())
-            .map(|_| *owner)
-    })
 }
 
 #[cfg(test)]
@@ -504,11 +567,23 @@ mod spec;
 mod supplement_spec;
 
 #[cfg(test)]
+#[path = "profile_catalog_spec.rs"]
+#[allow(
+    clippy::expect_used,
+    reason = "the frozen catalog spec requires valid constant fixtures"
+)]
+mod catalog_spec;
+
+#[cfg(test)]
+#[path = "profile_catalog_supplement_spec.rs"]
+mod catalog_supplement_spec;
+
+#[cfg(test)]
 mod tests {
     use super::observed_lab;
 
     #[test]
-    fn closed_observed_id_grammars_and_near_misses() {
+    fn catalog_observed_ids_and_near_misses() {
         for id in [
             "claude-fable-5-1-20260901",
             "claude-opus-5-5",
@@ -521,6 +596,7 @@ mod tests {
             assert_eq!(observed_lab(id), Some("Meta"));
         }
         assert_eq!(observed_lab("gpt-5.6-luna"), Some("OpenAI"));
+        assert_eq!(observed_lab("gemini-4-argon"), Some("Google"));
         for id in [
             "Opus 5 (1M context)",
             "Grok 4.6",
@@ -528,7 +604,6 @@ mod tests {
             "xclaude-fable-5",
             "gpt-sol",
             "muse-spark-",
-            "gemini-4-argon",
         ] {
             assert_eq!(observed_lab(id), None);
         }
