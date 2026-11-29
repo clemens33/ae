@@ -33,10 +33,12 @@ body {
 .mute { color: var(--mute); } .sm { font-size: var(--small); }
 .problem { margin: 0; padding: 8px 16px; background: var(--need-soft); color: var(--ink); font-size: var(--ui); flex: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-/* One 2 px focus ring for every button, link and summary that has none of its own. The All
-   search field has 1 px and a halo; the card, decision and walk fields keep their own rings. */
+/* One 2 px focus ring for every button, link and summary that has none of its own; Pin's ring
+   sits inside its 44 px hit area. A field you type in (the All search, a decision's answer, the
+   walk's reason) has 1 px and a halo. */
 :is(button, a, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-s); }
 :is(.tab, .row, .sg-fold):focus-visible { outline-offset: -2px; }
+.card .hd .pin:focus-visible { outline-offset: -7px; border-radius: 13px; }
 /* Thin scroll bars without a track. The composer has the stream's, so their gutters stay equal. */
 .side, .stream, .panel, .composer, textarea { scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
 /* Three columns: the topic list and the card panel share one width, so the chat sits in the
@@ -102,11 +104,11 @@ main {
 .sg.fold-heading { display: block; padding: 0; }
 .sg-fold { display: flex; gap: inherit; width: 100%; padding: 4px 8px; text-align: inherit; border-radius: var(--r-s); }
 .sg-fold:hover { background: var(--soft); }
-.sg-fold::before {
+.sg-fold::before, .hist-box > summary::before {
   content: ""; flex: none; align-self: center; width: 5px; height: 5px; margin: 0 2px 0 1px;
   border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
 }
-.sg-fold[aria-expanded="true"]::before { transform: translateY(-2px) rotate(45deg); }
+.sg-fold[aria-expanded="true"]::before, .hist-box[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
 .sgroup[data-group="needs"] .sg { color: var(--need); }
 .chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--read); }
 .panel {
@@ -137,42 +139,52 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   font: inherit; color: inherit; background: var(--field); border: 1px solid var(--edge); border-radius: var(--r-s);
   padding: 5px 10px; width: calc(100% - 16px); margin: 0 8px 8px;
 }
-.allp > input:focus { outline: 1px solid var(--focus); outline-offset: -1px; box-shadow: 0 0 0 3px var(--halo); }
-.wait, .note { font-size: .86em; margin: 4px 8px 6px; padding-left: 9px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.wait { border-left: 3px solid var(--need); }
-.note { color: var(--mute); border-left: 3px solid var(--line); }
-.card .hd, .pend .hd { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
-.card h2, .pend h2 { margin: 0; font-size: 1.25em; overflow-wrap: anywhere; min-width: 0; }
+:is(.allp > input, .dq .dq-input, .walk .w-field input):focus {
+  outline: 1px solid var(--focus); outline-offset: -1px; box-shadow: 0 0 0 3px var(--halo);
+}
+/* The card is sections on the rail, not boxes: sentence-case headings in the small size, a quiet
+   Pin that turns link blue once pinned, and a wait or a note as a plain coloured line. */
+.wait, .note { font-size: var(--small); margin: 8px 8px 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wait { color: var(--need); }
+.note { color: var(--mute); }
+.card .note { margin-inline: 0; }
+.card .hd, .pend .hd { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.card h2, .pend h2 {
+  margin: 0; font-size: var(--title); font-weight: 600; line-height: 1.35; letter-spacing: -.01em; color: var(--strong);
+  overflow-wrap: anywhere; min-width: 0;
+}
 /* Pin is a light control beside the title: its 44 px hit area overhangs the header, so the
    header is as tall as the title. The sub line lies over that overhang, so a click on it never
    pins. A topic whose card is still loading shows its name where the card will. */
 .card .hd .pin {
-  flex: none; min-width: 44px; min-height: 44px; margin: -9px 0 -11px; padding: 0 4px;
-  color: var(--link); font-size: .86em; white-space: nowrap;
+  flex: none; min-width: 44px; min-height: 44px; margin: -10px -12px -11px 0; padding: 0 12px;
+  color: var(--mute); font-size: var(--small); white-space: nowrap;
 }
+.card .hd .pin:hover:enabled, .card .hd .pin[aria-pressed="true"] { color: var(--link); }
 .card .hd .pin:disabled { color: var(--mute); cursor: default; }
-.card .hd .pin:focus-visible, .dq-talk > .dq-btn:focus-visible, .hist-box > summary:focus-visible {
-  outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px;
-}
-.card .sub, .pend .sub { position: relative; color: var(--mute); font-size: .86em; margin: 2px 0 4px; }
-.fld { margin-top: 16px; }
+.card .sub, .pend .sub { position: relative; color: var(--mute); font-size: var(--small); margin: 2px 0 0; }
+.fld { margin-top: 18px; }
 .fld h3 {
-  margin: 0 0 5px; font-size: .74em; letter-spacing: .09em; text-transform: uppercase; color: var(--mute);
-  font-weight: 600; display: flex; justify-content: space-between; gap: 8px;
+  margin: 0 0 3px; font-size: var(--small); line-height: 18px; color: var(--mute);
+  font-weight: 500; display: flex; justify-content: space-between; gap: 8px;
 }
-.fld.need h3 { color: var(--need); }
+.fld.need h3 { color: var(--need); margin-bottom: 6px; }
 .fld ul { margin: 0; padding-left: 18px; } .fld li { margin: 3px 0; }
-.src { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--mute); font-size: 1em; overflow-wrap: anywhere; text-align: right; }
-.raw { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.hist .src { display: block; text-align: left; font-size: .86em; }
-/* Earlier records are folded under their heading and count, closed until opened. */
-.hist-box > summary { display: flex; align-items: baseline; gap: 6px; cursor: pointer; list-style: none; color: var(--mute); }
+.src {
+  font-weight: 400; color: var(--mute); font-size: 1em; overflow-wrap: anywhere; text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.raw { margin: 0; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.hist .src { display: block; text-align: left; font-size: var(--small); }
+/* Earlier records are folded under their heading and count, closed until opened, with the
+   group headings' chevron. Open, a thin rule parts one record from the next. */
+.hist-box > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; list-style: none; color: var(--mute); }
 .hist-box > summary::-webkit-details-marker { display: none; }
-.hist-box > summary::before { content: "\25b8"; font-size: .86em; }
-.hist-box[open] > summary::before { content: "\25be"; }
-.hist-box > summary h3 { margin: 0; }
-.hist-box .cnt { font-size: .74em; }
-.hist-box .hist { margin-top: 6px; }
+.hist-box > summary:hover { color: var(--ink); }
+.hist-box > summary h3 { margin: 0; color: inherit; }
+.hist-box .cnt { font-size: var(--small); font-variant-numeric: tabular-nums; }
+.hist-box .hist { margin-top: 8px; padding: 0; list-style: none; }
+.hist-box .hist > li + li { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .views { display: none; }
 /* The chat is read, not boxed: an agent's turn is text on the chat's own surface, its name over
    it, and its text starts where the draft's does. Only your own turn and a decision have a tone
@@ -255,55 +267,72 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .link { color: var(--link); text-align: left; overflow-wrap: anywhere; }
 .link:hover:enabled { text-decoration: underline; text-underline-offset: 3px; }
 .link:disabled { color: var(--mute); cursor: default; }
+/* A secondary button is a soft fill without a border until hovered; the primary one is the
+   accent fill. Both have the 6 px control radius. */
 .btn {
   display: block; width: 100%; text-align: left; white-space: normal; padding: 9px 12px;
-  border: 1px solid var(--edge); border-radius: var(--r); background: var(--panel);
+  border: 1px solid transparent; border-radius: var(--r-s); background: var(--soft); color: var(--strong);
+  font-size: var(--ui); font-weight: 500;
 }
-.btn small { display: block; color: var(--mute); font-size: .86em; }
-.btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn:hover:enabled { border-color: var(--edge); }
+.btn small { display: block; color: var(--mute); font-size: var(--small); font-weight: 400; }
+.btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn:disabled { background: transparent; border-color: var(--line); color: var(--mute); cursor: default; }
-.revisit { margin: 6px 8px 0; border: 1px solid var(--line); border-radius: var(--r); padding: 9px 11px; background: var(--panel); }
-.revisit .hd { display: flex; justify-content: space-between; font-size: .74em; letter-spacing: .09em; text-transform: uppercase; color: var(--mute); }
-.revisit .hd .link { text-transform: none; letter-spacing: 0; font-size: 1.18em; }
-.revisit .nm { margin: 4px 0 1px; font-weight: 600; overflow-wrap: anywhere; }
-.revisit .ln { margin: 0 0 2px; font-size: .9em; overflow-wrap: anywhere; }
-.revisit .meta { margin: 0 0 6px; color: var(--mute); font-size: .84em; }
-.revisit .acts { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: .9em; }
+/* Revisit is a section like the others, not a box in the panel. */
+.revisit { margin: 24px 8px 0; }
+.revisit .hd {
+  display: flex; justify-content: space-between; font-size: var(--small); font-weight: 500; line-height: 18px;
+  color: var(--mute);
+}
+.revisit .hd .link { font-weight: 400; }
+.revisit .nm { margin: 6px 0 1px; font-weight: 600; color: var(--strong); overflow-wrap: anywhere; }
+.revisit .ln { margin: 0 0 2px; overflow-wrap: anywhere; }
+.revisit .meta { margin: 0 0 6px; color: var(--mute); font-size: var(--small); }
+.revisit .acts { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .pq { display: none; }
-.cact { margin-top: 18px; display: flex; justify-content: center; }
+.cact { margin-top: 22px; display: flex; justify-content: center; }
+/* The walk is a rail-coloured dialog with the card's title size, a thin step bar in the moving
+   colour, and a need tint behind a note or a gone line. */
 .walk-back {
   position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
-  padding: 16px; background: rgba(0, 0, 0, .4);
+  padding: 16px; background: rgba(0, 0, 0, .45);
 }
 .walk {
-  width: min(560px, 100%); max-height: 100%; overflow: auto; padding: 18px 20px;
-  background: var(--panel); color: var(--ink); border-radius: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .3);
+  width: min(560px, 100%); max-height: 100%; overflow: auto; padding: 20px 24px 24px; font-size: var(--ui);
+  background: var(--rail); color: var(--ink); border-radius: 12px; box-shadow: 0 16px 48px rgba(0, 0, 0, .32);
 }
 .walk:focus { outline: none; }
-.walk h2 { margin: 0 0 2px; font-size: 1.2em; overflow-wrap: anywhere; }
-.walk .sub { margin: 0 0 4px; }
-.walk .steps { display: flex; gap: 5px; margin: 8px 0 12px; }
-.walk .steps i { height: 4px; flex: 1; border-radius: 2px; background: var(--line); }
-.walk .steps i.on { background: var(--accent); }
-.walk .w-acts { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin-top: 14px; }
-.walk .w-acts .link { align-self: flex-start; }
-.walk .w-field { display: block; font-size: .9em; color: var(--mute); }
-.walk .w-field input {
-  display: block; width: 100%; margin-top: 4px; font: inherit; color: var(--ink); background: var(--bg);
-  border: 1px solid var(--edge); border-radius: 8px; padding: 7px 10px;
+.walk h2 {
+  margin: 0 0 2px; font-size: var(--title); font-weight: 600; line-height: 1.35; letter-spacing: -.01em; color: var(--strong);
+  overflow-wrap: anywhere;
 }
-.walk .w-field input:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
-.walk .w-note { margin: 10px 0 0; padding-left: 9px; border-left: 3px solid var(--need); white-space: pre-wrap; overflow-wrap: anywhere; }
-.walk .w-gone { margin: 10px 0 0; padding-left: 9px; border-left: 3px solid var(--need); overflow-wrap: anywhere; }
+.walk .sub { margin: 0 0 4px; }
+.walk .steps { display: flex; gap: 4px; margin: 8px 0 14px; }
+.walk .steps i { height: 3px; flex: 1; border-radius: 2px; background: var(--line); }
+.walk .steps i.on { background: var(--live); }
+.walk .w-acts { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin-top: 18px; }
+.walk .w-acts .link { align-self: flex-start; }
+.walk .w-field { display: block; font-size: var(--small); color: var(--mute); }
+.walk .w-field input {
+  display: block; width: 100%; margin-top: 4px; font: inherit; font-size: var(--f); color: var(--ink); background: var(--field);
+  border: 1px solid var(--edge); border-radius: var(--r-s); padding: 7px 10px;
+}
+.walk :is(.w-note, .w-gone) {
+  margin: 12px 0 0; padding: 8px 12px; background: var(--need-soft); border-radius: var(--r-s); overflow-wrap: anywhere;
+}
+.walk .w-note { white-space: pre-wrap; }
 .walk .w-hint { margin: 4px 0 0; overflow-wrap: anywhere; }
 .walk .w-done { margin: 14px 0 0; padding-left: 18px; }
 .walk .w-done li { margin: 3px 0; overflow-wrap: anywhere; }
 /* Owner lines from the desk: a decision's answer and a new topic. Below 760 px every control
    is at least 44 px each way and its input 16 px, so a phone neither misses it nor zooms. A
-   decision's question is body text, and a rule parts one decision from the next. */
+   decision's question is strong body text without a bar, and a rule parts one decision from the
+   next. */
 .dq { margin: 4px 8px 10px; }
+[data-section="untagged"] { margin-bottom: 18px; }
 .card .dq { margin: 0; }
-.dq-text { margin: 0 0 4px; font-size: .9em; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid var(--need); padding-left: 9px; }
+.dq-text { margin: 0 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dq-text > .mute:first-child { margin-right: 2px; font-variant-numeric: tabular-nums; }
 .decision-answer .dq-text { margin-bottom: 8px; font-size: var(--f); line-height: 1.45; color: var(--strong); }
 .fld ul.dqs > li { margin: 0; }
 .fld ul.dqs > li + li, [data-section="untagged"] > .dq + .dq {
@@ -312,48 +341,55 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .dq-row { display: flex; gap: 6px; align-items: stretch; }
 .panel .dq .dq-input {
   flex: 1 1 auto; min-width: 0; width: auto; margin: 0; min-height: 44px; font-size: 16px; line-height: 1.3;
-  color: var(--ink); background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; padding: 6px 10px;
+  color: var(--ink); background: var(--field); border: 1px solid var(--edge); border-radius: var(--r-s); padding: 6px 10px;
 }
 .panel .dq .dq-slug { display: block; flex: none; width: 100%; margin-top: 6px; }
-.dq .dq-input:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
 .dq .dq-input[readonly] { color: var(--mute); }
-.dq .dq-input:disabled { opacity: .55; }
+.dq .dq-input:disabled { background: transparent; border-color: var(--line); color: var(--mute); }
+/* Answer, Ask and the card's buttons: the accent fill for the one that sends, a soft fill that
+   gains an edge on hover for the rest, and no fill once disabled. */
 .dq-go, .dq-btn {
-  min-width: 44px; min-height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--edge);
-  background: var(--panel); font-weight: 600; flex: none;
+  min-width: 44px; min-height: 44px; padding: 0 14px; border-radius: var(--r-s); border: 1px solid transparent;
+  background: var(--soft); color: var(--strong); font-weight: 500; flex: none;
 }
 .dq-go { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.dq-btn { margin-top: 6px; color: var(--link); }
-.dq-btn:disabled { color: var(--mute); cursor: default; }
+.dq-btn { margin-top: 6px; }
+.dq-btn:hover:enabled { border-color: var(--edge); }
+.dq-btn:disabled { background: transparent; border-color: var(--line); color: var(--mute); cursor: default; }
 .dq .receipt { margin: 6px 0 0; }
-.dq-hint { margin: 4px 0 0; font-size: .86em; color: var(--mute); overflow-wrap: anywhere; }
-.dq-preview { margin: 4px 0 0; font-size: .86em; color: var(--mute); overflow-wrap: anywhere; min-height: 1.5em; }
+.dq-hint { margin: 4px 0 0; font-size: var(--small); color: var(--mute); overflow-wrap: anywhere; }
+.dq-preview { margin: 4px 0 0; font-size: var(--small); color: var(--mute); overflow-wrap: anywhere; min-height: 1.5em; }
 .dq-preview:empty { display: none; }
-.dq-asked { margin: 6px 0 0; padding-left: 9px; font-size: .88em; color: var(--link); border-left: 3px solid var(--accent); overflow-wrap: anywhere; }
+.dq-asked { margin: 6px 0 0; font-size: var(--small); color: var(--mute); overflow-wrap: anywhere; }
 .fld ul.dqs { padding-left: 0; list-style: none; }
-/* A decision's numbered options: each is one button, and one click sends it. The recommended
-   one is filled. */
-.dq-choices { min-width: 0; margin: 0 0 6px; padding: 0; border: 0; }
+/* A decision's numbered options: each is one button with a 1 px edge and no fill, and one click
+   sends it. The recommended one is filled. */
+.dq-choices { min-width: 0; margin: 0 0 4px; padding: 0; border: 0; }
 .dq-choice {
-  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; margin: 0 0 4px; padding: 6px 10px;
-  text-align: left; border: 1px solid var(--edge); border-radius: 8px; background: var(--panel); cursor: pointer;
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; margin: 0 0 4px; padding: 5px 12px;
+  text-align: left; border: 1px solid var(--edge); border-radius: var(--r-s); background: transparent; color: var(--strong);
+  line-height: 1.4; cursor: pointer;
 }
 .dq-choice:hover:enabled { background: var(--soft); }
 .dq-choice[data-recommended] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.dq-choice[data-recommended]:hover:enabled { background: var(--accent); filter: brightness(1.08); }
+.dq-choice[data-recommended]:hover:enabled { background: var(--accent); }
 .dq-choice > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .dq-choices:disabled .dq-choice { background: transparent; border-color: var(--line); color: var(--mute); cursor: default; }
-.dq-rec { flex: none; font-size: .8em; color: var(--mute); }
+.dq-rec { flex: none; font-size: var(--small); color: var(--mute); }
 .dq-choice[data-recommended] .dq-rec { color: inherit; }
 .dq-row .dq-btn, .cact .cl-line { margin-top: 0; }
-.dq-reserved { margin: 0; font-size: .86em; color: var(--need); }
+.dq-reserved { margin: 0; font-size: var(--small); color: var(--need); }
 /* Talk it over is a plain link under the options; Close with one line is a button of its own size. */
-.dq-talk { margin-top: 4px; }
-.dq-talk > .dq-btn { margin-top: 0; min-width: 0; padding: 0 2px; border: 0; background: none; font-weight: 400; font-size: .86em; }
+.dq-talk { margin-top: 2px; }
+.dq-talk > .dq-btn { margin-top: 0; min-width: 0; padding: 0; border: 0; background: none; color: var(--link); font-weight: 400; }
+.dq-talk > .dq-btn:disabled { color: var(--mute); background: none; }
+.dq-talk > .dq-btn:hover:enabled { text-decoration: underline; text-underline-offset: 3px; }
 .cl-line { padding: 0 16px; }
-.dline { margin: 4px 8px 10px; }
+/* A decision in All is one line of strong interface text over its topic links. */
+.dline { margin: 0 8px 12px; }
+.allp .dq-text { font-size: var(--ui); color: var(--strong); line-height: 1.45; }
 .dline .dq-text { margin: 0; }
-.dlinks { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin: 0; padding-left: 12px; }
+.dlinks { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin: 0; font-size: var(--small); }
 .dlinks .link { min-width: 44px; min-height: 44px; }
 /* On a desktop the bubbles and the composer bar share both edges: the stream and the composer
    keep the same scroll bar gutters. The bar has two rows: the draft over its full width, and
@@ -389,8 +425,8 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   .composer .send { grid-area: 2 / 2; min-height: 32px; padding: 4px 14px; }
   .dlinks .link { min-height: 24px; }
   /* A mouse needs no 44 px target: the desk's controls are 34 px with 14 px text. */
-  .dq-choice, .dq-go, .dq-btn, .panel .dq .dq-input { min-height: 34px; font-size: 14px; }
-  .dq-talk > .dq-btn { min-height: 28px; }
+  .dq-choice, .dq-go, .dq-btn, .panel .dq .dq-input { min-height: 34px; font-size: var(--ui); }
+  .dq-talk > .dq-btn { min-height: 28px; font-size: var(--small); }
 }
 @media (max-width: 1099px) {
   main { --side: 240px; }
