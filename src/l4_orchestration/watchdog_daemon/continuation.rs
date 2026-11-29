@@ -301,7 +301,7 @@ impl Cycle<'_> {
                 meta_dir: self.meta_dir,
                 session: self.session,
             }
-            .record_referring("chat", "", reference, message, err)?;
+            .tell_once(reference, message, err)?;
         }
         Ok(())
     }
@@ -314,12 +314,9 @@ fn unknown_reference(owed: &ReseatContinuation) -> String {
 
 /// Whether the human was already told under `reference`.
 fn told(events: &[Event], reference: &str) -> bool {
-    events.iter().any(|event| {
-        event.actor == ACTOR
-            && event.action == "chat"
-            && event.target.is_none()
-            && event.reference.as_deref() == Some(reference)
-    })
+    events
+        .iter()
+        .any(|event| super::told_of(event) == Some(reference))
 }
 
 /// Whether `events` hold a paste of the continuation that failed its proof.

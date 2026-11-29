@@ -32,10 +32,7 @@ fn unconfirmed(event: &Event) -> Option<&str> {
 
 /// The key the note `event` was told under.
 fn note(event: &Event) -> Option<&str> {
-    (event.actor == ACTOR && event.action == "chat" && event.target.is_none())
-        .then_some(event.reference.as_deref())
-        .flatten()?
-        .strip_prefix(NOTE_PREFIX)
+    super::told_of(event)?.strip_prefix(NOTE_PREFIX)
 }
 
 /// The paste `event` stands for: its own row's, or a note's whose row is
@@ -98,9 +95,7 @@ impl Cycle<'_> {
             meta_dir: self.meta_dir,
             session: self.session,
         }
-        .record_referring(
-            "chat",
-            "",
+        .tell_once(
             &format!("{NOTE_PREFIX}{key}"),
             &format!(
                 "The submit of the fleet overview for {} is unconfirmed: pane {} may still hold its text, alone or with other text. Check the pane: edit the text and press Enter to send it, or clear it (Ctrl-U).",
@@ -126,7 +121,7 @@ impl Cycle<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{NOTE_PREFIX, OverviewReading, left_to_human, mint, owed};
+    use super::{Journal, NOTE_PREFIX, OverviewReading, left_to_human, mint, owed};
     use crate::events::{Event, overview_hash};
 
     const HASH: &str = "0123456789abcdef0123456789abcdef";
@@ -224,6 +219,32 @@ mod tests {
         assert_eq!(owed(&events), [key("ov-1")]);
         events.push(told(41, "ov-1"));
         assert!(owed(&events).is_empty());
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test writes and reads its isolated event ledger"
+    )]
+    fn chatlag_two_watchdogs_with_one_debt_write_one_note() {
+        let dir = std::env::temp_dir().join(format!("ae-left-overview-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("the isolated state directory");
+        let journal = Journal {
+            meta_dir: &dir,
+            session: "orchestrator",
+        };
+        let mut err = Vec::new();
+        for (reference, rows) in [("first", 1), ("first", 1), ("second", 2)] {
+            let reference = format!("{NOTE_PREFIX}{HASH}:{reference}");
+            journal
+                .tell_once(&reference, "check it", &mut err)
+                .expect("told");
+            let text = std::fs::read_to_string(dir.join("events.jsonl")).expect("the journal");
+            assert_eq!(text.lines().count(), rows, "{text}");
+        }
+        assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

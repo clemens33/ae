@@ -1860,6 +1860,18 @@ impl Journal<'_> {
         reference: &str,
         summary: &str,
     ) -> Result<(), store::Error> {
+        let line = self.referring_line(action, (target, slot), reference, summary);
+        store::open(self.meta_dir).append_event(&line)
+    }
+
+    /// The line [`Self::append_referring`] appends.
+    fn referring_line(
+        &self,
+        action: &str,
+        (target, slot): (&str, &str),
+        reference: &str,
+        summary: &str,
+    ) -> String {
         let session_id;
         let (target_session, target_session_id) = if slot.is_empty() {
             ("", "")
@@ -1868,7 +1880,7 @@ impl Journal<'_> {
             let key = crate::events::SessionKey::new(self.session, &session_id);
             (self.session, key.id.unwrap_or(""))
         };
-        let line = tracked::event_line(&EventFields {
+        tracked::event_line(&EventFields {
             ts: Timestamp::now(),
             actor: ACTOR,
             action,
@@ -1889,9 +1901,51 @@ impl Journal<'_> {
             identity_gap: "",
             summary,
             body_file: "",
-        });
-        store::open(self.meta_dir).append_event(&line)
+        })
     }
+
+    /// Tell the human `message` under `reference`, once: whether it was told is
+    /// read in the hold that appends it, so a second watchdog that saw the same
+    /// debt adds no second row. A journal that cannot be read tells nothing.
+    fn tell_once(
+        &self,
+        reference: &str,
+        message: &str,
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
+        let line = self.referring_line("chat", ("", ""), reference, message);
+        let decided = store::open(self.meta_dir).append_event_decided(|journal| {
+            let rows = match &journal {
+                store::SourceRead::Ready(bytes) => bytes.as_slice(),
+                store::SourceRead::Absent => &[],
+                store::SourceRead::Invalid(why) | store::SourceRead::Unreadable(why) => {
+                    return Err(Some(why.clone()));
+                }
+            };
+            let told = crate::event_text::read_lines(rows)
+                .into_iter()
+                .filter_map(|row| Event::parse_line(&String::from_utf8_lossy(row)).ok())
+                .any(|event| told_of(&event) == Some(reference));
+            if told { Err(None) } else { Ok(line) }
+        });
+        let why = match decided {
+            Ok(Ok(()) | Err(None)) => return Ok(()),
+            Ok(Err(Some(why))) => why,
+            Err(why) => why.to_string(),
+        };
+        writeln!(
+            err,
+            "ae: watchdog: chat under {reference} not recorded: {why}"
+        )?;
+        Ok(())
+    }
+}
+
+/// The reference `event` told the human under, for a watchdog's own chat row.
+fn told_of(event: &Event) -> Option<&str> {
+    (event.actor == ACTOR && event.action == "chat" && event.target.is_none())
+        .then_some(event.reference.as_deref())
+        .flatten()
 }
 
 /// Everything this daemon carries between cycles that is scoped to ONE SERVER.
