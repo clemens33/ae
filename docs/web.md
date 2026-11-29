@@ -215,6 +215,11 @@ shows **orchestrator**
   incarnation uuid. The title is no field again, and the state is a field only when it differs
   from the group (`needs` matches **Needs you**). A field or an earlier record shows its own time,
   muted, only when its record has another origin than the header's; its tooltip names the session.
+- The card has sections, not boxes. Its title is 17 px in the strong ink, and each field's heading
+  is a small muted word in sentence case. **Pin** is muted until the topic is pinned, then it has
+  the link colour. **Earlier records** opens under a chevron, and a thin rule parts its records.
+  A decision's question has no bar beside it. An ordinary option has a 1 px edge and no fill, the
+  recommended one has the accent fill, and a thin rule parts one decision from the next.
 - **Last reviewed** is the time of the topic's newest record, whatever it carries.
 - A topic needs you when its state is `needs` or when something waits for you on it: a DECIDE item
   on the orchestrator's board, or your own open ask from `ae chat`, whose text tags it with
@@ -234,6 +239,8 @@ The orchestrator row's panel holds the Revisit line: one quiet topic by name, wi
 state, else what it is), its last review time, **Open topic**, **Next** and **Walk the quiet
 topics (n)**. On a narrow screen the same line also sits above the chat while **orchestrator** is selected. The
 shown topic lives only in the browser tab, and one that stops being quiet falls back to the first.
+The Revisit line is a section of the panel with a small heading, not a box. The walk is a dialog
+in the rail colour with a thin step bar in the moving colour.
 
 - Quiet topics are ordered by last review, the oldest first. A review time that is no
   `YYYY-MM-DDTHH:MM:SSZ` (empty or hand-edited) counts as the oldest, and equal times go by slug.
@@ -607,6 +614,18 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   13 px in from the bar's edge, and the chip and **Send** have a 6 px radius with 14 px text on
   **Send**. A real send leaves a `Delivered` receipt, and a draft over the size limit a terminal
   error. Both receipts are 12.5 px lines without a bar, muted and in the need colour.
+- The card restyle cases follow on a listener of their own (`rs-r3-*`), at 1588 x 671 dark and
+  light, with two quiet topics, two option decisions and a text decision. The card's title is
+  17 px, its field headings and the **Earlier records** count 12.5 px in sentence case, **Pin**
+  is muted and borderless and has the link colour once pressed, the disclosure is a CSS chevron,
+  and **Close with one line** has the soft fill and a 6 px radius. A question is 15 px without a
+  bar, an option has a 1 px edge and a clear fill, the recommended one the accent fill, both
+  14 px with a 6 px radius, and **Talk it over** is a 12.5 px link. A 1 px rule parts two
+  decisions, a decision line in **All** is 14 px without a bar, and the blocked card's note is a
+  12.5 px muted line. The Revisit line has no box, border or fill. The walk dialog has the rail
+  colour, a 12 px radius and a 3 px step bar; its reason field has the field colour, 15 px text
+  and a 1 px focus ring with a 3 px halo. At 360 and 759 px the selected view button has a 2 px
+  stripe in the link colour, and the decision targets stay 44 px high with a 16 px answer field.
 - Each cell leaves a screenshot, and the run its log, in `.local/web-smoke/<UTC stamp>/`.
 
 `just web-smoke plant` serves `app.mjs` without the topic row's mousedown `preventDefault`, the
