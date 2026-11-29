@@ -2,8 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.11.141] - 2026-11-29
+Release proof: hp merge gate on base 56504ce8dc70860e33e1e433ce5a2a7fdc2f0fa2, whole receipt age 10536s, not selected: 0 of all
+- Take model facts and list prices from a dated models.dev snapshot
+- Freeze the reduced landing 2b acceptance specs
+- Prove the overview and continuation on screen before every Enter, recover a continuation with one Enter, and warn once
+- Document the payload proof, the recovery Enter and the paste chips
+- Read the dictation hold from the last frame before a proved Enter
+- Recover an oversize continuation by its recomposed pointer
+- Name the unmodelled composers in the proof rule
+- Pin the oversize recovery and the unmodelled overview
+- Keep a failed composer proof apart from a swallowed Enter
+- Book a warned overview whose booking was lost instead of resending it
+- Freeze the 2b recovery dictation acceptance spec
+- Name the unproved failure in its debug form
+- Keep the send record within the line limit
+- Recover only a continuation whose body is stored
+- Warn about an overview left in the composer, and bound the proof's wait
+- Freeze the 2b paste-chip acceptance specs
+- Freeze the 2b carried-reseat fixture
+- Give every overview left in the composer one durable disposition
+- Decide each watchdog note in the hold that appends it
+- Freeze the overview repair acceptance specs for landing 2b
+- Keep the recovery and delivery records within the line limit
+- Pin the recovery holds, the joined booking and the leftover chip
+- Let the leftover-chip and joined-booking pins run with overviews on
+- Mask the scratch path in the menu dialog captures so a time-encoded scratch name cannot match a negative literal (#356)
+- Freeze the slice E acceptance for plain labels in ae web
+- Plain labels in ae web: a Topics heading, the orchestrator row in place of All, a standing line that says nothing while a send can work and why it cannot otherwise, Delivered receipts with the request id in the tooltip, and no proven in the no-route words
+
 ## [v2026.11.140] - 2026-11-29
-Release proof: hp whole receipt of 522ebf2d503eea29fa5adb3109996e3227721f35
 - Freeze the P6 acceptance specs for ae web image paste
 - Paste a clipboard image into the ae web composer through the TUI store
 - Pin the paste routes' method refusal and the drop memory bound
