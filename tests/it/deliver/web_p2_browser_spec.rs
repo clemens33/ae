@@ -88,7 +88,7 @@ const seatTitle = seat?.getAttribute('title') || '';
 const versionText = line?.querySelector('[data-role=version]')?.textContent || '';
 const quiet = !seat && !/\bproven\b/.test(text(line));
 const stopped = seatText === 'Cannot send: the orchestrator is stopped.' &&
-    seatTitle.startsWith(name + ' is the orchestrator but does not run: ');
+    seatTitle.includes(name) && seatTitle.includes(' does not run: ');
 const gap = seatText === 'Cannot send: ae cannot check the orchestrator.' &&
     seatTitle.includes('damaged meta_agent role claim');
 const shownSeat = standing === 'proven' ? quiet : standing === 'stopped' ? stopped : gap;

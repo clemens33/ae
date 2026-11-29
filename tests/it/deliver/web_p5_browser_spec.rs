@@ -205,6 +205,10 @@ pub(super) fn check_p5(tab: &mut Tab, browser: &Browser, out: Option<&Path>) -> 
         }
         Ok(())
     })();
+    tab.call(
+        "Page.navigate",
+        Value::obj([("url", Value::str("about:blank"))]),
+    );
     listener.shutdown();
     result
 }

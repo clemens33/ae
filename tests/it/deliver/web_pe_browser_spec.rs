@@ -131,14 +131,15 @@ return {ok: !!foot && !seat && !!version && /^ae /.test(seen.version || '') &&
 /// Point 1, a send that cannot work: the fixed sentence, the detail in the
 /// span's title, the need class and the composer's no-route placeholder.
 const STOPPED: &str = r"
-const {want: wantText, wantTitle} = JSON.parse(want);
+const {want: wantText, name} = JSON.parse(want);
 const foot = document.querySelector('[data-role=standing]');
 const seat = foot?.querySelector('[data-role=seat]');
 const text = seat?.textContent.replace(/\s+/g, ' ').trim() || '';
 const title = seat?.getAttribute('title') || '';
 const seen = {text, title, cls: seat?.className, placeholder: box()?.placeholder,
   proven: /\bproven\b/.test(foot?.textContent || '')};
-return {ok: !!seat && text === wantText && title.startsWith(wantTitle) &&
+return {ok: !!seat && text === wantText && title.includes(name) &&
+  title.includes(' does not run: ') &&
   seat.classList.contains('st-need') && (seen.placeholder || '').startsWith('No orchestrator') &&
   !seen.proven, seen};
 ";
@@ -246,18 +247,15 @@ fn rewrite(rig: &Rig, key: &str, value: Option<&str>) -> Checked {
 fn stopped(tab: &mut Tab, rig: &Rig) -> Checked {
     let missing = rig.scratch.join("pe-missing-socket");
     rewrite(rig, "tmux_server", missing.to_str())?;
+    // Text-neutral on the detail: true of the base tip and of the slice H tip,
+    // so the base RED reaches the ph-* cases. The exact new title is pinned by
+    // ph-stopped-other-name on its own rig.
     let want = Value::obj([
         (
             "want",
             Value::str("Cannot send: the orchestrator is stopped."),
         ),
-        (
-            "wantTitle",
-            Value::str(format!(
-                "{} is the orchestrator but does not run: ",
-                rig.session
-            )),
-        ),
+        ("name", Value::str(rig.session.as_str())),
     ])
     .render();
     let seen = tab.until("pe-stopped", STOPPED, &want, PAGE_WAIT);
@@ -354,6 +352,10 @@ pub(super) fn check_pe(tab: &mut Tab, out: Option<&Path>) -> Option<String> {
         }
         Ok(())
     })();
+    tab.call(
+        "Page.navigate",
+        Value::obj([("url", Value::str("about:blank"))]),
+    );
     listener.shutdown();
     if let Err(failed) = ran {
         failures.push(format!(

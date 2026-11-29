@@ -372,6 +372,10 @@ pub(super) fn check_pc(tab: &mut Tab, out: Option<&Path>) -> Option<String> {
         record(&mut failures, tab.holds(name, PLAIN_TEXT, ""), name, WINDOW);
         Ok(())
     })();
+    tab.call(
+        "Page.navigate",
+        Value::obj([("url", Value::str("about:blank"))]),
+    );
     listener.shutdown();
     if let Err(failed) = ran {
         failures.push(format!(

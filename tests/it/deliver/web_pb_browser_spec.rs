@@ -272,10 +272,22 @@ pub(super) fn check_pb(tab: &mut Tab, out: Option<&Path>) -> Option<String> {
     let listener = start_listener(&rig.scratch);
     let mut failures = Vec::new();
     let ran = (|| {
-        // P6's JPEG refusal is a 400 Chrome logs. Drain it before this
-        // stage, the same way check_p3 does, so the final flush is ours.
+        // P6's JPEG refusal is a 400 that Chrome logs on purpose. Forgive that
+        // ONE entry by its exact shape and keep every other problem, including
+        // one an earlier stage left, so `pb-console` still fails on a leak.
         tab.flush();
-        tab.problems.clear();
+        if let Some(at) = tab.problems.iter().position(|problem| {
+            problem
+                .strip_prefix(
+                    "console network: Failed to load resource: the server responded \
+                     with a status of 400 (Bad Request) http://",
+                )
+                .is_some_and(|rest| {
+                    rest.ends_with("/api/paste") && !rest.contains(char::is_whitespace)
+                })
+        }) {
+            tab.problems.remove(at);
+        }
         prepare(tab, &listener.link())?;
         unfold_rest(tab)?;
         open(tab, QUIET)?;

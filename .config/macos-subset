@@ -208,6 +208,7 @@ helper tests/it/deliver/web_pd_browser_spec.rs::check_pd = deliver::web_smoke::l
 helper tests/it/deliver/web_pe_browser_spec.rs::check_pe = deliver::web_smoke::live_web_smoke
 helper tests/it/deliver/web_pf_browser_spec.rs::check_pf = deliver::web_smoke::live_web_smoke
 helper tests/it/deliver/web_pg_browser_spec.rs::check_pg = deliver::web_smoke::live_web_smoke
+helper tests/it/deliver/web_ph_browser_spec.rs::check_ph = deliver::web_smoke::live_web_smoke
 helper tests/it/deliver/web_pi_browser_spec.rs::check_pi = deliver::web_smoke::live_web_smoke
 helper tests/it/deliver/web_rs2_browser_spec.rs::check_rs2 = deliver::web_smoke::live_web_smoke
 helper tests/it/deliver/web_rs3_browser_spec.rs::check_rs3 = deliver::web_smoke::live_web_smoke

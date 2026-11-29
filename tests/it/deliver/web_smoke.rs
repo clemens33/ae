@@ -610,6 +610,7 @@ fn live_web_smoke() {
     }
     failure = failure.or_else(|| web_pb_browser_spec::check_pb(&mut tab, out.as_deref()));
     failure = failure.or_else(|| web_pe_browser_spec::check_pe(&mut tab, out.as_deref()));
+    failure = failure.or_else(|| web_ph_browser_spec::check_ph(&mut tab));
     failure = failure.or_else(|| web_pd_browser_spec::check_pd(&mut tab, out.as_deref()));
     failure = failure.or_else(|| web_rs_browser_spec::check_rs(&mut tab, out.as_deref()));
     failure = failure.or_else(|| web_rs2_browser_spec::check_rs2(&mut tab, out.as_deref()));
@@ -1540,6 +1541,9 @@ mod web_pd_browser_spec;
 
 #[path = "web_pe_browser_spec.rs"]
 mod web_pe_browser_spec;
+
+#[path = "web_ph_browser_spec.rs"]
+mod web_ph_browser_spec;
 
 #[path = "web_rs_browser_spec.rs"]
 mod web_rs_browser_spec;
