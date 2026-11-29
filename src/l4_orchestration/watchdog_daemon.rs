@@ -71,6 +71,7 @@ use accounting::{
     naming, observed_option, restore_idle, slot_latched, sweep_effects, system_time_from_epoch,
 };
 mod deadnotice;
+mod left_overview;
 pub use deadnotice::{Death, DeathEpisode};
 use deadnotice::{Reading, Standing};
 mod blocknotice;
@@ -2989,6 +2990,9 @@ impl Cycle<'_> {
                 .effects
                 .iter()
                 .any(|effect| matches!(effect, Effect::BlockScope { .. }));
+            if self.meta_agent && seen.sweep.is_some() {
+                self.tell_owed_overviews(&acting, err)?;
+            }
             self.apply_booked(&booked.effects, &acting, carried, &mut quota_refresh, err)?;
             carried.desk = None;
             let standing = entry_mut(&mut carry.notices, &slot);

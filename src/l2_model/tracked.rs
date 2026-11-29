@@ -2427,6 +2427,27 @@ pub(crate) fn delivery_event_line(
     )
 }
 
+/// Render the row of a delivery that carried the fleet overview `key` names
+/// ([`crate::events::Event::overview`]), left unconfirmed or not.
+#[must_use]
+pub(crate) fn overview_event_line(
+    fields: &EventFields<'_>,
+    key: &str,
+    unverifiable: Option<&str>,
+    unconfirmed: bool,
+) -> String {
+    let summary = if unconfirmed {
+        unconfirmed_summary(fields.summary)
+    } else {
+        fields.summary.to_owned()
+    };
+    let fields = EventFields {
+        summary: &summary,
+        ..*fields
+    };
+    render_event_line(&fields, false, unverifiable, None, &[("overview", key)])
+}
+
 /// Render the common event shape, optionally carrying delivery and route facts.
 fn render_event_line(
     fields: &EventFields<'_>,

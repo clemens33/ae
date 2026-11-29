@@ -1,6 +1,7 @@
 //! The launch-bound continuation of a carried or kept automatic reseat.
 
 use super::cycle_apply::DeskClaim;
+use super::left_overview;
 use super::{ACTOR, Accounting, Acting, Cycle, Effect, Event, Journal, Observation, PaneState};
 use crate::autoreseat::{Fate, NOTICE_ACTION, leg};
 use crate::meta::{
@@ -110,6 +111,11 @@ impl Cycle<'_> {
             return self.settle_claimed(owed, &summary, on, err);
         }
         let mut overview = on.overview.filter(|_| overview);
+        // Pasted before and left to the human: booked, and never joined.
+        if let Some(left) = overview.filter(|it| left_overview::left_to_human(on.events, it)) {
+            self.record_overview(on, state, left, true, err)?;
+            overview = None;
+        }
         if !self.advance_continuation(owed, ContinuationStep::Claim, err)? {
             return Ok(());
         }
@@ -143,12 +149,12 @@ impl Cycle<'_> {
         }
         let mut claimed = owed.clone();
         claimed.phase = ContinuationPhase::Claimed;
-        let delivery = self.deliver(
+        let key = overview.map(left_overview::mint);
+        let delivery = self.deliver_keyed(
             on.agent,
             &body,
-            NOTICE_ACTION,
-            &summary,
-            Some(&claimed.launch),
+            (NOTICE_ACTION, &summary),
+            (Some(&claimed.launch), key.as_deref()),
             Some(on.slot),
         );
         if let Some((previous, claim)) = &desk {

@@ -15,7 +15,7 @@ use crate::deliver::{self, Recovery, SubmitState};
 use crate::events::Event;
 use crate::meta::{self, ContinuationPhase};
 use crate::state::EXIT_FAILED;
-use crate::store;
+use crate::store::{self, SourceRead};
 use crate::time::Timestamp;
 use crate::tracked::{self, EventFields};
 use crate::watchdog::{AUTO_RESEAT_NOTICE_ACTION, AUTO_RESEAT_RECOVER_ACTION, WATCHDOG_ACTOR};
@@ -64,13 +64,47 @@ fn claimed_body(dir: &Path, agent: &str, launch: &str, summary: &str) -> Option<
     if owed.launch != launch || owed.phase != ContinuationPhase::Claimed {
         return None;
     }
-    let events: Vec<Event> = crate::event_text::read_lines(&store::open(dir).container())
-        .into_iter()
-        .filter_map(|line| Event::parse_line(&String::from_utf8_lossy(line)).ok())
-        .collect();
+    let journal = store::open(dir).container();
+    let events = parsed(&journal);
     let name = staged(&events, (agent, launch, summary))?;
     let body = stored(dir, &name)?;
     Some((name, body))
+}
+
+/// The rows of `journal` that read as events.
+fn parsed(journal: &[u8]) -> Vec<Event> {
+    crate::event_text::read_lines(journal)
+        .into_iter()
+        .filter_map(|line| Event::parse_line(&String::from_utf8_lossy(line)).ok())
+        .collect()
+}
+
+/// Why the row that spends the one Enter was not written.
+enum Unspent {
+    /// The journal cannot take a row that stands alone now: ask again.
+    Journal(&'static str),
+    /// The paste `name` is no longer the recoverable one.
+    Moved,
+}
+
+/// Whether `journal`, read under its own lock, still names the paste `name` as
+/// the recoverable one, and ends where the next row starts.
+fn spendable(
+    journal: SourceRead,
+    (agent, launch, summary): (&str, &str, &str),
+    name: &str,
+) -> Result<(), Unspent> {
+    let SourceRead::Ready(bytes) = journal else {
+        return Err(Unspent::Journal("could not be read"));
+    };
+    if !bytes.ends_with(b"\n") {
+        return Err(Unspent::Journal("does not end at a record boundary"));
+    }
+    if staged(&parsed(&bytes), (agent, launch, summary)).as_deref() == Some(name) {
+        Ok(())
+    } else {
+        Err(Unspent::Moved)
+    }
 }
 
 /// The watchdog's row `(action, summary)` about the continuation.
@@ -169,17 +203,28 @@ pub(super) fn run(
     let Some((name, body)) = claimed_body(dir, target, launch, summary) else {
         return Ok(EXIT_FAILED);
     };
-    let path = dir.join("messages").join(name);
+    let path = dir.join("messages").join(&name);
     let body_file = path.display().to_string();
     let spent = (
         AUTO_RESEAT_RECOVER_ACTION,
         "one Enter for the continuation in the composer",
     );
     let event = row(now, (target, launch), spent, &body_file);
+    let mut unspent = None;
+    // Read, judged and appended under one hold: the row stands alone and is
+    // readable before the key, or there is no key.
     let record = || {
-        store::open(dir)
-            .append_event(&tracked::event_line(&event))
-            .is_ok()
+        let line = tracked::event_line(&event);
+        let decided = store::open(dir).append_event_decided(|journal| {
+            spendable(journal, (target, launch, summary), &name).map(|()| line)
+        });
+        match decided {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(Unspent::Moved)) => return Err(Recovery::Lost),
+            Ok(Err(Unspent::Journal(why))) => unspent = Some(why),
+            Err(_) => unspent = Some("could not be written"),
+        }
+        Err(Recovery::Held)
     };
     let stored = (path.as_path(), body.as_str());
     let recovered = deliver::recover_staged(
@@ -192,6 +237,12 @@ pub(super) fn run(
     )?;
     let submitted = match recovered {
         Recovery::Held => {
+            if let Some(why) = unspent {
+                writeln!(
+                    err,
+                    "ae: {AUTO_RESEAT_RECOVER_ACTION} of {target} HELD — its journal {why}; no Enter was sent. The next cycle asks again."
+                )?;
+            }
             writeln!(out, "{RECOVERY_HELD_MARKER}")?;
             return Ok(EXIT_FAILED);
         }
@@ -216,8 +267,9 @@ pub(super) fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::staged;
+    use super::{Unspent, spendable, staged};
     use crate::events::Event;
+    use crate::store::SourceRead;
     use crate::time::Timestamp;
     use crate::tracked;
     use crate::watchdog::{AUTO_RESEAT_NOTICE_ACTION, AUTO_RESEAT_RECOVER_ACTION};
@@ -232,6 +284,50 @@ mod tests {
             "/any/where/messages/body.txt",
         );
         Event::parse_line(tracked::event_line(&fields).trim_end()).expect("a written row parses")
+    }
+
+    #[test]
+    fn chatlag_the_one_enter_is_spent_only_in_a_journal_that_takes_a_row_of_its_own() {
+        let notice = tracked::event_line(&super::row(
+            Timestamp::from_epoch(1),
+            ("lead", LAUNCH),
+            (
+                AUTO_RESEAT_NOTICE_ACTION,
+                &tracked::unconfirmed_summary("moved"),
+            ),
+            "/any/where/messages/body.txt",
+        ));
+        let ready = |text: &str| SourceRead::Ready(text.as_bytes().to_vec());
+        let of = |read| spendable(read, ("lead", LAUNCH, "moved"), "body.txt");
+        assert!(of(ready(&notice)).is_ok());
+        for torn in [format!("{notice}{{\"ts\":"), notice.trim_end().to_owned()] {
+            assert!(matches!(
+                of(ready(&torn)),
+                Err(Unspent::Journal("does not end at a record boundary"))
+            ));
+        }
+        for unread in [
+            SourceRead::Absent,
+            SourceRead::Invalid("a FIFO".to_owned()),
+            SourceRead::Unreadable("denied".to_owned()),
+        ] {
+            assert!(matches!(
+                of(unread),
+                Err(Unspent::Journal("could not be read"))
+            ));
+        }
+        let spent = tracked::event_line(&super::row(
+            Timestamp::from_epoch(2),
+            ("lead", LAUNCH),
+            (AUTO_RESEAT_RECOVER_ACTION, "one Enter"),
+            "/any/where/messages/body.txt",
+        ));
+        assert!(matches!(
+            of(ready(&format!("{notice}{spent}"))),
+            Err(Unspent::Moved)
+        ));
+        let other = spendable(ready(&notice), ("lead", LAUNCH, "moved"), "another.txt");
+        assert!(matches!(other, Err(Unspent::Moved)));
     }
 
     #[test]

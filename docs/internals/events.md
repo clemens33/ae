@@ -144,6 +144,13 @@ label and never costs the record. No authority check reads it; only
 `requests --verify` prints it as its `origin:` line. An older core steps over
 it as unknown data.
 
+`overview` is the key of the fleet overview a watchdog `sweep-nudge` or
+`auto-reseat-notice` row carried: `<semantic hash>:<occurrence>`. It is LENIENT
+and outside the policed key set like `origin`. The watchdog alone reads it, to
+book an overview it left in the composer instead of pasting it again and to owe
+its one note (`chat`, `ref` = `overview-unconfirmed:<key>`). An older core steps
+over it as unknown data.
+
 `relay_mode` is how the relay's opening named its owner section: `bound`,
 `attested` or `interim`, as written. A reader of this core shows the sender of
 a row that has both `relay_origin` and `relay_mode`, whatever the mode word, as

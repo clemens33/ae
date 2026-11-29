@@ -294,7 +294,8 @@ Name resolution takes the exact name, `%pane-id`, or `session:agent` / `@session
   identical chip text proved before the first Enter. A continuation's recovery in a later cycle accepts no chip.
   Neither delivery drains a leftover chip (`flush_staged_chip`); ordinary sends do, so a refused watchdog chip
   in a Codex box can be submitted by a later ordinary send. Named limits: a chip's count cannot tell two payloads
-  of the same count apart; blanks at a soft wrap and at a row's end are not drawn, so they are not proved; the
+  of the same count apart; blanks at a soft wrap and at a row's end are not drawn, so they are not proved; a newline exactly where
+  the harness would wrap draws the same cells as that wrap; the
   read and the key are two tmux commands. A composer the capability row above calls unmodelled (Gemini, agy, Grok,
   OpenCode) has no grammar to prove against and keeps the plain paste and Enter until it gets one.
 - A drawn input box is not an initialized tool. Paste-driven delivery is gated by

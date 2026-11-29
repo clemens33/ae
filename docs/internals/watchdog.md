@@ -210,11 +210,13 @@ not claim that this window is closed. An overview's Enter then needs the
 composer to show exactly its text or its chip
 ([Agent tool capabilities](../reference/contract.md#agent-tool-capabilities)).
 Otherwise, or when the composer still holds the text after the last Enter, ae
-presses nothing more, leaves the text and writes one chat row that names the pane and how to clear it, under a reference that holds the overview's hash.
-The attempt is booked like any other, and a restart that finds the row without
-the booking books it, so the same overview is not pasted again. A daemon stopped
-after a paste and before both writes pastes a still due overview again, as it
-does for one that landed.
+presses nothing more, leaves the text and writes one chat row that names the pane and how to clear it, under a reference that holds the paste's key (`overview-unconfirmed:<hash>:<occurrence>`).
+The send row carries the same key, so each cycle writes a note that row still
+owes. The attempt is booked like any other, and a cycle that finds the row (or a
+note whose row is missing) without a later booking books it, alone or before an
+owed continuation, so the same overview is not pasted again. Only when neither
+the row, the note nor the booking could be written can a still due overview be
+pasted again, as one that landed can.
 
 Launch also persists `[workspace] quota_every_secs` (default 300, `0` disables) for every session,
 and the canonical `[workspace] quota` awareness (`on` by default) beside it.

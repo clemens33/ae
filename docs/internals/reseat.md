@@ -918,7 +918,9 @@ the paste was recorded as unconfirmed, the next cycle asks the send helper to re
 the launch, the claim and the stored body re-read, a composer that shows exactly
 that body, and nothing else, gets ONE Enter and no paste. The row
 `auto-reseat-recover` is synced before that Enter, so no later cycle or daemon
-presses again. A running turn, a person at the pane, a dictation or a held send
+presses again. It is decided and appended under one hold of the journal, which
+must be readable and end at a record boundary; otherwise ae presses nothing and
+asks again next cycle. A running turn, a person at the pane, a dictation or a held send
 lock waits for another cycle. Anything else, or an Enter that did not clear the
 box, tells the owner once in chat, with the pane and how to clear it. The watchdog
 reconciles the claim against the journal until it finds a verified receipt or the

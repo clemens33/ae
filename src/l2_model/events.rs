@@ -111,6 +111,11 @@ pub struct Event {
     /// [`KNOWN_KEYS`]: a missing, repeated, non-string or other value reads as
     /// `None` and never costs the record. A label only: no authority reads it.
     pub origin: Option<String>,
+    /// The key of the fleet overview a delivery carried ([`overview_hash`]).
+    /// LENIENT like `wait_on`, so outside [`KNOWN_KEYS`]: a missing, repeated,
+    /// non-string or ungrammatical one reads as `None` and never costs the
+    /// record.
+    pub overview: Option<String>,
 }
 
 /// One half of a routing key, exactly as the record carries it.
@@ -540,12 +545,14 @@ impl Event {
             wait_on: None,
             birth: None,
             origin: None,
+            overview: None,
         };
         if event.action == "state" && event.reference.as_deref() == Some("waiting-agent") {
             event.wait_on = wait_on_of(fields);
         }
         event.birth = crate::birth::Raw::of(&event.action, fields);
         event.origin = origin_of(fields);
+        event.overview = overview_of(fields);
         Ok(event)
     }
 
@@ -893,6 +900,28 @@ fn origin_of(fields: &[(String, Value)]) -> Option<String> {
         return None;
     };
     (named.next().is_none() && text == crate::tracked::WEB_ORIGIN).then(|| text.clone())
+}
+
+/// The record's one `overview` member, when it is exactly one readable key.
+fn overview_of(fields: &[(String, Value)]) -> Option<String> {
+    let mut named = fields.iter().filter(|(key, _)| key == "overview");
+    let (_, Value::Str(text)) = named.next()? else {
+        return None;
+    };
+    (named.next().is_none() && overview_hash(text).is_some()).then(|| text.clone())
+}
+
+/// The semantic hash an overview key names: 32 lowercase hex digits, a colon,
+/// and the occurrence of its paste, at most 40 letters, digits and hyphens.
+pub(crate) fn overview_hash(key: &str) -> Option<&str> {
+    let (hash, occurrence) = key.split_once(':')?;
+    let hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    let named = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+    (hash.len() == 32
+        && hash.bytes().all(hex)
+        && (1..=40).contains(&occurrence.len())
+        && occurrence.bytes().all(named))
+    .then_some(hash)
 }
 
 /// A required string key.
@@ -1834,6 +1863,40 @@ mod tests {
             Event::parse_line(line),
             Err(EventError::DuplicateKey("actor"))
         );
+    }
+
+    #[test]
+    fn chatlag_an_overview_key_is_read_whole_or_not_at_all() {
+        let hash = "0123456789abcdef0123456789abcdef";
+        let good = format!("{hash}:ov-20261129T010203Z-0a1b2c3d");
+        assert_eq!(super::overview_hash(&good), Some(hash));
+        let read = |members: &str| {
+            let line = format!(
+                r#"{{"ts":"2026-05-19T07:29:45Z","actor":"watchdog","action":"sweep-nudge"{members}}}"#
+            );
+            Event::parse_line(&line)
+                .expect("never costs the record")
+                .overview
+        };
+        assert_eq!(
+            read(&format!(r#","overview":"{good}""#)),
+            Some(good.clone())
+        );
+        for bad in [
+            String::new(),
+            r#","overview":5"#.to_owned(),
+            format!(r#","overview":"{good}","overview":"{good}""#),
+            format!(r#","overview":"{hash}""#),
+            format!(r#","overview":"{hash}:""#),
+            format!(r#","overview":"{hash}:a b""#),
+            format!(r#","overview":"{hash}:{}""#, "a".repeat(41)),
+            format!(r#","overview":"{}:ov-1""#, hash.to_uppercase()),
+            format!(r#","overview":"{}:ov-1""#, &hash[1..]),
+        ] {
+            assert_eq!(read(&bad), None, "{bad}");
+        }
+        let longest = format!("{hash}:{}", "a".repeat(40));
+        assert_eq!(super::overview_hash(&longest), Some(hash));
     }
 
     #[test]

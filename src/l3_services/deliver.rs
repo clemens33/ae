@@ -2128,7 +2128,9 @@ fn submit(
     )? {
         return Ok(Err(failure));
     }
-    if let notice::Mode::Notice(pointer) = mode {
+    let proves = model.is_modelled() && proves_payload(request);
+    // A proved delivery's pointer is its payload: [`press_staged`] reads it.
+    if let (notice::Mode::Notice(pointer), false) = (mode, proves) {
         let budget = notice_budget(request.defer);
         if let Err(unproven) = prove_notice(server, pane, model, pointer, budget) {
             writeln!(
@@ -2147,7 +2149,6 @@ fn submit(
             }));
         }
     }
-    let proves = model.is_modelled() && proves_payload(request);
     match press_staged(
         request,
         input,
@@ -2981,15 +2982,16 @@ pub(crate) enum Recovery {
 /// from the same file.
 ///
 /// The composer must show exactly the text, twice: before `record`, which the
-/// caller makes durable so that no later cycle presses again, and once more
-/// right before the key. A chip proves nothing here: an earlier delivery's
-/// paste into an empty box is no longer this read's to vouch for.
+/// caller makes durable so that no later cycle presses again (its refusal ends
+/// the recovery with no key), and once more right before the key. A chip proves
+/// nothing here: an earlier delivery's paste into an empty box is no longer this
+/// read's to vouch for.
 pub(crate) fn recover_staged(
     request: &Request<'_>,
     action: &str,
     (body_file, framed): (&Path, &str),
     guard: &crate::tracked::AddressGuard<'_>,
-    record: impl FnOnce() -> bool,
+    record: impl FnOnce() -> Result<(), Recovery>,
     err: &mut impl Write,
 ) -> io::Result<Recovery> {
     let probe = transport::observe_pane_probe(request.server, request.pane).unwrap_or_default();
@@ -3028,17 +3030,24 @@ pub(crate) fn recover_staged(
         return Ok(Recovery::Lost);
     };
     let gate = VoiceGate::of(&dir, request.pane_slot, tool);
-    let held = |frame: Option<&str>| recovery_held(request, tool, gate, frame);
+    // A person's input is asked for before the frame, so that nothing but the
+    // frame itself sits between the read and the key.
+    let viewed = || recently_viewed(request.server, request.pane).is_some();
+    let person = viewed();
     let frame = transport::capture_screen(request.server, request.pane, Styling::Escapes);
-    if held(frame.as_deref()) || !record() {
+    if person || recovery_held(tool, gate, frame.as_deref()) {
         return Ok(Recovery::Held);
+    }
+    if let Err(unrecorded) = record() {
+        return Ok(unrecorded);
     }
     if !guard.check_at(Stage::Pasted, err)? {
         return Ok(Recovery::Lost);
     }
     // The last read: a hold that began since the record is final too.
+    let person = viewed();
     let (frame, off) = proof.lost(&shown);
-    if off.is_some() || held(frame.as_deref()) {
+    if off.is_some() || person || recovery_held(tool, gate, frame.as_deref()) {
         return Ok(Recovery::Lost);
     }
     if !transport::send_key(request.server, request.pane, Key::Enter) {
@@ -3055,19 +3064,12 @@ pub(crate) fn recover_staged(
     Ok(Recovery::Pressed(seen))
 }
 
-/// Whether a person, or a dictation or running turn `frame` shows, holds the
-/// recovery's key.
-fn recovery_held(
-    request: &Request<'_>,
-    tool: Option<ToolKind>,
-    gate: VoiceGate,
-    frame: Option<&str>,
-) -> bool {
+/// Whether a dictation or running turn `frame` shows holds the recovery's key.
+fn recovery_held(tool: Option<ToolKind>, gate: VoiceGate, frame: Option<&str>) -> bool {
     gate.held_by(frame).is_some()
         || tool.zip(frame).is_none_or(|(tool, frame)| {
             crate::harness_state::classify(&printed_rows(frame), tool).is_busy()
         })
-        || recently_viewed(request.server, request.pane).is_some()
 }
 
 /// The tmux buffer this delivery stages in, named per-pane as well as

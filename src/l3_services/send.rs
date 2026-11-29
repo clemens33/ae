@@ -117,6 +117,9 @@ pub struct Env {
     pub reference: Option<String>,
     /// `_AE_EVENT_SUMMARY`.
     pub summary: Option<String>,
+    /// `_AE_EVENT_OVERVIEW`: the key of the fleet overview the watchdog's turn
+    /// carries.
+    pub overview: Option<String>,
     /// `_AE_EVENT_ACTOR_SLOT`, or empty.
     pub actor_slot: String,
     /// `_AE_EVENT_ACTOR_SESSION`, or empty.
@@ -623,6 +626,19 @@ const fn unconfirmed_advice(unproved: bool) -> &'static str {
     }
 }
 
+/// The overview key of the watchdog's own overview turn, for its row. Any
+/// other value names nothing.
+fn carried_overview<'a>(env: &'a Env, fields: &EventFields<'_>) -> Option<&'a str> {
+    let turn = matches!(
+        fields.action,
+        crate::watchdog::SWEEP_NUDGE_ACTION | crate::watchdog::AUTO_RESEAT_NOTICE_ACTION
+    );
+    env.overview
+        .as_deref()
+        .filter(|key| turn && crate::events::overview_hash(key).is_some())
+        .filter(|_| fields.actor == crate::watchdog::WATCHDOG_ACTOR)
+}
+
 /// Record a send after its body was delivered or its submit was left
 /// unconfirmed. A notice proof failure is not an ambiguous submit — nothing
 /// was submitted — so it is a failed delivery with a `delivery-abandoned`
@@ -713,7 +729,14 @@ fn record_send_delivery(
         summary: &summary,
         body_file: &body_file,
     };
-    let line = if unconfirmed && cross_session.is_some() {
+    let line = if let Some(key) = carried_overview(env, &fields) {
+        tracked::overview_event_line(
+            &fields,
+            key,
+            verification.unverifiable_marker(),
+            unconfirmed,
+        )
+    } else if unconfirmed && cross_session.is_some() {
         tracked::cross_session_unconfirmed_event_line(&fields)
     } else if unconfirmed {
         tracked::unconfirmed_event_line(&fields)
@@ -1219,6 +1242,66 @@ mod tests {
             "human",
             "an empty override is no override"
         );
+    }
+
+    #[test]
+    fn chatlag_only_the_watchdogs_own_overview_turns_carry_a_key() {
+        let env = |key: &str| Env {
+            overview: Some(key.to_owned()),
+            ..Env::default()
+        };
+        let key = "0123456789abcdef0123456789abcdef:ov-1";
+        let carried = |actor, action, key: &str| {
+            let fields = EventFields {
+                actor,
+                action,
+                ..overview_turn()
+            };
+            super::carried_overview(&env(key), &fields).map(ToOwned::to_owned)
+        };
+        for action in ["sweep-nudge", "auto-reseat-notice"] {
+            assert_eq!(carried("watchdog", action, key).as_deref(), Some(key));
+            assert_eq!(carried("lead", action, key), None, "{action}");
+            assert_eq!(carried("watchdog", action, "anything"), None, "{action}");
+        }
+        assert_eq!(carried("watchdog", "send", key), None);
+        assert_eq!(
+            super::carried_overview(&Env::default(), &overview_turn()),
+            None
+        );
+        for (unconfirmed, summary) in [(true, "[unconfirmed] changed"), (false, "changed")] {
+            let line =
+                crate::tracked::overview_event_line(&overview_turn(), key, None, unconfirmed);
+            let event = crate::events::Event::parse_line(line.trim_end()).expect("a row");
+            assert_eq!(event.summary.as_deref(), Some(summary));
+            assert_eq!(event.overview.as_deref(), Some(key));
+            assert_eq!(event.reference.as_deref(), Some("launch-1"));
+        }
+    }
+
+    fn overview_turn() -> EventFields<'static> {
+        EventFields {
+            ts: Timestamp::from_epoch(1),
+            actor: "watchdog",
+            action: "sweep-nudge",
+            target: "orchestrator",
+            reference: "launch-1",
+            actor_slot: "",
+            actor_session: "",
+            target_slot: "",
+            target_session: "",
+            actor_session_id: "",
+            target_session_id: "",
+            target_server: "",
+            target_pane: "",
+            target_session_uuid: "",
+            caller_server: "",
+            caller_pane: "",
+            caller_session_uuid: "",
+            identity_gap: "",
+            summary: "changed",
+            body_file: "",
+        }
     }
 
     #[test]

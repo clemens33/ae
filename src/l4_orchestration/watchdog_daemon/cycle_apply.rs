@@ -10,7 +10,7 @@ use super::{
     slot_latched, stale_display, store, sweep_effects, system_time_from_epoch, target_moved_text,
     tmux, tracked, transport, wait_challenge_text,
 };
-use super::{DeathEpisode, deadnotice};
+use super::{DeathEpisode, deadnotice, left_overview};
 
 impl Cycle<'_> {
     /// The RESOLVED quiet suppression for one pane: `done` while its episode
@@ -588,9 +588,9 @@ impl Cycle<'_> {
             // desk edge alone waits for one, unclaimed.
             return Ok(());
         }
-        // A stop between the owner's warning and the booking: this overview
-        // was pasted and is the owner's, so it is booked now, never resent.
-        if told_staged(on.events, overview) {
+        // Pasted before and left to the human, and the booking did not follow:
+        // it is booked now, never resent.
+        if left_overview::left_to_human(on.events, overview) {
             return self.record_overview(on, state, overview, true, err);
         }
         // A stale desk is told only under a stored claim: the observation's
@@ -615,54 +615,25 @@ impl Cycle<'_> {
         } else {
             overview.body()
         };
-        let delivery = self.deliver(
+        let key = left_overview::mint(overview);
+        let delivery = self.deliver_keyed(
             on.agent,
             &body,
-            crate::watchdog::SWEEP_NUDGE_ACTION,
-            "fleet overview changed",
-            None,
+            (
+                crate::watchdog::SWEEP_NUDGE_ACTION,
+                "fleet overview changed",
+            ),
+            (None, Some(&key)),
             Some(on.slot),
         );
         if let Some((previous, claim)) = desk {
             self.settle_desk(&previous, &claim, &delivery, err)?;
         }
-        self.tell_staged_overview(on, overview, &delivery, err)?;
+        let staged = |line: &str| line == crate::send::STAGED_MARKER;
+        if delivery.stdout.lines().any(staged) {
+            self.tell_left_overview(on, &key, err)?;
+        }
         self.record_overview(on, state, overview, delivery.code == Some(0), err)
-    }
-
-    /// Tell the human that an overview's text waits in a composer ae may not
-    /// submit ([`crate::send::STAGED_MARKER`]). The attempt is booked like
-    /// every other, and the row names the overview, so that a stop before the
-    /// booking books it next ([`told_staged`]): the same overview is never
-    /// pasted or told again.
-    fn tell_staged_overview(
-        &self,
-        on: &Acting<'_>,
-        overview: &super::OverviewReading,
-        delivery: &transport::Delivery,
-        err: &mut impl Write,
-    ) -> crate::error::Result<()> {
-        let staged = delivery
-            .stdout
-            .lines()
-            .any(|line| line == crate::send::STAGED_MARKER);
-        if !staged {
-            return Ok(());
-        }
-        Journal {
-            meta_dir: self.meta_dir,
-            session: self.session,
-        }
-        .record_referring(
-            "chat",
-            "",
-            &staged_reference(overview),
-            &format!(
-                "The submit of the fleet overview for {} is unconfirmed: pane {} may still hold its text, alone or with other text. Check the pane: edit the text and press Enter to send it, or clear it (Ctrl-U).",
-                on.agent, on.pane
-            ),
-            err,
-        )
     }
 
     /// Whether an overview turn that carries no desk claim may still paste:
@@ -834,12 +805,26 @@ impl Cycle<'_> {
         reference: Option<&str>,
         seat: Option<&str>,
     ) -> transport::Delivery {
+        self.deliver_keyed(agent, text, (action, summary), (reference, None), seat)
+    }
+
+    /// [`Self::deliver`] of a turn that may carry the fleet overview a key
+    /// names ([`left_overview::mint`]).
+    pub(super) fn deliver_keyed(
+        &self,
+        agent: &str,
+        text: &str,
+        (action, summary): (&str, &str),
+        (reference, overview): (Option<&str>, Option<&str>),
+        seat: Option<&str>,
+    ) -> transport::Delivery {
         let mut vars = vec![
             ("AE_SENDER_OVERRIDE", ACTOR),
             ("_AE_EVENT_ACTION", action),
             ("_AE_EVENT_SUMMARY", summary),
         ];
         vars.extend(reference.map(|value| ("_AE_EVENT_REF", value)));
+        vars.extend(overview.map(|key| ("_AE_EVENT_OVERVIEW", key)));
         if let Some(slot) = seat {
             match tracked::expected_members(slot, self.launch_row(slot)) {
                 Ok(members) => vars.extend(members),
@@ -1613,22 +1598,4 @@ fn sole_client_of(
         .map(|(label, _)| label);
     let first = of_tool.next()?;
     of_tool.next().is_none().then(|| first.clone())
-}
-
-/// The `ref` of the one warning about an overview left in the composer.
-fn staged_reference(overview: &super::OverviewReading) -> String {
-    format!("overview-unconfirmed:{}", overview.hash)
-}
-
-/// Whether the owner was told of this very overview and no overview has been
-/// booked since: the same text may come due again after another one was.
-fn told_staged(events: &[Event], overview: &super::OverviewReading) -> bool {
-    let reference = staged_reference(overview);
-    events.iter().any(|event| {
-        event.actor == ACTOR
-            && event.action == "chat"
-            && event.target.is_none()
-            && event.reference.as_deref() == Some(reference.as_str())
-            && (overview.checkpoint.last_delivered_at).is_none_or(|last| event.ts.epoch() >= last)
-    })
 }
