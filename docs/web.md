@@ -527,6 +527,13 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   on the file link opens the report in a new tab that runs its own script and has no opener and
   no session (`p5-report-new-tab`), and of three closed topics the side panel shows only the
   pinned one and the waited-on one, while **All topics** lists all three (`p5-closed-topics`).
+- The list and frame cases end the run on a listener of their own (`pc-*`). At 1588 x 671 All
+  shows the new-topic line, then two decisions, the first at most 140 px below the panel's top,
+  then the Revisit line. A tagged decision shows its question or its text without the trailing
+  tag, and its topic link is compact on a desktop and 44 px high on a phone. The search box lines
+  up with the new-topic line, and an empty preview takes no room. The scroll bars are thin, and a disabled Send, Ask and
+  Answer have no fill and muted text at 4.5:1. A Needs-you row with one decision is one line
+  high, its count in the need colour at rest and in the text colour when hovered or selected.
 - Each cell leaves a screenshot, and the run its log, in `.local/web-smoke/<UTC stamp>/`.
 
 `just web-smoke plant` serves `app.mjs` without the topic row's mousedown `preventDefault`, the
