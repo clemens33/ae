@@ -60,6 +60,7 @@ mod parallel_spec;
 mod receipt_window;
 mod release_tool_pins;
 mod relpar_regress;
+mod timings_regress;
 #[allow(
     clippy::doc_markdown,
     clippy::manual_assert,
