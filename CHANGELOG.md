@@ -2,8 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.11.150] - 2026-11-30
+Release proof: hp merge gate on base f6f0cb61c0595b0818c54eca64316ebb96cdeb18, whole receipt age 13234s, not selected: 0 of all
+- Check the console at the end of every web smoke stage
+- Make the web file cap test able to fail
+- Pin the disabled choices, bare sections and one-line receipt
+- Pin hosted workflow hygiene: dispatch-only triggers, tag-ref release jobs (RED)
+- Make the hosted workflows dispatch-only and admit release jobs only at a tag
+
 ## [v2026.11.149] - 2026-11-30
-Release proof: hp whole receipt of 5a9bf71b5a52959b7de566956344b04deb1eaaf8
 - Move the pure quota window rules from auto reseat to the quota module
 - Freeze the S3b1 acceptance for quota advice in ae profiles
 - Judge the profile advice over the stored quota readings
