@@ -3802,6 +3802,46 @@ mod tests {
     }
 
     #[test]
+    fn spawnwin_late_death_receipts_keep_the_delivery_stage() {
+        use super::Receipt;
+        use crate::deliver::{Failure, PaneLiveness, Stage};
+
+        let gone = |stage| Failure::Gone {
+            body_file: "saved".into(),
+            stage,
+            liveness: PaneLiveness::Dead,
+        };
+        let receipt_words = |failure| {
+            let delivery = Err(failure);
+            (
+                Receipt::of(&delivery, false).word(),
+                Receipt::of(&delivery, true).word(),
+            )
+        };
+
+        // Rows are before paste, after paste, and after Enter.
+        // Columns are ordinary (including relay) and redirected delivery.
+        assert_eq!(
+            [
+                receipt_words(Failure::DeadPane),
+                receipt_words(gone(Stage::Pasted)),
+                receipt_words(gone(Stage::Entered)),
+            ],
+            [
+                ("not-delivered", "not-delivered"),
+                ("not-delivered", "uncertain"),
+                ("uncertain", "uncertain"),
+            ]
+        );
+        assert_eq!(
+            receipt_words(Failure::Unproven {
+                body_file: "saved".into(),
+            }),
+            ("not-delivered", "not-delivered")
+        );
+    }
+
+    #[test]
     fn a_non_redirect_receipt_keeps_the_definitive_refusals() {
         use super::Receipt;
         use crate::deliver::{Failure, Stage};
