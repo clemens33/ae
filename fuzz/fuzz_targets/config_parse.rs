@@ -176,4 +176,47 @@ fuzz_target!(|data: &[u8]| {
         std::path::Path::new("config"),
         &text,
     ));
+    // `[profile_notes]` and `ae profiles picture`: the text as the whole global config and as
+    // one notes row with an heir, read through the production parser and drawn through the real
+    // picture, with and without `--for`. No drawn character may hide, reorder or break a line:
+    // the oracle below is typed from UAX #9's Bidi_Control set and the invisible format points,
+    // independent of the picture's own escape table.
+    let hidden = |ch: char| {
+        (ch.is_control() && ch != '\n')
+            || matches!(
+                ch,
+                '\u{00ad}'
+                    | '\u{061c}'
+                    | '\u{200b}'..='\u{200f}'
+                    | '\u{2028}'..='\u{202e}'
+                    | '\u{2066}'..='\u{2069}'
+                    | '\u{2060}'
+                    | '\u{feff}'
+                    | '\u{1bca0}'..='\u{1bca3}'
+                    | '\u{e0000}'..='\u{e007f}'
+            )
+    };
+    let noted = format!(
+        "[profiles]\nbase = codex -m gpt-6.2-sol\nheir = codex\n[profile_notes]\nbase = {text}\nheir = like=base good=build\n"
+    );
+    for global in [&*text, noted.as_str()] {
+        if let Ok(notes) = ae::profile_notes::parse_in(config, global) {
+            for (profile, _, row) in notes.rows() {
+                assert!(!profile.is_empty(), "{global:?}");
+                if let Ok(row) = row {
+                    let both = row.good.as_ref().zip(row.avoid.as_ref());
+                    assert!(
+                        both.is_none_or(|(good, avoid)| good.value.is_disjoint(&avoid.value)),
+                        "{row:?}"
+                    );
+                }
+            }
+        }
+        for role in [None, Some("build")] {
+            let home = Some(std::path::Path::new("/home/fuzz"));
+            if let Ok(picture) = ae::evidence::picture_in(config, global, role, home) {
+                assert!(!picture.contains(hidden), "{picture:?}");
+            }
+        }
+    }
 });

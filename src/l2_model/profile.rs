@@ -14,7 +14,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-use crate::catalog::{Join, Request};
+use crate::catalog::{Join, Key, Request};
 use crate::config::{IdentityConfig, OverrideError, ResolvedCommand};
 use crate::launch_cmd::{EffortRefusal, Resolved, SimpleCommand};
 use crate::tool::{FactEffort, FactRoute, ToolKind};
@@ -417,28 +417,9 @@ fn claimed_lab(
     let Some(word) = model.known() else {
         return Fact::unknown(NO_MODEL);
     };
-    let spelling = tool.fact_spelling();
-    let request = match (spelling.route, route) {
-        (FactRoute::Namespace, Fact::Known(namespace, _)) => {
-            let id = word
-                .strip_prefix(namespace.as_str())
-                .and_then(|rest| rest.strip_prefix('/'))
-                .unwrap_or(word);
-            Request::Route {
-                namespace,
-                id: id.split_once('#').map_or(id, |(id, _)| id),
-            }
-        }
-        (FactRoute::Flag(_), Fact::Known(namespace, _)) => Request::Provider {
-            namespace,
-            id: word,
-        },
-        (FactRoute::Namespace, _) => return Fact::unknown(NO_ROUTE),
-        // A named provider ae cannot read is not a bare model word.
-        (FactRoute::Flag(names), _) if command.is_some_and(|words| spells(words, names)) => {
-            return Fact::unknown(NO_ROUTE);
-        }
-        (FactRoute::Flag(_) | FactRoute::None, _) => Request::Native(spelling.catalog_id(word)),
+    let request = match catalog_request(tool, command, word, route) {
+        Ok(request) => request,
+        Err(why) => return Fact::unknown(why),
     };
     match crate::catalog::join(request) {
         Join::One(row) => row.lab.map_or_else(
@@ -461,6 +442,82 @@ fn claimed_lab(
         }
         Join::None => Fact::unknown(NO_ROW),
     }
+}
+
+/// The catalog request `word` makes on `tool`: a routed word its exact route row, a flagged
+/// provider its exact native row, any other word (after the harness's own alias) the native rows
+/// of its bare id. A route ae cannot read makes none.
+fn catalog_request<'w>(
+    tool: ToolKind,
+    command: Option<&SimpleCommand>,
+    word: &'w str,
+    route: &'w Fact<String>,
+) -> Result<Request<'w>, &'static str> {
+    let spelling = tool.fact_spelling();
+    let request = match (spelling.route, route) {
+        (FactRoute::Namespace, Fact::Known(namespace, _)) => {
+            let id = word
+                .strip_prefix(namespace.as_str())
+                .and_then(|rest| rest.strip_prefix('/'))
+                .unwrap_or(word);
+            Request::Route {
+                namespace,
+                id: id.split_once('#').map_or(id, |(id, _)| id),
+            }
+        }
+        (FactRoute::Flag(_), Fact::Known(namespace, _)) => Request::Provider {
+            namespace,
+            id: word,
+        },
+        (FactRoute::Namespace, _) => return Err(NO_ROUTE),
+        // A named provider ae cannot read is not a bare model word.
+        (FactRoute::Flag(names), _) if command.is_some_and(|words| spells(words, names)) => {
+            return Err(NO_ROUTE);
+        }
+        (FactRoute::Flag(_) | FactRoute::None, _) => Request::Native(spelling.catalog_id(word)),
+    };
+    Ok(request)
+}
+
+/// What `ae profiles picture` shows of profile `name`: its [`option_facts`], and the catalog key
+/// its configured model asks, read from the same option-scoped command. The key is the claim's
+/// request with one picture-only rule: an Agy slug whose last `-` part is its proven effort word
+/// drops that part once. No claim, rule 11, launch or advice reads the key.
+pub(crate) fn pictured(
+    cfg: &IdentityConfig,
+    name: &str,
+    home: Option<&Path>,
+) -> (Facts, Result<Key, &'static str>) {
+    let facts = option_facts(cfg, name, None, home);
+    let key = picture_key(cfg, name, home, &facts);
+    (facts, key)
+}
+
+fn picture_key(
+    cfg: &IdentityConfig,
+    name: &str,
+    home: Option<&Path>,
+    facts: &Facts,
+) -> Result<Key, &'static str> {
+    let Some(tool) = facts.harness.known().copied() else {
+        return Err(NO_HARNESS);
+    };
+    let Some(word) = facts.model.known() else {
+        return Err(NO_MODEL);
+    };
+    let word = match (
+        tool.fact_spelling().effort,
+        facts.effort.known_from(Source::Spelling),
+    ) {
+        (FactEffort::SlugSuffix, Some(effort)) => word
+            .strip_suffix(effort.as_str())
+            .and_then(|slug| slug.strip_suffix('-'))
+            .unwrap_or(word),
+        _ => word,
+    };
+    let lexed = option_command(cfg, name, None, home)
+        .and_then(|command| crate::launch_cmd::lex_simple_command(command.as_str()).ok());
+    catalog_request(tool, lexed.as_ref(), word, &facts.route).map(Key::of)
 }
 
 impl Identity {

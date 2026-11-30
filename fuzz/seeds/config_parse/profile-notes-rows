@@ -1,0 +1,20 @@
+[profiles]
+origin = codex -m gpt-6.2-sol -c model_reasoning_effort=high
+heir = claude --model claude-opus-5-5 --effort xhigh
+grand = opencode --model opencode-go/deepseek-v4.1-flash#max
+self = agy --model gemini-4-argon-high
+[roles]
+build = heir
+[profile_notes]
+origin = good=design,judge avoid=chore cost="plan" speed="slow" checked=2026-09-10 note="n"
+heir = like=origin good=build checked=2026-11-29
+grand = like=heir
+self = like=self
+missing = like=nowhere
+both = good=build avoid=build
+twice = good=build good=judge
+twice = note="x"
+date = checked=2026-02-30
+bad = surprise=yes
+open = note="a # b"
+9key = good=build

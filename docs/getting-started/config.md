@@ -267,6 +267,52 @@ Stopping and resuming keeps A. End that session and start a new one to adopt B. 
 also avoids shell functions and renamed wrapper binaries: ae expands the client label to the real
 executable before it classifies and launches the tool.
 
+### `[profile_notes]`: your own words about a profile
+
+This optional section records what you know about a profile that no catalog states: what it is
+good for, what to avoid it for, what it costs you and how fast it feels. `ae profiles picture`
+shows each row beside the profile's catalog price and limits. Nothing else reads it: no launch,
+spawn, reseat, admission or rule 11 decision changes. Only the GLOBAL config declares it, and a
+project `.ae/config` section of that name has no effect.
+
+```toml
+[profile_notes]
+opus55x = good=design,judge avoid=build,chore cost="subscription" speed="slow" checked=2026-11-30 note="strong on lifecycle work"
+opus55h = like=opus55x avoid=chore
+```
+
+A row is keyed by a `[profiles]` name and uses the `[admission]` row grammar: `key=value` tokens,
+each at most once, a value bare or in one pair of double quotes.
+
+| Token | Meaning |
+|---|---|
+| `good=a,b` | the roles you find the profile good for (role words as in `[admission]`) |
+| `avoid=a,b` | the roles you avoid it for; `--for <role>` puts a matching avoid first |
+| `cost="text"`, `speed="text"` | free text, shown as written; nothing sorts or compares it |
+| `note="text"` | free text, shown with the row's role statement of the same origin |
+| `checked=YYYY-MM-DD` | the calendar day you last checked this row's own `good=` and `avoid=` |
+| `like=<profile>` | start from that profile's row, one hop |
+
+An heir's own tokens replace the inherited ones. An inherited field shows `manual via like=<base>`
+and keeps the base's date. The heir's own `checked=` dates only the heir's own role lists, and an
+own role list without one is `undated`. A role may not be in both lists of the combined row.
+
+A row ae cannot read in full is void, and the picture prints one `note:` line with the reason:
+an unknown or repeated token, an empty value or entry, a stray or open quote, a `checked=` that is
+no calendar day, a control character anywhere on the line (a tab apart), a value over 1024 bytes,
+a profile keyed twice, or a `like=` to itself, to a missing or void row, or to another heir. The
+profile itself still shows, and the other rows stay usable. A `#` starts a comment before the
+tokens are read, so `note="a # b"` is an open quote. A row whose key names no configured profile
+is shown as a note too.
+A value of exactly `"""` is different: it opens a text block, which only `[prompt] instructions`
+and `spawn_instructions` may do, so every ae command that reads the config refuses the whole file
+(help still runs), and the picture exits 1.
+
+The picture prints every text as written, apart from each control, bidi, separator and invisible
+format character (a quoted U+2028, for example), which prints as a visible `\u{…}` escape.
+
+See [the profile picture](../reference/commands.md#the-profile-picture).
+
 ## `[prices]`
 
 Override an exact model's API reference price without extending the INI grammar:

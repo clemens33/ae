@@ -28,19 +28,36 @@ pub use roster_edit::{
 
 const CONFIG_MAX_BYTES: u64 = 1024 * 1024;
 
+/// `O_NONBLOCK` for the config door's open, spelled per target because ae carries no `libc`: a
+/// writerless FIFO at the selected path opens without waiting for a writer and is then refused by
+/// its type. macOS SDK `sys/fcntl.h` `0x0004`; Linux uapi `asm-generic/fcntl.h` `0o4000`. Any other
+/// target opens as before.
+#[cfg(target_os = "macos")]
+const CONFIG_OPEN_FLAGS: i32 = 0x0004;
+#[cfg(target_os = "linux")]
+const CONFIG_OPEN_FLAGS: i32 = 0o4000;
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+const CONFIG_OPEN_FLAGS: i32 = 0;
+
 /// Read one selected INI file through the shared bounded config door.
 pub(crate) fn read_selected(file: &Path) -> Result<String, ConfigError> {
     read_present(file)?.ok_or_else(|| ConfigError::Unreadable(file.to_owned()))
 }
 
 /// [`read_selected`] for a file that may be absent: `None` is no file, and every other failure
-/// is [`ConfigError::Unreadable`].
+/// is [`ConfigError::Unreadable`]. The open never waits ([`CONFIG_OPEN_FLAGS`]), and only a
+/// regular file is read.
 pub(crate) fn read_present(file: &Path) -> Result<Option<String>, ConfigError> {
+    use std::os::unix::fs::OpenOptionsExt as _;
     #[allow(
         clippy::disallowed_methods,
         reason = "a door: one bounded reader owns selected INI config loading"
     )]
-    let opened = match std::fs::File::open(file) {
+    let opened = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(CONFIG_OPEN_FLAGS)
+        .open(file)
+    {
         Ok(opened) => opened,
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(ConfigError::Unreadable(file.to_owned())),

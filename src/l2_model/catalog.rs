@@ -67,6 +67,91 @@ pub(crate) enum Join<'a> {
     Several(Vec<&'a Model>),
 }
 
+/// A [`Request`] that owns its words: what the profile picture asks for one profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Key {
+    Native(String),
+    Provider { namespace: String, id: String },
+    Route { namespace: String, id: String },
+}
+
+impl Key {
+    /// `request` with its words copied.
+    pub(crate) fn of(request: Request<'_>) -> Self {
+        match request {
+            Request::Native(id) => Self::Native(id.to_owned()),
+            Request::Provider { namespace, id } => Self::Provider {
+                namespace: namespace.to_owned(),
+                id: id.to_owned(),
+            },
+            Request::Route { namespace, id } => Self::Route {
+                namespace: namespace.to_owned(),
+                id: id.to_owned(),
+            },
+        }
+    }
+
+    /// The request these words make.
+    pub(crate) fn request(&self) -> Request<'_> {
+        match self {
+            Self::Native(id) => Request::Native(id),
+            Self::Provider { namespace, id } => Request::Provider { namespace, id },
+            Self::Route { namespace, id } => Request::Route { namespace, id },
+        }
+    }
+}
+
+/// The ONE row whose price and limits the profile picture shows; two rows are never mixed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Listing<'a> {
+    /// A native row: a bare id's, a named provider's, or the canonical row a route selects.
+    List(&'a Model),
+    /// A route row whose canonical selects no native row, or that names none: its own facts.
+    RoutePrice(&'a Model),
+    /// No row.
+    None,
+    /// Several rows, none picked: a bare id under several providers, a route keyed twice, or a
+    /// canonical that selects several native rows.
+    Several(Vec<&'a Model>),
+}
+
+/// `request` over the shipped snapshot, for the profile picture.
+pub(crate) fn listing(request: Request<'_>) -> Listing<'static> {
+    listing_in(snapshot::MODELS, request)
+}
+
+/// `request` over `rows`, for the profile picture: [`join_in`]'s exact keys, and a route row
+/// stands for itself only when its canonical selects no native row. A missing route row is no
+/// row, never a bare-id fallback.
+pub(crate) fn listing_in<'a>(rows: &'a [Model], request: Request<'_>) -> Listing<'a> {
+    let native = |namespace: Option<&str>, id: &str| match native_in(rows, namespace, id) {
+        Join::One(row) => Listing::List(row),
+        Join::None => Listing::None,
+        Join::Several(found) => Listing::Several(found),
+    };
+    match request {
+        Request::Native(id) => native(None, id),
+        Request::Provider { namespace, id } => native(Some(namespace), id),
+        Request::Route { namespace, id } => {
+            let route: Vec<&Model> = rows
+                .iter()
+                .filter(|row| row.kind == Kind::Route && row.namespace == namespace && row.id == id)
+                .collect();
+            match route.as_slice() {
+                [row] => match row
+                    .canonical
+                    .map(|(space, target)| native(Some(space), target))
+                {
+                    None | Some(Listing::None) => Listing::RoutePrice(row),
+                    Some(found) => found,
+                },
+                [] => Listing::None,
+                _ => Listing::Several(route),
+            }
+        }
+    }
+}
+
 /// The snapshot's source day, `YYYY-MM-DD`.
 pub(crate) const SNAPSHOT_DATE: &str = snapshot::DATE;
 

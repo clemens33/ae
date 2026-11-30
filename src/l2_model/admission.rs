@@ -638,7 +638,7 @@ impl Rules {
 }
 
 /// A rejected word inside a reason: escaped and clipped, because a human typed it.
-fn echo(word: &str) -> String {
+pub(crate) fn echo(word: &str) -> String {
     let clipped: String = word.chars().take(ECHO).collect();
     format!("{clipped:?}")
 }
@@ -666,7 +666,7 @@ fn is_effort(word: &str) -> bool {
 }
 
 /// Split a row into its `key=value` tokens: whitespace apart, a value bare or in one `"…"`.
-fn tokens(value: &str) -> Result<Vec<(&str, &str)>, String> {
+pub(crate) fn tokens(value: &str) -> Result<Vec<(&str, &str)>, String> {
     let mut found = Vec::new();
     let mut rest = value.trim();
     while !rest.is_empty() {
@@ -700,7 +700,7 @@ fn tokens(value: &str) -> Result<Vec<(&str, &str)>, String> {
 }
 
 /// A comma list: every entry legal, repeats collapsed.
-fn words(key: &str, value: &str, legal: fn(&str) -> bool) -> Result<Words, String> {
+pub(crate) fn words(key: &str, value: &str, legal: fn(&str) -> bool) -> Result<Words, String> {
     value
         .split(',')
         .map(|word| match word.trim_matches(' ') {
@@ -712,7 +712,7 @@ fn words(key: &str, value: &str, legal: fn(&str) -> bool) -> Result<Words, Strin
 }
 
 /// Printable, non-blank text.
-fn text_of(key: &str, value: &str) -> Result<String, String> {
+pub(crate) fn text_of(key: &str, value: &str) -> Result<String, String> {
     if value.trim().is_empty() || value.contains(char::is_control) {
         Err(refused(key, value))
     } else {

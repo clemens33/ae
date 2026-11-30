@@ -21,6 +21,7 @@ pub mod meta;
 pub mod model_drift;
 pub mod pairs;
 pub mod profile;
+pub mod profile_notes;
 pub mod requests;
 pub mod roster;
 pub(crate) mod session_tmux;

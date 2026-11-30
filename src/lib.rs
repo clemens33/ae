@@ -57,6 +57,7 @@ pub use l2_model::meta;
 pub use l2_model::model_drift;
 pub use l2_model::pairs;
 pub use l2_model::profile;
+pub use l2_model::profile_notes;
 pub use l2_model::requests;
 pub use l2_model::roster;
 pub(crate) use l2_model::session_tmux;
@@ -86,6 +87,7 @@ pub use l3_services::desklive;
 pub use l3_services::deskstore;
 pub(crate) use l3_services::desktick;
 pub use l3_services::dictate;
+pub use l3_services::evidence;
 pub(crate) use l3_services::fleet_read;
 pub use l3_services::fleetfeed;
 pub use l3_services::go_usage;
@@ -501,6 +503,10 @@ fn run_public_profiles(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<u8> {
+    // The picture branches before any caller-pane, session or project-config lookup below.
+    if let Some(("picture", rest)) = tail.split_first().map(|(head, rest)| (head.as_str(), rest)) {
+        return run_public_picture(shape, rest, out, err);
+    }
     let mut ask = match advice::parse_args(tail) {
         Ok(ask) => ask,
         Err(why) => {
@@ -535,6 +541,35 @@ fn run_public_profiles(
         out,
         err,
     )
+}
+
+/// `ae profiles picture [--for <role>]`: help or usage first (exit 2 before any file is named),
+/// then the offline picture of the GLOBAL config alone. It asks for no caller pane, session,
+/// project config or tmux fact: the state root names the config file, and `HOME` expands a
+/// `$HOME`-rooted client path.
+fn run_public_picture(
+    shape: &shape::Shape,
+    tail: &[String],
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<u8> {
+    let ask = match evidence::parse_args(tail) {
+        Ok(evidence::Parsed::Help) => {
+            write!(out, "{}", evidence::HELP)?;
+            return Ok(0);
+        }
+        Ok(evidence::Parsed::Ask(ask)) => ask,
+        Err(why) => {
+            write!(err, "{}", evidence::refusal(&why))?;
+            return Ok(entry::EXIT_USAGE);
+        }
+    };
+    let Some(root) = doors::state_root(shape) else {
+        writeln!(err, "ae: {NO_STATE_ROOT}")?;
+        return Ok(EXIT_UNAVAILABLE);
+    };
+    let global = doors::config_file(shape, &root);
+    evidence::run(&global, doors::home().as_deref(), &ask, out, err)
 }
 
 /// `ae quota clear <stem> [-y]`: the one way a vendor block ends, and the

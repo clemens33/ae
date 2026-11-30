@@ -40,6 +40,9 @@ ae profiles --for ROLE [--class bounded|ordinary|reserved] [--session NAME] [--b
                        The profiles your [admission] policy admits for a role, in your
                        [roles] order, judged over the stored quota readings, and why it
                        excludes the others. Advice only, read-only
+ae profiles picture [--for ROLE]
+                       Every global profile with its model, effort, client, the catalog's
+                       list price and limits, and your [profile_notes]. Advice only, offline
 ae quota [--json]      Show bounded local quota snapshots for every configured account;
                        --json prints the same rows as one JSON document
 ae quota clear STEM [-y]
@@ -1483,6 +1486,92 @@ session whose record does not prove the name: it is not the sessions directory's
 `session`, `config`, `origin` or `local_config` row is missing where required, written twice, or a
 relative path. A recorded overlay that is gone is exit 1 too, while a project without an
 `.ae/config` adds nothing.
+
+### The profile picture
+
+```bash
+ae profiles picture
+ae profiles picture --for build
+```
+
+Shows every profile of the GLOBAL `[profiles]` section, in its order, with what ae knows about it:
+the configured model, effort and client, the list price and limits of the shipped model catalog,
+and your own `[profile_notes]` rows (see
+[Config](../getting-started/config.md#profile_notes-your-own-words-about-a-profile)). It needs no
+`[admission]` row: a config with profiles alone already has a picture. The client is the
+`[clients]` row the launch word names, so a bare harness word shows `client unknown`.
+
+With this global config:
+
+```toml
+[profiles]
+opus55x = "claude --permission-mode bypassPermissions --model claude-opus-5-5 --effort xhigh"
+opus55h = "claude --permission-mode bypassPermissions --model claude-opus-5-5 --effort high"
+sol = "codex -m gpt-6.2-sol -c model_reasoning_effort=high"
+[profile_notes]
+opus55x = good=design,judge avoid=build,chore cost="subscription" speed="slow" checked=2026-11-30 note="strong on lifecycle work"
+opus55h = like=opus55x avoid=chore
+sol = good=build checked=2026-13-01
+gone = good=build
+```
+
+`ae profiles picture --for build` prints:
+
+```
+Profile picture: role=build. Advice only: no launch, spawn, reseat or config reads it.
+Catalog snapshot 2026-11-28 gives list price and limits; manual rows come from the global [profile_notes].
+Role build is not declared: no [roles] key and no usable [admission] roles= names it.
+opus55x  claude-opus-5-5 xhigh  client unknown
+  avoid for build (manual)
+  good for: design, judge (manual, checked 2026-11-30: "strong on lifecycle work")
+  avoid for: build, chore (manual, checked 2026-11-30)
+  list price $4 in / $20 out per 1M (anthropic/claude-opus-5-5); limit 1000000 ctx / unknown in / 128000 out
+  cost: "subscription" (manual); speed: "slow" (manual)
+opus55h  claude-opus-5-5 high  client unknown
+  good for: design, judge (manual via like=opus55x, checked 2026-11-30: "strong on lifecycle work")
+  avoid for: chore (manual, undated)
+  list price $4 in / $20 out per 1M (anthropic/claude-opus-5-5); limit 1000000 ctx / unknown in / 128000 out
+  cost: "subscription" (manual via like=opus55x, checked 2026-11-30); speed: "slow" (manual via like=opus55x, checked 2026-11-30)
+sol  gpt-6.2-sol high  client unknown
+  good for: no statement
+  list price $2 in / $10 out per 1M (openai/gpt-6.2-sol); limit 1050000 ctx / 922000 in / 128000 out
+  speed: no source
+note: [profile_notes] sol (line 8): checked= takes a YYYY-MM-DD date, not "2026-13-01"
+note: [profile_notes] gone (line 9) names no profile in [profiles]
+```
+
+A route word such as `opencode-go/deepseek-v4.1-flash#max` shows `route price … (route
+opencode-go/deepseek-v4.1-flash)` when its canonical has no native row.
+
+It is **advice only**, and offline. It reads the selected global config file and the compiled
+catalog, nothing else: no project config, session, calling pane, tmux server, vendor, cache or store.
+It starts no process and writes nothing, and no launch, spawn, reseat, admission or rule 11 decision
+reads it.
+
+- **Statements.** Only your `good=` and `avoid=` make a statement; with neither, the line says
+  `good for: no statement`. `[admission]`, `[roles]` and the catalog add none.
+- **Catalog.** The model joins the catalog by its exact id; a bare id never matches a longer one.
+  A `--provider` names that provider's row only. A routed word (`opencode-go/x#high`) shows the
+  native list price and limits of its canonical row, or the route row's own (`route price`) when
+  the canonical has no native row; both facts always come from one row. An Agy slug drops its
+  effort suffix once to join (`gemini-4-argon-high` joins `gemini-4-argon`). Several matching rows
+  show `ambiguous`, no row shows `price unknown`, and a field the catalog does not list is
+  `unknown`, apart from a listed zero.
+- **`--for <role>`** annotates and filters nothing: the profile order stays, and a profile whose
+  manual `avoid=` names the role leads with `avoid for <role> (manual)`. A role that no `[roles]` key
+  and no usable `[admission]` row declares gets one warning line; a `[profile_notes]` row declares
+  no role.
+- **Notes.** Every void `[profile_notes]` row gets one `note:` line with its reason, and so does a
+  row whose profile is not configured. The line names the key, clipped to 64 characters, and its
+  config line. An inherited field shows its base and the base's date, cost, speed and note included.
+- **Terminal safety.** Every control, bidi, separator and invisible format character of a config or
+  catalog text prints as a visible `\u{…}` escape, on stdout and stderr, so one value stays one line.
+
+Exit 0 also for a missing or empty global config (`no configured profiles`), which the command never
+creates. Exit 1 is a global config that cannot be read, or an invalid one (a profile keyed twice),
+with no partial picture. Exit 2 is a usage error, printed before any file is read: an unknown
+argument, `--for` without a value, given twice or with no role word. `ae profiles picture --help`
+prints the usage and exits 0 even when the config is broken.
 
 ## `ae quota`
 

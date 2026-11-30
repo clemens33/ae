@@ -1,0 +1,16 @@
+[profiles]
+nl = codex
+c0 = codex
+c1 = codex
+bidi = codex
+lit = codex
+[profile_notes]
+nl = good=judge note="opening
+[admission]
+injected = roles=build
+[profile_notes]
+c0 = cost="left]8;;xright"
+c1 = speed="leftright"
+trail = good=build
+bidi = note="a  ‮⁦​؜𛲠b"
+lit = note="before\n[admission]\nx = roles=build after"

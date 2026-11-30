@@ -313,6 +313,10 @@ Usage:
                          List the profiles your [admission] policy admits for a role, in
                          your [roles] order, judged over the stored quota readings, and
                          why it excludes the others. Advice only: no spawn reads it
+  ae profiles picture [--for <role>]
+                         Show every global profile with its model, effort, client, the
+                         catalog's list price and limits, and your [profile_notes]; --for
+                         puts a matching manual avoid first. Advice only, offline, writes nothing
   ae quota [--json]      Show local cached quota windows for configured agent profiles;
                          --json prints the same rows as one JSON document
   ae quota clear <stem> [-y]
