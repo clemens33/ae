@@ -203,6 +203,11 @@ mod presetspawn_pins_spec;
 mod presetspawn_spec;
 mod profadmit_quota_spec;
 mod profadmit_spec;
+#[allow(
+    clippy::needless_raw_string_hashes,
+    reason = "the frozen spec's bytes stay as profpic-spec froze them"
+)]
+mod profpic_spec;
 mod profview_spec;
 mod progress_spec;
 mod provenance_spec;
