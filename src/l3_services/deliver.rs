@@ -4867,7 +4867,10 @@ mod tests {
                 );
                 let line = String::from_utf8(err).expect("text").to_lowercase();
                 assert!(line.contains(seen), "{line}");
-                assert!(line.contains(Stage::Pasted.clause()), "{line}");
+                assert!(
+                    line.contains(&Stage::Pasted.clause().to_lowercase()),
+                    "{line}"
+                );
                 assert!(line.contains("/m/body.txt"), "{line}");
                 assert!(!line.contains("re-send"), "{line}");
                 assert!(!line.contains("nothing"), "{line}");
