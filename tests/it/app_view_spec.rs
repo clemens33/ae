@@ -972,6 +972,16 @@ fn durable_view_refuses_hostile_nodes_and_bytes_then_starts() {
     );
 }
 
+fn durable_full_detail(screen: &str) -> bool {
+    durable_header(screen, "F side")
+        && durable_header(screen, "D hide")
+        && durable_header(screen, "Decisions 1")
+        && screen.matches("Durable decision").count() == 1
+        && !screen.contains("Durable running item")
+        && !screen.contains("DECIDE")
+        && !durable_header(screen, "b hide")
+}
+
 #[test]
 fn durable_view_keeps_a_full_panel_its_scroll_and_a_closed_panel_without_an_ordinary_session() {
     let rig = Rig::new("diskorch");
@@ -984,13 +994,8 @@ fn durable_view_keeps_a_full_panel_its_scroll_and_a_closed_panel_without_an_ordi
     rig.durable_start(&first, &["app", "orchestrator"]);
     rig.wait(
         &first,
-        "GUARD proven homed role draws its full panel and no board",
-        |s| {
-            durable_header(s, "F side")
-                && s.contains("DURABLE-TURN-079")
-                && !s.contains("Durable decision")
-                && !durable_header(s, "b hide")
-        },
+        "GUARD proven homed role draws its full panel, topic detail, and no board",
+        |s| durable_full_detail(s) && s.contains("DURABLE-TURN-079"),
     );
     // A scroll alone never writes the view: a change before it does.
     rig.durable_keys(&first, &["F"]);
@@ -1015,12 +1020,8 @@ fn durable_view_keeps_a_full_panel_its_scroll_and_a_closed_panel_without_an_ordi
     rig.durable_start(&fresh, &["app"]);
     rig.wait(
         &fresh,
-        "fresh app reopens the proved full panel and its scroll",
-        |s| {
-            durable_header(s, "F side")
-                && s.contains("newer turns")
-                && !s.contains("Durable decision")
-        },
+        "fresh app reopens the proved full panel, topic detail, and its scroll",
+        |s| durable_full_detail(s) && s.contains("newer turns"),
     );
     rig.durable_quit(&fresh, &["O"]);
 
