@@ -391,7 +391,8 @@ pub fn overview(container: &[u8]) -> Vec<u8> {
         out.extend_from_slice(
             format!(
                 "(memo read shows the newest record of {} of {topics} topics, {} records in all{cut_note}. \
-                 Every record: memo read --all. One topic's history: memo read --topic <topic>.)\n",
+                 Every record: memo read --all. One topic's newest {TOPIC_RECORDS}: memo read --topic <topic>; \
+                 its history: memo read --all --topic <topic>.)\n",
                 shown.len(),
                 records.len()
             )
