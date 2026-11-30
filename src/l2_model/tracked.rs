@@ -2975,13 +2975,21 @@ impl Receipt {
             Err(
                 Failure::Unconfirmed { notice: false, .. }
                 | Failure::Unproved { .. }
-                | Failure::Paste { .. },
+                | Failure::Paste { .. }
+                | Failure::Gone {
+                    stage: Stage::Entered,
+                    ..
+                },
             ) => Self::Uncertain,
             // A redirect keeps its draft at the recipient when any part may
             // still be staged or submitted there.
             Err(
                 Failure::Refused {
                     stage: Stage::Pasted | Stage::Entered,
+                    ..
+                }
+                | Failure::Gone {
+                    stage: Stage::Pasted,
                     ..
                 }
                 | Failure::Unconfirmed { notice: true, .. },
