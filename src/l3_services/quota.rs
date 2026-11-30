@@ -17,6 +17,7 @@ mod machine;
 pub mod muse;
 mod pace;
 pub mod view;
+pub(crate) mod window;
 
 #[cfg(test)]
 #[path = "quota/pace_history_spec.rs"]

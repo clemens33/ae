@@ -2076,6 +2076,10 @@ fn boundary_samples() -> Vec<(bool, Reach, String, String)> {
 /// A compile-fail harness would prove the compiler half directly, but it needs
 /// a dev-dependency, and adding one is a ruling rather than a commit.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the path census stands beside the scan it counts"
+)]
 fn the_quota_surface_cannot_pair_a_level_with_an_observation_it_did_not_judge() {
     for (expected, reach, form, sample) in boundary_samples() {
         let found = reaches_past_boundary(&sample, reach);
@@ -2149,6 +2153,7 @@ fn the_quota_surface_cannot_pair_a_level_with_an_observation_it_did_not_judge() 
         "src/l3_services/quota/copilot.rs",
         "src/l3_services/quota/muse.rs",
         "src/l3_services/quota/machine.rs",
+        "src/l3_services/quota/window.rs",
         "src/l3_services/quota/history.rs",
         "src/l3_services/quota/history/store.rs",
         "src/l3_services/quota/pace_history_spec.rs",
@@ -2191,7 +2196,9 @@ fn the_quota_surface_cannot_pair_a_level_with_an_observation_it_did_not_judge() 
     // the same constructors every caller uses; `blocked_display_spec.rs` and
     // `clear_asker_spec.rs` the seventeenth and eighteenth, quarantine2's
     // test-only pins of the blocked-scope display and the clear caller
-    // verdict, which build no policy, level or reading). Two
+    // verdict, which build no policy, level or reading; `window.rs` the
+    // nineteenth, the window rules moved from auto reseat, which judge only
+    // through `Reading::of` and `Classified::first`). Two
     // descendants it cannot see: a module written INLINE inside
     // `src/l3_services/quota.rs`, because the owner file is skipped whole, and a
     // `#[path]`-attributed module whose file lives outside this directory, which is scanned with the Outside needles and
@@ -2201,7 +2208,7 @@ fn the_quota_surface_cannot_pair_a_level_with_an_observation_it_did_not_judge() 
         seen.iter()
             .filter(|name| name.starts_with("src/l3_services/quota/"))
             .count(),
-        18,
+        19,
         "the quota directory gained or lost a file, and each one needs the \
          child scan: {seen:?}"
     );

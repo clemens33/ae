@@ -48,6 +48,8 @@ use crate::config::SectionEntry;
 use crate::events::Event;
 use crate::harness_state::HarnessState;
 use crate::quota::Status;
+pub(crate) use crate::quota::window::{FULL, usable};
+pub use crate::quota::window::{Window, current, exhausted, superseded};
 use crate::time::Timestamp;
 use crate::tool::{Provider, ToolKind};
 use crate::watchdog::{WATCHDOG_ACTOR, event_is_addressed_to};
@@ -2477,9 +2479,6 @@ pub fn decide_with_waits(
 /// while a pass lands inside it, so a watchdog interval over 180 s can miss it.
 pub const START_WINDOW_SECS: i64 = 360;
 
-/// What a judged percentage reads when nothing is left.
-pub(crate) const FULL: f64 = 100.0;
-
 /// The seconds [`decide_with_waits`] waits on each cause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Waits {
@@ -2516,37 +2515,6 @@ impl Waits {
 pub fn start_fact(started: Option<i64>, settled: Option<i64>, now: i64) -> Option<i64> {
     let (started, settled) = (started?, settled?);
     (started > 0 && settled >= started && settled <= now).then_some(settled)
-}
-
-/// The fresh window that proves an account has nothing left, or that a fresh
-/// row reports its spend cap. Per window the newest reading rules: a healthy
-/// reading as new as an exhausted one takes its proof away, an older one
-/// cannot, and another window never does. Stale and unknown rows prove nothing.
-#[must_use]
-pub fn exhausted(windows: &[(crate::quota::WindowKey, Window)], capped: bool) -> Option<Window> {
-    let fresh = || {
-        windows
-            .iter()
-            .filter(|(_, row)| row.status == Status::Fresh)
-    };
-    let worst = |left: &&Window, right: &&Window| left.judged.total_cmp(&right.judged);
-    if capped {
-        let window = fresh().map(|(_, row)| row).max_by(worst)?;
-        return Some(Window {
-            judged: FULL,
-            ..window.clone()
-        });
-    }
-    let answered = |key: &crate::quota::WindowKey, full: &Window| {
-        fresh().any(|(other, row)| {
-            other == key && row.judged < FULL && row.observed_at >= full.observed_at
-        })
-    };
-    fresh()
-        .filter(|(key, row)| row.judged >= FULL && !answered(key, row))
-        .map(|(_, row)| row)
-        .max_by(worst)
-        .cloned()
 }
 
 /// The worst healthy fresh window, when the fresh rows prove relief: every
@@ -2760,22 +2728,6 @@ pub enum Tier {
     Unknown,
     /// A fresh window judged critical.
     Critical,
-}
-
-/// One quota window that binds a candidate, judged by the quota module.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Window {
-    pub judged: f64,
-    /// The one classifier put this window at critical.
-    pub critical: bool,
-    /// The vendor stated a length of at least a day ([`crate::quota::proven_long`]):
-    /// only such a window decides headroom.
-    pub long: bool,
-    pub observed_at: i64,
-    pub resets_at: Option<i64>,
-    pub status: Status,
-    /// The window as the quota table names it, for a record.
-    pub label: String,
 }
 
 /// What the leg knows about one candidate.
@@ -3379,39 +3331,6 @@ fn percent(value: f64) -> String {
         .map_or_else(|| text.clone(), ToOwned::to_owned)
 }
 
-/// Per window the newest usable reading rules: a usable reading is dropped
-/// when a usable reading of the same window, `key`, was observed strictly
-/// later, stale or fresh alike. A tie keeps both, so the worse still decides;
-/// a reading ae cannot use neither rules nor is ruled, and is kept as it is.
-/// Order is kept.
-#[must_use]
-pub fn current<K: PartialEq>(windows: Vec<(K, Window)>) -> Vec<(K, Window)> {
-    let superseded: Vec<bool> = windows
-        .iter()
-        .map(|(key, window)| superseded(key, window, windows.iter().map(|(k, w)| (k, w))))
-        .collect();
-    windows
-        .into_iter()
-        .zip(superseded)
-        .filter_map(|(entry, gone)| (!gone).then_some(entry))
-        .collect()
-}
-
-/// Whether the usable reading `window` of `key` is ruled out by a usable
-/// reading of the same key among `readings` observed strictly later: the one
-/// rule of [`current`], also for a spend cap a reading carries (#311).
-#[must_use]
-pub fn superseded<'a, K: PartialEq + 'a>(
-    key: &K,
-    window: &Window,
-    mut readings: impl Iterator<Item = (&'a K, &'a Window)>,
-) -> bool {
-    usable(window)
-        && readings.any(|(other, newer)| {
-            other == key && usable(newer) && newer.observed_at > window.observed_at
-        })
-}
-
 /// One reading of an origin account as a return judges it: a judged window,
 /// or a row ae cannot judge — no usable percentage or no observation stamp —
 /// which is kept, never dropped, so it can still deny the proof.
@@ -3482,12 +3401,6 @@ pub fn return_ready<K: PartialEq>(
         }
     }
     worst.cloned()
-}
-
-/// A window whose number still stands: read before its reset. The status
-/// carries that, because `quota::freshness` reads a passed reset as unknown.
-fn usable(window: &Window) -> bool {
-    matches!(window.status, Status::Fresh | Status::Stale)
 }
 
 /// The tier a candidate's windows put it in. Only a fresh window is known.

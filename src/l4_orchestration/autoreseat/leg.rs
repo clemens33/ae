@@ -10,6 +10,7 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
+use crate::quota::window::window;
 use crate::reseat::{Ended, Resolved};
 use crate::state::{EXIT_FAILED, EXIT_USAGE};
 use crate::time::Timestamp;
@@ -998,28 +999,6 @@ pub(crate) fn candidates(
             }
         })
         .collect()
-}
-
-/// One row as the quota module judges it: the effective percentage, the one
-/// classifier's level, and whether the number still stands at `now`.
-fn window(group: &crate::quota::Group, row: &crate::quota::Row, now: i64) -> Option<super::Window> {
-    let reading = crate::quota::Reading::of(group.policy.clone(), row.clone())?;
-    let judged = crate::quota::Classified::first(reading);
-    let status = match row.status {
-        crate::quota::Status::Fresh | crate::quota::Status::Stale => {
-            crate::quota::freshness(row.observed_at, row.resets_at, now)
-        }
-        other => other,
-    };
-    Some(super::Window {
-        judged: judged.judged(),
-        critical: judged.level() == crate::quota::QuotaLevel::Critical,
-        long: crate::quota::proven_long(row.window_minutes),
-        observed_at: judged.observed_at(),
-        resets_at: row.resets_at,
-        status,
-        label: crate::quota::window_name(row),
-    })
 }
 
 /// The seat's OWN account as `quota` reads it.
