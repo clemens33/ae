@@ -304,7 +304,7 @@ pub(super) fn joint(
 mod tests {
     use super::super::{Admitted, Candidate, Shown};
     use super::{Asked, Lab, joint};
-    use crate::admission::{Class, Policy, Tier};
+    use crate::admission::{Class, NOTES_MAX, Policy, Tier};
     use crate::profile::{Fact, Source};
     use crate::quota::advise::Advice;
 
@@ -410,6 +410,42 @@ mod tests {
             !text.lines().any(|line| line.starts_with("pair ")),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_strong_list_notes_stop_at_the_cap_and_the_cut_is_said() {
+        let asked = Asked {
+            driver: "build",
+            navigator: "review",
+            class: Class::Ordinary,
+            strong: true,
+        };
+        let configured = std::iter::once("n").collect();
+        let text = |missing: usize| {
+            let list: Vec<String> = (0..missing).map(|at| format!("gone{at}")).collect();
+            let config = format!(
+                "[roles]\nstrong_driver = n,{}\nstrong_nav = n\n",
+                list.join(",")
+            );
+            let policy = crate::admission::parse_in(std::path::Path::new("/c"), &config, &[]);
+            joint(&policy.expect("a policy"), &asked, &configured, &[], &[])
+        };
+        assert_eq!(
+            text(1),
+            "Pairs: build with review as navigator, in report order; each is a suggestion and no gate.\n\
+             no pair stands\n\
+             note: [roles] strong_driver names no profile 'gone0'\n"
+        );
+        for (missing, cut) in [(NOTES_MAX, false), (NOTES_MAX + 1, true)] {
+            let text = text(missing);
+            let notes = text.matches("\nnote: [roles] strong_driver names").count();
+            assert_eq!(notes, NOTES_MAX, "{text}");
+            assert_eq!(
+                text.ends_with("\nnote: more notes are not shown\n"),
+                cut,
+                "{text}"
+            );
+        }
     }
 
     #[test]
