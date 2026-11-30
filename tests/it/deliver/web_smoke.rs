@@ -38,8 +38,9 @@
 //! side panel's accessibility and keyboard cases (both in
 //! `web_side_panel_browser_spec`) follow, each on listeners of their own. The
 //! later slices' stages follow in the order `live_web_smoke` calls them,
-//! and the attach cases of slice G (`web_pg_browser_spec`) run last, on a
-//! listener of their own.
+//! and the attach cases of slice G (`web_pg_browser_spec`) and then the
+//! follow-ups of slice K (`web_pk_browser_spec`) run last, each on a listener
+//! of its own.
 //!
 //! `AE_WEB_SMOKE_PLANT=focus` serves `app.mjs` without the topic row's
 //! mousedown `preventDefault`. That run must fail at `focus-kept`: `just
@@ -625,6 +626,10 @@ fn live_web_smoke() {
     }
     if failure.is_none() {
         let ran = web_pg_browser_spec::check_pg(&mut tab, out.as_deref());
+        failure = later_stage(&mut tab, out.as_deref(), ran);
+    }
+    if failure.is_none() {
+        let ran = web_pk_browser_spec::check_pk(&mut tab, out.as_deref());
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }
     // A checked failure ends Chrome the way a pass does, before it is told:
@@ -1562,3 +1567,6 @@ mod web_pi_browser_spec;
 
 #[path = "web_pg_browser_spec.rs"]
 mod web_pg_browser_spec;
+
+#[path = "web_pk_browser_spec.rs"]
+mod web_pk_browser_spec;
