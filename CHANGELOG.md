@@ -2,8 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.11.147] - 2026-11-30
+Release proof: hp whole receipt of 8d93196e4d8af984b665ed21e64485a7a5e57d84
+- Freeze the spawn delivery window acceptance spec (#357)
+- Stop a delivery at its last liveness read before the paste, each Enter and the spawn's result
+- Fence the context notice and the staged chip's Enter by the last liveness read
+- Freeze the late-death receipt table
+- Compare the stopped line's stage clause without case
+- Report a late death as an uncertain receipt once text may have been submitted
+- Describe the delivery liveness reads, their window and the late refusals
+- Re-prove the address before a launch's result read, qualify an unverified spawn and state the late advice by reading
+- Extract the launch result read and state the measured delivery window
+- Freeze the Mac subset rows of the spawn delivery window spec
+- Name the measured round trip in the delivery window
+- Pin that an unrecorded or shell binary under a shell proves nothing
+- Pin that an accepted retry Enter is verified again
+- State the remaining delivery window exactly and call a late brief unconfirmed
+
 ## [v2026.11.146] - 2026-11-30
-Release proof: hp merge gate on base a4d4b6af38ccbe3ec71f8c0ad9c5cdebb90f76c6, whole receipt age 4007s, not selected: 0 of all
 - Freeze the slice G acceptance for attaching images in the web composer
 - Attach images in the web composer by button and drag and drop
 - Freeze the slice H web follow-up checks: the stopped tooltip, the not-ready pin and a narrow console rule
