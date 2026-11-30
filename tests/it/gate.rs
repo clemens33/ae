@@ -60,6 +60,15 @@ mod parallel_spec;
 mod receipt_window;
 mod release_tool_pins;
 mod relpar_regress;
+#[allow(
+    clippy::doc_markdown,
+    clippy::manual_assert,
+    clippy::manual_contains,
+    clippy::needless_lifetimes,
+    clippy::trivially_copy_pass_by_ref,
+    reason = "the frozen timings acceptance keeps the bytes its independent author froze; a lint finding is not a reason to edit them"
+)]
+mod timings_spec;
 mod workflows;
 
 /// The repository root — this file's crate manifest directory.

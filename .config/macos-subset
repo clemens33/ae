@@ -249,6 +249,7 @@ helper tests/it/gate.rs::killed_scratch_child = gate::a_killed_tests_scratch_and
 helper tests/it/gate.rs::lane_lock = gate::the_lane_lock_is_one_lock_for_every_checkout_and_only_its_owner_releases_it
 helper tests/it/gate.rs::lane_lock_checkouts = gate::the_lane_lock_is_one_lock_for_every_checkout_and_only_its_owner_releases_it
 helper tests/it/gate.rs::lane_lock_env = gate::the_lane_lock_is_one_lock_for_every_checkout_and_only_its_owner_releases_it
+helper tests/it/gate.rs::ledger_checkout = gate::timings_spec::each_instrumented_leaf_writes_one_row_of_the_pinned_shape
 helper tests/it/gate.rs::run_in_env = gate::the_lane_lock_is_one_lock_for_every_checkout_and_only_its_owner_releases_it
 helper tests/it/gate/receipt_spec.rs::ReceiptFixture::git = gate::receipt_spec::a_receipt_write_failure_leaves_a_green_gate_green
 helper tests/it/gate/receipt_spec.rs::ReceiptFixture::just_in = gate::receipt_spec::a_receipt_write_failure_leaves_a_green_gate_green
