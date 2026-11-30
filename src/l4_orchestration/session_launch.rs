@@ -55,6 +55,13 @@ mod start_spec;
 #[cfg(test)]
 mod start_wiring_spec;
 #[cfg(test)]
+#[allow(
+    clippy::cloned_ref_to_slice_refs,
+    clippy::needless_range_loop,
+    reason = "frozen acceptance bytes, installed unchanged"
+)]
+mod trimopen_spec;
+#[cfg(test)]
 mod watch_spec;
 
 #[cfg(test)]
@@ -327,6 +334,10 @@ pub const TEST_PRE_LOCK_MARKER: &str = ".test-launch-before-lifecycle-lock";
 
 /// The event log's resume-time retention, in lines.
 const EVENTS_KEEP: usize = 1000;
+
+/// How many records of open requests and relays a trim holds back from the cut.
+#[cfg(test)]
+const EVENTS_HOLD_MAX: usize = 4000;
 
 /// The `launch-delivery-failed` action: the watchdog and the digest both key
 /// on it.
@@ -3208,6 +3219,13 @@ fn trim_events(dir: &Path) {
             held
         },
     );
+}
+
+/// [`trim_events`], answering the notice line instead of writing it.
+#[cfg(test)]
+fn trim_notice_probe(dir: &Path) -> Option<String> {
+    trim_events(dir);
+    None
 }
 
 /// Whether `line` is a vendor block notice receipt, or the event that this
