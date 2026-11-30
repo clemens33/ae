@@ -687,6 +687,29 @@ is a report and never a failure: a missing or unreadable report, no git checkout
 a red run never reaches the report, so the ledger holds green whole gates only. `tests/it/gate.rs` pins the report, the append from a
 linked worktree, the silence of a filtered or red run and the order of the lane's commands.
 
+### The local timings rows
+
+Every run of `rust-lint`, `rust-fuzz-check`, `rust-deny` and of the `test` lane appends one row to
+`.local/timings.tsv` in the MAIN checkout, found like the gate ledger, so a linked worktree writes the
+one file and every host keeps its own. A green and a red run each write their row. The file is not the
+gate ledger and not a receipt, and neither of those changes. It starts with one header line, then 18
+tab-separated fields per row: `schema utc recipe step seconds exit commit tree os arch host_class cpu
+cores mem_gib jobs target kind tests`. `utc` is the start, `seconds` whole seconds, `exit` the recipe's
+own status, `jobs` the cargo jobs the step used, and `tests` the JUnit count of a green whole lane
+run only. A lane row names its caller where the caller can carry a label: `test-macos` (kind
+`subset`) and `test-affected` (kind `whole` or `subset`). `rust-test`, `guards` and `_pre-test` keep
+their pinned texts, so their rows say `test` with kind `whole` or `filtered`.
+
+No hostname, user or home path enters a row. `host_class` is derived as `<os>-<arch>-<cores>c`, for
+example `linux-x64-12c`, and a valid one-line `.local/timings.host` (`^[a-z][a-z0-9-]{0,23}$`)
+overrides it. Past 4 MiB the file moves whole to `.local/timings.old.tsv` and a fresh one starts. The
+row is a report and never a failure: a symlinked or unwritable target is one `note: timings row not
+written:` line, and the recipe keeps its status and its signal. `AE_TIMINGS=off` writes nothing and
+says nothing; the gate tests that run a recipe in the real checkout set it, so a test run leaves the
+real file alone. Named gap: `rust-fmt-check`, `lint` and `format-check` end in `exec`, which an
+`EXIT` trap does not survive, so they and `check` write no row. `tests/it/gate/timings_spec.rs` pins
+the row, the rotation, the concurrent appends and the instrumented set.
+
 ### The gate receipt
 
 A whole `just test` (no filter, exit 0) on a clean committed tree ends by writing a gate-receipt:

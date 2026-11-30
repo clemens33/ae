@@ -1499,7 +1499,8 @@ fn a_killed_tests_scratch_and_server_are_swept_by_the_lane() {
             .env("AE_GATE_SCRATCH_KILL_REPORT", base.join("exit-pid"))
             .env("AE_GATE_SCRATCH_KILL_SERVER", format!("{name}-exit"))
             .env("TMPDIR", &*base)
-            .env("AE_TEST_TMPDIR", &*base),
+            .env("AE_TEST_TMPDIR", &*base)
+            .env("AE_TIMINGS", "off"),
         &root(),
         &base.join("sweep-out"),
         &base.join("sweep-err"),
@@ -1610,7 +1611,8 @@ PATH=${PATH#*:} exec rm "$@"
             .env("HOME", &*base)
             .env("TMPDIR", &*base)
             .env("AE_TEST_TMPDIR", &*base)
-            .env("AE_GATE_CLEANUP_RACE", &dead),
+            .env("AE_GATE_CLEANUP_RACE", &dead)
+            .env("AE_TIMINGS", "off"),
         &root(),
         &base.join("race-out"),
         &base.join("race-err"),
@@ -1679,6 +1681,7 @@ fn a_lane_run_in_a_terminal_detaches_cargo_and_still_stops_on_ctrl_c() {
             .env("HOME", &*base)
             .env("TMPDIR", &*base)
             .env("AE_TEST_TMPDIR", &*base)
+            .env("AE_TIMINGS", "off")
     };
     let run = |invocation: Invocation, name: &str| {
         raw::run(
@@ -1816,6 +1819,7 @@ fn lane_over(base: &Path, budget: Option<&str>, cargo: &str) -> Invocation {
         .env("HOME", base)
         .env("TMPDIR", base)
         .env("AE_TEST_TMPDIR", base)
+        .env("AE_TIMINGS", "off")
 }
 
 /// One lane run for the sizing pins: the fake `cargo` records `<tool> <threads>
@@ -7277,7 +7281,8 @@ fn registered_readonly_residue_is_reaped_without_following_links() {
             .env("AE_GATE_OUTSIDE_DIR", &outside)
             .env("AE_GATE_OUTSIDE_FILE", &outside_file)
             .env("TMPDIR", &*base)
-            .env("AE_TEST_TMPDIR", &*base),
+            .env("AE_TEST_TMPDIR", &*base)
+            .env("AE_TIMINGS", "off"),
         &root(),
         &base.join("readonly-out"),
         &base.join("readonly-err"),
@@ -7355,7 +7360,8 @@ fn lane_with_registered_owners(
             .env("HOME", &*base)
             .env("AE_GATE_REGISTER", register)
             .env("TMPDIR", &*base)
-            .env("AE_TEST_TMPDIR", &*base),
+            .env("AE_TEST_TMPDIR", &*base)
+            .env("AE_TIMINGS", "off"),
         &root(),
         &base.join("lane-out"),
         &base.join("lane-err"),
@@ -7531,7 +7537,8 @@ fn stale_same_pid_entry_for_absent_root_does_not_reap_live_owner_in_lane_reaper(
             .env("PATH", format!("{}:{path}", base.join("bin").display()))
             .env("HOME", &*base)
             .env("TMPDIR", &*base)
-            .env("AE_TEST_TMPDIR", &*base),
+            .env("AE_TEST_TMPDIR", &*base)
+            .env("AE_TIMINGS", "off"),
         &root(),
         &base.join("lane-out"),
         &base.join("lane-err"),

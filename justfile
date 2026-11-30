@@ -217,6 +217,8 @@ test-macos *args: _build-host
         exit 0
     fi
     echo "test-macos: $subset_run" >&2
+    # The lane's timings row (`TIMINGS`) names this caller and the subset kind.
+    export AE_TIMINGS_RECIPE=test-macos AE_TIMINGS_KIND=subset
     nest just _tmux-isolated test -E "$subset_run"
     if [[ -z "$mac_start_facts" ]] || ! mac_receipt_write; then
         receipt_note "not written: $receipt_why"
@@ -972,6 +974,9 @@ test-affected *args: _build-host
 
     identity || refuse "$why"
     start="$now"
+    # The lane's timings row (`TIMINGS`) names this caller and its verdict; the leaf recipes name
+    # themselves and ignore the label.
+    export AE_TIMINGS_RECIPE=test-affected
     nest just rust-fmt-check
     nest just rust-lint
     nest just rust-fuzz-check
@@ -999,11 +1004,13 @@ test-affected *args: _build-host
         for reason in "${reasons[@]}"; do
             echo "test-affected: whole: ${reason%% *}: ${reason#* }" >&2
         done
+        export AE_TIMINGS_KIND=whole
         nest just _tmux-isolated test
     else
         echo "test-affected: subset: ${owners[*]}" >&2
         echo "test-affected: not selected: $not_selected of $total integration tests (M1 gap)" >&2
         echo "test-affected: $filterset" >&2
+        export AE_TIMINGS_KIND=subset
         nest just _tmux-isolated test -E "$filterset"
         if [[ "$doctests" == yes ]]; then
             # The doctests a filtered lane skips, sized and isolated as the release runs them.
@@ -4118,6 +4125,184 @@ LEDGER := '''
     }
 '''
 
+# THE LOCAL TIMINGS ROWS (slice 1): what each instrumented recipe run cost, green or red, as one
+# tab-separated row in `<main checkout>/.local/timings.tsv`, found like the gate ledger and the
+# lane lock (`git rev-parse --git-common-dir`, so a linked worktree writes the one file). It is
+# not the gate ledger and not a receipt. `rust-lint`, `rust-fuzz-check` and `rust-deny` call
+# `timings_begin <their name>` and `timings_trap` before their first command. The `test` lane
+# calls `timings_begin` just before its test commands and `timings_write` from its `cleanup`
+# trap; its row names the caller label `AE_TIMINGS_RECIPE` (default `test`) and the kind from
+# its own arguments or `AE_TIMINGS_KIND`. A recipe that caps its cargo jobs below
+# CARGO_BUILD_JOBS names the cap in `timings_jobs`. One header line, then 18 fields:
+#
+#   schema utc recipe step seconds exit commit tree os arch host_class cpu cores mem_gib jobs
+#   target kind tests
+#
+# No hostname, user, home path, command line or environment value enters a row, except the
+# validated CARGO_BUILD_JOBS and the validated caller seams. `host_class` is derived as
+# `<os>-<arch>-<cores>c`; a valid one-line `.local/timings.host` overrides it. AE_TIMINGS=off
+# (set by the gate tests that run a recipe in the real checkout) writes nothing and says nothing.
+#
+# THE ROW IS A REPORT AND NEVER A FAILURE: every problem is at most one `note: timings row not
+# written: <why>` line and a return of 0. Both public functions run their body as `|| true`, so
+# `set -e` never fires inside it, and every variable has a default under `set -u`. The EXIT trap
+# calls no `exit`, so bash keeps the recipe's status, and a signal still ends the shell as that
+# signal. No write follows a symlink. The row is built first and appended by one `printf` (no
+# lock; a row stays under 512 bytes). Past TIMINGS_MAX_BYTES the file moves whole to
+# `.local/timings.old.tsv` first. The header is written once and always first: a mktemp file
+# (mode 0600) holding it is hard-linked into place, and the link fails when the file exists.
+# Bash 3.2 safe: no arrays, no mapfile; arithmetic only on validated digits.
+TIMINGS := '''
+    TIMINGS_MAX_BYTES=4194304
+    timings_header=$'# ae-timings/1\tschema\tutc\trecipe\tstep\tseconds\texit\tcommit\ttree\tos\tarch\thost_class\tcpu\tcores\tmem_gib\tjobs\ttarget\tkind\ttests'
+    timings_active=0
+    timings_why=""
+    timings_jobs=""
+    timings_junit=""
+    timings_note() { echo "note: timings row not written: $1" >&2; }
+    timings_begin() { timings_facts "$@" || true; return 0; }
+    timings_trap() { trap 'timings_write $?' EXIT; }
+    timings_write() { timings_append "$@" || true; return 0; }
+    timings_facts() {
+        local raw common os arch norm cores class cpu mem t=$'\t'
+        timings_active=0
+        [[ "${AE_TIMINGS:-}" != off ]] || return 0
+        timings_active=1
+        timings_why=""
+        timings_secs0=$SECONDS
+        timings_row_recipe="${1:-}"
+        [[ "$timings_row_recipe" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || timings_row_recipe=test
+        timings_row_kind="${2:-}"
+        case "$timings_row_kind" in whole | subset | filtered) ;; *) timings_row_kind=- ;; esac
+        timings_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)"
+        if [[ ! "$timings_utc" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+            timings_why="the start time cannot be read"
+            return 0
+        fi
+        common="$(git rev-parse --git-common-dir 2>/dev/null || true)"
+        [[ -z "$common" ]] || common="$(cd -P "$common" 2>/dev/null && pwd -P || true)"
+        if [[ -z "$common" || "${common##*/}" != .git ]]; then
+            timings_why="not inside a git checkout"
+            return 0
+        fi
+        timings_root="${common%/.git}"
+        timings_commit="$(git rev-parse --short HEAD 2>/dev/null || true)"
+        [[ "$timings_commit" =~ ^[0-9a-f]{7,40}$ ]] || timings_commit=-
+        if raw="$(git --no-optional-locks status --porcelain 2>/dev/null)"; then
+            timings_tree=dirty
+            [[ -n "$raw" ]] || timings_tree=clean
+        else
+            timings_tree=-
+        fi
+        os="$(uname -s 2>/dev/null || true)"
+        case "$os" in Darwin) os=macos ;; Linux) os=linux ;; *) os=unknown ;; esac
+        arch="$(uname -m 2>/dev/null || true)"
+        [[ "$arch" =~ ^[a-z0-9_]{1,16}$ ]] || arch=unknown
+        cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
+        [[ "$cores" =~ ^[1-9][0-9]{0,3}$ ]] || cores=-
+        case "$arch" in x86_64 | amd64) norm=x64 ;; arm64 | aarch64) norm=arm64 ;; *) norm="" ;; esac
+        class=unknown
+        if [[ "$os" != unknown && -n "$norm" && "$cores" != - ]]; then class="$os-$norm-${cores}c"; fi
+        raw="$timings_root/.local/timings.host"
+        if [[ ! -L "$timings_root/.local" && -f "$raw" && ! -L "$raw" ]]; then
+            raw="$(head -c 64 "$raw" 2>/dev/null || true)"
+            if [[ "$raw" =~ ^[a-z][a-z0-9-]{0,23}$ ]]; then class="$raw"; fi
+        fi
+        cpu=""
+        mem=-
+        case "$os" in
+            macos)
+                cpu="$(sysctl -n machdep.cpu.brand_string 2>/dev/null || true)"
+                raw="$(sysctl -n hw.memsize 2>/dev/null || true)"
+                if [[ "$raw" =~ ^[0-9]{1,15}$ ]]; then mem=$((10#$raw / 1073741824)); fi
+                ;;
+            linux)
+                cpu="$(awk '/^(model name|Hardware|Processor)[ \t]*:/ { sub(/^[^:]*:[ \t]*/, ""); print; exit }' /proc/cpuinfo 2>/dev/null || true)"
+                raw="$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null || true)"
+                if [[ "$raw" =~ ^[0-9]{1,15}$ ]]; then mem=$((10#$raw / 1048576)); fi
+                ;;
+        esac
+        [[ "$mem" =~ ^[0-9]{1,4}$ ]] || mem=-
+        if [[ -n "$cpu" ]]; then cpu="$(printf '%s' "$cpu" | LC_ALL=C tr -cs ' -~' ' ' 2>/dev/null || true)"; fi
+        cpu="${cpu# }"
+        cpu="${cpu:0:64}"
+        cpu="${cpu% }"
+        [[ -n "$cpu" ]] || cpu=unknown
+        timings_static="$timings_commit$t$timings_tree$t$os$t$arch$t$class$t$cpu$t$cores$t$mem"
+    }
+    timings_append() {
+        local status="${1:-}" secs cjobs tests dir file old tmp size row t=$'\t'
+        [[ "${timings_active:-0}" == 1 ]] || return 0
+        timings_active=0
+        if [[ -n "${timings_why:-}" ]]; then
+            timings_note "$timings_why"
+            return 0
+        fi
+        if [[ ! "$status" =~ ^[0-9]{1,3}$ ]] || ((10#$status > 255)); then
+            timings_note "the exit status '$status' is not a status"
+            return 0
+        fi
+        status=$((10#$status))
+        secs=$((SECONDS - timings_secs0))
+        ((secs >= 0)) || secs=0
+        ((secs <= 999999)) || secs=999999
+        cjobs="${timings_jobs:-${CARGO_BUILD_JOBS:-}}"
+        [[ "$cjobs" =~ ^[1-9][0-9]{0,2}$ ]] || cjobs=-
+        tests=-
+        if [[ "$timings_row_kind" == whole && "$status" == 0 && -n "${timings_junit:-}" && -f "$timings_junit" && ! -L "$timings_junit" ]]; then
+            tests="$(awk '/<testsuites / { if (match($0, / tests="[0-9]+"/)) print substr($0, RSTART + 8, RLENGTH - 9); exit }' "$timings_junit" 2>/dev/null || true)"
+            [[ "$tests" =~ ^[0-9]{1,9}$ ]] || tests=-
+        fi
+        dir="$timings_root/.local"
+        file="$dir/timings.tsv"
+        old="$dir/timings.old.tsv"
+        [[ -e "$dir" || -L "$dir" ]] || mkdir "$dir" 2>/dev/null || true
+        if [[ -L "$dir" || ! -d "$dir" ]]; then
+            timings_note "$dir is a symlink or not a directory"
+            return 0
+        fi
+        if [[ -L "$file" ]] || { [[ -e "$file" ]] && [[ ! -f "$file" ]]; }; then
+            timings_note "$file is a symlink or not a regular file"
+            return 0
+        fi
+        if [[ -f "$file" ]]; then
+            size="$({ wc -c <"$file"; } 2>/dev/null || true)"
+            size="${size//[!0-9]/}"
+            if [[ "$size" =~ ^[0-9]{1,15}$ ]] && ((10#$size > TIMINGS_MAX_BYTES)); then
+                if [[ -L "$old" ]] || { [[ -e "$old" ]] && [[ ! -f "$old" ]]; }; then
+                    timings_note "$old is a symlink or not a regular file"
+                    return 0
+                fi
+                if ! mv -f "$file" "$old" 2>/dev/null; then
+                    timings_note "$file could not be moved to $old"
+                    return 0
+                fi
+            fi
+        fi
+        if [[ ! -e "$file" ]]; then
+            if ! tmp="$(mktemp "$dir/.timings.XXXXXX" 2>/dev/null)"; then
+                timings_note "$dir is not writable"
+                return 0
+            fi
+            { printf '%s\n' "$timings_header" >"$tmp" && ln "$tmp" "$file"; } 2>/dev/null || true
+            rm -f "$tmp" 2>/dev/null || true
+            if [[ -L "$file" || ! -f "$file" ]]; then
+                timings_note "$file could not be created"
+                return 0
+            fi
+        fi
+        row="ae-timings/1$t$timings_utc$t$timings_row_recipe$t-$t$secs$t$status$t$timings_static$t$cjobs${t}unknown$t$timings_row_kind$t$tests"
+        if ((${#row} >= 512)); then
+            timings_note "the row is longer than 511 bytes"
+            return 0
+        fi
+        if ! { printf '%s\n' "$row" >>"$file"; } 2>/dev/null; then
+            timings_note "$file is not writable"
+        fi
+        return 0
+    }
+'''
+
 # THE GATE RECEIPT (P2): the proof that a WHOLE green gate ran on THIS tree, so a
 # release does not run the same nextest a second time. The writer is the tail of
 # `rust-check` and the reader is `release`; both interpolate this one helper, so
@@ -5244,6 +5429,9 @@ rust-lint: _build-host
     {{ SIZING }}
     {{ NEST }}
     {{ DETACHED }}
+    {{ TIMINGS }}
+    timings_begin rust-lint
+    timings_trap
     size_counts
     size_say rust-lint
     detached nice -n 10 cargo clippy --locked --all-targets --all-features -- -D warnings
@@ -5258,10 +5446,14 @@ rust-fuzz-check: _build-host
     {{ SIZING }}
     {{ NEST }}
     {{ DETACHED }}
+    {{ TIMINGS }}
+    timings_begin rust-fuzz-check
+    timings_trap
     size_counts
     size_say rust-fuzz-check
     jobs="${CARGO_BUILD_JOBS:-4}"
     plain "$jobs" && [ "$jobs" -le 4 ] || jobs=4
+    timings_jobs="$jobs"
     detached nice -n 10 cargo check --locked --manifest-path fuzz/Cargo.toml --bins --target-dir "${CARGO_TARGET_DIR:-$PWD/target}" --jobs "$jobs"
 
 # nextest does NOT run doctests. Doctests are KEPT — they are the executable half
@@ -5289,6 +5481,7 @@ _tmux-isolated lane *args: _build-host
     set -euo pipefail
     {{ SIZING }}
     {{ LEDGER }}
+    {{ TIMINGS }}
     lane="$1"
     shift
     # The stress lane (just rust-stress) refuses FIRST, before any scratch, server
@@ -5610,6 +5803,7 @@ _tmux-isolated lane *args: _build-host
     test_tmux_tmp="$(mktemp -d "$base/ae-rust-test.$$.XXXXXX")"
     cleanup() {
         local status=$? tries=30 live=30 leaked=0
+        timings_write "$status" || true
         bound_tool=""
         [[ -z "${watcher:-}" ]] || kill "$watcher" 2>/dev/null || true
         # Explicit socket, never a short -L: outside this directory that name is the live fleet server.
@@ -5720,6 +5914,13 @@ _tmux-isolated lane *args: _build-host
     }
     case "$lane" in
         test)
+            # The timings row (`TIMINGS`) starts here. Its kind comes from the lane's own
+            # arguments, and a caller label (AE_TIMINGS_KIND) may name it; neither label changes
+            # which commands run.
+            timings_kind=whole
+            [[ $# -eq 0 ]] || timings_kind=filtered
+            case "${AE_TIMINGS_KIND:-}" in whole | subset | filtered) timings_kind="$AE_TIMINGS_KIND" ;; esac
+            timings_begin "${AE_TIMINGS_RECIPE:-test}" "$timings_kind"
             # A filtered run is a receipt, not the gate: nextest only, no
             # doctests. The bare run keeps the same two commands; no "$@"
             # there (unbound under set -u on bash 3.2).
@@ -5730,6 +5931,7 @@ _tmux-isolated lane *args: _build-host
                 # The ledger reads the report THIS run writes: remove the last one first.
                 junit="${CARGO_TARGET_DIR:-target}/nextest/default/junit.xml"
                 rm -f "$junit" 2>/dev/null || { echo "note: gate ledger off: the old report $junit cannot be removed" >&2; junit=""; }
+                timings_junit="$junit"
                 detached nice -n 10 cargo nextest run --locked --all-features
                 detached nice -n 10 cargo test --doc --locked --all-features -- --test-threads "$NEXTEST_TEST_THREADS"
                 ledger_report "$junit" "$NEXTEST_TEST_THREADS" || echo "note: gate ledger skipped" >&2
@@ -6126,6 +6328,9 @@ rust-deny:
     set -euo pipefail
     {{ NEST }}
     {{ DETACHED }}
+    {{ TIMINGS }}
+    timings_begin rust-deny
+    timings_trap
     detached cargo deny --locked check
 
 # Supply-chain PROVENANCE: has a human reviewed each dependency's code? cargo-vet
