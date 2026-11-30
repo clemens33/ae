@@ -257,6 +257,12 @@ mod tmuxlock_more;
 mod tmuxlock_spec;
 mod toolversion_spec;
 mod transport;
+#[allow(
+    clippy::doc_markdown,
+    clippy::expect_used,
+    reason = "the frozen spec's bytes stay as trustcompact-spec froze them"
+)]
+mod trustcompact_spec;
 mod trustmiss_spec;
 mod usage;
 mod vendorblock_spec;

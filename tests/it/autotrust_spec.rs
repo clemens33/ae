@@ -3128,3 +3128,241 @@ fn trustfix_a_block_the_answerer_declines_is_named_with_its_reason() {
     );
     assert!(rig.wire().is_empty(), "no key on a declined proof");
 }
+// Frozen acceptance addendum for the compact claude folder-trust layout.
+// Include at EOF of tests/it/autotrust_spec.rs (after the existing tests, so
+// `Rig`, `text`, `write` and `wait_for` are in scope).
+//
+// The vendor is still the one fake native perl process; the frames are the
+// real 2.1.332 39-column captures (see tests/fixtures/trustcompact/README.md).
+
+const TRUSTCOMPACT_PLAIN: &str =
+    include_str!("../fixtures/trustcompact/claude-compact-plain-39.txt");
+const TRUSTCOMPACT_HOME: &str =
+    include_str!("../fixtures/trustcompact/claude-compact-home-default-39.txt");
+const TRUSTCOMPACT_HOME_HOOKS: &str =
+    include_str!("../fixtures/trustcompact/claude-compact-home-hooks-39.txt");
+const TRUSTCOMPACT_SETTINGS: &str =
+    include_str!("../fixtures/trustcompact/claude-compact-settings-permissions-39.txt");
+
+/// Put a short real folder on the drawn row: the 39-column rule cannot cover a
+/// wrapped scratch path, and `prove` canonicalizes the drawn folder.
+fn trustcompact_short_folder(frame: &str) -> String {
+    frame
+        .replace("/tmp/claude-home-trust-probe", "/tmp")
+        .replace("/tmp/claude-trust-probe", "/tmp")
+}
+
+/// The shared `Rig::trusted` pins the rig root in the completion summary; these
+/// tests record `/tmp`, so the correct summary is `trusted <canonical /tmp> for
+/// lead (claude)`. Addendum-only, no `Rig` change: one completion, the same
+/// keys, one reservation-key-completion order with one episode reference, and
+/// one target-less watchdog chat receipt.
+fn trustcompact_trusted(rig: &Rig, expected: &[u8]) {
+    rig.result();
+    // The watchdog appends its separate chat receipt after the auto-trust
+    // record; wait for it as `Rig::trusted` does, so the receipt assertion
+    // cannot race.
+    rig.until("completed trust chat receipt", || {
+        rig.events().iter().any(|event| {
+            event.action == "chat"
+                && event.actor == "watchdog"
+                && event.target.is_none()
+                && event
+                    .summary
+                    .as_deref()
+                    .is_some_and(|summary| summary.contains("trusted"))
+        })
+    });
+    assert_eq!(
+        rig.count("auto-trust"),
+        1,
+        "one completion: {}",
+        text(rig.root.join("watch.err"))
+    );
+    assert_eq!(rig.wire(), expected, "only the measured keys");
+    let events = rig.events();
+    let at = |action: &str| {
+        events
+            .iter()
+            .position(|event| event.action == action)
+            .unwrap_or_else(|| panic!("{action} record"))
+    };
+    let (reserved, key, done) = (
+        at("auto-trust-reserved"),
+        at("auto-trust-key"),
+        at("auto-trust"),
+    );
+    assert!(
+        reserved < key && key < done,
+        "reservation, key and completion order"
+    );
+    let reference = events[reserved].reference.clone();
+    assert!(reference.is_some(), "one episode reference");
+    for index in [key, done] {
+        assert_eq!(
+            events[index].reference, reference,
+            "the key and completion carry the reservation reference"
+        );
+    }
+    let folder = fs::canonicalize("/tmp").expect("canonical /tmp");
+    let summary = format!("trusted {} for lead (claude)", folder.display());
+    assert_eq!(
+        events[done].summary.as_deref(),
+        Some(summary.as_str()),
+        "the seat's recorded folder, never the rig root"
+    );
+    let receipts = events
+        .iter()
+        .filter(|event| {
+            event.action == "chat"
+                && event.actor == "watchdog"
+                && event.target.is_none()
+                && event
+                    .summary
+                    .as_deref()
+                    .is_some_and(|text| text.contains("trusted"))
+        })
+        .count();
+    assert_eq!(receipts, 1, "one target-less watchdog chat receipt");
+}
+
+/// One measured variant, two layouts, one answer: the same one arrow and
+/// Enter, the same one durable reservation, the same one completion, and no
+/// human-prompt naming for a landed answer. The compact layout is not a second
+/// answer path; it is the same block read by the same owner.
+#[test]
+fn trustcompact_a_compact_block_is_answered_exactly_like_the_spaced_one() {
+    for (label, spaced, compact) in [
+        (
+            "plain",
+            include_str!("../fixtures/claude-trust/claude-trust-modal-2.1.322-80x24.txt"),
+            TRUSTCOMPACT_PLAIN,
+        ),
+        (
+            "home",
+            include_str!("../fixtures/claude-trust/claude-home-trust-2.1.330-default-80x24.txt"),
+            TRUSTCOMPACT_HOME,
+        ),
+        (
+            "homehooks",
+            include_str!("../fixtures/claude-trust/claude-home-trust-2.1.330-hooks-108x44.txt"),
+            TRUSTCOMPACT_HOME_HOOKS,
+        ),
+        (
+            "settings",
+            include_str!("../fixtures/dialogseat/claude-2.1.330-settings-80x24.txt"),
+            TRUSTCOMPACT_SETTINGS,
+        ),
+    ] {
+        for (layout, source) in [("spaced", spaced), ("compact", compact)] {
+            let mut rig = Rig::new(&format!("tc-{label}-{layout}"), "claude", "normal");
+            rig.replace_meta("work_dir.main", "/tmp");
+            let frame = trustcompact_short_folder(source);
+            write(rig.root.join("frame"), &frame);
+            rig.repaint(&frame);
+            rig.start_stepped();
+            trustcompact_trusted(&rig, b"\x1b[B\r");
+            assert_eq!(
+                rig.count("auto-trust-reserved"),
+                1,
+                "{label}/{layout}: one answer per tool start"
+            );
+            assert_eq!(
+                rig.count("human-prompt"),
+                0,
+                "{label}/{layout}: a landed answer is not named"
+            );
+            rig.stop();
+        }
+    }
+}
+
+/// A spent start on a compact block is named with the existing reason and gets
+/// no second key, and a compact block for another folder is named with the
+/// folder proof's own words and gets no key at all.
+#[test]
+fn trustcompact_compact_once_per_start_and_foreign_folder_never_get_a_second_key() {
+    let mut rig = Rig::new("tc-once", "claude", "normal");
+    rig.replace_meta("work_dir.main", "/tmp");
+    let frame = trustcompact_short_folder(TRUSTCOMPACT_HOME_HOOKS);
+    write(rig.root.join("frame"), &frame);
+    rig.repaint(&frame);
+    rig.start_stepped();
+    trustcompact_trusted(&rig, b"\x1b[B\r");
+    rig.repaint(&frame);
+    rig.named();
+    assert_eq!(
+        rig.wire(),
+        b"\x1b[B\r",
+        "a spent start sends no new keys; the drained wire is the first Down+Enter"
+    );
+    assert_eq!(rig.count("auto-trust-reserved"), 1, "no second reservation");
+    assert_eq!(rig.count("auto-trust"), 1, "no second completion");
+    let named = rig
+        .events()
+        .into_iter()
+        .find(|event| event.action == "human-prompt")
+        .expect("the spent start is named");
+    assert!(
+        named
+            .summary
+            .unwrap_or_default()
+            .contains("this tool start was already tried once"),
+        "the naming carries the existing spent-start reason"
+    );
+    rig.stop();
+
+    let mut rig = Rig::new("tc-foreign", "claude", "normal");
+    let frame = trustcompact_short_folder(TRUSTCOMPACT_HOME_HOOKS);
+    write(rig.root.join("frame"), &frame);
+    rig.repaint(&frame);
+    rig.start_stepped();
+    rig.named();
+    assert!(
+        rig.wire().is_empty(),
+        "a compact block for another folder gets no key"
+    );
+    assert_eq!(
+        rig.count("auto-trust-reserved"),
+        0,
+        "no reservation for a foreign folder"
+    );
+    assert_eq!(rig.count("auto-trust"), 0, "no completion");
+    let named = rig
+        .events()
+        .into_iter()
+        .find(|event| event.action == "human-prompt")
+        .expect("the foreign folder is named");
+    let summary = named.summary.unwrap_or_default();
+    assert!(
+        summary.contains("the modal names /tmp, not the seat's folder"),
+        "the compact block reaches the folder proof, not a paragraph diff: {summary}"
+    );
+    rig.stop();
+
+    let mut rig = Rig::new("tc-truncated", "claude", "normal");
+    rig.replace_meta("work_dir.main", "/tmp");
+    let frame = TRUSTCOMPACT_HOME_HOOKS
+        .replace("/tmp/claude-home-trust-probe", "/tmp/claude-home-trust-pro");
+    write(rig.root.join("frame"), &frame);
+    rig.repaint(&frame);
+    rig.start_stepped();
+    rig.named();
+    assert!(rig.wire().is_empty(), "a truncated folder gets no key");
+    assert_eq!(
+        rig.count("auto-trust-reserved"),
+        0,
+        "no reservation for a truncated folder"
+    );
+    let named = rig
+        .events()
+        .into_iter()
+        .find(|event| event.action == "human-prompt")
+        .expect("the truncated folder is named");
+    let summary = named.summary.unwrap_or_default();
+    assert!(
+        summary.contains("the drawn folder is gone"),
+        "a truncated folder fails the canonical proof: {summary}"
+    );
+    rig.stop();
+}
