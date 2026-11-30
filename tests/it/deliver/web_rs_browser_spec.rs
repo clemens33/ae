@@ -495,6 +495,7 @@ pub(super) fn check_rs(tab: &mut Tab, out: Option<&Path>) -> Option<String> {
         walk_focus(tab, &mut failures)?;
         stopped(tab, &rig, &mut failures)
     })();
+    let result = super::stage_end(tab, "rs-census", listener.addr(), result);
     listener.shutdown();
     if let Err(failed) = result {
         failures.push(format!(

@@ -524,6 +524,7 @@ pub(super) fn check_t2(tab: &mut Tab) -> Checked {
         })()
     };
     drop(tab.eval("localStorage.removeItem('ae-web-pins')"));
+    let result = super::stage_end(tab, "t2-census", listener.addr(), result);
     listener.shutdown();
     result
 }

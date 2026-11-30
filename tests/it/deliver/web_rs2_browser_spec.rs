@@ -345,6 +345,7 @@ pub(super) fn check_rs2(tab: &mut Tab, out: Option<&Path>) -> Option<String> {
     let result = seed(&rig).and_then(|()| {
         let listener = start_listener(&rig.scratch);
         let result = run(tab, &rig, &listener.link(), out, &mut failures);
+        let result = super::stage_end(tab, "rs2-census", listener.addr(), result);
         listener.shutdown();
         result
     });

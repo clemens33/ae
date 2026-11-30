@@ -549,12 +549,13 @@ fn live_web_smoke() {
     }
     // The signed-out stage runs once, right after the cells, in the tab they
     // left and on their listener (a dead session secret is stored for that
-    // origin); a planted run has already failed at its own check and never
-    // reaches it. It leaves the tab on a signed-in page and clears the console
-    // entries of its own refusals, so the compose cases below start as before.
+    // origin); a planted run skips it, whether or not its planted check has
+    // run yet. Its census forgives its own refusals, fails on anything else
+    // and leaves the tab on about:blank, so the compose cases below start clean.
     if failure.is_none() && plant.is_none() {
         let base = format!("http://{}/", listen.addr());
-        if let Err(failed) = web_signedout_browser::check_signed_out(&mut tab, &base, &fresh) {
+        let ran = web_signedout_browser::check_signed_out(&mut tab, &base, listen.addr(), &fresh);
+        if let Err(failed) = ran {
             failure = Some(format!(
                 "web-smoke FAILED at {} (signed-out): {}",
                 failed.check, failed.detail
@@ -606,7 +607,8 @@ fn live_web_smoke() {
     failure = failure.or_else(|| web_pc_browser_spec::check_pc(&mut tab, out.as_deref()));
     if failure.is_none() {
         let base = format!("http://{}/", listen.addr());
-        let ran = web_p6_browser_spec::check_p6(&mut tab, &rig.dir, &base, out.as_deref());
+        let ran =
+            web_p6_browser_spec::check_p6(&mut tab, &rig.dir, &base, listen.addr(), out.as_deref());
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }
     failure = failure.or_else(|| web_pb_browser_spec::check_pb(&mut tab, out.as_deref()));
@@ -665,9 +667,142 @@ fn later_stage(tab: &mut Tab, out: Option<&Path>, ran: Checked) -> Option<String
     ))
 }
 
+/// One console line a stage forces on purpose: Chrome's network error for a
+/// refusal that the stage provokes and pins itself, at most `most` times.
+struct Forced {
+    census: &'static str,
+    status: u16,
+    reason: &'static str,
+    path: &'static str,
+    most: usize,
+}
+
+impl Forced {
+    /// The line Chrome logs for this refusal from the listener at `listener`.
+    fn line(&self, listener: SocketAddr) -> String {
+        format!(
+            "{REFUSED} {} ({}) http://{listener}{}",
+            self.status, self.reason, self.path
+        )
+    }
+}
+
+/// Chrome's resource error for a refused request, before its status.
+const REFUSED: &str =
+    "console network: Failed to load resource: the server responded with a status of";
+
+/// Every forced line, under the census of the stage that forces it. The stage
+/// pins each refusal itself; its census only forgives the console line.
+const FORCED: [Forced; 6] = [
+    // signed-out: the dead secret's and the bare load's state reads.
+    Forced {
+        census: "signed-out-quiet",
+        status: 401,
+        reason: "Unauthorized",
+        path: "/api/state",
+        most: 2,
+    },
+    // signed-out: the dead code's exchange.
+    Forced {
+        census: "signed-out-quiet",
+        status: 401,
+        reason: "Unauthorized",
+        path: "/api/session",
+        most: 1,
+    },
+    // s3a: the stale board's answer, the warning's two answers and the route's
+    // two posts.
+    Forced {
+        census: "s3a-census",
+        status: 409,
+        reason: "Conflict",
+        path: "/api/send",
+        most: 5,
+    },
+    // t1: the stale choice, on the decision listener only.
+    Forced {
+        census: "t1-census",
+        status: 409,
+        reason: "Conflict",
+        path: "/api/send",
+        most: 1,
+    },
+    // p6: the pasted JPEG.
+    Forced {
+        census: "p6-census",
+        status: 400,
+        reason: "Bad Request",
+        path: "/api/paste",
+        most: 1,
+    },
+    // rs2: the draft over the HTTP body cap.
+    Forced {
+        census: "rs2-census",
+        status: 413,
+        reason: "Content Too Large",
+        path: "/api/send",
+        most: 1,
+    },
+];
+
+const BLANK: &str = "return {ok: location.href === 'about:blank', saw: location.href};";
+
+/// The end of a stage, before its listener at `listener` stops, on every path:
+/// `ran` is the stage's own result and stays its failure. A failed stage's
+/// page is kept for its picture first. Then the tab leaves for `about:blank`,
+/// so no poll of the stopped listener is logged, every event Chrome sent is
+/// read, the lines [`FORCED`] names for `census` are forgiven up to their
+/// bound, and anything else fails `census`. The census is empty afterwards.
+fn stage_end(tab: &mut Tab, census: &'static str, listener: SocketAddr, ran: Checked) -> Checked {
+    if ran.is_err() {
+        match tab.capture() {
+            Ok(png) => tab.kept = Some(png),
+            Err(why) => eprintln!("web-smoke shot: {why}"),
+        }
+    }
+    let mut faults = Vec::new();
+    let left = tab.call(
+        "Page.navigate",
+        Value::obj([("url", Value::str("about:blank"))]),
+    );
+    if let Some(error) = left.get_str("errorText") {
+        faults.push(format!("leaving the page failed: {error}"));
+    } else if let Err(failed) = tab.until(census, BLANK, "", PAGE_WAIT) {
+        faults.push(failed.detail);
+    }
+    tab.flush();
+    let mut used = [0; FORCED.len()];
+    let mut forced = 0;
+    for problem in std::mem::take(&mut tab.problems) {
+        let slot = FORCED.iter().enumerate().position(|(at, entry)| {
+            entry.census == census && used[at] < entry.most && problem == entry.line(listener)
+        });
+        if let Some(at) = slot {
+            used[at] += 1;
+            forced += 1;
+            println!("web-smoke census {census}: forced {problem}");
+        } else {
+            faults.push(problem);
+        }
+    }
+    match ran {
+        Err(mut failed) => {
+            if !faults.is_empty() {
+                failed.detail =
+                    format!("{} [census {census}: {}]", failed.detail, faults.join("; "));
+            }
+            Err(failed)
+        }
+        Ok(()) if faults.is_empty() => {
+            println!("web-smoke ok {census} ({forced} forced)");
+            Ok(())
+        }
+        Ok(()) => Err(Failed::new(census, faults.join("; "))),
+    }
+}
+
 fn run_cell(tab: &mut Tab, rig: &Rig, cell: Cell, url: Option<&str>, send: bool) -> Checked {
     tab.view(cell);
-    tab.problems.clear();
     // The old document, if any, answers no check of the new one.
     drop(tab.eval("window.__aeStale = 1"));
     let loaded = match url {
@@ -870,6 +1005,7 @@ impl Browser {
             problems: Vec::new(),
             planted: 0,
             fault: None,
+            kept: None,
         }
     }
 
@@ -1068,6 +1204,9 @@ struct Tab {
     /// The planted fault, when the run has one: `focus`, `walk`, `pick` or
     /// `tab`.
     fault: Option<&'static str>,
+    /// A failed stage's page, kept by its census before the tab left it: the
+    /// next failure picture is this one.
+    kept: Option<Vec<u8>>,
 }
 
 impl Tab {
@@ -1385,20 +1524,33 @@ impl Tab {
         Ok(())
     }
 
-    /// The cell as it looks now, kept under [`OUT`] when the recipe names it.
-    /// A PNG that is not one, or that could not be written, is the error.
-    fn shot(&mut self, out: Option<&Path>, cell: Cell, failed: bool) -> Result<(), String> {
-        let Some(dir) = out else { return Ok(()) };
-        let suffix = if failed { "-FAILED" } else { "" };
-        let path = dir.join(format!("{}{suffix}.png", cell.file()));
+    /// The page as it looks now: a PNG, or why there is none.
+    fn capture(&mut self) -> Result<Vec<u8>, String> {
         let shot = self.try_call(
             "Page.captureScreenshot",
             Value::obj([("format", Value::str("png"))]),
         )?;
         let png = base64_decode(shot.get_str("data").unwrap_or_default());
         if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
-            return Err(format!("{}: Chrome sent no PNG", path.display()));
+            return Err("Chrome sent no PNG".to_owned());
         }
+        Ok(png)
+    }
+
+    /// The cell as it looks now, kept under [`OUT`] when the recipe names it;
+    /// a failure picture is the page a failed stage's census kept, if any.
+    /// A PNG that is not one, or that could not be written, is the error.
+    fn shot(&mut self, out: Option<&Path>, cell: Cell, failed: bool) -> Result<(), String> {
+        let Some(dir) = out else { return Ok(()) };
+        let suffix = if failed { "-FAILED" } else { "" };
+        let path = dir.join(format!("{}{suffix}.png", cell.file()));
+        let kept = if failed { self.kept.take() } else { None };
+        let png = match kept {
+            Some(png) => png,
+            None => self
+                .capture()
+                .map_err(|why| format!("{}: {why}", path.display()))?,
+        };
         std::fs::write(&path, &png).map_err(|error| format!("{}: {error}", path.display()))?;
         println!("web-smoke shot: {} ({} bytes)", path.display(), png.len());
         Ok(())

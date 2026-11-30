@@ -21,6 +21,7 @@
 //!   tab (a fragment move, as a paste into the bar is) signs it in without a
 //!   reload and polling comes back.
 
+use std::net::SocketAddr;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -80,10 +81,16 @@ const SIGNED_IN: &str = "const foot = document.querySelector('[data-role=standin
      problem: p ? p.textContent : null, hash: location.hash } };";
 
 /// The whole stage, in the tab the four cells left. `base` is the page's
-/// address, `links` the lines the listener printed as fresh links. The counter
-/// script is installed for this stage only: on every way out it is removed, so
-/// the stages after it start on a document that nothing wrapped.
-pub(super) fn check_signed_out(tab: &mut Tab, base: &str, links: &Mutex<Vec<String>>) -> Checked {
+/// address on the listener at `listener`, `links` the lines the listener
+/// printed as fresh links. The counter script is installed for this stage
+/// only: on every way out it is removed, so the stages after it start on a
+/// document that nothing wrapped.
+pub(super) fn check_signed_out(
+    tab: &mut Tab,
+    base: &str,
+    listener: SocketAddr,
+    links: &Mutex<Vec<String>>,
+) -> Checked {
     let added = tab.call(
         "Page.addScriptToEvaluateOnNewDocument",
         Value::obj([("source", Value::str(COUNT))]),
@@ -99,12 +106,14 @@ pub(super) fn check_signed_out(tab: &mut Tab, base: &str, links: &Mutex<Vec<Stri
         "Page.removeScriptToEvaluateOnNewDocument",
         Value::obj([("identifier", Value::str(installed.as_str()))]),
     ));
-    result
+    // A refusal is not a fault of the page: the browser logs each refused
+    // state read or code exchange as a network error, which the census
+    // forgives. Anything else is a fault.
+    super::stage_end(tab, "signed-out-quiet", listener, result)
 }
 
 fn stage(tab: &mut Tab, base: &str, links: &Mutex<Vec<String>>) -> Checked {
     let before = printed(links).len();
-    tab.problems.clear();
     arm(
         tab,
         &Arm {
@@ -155,31 +164,7 @@ fn stage(tab: &mut Tab, base: &str, links: &Mutex<Vec<String>>) -> Checked {
         .and_then(|line| line.rsplit_once("#c="))
         .map(|(_, code)| code.to_owned())
         .unwrap_or_default();
-    resume(tab, &code)?;
-    tab.flush();
-    // A refusal is not a fault of the page: the browser logs each refused state
-    // read or code exchange as a network error. Anything else is a fault, and
-    // only a stage that found none reaches the clear below.
-    let faults: Vec<String> = tab
-        .problems
-        .iter()
-        .filter(|problem| !is_refusal(problem))
-        .cloned()
-        .collect();
-    if !faults.is_empty() {
-        return Err(Failed::new("signed-out-quiet", faults.join("; ")));
-    }
-    // What this stage logged is judged; the stages after it start clean.
-    tab.problems.clear();
-    Ok(())
-}
-
-/// The console line the browser logs when the listener refuses a state read
-/// or a code exchange with a 401: `console network: <text> <url>`.
-fn is_refusal(problem: &str) -> bool {
-    problem.starts_with("console network:")
-        && problem.contains("status of 401")
-        && (problem.ends_with("/api/state") || problem.ends_with("/api/session"))
+    resume(tab, &code)
 }
 
 /// One signed-out load: where to go, what the tab's storage holds first, how

@@ -317,10 +317,6 @@ pub(super) fn check_pe(tab: &mut Tab, out: Option<&Path>) -> Option<String> {
     let listener = start_listener(&rig.scratch);
     let mut failures = Vec::new();
     let ran = (|| {
-        // P6's JPEG refusal is a 400 Chrome logs. Drain it before this stage,
-        // the way check_p3 does, so the final flush is ours.
-        tab.flush();
-        tab.problems.clear();
         prepare(tab, &listener.link())?;
         receipt(&mut failures, labels(tab), "pe-labels", OWNER);
         receipt(&mut failures, select(tab), "pe-select", OWNER);
@@ -352,10 +348,7 @@ pub(super) fn check_pe(tab: &mut Tab, out: Option<&Path>) -> Option<String> {
         }
         Ok(())
     })();
-    tab.call(
-        "Page.navigate",
-        Value::obj([("url", Value::str("about:blank"))]),
-    );
+    let ran = super::stage_end(tab, "pe-census", listener.addr(), ran);
     listener.shutdown();
     if let Err(failed) = ran {
         failures.push(format!(

@@ -859,11 +859,13 @@ pub(super) fn check_s3a(tab: &mut Tab) -> Checked {
         Value::obj([("url", Value::str(listener.link()))]),
     );
     if let Some(error) = loaded.get_str("errorText") {
-        listener.shutdown();
-        return Err(Failed::new(
+        let failed = Err(Failed::new(
             CASE,
             format!("could not load test page: {error}"),
         ));
+        let result = super::stage_end(tab, "s3a-census", listener.addr(), failed);
+        listener.shutdown();
+        return result;
     }
     let result = (|| {
         wait(tab, CASE, READY, "")?;
@@ -888,6 +890,7 @@ pub(super) fn check_s3a(tab: &mut Tab) -> Checked {
         finish_topic(tab, &rig)?;
         cap_refusal(tab, &rig, wide)
     })();
+    let result = super::stage_end(tab, "s3a-census", listener.addr(), result);
     listener.shutdown();
     result
 }

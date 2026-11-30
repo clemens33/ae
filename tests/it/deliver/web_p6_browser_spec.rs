@@ -5,6 +5,7 @@
 //! The newline refusal is the note the page already shows.
 
 use std::io::ErrorKind;
+use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::thread;
@@ -145,16 +146,24 @@ fn still(tab: &mut Tab, out: Option<&Path>) -> Result<(), Failed> {
         .map_err(|why| Failed::new("p6-shot", why))
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "one sequence so the failing step keeps its name"
-)]
+/// The P6 stage on the main listener at `listener`, its census included:
+/// the pasted JPEG's 400 is the one line it forces.
 pub(super) fn check_p6(
     tab: &mut Tab,
     session_dir: &Path,
     base: &str,
+    listener: SocketAddr,
     out: Option<&Path>,
 ) -> Result<(), Failed> {
+    let ran = paste(tab, session_dir, base, out);
+    super::stage_end(tab, "p6-census", listener, ran)
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "one sequence so the failing step keeps its name"
+)]
+fn paste(tab: &mut Tab, session_dir: &Path, base: &str, out: Option<&Path>) -> Result<(), Failed> {
     tab.view(super::CELLS[3]);
     tab.call("Page.navigate", Value::obj([("url", Value::str(base))]));
     tab.until("p6-ready", super::READY, "", PAGE_WAIT)

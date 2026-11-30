@@ -864,7 +864,6 @@ pub(super) fn check_pg(tab: &mut Tab, out: Option<&Path>) -> Checked {
     let result = (|| {
         let fixtures = fixtures(&rig)?;
         tab.view(WIDE);
-        tab.problems.clear();
         drop(tab.eval("window.__aeStale = 1"));
         let loaded = tab.call(
             "Page.navigate",
@@ -891,6 +890,7 @@ pub(super) fn check_pg(tab: &mut Tab, out: Option<&Path>) -> Checked {
         ok("pg-attach", WIDE);
         Ok(())
     })();
+    let result = super::stage_end(tab, "pg-census", listener.addr(), result);
     listener.shutdown();
     result
 }

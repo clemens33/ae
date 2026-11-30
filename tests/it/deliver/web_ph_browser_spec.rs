@@ -253,10 +253,7 @@ pub(super) fn check_ph(tab: &mut Tab) -> Option<String> {
         }
         Ok(())
     })();
-    tab.call(
-        "Page.navigate",
-        Value::obj([("url", Value::str("about:blank"))]),
-    );
+    let ran = super::stage_end(tab, "ph-census", listener.addr(), ran);
     listener.shutdown();
     if let Err(failed) = ran {
         failures.push(format!(

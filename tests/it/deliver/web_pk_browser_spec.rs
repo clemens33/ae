@@ -734,8 +734,7 @@ fn run(tab: &mut Tab, link: &str, rig: &Rig, out: Option<&Path>) -> Checked {
     auth_row(tab)
 }
 
-/// The page as the failure left it, under `out/pk-failed/`: `later_stage`
-/// pictures the tab after it went to `about:blank`.
+/// The page as the failure left it, under `out/pk-failed/`.
 fn failure_shot(tab: &mut Tab, out: Option<&Path>) {
     let Some(root) = out else { return };
     let dir = root.join("pk-failed");
@@ -759,10 +758,7 @@ pub(super) fn check_pk(tab: &mut Tab, out: Option<&Path>) -> Checked {
     if result.is_err() {
         failure_shot(tab, out);
     }
-    tab.call(
-        "Page.navigate",
-        Value::obj([("url", Value::str("about:blank"))]),
-    );
+    let result = super::stage_end(tab, "pk-census", listener.addr(), result);
     listener.shutdown();
     result
 }

@@ -374,6 +374,7 @@ pub(super) fn check_pd(tab: &mut Tab, out: Option<&Path>) -> Option<String> {
         untagged(tab, &destination)?;
         matching_route(tab, &rig)
     })();
+    let result = super::stage_end(tab, "pd-census", listener.addr(), result);
     listener.shutdown();
     result.err().map(|failed| {
         format!(

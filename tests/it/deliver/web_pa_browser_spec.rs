@@ -399,6 +399,7 @@ pub(super) fn check_pa(tab: &mut Tab, out: Option<&Path>) -> Option<String> {
         "Emulation.setTimezoneOverride",
         Value::obj([("timezoneId", Value::str(""))]),
     );
+    let ran = super::stage_end(tab, "pa-census", listener.addr(), ran);
     listener.shutdown();
     if let Err(failed) = ran {
         failures.push(format!(

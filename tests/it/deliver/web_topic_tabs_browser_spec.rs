@@ -569,6 +569,7 @@ fn send_drafts(tab: &mut Tab, rig: &Rig) -> Checked {
 fn run(
     tab: &mut Tab,
     fixture: impl FnOnce(&Rig),
+    census: &'static str,
     check: impl FnOnce(&mut Tab, &Rig) -> Checked,
 ) -> Checked {
     let rig = smoke_rig();
@@ -591,16 +592,17 @@ fn run(
             check(tab, &rig)
         })()
     };
+    let result = super::stage_end(tab, census, listener.addr(), result);
     listener.shutdown();
     result
 }
 
 pub(super) fn check_t1(tab: &mut Tab) -> Checked {
-    run(tab, seed, |tab, rig| {
+    run(tab, seed, "t1-census", |tab, rig| {
         script(tab, "t1-observe", RECORD)?;
         state_check(tab)?;
         tabs_and_filter(tab, rig)?;
         decision(tab, rig)
     })?;
-    run(tab, |_| {}, send_drafts)
+    run(tab, |_| {}, "t1-drafts-census", send_drafts)
 }

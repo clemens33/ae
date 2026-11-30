@@ -572,6 +572,7 @@ pub(super) fn check_t4(tab: &mut Tab) -> Checked {
         narrow(tab)?;
         wait_ends(tab, &rig)
     })();
+    let result = super::stage_end(tab, "t4-census", listener.addr(), result);
     listener.shutdown();
     result
 }
@@ -1094,6 +1095,7 @@ pub(super) fn check_t5(tab: &mut Tab) -> Checked {
         keys(tab)?;
         focus_kept(tab, &rig)
     })();
+    let result = super::stage_end(tab, "t5-census", listener.addr(), result);
     listener.shutdown();
     result
 }

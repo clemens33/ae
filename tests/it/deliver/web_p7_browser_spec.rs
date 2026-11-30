@@ -242,6 +242,7 @@ pub(super) fn check_p7(tab: &mut Tab, out: Option<&Path>) -> Option<String> {
         mobile(tab)?;
         desktop(tab, out)
     })();
+    let result = super::stage_end(tab, "p7-census", listener.addr(), result);
     listener.shutdown();
     result.err().map(|failed| {
         format!(

@@ -178,8 +178,6 @@ pub(super) fn check_pf(tab: &mut Tab, out: Option<&Path>) -> Checked {
         "",
         PAGE_WAIT,
     )?;
-    tab.flush();
-    tab.problems.clear();
     let rig = smoke_rig();
     let listener = start_listener(&rig.scratch);
     tab.view(OWNER);
@@ -311,6 +309,7 @@ pub(super) fn check_pf(tab: &mut Tab, out: Option<&Path>) -> Checked {
             Value::obj([("identifier", Value::str(identifier))]),
         ));
     }
+    let result = super::stage_end(tab, "pf-census", listener.addr(), result);
     listener.shutdown();
     result
 }

@@ -496,7 +496,6 @@ pub(super) fn check_p1(tab: &mut Tab) -> Checked {
     let listener = start_listener(&rig.scratch);
     let result = (|| {
         tab.view(WIDE);
-        tab.problems.clear();
         drop(tab.eval("window.__aeStale = 1"));
         let loaded = tab.call(
             "Page.navigate",
@@ -520,6 +519,7 @@ pub(super) fn check_p1(tab: &mut Tab) -> Checked {
         }
         Ok(())
     })();
+    let result = super::stage_end(tab, "p1-census", listener.addr(), result);
     listener.shutdown();
     result
 }

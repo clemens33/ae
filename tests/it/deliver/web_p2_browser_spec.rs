@@ -47,6 +47,7 @@ fn page(tab: &mut Tab, run: impl FnOnce(&mut Tab, &Rig) -> Checked) -> Checked {
         tab.until("p2-start", READY, "", PAGE_WAIT)?;
         run(tab, &rig)
     })();
+    let result = super::stage_end(tab, "p2-census", listener.addr(), result);
     listener.shutdown();
     result
 }

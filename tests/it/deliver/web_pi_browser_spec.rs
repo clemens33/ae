@@ -499,6 +499,7 @@ pub(super) fn check_pi(tab: &mut Tab) -> Checked {
     seed(&rig)?;
     let listener = start_listener(&rig.scratch);
     let result = run(tab, &listener.link(), &rig);
+    let result = super::stage_end(tab, "pi-census", listener.addr(), result);
     listener.shutdown();
     result
 }

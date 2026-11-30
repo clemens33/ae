@@ -78,6 +78,7 @@ fn popup(browser: &Browser, url: &str) -> Result<(String, Tab), Failed> {
         problems: Vec::new(),
         planted: 0,
         fault: None,
+        kept: None,
     };
     Ok((id.to_owned(), child))
 }
@@ -180,7 +181,6 @@ pub(super) fn check_p5(tab: &mut Tab, browser: &Browser, out: Option<&Path>) -> 
     seed_closed(&rig);
     let listener = start_listener(&rig.scratch);
     tab.view(WIDE);
-    tab.problems.clear();
     let loaded = tab.call(
         "Page.navigate",
         Value::obj([("url", Value::str(listener.link()))]),
@@ -205,10 +205,7 @@ pub(super) fn check_p5(tab: &mut Tab, browser: &Browser, out: Option<&Path>) -> 
         }
         Ok(())
     })();
-    tab.call(
-        "Page.navigate",
-        Value::obj([("url", Value::str("about:blank"))]),
-    );
+    let result = super::stage_end(tab, "p5-census", listener.addr(), result);
     listener.shutdown();
     result
 }

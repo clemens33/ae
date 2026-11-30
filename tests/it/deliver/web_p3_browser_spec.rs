@@ -106,8 +106,6 @@ pub(super) fn check_p3(tab: &mut Tab, out: Option<&Path>) -> Checked {
         "",
         PAGE_WAIT,
     )?;
-    tab.flush();
-    tab.problems.clear();
     let rig = smoke_rig();
     let listener = start_listener(&rig.scratch);
     let wide = CELLS[3];
@@ -197,6 +195,7 @@ return {ok: saw.arm === 'hostile' && handled && !saw.foreign, saw};
             Value::obj([("identifier", Value::str(identifier))]),
         ));
     }
+    let result = super::stage_end(tab, "p3-census", listener.addr(), result);
     listener.shutdown();
     result
 }
