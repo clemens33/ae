@@ -2058,7 +2058,8 @@ fn memo_read_and_tail_render_the_frozen_shape_and_report_an_unreadable_file() {
         bare.1,
         format!(
             "{second}{third}(memo read shows the newest record of 2 of 2 topics, 3 records in all. \
-             Every record: memo read --all. One topic's history: memo read --topic <topic>.)\n"
+             Every record: memo read --all. One topic's newest 5: memo read --topic <topic>; \
+             its history: memo read --all --topic <topic>.)\n"
         ),
         "the superseded record is hidden and the hint names the full read"
     );

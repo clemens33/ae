@@ -810,7 +810,8 @@ short\tline\tonly\n\
             overview(&container),
             "t1 — cl:lead [b]\nb-only\n\nt2 — cl:lead [a]\na-new\n\n\
              (memo read shows the newest record of 2 of 2 topics, 3 records in all. \
-             Every record: memo read --all. One topic's history: memo read --topic <topic>.)\n",
+             Every record: memo read --all. One topic's newest 5: memo read --topic <topic>; \
+             its history: memo read --all --topic <topic>.)\n",
             "a superseded record is hidden, so the hint names the full read"
         );
     }
