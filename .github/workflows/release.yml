@@ -14,8 +14,8 @@ name: release
 # both `_net-probe` controls against musl's NSS-less resolver. The macOS leg
 # builds and checks the native Apple Silicon bundle. Dispatch at a tag —
 # `gh workflow run release.yml --ref v2026.9.2` — because every step derives the
-# version from GITHUB_REF_NAME. A branch dispatch refuses at the first
-# `--version` assertion.
+# version from GITHUB_REF_NAME. Both jobs carry `if: github.ref_type == 'tag'`, so a
+# branch dispatch runs no job at all.
 on:
   workflow_dispatch:
 
@@ -29,6 +29,7 @@ env:
 jobs:
   build-linux:
     name: build linux-x86_64-musl
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -106,6 +107,7 @@ jobs:
 
   build-macos:
     name: build darwin-arm64
+    if: github.ref_type == 'tag'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

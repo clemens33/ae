@@ -131,7 +131,7 @@ fuzz/               — the cargo-fuzz crate: one thin target per hostile parser
                       seeds in seeds/<target>/. Its own lock and its own nightly, outside
                       the product graph. Stable compile gate; human-run fuzzing
 contrib/            — optional sidecars: aeorchestrator (templates only, no code)
-.github/workflows/  — rust lanes (both platforms) + dispatch-only release-proof lanes
+.github/workflows/  — dispatch-only rust lanes (both platforms) + dispatch-only, tag-ref release-proof lanes
 .github/ISSUE_TEMPLATE/ — the bug report form; docs/troubleshooting.md §Filing a bug is the fact list
 Cargo.toml          — one crate, bin + lib, both named `ae`. No workspace
 rust-toolchain.toml — compiler pin, profile, components, both targets

@@ -18,82 +18,25 @@
 
 name: rust
 
-# PATHS FILTER: only changes these lanes can say something about start them.
-# Measured cause — a docs slice pushing to this branch every 2-6 minutes started
-# a rust run each time, and none of those pushes touched a file below.
-#
-# `install` is in the list because the bash lane reads it. A filter that starts
-# the job for a Rust change but not for the file the job's own lint gates is a
-# gate that any `install`-only commit walks straight past.
-#
-# TRAP, recorded where the decision lives: if `rust` ever becomes a REQUIRED
-# status check, a run skipped by this filter reports "skipped", not "success",
-# and a docs-only PR can never satisfy it — the merge blocks forever. Revisit
-# this filter at that moment (the usual answer is a paths-filtered job plus a
-# always-runs gate job that reports success). No branch protection exists today.
+# MANUAL DISPATCH ONLY. The push and pull_request triggers and their path
+# filters are gone: the merge gate is `just test-affected` on the build
+# hosts, and this hosted workflow is an on-demand cross-check of the same lanes
+# on real Linux and macOS images. GitHub additionally holds it disabled_manually;
+# that operator setting lives outside this file. tests/it/gate/workflows.rs pins
+# the dispatch-only trigger, the hosted routes and every proof below.
 on:
-  push:
-    branches: [main]
-    # Spelled out on both triggers rather than shared via a YAML anchor.
-    # Anchors are not part of the documented workflow syntax, and NOTHING here
-    # can settle the question locally: python yaml resolves them, and actionlint
-    # accepts them too (measured) — so an anchor GitHub rejected would surface
-    # only as a workflow that silently runs no jobs. Duplication is the one form
-    # that is safe under either reading. Keep the two lists in sync by hand.
-    paths:
-      - Cargo.toml
-      - Cargo.lock
-      - fuzz/Cargo.toml
-      - fuzz/Cargo.lock
-      - fuzz/fuzz_targets/**
-      - rust-toolchain.toml
-      - deny.toml
-      - clippy.toml
-      - taplo.toml
-      - supply-chain/**
-      - .cargo/**
-      - src/**
-      - tests/it/**
-      - justfile
-      - install
-      - .github/workflows/rust.yml
-  pull_request:
-    branches: [main]
-    paths:
-      - Cargo.toml
-      - Cargo.lock
-      - fuzz/Cargo.toml
-      - fuzz/Cargo.lock
-      - fuzz/fuzz_targets/**
-      - rust-toolchain.toml
-      - deny.toml
-      - clippy.toml
-      - taplo.toml
-      - supply-chain/**
-      - .cargo/**
-      - src/**
-      - tests/it/**
-      - justfile
-      - install
-      - .github/workflows/rust.yml
-  # The manual escape hatch: run the lanes against any ref regardless of paths.
   workflow_dispatch:
     inputs:
       mutants:
-        description: "Also run the FULL mutation lane (hours; 6 h budget). Dispatchable only once this file exists on the default branch."
+        description: "Also run the FULL mutation lane (hours; 6 h budget)."
         type: boolean
         default: false
 
 concurrency:
   group: rust-${{ github.ref }}
-  # Cancel only PR runs, where a newer commit genuinely supersedes the old one.
-  #
-  # PUSH RUNS MUST FINISH. A cancelled job never reaches its Post Cache steps, so
-  # cancelling every push run meant the tool cache was never written — and
-  # without the cache every run is a cold ~10-15min build that the next push
-  # cancels again. That is a livelock, not slowness: measured `caches: 0` across
-  # three consecutive cancelled runs on this branch.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A dispatched run must finish. A cancelled job never reaches its Post Cache
+  # steps, so the tool cache is never written and every next run starts cold.
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -115,10 +58,10 @@ jobs:
   rust:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    # 45 minutes for a push or PR; 6 hours only for a manual dispatch that asks for the
-    # FULL mutation lane (mutants=true). Everything else in this job, the bounded
-    # per-push mutation step included, finishes well inside the first budget.
-    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' && inputs.mutants) && 360 || 45 }}
+    # 45 minutes for a plain dispatch; 6 hours only for a dispatch that asks for the
+    # FULL mutation lane (mutants=true). Everything else in this job finishes well
+    # inside the first budget.
+    timeout-minutes: ${{ inputs.mutants && 360 || 45 }}
     strategy:
       # One platform's failure must not cancel the other's evidence — the whole
       # point of this matrix is proving BOTH natively.
@@ -384,6 +327,8 @@ jobs:
       # THE target-native proof: this binary was built by this machine, for this
       # machine, and is executed here.
       - name: Native ae runs on this platform
+        env:
+          LEG: ${{ matrix.name }}
         run: |
           set -euo pipefail
           want="ae $(grep -m1 -E '^version = ' Cargo.toml | cut -d'"' -f2)"
@@ -401,7 +346,7 @@ jobs:
           set -e
           [ "$code" -eq 2 ] || { echo "::error::unknown arg exited $code, want 2"; exit 1; }
 
-          echo "native proof ok on ${{ matrix.name }}: $got"
+          echo "native proof ok on $LEG: $got"
 
       # Evidence, not a release channel — hence the short retention.
       #
@@ -549,58 +494,11 @@ jobs:
 
       # LAST, deliberately: everything above is evidence this job exists to produce
       # (checks, supply chain, the native build, and on Linux the static musl binary and
-      # its DNS proof). The mutation lane below is bounded in SCOPE but not in TIME — a
-      # broad source change can still fill the 45-minute budget — so it runs only after
-      # that evidence is in, and a timeout here cancels nothing that matters.
-      # The lane that asks whether the tests discriminate. Run on both platforms:
-      # a mutant caught on macOS is not evidence about Linux. Per push it is BOUNDED
-      # to the mutants that touch the pushed range (cargo-mutants' incremental mode,
-      # --in-diff): the first full run in CI was cancelled by the 45-minute budget while
-      # still in src/l2_model/archive.rs, and the step then sat BEFORE the musl steps, so an
-      # unbounded run starved the evidence after it — hence its place at the end now.
-      # The full lane stays available as
-      # a manual dispatch with mutants=true under the 6-hour budget. This workflow lives
-      # on the default branch, so GitHub's schedule-from-default restriction no longer
-      # blocks a scheduled full run; the cadence itself is an owner decision and is
-      # deliberately not activated.
-      - name: just rust-mutants --in-diff (the pushed range)
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" = pull_request ]; then
-            base="${{ github.event.pull_request.base.sha }}"
-          else
-            base="${{ github.event.before }}"
-          fi
-          # A new branch's first push has an all-zero 'before'; there is no range to bound
-          # to, and an unbounded run does not fit the budget — say so and skip, loudly.
-          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            echo "::warning::mutation lane NOT RUN: no pushed range to bound it to (base='${base:-none}'); run the full lane by manual dispatch (mutants=true, once dispatchable)"
-            { echo '### Mutation lane: not run'; echo "No pushed range to bound the mutation step to (base='${base:-none}')."; } >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          # KNOWN GAP, detected on its own and named wherever it bites: in-diff selects SOURCE
-          # mutants only, so a change to tests or to anything that shapes how tests run
-          # (Cargo, the toolchain pin, tool configs, the justfile, this workflow) can weaken
-          # a test — or drop a lane — while a previously caught mutant elsewhere survives,
-          # and the bounded run below cannot see it even when src/ changed too. Failing
-          # closed would need a runnable full lane, and none is reachable from this branch
-          # (dispatch and schedule fire from the default branch, where this file does not
-          # exist). Until that stub lands there, this step SAYS so, in an annotation and in
-          # the job summary; it does not pretend to be a gate. The inventory mirrors the
-          # workflow's own trigger paths minus src/ — and minus `install`, which is
-          # bash, carries no mutant to select, and is gated by `just check` above.
-          infra='tests Cargo.toml Cargo.lock rust-toolchain.toml deny.toml clippy.toml taplo.toml supply-chain .cargo justfile .github/workflows/rust.yml'
-          # shellcheck disable=SC2086  # the inventory is a deliberate word list
-          if ! git diff --quiet "$base" "${{ github.sha }}" -- $infra; then
-            changed="$(git diff --name-only "$base" "${{ github.sha }}" -- $infra | tr '\n' ' ')"
-            echo "::warning::mutation lane GAP: the pushed range changes tests or test infrastructure ($changed) — in-diff cannot detect a weakened test or a dropped lane; run the full lane (manual dispatch, mutants=true, once dispatchable)"
-            { echo '### Mutation lane: known gap'; echo "The pushed range changes tests or test infrastructure: $changed"; echo 'The diff-bounded mutation step selects source mutants only, so a weakened test or a dropped lane is invisible to this job. Run the full lane by manual dispatch (mutants=true) once the workflow is dispatchable from the default branch.'; } >> "$GITHUB_STEP_SUMMARY"
-          fi
-          git diff "$base" "${{ github.sha }}" -- src > "$RUNNER_TEMP/push.diff"
-          if [ ! -s "$RUNNER_TEMP/push.diff" ]; then echo "no Rust source change in the pushed range; nothing to mutate"; exit 0; fi
-          just rust-mutants --in-diff "$RUNNER_TEMP/push.diff"
+      # its DNS proof). The mutation lane asks whether the tests discriminate, on both
+      # platforms: a mutant caught on macOS is not evidence about Linux. It is bounded
+      # in neither scope nor time, so it runs only when a dispatch opts in with
+      # mutants=true, under the 6-hour budget, after that evidence is in. A slice runs
+      # `just rust-mutants --in-diff` over its own diff on the build hosts before freeze.
       - name: just rust-mutants (full lane, manual dispatch only)
-        if: github.event_name == 'workflow_dispatch' && inputs.mutants
+        if: inputs.mutants
         run: just rust-mutants
