@@ -310,14 +310,15 @@ With a topic selected, a chip names the tag, and the draft is sent as `#<slug>: 
 chip's **×** sends that one draft without it. While an attempt is open the chip shows the tag that
 attempt carries. The chip, the draft and **Send** sit in one bar. The bar shows a 1 px focus ring
 while any of them has focus, and a halo only while the draft has it. Under keyboard focus, the
-chip's **×** and **Send** also show their own 2 px ring. The draft grows with its lines up to 40%
+chip's **×** and **Send** also show their own 2 px ring. Tab from the draft reaches **Send**, then
+**Attach image**. The draft grows with its lines up to 40%
 of the window and then scrolls. Enter or **Send** sends; Alt+Enter
 or Shift+Enter starts a new line. No hint line names the keys. The placeholder names the route:
 `Message <seat>`, followed by ` in <session>` only when the session's name differs from the seat's.
 On a desktop the bar is as wide as the messages and has two rows: the draft over the bar's full
-width, and under it the chip at the left and **Send** at the right. An empty draft is one line, a
-long placeholder ends in an ellipsis, and so does a slug longer than about 24 characters. On a
-narrow screen the chip, the draft and **Send** share one row.
+width, and under it the chip at the left, and **Attach image** and **Send** at the right. An empty
+draft is one line, a long placeholder ends in an ellipsis, and so does a slug longer than about 24
+characters. On a narrow screen the chip, the draft, **Attach image** and **Send** share one row.
 An Enter that confirms an input method's candidate never sends, a held Enter sends once, and Ctrl
 or Cmd with Enter sends like Enter. Selecting a topic keeps the draft and the focus.
 
@@ -332,14 +333,28 @@ unit: Backspace at its end or Delete at its start erases it whole, Left and Righ
 caret put inside it moves after it. A send carries `[Image #N: "/abs/path"]`, so the seat reads
 the absolute path, and the chat shows the label `[Image #N]` only.
 
+**Attach image** (a paperclip) opens a file picker for PNG, JPEG, GIF and WebP images, several at a
+time. Image files dropped on the composer go the same way; while files are dragged over it, the bar
+shows a dashed accent border. A PNG goes up as it is. The page draws a JPEG, a GIF (its first
+frame) or a WebP on a canvas and sends that PNG, so the 20 MiB limit applies to the PNG that is
+sent. Each image gets its own label at the caret, in the order given, and the draft gets the focus
+back. Any other file is refused with `<name> is not a PNG, JPEG, GIF or WebP image`. An image the
+browser cannot read gives `<name> could not be read as an image`, and one over the limit
+`<name> is over 20 MiB as a PNG`. A refused file does not stop the images after it. A file dropped
+anywhere else on the page does nothing, and dragged text still drops into the draft as text. While
+a send is open, while no orchestrator route is known and while an image is being saved, the button
+is disabled and a drop does nothing.
+
 An image erased from the draft before a send is removed at once (`POST /api/paste/drop`, which
 removes only an image this listener saved and still remembers, the last 256); a sent one stays,
 and so does one the listener no longer remembers. Another edit that breaks a label leaves its
 rest as plain text and removes the image, and an undo brings back the text only. A draft holds
 at most 32 images. A paste that is not a PNG, is over 20 MiB or would be the 33rd image shows
 its reason (`clipboard image is not a PNG`, `clipboard image over 20 MiB`,
-`draft already holds 32 attachments`), and the draft stays as it was. One image is saved at a
-time, and **Send** waits for it.
+`draft already holds 32 attachments`), and the draft stays as it was. A paste is never
+converted: a clipboard image that is not a PNG is refused. A pick or drop that would be the 33rd
+image shows `draft already holds 32 attachments`, and no image after it goes in. One image is
+saved at a time, and **Send** waits for it.
 
 - Every draft gets one draft id from `GET /api/nonce`. The page posts the text, the draft id and
   the route it shows (`POST /api/send`) and repeats that same post until it gets a receipt, so a

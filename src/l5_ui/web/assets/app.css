@@ -239,6 +239,11 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   min-height: calc(3em + 12px); max-height: 40vh; overflow-y: auto; margin: 0;
   font: inherit; color: var(--strong); background: transparent; border: 0; padding: 6px 6px; outline: none;
 }
+/* While image files are dragged over the composer, the bar is a dashed accent outline on the
+   accent tint, also when the draft has the focus. */
+.composer[data-drop] .bar {
+  border-style: dashed; border-color: var(--focus); outline: none; background: var(--accent-soft);
+}
 .composer textarea[readonly] { color: var(--mute); }
 .composer .tag-chip {
   flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 0; max-width: 40%; margin-bottom: 3px; padding-left: 10px;
@@ -249,8 +254,16 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .composer .tag-chip button { flex: none; min-width: 32px; min-height: 32px; font-size: 1.2em; line-height: 1; color: var(--ink); }
 .composer .tag-chip button:hover:enabled { color: var(--strong); }
 .composer .tag-chip button:disabled { color: var(--mute); cursor: default; }
+/* Attach image is a quiet paperclip left of Send, in the ink of the chip's ×. It follows Send in
+   the DOM, so Tab from the draft still reaches Send first; order draws it before Send. */
+.composer .attach {
+  flex: none; order: 1; display: inline-grid; place-items: center; width: 36px; height: 36px;
+  border-radius: var(--r-s); color: var(--ink);
+}
+.composer .attach:hover:enabled { color: var(--strong); background: var(--soft); }
+.composer .attach:disabled { color: var(--mute); cursor: default; }
 .composer .send {
-  flex: none; min-height: 36px; padding: 6px 16px; border-radius: var(--r-s);
+  flex: none; order: 2; min-height: 36px; padding: 6px 16px; border-radius: var(--r-s);
   background: var(--accent); color: var(--on-accent); font-size: var(--ui); font-weight: 500; border: 1px solid var(--accent);
 }
 :is(.composer .send, .dq-go, .btn.pri, .dq-choice[data-recommended]):hover:enabled { filter: brightness(1.08); }
@@ -393,10 +406,11 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .dlinks .link { min-width: 44px; min-height: 44px; }
 /* On a desktop the bubbles and the composer bar share both edges: the stream and the composer
    keep the same scroll bar gutters. The bar has two rows: the draft over its full width, and
-   under it the chip at the left and Send at the right, on one centre. Grid placement, not the
-   DOM order, puts the draft first, so Tab from the draft still reaches Send. The chip's column
-   shrinks before Send leaves its row, and a slug longer than about 24 characters is cut. An
-   empty draft is one line, and its placeholder is cut with an ellipsis on a short row. A short
+   under it the chip at the left, and Attach image and Send at the right, on one centre. Grid
+   placement, not the DOM order, puts the draft first and Attach image before Send, so Tab from
+   the draft still reaches Send. The chip's column shrinks before Send leaves its row, and a
+   slug longer than about 24 characters is cut. An empty draft is one line, and its
+   placeholder is cut with an ellipsis on a short row. A short
    chat sits at the bottom, next to the composer: the last turn ends 20 px above the composer and
    28 px above the bar. Your own turn is a box of at most 720 px at the
    right edge with its label over it. An agent's line of text is at most 798 px long, about 124
@@ -412,9 +426,9 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   .msg.you .bub { max-width: min(82%, 720px); padding-right: 14px; }
   .composer { overflow: hidden; scrollbar-gutter: stable both-edges; }
   .composer .bar {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; row-gap: 0; padding: 4px 6px;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; row-gap: 0; padding: 4px 6px;
   }
-  .composer textarea { grid-area: 1 / 1 / 2 / 3; min-height: calc(1.5em + 12px); }
+  .composer textarea { grid-area: 1 / 1 / 2 / -1; min-height: calc(1.5em + 12px); }
   .composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .composer .tag-chip {
     grid-area: 2 / 1; justify-self: start; max-width: 100%; height: calc(1.5em + 4px); margin: 0; padding-left: 6px;
@@ -422,7 +436,8 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   }
   .composer .tag-name { max-width: 24ch; }
   .composer .tag-chip button { align-self: stretch; min-width: 28px; min-height: 0; }
-  .composer .send { grid-area: 2 / 2; min-height: 32px; padding: 4px 14px; }
+  .composer .attach { grid-area: 2 / 2; width: 32px; height: 32px; }
+  .composer .send { grid-area: 2 / 3; min-height: 32px; padding: 4px 14px; }
   .dlinks .link { min-height: 24px; }
   /* A mouse needs no 44 px target: the desk's controls are 34 px with 14 px text. */
   .dq-choice, .dq-go, .dq-btn, .panel .dq .dq-input { min-height: 34px; font-size: var(--ui); }

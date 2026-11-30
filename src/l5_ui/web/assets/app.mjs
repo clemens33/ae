@@ -1813,6 +1813,9 @@ function NewTopic({ lines, route, desk }) {
 // draft, so only the label the page put in is an image; one typed by hand is text.
 const IMAGE_MAX = 20 * 1024 * 1024;
 const IMAGE_SLOTS = 32;
+// The images a pick or a drop takes. The server keeps PNG only, so a PNG goes
+// up as it is and the page draws any other on a canvas and sends that PNG.
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 function imageLabel(n) {
   return "[Image #" + n + "]";
@@ -1886,6 +1889,45 @@ function dropImage(path) {
   }).catch(() => {});
 }
 
+// A picked or dropped image as the PNG the server keeps: a PNG as it is, a
+// JPEG, a GIF (its first frame) or a WebP drawn on a canvas and read back as
+// a PNG. Null when the browser cannot read it or cannot make the PNG.
+async function asPng(file) {
+  if (file.type === "image/png") {
+    return file;
+  }
+  let bitmap = null;
+  try {
+    bitmap = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const paint = canvas.getContext("2d");
+    if (!paint) {
+      return null;
+    }
+    paint.drawImage(bitmap, 0, 0);
+    return await new Promise((done) => canvas.toBlob(done, "image/png"));
+  } catch (_) {
+    return null;
+  } finally {
+    if (bitmap) {
+      bitmap.close();
+    }
+  }
+}
+
+// Whether a drag carries files. A text drag carries none, so its drop stays
+// the browser's own.
+function carriesFiles(event) {
+  const data = event.dataTransfer;
+  return Boolean(data) && Array.from(data.types || []).includes("Files");
+}
+
+// The paperclip of Attach image, drawn here: four lines of one clip, tilted.
+const CLIP =
+  "M17 8v8a5 5 0 0 1-10 0V6a3.5 3.5 0 0 1 7 0v10a1.75 1.75 0 0 1-3.5 0V8";
+
 // The composer's placeholder: the seat, and its session only when the two names
 // differ ("Message orchestrator", "Message main in aeweb"), so a route never
 // repeats a name. Without a proven route it says why nothing can be sent.
@@ -1911,7 +1953,12 @@ function Composer({ route, slug, untagged, setUntagged }) {
   const [carried, setCarried] = useState("");
   const [note, setNote] = useState(null);
   const [pasting, setPasting] = useState(false);
+  const [dropping, setDropping] = useState(false);
   const box = useRef(null);
+  const picker = useRef(null);
+  // How many elements of the composer a file drag is inside: entering a child
+  // counts before leaving its parent, so the drop state never flickers.
+  const depth = useRef(0);
   // Set before the first await of a send, so two Enters before a redraw make one attempt.
   const busy = useRef(false);
   // The images this draft holds ({ n, path, at }), the draft text their
@@ -1923,6 +1970,9 @@ function Composer({ route, slug, untagged, setUntagged }) {
   const tag = untagged ? "" : slug;
   const chip = frozen ? carried : tag;
   const ready = Boolean(attempt || (route && text.trim() && !pasting));
+  // Whether the draft takes a picked or dropped image now: as Send, it does
+  // not while a send is open, without a route or while an image is saved.
+  const takes = !frozen && Boolean(route) && !pasting;
 
   // Every edit of the draft, read from the field after it: the held images
   // move with the text, and one the edit touched is released and removed.
@@ -2031,12 +2081,23 @@ function Composer({ route, slug, untagged, setUntagged }) {
       setNote(line("error", "clipboard image over 20 MiB"));
       return;
     }
-    attach(file);
+    hold(() => attach(file));
   };
 
-  const attach = async (file) => {
+  // One paste, pick or drop at a time: `work` runs while the draft saves.
+  const hold = async (work) => {
     saving.current = true;
     setPasting(true);
+    try {
+      await work();
+    } finally {
+      saving.current = false;
+      setPasting(false);
+    }
+  };
+
+  // Save one image and put its label in at the caret. True once it is in the draft.
+  const attach = async (file) => {
     try {
       const answer = await api("paste", {
         method: "POST",
@@ -2045,14 +2106,14 @@ function Composer({ route, slug, untagged, setUntagged }) {
       });
       if (answer.status !== 200) {
         setNote(line("error", answer.status === 401 ? NO_SESSION : await refusal(answer)));
-        return;
+        return false;
       }
       const saved = await answer.json();
       const path = saved && typeof saved.path === "string" ? saved.path : "";
       const field = box.current;
       if (!path.startsWith("/") || !field) {
         setNote(line("error", "ae web gave no image path"));
-        return;
+        return false;
       }
       // N counts on from the highest image the draft holds, as in the TUI.
       const n = held.current.reduce((top, image) => Math.max(top, image.n), 0) + 1;
@@ -2064,13 +2125,113 @@ function Composer({ route, slug, untagged, setUntagged }) {
       field.setRangeText(lead + imageLabel(n) + (gap(value[end]) ? " " : ""), start, end, "end");
       edit(field);
       held.current = [...held.current, { n, path, at: start + lead.length }];
+      return true;
     } catch (_) {
       setNote(line("error", UNREACHABLE));
-    } finally {
-      saving.current = false;
-      setPasting(false);
+      return false;
     }
   };
+
+  // Picked or dropped files, one after another, each its own image at the
+  // caret; the draft has the focus again after them. A refused file leaves its
+  // note and the files after it still go in: an image sets no note, so the
+  // note left names a file that is not in the draft. A full draft or a failed
+  // save ends the batch.
+  const attachFiles = async (files) => {
+    if (frozen || !route || saving.current) {
+      return;
+    }
+    await hold(async () => {
+      for (const file of files) {
+        if (!IMAGE_TYPES.includes(file.type)) {
+          setNote(line("error", file.name + " is not a PNG, JPEG, GIF or WebP image"));
+          continue;
+        }
+        if (held.current.length >= IMAGE_SLOTS) {
+          setNote(line("error", "draft already holds " + IMAGE_SLOTS + " attachments"));
+          return;
+        }
+        const png = await asPng(file);
+        if (!png) {
+          setNote(line("error", file.name + " could not be read as an image"));
+          continue;
+        }
+        if (png.size > IMAGE_MAX) {
+          setNote(line("error", file.name + " is over 20 MiB as a PNG"));
+          continue;
+        }
+        if (!(await attach(png))) {
+          return;
+        }
+      }
+    });
+    if (box.current) {
+      box.current.focus();
+    }
+  };
+
+  const onPick = (event) => {
+    const input = event.currentTarget;
+    const files = Array.from(input.files || []);
+    // Cleared, so picking the same file again is a change too.
+    input.value = "";
+    attachFiles(files);
+  };
+
+  // A drag that carries files over the composer: while the draft takes an
+  // image the drop is a copy and the form shows `data-drop`; otherwise the
+  // drop is turned down. Either way the browser never opens the file. A drag
+  // without files is left to the browser.
+  const onDrag = (event) => {
+    if (!carriesFiles(event)) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = takes ? "copy" : "none";
+    if (event.type === "dragenter") {
+      depth.current += 1;
+    }
+    setDropping(takes);
+  };
+
+  const onDragLeave = (event) => {
+    if (!carriesFiles(event)) {
+      return;
+    }
+    depth.current = Math.max(0, depth.current - 1);
+    if (depth.current === 0) {
+      setDropping(false);
+    }
+  };
+
+  const onDrop = (event) => {
+    if (!carriesFiles(event)) {
+      return;
+    }
+    event.preventDefault();
+    depth.current = 0;
+    setDropping(false);
+    if (takes) {
+      attachFiles(Array.from(event.dataTransfer.files));
+    }
+  };
+
+  // A file dropped anywhere else on the page would open in the tab and lose
+  // the draft, so a file drag nothing took is turned down there.
+  useEffect(() => {
+    const refuse = (event) => {
+      if (!event.defaultPrevented && carriesFiles(event)) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "none";
+      }
+    };
+    window.addEventListener("dragover", refuse);
+    window.addEventListener("drop", refuse);
+    return () => {
+      window.removeEventListener("dragover", refuse);
+      window.removeEventListener("drop", refuse);
+    };
+  }, []);
 
   // A label is one unit: Backspace at its end and Delete at its start erase it
   // whole, Left and Right pass it whole, and a caret put inside it moves to its end.
@@ -2136,10 +2297,15 @@ function Composer({ route, slug, untagged, setUntagged }) {
 
   return html`<form
     class="composer"
+    data-drop=${dropping ? "" : undefined}
     onSubmit=${(event) => {
       event.preventDefault();
       send();
     }}
+    onDragEnter=${onDrag}
+    onDragOver=${onDrag}
+    onDragLeave=${onDragLeave}
+    onDrop=${onDrop}
   >
     ${note
       ? html`<p class=${"receipt k-" + note.kind} role="status" title=${idTip(note)}>
@@ -2179,7 +2345,39 @@ function Composer({ route, slug, untagged, setUntagged }) {
       <button type="submit" class="send" disabled=${sending || !ready}>
         ${sending ? "Sending" : attempt ? "Check again" : "Send"}
       </button>
+      <button
+        type="button"
+        class="attach"
+        data-action="attach"
+        aria-label="Attach image"
+        title="Attach image"
+        disabled=${!takes}
+        onMouseDown=${(event) => event.preventDefault()}
+        onClick=${() => picker.current && picker.current.click()}
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path
+            d=${CLIP}
+            transform="rotate(45 12 12)"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </button>
     </div>
+    <input
+      ref=${picker}
+      type="file"
+      name="attach-images"
+      data-role="attach-input"
+      accept=${IMAGE_TYPES.join(",")}
+      multiple
+      hidden
+      onChange=${onPick}
+    />
   </form>`;
 }
 
