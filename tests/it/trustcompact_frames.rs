@@ -515,6 +515,18 @@ fn a_home_access_row_that_ends_like_the_plain_text_still_reads_home() {
     );
 }
 
+/// A changed late word of the home text is quoted against the home block. The
+/// plain text parts earlier and the settings text follows just as far, so the
+/// reason names the one the frame follows furthest, the first of equals.
+#[test]
+fn a_reworded_home_text_is_quoted_against_the_home_block() {
+    let frame = changed(HOME, "session only.", "session once.");
+    let why = refused("home reworded", &frame);
+    let quoted = "reads \"… lasts for this session once. Security guide\", \
+                  not \"… lasts for this session only. Security guide\"";
+    assert!(why.contains(quoted), "{why}");
+}
+
 /// The refusal quotes around the first differing scalar, shows an invisible or
 /// look-alike one escaped, and never loses a window to the outer clip.
 #[test]
