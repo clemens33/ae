@@ -74,6 +74,27 @@ fn family() -> String {
         + include_str!("cycle_publish.rs")
 }
 
+/// The naming keeps both windows of a refusal whole, and the scalar they part
+/// at readable, in the event and in the notification.
+#[test]
+fn a_differing_trust_block_is_named_with_both_windows() {
+    let frame = include_str!(
+        "../../../tests/fixtures/trustcompact/claude-2.1.332-homehooks-39x23.history.txt"
+    );
+    let changed = frame.replacen("review what's", "review\u{a0}what's", 1);
+    assert_ne!(changed, frame);
+    let prompt = crate::watchdog::human_prompt_class(&changed, "claude").expect("named");
+    let [Effect::Emit { summary, .. }, Effect::Notify(line)] = super::accounting::naming(&prompt)
+    else {
+        panic!("one event and one notification");
+    };
+    let both = "reads \"…t, take a moment to review\\u{a0}what's in this folder fir…\", \
+                not \"…t, take a moment to review what's in this folder fir…\"; \
+                attach to answer it in the pane";
+    assert!(summary.contains(both), "{summary}");
+    assert!(line.contains(both), "{line}");
+}
+
 fn prompt() -> crate::watchdog::HumanPrompt {
     crate::watchdog::HumanPrompt {
         kind: crate::watchdog::DialogKind::FolderTrust,

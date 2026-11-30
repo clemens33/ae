@@ -938,6 +938,10 @@ pub(crate) struct TrustSpec {
     pub(crate) measured: &'static str,
     /// The home-folder variant of the block, where one is measured.
     pub(crate) home: Option<HomeTrust>,
+    /// Whether the tool also draws the block COMPACT: the same paragraphs on
+    /// the same rows with no blank row between them, one before the options.
+    /// Only that whole form counts; a body split in part is no measured block.
+    pub(crate) compact: bool,
 }
 
 /// The block a tool draws when the folder is the user's home folder: one
@@ -1320,6 +1324,10 @@ const CLAUDE: ToolAdapter = ToolAdapter {
     // Below 30 columns the modal outgrows the window and is not promised.
     // A pane shorter than the modal scrolls its rule off the visible screen, so
     // the screen capture can miss it where the scrollback capture does not.
+    // 2.1.332 draws the block COMPACT when the spaced one does not fit the
+    // pane's height (`tests/fixtures/trustcompact/CAPTURES.md`): rule to hint
+    // is at most the same 25 rows at 39 columns, home hooks and one permission
+    // alike. A compact settings block is answered only inside that window too.
     prompt: Some(PromptSpec {
         question: Question::StartsWith("Quick safety check:"),
         title: Some("Accessing workspace:"),
@@ -1340,8 +1348,9 @@ const CLAUDE: ToolAdapter = ToolAdapter {
             yes: "Yes, I trust this folder",
             hint: "Enter to confirm · Esc to cancel",
             trailer: 0,
-            measured: "claude 2.1.330",
+            measured: "claude 2.1.332",
             home: Some(CLAUDE_HOME_TRUST),
+            compact: true,
         }),
     }),
     startup: Some(CLAUDE_SETTINGS_TRUST),
@@ -1454,6 +1463,7 @@ const CODEX: ToolAdapter = ToolAdapter {
             trailer: 0,
             measured: "codex 0.167.0",
             home: None,
+            compact: false,
         }),
     }),
     // MEASURED on codex 0.163.0 (F2, or a click on its footer warning):
@@ -1635,6 +1645,7 @@ const AGY: ToolAdapter = ToolAdapter {
             trailer: 1,
             measured: "agy 1.2.6",
             home: None,
+            compact: false,
         }),
     }),
     startup: Some(AGY_LOGIN),
@@ -2741,7 +2752,7 @@ mod tests {
                             yes: "Yes, I trust this folder",
                             hint: "Enter to confirm · Esc to cancel",
                             trailer: 0,
-                            measured: "claude 2.1.330",
+                            measured: "claude 2.1.332",
                             home: Some(HomeTrust {
                                 at: 1,
                                 access: "Claude Code'll be able to read, edit, and execute files here. \
@@ -2750,6 +2761,7 @@ mod tests {
                                         asking, declared in .claude/settings.json",
                                 loads: "Trusting this folder loads .claude/settings.json (runs commands).",
                             }),
+                            compact: true,
                         }),
                     }),
                     startup: Some(CLAUDE_SETTINGS_TRUST),
@@ -2850,6 +2862,7 @@ mod tests {
                             trailer: 0,
                             measured: "codex 0.167.0",
                             home: None,
+                            compact: false,
                         }),
                     }),
                     startup: Some(CODEX_LOGIN),
@@ -3012,6 +3025,7 @@ mod tests {
                             trailer: 1,
                             measured: "agy 1.2.6",
                             home: None,
+                            compact: false,
                         }),
                     }),
                     startup: Some(AGY_LOGIN),

@@ -787,6 +787,16 @@ either. Only the warning and source combinations captured as one frame are answe
 (`TrustWarnings::answers`), the permission list must parse as the measured entry list with its
 count, and a folder wrapped over two rows is joined only at a wrap column measured for that frame
 width (`TrustWarnings::wraps`); anything else is named with its reason (lead ruling 2026-11-24).
+
+**Two layouts, one sighting** (claude 2.1.332, `tests/fixtures/trustcompact/CAPTURES.md`). 2.1.332
+draws the spaced block when it fits the pane's height and otherwise the whole COMPACT block: no blank
+row but one before the options and one before the hint. 2.1.330 draws only the spaced one. Where
+`TrustSpec::compact` is set (claude), both readers take a body drawn as ONE run as the same measured
+paragraphs, each the exact rows joined with one space and starting on its own row, the permission
+line, list, notice and hooks warning included. The compact frame is stricter than the spaced one: one
+folder row, no blank but the ASCII space, the hint exactly, and at most 25 rows from rule to hint. A
+block separated only in part, or whose words run on inside a row, is named.
+
 The raw warning text rides in `TrustSighting::block`, so both reads and the read after the arrow
 must show the same body. Every proof of `autotrust::due` above still holds; the config home is not consulted. A
 home-folder Yes lasts one claude session, so every new or reseated seat in `HOME` is answered
@@ -796,9 +806,12 @@ project settings for that session. `auto_trust = off` names every block and answ
 
 **A differing block is named with its reason.** When a prompt has a tool's folder-trust shape but
 is not one measured block, the detector sets `HumanPrompt.differs` and the `human-prompt` event and
-Notify line read "folder trust: dialog differs from the measured one (claude 2.1.330): <first
+Notify line read "folder trust: dialog differs from the measured one (claude 2.1.332): <first
 differing paragraph or reason>; attach to answer it in the pane". A measured block whose source row loads
-more than `.claude/settings.json` (the `.mcp.json` row) is named the same way with that row. When `autotrust::due` declines a measured
+more than `.claude/settings.json` (the `.mcp.json` row) is named the same way with that row. A claude
+`paragraph N reads` reason quotes 26 characters on each side of the first differing scalar of both
+texts, escapes that scalar unless it is printable ASCII, and draws any other such neighbour as `?`;
+codex and agy quote each text's head. When `autotrust::due` declines a measured
 block it returns `Due::Declined(<why>)`, and the naming appends "auto_trust did not answer:
 <why>". No key is sent in either case.
 

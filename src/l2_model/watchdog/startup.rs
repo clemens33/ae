@@ -3,7 +3,7 @@
 //! sighting when its source row names `.claude/settings.json` alone (owner
 //! ruling 2026-11-23), and named with the reason otherwise.
 
-use crate::tool::{StartupEvidence, ToolAdapter, TrustWarnings};
+use crate::tool::{StartupEvidence, ToolAdapter, TrustSpec, TrustWarnings};
 
 use super::{
     HumanPrompt, NOTICE_CELLS, TrustSighting, TrustVariant, bottom_window, has_composer,
@@ -88,11 +88,175 @@ fn dialog_rows(above: &[&str], anchors: &[&str], choices: Option<(char, &[&str])
         && selected == 1
 }
 
-fn joined(rows: &[&str]) -> String {
+pub(super) fn joined(rows: &[&str]) -> String {
     rows.iter()
         .map(|row| row.trim())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The rows after the paragraph `text` at the head of `rows`: the rows whose
+/// trimmed text, joined with one space, is `text` whole. `None` when no head
+/// is, a paragraph that starts or ends inside a row included: no captured
+/// layout draws one.
+fn after<'a, 'b>(rows: &'b [&'a str], text: &str) -> Option<&'b [&'a str]> {
+    (1..=rows.len())
+        .find(|&count| joined(&rows[..count]) == text)
+        .map(|count| &rows[count..])
+}
+
+/// Whether the compact run `rows` is exactly `paragraphs`, each on its own
+/// rows, in order, with nothing between, before or after them.
+pub(super) fn compact_is(rows: &[&str], paragraphs: &[String]) -> bool {
+    paragraphs
+        .iter()
+        .try_fold(rows, |rest, text| after(rest, text))
+        .is_some_and(<[&str]>::is_empty)
+}
+
+/// Why the rows of `block`, heading to hint with the question at `question`,
+/// are not the compact layout as captured: the folder directly under the
+/// heading, the question directly under the folder, one blank row before the
+/// options and one before the hint, no other blank row, the hint exactly, one
+/// space after the selection glyph, and no blank but the ASCII space. A block
+/// with only some of its paragraphs separated is no captured layout.
+pub(super) fn compact_frame(
+    block: &[&str],
+    question: usize,
+    trust: TrustSpec,
+    glyph: char,
+) -> Option<String> {
+    let Some((hint, above)) = block.split_last() else {
+        return Some("no block is drawn".to_owned());
+    };
+    if hint.trim() != trust.hint {
+        return Some(format!("the hint row is not \"{}\"", trust.hint));
+    }
+    let odd = |ch: char| ch.is_whitespace() && ch != ' ';
+    if block.iter().any(|row| row.contains(odd)) {
+        return Some("a row holds a blank that is not a space".to_owned());
+    }
+    let spaced_off = |row: &&str| {
+        row.trim()
+            .strip_prefix(glyph)
+            .is_some_and(|rest| rest.len() != rest.trim_start().len() + 1)
+    };
+    if above.iter().any(spaced_off) {
+        return Some("the selection is not followed by one space".to_owned());
+    }
+    let blanks: Vec<usize> = above
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.trim().is_empty())
+        .map(|(at, _)| at)
+        .collect();
+    let measured = matches!(
+        blanks.as_slice(),
+        [first, last] if *first > question && *last + 1 == above.len()
+    );
+    (question != 2 || !measured)
+        .then(|| "the rows are neither the spaced layout nor the compact one".to_owned())
+}
+
+/// A settings block's body, read from either captured layout.
+struct SettingsBody<'a> {
+    /// The access paragraph is the home-folder one.
+    home: bool,
+    /// The permission and hooks warnings, when any is drawn.
+    group: Option<&'a [&'a str]>,
+    /// The settings source row's rows.
+    loads: &'a [&'a str],
+}
+
+/// The body as the spaced layout draws it: a blank row between paragraphs.
+fn spaced_body<'a>(
+    paragraphs: &[&'a [&'a str]],
+    trust: TrustSpec,
+    warnings: TrustWarnings,
+) -> Option<SettingsBody<'a>> {
+    let [intro, access, between @ .., settings] = paragraphs else {
+        return None;
+    };
+    let access = joined(access);
+    let home = trust
+        .home
+        .is_some_and(|home| home.at == 1 && access == home.access);
+    if joined(intro) != *trust.paragraphs.first()? || (access != *trust.paragraphs.get(1)? && !home)
+    {
+        return None;
+    }
+    let (guide, loads) = settings.split_last()?;
+    if guide.trim() != *trust.paragraphs.last()?
+        || !warnings.loads.contains(&joined(loads).as_str())
+    {
+        return None;
+    }
+    let group = match between {
+        [] => None,
+        [group] => Some(*group),
+        _ => return None,
+    };
+    Some(SettingsBody { home, group, loads })
+}
+
+/// The body as the compact layout draws it: the same paragraphs in one run.
+/// The home access text starts with the plain one, so it is tried first. The
+/// source row is the rows that end at the guide row; it opens with the words
+/// no other measured text opens with, so one split at most fits.
+fn compact_body<'a>(
+    rows: &'a [&'a str],
+    trust: TrustSpec,
+    warnings: TrustWarnings,
+) -> Option<SettingsBody<'a>> {
+    let rows = after(rows, trust.paragraphs.first()?)?;
+    let home = trust
+        .home
+        .filter(|home| home.at == 1)
+        .and_then(|home| after(rows, home.access));
+    let rest = match home {
+        Some(rest) => rest,
+        None => after(rows, trust.paragraphs.get(1)?)?,
+    };
+    let (guide, rest) = rest.split_last()?;
+    if guide.trim() != *trust.paragraphs.last()? {
+        return None;
+    }
+    let split =
+        (0..rest.len()).find(|&split| warnings.loads.contains(&joined(&rest[split..]).as_str()))?;
+    let (group, loads) = rest.split_at(split);
+    Some(SettingsBody {
+        home: home.is_some(),
+        group: (!group.is_empty()).then_some(group),
+        loads,
+    })
+}
+
+/// Whether the warning rows of a compact block are drawn as captured: the
+/// permission line, the list, the notice and the hooks warning each on their
+/// own rows, the count in plain digits. [`permission_warnings`] reads the same
+/// rows joined, so it alone cannot see where one starts.
+fn compact_group(rows: &[&str], warnings: TrustWarnings) -> bool {
+    let hooks = |rows: &[&str]| joined(rows) == warnings.hooks;
+    let head = |rows: &[&str]| {
+        let text = joined(rows);
+        let digits = text
+            .strip_prefix(warnings.permissions)
+            .and_then(|rest| rest.split_once(' '))
+            .and_then(|(digits, _)| digits.parse::<u32>().ok());
+        digits.is_some_and(|count| {
+            let suffix = if count == 1 { "" } else { "s" };
+            text == format!(
+                "{}{count} tool permission{suffix} {}",
+                warnings.permissions, warnings.permission_file
+            )
+        })
+    };
+    hooks(rows)
+        || (1..rows.len()).filter(|&at| head(&rows[..at])).any(|at| {
+            (at + 1..rows.len())
+                .filter_map(|list| after(&rows[list..], warnings.permission_notice))
+                .any(|rest| rest.is_empty() || hooks(rest))
+        })
 }
 
 #[allow(
@@ -133,37 +297,23 @@ fn trust_warnings(
         .split(|row| row.trim().is_empty())
         .filter(|rows| !rows.is_empty())
         .collect();
-    let [intro, access, between @ .., settings, options] = paragraphs.as_slice() else {
-        return None;
+    let (options, paragraphs) = paragraphs.split_last()?;
+    let (body, compact) = match paragraphs {
+        [whole] if trust.compact => (compact_body(whole, trust, warnings)?, true),
+        _ => (spaced_body(paragraphs, trust, warnings)?, false),
     };
-    let access = joined(access);
-    let home = trust
-        .home
-        .is_some_and(|home| home.at == 1 && access == home.access);
-    if joined(intro) != *trust.paragraphs.first()? || (access != *trust.paragraphs.get(1)? && !home)
-    {
-        return None;
-    }
+    let home = body.home;
     let selected = trust_choices(options, trust.options, prompt.selected)?;
-
-    let (guide, settings_rows) = settings.split_last()?;
-    if guide.trim() != *trust.paragraphs.last()? {
-        return None;
-    }
-    let settings = joined(settings_rows);
-    if !warnings.loads.contains(&settings.as_str()) {
-        return None;
-    }
+    let settings = joined(body.loads);
 
     let mut report = Vec::new();
-    let warned = match between {
-        [] => Warned {
+    let warned = match body.group {
+        None => Warned {
             plain: true,
             permissions: false,
             hooks: false,
         },
-        [group] => permission_warnings(&joined(group), warnings, &mut report)?,
-        _ => return None,
+        Some(group) => permission_warnings(&joined(group), warnings, &mut report)?,
     };
     // The answer is matched on the RAW joined rows, never on the report text
     // above: every paragraph but the permission list is a measured constant
@@ -172,13 +322,23 @@ fn trust_warnings(
         .options
         .iter()
         .position(|option| *option == trust.yes)?;
+    // No capture shows a compact block whose folder wraps.
+    let wraps = if compact { &[] } else { warnings.wraps };
+    let layout = || {
+        if window.len() - start > prompt.window {
+            return Some("the compact block is taller than the measured ones".to_owned());
+        }
+        if !body
+            .group
+            .is_none_or(|group| compact_group(group, warnings))
+        {
+            return Some("the warnings do not start on their own rows".to_owned());
+        }
+        compact_frame(&window[title..], question - title, trust, prompt.selected)
+    };
     let (sighting, differs) = match (
-        drawn_folder(
-            folder_run,
-            window[start].trim_end().chars().count(),
-            warnings.wraps,
-        ),
-        refusal(warned, home, warnings, &settings),
+        drawn_folder(folder_run, window[start].trim_end().chars().count(), wraps),
+        refusal(warned, home, warnings, &settings).or_else(|| compact.then(layout).flatten()),
     ) {
         (Some(folder), None) => (
             Some(TrustSighting {
@@ -189,10 +349,11 @@ fn trust_warnings(
                 } else {
                     TrustVariant::Settings
                 },
-                block: between
-                    .iter()
-                    .chain([&settings_rows])
-                    .map(|rows| joined(rows))
+                block: body
+                    .group
+                    .into_iter()
+                    .chain([body.loads])
+                    .map(joined)
                     .collect::<Vec<_>>()
                     .join("\n"),
             }),
@@ -222,20 +383,91 @@ pub(super) fn differs(measured: &str, why: &str) -> String {
     format!("dialog differs from the measured one ({measured}): {why}")
 }
 
-/// The first paragraph where `drawn` and `want` part, in words.
-pub(super) fn first_difference(drawn: &[String], want: &[String]) -> String {
+/// The characters [`quotes`] keeps on each side of the first difference. Two
+/// windows and the words around them stay inside [`NOTICE_CELLS`], so the clip
+/// in [`differs`] cuts neither.
+const QUOTE_SIDE: usize = 26;
+
+/// The cells a reason needs beside its two quotes: its own words and, once in
+/// each quote, an escaped character.
+const QUOTE_WORDS: usize = 48;
+
+/// `drawn` and `want`, whole when both fit the notice, else each cut to a
+/// window around their first differing character, `…` marking every cut. Two
+/// long texts that part late would otherwise quote the same head twice. Only
+/// printable ASCII is quoted: that one character is escaped, so a look-alike
+/// or an invisible one shows, and any other is a `?`, so no hostile neighbour
+/// reaches a terminal.
+fn quotes(drawn: &str, want: &str) -> (String, String) {
+    let at = common(drawn, want);
+    let whole = drawn.chars().count() + want.chars().count() + QUOTE_WORDS <= NOTICE_CELLS;
+    let side = if whole { NOTICE_CELLS } else { QUOTE_SIDE };
+    let window = |text: &str| {
+        let count = text.chars().count();
+        let from = at.saturating_sub(side);
+        let to = count.min(at + side);
+        let mut shown = String::new();
+        if from > 0 {
+            shown.push('…');
+        }
+        for (place, ch) in text.chars().enumerate().take(to).skip(from) {
+            if ch == ' ' || ch.is_ascii_graphic() {
+                shown.push(ch);
+            } else if place == at {
+                shown.extend(ch.escape_unicode());
+            } else {
+                shown.push('?');
+            }
+        }
+        if to < count {
+            shown.push('…');
+        }
+        shown
+    };
+    (window(drawn), window(want))
+}
+
+/// How many leading characters `one` and `other` share.
+fn common(one: &str, other: &str) -> usize {
+    one.chars()
+        .zip(other.chars())
+        .take_while(|(one, other)| one == other)
+        .count()
+}
+
+/// Why the compact run `drawn` is none of `variants`: the first difference
+/// from the one it follows furthest, or, when its words are a variant's, that
+/// the paragraphs do not start on their own rows.
+pub(super) fn compact_difference(drawn: &str, variants: &[&[String]]) -> String {
+    let mut closest = String::new();
+    for variant in variants.iter().map(|paragraphs| paragraphs.join(" ")) {
+        if closest.is_empty() || common(drawn, &variant) > common(drawn, &closest) {
+            closest = variant;
+        }
+    }
+    if drawn == closest {
+        return "the paragraphs do not start on their own rows".to_owned();
+    }
+    first_difference(&[drawn.to_owned()], &[closest], true)
+}
+
+/// The first paragraph where `drawn` and `want` part, in words. `windowed`
+/// quotes around the first differing character, else each text's head.
+pub(super) fn first_difference(drawn: &[String], want: &[String], windowed: bool) -> String {
     let quote = |text: &str| crate::event_text::clip_head(text, 100);
     let at = drawn
         .iter()
         .zip(want)
         .position(|(drawn, want)| drawn != want);
     match (at, drawn.len().cmp(&want.len())) {
-        (Some(at), _) => format!(
-            "paragraph {} reads \"{}\", not \"{}\"",
-            at + 1,
-            quote(&drawn[at]),
-            quote(&want[at])
-        ),
+        (Some(at), _) => {
+            let (drawn, want) = if windowed {
+                quotes(&drawn[at], &want[at])
+            } else {
+                (quote(&drawn[at]), quote(&want[at]))
+            };
+            format!("paragraph {} reads \"{drawn}\", not \"{want}\"", at + 1)
+        }
         (None, std::cmp::Ordering::Greater) => {
             format!("unmeasured paragraph \"{}\"", quote(&drawn[want.len()]))
         }

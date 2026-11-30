@@ -581,16 +581,7 @@ fn trust_block(
         .filter(|run| !run.is_empty())
         .collect();
     let (options, paragraphs) = runs.split_last().ok_or("no option rows")?;
-    let paragraphs: Vec<String> = paragraphs
-        .iter()
-        .map(|run| {
-            run.iter()
-                .map(|row| row.trim())
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .collect();
-    let variant = trust_variant(&paragraphs, spec)?;
+    let variant = trust_variant(paragraphs, spec)?;
     let drawn: Vec<(bool, &str)> = options
         .iter()
         .map(|row| match row.trim().strip_prefix(glyph) {
@@ -609,6 +600,16 @@ fn trust_block(
             "the options are not exactly \"{}\" with one selected",
             spec.options.join("\" and \"")
         ));
+    }
+    if spec.compact && paragraphs.len() == 1 {
+        let heading = window[..question]
+            .iter()
+            .rposition(|row| row.trim() == spec.heading)
+            .ok_or("no heading row above the question")?;
+        let block = &window[heading..=hint];
+        if let Some(why) = startup::compact_frame(block, question - heading, spec, glyph) {
+            return Err(why);
+        }
     }
     let at = drawn
         .iter()
@@ -631,19 +632,25 @@ fn trust_block(
     })
 }
 
-/// Which measured variant the joined `drawn` paragraphs are, or the first
-/// paragraph that differs from the closest one.
-fn trust_variant(drawn: &[String], spec: crate::tool::TrustSpec) -> Result<TrustVariant, String> {
+/// Which measured variant the drawn runs are, or the first paragraph that
+/// differs from the closest one. A run is one paragraph, or, in the compact
+/// layout of a tool that draws one, every paragraph of the body.
+fn trust_variant(runs: &[&[&str]], spec: crate::tool::TrustSpec) -> Result<TrustVariant, String> {
     let plain: Vec<String> = spec.paragraphs.iter().map(|&row| row.to_owned()).collect();
+    if let ([rows], true) = (runs, spec.compact) {
+        return compact_variant(rows, &plain, spec);
+    }
+    let drawn: Vec<String> = runs.iter().map(|run| startup::joined(run)).collect();
+    let drawn = drawn.as_slice();
     if drawn == plain.as_slice() {
         return Ok(TrustVariant::Plain);
     }
     let Some(home) = spec.home else {
-        return Err(startup::first_difference(drawn, &plain));
+        return Err(startup::first_difference(drawn, &plain, spec.compact));
     };
     let mut bare = plain.clone();
     let Some(access) = bare.get_mut(home.at) else {
-        return Err(startup::first_difference(drawn, &plain));
+        return Err(startup::first_difference(drawn, &plain, spec.compact));
     };
     home.access.clone_into(access);
     if drawn == bare.as_slice() {
@@ -667,7 +674,42 @@ fn trust_variant(drawn: &[String], spec: crate::tool::TrustSpec) -> Result<Trust
     } else {
         &bare
     };
-    Err(startup::first_difference(drawn, closest))
+    Err(startup::first_difference(drawn, closest, spec.compact))
+}
+
+/// [`trust_variant`] for a body drawn as one run. The settings reader owns
+/// every answerable settings block here too, so those rows are named.
+fn compact_variant(
+    rows: &[&str],
+    plain: &[String],
+    spec: crate::tool::TrustSpec,
+) -> Result<TrustVariant, String> {
+    if startup::compact_is(rows, plain) {
+        return Ok(TrustVariant::Plain);
+    }
+    let drawn = startup::joined(rows);
+    let Some(home) = spec.home else {
+        return Err(startup::compact_difference(&drawn, &[plain]));
+    };
+    let mut bare = plain.to_vec();
+    let Some(access) = bare.get_mut(home.at) else {
+        return Err(startup::compact_difference(&drawn, &[plain]));
+    };
+    home.access.clone_into(access);
+    if startup::compact_is(rows, &bare) {
+        return Ok(TrustVariant::Home);
+    }
+    let mut settings = bare.clone();
+    if let Some(last) = settings.pop() {
+        settings.extend([home.hooks.to_owned(), home.loads.to_owned(), last]);
+    }
+    if startup::compact_is(rows, &settings) {
+        return Err("the home settings rows are not in their measured layout".to_owned());
+    }
+    Err(startup::compact_difference(
+        &drawn,
+        &[plain, &bare, &settings],
+    ))
 }
 
 /// Whether `row` is the prompt's question row.
@@ -8832,7 +8874,7 @@ tail line
         assert_ne!(longer, hooks, "setup: the hooks row changed");
         let why = reason("longer", &longer);
         assert!(
-            why.contains("not \"⚠ This folder configures hooks t"),
+            why.contains("not \"…der configures hooks that can run commands without a…\""),
             "against the hooks shape: {why}"
         );
         let same = home.replace(" Security guide", " Security guides");

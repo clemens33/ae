@@ -165,7 +165,12 @@ ae end -f <name>                                    # nuclear option
   `human-prompt` summary says why (`auto_trust did not answer: <why>`). A dialog that differs from
   the measured one reads `folder trust: dialog differs from the measured one (claude <version>):
   <reason>; attach to answer it in the pane`: the vendor changed its text, or the dialog loads more than
-  `.claude/settings.json` (an `.mcp.json` row), so answer it yourself. Claude's home-folder dialog
+  `.claude/settings.json` (an `.mcp.json` row), so answer it yourself. For a claude block,
+  `paragraph N reads "…", not "…"` quotes both texts around their first differing character, with that
+  character as `\u{…}` when it is not plain ASCII. Claude 2.1.332 draws this block without its
+  blank rows when the spaced block does not fit the pane's height, for example 39×23 with hooks. ae answers
+  that compact form too, only whole: one folder row, every paragraph on its own rows, at most 25 rows from
+  the rule to the hint. Below 34 columns the hint wraps, so ae only names it. Claude's home-folder dialog
   ("This is your home folder, so Yes lasts for this session only.") and its settings warnings are
   answered like any measured block. Claude asks again at every start in `HOME`, so every new seat
   there is answered again; on another config home that answer loads `~/.claude/settings.json`

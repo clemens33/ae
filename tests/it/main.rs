@@ -257,6 +257,7 @@ mod tmuxlock_more;
 mod tmuxlock_spec;
 mod toolversion_spec;
 mod transport;
+mod trustcompact_frames;
 #[allow(
     clippy::doc_markdown,
     clippy::expect_used,
