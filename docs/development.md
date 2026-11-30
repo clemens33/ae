@@ -700,15 +700,38 @@ run only. A lane row names its caller where the caller can carry a label: `test-
 `subset`) and `test-affected` (kind `whole` or `subset`). `rust-test`, `guards` and `_pre-test` keep
 their pinned texts, so their rows say `test` with kind `whole` or `filtered`.
 
-No hostname, user or home path enters a row. `host_class` is derived as `<os>-<arch>-<cores>c`, for
-example `linux-x64-12c`, and a valid one-line `.local/timings.host` (`^[a-z][a-z0-9-]{0,23}$`)
-overrides it. Past 4 MiB the file moves whole to `.local/timings.old.tsv` and a fresh one starts. The
-row is a report and never a failure: a symlinked or unwritable target is one `note: timings row not
-written:` line, and the recipe keeps its status and its signal. `AE_TIMINGS=off` writes nothing and
-says nothing; the gate tests that run a recipe in the real checkout set it, so a test run leaves the
-real file alone. Named gap: `rust-fmt-check`, `lint` and `format-check` end in `exec`, which an
-`EXIT` trap does not survive, so they and `check` write no row. `tests/it/gate/timings_spec.rs` pins
-the row, the rotation, the concurrent appends and the instrumented set.
+The derived row holds no hostname, user or home path. `host_class` is derived as
+`<os>-<arch>-<cores>c`, for example `linux-x64-12c`, and a valid one-line `.local/timings.host`
+(`^[a-z][a-z0-9-]{0,23}$`) overrides it. The override is written into every row as it is, so choose a
+class word that names no host or person, such as `build-a`.
+
+A status 0 is a green row only after the recipe's last command. A signal outside a `nest` step ends
+the shell with the previous command's 0, so each instrumented recipe and the `test` arm end with
+`timings_done`. A 0 without it writes no row: a run that a signal ended there is missing from the file,
+which is the named gap for such aborts. Any other status is written as it is. The lane writes from its
+cleanup on every exit path, with the status that path exits with, so a green test run whose cleanup
+fails has a row with exit 1.
+
+The row is a report and never a failure. A symlinked or unwritable target is one `note: timings row not
+written:` line, and the recipe keeps its status and its signal. The file I/O runs in a subshell that
+ignores SIGXFSZ and SIGPIPE, so a file-size limit or a closed stderr fails only the row. Appends take no
+lock. Past 4 MiB one writer rotates: it wins the nonblocking exclusive create of `.local/timings.rotate`
+(`set -C`, because uutils `mkdir` 0.10.0 on Ubuntu 26.04 was seen to report success to two racing
+callers), checks the size again and moves the file whole to `.local/timings.old.tsv`. A losing writer
+only appends, and anything already at that path, such as a FIFO, loses. A writer killed while it
+holds the election leaves that file, and rotation stops until a human runs `rm .local/timings.rotate`;
+past 10 minutes each over-cap write prints one note about it. An append between a rotation and the new
+header creates the file without its header. Every row names its schema, so a reader accepts a
+header-less file. The writes are best effort on a full disk, and after an ENOSPC short write without LF
+the slice 2 reader resyncs at the next `ae-timings/1` + tab prefix, even mid-line, and keeps a record
+only when it matches the row grammar.
+
+`AE_TIMINGS=off` writes nothing and says nothing; the gate tests that run a recipe in the real checkout
+set it, so a test run leaves the real file alone. Named gap: `rust-fmt-check`, `lint` and `format-check`
+end in `exec`, which an `EXIT` trap does not survive, so they and `check` write no row.
+`tests/it/gate/timings_spec.rs` pins the row, the rotation, the concurrent appends and the instrumented
+set. `tests/it/gate/timings_regress.rs` pins the signal abort, the failing cleanup, the rotation race
+and the file-size limit.
 
 ### The gate receipt
 

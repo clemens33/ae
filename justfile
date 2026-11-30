@@ -4143,29 +4143,63 @@ LEDGER := '''
 # `<os>-<arch>-<cores>c`; a valid one-line `.local/timings.host` overrides it. AE_TIMINGS=off
 # (set by the gate tests that run a recipe in the real checkout) writes nothing and says nothing.
 #
+# A 0 IS GREEN ONLY AFTER `timings_done`. A signal outside a `nest` step ends the shell through its
+# EXIT trap with the previous command's status, often 0, so a 0 alone does not prove the run ended.
+# Each instrumented recipe and the `test` arm call `timings_done` last; it records completion and
+# returns the status it found, so the recipe's own status stays. The EXIT trap (`timings_exit`) and
+# the lane's `cleanup` (`timings_settle`) drop a 0 that came before the marker: that run writes no
+# row and says nothing. Any other status is written as it is. The lane writes from its cleanup on
+# each exit path, with the status that path exits with.
+#
 # THE ROW IS A REPORT AND NEVER A FAILURE: every problem is at most one `note: timings row not
-# written: <why>` line and a return of 0. Both public functions run their body as `|| true`, so
-# `set -e` never fires inside it, and every variable has a default under `set -u`. The EXIT trap
-# calls no `exit`, so bash keeps the recipe's status, and a signal still ends the shell as that
-# signal. No write follows a symlink. The row is built first and appended by one `printf` (no
-# lock; a row stays under 512 bytes). Past TIMINGS_MAX_BYTES the file moves whole to
-# `.local/timings.old.tsv` first. The header is written once and always first: a mktemp file
-# (mode 0600) holding it is hard-linked into place, and the link fails when the file exists.
-# Bash 3.2 safe: no arrays, no mapfile; arithmetic only on validated digits.
+# written: <why>` line and a return of 0. `set -e` never fires inside the helper, and every variable
+# has a default under `set -u`. The EXIT trap calls no `exit`, so bash keeps the recipe's status, and
+# a signal still ends the shell as that signal: the helper installs no signal trap. The file I/O runs
+# in a subshell that ignores SIGXFSZ and SIGPIPE, so a file-size limit or a closed stderr fails only
+# the row, never the recipe shell. No write follows a symlink. The row is built first and appended by
+# one `printf` (no append lock; a row stays under 512 bytes). Past TIMINGS_MAX_BYTES one writer
+# rotates the file: the winner of a nonblocking election, the exclusive create of
+# `.local/timings.rotate` (`set -C`; uutils `mkdir` 0.10.0 gave two racers success), checks the size
+# again and moves the file whole to `.local/timings.old.tsv`; a loser only appends. A stale election
+# (a writer killed while it held it) stops rotation until a human removes that file; past 10 minutes
+# each over-cap write says so. The header is written once: a mktemp file (mode 0600) holding it is
+# hard-linked into place, and the link fails when the file exists. An append between a rotation
+# and that link creates the file without its header; every row names its schema, so readers accept
+# that. Bash 3.2 safe: no arrays, no mapfile; arithmetic only on validated digits.
 TIMINGS := '''
     TIMINGS_MAX_BYTES=4194304
     timings_header=$'# ae-timings/1\tschema\tutc\trecipe\tstep\tseconds\texit\tcommit\ttree\tos\tarch\thost_class\tcpu\tcores\tmem_gib\tjobs\ttarget\tkind\ttests'
     timings_active=0
+    timings_completed=0
     timings_why=""
     timings_jobs=""
     timings_junit=""
     timings_note() { echo "note: timings row not written: $1" >&2; }
     timings_begin() { timings_facts "$@" || true; return 0; }
-    timings_trap() { trap 'timings_write $?' EXIT; }
-    timings_write() { timings_append "$@" || true; return 0; }
+    timings_trap() { trap 'timings_exit $?' EXIT; }
+    timings_done() {
+        local status=$?
+        timings_completed=1
+        return "$status"
+    }
+    timings_settle() {
+        if [[ "${1:-}" == 0 && "${timings_completed:-0}" != 1 ]]; then timings_active=0; fi
+        return 0
+    }
+    timings_exit() {
+        timings_settle "${1:-}"
+        timings_write "${1:-}"
+    }
+    timings_write() {
+        [[ "${timings_active:-0}" == 1 ]] || return 0
+        timings_active=0
+        (trap '' XFSZ PIPE; timings_append "$@") || true
+        return 0
+    }
     timings_facts() {
         local raw common os arch norm cores class cpu mem t=$'\t'
         timings_active=0
+        timings_completed=0
         [[ "${AE_TIMINGS:-}" != off ]] || return 0
         timings_active=1
         timings_why=""
@@ -4230,10 +4264,15 @@ TIMINGS := '''
         [[ -n "$cpu" ]] || cpu=unknown
         timings_static="$timings_commit$t$timings_tree$t$os$t$arch$t$class$t$cpu$t$cores$t$mem"
     }
+    timings_over_cap() {
+        local size
+        [[ -f "$1" && ! -L "$1" ]] || return 1
+        size="$({ wc -c <"$1"; } 2>/dev/null || true)"
+        size="${size//[!0-9]/}"
+        [[ "$size" =~ ^[0-9]{1,15}$ ]] && ((10#$size > TIMINGS_MAX_BYTES))
+    }
     timings_append() {
-        local status="${1:-}" secs cjobs tests dir file old tmp size row t=$'\t'
-        [[ "${timings_active:-0}" == 1 ]] || return 0
-        timings_active=0
+        local status="${1:-}" secs cjobs tests dir file old lock why tmp row t=$'\t'
         if [[ -n "${timings_why:-}" ]]; then
             timings_note "$timings_why"
             return 0
@@ -4265,18 +4304,29 @@ TIMINGS := '''
             timings_note "$file is a symlink or not a regular file"
             return 0
         fi
-        if [[ -f "$file" ]]; then
-            size="$({ wc -c <"$file"; } 2>/dev/null || true)"
-            size="${size//[!0-9]/}"
-            if [[ "$size" =~ ^[0-9]{1,15}$ ]] && ((10#$size > TIMINGS_MAX_BYTES)); then
-                if [[ -L "$old" ]] || { [[ -e "$old" ]] && [[ ! -f "$old" ]]; }; then
-                    timings_note "$old is a symlink or not a regular file"
+        if timings_over_cap "$file"; then
+            # One rotation per cap: only the election winner moves the file, and only when the file
+            # is still over the cap after it won. A loser appends and never waits. The election is an
+            # exclusive create, never a `mkdir`: uutils `mkdir` 0.10.0 (Ubuntu 26.04) was seen to report
+            # success to two racing callers. Anything already at the path loses: noclobber would open a
+            # FIFO and block, and would write through a symlink to a device.
+            lock="$dir/timings.rotate"
+            if [[ ! -e "$lock" && ! -L "$lock" ]] && (set -C; : >"$lock") 2>/dev/null; then
+                why=""
+                if timings_over_cap "$file"; then
+                    if [[ -L "$old" ]] || { [[ -e "$old" ]] && [[ ! -f "$old" ]]; }; then
+                        why="$old is a symlink or not a regular file"
+                    elif ! mv -f "$file" "$old" 2>/dev/null; then
+                        why="$file could not be moved to $old"
+                    fi
+                fi
+                rm -f "$lock" 2>/dev/null || true
+                if [[ -n "$why" ]]; then
+                    timings_note "$why"
                     return 0
                 fi
-                if ! mv -f "$file" "$old" 2>/dev/null; then
-                    timings_note "$file could not be moved to $old"
-                    return 0
-                fi
+            elif [[ -n "$(find "$lock" -maxdepth 0 -mmin +10 2>/dev/null || true)" ]]; then
+                echo "note: timings file not rotated: $lock is older than 10 minutes; remove it with rm when no recipe runs" >&2
             fi
         fi
         if [[ ! -e "$file" ]]; then
@@ -5436,6 +5486,7 @@ rust-lint: _build-host
     size_say rust-lint
     detached nice -n 10 cargo clippy --locked --all-targets --all-features -- -D warnings
     nest taplo lint
+    timings_done
 
 # Sized by the one helper, then capped at four jobs (a small crate set). Cargo runs `detached`,
 # as in rust-lint (#342).
@@ -5455,6 +5506,7 @@ rust-fuzz-check: _build-host
     plain "$jobs" && [ "$jobs" -le 4 ] || jobs=4
     timings_jobs="$jobs"
     detached nice -n 10 cargo check --locked --manifest-path fuzz/Cargo.toml --bins --target-dir "${CARGO_TARGET_DIR:-$PWD/target}" --jobs "$jobs"
+    timings_done
 
 # nextest does NOT run doctests. Doctests are KEPT — they are the executable half
 # of the public docs — so they get their own invocation. Dropping that second
@@ -5803,7 +5855,6 @@ _tmux-isolated lane *args: _build-host
     test_tmux_tmp="$(mktemp -d "$base/ae-rust-test.$$.XXXXXX")"
     cleanup() {
         local status=$? tries=30 live=30 leaked=0
-        timings_write "$status" || true
         bound_tool=""
         [[ -z "${watcher:-}" ]] || kill "$watcher" 2>/dev/null || true
         # Explicit socket, never a short -L: outside this directory that name is the live fleet server.
@@ -5822,15 +5873,19 @@ _tmux-isolated lane *args: _build-host
         until reap_registry "$test_tmux_tmp"; do
             if ((--tries == 0)); then
                 echo "error: kept $test_tmux_tmp: a registered scratch root or its tmux server outlived the lane" >&2
+                timings_write $((status ? status : 1)) || true
                 exit $((status ? status : 1))
             fi
             sleep 1
         done
         if ((leaked)); then
             echo "error: kept $test_tmux_tmp: the lane's own tmux server outlived its cleanup" >&2
+            timings_write $((status ? status : 1)) || true
             exit $((status ? status : 1))
         fi
         keep_or_remove "$test_tmux_tmp"
+        timings_settle "$status" || true
+        timings_write "$status" || true
     }
     trap cleanup EXIT
     # Cargo runs in a session of its own with no controlling terminal, so no
@@ -5916,7 +5971,7 @@ _tmux-isolated lane *args: _build-host
         test)
             # The timings row (`TIMINGS`) starts here. Its kind comes from the lane's own
             # arguments, and a caller label (AE_TIMINGS_KIND) may name it; neither label changes
-            # which commands run.
+            # which commands run. `timings_done` after the last test command marks a green run.
             timings_kind=whole
             [[ $# -eq 0 ]] || timings_kind=filtered
             case "${AE_TIMINGS_KIND:-}" in whole | subset | filtered) timings_kind="$AE_TIMINGS_KIND" ;; esac
@@ -5936,6 +5991,7 @@ _tmux-isolated lane *args: _build-host
                 detached nice -n 10 cargo test --doc --locked --all-features -- --test-threads "$NEXTEST_TEST_THREADS"
                 ledger_report "$junit" "$NEXTEST_TEST_THREADS" || echo "note: gate ledger skipped" >&2
             fi
+            timings_done
             ;;
         cov) detached nice -n 10 cargo llvm-cov nextest --locked --all-features ;;
         mutants)
@@ -6332,6 +6388,7 @@ rust-deny:
     timings_begin rust-deny
     timings_trap
     detached cargo deny --locked check
+    timings_done
 
 # Supply-chain PROVENANCE: has a human reviewed each dependency's code? cargo-vet
 # arrived with the first runtime dependency (P4.3), orthogonal to cargo-deny (do
