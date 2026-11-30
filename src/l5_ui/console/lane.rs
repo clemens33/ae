@@ -13,11 +13,13 @@ use std::collections::BTreeMap;
 use crate::board::{self, Role};
 use crate::config::RelayReplies;
 use crate::events::{Event, RoutingMember};
+use crate::session::chatasks::admission;
+pub use crate::session::chatasks::open_asks;
 use crate::watchdog::{self, HUMAN_BRIDGE_ACTORS, WATCHDOG_ACTOR};
 use crate::{reply, reseat, send, tracked};
 
 /// The asker's withdrawal of its own request.
-pub(super) const CANCEL: &str = "cancel";
+pub(super) const CANCEL: &str = crate::session::CANCEL;
 
 /// One seat of the session's lead pair.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -785,35 +787,6 @@ pub fn may_close(events: &[Event], id: &str) -> Result<(), String> {
     open.unwrap_or_else(|| Err("no chat ask with that id in this journal".to_owned()))
 }
 
-/// The ids of the console's asks still open in `session`'s journal, oldest
-/// first. One forward pass: an ask with an id opens, and only three records close it —
-/// an ADMITTED reply, the console's own cancel, and a retire
-/// [`crate::session::retired`] judges. A stale, unproven or spawned reply is
-/// not the answer, so its ask stays open.
-#[must_use]
-pub fn open_asks<'a>(events: &'a [Event], session: &str) -> Vec<&'a str> {
-    let mut open: Vec<&Event> = Vec::new();
-    for event in events {
-        let key = event.reference.as_deref().filter(|key| !key.is_empty());
-        let console = event.actor == tracked::CONSOLE_SINK;
-        let answer =
-            event.action == reply::ACTION && event.target.as_deref() == Some(tracked::CONSOLE_SINK);
-        if event.action == "retire" {
-            let key = crate::events::SessionKey::named(session);
-            open.retain(|ask| !crate::session::retired(ask, event, key));
-        } else if console && event.action == tracked::Kind::Ask.action() && key.is_some() {
-            open.retain(|ask| ask.reference.as_deref() != key);
-            open.push(event);
-        } else if (console && event.action == CANCEL) || answer {
-            let closes = |ask: &Event| !answer || admission(ask, event).is_ok();
-            open.retain(|ask| ask.reference.as_deref() != key || !closes(ask));
-        }
-    }
-    open.iter()
-        .filter_map(|ask| ask.reference.as_deref())
-        .collect()
-}
-
 /// Whether `event` is `seat`'s own `say` as `say` writes it: a `chat` row whose
 /// actor is the seat's name, whose `actor_slot` is the seat's slot, and which
 /// carries no `actor_session` and no `actor_session_id` (`chat_line`, the one
@@ -906,59 +879,6 @@ fn journal_items(
         ));
     }
     (items, other_say, echoes)
-}
-
-/// Whether `reply` comes from the complete identity `ask` reached: no spawned
-/// seat, no identity gap, and both five-tuples whole and equal. The error names
-/// the first field that fails — `unproven` when a side lacks it or stamps it
-/// empty, `stale` when the sides differ.
-fn admission(ask: &Event, reply: &Event) -> Result<(), String> {
-    let spawned = |slot: &RoutingMember| {
-        slot.value()
-            .is_some_and(|slot| slot.starts_with("spawned."))
-    };
-    if spawned(&ask.target_slot) || spawned(&reply.actor_slot) {
-        return Err("spawned seat".to_owned());
-    }
-    if let Some(gap) = &reply.identity_gap {
-        return Err(format!("unproven identity ({gap})"));
-    }
-    let fields = [
-        ("slot", ask.target_slot.value(), reply.actor_slot.value()),
-        (
-            "session",
-            ask.target_session.value(),
-            reply.actor_session.value(),
-        ),
-        (
-            "server",
-            ask.target_server.as_deref(),
-            reply.caller_server.as_deref(),
-        ),
-        (
-            "pane",
-            ask.target_pane.as_deref(),
-            reply.caller_pane.as_deref(),
-        ),
-        (
-            "session uuid",
-            ask.target_session_uuid.as_deref(),
-            reply.caller_session_uuid.as_deref(),
-        ),
-    ];
-    // An empty stamp proves nothing, so two of them never compare equal.
-    for (field, asked, answered) in fields {
-        let (asked, answered) = (
-            asked.filter(|v| !v.is_empty()),
-            answered.filter(|v| !v.is_empty()),
-        );
-        match (asked, answered) {
-            (Some(asked), Some(answered)) if asked == answered => {}
-            (Some(_), Some(_)) => return Err(format!("stale {field}")),
-            _ => return Err(format!("unproven {field}")),
-        }
-    }
-    Ok(())
 }
 
 /// The declaration `seat` still stands on: its CURRENT `waiting-user`, as the

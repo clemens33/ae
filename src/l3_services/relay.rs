@@ -1121,6 +1121,21 @@ pub struct Claim {
     pub outcome: Option<&'static str>,
 }
 
+/// Why a journal of `records` parsed records that names relay `id` in `claims`
+/// claims, not one, holds no claim of it. The trim is named only when the
+/// journal is long enough for one to have run; nothing else is guessed.
+fn unclaimed(id: &str, claims: usize, records: usize) -> String {
+    let head = format!("relay {id} is not claimed exactly once here");
+    let keep = crate::store::EVENTS_KEEP;
+    match claims {
+        0 if records >= keep => format!(
+            "{head}: no relay-attempt record names it; a resume trim keeps only the newest {keep} records and most likely removed an older claim"
+        ),
+        0 => format!("{head}: no relay-attempt record names it"),
+        claims => format!("{head}: {claims} relay-attempt records name it"),
+    }
+}
+
 /// Relay `id` as the journal of the orchestrator whose `session_id` is
 /// `origin` claims it: one `relay-attempt` of that origin, at most one
 /// `relay-result` with a known outcome. A ref-less `relay` refusal never
@@ -1135,10 +1150,13 @@ pub fn claimed(events: &[Event], id: &str, origin: &str) -> Result<Claim, String
             move |event: &&Event| event.action == action && event.reference.as_deref() == Some(id);
         events.iter().filter(of)
     };
-    let mut attempts = of_id(ATTEMPT);
-    let (Some(attempt), None) = (attempts.next().filter(|_| !id.is_empty()), attempts.next())
-    else {
-        return Err(format!("relay {id} is not claimed exactly once here"));
+    let mut attempts = of_id(ATTEMPT).filter(|_| !id.is_empty());
+    let attempt = match (attempts.next(), attempts.count()) {
+        (Some(attempt), 0) => attempt,
+        (found, more) => {
+            let count = more + usize::from(found.is_some());
+            return Err(unclaimed(id, count, events.len()));
+        }
     };
     if origin.is_empty() || attempt.actor_session_id.value() != Some(origin) {
         return Err(format!("relay {id} was claimed by another orchestrator"));

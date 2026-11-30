@@ -115,4 +115,34 @@ fuzz_target!(|data: &[u8]| {
             assert_eq!(awake, 0);
         }
     }
+    // The resume trim's hold: whatever the bytes, the cap bounds it, it never
+    // marks a line another rule keeps, and what it publishes holds again.
+    let rows: Vec<&str> = text.lines().collect();
+    let (old, new) = rows.split_at((bits >> 3) % (rows.len() + 1));
+    let cap = (bits >> 9) % 5;
+    let already: Vec<bool> = (0..old.len())
+        .map(|at| bits % 2 == 0 && (bits >> (at % 16)) % 7 == 0)
+        .collect();
+    let session = ae::events::SessionKey::new(slot, launch);
+    let held = ae::session::trimhold::hold(old, new, &already, session, cap);
+    assert_eq!(held.marks.len(), old.len());
+    assert_eq!(held.marks.iter().filter(|mark| **mark).count(), held.kept);
+    assert!(held.kept <= cap);
+    assert!(
+        !held
+            .marks
+            .iter()
+            .zip(&already)
+            .any(|(mark, kept)| *mark && *kept)
+    );
+    let kept: Vec<&str> = old
+        .iter()
+        .zip(&held.marks)
+        .filter(|(_, mark)| **mark)
+        .map(|(line, _)| *line)
+        .collect();
+    if !already.contains(&true) {
+        let again = ae::session::trimhold::hold(&kept, new, &[], session, cap);
+        assert_eq!((again.kept, again.cut), (kept.len(), 0));
+    }
 });

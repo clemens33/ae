@@ -9,6 +9,7 @@
 //! An event carrying a routing key whose session is stale — after a rename —
 //! stays unassociated rather than being matched by display name.
 
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -23,6 +24,9 @@ use crate::time::Timestamp;
 use crate::watchdog::{
     DEFAULT_IDLE_NUDGE_SECS, waiting_agent_escalated_at, waiting_agent_escalated_for,
 };
+
+pub mod chatasks;
+pub mod trimhold;
 
 /// The `unanswered` threshold when nothing tunes it.
 pub const DEFAULT_UNANSWERED_SECS: i64 = 1800;
@@ -1634,6 +1638,9 @@ fn pending_requests(events: &[Event], session: SessionKey<'_>) -> Vec<PendingReq
 /// the request stays open until its reply.
 pub const ACCEPT: &str = "accept";
 
+/// The action a request's asker records to withdraw it.
+pub const CANCEL: &str = "cancel";
+
 /// When `request`'s target first accepted it: the first `accept` carrying its
 /// id that APPEARS AFTER this opening in the journal — append order, never a
 /// stamp, so a newer opening of the same id is a new acceptance episode — and
@@ -1698,37 +1705,49 @@ fn request_pass<'a>(
     // retire rides the same pass for the same reason, and for one more: the
     // pass only ever REMOVES, so a name or a `spawned.<n>` slot handed to a
     // replacement cannot reopen a request the retire already closed.
-    let mut open: Vec<&Event> = Vec::new();
+    // At most one request is open per id, so the open set is keyed by position
+    // and found by id: a large backlog costs no scan per reply.
+    let mut open: BTreeMap<usize, &'a Event> = BTreeMap::new();
+    let mut of_id: HashMap<&str, usize> = HashMap::new();
     for (at, event) in events.iter().enumerate() {
-        let mut close = |open: &mut Vec<&'a Event>, ends: &dyn Fn(&Event) -> bool| {
-            open.retain(|request| {
-                let ended = ends(request);
+        // Before the `ref` gate: a retire's `ref` is the retired seat's harness
+        // session id, which is not a request id, so the gate would skip it.
+        if event.action == "retire" {
+            open.retain(|_, request| {
+                let ended = retired(request, event, session);
                 if ended {
                     closed(at, request);
                 }
                 !ended
             });
-        };
-        // Before the `ref` gate: a retire's `ref` is the retired seat's harness
-        // session id, which is not a request id, so the gate would skip it.
-        if event.action == "retire" {
-            close(&mut open, &|request| retired(request, event, session));
             continue;
         }
         let RefMeaning::RequestId(id) = event.ref_meaning() else {
             continue;
         };
-        match event.action.as_str() {
+        let ends: fn(&Event, &Event, &str) -> bool = match event.action.as_str() {
             "ask" | "review" => {
-                open.retain(|existing| existing.reference.as_deref() != Some(id));
-                open.push(event);
+                if let Some(older) = of_id.insert(id, at) {
+                    open.remove(&older);
+                }
+                open.insert(at, event);
+                continue;
             }
-            "reply" => close(&mut open, &|request| closes(request, event, id)),
-            "cancel" => close(&mut open, &|request| withdrawn(request, event, id)),
-            _ => {}
+            "reply" => closes,
+            "cancel" => withdrawn,
+            _ => continue,
+        };
+        let Some(opened) = of_id.get(id).copied() else {
+            continue;
+        };
+        if let Some(request) = open.get(&opened).copied()
+            && ends(request, event, id)
+        {
+            closed(at, request);
+            open.remove(&opened);
         }
     }
-    open
+    open.into_values().collect()
 }
 
 /// Whether `retire` closes `request` — closure by SEAT, not by request id.

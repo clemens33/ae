@@ -333,10 +333,9 @@ impl ExpectedLaunch {
 pub const TEST_PRE_LOCK_MARKER: &str = ".test-launch-before-lifecycle-lock";
 
 /// The event log's resume-time retention, in lines.
-const EVENTS_KEEP: usize = 1000;
+const EVENTS_KEEP: usize = crate::store::EVENTS_KEEP;
 
 /// How many records of open requests and relays a trim holds back from the cut.
-#[cfg(test)]
 const EVENTS_HOLD_MAX: usize = 4000;
 
 /// The `launch-delivery-failed` action: the watchdog and the digest both key
@@ -3168,15 +3167,26 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 /// Cap `events.jsonl` to its newest lines on resume. A seat whose meta still
 /// holds a live effort record keeps the journal evidence its episode stands on
 /// ([`crate::effort::retained`]), or the resume that keeps the record would
-/// fold a journal that no longer proves it and hold in doubt for good.
+/// fold a journal that no longer proves it and hold in doubt for good. The
+/// state of open requests and relays stays too
+/// ([`crate::session::trimhold`]), and a trim that held such a record back says
+/// so once on the process error stream.
 fn trim_events(dir: &Path) {
+    if let Some(line) = trim_journal(dir) {
+        let _ = writeln!(std::io::stderr(), "{line}");
+    }
+}
+
+/// Trim the journal of the session at `dir`; the line a published trim says of
+/// what it held back, if it did.
+fn trim_journal(dir: &Path) -> Option<String> {
     // An absent meta holds no effort record. Any other failed read leaves no
     // telling which records the cut must keep proving, and retention is a
     // best effort step: skip it.
     let bytes = match meta::read_bytes(dir) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(_) => return,
+        Err(_) => return None,
     };
     let parsed = Meta::parse(&String::from_utf8_lossy(&bytes));
     let live: Vec<crate::effort::Live<'_>> = parsed
@@ -3203,7 +3213,8 @@ fn trim_events(dir: &Path) {
     let session = crate::events::SessionKey::new(name, parsed.session_id().unwrap_or_default());
     let root = dir.parent().and_then(Path::parent);
     let now = crate::time::Timestamp::now().epoch();
-    crate::store::open(dir).retain_events_holding(
+    let mut said = None;
+    let published = crate::store::open(dir).retain_events_holding(
         EVENTS_KEEP,
         crate::restore::pins_clean_stop,
         |dropped, window| {
@@ -3216,16 +3227,22 @@ fn trim_events(dir: &Path) {
             for (keep, login) in held.iter_mut().zip(logins) {
                 *keep |= login;
             }
+            let state =
+                crate::session::trimhold::hold(dropped, window, &held, session, EVENTS_HOLD_MAX);
+            for (keep, mark) in held.iter_mut().zip(&state.marks) {
+                *keep = *keep || *mark;
+            }
+            said = state.notice(EVENTS_HOLD_MAX);
             held
         },
     );
+    said.filter(|_| published)
 }
 
 /// [`trim_events`], answering the notice line instead of writing it.
 #[cfg(test)]
 fn trim_notice_probe(dir: &Path) -> Option<String> {
-    trim_events(dir);
-    None
+    trim_journal(dir)
 }
 
 /// Whether `line` is a vendor block notice receipt, or the event that this

@@ -1705,6 +1705,211 @@ fn a_trim_keeps_the_newest_events_and_cuts_at_the_boundary() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// After a cap overflow the second trim publishes the same bytes, repeats the
+/// held count and drops the cap clause, which is the first publication's alone.
+#[test]
+fn a_second_trim_after_an_overflow_repeats_the_count_alone() {
+    let dir = scratch("trim-overflow");
+    let mut text = String::new();
+    for index in 0..super::EVENTS_HOLD_MAX + 3 {
+        let _ = writeln!(
+            text,
+            r#"{{"ts":"2026-09-01T10:00:00Z","actor":"lead","action":"ask","target":"worker","ref":"r{index}"}}"#
+        );
+    }
+    for _ in 0..EVENTS_KEEP {
+        text.push_str("{\"seq\":1}\n");
+    }
+    let path = dir.join("events.jsonl");
+    std::fs::write(&path, &text).unwrap();
+
+    let said =
+        "ae: resume kept 4000 record(s) of open requests and relays that the trim would have cut";
+    assert_eq!(
+        super::trim_notice_probe(&dir),
+        Some(format!(
+            "{said}; the 4000-record cap dropped 3 older record(s)"
+        ))
+    );
+    let first = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(first.lines().count(), 4000 + EVENTS_KEEP);
+    assert_eq!(super::trim_notice_probe(&dir), Some(said.to_owned()));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), first);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A bound relay that stopped between its target opening and its result cites
+/// an owner ask the chat had answered before: both journals trimmed, `requests
+/// --verify` proves the words as before.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one fixture builds the whole bound-relay proof: two sessions, two bodies and the claim"
+)]
+#[test]
+fn an_unfinished_relay_of_an_answered_ask_still_proves_its_owner() {
+    use crate::time::Timestamp;
+    use crate::{deliver, relay, tracked};
+    use std::path::Path;
+    const ORIGIN: &str = "11111111-1111-4111-8111-111111111111";
+    const TARGET: &str = "22222222-2222-4222-8222-222222222222";
+    let root = scratch("trim-answered-cite");
+    let session = |name: &str, sid: &str| {
+        let dir = root.join("sessions").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("meta"),
+            format!("session={name}\nsession_id={sid}\n"),
+        )
+        .unwrap();
+        dir
+    };
+    let dispatcher = session("dispatcher", ORIGIN);
+    let target = session("target", TARGET);
+    let cited = tracked::request_id("ae", Timestamp::from_epoch(1_700_000_000), 11);
+    let id = tracked::request_id("ae", Timestamp::from_epoch(1_700_000_100), 12);
+    let said = "2023-11-14T22:13:20Z";
+    let words = "please push the release branch";
+    let reply_cmd = format!("ae reply {cited} <your reply>");
+    let body = tracked::compose(
+        tracked::Kind::Ask,
+        &cited,
+        tracked::CONSOLE_DISPLAY,
+        words,
+        &reply_cmd,
+    );
+    let framed = deliver::framed_send(tracked::CONSOLE_DISPLAY, &body);
+    let cited_path = deliver::store_body(&dispatcher, &cited, "ask", &framed).unwrap();
+    let parsed = relay::Parsed {
+        target: "target:lead".to_owned(),
+        owner: relay::Owner::Bound(cited.clone()),
+        task: "carry this out".to_owned(),
+        context: None,
+    };
+    let owner = relay::OwnerAsk {
+        said: Timestamp::parse(said).unwrap(),
+        text: words.to_owned(),
+        origin: tracked::CONSOLE_SINK.to_owned(),
+    };
+    let sections = relay::sections(&parsed, Some(&owner));
+    let body = tracked::compose_relay(&id, &sections, &reply_cmd);
+    let framed = deliver::framed_send(tracked::ORCHESTRATOR_DISPLAY, &body);
+    let relay_path = deliver::store_body(&target, &id, "ask", &framed).unwrap();
+    let seed = |dir: &Path, first: &[String]| {
+        let mut text = first.join("\n");
+        text.push('\n');
+        for _ in 0..EVENTS_KEEP + 5 {
+            text.push_str(
+                "{\"ts\":\"2026-09-02T00:00:00Z\",\"actor\":\"human\",\"action\":\"memo\"}\n",
+            );
+        }
+        std::fs::write(dir.join("events.jsonl"), text).unwrap();
+    };
+    let seat = format!(
+        r#""target_slot":"main","target_session":"dispatcher","target_session_id":"{ORIGIN}","target_server":"/s","target_pane":"%1","target_session_uuid":"{ORIGIN}""#
+    );
+    let from = format!(
+        r#""actor_slot":"main","actor_session":"dispatcher","actor_session_id":"{ORIGIN}","caller_server":"/s","caller_pane":"%1","caller_session_uuid":"{ORIGIN}""#
+    );
+    seed(
+        &dispatcher,
+        &[
+            format!(
+                r#"{{"ts":"{said}","actor":"console:local","action":"ask","target":"lead","ref":"{cited}",{seat},"body_file":"{}"}}"#,
+                cited_path.display()
+            ),
+            format!(
+                r#"{{"ts":"2023-11-14T22:50:00Z","actor":"lead","action":"reply","target":"console:local","ref":"{cited}",{from}}}"#
+            ),
+            format!(
+                r#"{{"ts":"2023-11-14T22:59:00Z","actor":"lead","action":"relay-attempt","target":"target:lead","ref":"{id}","actor_slot":"main","actor_session":"dispatcher","actor_session_id":"{ORIGIN}","target_slot":"main","target_session":"target","target_session_id":"{TARGET}","relay_mode":"bound","owner_input":"{cited}","summary":"carry this out"}}"#
+            ),
+        ],
+    );
+    seed(
+        &target,
+        &[format!(
+            r#"{{"ts":"2023-11-14T23:00:00Z","actor":"console:local","action":"ask","target":"lead","ref":"{id}","target_slot":"main","target_session":"target","target_session_id":"{TARGET}","target_session_uuid":"{TARGET}","relay_origin":"{ORIGIN}","relay_mode":"bound","owner_input":"{cited}","body_file":"{}","summary":"carry this out"}}"#,
+            relay_path.display()
+        )],
+    );
+    let verify = || {
+        let mut out = Vec::new();
+        let code = crate::console::relay_verify::run(&target, &id, &mut out).unwrap();
+        (code, String::from_utf8_lossy(&out).into_owned())
+    };
+    let before = verify();
+    assert!(before.1.starts_with("owner ingress\n"), "{}", before.1);
+    let read = |dir: &Path| std::fs::read_to_string(dir.join("events.jsonl")).unwrap();
+    let full = read(&dispatcher).lines().count();
+
+    assert!(super::trim_notice_probe(&target).is_some());
+    assert_eq!(
+        super::trim_notice_probe(&dispatcher).as_deref(),
+        Some(
+            "ae: resume kept 3 record(s) of open requests and relays that the trim would have cut"
+        )
+    );
+
+    assert!(read(&dispatcher).lines().count() < full);
+    assert_eq!(verify(), before);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The staged sibling is the trim's own: a link already at its name is neither
+/// written through nor removed, and the journal stays as it was.
+#[test]
+fn a_taken_staging_name_refuses_the_trim() {
+    let dir = scratch("trim-taken");
+    let path = dir.join("events.jsonl");
+    let text = "{\"seq\":1}\n".repeat(EVENTS_KEEP + 5);
+    std::fs::write(&path, &text).unwrap();
+    let staged = dir.join(format!(
+        "{}.trim.{}",
+        crate::store::EVENTS,
+        std::process::id()
+    ));
+    std::os::unix::fs::symlink(&path, &staged).unwrap();
+
+    assert_eq!(super::trim_notice_probe(&dir), None);
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    assert!(
+        staged.is_symlink(),
+        "a name that is not ours is not removed"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A publish that fails after the staging leaves no staged file behind: the
+/// next trim would refuse at its name.
+#[test]
+fn a_failed_publish_removes_its_own_staged_file() {
+    let dir = scratch("trim-failed-publish");
+    let path = dir.join("events.jsonl");
+    std::fs::write(&path, "{\"seq\":1}\n".repeat(5)).unwrap();
+
+    // The container becomes a directory after it was read, so the rename fails.
+    let published = crate::store::open(&dir).retain_events_holding(
+        1,
+        |_| false,
+        |dropped, _| {
+            std::fs::remove_file(&path).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            vec![false; dropped.len()]
+        },
+    );
+
+    assert!(!published);
+    assert!(path.is_dir(), "nothing replaced what stands at the name");
+    let staged = dir.join(format!(
+        "{}.trim.{}",
+        crate::store::EVENTS,
+        std::process::id()
+    ));
+    assert!(!staged.exists(), "the staged file is gone");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// DEFEATING MUTATION: delete the observed-model enumeration from
 /// `meta_document` and this test goes RED. The document is the WHOLE meta,
 /// so a pair not enumerated here is deleted by the first resume — before

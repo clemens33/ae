@@ -31,6 +31,9 @@ use std::time::{Duration, Instant};
 /// The event container's file name, kept across every flip.
 pub const EVENTS: &str = "events.jsonl";
 
+/// The event log's resume-time retention, in lines.
+pub const EVENTS_KEEP: usize = 1000;
+
 /// The memo container.
 pub const MEMO: &str = "memo.tsv";
 
@@ -1545,22 +1548,24 @@ impl SessionStore {
     /// and is deliberately ignored: resume retention has always been a best
     /// effort step.
     pub fn retain_events(&self, keep: usize, pin: impl Fn(&str) -> bool) {
-        self.retain_events_holding(keep, pin, |dropped, _| vec![false; dropped.len()]);
+        let _ = self.retain_events_holding(keep, pin, |dropped, _| vec![false; dropped.len()]);
     }
 
     /// [`Self::retain_events`], also keeping every dropped line `hold` marks,
     /// in place: `hold` sees the lines the cut would drop and the newest `keep`
     /// it keeps, both oldest first, and answers one flag per dropped line (a
-    /// missing flag keeps nothing).
+    /// missing flag keeps nothing). Answers whether a cut container was
+    /// published: `false` when nothing had to be cut and on every failure, a
+    /// taken staging name and a container that is not UTF-8 included.
     pub fn retain_events_holding(
         &self,
         keep: usize,
         pin: impl Fn(&str) -> bool,
         hold: impl FnOnce(&[&str], &[&str]) -> Vec<bool>,
-    ) {
+    ) -> bool {
         let path = self.events_path();
         let Ok(_held) = lock(&lock_path(&path), LOCK_WAIT) else {
-            return;
+            return false;
         };
         #[allow(
             clippy::disallowed_methods,
@@ -1568,11 +1573,11 @@ impl SessionStore {
         )]
         let read = std::fs::read_to_string(&path);
         let Ok(text) = read else {
-            return;
+            return false;
         };
         let lines: Vec<&str> = text.lines().collect();
         if lines.len() <= keep {
-            return;
+            return false;
         }
         let (dropped, window) = lines.split_at(lines.len() - keep);
         let pinned = dropped
@@ -1595,10 +1600,19 @@ impl SessionStore {
             retained.push('\n');
         }
         let temp = self.events_trim_path();
-        if std::fs::write(&temp, retained).is_ok() && std::fs::rename(&temp, &path).is_ok() {
-            return;
+        // EXCLUSIVE: whatever already sits at the predictable name is neither
+        // opened, so no FIFO is waited on and no link is written through, nor
+        // ours to remove.
+        let created = OpenOptions::new().write(true).create_new(true).open(&temp);
+        let Ok(mut staged) = created else {
+            return false;
+        };
+        let published =
+            staged.write_all(retained.as_bytes()).is_ok() && std::fs::rename(&temp, &path).is_ok();
+        if !published {
+            let _ = std::fs::remove_file(&temp);
         }
-        let _ = std::fs::remove_file(&temp);
+        published
     }
 
     /// Append `line` and keep the container to its newest `keep` lines in ONE

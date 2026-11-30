@@ -236,7 +236,7 @@ attempt and the paste is pasted next cycle, not this one.
 - The latest `reply` or authorized `cancel` event per `ref` → terminal row.
 - The ledger's forward `open_requests` reading → whether an otherwise-pending valid row is `retired` because either party's seat was retired.
 
-A request is `replied` only when the reply's `actor` equals the request's `target` AND the reply's `target` equals the request's `actor`. Stray reply events (wrong actor / wrong target) leave the request `pending`. An authorized withdrawal is `cancelled`; a request closed by either party's seat retirement is `retired`, not `replied`. Without the reply check a misrouted or manual reply could falsely close a request. The printed table is bounded — every pending row plus the newest 10 closed (`--limit N` overrides, `0` shows all) — with one footer line naming the hidden count and the full command when rows are hidden.
+A request is `replied` only when the reply's `actor` equals the request's `target` AND the reply's `target` equals the request's `actor`. Stray reply events (wrong actor / wrong target) leave the request `pending`. An authorized withdrawal is `cancelled`; a request closed by either party's seat retirement is `retired`, not `replied`. Without the reply check a misrouted or manual reply could falsely close a request. A close whose opening is missing hides the row: a journal a past trim cut shows neither. `relay --status` of a claim that is missing says so (`no relay-attempt record names it`), and names the resume trim as the likely cause only when the journal holds at least 1000 parsed records. The printed table is bounded — every pending row plus the newest 10 closed (`--limit N` overrides, `0` shows all) — with one footer line naming the hidden count and the full command when rows are hidden.
 
 The core's request lookup returns the matched request as a tab-separated row. When the event carries routing-key fields the row is seven columns — `action  actor  target  actor_slot  actor_session  target_slot  target_session` — and `reply` verifies the responder's live slot against `target_slot` + `target_session` before delivering, so identity survives a name change. An event without those fields yields a three-column row (`action  actor  target`) and pairing falls back to the display name. The sensor also carries the opening `target_server` / `target_pane` / `target_session_uuid` when present (`Request::recorded_target`); those members are not printed on the seven-column table.
 
@@ -269,12 +269,27 @@ Adding new optional keys is fine — readers ignore unknown ones. Renaming or re
 
 ### Schema version
 
-Every record ae appends ends in `"schema_version":1`. A record without it is **v0**, written before the field existed. Existing records are never migrated: a resume's trim only drops older lines (re-terminating each kept one with LF, never dropping a [worker birth record](#worker-birth-records), and keeping, for every seat whose meta still holds an `effort.<slot>` record, every line the effort fold reads for that seat from the first `effort-episode` opening the record's episode on, or all of them when a shorter cut would fold differently, plus every damaged line the strict resume reader would doubt; so the resume and the watchdog fold the same episode the record was written under. Those lines survive every trim until the meta record clears, and a meta that exists but cannot be read skips the trim) and the archive copies bytes. One journal therefore holds v0 and v1 side by side, and every reader, ae's or a bridge's, accepts both.
+Every record ae appends ends in `"schema_version":1`. A record without it is **v0**, written before the field existed. Existing records are never migrated: a resume's trim only drops older lines (re-terminating each kept one with LF, never dropping a [worker birth record](#worker-birth-records), and keeping, for every seat whose meta still holds an `effort.<slot>` record, every line the effort fold reads for that seat from the first `effort-episode` opening the record's episode on, or all of them when a shorter cut would fold differently, plus every damaged line the strict resume reader would doubt; so the resume and the watchdog fold the same episode the record was written under. Those lines survive every trim until the meta record clears, and a meta that exists but cannot be read skips the trim; the state of [open requests and relays](#what-a-resume-trim-keeps-open) stays too) and the archive copies bytes. One journal therefore holds v0 and v1 side by side, and every reader, ae's or a bridge's, accepts both.
 
 - **One writer.** The store's two append functions stamp each complete LF-terminated record that is one JSON object without the member, by inserting it before the closing brace; every other byte passes through unchanged (torn tail, blank or non-object line, a record that already has it). A mirror repair copies a persisted original into the other ledger verbatim, unstamped, so both ledgers keep the same bytes.
 - **Absent or `0` is v0.** One integer in `0..=4294967295` is that version. A string, float, negative, larger number, `null`, array, object, a repeated key or a non-object line reads *unreadable*. None of these costs the record: `schema_version` is not part of `Event`, no ae reader routes on it, and its presence or value never changes what a record means or whether a strict reader accepts the journal (`events::schema_version` is the reference reader).
 - **A newer number is read, not rejected.** Within a version, changes are additive. A consumer that meets a version it does not know keeps reading the keys it knows and reports the version as unsupported instead of guessing.
 - **Not the digest's number.** `ae list --json` has its own `schema_version` (the snapshot's shape, currently 2); the two move independently.
+
+## What a resume trim keeps open
+
+A resume caps the journal at its newest 1000 lines (`store::EVENTS_KEEP`). Besides the carve-outs above, the trim keeps the state of every open request and relay from the dropped region, in append order (`session::trimhold`, pure; the readers' own folds decide what is open).
+
+- **Open request.** Pending for `requests`, or still in the chat's open asks. Its newest opening stays whatever its age, with every reply, cancel and accept after it. An opening that stays keeps the older openings of its id, so a reader that refuses a duplicated id still refuses it.
+- **Open relay.** No `relay-result`, or a bound claim whose cited ask is open in the same journal. Its `relay-attempt` and its result stay, so `relay --status` and `requests --verify` still read it; the cited ask, without a result also an answered one, is one unit with the relay.
+- **State pair.** A closed request is the newest opening plus the records its readers judge it by (the first reply or cancel, else the first accept; the first admitted answer, the first valid withdrawal). When one of them lies in the window, the others stay. A closed relay follows the same rule. A closed unit that lies whole in the dropped region may go, and so may extra replies.
+- **Retire.** A dropped `retire` that ends a request whose opening the rule holds stays with it.
+- **Damage.** A line that does not parse opens, closes and holds nothing. A journal that is not UTF-8 is a failed read: no trim runs.
+- **Cap.** At most 4000 records (`EVENTS_HOLD_MAX`). Above it, follow-up replies and `relay-result` records go first, oldest first; then whole units, by their oldest held record. Records of another carve-out neither count nor go. A limit: an overflow can take an old duplicate opening while its twin stays in the window, so the refusal of a duplicated ask is not guaranteed past the cap.
+- **Notice.** One line on the resume's error stream when something was held: `ae: resume kept <n> record(s) of open requests and relays that the trim would have cut`, plus `; the 4000-record cap dropped <k> older record(s)` when this publication dropped any.
+- **Publication.** Under the journal lock: a new, exclusively created `events.jsonl.trim.<pid>`, then one rename. Any failure, a taken name included, leaves the journal as it was. A second trim changes no byte.
+
+An older trim is not repaired: the records it cut stay gone.
 
 ## Worker birth records
 
@@ -307,7 +322,7 @@ Reason words are a closed v1 list, `birth::UNPROVED_WORDS`: `unsupported`, `not-
 | `spawn` with a malformed `birth` | `Damage`, not legacy |
 | `spawn` with no `birth` | not classified: legacy |
 
-The resume trim keeps every parsed record of the family by action alone, so a newer core's record survives an older core's trim. The family is not activity: `last_active` steps over it, and it is not news against a quiet state.
+The resume trim keeps every parsed record of the family by action alone (the family is not the only carve-out: see [what a resume trim keeps open](#what-a-resume-trim-keeps-open)), so a newer core's record survives an older core's trim. The family is not activity: `last_active` steps over it, and it is not news against a quiet state.
 
 ## Consuming the stream: snapshot + cursor
 
