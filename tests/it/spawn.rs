@@ -1690,6 +1690,10 @@ fn an_opencode_startup_modal_signature_does_not_block_ready_or_quoted_screens() 
         assert_opencode_screen(&rig, name, screen_marker);
         assert_eq!(code, Some(0), "{name}\nstdout: {stdout}\nstderr: {stderr}");
         assert!(!stderr.contains(HIGHLIGHTS_TITLE), "{stderr}");
+        assert!(
+            stderr.contains("ae cannot verify that it was submitted (unmodelled-input)"),
+            "an unmodelled submit is qualified: {stderr}"
+        );
         assert!(wait_for_opencode_brief(&control).contains(OPENCODE_MODAL_TASK));
     }
 }

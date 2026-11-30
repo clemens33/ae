@@ -539,12 +539,16 @@ pub(crate) fn deliver_checked(
     match submit(request, input, &mode, &body_file, &framed, guard, gate, err)? {
         Ok(verification) => {
             // A spawn brief's own result read, still under the send lock: a
-            // clear box or an unreadable one says nothing about the agent.
-            if request.shape == Shape::Launch
-                && let Some(refusal) = late_gone(request)
-            {
+            // clear box or an unreadable one says nothing about the agent. The
+            // address is proven first, so the read is the bound seat's.
+            if request.shape == Shape::Launch {
                 let stage = Stage::Entered;
-                return Ok(Err(gone(request, refusal, stage, &body_file, err)?));
+                if !guard.map_or(Ok(true), |guard| guard.check_at(stage, err))? {
+                    return Ok(Err(refused(&body_file, stage)));
+                }
+                if let Some(refusal) = late_gone(request) {
+                    return Ok(Err(gone(request, refusal, stage, &body_file, err)?));
+                }
             }
             Ok(Ok(Delivered {
                 body_file,
@@ -974,7 +978,8 @@ pub(crate) const fn observed_liveness(
 /// grew three states out of. Computes the raw readings and hands them to the
 /// pure [`observed_liveness`], so every branch of the decision is pinnable.
 /// The recorded binary and the process table are read only where they can
-/// change the answer: a named pid with a shell in the foreground.
+/// change the answer: a named pid with a shell in the foreground, and the
+/// table only for a recorded binary that is not a shell.
 fn pane_liveness_at(
     meta_dir: &Path,
     slot: &str,
@@ -988,7 +993,12 @@ fn pane_liveness_at(
     };
     let binary = recorded_binary(meta_dir, slot);
     let binary_known = !binary.is_empty() && !crate::watchdog::command_is_shell(&binary);
-    let walk = crate::procs::descendancy(crate::procs::snapshot().as_deref(), pid, &binary);
+    // An unknown binary is already Unproven: the process table is not read.
+    let walk = if binary_known {
+        crate::procs::descendancy(crate::procs::snapshot().as_deref(), pid, &binary)
+    } else {
+        crate::procs::Descendancy::Unknown
+    };
     observed_liveness(shell_in_foreground, binary_known, probe.pid, walk)
 }
 
@@ -1082,15 +1092,21 @@ fn gone(
         Shape::Launch => "brief",
         Shape::Context => "notice",
     };
-    let seen = match refusal {
-        LivenessRefusal::Dead => "target pane is a shell, not a running agent",
-        LivenessRefusal::Unproven => "the target pane could not be proven a live agent",
+    let (seen, advice) = match refusal {
+        LivenessRefusal::Dead => (
+            "target pane is a shell, not a running agent",
+            "retire the seat",
+        ),
+        LivenessRefusal::Unproven => (
+            "the target pane could not be proven a live agent",
+            "inspect the seat first",
+        ),
     };
     let clause = stage.clause();
     let target = request.logged_target;
     writeln!(
         err,
-        "ae: {what} to {target} STOPPED — {seen} at the last check; {clause}. A shell in that pane may hold or have run part of the text: do not press Enter there, retire the seat. Body preserved at {body_file}."
+        "ae: {what} to {target} STOPPED — {seen} at the last check; {clause}. A shell in that pane may hold or have run part of the text: do not press Enter there; {advice}. Body preserved at {body_file}."
     )?;
     Ok(Failure::Gone {
         body_file: body_file.to_owned(),

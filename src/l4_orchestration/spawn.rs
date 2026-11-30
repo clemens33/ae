@@ -1522,6 +1522,12 @@ fn deliver_brief(
         Ok(delivered) => delivered.body_file.clone(),
         Err(failure) => failure.body_file().to_owned(),
     };
+    // What a submitted brief could be proven to have done, read before the
+    // failure arm consumes the outcome.
+    let unverified = outcome
+        .as_ref()
+        .ok()
+        .and_then(|delivered| delivered.verification.unverifiable_marker());
     if let Err(failure) = outcome {
         // The lock-time refusal carries the dialog its own capture showed.
         let blocker = failure.blocker();
@@ -1589,7 +1595,7 @@ fn deliver_brief(
         facts,
         (pane, slot, kind),
         (brief, &body_file),
-        &guard,
+        (&guard, unverified, name),
         err,
     )
 }
@@ -1602,7 +1608,7 @@ fn finish_brief(
     facts: &Facts,
     (pane, slot, kind): (&str, &str, ToolKind),
     (brief, body_file): (&str, &str),
-    guard: &tracked::AddressGuard<'_>,
+    (guard, unverified, name): (&tracked::AddressGuard<'_>, Option<&str>, &str),
     err: &mut impl Write,
 ) -> io::Result<Option<BriefRefusal>> {
     // A booting TUI can swallow the post-paste Enter, leaving the brief staged
@@ -1622,11 +1628,22 @@ fn finish_brief(
     if !guard.check_at(deliver::Stage::Entered, err)? {
         return Ok(Some(superseded(deliver::Stage::Entered, body_file)));
     }
-    Ok(late_refusal(
+    let refusal = late_refusal(
         deliver::observe_pane_liveness(&facts.server, dir, pane, slot),
         deliver::Stage::Entered,
         body_file,
-    ))
+    );
+    // A submit ae cannot verify is a success only in so far as the agent is
+    // alive: say so beside the `Spawned` line, never as a proof of receipt.
+    if refusal.is_none()
+        && let Some(marker) = unverified
+    {
+        writeln!(
+            err,
+            "ae: the brief for {name} was pasted and Enter was sent, but ae cannot verify that it was submitted ({marker}); look at the seat."
+        )?;
+    }
+    Ok(refusal)
 }
 
 /// The refusal for a brief whose seat is not provably alive after its text
