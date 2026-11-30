@@ -606,6 +606,13 @@ fn trust_block(
             .iter()
             .rposition(|row| row.trim() == spec.heading)
             .ok_or("no heading row above the question")?;
+        // The rule this block is drawn under, not one an earlier heading lends.
+        let ruled = heading.checked_sub(1).is_some_and(|rule| {
+            rule_covers(window[rule], &window[heading..], |row| row.chars().count())
+        });
+        if !ruled {
+            return Err("the block is not drawn right under its rule".to_owned());
+        }
         let block = &window[heading..=hint];
         if let Some(why) = startup::compact_frame(block, question - heading, spec, glyph) {
             return Err(why);

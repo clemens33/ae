@@ -434,6 +434,31 @@ fn a_reworded_guide_row_is_human_only_in_every_compact_body() {
     }
 }
 
+/// A rule drawn above an earlier heading does not prove a compact block that
+/// has none of its own: a quoted block under other output stays human-only.
+#[test]
+fn a_compact_block_without_its_own_rule_borrows_none() {
+    let rule = "─".repeat(39);
+    for (label, frame) in [("plain", PLAIN), ("home", HOME)] {
+        let rows: Vec<&str> = frame.lines().collect();
+        let heading = rows
+            .iter()
+            .position(|row| row.trim() == "Accessing workspace:")
+            .unwrap_or_else(|| panic!("{label}: a heading"));
+        let below = rows[heading..].join("\n");
+        let ruled = format!("{rule}\n{below}\n");
+        sighting(label, &ruled);
+        let quoted = format!("{rule}\n Accessing workspace:\n a quoted row\n{below}\n");
+        let why = refused(label, &quoted);
+        assert!(why.contains("right under its rule"), "{label}: {why}");
+        let bare = format!("{below}\n");
+        assert!(
+            human_prompt_class(&bare, "claude").is_none_or(|prompt| prompt.trust.is_none()),
+            "{label}: no rule at all"
+        );
+    }
+}
+
 /// Repository text in the permission list cannot stand in for the vendor's own
 /// rows, also without the blank rows that fenced it.
 #[test]
