@@ -2,8 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.11.146] - 2026-11-30
+Release proof: hp merge gate on base a4d4b6af38ccbe3ec71f8c0ad9c5cdebb90f76c6, whole receipt age 4007s, not selected: 0 of all
+- Freeze the slice G acceptance for attaching images in the web composer
+- Attach images in the web composer by button and drag and drop
+- Freeze the slice H web follow-up checks: the stopped tooltip, the not-ready pin and a narrow console rule
+- Name the stopped orchestrator's session plainly and restate the standing line docs
+
 ## [v2026.11.145] - 2026-11-30
-Release proof: hp whole receipt of 519125238b38062a9c78fc66a3802327915f0cc1
 - Wait for the opencode fake's own process before the stale-composer tests open the lock (#357)
 - Freeze the S3a acceptance spec for profile advice
 - Print which profiles the human's policy admits for a role, as advice alone
