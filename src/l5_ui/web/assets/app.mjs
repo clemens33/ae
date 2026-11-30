@@ -30,6 +30,9 @@ const LATE_MICROS = 120 * 1000 * 1000;
 // The most missing turns the unread book remembers: one full chat window.
 const MISSING_MAX = 500;
 
+// The keys that only modify another: pressed alone, they type nothing.
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta"]);
+
 // What an Enter keydown asks of a field that sends: "send", "newline" (Alt or
 // Shift) or "" for no action. An Enter that confirms an input-method candidate
 // (isComposing, or Safari's keyCode 229 just after it) and a held key's repeats
@@ -346,17 +349,50 @@ function Row({ row, tag }) {
 // While the newest turn is in view the stream stays at it: after a new turn, a
 // resize and a view switch alike. A hidden stream (a narrow screen's other
 // view) reads no scroll, so hiding it never lets go of the newest turn.
-function Stream({ chat, tag }) {
+// Scrolled up, the turns that arrive in this view are counted, and `report`
+// hands the count and the way to the newest turn to the composer, which shows
+// them as one `↓ N new` button (see Composer). Pressing it goes to the newest
+// turn, and a scroll to the bottom ends the count as well.
+function Stream({ chat, tag, report }) {
   const box = useRef(null);
   const end = useRef(null);
   const pinned = useRef(true);
+  // The keys of this view's rows, and the keys it held when the reader was
+  // last at the newest turn.
+  const keys = useRef([]);
+  const seen = useRef(null);
+  const [unseen, setUnseen] = useState(0);
+  const caught = () => {
+    seen.current = new Set(keys.current);
+    setUnseen(0);
+  };
+  const toNewest = useCallback(() => {
+    pinned.current = true;
+    caught();
+    if (end.current) {
+      end.current.scrollIntoView({ block: "end" });
+    }
+  }, []);
+  useEffect(() => {
+    report(unseen > 0 ? { count: unseen, show: toNewest } : null);
+  }, [unseen]);
+  useEffect(() => () => report(null), []);
   const onScroll = useCallback((event) => {
     const box = event.currentTarget;
     pinned.current = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+    if (pinned.current) {
+      caught();
+    }
   }, []);
   useEffect(() => {
-    if (pinned.current && end.current) {
-      end.current.scrollIntoView({ block: "end" });
+    if (pinned.current) {
+      if (end.current) {
+        end.current.scrollIntoView({ block: "end" });
+      }
+      caught();
+    } else {
+      const before = seen.current;
+      setUnseen(keys.current.filter((key) => !before.has(key)).length);
     }
   }, [chat]);
   useEffect(() => {
@@ -376,6 +412,10 @@ function Stream({ chat, tag }) {
     return () => follow.disconnect();
   }, []);
   const rows = tag ? chat.rows.filter((row) => (row.tags || []).includes(tag)) : chat.rows;
+  keys.current = rows.map((row) => row.key);
+  if (!seen.current) {
+    seen.current = new Set(keys.current);
+  }
   const items = [];
   let shown = "";
   for (const row of rows) {
@@ -386,12 +426,12 @@ function Stream({ chat, tag }) {
     }
     items.push(html`<${Row} key=${row.key} row=${row} tag=${tag} />`);
   }
-  // A topic reads only the newest turns, so it names that limit and not the
-  // count of older turns, which belongs to All.
+  // A topic reads only the newest turns, so it names that limit and neither the
+  // count of older turns nor the coverage gaps, which belong to All.
   return html`<div class="stream" ref=${box} onScroll=${onScroll}>
     <div class="inner">
       ${chat.cut > 0 && !tag ? html`<p class="gap">${chat.cut} older turns are not shown.</p>` : null}
-      ${chat.coverage.map((gap) => html`<p class="gap" key=${"c" + gap}>coverage incomplete: ${gap}</p>`)}
+      ${!tag ? chat.coverage.map((gap) => html`<p class="gap" key=${"c" + gap}>coverage incomplete: ${gap}</p>`) : null}
       ${!rows.length
         ? html`<p class="gap">${tag ? "No messages with #" + tag + " in the newest turns." : "No messages yet."}</p>`
         : null}
@@ -724,6 +764,8 @@ function AllPanel({ desk, lists, open, revisit, lines, route }) {
   }
   const untagged = desk.decide.filter((row) => row.tags.length === 0);
   const tagged = desk.decide.filter((row) => row.tags.length > 0);
+  // The archives left unread show only while one is damaged: one being written
+  // or not proven from the seat is routine and says nothing to act on.
   const skipped = desk.skipped;
   const left = skipped.claimed + skipped.unproven + skipped.invalid;
   return html`<aside class="panel allp" data-panel="all" aria-label="All topics">
@@ -781,7 +823,7 @@ function AllPanel({ desk, lists, open, revisit, lines, route }) {
     />
     ${all}
     ${desk.gaps.map((gap, at) => html`<p class="note" key=${"g" + at}>${gap}</p>`)}
-    ${left > 0
+    ${skipped.invalid > 0
       ? html`<p class="note">
           ${left} archives not read: ${skipped.claimed} being written, ${skipped.unproven} not proven from
           the orchestrator seat, ${skipped.invalid} damaged.
@@ -1948,7 +1990,7 @@ function addressee(route) {
 // With the topic `slug` selected, a draft is sent as `#<slug>: <text>` and the chip
 // shows the tag. Removing it sends this one draft untagged. While an attempt is
 // made or open, the chip shows the tag that attempt carries.
-function Composer({ route, slug, untagged, setUntagged }) {
+function Composer({ route, slug, untagged, setUntagged, news }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [attempt, setAttempt] = useState("");
@@ -1976,9 +2018,20 @@ function Composer({ route, slug, untagged, setUntagged }) {
   // not while a send is open, without a route or while an image is saved.
   const takes = !frozen && Boolean(route) && !pasting;
 
+  // The first key in the draft after a send clears a line that only reports: a
+  // delivered receipt, or a wait that ended without an answer. A refused or
+  // unknown receipt and an error stay, as each asks for something. Nothing is
+  // cleared while a send is open: its wait line is the only sign of it.
+  const typed = () => {
+    if (!frozen && !busy.current) {
+      setNote((now) => (now && (now.kind === "sent" || now.kind === "wait") ? null : now));
+    }
+  };
+
   // Every edit of the draft, read from the field after it: the held images
   // move with the text, and one the edit touched is released and removed.
   const edit = (field) => {
+    typed();
     const next = field.value;
     const { kept, released } = moveImages(held.current, shown.current, next, field.selectionEnd);
     held.current = kept;
@@ -2275,7 +2328,11 @@ function Composer({ route, slug, untagged, setUntagged }) {
 
   // Enter sends; Alt+Enter and Shift+Enter start a new line. Shift+Enter is the
   // textarea's own; Alt+Enter has no portable default, so the break is put in here.
+  // Any key but a lone modifier counts as typed, before an Enter sends.
   const onKeyDown = (event) => {
+    if (!MODIFIERS.has(event.key)) {
+      typed();
+    }
     if (unitKey(event)) {
       return;
     }
@@ -2290,6 +2347,18 @@ function Composer({ route, slug, untagged, setUntagged }) {
         field.setRangeText("\n", field.selectionStart, field.selectionEnd, "end");
         edit(field);
       }
+    }
+  };
+
+  // The turns that arrived while the chat is scrolled up (see Stream): one
+  // button over the chat's bottom edge, its first stop before the draft. A mouse
+  // press leaves the focus where it was; a press from the keyboard leaves it
+  // in the draft, as the button goes away.
+  const jumpNew = (event) => {
+    const keyboard = document.activeElement === event.currentTarget;
+    news.show();
+    if (keyboard && box.current) {
+      box.current.focus({ preventScroll: true });
     }
   };
 
@@ -2309,6 +2378,16 @@ function Composer({ route, slug, untagged, setUntagged }) {
     onDragLeave=${onDragLeave}
     onDrop=${onDrop}
   >
+    ${news
+      ? html`<button
+          type="button"
+          class="jump"
+          data-role="jump-new"
+          aria-label=${(news.count === 1 ? "1 new turn" : news.count + " new turns") + ", show the newest"}
+          onMouseDown=${(event) => event.preventDefault()}
+          onClick=${jumpNew}
+        >${"↓ " + news.count + " new"}</button>`
+      : null}
     ${note
       ? html`<p class=${"receipt k-" + note.kind} role="status" title=${idTip(note)}>
           ${note.label ? html`<b>${note.label}</b>${note.words ? " " : ""}` : null}${note.words}
@@ -2804,6 +2883,9 @@ function App() {
   // marks a missing topic. A poll line says why any other read failed too, so
   // while one shows, such a note neither shows nor is kept for later.
   const [cardProblem, setCardProblem] = useState(null);
+  // The turns the chat counted while scrolled up, and the way to them, for the
+  // composer's button; `null` while there are none.
+  const [news, setNews] = useState(null);
   const pollLine = useRef("");
   pollLine.current = problem;
   const cardTag = useRef("");
@@ -3194,12 +3276,15 @@ function App() {
         ${current && !active && !walk
           ? html`<${Strip} entry=${current} count=${quiet.length} next=${nextRevisit} open=${openTopic} />`
           : null}
-        ${state ? html`<${Stream} key=${"s" + active} chat=${state.chat} tag=${active} />` : html`<div class="stream"></div>`}
+        ${state
+          ? html`<${Stream} key=${"s" + active} chat=${state.chat} tag=${active} report=${setNews} />`
+          : html`<div class="stream"></div>`}
         <${Composer}
           route=${state ? state.route : null}
           slug=${active}
           untagged=${untagged}
           setUntagged=${setUntagged}
+          news=${news}
         />
       </section>
       ${panel}

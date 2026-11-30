@@ -110,7 +110,7 @@ main {
 }
 .sg-fold[aria-expanded="true"]::before, .hist-box[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
 .sgroup[data-group="needs"] .sg { color: var(--need); }
-.chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--read); }
+.chat { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--read); }
 .panel {
   min-width: 0; overflow: auto; scrollbar-gutter: stable; padding: 12px 12px 24px;
   background: var(--rail); font-size: var(--ui);
@@ -196,6 +196,17 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 }
 .day::before, .day::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .gap { color: var(--mute); font-size: var(--small); margin: 0 13px 12px; }
+/* New turns below while you read further up: one raised control at the bottom of the chat, out of
+   the flow so nothing moves. It is the composer's first child and the chat is its containing
+   block: it stays at that static place, the top of the composer's content, and is lifted by its
+   own height and 20 px, so it ends 12 px above the composer, centred on the chat. */
+.jump {
+  position: absolute; left: 50%; z-index: 1; transform: translate(-50%, calc(-100% - 20px));
+  min-height: 44px; padding: 0 16px;
+  border: 1px solid var(--edge); border-radius: var(--r); background: var(--raise); color: var(--strong);
+  font-size: var(--ui); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.jump:hover { background: var(--soft); }
 .msg { margin: 0 0 22px; }
 .msg.you { margin-left: auto; }
 .msg .who {
@@ -442,7 +453,7 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   .composer .send { grid-area: 2 / 3; min-height: 32px; padding: 4px 14px; }
   .dlinks .link { min-height: 24px; }
   /* A mouse needs no 44 px target: the desk's controls are 34 px with 14 px text. */
-  .dq-choice, .dq-go, .dq-btn, .panel .dq .dq-input { min-height: 34px; font-size: var(--ui); }
+  .dq-choice, .dq-go, .dq-btn, .panel .dq .dq-input, .jump { min-height: 34px; font-size: var(--ui); }
   .dq-talk > .dq-btn { min-height: 28px; font-size: var(--small); }
 }
 @media (max-width: 1099px) {

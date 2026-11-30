@@ -80,8 +80,8 @@ read. `GET /api/state` carries the counts as `fleet` (`sessions`, `agents`, `wor
 its orchestrator panel header is another count (every running session `ae list` reads, the
 orchestrator included), so the two can differ.
 
-The chat column in the middle shows the newest 500 turns, oldest first, and one line per coverage
-gap. The page asks for
+The chat column in the middle shows the newest 500 turns, oldest first. The orchestrator row's
+chat adds one line per coverage gap; a topic's chat shows none. The page asks for
 changes every 2 s while it is visible and every 30 s while it is hidden; an unchanged answer is
 a `304` and costs no render. One failed poll shows nothing; the second in a row shows why at the
 top of the page. A poll that ae web answers with a `401` breaks the run of failed polls, and a
@@ -98,7 +98,10 @@ code in any served text, `#c=` followed by 32 or more hex digits, is shown as `#
 their text unchanged.
 
 While the chat shows its newest turn, it stays at the newest turn when a turn arrives, the window
-is resized or a narrow screen switches views. Scrolled up, it stays where it is.
+is resized or a narrow screen switches views. Scrolled up, it stays where it is. When turns arrive
+while it is scrolled up, a `↓ N new` button at the bottom of the chat, above the composer, counts
+them, and nothing else moves. Pressing it shows the newest turn and hides the button; scrolling to
+the bottom hides it too. Pressed from the keyboard, it gives the focus to the draft.
 
 ## Links
 
@@ -248,8 +251,8 @@ shows **orchestrator**
   [Owner lines](#owner-lines-from-the-desk)).
 - A checkpoint without a readable state is shown as an unreadable checkpoint with its raw text.
 - A memo over 8 MiB shows none of its topics, and the column names it until `ae web` restarts.
-  Archives that are being written, damaged or not proven to come from the seat are counted, not
-  read.
+  Archives that are being written, damaged or not proven to come from the seat are not read.
+  While at least one is damaged, a line under **All topics** counts all three kinds.
 
 Clicking a row in **All topics** selects the topic. `GET /api/topic/<slug>` serves its card from
 the same snapshot as the chat.
@@ -377,6 +380,8 @@ saved at a time, and **Send** waits for it.
 - The receipt names the request id and one outcome: `sent`, `refused` with the console's words,
   or `unknown: may have landed, not resent` when input may have reached the seat. A sent or
   unknown draft leaves the composer; a refused one stays to be edited and sent as a new draft.
+  The first key you press in the draft after a send clears a `Delivered` receipt or a waiting
+  line; a refused or unknown receipt and an error line stay.
 - The route is the orchestrator session, its lead pair and each seat's launch, signed with the
   listener's key. A draft is carried only to the route it was written against: when the role or
   the pair changed, the answer is `the orchestrator changed, reload` and nothing is sent.
