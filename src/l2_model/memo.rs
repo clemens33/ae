@@ -28,7 +28,7 @@ use crate::time::Timestamp;
 use crate::tracked::{self, EventFields};
 
 /// The usage text.
-pub const USAGE: &str = "Usage: memo add [--topic <topic>] <text> | memo read [--all | --topic <topic>] | memo tail [n]\n";
+pub const USAGE: &str = "Usage: memo add [--topic <topic>] <text> | memo read [--all] [--topic <topic>] | memo tail [n]\n";
 
 /// The topic when none is given or the given one is empty.
 pub const DEFAULT_TOPIC: &str = "general";
@@ -39,6 +39,9 @@ pub const DEFAULT_TAIL: usize = 10;
 /// How many topics a bare `memo read` shows: the newest ones.
 pub const OVERVIEW_TOPICS: usize = 20;
 
+/// How many records of one topic `memo read --topic <topic>` shows: the newest.
+pub const TOPIC_RECORDS: usize = 5;
+
 /// How many characters of one record's text a bare `memo read` shows.
 pub const OVERVIEW_TEXT_CHARS: usize = 1_000;
 
@@ -47,7 +50,7 @@ pub const OVERVIEW_TEXT_CHARS: usize = 1_000;
 pub enum Command {
     /// `memo add [--topic <topic>] <text…>`.
     Add(Add),
-    /// `memo`, `memo read [--all | --topic <topic>]`, `memo tail [n]`.
+    /// `memo`, `memo read [--all] [--topic <topic>]`, `memo tail [n]`.
     View(View),
 }
 
@@ -56,8 +59,10 @@ pub enum Command {
 pub enum View {
     /// The newest record of each of the newest [`OVERVIEW_TOPICS`] topics.
     Overview,
-    /// Every record, or only those whose topic is the given one.
+    /// Every record, or every record whose topic is the given one.
     All(Option<String>),
+    /// The newest [`TOPIC_RECORDS`] records whose topic is the given one.
+    Topic(String),
     /// The last `n` records, unfiltered.
     Tail(usize),
 }
@@ -76,7 +81,8 @@ pub struct Add {
 pub struct Usage;
 
 /// Parse the argv after the meta directory, the way `helper_memo_main` does:
-/// no word is `read`; `read` takes nothing or exactly `--topic <topic>`;
+/// no word is `read`; `read` takes nothing, `--all`, `--topic <topic>` or
+/// both flags in either order (an empty topic filters nothing);
 /// `tail` takes nothing or one all-digit count (an empty word is the default,
 /// a count too large for `usize` is every record, which is what GNU `tail`
 /// gives).
@@ -94,9 +100,16 @@ pub fn parse(tail: &[String]) -> Result<Command, Usage> {
         "read" => match rest {
             [] => Ok(Command::View(View::Overview)),
             [flag] if flag == "--all" => Ok(Command::View(View::All(None))),
-            [flag, topic] if flag == "--topic" => Ok(Command::View(View::All(
-                Some(topic.clone()).filter(|topic| !topic.is_empty()),
-            ))),
+            [flag, topic] if flag == "--topic" => Ok(Command::View(if topic.is_empty() {
+                View::All(None)
+            } else {
+                View::Topic(topic.clone())
+            })),
+            [all, flag, topic] | [flag, topic, all] if all == "--all" && flag == "--topic" => {
+                Ok(Command::View(View::All(
+                    Some(topic.clone()).filter(|topic| !topic.is_empty()),
+                )))
+            }
             _ => Err(Usage),
         },
         "tail" => match rest {
@@ -413,6 +426,7 @@ pub fn view(container: &[u8], view: &View) -> Vec<u8> {
     match view {
         View::Overview => overview(container),
         View::All(topic) => render(container, topic.as_deref()),
+        View::Topic(topic) => render(container, Some(topic)),
         View::Tail(count) => render(&crate::event_text::last_records(container, *count), None),
     }
 }
@@ -425,7 +439,7 @@ pub fn view(container: &[u8], view: &View) -> Vec<u8> {
 mod tests {
     use super::{
         Add, Command, DEFAULT_TAIL, DEFAULT_TOPIC, OVERVIEW_TEXT_CHARS, OVERVIEW_TOPICS, Record,
-        Usage, View, one_line, parse, record, records, render, view,
+        TOPIC_RECORDS, Usage, View, one_line, parse, record, records, render, view,
     };
     use crate::time::Timestamp;
 
@@ -558,10 +572,34 @@ mod tests {
         );
         assert_eq!(
             parse(&words(&["read", "--all", "--topic", "p2"])),
-            Err(Usage),
-            "--all and --topic do not combine"
+            all(Some("p2")),
+            "--all lifts the bound of one topic"
         );
-        assert_eq!(parse(&words(&["read", "--topic", "p2"])), all(Some("p2")));
+        assert_eq!(
+            parse(&words(&["read", "--topic", "p2", "--all"])),
+            all(Some("p2")),
+            "in either order"
+        );
+        assert_eq!(parse(&words(&["read", "--all", "--topic", ""])), all(None));
+        assert_eq!(parse(&words(&["read", "--all", "--topic"])), Err(Usage));
+        assert_eq!(parse(&words(&["read", "--all", "--all", "p2"])), Err(Usage));
+        assert_eq!(
+            parse(&words(&["read", "--topic", "--topic", "p2"])),
+            Err(Usage)
+        );
+        assert_eq!(
+            parse(&words(&["read", "--all", "--topic", "p2", "x"])),
+            Err(Usage)
+        );
+        assert_eq!(
+            parse(&words(&["read", "--every", "--topic", "p2"])),
+            Err(Usage)
+        );
+        assert_eq!(
+            parse(&words(&["read", "--topic", "p2"])),
+            Ok(Command::View(View::Topic("p2".to_owned()))),
+            "one topic alone is the bounded read"
+        );
         assert_eq!(
             parse(&words(&["read", "--topic", ""])),
             all(None),
@@ -654,6 +692,75 @@ short\tline\tonly\n\
 
     fn filed(stamp: &str, topic: &str, text: &str) -> String {
         format!("{stamp}\tcl:lead\t{topic}\t{text}\n")
+    }
+
+    fn topic_read(container: &str, view_of: &View) -> String {
+        String::from_utf8(view(container.as_bytes(), view_of)).expect("utf8 out")
+    }
+
+    #[test]
+    fn a_topic_read_shows_its_newest_records_and_hints_at_the_older_ones() {
+        // Twenty records on `p2`, interleaved with another topic: the bounded
+        // read is the five newest of `p2` in file order, then one hint line.
+        let container: String = (0..20)
+            .map(|n| {
+                [
+                    filed(&format!("t{n:02}"), "p2", &format!("note{n:02}")),
+                    filed(&format!("u{n:02}"), "other", "noise"),
+                ]
+                .concat()
+            })
+            .collect();
+        let newest = (15..20)
+            .map(|n| format!("t{n:02} — cl:lead [p2]\nnote{n:02}\n\n"))
+            .collect::<Vec<_>>()
+            .concat();
+        assert_eq!(
+            topic_read(&container, &View::Topic("p2".to_owned())),
+            format!(
+                "{newest}(memo read --topic p2 shows the newest {TOPIC_RECORDS} of 20 records; \
+                 15 older are not shown. Every record: memo read --all --topic p2.)\n"
+            )
+        );
+        let every = topic_read(&container, &View::All(Some("p2".to_owned())));
+        assert_eq!(
+            every.matches(" [p2]\n").count(),
+            20,
+            "--all is the whole history"
+        );
+        assert_eq!(
+            every,
+            String::from_utf8(render(container.as_bytes(), Some("p2"))).expect("utf8 out"),
+            "and exactly today's render"
+        );
+    }
+
+    #[test]
+    fn a_topic_read_within_the_bound_is_the_full_history_without_a_hint() {
+        let records = |count: usize| -> String {
+            (0..count)
+                .map(|n| filed(&format!("t{n:02}"), "p2", "x"))
+                .collect()
+        };
+        for count in [1, TOPIC_RECORDS - 1, TOPIC_RECORDS] {
+            let container = records(count);
+            assert_eq!(
+                topic_read(&container, &View::Topic("p2".to_owned())),
+                topic_read(&container, &View::All(Some("p2".to_owned()))),
+                "{count} records"
+            );
+            assert!(!topic_read(&container, &View::Topic("p2".to_owned())).contains("memo read"));
+        }
+        let one_over = records(TOPIC_RECORDS + 1);
+        let shown = topic_read(&one_over, &View::Topic("p2".to_owned()));
+        assert!(!shown.starts_with("t00 "), "the oldest record is cut");
+        assert!(shown.contains(&format!("of {} records; 1 older", TOPIC_RECORDS + 1)));
+        assert_eq!(
+            topic_read(&one_over, &View::Topic("nosuch".to_owned())),
+            "",
+            "unknown topic"
+        );
+        assert_eq!(topic_read("", &View::Topic("p2".to_owned())), "");
     }
 
     fn overview(container: &str) -> String {

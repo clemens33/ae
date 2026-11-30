@@ -2027,6 +2027,7 @@ fn memo_read_and_tail_render_the_frozen_shape_and_report_an_unreadable_file() {
         (vec!["read"], both.as_str()),
         (vec!["read", "--all"], both.as_str()),
         (vec!["read", "--topic", "p2"], first.as_str()),
+        (vec!["read", "--all", "--topic", "p2"], first.as_str()),
         (vec!["read", "--topic", "other"], ""),
         (vec!["tail"], both.as_str()),
         (vec!["tail", "1"], second),
