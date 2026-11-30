@@ -1,7 +1,7 @@
-//! The GATE's own hazards — the two files ae still builds itself with.
+//! The gate's own hazards in `justfile`, `install`, and workflow files.
 //!
-//! Three guards over the `justfile` and the `install` script — text this crate
-//! never runs but every release does. Each one is a bug that already shipped.
+//! These are structural checks over repository text. A release or GitHub runs
+//! the checked commands outside these assertions.
 //!
 //! Every guard is a PURE FUNCTION of file text, and each is exercised against
 //! deliberately broken input as well as the real file. A rule that matches
@@ -60,6 +60,7 @@ mod parallel_spec;
 mod receipt_window;
 mod release_tool_pins;
 mod relpar_regress;
+mod workflows;
 
 /// The repository root — this file's crate manifest directory.
 fn root() -> PathBuf {
@@ -9849,99 +9850,6 @@ fn the_fuzz_target_lists_in_justfile_manifest_and_readme_name_the_same_targets()
     assert_eq!(bad, ["manifest: a [[bin]] block lacks its name or path"]);
 }
 
-/// The `paths` filter one trigger of a workflow lists, in order.
-fn trigger_paths(workflow: &str, trigger: &str) -> Vec<String> {
-    let header = format!("  {trigger}:");
-    let mut out = Vec::new();
-    let mut listing = false;
-    for line in workflow
-        .lines()
-        .skip_while(|line| *line != header.as_str())
-        .skip(1)
-    {
-        if !line.starts_with("    ") && !line.trim().is_empty() {
-            break;
-        }
-        if line == "    paths:" {
-            listing = true;
-        } else if let Some(item) = line.strip_prefix("      - ").filter(|_| listing) {
-            out.push(item.trim().to_owned());
-        } else if !line.trim_start().starts_with('#') {
-            listing = false;
-        }
-    }
-    out
-}
-
-/// Whether a change to the fuzz crate alone starts the workflow that now
-/// type-checks it, on push and on pull request alike.
-fn fuzz_ci_triggers_ok(workflow: &str) -> bool {
-    let push = trigger_paths(workflow, "push");
-    let pull = trigger_paths(workflow, "pull_request");
-    let reaches = |file: &str| push.iter().any(|path| path == file || path == "fuzz/**");
-    !push.is_empty()
-        && push == pull
-        && ["fuzz/Cargo.toml", "fuzz/Cargo.lock", "fuzz/fuzz_targets/**"]
-            .iter()
-            .all(|file| reaches(file))
-        && workflow.contains("run: just rust-check")
-}
-
-#[test]
-fn a_fuzz_only_change_starts_the_gate_and_no_workflow_carries_a_nightly() {
-    let rust = read(&root().join(".github/workflows/rust.yml"));
-    assert!(
-        fuzz_ci_triggers_ok(&rust),
-        "both rust.yml triggers must list fuzz/Cargo.toml, fuzz/Cargo.lock and \
-         fuzz/fuzz_targets/** (or fuzz/**), identically, and the job must run just \
-         rust-check: a target break shows at the commit that causes it (#240)"
-    );
-    // The fuzz runs stay human-run: no workflow line installs or runs a nightly.
-    let dir = root().join(".github/workflows");
-    for entry in std::fs::read_dir(&dir).unwrap_or_else(|why| panic!("{}: {why}", dir.display())) {
-        let path = entry.expect("a workflows entry").path();
-        let text = read(&path);
-        for line in text
-            .lines()
-            .filter(|line| !line.trim_start().starts_with('#'))
-        {
-            assert!(
-                !line.contains("nightly")
-                    && !line.contains("cargo fuzz")
-                    && !line.contains("cargo-fuzz"),
-                "{}: CI carries no nightly and runs no fuzzer: {line}",
-                path.display()
-            );
-        }
-    }
-
-    let good = "on:\n  push:\n    branches: [main]\n    # comment\n    paths:\n      - src/**\n      - fuzz/Cargo.toml\n      - fuzz/Cargo.lock\n      - fuzz/fuzz_targets/**\n  pull_request:\n    branches: [main]\n    paths:\n      - src/**\n      - fuzz/Cargo.toml\n      - fuzz/Cargo.lock\n      - fuzz/fuzz_targets/**\n  # the manual escape hatch\n  workflow_dispatch:\njobs:\n  rust:\n    steps:\n      - name: just rust-check\n        run: just rust-check\n";
-    assert!(fuzz_ci_triggers_ok(good));
-    // GREEN — the whole crate directory as one entry.
-    assert!(fuzz_ci_triggers_ok(&good.replace(
-        "      - fuzz/Cargo.toml\n      - fuzz/Cargo.lock\n      - fuzz/fuzz_targets/**\n",
-        "      - fuzz/**\n"
-    )));
-    // RED — the filter before #240: a target-only commit starts nothing.
-    assert!(!fuzz_ci_triggers_ok(&good.replace(
-        "      - fuzz/Cargo.toml\n      - fuzz/Cargo.lock\n      - fuzz/fuzz_targets/**\n",
-        ""
-    )));
-    // RED — a lock-only commit (a dependency bump) starts nothing.
-    assert!(!fuzz_ci_triggers_ok(
-        &good.replace("      - fuzz/Cargo.lock\n", "")
-    ));
-    // RED — the two hand-synced lists drifted: pull requests miss target edits.
-    assert!(!fuzz_ci_triggers_ok(&good.replace(
-        "      - fuzz/fuzz_targets/**\n  # the manual",
-        "  # the manual"
-    )));
-    // RED — triggered, but the job no longer runs the gate.
-    assert!(!fuzz_ci_triggers_ok(
-        &good.replace("run: just rust-check", "run: just rust-test")
-    ));
-}
-
 /// Whether the `AGENTS.md` lanes row for THE GATE names every recipe
 /// `rust-check` runs: the contract says what the gate is.
 fn gate_row_ok(agents: &str, justfile: &str) -> bool {
@@ -10838,22 +10746,23 @@ fn harness_smoke_source_leaks(text: &str) -> Vec<String> {
 #[test]
 fn the_live_harness_smoke_is_reachable_only_by_typing_its_recipe() {
     let justfile = read(&root().join("justfile"));
-    let rust = read(&root().join(".github/workflows/rust.yml"));
-    let release = read(&root().join(".github/workflows/release.yml"));
+    let workflow_sources = workflows::workflow_sources(&root().join(".github"))
+        .unwrap_or_else(|why| panic!("cannot enumerate workflows: {why}"));
     let mutants = read(&root().join(".cargo/mutants.toml"));
     let nextest = read(&root().join(".config/nextest.toml"));
+    let mut surfaces = vec![
+        ("mutants.toml", mutants.as_str()),
+        ("nextest.toml", nextest.as_str()),
+    ];
+    surfaces.extend(
+        workflow_sources
+            .iter()
+            .map(|(name, text)| (name.as_str(), text.as_str())),
+    );
     // The browser smoke's recipe is the one other recipe that may run ignored
     // tests, and `the_browser_smoke_is_reachable_only_by_typing_its_recipe`
     // pins it line by line; only that recipe is cut, and every other line counts.
-    let leaks = harness_smoke_leaks(
-        &without_recipe(&justfile, "web-smoke "),
-        &[
-            ("rust.yml", &rust),
-            ("release.yml", &release),
-            ("mutants.toml", &mutants),
-            ("nextest.toml", &nextest),
-        ],
-    );
+    let leaks = harness_smoke_leaks(&without_recipe(&justfile, "web-smoke "), &surfaces);
     assert!(leaks.is_empty(), "{leaks:#?}");
     for gate in ["test", "rust-check", "pre", "rust-test"] {
         assert!(
@@ -11144,19 +11053,20 @@ fn browser_smoke_source_leaks(text: &str) -> Vec<String> {
 #[test]
 fn the_browser_smoke_is_reachable_only_by_typing_its_recipe() {
     let justfile = read(&root().join("justfile"));
-    let rust = read(&root().join(".github/workflows/rust.yml"));
-    let release = read(&root().join(".github/workflows/release.yml"));
+    let workflow_sources = workflows::workflow_sources(&root().join(".github"))
+        .unwrap_or_else(|why| panic!("cannot enumerate workflows: {why}"));
     let mutants = read(&root().join(".cargo/mutants.toml"));
     let nextest = read(&root().join(".config/nextest.toml"));
-    let leaks = browser_smoke_leaks(
-        &justfile,
-        &[
-            ("rust.yml", &rust),
-            ("release.yml", &release),
-            ("mutants.toml", &mutants),
-            ("nextest.toml", &nextest),
-        ],
+    let mut surfaces = vec![
+        ("mutants.toml", mutants.as_str()),
+        ("nextest.toml", nextest.as_str()),
+    ];
+    surfaces.extend(
+        workflow_sources
+            .iter()
+            .map(|(name, text)| (name.as_str(), text.as_str())),
     );
+    let leaks = browser_smoke_leaks(&justfile, &surfaces);
     assert!(leaks.is_empty(), "{leaks:#?}");
     let source = read(&root().join("tests/it/deliver/web_smoke.rs"));
     let leaks = browser_smoke_source_leaks(&source);
