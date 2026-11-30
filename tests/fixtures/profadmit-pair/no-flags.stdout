@@ -1,0 +1,14 @@
+Profile advice: role=build class=ordinary session=none data=unknown
+Advice only: spawn and reseat do not read it; the written spend policy governs.
+Quota not applied (ae quota shows it). A claimed or declared lab never gates rule 11.
+Order: [roles] build, then other admitted profiles in [profiles] order.
+candidate 1 unknown tier=none client=cc model=fixture-unlisted effort=low route=none lab=unknown
+  because roles=build; [roles] build #1
+candidate 2 known tier=top client=cx model=gpt-6.2-sol effort=high route=none lab=OpenAI (claimed)
+  because roles=build; [roles] build #2
+candidate 3 ambiguous tier=build client=cc model=ambiguous effort=high route=none lab=Anthropic (declared)
+  because roles=build; not in [roles] build
+candidate 4 declared tier=chore client=cc model=claude-opus-5-5 (declared) effort=xhigh route=none lab=anthropic (declared)
+  because roles=build; not in [roles] build
+candidate 5 conflict tier=top client=cc model=claude-sonnet-5-5 effort=max route=none lab=Anthropic (claimed), Google (declared)
+  because roles=build; not in [roles] build
