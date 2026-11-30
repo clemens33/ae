@@ -1619,6 +1619,50 @@ fn an_empty_harness_session_row_resumes_like_a_pending_one() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+fn scratch_name(tag: &str) -> String {
+    format!("ae-launch-{}-{tag}", std::process::id())
+}
+
+/// A resume keeps a standing suspected login and its chat row past the cut, and
+/// keeps neither of an episode that ended.
+#[test]
+fn a_trim_keeps_a_standing_login_of_a_rostered_seat_alone() {
+    let row = |action: &str, actor: &str, target: &str, slot: &str, episode: &str| {
+        format!(
+            "{{\"ts\":\"2026-11-30T10:00:00Z\",\"actor\":\"{actor}\",\"action\":\"{action}\",\"target\":\"{target}\",\"target_slot\":\"{slot}\",\"target_session\":\"{}\",\"ref\":\"{episode}\"}}\n",
+            scratch_name("trimlogin")
+        )
+    };
+    for (slot, released, kept) in [
+        ("worker.1", false, true),
+        ("worker.1", true, false),
+        ("worker.2", false, false),
+    ] {
+        let dir = scratch("trimlogin");
+        std::fs::write(
+            dir.join("meta"),
+            "session=x\nschema=2\nseat.worker.1=scout\nprofile.worker.1=fable\nagent_bin.worker.1=claude\n",
+        )
+        .unwrap();
+        let chat = "{\"ts\":\"2026-11-30T10:00:00Z\",\"actor\":\"watchdog\",\"action\":\"chat\",\"ref\":\"login:a\",\"summary\":\"told\"}\n";
+        let mut text = row("login-suspected", "watchdog", "scout", slot, "login:a");
+        text.push_str(chat);
+        if released {
+            text.push_str(&row("login-released", "watchdog", "scout", slot, "login:a"));
+        }
+        for index in 1..=EVENTS_KEEP {
+            let _ = writeln!(text, "{{\"seq\":{index}}}");
+        }
+        std::fs::write(dir.join("events.jsonl"), &text).unwrap();
+        trim_events(&dir);
+        let after = std::fs::read_to_string(dir.join("events.jsonl")).unwrap();
+        assert_eq!(after.contains("login-suspected"), kept, "{slot} {released}");
+        assert_eq!(after.contains("told"), kept, "{slot} {released}");
+        assert_eq!(after.lines().count(), EVENTS_KEEP + 2 * usize::from(kept));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// A resume caps `events.jsonl` at its NEWEST lines, and the cut falls
 /// exactly at the retention boundary.
 #[test]

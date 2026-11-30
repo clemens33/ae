@@ -641,6 +641,7 @@ fn auto_reseat_waits_for_a_near_short_reset_and_moves_otherwise() {
             frame: Frame::Clear,
             human_prompt: false,
             client_input: None,
+            login: false,
         },
         limited,
         room,

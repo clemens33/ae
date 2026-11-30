@@ -1087,7 +1087,7 @@ fn claude_compacted(line: &str) -> bool {
     line == "⎿  Compacted (ctrl+o to see full summary)"
 }
 
-fn claude_chrome(line: &str) -> bool {
+pub(crate) fn claude_chrome(line: &str) -> bool {
     claude_border(line)
         || line.starts_with('🧠')
         || line.starts_with('⏵')

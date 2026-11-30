@@ -461,12 +461,15 @@ fn push_agent_line(out: &mut String, session: &SessionEntry, agent: &AgentEntry,
     out.push('\n');
 }
 
-/// The verdict cell. A standing usage limit or unreachable failure REPLACES
-/// the declared state here — the pane fact is what needs the human, and the
+/// The verdict cell. A suspected login, then a standing usage limit or
+/// unreachable failure REPLACES the declared state here — the pane fact is what needs the human, and the
 /// JSON digest keeps the declaration under `state`.
 fn push_verdict(out: &mut String, session: &SessionEntry, agent: &AgentEntry, now: Timestamp) {
     let exact = session.agent_state_is_exact();
-    if agent.reason == Some(crate::attention::Reason::Limit) {
+    let dead = agent.alive == Some(false) || agent.reason == Some(crate::attention::Reason::Dead);
+    if agent.login && !dead {
+        out.push_str(crate::theme::seat_word("login"));
+    } else if agent.reason == Some(crate::attention::Reason::Limit) {
         push_limit_cell(
             out,
             agent.block.map_or("limit", crate::vendorblock::Kind::word),
@@ -575,9 +578,9 @@ const REASON_MAX: usize = 60;
 
 /// The seat's own words and their age beside the state they caption.
 ///
-/// A standing usage limit replaces the declared state in the cell, so a
-/// declaration made on that row is labelled `declared:` — its words never read
-/// as the limit's own. A source the state cell cannot trust says
+/// A suspected login or a standing usage limit replaces the declared state in
+/// the cell, so a declaration made on that row is labelled `declared:` — its
+/// words never read as the login's or the limit's own. A source the state cell cannot trust says
 /// `reason unavailable`, never an absence.
 fn push_declaration(out: &mut String, agent: &AgentEntry, exact: bool, now: Timestamp) {
     let Some(declaration) = agent.declaration.as_ref() else {
@@ -590,7 +593,7 @@ fn push_declaration(out: &mut String, agent: &AgentEntry, exact: bool, now: Time
     };
     out.push_str(" · ");
     if exact
-        && agent.reason == Some(crate::attention::Reason::Limit)
+        && (agent.login || agent.reason == Some(crate::attention::Reason::Limit))
         && matches!(declaration, crate::digest::Declaration::Made { .. })
     {
         out.push_str("declared: ");
@@ -844,6 +847,7 @@ mod tests {
             auto_reseat_open: false,
             block: None,
             unreachable: false,
+            login: false,
             declaration: None,
             effort: None,
             ..Default::default()
@@ -1535,6 +1539,45 @@ mod tests {
     }
 
     #[test]
+    fn a_suspected_login_is_the_cell_of_every_seat_but_a_dead_one() {
+        let render = |alive, reason, unreachable| {
+            let mut session = SessionEntry::new("solo", Status::Running);
+            let mut entry = agent("lead", alive, Some("working"));
+            entry.reason = reason;
+            entry.unreachable = unreachable;
+            entry.login = true;
+            entry.declaration = Some(crate::digest::Declaration::Made {
+                reason: "building".to_owned(),
+                at: None,
+                on: None,
+                overdue: false,
+                missing: false,
+                moved: None,
+            });
+            session.agents = vec![entry];
+            table(&[&session])
+        };
+        for (reason, unreachable) in [
+            (Reason::Blocked, false),
+            (Reason::Limit, false),
+            (Reason::WaitingUser, false),
+            (Reason::Stale, true),
+        ] {
+            for alive in [Some(true), None] {
+                let out = render(alive, Some(reason), unreachable);
+                assert!(out.contains("needs you (login expired?)"), "{out}");
+                assert!(out.contains("declared: building"), "{out}");
+            }
+        }
+        for dead in [
+            render(Some(false), Some(Reason::Blocked), false),
+            render(Some(true), Some(Reason::Dead), false),
+        ] {
+            assert!(!dead.contains("login expired?"), "{dead}");
+        }
+    }
+
+    #[test]
     fn a_standing_usage_limit_replaces_the_agents_state_cell() {
         let render = |state: Option<&str>, reason: Option<Reason>| {
             let mut session = SessionEntry::new("solo", Status::Running);
@@ -2134,6 +2177,7 @@ mod tests {
                 auto_reseat_open: false,
                 block: None,
                 unreachable: false,
+                login: false,
                 declaration: None,
                 effort: None,
                 ..Default::default()
@@ -2176,6 +2220,7 @@ mod tests {
                 auto_reseat_open: false,
                 block: None,
                 unreachable: false,
+                login: false,
                 declaration: None,
                 effort: None,
                 ..Default::default()
@@ -2234,6 +2279,7 @@ mod tests {
                 auto_reseat_open: false,
                 block: None,
                 unreachable: false,
+                login: false,
                 declaration: None,
                 effort: None,
                 ..Default::default()
@@ -2290,6 +2336,7 @@ mod tests {
             auto_reseat_open: false,
             block: None,
             unreachable: false,
+            login: false,
             declaration: None,
             effort: None,
             ..Default::default()
@@ -2335,6 +2382,7 @@ mod tests {
             auto_reseat_open: false,
             block: None,
             unreachable: false,
+            login: false,
             declaration: None,
             effort: None,
             ..Default::default()
@@ -2424,6 +2472,7 @@ mod tests {
                 auto_reseat_open: false,
                 block: None,
                 unreachable: false,
+                login: false,
                 declaration: None,
                 effort: None,
                 ..Default::default()
@@ -2444,6 +2493,7 @@ mod tests {
                 auto_reseat_open: false,
                 block: None,
                 unreachable: false,
+                login: false,
                 declaration: None,
                 effort: None,
                 ..Default::default()

@@ -157,6 +157,11 @@ mod linkfeat_spec;
 mod list_ended_spec;
 mod list_harness_spec;
 mod liveseats_spec;
+mod login_expiry_race;
+#[allow(
+    clippy::too_many_lines,
+    reason = "the frozen login expiry acceptance keeps its long scenarios as its author wrote them"
+)]
 mod login_expiry_spec;
 mod menu;
 mod migrate;

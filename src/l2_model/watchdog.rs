@@ -249,6 +249,7 @@ const CLAUDE_LIMIT_MENU: Menu = Menu {
 const NOTICE_CELLS: usize = 160;
 
 pub(crate) mod blocked;
+pub mod login;
 pub(crate) mod startup;
 
 /// The human decision holding a seat.

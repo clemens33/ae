@@ -541,6 +541,7 @@ fn the_charter_pins_the_watchdog_overview_turn_and_retires_the_model_sweep() {
                     reason: "FOCUS export: enable | defer (recommend enable for billing)"
                         .to_owned(),
                     attention: None,
+                    login: false,
                 },
                 AgentLine {
                     name: "colead".to_owned(),
@@ -549,6 +550,7 @@ fn the_charter_pins_the_watchdog_overview_turn_and_retires_the_model_sweep() {
                     age_secs: Some(3_600),
                     reason: "gate needs a second provider: none seated".to_owned(),
                     attention: None,
+                    login: false,
                 },
             ],
             needs: vec![
@@ -592,6 +594,7 @@ fn the_charter_pins_the_watchdog_overview_turn_and_retires_the_model_sweep() {
                 age_secs: Some(0),
                 reason: String::new(),
                 attention: None,
+                login: false,
             }],
             needs: vec![Need::Unanswered {
                 kind: "ask".to_owned(),

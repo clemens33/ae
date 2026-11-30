@@ -47,6 +47,10 @@ impl Status {
 }
 
 /// One entry of a session's `agents[]`.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one seat, each with its own reader"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AgentEntry {
     /// `ref` — the display ref an agent is addressed by: `alias:name` for a v1
@@ -87,6 +91,9 @@ pub struct AgentEntry {
     /// The seat's one unreachable failure stands
     /// ([`crate::session::unreachable_standing`]). TABLE only.
     pub unreachable: bool,
+    /// The seat's suspected expired login stands
+    /// ([`crate::watchdog::login::standing`]). TABLE only.
+    pub login: bool,
     /// The seat's `effort.<slot>` record. TABLE only, same rule as `own_work`.
     pub effort: Option<crate::effort::Stored>,
     /// What the seat's newest declaration says in its own words, for the human
@@ -953,6 +960,7 @@ mod tests {
                 auto_reseat_open: false,
                 block: None,
                 unreachable: false,
+                login: false,
                 declaration: None,
                 effort: None,
                 ..Default::default()
@@ -993,6 +1001,7 @@ mod tests {
             auto_reseat_open: false,
             block: None,
             unreachable: false,
+            login: false,
             declaration: None,
             effort: None,
             ..AgentEntry::default()
@@ -1049,6 +1058,7 @@ mod tests {
             auto_reseat_open: false,
             block: None,
             unreachable: false,
+            login: false,
             declaration: None,
             effort: None,
             ..Default::default()
@@ -1416,6 +1426,7 @@ mod tests {
             auto_reseat_open: false,
             block: None,
             unreachable: false,
+            login: false,
             declaration: None,
             effort: None,
             ..AgentEntry::default()

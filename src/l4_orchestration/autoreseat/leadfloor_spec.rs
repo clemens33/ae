@@ -265,6 +265,7 @@ fn leadfloor_urgent_start_waives_waits_but_never_the_sibling_restriction() {
             frame: ar::Frame::Unproven,
             human_prompt: false,
             client_input: Some(NOW - 60),
+            login: false,
         },
         limited: false,
         near: true,

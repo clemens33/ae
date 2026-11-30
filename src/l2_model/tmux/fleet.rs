@@ -683,7 +683,7 @@ fn observed_cells_are_coherent(client: &str, model: &str, effort: &str, drift: &
 pub(super) fn picker_agent_mark(state: &str) -> Option<Mark> {
     match state {
         "dead" => Some(Mark::Dead),
-        "waiting-user" | "blocked" | "throttled" | "limit" | "wedged" | "prompt" => {
+        "waiting-user" | "blocked" | "throttled" | "limit" | "wedged" | "prompt" | "login" => {
             Some(Mark::NeedsYou)
         }
         // A FRESH `waiting-agent` is quiet with its own seventh mark. An

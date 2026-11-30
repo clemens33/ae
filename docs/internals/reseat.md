@@ -976,8 +976,9 @@ usable candidate keeps the seat's review pair on two proven providers),
 destination pass), `orchestrator-changed` (under the lifecycle lock `auto_reseat` or
 `auto_reseat_orchestrator`, read again, no longer lets the chosen destination
 pass the orchestrator), `orchestrator-stays` (the leg, judging again, finds no
-move for the orchestrator) and `other` (the rest, and the give-up hold of a spent limit episode). `busy`,
-`lock`, `observed-choice`, `pair-changed`, `floor-changed`, `orchestrator-changed` and `orchestrator-stays` are transient classes: their record
+move for the orchestrator), `login-suspected` (a suspected login expiry stands
+on the seat) and `other` (the rest, and the give-up hold of a spent limit episode). `busy`,
+`lock`, `observed-choice`, `pair-changed`, `floor-changed`, `orchestrator-changed`, `orchestrator-stays` and `login-suspected` are transient classes: their record
 is a hold, every other class a refusal. `ae reseat` itself prints its messages unchanged.
 
 ### Auto reseat and the orchestrator

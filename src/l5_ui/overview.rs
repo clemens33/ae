@@ -203,6 +203,11 @@ fn fleet_digest(cards: &[Card], own_session: &str) -> u64 {
             hash_field(&mut value, &agent.name);
             hash_field(&mut value, &agent.state);
         }
+        // Hashed only while one stands: a fleet without one keeps its digest.
+        for agent in card.agents.iter().filter(|agent| agent.login) {
+            hash_field(&mut value, "login");
+            hash_field(&mut value, &agent.name);
+        }
         let mut has_human_needs = false;
         for need in card.human_needs() {
             has_human_needs = true;
@@ -444,6 +449,7 @@ mod tests {
             age_secs: Some(age_secs),
             reason: String::new(),
             attention,
+            login: false,
         }
     }
 

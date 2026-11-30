@@ -397,7 +397,7 @@ from the agent's own declaration: it reports only what the watchdog positively
 recognized in the current terminal frame.
 The state cell speaks in task words: `working`, `finished` (declared done, with its
 `(unconfirmed c/r)` proof while one runs), `waiting on an agent`, `needs you (waiting
-on you)`, `needs you (blocked)`, `needs you (usage limit)`, `unreachable (no delivery)` when the watchdog's
+on you)`, `needs you (blocked)`, `needs you (usage limit)`, `needs you (login expired?)` for a seat with a suspected login expiry, `unreachable (no delivery)` when the watchdog's
 challenges stopped landing, `no current status` for a
 seat with no current declaration and `unknown` when the source cannot be trusted. Each
 seat then reads its newest declaration's own reason and age (`· review complete ·
@@ -1835,6 +1835,9 @@ seat with no unblocked destination holds where it stands. `ae reseat --using` on
 refuses before anything is stopped, and the move checks again under the lifecycle lock (cause
 `scope-blocked`, a hold that is tried again). A running seat on a newly blocked scope is not
 stopped.
+
+A suspected login expiry holds only its own seat, not its scope. Run `/login` in that seat's
+pane, then send it one message. `ae quota clear` has nothing to clear for it.
 
 Each session's own watchdog tells its own lead seat once per block on a scope the session can launch
 on: a configured profile on its own client, an approved `profile@client` pair onto the same adapter,

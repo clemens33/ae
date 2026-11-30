@@ -80,6 +80,7 @@ mod continuation;
 mod cycle_apply;
 mod cycle_observe;
 mod cycle_publish;
+mod login;
 mod reset_expiry;
 mod self_reseat;
 
@@ -795,6 +796,9 @@ pub enum Verdict {
     /// Proof challenges stopped reaching the seat: its one unreachable failure
     /// stands, and it outranks the declaration it would hide.
     Unreachable,
+    /// A suspected expired login stands: published over everything but a dead
+    /// seat, and never decided by the accounting.
+    Login,
     /// Moving, recently moved, or recently active in the log.
     Active,
     /// The orchestrator main, judged by its own cadence rather than by silence.
@@ -866,6 +870,7 @@ impl Verdict {
             | Self::Throttled
             | Self::Limit
             | Self::HumanPrompt
+            | Self::Login
             | Self::Meta(SweepVerdict::MetaWedged) => Mark::NeedsYou,
             // A FRESH `waiting-agent` is quiet but no longer borrows Working's
             // mark: it draws the seventh glyph, statically — the ticker below
@@ -894,6 +899,7 @@ impl Verdict {
             Self::Idle => "idle",
             Self::Stale => "stale",
             Self::Unreachable => "unreachable",
+            Self::Login => "login",
             Self::Active => "working",
             Self::Meta(SweepVerdict::MetaSweeping) => "sweeping",
             Self::Meta(SweepVerdict::MetaWedged) => "wedged",
@@ -1872,6 +1878,18 @@ impl Journal<'_> {
         reference: &str,
         summary: &str,
     ) -> String {
+        self.referring_line_with(action, (target, slot), reference, summary, &[])
+    }
+
+    /// [`Self::referring_line`] plus `extra` members of the action's own.
+    fn referring_line_with(
+        &self,
+        action: &str,
+        (target, slot): (&str, &str),
+        reference: &str,
+        summary: &str,
+        extra: &[(&'static str, &str)],
+    ) -> String {
         let session_id;
         let (target_session, target_session_id) = if slot.is_empty() {
             ("", "")
@@ -1880,7 +1898,7 @@ impl Journal<'_> {
             let key = crate::events::SessionKey::new(self.session, &session_id);
             (self.session, key.id.unwrap_or(""))
         };
-        tracked::event_line(&EventFields {
+        let fields = EventFields {
             ts: Timestamp::now(),
             actor: ACTOR,
             action,
@@ -1901,7 +1919,8 @@ impl Journal<'_> {
             identity_gap: "",
             summary,
             body_file: "",
-        })
+        };
+        tracked::event_line_with(&fields, "", extra)
     }
 
     /// Tell the human `message` under `reference`, once: whether it was told is
@@ -1985,6 +2004,9 @@ struct Carry {
     /// failed read, a seat no longer exhausted, a new pane or a new incarnation
     /// leaves nothing to compare.
     start_frames: Vec<((String, Option<String>), String)>,
+    /// Each seat's login watch, by slot. Taken whole at each cycle's start, so
+    /// a seat no cycle read leaves nothing to compare.
+    logins: Vec<(String, login::Watch)>,
     /// The `auto_reseat_at` and `auto_reseat_lead_at` notes this daemon journaled:
     /// each once per start.
     auto_noted: Vec<String>,
@@ -2073,6 +2095,7 @@ impl Carry {
             brief_cursor: None,
             auto_named: Vec::new(),
             start_frames: Vec::new(),
+            logins: Vec::new(),
             auto_noted: Vec::new(),
             trust_noted: Vec::new(),
             effort: crate::effort::leg::Carry::default(),
@@ -2709,6 +2732,7 @@ impl Cycle<'_> {
         // ONE stamp read per cycle; every pane shares the session's grace.
         let attempt = crate::store::open(self.meta_dir).launch_attempt();
         let start_frames = std::mem::take(&mut carry.start_frames);
+        let mut logins = std::mem::take(&mut carry.logins);
 
         for pane in &observed {
             let Some(agent) = pane.agent.as_deref().filter(|name| !name.is_empty()) else {
@@ -2981,6 +3005,21 @@ impl Cycle<'_> {
                 .flatten()
                 .map(|line| waiting_forecast(agent, limit_reset, now).unwrap_or(line)),
             };
+            let mut watch = logins
+                .iter()
+                .position(|(held, _)| *held == slot)
+                .map(|at| logins.swap_remove(at).1)
+                .unwrap_or_default();
+            let sight = login::Sight {
+                slot: &slot,
+                agent,
+                pane: &pane.pane_id,
+                tool: agent_bin.as_deref().unwrap_or_default(),
+                capture: capture_ok.then_some(capture.as_str()),
+                start: seen.start.as_deref(),
+            };
+            let login = self.watch_login(&mut watch, &sight, (&events, key), err)?;
+            carry.logins.push((slot.clone(), watch));
             let acting = Acting {
                 agent,
                 slot: &slot,
@@ -3100,6 +3139,7 @@ impl Cycle<'_> {
                         client_input: carried
                             .client_activity
                             .and_then(|(_, at)| i64::try_from(at).ok()),
+                        login,
                     },
                     limited: carried.limit_since.is_some(),
                     derives: self.derives(
@@ -3125,8 +3165,13 @@ impl Cycle<'_> {
                     homes.push((slot.clone(), home));
                 }
             }
-            // A prompt over a standing failure is published as the failure.
-            let shown = if seen.unreachable && booked.verdict == Verdict::HumanPrompt {
+            // A prompt over a standing failure is published as the failure, and
+            // a suspected login over everything but a dead seat.
+            let shown = if booked.verdict == Verdict::Dead {
+                Verdict::Dead
+            } else if login {
+                Verdict::Login
+            } else if seen.unreachable && booked.verdict == Verdict::HumanPrompt {
                 Verdict::Unreachable
             } else {
                 booked.verdict

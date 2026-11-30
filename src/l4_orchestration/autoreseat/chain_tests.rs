@@ -247,6 +247,7 @@ fn a_return_holds_an_unproven_frame_and_the_new_class_is_a_transient_hold() {
         frame: Frame::Unproven,
         human_prompt: false,
         client_input: None,
+        login: false,
     };
     assert_eq!(
         decide(found.as_ref(), 0, &pane, T0 + 20),

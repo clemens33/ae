@@ -69,6 +69,11 @@ pub(crate) struct Proof {
 }
 
 impl Proof {
+    /// The tool start the proof names, as [`start_of`] spells it.
+    pub(crate) fn episode(&self) -> &str {
+        &self.episode
+    }
+
     /// Whether `sighting` is the block this proof was made for: the same
     /// variant and, for a settings block, the same raw warning text.
     pub(crate) fn covers(&self, sighting: &TrustSighting) -> bool {

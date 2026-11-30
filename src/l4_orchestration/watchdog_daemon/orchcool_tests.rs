@@ -46,6 +46,7 @@ fn seat(stays: Option<&str>, tail: Option<&str>) -> AutoSeat {
             frame: Frame::Clear,
             human_prompt: false,
             client_input: None,
+            login: false,
         },
         limited: false,
         room: crossed(),

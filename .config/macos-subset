@@ -369,6 +369,7 @@ helper tests/it/scratch.rs::own_dir = gate::dead_owner_scratch_is_reaped_by_pari
 helper tests/it/seat_relaunch.rs::Rig::capture = autoreseat::a_forged_trigger_moves_nothing_the_watchdog_would_not
 helper tests/it/seat_relaunch.rs::Rig::drop = autoreseat::a_forged_trigger_moves_nothing_the_watchdog_would_not
 helper tests/it/seat_relaunch.rs::Rig::kill_tools = reseat::a_pane_stamped_for_another_slot_is_refused_before_the_lock
+helper tests/it/seat_relaunch.rs::Rig::mark = autoreseat::a_forged_trigger_moves_nothing_the_watchdog_would_not
 helper tests/it/seat_relaunch.rs::Rig::mark_busy = reseat::runparsed_cover_warning_then_tool_change_note_precede_the_busy_stop_refusal
 helper tests/it/seat_relaunch.rs::Rig::mark_draft = reseat::a_limit_row_over_a_draft_or_a_running_turn_proves_nothing
 helper tests/it/seat_relaunch.rs::Rig::mark_limited = autoreseat::a_forged_trigger_moves_nothing_the_watchdog_would_not

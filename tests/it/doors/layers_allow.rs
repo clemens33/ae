@@ -337,6 +337,7 @@ pub(super) const DEBT: &[Row] = &[
     ("src/l4_orchestration/watchdog_daemon.rs", "crate::overview::nudge_body", 1),
     ("src/l4_orchestration/watchdog_daemon/cycle_observe.rs", "crate::overview::render", 1),
     ("src/l4_orchestration/watchdog_daemon/cycle_observe.rs", "crate::overview::semantic_hash", 1),
+    ("src/l4_orchestration/watchdog_daemon/login.rs", "crate::read_gate", 1),
     ("src/l4_orchestration/watchdog_lifecycle.rs", "crate::CallerRead::observe", 1),
     ("src/l4_orchestration/watchdog_lifecycle.rs", "crate::cli::WATCHDOG_RUN", 1),
     ("src/l4_orchestration/worktrees.rs", "crate::entry::EXIT_FAILED", 3),

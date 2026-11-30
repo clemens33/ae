@@ -116,6 +116,12 @@ pub struct Event {
     /// non-string or ungrammatical one reads as `None` and never costs the
     /// record.
     pub overview: Option<String>,
+    /// The login source a `login-suspected` record was booked under, as a
+    /// versioned digest ([`crate::watchdog::login::SOURCE_KEY`]). LENIENT like
+    /// `wait_on`, so outside [`KNOWN_KEYS`]: a missing, repeated, non-string,
+    /// ungrammatical or later-version one, or one on any other record, reads as
+    /// `None` and never costs the record.
+    pub login_source: Option<String>,
 }
 
 /// One half of a routing key, exactly as the record carries it.
@@ -546,6 +552,7 @@ impl Event {
             birth: None,
             origin: None,
             overview: None,
+            login_source: None,
         };
         if event.action == "state" && event.reference.as_deref() == Some("waiting-agent") {
             event.wait_on = wait_on_of(fields);
@@ -553,6 +560,9 @@ impl Event {
         event.birth = crate::birth::Raw::of(&event.action, fields);
         event.origin = origin_of(fields);
         event.overview = overview_of(fields);
+        if event.action == crate::watchdog::login::SUSPECTED_ACTION {
+            event.login_source = login_source_of(fields);
+        }
         Ok(event)
     }
 
@@ -909,6 +919,18 @@ fn overview_of(fields: &[(String, Value)]) -> Option<String> {
         return None;
     };
     (named.next().is_none() && overview_hash(text).is_some()).then(|| text.clone())
+}
+
+/// The record's one `login_source` member, when it is exactly one value this
+/// core can compare.
+fn login_source_of(fields: &[(String, Value)]) -> Option<String> {
+    let mut named = fields
+        .iter()
+        .filter(|(key, _)| key == crate::watchdog::login::SOURCE_KEY);
+    let (_, Value::Str(text)) = named.next()? else {
+        return None;
+    };
+    (named.next().is_none() && crate::watchdog::login::is_source(text)).then(|| text.clone())
 }
 
 /// The semantic hash an overview key names: 32 lowercase hex digits, a colon,

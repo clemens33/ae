@@ -138,7 +138,7 @@ pub(super) fn auto_acts_with(
     now: i64,
     named: &mut Vec<(String, Timestamp, crate::autoreseat::HoldReason)>,
 ) -> Vec<AutoAct> {
-    use crate::autoreseat::{Decision, Ineligible, Room, Trigger};
+    use crate::autoreseat::{Decision, HoldReason, Ineligible, Room, Trigger};
     named.retain(|(slot, _, _)| seats.iter().any(|seat| seat.slot == *slot));
     let home = |seat: &AutoSeat| {
         homes
@@ -282,6 +282,11 @@ pub(super) fn auto_acts_with(
                 trigger,
             }),
             Decision::Hold(_) | Decision::Attempt if trigger == Trigger::Headroom && !near => {}
+            // A suspected login is named on every path, the silent return too:
+            // a seat that will not move by itself is the human's to look at.
+            Decision::Hold(reason @ HoldReason::Login) => {
+                acts.extend(held(named, &seat.slot, &seat.agent, &found, reason));
+            }
             // ORCHESTRATOR MODEL GUARD: a due move the policy cannot make is said
             // to the owner once, and no attempt opens: nothing is spent, so a
             // candidate that becomes usable moves the seat next cycle.
@@ -296,18 +301,7 @@ pub(super) fn auto_acts_with(
             // A return's holds are silent: a working seat is no news (M6).
             Decision::Hold(_) if homeward => {}
             Decision::Hold(reason) => {
-                let said = trigger == Trigger::Headroom
-                    && found
-                        .holds_with(&crate::autoreseat::leg::held_summary(reason, found.cause()));
-                if name_hold(named, &slot, key, reason, said) {
-                    acts.push(AutoAct::Held {
-                        slot,
-                        agent,
-                        key,
-                        reason,
-                        trigger,
-                    });
-                }
+                acts.extend(held(named, &seat.slot, &seat.agent, &found, reason));
             }
             // A hold of the orchestrator's own rules delays the next admission
             // only; the verdict above is told whatever the cooldown says.
@@ -324,6 +318,26 @@ pub(super) fn auto_acts_with(
         agent: seat.agent.clone(),
     }));
     acts
+}
+
+/// The act that names `reason` for the episode `found`, unless it was named: in
+/// memory, and off the limit path in the journal, a restart included.
+fn held(
+    named: &mut Vec<(String, Timestamp, crate::autoreseat::HoldReason)>,
+    slot: &str,
+    agent: &str,
+    found: &crate::autoreseat::Episode,
+    reason: crate::autoreseat::HoldReason,
+) -> Option<AutoAct> {
+    let said = found.trigger != crate::autoreseat::Trigger::Limit
+        && found.holds_with(&crate::autoreseat::leg::held_summary(reason, found.cause()));
+    name_hold(named, slot, found.key, reason, said).then(|| AutoAct::Held {
+        slot: slot.to_owned(),
+        agent: agent.to_owned(),
+        key: found.key,
+        reason,
+        trigger: found.trigger,
+    })
 }
 
 /// Whether the hold of `slot`'s episode `key` for `reason` is named this

@@ -5119,7 +5119,8 @@ pub(crate) fn fleet_order() -> theme::FleetOrder {
 /// by its name, a standing console's transcript stages as `@board-current` and
 /// `@board-earlier` whatever the session, the fleet's world read as `@world`,
 /// the in-app reader's file read as `reader`, the auto reseat leg's pair reads
-/// as `@auto-reseat-pair` and `@auto-reseat-after` —
+/// as `@auto-reseat-pair` and `@auto-reseat-after`, a login episode's commit as
+/// `@login-commit` —
 /// after appending one line `held <key>` to `<dir>/trace`, polling for at most
 /// 60 s. Every read that finds the file holds again; `trace` itself is never a
 /// gate. An installed core returns before reading the variable; unset, nothing

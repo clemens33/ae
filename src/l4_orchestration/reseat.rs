@@ -2466,6 +2466,37 @@ fn blocked_guard(
     Ok(())
 }
 
+/// THE SEAT'S OWN LOGIN, an automatic move's last word before the stop: the
+/// watchdog books a suspected expiry only under this same lock, so what the
+/// journal says here stays true until the move is published.
+fn login_gate(
+    ask: &Ask<'_>,
+    seat: &Admitted<'_>,
+    target: &Target,
+    locked: &[u8],
+    err: &mut impl Write,
+) -> Result<(), Halt> {
+    let of = (
+        ask.parsed.session.as_str(),
+        target.slot.as_str(),
+        target.agent.as_str(),
+    );
+    match crate::autoreseat::login_stands(&seat.dir, locked, of) {
+        Ok(false) => Ok(()),
+        Ok(true) => {
+            writeln!(
+                err,
+                "Error: the seat's login is suspected expired (provisional)"
+            )?;
+            Err(Halt::End(Ended::Refused(CauseClass::LoginSuspected)))
+        }
+        Err(why) => {
+            writeln!(err, "Error: {why}, so the seat's login cannot be judged")?;
+            Err(Halt::End(Ended::Refused(CauseClass::Lock)))
+        }
+    }
+}
+
 fn prepare(
     ask: &Ask<'_>,
     seat: &Admitted<'_>,
@@ -2558,6 +2589,7 @@ fn prepare(
             writeln!(err, "Error: {why}")?;
             return Err(Halt::End(Ended::Refused(CauseClass::OrchestratorChanged)));
         }
+        login_gate(ask, seat, target, locked, err)?;
     }
     let prior = crate::lifecycle::meta_value(locked, &format!("harness_session.{}", target.slot));
     // DOES THE SEAT KEEP ITS CONVERSATION? From the records under the lock. A

@@ -428,6 +428,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "login_fold"
+path = "fuzz_targets/login_fold.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "unreach_fold"
 path = "fuzz_targets/unreach_fold.rs"
 test = false

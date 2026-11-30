@@ -282,6 +282,7 @@ fn agylimit_existing_limit_route_accepts_an_unmodelled_limited_seat() {
         frame: crate::autoreseat::Frame::Unproven,
         human_prompt: false,
         client_input: None,
+        login: false,
     };
     assert_eq!(
         crate::autoreseat::decide(Some(&episode), 0, &pane, 1_700_000_001),

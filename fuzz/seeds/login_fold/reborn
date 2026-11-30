@@ -1,0 +1,2 @@
+{"ts":"2026-11-30T10:00:00Z","actor":"watchdog","action":"login-suspected","ref":"login:spawned.0:l:7:1","target":"scout","target_slot":"spawned.0","target_session":"s","login_source":"v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+{"ts":"2026-11-30T10:00:01Z","actor":"lead","action":"worker-birth","target":"scout","target_slot":"spawned.0","birth_v":1,"birth":"22222222-2222-4222-8222-222222222222","birth_tool":"claude","birth_profile":"fable"}

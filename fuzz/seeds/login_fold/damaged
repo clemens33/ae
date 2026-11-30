@@ -1,0 +1,2 @@
+{"ts":"2026-11-30T10:00:00Z","action":"login-suspected"
+{"ts":"2026-11-30T10:00:00Z","actor":"watchdog","action":"login-suspected","ref":"login:spawned.0:l:7:1","target":"scout","target_slot":"spawned.0","target_session":"s","login_source":"v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}

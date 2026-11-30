@@ -379,6 +379,7 @@ fn held_key_has_bounded_retries_and_no_duplicate_notice_or_destructive_work() {
         frame: ae::autoreseat::Frame::Clear,
         human_prompt: false,
         client_input: None,
+        login: false,
     };
     assert_eq!(
         ae::autoreseat::decide(Some(&found), 0, &clear, Timestamp::now().epoch()),

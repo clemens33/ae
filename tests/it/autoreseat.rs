@@ -607,6 +607,7 @@ fn a_switch_turned_off_between_the_legs_holds_and_the_retry_moves_once_it_is_on(
         frame: Frame::Clear,
         human_prompt: false,
         client_input: None,
+        login: false,
     };
     let found = episode(&records(&rig), &rig.session, "spawned.0", "scout");
     assert_eq!(

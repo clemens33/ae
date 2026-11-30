@@ -1277,6 +1277,7 @@ pub fn seat_word(word: &str) -> &str {
         "billing" => "needs you (billing)",
         "account" => "needs you (account)",
         "prompt" => "needs you (prompt)",
+        "login" => "needs you (login expired?)",
         "wedged" => "needs you (sweep wedged)",
         "stale" => "unknown",
         "unreachable" => "unreachable (no delivery)",

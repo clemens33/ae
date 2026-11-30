@@ -1075,7 +1075,7 @@ impl Cycle<'_> {
             .map(|open| open.cause().to_owned())
             .unwrap_or_default();
         let summary = crate::autoreseat::leg::tagged(&summary, &cause);
-        let said = trigger == Trigger::Headroom
+        let said = trigger != Trigger::Limit
             && !overdue
             && found.as_ref().is_some_and(|open| open.holds_with(&summary));
         if !said && crate::autoreseat::owed(found.as_ref(), key, overdue, now) {
@@ -1153,7 +1153,7 @@ impl Cycle<'_> {
         Some(crate::autotrust::due(&seat, prompt.trust.as_ref()?))
     }
 
-    fn trust_seat<'s>(
+    pub(super) fn trust_seat<'s>(
         &'s self,
         slot: &'s str,
         pane: &'s str,

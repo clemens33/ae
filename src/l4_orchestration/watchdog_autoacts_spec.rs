@@ -65,6 +65,7 @@ fn seat(slot: &str, agent: &str) -> AutoSeat {
             frame: Frame::Clear,
             human_prompt: false,
             client_input: None,
+            login: false,
         },
         limited: true,
         room: Room::Unread,
@@ -415,6 +416,7 @@ fn urgent_frame_proof_waives_only_the_allowed_holds() {
             frame,
             human_prompt: prompting,
             client_input: input,
+            login: false,
         };
         let expected = reason.map_or_else(
             || trigger("one"),

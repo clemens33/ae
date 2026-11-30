@@ -1329,6 +1329,10 @@ fn agent_entries(
                 model_drift,
                 auto_reseat_open: false,
                 block: None,
+                login: read.is_some_and(|read| {
+                    crate::watchdog::login::standing(&read.events, key, &slot.slot, &reference)
+                        .is_some()
+                }),
                 unreachable: read.is_some_and(|read| {
                     unreachable_standing(
                         &read.events,
@@ -1389,6 +1393,14 @@ fn agent_entries(
                         .then(|| crate::events::limit_block_kind(read.events.get(at)?))
                         .flatten()
                 });
+            // A suspected login joins the reason AFTER the two reads above: a
+            // limit keeps what it says of itself while the login stands.
+            entry.reason = Reason::rollup(
+                entry
+                    .reason
+                    .into_iter()
+                    .chain(entry.login.then_some(Reason::Blocked)),
+            );
             entry
         })
         .collect();

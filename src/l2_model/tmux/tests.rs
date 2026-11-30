@@ -2144,6 +2144,7 @@ fn every_daemon_verdict_word_has_a_picker_mark() {
         Verdict::Idle,
         Verdict::Stale,
         Verdict::Unreachable,
+        Verdict::Login,
         Verdict::Active,
         Verdict::Meta(SweepVerdict::MetaSweeping),
         Verdict::Meta(SweepVerdict::MetaWedged),
@@ -2166,6 +2167,7 @@ fn every_daemon_verdict_word_has_a_picker_mark() {
             | Verdict::Idle
             | Verdict::Stale
             | Verdict::Unreachable
+            | Verdict::Login
             | Verdict::Active
             | Verdict::Meta(
                 SweepVerdict::MetaSweeping | SweepVerdict::MetaWedged | SweepVerdict::MetaStarting,

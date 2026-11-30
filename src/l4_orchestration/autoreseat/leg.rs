@@ -1849,7 +1849,15 @@ pub(crate) fn run(
             )
         })
         .flatten();
+    // The final check is the move's own, under the lifecycle lock; this one only
+    // spares the choice. A journal that cannot be read is left to that check.
+    let suspected =
+        super::login_stands(dir, &bytes, (&argv.session, &argv.slot, &agent)).unwrap_or(false);
     let eligible = match super::eligible(&settings, &asked) {
+        _ if suspected => Err((
+            CauseClass::LoginSuspected,
+            super::HoldReason::Login.record(),
+        )),
         Err(why) if why != Ineligible::Unmapped => Err((why.class(), ineligible_record(why))),
         _ if homeward => match &home_now {
             None => Err((CauseClass::Other, CauseClass::Other.lead(RETURN_OFF_CHAIN))),
@@ -1916,7 +1924,7 @@ pub(crate) fn run(
             // flight, no candidate, a standing choice) is no failed move: its hold
             // gives its attempt back and the key waits before trying again, the
             // diagnostic kept.
-            let summary = if orchestrator {
+            let summary = if orchestrator && class != CauseClass::LoginSuspected {
                 CauseClass::OrchestratorStays.lead(class.details(&summary))
             } else {
                 summary
@@ -1924,7 +1932,8 @@ pub(crate) fn run(
             let summary = tagged(&summary, &cause);
             let code = close(&argv, &agent, now, (HELD_ACTION, &summary), err)?;
             // The orchestrator's holds are told by the daemon's one keyed notice.
-            if tells_hold(retold(class), orchestrator) {
+            // A suspected login's chat row has told the human already.
+            if class != CauseClass::LoginSuspected && tells_hold(retold(class), orchestrator) {
                 tell(
                     &argv,
                     now,
@@ -2054,7 +2063,13 @@ pub(crate) fn run(
     // attempt back and the key cools. `orchestrator-changed` keeps its word, and a
     // real failure stays a failure.
     let ended = match ended {
-        Ended::Refused(class) if orchestrator && class != CauseClass::OrchestratorChanged => {
+        Ended::Refused(class)
+            if orchestrator
+                && !matches!(
+                    class,
+                    CauseClass::OrchestratorChanged | CauseClass::LoginSuspected
+                ) =>
+        {
             Ended::Refused(CauseClass::OrchestratorStays)
         }
         other => other,
@@ -2068,6 +2083,12 @@ pub(crate) fn run(
         &named(&pick),
         &String::from_utf8_lossy(&said),
     );
+    // The same hold the watchdog names, so neither names it after the other.
+    let summary = if matches!(ended, Ended::Refused(CauseClass::LoginSuspected)) {
+        super::HoldReason::Login.record()
+    } else {
+        summary
+    };
     // After a move its pair is read once more, BEFORE the move's record, and
     // what the record and notice say of it is judged on that read (#305 R8).
     let moved = matches!(ended, Ended::Moved { .. });
@@ -2121,6 +2142,7 @@ pub(crate) fn run(
                 None => super::Ending::MovedEndingTasks(moved, &report.tasks),
             })
         }
+        Ended::Refused(CauseClass::LoginSuspected) => String::new(),
         Ended::Refused(class) if retold(class) => String::new(),
         Ended::Refused(class) if class.transient() => notice(super::Ending::Held(class, &summary)),
         Ended::Refused(class) => notice(super::Ending::Refused(class, &summary)),
@@ -2994,6 +3016,11 @@ pub(crate) fn trigger(
         .headroom_at
         .filter(|_| !limited)
         .is_some_and(|at| source_pressed(observed(), dir, row, &profile, at, now));
+    // A journal nobody can read is named as that, never as a login.
+    let login = match super::login_stands(dir, &bytes, (own_session, slot, &row.name)) {
+        Ok(stands) => stands,
+        Err(why) => return decline(err, &why),
+    };
     let sight = Sight {
         pane: super::Pane {
             frame: super::frame_of(
@@ -3003,6 +3030,7 @@ pub(crate) fn trigger(
             ),
             human_prompt: crate::watchdog::human_prompt_class(text, &bin).is_some(),
             client_input: input.and_then(|at| i64::try_from(at).ok()),
+            login,
         },
         limited,
         near,
@@ -4880,6 +4908,7 @@ mod tests {
                 frame,
                 human_prompt,
                 client_input,
+                login: false,
             },
             limited,
             near: false,
@@ -5044,6 +5073,7 @@ mod tests {
                 frame: Frame::Clear,
                 human_prompt: false,
                 client_input: None,
+                login: false,
             },
             limited: true,
             near: false,
@@ -5536,6 +5566,7 @@ mod tests {
                 frame: Frame::Clear,
                 human_prompt: false,
                 client_input: None,
+                login: false,
             },
             limited: false,
             near: false,
@@ -5983,6 +6014,7 @@ mod tests {
                 frame,
                 human_prompt: false,
                 client_input: None,
+                login: false,
             },
             limited,
             near,

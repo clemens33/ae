@@ -51,6 +51,7 @@ fn seat(room: Room) -> AutoSeat {
             frame: Frame::Clear,
             human_prompt: false,
             client_input: None,
+            login: false,
         },
         limited: false,
         room,
@@ -390,4 +391,56 @@ fn a_refused_pair_root_is_decided_until_its_refusal_is_said_and_then_holds() {
             "said once: the seat holds, nothing retries or gives up"
         );
     }
+}
+
+/// A return a suspected login holds is the one hold the return names, once, and
+/// a journal that says it already keeps it named across a restart.
+#[test]
+fn a_return_held_by_a_suspected_login_is_named_once() {
+    let mapped = settings(Switch::On, &[("substitute", &["manual"])]);
+    let mut suspected = seat(Room::Unread);
+    suspected.pane.login = true;
+    let key = Timestamp::from_epoch(NOW - 60);
+    let opened = record(key.epoch(), RETURN_ACTION, "");
+    let found =
+        crate::autoreseat::return_episode(std::slice::from_ref(&opened), SESSION, SLOT, AGENT)
+            .expect("the return");
+    let reason = crate::autoreseat::HoldReason::Login;
+    let mut named = Vec::new();
+    let mut once = |events: &[Event]| {
+        auto_acts_with(
+            &mapped,
+            (std::slice::from_ref(&suspected), &home(Some(ready()))),
+            events,
+            (SESSION, false, false),
+            NOW,
+            &mut named,
+        )
+    };
+    let held = AutoAct::Held {
+        slot: SLOT.to_owned(),
+        agent: AGENT.to_owned(),
+        key,
+        reason,
+        trigger: crate::autoreseat::Trigger::Return,
+    };
+    let open = [opened.clone()];
+    assert_eq!(once(&open), [held]);
+    assert!(once(&open).is_empty(), "named in this daemon");
+    let summary = crate::autoreseat::leg::held_summary(reason, found.cause());
+    let told = Event::parse_line(&format!(
+        r#"{{"ts":"{}","actor":"watchdog","action":"{}","target":"{AGENT}","target_slot":"{SLOT}","target_session":"{SESSION}","ref":"{key}","summary":"{summary}"}}"#,
+        Timestamp::from_epoch(NOW - 30),
+        crate::autoreseat::HELD_ACTION
+    ))
+    .expect("a journal line");
+    let journal = [opened, told];
+    assert!(
+        acts(&mapped, &suspected, &home(Some(ready())), &journal).is_empty(),
+        "named in the journal"
+    );
+    // Another reason stays silent on a return, as before.
+    suspected.pane.login = false;
+    suspected.pane.frame = Frame::Busy;
+    assert!(acts(&mapped, &suspected, &home(Some(ready())), &open).is_empty());
 }

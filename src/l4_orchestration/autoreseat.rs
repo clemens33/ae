@@ -133,6 +133,9 @@ pub enum CauseClass {
     /// ([`crate::vendorblock`]) booked since it was chosen: a hold, tried
     /// again, and the next round's chooser skips it.
     ScopeBlocked,
+    /// The seat's own login is suspected expired: a hold that costs no attempt
+    /// while the watchdog's episode stands.
+    LoginSuspected,
     /// Every other refusal, every failure, and the give-up after the last round.
     Other,
 }
@@ -159,6 +162,7 @@ impl CauseClass {
             Self::OrchestratorChanged => "orchestrator-changed",
             Self::OrchestratorStays => "orchestrator-stays",
             Self::ScopeBlocked => "scope-blocked",
+            Self::LoginSuspected => "login-suspected",
             Self::Other => "other",
         }
     }
@@ -177,6 +181,7 @@ impl CauseClass {
                 | Self::OrchestratorChanged
                 | Self::OrchestratorStays
                 | Self::ScopeBlocked
+                | Self::LoginSuspected
         )
     }
 
@@ -1834,6 +1839,16 @@ impl Episode {
                         self.attempts = self.attempts.saturating_sub(1);
                     }
                 }
+                // A suspected login gives it back too, and counts as no policy hold:
+                // the episode's own release is what ends the wait.
+                if was_open
+                    && event
+                        .summary
+                        .as_deref()
+                        .is_some_and(|s| s.starts_with(&CauseClass::LoginSuspected.lead("")))
+                {
+                    self.attempts = self.attempts.saturating_sub(1);
+                }
                 self.last_hold.clone_from(&event.summary);
             }
             DONE_ACTION => self.close(Outcome::Done, event.ts),
@@ -2312,6 +2327,25 @@ pub struct Pane {
     pub human_prompt: bool,
     /// When a tmux client last gave input in the pane.
     pub client_input: Option<i64>,
+    /// The seat's suspected expired login stands.
+    pub login: bool,
+}
+
+/// Whether a suspected expired login of the seat stands, from its journal now;
+/// `meta` is the session's meta bytes.
+///
+/// # Errors
+///
+/// Why the journal could not be read.
+pub(crate) fn login_stands(
+    dir: &std::path::Path,
+    meta: &[u8],
+    (session, slot, agent): (&str, &str, &str),
+) -> Result<bool, String> {
+    let events = crate::watchdog::login::ledger(crate::store::open(dir).events_source())?;
+    let id = crate::lifecycle::meta_value(meta, "session_id");
+    let key = crate::events::SessionKey::new(session, &id);
+    Ok(crate::watchdog::login::standing(&events, key, slot, agent).is_some())
 }
 
 /// Why a due seat is not moved this cycle.
@@ -2323,6 +2357,7 @@ pub enum HoldReason {
     HumanPrompt,
     ClientInput,
     Unproven,
+    Login,
 }
 
 impl HoldReason {
@@ -2336,16 +2371,19 @@ impl HoldReason {
             Self::HumanPrompt => "held: the seat waits on a prompt only the human may answer",
             Self::ClientInput => "held: a human gave input in the pane",
             Self::Unproven => "held: the seat's frame is not proven idle",
+            Self::Login => "held: the seat's login is suspected expired (provisional)",
         }
     }
 
     /// The class the record names it under: an unreadable or unproven frame is
-    /// `unknown-frame`; a turn, a draft, a prompt or human input is `busy`.
+    /// `unknown-frame`; a turn, a draft, a prompt or human input is `busy`; a
+    /// suspected login is its own.
     #[must_use]
     pub const fn class(self) -> CauseClass {
         match self {
             Self::Unread | Self::Unproven => CauseClass::UnknownFrame,
             Self::Busy | Self::Draft | Self::HumanPrompt | Self::ClientInput => CauseClass::Busy,
+            Self::Login => CauseClass::LoginSuspected,
         }
     }
 
@@ -2453,6 +2491,10 @@ pub fn decide_with_waits(
     let due_at = key.saturating_add(quota_wait);
     if now < due_at {
         return Decision::Wait { due_at };
+    }
+    // The login outranks everything the pane reads: no frame makes a move right.
+    if pane.login {
+        return Decision::Hold(HoldReason::Login);
     }
     // Input at or before the key has aged past the grace by the time the seat
     // is due, so only input after the limit can still hold it.
@@ -2658,6 +2700,7 @@ pub fn in_flight(
         frame: Frame::Unread,
         human_prompt: false,
         client_input: None,
+        login: false,
     };
     settings.switch != Switch::Off
         && decide(
@@ -4290,6 +4333,7 @@ mod tests {
         frame: Frame::Clear,
         human_prompt: false,
         client_input: None,
+        login: false,
     };
 
     /// A pane whose client input, when there is some, came `since` seconds
@@ -4299,6 +4343,7 @@ mod tests {
             frame,
             human_prompt,
             client_input: input_since.map(|since| key_epoch() + since),
+            login: false,
         }
     }
 
@@ -4363,6 +4408,80 @@ mod tests {
                 "{input} {now}"
             );
         }
+    }
+
+    /// A suspected login outranks every frame, on a seat that is due; under the
+    /// grace it still waits, in flight and overdue it changes nothing.
+    #[test]
+    fn a_suspected_login_holds_a_due_seat_over_every_frame() {
+        let limit = [limit()];
+        for base in [
+            CLEAR,
+            pane(Frame::Busy, true, Some(100)),
+            pane(Frame::Unread, false, None),
+            pane(Frame::Draft, false, None),
+        ] {
+            let seen = Pane {
+                login: true,
+                ..base
+            };
+            assert_eq!(
+                at(&limit, &seen, 650),
+                Decision::Hold(HoldReason::Login),
+                "{seen:?}"
+            );
+            let first = [limit[0].clone(), routed(600, ATTEMPT_ACTION, KEY)];
+            assert_eq!(at(&first, &seen, 600 + 179), Decision::InFlight);
+            assert_eq!(at(&first, &seen, 600 + IN_FLIGHT_SECS), Decision::Overdue);
+        }
+        assert!(!HoldReason::Login.summary().is_empty());
+        assert_ne!(
+            HoldReason::Login.summary(),
+            HoldReason::HumanPrompt.summary()
+        );
+    }
+
+    /// A leg the login stopped spends no attempt, however often it is stopped,
+    /// and only the attempt that was open is given back.
+    #[test]
+    fn a_login_hold_gives_its_open_attempt_back() {
+        let said = |second: i64, summary: &str| {
+            record(
+                second,
+                WATCHDOG_ACTOR,
+                HELD_ACTION,
+                AGENT,
+                &format!(
+                    r#","target_slot":"{SLOT}","target_session":"{SESSION}","ref":"{KEY}","summary":"{summary}""#
+                ),
+            )
+        };
+        let login = HoldReason::Login.record();
+        let mut events = vec![limit()];
+        for round in 0..3 {
+            events.push(routed(600 + 60 * round, ATTEMPT_ACTION, KEY));
+            events.push(said(630 + 60 * round, &login));
+        }
+        let found = fold(&events).expect("an episode");
+        assert_eq!(
+            (found.attempts, found.open, found.terminal, found.held),
+            (0, None, None, true)
+        );
+        // The daemon's own naming, with no attempt open, gives nothing back.
+        let named = [
+            limit(),
+            routed(600, ATTEMPT_ACTION, KEY),
+            said(630, "lock: held"),
+            said(690, &login),
+        ];
+        assert_eq!(fold(&named).expect("an episode").attempts, 1);
+        // Its words inside another class's message are not the class.
+        let quoted = [
+            limit(),
+            routed(600, ATTEMPT_ACTION, KEY),
+            said(630, &format!("lock: {login}")),
+        ];
+        assert_eq!(fold(&quoted).expect("an episode").attempts, 1);
     }
 
     #[test]
@@ -5826,6 +5945,7 @@ mod tests {
             (CauseClass::NoCandidate, "no-candidate", false),
             (CauseClass::Ineligible, "ineligible", false),
             (CauseClass::BackgroundTask, "background-task", false),
+            (CauseClass::LoginSuspected, "login-suspected", true),
             (CauseClass::Other, "other", false),
         ];
         for (index, (class, word, transient)) in classes.iter().enumerate() {
@@ -5846,6 +5966,7 @@ mod tests {
             (HoldReason::Draft, CauseClass::Busy),
             (HoldReason::HumanPrompt, CauseClass::Busy),
             (HoldReason::ClientInput, CauseClass::Busy),
+            (HoldReason::Login, CauseClass::LoginSuspected),
         ] {
             assert_eq!(reason.class(), class, "{reason:?}");
             assert_eq!(

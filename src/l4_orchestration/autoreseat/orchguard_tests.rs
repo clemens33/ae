@@ -342,6 +342,7 @@ mod holds {
             frame: Frame::Clear,
             human_prompt: false,
             client_input: None,
+            login: false,
         };
         let stays = CauseClass::OrchestratorStays.lead("no usable candidate");
         let state = spent(&[Some(stays.as_str()); 5]);

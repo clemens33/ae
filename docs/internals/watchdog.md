@@ -837,6 +837,46 @@ full Claude settings variant can scroll past the short history. A folder path wr
 any column other than a measured wrap still prevents an automatic trust answer. A turnless relaunch and a carried reseat
 continue to rely on the watchdog for reporting.
 
+## Suspected login expiry
+
+A Claude seat whose login expired answers a turn with one row of its own
+(`Login reached its time limit · Please run /login`) and stops. The watchdog
+names that seat and holds its automatic moves. It never answers, never types `/login` and asks
+no vendor.
+
+- **Recognition** (`watchdog::login::LOGIN_EXPIRED`, one measured row per tool). The row must be
+  the newest transcript row, in one colour, above the input box of the measured frame. The box is
+  empty or shows the dim hint `Once fixed, resend your message`. Any other wording, lead or frame reads as nothing. Only Claude has a row.
+- **Onset**. Two consecutive cycles must see the row on the same proven tool start. The second one
+  also reads one styled, unjoined capture. The watchdog then journals `login-suspected` and one
+  chat row (`<seat> may have an expired login (provisional): check its pane, run /login there,
+  then send it one message`). The chat row carries the episode's own ref. While that exact episode
+  stands, a journal without a chat row of that ref gets one, under the journal's own lock.
+- **What stands**. `watchdog::login::standing` folds the journal: the newest `login-suspected`
+  without its own `login-released`, and without a later `retire` of that slot or a `worker-birth`
+  certificate in it that names this session's id or no id.
+  The seat reads `needs you (login expired?)` on every surface that draws its state word, and it
+  contributes the `blocked` reason. A dead seat reads `dead`. Alerts, their clears, the seat's own
+  declaration and its own activity never end the episode.
+- **Automatic moves**. A limit, a headroom move and a return of that seat each end in one named
+  hold (`login-suspected: held: …`). No attempt is spent. A human `ae reseat` moves the seat as
+  before.
+- **Release**. Three proofs end the episode. One frame of one proven start shows the login row, a
+  message below it and a finished turn newest, with no login row after that message. Or a cycle
+  sees a running turn and a later cycle of the same start sees it finished, with no other message
+  and no login row between. Both need an empty composer: the hint does not count as empty here. Or the recorded login source
+  differs from the onset's, read again under the lock. The journal keeps a digest of the source,
+  never its path. A new pid or launch id alone proves nothing.
+- **Commit rule**. An onset, a release and a chat repair are written only under the session's
+  lifecycle lock, taken without waiting. An onset and a release first prove their evidence again:
+  the same start, or the recorded source. A chat repair proves under the events lock that its exact
+  episode stands and has no chat row. A move holds the lifecycle lock from its last admission check,
+  so the two never interleave. A busy lock writes nothing and the next cycle tries again.
+
+Residuals: an automatic turn can still run in such a seat. A resumed conversation that draws the
+old row can show the finding once, until its next finished turn. The finding is provisional, so
+no login scope is refused and `ae quota clear` is not involved.
+
 ## What the watchdog cannot do
 
 - **Restart a dead agent.** Marks it dead and stops checking.

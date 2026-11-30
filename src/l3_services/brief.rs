@@ -270,6 +270,8 @@ pub struct AgentLine {
     pub reason: String,
     /// The watchdog-derived attention class for this agent, when exact.
     pub attention: Option<Reason>,
+    /// The seat's suspected expired login stands, when exact.
+    pub login: bool,
 }
 
 /// One human-needed seat or open-request fact used by brief and overview.
@@ -953,6 +955,7 @@ pub(crate) fn agent_lines(
                     .map(|latest| String::from_utf8_lossy(&latest.reason).into_owned())
                     .unwrap_or_default(),
                 attention: entry.attention_is_exact().then_some(agent.reason).flatten(),
+                login: entry.attention_is_exact() && agent.login,
             }
         })
         .collect()
@@ -1046,6 +1049,7 @@ pub(crate) fn agent_lines_from_world(entry: &SessionEntry, now: Timestamp) -> Ve
                     .map(|(reason, _)| reason.clone())
                     .unwrap_or_default(),
                 attention: entry.attention_is_exact().then_some(agent.reason).flatten(),
+                login: entry.attention_is_exact() && agent.login,
             }
         })
         .collect()
@@ -1615,6 +1619,7 @@ mod tests {
                 age_secs: Some(720),
                 reason: String::new(),
                 attention: None,
+                login: false,
             },
             AgentLine {
                 name: "worker".to_owned(),
@@ -1623,6 +1628,7 @@ mod tests {
                 age_secs: Some(600),
                 reason: String::new(),
                 attention: None,
+                login: false,
             },
             AgentLine {
                 name: "colead".to_owned(),
@@ -1631,6 +1637,7 @@ mod tests {
                 age_secs: Some(300),
                 reason: String::new(),
                 attention: None,
+                login: false,
             },
         ];
         entry.needs = vec![
@@ -1690,6 +1697,7 @@ mod tests {
             age_secs: Some(9_999),
             reason: "waiting on colead's gate".to_owned(),
             attention,
+            login: false,
         };
         let now = Timestamp::from_epoch(0);
         let fresh = needs(
@@ -1814,6 +1822,7 @@ mod tests {
                 age_secs: Some(180),
                 reason: String::new(),
                 attention: None,
+                login: false,
             },
             AgentLine {
                 name: "brief".to_owned(),
@@ -1822,6 +1831,7 @@ mod tests {
                 age_secs: Some(720),
                 reason: "codex read".to_owned(),
                 attention: Some(Reason::Blocked),
+                login: false,
             },
         ];
         let rendered = render(&[entry]);

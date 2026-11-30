@@ -3180,6 +3180,11 @@ fn trim_events(dir: &Path) {
             crate::effort::Stored::Absent | crate::effort::Stored::Damaged(_) => None,
         })
         .collect();
+    let seats: Vec<(&str, String)> = parsed
+        .roster()
+        .iter()
+        .map(|seat| (seat.slot.as_str(), seat.reference()))
+        .collect();
     let name = dir
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
@@ -3195,6 +3200,10 @@ fn trim_events(dir: &Path) {
             held.resize(dropped.len(), false);
             for (keep, line) in held.iter_mut().zip(dropped) {
                 *keep = *keep || standing_notice(root, line, now);
+            }
+            let logins = crate::watchdog::login::retained(dropped, window, session, &seats);
+            for (keep, login) in held.iter_mut().zip(logins) {
+                *keep |= login;
             }
             held
         },
