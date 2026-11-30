@@ -321,6 +321,13 @@ fn changed_separators_in_a_compact_settings_block_are_human_only() {
         ),
         ("a tab before the list", "   Bash", "\tBash"),
         (
+            "a no-break space before the list",
+            "   Bash",
+            "   \u{a0}Bash",
+        ),
+        ("a no-break space after the list", "(ls:*)", "(ls:*)\u{a0}"),
+        ("an em space after the list", "(ls:*)", "(ls:*)\u{2003}"),
+        (
             "a signed count",
             "pre-approves 1 tool",
             "pre-approves +1 tool",
