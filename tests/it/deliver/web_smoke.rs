@@ -634,6 +634,10 @@ fn live_web_smoke() {
         let ran = web_pk_browser_spec::check_pk(&mut tab, out.as_deref());
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }
+    if failure.is_none() {
+        let ran = web_pl_browser_spec::check_pl(&mut tab);
+        failure = later_stage(&mut tab, out.as_deref(), ran);
+    }
     // A checked failure ends Chrome the way a pass does, before it is told:
     // the kill on drop stays for a protocol failure that panicked mid-cell.
     tab.close();
@@ -1722,3 +1726,6 @@ mod web_pg_browser_spec;
 
 #[path = "web_pk_browser_spec.rs"]
 mod web_pk_browser_spec;
+
+#[path = "web_pl_browser_spec.rs"]
+mod web_pl_browser_spec;
