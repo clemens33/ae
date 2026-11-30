@@ -898,10 +898,9 @@ fn codex_frame(capture: &str) -> Option<CodexFrame> {
     })
 }
 
-/// `row` with every braille cell drawn as a blank, edges trimmed.
-fn braille_blanked(row: &str) -> String {
-    let blanked: String = row
-        .chars()
+/// `row` with every braille cell drawn as a blank, edges kept.
+fn braille_as_blanks(row: &str) -> String {
+    row.chars()
         .map(|ch| {
             if crate::deliver::region::is_braille(ch) {
                 ' '
@@ -909,8 +908,12 @@ fn braille_blanked(row: &str) -> String {
                 ch
             }
         })
-        .collect();
-    normalized_row(&blanked).into_owned()
+        .collect()
+}
+
+/// `row` with every braille cell drawn as a blank, edges trimmed.
+fn braille_blanked(row: &str) -> String {
+    normalized_row(&braille_as_blanks(row)).into_owned()
 }
 
 /// Whether `row` is the codex placeholder, cell for cell, where a braille cell
@@ -1223,16 +1226,90 @@ pub(crate) fn is_claude_model_label(value: &str) -> bool {
 }
 
 fn current_codex_identity(capture: &str) -> HarnessIdentity {
-    let Some(frame) = codex_frame(capture) else {
-        return HarnessIdentity::default();
+    codex_frame_identity(capture)
+        .or_else(|| codex_wrapped_identity(capture))
+        .unwrap_or_default()
+}
+
+/// The identity on the frame [`codex_frame`] cuts.
+fn codex_frame_identity(capture: &str) -> Option<HarnessIdentity> {
+    let frame = codex_frame(capture)?;
+    (codex_placeholder(&frame.prompt)
+        && codex_footer_parts(&frame.footer).is_some()
+        && !frame.above.as_deref().is_some_and(codex_modal))
+    .then(|| parse_codex_identity(&frame.footer))
+}
+
+/// The hint row codex 0.172 draws under its footer, indent included. A narrow pane drops the
+/// shortcuts half, and only a right-aligned warning cell may follow.
+const CODEX_AGENTS_HINT: &str = "  ← for agents";
+
+fn codex_agents_hint(row: &str) -> bool {
+    row.strip_prefix(CODEX_AGENTS_HINT).is_some_and(|rest| {
+        let rest = rest.strip_prefix(" · ? for shortcuts").unwrap_or(rest);
+        let cell = rest.trim_start_matches(' ');
+        cell.is_empty() || (cell.len() < rest.len() && cell.starts_with("⚠ "))
+    })
+}
+
+/// How many rows a footer codex wraps itself was measured over.
+const CODEX_FOOTER_ROWS: usize = 3;
+
+/// The identity on a codex 0.172 frame, whose wrapped footer and hint row [`codex_frame`] cannot
+/// cut. IDENTITY ONLY: it proves no state, so such a frame stays [`HarnessState::Unknown`].
+///
+/// Every doubt proves nothing: one placeholder in the whole capture, no modal on the nearest ink
+/// above it, one to three footer rows under a blank row, the measured hint as the last ink, no
+/// second row that reads as a footer, and a model and an effort both known.
+fn codex_wrapped_identity(capture: &str) -> Option<HarnessIdentity> {
+    let placeholder = |row: &str| codex_placeholder(&normalized_row(row));
+    let mut prompts = capture
+        .lines()
+        .enumerate()
+        .filter(|(_, row)| placeholder(row));
+    let (Some((prompt, _)), None) = (prompts.next(), prompts.next()) else {
+        return None;
     };
-    if !codex_placeholder(&frame.prompt)
-        || codex_footer_parts(&frame.footer).is_none()
-        || frame.above.as_deref().is_some_and(codex_modal)
+    let rows: Vec<String> = capture.lines().map(codex_drawn).collect();
+    let (above, below) = rows.split_at_checked(prompt)?;
+    let (_, below) = below.split_first()?;
+    let ink = |row: &&String| !row.is_empty();
+    if above
+        .iter()
+        .rev()
+        .find(ink)
+        .is_some_and(|row| codex_modal(row))
     {
-        return HarnessIdentity::default();
+        return None;
     }
-    parse_codex_identity(&frame.footer)
+    let last = below.iter().rposition(|row| !row.is_empty())?;
+    let (hint, below) = below.get(..=last)?.split_last()?;
+    let first = below.iter().position(|row| !row.is_empty())?;
+    let (gap, footer) = below.split_at_checked(first)?;
+    let (head, rest) = footer.split_first()?;
+    let indented = |row: &String| {
+        row.strip_prefix("  ")
+            .is_some_and(|text| !text.starts_with([' ', '›', '•', '└']))
+    };
+    if gap.is_empty()
+        || footer.len() > CODEX_FOOTER_ROWS
+        || !codex_agents_hint(hint)
+        || !footer.iter().all(indented)
+        || !codex_footer(head)
+        || above.iter().chain(rest).any(|row| codex_footer(row))
+    {
+        return None;
+    }
+    let identity = parse_codex_identity(head);
+    (identity.model.is_some() && identity.effort.is_some()).then_some(identity)
+}
+
+/// One raw row with braille and no-break spaces as blanks and its right edge trimmed.
+fn codex_drawn(row: &str) -> String {
+    braille_as_blanks(row)
+        .replace('\u{a0}', " ")
+        .trim_end()
+        .to_owned()
 }
 
 fn codex_footer_parts(line: &str) -> Option<(&str, &str, &str)> {
@@ -1247,8 +1324,9 @@ fn codex_footer_parts(line: &str) -> Option<(&str, &str, &str)> {
 /// OBLIGATION as [`CLAUDE_MODELS`]. codex 0.156 draws a known id by its catalog
 /// name (`GPT-6-Sol`), which its API refuses as a model, and codex's
 /// observation is replayed into `-m` — so a footer model is matched ignoring
-/// ASCII case and read as THIS list's spelling, never as drawn.
-const CODEX_MODELS: [&str; 7] = [
+/// ASCII case and read as THIS list's spelling, never as drawn. `gpt-6.2-sol` was
+/// measured in a codex 0.172 pane; `gpt-6.2-astra` comes from the client catalog alone.
+const CODEX_MODELS: [&str; 9] = [
     "gpt-5.6-luna",
     "gpt-5.6-sol",
     "gpt-5.6-terra",
@@ -1256,6 +1334,8 @@ const CODEX_MODELS: [&str; 7] = [
     "gpt-6-luna",
     "gpt-6-sol",
     "gpt-6.1-sol",
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
 ];
 
 fn parse_codex_identity(line: &str) -> HarnessIdentity {
@@ -2589,6 +2669,22 @@ mod tests {
                 HarnessIdentity::default(),
                 "{capture}"
             );
+        }
+    }
+
+    #[test]
+    fn the_codex_agents_hint_takes_only_a_separated_warning_cell() {
+        for (row, hint) in [
+            ("  ← for agents", true),
+            ("  ← for agents · ? for shortcuts", true),
+            ("  ← for agents   ⚠ 2 warnings", true),
+            ("  ← for agents · ? for shortcuts ⚠ 2 warnings", true),
+            ("  ← for agents⚠ 2 warnings", false),
+            ("  ← for agents · ? for shortcuts⚠ 2 warnings", false),
+            ("  ← for agents   ⚠", false),
+            ("← for agents", false),
+        ] {
+            assert_eq!(super::codex_agents_hint(row), hint, "{row:?}");
         }
     }
 
