@@ -157,6 +157,7 @@ mod linkfeat_spec;
 mod list_ended_spec;
 mod list_harness_spec;
 mod liveseats_spec;
+mod login_expiry_spec;
 mod menu;
 mod migrate;
 mod modelpersist_spec;
