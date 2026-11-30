@@ -9,7 +9,7 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -840,6 +840,18 @@ fn named<'a>(value: &'a Value, field: &str, name: &str) -> &'a Value {
 fn list_json_shape_and_reason_domain_remain_frozen() {
     let seat = SeatRig::new("lxjson", "claude", &raw_frame(DONE));
     seat.start_lead();
+    assert!(
+        seat.rig
+            .tmux(&[
+                "set-environment",
+                "-t",
+                &seat.rig.session,
+                ae::tmux::OWNERSHIP_VARIABLE,
+                &seat.rig.session,
+            ])
+            .0,
+        "mark the private session as ae-owned"
+    );
     let (_daemon, mut step) = seat.daemon("login-json", false);
     let digest = || ae::json::parse(&seat.list(&["list", "--json"])).expect("list JSON");
     let before = digest();
@@ -1130,10 +1142,14 @@ fn plant_move_transcript(rig: &Rig) {
         .join("work")
         .canonicalize()
         .expect("scratch project");
+    write_claude_transcript(rig, id, &work);
+}
+
+fn write_claude_transcript(rig: &Rig, id: &str, work: &Path) {
     let project = rig
         .scratch
         .join("home-a/projects")
-        .join(ae::carry::project_key(&work));
+        .join(ae::carry::project_key(work));
     fs::create_dir_all(&project).expect("scratch transcript store");
     fs::write(
         project.join(format!("{id}.jsonl")),
@@ -1286,7 +1302,7 @@ fn retire_and_different_login_end_the_seat_detail_but_same_login_carries_it() {
             .expect("source start");
         daemon.stop();
         drop(step);
-        let idle = raw_frame(DONE);
+        let idle = move_frame(DONE);
         seat.draw(&idle);
         seat.rig.kill_tools(&seat.pane);
         seat.rig.start(&seat.pane, SLOT, "claude");
@@ -1301,6 +1317,19 @@ fn retire_and_different_login_end_the_seat_detail_but_same_login_carries_it() {
         if retire {
             command.arg(ae::cli::RETIRE).arg(&seat.rig.dir).arg(SEAT);
         } else {
+            // _run records the restart's id, while the fake CLI only draws.
+            let recorded = seat.rig.meta_row(&format!("harness_session.{SLOT}"));
+            let id = recorded.strip_prefix("claude:").unwrap_or(&recorded);
+            assert!(
+                id.len() == 36
+                    && id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit() || byte == b'-'),
+                "restart recorded a Claude conversation id: {recorded:?}"
+            );
+            // Account carry keys the recorded path, including any symlink.
+            let work = seat.rig.meta_row("work_dir");
+            write_claude_transcript(&seat.rig, id, Path::new(&work));
             command.args([
                 "reseat",
                 &seat.rig.session,
@@ -1341,6 +1370,12 @@ fn retire_and_different_login_end_the_seat_detail_but_same_login_carries_it() {
 fn resume_retention_preserves_a_standing_login_past_the_trim_window() {
     for cleanly_released in [false, true] {
         let seat = SeatRig::profile("lxtrim", "claude", "claude-a", FRAME);
+        let config = seat.rig.scratch.join("config");
+        let resume_config = read(&config).replace(
+            "[workspace]\n",
+            "[roster]\nlead = fake-opencode\n[workspace]\n",
+        );
+        fs::write(config, resume_config).expect("bind the recorded solo main for real resume");
         let (mut daemon, mut step) = seat.daemon("login-trim-before", false);
         step.step();
         seat.counts(1, 0, 1);
