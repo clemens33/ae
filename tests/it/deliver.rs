@@ -2741,6 +2741,35 @@ fn a_warming_frame_after_the_guarded_first_enter_prevents_a_retry_enter() {
 }
 
 #[test]
+fn an_accepted_retry_enter_is_verified_again_and_is_no_refused_enter() {
+    // A live seat takes every Enter but keeps the text in its box: the guarded
+    // submit presses once and retries twice, and its verdict is what the box
+    // still shows. Only an Enter that could not be sent is `EnterFailed`.
+    let rig = Rig::with_mode("guardretry", "claude", 0, "swallow");
+    let server = rig.server();
+    let request = rig.guarded(&server, "/compact", Duration::from_secs(5));
+    let done = deliver::deliver_guarded(&request, || {
+        prove_lock(&rig.lifecycle_lock_path(), Duration::ZERO)
+    });
+    assert!(
+        matches!(
+            done,
+            Ok(deliver::Outcome::Sent(deliver::SubmitState::StillStaged))
+        ),
+        "{done:?}"
+    );
+    // The TUI's receipt can lag the verdict under load.
+    for _ in 0..100 {
+        if rig.enter_count() >= 3 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(rig.enter_count(), 3, "the first Enter and two retries");
+    assert!(rig.submitted().is_empty(), "the box kept the text");
+}
+
+#[test]
 fn the_guarded_operation_is_pinned_against_its_own_source() {
     // R10 pins asked of the source text, doors-style.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
