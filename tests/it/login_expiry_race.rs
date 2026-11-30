@@ -431,8 +431,11 @@ impl Watched {
         until("the frame in the pane", || {
             read(self.rig.scratch.join("drawn-frame")) == frame
         });
-        until("the frame on tmux's screen", || {
-            self.rig.capture(&self.pane).contains("auto mode on")
+        // The fake names a frame drawn before tmux has painted it: only these
+        // rows, and no row of the last frame, are this one on the screen.
+        let drawn = format!("login-fixture-ready\n{}", visible(frame));
+        until("this frame alone on tmux's screen", || {
+            rows(&self.rig.capture(&self.pane)).eq(rows(&drawn))
         });
         assert!(self.rig.tmux(&["clear-history", "-t", &self.pane]).0);
     }
@@ -485,6 +488,24 @@ impl Drop for Watched {
     }
 }
 
+/// The text of `frame` as a terminal shows it.
+fn visible(frame: &str) -> String {
+    let mut rows = Vec::new();
+    for segment in ae::sgr::parse(frame) {
+        rows.resize_with(rows.len().max(segment.line + 1), String::new);
+        rows[segment.line].push_str(&segment.text);
+    }
+    rows.join("\n")
+}
+
+/// The rows of `screen` that hold anything.
+fn rows(screen: &str) -> impl Iterator<Item = &str> {
+    screen
+        .lines()
+        .map(str::trim_end)
+        .filter(|row| !row.is_empty())
+}
+
 fn frame(rows: &[&str]) -> String {
     let (_, rest) = FRAME.split_once('\n').expect("first transcript row");
     format!("{}\n{rest}", rows.join("\n"))
@@ -521,6 +542,23 @@ fn a_held_lifecycle_lock_books_nothing_and_loses_nothing() {
         .map(|event| event.reference)
         .collect();
     assert_ne!(keys[0], keys[1]);
+}
+
+#[test]
+fn one_sight_after_healthy_cycles_is_no_onset() {
+    let seat = Watched::new("lrsight", &frame(&[DONE]));
+    let mut steps = seat.stepper();
+    seat.draw(FRAME);
+    steps.step();
+    seat.counts(0, 0, 0);
+    // After one healthy cycle more, so no sight pairs with any of them.
+    seat.draw(&frame(&[DONE]));
+    steps.steps(2);
+    seat.draw(FRAME);
+    steps.step();
+    seat.counts(0, 0, 0);
+    steps.step();
+    seat.counts(1, 0, 1);
 }
 
 /// A commit the cycle has already judged, held before its lock while `between`
