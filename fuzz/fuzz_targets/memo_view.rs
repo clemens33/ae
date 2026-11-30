@@ -26,6 +26,9 @@ fuzz_target!(|data: &[u8]| {
     let first = records(data)
         .next()
         .map(|record| String::from_utf8_lossy(record.topic).into_owned());
+    if let Some(topic) = first.clone() {
+        let _ = std::hint::black_box(view(data, &View::Topic(topic)));
+    }
     let _ = std::hint::black_box(view(data, &View::All(first)));
     let tail = usize::from(data.first().copied().unwrap_or(0) % 8);
     let _ = std::hint::black_box(view(data, &View::Tail(tail)));

@@ -10,8 +10,10 @@
 //! is reported as exactly that: recorded in `memo.tsv`, event not emitted.
 //!
 //! A bare `read` is the bounded [`overview`]: the newest record of each of the
-//! newest topics, with a hint to the full read. `read --all` and
-//! `read --topic <topic>` render ([`render`]) the whole file or one topic of it,
+//! newest topics, with a hint to the full read. `read --topic <topic>` is the
+//! bounded [`topic_view`]: that topic's newest records, with a hint to
+//! `read --all --topic <topic>`. `read --all` and `read --all --topic <topic>`
+//! render ([`render`]) the whole file or one topic's whole history,
 //! and `tail [n]` its last `n` records ([`crate::event_text::last_records`] —
 //! what `tail -n` counts). A regular-file gate decides first: no `memo.tsv`, or anything but a
 //! regular file in its place — a directory, a FIFO — is empty output at 0. The
@@ -399,6 +401,35 @@ pub fn overview(container: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The bounded read `memo read --topic <topic>` gives: the newest
+/// [`TOPIC_RECORDS`] records whose topic is `topic`, in file order, texts
+/// whole. A hint line follows when older records were left out, naming how
+/// many and the full read `memo read --all --topic <topic>`. Within the bound
+/// the output is [`render`]'s, byte for byte, with no hint; an unknown topic is
+/// empty output.
+#[must_use]
+pub fn topic_view(container: &[u8], topic: &str) -> Vec<u8> {
+    let matching: Vec<Record<'_>> = records(container)
+        .filter(|record| record.topic == topic.as_bytes())
+        .collect();
+    let older = matching.len().saturating_sub(TOPIC_RECORDS);
+    let mut out = Vec::new();
+    for record in matching.iter().skip(older) {
+        push_record(&mut out, record, record.text);
+    }
+    if older > 0 {
+        out.extend_from_slice(
+            format!(
+                "(memo read --topic {topic} shows the newest {TOPIC_RECORDS} of {} records; \
+                 {older} older are not shown. Every record: memo read --all --topic {topic}.)\n",
+                matching.len()
+            )
+            .as_bytes(),
+        );
+    }
+    out
+}
+
 /// `text` as an overview shows it: whole when it fits [`OVERVIEW_TEXT_CHARS`]
 /// characters, else its first characters and an ellipsis in exactly that many.
 /// Bytes are kept as they are unless a cut is made, which is the only time the
@@ -426,7 +457,7 @@ pub fn view(container: &[u8], view: &View) -> Vec<u8> {
     match view {
         View::Overview => overview(container),
         View::All(topic) => render(container, topic.as_deref()),
-        View::Topic(topic) => render(container, Some(topic)),
+        View::Topic(topic) => topic_view(container, topic),
         View::Tail(count) => render(&crate::event_text::last_records(container, *count), None),
     }
 }

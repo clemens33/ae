@@ -115,7 +115,7 @@ pub const HELPERS: [Helper; 28] = [
     },
     Helper {
         name: "memo",
-        usage: "Usage: memo add [--topic <topic>] <text> | read [--all | --topic <topic>] | tail [n]\nWrite or read durable session memory. A bare read shows the newest record per topic.\n",
+        usage: "Usage: memo add [--topic <topic>] <text> | read [--all] [--topic <topic>] | tail [n]\nWrite or read durable session memory. A bare read shows the newest record per topic; --topic shows that topic's newest 5 records, --all lifts either bound.\n",
         entry: crate::cli::MEMO,
         prefix: &[],
     },
