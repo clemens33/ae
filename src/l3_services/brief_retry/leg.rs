@@ -398,6 +398,9 @@ const fn outcome_of(failure: &crate::deliver::Failure) -> Outcome {
         crate::deliver::Failure::Unconfirmed { .. } => {
             Outcome::GiveUp("submit unconfirmed; the brief may be staged unsent")
         }
+        crate::deliver::Failure::Gone { .. } => Outcome::GiveUp(
+            "the agent was gone or unproven after the paste; the brief may be staged or submitted",
+        ),
         crate::deliver::Failure::Refused { .. } => {
             Outcome::GiveUp("its seat is no longer the one the brief was recorded for")
         }
@@ -681,6 +684,28 @@ mod tests {
             }),
             Outcome::GiveUp("submit unconfirmed; the brief may be staged unsent")
         );
+        // A seat gone or unproven after its paste may hold the brief, wherever
+        // the last read stopped it: the record ends, it is never re-armed.
+        for stage in [
+            crate::deliver::Stage::Pasted,
+            crate::deliver::Stage::Entered,
+        ] {
+            for liveness in [
+                crate::deliver::PaneLiveness::Dead,
+                crate::deliver::PaneLiveness::Unproven,
+            ] {
+                assert_eq!(
+                    outcome_of(&Failure::Gone {
+                        body_file: file(),
+                        stage,
+                        liveness,
+                    }),
+                    Outcome::GiveUp(
+                        "the agent was gone or unproven after the paste; the brief may be staged or submitted"
+                    )
+                );
+            }
+        }
         // And every other failure proves nothing about what was pasted.
         assert_eq!(
             outcome_of(&Failure::NoticeRefused { body_file: file() }),

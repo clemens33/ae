@@ -313,6 +313,20 @@ pub enum Failure {
     },
     /// The seat was not the current one it was bound to: one `refused` audit, no key after `stage`.
     Refused { body_file: String, stage: Stage },
+    /// The last liveness read before a key or a launch's result read found the
+    /// agent gone ([`PaneLiveness::Dead`]), or for a spawn brief not provable
+    /// ([`PaneLiveness::Unproven`]), AFTER the text reached the pane. A shell
+    /// there may hold or have run part of it, so no further key was sent, no
+    /// row is recorded and nothing is advised to be sent again.
+    Gone {
+        /// The published recovery body, still readable.
+        body_file: String,
+        /// What had reached the pane when the read refused: `Pasted` before the
+        /// Enter, `Entered` after it.
+        stage: Stage,
+        /// What the read said, `Dead` or `Unproven`.
+        liveness: PaneLiveness,
+    },
 }
 
 /// How far a delivery got when its address was refused.
@@ -377,6 +391,16 @@ impl fmt::Debug for Failure {
                 .field("body_file", body_file)
                 .field("stage", stage)
                 .finish(),
+            Self::Gone {
+                body_file,
+                stage,
+                liveness,
+            } => formatter
+                .debug_struct("Gone")
+                .field("body_file", body_file)
+                .field("stage", stage)
+                .field("liveness", liveness)
+                .finish(),
         }
     }
 }
@@ -393,7 +417,8 @@ impl Failure {
             | Self::Unproven { body_file }
             | Self::Unconfirmed { body_file, .. }
             | Self::Unproved { body_file, .. }
-            | Self::Refused { body_file, .. } => body_file,
+            | Self::Refused { body_file, .. }
+            | Self::Gone { body_file, .. } => body_file,
         }
     }
 
@@ -512,13 +537,28 @@ pub(crate) fn deliver_checked(
         return Ok(Err(refused(&body_file, Stage::BeforeInput)));
     }
     match submit(request, input, &mode, &body_file, &framed, guard, gate, err)? {
-        Ok(verification) => Ok(Ok(Delivered {
-            body_file,
-            framed,
-            verification,
-        })),
-        // Held before the paste: its line says nothing reached the pane.
-        Err(failure @ Failure::Abandoned { .. }) => Ok(Err(failure)),
+        Ok(verification) => {
+            // A spawn brief's own result read, still under the send lock: a
+            // clear box or an unreadable one says nothing about the agent.
+            if request.shape == Shape::Launch
+                && let Some(refusal) = late_gone(request)
+            {
+                let stage = Stage::Entered;
+                return Ok(Err(gone(request, refusal, stage, &body_file, err)?));
+            }
+            Ok(Ok(Delivered {
+                body_file,
+                framed,
+                verification,
+            }))
+        }
+        // Held or dead before the paste, or gone after it: its own line says what.
+        Err(
+            failure @ (Failure::Abandoned { .. }
+            | Failure::DeadPane
+            | Failure::Unproven { .. }
+            | Failure::Gone { .. }),
+        ) => Ok(Err(failure)),
         Err(failure) => {
             // The submit's own line said WHICH step failed; this one names the
             // delivery and where its body is.
@@ -886,7 +926,7 @@ fn target_meta_dir(request: &Request<'_>) -> PathBuf {
 /// ([`refuses_as_dead`] for ordinary delivery, [`under_lock_refusal`] for the
 /// unmodelled Launch re-proof).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PaneLiveness {
+pub enum PaneLiveness {
     /// A real process owns the foreground, or the agent is a proven
     /// descendant of the pane's pid.
     Alive,
@@ -933,18 +973,22 @@ pub(crate) const fn observed_liveness(
 /// The pane-level liveness observation — the one owner `_pane_agent_is_dead`
 /// grew three states out of. Computes the raw readings and hands them to the
 /// pure [`observed_liveness`], so every branch of the decision is pinnable.
+/// The recorded binary and the process table are read only where they can
+/// change the answer: a named pid with a shell in the foreground.
 fn pane_liveness_at(
     meta_dir: &Path,
     slot: &str,
     probe: &crate::tmux::ObservedPaneProbe,
 ) -> PaneLiveness {
     let shell_in_foreground = crate::watchdog::command_is_shell(&probe.command);
+    let Some(pid) = probe.pid.filter(|_| shell_in_foreground) else {
+        // Neither the record nor the process table can change this answer.
+        let unread = crate::procs::Descendancy::Unknown;
+        return observed_liveness(shell_in_foreground, false, probe.pid, unread);
+    };
     let binary = recorded_binary(meta_dir, slot);
     let binary_known = !binary.is_empty() && !crate::watchdog::command_is_shell(&binary);
-    let walk = match probe.pid {
-        Some(pid) => crate::procs::descendancy(crate::procs::snapshot().as_deref(), pid, &binary),
-        None => crate::procs::Descendancy::Unknown,
-    };
+    let walk = crate::procs::descendancy(crate::procs::snapshot().as_deref(), pid, &binary);
     observed_liveness(shell_in_foreground, binary_known, probe.pid, walk)
 }
 
@@ -980,6 +1024,81 @@ const fn under_lock_refusal(liveness: PaneLiveness) -> Option<LivenessRefusal> {
         PaneLiveness::Dead => Some(LivenessRefusal::Dead),
         PaneLiveness::Unproven => Some(LivenessRefusal::Unproven),
     }
+}
+
+/// What the LAST liveness read before a key refuses, per entry point. A spawn
+/// brief must be PROVEN alive; an ordinary delivery keeps its standing
+/// fail-open on `Unproven` and stops on a proven `Dead`. A context notice is
+/// not fenced here yet.
+const fn late_refusal(shape: Shape, liveness: PaneLiveness) -> Option<LivenessRefusal> {
+    match shape {
+        Shape::Launch => under_lock_refusal(liveness),
+        Shape::Send | Shape::Interrupt => {
+            if refuses_as_dead(liveness) {
+                Some(LivenessRefusal::Dead)
+            } else {
+                None
+            }
+        }
+        Shape::Context => None,
+    }
+}
+
+/// [`late_refusal`] for `request`'s pane as it is now. A pane that cannot be
+/// observed is `Unproven`.
+fn late_gone(request: &Request<'_>) -> Option<LivenessRefusal> {
+    late_refusal(
+        request.shape,
+        observe_pane_liveness(
+            request.server,
+            &target_meta_dir(request),
+            request.pane,
+            request.pane_slot,
+        ),
+    )
+}
+
+impl LivenessRefusal {
+    /// The liveness it was read from.
+    const fn liveness(self) -> PaneLiveness {
+        match self {
+            Self::Dead => PaneLiveness::Dead,
+            Self::Unproven => PaneLiveness::Unproven,
+        }
+    }
+}
+
+/// The refusal a delivery that had already reached the pane ends with, and the
+/// line its caller reads. It never advises a re-send: the pane's shell may
+/// hold or have run part of the text.
+fn gone(
+    request: &Request<'_>,
+    refusal: LivenessRefusal,
+    stage: Stage,
+    body_file: &str,
+    err: &mut impl Write,
+) -> io::Result<Failure> {
+    let what = match request.shape {
+        Shape::Send => "send",
+        Shape::Interrupt => "interrupt",
+        Shape::Launch => "brief",
+        Shape::Context => "notice",
+    };
+    let seen = match refusal {
+        LivenessRefusal::Dead => "target pane is a shell, not a running agent",
+        LivenessRefusal::Unproven => "the target pane could not be proven a live agent",
+    };
+    let clause = stage.clause();
+    let target = request.logged_target;
+    writeln!(
+        err,
+        "ae: {what} to {target} STOPPED — {seen} at the last check; {clause}. A shell in that pane may hold or have run part of the text: do not press Enter there, retire the seat. Body preserved at {body_file}."
+    )?;
+    Ok(Failure::Gone {
+        body_file: body_file.to_owned(),
+        stage,
+        liveness: refusal.liveness(),
+    })
 }
 
 /// Which half of the quiet gate held a delivery past its deferral — the
@@ -2032,7 +2151,20 @@ pub fn stage_and_paste(
         (buffer, bytes),
         pane,
         (gate, InputModel::Unmodelled, None),
+        || None::<std::convert::Infallible>,
     )
+    .map_err(|refused| match refused {
+        NotStaged::Failure(failure) => failure,
+        NotStaged::Gone(never) => match never {},
+    })
+}
+
+/// Why [`stage_into_empty`] did not paste.
+enum NotStaged<Gone> {
+    /// A transport or composer refusal.
+    Failure(StageFailure),
+    /// `gone`, the last read before the paste, refused: nothing was pasted.
+    Gone(Gone),
 }
 
 /// [`stage_and_paste`] into a composer that must still be empty: for a
@@ -2041,17 +2173,22 @@ pub fn stage_and_paste(
 /// with `turn` given, when that tool's harness reads a running turn. One
 /// capture answers all of them and `gate`.
 ///
+/// `gone` is the last read before the paste, after every one of those: the
+/// pane's liveness. A refusal pastes nothing.
+///
 /// # Errors
 ///
-/// As [`stage_and_paste`], plus [`StageFailure::Occupied`].
-pub fn stage_into_empty(
+/// As [`stage_and_paste`], plus [`StageFailure::Occupied`] and
+/// [`NotStaged::Gone`].
+fn stage_into_empty<Gone>(
     server: &ServerId,
     (buffer, bytes): (&str, &[u8]),
     pane: &str,
     (gate, composer, turn): (VoiceGate, InputModel, Option<ToolKind>),
-) -> Result<(), StageFailure> {
+    gone: impl FnOnce() -> Option<Gone>,
+) -> Result<(), NotStaged<Gone>> {
     if !transport::load_buffer(server, buffer, bytes) {
-        return Err(StageFailure::Load);
+        return Err(NotStaged::Failure(StageFailure::Load));
     }
     // The last read before the paste: a dictation or a human draft that
     // started after every earlier read stops it here.
@@ -2074,6 +2211,9 @@ pub fn stage_into_empty(
     } else {
         gate.holds(server, pane).map(StageFailure::Held)
     };
+    let refusal = refusal
+        .map(NotStaged::Failure)
+        .or_else(|| gone().map(NotStaged::Gone));
     if let Some(refusal) = refusal {
         let _ = transport::delete_buffer(server, buffer);
         return Err(refusal);
@@ -2082,7 +2222,7 @@ pub fn stage_into_empty(
         return Ok(());
     }
     let _ = transport::delete_buffer(server, buffer);
-    Err(StageFailure::Paste)
+    Err(NotStaged::Failure(StageFailure::Paste))
 }
 
 /// The composer the read between the load and the paste checks for a late
@@ -2234,6 +2374,7 @@ fn press_staged(
     }
     let voiced = std::cell::Cell::new(None);
     let lost = std::cell::Cell::new(None);
+    let dead = std::cell::Cell::new(None);
     let may_press = |stage, capture: Option<&str>| {
         if !guard.is_none_or(|guard| guard.check_at(stage, err).unwrap_or(false)) {
             return false;
@@ -2249,7 +2390,13 @@ fn press_staged(
             voiced.set(gate.held_by(frame.as_deref()));
             lost.set(off);
         }
-        voiced.get().is_none() && lost.get().is_none()
+        if voiced.get().is_some() || lost.get().is_some() {
+            return false;
+        }
+        // Last of all: the frame proves the pane's text, not its agent, so the
+        // agent's own process is read right before the key.
+        dead.set(late_gone(request));
+        dead.get().is_none()
     };
     let stage = match submit_staged_with(server, pane, (model, gate), may_press) {
         Ok(state) => return Ok(Ok(state)),
@@ -2266,6 +2413,9 @@ fn press_staged(
             return Ok(Err(unproved()));
         }
         (None, _) => {}
+    }
+    if let Some(refusal) = dead.get() {
+        return Ok(Err(gone(request, refusal, stage, body_file, err)?));
     }
     let Some(voice) = voiced.get() else {
         return Ok(Err(refused(body_file, stage)));
@@ -2301,11 +2451,22 @@ fn staged(
         (&buffer, payload.as_bytes()),
         pane,
         (gate, model, turn),
+        || late_gone(request),
     ) {
         Ok(()) => return Ok(Ok(())),
-        Err(StageFailure::Held(voice)) => DeferHeld::of_voice(voice),
-        Err(StageFailure::Occupied(held)) => held,
-        Err(StageFailure::Load) => {
+        // Nothing of this body reached the pane, so it is the dead-pane or the
+        // unproven refusal, as at the earlier checks.
+        Err(NotStaged::Gone(LivenessRefusal::Dead)) => {
+            writeln!(err, "{}", dead_pane_line(request))?;
+            writeln!(err, "ae: the recovery body is preserved at {body_file}.")?;
+            return Ok(Err(Failure::DeadPane));
+        }
+        Err(NotStaged::Gone(LivenessRefusal::Unproven)) => {
+            return Ok(Err(unproven_refusal(request, body_file, err)?));
+        }
+        Err(NotStaged::Failure(StageFailure::Held(voice))) => DeferHeld::of_voice(voice),
+        Err(NotStaged::Failure(StageFailure::Occupied(held))) => held,
+        Err(NotStaged::Failure(StageFailure::Load)) => {
             writeln!(
                 err,
                 "ae: paste transport FAILED for pane {pane} ({diagnostic}) — could not stage {} bytes. Nothing was sent.",
@@ -2313,7 +2474,7 @@ fn staged(
             )?;
             return Ok(Err(paste()));
         }
-        Err(StageFailure::Paste) => {
+        Err(NotStaged::Failure(StageFailure::Paste)) => {
             writeln!(
                 err,
                 "ae: paste FAILED into pane {pane} ({diagnostic}) — nothing was sent."
@@ -2687,11 +2848,7 @@ fn under_lock(
 ) -> Result<Outcome, EnterFailed> {
     // (3) One probe: a shell in the foreground — or no readable probe at all,
     // which fails closed — refuses as Dead. Meta and `ps` are NOT consulted.
-    let alive = match transport::observe_pane_probe(request.server, request.pane) {
-        Some(probe) => instant_alive(probe.pid, crate::watchdog::command_is_shell(&probe.command)),
-        None => false,
-    };
-    if !alive {
+    if !observed_alive(request.server, request.pane) {
         return Ok(Outcome::Skipped(Leg::Dead));
     }
     // (3) One busy snapshot, no loop — the same `quiet_held` owner as the
@@ -2735,6 +2892,13 @@ const fn instant_alive(pid: Option<u32>, shell_in_foreground: bool) -> bool {
     pid.is_some() && !shell_in_foreground
 }
 
+/// [`instant_alive`] of `pane` as one probe reads it now.
+fn observed_alive(server: &ServerId, pane: &str) -> bool {
+    transport::observe_pane_probe(server, pane).is_some_and(|probe| {
+        instant_alive(probe.pid, crate::watchdog::command_is_shell(&probe.command))
+    })
+}
+
 /// Press Enter, then observe whether the paste left the input box —
 /// [`submit_staged`]'s logic with `send_key`'s refusal propagated as the
 /// KNOWN failure [`EnterFailed`] instead of swallowed.
@@ -2745,10 +2909,12 @@ const fn instant_alive(pid: Option<u32>, shell_in_foreground: bool) -> bool {
 ///
 /// `gate` reads a Claude pane once more before the first Enter, and reads each
 /// verification capture before a retry Enter: a hold ends the submit as
-/// [`SubmitState::StillStaged`] with no further Enter.
+/// [`SubmitState::StillStaged`] with no further Enter. Then, right before
+/// EVERY Enter, one probe must show a live agent ([`observed_alive`]).
 ///
 /// # Errors
-/// Returns `Err(EnterFailed)` when `send_key` refuses any Enter.
+/// Returns `Err(EnterFailed)` when `send_key` refuses any Enter, or a probe
+/// before one does not show a live agent: no further Enter is sent then.
 pub fn submit_bounded(
     server: &ServerId,
     pane: &str,
@@ -2758,7 +2924,7 @@ pub fn submit_bounded(
     if gate.holds(server, pane).is_some() {
         return Ok(SubmitState::StillStaged);
     }
-    if !transport::send_key(server, pane, Key::Enter) {
+    if !observed_alive(server, pane) || !transport::send_key(server, pane, Key::Enter) {
         return Err(EnterFailed);
     }
     for retry in 0..=VERIFY_RETRIES {
@@ -2770,7 +2936,7 @@ pub fn submit_bounded(
                 return Ok(SubmitState::StillStaged);
             }
             Verified::PressAgain => {
-                if !transport::send_key(server, pane, Key::Enter) {
+                if !observed_alive(server, pane) || !transport::send_key(server, pane, Key::Enter) {
                     return Err(EnterFailed);
                 }
             }
@@ -3048,6 +3214,11 @@ pub(crate) fn recover_staged(
     let person = viewed();
     let (frame, off) = proof.lost(&shown);
     if off.is_some() || person || recovery_held(tool, gate, frame.as_deref()) {
+        return Ok(Recovery::Lost);
+    }
+    // The frame proves the text, not the agent: one read of the pane right
+    // before the key. The attempt is spent either way.
+    if late_gone(request).is_some() {
         return Ok(Recovery::Lost);
     }
     if !transport::send_key(request.server, request.pane, Key::Enter) {
@@ -3420,6 +3591,16 @@ mod tests {
             }
             .body_file(),
             "/m/z.txt"
+        );
+        let gone = Failure::Gone {
+            body_file: "/m/g.txt".into(),
+            stage: super::Stage::Entered,
+            liveness: PaneLiveness::Dead,
+        };
+        assert_eq!(gone.body_file(), "/m/g.txt");
+        assert_eq!(
+            format!("{gone:?}"),
+            "Gone { body_file: \"/m/g.txt\", stage: Entered, liveness: Dead }"
         );
     }
 
@@ -4591,6 +4772,66 @@ mod tests {
             "ordinary delivery must NOT start refusing on a transient ps failure"
         );
         assert!(!refuses_as_dead(PaneLiveness::Alive));
+    }
+
+    /// Each row is the entry point, then what its last liveness read refuses
+    /// for a pane that reads Alive, Dead and Unproven. Only a spawn brief
+    /// requires the proof; the others stop on a proven death alone.
+    #[test]
+    fn the_last_liveness_read_refuses_by_entry_point() {
+        use super::late_refusal;
+        let dead = Some(LivenessRefusal::Dead);
+        let unproven = Some(LivenessRefusal::Unproven);
+        for (shape, refused) in [
+            (Shape::Launch, [None, dead, unproven]),
+            (Shape::Send, [None, dead, None]),
+            (Shape::Interrupt, [None, dead, None]),
+        ] {
+            let read = [
+                PaneLiveness::Alive,
+                PaneLiveness::Dead,
+                PaneLiveness::Unproven,
+            ]
+            .map(|liveness| late_refusal(shape, liveness));
+            assert_eq!(read, refused, "{shape:?}");
+        }
+    }
+
+    /// A refusal after the paste is never the pre-paste line: it names what
+    /// reached the pane, warns about its shell, names the body and never
+    /// advises a re-send, for every entry point and either reading.
+    #[test]
+    fn a_stopped_delivery_says_what_reached_the_pane_and_advises_no_re_send() {
+        use super::{Stage, gone};
+        for shape in [Shape::Send, Shape::Interrupt, Shape::Launch, Shape::Context] {
+            for (refusal, liveness, seen) in [
+                (LivenessRefusal::Dead, PaneLiveness::Dead, "is a shell"),
+                (
+                    LivenessRefusal::Unproven,
+                    PaneLiveness::Unproven,
+                    "not be proven",
+                ),
+            ] {
+                let request = request("lead", "body", shape);
+                let mut err = Vec::new();
+                let stopped = gone(&request, refusal, Stage::Pasted, "/m/body.txt", &mut err)
+                    .expect("the line");
+                assert_eq!(
+                    stopped,
+                    Failure::Gone {
+                        body_file: "/m/body.txt".into(),
+                        stage: Stage::Pasted,
+                        liveness,
+                    }
+                );
+                let line = String::from_utf8(err).expect("text").to_lowercase();
+                assert!(line.contains(seen), "{line}");
+                assert!(line.contains(Stage::Pasted.clause()), "{line}");
+                assert!(line.contains("/m/body.txt"), "{line}");
+                assert!(!line.contains("re-send"), "{line}");
+                assert!(!line.contains("nothing"), "{line}");
+            }
+        }
     }
 
     #[test]

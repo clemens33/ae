@@ -1400,6 +1400,9 @@ enum BriefRecovery {
     /// an unproven pane, so a send could execute the brief in a shell: do NOT
     /// send, inspect the seat first.
     Inspect,
+    /// [`Self::Inspect`] after the paste: the brief may already be staged or
+    /// submitted, so no retry may hand it over again.
+    InspectKept,
     /// The seat this spawn created is no longer current: no retry is armed.
     Superseded,
 }
@@ -1550,6 +1553,11 @@ fn deliver_brief(
             deliver::Failure::Refused { stage, .. } => {
                 return Ok(Some(superseded(*stage, &body_file)));
             }
+            deliver::Failure::Gone {
+                stage, liveness, ..
+            } => {
+                return Ok(Some(gone_refusal(*liveness, *stage, &body_file)));
+            }
             // The paste was ACCEPTED by the box; only its Enter went
             // unconfirmed. That is positive evidence the pane was live.
             deliver::Failure::Unconfirmed { notice: false, .. } => (
@@ -1576,10 +1584,7 @@ fn deliver_brief(
             blocker,
         }));
     }
-    // A booting TUI can swallow the post-paste Enter, leaving the brief staged
-    // in the input box.
-    std::thread::sleep(LINGER_SETTLE);
-    linger_enter(
+    finish_brief(
         dir,
         facts,
         (pane, slot, kind),
@@ -1587,6 +1592,77 @@ fn deliver_brief(
         &guard,
         err,
     )
+}
+
+/// After a delivered brief: the linger Enter, then the last read of this
+/// spawn, whatever the linger did and whether it held its lock. That read sends
+/// nothing, and it can only turn a success into a refusal.
+fn finish_brief(
+    dir: &Path,
+    facts: &Facts,
+    (pane, slot, kind): (&str, &str, ToolKind),
+    (brief, body_file): (&str, &str),
+    guard: &tracked::AddressGuard<'_>,
+    err: &mut impl Write,
+) -> io::Result<Option<BriefRefusal>> {
+    // A booting TUI can swallow the post-paste Enter, leaving the brief staged
+    // in the input box.
+    std::thread::sleep(LINGER_SETTLE);
+    let lingered = linger_enter(
+        dir,
+        facts,
+        (pane, slot, kind),
+        (brief, body_file),
+        guard,
+        err,
+    )?;
+    if lingered.is_some() {
+        return Ok(lingered);
+    }
+    if !guard.check_at(deliver::Stage::Entered, err)? {
+        return Ok(Some(superseded(deliver::Stage::Entered, body_file)));
+    }
+    Ok(late_refusal(
+        deliver::observe_pane_liveness(&facts.server, dir, pane, slot),
+        deliver::Stage::Entered,
+        body_file,
+    ))
+}
+
+/// The refusal for a brief whose seat is not provably alive after its text
+/// reached the pane; `None` for a live one.
+fn late_refusal(
+    liveness: deliver::PaneLiveness,
+    stage: deliver::Stage,
+    body_file: &str,
+) -> Option<BriefRefusal> {
+    (liveness != deliver::PaneLiveness::Alive).then(|| gone_refusal(liveness, stage, body_file))
+}
+
+/// [`late_refusal`]'s refusal, for a liveness that is not `Alive`.
+fn gone_refusal(
+    liveness: deliver::PaneLiveness,
+    stage: deliver::Stage,
+    body_file: &str,
+) -> BriefRefusal {
+    let (seen, recovery) = match liveness {
+        deliver::PaneLiveness::Dead => (
+            "the pane is a shell, not a running agent",
+            BriefRecovery::Retire,
+        ),
+        deliver::PaneLiveness::Alive | deliver::PaneLiveness::Unproven => (
+            "the pane could not be proven a live agent",
+            BriefRecovery::InspectKept,
+        ),
+    };
+    let clause = stage.clause();
+    BriefRefusal {
+        reason: format!(
+            "brief UNCERTAIN — {seen} after delivery reached it; {clause}. A shell in that pane may hold or have run part of the brief, so do not press Enter there. Body preserved at {body_file}"
+        ),
+        recovery,
+        blocker: None,
+    }
 }
 
 /// The Enter a staged brief gets after [`LINGER_SETTLE`]. It is a delivery
@@ -1616,6 +1692,10 @@ fn linger_enter(
     let screen = transport::capture_pane(&facts.server, pane);
     match screen.map(|screen| linger(&screen, &head, gate)) {
         Some(Linger::Enter) => {
+            let liveness = deliver::observe_pane_liveness(&facts.server, dir, pane, slot);
+            if let Some(refusal) = late_refusal(liveness, deliver::Stage::Entered, body_file) {
+                return Ok(Some(refusal));
+            }
             let _ = transport::send_key(&facts.server, pane, crate::tmux::Key::Enter);
         }
         Some(Linger::Held(voice)) => {
@@ -1691,6 +1771,11 @@ fn record_for_retry(undelivered: &Undelivered<'_>, recovery: BriefRecovery) -> O
     if recovery == BriefRecovery::Superseded {
         return Some("its seat is no longer the one this spawn created".to_owned());
     }
+    // The text reached the pane: a retry could land the brief twice, or in the
+    // shell that now owns it.
+    if recovery == BriefRecovery::InspectKept {
+        return Some("the brief may already be staged or submitted".to_owned());
+    }
     let launch_id = crate::meta::read_bytes(undelivered.dir)
         .ok()
         .and_then(|bytes| {
@@ -1758,7 +1843,7 @@ fn report_undelivered(
         // The pane was not proven either way. Ordinary delivery FAILS OPEN on
         // an unproven pane, so a send could execute the brief in a shell: the
         // recovery must advise inspection, never a send.
-        BriefRecovery::Inspect => {
+        BriefRecovery::Inspect | BriefRecovery::InspectKept => {
             writeln!(
                 err,
                 "ae: the pane was NOT proven live or dead (a shell may hold a stale frame) — do NOT send; inspect the seat, then retire or re-spawn:"
@@ -2596,6 +2681,9 @@ mod tests {
         };
         // A PROVEN-DEAD seat: its pane is a shell, so no gate could ever pass.
         refuses("gone", "tok-1", BriefRecovery::Retire, "the seat is gone");
+        // Text that reached an unproven pane may be staged or submitted there.
+        let kept = "the brief may already be staged or submitted";
+        refuses("kept", "tok-1", BriefRecovery::InspectKept, kept);
         // NO LAUNCH TOKEN is no incarnation key, and a record without one could
         // be weighed against whoever holds the slot later.
         let tokenless = "the seat has no recorded launch token";
@@ -2617,6 +2705,54 @@ mod tests {
             // THE MARKER IS NOT STORED: the body is the brief alone, and
             // `deliver` stamps `brief(<actor>)` from the actor above.
             assert_eq!(record.body, "build the thing");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// A seat that died or lost its proof after its brief reached it: the reason
+    /// names the pane's stage and body, warns about the shell, and neither
+    /// claims nothing was pasted nor advises to send it again.
+    #[test]
+    fn a_late_liveness_refusal_advises_retirement_or_inspection_and_no_send() {
+        use super::{gone_refusal, late_refusal, report_undelivered};
+        use crate::deliver::{PaneLiveness, Stage};
+        assert!(late_refusal(PaneLiveness::Alive, Stage::Entered, "/b").is_none());
+        for (liveness, stage, recovery, advice) in [
+            (
+                PaneLiveness::Dead,
+                Stage::Pasted,
+                BriefRecovery::Retire,
+                "the agent is GONE",
+            ),
+            (
+                PaneLiveness::Unproven,
+                Stage::Entered,
+                BriefRecovery::InspectKept,
+                "inspect the seat",
+            ),
+        ] {
+            let refusal = late_refusal(liveness, stage, "/m/body.txt").expect("a refusal");
+            assert_eq!(refusal.recovery, recovery);
+            assert_eq!(
+                refusal.reason,
+                gone_refusal(liveness, stage, "/m/body.txt").reason
+            );
+            assert!(
+                refusal.reason.contains(stage.clause()),
+                "{}",
+                refusal.reason
+            );
+            assert!(refusal.reason.contains("/m/body.txt"), "{}", refusal.reason);
+            let dir = seat("late", "tok-1");
+            let mut err = Vec::new();
+            report_undelivered(&undelivered(&dir, "lead"), &refusal, &mut err).expect("the report");
+            let report = String::from_utf8(err).expect("text");
+            assert!(report.contains(advice), "{report}");
+            let lower = report.to_lowercase();
+            assert!(!lower.contains("nothing was pasted"), "{report}");
+            assert!(!lower.contains("re-send"), "{report}");
+            assert!(!lower.contains("send to the existing agent"), "{report}");
+            assert!(crate::brief_retry::read(&dir, "spawned.1").is_none());
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

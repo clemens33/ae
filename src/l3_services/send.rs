@@ -613,7 +613,8 @@ fn pre_paste_reason(failure: &deliver::Failure) -> Option<&'static str> {
         | deliver::Failure::Abandoned { .. }
         | deliver::Failure::Paste { .. }
         | deliver::Failure::Unproved { .. }
-        | deliver::Failure::Unconfirmed { .. } => None,
+        | deliver::Failure::Unconfirmed { .. }
+        | deliver::Failure::Gone { .. } => None,
     }
 }
 
@@ -789,7 +790,7 @@ mod tests {
 
     /// Every delivery failure, and the reason its record names when the
     /// refused delivery is a watchdog challenge — `None` where none is written.
-    fn refusals() -> [(crate::deliver::Failure, Option<&'static str>); 9] {
+    fn refusals() -> [(crate::deliver::Failure, Option<&'static str>); 10] {
         use crate::deliver::Failure;
         let body = || "/b".to_owned();
         [
@@ -823,6 +824,14 @@ mod tests {
                     body_file: body(),
                     framed: "x".to_owned(),
                     notice: true,
+                },
+                None,
+            ),
+            (
+                Failure::Gone {
+                    body_file: body(),
+                    stage: crate::deliver::Stage::Pasted,
+                    liveness: crate::deliver::PaneLiveness::Dead,
                 },
                 None,
             ),
