@@ -4819,6 +4819,42 @@ mod tests {
         );
     }
 
+    /// Under a shell foreground an unrecorded or a shell binary proves nothing
+    /// about an agent, whatever the process table holds. The last row is the
+    /// control: a named harness that does not run there is proven gone.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a TEST writing the meta the product reads — the deny enumerates the PRODUCT's read doors"
+    )]
+    fn an_unrecorded_or_shell_binary_under_a_shell_proves_nothing() {
+        let dir = std::env::temp_dir().join(format!("ae-deliver-binary-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let probe = crate::tmux::ObservedPaneProbe {
+            command: "sh".to_owned(),
+            pid: Some(std::process::id()),
+        };
+        for (row, expected) in [
+            ("", PaneLiveness::Unproven),
+            ("agent_bin.main=\n", PaneLiveness::Unproven),
+            ("agent_bin.main=sh\n", PaneLiveness::Unproven),
+            ("agent_bin.main=ae-no-such-harness\n", PaneLiveness::Dead),
+        ] {
+            std::fs::write(
+                dir.join("meta"),
+                format!("mode=local\nseat.main=lead\n{row}"),
+            )
+            .unwrap();
+            assert_eq!(
+                super::pane_liveness_at(&dir, "main", &probe),
+                expected,
+                "{row:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn each_delivery_path_picks_its_own_unproven_policy() {
         // The under-lock unmodelled Launch requires a PROVEN live agent.
