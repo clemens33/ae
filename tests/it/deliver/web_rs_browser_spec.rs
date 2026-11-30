@@ -322,7 +322,40 @@ const tests = [sample('[data-role=standing] .st-need'),
   sample('[data-item=D91] [data-recommended]:disabled span'),
   sample('[data-item=D91] .dq-choice:not([data-recommended]):disabled span'),
   sample('[data-item=D91] .dq-choice:disabled .dq-rec')];
-return {ok: measured(tests, 4.5), saw: tests};
+// Every option of the disabled decision, the recommended one too: no fill, a
+// --line border and --mute text, as a disabled Send, Ask or Answer. The text
+// is what its spans paint: the label, and the recommended option's marker.
+const probe = document.createElement('i');
+document.body.append(probe);
+const resolve = name => {
+  probe.style.color = `var(--${name})`;
+  return css(probe).color;
+};
+const line = resolve('line'), mute = resolve('mute');
+probe.remove();
+const behind = node => {
+  for (let item = node; item; item = item.parentElement) {
+    const fill = rgb(css(item).backgroundColor);
+    if (fill && fill[3] === 1) return fill;
+  }
+  return [255, 255, 255, 1];
+};
+const choices = [...document.querySelectorAll('[data-item=D91] .dq-choice')].map(node => {
+  const style = css(node), fill = rgb(style.backgroundColor);
+  return {recommended: node.matches('[data-recommended]'), disabled: node.matches(':disabled'),
+    opacity: style.opacity, fill: style.backgroundColor, image: style.backgroundImage,
+    clear: !!fill && (fill[3] === 0 || fill.join() === behind(node.parentElement).join()),
+    border: ['Top', 'Right', 'Bottom', 'Left'].map(side => [style['border' + side + 'Style'],
+      style['border' + side + 'Width'], style['border' + side + 'Color']]),
+    color: style.color, inks: [...node.querySelectorAll('span')].map(span => css(span).color)};
+});
+const plain = choices.length >= 2 && choices.some(choice => choice.recommended) &&
+  choices.every(choice => choice.disabled && choice.opacity === '1' && choice.clear &&
+    choice.image === 'none' && choice.color === mute &&
+    choice.inks.length === (choice.recommended ? 2 : 1) && choice.inks.every(ink => ink === mute) &&
+    choice.border.every(([kind, width, color]) => kind === 'solid' && parseFloat(width) > 0 &&
+      color === line));
+return {ok: measured(tests, 4.5) && plain, saw: {tests, line, mute, choices}};
 ";
 
 const WALK_DISABLED: &str = r"

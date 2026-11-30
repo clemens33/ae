@@ -201,11 +201,19 @@ if (!terminal) return {ok: false, saw: want};
 const style = css(terminal);
 const sent = want === 'sent';
 const content = terminal.textContent.trim();
+// One line on the draft's text axis: the box is one line tall, and its text
+// starts 13 px inside the bar, where the draft's text starts.
+const range = document.createRange();
+range.selectNodeContents(terminal);
+const first = range.getClientRects()[0];
 const saw = {kind: want, content, color: style.color, size: style.fontSize,
-  contrast: text(terminal), border: borders(style), title: terminal.title};
+  contrast: text(terminal), border: borders(style), title: terminal.title,
+  height: rect(terminal).height, line: parseFloat(style.lineHeight),
+  axis: first ? first.left - rect(get('.composer .bar')).left : null};
 return {ok: (sent ? content === 'Delivered' && /^Request id ae-/.test(saw.title) : /too large/i.test(content)) &&
   saw.color === resolve(sent ? 'mute' : 'need') && saw.size === '12.5px' &&
-  saw.contrast >= 4.5 && bare(style), saw};
+  saw.contrast >= 4.5 && bare(style) && near(saw.height, saw.line) &&
+  saw.axis !== null && near(saw.axis, 13), saw};
 ";
 
 fn measure(

@@ -99,8 +99,19 @@ const saw = {title: css(title).fontSize, weight: css(title).fontWeight, field: h
   transform: heading.textTransform, tracking: heading.letterSpacing, pin: css(pin).color,
   count: css(count).fontSize, arrow: disclosure.borderRightWidth,
   disclosure: disclosure.transform, expanded: summary.parentElement.open,
-  close: {radius: css(close).borderTopLeftRadius, fill: css(close).backgroundColor}};
-return {ok: saw.title === '17px' && saw.weight === '600' &&
+  close: {radius: css(close).borderTopLeftRadius, fill: css(close).backgroundColor},
+  sections: [...card.querySelectorAll('.fld')].map(node => {
+    const style = css(node);
+    return {fill: style.backgroundColor, image: style.backgroundImage, shadow: style.boxShadow,
+      outline: style.outlineStyle, border: noBorder(style),
+      radius: ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft']
+        .map(corner => style['border' + corner + 'Radius'])};
+  })};
+// Sections without boxes: every field is bare, with no fill, edge, shadow or rounding.
+const bare = saw.sections.length > 0 && saw.sections.every(section => clear(section.fill) &&
+  section.image === 'none' && section.shadow === 'none' && section.outline === 'none' &&
+  section.border && section.radius.every(radius => radius === '0px'));
+return {ok: bare && saw.title === '17px' && saw.weight === '600' &&
   css(title).color === token(title, 'strong') && saw.field === '12.5px' &&
   normalCase(heading) && heading.color === token(field, 'mute') &&
   saw.pin === token(pin, 'mute') && noBorder(css(pin)) && saw.count === '12.5px' &&
