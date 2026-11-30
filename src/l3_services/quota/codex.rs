@@ -6,8 +6,8 @@ use crate::json::{self, Value};
 
 use super::pace::{Point, Series, thin};
 use super::{
-    Account, CREDIT_BALANCE_MAX, Credits, FUTURE_SKEW_SECS, ParseError, Row, Status, epoch,
-    freshness, minutes, normalize_balance, percent, vendor_timestamp,
+    Account, CREDIT_BALANCE_MAX, Credits, FUTURE_SKEW_SECS, ParseError, Row, Status, Told,
+    WindowKey, epoch, freshness, minutes, normalize_balance, percent, vendor_timestamp,
 };
 
 /// Readings of one window by (bucket, plan, window minutes).
@@ -22,6 +22,110 @@ pub struct Snapshot {
     pub account: Account,
     /// The thinned history of every window the tail reported more than once.
     pub points: Vec<Series>,
+    /// Every statement of the tail at its newest stamps, whatever their order in the file.
+    pub told: Told,
+}
+
+/// The statements at one newest stamp: a later stamp replaces them, the same one adds, an
+/// earlier one loses.
+struct Newest<T> {
+    at: i64,
+    told: Vec<T>,
+}
+
+impl<T: PartialEq> Newest<T> {
+    const fn new() -> Self {
+        Self {
+            at: i64::MIN,
+            told: Vec::new(),
+        }
+    }
+
+    fn tell(&mut self, at: i64, told: T) {
+        if at > self.at {
+            self.at = at;
+            self.told.clear();
+        }
+        if at == self.at && !self.told.contains(&told) {
+            self.told.push(told);
+        }
+    }
+}
+
+/// [`Told`] while the tail is read. Each record counts as it would in a rollout of its own: a
+/// window it does not state keeps its reading, and no order in the file decides what stands.
+struct Telling {
+    /// Per window the records that state a reading of it that still stands.
+    stated: BTreeMap<WindowKey, Newest<Row>>,
+    /// Per window the records that state none: they take no reading away.
+    silent: BTreeMap<WindowKey, Newest<Row>>,
+    /// The rows no accepted stamp orders.
+    unordered: Vec<Row>,
+    credits: Newest<Credits>,
+    spend: Newest<bool>,
+}
+
+impl Telling {
+    const fn new() -> Self {
+        Self {
+            stated: BTreeMap::new(),
+            silent: BTreeMap::new(),
+            unordered: Vec::new(),
+            credits: Newest::new(),
+            spend: Newest::new(),
+        }
+    }
+
+    /// Take the windows one record states.
+    fn rows(&mut self, record: &[Row], now: i64) {
+        for row in record {
+            let accepted = row
+                .observed_at
+                .filter(|at| at.saturating_sub(now) < FUTURE_SKEW_SECS);
+            let Some(at) = accepted else {
+                if !self.unordered.contains(row) {
+                    self.unordered.push(row.clone());
+                }
+                continue;
+            };
+            let windows = match row.status {
+                Status::Fresh | Status::Stale => &mut self.stated,
+                _ => &mut self.silent,
+            };
+            windows
+                .entry(WindowKey::of(row))
+                .or_insert_with(Newest::new)
+                .tell(at, row.clone());
+        }
+    }
+
+    fn told(mut self) -> Told {
+        // A silence a later reading ended is over.
+        self.silent.retain(|key, silent| {
+            let stated = self.stated.get(key);
+            stated.is_none_or(|stated| silent.at >= stated.at)
+        });
+        let credits = self.credits.told.into_iter().map(|credits| Account {
+            credits,
+            credits_observed_at: Some(self.credits.at),
+            ..Account::default()
+        });
+        let spend = self.spend.told.into_iter().map(|reached| Account {
+            spend_control_reached: Some(reached),
+            spend_observed_at: Some(self.spend.at),
+            ..Account::default()
+        });
+        Told {
+            accounts: credits.chain(spend).collect(),
+            rows: Some(
+                (self.stated.into_values())
+                    .chain(self.silent.into_values())
+                    .flat_map(|newest| newest.told)
+                    .chain(self.unordered)
+                    .collect(),
+            ),
+        }
+    }
 }
 
 /// Parse complete records from a bounded Codex rollout tail.
@@ -54,6 +158,7 @@ pub fn parse(
     let mut rows = Vec::new();
     let mut account = Account::default();
     let mut readings = Readings::new();
+    let mut telling = Telling::new();
     for raw in bytes
         .get(from..complete)
         .unwrap_or_default()
@@ -67,11 +172,15 @@ pub fn parse(
         let Some(limits) = rate_limits(&record) else {
             continue;
         };
-        merge_account(&mut account, limits, &record, now);
+        merge_account(&mut account, &mut telling, limits, &record, now);
         window_points(&mut readings, limits, &record, now);
         let Some(next) = quota_rows(limits, &record, now) else {
             continue;
         };
+        // The view's row of a record without a window is a placeholder, not a window.
+        if windows(limits).next().is_some() {
+            telling.rows(&next, now);
+        }
         let bucket = &next[0].bucket;
         rows.retain(|row: &Row| row.bucket != *bucket);
         rows.extend(next);
@@ -94,6 +203,7 @@ pub fn parse(
         rows,
         account,
         points,
+        told: telling.told(),
     })
 }
 
@@ -162,7 +272,15 @@ fn rate_limits(record: &Value) -> Option<&Value> {
 /// Every ambiguity here resolves toward LESS apparent headroom, because
 /// overstating headroom is what sends work to a client that is already capped.
 /// A record that names no bucket is not placed against any window at all.
-fn merge_account(account: &mut Account, limits: &Value, record: &Value, now: i64) {
+///
+/// `telling` takes the same facts, and keeps one that opposes another at its own stamp.
+fn merge_account(
+    account: &mut Account,
+    telling: &mut Telling,
+    limits: &Value,
+    record: &Value,
+    now: i64,
+) {
     if limits.get_str("limit_id").is_none_or(str::is_empty) {
         return;
     }
@@ -174,6 +292,12 @@ fn merge_account(account: &mut Account, limits: &Value, record: &Value, now: i64
     }
     let credits = reported_credits(limits.get("credits"));
     let reached = reported_spend_control(limits.get("spend_control_reached"));
+    if let Some(credits) = &credits {
+        telling.credits.tell(observed_at, credits.clone());
+    }
+    if let Some(reached) = reached {
+        telling.spend.tell(observed_at, reached);
+    }
     account.absorb(&Account {
         credits: credits.clone().unwrap_or_default(),
         // A stamp is what says a fact was reported at all, so a field this
@@ -216,14 +340,19 @@ fn reported_spend_control(reached: Option<&Value>) -> Option<bool> {
     }
 }
 
+/// The windows a record states, malformed ones included.
+fn windows(limits: &Value) -> impl Iterator<Item = &Value> {
+    [limits.get("primary"), limits.get("secondary")]
+        .into_iter()
+        .flatten()
+        .filter(|value| !matches!(value, Value::Null))
+}
+
 fn quota_rows(limits: &Value, record: &Value, now: i64) -> Option<Vec<Row>> {
     let bucket = limits.get_str("limit_id")?.to_owned();
     let qualifier = limits.get_str("plan_type").map(str::to_owned);
     let observed_at = record.get_str("timestamp").and_then(vendor_timestamp);
-    let mut rows: Vec<Row> = [limits.get("primary"), limits.get("secondary")]
-        .into_iter()
-        .flatten()
-        .filter(|value| !matches!(value, Value::Null))
+    let mut rows: Vec<Row> = windows(limits)
         .map(|window| window_row(&bucket, qualifier.as_deref(), observed_at, window, now))
         .collect();
     if rows.is_empty() {
@@ -722,6 +851,140 @@ mod tests {
             Some(epoch("2026-09-08T07:29:00Z")),
             "the newest reading always survives thinning"
         );
+    }
+
+    /// The told rows as `used@second`, the told claims as they are, whatever their order.
+    fn told(records: &[String]) -> (Vec<String>, Vec<Account>) {
+        let now = epoch("2026-09-08T09:10:00Z");
+        let parsed = parse(records.concat().as_bytes(), true, now).expect("records parse");
+        let mut rows: Vec<String> = parsed
+            .told
+            .rows
+            .expect("a parsed tail tells its own rows")
+            .iter()
+            .map(|row| {
+                let used = row.used_percent.as_deref().unwrap_or("-");
+                let at = row.observed_at.map_or(-1, |at| now - at);
+                format!("{used}@{at}")
+            })
+            .collect();
+        rows.sort();
+        (rows, parsed.told.accounts)
+    }
+
+    fn told_record(stamp: &str, bucket: &str, used: Option<&str>, rest: &str) -> String {
+        let window = used.map_or_else(
+            || "null".to_owned(),
+            |used| {
+                format!(
+                    r#"{{"used_percent":{used},"window_minutes":10080,"resets_at":1789445400}}"#
+                )
+            },
+        );
+        format!(
+            "{{\"timestamp\":\"{stamp}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"rate_limits\":{{\"limit_id\":\"{bucket}\",\"plan_type\":\"pro\",\"primary\":{window},\"secondary\":null{rest}}}}}}}\n"
+        )
+    }
+
+    #[test]
+    fn what_a_tail_tells_depends_on_its_stamps_and_never_on_its_record_order() {
+        let at = |second: u8| format!("2026-09-08T09:09:{second:02}Z");
+        let week = |second: u8, used: &str| told_record(&at(second), "codex", Some(used), "");
+        let short = |second: u8, used: &str| week(second, used).replace("10080", "300");
+        let blank = |second: u8| week(second, "null");
+        let resetless = |second: u8| week(second, "10").replace("1789445400", "null");
+        let silent = |second: u8| told_record(&at(second), "codex", None, "");
+        let hollow = |second: u8| silent(second).replace("\"primary\":null", "\"primary\":{}");
+        let future = told_record("2026-09-08T09:15:00Z", "codex", Some("3"), "");
+        let near = told_record("2026-09-08T09:14:59Z", "codex", Some("3"), "");
+        let unstamped = told_record("soon", "codex", Some("3"), "");
+        let other = told_record(&at(1), "codex_other", Some("7"), "");
+        let cases: &[([String; 2], &[&str])] = &[
+            ([week(5, "94"), week(5, "100")], &["100@55", "94@55"]),
+            ([week(5, "94"), week(5, "94")], &["94@55"]),
+            ([week(4, "100"), week(5, "94")], &["94@55"]),
+            ([week(5, "94"), short(6, "10")], &["10@54", "94@55"]),
+            ([week(5, "94"), short(4, "10")], &["10@56", "94@55"]),
+            ([week(5, "94"), blank(4)], &["94@55"]),
+            ([week(5, "94"), blank(5)], &["-@55", "94@55"]),
+            ([week(5, "94"), blank(6)], &["-@54", "94@55"]),
+            ([week(5, "94"), resetless(4)], &["94@55"]),
+            ([week(5, "94"), resetless(6)], &["10@54", "94@55"]),
+            ([week(5, "94"), hollow(4)], &["-@56", "94@55"]),
+            ([week(5, "94"), hollow(6)], &["-@54", "94@55"]),
+            ([hollow(4), hollow(6)], &["-@54"]),
+            ([week(5, "94"), silent(4)], &["94@55"]),
+            ([week(5, "94"), silent(6)], &["94@55"]),
+            ([silent(4), silent(6)], &[]),
+            ([week(5, "94"), future.clone()], &["3@-300", "94@55"]),
+            ([blank(5), future], &["-@55", "3@-300"]),
+            ([week(5, "94"), near], &["3@-299"]),
+            ([week(5, "94"), unstamped.clone()], &["3@-1", "94@55"]),
+            ([unstamped.clone(), unstamped], &["3@-1"]),
+            ([week(5, "94"), other], &["7@59", "94@55"]),
+        ];
+        for ([one, two], rows) in cases {
+            for records in [[one.clone(), two.clone()], [two.clone(), one.clone()]] {
+                let (seen, accounts) = told(&records);
+                assert_eq!(seen, *rows, "{records:?}");
+                assert!(accounts.is_empty(), "{accounts:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_account_claim_at_its_newest_stamp_is_told_and_the_first_stays_held() {
+        let now = epoch("2026-09-08T09:10:00Z");
+        let record = |before: i64, rest: &str| {
+            told_record(
+                &Timestamp::from_epoch(now - before).to_string(),
+                "codex",
+                Some("9"),
+                rest,
+            )
+        };
+        let claims = |records: &[String]| told(records).1;
+        let cap = r#","spend_control_reached":true"#;
+        let clear = r#","spend_control_reached":false"#;
+        let spend = |before: i64, reached: bool| Account {
+            spend_control_reached: Some(reached),
+            spend_observed_at: Some(now - before),
+            ..Account::default()
+        };
+        let credit = r#","credits":{"has_credits":true,"unlimited":false,"balance":"12"}"#;
+        let empty = r#","credits":{"has_credits":false}"#;
+        let credits = |before: i64, credits: Credits| Account {
+            credits,
+            credits_observed_at: Some(now - before),
+            ..Account::default()
+        };
+        assert_eq!(
+            claims(&[record(60, cap), record(60, clear), record(60, cap)]),
+            [spend(60, true), spend(60, false)]
+        );
+        for records in [
+            [record(60, cap), record(61, clear)],
+            [record(61, clear), record(60, cap)],
+        ] {
+            assert_eq!(claims(&records), [spend(60, true)]);
+        }
+        let held = Credits::Available("12".to_owned());
+        assert_eq!(
+            claims(&[record(60, credit), record(60, empty), record(50, clear)]),
+            [
+                credits(60, held.clone()),
+                credits(60, Credits::Exhausted),
+                spend(50, false)
+            ]
+        );
+        assert_eq!(
+            claims(&[record(60, credit), record(59, empty)]),
+            [credits(59, Credits::Exhausted)]
+        );
+        let opposed = [record(60, cap), record(60, clear)].concat();
+        let view = parse(opposed.as_bytes(), true, now).expect("records parse");
+        assert_eq!(view.account, spend(60, true));
+        assert_eq!(view.rows.len(), 1);
     }
 
     #[test]

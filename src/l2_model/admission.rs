@@ -253,6 +253,9 @@ pub struct Subject<'a> {
     pub client: Option<&'a str>,
     /// The model word.
     pub model: Model<'a>,
+    /// Why its own quota scope has spare capacity to use up: what lifts `use=sparing`, and
+    /// nothing else.
+    pub use_it: Option<&'a str>,
 }
 
 /// What advice is asked for.
@@ -349,7 +352,7 @@ impl Policy {
         rules.role(row, query.role);
         rules.explicit(row);
         rules.effort(row, subject.effort);
-        rules.sparing(row, query.class);
+        rules.sparing(row, query.class, subject.use_it);
         rules.data(row, query.session, self);
         rules.session(row, query.session);
         rules.client(row, subject.client);
@@ -548,12 +551,14 @@ impl Rules {
         }
     }
 
-    fn sparing(&mut self, row: &Row, class: Class) {
+    fn sparing(&mut self, row: &Row, class: Class, use_it: Option<&str>) {
         if row.usage != Some(Use::Sparing) {
             return;
         }
         if class == Class::Reserved {
             self.passed("use=sparing with class reserved".to_owned());
+        } else if let Some(why) = use_it {
+            self.passed(format!("use=sparing lifted by USE IT ({why})"));
         } else {
             self.against(format!(
                 "use=sparing: class {} is not reserved",
@@ -852,6 +857,7 @@ mod tests {
         effort: Some("high"),
         client: Some("claude"),
         model: Model::Named("claude-opus-5-5"),
+        use_it: None,
     };
 
     fn parsed(global: &str, projects: &[&str]) -> Policy {
@@ -1168,6 +1174,7 @@ mod tests {
             effort: None,
             client: None,
             model: Model::Unreadable,
+            use_it: None,
         };
         for (profile, why) in [
             ("efforts", "effort unknown while efforts= limits it"),

@@ -295,11 +295,36 @@ pub(crate) fn configured_for(
     global: Option<&Path>,
     home: Option<&Path>,
 ) -> Result<Option<PathBuf>, String> {
-    let setting = provider.setting();
     let Some(global) = global else {
         return Ok(None);
     };
-    let Some(raw) = crate::config::read_global_workspace_key(global, setting)? else {
+    let raw = crate::config::read_global_workspace_key(global, provider.setting())?;
+    key_path(provider, raw.as_deref(), home)
+}
+
+/// [`configured_for`] over config bytes the caller already holds; `file` only names them.
+///
+/// # Errors
+///
+/// The text does not use the shared entry grammar, or the value is not `~/…`, `$HOME/…` or
+/// absolute.
+pub(crate) fn configured_in(
+    provider: Provider,
+    file: &Path,
+    text: &str,
+    home: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
+    let raw = crate::config::workspace_key_in(file, text, provider.setting())?;
+    key_path(provider, raw.as_deref(), home)
+}
+
+fn key_path(
+    provider: Provider,
+    raw: Option<&str>,
+    home: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
+    let setting = provider.setting();
+    let Some(raw) = raw else {
         return Ok(None);
     };
     let value = raw.trim();

@@ -1,10 +1,10 @@
 //! `ae profiles --for <role>`: every profile the human's policy admits for a role, and every
-//! exclusion with its reasons (#257 S3a).
+//! exclusion with its reasons (#257 S3a), judged over the stored quota readings (S3b1).
 //!
 //! Advice only. It reads the config files a spawn would read and the named session's meta,
-//! judges them through [`crate::admission`], and prints. It writes nothing, asks no vendor
-//! and starts no process, and nothing reads its answer back. Only the command's entry asks
-//! tmux, which session a calling pane is in.
+//! judges them through [`crate::admission`] and [`crate::quota::advise`], and prints. It writes
+//! nothing, asks no vendor and starts no process, and nothing reads its answer back. Only the
+//! command's entry asks tmux, which session a calling pane is in.
 //!
 //! The policy binds to what the GLOBAL config says a profile runs. A project config that makes
 //! the profile resolve to another command or client withholds it. A session reads two project
@@ -12,7 +12,9 @@
 //! overlay. A `profile@client` pair runs the global text alone, as a spawn of it does.
 //!
 //! Filters run before the order, and the order is the human's `[roles]` list, then the
-//! `[profiles]` order.
+//! `[profiles]` order. Two quota rules may move a candidate inside it: SPREAD trades the places
+//! of proven twins on other accounts, and USE IT puts a scope with spare capacity first. Both
+//! name themselves and the old place.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -22,11 +24,14 @@ use std::path::{Path, PathBuf};
 use crate::admission::{Class, Data, Model, NOTES_MAX, Order, Policy, Query, Subject, Verdict};
 use crate::config::IdentityConfig;
 use crate::profile::{Fact, Facts};
-use crate::quota::Inputs;
+use crate::quota::advise::{Advice, Asked, Evidence};
+use crate::quota::{HeldConfig, Inputs};
+use crate::time::Timestamp;
+use crate::tool::ToolKind;
 
 /// The usage line of every argument refusal.
-pub const USAGE: &str =
-    "usage: ae profiles --for <role> [--class bounded|ordinary|reserved] [--session <name>]";
+pub const USAGE: &str = "usage: ae profiles --for <role> [--class bounded|ordinary|reserved] \
+                         [--session <name>] [--burn]";
 
 const EXIT_FAILED: u8 = 1;
 const EXIT_USAGE: u8 = 2;
@@ -40,6 +45,8 @@ pub struct Ask {
     pub class: Class,
     /// The session the seat would join, when one is known.
     pub session: Option<String>,
+    /// The caller attests queued useful work, so a parked weekly may be burned in its band.
+    pub burn: bool,
 }
 
 /// Read the words after `profiles`.
@@ -50,8 +57,15 @@ pub struct Ask {
 /// its grammar.
 pub fn parse_args(words: &[String]) -> Result<Ask, String> {
     let (mut role, mut class, mut session) = (None, None, None);
+    let mut burn = false;
     let mut rest = words.iter();
     while let Some(word) = rest.next() {
+        if word == "--burn" {
+            if std::mem::replace(&mut burn, true) {
+                return Err(format!("{word} is given twice"));
+            }
+            continue;
+        }
         let slot = match word.as_str() {
             "--for" => &mut role,
             "--class" => &mut class,
@@ -75,6 +89,7 @@ pub fn parse_args(words: &[String]) -> Result<Ask, String> {
         role,
         class,
         session,
+        burn,
     };
     ask.checked()?;
     Ok(ask)
@@ -115,7 +130,7 @@ pub fn run(
         writeln!(err, "ae profiles: no role '{}' ({known})", ask.role)?;
         return Ok(EXIT_USAGE);
     }
-    write!(out, "{}", read.render(ask, inputs.home))?;
+    write!(out, "{}", read.render(ask, inputs))?;
     Ok(0)
 }
 
@@ -128,6 +143,10 @@ fn cell(text: &str) -> String {
 struct Files {
     global: PathBuf,
     projects: Vec<Project>,
+    /// The session's own quota pin, when its record states one.
+    pin: Option<String>,
+    /// The overlay the session's quota setting reads beside the global file.
+    overlay: Option<PathBuf>,
 }
 
 /// One project file; only the one a spawn probes for may be absent.
@@ -142,7 +161,10 @@ impl Files {
         let Some(name) = session else {
             let global = inputs.global.ok_or("no global config is selected")?;
             let local = inputs.local.map(|path| (path.to_owned(), false));
-            return Ok(Self::layered(global.to_owned(), local));
+            return Ok(Self {
+                overlay: inputs.local.map(Path::to_owned),
+                ..Self::layered(global.to_owned(), local)
+            });
         };
         let unknown = || format!("no session record proves '{name}'");
         let sessions = inputs.sessions.ok_or_else(unknown)?;
@@ -167,10 +189,16 @@ impl Files {
         let spawned = Some((Path::new(origin).join(".ae").join("config"), true));
         let overlay = crate::config::local_overlay_in(Some(&bytes), origin);
         let (_, started) = crate::run::identity_config_pair(&dir, overlay.as_deref(), global);
-        Ok(Self::layered(
+        let layered = Self::layered(
             PathBuf::from(global),
             started.map(|path| (path, false)).into_iter().chain(spawned),
-        ))
+        );
+        Ok(Self {
+            pin: crate::meta::first_value(&bytes, "quota")
+                .map(|value| String::from_utf8_lossy(value).into_owned()),
+            overlay,
+            ..layered
+        })
     }
 
     /// `projects` without the global file itself and without a repeat.
@@ -185,7 +213,33 @@ impl Files {
         Self {
             global,
             projects: kept,
+            pin: None,
+            overlay: None,
         }
+    }
+
+    /// Whether quota counts here, by the one precedence of every surface: the pin, then the
+    /// overlay over the global file, then on. `texts` are the project texts already read.
+    fn quota_aware(&self, global: &str, texts: &[(&Path, &str)]) -> bool {
+        let mut layers = vec![(self.global.as_path(), global)];
+        let same = |one: &Path, other: &Path| one == other || crate::doors::same_path(one, other);
+        let overlay = self
+            .overlay
+            .as_deref()
+            .filter(|overlay| !same(&self.global, overlay));
+        let held = overlay
+            .and_then(|overlay| texts.iter().find(|(path, _)| same(path, overlay)))
+            .copied();
+        // Only an overlay no project layer reads is read here; like every reader of this key,
+        // an unreadable one states nothing.
+        let own = overlay
+            .filter(|_| held.is_none())
+            .and_then(|path| Some((path, crate::config::read_present(path).ok()??)));
+        layers.extend(held);
+        layers.extend(own.as_ref().map(|(path, text)| (*path, text.as_str())));
+        let configured = crate::config::workspace_keys_in(&layers, &["quota"]);
+        let configured = configured.first().and_then(Option::as_deref);
+        crate::config::resolve_quota_aware(self.pin.as_deref(), configured)
     }
 }
 
@@ -216,6 +270,10 @@ struct Read {
     pairs: crate::pairs::ApprovedPairs,
     global: IdentityConfig,
     layered: Vec<IdentityConfig>,
+    /// The global file, and the one version of its text that everything above came from.
+    file: PathBuf,
+    text: String,
+    quota_aware: bool,
 }
 
 impl Read {
@@ -245,6 +303,9 @@ impl Read {
             global: crate::config::parse_identity_layers(&[global])
                 .map_err(|why| why.to_string())?,
             layered,
+            quota_aware: files.quota_aware(&text, &projects),
+            file: files.global.clone(),
+            text,
         })
     }
 
@@ -287,14 +348,33 @@ impl Read {
         self.layered.iter().any(|cfg| command(cfg) != bound)
     }
 
+    /// The stored quota evidence of every candidate, unless quota is off here.
+    fn evidence(
+        &self,
+        candidates: &[(&str, Option<&str>)],
+        inputs: &Inputs<'_>,
+    ) -> Option<Evidence> {
+        let held = HeldConfig {
+            file: &self.file,
+            text: &self.text,
+        };
+        let named = candidates
+            .iter()
+            .copied()
+            .filter(|(profile, _)| self.policy.names(profile));
+        self.quota_aware
+            .then(|| Evidence::read(inputs, held, &self.global, named))
+    }
+
     /// Judge `profile`, through `client` when it is a pair.
     fn judged(
         &self,
-        profile: &str,
-        client: Option<&str>,
+        (profile, client): (&str, Option<&str>),
         ask: &Ask,
-        home: Option<&Path>,
+        evidence: Option<&Evidence>,
+        inputs: &Inputs<'_>,
     ) -> Judged {
+        let home = inputs.home;
         if !self.policy.names(profile) {
             return Judged::NoPolicy;
         }
@@ -307,26 +387,56 @@ impl Read {
         if project_only || (client.is_none() && self.redefined(profile, home)) {
             return Judged::Excluded(vec!["project config redefines it".to_owned()]);
         }
+        let model = match facts.stated_model() {
+            Model::Named(word) => Some(word),
+            Model::Flagless | Model::Unreadable => None,
+        };
+        let mut quota = evidence.map_or_else(Advice::default, |evidence| {
+            evidence.advise(&Asked {
+                profile,
+                client,
+                tool: facts.harness.known().copied(),
+                model,
+                burn: ask.burn,
+            })
+        });
+        if let Some(block) =
+            crate::quota::advise::vendor_block(inputs, &self.global, profile, client)
+        {
+            quota.against.insert(0, block);
+            quota.burn = None;
+            quota.use_it = None;
+        }
         let subject = Subject {
             effort: facts.effort.known().map(String::as_str),
             client: facts.client.known().map(String::as_str),
             model: facts.stated_model(),
+            use_it: quota.use_it.as_deref(),
         };
         match self.policy.judge(profile, &subject, &ask.query()) {
             Verdict::NoPolicy => Judged::NoPolicy,
             Verdict::Unusable(why) => {
                 Judged::Excluded(vec![format!("[admission] row unusable ({why})")])
             }
-            Verdict::Withheld(reasons) => Judged::Excluded(reasons),
-            Verdict::Admitted(row, reasons) => Judged::Admitted {
+            Verdict::Withheld(mut reasons) => {
+                reasons.append(&mut quota.against);
+                Judged::Excluded(reasons)
+            }
+            Verdict::Admitted(..) if !quota.against.is_empty() => {
+                quota.against.extend(quota.burn);
+                Judged::Excluded(quota.against)
+            }
+            Verdict::Admitted(row, reasons) => Judged::Admitted(Box::new(Admitted {
+                twin: Twin::of(&facts),
                 described: described(row, facts),
                 reasons,
-            },
+                quota,
+            })),
         }
     }
 
     /// The report.
-    fn render(&self, ask: &Ask, home: Option<&Path>) -> String {
+    fn render(&self, ask: &Ask, inputs: &Inputs<'_>) -> String {
         let mut report = Report::default();
         let order = self.policy.order(&ask.role);
         let ranks: HashMap<&str, usize> = match order {
@@ -344,22 +454,30 @@ impl Read {
             .iter()
             .map(|(profile, _)| profile)
             .filter(|profile| !profiles.contains(profile));
+        let mut candidates: Vec<(&str, Option<&str>)> = Vec::new();
         for profile in profiles.iter().chain(stale) {
-            let rank = ranks.get(profile).copied();
             if profiles.contains(profile) {
-                let own = self.judged(profile, None, ask, home);
-                report.take((*profile).to_owned(), rank, own);
+                candidates.push((*profile, None));
             }
-            for client in clients.get(profile).copied().unwrap_or_default() {
-                let pair = self.judged(profile, Some(client), ask, home);
-                report.take(format!("{profile}@{client}"), rank, pair);
-            }
+            let clients = clients.get(profile).copied().unwrap_or_default();
+            candidates.extend(clients.iter().map(|client| (*profile, Some(*client))));
+        }
+        let evidence = self.evidence(&candidates, inputs);
+        for (profile, client) in candidates {
+            let judged = self.judged((profile, client), ask, evidence.as_ref(), inputs);
+            let name = client.map_or_else(
+                || profile.to_owned(),
+                |client| format!("{profile}@{client}"),
+            );
+            report.take(name, ranks.get(profile).copied(), judged);
         }
         self.notes(ask, order, &profiles, &mut report);
-        report.text(&self.header(ask, order), order, &ask.role)
+        let moved = report.arrange();
+        let header = self.header(ask, order, &moved, inputs.now);
+        report.text(&header, order, &ask.role)
     }
 
-    fn header(&self, ask: &Ask, order: Order<'_>) -> String {
+    fn header(&self, ask: &Ask, order: Order<'_>, moved: &[&str], now: i64) -> String {
         let session = ask.session.as_deref();
         let data = session.map_or(Data::Unknown, |name| self.policy.data_of(name));
         let role = &ask.role;
@@ -372,11 +490,24 @@ impl Read {
             }
             Order::Unlisted => format!("[profiles] order ([roles] names no {role} list)."),
         };
+        let moved = if moved.is_empty() {
+            String::new()
+        } else {
+            format!(" Moved by {}.", moved.join(" and "))
+        };
+        let quota = if self.quota_aware {
+            format!(
+                "Quota: stored readings at {}; no vendor is asked; a pane's usage-limit line is not read.",
+                Timestamp::from_epoch(now)
+            )
+        } else {
+            "Quota not applied (ae quota shows it).".to_owned()
+        };
         format!(
             "Profile advice: role={role} class={} session={} data={}\n\
              Advice only: spawn and reseat do not read it; the written spend policy governs.\n\
-             Quota not applied (ae quota shows it). A claimed or declared lab never gates rule 11.\n\
-             Order: {}\n",
+             {quota} A claimed or declared lab never gates rule 11.\n\
+             Order: {}{moved}\n",
             ask.class.word(),
             session.unwrap_or("none"),
             data.word(),
@@ -498,10 +629,36 @@ fn described(row: &crate::admission::Row, facts: Facts) -> String {
 enum Judged {
     NoPolicy,
     Excluded(Vec<String>),
-    Admitted {
-        described: String,
-        reasons: Vec<String>,
-    },
+    Admitted(Box<Admitted>),
+}
+
+/// What an admitted candidate prints and is ordered by.
+struct Admitted {
+    described: String,
+    reasons: Vec<String>,
+    quota: Advice,
+    twin: Option<Twin>,
+}
+
+/// The facts two candidates must share, all known, before SPREAD may trade their places.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Twin {
+    tool: ToolKind,
+    model: String,
+    effort: String,
+}
+
+impl Twin {
+    fn of(facts: &Facts) -> Option<Self> {
+        let Model::Named(model) = facts.stated_model() else {
+            return None;
+        };
+        Some(Self {
+            tool: *facts.harness.known()?,
+            model: model.to_owned(),
+            effort: facts.effort.known()?.clone(),
+        })
+    }
 }
 
 /// The report before it is ordered.
@@ -516,8 +673,19 @@ struct Report {
 struct Candidate {
     name: String,
     rank: Option<usize>,
-    described: String,
-    reasons: Vec<String>,
+    admitted: Admitted,
+}
+
+impl Candidate {
+    /// The rate SPREAD compares, when nothing else with `account` may hold this slot.
+    fn spreads(&self, among: &[&Self]) -> Option<f64> {
+        let quota = &self.admitted.quota;
+        let account = quota.account.as_ref()?;
+        let same = |other: &&&Self| other.admitted.quota.account.as_ref() == Some(account);
+        quota
+            .spread
+            .filter(|_| among.iter().filter(same).count() == 1)
+    }
 }
 
 impl Report {
@@ -528,24 +696,127 @@ impl Report {
                 self.excluded
                     .push(format!("excluded {name}: {}", reasons.join("; ")));
             }
-            Judged::Admitted { described, reasons } => self.candidates.push(Candidate {
+            Judged::Admitted(admitted) => self.candidates.push(Candidate {
                 name,
                 rank,
-                described,
-                reasons,
+                admitted: *admitted,
             }),
         }
+    }
+
+    /// Put the candidates in their final order, and name the rules that moved one. Every sort
+    /// is stable, so equal ranks keep the `[profiles]` order and a pair follows its profile.
+    fn arrange(&mut self) -> Vec<&'static str> {
+        self.candidates
+            .sort_by_key(|candidate| candidate.rank.unwrap_or(usize::MAX));
+        let spread = self.spread();
+        let used = self.use_it();
+        [("SPREAD", spread), ("USE IT", used)]
+            .into_iter()
+            .filter_map(|(rule, moved)| moved.then_some(rule))
+            .collect()
+    }
+
+    /// SPREAD: proven twins on other accounts trade places, the one with more to spend per hour
+    /// first, inside the listed block and inside the unlisted one. A row without a value and
+    /// rows that share an account keep their slots.
+    fn spread(&mut self) -> bool {
+        let mut order: Vec<usize> = (0..self.candidates.len()).collect();
+        let mut seen: Vec<(bool, &Twin)> = Vec::new();
+        for candidate in &self.candidates {
+            let Some(twin) = &candidate.admitted.twin else {
+                continue;
+            };
+            let listed = candidate.rank.is_some();
+            if seen.contains(&(listed, twin)) {
+                continue;
+            }
+            seen.push((listed, twin));
+            let twins: Vec<(usize, &Candidate)> = self
+                .candidates
+                .iter()
+                .enumerate()
+                .filter(|(_, other)| {
+                    other.rank.is_some() == listed && other.admitted.twin.as_ref() == Some(twin)
+                })
+                .collect();
+            let among: Vec<&Candidate> = twins.iter().map(|(_, other)| *other).collect();
+            let mut ranked: Vec<(usize, f64)> = twins
+                .iter()
+                .filter_map(|(at, other)| Some((*at, other.spreads(&among)?)))
+                .collect();
+            let slots: Vec<usize> = ranked.iter().map(|(at, _)| *at).collect();
+            ranked.sort_by(|left, right| right.1.total_cmp(&left.1));
+            for (slot, (from, _)) in slots.into_iter().zip(ranked) {
+                if let Some(place) = order.get_mut(slot) {
+                    *place = from;
+                }
+            }
+        }
+        self.place(&order, |candidate, old| {
+            let value = candidate.admitted.quota.spread.unwrap_or_default();
+            let line = format!(
+                "SPREAD: {value:.2}%/h to spend, moved from place {}",
+                old + 1
+            );
+            candidate.admitted.quota.lines.push(line);
+        })
+    }
+
+    /// USE IT: every scope with spare capacity first, in the order it had.
+    fn use_it(&mut self) -> bool {
+        let spare = |at: &usize| {
+            self.candidates
+                .get(*at)
+                .is_some_and(|candidate| candidate.admitted.quota.use_it.is_some())
+        };
+        let (mut order, rest): (Vec<usize>, Vec<usize>) =
+            (0..self.candidates.len()).partition(spare);
+        order.extend(rest);
+        for candidate in &mut self.candidates {
+            let quota = &mut candidate.admitted.quota;
+            quota
+                .lines
+                .extend(quota.use_it.as_ref().map(|why| format!("USE IT: {why}")));
+        }
+        self.place(&order, |candidate, old| {
+            let quota = &mut candidate.admitted.quota;
+            // The last line is the rule's own, printed above.
+            if quota.use_it.is_some()
+                && let Some(line) = quota.lines.last_mut()
+            {
+                let _ = write!(line, "; moved from place {}", old + 1);
+            }
+        })
+    }
+
+    /// Take `order` as the new places, tell every moved candidate its old one, and say whether
+    /// any moved.
+    fn place(&mut self, order: &[usize], told: impl Fn(&mut Candidate, usize)) -> bool {
+        let mut held: Vec<Option<Candidate>> = std::mem::take(&mut self.candidates)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut moved = false;
+        for (new, old) in order.iter().copied().enumerate() {
+            let Some(mut candidate) = held.get_mut(old).and_then(Option::take) else {
+                continue;
+            };
+            if new != old {
+                moved = true;
+                told(&mut candidate, old);
+            }
+            self.candidates.push(candidate);
+        }
+        moved
     }
 
     fn note(&mut self, text: &str) {
         self.notes.push(format!("note: {text}"));
     }
 
-    /// The whole text. The sort is stable, so equal ranks keep the `[profiles]` order and a
-    /// pair follows its profile.
-    fn text(mut self, header: &str, order: Order<'_>, role: &str) -> String {
-        self.candidates
-            .sort_by_key(|candidate| candidate.rank.unwrap_or(usize::MAX));
+    /// The whole text.
+    fn text(self, header: &str, order: Order<'_>, role: &str) -> String {
         let mut text = header.to_owned();
         let mut line = |words: &str| {
             let _ = writeln!(text, "{}", cell(words));
@@ -554,7 +825,7 @@ impl Report {
             line(&format!("no candidate for {role}"));
         }
         for (candidate, place) in self.candidates.into_iter().zip(1_usize..) {
-            let mut reasons = candidate.reasons;
+            let mut reasons = candidate.admitted.reasons;
             match (order, candidate.rank) {
                 (Order::Listed(_), Some(rank)) => reasons.push(format!("[roles] {role} #{rank}")),
                 (Order::Listed(_), None) => reasons.push(format!("not in [roles] {role}")),
@@ -562,9 +833,12 @@ impl Report {
             }
             line(&format!(
                 "candidate {place} {} {}",
-                candidate.name, candidate.described
+                candidate.name, candidate.admitted.described
             ));
             line(&format!("  because {}", reasons.join("; ")));
+            for held in &candidate.admitted.quota.lines {
+                line(&format!("  {held}"));
+            }
         }
         for excluded in &self.excluded {
             line(excluded);
@@ -625,18 +899,23 @@ mod tests {
 
         /// The exit code and what was printed, for the role `build`.
         fn advise(&self, session: Option<&str>) -> (u8, String, String) {
+            self.advise_at(session, 0, false)
+        }
+
+        fn advise_at(&self, session: Option<&str>, now: i64, burn: bool) -> (u8, String, String) {
             let (global, sessions) = (self.0.join("config"), self.0.join("sessions"));
             let inputs = Inputs {
                 home: Some(&self.0),
                 global: Some(&global),
                 local: None,
                 sessions: Some(&sessions),
-                now: 0,
+                now,
             };
             let ask = Ask {
                 role: "build".to_owned(),
                 class: Class::Ordinary,
                 session: session.map(str::to_owned),
+                burn,
             };
             let (mut out, mut err) = (Vec::new(), Vec::new());
             let code = run(&inputs, &ask, &mut out, &mut err).expect("a byte buffer");
@@ -653,6 +932,321 @@ mod tests {
 
     const ONE: &str = "[clients]\nbase = claude\n[profiles]\nx = base --effort high\n\
                        [admission]\nx = roles=build\n";
+
+    /// 2026-09-08T09:10:00Z, inside the day the rollout ids below name.
+    const NOW: i64 = 1_788_858_600;
+
+    const CODEX: &str = "[profiles]\np = cx --model gpt-6.2-sol -c model_reasoning_effort=high\n\
+                         [admission]\np = roles=build";
+
+    const CAP: &str = r#","spend_control_reached":true"#;
+    const CLEAR: &str = r#","spend_control_reached":false"#;
+    const CREDIT: &str = r#","credits":{"has_credits":true,"unlimited":false,"balance":"12"}"#;
+    const EMPTY: &str = r#","credits":{"has_credits":false,"unlimited":false,"balance":"0"}"#;
+
+    /// The report over one codex account with these rollouts, each its records.
+    fn over(rollouts: &[&[String]], policy: &str, burn: bool) -> String {
+        let world = codex(rollouts, policy);
+        let (code, out, err) = world.advise_at(None, NOW, burn);
+        assert_eq!((code, err.as_str()), (0, ""));
+        out
+    }
+
+    fn codex(rollouts: &[&[String]], policy: &str) -> World {
+        let world = World::new("");
+        let root = world.0.display().to_string();
+        let client = format!("[clients]\ncx = codex config_home={root}/cx\n{CODEX}{policy}\n");
+        world.write("config", &client);
+        let day = "cx/sessions/2026/09/08";
+        std::fs::create_dir_all(world.0.join(day)).expect("a rollout day");
+        for (index, records) in rollouts.iter().enumerate() {
+            let id = format!("01a08046-200{index}-7abc-8abc-00000000000{index}");
+            let session = format!("sessions/rollout-{index}");
+            std::fs::create_dir_all(world.0.join(&session)).expect("a session record");
+            world.write(
+                &format!("{session}/meta"),
+                &format!(
+                    "schema=2\nseat.main=lead\nprofile.main=p\nharness_session.main={id}\n\
+                     agent_bin.main=codex\nconfig_home.main={root}/cx\n"
+                ),
+            );
+            world.write(
+                &format!("{day}/rollout-test-{id}.jsonl"),
+                &format!("{}\n", records.join("\n")),
+            );
+        }
+        world
+    }
+
+    /// One record of a weekly window, `before` seconds before `NOW`; no percentage is no window.
+    fn record(before: i64, week: Option<&str>, rest: &str) -> String {
+        let at = crate::time::Timestamp::from_epoch(NOW - before);
+        let window = week.map_or_else(
+            || "null".to_owned(),
+            |used| {
+                format!(
+                    r#"{{"used_percent":{used},"window_minutes":10080,"resets_at":{}}}"#,
+                    NOW + 3_600
+                )
+            },
+        );
+        format!(
+            r#"{{"timestamp":"{at}","type":"event_msg","payload":{{"type":"token_count","rate_limits":{{"limit_id":"codex","plan_type":"pro","primary":{window},"secondary":null{rest}}}}}}}"#
+        )
+    }
+
+    #[test]
+    fn of_two_tied_readings_of_a_window_the_worse_is_named_in_any_order() {
+        let used = |used| [record(60, Some(used), "")];
+        for tied in [[used("96"), used("97")], [used("97"), used("96")]] {
+            let out = over(&[&tied[0], &tied[1]], "", false);
+            let named = |text: &str| out.contains(text);
+            assert!(named("excluded p: parked: "), "{out}");
+            assert!(named(" 97% (") && !named(" 96% ("), "{out}");
+        }
+    }
+
+    #[test]
+    fn one_rollout_is_judged_by_its_stamps_and_never_by_its_record_order() {
+        let short = |before, used| record(before, Some(used), "").replace("10080", "300");
+        let (reset, later) = ((NOW + 3_600).to_string(), (NOW + 7_200).to_string());
+        let cases: &[([String; 2], &[&str], &[&str])] = &[
+            (
+                [record(60, Some("100"), ""), record(60, Some("94"), "")],
+                &["excluded p: parked: ", " 100% ("],
+                &["exhausted", "--burn"],
+            ),
+            (
+                [record(61, Some("97"), ""), record(60, Some("94"), "")],
+                &["candidate 1 p ", " 94% (", "80% step"],
+                &["parked", "incomplete"],
+            ),
+            (
+                [record(60, Some("70"), CAP), record(60, Some("70"), CLEAR)],
+                &["candidate 1 p ", "spend cap unproven"],
+                &["spend cap reached"],
+            ),
+            (
+                [record(60, Some("70"), CAP), record(61, Some("70"), CLEAR)],
+                &["excluded p: spend cap reached (fresh 1m)"],
+                &["candidate 1"],
+            ),
+            (
+                [
+                    record(60, Some("97"), CREDIT),
+                    record(60, Some("97"), EMPTY),
+                ],
+                &[
+                    "excluded p: parked: ",
+                    "credit relief unproven: claims at one instant disagree",
+                ],
+                &["exception CREDITS"],
+            ),
+            (
+                [
+                    record(60, Some("97"), CREDIT),
+                    record(61, Some("97"), EMPTY),
+                ],
+                &["candidate 1 p ", "exception CREDITS"],
+                &["parked"],
+            ),
+            (
+                [record(61, Some("97"), ""), record(60, None, CLEAR)],
+                &["excluded p: parked: ", "; --burn would lift it until "],
+                &["spend cap"],
+            ),
+            (
+                [record(60, Some("97"), ""), record(61, None, CLEAR)],
+                &["excluded p: parked: ", "; --burn would lift it until "],
+                &["spend cap"],
+            ),
+            (
+                [record(61, None, CLEAR), record(60, Some("97"), CREDIT)],
+                &["candidate 1 p ", "exception CREDITS"],
+                &["parked"],
+            ),
+            (
+                [
+                    record(61, Some("100"), ""),
+                    record(60, Some("10"), "").replace(&reset, "null"),
+                ],
+                &["excluded p: exhausted "],
+                &["--burn"],
+            ),
+            (
+                [record(61, Some("100"), ""), short(60, "10")],
+                &["excluded p: exhausted "],
+                &["--burn"],
+            ),
+            (
+                [record(60, Some("100"), ""), short(61, "10")],
+                &["excluded p: exhausted "],
+                &["--burn"],
+            ),
+            (
+                [
+                    record(60, Some("97"), ""),
+                    record(60, Some("97"), "").replace(&reset, &later),
+                ],
+                &["excluded p: parked: "],
+                &["--burn"],
+            ),
+        ];
+        for (records, shown, hidden) in cases {
+            let [one, other] = records;
+            let forward = over(&[&[one.clone(), other.clone()]], "", false);
+            let backward = over(&[&[other.clone(), one.clone()]], "", false);
+            assert_eq!(forward, backward);
+            for word in *shown {
+                assert!(forward.contains(word), "{word}: {forward}");
+            }
+            for word in *hidden {
+                assert!(!forward.contains(word), "{word}: {forward}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_record_without_a_window_still_states_its_account_facts() {
+        let full = |rest: &str| [record(120, Some("97"), rest)];
+        let bare = |rest: &str| [record(60, None, rest)];
+        for (older, newer, shown) in [
+            (None, CAP, "excluded p: spend cap reached (fresh 1m)"),
+            (
+                Some(CLEAR),
+                CAP,
+                "excluded p: spend cap reached (fresh 1m); parked: ",
+            ),
+            (Some(CAP), CLEAR, "excluded p: parked: "),
+            (Some(CREDIT), EMPTY, "excluded p: parked: "),
+            (Some(CREDIT), CLEAR, "exception CREDITS: "),
+            (Some(""), CLEAR, "; --burn would lift it until "),
+            (None, CLEAR, "quota unknown (no stored reading)"),
+        ] {
+            let out = match older {
+                Some(older) => over(&[&full(older), &bare(newer)], "", false),
+                None => over(&[&bare(newer)], "", false),
+            };
+            assert!(out.contains(shown), "{shown}: {out}");
+        }
+    }
+
+    #[test]
+    fn the_burn_hint_stands_only_where_the_flag_alone_is_missing() {
+        let parked = [record(60, Some("96"), "")];
+        let hint = "; --burn would lift it until 2026-09-08T09:55:00Z\n";
+        let out = over(&[&parked], "", false);
+        assert!(
+            out.contains("excluded p: parked: ") && out.contains(hint),
+            "{out}"
+        );
+        let out = over(&[&parked], "", true);
+        assert!(out.contains("exception BURN: "), "{out}");
+
+        let out = over(&[&parked], " hold=\"paused\"", false);
+        assert!(out.contains("paused; parked: "), "{out}");
+        assert!(!out.contains("--burn"), "{out}");
+
+        let world = codex(&[&parked], "");
+        std::fs::create_dir_all(world.0.join("vendorblock")).expect("a block directory");
+        world.write(
+            "vendorblock/client-cx.rec",
+            &format!(
+                "version=1\ntool=codex\nclient=cx\nsince={}\nkind=account\nseat=s\nreason=r\n",
+                NOW - 60
+            ),
+        );
+        for burn in [false, true] {
+            let (_, out, _) = world.advise_at(None, NOW, burn);
+            assert!(out.contains("excluded p: vendor block client-cx "), "{out}");
+            assert_eq!(out.contains("; parked: "), !burn, "{out}");
+            assert!(!out.contains("--burn would"), "{out}");
+        }
+    }
+
+    #[test]
+    fn a_statusline_feed_ae_cannot_read_is_missing_evidence_and_an_absent_one_is_not() {
+        let world = World::new("");
+        let root = std::fs::canonicalize(&world.0).expect("a canonical root");
+        world.write(
+            "config",
+            &format!(
+                "[clients]\ncc = claude config_home={}/cc\n\
+                 [profiles]\np = cc --model claude-opus-5-5 --effort high\n\
+                 [admission]\np = roles=build\n",
+                root.display()
+            ),
+        );
+        for dir in ["cc", "quota-feed"] {
+            std::fs::create_dir_all(world.0.join(dir)).expect("a fixture directory");
+        }
+        world.write(
+            "cc/.claude.json",
+            &format!(
+                r#"{{"cachedUsageUtilization":{{"fetchedAtMs":{},"utilization":{{"limits":[{{"kind":"weekly_all","percent":96,"resets_at":"{}","scope":null}}]}}}}}}"#,
+                (NOW - 60) * 1_000,
+                crate::time::Timestamp::from_epoch(NOW + 3_600),
+            ),
+        );
+        let source = root.join("cc/.claude.json");
+        let name = crate::quota::feed::file_name(&source);
+        let good = format!(
+            "ae-quota-feed 1\nscope {}\nreceived {}\nwindow session 1 {}\n",
+            source.display(),
+            NOW - 60,
+            NOW + 3_600
+        );
+        for (feed, whole) in [
+            (None, true),
+            (Some(good.as_str()), true),
+            (Some("damaged"), false),
+        ] {
+            if let Some(text) = feed {
+                world.write(&format!("quota-feed/{name}"), text);
+            }
+            let (_, out, _) = world.advise_at(None, NOW, false);
+            assert!(out.contains("excluded p: parked: weekly_all 96%"), "{out}");
+            assert_eq!(out.contains("--burn would lift it"), whole, "{out}");
+        }
+    }
+
+    #[test]
+    fn a_project_text_already_read_says_whether_quota_counts_under_any_spelling() {
+        let world = World::new("");
+        let (global, plain) = (world.0.join("config"), world.0.join("origin/.ae/config"));
+        let held = [(plain.as_path(), "[workspace]\nquota = off\n")];
+        for (local, text, texts, counts) in [
+            (None, None, &held[..], true),
+            (Some("origin/.ae/config"), None, &held[..], false),
+            (Some("origin/.ae/config"), None, &[][..], true),
+            (
+                Some("origin/../origin/.ae/config"),
+                Some("[workspace]\nquota = on\n"),
+                &held[..],
+                false,
+            ),
+            (
+                Some("origin/.ae/config"),
+                Some("[workspace]\nquota = off\n"),
+                &[][..],
+                false,
+            ),
+        ] {
+            if let Some(text) = text {
+                world.write("origin/.ae/config", text);
+            }
+            let local = local.map(|path| world.0.join(path));
+            let inputs = Inputs {
+                home: Some(&world.0),
+                global: Some(&global),
+                local: local.as_deref(),
+                sessions: None,
+                now: NOW,
+            };
+            let files = Files::of(&inputs, None).expect("the selected files");
+            assert_eq!(files.quota_aware("", texts), counts, "{local:?} {text:?}");
+        }
+    }
 
     #[test]
     fn a_hold_in_either_project_file_of_a_session_withholds() {
@@ -838,7 +1432,12 @@ mod tests {
                 role: "build".to_owned(),
                 class: Class::Ordinary,
                 session: None,
+                burn: false,
             })
+        );
+        assert_eq!(
+            parsed(&["--burn", "--for", "build"]).map(|ask| ask.burn),
+            Ok(true)
         );
         for (word, class) in [
             ("bounded", Class::Bounded),
@@ -851,6 +1450,7 @@ mod tests {
                     role: "nav-light".to_owned(),
                     class,
                     session: Some("aedev".to_owned()),
+                    burn: false,
                 })
             );
         }
@@ -864,6 +1464,10 @@ mod tests {
             (&["--for"][..], "--for needs a value"),
             (&["--for", "a", "--class"][..], "--class needs a value"),
             (&["--for", "a", "--for", "a"][..], "--for is given twice"),
+            (
+                &["--burn", "--for", "a", "--burn"][..],
+                "--burn is given twice",
+            ),
             (&["--for", "a", "--json"][..], "unknown argument: --json"),
             (&["build"][..], "unknown argument: build"),
             (&["--for", "Build"][..], "\"Build\" is not a role word"),

@@ -54,7 +54,20 @@ pub fn setting(global: Option<&Path>) -> Setting {
     let Some(global) = global else {
         return Setting::Off;
     };
-    match crate::config::read_global_workspace_key(global, KEY_SETTING) {
+    configured(crate::config::read_global_workspace_key(
+        global,
+        KEY_SETTING,
+    ))
+}
+
+/// [`setting`] over config bytes the caller already holds; `file` only names them.
+#[must_use]
+pub(crate) fn setting_in(file: &Path, text: &str) -> Setting {
+    configured(crate::config::workspace_key_in(file, text, KEY_SETTING))
+}
+
+fn configured(value: Result<Option<String>, String>) -> Setting {
+    match value {
         Ok(None) => Setting::Off,
         Ok(Some(value)) => match value.as_str() {
             "on" => Setting::On,

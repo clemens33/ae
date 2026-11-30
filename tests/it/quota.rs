@@ -2154,6 +2154,7 @@ fn the_quota_surface_cannot_pair_a_level_with_an_observation_it_did_not_judge() 
         "src/l3_services/quota/muse.rs",
         "src/l3_services/quota/machine.rs",
         "src/l3_services/quota/window.rs",
+        "src/l3_services/quota/advise.rs",
         "src/l3_services/quota/history.rs",
         "src/l3_services/quota/history/store.rs",
         "src/l3_services/quota/pace_history_spec.rs",
@@ -2198,7 +2199,10 @@ fn the_quota_surface_cannot_pair_a_level_with_an_observation_it_did_not_judge() 
     // test-only pins of the blocked-scope display and the clear caller
     // verdict, which build no policy, level or reading; `window.rs` the
     // nineteenth, the window rules moved from auto reseat, which judge only
-    // through `Reading::of` and `Classified::first`). Two
+    // through `Reading::of` and `Classified::first`; `advise.rs` the
+    // twentieth, the profile advice over stored groups, which judges through
+    // `window::window` and `Derived` under the policy `Group::relieved_by`
+    // answers and builds no policy, level or reading). Two
     // descendants it cannot see: a module written INLINE inside
     // `src/l3_services/quota.rs`, because the owner file is skipped whole, and a
     // `#[path]`-attributed module whose file lives outside this directory, which is scanned with the Outside needles and
@@ -2208,7 +2212,7 @@ fn the_quota_surface_cannot_pair_a_level_with_an_observation_it_did_not_judge() 
         seen.iter()
             .filter(|name| name.starts_with("src/l3_services/quota/"))
             .count(),
-        19,
+        20,
         "the quota directory gained or lost a file, and each one needs the \
          child scan: {seen:?}"
     );

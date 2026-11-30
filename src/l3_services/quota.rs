@@ -5,6 +5,7 @@
 //! persisted state), runs the one on-demand agy leg for [`run`], folds the
 //! rows and renders the operator table.
 
+pub(crate) mod advise;
 pub mod agy;
 pub mod claude;
 pub mod codex;
@@ -921,6 +922,7 @@ pub fn run_profiles(
         inputs,
         configured_scopes_with(&cfg, inputs.home, &OptIns::of(inputs)),
         &mut Budget::local(QUOTA_MAX_BYTES),
+        None,
     );
     HistoryCache::default().extend(inputs, &observation.groups, &mut series);
     let pace = pace::PaceTable::build(&observation.groups, &series, inputs.now);
@@ -1030,6 +1032,58 @@ pub(crate) struct Group {
     /// The plan the account reports, when its client states one. A label to
     /// show: it is no part of [`Policy`] and no verdict reads it.
     pub(crate) plan: Option<claude::Plan>,
+}
+
+impl Group {
+    /// This group with every row its source told, in an order of their own, then one more
+    /// group per account claim. Where claims oppose each other this group holds the one that
+    /// leaves its windows without a pace, so no order of theirs lends it one.
+    fn telling(mut self, told: Told) -> impl Iterator<Item = Self> {
+        let Told { rows, mut accounts } = told;
+        let held = std::mem::take(&mut self.rows);
+        let mut rows = rows.unwrap_or(held);
+        rows.sort_by_cached_key(|row| {
+            let used = row.used_percent.clone();
+            (WindowKey::of(row), row.observed_at, row.resets_at, used)
+        });
+        if !accounts.is_empty() {
+            accounts.sort_by_key(|claim| !(claim.spend_capped() || claim.credits_usable()));
+            self.policy.account = Account::default();
+            for claim in &accounts {
+                self.policy.account.absorb(claim);
+            }
+        }
+        let manual_resets = self.policy.manual_resets.clone();
+        let bare = self.clone();
+        let claims = accounts.into_iter().map(move |account| Self {
+            policy: Policy::new(manual_resets.clone(), account),
+            ..bare.clone()
+        });
+        self.rows = rows;
+        std::iter::once(self).chain(claims)
+    }
+
+    /// This read judged by its own declaration and by the credits `proof` read, and by no
+    /// other account fact: the profile advice decides a spend cap apart, and credits it did
+    /// not prove relieve nothing, this group's own included. The one join of two reads, so
+    /// it answers here: `proof` counts only as a read of the same proven account, whole and
+    /// with the stamp [`Account::credits_relieve`] holds against each window.
+    fn relieved_by(&self, proof: Option<&Self>) -> Self {
+        let same = |proof: &&Self| {
+            self.source.is_some() && self.tool == proof.tool && self.source == proof.source
+        };
+        let account = proof
+            .filter(same)
+            .map_or_else(Account::default, |proof| Account {
+                credits: proof.policy.account.credits.clone(),
+                credits_observed_at: proof.policy.account.credits_observed_at,
+                ..Account::default()
+            });
+        Self {
+            policy: Policy::new(self.policy.manual_resets.clone(), account),
+            ..self.clone()
+        }
+    }
 }
 
 /// One bounded read of every configured quota scope.
@@ -2250,6 +2304,8 @@ pub(crate) fn recorded_source(entry: &crate::meta::RosterEntry) -> Option<(ToolK
 
 struct CodexGroups {
     all: Vec<Group>,
+    /// What each rollout stated besides, in the order of `all`.
+    told: Vec<Told>,
     rendered: Vec<Group>,
     /// Each rollout's window history, with the canonical source it came from.
     series: Vec<(PathBuf, pace::Series)>,
@@ -2272,11 +2328,25 @@ enum ReadRows {
 }
 
 /// One source's windows plus the account facts it reported with them.
+#[derive(Default)]
 struct Observed {
     rows: Vec<Row>,
     account: Account,
     /// The thinned history of each window, when the source keeps one.
     series: Vec<pace::Series>,
+    /// What it stated besides.
+    told: Told,
+}
+
+/// Everything a source states at its newest stamps, when it states more than the one reading
+/// per window and the one claim per account fact its view keeps. Only the profile advice
+/// judges these: a source that contradicts itself proves nothing there, in any order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Told {
+    /// Every distinct row of the source, in place of its view's rows; `None` is those.
+    pub rows: Option<Vec<Row>>,
+    /// The account claims at each fact's newest stamp, one fact each.
+    pub accounts: Vec<Account>,
 }
 
 pub(crate) enum Bounded<T> {
@@ -2358,6 +2428,7 @@ struct LocatedRollout<'a> {
 struct RankedGroup {
     group: Group,
     observed: Option<i64>,
+    told: Told,
 }
 
 #[allow(
@@ -2447,7 +2518,7 @@ pub(crate) fn observe_full(
     reason = "one arm per quota source over one scope table; each arm is the whole of its source's read"
 )]
 fn observe_scopes(inputs: &Inputs<'_>, scopes: Vec<Scope>) -> (Observation, pace::SeriesSet) {
-    observe_scopes_budget(inputs, scopes, &mut Budget::new())
+    observe_scopes_budget(inputs, scopes, &mut Budget::new(), None)
 }
 
 #[allow(clippy::too_many_lines, reason = "one arm per existing quota source")]
@@ -2455,10 +2526,16 @@ fn observe_scopes_budget(
     inputs: &Inputs<'_>,
     mut scopes: Vec<Scope>,
     budget: &mut Budget,
+    held: Option<HeldConfig<'_>>,
 ) -> (Observation, pace::SeriesSet) {
     let mut groups = Vec::new();
     let mut rendered = Vec::new();
     let mut series = pace::SeriesSet::default();
+    // Only the profile advice holds its config, and only it judges what a source told besides.
+    let add = |groups: &mut Vec<Group>, group: Group, told: Told| match held {
+        Some(_) => groups.extend(group.telling(told)),
+        None => groups.push(group),
+    };
     let fleet = fleet_rollouts(inputs.sessions, budget);
     add_recorded_codex_scopes(&mut scopes, &fleet);
     for scope in &mut scopes {
@@ -2491,14 +2568,16 @@ fn observe_scopes_budget(
                     plan,
                 };
                 rendered.push(group.clone());
-                groups.push(group);
+                add(&mut groups, group, observed.told);
             }
             QuotaSource::CodexRollouts => {
                 let observed = codex_groups(scope, &fleet, inputs.now, budget);
                 for (source, held) in observed.series {
                     series.add(&source, held);
                 }
-                groups.extend(observed.all);
+                for (group, told) in observed.all.into_iter().zip(observed.told) {
+                    add(&mut groups, group, told);
+                }
                 rendered.extend(observed.rendered);
             }
             QuotaSource::Unsupported | QuotaSource::GrokLog => {
@@ -2511,8 +2590,7 @@ fn observe_scopes_budget(
                 let observed = if unsupported {
                     Observed {
                         rows: vec![placeholder(Status::Unsupported)],
-                        account: Account::default(),
-                        series: Vec::new(),
+                        ..Observed::default()
                     }
                 } else {
                     rows_or_placeholder(read)
@@ -2542,11 +2620,11 @@ fn observe_scopes_budget(
                     plan: None,
                 };
                 rendered.push(group.clone());
-                groups.push(group);
+                add(&mut groups, group, observed.told);
             }
         }
     }
-    if let Some(group) = copilot_group(inputs) {
+    if let Some(group) = copilot_group(inputs, held) {
         for held in [&mut groups, &mut rendered] {
             held.retain_mut(|old| {
                 let was_empty = old.profiles.is_empty();
@@ -2589,10 +2667,13 @@ fn is_copilot(group: &Group) -> bool {
 
 /// One explicitly opted-in account, even when no configured profile uses it.
 /// No source key: these monthly rows never enter automation or pace history.
-fn copilot_group(inputs: &Inputs<'_>) -> Option<Group> {
+fn copilot_group(inputs: &Inputs<'_>, held: Option<HeldConfig<'_>>) -> Option<Group> {
     use crate::go_usage::{Provider, Read};
     let provider = Provider::Copilot;
-    let configured = crate::go_usage::configured_for(provider, inputs.global, inputs.home);
+    let configured = held.map_or_else(
+        || crate::go_usage::configured_for(provider, inputs.global, inputs.home),
+        |held| crate::go_usage::configured_in(provider, held.file, held.text, inputs.home),
+    );
     if matches!(configured, Ok(None)) {
         return None;
     }
@@ -2627,7 +2708,11 @@ fn copilot_group(inputs: &Inputs<'_>) -> Option<Group> {
         Ok(None) => return None,
     }
     notes.append(&mut parsed.notes);
-    let cfg = crate::config::read_identity(inputs.global, inputs.local).ok()?;
+    let cfg = match held {
+        Some(held) => crate::config::parse_identity_layers(&[(held.file, held.text)]),
+        None => crate::config::read_identity(inputs.global, inputs.local),
+    }
+    .ok()?;
     let profiles = cfg
         .profiles
         .iter()
@@ -2738,8 +2823,7 @@ fn go_observed(scope: &Scope, inputs: &Inputs<'_>) -> (Observed, Vec<String>) {
         (
             Observed {
                 rows: vec![placeholder(Status::Unknown)],
-                account: Account::default(),
-                series: Vec::new(),
+                ..Observed::default()
             },
             notes,
         )
@@ -2771,8 +2855,8 @@ fn go_observed(scope: &Scope, inputs: &Inputs<'_>) -> (Observed, Vec<String>) {
     (
         Observed {
             rows: parsed.rows,
-            account: Account::default(),
             series,
+            ..Observed::default()
         },
         notes,
     )
@@ -3031,12 +3115,17 @@ pub(crate) fn view_stored(inputs: &Inputs<'_>) -> Vec<view::Scope> {
     };
     let scopes = configured_scopes_with(&cfg, inputs.home, &OptIns::of(inputs));
     let legs = agy_legs(&scopes);
-    let shown = Some((
+    let shown = Some(unasked());
+    compose(inputs, scopes, &legs, shown, &mut HistoryCache::default())
+}
+
+/// What the agy scopes show to a reader that never asks agy.
+fn unasked() -> Shown {
+    (
         vec![placeholder(Status::Unknown)],
         Some("not checked — this view never refreshes".to_owned()),
         None,
-    ));
-    compose(inputs, scopes, &legs, shown, &mut HistoryCache::default())
+    )
 }
 
 /// [`view_cached`] that never runs the leg: the agy scopes show what `cache` holds, or the
@@ -3099,19 +3188,7 @@ fn compose_keyed(
     shown: Option<Shown>,
     history: &mut HistoryCache,
 ) -> (Vec<view::Scope>, Vec<RecordedIdentity>) {
-    let done_at = shown.as_ref().and_then(|(_, _, done_at)| *done_at);
-    let now = done_at.map_or(inputs.now, |done_at| inputs.now.max(done_at));
-    let muse = muse_held(inputs, &scopes, now);
-    let (mut observation, mut series) = observe_scopes(&Inputs { now, ..*inputs }, scopes);
-    if let Some((rows, hint, _)) = shown {
-        replace_agy(&mut observation.groups, legs, rows, hint.as_deref());
-    }
-    if let Some((spoken, rows, hint)) = muse {
-        replace_muse(&mut observation.groups, &spoken, rows, hint.as_deref());
-    }
-    // The same table `ae quota` draws its PACE column from, so one rate decides both.
-    history.extend(&Inputs { now, ..*inputs }, &observation.groups, &mut series);
-    let pace = pace::PaceTable::build(&observation.groups, &series, observation.now);
+    let (observation, pace) = stored(inputs, scopes, legs, shown, history, None);
     let scopes = observation.ordered_scopes();
     let keys = scopes
         .iter()
@@ -3129,6 +3206,34 @@ fn compose_keyed(
             .collect(),
         keys,
     )
+}
+
+/// The stored evidence every dialog and the profile advice judge: one observation with the
+/// agy attempt `shown` and the held Muse record in it, and the PACE table built from it. It
+/// asks no vendor and starts no process.
+fn stored(
+    inputs: &Inputs<'_>,
+    scopes: Vec<Scope>,
+    legs: &[Leg],
+    shown: Option<Shown>,
+    history: &mut HistoryCache,
+    held: Option<HeldConfig<'_>>,
+) -> (Observation, pace::PaceTable) {
+    let done_at = shown.as_ref().and_then(|(_, _, done_at)| *done_at);
+    let now = done_at.map_or(inputs.now, |done_at| inputs.now.max(done_at));
+    let muse = muse_held(inputs, &scopes, now);
+    let (mut observation, mut series) =
+        observe_scopes_budget(&Inputs { now, ..*inputs }, scopes, &mut Budget::new(), held);
+    if let Some((rows, hint, _)) = shown {
+        replace_agy(&mut observation.groups, legs, rows, hint.as_deref());
+    }
+    if let Some((spoken, rows, hint)) = muse {
+        replace_muse(&mut observation.groups, &spoken, rows, hint.as_deref());
+    }
+    // The same table `ae quota` draws its PACE column from, so one rate decides both.
+    history.extend(&Inputs { now, ..*inputs }, &observation.groups, &mut series);
+    let pace = pace::PaceTable::build(&observation.groups, &series, observation.now);
+    (observation, pace)
 }
 
 /// One attempt's rows, or a placeholder and its reason. A row with no windows still says
@@ -3849,6 +3954,27 @@ impl OptIns {
             muse: crate::muse_usage::setting(inputs.global),
         }
     }
+
+    /// [`OptIns::of`] over config bytes the caller already holds.
+    fn held(held: HeldConfig<'_>, home: Option<&Path>) -> Self {
+        Self {
+            go: GoKeyConfig::from_configured(crate::go_usage::configured_in(
+                crate::go_usage::Provider::Go,
+                held.file,
+                held.text,
+                home,
+            )),
+            muse: crate::muse_usage::setting_in(held.file, held.text),
+        }
+    }
+}
+
+/// The global config bytes one caller holds, so every opt-in and the Copilot identity read
+/// ONE version. A path is only ever the name of those bytes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HeldConfig<'a> {
+    pub(crate) file: &'a Path,
+    pub(crate) text: &'a str,
 }
 
 impl Inputs<'_> {
@@ -3862,7 +3988,11 @@ impl Inputs<'_> {
 
 impl GoKeyConfig {
     fn of(inputs: &Inputs<'_>) -> Self {
-        match crate::go_usage::configured_key(inputs.global, inputs.home) {
+        Self::from_configured(crate::go_usage::configured_key(inputs.global, inputs.home))
+    }
+
+    fn from_configured(configured: Result<Option<PathBuf>, String>) -> Self {
+        match configured {
             Ok(None) => Self::Off,
             Ok(Some(path)) => Self::Key(path),
             Err(why) => Self::Unusable(why),
@@ -4438,25 +4568,39 @@ fn claude_observed(
         inputs.now,
         budget,
     );
-    (rows_or_placeholder(with_feed(read, fed)), plan)
+    let (fed, lost) = match fed {
+        Ok(rows) => (rows, None),
+        Err(status) => (Vec::new(), Some(status)),
+    };
+    let mut observed = rows_or_placeholder(with_feed(read, fed));
+    if let Some(status) = lost {
+        // The views show the cache alone; the advice must not take it for the whole account.
+        let rows = observed.rows.iter().cloned();
+        observed.told.rows = Some(rows.chain([placeholder(status)]).collect());
+    }
+    (observed, plan)
 }
 
 /// The windows this scope's statusline feed recorded, judged at `now`. A
 /// record that is missing, damaged, or names another scope supplies nothing,
 /// and every read is charged to the budget before it happens, whatever it finds.
+///
+/// # Errors
+///
+/// The status of a record that may be there and was not read whole.
 fn read_feed(
     sessions: Option<&Path>,
     key: Option<&Path>,
     now: i64,
     budget: &mut Budget,
-) -> Vec<Row> {
+) -> Result<Vec<Row>, Status> {
     let (Some(root), Some(key)) = (sessions.and_then(Path::parent), key) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     // The capped read takes one byte past the cap to see an oversized record.
     let allowance = FEED_CAP + 1;
     if !budget.claim_file() || !budget.reserve_bytes(allowance) {
-        return Vec::new();
+        return Err(Status::Truncated);
     }
     let read = crate::store::read_capped_in(&root.join(feed::DIR), &feed::file_name(key), FEED_CAP);
     // Only what was read stays charged: nothing for an absent record, its
@@ -4464,17 +4608,23 @@ fn read_feed(
     let (bytes, charged) = match read {
         Ok(crate::store::SourceRead::Ready(bytes)) => {
             let len = u64::try_from(bytes.len()).unwrap_or(allowance);
-            (bytes, len)
+            (Some(bytes), len)
         }
-        Ok(crate::store::SourceRead::Absent) => (Vec::new(), 0),
-        _ => (Vec::new(), allowance),
+        Ok(crate::store::SourceRead::Absent) => (None, 0),
+        _ => (Some(Vec::new()), allowance),
     };
     budget.refund_bytes(allowance.saturating_sub(charged));
-    let record = match feed::parse(&bytes) {
-        Ok(record) if record.scope == key && !budget.expired() => record,
-        _ => return Vec::new(),
+    let Some(bytes) = bytes else {
+        return Ok(Vec::new());
     };
-    record
+    if budget.expired() {
+        return Err(Status::Truncated);
+    }
+    let record = match feed::parse(&bytes) {
+        Ok(record) if record.scope == key => record,
+        _ => return Err(Status::ReadError),
+    };
+    Ok(record
         .windows
         .into_iter()
         .map(|window| Row {
@@ -4486,34 +4636,40 @@ fn read_feed(
             observed_at: Some(record.received_at),
             status: freshness(Some(record.received_at), Some(window.resets_at), now),
         })
-        .collect()
+        .collect())
 }
 
 /// The cache's rows with the feed's beside them. Per window the strictly newer
 /// observation stays — the clock [`Reading::adopt`] keeps — and a model-scoped
 /// window, which the feed never states, stays the cache's. A damaged cache keeps
-/// its placeholder, so the damage stays in view.
+/// its placeholder, so the damage stays in view. The other observation is told
+/// beside it unless a newer one that stands ended it.
 fn with_feed(read: ReadRows, fed: Vec<Row>) -> ReadRows {
     if fed.is_empty() {
         return read;
     }
     let mut observed = match read {
-        ReadRows::Missing => Observed {
-            rows: Vec::new(),
-            account: Account::default(),
-            series: Vec::new(),
-        },
+        ReadRows::Missing => Observed::default(),
         other => rows_or_placeholder(other),
     };
+    let mut told = Vec::new();
     for row in fed {
         let held = observed
             .rows
             .iter_mut()
             .find(|held| held.bucket == row.bucket && held.qualifier.is_none());
-        match held {
-            Some(held) if strictly_newer(held.observed_at, row.observed_at) => *held = row,
-            Some(_) => {}
-            None => observed.rows.push(row),
+        let Some(held) = held else {
+            observed.rows.push(row);
+            continue;
+        };
+        let mut other = row;
+        if strictly_newer(held.observed_at, other.observed_at) {
+            std::mem::swap(held, &mut other);
+        }
+        let ended = matches!(held.status, Status::Fresh | Status::Stale)
+            && strictly_newer(other.observed_at, held.observed_at);
+        if !ended && other != *held {
+            told.push(other);
         }
     }
     observed.rows.sort_by(|left, right| {
@@ -4521,6 +4677,10 @@ fn with_feed(read: ReadRows, fed: Vec<Row>) -> ReadRows {
             .cmp(&right.bucket)
             .then_with(|| left.qualifier.cmp(&right.qualifier))
     });
+    if !told.is_empty() {
+        told.extend(observed.rows.iter().cloned());
+        observed.told.rows = Some(told);
+    }
     ReadRows::Rows(observed)
 }
 
@@ -4599,8 +4759,7 @@ fn read_claude(scope: &Scope, now: i64, budget: &mut Budget) -> (ReadRows, Optio
             Some(snapshot) if !snapshot.rows.is_empty() => (
                 ReadRows::Rows(Observed {
                     rows: snapshot.rows,
-                    account: Account::default(),
-                    series: Vec::new(),
+                    ..Observed::default()
                 }),
                 parsed.plan,
             ),
@@ -4630,8 +4789,11 @@ fn read_grok(scope: &Scope, now: i64, budget: &mut Budget) -> (ReadRows, bool) {
         Some(row) => (
             ReadRows::Rows(Observed {
                 rows: vec![row],
-                account: Account::default(),
-                series: Vec::new(),
+                told: Told {
+                    rows: Some(snapshot.told),
+                    ..Told::default()
+                },
+                ..Observed::default()
             }),
             snapshot.on_demand_enabled,
         ),
@@ -4899,19 +5061,26 @@ fn codex_groups(
                 plan: None,
             },
             observed,
+            told: read.told,
         });
     }
     order_ranked_groups(&mut ranked);
 
     let mut all: Vec<Group> = ranked.iter().map(|ranked| ranked.group.clone()).collect();
+    let mut told: Vec<Told> = ranked
+        .iter_mut()
+        .map(|ranked| std::mem::take(&mut ranked.told))
+        .collect();
     let rendered = summarize_codex_groups(scope, fleet.status, ranked, total, truncated);
     if all.is_empty()
         && let Some(placeholder) = rendered.iter().find(|group| group.summary.is_none())
     {
         all.push(placeholder.clone());
+        told.push(Told::default());
     }
     CodexGroups {
         all,
+        told,
         rendered,
         series,
     }
@@ -5108,6 +5277,7 @@ fn read_codex_file(file: &RolloutFile, now: i64, budget: &mut Budget) -> ReadRow
             rows: snapshot.rows,
             account: snapshot.account,
             series: snapshot.points,
+            told: snapshot.told,
         }),
         Ok(_) => ReadRows::Missing,
         Err(_) => ReadRows::Failed,
@@ -5123,8 +5293,7 @@ fn rows_or_placeholder(read: ReadRows) -> Observed {
     };
     Observed {
         rows,
-        account: Account::default(),
-        series: Vec::new(),
+        ..Observed::default()
     }
 }
 
@@ -7083,6 +7252,107 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[test]
+    fn a_grok_log_shows_one_record_of_its_newest_stamp_and_tells_them_all() {
+        const NOW: i64 = 1_788_858_600;
+        let root =
+            std::path::PathBuf::from(format!("/tmp/ae-quota-grok-told-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("grok logs");
+        let log = root.join("unified.jsonl");
+        let record = |used: u8| {
+            format!(
+                "{{\"ts\":\"2026-09-08T09:04:00Z\",\"msg\":\"{}\",\"ctx\":{{\"config\":{{\
+                 \"creditUsagePercent\":{used},\"billingPeriodStart\":\"2026-09-07T00:00:00Z\",\
+                 \"billingPeriodEnd\":\"2026-09-14T00:00:00Z\"}}}}}}\n",
+                super::grok::MSG
+            )
+        };
+        std::fs::write(&log, record(100) + &record(12)).expect("grok billing records");
+        let mut grok = configured_codex_scope(&root);
+        grok.tool = ToolKind::Grok;
+        grok.source = Some(log);
+        let ReadRows::Rows(observed) = super::read_grok(&grok, NOW, &mut Budget::new()).0 else {
+            panic!("two billing records are rows");
+        };
+        let used = |rows: &[super::Row]| -> Vec<_> {
+            let mut used: Vec<_> = rows
+                .iter()
+                .filter_map(|row| row.used_percent.clone())
+                .collect();
+            used.sort();
+            used
+        };
+        assert_eq!(used(&observed.rows), ["12"]);
+        assert_eq!(used(&observed.told.rows.expect("told")), ["100", "12"]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_go_cache_is_rows_with_their_history_and_no_cache_is_one_unknown_row() {
+        use std::os::unix::fs::PermissionsExt as _;
+        const NOW: i64 = 1_788_858_600;
+        let root = std::path::PathBuf::from(format!("/tmp/ae-quota-go-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (state, key) = (root.join("state"), root.join("go.key"));
+        let sessions = state.join("sessions");
+        std::fs::create_dir_all(&sessions).expect("state root");
+        std::fs::write(&key, "dummy\n").expect("key file");
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).expect("key mode");
+        let mut scope = configured_codex_scope(&root);
+        scope.source = Some(key.clone());
+        let inputs = super::Inputs {
+            home: None,
+            global: None,
+            local: None,
+            sessions: Some(&sessions),
+            now: NOW,
+        };
+        let (none, _) = super::go_observed(&scope, &inputs);
+        assert_eq!(none.rows, [placeholder(Status::Unknown)]);
+        assert!(none.series.is_empty());
+        for (at, used) in [(NOW - 3_600, 12), (NOW - 60, 40)] {
+            let window = |hours: i64| {
+                let reset = crate::time::Timestamp::from_epoch(NOW + hours * 3_600);
+                format!(r#"{{"status":"ok","percent":{used},"resetsAt":"{reset}"}}"#)
+            };
+            let body = format!(
+                r#"{{"usage":{{"rolling":{},"weekly":{},"monthly":{}}}}}"#,
+                window(2),
+                window(48),
+                window(200)
+            );
+            let got = crate::go_usage::refresh_with(&state, &key, at, |_| Ok(body.into_bytes()));
+            assert!(got.fetched, "{got:?}");
+        }
+        let (read, _) = super::go_observed(&scope, &inputs);
+        assert_eq!(read.rows.len(), 3);
+        // A month states no length, so only the two other windows have a history.
+        let points: Vec<(u32, usize)> = read
+            .series
+            .iter()
+            .map(|held| (held.window_minutes, held.points.len()))
+            .collect();
+        assert_eq!(points, [(300, 2), (10_080, 2)]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_late_agy_answer_dates_the_history_drawn_with_it() {
+        let inputs = super::Inputs {
+            home: None,
+            global: None,
+            local: None,
+            sessions: None,
+            now: 100,
+        };
+        let mut history = super::HistoryCache::default();
+        let shown = Some((Vec::new(), None, Some(160)));
+        let (seen, _) = super::stored(&inputs, Vec::new(), &[], shown, &mut history, None);
+        let read_at = history.held.map(|(_, at, _)| at);
+        assert_eq!((seen.now, read_at), (160, Some(160)));
+    }
+
     /// Oracle: the store's own contract. A day with no directory holds no
     /// rollout (`Ready(None)`), but a day the store cannot classify is a
     /// refusal that reads as an error, never as an absent day: otherwise a
@@ -7834,28 +8104,38 @@ mod tests {
                 std::fs::write(&path, bytes).expect("record");
             }
             let before = budget.bytes_left;
-            let rows = super::read_feed(Some(&sessions), Some(key), 1_000, budget).len();
-            (rows, before - budget.bytes_left)
+            let rows = super::read_feed(Some(&sessions), Some(key), 1_000, budget);
+            (rows.map(|rows| rows.len()), before - budget.bytes_left)
         };
         let good =
             "ae-quota-feed 1\nscope /k/.claude.json\nreceived 999\nwindow session 1 4070908800\n";
         let foreign = good.replace("/k/", "/other/");
         let mut budget = Budget::new();
         let len = |text: &str| u64::try_from(text.len()).unwrap_or(u64::MAX);
-        assert_eq!(charged(Some(b"damaged"), &mut budget), (0, 7));
+        let (cut, broken) = (Err(Status::Truncated), Err(Status::ReadError));
+        assert_eq!(charged(Some(b"damaged"), &mut budget), (broken, 7));
         assert_eq!(
             charged(Some(foreign.as_bytes()), &mut budget),
-            (0, len(&foreign))
+            (broken, len(&foreign))
         );
-        assert_eq!(charged(Some(good.as_bytes()), &mut budget), (1, len(good)));
+        assert_eq!(
+            charged(Some(good.as_bytes()), &mut budget),
+            (Ok(1), len(good))
+        );
         // The capped read takes one byte past the cap to see an oversized
         // record, so that byte is charged too, however long the file is.
-        assert_eq!(charged(Some(&[b'x'; 4096]), &mut budget), (0, 1025));
-        assert_eq!(charged(None, &mut budget), (0, 0));
+        assert_eq!(charged(Some(&[b'x'; 4096]), &mut budget), (broken, 1025));
+        assert_eq!(charged(None, &mut budget), (Ok(0), 0));
         budget.bytes_left = 1025;
-        assert_eq!(charged(Some(good.as_bytes()), &mut budget), (1, len(good)));
+        assert_eq!(
+            charged(Some(good.as_bytes()), &mut budget),
+            (Ok(1), len(good))
+        );
         budget.bytes_left = 1024;
-        assert_eq!(charged(Some(good.as_bytes()), &mut budget), (0, 0));
+        assert_eq!(charged(Some(good.as_bytes()), &mut budget), (cut, 0));
+        budget.bytes_left = 1025;
+        budget.max_elapsed = std::time::Duration::ZERO;
+        assert_eq!(charged(Some(good.as_bytes()), &mut budget).0, cut);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -7884,8 +8164,7 @@ mod tests {
         let cache = |rows| {
             ReadRows::Rows(super::Observed {
                 rows,
-                account: super::Account::default(),
-                series: Vec::new(),
+                ..super::Observed::default()
             })
         };
         let seen = |read| match read {
@@ -7929,6 +8208,164 @@ mod tests {
         );
         assert!(super::strictly_newer(None, Some(i64::MIN)));
         assert!(!super::strictly_newer(Some(5), Some(5)));
+    }
+
+    #[test]
+    fn a_fed_window_no_newer_reading_ended_is_told_beside_the_one_shown() {
+        let row = |used: &str, observed_at: i64, status: Status| super::Row {
+            bucket: "weekly_all".to_owned(),
+            qualifier: None,
+            window_minutes: Some(10_080),
+            used_percent: Some(used.to_owned()),
+            resets_at: Some(9),
+            observed_at: Some(observed_at),
+            status,
+        };
+        let (fresh, stale, gone) = (Status::Fresh, Status::Stale, Status::Unknown);
+        let cases: &[(super::Row, super::Row, &str, &[&str])] = &[
+            (
+                row("96", 5, fresh),
+                row("90", 5, fresh),
+                "96",
+                &["90", "96"],
+            ),
+            (row("96", 5, fresh), row("96", 5, fresh), "96", &[]),
+            (row("96", 5, fresh), row("90", 6, fresh), "90", &[]),
+            (row("96", 5, fresh), row("90", 6, stale), "90", &[]),
+            (row("96", 5, fresh), row("90", 4, fresh), "96", &[]),
+            (row("96", 5, fresh), row("90", 6, gone), "90", &["96", "90"]),
+            (row("96", 5, gone), row("90", 4, fresh), "96", &["90", "96"]),
+            (row("96", 5, gone), row("90", 6, fresh), "90", &[]),
+        ];
+        for (cached, fed, shown, told) in cases {
+            let cache = ReadRows::Rows(super::Observed {
+                rows: vec![cached.clone()],
+                ..super::Observed::default()
+            });
+            let ReadRows::Rows(observed) = super::with_feed(cache, vec![fed.clone()]) else {
+                panic!("a fed cache has rows");
+            };
+            let used = |rows: &[super::Row]| -> Vec<String> {
+                rows.iter()
+                    .filter_map(|row| row.used_percent.clone())
+                    .collect()
+            };
+            assert_eq!(used(&observed.rows), [*shown]);
+            assert_eq!(used(&observed.told.rows.unwrap_or_default()), *told);
+        }
+    }
+
+    #[test]
+    fn a_group_is_relieved_only_by_the_credits_of_its_own_proven_account() {
+        let credited = |at| Account {
+            credits: Credits::Unlimited,
+            credits_observed_at: Some(at),
+            ..Account::default()
+        };
+        let spent = Account {
+            spend_control_reached: Some(true),
+            spend_observed_at: Some(9),
+            ..credited(8)
+        };
+        let source = |path: Option<&str>| path.map(std::path::PathBuf::from);
+        let mut held = declared_group(Some(2), "94");
+        held.source = source(Some("/s"));
+        held.policy = Policy::for_tests(Some(2), credited(7));
+        let mut proof = declared_group(Some(1), "10");
+        proof.source = source(Some("/s"));
+        proof.policy = Policy::for_tests(Some(1), spent);
+        let judged = |account| Group {
+            policy: Policy::for_tests(Some(2), account),
+            ..held.clone()
+        };
+        assert_eq!(held.relieved_by(None), judged(Account::default()));
+        assert_eq!(held.relieved_by(Some(&proof)), judged(credited(8)));
+        let other = |tool, path| Group {
+            tool,
+            source: source(path),
+            ..proof.clone()
+        };
+        assert_ne!(held.tool, ToolKind::Grok);
+        for stranger in [
+            other(ToolKind::Grok, Some("/s")),
+            other(held.tool, Some("/t")),
+            other(held.tool, None),
+        ] {
+            assert_eq!(
+                held.relieved_by(Some(&stranger)),
+                judged(Account::default())
+            );
+        }
+        let unproven = Group {
+            source: None,
+            ..held.clone()
+        };
+        let sourceless = other(held.tool, None);
+        assert_eq!(
+            unproven.relieved_by(Some(&sourceless)).policy,
+            Policy::for_tests(Some(2), Account::default())
+        );
+    }
+
+    #[test]
+    fn a_group_tells_its_disputed_rows_and_one_group_per_claim() {
+        let mut group = declared_group(Some(2), "94");
+        let alone: Vec<_> = group.clone().telling(super::Told::default()).collect();
+        assert_eq!(alone, std::slice::from_ref(&group));
+        let nothing = super::Told {
+            rows: Some(Vec::new()),
+            ..super::Told::default()
+        };
+        let empty: Vec<_> = group.clone().telling(nothing).collect();
+        assert!(empty.len() == 1 && empty[0].rows.is_empty(), "{empty:?}");
+        let mut full = group.rows[0].clone();
+        full.used_percent = Some("100".to_owned());
+        let mut later = full.clone();
+        later.resets_at = Some(30_000);
+        let cap = |reached: bool| Account {
+            spend_control_reached: Some(reached),
+            spend_observed_at: Some(7),
+            ..Account::default()
+        };
+        let credits = |credits: Credits| Account {
+            credits,
+            credits_observed_at: Some(8),
+            ..Account::default()
+        };
+        let (capped, cleared) = (cap(true), cap(false));
+        let (unlimited, exhausted) = (credits(Credits::Unlimited), credits(Credits::Exhausted));
+        group.policy = super::Policy::for_tests(Some(2), cleared.clone());
+        for accounts in [
+            [&cleared, &capped, &exhausted, &unlimited],
+            [&unlimited, &exhausted, &capped, &cleared],
+        ] {
+            let told = super::Told {
+                rows: Some(vec![later.clone(), group.rows[0].clone(), full.clone()]),
+                accounts: accounts.map(Clone::clone).to_vec(),
+            };
+            let mut groups = group.clone().telling(told);
+            let first = groups.next().expect("the group itself");
+            assert_eq!(
+                first.rows,
+                [full.clone(), group.rows[0].clone(), later.clone()]
+            );
+            let kept = Account {
+                spend_control_reached: Some(true),
+                spend_observed_at: Some(7),
+                ..unlimited.clone()
+            };
+            assert_eq!(first.policy, super::Policy::for_tests(Some(2), kept));
+            let claims: Vec<super::Group> = groups.collect();
+            assert_eq!(claims.len(), 4);
+            for claim in accounts {
+                let bare = super::Group {
+                    rows: Vec::new(),
+                    policy: super::Policy::for_tests(Some(2), claim.clone()),
+                    ..group.clone()
+                };
+                assert!(claims.contains(&bare), "{claim:?}");
+            }
+        }
     }
 
     #[test]

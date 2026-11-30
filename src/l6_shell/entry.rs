@@ -309,9 +309,10 @@ Usage:
                          takes it over from anywhere else. --new starts another app
                          that holds no record
   ae profiles --for <role> [--class bounded|ordinary|reserved] [--session <name>]
+                         [--burn]
                          List the profiles your [admission] policy admits for a role, in
-                         your [roles] order, and why it excludes the others. Advice
-                         only: no spawn reads it
+                         your [roles] order, judged over the stored quota readings, and
+                         why it excludes the others. Advice only: no spawn reads it
   ae quota [--json]      Show local cached quota windows for configured agent profiles;
                          --json prints the same rows as one JSON document
   ae quota clear <stem> [-y]

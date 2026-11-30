@@ -244,6 +244,22 @@ pub(crate) fn option_facts(
     stated(cfg, name, client_override, home, true)
 }
 
+/// The command [`option_facts`] reads, or `None` when it does not resolve: a word after a bare
+/// `--` names no account.
+pub(crate) fn option_command(
+    cfg: &IdentityConfig,
+    name: &str,
+    client_override: Option<&str>,
+    home: Option<&Path>,
+) -> Option<ResolvedCommand> {
+    let command = match client_override {
+        None => cfg.command(name, home).ok()??,
+        Some(label) => overridden(cfg, name, label, home).ok()?,
+    };
+    let scope = crate::launch_cmd::option_scope(command.as_str()).to_owned();
+    Some(command.with_text(scope))
+}
+
 fn stated(
     cfg: &IdentityConfig,
     name: &str,

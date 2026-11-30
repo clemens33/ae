@@ -110,11 +110,13 @@ fuzz_target!(|data: &[u8]| {
         effort: Some("high"),
         client: Some("claude"),
         model: ae::admission::Model::Named("claude-opus-5-5"),
+        use_it: Some("weekly_all 45%"),
     };
     let blind = ae::admission::Subject {
         effort: None,
         client: None,
         model: ae::admission::Model::Unreadable,
+        use_it: None,
     };
     let row = format!("[admission]\nbase = {text}\nheir = like=base roles=build\n");
     let open =

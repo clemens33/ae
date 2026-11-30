@@ -29,6 +29,8 @@ pub struct Snapshot {
     /// The credit window, or `None` when the newest record (or every record)
     /// is unusable: the scope then renders as unsupported.
     pub row: Option<Row>,
+    /// Every distinct window the records at the newest stamp state, `row` included.
+    pub told: Vec<Row>,
     /// The account may spend past the window, so 100 % is not a hard stop.
     pub on_demand_enabled: bool,
 }
@@ -54,21 +56,31 @@ pub fn parse(bytes: &[u8], starts_at_record_boundary: bool, now: i64) -> Snapsho
         .and_then(|tail| tail.iter().rposition(|byte| *byte == b'\n'))
         .map_or(from, |newline| from + newline + 1);
 
-    let mut newest: Option<(i64, Value)> = None;
+    let mut newest: Option<(i64, Vec<Value>)> = None;
     for line in bytes
         .get(from..complete)
         .unwrap_or_default()
         .split(|byte| *byte == b'\n')
     {
-        if let Some((stamp, record)) = candidate(line)
-            && newest.as_ref().is_none_or(|(held, _)| stamp >= *held)
-        {
-            newest = Some((stamp, record));
+        let Some((stamp, record)) = candidate(line) else {
+            continue;
+        };
+        match newest.as_mut() {
+            Some((held, _)) if stamp < *held => {}
+            Some((held, records)) if stamp == *held => records.push(record),
+            _ => newest = Some((stamp, vec![record])),
         }
     }
-    newest.map_or_else(Snapshot::default, |(stamp, record)| {
-        snapshot(&record, stamp, now)
-    })
+    let Some((stamp, records)) = newest else {
+        return Snapshot::default();
+    };
+    let mut told: Vec<Row> = Vec::new();
+    let mut last = Snapshot::default();
+    for record in &records {
+        last = snapshot(record, stamp, now);
+        told.extend(last.row.clone().filter(|row| !told.contains(row)));
+    }
+    Snapshot { told, ..last }
 }
 
 /// One billing record and its `ts`, or `None` for any other line.
@@ -118,6 +130,7 @@ fn snapshot(record: &Value, stamp: i64, now: i64) -> Snapshot {
     // A period ae cannot place is not a window: it claims no number.
     let placed = window_minutes.is_some();
     Snapshot {
+        told: Vec::new(),
         row: Some(Row {
             bucket: "credits".to_owned(),
             qualifier,
@@ -219,6 +232,28 @@ mod tests {
         let future = row(&format!("{older}{}", line("2026-09-30T12:05:00Z", "8.0")));
         assert_eq!(future.status, Status::Unknown);
         assert_eq!(future.observed_at, Some(epoch("2026-09-30T12:05:00Z")));
+    }
+
+    #[test]
+    fn records_at_one_newest_stamp_are_all_told_and_the_last_one_is_shown() {
+        let told = |log: &str| -> Vec<String> {
+            let rows = read(log).told.into_iter();
+            rows.filter_map(|row| row.used_percent).collect()
+        };
+        let (low, high) = (line(FRESH, "94.0"), line(FRESH, "100.0"));
+        let older = line("2026-09-30T07:08:44Z", "50.0");
+        assert_eq!(told(""), [""; 0]);
+        assert_eq!(told(&low), ["94.0"]);
+        assert_eq!(told(&[&low, &low].map(String::as_str).concat()), ["94.0"]);
+        for (log, all, shown) in [
+            ([&older, &low, &high], ["94.0", "100.0"], "100.0"),
+            ([&high, &older, &low], ["100.0", "94.0"], "94.0"),
+            ([&high, &low, &older], ["100.0", "94.0"], "94.0"),
+        ] {
+            let log = log.map(String::as_str).concat();
+            assert_eq!(told(&log), all);
+            assert_eq!(used(&log).as_deref(), Some(shown));
+        }
     }
 
     #[test]

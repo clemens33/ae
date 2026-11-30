@@ -36,9 +36,10 @@ ae brief [name] [--all] [--since <dur>] [--full] [--seat <agent>]
                        declared state, and who is waiting on you. Read-only.
                        --full cuts nothing and adds a uuid line and each waiting seat's declaration view token.
                        --seat prints ONE seat's seed pack instead of the cards
-ae profiles --for ROLE [--class bounded|ordinary|reserved] [--session NAME]
+ae profiles --for ROLE [--class bounded|ordinary|reserved] [--session NAME] [--burn]
                        The profiles your [admission] policy admits for a role, in your
-                       [roles] order, and why it excludes the others. Advice only, read-only
+                       [roles] order, judged over the stored quota readings, and why it
+                       excludes the others. Advice only, read-only
 ae quota [--json]      Show bounded local quota snapshots for every configured account;
                        --json prints the same rows as one JSON document
 ae quota clear STEM [-y]
@@ -1376,6 +1377,7 @@ ae doctor --refresh my-fix  # one session
 ae profiles --for build
 ae profiles --for judge --class reserved
 ae profiles --for chore --session my-feature
+ae profiles --for build --burn
 ```
 
 Prints every profile your policy admits for a role, with the rules it passed, and every profile
@@ -1386,8 +1388,7 @@ it excludes, with all its reasons. The policy is the `[admission]`, `[roles]` an
 It is **advice only**. `spawn`, `reseat`, a launch and the drift reads never look at it, a
 withheld profile still spawns when you name it, and your written spend policy governs. The
 command starts no harness, asks no vendor and writes nothing. The one process it may ask is tmux,
-for the session of the calling pane, when you name no `--session`. It does not read quota, so it
-says `Quota not applied`, and `ae quota` stays the place for that.
+for the session of the calling pane, when you name no `--session`.
 
 ```
 Profile advice: role=build class=ordinary session=aedev data=private
@@ -1408,7 +1409,7 @@ configures does not resolve. A profile without an `[admission]` row, and its pai
 `no policy` line. These checks come first, and the first that fails is the only reason: the profile
 does not resolve to one known harness, a project config redefines it, or its row cannot be read.
 After them every failing rule is listed, in this order: `roles=`, `use=explicit`, the effort lists,
-`use=sparing` (needs `--class reserved`), `data=private`, `sessions=`, `clients=`, holds, and a
+`use=sparing` (needs `--class reserved` or its own scope's USE IT), `data=private`, `sessions=`, `clients=`, holds, and a
 `model=` that contradicts the command. An effort, client or session ae does not know never passes a
 limit on it, and an operand an expansion could turn into a flag leaves model, effort and route
 unknown. Rules run before the order: a place in `[roles]` admits nobody.
@@ -1418,7 +1419,59 @@ At most 32 notes are printed, and one more line then says that others are not sh
 A `lab` is `(claimed)` by the model catalog or `(declared)` by your row. Neither proves which
 provider served a seat, so neither satisfies a cross-provider review.
 
-`--class` defaults to `ordinary`. `--session` names the session the seat would join. Without it,
+### Quota in the advice
+
+The example above is a session with quota off: no quota is read, and a candidate can only be
+withheld by a vendor block. Quota is on unless the session's own pin, or `[workspace] quota` in
+the config it recorded, says off. Then the advice judges each candidate over the readings ae
+already stored:
+
+```
+Quota: stored readings at 2026-11-30T05:00:00Z; no vendor is asked; a pane's usage-limit line is not read. A claimed or declared lab never gates rule 11.
+Order: [roles] build, then other admitted profiles in [profiles] order. Moved by USE IT.
+candidate 1 opus55h tier=top client=claude model=claude-opus-5-5 effort=high route=none lab=Anthropic (claimed)
+  because roles=build; use=sparing lifted by USE IT (weekly_all 45%, resets in 12h); [roles] build #2
+  quota claude ~/.claude: weekly_all 7d 45% (fresh 4m, resets in 12h, pace <0.6%/h); session 5h 20% (fresh 4m, resets in 1h, pace <5.0%/h)
+  USE IT: weekly_all 45%, resets in 12h; moved from place 2
+excluded fable52h: parked: weekly_scoped Fable 96% (7d, fresh 4m, resets in 1d 19h)
+```
+
+The account is the one the candidate's own command resolves to, a pair's is its override account. A
+window that names a model counts only when the command states that model. One ae cannot place
+says `may bind`. The percentage is the vendor's, and `judged` follows where resets in hand or
+credits change it: every threshold reads the judged one. WEEKLY means exactly seven days. A
+reading is fresh for 15 minutes.
+
+| Words | When | Effect |
+|---|---|---|
+| `vendor block <stem>` | a block stands on its scope; the human runs the named `ae quota clear` | excluded, also with quota off |
+| `spend cap reached` | the account's newest claim says so, fresh and not denied at the same instant | excluded |
+| `exhausted <window>` | a fresh window of any length at 100, with no equal or newer healthy reading | excluded |
+| `parked: <window>` | a fresh WEEKLY at 95 or more | excluded |
+| `stale <window>`, `spend cap seen … ago` | the same numbers, but not fresh | stays: `ae quota` refreshes it |
+| `exception BURN` | `--burn`, complete evidence, and every parking window resets in more than 15 minutes and at most 2 hours | stays in its place until 15 minutes before the earliest reset. Without the flag the exclusion names that time when nothing else is missing |
+| `exception CREDITS`, `credits unlimited` | complete evidence and a fresh, undisputed claim of usable credits | stays in its place, with the standing rule for credits |
+| `80% step` | a fresh WEEKLY from 80 to below 95 | a note |
+| `exception NEAR RESET` | every stepping window resets within 12 hours, and the pace test holds | replaces the step note |
+| `PACE forecast` | the pace reaches 100 before the reset | a note, never a stop |
+| `USE IT` | every WEEKLY is fresh and at most 50 within 36 hours of its reset, or at most 70 within 12, and the pace test holds | moves first, and lifts its own `use=sparing` and no other rule |
+| `SPREAD` | candidates on different accounts with one known harness, model and effort | the one with the higher lowest `(100 - judged) / hours left` first, inside the listed and inside the unlisted part |
+| `quota incomplete (<why>)` | some evidence is missing | nothing is lifted or moved |
+| `quota unknown (<why>)` | no fresh reading | usable, no reason to spend faster |
+
+`--burn` says that queued useful work exists. ae cannot see that, and it remembers no burn: past
+the reset the reading is unknown. Evidence is complete when every window that can bind the
+candidate has one newest reading, fresh and not disputed, and no source failed or was cut. What one
+source states twice at one second counts like two sources that disagree, whatever came first. The
+pace test needs a known pace on each of those windows that lasts to its reset, so a scope on
+credits, whose pace is `-`, never passes it. Only SPREAD and USE IT move a candidate, and its line
+and the `Order:` line name the rule.
+
+ae asks Antigravity from another process and keeps no answer, so an `agy` candidate is always
+`quota unknown (ae quota shows it, this command cannot)`. A GitHub Copilot plan is shown by
+`ae quota` and judged by no rule here.
+
+`--class` defaults to `ordinary`, and `--burn` takes no value. `--session` names the session the seat would join. Without it,
 inside tmux, the session of the calling pane counts when its recorded tmux server proves it; in a
 bare terminal no session is known, whatever the directory. With a session, ae reads the config
 files that session recorded and its project files; without one, the files `ae quota` reads.

@@ -189,11 +189,11 @@ double quotes:
 | `tier=top\|build\|chore` | shown beside the candidate |
 | `efforts=a,b` | the efforts that may be offered; any other or unknown effort is withheld |
 | `explicit_efforts=a` | efforts only a human names |
-| `use=explicit` / `use=sparing` | never offered / offered only with `--class reserved` |
+| `use=explicit` / `use=sparing` | never offered / offered only with `--class reserved`, or while its own quota scope qualifies for USE IT |
 | `data=private` | offered only in a session declared `private` |
 | `sessions=a,b`, `clients=a,b` | the sessions and `[clients]` labels it may be offered for |
 | `hold="reason"` | withheld, with your reason |
-| `model=x` | the model of a command that names none; another model in the command, or one ae cannot read, withholds it |
+| `model=x` | the model of a command that names none; another model in the command, or one ae cannot read, withholds it; it proves no model-scoped quota window |
 | `declared_lab=x` | the lab you declare; it never satisfies a cross-provider review |
 | `like=<profile>` | start from that profile's row, one hop |
 

@@ -2877,41 +2877,67 @@ pub fn read_workspace_keys_with_identity_sections(
         let Ok(text) = read_selected(file) else {
             continue;
         };
-        let mut section = String::new();
-        for item in config_lines(file, &text) {
-            // Lenient BY DESIGN: this is the compatibility-notice reader, and
-            // the identity parse refuses a bad block first; here it just ends
-            // the file's contribution rather than failing a caller that has no
-            // error channel.
-            let Ok(item) = item else {
-                break;
-            };
-            let ConfigLine::Plain(_, raw) = item else {
-                continue;
-            };
-            let line = raw.trim();
-            if line.is_empty() {
-                continue;
+        overlay_workspace_keys(file, &text, keys, &mut found, |section| {
+            if is_local {
+                local_has_profiles |= section == "profiles";
+                local_has_roster |= section == "roster";
             }
-            if let Some(name) = section_header(line) {
-                if is_local {
-                    local_has_profiles |= name == "profiles";
-                    local_has_roster |= name == "roster";
-                }
-                section = name;
-                continue;
-            }
-            if section != "workspace" {
-                continue;
-            }
-            if let Some((key, value)) = parse_entry(line)
-                && let Some(index) = keys.iter().position(|wanted| *wanted == key)
-            {
-                found[index] = Some(value);
-            }
-        }
+        });
     }
     (found, local_has_profiles, local_has_roster)
+}
+
+/// [`read_workspace_keys`] over texts already read, the global one first: a key a later text
+/// states wins, and a path only names its text.
+pub(crate) fn workspace_keys_in(layers: &[(&Path, &str)], keys: &[&str]) -> Vec<Option<String>> {
+    let mut found = vec![None; keys.len()];
+    for (file, text) in layers {
+        overlay_workspace_keys(file, text, keys, &mut found, |_| {});
+    }
+    found
+}
+
+/// Layer the `[workspace]` keys of one text over `found`, naming every section it opens.
+fn overlay_workspace_keys(
+    file: &Path,
+    text: &str,
+    keys: &[&str],
+    found: &mut [Option<String>],
+    mut opened: impl FnMut(&str),
+) {
+    let mut section = String::new();
+    for item in config_lines(file, text) {
+        // Lenient BY DESIGN: this is the compatibility-notice reader, and
+        // the identity parse refuses a bad block first; here it just ends
+        // the file's contribution rather than failing a caller that has no
+        // error channel.
+        let Ok(item) = item else {
+            break;
+        };
+        let ConfigLine::Plain(_, raw) = item else {
+            continue;
+        };
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(name) = section_header(line) {
+            opened(&name);
+            section = name;
+            continue;
+        }
+        if section != "workspace" {
+            continue;
+        }
+        if let Some((key, value)) = parse_entry(line)
+            && let Some(slot) = keys
+                .iter()
+                .position(|wanted| *wanted == key)
+                .and_then(|index| found.get_mut(index))
+        {
+            *slot = Some(value);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3504,6 +3530,60 @@ pub(crate) mod tests {
         let file = NamedTemp::new("fleet-order-bad", "[workspace]\nfleet_order =\n");
         assert_eq!(global_fleet_order(Some(file.path())), "");
         assert!(fleet_order_entries("").0.is_empty());
+    }
+
+    #[test]
+    fn held_texts_layer_their_workspace_keys_like_the_files_do() {
+        let layer = |text: &'static str| (Path::new("<held>"), text);
+        for (layers, quota) in [
+            (&[][..], None),
+            (&[layer("quota = off\n")][..], None),
+            (&[layer("[workspace]\nquota = off\n")][..], Some("off")),
+            (&[layer("[profiles]\nquota = off\n")][..], None),
+            (
+                &[layer("[workspace]\nquota = off\nquota = on\n")][..],
+                Some("on"),
+            ),
+            (
+                &[
+                    layer("[workspace]\nquota = off\n"),
+                    layer("[workspace]\nquota = on\n"),
+                ][..],
+                Some("on"),
+            ),
+            (
+                &[
+                    layer("[workspace]\nquota = off\n"),
+                    layer("[workspace]\nfleet_order = creation\n"),
+                ][..],
+                Some("off"),
+            ),
+        ] {
+            assert_eq!(
+                workspace_keys_in(layers, &["fleet_order", "quota"]).get(1),
+                Some(&quota.map(str::to_owned)),
+                "{layers:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_local_file_names_its_identity_sections() {
+        for (sections, named) in [
+            ("[workspace]\nquota = off\n", (false, false)),
+            ("[profiles]\nx = claude\n[workspace]\n", (true, false)),
+            ("[roster]\nlead = x\n[workspace]\n", (false, true)),
+            ("[roster]\n[profiles]\n", (true, true)),
+        ] {
+            let file = NamedTemp::new("identity-sections", sections);
+            let read = |global, local| {
+                let (_, profiles, roster) =
+                    read_workspace_keys_with_identity_sections(global, local, &[]);
+                (profiles, roster)
+            };
+            assert_eq!(read(None, Some(file.path())), named, "{sections}");
+            assert_eq!(read(Some(file.path()), None), (false, false), "{sections}");
+        }
     }
 
     /// PIN: GLOBAL ONLY. A project `.ae/config` cannot reorder the fleet — the
