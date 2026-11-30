@@ -2,8 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.11.149] - 2026-11-30
+Release proof: hp whole receipt of 5a9bf71b5a52959b7de566956344b04deb1eaaf8
+- Move the pure quota window rules from auto reseat to the quota module
+- Freeze the S3b1 acceptance for quota advice in ae profiles
+- Judge the profile advice over the stored quota readings
+- Pin the bounded memo read --topic (RED)
+- Bound memo read --topic to the newest five records
+- Pin the bare memo read hint naming the bounded topic read (RED)
+- Name the bounded topic read in the bare memo read hint
+
 ## [v2026.11.148] - 2026-11-30
-Release proof: hp merge gate on base d2e2f0887ec1d0c308b1ef611fe9b749fe6b6cac, whole receipt age 10315s, not selected: 0 of all
 - Add the slice K web follow-up browser and docs checks
 - Show one failure line, reset failed polls on a 401 and keep the tag chip on a drop
 
