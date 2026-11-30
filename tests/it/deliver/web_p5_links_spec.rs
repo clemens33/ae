@@ -17,6 +17,8 @@ use std::time::Duration;
 use super::{Rig, Running, Value, await_evidence, cli, json, smoke_rig, start_listener};
 
 const WAIT: Duration = Duration::from_secs(20);
+/// The file route's read cap as its contract names it: 16 MiB.
+const FILE_CAP: usize = 16 * 1024 * 1024;
 const PLAIN: &str = "text/plain; charset=utf-8";
 pub(super) const REPORT: &str = ".local/backlog1127/w1038/d21-owner-report.html";
 pub(super) const HTML: &str = r#"<!doctype html>
@@ -457,22 +459,22 @@ fn web_p5_file_refuses_unreadable_or_unsupported_targets_as_plain_text() {
     let with_nul = here.join("binary.bin");
     let pdf = here.join("plain.pdf");
     let too_large = here.join("oversized.txt");
+    let at_cap = here.join("at-cap.txt");
     let here_pdf = b"%PDF-1.4\n%%EOF\n";
     fs::create_dir(&folder).expect("fixture folder");
     write_file(&bad_utf8, [0xff, b'\n']);
     write_file(&with_nul, b"\x00binary\n");
     write_file(&pdf, here_pdf);
-    let file = fs::File::create(&too_large).expect("fixture large file");
-    file.set_len(16 * 1024 * 1024 + 1).expect("oversized file");
+    // Plain text the route serves whole, so only the cap can refuse the larger.
+    write_file(&too_large, vec![b'a'; FILE_CAP + 1]);
+    write_file(&at_cap, vec![b'a'; FILE_CAP]);
     let alias = here.join("alias.html");
     symlink(here.join(REPORT), &alias).expect("fixture leaf alias");
-    let paths = [
-        &missing, &folder, &bad_utf8, &with_nul, &pdf, &too_large, &alias,
-    ];
+    let paths = [&missing, &folder, &bad_utf8, &with_nul, &pdf, &alias];
     let report = here.join(REPORT);
     name(&rig, &report);
     say(&rig, &format!("Folder spelling {}/", report.display()));
-    for path in paths {
+    for path in paths.into_iter().chain([&too_large, &at_cap]) {
         name(&rig, path);
     }
     let web = Web::start(&rig);
@@ -480,6 +482,16 @@ fn web_p5_file_refuses_unreadable_or_unsupported_targets_as_plain_text() {
         web.file(&report).status(),
         200,
         "same-root positive control"
+    );
+    let over = web.file(&too_large);
+    assert_eq!(over.status(), 413, "one byte over the cap: {}", over.head);
+    over.refusal("one byte over the 16 MiB cap");
+    let whole = web.file(&at_cap);
+    assert_eq!(whole.status(), 200, "exactly the cap: {}", whole.head);
+    assert_eq!(
+        whole.body.len(),
+        FILE_CAP,
+        "the file at the cap is served whole"
     );
     for path in paths {
         web.file(path).refusal(&path.display().to_string());
