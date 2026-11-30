@@ -1829,7 +1829,7 @@ fn report_undelivered(
     let preserved = write_private(&file, undelivered.brief).is_ok();
     writeln!(
         err,
-        "ae: SPAWN INCOMPLETE — {name} exists in pane {}, brief NOT delivered",
+        "ae: SPAWN INCOMPLETE — {name} exists in pane {}, brief delivery not confirmed",
         undelivered.pane
     )?;
     writeln!(err, "ae: reason: {}", refusal.reason)?;
