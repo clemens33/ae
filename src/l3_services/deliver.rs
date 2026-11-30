@@ -1027,20 +1027,18 @@ const fn under_lock_refusal(liveness: PaneLiveness) -> Option<LivenessRefusal> {
 }
 
 /// What the LAST liveness read before a key refuses, per entry point. A spawn
-/// brief must be PROVEN alive; an ordinary delivery keeps its standing
-/// fail-open on `Unproven` and stops on a proven `Dead`. A context notice is
-/// not fenced here yet.
+/// brief must be PROVEN alive; every other delivery keeps its standing
+/// fail-open on `Unproven` and stops on a proven `Dead`.
 const fn late_refusal(shape: Shape, liveness: PaneLiveness) -> Option<LivenessRefusal> {
     match shape {
         Shape::Launch => under_lock_refusal(liveness),
-        Shape::Send | Shape::Interrupt => {
+        Shape::Send | Shape::Interrupt | Shape::Context => {
             if refuses_as_dead(liveness) {
                 Some(LivenessRefusal::Dead)
             } else {
                 None
             }
         }
-        Shape::Context => None,
     }
 }
 
@@ -1261,6 +1259,9 @@ struct Snapshot {
     viewed_ago: Option<i64>,
     /// The human-only prompt drawn, which then holds alone.
     prompt: Option<HumanPrompt>,
+    /// The agent was gone at the last read before the chip's Enter
+    /// ([`flush_staged_chip`]): the wait ended there, nothing was pressed.
+    dead: bool,
 }
 
 impl Snapshot {
@@ -1272,6 +1273,7 @@ impl Snapshot {
             reading,
             viewed_ago,
             prompt: None,
+            dead: false,
         })
     }
 
@@ -1374,8 +1376,20 @@ fn wait_for_quiet_paced(
             flushed = true;
             let budget = request.defer.saturating_sub(pace.waited());
             let chip = (model, budget, Stage::BeforeInput);
-            let held = (guard, gate);
-            let _ = flush_staged_chip(request.server, request.pane, chip, held, pace, err)?;
+            let (held, dead) = ((guard, gate), std::cell::Cell::new(false));
+            let alive = || {
+                dead.set(late_gone(request).is_some());
+                !dead.get()
+            };
+            let _ = flush_staged_chip(request.server, request.pane, chip, held, alive, pace, err)?;
+            // Only a gone agent ends the wait: no later read of this pane could
+            // clear it.
+            if dead.get() {
+                return Ok(Some(Snapshot {
+                    dead: true,
+                    ..snapshot
+                }));
+            }
         }
         let waited = pace.waited();
         if waited >= request.defer {
@@ -1415,6 +1429,7 @@ fn quiet_held(
             reading: None,
             viewed_ago: None,
             prompt,
+            dead: false,
         });
     }
     let reading = match capture {
@@ -1623,11 +1638,15 @@ fn staged_chip_present(server: &ServerId, pane: &str, model: InputModel) -> bool
 /// settle: it is seen within two gaps of settling, at most 8 s, and only while
 /// two captures remain in the budget. A settle inside the last gap is missed
 /// and the wait ends `None`, as it did at the fixed 0.3 s.
+///
+/// `alive` is the last read before the Enter, after every one of those: a
+/// refusal presses nothing and ends `None`, and the caller knows why.
 fn flush_staged_chip(
     server: &ServerId,
     pane: &str,
     (model, budget, stage): (InputModel, Duration, Stage),
     (guard, gate): (Option<&crate::tracked::AddressGuard<'_>>, VoiceGate),
+    alive: impl FnOnce() -> bool,
     clock: &mut impl Pace,
     err: &mut impl Write,
 ) -> io::Result<Option<SubmitState>> {
@@ -1659,6 +1678,9 @@ fn flush_staged_chip(
         SubmitState::StillStaged
             if staged_chip_present(server, pane, model) && gate.holds(server, pane).is_none() =>
         {
+            if !alive() {
+                return Ok(None);
+            }
             let _ = transport::send_key(server, pane, Key::Enter);
             clock.pause(VERIFY_POLL);
             Some(still_staged(server, pane, model))
@@ -1922,6 +1944,10 @@ fn quiet_or_abandoned(
         // Re-prove first: a retired pane is refused, never abandoned.
         if !address_check(guard, err)? {
             return Ok(Err(refused(body_file, Stage::BeforeInput)));
+        }
+        if snapshot.dead {
+            writeln!(err, "{}", dead_pane_line(request))?;
+            return Ok(Err(Failure::DeadPane));
         }
         if let Some(prompt) = snapshot.prompt.clone() {
             let read = PromptRead::Drawn(prompt);
@@ -2311,7 +2337,12 @@ fn submit(
     if !proves && staged_chip_present(server, pane, model) {
         let chip = (model, request.defer, Stage::Entered);
         let clock = &mut WallClock(Instant::now());
-        match flush_staged_chip(server, pane, chip, (guard, gate), clock, err)? {
+        let dead = std::cell::Cell::new(None);
+        let alive = || {
+            dead.set(late_gone(request));
+            dead.get().is_none()
+        };
+        match flush_staged_chip(server, pane, chip, (guard, gate), alive, clock, err)? {
             Some(SubmitState::Submitted) => return Ok(Ok(DeliveryVerification::Verified)),
             Some(SubmitState::Unknown(reason)) => {
                 return Ok(Ok(DeliveryVerification::Unverifiable(reason)));
@@ -2320,6 +2351,9 @@ fn submit(
                 return Ok(Err(refused(body_file, Stage::Entered)));
             }
             Some(SubmitState::StillStaged) | None => {}
+        }
+        if let Some(refusal) = dead.get() {
+            return Ok(Err(gone(request, refusal, Stage::Entered, body_file, err)?));
         }
     }
     if matches!(request.shape, Shape::Send | Shape::Context) {
@@ -2748,8 +2782,12 @@ pub fn deliver_guarded(
         wait_for_quiet(&view, request.model, tool, Some(&guard), &mut io::sink())
             .map_err(|_| EnterFailed)?
     {
-        return Ok(Outcome::Skipped(Leg::Busy {
-            held: snapshot.held,
+        return Ok(Outcome::Skipped(if snapshot.dead {
+            Leg::Dead
+        } else {
+            Leg::Busy {
+                held: snapshot.held,
+            }
         }));
     }
     if !guard.check(&mut io::sink()).unwrap_or(false) {
@@ -3764,6 +3802,7 @@ mod tests {
                 "%3",
                 chip,
                 (None, super::VoiceGate::OPEN),
+                || true,
                 &mut clock,
                 &mut std::io::sink(),
             )
@@ -3896,6 +3935,7 @@ mod tests {
                 "%3",
                 chip,
                 (None, super::VoiceGate::OPEN),
+                || true,
                 &mut clock,
                 &mut std::io::sink(),
             )
@@ -4786,6 +4826,7 @@ mod tests {
             (Shape::Launch, [None, dead, unproven]),
             (Shape::Send, [None, dead, None]),
             (Shape::Interrupt, [None, dead, None]),
+            (Shape::Context, [None, dead, None]),
         ] {
             let read = [
                 PaneLiveness::Alive,
