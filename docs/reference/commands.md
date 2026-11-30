@@ -37,6 +37,7 @@ ae brief [name] [--all] [--since <dur>] [--full] [--seat <agent>]
                        --full cuts nothing and adds a uuid line and each waiting seat's declaration view token.
                        --seat prints ONE seat's seed pack instead of the cards
 ae profiles --for ROLE [--class bounded|ordinary|reserved] [--session NAME] [--burn]
+                       [--pair ROLE [--strong]]
                        The profiles your [admission] policy admits for a role, in your
                        [roles] order, judged over the stored quota readings, and why it
                        excludes the others. Advice only, read-only
@@ -1381,6 +1382,7 @@ ae profiles --for build
 ae profiles --for judge --class reserved
 ae profiles --for chore --session my-feature
 ae profiles --for build --burn
+ae profiles --for build --pair judge
 ```
 
 Prints every profile your policy admits for a role, with the rules it passed, and every profile
@@ -1481,11 +1483,44 @@ files that session recorded and its project files; without one, the files `ae qu
 
 Exit 0 also when no candidate is left (`no candidate for build`). Exit 2 is a usage error: no
 `--for`, an unknown argument, a value outside its grammar, or a role no `[admission]` row and no
-`[roles]` key names (the refusal lists the known roles). Exit 1 is a config ae cannot read, or a
+`[roles]` key names (the refusal lists the known roles), also for `--pair`, or `--strong` without
+`--pair`. Exit 1 is a config ae cannot read, or a
 session whose record does not prove the name: it is not the sessions directory's own child, or its
 `session`, `config`, `origin` or `local_config` row is missing where required, written twice, or a
 relative path. A recorded overlay that is gone is exit 1 too, while a project without an
 `.ae/config` adds nothing.
+
+### Pairs
+
+`--pair <role>` prints the same report for a second role, over the same readings, and then the
+pairs: a candidate of `--for` drives and one of `--pair` navigates. Both reports stay exactly what
+each prints alone.
+
+```
+Pairs: build with judge as navigator, in report order; each is a suggestion and no gate.
+pair sonnet55x + sol61x tier=build lab=Anthropic/OpenAI; gate needs pane confirmation
+no pair, tiers differ: 2 (sonnet55x + sol62h, opus55x + sol61x)
+no pair, navigator effort must be high, xhigh or max; ultra does not count: 1 (opus55x + sol62u)
+```
+
+A pair needs one tier that both rows declare, two known labs that differ, and a navigator effort of
+`high`, `xhigh` or `max`. `--class bounded` waives the effort. A lab is known when the model catalog
+claims one, when you declare one of the catalog's labs in any spelling of case, or when both name
+the same one. Two different ones conflict. An ambiguous claim, and a claim beside a declared word
+that is no lab of the catalog, stay unknown. A candidate a report withholds never pairs, and none
+navigates its own work.
+
+Pairs follow the places of the driver and then of the navigator. At most 32 print, and one line
+counts the rest. Every other combination is counted under the first test it fails, in the order
+tier, lab, effort, with at most 8 examples.
+
+`--strong` also lets a candidate of `[roles] strong_driver` pair with one of `[roles] strong_nav`
+across tiers, both of which must be declared. The line names both places, and the effort counts at
+every class. A `profile@client` candidate has the place of its profile. An absent or unusable list
+applies to nothing and says so.
+
+Neither a claim nor a declaration proves which provider served a seat, so a pair is a suggestion:
+confirm the reviewer's pane before it counts as a gate.
 
 ### The profile picture
 

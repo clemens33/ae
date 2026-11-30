@@ -15,13 +15,20 @@
 //! `[profiles]` order. Two quota rules may move a candidate inside it: SPREAD trades the places
 //! of proven twins on other accounts, and USE IT puts a scope with spare capacity first. Both
 //! name themselves and the old place.
+//!
+//! `--pair` prints the same report for a second role, over the same reads, and then the pairs of
+//! the two ([`pair`], #257 S3b2).
+
+mod pair;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::admission::{Class, Data, Model, NOTES_MAX, Order, Policy, Query, Subject, Verdict};
+use crate::admission::{
+    Class, Data, Model, NOTES_MAX, Order, Policy, Query, Subject, Tier, Verdict,
+};
 use crate::config::IdentityConfig;
 use crate::profile::{Fact, Facts};
 use crate::quota::advise::{Advice, Asked, Evidence};
@@ -31,7 +38,7 @@ use crate::tool::ToolKind;
 
 /// The usage line of every argument refusal.
 pub const USAGE: &str = "usage: ae profiles --for <role> [--class bounded|ordinary|reserved] \
-                         [--session <name>] [--burn]";
+                         [--session <name>] [--burn] [--pair <role> [--strong]]";
 
 const EXIT_FAILED: u8 = 1;
 const EXIT_USAGE: u8 = 2;
@@ -47,6 +54,10 @@ pub struct Ask {
     pub session: Option<String>,
     /// The caller attests queued useful work, so a parked weekly may be burned in its band.
     pub burn: bool,
+    /// The role of the second report and of the pairs' navigators.
+    pub pair: Option<String>,
+    /// Two profiles of the strong lists may pair across tiers.
+    pub strong: bool,
 }
 
 /// Read the words after `profiles`.
@@ -56,12 +67,17 @@ pub struct Ask {
 /// The refusal to print: an unknown or repeated argument, a missing value, or a value outside
 /// its grammar.
 pub fn parse_args(words: &[String]) -> Result<Ask, String> {
-    let (mut role, mut class, mut session) = (None, None, None);
-    let mut burn = false;
+    let (mut role, mut class, mut session, mut pair) = (None, None, None, None);
+    let (mut burn, mut strong) = (false, false);
     let mut rest = words.iter();
     while let Some(word) = rest.next() {
-        if word == "--burn" {
-            if std::mem::replace(&mut burn, true) {
+        let flag = match word.as_str() {
+            "--burn" => Some(&mut burn),
+            "--strong" => Some(&mut strong),
+            _ => None,
+        };
+        if let Some(flag) = flag {
+            if std::mem::replace(flag, true) {
                 return Err(format!("{word} is given twice"));
             }
             continue;
@@ -70,6 +86,7 @@ pub fn parse_args(words: &[String]) -> Result<Ask, String> {
             "--for" => &mut role,
             "--class" => &mut class,
             "--session" => &mut session,
+            "--pair" => &mut pair,
             _ => return Err(format!("unknown argument: {word}")),
         };
         let Some(value) = rest.next() else {
@@ -90,6 +107,8 @@ pub fn parse_args(words: &[String]) -> Result<Ask, String> {
         class,
         session,
         burn,
+        pair,
+        strong,
     };
     ask.checked()?;
     Ok(ask)
@@ -118,16 +137,17 @@ pub fn run(
         }
     };
     let known = read.policy.known_roles();
-    if !known.contains(ask.role.as_str()) {
+    let unknown = |role: &&String| !known.contains(role.as_str());
+    if let Some(role) = std::iter::once(&ask.role).chain(&ask.pair).find(unknown) {
         let known = if known.is_empty() {
             "the config declares none".to_owned()
         } else {
             format!(
                 "known roles: {}",
-                known.into_iter().collect::<Vec<_>>().join(", ")
+                known.iter().copied().collect::<Vec<_>>().join(", ")
             )
         };
-        writeln!(err, "ae profiles: no role '{}' ({known})", ask.role)?;
+        writeln!(err, "ae profiles: no role '{role}' ({known})")?;
         return Ok(EXIT_USAGE);
     }
     write!(out, "{}", read.render(ask, inputs))?;
@@ -348,22 +368,51 @@ impl Read {
         self.layered.iter().any(|cfg| command(cfg) != bound)
     }
 
-    /// The stored quota evidence of every candidate, unless quota is off here.
-    fn evidence(
-        &self,
-        candidates: &[(&str, Option<&str>)],
-        inputs: &Inputs<'_>,
-    ) -> Option<Evidence> {
+    /// Every candidate, and what the stored records say about them, each record read once.
+    fn observed(&self, inputs: &Inputs<'_>) -> Observed<'_> {
+        let profiles = self.profiles();
+        let approved = self.approved();
+        let clients: HashMap<&str, &[&str]> = approved
+            .iter()
+            .map(|(profile, clients)| (*profile, clients.as_slice()))
+            .collect();
+        // An approval outlives its profile row; it is judged and explained all the same.
+        let stale = approved
+            .iter()
+            .map(|(profile, _)| profile)
+            .filter(|profile| !profiles.contains(profile));
+        let mut candidates: Vec<(&str, Option<&str>)> = Vec::new();
+        for profile in profiles.iter().chain(stale) {
+            if profiles.contains(profile) {
+                candidates.push((*profile, None));
+            }
+            let clients = clients.get(profile).copied().unwrap_or_default();
+            candidates.extend(clients.iter().map(|client| (*profile, Some(*client))));
+        }
+        let named: Vec<(&str, Option<&str>)> = candidates
+            .iter()
+            .copied()
+            .filter(|(profile, _)| self.policy.names(profile))
+            .collect();
         let held = HeldConfig {
             file: &self.file,
             text: &self.text,
         };
-        let named = candidates
-            .iter()
-            .copied()
-            .filter(|(profile, _)| self.policy.names(profile));
-        self.quota_aware
-            .then(|| Evidence::read(inputs, held, &self.global, named))
+        Observed {
+            evidence: self
+                .quota_aware
+                .then(|| Evidence::read(inputs, held, &self.global, named.iter().copied())),
+            blocks: named
+                .iter()
+                .filter_map(|&(profile, client)| {
+                    let cfg = &self.global;
+                    let block = crate::quota::advise::vendor_block(inputs, cfg, profile, client)?;
+                    Some(((profile, client), block))
+                })
+                .collect(),
+            configured: profiles.into_iter().collect(),
+            candidates,
+        }
     }
 
     /// Judge `profile`, through `client` when it is a pair.
@@ -371,10 +420,9 @@ impl Read {
         &self,
         (profile, client): (&str, Option<&str>),
         ask: &Ask,
-        evidence: Option<&Evidence>,
-        inputs: &Inputs<'_>,
+        observed: &Observed<'_>,
+        home: Option<&Path>,
     ) -> Judged {
-        let home = inputs.home;
         if !self.policy.names(profile) {
             return Judged::NoPolicy;
         }
@@ -391,19 +439,20 @@ impl Read {
             Model::Named(word) => Some(word),
             Model::Flagless | Model::Unreadable => None,
         };
-        let mut quota = evidence.map_or_else(Advice::default, |evidence| {
-            evidence.advise(&Asked {
-                profile,
-                client,
-                tool: facts.harness.known().copied(),
-                model,
-                burn: ask.burn,
-            })
-        });
-        if let Some(block) =
-            crate::quota::advise::vendor_block(inputs, &self.global, profile, client)
-        {
-            quota.against.insert(0, block);
+        let mut quota = observed
+            .evidence
+            .as_ref()
+            .map_or_else(Advice::default, |evidence| {
+                evidence.advise(&Asked {
+                    profile,
+                    client,
+                    tool: facts.harness.known().copied(),
+                    model,
+                    burn: ask.burn,
+                })
+            });
+        if let Some(block) = observed.blocks.get(&(profile, client)) {
+            quota.against.insert(0, block.clone());
             quota.burn = None;
             quota.use_it = None;
         }
@@ -428,53 +477,57 @@ impl Read {
             }
             Verdict::Admitted(row, reasons) => Judged::Admitted(Box::new(Admitted {
                 twin: Twin::of(&facts),
-                described: described(row, facts),
+                shown: Shown::of(row, facts),
                 reasons,
                 quota,
             })),
         }
     }
 
-    /// The report.
+    /// The report, or both reports and their pairs.
     fn render(&self, ask: &Ask, inputs: &Inputs<'_>) -> String {
+        let observed = self.observed(inputs);
+        let (mut text, drivers) = self.report(ask, &observed, inputs);
+        if let Some(role) = &ask.pair {
+            let second = Ask {
+                role: role.clone(),
+                ..ask.clone()
+            };
+            let (other, navigators) = self.report(&second, &observed, inputs);
+            text.push_str(&other);
+            let asked = pair::Asked {
+                driver: &ask.role,
+                navigator: role,
+                class: ask.class,
+                strong: ask.strong,
+            };
+            text.push_str(&pair::joint(
+                &self.policy,
+                &asked,
+                &observed.configured,
+                &drivers.candidates,
+                &navigators.candidates,
+            ));
+        }
+        text
+    }
+
+    /// One role's report, as text and as ordered candidates.
+    fn report(&self, ask: &Ask, observed: &Observed<'_>, inputs: &Inputs<'_>) -> (String, Report) {
         let mut report = Report::default();
         let order = self.policy.order(&ask.role);
         let ranks: HashMap<&str, usize> = match order {
             Order::Listed(names) => names.iter().map(String::as_str).zip(1..).collect(),
             Order::Unusable(_) | Order::Unlisted => HashMap::new(),
         };
-        let profiles = self.profiles();
-        let approved = self.approved();
-        let clients: HashMap<&str, &[&str]> = approved
-            .iter()
-            .map(|(profile, clients)| (*profile, clients.as_slice()))
-            .collect();
-        // An approval outlives its profile row; it is judged and explained all the same.
-        let stale = approved
-            .iter()
-            .map(|(profile, _)| profile)
-            .filter(|profile| !profiles.contains(profile));
-        let mut candidates: Vec<(&str, Option<&str>)> = Vec::new();
-        for profile in profiles.iter().chain(stale) {
-            if profiles.contains(profile) {
-                candidates.push((*profile, None));
-            }
-            let clients = clients.get(profile).copied().unwrap_or_default();
-            candidates.extend(clients.iter().map(|client| (*profile, Some(*client))));
+        for &(profile, client) in &observed.candidates {
+            let judged = self.judged((profile, client), ask, observed, inputs.home);
+            report.take((profile, client), ranks.get(profile).copied(), judged);
         }
-        let evidence = self.evidence(&candidates, inputs);
-        for (profile, client) in candidates {
-            let judged = self.judged((profile, client), ask, evidence.as_ref(), inputs);
-            let name = client.map_or_else(
-                || profile.to_owned(),
-                |client| format!("{profile}@{client}"),
-            );
-            report.take(name, ranks.get(profile).copied(), judged);
-        }
-        self.notes(ask, order, &profiles, &mut report);
+        self.notes(ask, order, &observed.configured, &mut report);
         let moved = report.arrange();
         let header = self.header(ask, order, &moved, inputs.now);
-        report.text(&header, order, &ask.role)
+        (report.text(&header, order, &ask.role), report)
     }
 
     fn header(&self, ask: &Ask, order: Order<'_>, moved: &[&str], now: i64) -> String {
@@ -515,9 +568,8 @@ impl Read {
         )
     }
 
-    fn notes(&self, ask: &Ask, order: Order<'_>, profiles: &[&str], report: &mut Report) {
+    fn notes(&self, ask: &Ask, order: Order<'_>, configured: &HashSet<&str>, report: &mut Report) {
         let role = &ask.role;
-        let configured: HashSet<&str> = profiles.iter().copied().collect();
         match order {
             Order::Listed(names) => {
                 for name in names
@@ -549,10 +601,15 @@ impl Read {
 }
 
 impl Ask {
-    /// The role and session words inside their grammars, asked before any file is named.
+    /// The words inside their grammars and together, asked before any file is named.
     fn checked(&self) -> Result<(), String> {
-        if !crate::admission::is_role(&self.role) {
-            return Err(format!("{:?} is not a role word", self.role));
+        for role in std::iter::once(&self.role).chain(&self.pair) {
+            if !crate::admission::is_role(role) {
+                return Err(format!("{role:?} is not a role word"));
+            }
+        }
+        if self.strong && self.pair.is_none() {
+            return Err("--strong needs --pair".to_owned());
         }
         match &self.session {
             Some(name) if !crate::config::is_session_name(name) => {
@@ -580,49 +637,88 @@ fn unresolved(facts: &Facts) -> Option<&str> {
     }
 }
 
-/// The facts half of a candidate line.
-fn described(row: &crate::admission::Row, facts: Facts) -> String {
-    let word = |fact: &Fact<String>| match fact {
-        Fact::Known(word, _) => word.clone(),
-        Fact::Unknown(_) => "unknown".to_owned(),
-        Fact::Ambiguous(_) => "ambiguous".to_owned(),
-    };
-    let (model, named) = match (facts.stated_model(), row.model()) {
-        (Model::Named(word), _) => (word.to_owned(), true),
-        (Model::Flagless, Some(declared)) => (format!("{declared} (declared)"), false),
-        _ if matches!(facts.model, Fact::Ambiguous(_)) => ("ambiguous".to_owned(), false),
-        _ => ("unknown".to_owned(), false),
-    };
-    let unrouted = facts
-        .harness
-        .known()
-        .is_some_and(|tool| tool.fact_spelling().route == crate::tool::FactRoute::None);
-    let route = match &facts.route {
-        Fact::Unknown(_) if unrouted => "none".to_owned(),
-        route => word(route),
-    };
-    let identity = facts.identity.declaring(row.declared_lab());
-    let mut labs = Vec::new();
-    // The catalog claims a lab for a model word, so an unreadable one claims none.
-    for (lab, source) in [
-        (identity.claimed_lab.known().filter(|_| named), "claimed"),
-        (identity.declared_lab.known(), "declared"),
-    ] {
-        if let Some(lab) = lab {
-            labs.push(format!("{lab} ({source})"));
+/// What every candidate of one command is judged over.
+struct Observed<'a> {
+    candidates: Vec<(&'a str, Option<&'a str>)>,
+    configured: HashSet<&'a str>,
+    /// The stored quota evidence, unless quota is off here.
+    evidence: Option<Evidence>,
+    /// The vendor block that stands on a candidate's scope.
+    blocks: HashMap<(&'a str, Option<&'a str>), String>,
+}
+
+/// The facts half of a candidate line; a pair is judged by the same values.
+struct Shown {
+    tier: Option<Tier>,
+    client: Fact<String>,
+    model: String,
+    effort: Fact<String>,
+    route: String,
+    /// `None` when the model word is unreadable: the catalog claims a lab for a word.
+    claimed: Option<Fact<String>>,
+    declared: Option<String>,
+}
+
+impl Shown {
+    fn of(row: &crate::admission::Row, facts: Facts) -> Self {
+        let (model, named) = match (facts.stated_model(), row.model()) {
+            (Model::Named(word), _) => (word.to_owned(), true),
+            (Model::Flagless, Some(declared)) => (format!("{declared} (declared)"), false),
+            _ if matches!(facts.model, Fact::Ambiguous(_)) => ("ambiguous".to_owned(), false),
+            _ => ("unknown".to_owned(), false),
+        };
+        let unrouted = facts
+            .harness
+            .known()
+            .is_some_and(|tool| tool.fact_spelling().route == crate::tool::FactRoute::None);
+        let route = match &facts.route {
+            Fact::Unknown(_) if unrouted => "none",
+            route => word(route),
+        };
+        let identity = facts.identity.declaring(row.declared_lab());
+        Self {
+            tier: row.tier(),
+            model,
+            route: route.to_owned(),
+            claimed: named.then_some(identity.claimed_lab),
+            declared: identity.declared_lab.known().cloned(),
+            client: facts.client,
+            effort: facts.effort,
         }
     }
-    let labs = if labs.is_empty() {
-        "unknown".to_owned()
-    } else {
-        labs.join(", ")
-    };
-    format!(
-        "tier={} client={} model={model} effort={} route={route} lab={labs}",
-        row.tier().map_or("none", crate::admission::Tier::word),
-        word(&facts.client),
-        word(&facts.effort),
-    )
+}
+
+impl std::fmt::Display for Shown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let claimed = self.claimed.as_ref().and_then(Fact::known);
+        let labs: Vec<String> = [(claimed, "claimed"), (self.declared.as_ref(), "declared")]
+            .into_iter()
+            .filter_map(|(lab, source)| Some(format!("{} ({source})", lab?)))
+            .collect();
+        let labs = if labs.is_empty() {
+            "unknown".to_owned()
+        } else {
+            labs.join(", ")
+        };
+        write!(
+            f,
+            "tier={} client={} model={} effort={} route={} lab={labs}",
+            self.tier.map_or("none", Tier::word),
+            word(&self.client),
+            self.model,
+            word(&self.effort),
+            self.route,
+        )
+    }
+}
+
+/// A fact as a candidate line prints it.
+fn word(fact: &Fact<String>) -> &str {
+    match fact {
+        Fact::Known(word, _) => word,
+        Fact::Unknown(_) => "unknown",
+        Fact::Ambiguous(_) => "ambiguous",
+    }
 }
 
 /// One candidate's outcome.
@@ -634,7 +730,7 @@ enum Judged {
 
 /// What an admitted candidate prints and is ordered by.
 struct Admitted {
-    described: String,
+    shown: Shown,
     reasons: Vec<String>,
     quota: Advice,
     twin: Option<Twin>,
@@ -672,6 +768,7 @@ struct Report {
 
 struct Candidate {
     name: String,
+    profile: String,
     rank: Option<usize>,
     admitted: Admitted,
 }
@@ -689,7 +786,16 @@ impl Candidate {
 }
 
 impl Report {
-    fn take(&mut self, name: String, rank: Option<usize>, judged: Judged) {
+    fn take(
+        &mut self,
+        (profile, client): (&str, Option<&str>),
+        rank: Option<usize>,
+        judged: Judged,
+    ) {
+        let name = client.map_or_else(
+            || profile.to_owned(),
+            |client| format!("{profile}@{client}"),
+        );
         match judged {
             Judged::NoPolicy => self.no_policy.push(name),
             Judged::Excluded(reasons) => {
@@ -698,6 +804,7 @@ impl Report {
             }
             Judged::Admitted(admitted) => self.candidates.push(Candidate {
                 name,
+                profile: profile.to_owned(),
                 rank,
                 admitted: *admitted,
             }),
@@ -816,7 +923,7 @@ impl Report {
     }
 
     /// The whole text.
-    fn text(self, header: &str, order: Order<'_>, role: &str) -> String {
+    fn text(&self, header: &str, order: Order<'_>, role: &str) -> String {
         let mut text = header.to_owned();
         let mut line = |words: &str| {
             let _ = writeln!(text, "{}", cell(words));
@@ -824,8 +931,8 @@ impl Report {
         if self.candidates.is_empty() {
             line(&format!("no candidate for {role}"));
         }
-        for (candidate, place) in self.candidates.into_iter().zip(1_usize..) {
-            let mut reasons = candidate.admitted.reasons;
+        for (candidate, place) in self.candidates.iter().zip(1_usize..) {
+            let mut reasons = candidate.admitted.reasons.clone();
             match (order, candidate.rank) {
                 (Order::Listed(_), Some(rank)) => reasons.push(format!("[roles] {role} #{rank}")),
                 (Order::Listed(_), None) => reasons.push(format!("not in [roles] {role}")),
@@ -833,7 +940,7 @@ impl Report {
             }
             line(&format!(
                 "candidate {place} {} {}",
-                candidate.name, candidate.admitted.described
+                candidate.name, candidate.admitted.shown
             ));
             line(&format!("  because {}", reasons.join("; ")));
             for held in &candidate.admitted.quota.lines {
@@ -916,6 +1023,8 @@ mod tests {
                 class: Class::Ordinary,
                 session: session.map(str::to_owned),
                 burn,
+                pair: None,
+                strong: false,
             };
             let (mut out, mut err) = (Vec::new(), Vec::new());
             let code = run(&inputs, &ask, &mut out, &mut err).expect("a byte buffer");
@@ -1433,6 +1542,8 @@ mod tests {
                 class: Class::Ordinary,
                 session: None,
                 burn: false,
+                pair: None,
+                strong: false,
             })
         );
         assert_eq!(
@@ -1451,6 +1562,8 @@ mod tests {
                     class,
                     session: Some("aedev".to_owned()),
                     burn: false,
+                    pair: None,
+                    strong: false,
                 })
             );
         }

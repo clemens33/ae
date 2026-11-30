@@ -216,6 +216,14 @@ fn native_in<'a>(rows: &'a [Model], namespace: Option<&str>, id: &str) -> Join<'
     }
 }
 
+/// The catalog's own spelling of the lab `word` names, in any ASCII case.
+pub(crate) fn lab_named(word: &str) -> Option<&'static str> {
+    snapshot::MODELS
+        .iter()
+        .filter_map(|row| row.lab)
+        .find(|lab| lab.eq_ignore_ascii_case(word))
+}
+
 #[cfg(test)]
 #[path = "catalog_spec.rs"]
 mod spec;
