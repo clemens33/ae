@@ -2323,6 +2323,275 @@ mod tests {
     const IDLE_HINT: &str =
         include_str!("../../tests/fixtures/harness-state/codex-idle-hint-0.159.2.txt");
 
+    const WRAPPED_IDLE_WIDE: &str =
+        include_str!("../../tests/fixtures/harness-state/codex-idle-hint-wrap-0.172-80w.txt");
+    const WRAPPED_IDLE_NARROW: &str =
+        include_str!("../../tests/fixtures/harness-state/codex-idle-hint-wrap-0.172-44w.txt");
+    const WRAPPED_WORKING: &str = include_str!(
+        "../../tests/fixtures/harness-state/codex-working-tip-hint-wrap-0.172-80w.txt"
+    );
+    const WRAPPED_WAITING: &str = include_str!(
+        "../../tests/fixtures/harness-state/codex-waiting-terminal-hint-wrap-0.172-80w.txt"
+    );
+
+    fn assert_codex62_identity_only(capture: &str) {
+        assert_eq!(classify(capture, ToolKind::Codex), HarnessState::Unknown);
+        assert!(!has_human_draft(capture, ToolKind::Codex));
+        for identity in [
+            current_identity(capture, ToolKind::Codex),
+            observed_identity(capture, ToolKind::Codex),
+        ] {
+            assert_eq!(identity.model.as_deref(), Some("gpt-6.2-sol"));
+            assert_eq!(identity.effort.as_deref(), Some("high"));
+        }
+    }
+
+    #[test]
+    fn codex62_footer_reads_the_wide_idle_capture_without_proving_idle() {
+        assert_codex62_identity_only(WRAPPED_IDLE_WIDE);
+    }
+
+    #[test]
+    fn codex62_footer_reads_the_three_row_idle_capture_without_proving_idle() {
+        assert_codex62_identity_only(WRAPPED_IDLE_NARROW);
+    }
+
+    #[test]
+    fn codex62_footer_reads_the_working_capture_without_changing_its_state() {
+        assert_codex62_identity_only(WRAPPED_WORKING);
+    }
+
+    #[test]
+    fn codex62_footer_reads_the_terminal_wait_capture_without_proving_idle() {
+        assert_codex62_identity_only(WRAPPED_WAITING);
+    }
+
+    #[test]
+    fn codex62_footer_accepts_the_two_exact_catalog_ids_on_the_old_cut() {
+        for (token, id) in [
+            ("GPT-6.2-Sol", "gpt-6.2-sol"),
+            ("GpT-6.2-aStRa", "gpt-6.2-astra"),
+        ] {
+            let capture = format!("› Ask Codex to do anything\n\n  {token} xhigh · ~/work\n");
+            let identity = observed_identity(&capture, ToolKind::Codex);
+            assert_eq!(identity.model.as_deref(), Some(id));
+            assert_eq!(identity.effort.as_deref(), Some("xhigh"));
+            assert_eq!(classify(&capture, ToolKind::Codex), HarnessState::Idle);
+        }
+        let astra = WRAPPED_IDLE_NARROW.replace("GPT-6.2-Sol", "GPT-6.2-Astra");
+        let identity = observed_identity(&astra, ToolKind::Codex);
+        assert_eq!(identity.model.as_deref(), Some("gpt-6.2-astra"));
+        assert_eq!(identity.effort.as_deref(), Some("high"));
+        assert_eq!(classify(&astra, ToolKind::Codex), HarnessState::Unknown);
+    }
+
+    #[test]
+    fn codex62_footer_keeps_the_model_allowlist_exact() {
+        for token in ["gpt-6.2-solar", "gpt-6.2-astral", "gpt-6.2", "gpt-6.20-sol"] {
+            let legacy = format!("› Ask Codex to do anything\n\n  {token} high · ~/work\n");
+            let identity = observed_identity(&legacy, ToolKind::Codex);
+            assert_eq!(identity.model, None, "{token}");
+            assert_eq!(identity.effort.as_deref(), Some("high"), "{token}");
+
+            let wrapped = WRAPPED_IDLE_WIDE.replace("GPT-6.2-Sol", token);
+            assert_eq!(
+                observed_identity(&wrapped, ToolKind::Codex),
+                HarnessIdentity::default(),
+                "{token}"
+            );
+        }
+    }
+
+    #[test]
+    fn codex62_footer_accepts_the_complete_one_row_form_with_the_new_hint() {
+        for hint in ["  ← for agents", "  ← for agents · ? for shortcuts"] {
+            let capture =
+                format!("› Ask Codex to do anything\n\n  GPT-6.2-Sol high · ~/work\n{hint}\n \n\n");
+            assert_codex62_identity_only(&capture);
+        }
+    }
+
+    #[test]
+    fn codex62_footer_rejects_ambiguous_or_clipped_suffixes() {
+        let wrap = WRAPPED_IDLE_WIDE;
+        let old_hint = "  ? for shortcuts";
+        let quoted_hint = "  ← for agents · ? for shortcuts";
+        let without_last_hint = wrap
+            .lines()
+            .take(wrap.lines().count() - 1)
+            .collect::<Vec<_>>()
+            .join("\n");
+        for (why, capture) in [
+            (
+                "four footer rows",
+                WRAPPED_IDLE_NARROW.replace("  · weekly 0% left", "  · weekly\n  0% left"),
+            ),
+            (
+                "second placeholder",
+                format!("› Ask Codex to do anything\n\n{wrap}"),
+            ),
+            (
+                "another footer in the transcript",
+                format!("  GPT-6-Sol high · ~/other\n\n{wrap}"),
+            ),
+            (
+                "another footer where a continuation belongs",
+                wrap.replace("  0% left", "  GPT-6-Sol high · ~/other"),
+            ),
+            (
+                "0.159 hint above a wrapped suffix",
+                wrap.replace("  ← for agents · ? for shortcuts", old_hint),
+            ),
+            (
+                "hint only in transcript",
+                format!("{quoted_hint}\n{without_last_hint}\n"),
+            ),
+            (
+                "hint followed by arbitrary text",
+                wrap.replace("← for agents · ? for shortcuts", "← for agents unrelated"),
+            ),
+            (
+                "draft over a quoted placeholder",
+                wrap.replace(
+                    "[redacted live transcript]\n\n› Ask Codex to do anything",
+                    "› Ask Codex to do anything\n\n› draft in the live composer",
+                ),
+            ),
+            (
+                "modal across blank rows",
+                wrap.replace(
+                    "[redacted live transcript]",
+                    "Allow command? Press enter to confirm or esc to cancel\n",
+                ),
+            ),
+            (
+                "break inside model",
+                wrap.replace("GPT-6.2-Sol", "GPT-6.2-\n  Sol"),
+            ),
+            (
+                "break inside effort",
+                wrap.replace("Sol high", "Sol hi\n  gh"),
+            ),
+            (
+                "continuation has no indent",
+                wrap.replace("  0% left", "0% left"),
+            ),
+            (
+                "continuation is transcript furniture",
+                wrap.replace("  0% left", "  └ Tip: example"),
+            ),
+        ] {
+            for identity in [
+                current_identity(&capture, ToolKind::Codex),
+                observed_identity(&capture, ToolKind::Codex),
+            ] {
+                assert_eq!(identity, HarnessIdentity::default(), "{why}: {capture}");
+            }
+        }
+    }
+
+    #[test]
+    fn codex62_footer_does_not_reinterpret_a_hint_quoted_above_an_old_frame() {
+        let original = "› Ask Codex to do anything\n\n  GPT-6-Astra high · ~/work\n";
+        let quoted = format!("  ← for agents · ? for shortcuts\n\n{original}");
+        assert_eq!(classify(&quoted, ToolKind::Codex), HarnessState::Idle);
+        assert!(!has_human_draft(&quoted, ToolKind::Codex));
+        let identity = observed_identity(&quoted, ToolKind::Codex);
+        assert_eq!(identity.model.as_deref(), Some("gpt-6-astra"));
+        assert_eq!(identity.effort.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn codex62_footer_keeps_prior_frame_decisions_and_identities() {
+        macro_rules! old {
+            ($name:literal) => {
+                include_str!(concat!("../../tests/fixtures/harness-state/", $name))
+            };
+        }
+        use HarnessState::{Busy, CodexServiceWait, Idle, Unknown};
+
+        for (capture, state, model, effort) in [
+            (old!("codex-busy-280x40.txt"), Busy, "gpt-5.6-sol", "xhigh"),
+            (
+                old!("codex-idle-0.155.1-200x40.txt"),
+                Idle,
+                "gpt-6-astra",
+                "low",
+            ),
+            (
+                old!("codex-idle-0.156.1-200x40.txt"),
+                Idle,
+                "gpt-6-astra",
+                "low",
+            ),
+            (old!("codex-idle-112x20.txt"), Idle, "gpt-6-astra", "xhigh"),
+            (old!("codex-idle-112x40.txt"), Idle, "gpt-6-astra", "xhigh"),
+            (
+                old!("codex-idle-hint-0.159.2.txt"),
+                Idle,
+                "gpt-6.1-sol",
+                "xhigh",
+            ),
+            (
+                old!("codex-idle-old-busy-280x40.txt"),
+                Idle,
+                "gpt-5.6-sol",
+                "xhigh",
+            ),
+            (
+                old!("codex-idle-quoting-service-wait-0.156.1-200w.txt"),
+                Idle,
+                "gpt-6-astra",
+                "low",
+            ),
+            (
+                old!("codex-idle-wrapped-112x40.txt"),
+                Idle,
+                "gpt-6-astra",
+                "xhigh",
+            ),
+            (
+                old!("codex-starfield-216x6.txt"),
+                Idle,
+                "gpt-6-astra",
+                "xhigh",
+            ),
+            (
+                old!("codex-working-hint-0.159.2-215w.txt"),
+                Busy,
+                "gpt-6.1-sol",
+                "high",
+            ),
+        ] {
+            assert_eq!(classify(capture, ToolKind::Codex), state, "{capture}");
+            assert!(!has_human_draft(capture, ToolKind::Codex), "{capture}");
+            let identity = observed_identity(capture, ToolKind::Codex);
+            assert_eq!(identity.model.as_deref(), Some(model), "{capture}");
+            assert_eq!(identity.effort.as_deref(), Some(effort), "{capture}");
+        }
+        for (capture, state) in [
+            (old!("codex-modal-112x40.txt"), Unknown),
+            (old!("codex-service-wait-0.152.1-80w.txt"), CodexServiceWait),
+            (
+                old!("codex-service-wait-0.170.0-200w.txt"),
+                CodexServiceWait,
+            ),
+            (old!("codex-service-wait-0.170.0-80w.txt"), CodexServiceWait),
+            (
+                old!("codex-service-wait-noretry-0.170.0-80w.txt"),
+                CodexServiceWait,
+            ),
+        ] {
+            assert_eq!(classify(capture, ToolKind::Codex), state, "{capture}");
+            assert!(!has_human_draft(capture, ToolKind::Codex), "{capture}");
+            assert_eq!(
+                observed_identity(capture, ToolKind::Codex),
+                HarnessIdentity::default(),
+                "{capture}"
+            );
+        }
+    }
+
     fn without_hint(capture: &str) -> String {
         let rows: Vec<&str> = capture
             .lines()

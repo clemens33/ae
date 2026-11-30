@@ -504,6 +504,10 @@ fn records(rig: &Rig, action: &str) -> Vec<Event> {
 }
 
 fn watch(seat: &Seat) -> super::cli::OwnedChild {
+    watch_with_path(seat, None)
+}
+
+fn watch_with_path(seat: &Seat, path: Option<&std::ffi::OsStr>) -> super::cli::OwnedChild {
     let rig = &seat.rig;
     let trace = rig.scratch.join("effort-quota-trace");
     std::fs::write(&trace, "").expect("new observation barrier");
@@ -516,7 +520,11 @@ fn watch(seat: &Seat) -> super::cli::OwnedChild {
         .append(true)
         .open(rig.scratch.join("effort-daemon-err"))
         .expect("daemon log");
-    super::cli::ae()
+    let mut command = super::cli::ae();
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    command
         .arg("_watchdog-run")
         .arg(&rig.dir)
         .args([
@@ -1120,8 +1128,20 @@ fn reserve_same_episode(seat: &Seat, ep: i64) {
 }
 
 fn invoke_effort(seat: &Seat, ep: i64) -> std::process::Output {
+    invoke_effort_with_path(seat, ep, None)
+}
+
+fn invoke_effort_with_path(
+    seat: &Seat,
+    ep: i64,
+    path: Option<&std::ffi::OsStr>,
+) -> std::process::Output {
     let rig = &seat.rig;
-    let output = super::cli::ae()
+    let mut command = super::cli::ae();
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    let output = command
         .arg("_auto-effort")
         .arg(&rig.dir)
         .args(["main", &ep.to_string()])
@@ -1163,6 +1183,222 @@ fn open_episode(seat: &Seat, up: bool) -> i64 {
     }
     std::fs::write(rig.dir.join("events.jsonl"), trace).expect("durable episode fixture");
     ep
+}
+
+// Only the plain capture of this private pane is supplied by the test. The
+// watchdog, effort leg, PID and session probes, journal and all writes are real.
+fn codex62_capture_path(rig: &Rig) -> std::ffi::OsString {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let bin = rig.scratch.join("footer-bin");
+    std::fs::create_dir(&bin).expect("capture shim directory");
+    std::fs::write(rig.scratch.join("footer-pane"), &rig.main_pane).expect("fixture pane");
+    std::fs::write(
+        rig.scratch.join("footer-socket"),
+        rig.sock.as_os_str().as_encoded_bytes(),
+    )
+    .expect("fixture socket");
+    let shim = bin.join("tmux");
+    std::fs::write(
+        &shim,
+        r#"#!/bin/sh
+root=$(dirname "$0")/..
+if [ "$#" -eq 12 ] && [ "$1" = "-u" ] && [ "$2" = "-S" ] &&
+   [ "$3" = "$(cat "$root/footer-socket")" ] &&
+   [ "$4" = capture-pane ] && [ "$5" = "-p" ] && [ "$6" = "-J" ] &&
+   [ "$7" = "-S" ] && [ "$8" = "-40" ] && [ "$9" = "-E" ] &&
+   [ "${10}" = "-" ] && [ "${11}" = "-t" ] &&
+   [ "${12}" = "$(cat "$root/footer-pane")" ] && [ -f "$root/footer-valid" ]; then
+    if [ -f "$root/footer-alternate" ] && [ -f "$root/footer-next-bad" ]; then
+        rm "$root/footer-next-bad"
+        printf 'bad\n' >> "$root/footer-reads"
+        exec cat "$root/footer-invalid"
+    fi
+    : > "$root/footer-next-bad"
+    printf 'good\n' >> "$root/footer-reads"
+    exec cat "$root/footer-valid"
+fi
+PATH=${PATH#*:}
+export PATH
+exec tmux "$@"
+"#,
+    )
+    .expect("capture shim");
+    std::fs::set_permissions(shim, std::fs::Permissions::from_mode(0o755))
+        .expect("executable capture shim");
+    let inherited = std::env::var_os("PATH").expect("test PATH");
+    std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&inherited)))
+        .expect("private fixture PATH")
+}
+
+fn codex62_wrapped_effort(effort: &str) -> String {
+    // The measured three-row footer, with the effort rig's own pinned model
+    // and selected effort. The parser tests keep the real model word intact.
+    include_str!("../fixtures/harness-state/codex-idle-hint-wrap-0.172-44w.txt")
+        .replace("GPT-6.2-Sol high", &format!("GPT-6.1-Sol {effort}"))
+}
+
+fn codex62_assert_visible_effort(effort: &str) {
+    let capture = codex62_wrapped_effort(effort);
+    let tool = ae::tool::ToolKind::Codex;
+    assert_eq!(
+        ae::harness_state::classify(&capture, tool),
+        ae::harness_state::HarnessState::Unknown
+    );
+    let identity = ae::harness_state::observed_identity(&capture, tool);
+    assert_eq!(identity.model.as_deref(), Some("gpt-6.1-sol"));
+    assert_eq!(identity.effort.as_deref(), Some(effort));
+}
+
+fn codex62_set_capture(rig: &Rig, effort: &str) {
+    let staged = rig.scratch.join("footer-staged");
+    std::fs::write(&staged, codex62_wrapped_effort(effort)).expect("stage fixture frame");
+    std::fs::rename(staged, rig.scratch.join("footer-valid")).expect("publish fixture frame");
+}
+
+fn codex62_assert_manual_yield(rig: &Rig) {
+    until(rig, || !records(rig, "effort-yielded").is_empty());
+    let yielded = records(rig, "effort-yielded");
+    assert_eq!(yielded.len(), 1, "{}", rig.events());
+    assert_eq!(yielded[0].summary.as_deref(), Some("manual-effort"));
+}
+
+#[test]
+fn codex62_footer_unknown_does_not_step_and_only_a_different_baseline_yields() {
+    let seat = setup("c62hold", "codex", "xhigh", "auto_effort = on");
+    let rig = &seat.rig;
+    let path = codex62_capture_path(rig);
+    codex62_set_capture(rig, "xhigh");
+    let original = rig.tool_pid(&rig.main_pane, seat.tool);
+    assert!(original.is_some(), "the fixture has a live Codex seat");
+    open_episode(&seat, false);
+    quota(&seat, 85.0, 20.0);
+
+    let _daemon = watch_with_path(&seat, Some(&path));
+    // The quota trace is written before the pane read and effort decision.
+    // A third quota pass puts both previous cycles behind this check.
+    let trace = rig.scratch.join("effort-quota-trace");
+    until(rig, || {
+        std::fs::read_to_string(&trace)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.starts_with("observed "))
+            .nth(2)
+            .is_some()
+    });
+    let reads = std::fs::read_to_string(rig.scratch.join("footer-reads"))
+        .expect("watchdog must receive the wrapped capture");
+    assert!(
+        reads.starts_with("good\ngood\n"),
+        "watchdog captures: {reads}"
+    );
+    unchanged(&seat, original);
+    assert!(records(rig, "effort-yielded").is_empty());
+
+    // The same Unknown frame can journal a manual yield, but still cannot
+    // reserve or restart. This is the positive control that the effort read.
+    codex62_set_capture(rig, "high");
+    codex62_assert_visible_effort("high");
+    codex62_assert_manual_yield(rig);
+    unchanged(&seat, original);
+}
+
+#[test]
+fn codex62_footer_an_applied_episode_uses_the_tier_ae_last_set() {
+    let seat = setup("c62applied", "codex", "xhigh", "auto_effort = on");
+    let rig = &seat.rig;
+    let path = codex62_capture_path(rig);
+    quota(&seat, 85.0, 20.0);
+
+    // A proven step on the old frame draws high. Keep enough pressure to hold
+    // that tier, so the only changed input below is the current footer.
+    let _daemon = watch_with_path(&seat, Some(&path));
+    until(rig, || records(rig, "effort-applied").len() == 1);
+    let stepped = rig.tool_pid(&rig.main_pane, seat.tool);
+    let held = rig.meta_row("effort.main");
+    assert!(held.contains("base:xhigh low:high"), "{held}");
+
+    codex62_set_capture(rig, "high");
+    sweeps(rig);
+    assert_eq!(rig.meta_row("effort.main"), held);
+    assert!(records(rig, "effort-yielded").is_empty());
+
+    // Returning to the profile effort is a manual change while ae's lower
+    // tier stands. It yields the episode without restoring over the human.
+    codex62_set_capture(rig, "xhigh");
+    codex62_assert_visible_effort("xhigh");
+    codex62_assert_manual_yield(rig);
+    assert_eq!(rig.tool_pid(&rig.main_pane, seat.tool), stepped);
+    assert!(records(rig, "effort-restored").is_empty());
+    assert_eq!(records(rig, "effort-reserved").len(), 1);
+}
+
+#[test]
+fn codex62_footer_settles_only_after_two_valid_consecutive_readings() {
+    let seat = setup("c62proof", "codex", "xhigh", "auto_effort = on");
+    let rig = &seat.rig;
+    let path = codex62_capture_path(rig);
+    let old_pid = rig.tool_pid(&rig.main_pane, seat.tool).expect("first PID");
+    rig.kill_tools(&rig.main_pane);
+    rig.start(&rig.main_pane, "main", seat.tool);
+    let new_pid = rig.tool_pid(&rig.main_pane, seat.tool).expect("second PID");
+    assert_ne!(
+        old_pid, new_pid,
+        "reservation must refer to an older process"
+    );
+
+    assert_eq!(rig.meta_row("harness_session.main"), CONV);
+    quota(&seat, 85.0, 20.0);
+    let ep = open_episode(&seat, false);
+    let at = Timestamp::from_epoch(ep);
+    let mut journal = rig.events();
+    writeln!(
+        journal,
+        r#"{{"ts":"{at}","actor":"watchdog","action":"effort-reserved","target":"lead","target_slot":"main","target_session":"{}","target_session_id":"{SID}","ref":"{ep}-down","summary":"xhigh->high"}}"#,
+        rig.session
+    )
+    .expect("append fixture reservation");
+    std::fs::write(rig.dir.join("events.jsonl"), journal).expect("reserved episode");
+    let record = format!(
+        "v1 restart-down slot:main base:xhigh low:high at:80 ep:{ep} sid:{SID} agent:lead tool:codex launch:{} pid:{old_pid} conv:{CONV} profile:fake-effort-base client:- model:gpt-6.1-sol win:weekly_all/~/10080/{ep}/{}",
+        rig.meta_row("launch_id.main"),
+        ep + 86_400
+    );
+    assert!(
+        matches!(
+            ae::effort::Record::parse(&record),
+            Ok(parsed) if parsed.pid == old_pid
+        ),
+        "well-formed reservation: {record}"
+    );
+    put_row(rig, "effort.main", &record);
+
+    codex62_set_capture(rig, "high");
+    let valid = codex62_wrapped_effort("high");
+    // This would say the SAME model and effort if the second cut ignored a
+    // second footer in the transcript. It must interrupt every proof pair.
+    std::fs::write(
+        rig.scratch.join("footer-invalid"),
+        format!("  GPT-6.1-Sol high · ~/quoted\n\n{valid}"),
+    )
+    .expect("quoted footer between valid captures");
+    std::fs::write(rig.scratch.join("footer-alternate"), "").expect("alternate captures");
+
+    invoke_effort_with_path(&seat, ep, Some(&path));
+    let reads = std::fs::read_to_string(rig.scratch.join("footer-reads")).expect("proof reads");
+    assert!(reads.contains("good\nbad\ngood\nbad\n"), "{reads}");
+    assert_eq!(rig.meta_row("effort.main"), record);
+    assert!(records(rig, "effort-applied").is_empty());
+    assert!(records(rig, "effort-failed").is_empty());
+
+    // The same reservation can settle when two consecutive valid captures
+    // prove the new PID. The leg must never restart it a second time.
+    std::fs::remove_file(rig.scratch.join("footer-alternate")).expect("stable capture");
+    codex62_assert_visible_effort("high");
+    invoke_effort_with_path(&seat, ep, Some(&path));
+    assert_eq!(records(rig, "effort-applied").len(), 1, "{}", rig.events());
+    assert_eq!(rig.tool_pid(&rig.main_pane, seat.tool), Some(new_pid));
+    assert_eq!(rig.launched().lines().count(), 2);
 }
 
 fn wrong_model(tool: &'static str) {
