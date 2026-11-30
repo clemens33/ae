@@ -411,6 +411,29 @@ fn a_compact_settings_block_is_answered_up_to_25_rows_and_one_folder_row() {
     sighting("25 rows again", &shorter);
 }
 
+/// The guide row is text of the block too: a reworded one is human-only in
+/// every compact body, and its own row still has to be there.
+#[test]
+fn a_reworded_guide_row_is_human_only_in_every_compact_body() {
+    for (label, frame) in [
+        ("plain", PLAIN),
+        ("home", HOME),
+        ("home hooks", HOOKS),
+        ("settings", SETTINGS),
+        ("settings at 80", SETTINGS_80),
+    ] {
+        sighting(label, frame);
+        for guide in [
+            " Security guides\n",
+            " Guide\n",
+            " security guide\n",
+            " Security guide.\n",
+        ] {
+            refused(label, &changed(frame, " Security guide\n", guide));
+        }
+    }
+}
+
 /// Repository text in the permission list cannot stand in for the vendor's own
 /// rows, also without the blank rows that fenced it.
 #[test]
