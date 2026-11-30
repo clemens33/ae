@@ -2,8 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.11.145] - 2026-11-30
+Release proof: hp whole receipt of 519125238b38062a9c78fc66a3802327915f0cc1
+- Wait for the opencode fake's own process before the stale-composer tests open the lock (#357)
+- Freeze the S3a acceptance spec for profile advice
+- Print which profiles the human's policy admits for a role, as advice alone
+- Describe the admission policy and ae profiles in the docs
+- Freeze the S2 acceptance spec for the full panel's topic detail
+- Show the selected topic or All beside the full panel's chat: the topic detail, its fold, column focus and cursor keys
+- Give a topic column the keys only in a frame that stands it, take them back on a chat press, and read at most 8 KiB of one detail body
+- Pin that D away from a full panel folds no topic column
+- Pin who holds the panel's keys when a topic column stops standing, the other column folds, Enter meets a folded detail and a click lands while writing or not
+- Pin the shared byte bound of a body, no more row under a decision that fits, and the detail alone in the left slot
+- Count the decision's id in the 8 KiB that a decision within its bytes fills
+- Expect the topic detail's one decision in a full panel that proves its view and scroll, and still no board
+- Freeze the slice I acceptance for a failed topic read that keeps the topic
+- Keep the selected topic when its card read fails for any reason but a missing topic
+
 ## [v2026.11.144] - 2026-11-29
-Release proof: hp merge gate on base 2e2c9660cf28714f09ed250acf4af7ddbcb1f38d, whole receipt age 7584s, not selected: 0 of all
 - Freeze the slice F acceptance for the web footer session count
 - Show the running session count in the web footer
 
