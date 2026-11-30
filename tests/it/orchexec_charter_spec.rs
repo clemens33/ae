@@ -2773,6 +2773,103 @@ die "run the real send helper: $!";
             "the warning identifies the affected pane and gives the human an action: {notice}"
         );
     }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the recovery test keeps its private shim beside the assertions that use it"
+    )]
+    fn spawnwin_recovery_withholds_enter_if_the_pane_dies_after_the_final_capture() {
+        const BEFORE_PASTE: &str = "    if ($words[2] eq 'paste-buffer') {";
+        const FAULT: &str = r#"
+    my $pane = $ENV{SPAWNWIN_RECOVERY_PANE};
+    if (($ENV{_AE_EVENT_ACTION} // '') eq 'auto-reseat-recover'
+        && $words[-1] eq $pane && $words[2] eq 'capture-pane'
+        && !-e "$root/spawnwin-recovery-cut") {
+        open my $journal, '<', $ENV{SPAWNWIN_RECOVERY_JOURNAL} or die "open journal: $!";
+        my $spent = grep /"action":"auto-reseat-recover"/, <$journal>;
+        close $journal or die "close journal: $!";
+        if ($spent) {
+            open my $capture, '-|', $real, @ARGV or die "final capture: $!";
+            local $/;
+            my $frame = <$capture> // '';
+            close $capture or die "read final capture: $?";
+            die "final capture did not show the staged brief"
+                unless index($frame, 'Restore your state first') != -1;
+
+            system {$real} $real, '-S', $words[1], 'respawn-pane', '-k', '-t', $pane,
+                'exec /bin/sh';
+            die "replace fixture agent with shell: $?" if $?;
+            my $shell = 0;
+            for (1 .. 200) {
+                open my $query, '-|', $real, '-S', $words[1], 'display-message',
+                    '-p', '-t', $pane, '#{pane_current_command}' or die "probe shell: $!";
+                my $command = <$query> // '';
+                close $query or die "read shell command: $?";
+                if ($command =~ m{(?:^|/)-?(?:bash|sh|dash)\s*\z}) { $shell = 1; last; }
+                select undef, undef, undef, 0.025;
+            }
+            die "fixture did not witness the shell" unless $shell;
+            open my $cut, '>', "$root/spawnwin-recovery-cut" or die "open witness: $!";
+            print $cut "final capture then shell\n";
+            close $cut or die "write witness: $!";
+            print $frame;
+            exit 0;
+        }
+    }
+    if (@words == 6 && $words[2] eq 'send-keys' && $words[4] eq $pane
+        && $words[5] eq 'Enter' && -e "$root/spawnwin-recovery-cut") {
+        open my $cut, '>>', "$root/spawnwin-recovery-cut" or die "open witness: $!";
+        print $cut "attempted Enter\n";
+        close $cut or die "write witness: $!";
+        exit 1;
+    }
+"#;
+        let fixture = Fixture::new("spawnwin-recovery");
+        let rig = &fixture.rig;
+        let journal = rig.tool.dir.join("events.jsonl");
+        let shell = joined_load_env(rig);
+        assert!(JOINED_LOAD_TMUX.contains(BEFORE_PASTE));
+        fs::write(
+            rig.root.join("joined-load-bin/tmux"),
+            JOINED_LOAD_TMUX.replacen(BEFORE_PASTE, &format!("{FAULT}{BEFORE_PASTE}"), 1),
+        )
+        .expect("fault only the final recovery capture");
+        let mut env = chatlag_recovery_key_env(&shell, &journal);
+        env.extend([
+            ("SPAWNWIN_RECOVERY_PANE", rig.tool.pane.as_str()),
+            (
+                "SPAWNWIN_RECOVERY_JOURNAL",
+                journal.to_str().expect("journal path"),
+            ),
+        ]);
+        let (_watchdog, mut steps, _) =
+            chatlag_unconfirmed_continuation_at(&fixture, "codex", "›\u{a0}", || {
+                fixture.start_with_env("spawnwin-recovery", &env)
+            });
+        steps.steps(2);
+
+        assert_eq!(
+            fs::read_to_string(rig.root.join("spawnwin-recovery-cut"))
+                .expect("witness of the pasting-to-shell boundary"),
+            "final capture then shell\n",
+            "the recovery must withhold Enter after the witnessed loss"
+        );
+        assert!(
+            fixture.receipt().is_empty(),
+            "the brief remains unsubmitted"
+        );
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        assert_eq!(
+            rig.tool
+                .events()
+                .lines()
+                .filter(|line| line.contains("\"action\":\"auto-reseat-recover\""))
+                .count(),
+            1,
+            "the watchdog cannot spend a second recovery after the loss"
+        );
+    }
 }
 
 #[test]

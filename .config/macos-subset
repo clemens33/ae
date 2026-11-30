@@ -50,6 +50,8 @@ module waiton_spec  # ProcessTable
 module watchdog_glue  # TmuxClient
 module watchdog_spacing_spec  # ProcessTable
 
+test orchexec_charter_spec::desklive_nudge::spawnwin_recovery_withholds_enter_if_the_pane_dies_after_the_final_capture
+
 # Mac-only regressions, kept as modules and as tests.
 history autotrust_spec # 330
 history transport # 332

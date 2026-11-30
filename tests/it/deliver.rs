@@ -1573,6 +1573,127 @@ fn a_send_flushes_an_ae_staged_chip_once_and_then_delivers_over_it() {
     );
 }
 
+/// The last chip proof was true when captured. The agent leaves before the
+/// quiet gate can submit the chip. This send has not pasted its own body.
+#[test]
+#[allow(
+    clippy::expect_used,
+    clippy::too_many_lines,
+    reason = "the staged-chip test keeps its private shim beside the assertions that use it"
+)]
+fn spawnwin_the_quiet_gate_withholds_chip_enter_after_the_agent_exits() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const SHIM: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+use Time::HiRes qw(time sleep);
+
+my ($tmux, $sock, $pane, $trace) = @ENV{qw(CHIP_TMUX CHIP_SOCKET CHIP_PANE CHIP_TRACE)};
+my @words = @ARGV;
+my @encoding;
+push @encoding, shift @words if @words && $words[0] eq '-u';
+sub capture {
+    open my $fh, '-|', $tmux, @encoding, '-S', $sock, @_ or die "tmux: $!";
+    local $/;
+    my $out = <$fh> // '';
+    close $fh or die "tmux @_ failed: $?";
+    return $out;
+}
+sub note {
+    open my $fh, '>>', $trace or die "trace: $!";
+    print {$fh} "$_[0]\n";
+    close $fh or die "trace: $!";
+}
+sub trace_has {
+    open my $fh, '<', $trace or return 0;
+    return scalar grep { $_ eq "$_[0]\n" } <$fh>;
+}
+if (@words >= 3 && $words[0] eq '-S' && $words[1] eq $sock) {
+    my @args = @words[2 .. $#words];
+    my ($cmd) = @args;
+    my $target = grep { $args[$_] eq '-t' && $args[$_ + 1] eq $pane } 1 .. $#args - 1;
+    if ($target && $cmd eq 'capture-pane' && !trace_has('shell')) {
+        my $screen = capture(@args);
+        if (index($screen, '[Pasted Content 42 chars]') != -1) {
+            if (!grep { $_ eq '-e' } @args) {
+                note('settle capture');
+            } elsif (trace_has('settle capture')) {
+                if (trace_has('staged verdict')) {
+                    note('chip proof');
+                    my $command = capture('display-message', '-p', '-t', $pane, '#{pane_current_command}');
+                    die "fixture was already a shell" unless $command =~ /perl/;
+                    capture('respawn-pane', '-k', '-t', $pane, '/bin/sh');
+                    my $deadline = time() + 8;
+                    until (capture('display-message', '-p', '-t', $pane, '#{pane_current_command}')
+                           =~ /(?:^|\/)-?(?:bash|zsh|fish|sh|dash)\s*\z/) {
+                        die "fixture did not witness the shell" if time() > $deadline;
+                        sleep(0.025);
+                    }
+                    note('shell');
+                } else {
+                    note('staged verdict');
+                }
+            }
+        }
+        print $screen;
+        exit 0;
+    }
+    if ($target && ($cmd eq 'paste-buffer' || ($cmd eq 'send-keys' && $args[-1] eq 'Enter'))) {
+        note($cmd eq 'paste-buffer' ? 'paste attempt' : 'enter attempt');
+        exit 1;
+    }
+}
+exec {$tmux} $tmux, @ARGV;
+"#;
+
+    let rig = Rig::with_mode("swflushchip", "muse", 0, "staged");
+    let inherited = std::env::var_os("PATH").expect("fixture PATH");
+    let tmux = std::env::split_paths(&inherited)
+        .map(|directory| directory.join("tmux"))
+        .find(|candidate| candidate.is_file())
+        .expect("real tmux");
+    let bin = rig.scratch.join("chip-shim");
+    std::fs::create_dir(&bin).expect("shim directory");
+    let shim = bin.join("tmux");
+    std::fs::write(&shim, SHIM).expect("tmux fault shim");
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
+        .expect("executable shim");
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&inherited)))
+        .expect("shim PATH");
+    let trace_file = rig.scratch.join("chip-trace");
+    let (code, stderr) = rig.run(
+        ae::cli::SEND,
+        &["tui", "Please check the delivery receipt."],
+        &[
+            ("PATH", path.to_str().expect("PATH")),
+            ("AE_SEND_DEFER_SEC", "5"),
+            ("CHIP_TMUX", tmux.to_str().expect("tmux path")),
+            ("CHIP_SOCKET", rig.sock.to_str().expect("private socket")),
+            ("CHIP_PANE", &rig.pane),
+            ("CHIP_TRACE", trace_file.to_str().expect("trace path")),
+        ],
+    );
+    let trace = std::fs::read_to_string(trace_file).unwrap_or_default();
+    let diagnostic = format!("trace: {trace:?}\nstderr: {stderr}");
+    assert!(
+        trace.contains("staged verdict\nchip proof\nshell\n"),
+        "{diagnostic}"
+    );
+    assert!(
+        trace.matches("settle capture\n").count() >= 2,
+        "{diagnostic}"
+    );
+    assert!(!trace.contains("attempt"), "{diagnostic}");
+    assert_eq!(code, Some(1), "{diagnostic}");
+    let detail = stderr.to_ascii_lowercase();
+    assert!(
+        detail.contains("nothing pasted") || detail.contains("nothing was pasted"),
+        "{diagnostic}"
+    );
+    assert_eq!(rig.enter_count(), 0, "{diagnostic}");
+}
+
 /// A chip the harness never drains is submitted exactly ONCE, and the send then
 /// abandons loudly: the retry is bounded, not a loop, and nothing is pasted
 /// over the chip.
@@ -2482,13 +2603,13 @@ fn server_log(scratch: &Path) -> Option<PathBuf> {
 }
 
 #[test]
-fn the_critical_section_bills_two_calls_per_enter() {
+fn the_critical_section_bills_three_calls_per_enter() {
     // R10 pin: over a live seat steps 3+4 are ONE pane probe, ONE busy
     // capture, ONE client list, the address guard's reproof — the target
     // viewer read, the pane's session identity and its session-name lookup —
     // load, the recording gate's capture, paste, the gate's capture before the
-    // first Enter, then one send plus one capture PER Enter (the gate reads
-    // that same capture before a retry Enter) — COUNTED as
+    // first Enter, then one liveness probe, one send and one capture PER Enter
+    // (the gate reads that same capture before a retry Enter) — COUNTED as
     // the clients the verbose server accepted after `prove` checkpoints the
     // log offset, never wall time. Verdict is any Sent; the count relation
     // is the claim. Both locks release.
@@ -2509,16 +2630,14 @@ fn the_critical_section_bills_two_calls_per_enter() {
         prove_lock(&rig.lifecycle_lock_path(), Duration::ZERO)
     });
     assert!(matches!(done, Ok(deliver::Outcome::Sent(_))), "{done:?}");
-    // Ten calls are fixed; every Enter bills exactly one send plus one
-    // submit capture — judged on `born` itself.
+    // Ten calls are fixed; every Enter bills one liveness probe, one send and
+    // one submit capture. The actual TUI receipt must match the billed count.
     // BIRTHS, not frees: tmux logs `new client` on accept, before the client
     // can finish, so a call made before `prove` is always logged before the
     // mark. `free client` is deferred one server loop past the client's exit,
     // so under load the pre-lock list-clients' free landed AFTER the mark —
-    // one extra, an even count (measured on tmux 3.7b). The TUI's receipt
-    // lags the count under load, so the same bounded loop also waits for
-    // its FIRST Enter instead of reading it once; it never exceeds the
-    // Enters billed.
+    // one extra (measured on tmux 3.7b). The TUI's receipt can lag the count
+    // under load, so wait in the bounded loop for all billed Enters.
     let mut born = 0;
     let mut steady = 0;
     for _ in 0..600 {
@@ -2528,19 +2647,20 @@ fn the_critical_section_bills_two_calls_per_enter() {
             .count();
         steady = if now == born { steady + 1 } else { 0 };
         born = now;
-        if matches!(born, 12 | 14 | 16) && steady >= 5 && rig.enter_count() >= 1 {
+        if matches!(born, 13 | 16 | 19) && steady >= 5 && rig.enter_count() == (born - 10) / 3 {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
     let enters = rig.enter_count();
     assert!(
-        matches!(born, 12 | 14 | 16),
-        "ten fixed, then send + capture per Enter: born={born} enters={enters}"
+        matches!(born, 13 | 16 | 19),
+        "ten fixed, then liveness probe + send + capture per Enter: born={born} enters={enters}"
     );
-    assert!(
-        (1..=(born - 10) / 2).contains(&enters),
-        "TUI receipt lags, never exceeds: born={born} enters={enters}"
+    assert_eq!(
+        enters,
+        (born - 10) / 3,
+        "billed Enters must match the TUI receipt: born={born} enters={enters}"
     );
     let free_send = lock_is_free(&rig.send_lock_path());
     let free_life = lock_is_free(&rig.lifecycle_lock_path());
@@ -2549,10 +2669,9 @@ fn the_critical_section_bills_two_calls_per_enter() {
 }
 
 #[test]
-fn a_refused_enter_is_enter_failed_never_unknown() {
-    // R10/R5 pin: `send_key` refuses every send to a dead socket, so the
-    // operation's own submit answers `Err(EnterFailed)` — never `Unknown`,
-    // on the FIRST Enter, deterministically. No TUI needed.
+fn an_unobservable_submit_socket_is_enter_failed_never_unknown() {
+    // R10/R5: the first Enter cannot be sent to this missing socket.
+    // The separate live-transport test proves a send-key refusal independently.
     let sock = PathBuf::from("/tmp/aedl.dead-server-guard/sock");
     let server = ServerId::Selected(Selector::Socket(sock));
     let done = deliver::submit_bounded(

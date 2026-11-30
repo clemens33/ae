@@ -2889,6 +2889,8 @@ fn a_retire_whose_kill_pane_fails_keeps_its_seat() {
 
 #[path = "s4_spawn.rs"]
 mod s4_spawn;
+#[path = "spawnwin_spec.rs"]
+mod spawnwin_spec;
 #[path = "stats3_spawn_spec.rs"]
 mod stats3_spawn_spec;
 #[path = "worker_birth_lifecycle_spec.rs"]
