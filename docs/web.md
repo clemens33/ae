@@ -84,9 +84,12 @@ The chat column in the middle shows the newest 500 turns, oldest first, and one 
 gap. The page asks for
 changes every 2 s while it is visible and every 30 s while it is hidden; an unchanged answer is
 a `304` and costs no render. One failed poll shows nothing; the second in a row shows why at the
-top of the page, and a `401` shows the no-session line at once. A card read that fails or has no
-answer in 10 s keeps the topic, its tag and the draft and says why there until a good read; each
-good poll, even a `304`, reads the card again, and only a `404` shows All.
+top of the page. A poll that ae web answers with a `401` breaks the run of failed polls, and a
+`401` for this tab's session shows the no-session line at once. A card read that fails or has no
+answer in 10 s keeps the topic, its tag and the draft, and says why there until a good read; while
+a poll's line shows, that note does not show, and it does not come back by itself when the line
+goes. After a failed card read, each good poll, even a `304`, reads the card again. Only a `404`
+shows All; its note says that the topic is gone and shows also while a poll's line shows.
 
 Every text from an agent is shown as plain text, never as markup: control characters are removed,
 a turn's text is capped at 64 KiB and a speaker or qualifier at 200 characters. An `ae web` one-time
@@ -318,10 +321,10 @@ refusal shows verbatim. Its opening also records `origin` as `web:local`, and th
 
 With a topic selected, a chip names the tag, and the draft is sent as `#<slug>: <draft>`; the
 chip's **×** sends that one draft without it. While an attempt is open the chip shows the tag that
-attempt carries. The chip, the draft and **Send** sit in one bar. The bar shows a 1 px focus ring
-while any of them has focus, and a halo only while the draft has it. Under keyboard focus, the
-chip's **×** and **Send** also show their own 2 px ring. Tab from the draft reaches **Send**, then
-**Attach image**. The draft grows with its lines up to 40%
+attempt carries. The chip, the draft, **Attach image** and **Send** sit in one bar. The bar shows a
+1 px focus ring while any of them has focus, and a halo only while the draft has it. Under keyboard
+focus, the chip's **×** and **Send** also show their own 2 px ring. Tab from the draft reaches
+**Send**, then **Attach image**. The draft grows with its lines up to 40%
 of the window and then scrolls. Enter or **Send** sends; Alt+Enter
 or Shift+Enter starts a new line. No hint line names the keys. The placeholder names the route:
 `Message <seat>`, followed by ` in <session>` only when the session's name differs from the seat's.

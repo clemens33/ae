@@ -2800,7 +2800,12 @@ function App() {
   const [untagged, setUntagged] = useState(false);
   const [card, setCard] = useState(null);
   const [view, setView] = useState("chat");
-  const [cardProblem, setCardProblem] = useState("");
+  // Why the selected topic's last read failed, `null` after a good one; `lost`
+  // marks a missing topic. A poll line says why any other read failed too, so
+  // while one shows, such a note neither shows nor is kept for later.
+  const [cardProblem, setCardProblem] = useState(null);
+  const pollLine = useRef("");
+  pollLine.current = problem;
   const cardTag = useRef("");
   // The selected topic's last read failed, though not for a missing topic: an
   // unchanged poll then asks again, by a new `retry`.
@@ -2878,7 +2883,7 @@ function App() {
   // Choosing the selected topic again keeps its card and its draft's tag: no new
   // snapshot would bring the card back.
   const open = (slug, shows) => {
-    setCardProblem("");
+    setCardProblem(null);
     if (slug !== chosen) {
       cardTag.current = "";
       setCard(null);
@@ -2922,6 +2927,14 @@ function App() {
     }
   }, [state, pins]);
 
+  // A poll line that comes up drops the note of a failed read: the line says
+  // why, and the note does not come back when the line goes.
+  useEffect(() => {
+    if (problem) {
+      setCardProblem((note) => (note && note.lost ? note : null));
+    }
+  }, [problem]);
+
   // The open card follows every new snapshot: it is read from the same one,
   // and again after an unchanged poll while its last read failed.
   useEffect(() => {
@@ -2934,18 +2947,18 @@ function App() {
     cardMissed.current = false;
     // A good read clears the note of a failed one.
     const good = () => {
-      setCardProblem("");
+      setCardProblem(null);
     };
     // A missing topic shows All and says why.
     const lost = () => {
       leave();
-      setCardProblem("#" + active + ": no such topic");
+      setCardProblem({ text: "#" + active + ": no such topic", lost: true });
     };
     // Any other failed read keeps the topic, its card and its draft's tag, and
-    // says why until a read succeeds.
+    // says why until a read succeeds, unless a poll line already says why.
     const fail = (why) => {
       cardMissed.current = true;
-      setCardProblem("#" + active + ": " + why);
+      setCardProblem(pollLine.current ? null : { text: "#" + active + ": " + why, lost: false });
     };
     // A read with no answer in READ_MS is a failed one.
     const quit = new AbortController();
@@ -3001,7 +3014,8 @@ function App() {
     // a wake, until a code is redeemed in this tab; asking a listener that
     // refuses every request only prints it more links.
     let halted = false;
-    // Failed polls in a row: one blip shows nothing, the second says why.
+    // Failed polls in a row: one blip shows nothing, the second says why. Any
+    // answer from ae web, a 401 too, ends the run.
     let missed = 0;
     const failed = (why) => {
       missed += 1;
@@ -3038,6 +3052,9 @@ function App() {
             setProblem(NO_SESSION);
             halted = true;
           } else {
+            // ae web answered, so this poll did not fail: the run of failed
+            // polls starts again.
+            missed = 0;
             again = true;
           }
         } else if (answer.status === 200) {
@@ -3165,7 +3182,9 @@ function App() {
   }
   return html`<div class=${"app view-" + view}>
     ${problem ? html`<p class="problem" role="status">${problem}</p>` : null}
-    ${cardProblem ? html`<p class="problem" role="status">${cardProblem}</p>` : null}
+    ${cardProblem && (cardProblem.lost || !problem)
+      ? html`<p class="problem" role="status">${cardProblem.text}</p>`
+      : null}
     <main>
       <div class="left">
         <${SidePanel} lists=${lists} unread=${unread} active=${active} select=${selectTab} />
