@@ -3372,3 +3372,266 @@ fn trustcompact_compact_once_per_start_and_foreign_folder_never_get_a_second_key
     );
     rig.stop();
 }
+// Frozen acceptance addendum for trustcompact-B: the five-minute chat line.
+// Install at EOF of tests/it/autotrust_spec.rs, AFTER the trustcompact rig
+// addendum. The `Rig` and its fake vendor are the existing ones; the journal,
+// the real stepped daemon and the real tmux are the production path.
+//
+// The line hangs on the per-cycle state of a standing episode, never on the
+// one-shot `human-prompt` naming Emit. The tests seed a naming in the journal,
+// start the real daemon, and apply only what its own cycles do.
+
+use std::io::Write as _;
+
+use ae::time::Timestamp;
+
+const HELDPROMPT_SUMMARY: &str = "Quick safety check: Is this a project you created or one you trust? \u{2014} press: Enter to confirm \u{b7} Esc to cancel \u{2014} folder trust \u{2014} attach to review and answer it";
+const HELDPROMPT_SECOND: &str = "Quick safety check: Is this a project you created or one you trust? \u{2014} press: Enter to confirm \u{b7} Esc to cancel \u{2014} folder trust: dialog differs from the measured one; attach to answer it in the pane";
+
+/// Append one watchdog record to the session journal. `age` seconds before
+/// now; the seat is the Rig's `lead/main` of session `s`.
+fn heldprompt_seed(rig: &Rig, age: i64, action: &str, summary: &str) {
+    let ts = Timestamp::from_epoch(Timestamp::now().epoch() - age);
+    let line = format!(
+        r#"{{"ts":"{ts}","actor":"watchdog","action":"{action}","target":"lead","actor_session":"s","summary":"{summary}"}}"#
+    );
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(rig.dir.join("events.jsonl"))
+        .expect("fixture journal");
+    writeln!(file, "{line}").expect("fixture journal line");
+}
+
+/// The daemon's own cycle receipts, written by the real tmux wrapper on each
+/// successful `@ae_agents` publication.
+fn heldprompt_published(rig: &Rig) -> usize {
+    text(rig.root.join("published-cycles"))
+        .lines()
+        .filter(|line| *line == "published")
+        .count()
+}
+
+/// Step the real daemon exactly one cycle.
+fn heldprompt_step(rig: &Rig) {
+    let before = heldprompt_published(rig);
+    rig.until_within("one watchdog cycle", Duration::from_secs(10), || {
+        heldprompt_published(rig) > before
+    });
+}
+
+/// A prompt ae does NOT answer: `auto_trust = off`, so the measured block
+/// stands and only the naming/chat paths can act.
+fn heldprompt_rig(tag: &str) -> Rig {
+    let rig = Rig::new(tag, "claude", "normal");
+    write(
+        rig.root.join("config"),
+        "[workspace]\nauto_trust = off\nquota = off\nauto_upgrade = off\ntheme = off\nmotion = off\n",
+    );
+    rig
+}
+
+/// A pass-through tmux that can refuse the daemon's captures, plus the same
+/// `@ae_agents` publication receipt the shared wrapper writes.
+fn heldprompt_install_wrapper(rig: &Rig) {
+    let path = std::env::var_os("PATH").expect("PATH");
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("tmux"))
+        .find(|path| path.is_absolute() && path.is_file())
+        .expect("real tmux");
+    let root = rig.root.display();
+    let real = real.display();
+    let script = format!(
+        "#!/bin/sh\nroot='{root}'\nreal='{real}'\n\
+         if [ -e \"$root/no-capture\" ]; then\n\
+           for arg in \"$@\"; do\n\
+             if [ \"$arg\" = capture-pane ]; then exit 1; fi\n\
+           done\n\
+         fi\n\
+         \"$real\" \"$@\"\nstatus=$?\n\
+         case \" $* \" in\n\
+           *\" @ae_agents \"*) if [ \"$status\" -eq 0 ]; then echo published >> \"$root/published-cycles\"; fi ;;\n\
+         esac\n\
+         exit \"$status\"\n"
+    );
+    let node = rig.root.join("bin/tmux");
+    write(&node, script);
+    fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).expect("wrapper mode");
+}
+
+/// One named prompt, 301 s old, on a live seat: exactly one target-less
+/// `watchdog` chat line in the seat's words, no second Notify, no console
+/// writer, and no second line after a daemon restart.
+#[test]
+fn heldprompt_a_named_prompt_at_three_hundred_seconds_writes_one_chat_line() {
+    let mut rig = heldprompt_rig("held-due");
+    heldprompt_seed(&rig, 301, "human-prompt", HELDPROMPT_SUMMARY);
+    rig.start_stepped();
+    rig.until_within("five-minute line", Duration::from_secs(10), || {
+        rig.count("chat") > 0
+    });
+    assert_eq!(rig.count("chat"), 1, "one line for one episode");
+    let chat = rig
+        .events()
+        .into_iter()
+        .find(|event| event.action == "chat")
+        .expect("the five-minute line");
+    assert_eq!(chat.actor, "watchdog");
+    assert_eq!(chat.target, None, "the line is for the human, not a seat");
+    assert_eq!(
+        chat.summary.unwrap_or_default(),
+        format!("lead is waiting for you: {HELDPROMPT_SUMMARY}")
+    );
+    assert!(
+        !text(rig.root.join("notifications")).contains("waiting for you"),
+        "the line adds no second Notify"
+    );
+    assert!(
+        !rig.dir.join(".console-writer.lock").exists(),
+        "the line is a journal record, not a chat submission"
+    );
+
+    rig.stop();
+    rig.start_stepped();
+    heldprompt_step(&rig);
+    assert_eq!(
+        rig.count("chat"),
+        1,
+        "a fresh daemon reads the same age from the journal and repeats nothing"
+    );
+    rig.stop();
+}
+
+/// Before 300 s writes nothing; after the real cycles cross 300 s the same
+/// episode is due and writes once. The boundary is the clock, not a cycle
+/// count. The seed is 290 s so two startup/step cycles and the sleep cannot
+/// cross the boundary before the first assertion.
+#[test]
+fn heldprompt_a_prompt_before_three_hundred_seconds_is_silent_until_due() {
+    let mut rig = heldprompt_rig("held-early");
+    heldprompt_seed(&rig, 290, "human-prompt", HELDPROMPT_SUMMARY);
+    rig.start_stepped();
+    heldprompt_step(&rig);
+    assert_eq!(rig.count("chat"), 0, "under 300 s is not five minutes");
+    std::thread::sleep(Duration::from_secs(6));
+    rig.until_within("the line at 300 s", Duration::from_secs(10), || {
+        rig.count("chat") > 0
+    });
+    assert_eq!(rig.count("chat"), 1);
+    rig.stop();
+}
+
+/// A prompt cleared before its five minutes writes nothing.
+#[test]
+fn heldprompt_a_cleared_prompt_is_silent() {
+    let mut rig = heldprompt_rig("held-cleared");
+    heldprompt_seed(&rig, 400, "human-prompt", HELDPROMPT_SUMMARY);
+    heldprompt_seed(
+        &rig,
+        350,
+        "human-prompt-cleared",
+        "the human-only prompt is gone from the pane",
+    );
+    rig.start_stepped();
+    heldprompt_step(&rig);
+    assert_eq!(
+        rig.count("chat"),
+        0,
+        "a prompt cleared before five minutes writes no line"
+    );
+    rig.stop();
+}
+
+/// A clear ends the episode; a naming after it is a new episode and is owed
+/// its own line, with its own naming words.
+#[test]
+fn heldprompt_a_new_episode_writes_again() {
+    let mut rig = heldprompt_rig("held-episode");
+    heldprompt_seed(&rig, 400, "human-prompt", HELDPROMPT_SUMMARY);
+    heldprompt_seed(
+        &rig,
+        350,
+        "human-prompt-cleared",
+        "the human-only prompt is gone from the pane",
+    );
+    heldprompt_seed(&rig, 301, "human-prompt", HELDPROMPT_SUMMARY);
+    rig.start_stepped();
+    rig.until_within("the new episode line", Duration::from_secs(10), || {
+        rig.count("chat") == 1
+    });
+    assert_eq!(rig.count("chat"), 1);
+
+    heldprompt_seed(
+        &rig,
+        0,
+        "human-prompt-cleared",
+        "the human-only prompt is gone from the pane",
+    );
+    heldprompt_seed(&rig, 301, "human-prompt", HELDPROMPT_SECOND);
+    rig.until_within("the next episode line", Duration::from_secs(10), || {
+        rig.count("chat") == 2
+    });
+    let chats: Vec<String> = rig
+        .events()
+        .into_iter()
+        .filter(|event| event.action == "chat")
+        .filter_map(|event| event.summary)
+        .collect();
+    assert_eq!(
+        chats.len(),
+        2,
+        "a clear ends the episode and the next one is owed"
+    );
+    assert!(
+        chats[1].contains(HELDPROMPT_SECOND),
+        "the second line carries its own naming words: {}",
+        chats[1]
+    );
+    rig.stop();
+}
+
+/// A dead seat and an unreadable capture write nothing; the unreadable cycle
+/// does not reset the age, so the line still lands when the capture recovers.
+#[test]
+fn heldprompt_a_dead_seat_or_unreadable_capture_never_fires_and_keeps_the_age() {
+    let mut rig = heldprompt_rig("held-dead");
+    heldprompt_seed(&rig, 301, "human-prompt", HELDPROMPT_SUMMARY);
+    rig.tmux(&["respawn-pane", "-k", "-t", &rig.pane, "/bin/sh"]);
+    rig.start_stepped();
+    heldprompt_step(&rig);
+    heldprompt_step(&rig);
+    assert_eq!(rig.count("chat"), 0, "a dead seat writes no line");
+    rig.stop();
+
+    let mut rig = heldprompt_rig("held-unreadable");
+    heldprompt_seed(&rig, 301, "human-prompt", HELDPROMPT_SUMMARY);
+    heldprompt_install_wrapper(&rig);
+    write(rig.root.join("no-capture"), "");
+    rig.start_stepped();
+    heldprompt_step(&rig);
+    assert_eq!(
+        rig.count("chat"),
+        0,
+        "an unreadable capture neither fires nor resets"
+    );
+    fs::remove_file(rig.root.join("no-capture")).expect("restore capture");
+    rig.until_within("the line after recovery", Duration::from_secs(10), || {
+        rig.count("chat") > 0
+    });
+    assert_eq!(
+        rig.count("chat"),
+        1,
+        "the age survived the unreadable cycle"
+    );
+    rig.stop();
+}
+
+/// No naming, no line: ae never chats about a prompt it never named.
+#[test]
+fn heldprompt_a_prompt_without_a_naming_never_writes() {
+    let mut rig = heldprompt_rig("held-unnamed");
+    rig.start_stepped();
+    rig.wait_five_cycles();
+    assert_eq!(rig.count("chat"), 0, "no naming, no five-minute line");
+    rig.stop();
+}
