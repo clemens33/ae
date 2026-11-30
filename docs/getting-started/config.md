@@ -209,10 +209,10 @@ to another heir. The other rows stay usable. A `#` starts a comment before the t
 `hold="a # b"` is an open quote. A role word is lowercase letters, digits, `_` and `-`, at most
 32, and starts with a letter.
 
-`[roles]` gives an order, never admission. Two lists have a second use: with `ae profiles --pair
-<role> --strong`, a profile of `strong_driver` and one of `strong_nav` may pair across tiers. A list
-with an empty entry, a word that is no profile name, or a role keyed twice orders nothing, and the
-`[profiles]` order is used. A session without a readable `[session_data]` row is `unknown`, which
+`[roles]` gives an order, never admission. Two lists have a second use: with
+`ae profiles --for <role> --pair <role> --strong`, a profile of `strong_driver` and one of
+`strong_nav` may pair across tiers. A list with an empty entry, a word that is no profile name, or
+a role keyed twice orders nothing, and the `[profiles]` order is used. A session without a readable `[session_data]` row is `unknown`, which
 never counts as private.
 
 A project `.ae/config` may only narrow: a `hold="reason"` in its `[admission]` withholds that
