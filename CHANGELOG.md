@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.11.148] - 2026-11-30
+Release proof: hp merge gate on base d2e2f0887ec1d0c308b1ef611fe9b749fe6b6cac, whole receipt age 10315s, not selected: 0 of all
+- Add the slice K web follow-up browser and docs checks
+- Show one failure line, reset failed polls on a 401 and keep the tag chip on a drop
+
 ## [v2026.11.147] - 2026-11-30
-Release proof: hp whole receipt of 8d93196e4d8af984b665ed21e64485a7a5e57d84
 - Freeze the spawn delivery window acceptance spec (#357)
 - Stop a delivery at its last liveness read before the paste, each Enter and the spawn's result
 - Fence the context notice and the staged chip's Enter by the last liveness read
