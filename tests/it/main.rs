@@ -47,6 +47,10 @@ mod archive_publish;
 mod archive_purge;
 mod autochoice_spec;
 mod autoreseat;
+#[allow(
+    clippy::expect_used,
+    reason = "the frozen trustcompact addendum uses expect in a helper and its bytes stay as frozen"
+)]
 mod autotrust_spec;
 mod banked_runtime_spec;
 mod banked_spec;
