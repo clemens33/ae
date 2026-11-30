@@ -538,17 +538,8 @@ pub(crate) fn deliver_checked(
     }
     match submit(request, input, &mode, &body_file, &framed, guard, gate, err)? {
         Ok(verification) => {
-            // A spawn brief's own result read, still under the send lock: a
-            // clear box or an unreadable one says nothing about the agent. The
-            // address is proven first, so the read is the bound seat's.
-            if request.shape == Shape::Launch {
-                let stage = Stage::Entered;
-                if !guard.map_or(Ok(true), |guard| guard.check_at(stage, err))? {
-                    return Ok(Err(refused(&body_file, stage)));
-                }
-                if let Some(refusal) = late_gone(request) {
-                    return Ok(Err(gone(request, refusal, stage, &body_file, err)?));
-                }
+            if let Some(failure) = launch_result(request, guard, &body_file, err)? {
+                return Ok(Err(failure));
             }
             Ok(Ok(Delivered {
                 body_file,
@@ -1113,6 +1104,27 @@ fn gone(
         stage,
         liveness: refusal.liveness(),
     })
+}
+
+/// A spawn brief's own result read, still under the send lock: a clear box or
+/// an unreadable one says nothing about the agent. The address is proven first,
+/// so the read is the bound seat's. `None` for every other shape.
+fn launch_result(
+    request: &Request<'_>,
+    guard: Option<&crate::tracked::AddressGuard<'_>>,
+    body_file: &str,
+    err: &mut impl Write,
+) -> io::Result<Option<Failure>> {
+    if request.shape != Shape::Launch {
+        return Ok(None);
+    }
+    let stage = Stage::Entered;
+    if !guard.map_or(Ok(true), |guard| guard.check_at(stage, err))? {
+        return Ok(Some(refused(body_file, stage)));
+    }
+    late_gone(request)
+        .map(|refusal| gone(request, refusal, stage, body_file, err))
+        .transpose()
 }
 
 /// Which half of the quiet gate held a delivery past its deferral — the
