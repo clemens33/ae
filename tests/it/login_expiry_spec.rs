@@ -41,6 +41,16 @@ const SPINNER: &str = "✳ Thinking… (3s · esc to interrupt)";
 const LIMIT: &str = "  ⎿  You've hit your session limit · resets 3pm";
 const ECHO: &str = "\x1b[48;5;237m❯ \x1b[38;5;231mTest recovery turn\x1b[0m";
 const BOUND: Duration = Duration::from_secs(15);
+// Cadence stamped into `@ae_agents` for every stepped daemon except the nudge
+// characterization. `parse_picker_agents` refuses a fact older than two of its
+// own intervals, or more than one interval ahead of the reader. The cycle
+// stamps that epoch before the pane work, and a stepped wait does not sleep
+// this value. One second is shorter than that work on a loaded host, so the
+// picker then rejects a fact the cycle just published. Nothing else in this
+// file counts cycles against a one-second watchdog interval: nudge and stale
+// periods are their own flags. Sixty seconds is the product default, so a fact
+// still fails once it is older than two minutes, or more than a minute ahead.
+const FACT_INTERVAL: &str = "60";
 
 fn read(path: impl AsRef<std::path::Path>) -> String {
     fs::read_to_string(path).unwrap_or_default()
@@ -206,7 +216,10 @@ impl SeatRig {
             .arg(&self.rig.dir)
             .args([
                 "--interval",
-                "1",
+                // The nudge characterization sleeps one second between steps.
+                // Its proof-frame settle stays on that one-second cadence.
+                // It never reads `@ae_agents`.
+                if idle_nudges { "1" } else { FACT_INTERVAL },
                 "--step-channel",
                 channel,
                 "--quota-every-secs",
