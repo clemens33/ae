@@ -2480,7 +2480,13 @@ mod unreach {
     }
 
     fn start_challenges(rig: &mut Rig) {
-        let command = rig.watchdog("1");
+        // `watchdog` stamps a one-second interval, and an unstepped daemon
+        // sleeps it, so that default stays. This stepped daemon publishes
+        // `@ae_agents` and does not sleep the interval. The picker refuses a
+        // fact older than two of those intervals. Five cycles stamp the epoch
+        // before the pane work, so one second rejects a fact this run just
+        // published. The later flag is the product default. Idle nudge stays 1.
+        let command = rig.watchdog("1").arg("--interval").arg("60");
         rig.spawn_stepped(command);
     }
 

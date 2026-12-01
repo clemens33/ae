@@ -38,13 +38,18 @@ mod unreach_recovery_a1 {
     }
 
     fn start(rig: &mut Rig) {
-        let command = rig.watchdog("1");
+        // Same replacement as `start_challenges`: the shared one-second
+        // interval is what an unstepped daemon sleeps. This stepped daemon
+        // must keep the roster fact inside the picker's two-interval window.
+        // A fact older than two minutes, or more than a minute ahead, fails
+        // the read below. Idle nudge stays 1.
+        let command = rig.watchdog("1").arg("--interval").arg("60");
         rig.spawn_stepped(command);
     }
 
-    fn roster(rig: &Rig) -> Vec<ae::tmux::PickerAgent> {
+    fn roster(rig: &Rig) -> Option<Vec<ae::tmux::PickerAgent>> {
         let value = rig.tmux(&["show-option", "-qv", "-t", "s", "@ae_agents"]);
-        ae::tmux::parse_picker_agents(value.trim(), Timestamp::now().epoch()).unwrap_or_default()
+        ae::tmux::parse_picker_agents(value.trim(), Timestamp::now().epoch())
     }
 
     #[test]
@@ -94,9 +99,11 @@ mod unreach_recovery_a1 {
             }
             start(&mut rig);
             rig.until("durable unreachable published", || {
-                roster(&rig)
-                    .iter()
-                    .any(|a| a.name == "lead" && a.state == "unreachable")
+                roster(&rig).is_some_and(|agents| {
+                    agents
+                        .iter()
+                        .any(|a| a.name == "lead" && a.state == "unreachable")
+                })
             });
             assert!(
                 rig.wire().is_empty(),
@@ -137,9 +144,11 @@ mod unreach_recovery_a1 {
                 })
             });
             rig.until("roster leaves unreachable", || {
-                roster(&rig)
-                    .iter()
-                    .any(|a| a.name == "lead" && a.state != "unreachable")
+                roster(&rig).is_some_and(|agents| {
+                    agents
+                        .iter()
+                        .any(|a| a.name == "lead" && a.state != "unreachable")
+                })
             });
             rig.stop();
             let events = rig.events();
@@ -199,10 +208,16 @@ mod unreach_recovery_a1 {
                 "list clears same failure: {out}"
             );
             assert!(!out.contains("unreachable"), "seat word cleared: {out}");
+            let agents = roster(&rig).expect("roster fact still readable after recovery");
             assert!(
-                roster(&rig)
+                agents.iter().any(|a| a.name == "lead"),
+                "roster still names lead"
+            );
+            assert!(
+                agents
                     .iter()
-                    .all(|a| a.name != "lead" || a.state != "unreachable")
+                    .all(|a| a.name != "lead" || a.state != "unreachable"),
+                "lead left unreachable"
             );
         }
     }
