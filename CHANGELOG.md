@@ -2,8 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.3] - 2026-12-01
+Release proof: hp whole receipt of bae8bd9619f0c256a114448e4e8427e075278dfa
+- Add the slice L web polish browser checks
+- Polish the web chat: new-turns button, coverage and archive lines, receipt clear
+- Add the frozen login expiry acceptance tests
+- Show a suspected login expiry and hold automatic moves from it
+- Amend the frozen login expiry fixtures
+- Test that one login sight after healthy cycles is no onset
+- Test that a standing login names the hold of a return with no origin
+- Freeze the S3b2 part A acceptance for pairs in ae profiles (RED)
+- Pair admitted drivers and navigators in ae profiles --pair
+- Pin the cap of the strong list notes
+- Show the whole pair command in the strong list docs
+- Pin the pair line tiers, the example cap and an unknown route
+- Pin the quota advice words and limits the mutants could move
+- Pin the resume trim's hold of open requests and relays (RED)
+- Keep open requests and relays through a resume trim (#364)
+- Read the login source through the one session meta reader
+
 ## [v2026.12.2] - 2026-12-01
-Release proof: hp merge gate on base 8001e54caf7b872ed8d08a04f62e888abc1ad450, whole receipt age 67076s, not selected: 0 of all
 - Pin the block a compact refusal is quoted against
 - Pin the wrapped codex 0.172 footer as identity only (RED)
 - Read the model and effort of a wrapped codex 0.172 footer
