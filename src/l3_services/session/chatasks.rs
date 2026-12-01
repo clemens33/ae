@@ -135,8 +135,9 @@ pub(crate) fn admission(ask: &Event, reply: &Event) -> Result<(), String> {
 
 #[cfg(test)]
 mod accepted {
+    use super::super::trimhold::hold;
     use super::{accepted_asks, open_asks};
-    use crate::events::Event;
+    use crate::events::{Event, SessionKey};
 
     const UUID: &str = "11111111-1111-4111-8111-111111111111";
 
@@ -144,8 +145,8 @@ mod accepted {
         Event::parse_line(body).unwrap_or_else(|why| panic!("fixture: {why}: {body}"))
     }
 
-    fn ask(id: &str) -> Event {
-        line(&format!(
+    fn ask_line(id: &str) -> String {
+        format!(
             concat!(
                 r#"{{"ts":"2026-09-30T06:00:00Z","actor":"console:local","action":"ask","#,
                 r#""target":"lead","ref":"{id}","target_slot":"main","target_session":"s","#,
@@ -154,12 +155,16 @@ mod accepted {
             ),
             id = id,
             uuid = UUID,
-        ))
+        )
+    }
+
+    fn ask(id: &str) -> Event {
+        line(&ask_line(id))
     }
 
     /// An accept of `id` by `actor` to `target`, stamped from pane `pane`.
-    fn accept(id: &str, actor: &str, target: &str, pane: &str) -> Event {
-        line(&format!(
+    fn accept_line(id: &str, actor: &str, target: &str, pane: &str) -> String {
+        format!(
             concat!(
                 r#"{{"ts":"2026-09-30T06:02:00Z","actor":"{actor}","action":"accept","#,
                 r#""target":"{target}","ref":"{id}","actor_slot":"main","#,
@@ -171,7 +176,11 @@ mod accepted {
             id = id,
             pane = pane,
             uuid = UUID,
-        ))
+        )
+    }
+
+    fn accept(id: &str, actor: &str, target: &str, pane: &str) -> Event {
+        line(&accept_line(id, actor, target, pane))
     }
 
     fn accepted(events: &[Event]) -> Vec<String> {
@@ -254,5 +263,58 @@ mod accepted {
             ["a"],
             "the console's own accept is no renewal"
         );
+    }
+
+    fn texts(lines: &[String]) -> Vec<&str> {
+        lines.iter().map(String::as_str).collect()
+    }
+
+    /// What [`accepted`] names once the resume trim (#364) has cut `dropped`
+    /// down to the lines it holds, before `window`.
+    fn accepted_after_trim(dropped: &[String], window: &[String]) -> Vec<String> {
+        let held = hold(
+            &texts(dropped),
+            &texts(window),
+            &[],
+            SessionKey::named("s"),
+            4000,
+        );
+        let kept: Vec<Event> = dropped
+            .iter()
+            .zip(&held.marks)
+            .filter(|(_, mark)| **mark)
+            .map(|(text, _)| text)
+            .chain(window)
+            .map(|text| line(text))
+            .collect();
+        accepted(&kept)
+    }
+
+    #[test]
+    fn the_resume_trim_holds_the_accept_row_of_an_open_ask() {
+        let memo = r#"{"ts":"2026-09-30T07:00:00Z","actor":"human","action":"memo"}"#;
+        // The status readers witness only the first accept, a stale one here.
+        // The chat's lane, and so cap B, draws by the second, which proves.
+        // Both rows lie in the dropped region, beside an ask nobody accepted.
+        let dropped = [
+            ask_line("a"),
+            accept_line("a", "lead", "console:local", "%9"),
+            accept_line("a", "lead", "console:local", "%1"),
+            ask_line("b"),
+        ];
+        assert_eq!(accepted_after_trim(&dropped, &[memo.to_owned()]), ["a"]);
+        // A reply in the window closes the ask: the trim keeps its accept, and
+        // the ask is not open, so it counts nowhere.
+        let closed = [
+            ask_line("a"),
+            accept_line("a", "lead", "console:local", "%1"),
+        ];
+        let reply = concat!(
+            r#"{"ts":"2026-09-30T07:00:00Z","actor":"lead","action":"reply","#,
+            r#""target":"console:local","ref":"a","actor_slot":"main","actor_session":"s","#,
+            r#""caller_server":"/t","caller_pane":"%1","#,
+            r#""caller_session_uuid":"11111111-1111-4111-8111-111111111111","summary":"done"}"#
+        );
+        assert!(accepted_after_trim(&closed, &[reply.to_owned()]).is_empty());
     }
 }
