@@ -72,9 +72,11 @@ ae app [session] [--new]
                        one-line hint saying so. One app runs per ae home: a second
                        one focuses it in the same tmux server and takes over from
                        anywhere else. --new starts another app that holds no record
-ae web [--port N]      The orchestrator chat in a browser tab on this machine: a
+ae web [--port N] [--sign-out]
+                       The orchestrator chat in a browser tab on this machine: a
                        foreground listener on 127.0.0.1 (default port 7480) that
-                       prints a one-time link; Ctrl-C stops it
+                       prints a one-time link; Ctrl-C stops it. Open tabs stay signed
+                       in across a restart; --sign-out ends every kept session first
 ae orchestrator        Start or reattach the orchestrator seat: a local session named
                        orchestrator, drawn as a `◆` button after the menu glyph
 ae orchestrator --popup
@@ -181,12 +183,14 @@ anywhere else it takes the app over, and the old app saves its view and quits.
 
 ## `ae web`
 
-`ae web [--port N]` serves the orchestrator chat to a browser on this machine. It runs in the
+`ae web [--port N] [--sign-out]` serves the orchestrator chat to a browser on this machine. It runs in the
 foreground, listens on `127.0.0.1` only (port 7480 unless `--port N`, N in 1..=65535) and prints
 `ae web: http://127.0.0.1:<port>/#c=<code>`: open that link once, in a browser on this machine.
 One `ae web` runs per state root (lock `<state root>/web/lock`); a second one, or a busy port,
-refuses with exit 1 before it prints any link. Ctrl-C stops it, and every link and browser session
-ends with it. See [Web](../web.md) for what the page shows and how it is secured.
+refuses with exit 1 before it prints any link. Ctrl-C stops it, and every link ends with it; a
+browser session is kept in `<state root>/web/sessions` and works again after a restart or an upgrade.
+`--sign-out` forgets every kept session before the listener starts; each flag counts once, in either
+order. See [Web](../web.md) for what the page shows, what is kept and how it is secured.
 
 `web` is a routed word ([Retired words](#retired-words) explains why a routed word matters): a
 session can no longer be named `web`, so a launch or rename to `web` is refused, a launch that

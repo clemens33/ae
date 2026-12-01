@@ -28,6 +28,8 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+pub(crate) mod private;
+
 /// The event container's file name, kept across every flip.
 pub const EVENTS: &str = "events.jsonl";
 
@@ -1750,11 +1752,12 @@ const HOLD_FLAGS: Option<i32> = Some(0o4000 | 0o400_000);
 const HOLD_FLAGS: Option<i32> = None;
 
 /// The one open of a node that must be neither followed nor waited on: read
-/// only, with the pair [`HOLD_FLAGS`] spells. The stamp hold ([`StampNode::open`])
-/// and [`read_nofollow_capped`] open through this and nothing else, so the
+/// only, with the pair [`HOLD_FLAGS`] spells. The stamp hold ([`StampNode::open`]),
+/// [`read_nofollow_capped`] and [`private::PrivateDir`] (a directory and the
+/// private files in it) open through this and nothing else, so the
 /// black-box pin of a FIFO swapped in after the `lstat`
 /// (`a_writerless_fifo_swapped_in_after_lstat_is_refused_without_blocking`,
-/// tests/it/compact.rs) pins the flags of both, and a regular file or a swapped
+/// tests/it/compact.rs) pins the flags of all of them, and a regular file or a swapped
 /// link is told apart from them by the caller, on the handle it got.
 fn open_held(path: &Path, flags: i32) -> io::Result<File> {
     OpenOptions::new().read(true).custom_flags(flags).open(path)

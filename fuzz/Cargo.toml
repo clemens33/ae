@@ -589,6 +589,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "web_sessions"
+path = "fuzz_targets/web_sessions.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "control_stream"
 path = "fuzz_targets/control_stream.rs"
 test = false

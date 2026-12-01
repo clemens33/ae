@@ -11,7 +11,7 @@ use std::io::{self, Read as _, Write as _};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,7 @@ use super::files;
 use super::http::{self, Csp, Head, Method, Parsed, Response};
 use super::paste::Pastes;
 use super::send::{self, Epoch, Sending, Sends};
+use super::sessions::{self, Commit, Record};
 use super::state::{self, Source};
 use crate::json::Value;
 
@@ -45,6 +46,14 @@ const LINGER_POLL: Duration = Duration::from_millis(250);
 const LINGER_READS: usize = 8;
 /// The least time between two fresh links printed for pages without a session.
 pub const LINK_GAP: Duration = Duration::from_secs(10);
+/// The listener seconds between two writes of the session record file that
+/// only move the uses. A restart ends a session at most 5 minutes early, so
+/// this leaves room for the rounding of the stamps.
+pub const CHECKPOINT: Duration = Duration::from_secs(290);
+/// The least time between two tries to write the record file after one failed.
+const RETRY: Duration = Duration::from_secs(10);
+/// The refusal words of a code whose session could not be recorded.
+const UNRECORDED: &str = "the sign-in cannot be recorded, retry";
 /// The refusal words a page without a session shows.
 pub const NO_SESSION: &str = "no session: open the newest link from ae web";
 
@@ -162,6 +171,7 @@ pub struct Running {
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     sending: Option<Arc<Sending>>,
+    shared: Arc<Shared>,
 }
 
 /// What a [`Running::follow`] that returned did.
@@ -201,13 +211,20 @@ impl Running {
             sending.reopen();
             return Followed::Busy;
         }
+        // Try to record the uses as of now before the process is replaced. The
+        // lock is not held through the exec, which a reader would wait for: a
+        // sign-in or use in that gap may be lost, but none regains authority.
+        {
+            let (mut auth, at) = self.shared.locked_now();
+            self.shared.record_uses(&mut auth, at);
+        }
         let why = sending.exec(argv);
         sending.reopen();
         Followed::Failed(why.to_string())
     }
 
     /// Stop accepting, let every worker finish and join every thread. The
-    /// listener's key, codes and sessions end with it.
+    /// listener's key and codes end with it; kept sessions stay on disk.
     pub fn shutdown(self) {
         self.stop.store(true, Ordering::SeqCst);
         // Wake the acceptor out of its accept; a failed connect means it is gone.
@@ -216,6 +233,15 @@ impl Running {
             drop(thread.join());
         }
     }
+}
+
+/// One reading of both clocks ([`Shared::locked_now`]).
+#[derive(Debug, Clone, Copy)]
+struct Moment {
+    /// The wall-clock second, for what is recorded.
+    wall: u64,
+    /// The monotonic now, for every expiry.
+    now: Instant,
 }
 
 /// What every thread of one server shares.
@@ -227,7 +253,13 @@ struct Shared {
     links: Arc<dyn Fn(&str) + Send + Sync>,
     version: String,
     auth: Mutex<Auth>,
-    /// The listener key: it signs codes, sessions, routes and nonces.
+    /// The record file of the sessions, when this listener keeps them. Written
+    /// only under the auth lock.
+    kept: Option<sessions::Store>,
+    /// When the next write of moved uses is due: read and moved only under the
+    /// auth lock.
+    due: Mutex<Instant>,
+    /// The listener key: it signs codes, routes and nonces.
     key: [u8; 32],
     random: SystemRandom,
     cache: state::Cache,
@@ -249,7 +281,7 @@ struct Shared {
 /// [`StartError::Busy`] when the port is taken, [`StartError::Bind`] for any
 /// other bind failure, [`StartError::Random`] when no key could be made.
 pub fn start(options: Options) -> Result<Running, StartError> {
-    start_inner(options, None)
+    start_inner(options, None, None)
 }
 
 /// [`start`] with the send route and its one send worker, carrying to the
@@ -259,10 +291,37 @@ pub fn start(options: Options) -> Result<Running, StartError> {
 ///
 /// [`start`]'s.
 pub fn start_with(options: Options, sends: Sends) -> Result<Running, StartError> {
-    start_inner(options, Some(sends))
+    start_inner(options, Some(sends), None)
 }
 
-fn start_inner(options: Options, sends: Option<Sends>) -> Result<Running, StartError> {
+/// Where a listener keeps its sessions: the record file and what it holds
+/// already, oldest use first.
+pub(crate) struct KeptSessions {
+    /// The record file.
+    pub(crate) store: sessions::Store,
+    /// The records read from it.
+    pub(crate) records: Vec<Record>,
+}
+
+/// [`start_with`] for a listener that keeps its sessions in `kept` across its
+/// own end.
+///
+/// # Errors
+///
+/// [`start`]'s.
+pub(crate) fn start_keeping(
+    options: Options,
+    sends: Sends,
+    kept: KeptSessions,
+) -> Result<Running, StartError> {
+    start_inner(options, Some(sends), Some(kept))
+}
+
+fn start_inner(
+    options: Options,
+    sends: Option<Sends>,
+    kept: Option<KeptSessions>,
+) -> Result<Running, StartError> {
     let random = SystemRandom::new();
     let mut key = [0_u8; 32];
     random.fill(&mut key).map_err(|_| StartError::Random)?;
@@ -271,6 +330,13 @@ fn start_inner(options: Options, sends: Option<Sends>) -> Result<Running, StartE
         .local_addr()
         .map_err(|why| StartError::Bind(why.to_string()))?;
     let stop = Arc::new(AtomicBool::new(false));
+    let now = options.clock.now();
+    let wall = u64::try_from(options.clock.epoch()).unwrap_or(0);
+    let mut auth = Auth::new(key);
+    let kept = kept.map(|kept| {
+        auth.restore(sessions::restore(kept.records, wall), now);
+        kept.store
+    });
     let epoch = Epoch::new(Arc::clone(&options.clock));
     let pastes = sends.as_ref().map(|sends| Pastes::new(sends.root.clone()));
     let (sending, jobs) = match sends {
@@ -287,7 +353,9 @@ fn start_inner(options: Options, sends: Option<Sends>) -> Result<Running, StartE
         probe: options.probe,
         links: options.links,
         version: options.version,
-        auth: Mutex::new(Auth::new(key)),
+        auth: Mutex::new(auth),
+        kept,
+        due: Mutex::new(now),
         key,
         random,
         cache: state::Cache::default(),
@@ -316,6 +384,7 @@ fn start_inner(options: Options, sends: Option<Sends>) -> Result<Running, StartE
         stop,
         threads,
         sending,
+        shared,
     })
 }
 
@@ -690,6 +759,53 @@ fn route(shared: &Shared, head: &Head, path: &str, body: &[u8]) -> Response {
 }
 
 impl Shared {
+    /// The credentials, locked.
+    fn locked(&self) -> MutexGuard<'_, Auth> {
+        self.auth.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The credentials and the time, read once they are locked: a request that
+    /// waited for the lock is judged and stamped when it holds it. The wall
+    /// second is read first, so no stamp is later than the use it stands for.
+    fn locked_now(&self) -> (MutexGuard<'_, Auth>, Moment) {
+        let auth = self.locked();
+        let wall = u64::try_from(self.clock.epoch()).unwrap_or(0);
+        let now = self.clock.now();
+        (auth, Moment { wall, now })
+    }
+
+    /// Set when the next write of moved uses is due.
+    fn next_due(&self, at: Instant) {
+        *self.due.lock().unwrap_or_else(PoisonError::into_inner) = at;
+    }
+
+    /// Record `sessions`, the set as it will stand with a new session in it,
+    /// before that session is admitted. A listener that keeps none says yes.
+    fn commit(&self, sessions: &[auth::Session], at: Moment) -> bool {
+        let Some(store) = &self.kept else { return true };
+        let done = store.commit(sessions, at.wall);
+        self.next_due(match done {
+            Ok(Commit::Kept) => at.now + CHECKPOINT,
+            Ok(Commit::MemoryOnly) | Err(_) => at.now + RETRY,
+        });
+        done.is_ok()
+    }
+
+    /// Record the uses when a write of them is due.
+    fn checkpoint(&self, auth: &mut Auth, at: Moment) {
+        let due = *self.due.lock().unwrap_or_else(PoisonError::into_inner);
+        if at.now >= due {
+            self.record_uses(auth, at);
+        }
+    }
+
+    /// Record the uses as they are at `at`, whenever the last write was.
+    fn record_uses(&self, auth: &mut Auth, at: Moment) {
+        let Some(store) = &self.kept else { return };
+        let written = store.checkpoint(&auth.sessions(at.now), at.wall);
+        self.next_due(at.now + if written.is_ok() { CHECKPOINT } else { RETRY });
+    }
+
     /// Sixteen fresh random bytes, or `None` when the random source failed.
     fn random16(&self) -> Option<[u8; 16]> {
         let mut random = [0_u8; 16];
@@ -702,12 +818,7 @@ impl Shared {
         let mut random = [0_u8; 16];
         self.random.fill(&mut random).ok()?;
         let now = self.clock.now();
-        Some(
-            self.auth
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .mint_code(random, now),
-        )
+        Some(self.locked().mint_code(random, now))
     }
 
     /// A fresh one-time code for a page that has no session, or `None` when
@@ -716,10 +827,7 @@ impl Shared {
     fn mint_fresh(&self, now: Instant) -> Option<String> {
         let mut random = [0_u8; 16];
         self.random.fill(&mut random).ok()?;
-        self.auth
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .mint_fresh_code(random, now)
+        self.locked().mint_fresh_code(random, now)
     }
 
     /// Print a fresh link, at most once per [`LINK_GAP`] and never while the
@@ -751,11 +859,12 @@ impl Shared {
         else {
             return false;
         };
-        let now = self.clock.now();
-        self.auth
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .check(secret, now)
+        let (mut auth, at) = self.locked_now();
+        let live = auth.check(secret, at.now);
+        if live {
+            self.checkpoint(&mut auth, at);
+        }
+        live
     }
 
     /// `POST /api/session`: a code for a session secret. A body without a
@@ -773,12 +882,10 @@ impl Shared {
         if self.random.fill(&mut random).is_err() {
             return Response::refusal(503, "busy, retry");
         }
-        let now = self.clock.now();
-        let redeemed = self
-            .auth
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .redeem(code, random, now);
+        let redeemed = {
+            let (mut auth, at) = self.locked_now();
+            auth.redeem_recorded(code, random, at.now, |sessions| self.commit(sessions, at))
+        };
         match redeemed {
             Ok(secret) => Response::json(200, &Value::obj([("session", Value::str(secret))])),
             Err(auth::Refused::Malformed) => Response::refusal(400, http::reason(400)),
@@ -786,6 +893,7 @@ impl Shared {
                 self.fresh_link();
                 Response::refusal(401, NO_SESSION)
             }
+            Err(auth::Refused::Unrecorded) => Response::refusal(503, UNRECORDED),
         }
     }
 
@@ -833,6 +941,9 @@ impl Shared {
         files::serve(encoded, &snapshot.files, || self.source.places())
     }
 }
+
+#[cfg(test)]
+mod kept_tests;
 
 #[cfg(test)]
 mod tests {

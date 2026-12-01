@@ -1,11 +1,14 @@
-//! Who may read and write through `ae web`: listener-lifetime credentials, held
-//! in memory only. No I/O: the caller hands in the random bytes and the clock.
+//! Who may read and write through `ae web`: codes live only in this listener,
+//! sessions outlive it through the record file ([`super::sessions`]). No I/O:
+//! the caller hands in the random bytes, the clock and the commit.
 //!
-//! The listener key `L` signs every secret it hands out, and only the HMAC tag
-//! is kept, so a lookup compares tags in constant time (`ring::hmac::verify`).
-//! A one-time code is good for one exchange within [`CODE_LIFE`]; the session
-//! secret `S` it buys lives until [`IDLE`] passes without use, at most
-//! [`SESSIONS_MAX`] at once.
+//! The listener key `L` signs the one-time codes it hands out, and the session
+//! secrets are signed under one constant domain key, so a session's verifier
+//! means the same in the next listener. Only HMAC tags are kept, so a lookup
+//! compares tags in constant time (`ring::hmac::verify`); a 256-bit random
+//! secret cannot be found from its tag. A one-time code is good for one
+//! exchange within [`CODE_LIFE`]; the session secret `S` it buys lives until
+//! [`IDLE`] passes without use, at most [`SESSIONS_MAX`] at once.
 
 use std::time::{Duration, Instant};
 
@@ -20,6 +23,9 @@ pub const SESSIONS_MAX: usize = 8;
 /// The most unexchanged codes kept at once; the oldest goes first.
 pub const CODES_MAX: usize = 8;
 
+/// The key every session secret is signed under, in every listener.
+const SESSION_DOMAIN: &[u8] = b"ae-web session 1";
+
 /// Why a code buys no session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
@@ -27,20 +33,35 @@ pub enum Refused {
     Malformed,
     /// Not a live code of this listener: unknown, used or expired.
     Unknown,
+    /// The new session could not be recorded; the code stays good.
+    Unrecorded,
 }
 
-/// One kept secret: its tag under `L`, the instant it was minted or last used,
-/// and whether it is a code a refused request minted (a fresh link) rather
-/// than the code printed at start. Only the tag is kept, never the secret.
+/// One live session as the record file keeps it: its verifier and how long ago
+/// it was last used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    /// The HMAC tag of the session secret.
+    pub tag: Vec<u8>,
+    /// The time since its last use.
+    pub idle: Duration,
+}
+
+/// One kept secret: its tag, the instant it was minted or last used, and
+/// whether it is a code a refused request minted (a fresh link) rather than
+/// the code printed at start. Only the tag is kept, never the secret.
+#[derive(Clone)]
 struct Kept {
     tag: Vec<u8>,
     at: Instant,
     fresh: bool,
 }
 
-/// The credentials of one listener.
+/// The credentials of one listener. The sessions stand in the order of their
+/// last use, the least recently used first.
 pub struct Auth {
     key: hmac::Key,
+    session_key: hmac::Key,
     codes: Vec<Kept>,
     sessions: Vec<Kept>,
 }
@@ -51,6 +72,7 @@ impl Auth {
     pub fn new(listener_key: [u8; 32]) -> Self {
         Self {
             key: hmac::Key::new(hmac::HMAC_SHA256, &listener_key),
+            session_key: hmac::Key::new(hmac::HMAC_SHA256, SESSION_DOMAIN),
             codes: Vec::new(),
             sessions: Vec::new(),
         }
@@ -81,7 +103,7 @@ impl Auth {
         if self.codes.len() == CODES_MAX {
             self.codes.remove(0);
         }
-        let mut kept = self.keep(&code, now);
+        let mut kept = tagged(&self.key, &code, now);
         kept.fresh = fresh;
         self.codes.push(kept);
         code
@@ -99,6 +121,24 @@ impl Auth {
         random: [u8; 32],
         now: Instant,
     ) -> Result<String, Refused> {
+        self.redeem_recorded(code, random, now, |_| true)
+    }
+
+    /// [`Auth::redeem`], committed before it is admitted: `commit` is handed
+    /// the sessions as they will stand, and when it says no, nothing here
+    /// changed and the code stays good, so a session that could not be
+    /// recorded never exists and no other one is dropped for it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Auth::redeem`], and [`Refused::Unrecorded`] when `commit` says no.
+    pub fn redeem_recorded(
+        &mut self,
+        code: &str,
+        random: [u8; 32],
+        now: Instant,
+        commit: impl FnOnce(&[Session]) -> bool,
+    ) -> Result<String, Refused> {
         if !is_hex(code, 32) {
             return Err(Refused::Malformed);
         }
@@ -108,17 +148,42 @@ impl Auth {
             .iter()
             .position(|kept| hmac::verify(&self.key, code.as_bytes(), &kept.tag).is_ok())
             .ok_or(Refused::Unknown)?;
-        self.codes.remove(at);
-        self.sessions.retain(|kept| live(kept, IDLE, now));
-        if self.sessions.len() == SESSIONS_MAX
-            && let Some(oldest) =
-                (0..self.sessions.len()).min_by_key(|at| self.sessions.get(*at).map(|kept| kept.at))
-        {
-            self.sessions.remove(oldest);
+        let mut candidate = self.sessions.clone();
+        candidate.retain(|kept| live(kept, IDLE, now));
+        if candidate.len() == SESSIONS_MAX {
+            candidate.remove(0);
         }
         let secret = hex(&random);
-        self.sessions.push(self.keep(&secret, now));
+        candidate.push(tagged(&self.session_key, &secret, now));
+        if !commit(&listed(&candidate, now)) {
+            return Err(Refused::Unrecorded);
+        }
+        self.codes.remove(at);
+        self.sessions = candidate;
         Ok(secret)
+    }
+
+    /// Take in the sessions an earlier listener recorded, the least recently
+    /// used first, as they stand at `now`. One whose age no instant can carry
+    /// is dropped.
+    pub fn restore(&mut self, sessions: Vec<Session>, now: Instant) {
+        for session in sessions.into_iter().take(SESSIONS_MAX) {
+            if let Some(at) = now.checked_sub(session.idle)
+                && session.idle < IDLE
+            {
+                self.sessions.push(Kept {
+                    tag: session.tag,
+                    at,
+                    fresh: false,
+                });
+            }
+        }
+    }
+
+    /// The live sessions at `now`, the least recently used first.
+    pub fn sessions(&mut self, now: Instant) -> Vec<Session> {
+        self.sessions.retain(|kept| live(kept, IDLE, now));
+        listed(&self.sessions, now)
     }
 
     /// Whether `bearer` is a live session secret of this listener; a hit counts
@@ -128,27 +193,40 @@ impl Auth {
         if !is_hex(bearer, 64) {
             return false;
         }
-        let key = &self.key;
-        match self
+        let key = &self.session_key;
+        let Some(at) = self
             .sessions
-            .iter_mut()
-            .find(|kept| hmac::verify(key, bearer.as_bytes(), &kept.tag).is_ok())
-        {
-            Some(kept) => {
-                kept.at = now;
-                true
-            }
-            None => false,
-        }
+            .iter()
+            .position(|kept| hmac::verify(key, bearer.as_bytes(), &kept.tag).is_ok())
+        else {
+            return false;
+        };
+        // The use moves it to the end: the order is the order of last use.
+        let mut used = self.sessions.remove(at);
+        used.at = now;
+        self.sessions.push(used);
+        true
     }
+}
 
-    fn keep(&self, secret: &str, now: Instant) -> Kept {
-        Kept {
-            tag: hmac::sign(&self.key, secret.as_bytes()).as_ref().to_vec(),
-            at: now,
-            fresh: false,
-        }
+/// A secret kept as its tag under `key`.
+fn tagged(key: &hmac::Key, secret: &str, now: Instant) -> Kept {
+    Kept {
+        tag: hmac::sign(key, secret.as_bytes()).as_ref().to_vec(),
+        at: now,
+        fresh: false,
     }
+}
+
+/// The sessions as a record file keeps them.
+fn listed(sessions: &[Kept], now: Instant) -> Vec<Session> {
+    sessions
+        .iter()
+        .map(|kept| Session {
+            tag: kept.tag.clone(),
+            idle: now.saturating_duration_since(kept.at),
+        })
+        .collect()
 }
 
 /// Whether `kept` is still within `life` of `now`.

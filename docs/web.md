@@ -17,8 +17,12 @@ ae web: open it in a browser on this machine; Ctrl-C stops it
   (1..=65535). A busy port refuses the start: `ae web: port 7480 in use; not starting`, exit 1.
 - One `ae web` runs per state root. A second one refuses with
   `ae web: another ae web runs for this state root`, exit 1. The lock is `<state root>/web/lock`.
-- Ctrl-C stops it. The listener's key, every link and every browser session end with it, so a
-  restarted `ae web` prints a new link and an old tab must open it.
+  When `<state root>/web` is a link, the lock is taken through it, at `lock` in the directory the
+  link leads to, and no sign-in is kept. `--sign-out` refuses before it enters that directory.
+- Ctrl-C stops it. The listener's key and every link end with it. Recorded browser sessions do not:
+  an open tab stays signed in when `ae web` starts again on the same port. A restarted `ae web`
+  prints a new link for a tab that has no session ([Kept sign-ins](#kept-sign-ins)).
+- `ae web --sign-out` forgets every kept session, then starts. No old tab is signed in afterwards.
 
 ## The link and the session
 
@@ -27,8 +31,9 @@ a request. The page takes the code, removes it from the address bar and trades i
 session secret, which it keeps in the tab's `sessionStorage`.
 
 - A code is good for 10 minutes and for one exchange.
-- A session lives while it is used: 12 idle hours end it. At most 8 sessions live at once; a ninth
-  ends the least recently used one.
+- A session lives while it is used: 12 idle hours end it, the hours `ae web` is not running
+  included. At most 8 sessions live at once; a ninth ends the least recently used one. A recorded
+  session outlives a restart and an upgrade ([Kept sign-ins](#kept-sign-ins)).
 - A page without a live session shows `no session: open the newest link from ae web`, and the
   terminal that runs `ae web` prints a fresh link (`ae web: new link …`). The listener prints at
   most one fresh link per 10 s, and none while the code of an earlier fresh link is unredeemed and
@@ -41,6 +46,48 @@ session secret, which it keeps in the tab's `sessionStorage`.
   carries the link. A tab opened with no session asks once. A tab opened with a code the listener
   refuses asks nothing more. A tab that an older `ae web` loaded keeps asking until it is
   reloaded once.
+
+### Kept sign-ins
+
+`ae web` records its browser sessions in `<state root>/web/sessions`, so a tab whose session is
+recorded survives a restart and an upgrade. A link code never does: a code that nobody used ends
+with its listener.
+
+- The file holds one line of header and at most 8 records of 76 bytes. A record is the HMAC-SHA256
+  of the session secret under a fixed key and the second of the last use. The secret is 256 random
+  bits, so the file signs nobody in, and neither the secret nor a link code is ever in it.
+- The file has mode 0600 from before its first byte. The directory `<state root>/web` gives its
+  group and others no access: `ae web` sets mode 0700 on a directory that does, and it keeps a
+  stricter mode such as 0500. `ae web` writes a new file beside the old one, syncs it and renames it into place, so the
+  file is the old set or the new set, never a part.
+- A new session is written before the page gets its secret. A use is written at most every 290 s,
+  and an upgrade writes the uses up to that moment before it replaces the process. A use after that
+  write counts at the next one, and a sign-in that the replacement cuts off may be lost. Neither
+  gives a session authority it lost. While these writes succeed, the wall clock is not stepped and
+  the machine does not sleep, a restart ends a session at most 5 minutes early and never late. A
+  use whose write fails is lost at a restart until a later write succeeds.
+- `ae web` uses the file only as one whole: a regular file of mode 0600, owned by the user that owns
+  the state root, at most 626 bytes, each record in shape. Any other file keeps nobody signed in,
+  and one line says why, without a byte of the file:
+  `ae web: kept sign-ins not used: <path> <why>`. A missing file says nothing. The same line tells a
+  `web` directory that is a link, is owned by another user or cannot be made 0700, and a state root
+  that others may write. A state root its group may write is accepted.
+- When a new session cannot be written, `ae web` removes the old file. If it proves the file gone, it
+  signs the tab in without a record and prints once
+  `ae web: sign-ins are not kept: <operation>: <path>: <why>`. Such a session ends at a restart,
+  except that a later write that succeeds records it with the others. If `ae web` cannot prove the
+  file gone, the exchange answers `503` with `the sign-in cannot be recorded, retry`, the terminal
+  shows `ae web: sign-in refused: <operation>: <path>: <why>`, the link stays good and every session
+  lives on in this run. The page shows its no-session line then: open the same printed link again.
+- `ae web --sign-out` removes the file and proves it gone before it listens:
+  `ae web: every kept sign-in is forgotten`. A busy port after that still exits 1, and the sign-ins
+  stay forgotten. When it cannot hold the directory (`open the directory`), take the lock
+  (`take the lock`) or prove the file gone (for example `unlink` or `sync the directory`), it prints
+  `ae web: cannot forget the kept sign-ins: <operation>: <path>: <why>`, exits 1 and listens to
+  nothing. While another `ae web` runs for the state root, it prints
+  `ae web: no kept sign-in was forgotten: stop that ae web first` and exits 1.
+- The first upgrade from a core that keeps no sessions signs every tab out, because that core wrote
+  no file.
 
 ## What the page shows
 
@@ -398,7 +445,9 @@ saved at a time, and **Send** waits for it.
   core and automatic upgrades are on, it replaces itself with that core on the same port once no
   draft is queued or carrying; meanwhile a send answers `busy, retry`. A different version that
   the link already named when the listener started is never followed. The new core has a new
-  key, so it prints a new link, and a draft that was sent is answered from its claim. A failed
+  key, so it prints a new link, and a draft that was sent is answered from its claim. An open tab
+  stays signed in ([Kept sign-ins](#kept-sign-ins)); an open walk says
+  `The orchestrator changed since this opened`, because the key signs the routes. A failed
   switch is printed once per version
   (`ae web: cannot follow version <v>: <why>; still serving <old>`) and the old core keeps serving.
 
@@ -483,6 +532,28 @@ outcome, and does not resend automatically. An older charter may still read the 
   browser removes it. The page reads the list as untrusted: it takes only valid slugs, each once,
   at most 32. When the browser refuses to store the list, the pins live in that page only until
   it is reloaded, and the page stops reading and writing the stored list.
+- The kept sign-ins ([Kept sign-ins](#kept-sign-ins)) have these limits:
+  - Another process of this machine that binds the port while `ae web` is down receives the session
+    secret of an open tab that polls, and it can use that secret against the next `ae web` for up to
+    12 idle hours. `ae web --sign-out` ends that.
+  - When `web` is a link, `ae web` takes `<state root>/web/lock` through it: in the directory the link
+    leads to, whoever owns it, it creates an empty `lock` when there is none, and it locks a regular
+    `lock` that is there in place and leaves its bytes alone. The link, that
+    directory and its path are trusted as before, for compatibility with the older core: whoever may
+    write them can hold that lock or remove it. The risk is inherited, not new. `ae web` reads and
+    writes no session record there, and `--sign-out` takes no lock there.
+  - The path of the state root and its ancestors are trusted, as they are for all of ae. Whoever may
+    write one of them can delete, rename or roll back `web`, also past a `--sign-out`, and the group
+    of a group-writable state root is trusted the same way. `ae web` proves that the path names the
+    directory it opened before and after each step, and it does not judge the ancestors.
+  - "Owner" is the user that owns the state root. An `ae web` that another user runs, root with
+    `sudo` included, therefore judges the files of the state root's owner, not its own.
+  - Access control lists are not checked. A restored backup of `web` signs in the sessions it holds
+    until their 12 idle hours end.
+  - A running listener counts idle time on its monotonic clock, which does not count the time the
+    machine sleeps, and a restart counts on the wall clock. A wall clock set forward ends kept
+    sessions earlier. One set back, or a sleep before a write, extends them by that time. A record
+    from the future is dropped.
 - Every answer carries `Cache-Control: no-store`, a content security policy without inline script
   or style, `nosniff`, `no-referrer` and same-origin opener and resource policies, and closes its
   connection. The one exception: an HTML file of the file route has no content security policy, so

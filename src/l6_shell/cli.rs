@@ -771,7 +771,7 @@ pub enum Request {
         /// Everything after the subcommand, as typed.
         tail: Vec<String>,
     },
-    /// `web [--port N]` — the browser chat on 127.0.0.1; [`crate::web::run`] owns its argv.
+    /// `web [--port N] [--sign-out]` — the browser chat on 127.0.0.1; [`crate::web::run`] owns its argv.
     Web {
         /// Everything after the subcommand, as typed.
         tail: Vec<String>,

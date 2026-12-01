@@ -439,6 +439,15 @@ two doors: one `std::fs::File::open` of a claim directory or its parent to `fsyn
 through `store::publish_private_in`. The file is in the `tests/it/phase3_probe_spec.rs` world-read
 inventory, and `tests/it/doors.rs` pins both counts and its `create_exclusive` call.
 
+`src/l2_model/store/private.rs`, the private directory `<state>/web` and the private files in it, has
+no door of its own. `PrivateDir::open` holds the directory open through `store::open_held` and makes
+its mode 0700 on that handle; each file is read through `store::open_held` after its `lstat`
+(`store::node_meta`) and judged again on the handle, and published from an exclusive temp that is
+0600 before its first byte. The path is proven to name the held directory before and after each
+operation. Its one product caller is `src/l5_ui/web.rs`, and `src/l5_ui/web/sessions.rs`, which owns
+the `sessions` file, reads and writes through it alone. `tests/it/doors.rs` pins the caller and that
+neither file holds a raw read or a door.
+
 `doors::canonical_strict_dir` / `canonical_optional_ae` are the strict directory classifier with
 no variable of its own: lstat, canonicalize and metadata proving a recorded worker target or root
 is a directory, fail-closed — on the OptionalRoot branch a dangling link refuses as present-invalid
