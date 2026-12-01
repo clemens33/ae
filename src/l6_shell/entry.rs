@@ -309,12 +309,13 @@ Usage:
                          takes it over from anywhere else. --new starts another app
                          that holds no record
   ae profiles --for <role> [--class bounded|ordinary|reserved] [--session <name>]
-                         [--burn] [--pair <role> [--strong]]
+                         [--burn] [--pair <role> [--strong] | --against <seat>]
                          List the profiles your [admission] policy admits for a role, in
                          your [roles] order, judged over the stored quota readings, and
                          why it excludes the others. Advice only: no spawn reads it.
                          --pair adds the report of a second role and the pairs across two
-                         labs; --strong lets your two strong lists pair across tiers
+                         labs; --strong lets your two strong lists pair across tiers.
+                         --against reads one seat's pane and excludes its lab
   ae profiles picture [--for <role>]
                          Show every global profile with its model, effort, client, the
                          catalog's list price and limits, and your [profile_notes]; --for

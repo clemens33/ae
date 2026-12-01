@@ -93,7 +93,10 @@ pub(crate) struct Facts {
     /// The config home the harness would get.
     #[cfg_attr(
         not(test),
-        allow(dead_code, reason = "#257 S3b advice spreads over accounts by home")
+        allow(
+            dead_code,
+            reason = "a fact of the command; the advice spreads over accounts by source"
+        )
     )]
     pub(crate) home: Fact<PathBuf>,
     /// The exact configured model word.
@@ -149,7 +152,7 @@ pub(crate) struct Identity {
         not(test),
         allow(
             dead_code,
-            reason = "#257 S3b reads it for the cross-provider exclusion"
+            reason = "a record has no time and no incarnation, so no exclusion reads it"
         )
     )]
     pub(crate) observed: Fact<Observed>,
@@ -162,7 +165,7 @@ pub(crate) struct Identity {
     not(test),
     allow(
         dead_code,
-        reason = "#257 S3 reads it for the cross-provider exclusion"
+        reason = "a record has no time and no incarnation, so no exclusion reads it"
     )
 )]
 pub(crate) struct Observed {
@@ -716,7 +719,7 @@ fn config_home(command: &ResolvedCommand, tool: ToolKind, home: Option<&Path>) -
     not(test),
     allow(
         dead_code,
-        reason = "#257 S3 reads it for the cross-provider exclusion"
+        reason = "a record has no time and no incarnation, so no exclusion reads it"
     )
 )]
 pub(crate) fn observed(meta: &crate::meta::Meta, slot: &str) -> Fact<Observed> {

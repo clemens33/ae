@@ -3,8 +3,8 @@
 //!
 //! Advice only. It reads the config files a spawn would read and the named session's meta,
 //! judges them through [`crate::admission`] and [`crate::quota::advise`], and prints. It writes
-//! nothing, asks no vendor and starts no process, and nothing reads its answer back. Only the
-//! command's entry asks tmux, which session a calling pane is in.
+//! nothing and asks no vendor, and nothing reads its answer back. The command's entry asks tmux
+//! which session a calling pane is in, and `--against` asks tmux and `ps`; no other process starts.
 //!
 //! The policy binds to what the GLOBAL config says a profile runs. A project config that makes
 //! the profile resolve to another command or client withholds it. A session reads two project
@@ -17,9 +17,11 @@
 //! name themselves and the old place.
 //!
 //! `--pair` prints the same report for a second role, over the same reads, and then the pairs of
-//! the two ([`pair`], #257 S3b2).
+//! the two ([`pair`], #257 S3b2). `--against` proves the lab of a seat from its pane
+//! ([`producer`]) and excludes every candidate of that lab.
 
 mod pair;
+mod producer;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -35,10 +37,11 @@ use crate::quota::advise::{Advice, Asked, Evidence};
 use crate::quota::{HeldConfig, Inputs};
 use crate::time::Timestamp;
 use crate::tool::ToolKind;
+use producer::{Proven, Unproven};
 
 /// The usage line of every argument refusal.
 pub const USAGE: &str = "usage: ae profiles --for <role> [--class bounded|ordinary|reserved] \
-                         [--session <name>] [--burn] [--pair <role> [--strong]]";
+                         [--session <name>] [--burn] [--pair <role> [--strong] | --against <seat>]";
 
 const EXIT_FAILED: u8 = 1;
 const EXIT_USAGE: u8 = 2;
@@ -58,6 +61,8 @@ pub struct Ask {
     pub pair: Option<String>,
     /// Two profiles of the strong lists may pair across tiers.
     pub strong: bool,
+    /// The seat whose work a candidate would review: its proven lab is excluded.
+    pub against: Option<String>,
 }
 
 /// Read the words after `profiles`.
@@ -67,7 +72,8 @@ pub struct Ask {
 /// The refusal to print: an unknown or repeated argument, a missing value, or a value outside
 /// its grammar.
 pub fn parse_args(words: &[String]) -> Result<Ask, String> {
-    let (mut role, mut class, mut session, mut pair) = (None, None, None, None);
+    let (mut role, mut class, mut session) = (None, None, None);
+    let (mut pair, mut against) = (None, None);
     let (mut burn, mut strong) = (false, false);
     let mut rest = words.iter();
     while let Some(word) = rest.next() {
@@ -87,6 +93,7 @@ pub fn parse_args(words: &[String]) -> Result<Ask, String> {
             "--class" => &mut class,
             "--session" => &mut session,
             "--pair" => &mut pair,
+            "--against" => &mut against,
             _ => return Err(format!("unknown argument: {word}")),
         };
         let Some(value) = rest.next() else {
@@ -109,6 +116,7 @@ pub fn parse_args(words: &[String]) -> Result<Ask, String> {
         burn,
         pair,
         strong,
+        against,
     };
     ask.checked()?;
     Ok(ask)
@@ -129,8 +137,23 @@ pub fn run(
         writeln!(err, "ae profiles: {why}")?;
         return Ok(EXIT_USAGE);
     }
-    let read = match Files::of(inputs, ask.session.as_deref()).and_then(|files| Read::of(&files)) {
-        Ok(read) => read,
+    let against = match (&ask.against, &ask.session) {
+        (None, _) => None,
+        (Some(seat), Some(session)) => Some((seat.as_str(), session.as_str())),
+        (Some(_), None) => {
+            writeln!(
+                err,
+                "ae profiles: --against needs a session (--session <name>)"
+            )?;
+            return Ok(EXIT_USAGE);
+        }
+    };
+    let opened = Files::of(inputs, ask.session.as_deref()).and_then(|files| {
+        let read = Read::of(&files)?;
+        Ok((read, files.record))
+    });
+    let (read, record) = match opened {
+        Ok(opened) => opened,
         Err(why) => {
             writeln!(err, "ae profiles: {}", cell(&why))?;
             return Ok(EXIT_FAILED);
@@ -150,7 +173,17 @@ pub fn run(
         writeln!(err, "ae profiles: no role '{role}' ({known})")?;
         return Ok(EXIT_USAGE);
     }
-    write!(out, "{}", read.render(ask, inputs))?;
+    let producer = match (against, &record) {
+        (Some((seat, session)), Some(record)) => {
+            if let Err(why) = record.names(session, seat) {
+                writeln!(err, "ae profiles: {}", cell(&why))?;
+                return Ok(EXIT_FAILED);
+            }
+            Some(producer::prove(record, seat))
+        }
+        _ => None,
+    };
+    write!(out, "{}", read.render(ask, inputs, producer.as_ref()))?;
     Ok(0)
 }
 
@@ -167,6 +200,8 @@ struct Files {
     pin: Option<String>,
     /// The overlay the session's quota setting reads beside the global file.
     overlay: Option<PathBuf>,
+    /// The session's own record, which named every file here.
+    record: Option<producer::Record>,
 }
 
 /// One project file; only the one a spawn probes for may be absent.
@@ -209,14 +244,19 @@ impl Files {
         let spawned = Some((Path::new(origin).join(".ae").join("config"), true));
         let overlay = crate::config::local_overlay_in(Some(&bytes), origin);
         let (_, started) = crate::run::identity_config_pair(&dir, overlay.as_deref(), global);
+        let pin = crate::meta::first_value(&bytes, "quota")
+            .map(|value| String::from_utf8_lossy(value).into_owned());
         let layered = Self::layered(
             PathBuf::from(global),
             started.map(|path| (path, false)).into_iter().chain(spawned),
         );
         Ok(Self {
-            pin: crate::meta::first_value(&bytes, "quota")
-                .map(|value| String::from_utf8_lossy(value).into_owned()),
+            pin,
             overlay,
+            record: Some(producer::Record {
+                dir: root.join(name),
+                bytes,
+            }),
             ..layered
         })
     }
@@ -235,6 +275,7 @@ impl Files {
             projects: kept,
             pin: None,
             overlay: None,
+            record: None,
         }
     }
 
@@ -369,7 +410,11 @@ impl Read {
     }
 
     /// Every candidate, and what the stored records say about them, each record read once.
-    fn observed(&self, inputs: &Inputs<'_>) -> Observed<'_> {
+    fn observed<'a>(
+        &'a self,
+        inputs: &Inputs<'_>,
+        producer: Option<&'a Result<Proven, Unproven>>,
+    ) -> Observed<'a> {
         let profiles = self.profiles();
         let approved = self.approved();
         let clients: HashMap<&str, &[&str]> = approved
@@ -412,6 +457,7 @@ impl Read {
                 .collect(),
             configured: profiles.into_iter().collect(),
             candidates,
+            producer,
         }
     }
 
@@ -462,6 +508,7 @@ impl Read {
             model: facts.stated_model(),
             use_it: quota.use_it.as_deref(),
         };
+        let proven = observed.producer.and_then(|outcome| outcome.as_ref().ok());
         match self.policy.judge(profile, &subject, &ask.query()) {
             Verdict::NoPolicy => Judged::NoPolicy,
             Verdict::Unusable(why) => {
@@ -469,24 +516,40 @@ impl Read {
             }
             Verdict::Withheld(mut reasons) => {
                 reasons.append(&mut quota.against);
+                if let (Some(proven), Some(row)) = (proven, self.policy.row(profile)) {
+                    reasons.extend(proven.excludes(&Shown::of(row, facts)));
+                }
                 Judged::Excluded(reasons)
             }
-            Verdict::Admitted(..) if !quota.against.is_empty() => {
-                quota.against.extend(quota.burn);
-                Judged::Excluded(quota.against)
+            Verdict::Admitted(row, mut reasons) => {
+                let twin = Twin::of(&facts);
+                let shown = Shown::of(row, facts);
+                let same = proven.map_or_else(Vec::new, |proven| proven.excludes(&shown));
+                if !quota.against.is_empty() || !same.is_empty() {
+                    // What the flag would do is said only where nothing else is missing.
+                    quota.against.extend(quota.burn.filter(|_| same.is_empty()));
+                    quota.against.extend(same);
+                    return Judged::Excluded(quota.against);
+                }
+                reasons.extend(proven.map(|_| producer::CONFIRM.to_owned()));
+                Judged::Admitted(Box::new(Admitted {
+                    shown,
+                    reasons,
+                    quota,
+                    twin,
+                }))
             }
-            Verdict::Admitted(row, reasons) => Judged::Admitted(Box::new(Admitted {
-                twin: Twin::of(&facts),
-                shown: Shown::of(row, facts),
-                reasons,
-                quota,
-            })),
         }
     }
 
     /// The report, or both reports and their pairs.
-    fn render(&self, ask: &Ask, inputs: &Inputs<'_>) -> String {
-        let observed = self.observed(inputs);
+    fn render(
+        &self,
+        ask: &Ask,
+        inputs: &Inputs<'_>,
+        producer: Option<&Result<Proven, Unproven>>,
+    ) -> String {
+        let observed = self.observed(inputs, producer);
         let (mut text, drivers) = self.report(ask, &observed, inputs);
         if let Some(role) = &ask.pair {
             let second = Ask {
@@ -526,7 +589,10 @@ impl Read {
         }
         self.notes(ask, order, &observed.configured, &mut report);
         let moved = report.arrange();
-        let header = self.header(ask, order, &moved, inputs.now);
+        let mut header = self.header(ask, order, &moved, inputs.now);
+        if let Some(outcome) = observed.producer {
+            let _ = writeln!(header, "{}", cell(&producer::line(outcome)));
+        }
         (report.text(&header, order, &ask.role), report)
     }
 
@@ -611,6 +677,9 @@ impl Ask {
         if self.strong && self.pair.is_none() {
             return Err("--strong needs --pair".to_owned());
         }
+        if self.against.is_some() && self.pair.is_some() {
+            return Err("--against and --pair exclude each other".to_owned());
+        }
         match &self.session {
             Some(name) if !crate::config::is_session_name(name) => {
                 Err(format!("{name:?} is not a session name"))
@@ -645,6 +714,8 @@ struct Observed<'a> {
     evidence: Option<Evidence>,
     /// The vendor block that stands on a candidate's scope.
     blocks: HashMap<(&'a str, Option<&'a str>), String>,
+    /// What `--against` proved, when it was asked.
+    producer: Option<&'a Result<Proven, Unproven>>,
 }
 
 /// The facts half of a candidate line; a pair is judged by the same values.
@@ -1025,6 +1096,7 @@ mod tests {
                 burn,
                 pair: None,
                 strong: false,
+                against: None,
             };
             let (mut out, mut err) = (Vec::new(), Vec::new());
             let code = run(&inputs, &ask, &mut out, &mut err).expect("a byte buffer");
@@ -1560,6 +1632,7 @@ mod tests {
                 burn: false,
                 pair: None,
                 strong: false,
+                against: None,
             })
         );
         assert_eq!(
@@ -1580,6 +1653,7 @@ mod tests {
                     burn: false,
                     pair: None,
                     strong: false,
+                    against: None,
                 })
             );
         }

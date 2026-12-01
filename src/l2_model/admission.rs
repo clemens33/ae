@@ -365,6 +365,12 @@ impl Policy {
         }
     }
 
+    /// The usable row of `profile`.
+    #[must_use]
+    pub fn row(&self, profile: &str) -> Option<&Row> {
+        self.rows.get(profile)?.as_ref().ok()
+    }
+
     /// The declared class of `session`.
     #[must_use]
     pub fn data_of(&self, session: &str) -> Data {

@@ -2066,6 +2066,18 @@ impl Provider {
     }
 }
 
+/// How a model name a harness draws on its own pane names the lab behind it, under the harness's
+/// native convention. A backend that the harness's own config reroutes is invisible here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DrawnLab {
+    /// The name is a catalog id, and the catalog must name this lab for it.
+    Catalog(Provider),
+    /// The name is one of a closed list of labels, all of this lab.
+    Label(Provider),
+    /// Nothing it draws names a lab.
+    None,
+}
+
 /// The provider a resolved profile command serves, PROVEN from the command
 /// alone, or `None`. A tool whose in-pane model switch can reach another lab
 /// (Antigravity, `OpenCode`) proves none; so does an unknown tool, an `env`
@@ -2288,6 +2300,26 @@ impl ToolKind {
     #[must_use]
     pub(crate) const fn explicit_home_is_cwd_keyed(self) -> bool {
         matches!(self.adapter().resume.probe, StoreProbe::ProjectTranscript)
+    }
+
+    /// How a model name this harness draws names a lab: only the two frames ae reads closed
+    /// model names from.
+    #[must_use]
+    pub(crate) const fn drawn_lab(self) -> DrawnLab {
+        match self {
+            Self::Claude => DrawnLab::Label(Provider::Anthropic),
+            Self::Codex => DrawnLab::Catalog(Provider::OpenAI),
+            Self::Gemini | Self::Agy | Self::Grok | Self::Muse | Self::OpenCode | Self::Unknown => {
+                DrawnLab::None
+            }
+        }
+    }
+
+    /// Whether tmux may read this harness's foreground as its version instead of its name: only
+    /// Claude's native install is measured ([`crate::procs::observed_harness`]).
+    #[must_use]
+    pub(crate) const fn foreground_may_be_version(self) -> bool {
+        matches!(self, Self::Claude)
     }
 
     /// Whether this tool classified to a known harness (vs the unknown

@@ -37,7 +37,7 @@ ae brief [name] [--all] [--since <dur>] [--full] [--seat <agent>]
                        --full cuts nothing and adds a uuid line and each waiting seat's declaration view token.
                        --seat prints ONE seat's seed pack instead of the cards
 ae profiles --for ROLE [--class bounded|ordinary|reserved] [--session NAME] [--burn]
-                       [--pair ROLE [--strong]]
+                       [--pair ROLE [--strong] | --against SEAT]
                        The profiles your [admission] policy admits for a role, in your
                        [roles] order, judged over the stored quota readings, and why it
                        excludes the others. Advice only, read-only
@@ -1391,6 +1391,7 @@ ae profiles --for judge --class reserved
 ae profiles --for chore --session my-feature
 ae profiles --for build --burn
 ae profiles --for build --pair judge
+ae profiles --for judge --session my-feature --against worker
 ```
 
 Prints every profile your policy admits for a role, with the rules it passed, and every profile
@@ -1400,8 +1401,9 @@ it excludes, with all its reasons. The policy is the `[admission]`, `[roles]` an
 
 It is **advice only**. `spawn`, `reseat`, a launch and the drift reads never look at it, a
 withheld profile still spawns when you name it, and your written spend policy governs. The
-command starts no harness, asks no vendor and writes nothing. The one process it may ask is tmux,
-for the session of the calling pane, when you name no `--session`.
+command starts no harness, asks no vendor and writes nothing. The processes it may ask are tmux,
+for the session of the calling pane when you name no `--session`, and with `--against` tmux and
+`ps`, for the pane of that seat.
 
 ```
 Profile advice: role=build class=ordinary session=aedev data=private
@@ -1491,8 +1493,9 @@ files that session recorded and its project files; without one, the files `ae qu
 
 Exit 0 also when no candidate is left (`no candidate for build`). Exit 2 is a usage error: no
 `--for`, an unknown argument, a value outside its grammar, or a role no `[admission]` row and no
-`[roles]` key names (the refusal lists the known roles), also for `--pair`, or `--strong` without
-`--pair`. Exit 1 is a config ae cannot read, or a
+`[roles]` key names (the refusal lists the known roles), also for `--pair`, `--strong` without
+`--pair`, `--against` with `--pair`, or `--against` where no session is known. Exit 1 is a config
+ae cannot read, a seat `--against` names that the session does not have exactly once, or a
 session whose record does not prove the name: it is not the sessions directory's own child, or its
 `session`, `config`, `origin` or `local_config` row is missing where required, written twice, or a
 relative path. A recorded overlay that is gone is exit 1 too, while a project without an
@@ -1529,6 +1532,37 @@ applies to nothing and says so.
 
 Neither a claim nor a declaration proves which provider served a seat, so a pair is a suggestion:
 confirm the reviewer's pane before it counts as a gate.
+
+### Against a producer
+
+`--against <seat>` reads which model a seat of the session runs now, and excludes every candidate
+whose claimed or declared lab is the producer's. One line under the header says what it proved:
+
+```
+Rule 11: producer worker runs gpt-6.2-sol, lab OpenAI, read from its pane now; a claimed or declared lab equal to it is excluded. Gate needs pane confirmation.
+excluded sol61x: rule 11: lab OpenAI (claimed) equals the producer's
+```
+
+Each source counts on its own: a claim equal to the producer's lab excludes, also when the
+declaration names another lab, and the other way round. Every candidate that stays says
+`rule 11: gate needs pane confirmation`, because neither source proves what serves it.
+
+ae reads the seat's record, the tmux server, the one pane stamped for the seat and the process
+table, captures the pane, and reads all of them again. Both ends must agree: the same session and
+its id, the same server, pane and process, the same launch, and a foreground that names the recorded
+harness. A shell in the foreground proves nothing, whatever runs behind it or stands in the frame.
+Claude's native install is named by its version, so there the process tree must show Claude and
+nothing else. Only Codex and Claude Code draw a model name ae can attribute to a lab.
+
+Anything else leaves the report as it is, with one line:
+
+```
+Rule 11: producer lab unproven (its pane is not proven alive); nothing is marked safe
+```
+
+A stored model is never used: it has no time. The name attributes a lab by the harness's own
+convention, and a backend that its config reroutes is invisible here, so the line never says which
+provider served the work.
 
 ### The profile picture
 
