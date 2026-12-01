@@ -2,8 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.2] - 2026-12-01
+Release proof: hp merge gate on base 8001e54caf7b872ed8d08a04f62e888abc1ad450, whole receipt age 67076s, not selected: 0 of all
+- Pin the block a compact refusal is quoted against
+- Pin the wrapped codex 0.172 footer as identity only (RED)
+- Read the model and effort of a wrapped codex 0.172 footer
+- Freeze the P1 acceptance for ae profiles picture
+- Draw the offline profile picture from profiles, catalog and notes
+- Pin the local timings rows of slice 1 (RED)
+- Write one local timings row per instrumented recipe run
+- Pin the timings rows against signal, cleanup, rotation and file-size faults (RED)
+- Write a green timings row only after completion, with the cleanup's status, one rotation and isolated I/O
+
 ## [v2026.12.1] - 2026-12-01
-Release proof: hp whole receipt of 9f6565d313a5047e7e788a7e393e231f8cec21bc
 - Pin the compact claude folder-trust layout (RED)
 - Let the startup dialog fuzz oracle accept an answerable settings block
 - Answer claude's compact folder-trust layout as the whole measured block
