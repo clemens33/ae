@@ -1137,3 +1137,218 @@ pub(in crate::l5_ui::console) mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 }
+
+// Paste this module at the bottom of `src/l5_ui/console/submit.rs`.
+// RED when run: `cap` still counts an accepted ask, and the refusal text has
+// no accepted count. Calls one existing function: `super::cap` (private `cap`
+// in this file). Does not call `open_asks` or `snapshot_in`. `cap` already
+// calls `lane::open_asks`. The it race test reaches `snapshot_in` through
+// public `submit`.
+#[cfg(test)]
+mod relaycap_cap {
+    use crate::events::Event;
+
+    const UUID: &str = "11111111-1111-4111-8111-111111111111";
+
+    fn id(n: u32) -> String {
+        format!("ae-20260930T060000Z-{n:08x}")
+    }
+
+    fn line(body: &str) -> Event {
+        match Event::parse_line(body) {
+            Ok(event) => event,
+            Err(why) => panic!("fixture: {why}: {body}"),
+        }
+    }
+
+    fn ask(n: u32) -> Event {
+        line(&format!(
+            concat!(
+                r#"{{"ts":"2026-09-30T06:00:00Z","actor":"console:local","action":"ask","#,
+                r#""target":"lead","ref":"{id}","target_slot":"main","target_session":"s","#,
+                r#""target_server":"/t","target_pane":"%1","target_session_uuid":"{uuid}","#,
+                r#""summary":"q"}}"#
+            ),
+            id = id(n),
+            uuid = UUID,
+        ))
+    }
+
+    fn accept(n: u32, pane: &str) -> Event {
+        line(&format!(
+            concat!(
+                r#"{{"ts":"2026-09-30T06:02:00Z","actor":"lead","action":"accept","#,
+                r#""target":"console:local","ref":"{id}","actor_slot":"main","#,
+                r#""actor_session":"s","caller_server":"/t","caller_pane":"{pane}","#,
+                r#""caller_session_uuid":"{uuid}","summary":"on it"}}"#
+            ),
+            id = id(n),
+            pane = pane,
+            uuid = UUID,
+        ))
+    }
+
+    fn cancel(n: u32) -> Event {
+        line(&format!(
+            concat!(
+                r#"{{"ts":"2026-09-30T06:01:00Z","actor":"console:local","action":"cancel","#,
+                r#""target":"lead","ref":"{id}","summary":"withdrawn"}}"#
+            ),
+            id = id(n),
+        ))
+    }
+
+    fn reply(n: u32) -> Event {
+        line(&format!(
+            concat!(
+                r#"{{"ts":"2026-09-30T06:03:00Z","actor":"lead","action":"reply","#,
+                r#""target":"console:local","ref":"{id}","actor_slot":"main","#,
+                r#""actor_session":"s","caller_server":"/t","caller_pane":"%1","#,
+                r#""caller_session_uuid":"{uuid}","summary":"done"}}"#
+            ),
+            id = id(n),
+            uuid = UUID,
+        ))
+    }
+
+    fn refuse(events: &[Event], limit: usize) -> String {
+        match super::cap(events, "s", limit) {
+            Err(why) => why,
+            Ok(()) => panic!("limit {limit} accepted a full set: {events:?}"),
+        }
+    }
+
+    #[test]
+    fn relay_limit_ignores_proving_accepts_and_names_both_counts() {
+        let mut open = Vec::new();
+        // 6 asks, 2 of them accepted: 4 open, which is the relay limit.
+        // 4 asks with 2 accepted is only 2 open and must not refuse.
+        for n in 1..=6 {
+            open.push(ask(n));
+        }
+        open.push(accept(1, "%1"));
+        open.push(accept(2, "%1"));
+        let why = refuse(&open, super::RELAY_CAP);
+        assert!(
+            why.contains("cap-full: 4/4 console asks open, 2 accepted;"),
+            "relay cap still counts accepted asks or hides the counts: {why}"
+        );
+        for n in 3..=6 {
+            assert!(why.contains(&id(n)), "missing open id {n}: {why}");
+        }
+        assert!(
+            !why.contains(&id(1)) && !why.contains(&id(2)),
+            "an accepted id was listed as open: {why}"
+        );
+        assert!(
+            why.contains("; relay leaves one owner slot;"),
+            "the relay clause moved: {why}"
+        );
+        assert!(
+            super::cap(
+                &[ask(1), accept(1, "%1"), ask(2), ask(3)],
+                "s",
+                super::RELAY_CAP
+            )
+            .is_ok(),
+            "asks still under the relay limit of 4 were refused"
+        );
+        let four_accepted: Vec<_> = (1..=4).flat_map(|n| [ask(n), accept(n, "%1")]).collect();
+        assert!(
+            super::cap(&four_accepted, "s", super::RELAY_CAP).is_ok(),
+            "four accepted asks filled the relay cap"
+        );
+    }
+
+    #[test]
+    fn owner_limit_uses_the_same_exclusion() {
+        let mut rows = Vec::new();
+        for n in 1..=5 {
+            rows.push(ask(n));
+        }
+        rows.push(accept(5, "%1"));
+        assert!(
+            super::cap(&rows, "s", super::OPEN_CAP).is_ok(),
+            "the owner cap counted an accepted ask"
+        );
+        let why = refuse(&rows[..5], super::OPEN_CAP);
+        assert!(
+            why.contains("cap-full: 5/5 console asks open, 0 accepted;"),
+            "owner refusal omitted the accepted count: {why}"
+        );
+        assert!(
+            !why.contains("relay leaves one owner slot"),
+            "the owner cap grew the relay clause: {why}"
+        );
+    }
+
+    #[test]
+    fn closed_and_non_proving_accepts_do_not_change_the_count() {
+        let rows = [
+            ask(1),
+            cancel(1),
+            ask(2),
+            reply(2),
+            ask(3),
+            accept(3, "%9"),
+            ask(4),
+            ask(5),
+            ask(6),
+            ask(7),
+        ];
+        let why = refuse(&rows, super::RELAY_CAP);
+        assert!(
+            why.contains("cap-full: 5/4 console asks open, 0 accepted;"),
+            "a cancel, an admitted reply, or a foreign accept changed the counts: {why}"
+        );
+        for n in 3..=7 {
+            assert!(why.contains(&id(n)), "missing {n}: {why}");
+        }
+        assert!(!why.contains(&id(1)) && !why.contains(&id(2)), "{why}");
+    }
+
+    fn retire(slot: &str) -> Event {
+        line(&format!(
+            concat!(
+                r#"{{"ts":"2026-09-30T06:04:00Z","actor":"ae","action":"retire","#,
+                r#""target":"lead","target_slot":"{slot}"}}"#
+            ),
+            slot = slot,
+        ))
+    }
+
+    #[test]
+    fn an_accept_before_a_newer_ask_of_the_same_id_does_not_free_it() {
+        // chatasks.rs:33-36 keeps the newest ask. The accept is before that ask.
+        let rows = [ask(1), accept(1, "%1"), ask(1), ask(2), ask(3), ask(4)];
+        let why = refuse(&rows, super::RELAY_CAP);
+        assert!(
+            why.contains("cap-full: 4/4 console asks open, 0 accepted;"),
+            "an accept before the newest ask of that id changed the count: {why}"
+        );
+        assert!(why.contains(&id(1)), "the newer ask was dropped: {why}");
+    }
+
+    #[test]
+    fn a_retire_of_the_asked_seat_closes_and_a_foreign_slot_does_not() {
+        let mut asked = Vec::new();
+        for n in 1..=5 {
+            asked.push(ask(n));
+        }
+        asked.push(retire("main"));
+        assert!(
+            super::cap(&asked, "s", super::RELAY_CAP).is_ok(),
+            "retiring main left those asks in the relay cap"
+        );
+        let mut foreign = Vec::new();
+        for n in 1..=5 {
+            foreign.push(ask(n));
+        }
+        foreign.push(retire("worker.0"));
+        let why = refuse(&foreign, super::RELAY_CAP);
+        assert!(
+            why.contains("cap-full: 5/4 console asks open, 0 accepted;"),
+            "a retire of another slot changed the count, or the text has no accepted count: {why}"
+        );
+    }
+}
