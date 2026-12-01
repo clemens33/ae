@@ -1122,27 +1122,97 @@ fn the_watchdog_neither_fetches_nor_feeds_copilot() {
 
 #[test]
 fn no_new_agent_and_no_foreign_auth_store() {
-    let mut agents = 0;
-    let mut stack = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
-    while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).expect("src dir").flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                let text = std::fs::read_to_string(&path).expect("source");
-                agents += text.matches("Agent::new_with_config").count();
-                for store in ["hosts.yml", "auth.json", "github-copilot/apps.json"] {
-                    assert!(
-                        !text.contains(store),
-                        "{} names another tool's auth store {store}",
-                        path.display()
-                    );
+    const FETCH: &str = "src/l3_services/evidence/fetch.rs";
+    const MODELS: &str = "https://models.dev/models.json";
+
+    fn web_literals(tokens: proc_macro2::TokenStream, out: &mut Vec<String>) {
+        for token in tokens {
+            match token {
+                proc_macro2::TokenTree::Group(group) => web_literals(group.stream(), out),
+                proc_macro2::TokenTree::Literal(literal) => {
+                    if let Ok(value) =
+                        syn::parse2::<syn::LitStr>(proc_macro2::TokenTree::Literal(literal).into())
+                    {
+                        let value = value.value();
+                        if value.contains("http://") || value.contains("https://") {
+                            out.push(value);
+                        }
+                    }
                 }
+                _ => {}
             }
         }
     }
-    assert_eq!(agents, 3, "no new ureq Agent construction site");
+
+    use crate::support::source_view;
+    // Preserve the established auth-store guard over the entire src tree.
+    for (path, text) in source_view::tree()
+        .iter()
+        .filter(|(path, _)| path.starts_with("src/"))
+    {
+        for store in ["hosts.yml", "auth.json", "github-copilot/apps.json"] {
+            assert!(
+                !text.contains(store),
+                "{path} names another tool's auth store {store}"
+            );
+        }
+    }
+
+    let product = source_view::product();
+    let agents: std::collections::BTreeMap<_, _> = product
+        .files
+        .iter()
+        .filter_map(|file| {
+            let text: String = file.text.split_whitespace().collect();
+            let count = text.matches("Agent::new_with_config(").count();
+            (count > 0).then_some((file.path.as_str(), count))
+        })
+        .collect();
+    assert_eq!(
+        agents,
+        std::collections::BTreeMap::from([
+            ("src/l3_services/telegram.rs", 1),
+            ("src/l3_services/upgrade.rs", 1),
+            ("src/l3_services/go_usage.rs", 1),
+            (FETCH, 1),
+        ]),
+        "review every change to the ureq Agent locations"
+    );
+
+    let fetch = &product
+        .files
+        .iter()
+        .find(|file| file.path == FETCH)
+        .expect(FETCH)
+        .text;
+    let compact: String = fetch.split_whitespace().collect();
+    for required in [".https_only(", ".proxy(None)", ".max_redirects(0)", ".get("] {
+        assert_eq!(compact.matches(required).count(), 1, "{FETCH}: {required}");
+    }
+
+    let mut literals = Vec::new();
+    web_literals(
+        fetch.parse().expect("tokenize the fetch module"),
+        &mut literals,
+    );
+    assert_eq!(
+        literals.iter().filter(|url| url.as_str() == MODELS).count(),
+        1
+    );
+    for url in &literals {
+        assert!(
+            matches!(
+                url.as_str(),
+                MODELS
+                    | "http://"
+                    | "https://"
+                    | "http://127.0.0.1:"
+                    | "http://127.0.0.1/"
+                    | "http://[::1]:"
+            ),
+            "{FETCH}: unexpected web endpoint literal {url}"
+        );
+    }
 }
 
 #[test]

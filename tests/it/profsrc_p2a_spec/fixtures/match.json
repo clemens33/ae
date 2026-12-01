@@ -1,0 +1,74 @@
+{
+  "anthropic/claude-opus-5-5": {
+    "id": "anthropic/claude-opus-5-5",
+    "name": "Synthetic Opus fixture",
+    "description": "RAW-WIRE-METADATA-51e4",
+    "benchmarks": [
+      {
+        "name": "Caliper-P2",
+        "score": 17.250,
+        "metric": "accuracy",
+        "variant": "xhigh effort; no fallback",
+        "version": "7.1",
+        "dataset": "subset-amber",
+        "harness": "fixture harness",
+        "source": "https://evidence.example/records/p2",
+        "date": "2026-10-15"
+      },
+      {
+        "name": "High-P2",
+        "score": 2.5,
+        "metric": "accuracy",
+        "variant": "reasoning effort high, with tools",
+        "source": "https://evidence.example/records/high"
+      },
+      {
+        "name": "Unknown-Effort-P2",
+        "score": 3.5,
+        "metric": "accuracy",
+        "variant": "highest available effort",
+        "source": "https://evidence.example/records/unknown"
+      }
+    ]
+  },
+  "google/gemini-4-argon": {
+    "id": "google/gemini-4-argon",
+    "name": "Synthetic canonical fixture",
+    "benchmarks": [
+      {
+        "name": "Canon-P2",
+        "score": 4.5,
+        "metric": "accuracy",
+        "variant": "high",
+        "source": "https://evidence.example/records/canonical",
+        "date": "2026-10-15"
+      }
+    ]
+  },
+  "fixture-go/gemini-4-argon": {
+    "id": "fixture-go/gemini-4-argon",
+    "name": "Synthetic wrong namespace fixture",
+    "benchmarks": [
+      {
+        "name": "Wrong-Namespace-P2",
+        "score": 5.5,
+        "metric": "accuracy",
+        "variant": "high",
+        "source": "https://evidence.example/records/wrong"
+      }
+    ]
+  },
+  "openai/gpt-6.2-sol-healthcare": {
+    "id": "openai/gpt-6.2-sol-healthcare",
+    "name": "Synthetic longer model fixture",
+    "benchmarks": [
+      {
+        "name": "Longer-Model-P2",
+        "score": 6.5,
+        "metric": "accuracy",
+        "variant": "high",
+        "source": "https://evidence.example/records/longer"
+      }
+    ]
+  }
+}
