@@ -309,10 +309,11 @@ pub(crate) fn admit_record_locked(
 fn cap(events: &[Event], session: &str, limit: usize) -> Result<(), String> {
     let open = lane::open_asks(events, session);
     let accepted = crate::session::chatasks::accepted_asks(events, &open);
+    let taken: std::collections::HashSet<&str> = accepted.iter().copied().collect();
     let counted: Vec<&str> = open
         .iter()
         .copied()
-        .filter(|id| !accepted.contains(id))
+        .filter(|id| !taken.contains(id))
         .collect();
     if counted.len() < limit {
         return Ok(());

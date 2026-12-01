@@ -4,27 +4,37 @@
 //! classes it, and asserts the class word and the arm's own sentence.
 
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::{
     Caller, Claim, Grant, Observed, Owner, Parsed, RESULT, Reason, Said, Target, USAGE, audit_text,
     caller_refusal, carried_reason, claim, dispatcher_of, finish, origin_held, physical_session,
     prepare, recorded_session_in, refuse, reprove, run, source_ask_classed, status_head,
 };
+use crate::console::Console;
 use crate::console::lane::Seat;
-use crate::deliver::{DeferHeld, Delivered, Failure, PaneLiveness, Stage};
+use crate::console::term::Carry;
+use crate::deliver::{
+    DeferHeld, Delivered, Failure, LivenessRefusal, PaneLiveness, PromptRead, Request, Shape,
+    Stage, dead_pane_line, fail_next_body_write, gone, not_composed, prompt_read, prompt_refusal,
+    unproven_refusal,
+};
 use crate::events::Event;
 use crate::inventory::ServerId;
 use crate::meta::Selector;
 use crate::state::{EXIT_FAILED, EXIT_USAGE};
 use crate::time::Timestamp;
 use crate::tmux::{ObservedViewer, OptionReading};
-use crate::tracked::FailedFault as _;
+use crate::tool::{Composed, ToolKind};
 use crate::tracked::ReasonClass::{
     Caller as CallerClass, Delivery, HumanPrompt, Journal, Other, PaneBusy, PaneUnproven,
     TargetMissing, TargetStopped,
 };
-use crate::tracked::{Failed, ReasonClass, Receipt};
+use crate::tracked::{
+    self, Failed, Fault, IdentityTriple, Kept, ReasonClass, Receipt, Resolved, keep_failed,
+};
 
 const ORCH: &str = "0199c0de-0000-4890-abcd-ef0123456789";
 const WORK: &str = "0199c0de-1111-4890-abcd-ef0123456789";
@@ -791,6 +801,22 @@ fn c2_a_body_that_cannot_be_stored_is_journal() {
 }
 
 #[test]
+fn c2b_a_body_that_fails_to_write_is_journal_with_the_sentence_the_store_wrote() {
+    let mut messages = PathBuf::new();
+    let why = claimed("c2b", |root, _| {
+        messages = root.dir("orch").join("messages");
+        fail_next_body_write(io::Error::other("disk full"));
+    })
+    .expect_err("the write failed");
+    starts(
+        &why,
+        Journal,
+        &format!("could not write {}/", messages.display()),
+    );
+    assert!(why.text.ends_with(" (disk full)"), "{}", why.text);
+}
+
+#[test]
 fn c3_a_caller_journal_that_does_not_read_is_journal() {
     let why =
         claimed("c3", |root, _| root.journal("orch", "{\"ts\"")).expect_err("a partial journal");
@@ -921,28 +947,81 @@ fn s4_status_flattens_controls_and_never_cuts_again() {
 
 // ---- V and U: the carry's failure ------------------------------------------
 
-/// A relay's close after its carry failed with `failure`, which wrote `line`:
-/// the receipt the relay's own carry earns, the reason the variant gives and
-/// the close of both.
-fn carried(tag: &str, failure: Failure, line: &str) -> (Receipt, Option<Reason>, Closed) {
-    let delivery: Result<Delivered, Failure> = Err(failure);
+/// A request the relay's carry makes of `work:boss`, as `shape`, handed to `read`.
+fn with_request<R>(shape: Shape, read: impl FnOnce(&Request<'_>) -> R) -> R {
+    let (dir, server) = (Path::new("/s"), ServerId::Ambient);
+    read(&Request {
+        dir,
+        server: &server,
+        pane: "%1",
+        logged_target: "work:boss",
+        target_session: "work",
+        pane_slot: "main",
+        own_session: "orch",
+        action: "ask",
+        reference: ASK,
+        actor: "lead",
+        body: "carry this",
+        shape,
+        defer: Duration::ZERO,
+        composed: Composed::NONE,
+    })
+}
+
+/// A delivery that failed: the failure it returned, what the carry's own tee
+/// ([`keep_failed`]) kept of its group, and what reached the carry's stderr.
+struct Wrote {
+    failure: Failure,
+    failed: Failed,
+    written: String,
+}
+
+/// `write`, a delivery's own diagnostic writer, run inside the carry's tee.
+fn wrote(write: impl FnOnce(&mut Kept<'_, Vec<u8>>) -> io::Result<Failure>) -> Wrote {
+    let (mut stderr, mut slot) = (Vec::new(), None);
+    let delivery = keep_failed(Some(&mut slot), &mut stderr, |err| {
+        write(err).map(Err::<(), Failure>)
+    })
+    .expect("the writer ran");
+    let Err(failure) = delivery else {
+        panic!("a failure was expected");
+    };
+    Wrote {
+        failure,
+        failed: slot.expect("the tee kept the failure"),
+        written: String::from_utf8_lossy(&stderr).into_owned(),
+    }
+}
+
+/// A delivery whose writer needs a live pane to run: the class it names is the
+/// claim under test, the group is whatever the delivery wrote.
+fn opaque(failure: Failure) -> Wrote {
+    wrote(|err| {
+        writeln!(err, "ae: the delivery wrote this group")?;
+        Ok(failure)
+    })
+}
+
+/// The relay's close after `wrote`'s carry failed: the receipt its own carry
+/// earns, the reason its typed failure gives and the close of both. The group
+/// the tee kept is what the carry wrote, whole.
+fn after(tag: &str, wrote: Wrote) -> (Receipt, Option<Reason>, Closed) {
+    assert_eq!(wrote.failed.said, wrote.written, "the tee kept the group");
+    let delivery: Result<Delivered, Failure> = Err(wrote.failure);
     let receipt = Receipt::of(&delivery, false);
-    let failed = delivery.as_ref().err().map(|failure| Failed {
-        fault: failure.fault(),
-        said: line.to_owned(),
-    });
-    let reason = carried_reason(receipt, failed.as_ref(), line);
+    let reason = carried_reason(receipt, Some(&wrote.failed), &wrote.written);
     let closed = close(tag, receipt, reason.as_ref());
     (receipt, reason, closed)
 }
 
-/// `failure`, which wrote `line`, closes not-delivered with `class` and the
-/// line as its sentence, printed last and recorded the same.
-fn fails(tag: &str, failure: Failure, line: &str, class: ReasonClass) {
-    let (receipt, reason, closed) = carried(tag, failure, line);
+/// `wrote` closes not-delivered with `class` and its group as the sentence,
+/// printed last and recorded the same.
+fn fails(tag: &str, wrote: Wrote, class: ReasonClass) -> Reason {
+    let group = wrote.written.clone();
+    let (receipt, reason, closed) = after(tag, wrote);
     assert_eq!(receipt, Receipt::NotDelivered);
     let reason = reason.expect("a reason");
-    is(&reason, class, line.trim_end_matches('\n'));
+    is(&reason, class, group.trim_end_matches('\n'));
     let member = reason.member();
     assert!(
         closed.out.ends_with(&format!("\nreason: {member}\n")),
@@ -950,6 +1029,7 @@ fn fails(tag: &str, failure: Failure, line: &str, class: ReasonClass) {
         closed.out
     );
     assert_eq!(closed.recorded, Some(member));
+    reason
 }
 
 fn body() -> String {
@@ -958,66 +1038,108 @@ fn body() -> String {
 
 #[test]
 fn v01_a_dead_pane_is_target_stopped() {
-    let line = "ae: send to work:boss REFUSED — target pane is dead. Body preserved.\n";
-    fails("v01", Failure::DeadPane, line, TargetStopped);
+    let dead = wrote(|err| {
+        with_request(Shape::Send, |request| {
+            writeln!(err, "{}", dead_pane_line(request))
+        })?;
+        Ok(Failure::DeadPane)
+    });
+    let reason = fails("v01", dead, TargetStopped);
+    assert!(reason.text.contains("target pane is a shell"), "{reason:?}");
 }
 
 #[test]
 fn v02_an_unproven_pane_is_pane_unproven() {
-    let line = "ae: send to work:boss REFUSED — the pane could not be proven.\n";
-    fails(
-        "v02",
-        Failure::Unproven { body_file: body() },
-        line,
-        PaneUnproven,
+    let unproven = wrote(|err| {
+        with_request(Shape::Launch, |request| {
+            unproven_refusal(request, &body(), err)
+        })
+    });
+    let reason = fails("v02", unproven, PaneUnproven);
+    assert!(
+        reason.text.contains("could not be proven a live agent"),
+        "{reason:?}"
     );
 }
 
 #[test]
 fn v03_storage_is_delivery() {
-    let line = "ae: send to work:boss FAILED — the body could not be stored.\n";
-    fails("v03", Failure::Storage, line, Delivery);
+    fails("v03", opaque(Failure::Storage), Delivery);
 }
 
 #[test]
 fn v04_lock_is_delivery() {
-    let line = "ae: send to work:boss FAILED — the send lock could not be taken.\n";
-    fails("v04", Failure::Lock, line, Delivery);
+    fails("v04", opaque(Failure::Lock), Delivery);
 }
 
 #[test]
 fn v05_a_refused_notice_is_delivery() {
-    let line = "ae: send to work:boss FAILED — the notice was refused.\n";
     let failure = Failure::NoticeRefused { body_file: body() };
-    fails("v05", failure, line, Delivery);
+    fails("v05", opaque(failure), Delivery);
 }
 
 #[test]
 fn v06_not_composed_is_delivery_with_or_without_a_blocker() {
-    let line = "ae: send to work:boss NOT SENT — the composer did not take it.\n\
-                blocker: a dialog\n";
-    for (tag, blocker) in [("v06a", Some("a dialog")), ("v06b", None)] {
-        let failure = Failure::NotComposed {
-            body_file: body(),
-            blocker,
-        };
-        fails(tag, failure, line, Delivery);
+    for (tag, blocker, said) in [
+        (
+            "v06a",
+            Some("the trust dialog"),
+            "the trust dialog was open",
+        ),
+        ("v06b", None, "left its composed input box"),
+    ] {
+        let refused = wrote(|err| {
+            with_request(Shape::Launch, |request| {
+                not_composed(request, &body(), blocker, err)
+            })
+        });
+        let reason = fails(tag, refused, Delivery);
+        assert!(reason.text.contains(said), "{reason:?}");
+        assert_eq!(reason.text.contains("trust dialog"), blocker.is_some());
     }
 }
 
-fn abandoned(tag: &str, held: DeferHeld, class: ReasonClass) {
-    let line = format!("ae: send to work:boss ABANDONED — {held:?}. Body preserved.\n");
-    fails(tag, Failure::Abandoned { held }, &line, class);
+/// What the prompt read `read` makes a carry refuse, and the hold it names.
+fn refused_by(read: &PromptRead, escaped: bool, held: DeferHeld) -> Wrote {
+    let refused = wrote(|err| {
+        with_request(Shape::Send, |request| {
+            let refused = prompt_refusal(request, escaped, read, err)?;
+            Ok(Failure::Abandoned {
+                held: refused.expect("the read refuses"),
+            })
+        })
+    });
+    assert!(
+        matches!(&refused.failure, Failure::Abandoned { held: named } if *named == held),
+        "{:?}",
+        refused.failure
+    );
+    refused
+}
+
+/// The prompt the production reader draws from a real Grok login frame.
+fn drawn() -> PromptRead {
+    let frame = include_str!("../../../tests/fixtures/dialogseat/grok-1.0.92-login-120x40.txt");
+    let read = prompt_read(Some(ToolKind::Grok), Some(frame));
+    assert!(matches!(read, PromptRead::Drawn(_)), "{read:?}");
+    read
 }
 
 #[test]
 fn v07_a_human_prompt_is_human_prompt() {
-    abandoned("v07", DeferHeld::HumanPrompt, HumanPrompt);
+    let read = refused_by(&drawn(), false, DeferHeld::HumanPrompt);
+    fails("v07", read, HumanPrompt);
 }
 
 #[test]
 fn v08_an_escaped_prompt_is_human_prompt() {
-    abandoned("v08", DeferHeld::EscapedPrompt, HumanPrompt);
+    let read = refused_by(&drawn(), true, DeferHeld::EscapedPrompt);
+    fails("v08", read, HumanPrompt);
+}
+
+/// A hold the quiet gate names after it read a pane.
+fn abandoned(tag: &str, held: DeferHeld, class: ReasonClass) {
+    fails(tag, opaque(Failure::Abandoned { held }), class);
 }
 
 #[test]
@@ -1027,7 +1149,10 @@ fn v09_an_occupied_composer_is_pane_busy() {
 
 #[test]
 fn v10_an_unreadable_composer_is_pane_busy() {
-    abandoned("v10", DeferHeld::ComposerUnreadable, PaneBusy);
+    let held = DeferHeld::ComposerUnreadable;
+    let read = refused_by(&PromptRead::Unreadable, false, held);
+    let reason = fails("v10", read, PaneBusy);
+    assert!(reason.text.contains("composer unreadable"), "{reason:?}");
 }
 
 #[test]
@@ -1047,17 +1172,23 @@ fn v13_unreadable_and_viewed_is_pane_busy() {
 
 #[test]
 fn v14_a_codex_service_wait_is_pane_busy() {
-    abandoned("v14", DeferHeld::CodexServiceWait, PaneBusy);
+    let held = DeferHeld::CodexServiceWait;
+    let read = refused_by(&PromptRead::CodexServiceWait, false, held);
+    fails("v14", read, PaneBusy);
 }
 
 #[test]
 fn v15_an_escaped_service_wait_is_pane_busy() {
-    abandoned("v15", DeferHeld::EscapedServiceWait, PaneBusy);
+    let held = DeferHeld::EscapedServiceWait;
+    let read = refused_by(&PromptRead::CodexServiceWait, true, held);
+    fails("v15", read, PaneBusy);
 }
 
 #[test]
 fn v16_escaped_and_unreadable_is_pane_busy() {
-    abandoned("v16", DeferHeld::EscapedUnreadable, PaneBusy);
+    let held = DeferHeld::EscapedUnreadable;
+    let read = refused_by(&PromptRead::Unreadable, true, held);
+    fails("v16", read, PaneBusy);
 }
 
 #[test]
@@ -1082,65 +1213,79 @@ fn v20_a_refusal_at_every_stage_is_pane_busy() {
         ("v20b", Stage::Pasted),
         ("v20c", Stage::Entered),
     ] {
-        let line = format!("ae: send to work:boss REFUSED — {}.\n", stage.clause());
         let failure = Failure::Refused {
             body_file: body(),
             stage,
         };
-        fails(tag, failure, &line, PaneBusy);
+        fails(tag, opaque(failure), PaneBusy);
     }
+}
+
+/// A pane gone, read as `refusal`, at `stage`: the line the delivery wrote
+/// and the failure it names.
+fn gone_at(refusal: LivenessRefusal, stage: Stage) -> Wrote {
+    wrote(|err| {
+        with_request(Shape::Send, |request| {
+            gone(request, refusal, stage, &body(), err)
+        })
+    })
 }
 
 #[test]
 fn v21_a_pane_gone_before_enter_is_delivery_and_keeps_stage_and_liveness() {
-    let stages = [Stage::BeforeInput, Stage::Pasted];
-    let lives = [
-        PaneLiveness::Dead,
-        PaneLiveness::Unproven,
-        PaneLiveness::Alive,
+    let seen = [
+        (
+            LivenessRefusal::Dead,
+            PaneLiveness::Dead,
+            "target pane is a shell",
+        ),
+        (
+            LivenessRefusal::Unproven,
+            PaneLiveness::Unproven,
+            "could not be proven a live agent",
+        ),
     ];
-    for (at, stage) in stages.into_iter().enumerate() {
-        for (of, liveness) in lives.into_iter().enumerate() {
-            let line = format!(
-                "ae: send to work:boss STOPPED — {liveness:?} at the last check; {}. \
-                 Body preserved at {}.\n",
-                stage.clause(),
-                body()
-            );
-            let failure = Failure::Gone {
-                body_file: body(),
-                stage,
-                liveness,
-            };
-            let tag = format!("v21-{at}-{of}");
-            fails(&tag, failure, &line, Delivery);
-            let (_, reason, _) = carried(&format!("{tag}x"), clone_gone(stage, liveness), &line);
-            let text = reason.expect("a reason").text;
+    for (at, stage) in [Stage::BeforeInput, Stage::Pasted].into_iter().enumerate() {
+        for (of, (refusal, liveness, said)) in seen.into_iter().enumerate() {
+            let parted = gone_at(refusal, stage);
             assert!(
-                text.contains(stage.clause()) && text.contains(&format!("{liveness:?}")),
-                "{text}"
+                matches!(
+                    &parted.failure,
+                    Failure::Gone { stage: at_stage, liveness: read, .. }
+                        if *at_stage == stage && *read == liveness
+                ),
+                "{:?}",
+                parted.failure
+            );
+            let reason = fails(&format!("v21-{at}-{of}"), parted, Delivery);
+            assert!(
+                reason.text.contains(said) && reason.text.contains(stage.clause()),
+                "{reason:?}"
             );
         }
     }
 }
 
-fn clone_gone(stage: Stage, liveness: PaneLiveness) -> Failure {
-    Failure::Gone {
-        body_file: body(),
-        stage,
-        liveness,
+#[test]
+fn v21b_a_pane_alive_before_enter_is_delivery_and_keeps_stage() {
+    for (at, stage) in [Stage::BeforeInput, Stage::Pasted].into_iter().enumerate() {
+        let failure = Failure::Gone {
+            body_file: body(),
+            stage,
+            liveness: PaneLiveness::Alive,
+        };
+        fails(&format!("v21b-{at}"), opaque(failure), Delivery);
     }
 }
 
 #[test]
 fn v22_an_unconfirmed_notice_is_delivery() {
-    let line = "ae: notice to work:boss UNCONFIRMED — no submit was seen.\n";
     let failure = Failure::Unconfirmed {
         body_file: body(),
         framed: "framed".to_owned(),
         notice: true,
     };
-    fails("v22", failure, line, Delivery);
+    fails("v22", opaque(failure), Delivery);
 }
 
 #[test]
@@ -1155,18 +1300,19 @@ fn v23_a_not_delivered_carry_with_no_failure_is_delivery() {
     );
 }
 
-/// `failure` reached the pane: its own receipt is uncertain, and even a
-/// not-delivered receipt word beside it gives no reason line or member.
-fn reached(tag: &str, failure: Failure) {
-    let line = "ae: send to work:boss UNCONFIRMED — the pane may hold the text.\n";
+/// `reached` wrote its group and reached the pane: its own receipt is
+/// uncertain, and even a not-delivered receipt word beside it gives no reason
+/// line or member.
+fn reached(tag: &str, got: Wrote) {
+    let Wrote {
+        failure,
+        failed,
+        written,
+    } = got;
     let delivery: Result<Delivered, Failure> = Err(failure);
     assert_eq!(Receipt::of(&delivery, false), Receipt::Uncertain);
-    let failed = delivery.as_ref().err().map(|failure| Failed {
-        fault: failure.fault(),
-        said: line.to_owned(),
-    });
     for receipt in [Receipt::Uncertain, Receipt::NotDelivered] {
-        let reason = carried_reason(receipt, failed.as_ref(), line);
+        let reason = carried_reason(receipt, Some(&failed), &written);
         assert_eq!(reason, None);
         let closed = close(&format!("{tag}-{}", receipt.word()), receipt, None);
         assert!(!closed.out.contains("reason:"), "{}", closed.out);
@@ -1181,7 +1327,7 @@ fn u1_an_unconfirmed_send_prints_no_reason() {
         framed: "framed".to_owned(),
         notice: false,
     };
-    reached("u1", failure);
+    reached("u1", opaque(failure));
 }
 
 #[test]
@@ -1190,26 +1336,78 @@ fn u2_an_unproved_send_prints_no_reason() {
         body_file: body(),
         framed: "framed".to_owned(),
     };
-    reached("u2", failure);
+    reached("u2", opaque(failure));
 }
 
 #[test]
 fn u3_a_paste_failure_prints_no_reason() {
-    reached("u3", Failure::Paste { body_file: body() });
+    reached("u3", opaque(Failure::Paste { body_file: body() }));
 }
 
 #[test]
 fn u4_a_pane_gone_after_enter_prints_no_reason_for_any_liveness() {
-    for (at, liveness) in [
-        PaneLiveness::Dead,
-        PaneLiveness::Unproven,
-        PaneLiveness::Alive,
-    ]
-    .into_iter()
-    .enumerate()
+    for (at, refusal) in [LivenessRefusal::Dead, LivenessRefusal::Unproven]
+        .into_iter()
+        .enumerate()
     {
-        reached(&format!("u4-{at}"), clone_gone(Stage::Entered, liveness));
+        reached(&format!("u4-{at}"), gone_at(refusal, Stage::Entered));
     }
+    let alive = Failure::Gone {
+        body_file: body(),
+        stage: Stage::Entered,
+        liveness: PaneLiveness::Alive,
+    };
+    reached("u4-alive", opaque(alive));
+}
+
+// ---- W: the carry's real entry point ---------------------------------------
+
+#[test]
+fn w1_a_failed_typed_carry_reaches_finish_through_run_relayed() {
+    const SESSION: &str = "0199c0de-2222-4890-abcd-ef0123456789";
+    let root = Root::new("w1");
+    let dir = root.session("s", &format!("session_id={SESSION}\nseat.worker.0=w\n"));
+    let console = Console::bound("s".to_owned(), dir, SESSION.to_owned());
+    tracked::clear_test_hooks();
+    let held = IdentityTriple {
+        server: "/tmp/ae".to_owned(),
+        pane: "%9".to_owned(),
+        session_uuid: SESSION.to_owned(),
+    };
+    tracked::queue_observe(Ok(held.clone()));
+    tracked::queue_observe(Ok(held));
+    tracked::fixture_address("worker.0", "w");
+    tracked::set_test_resolve(
+        Resolved {
+            pane: "%9".to_owned(),
+            agent: "w".to_owned(),
+            slot: "worker.0".to_owned(),
+            session: "s".to_owned(),
+        },
+        ServerId::Ambient,
+    );
+    tracked::set_test_delivery(Err(Failure::Abandoned {
+        held: DeferHeld::TurnRunning,
+    }));
+    let (said, receipt, failed) = Carry::of(&console, "w", "carry this".to_owned()).run_relayed();
+    tracked::clear_test_hooks();
+    // The real entry point fills the failure slot with what the typed failure
+    // names, and nothing reached the pane.
+    assert_eq!(receipt, Some(Receipt::NotDelivered), "{said}");
+    let failed = failed.expect("the failed delivery filled the slot");
+    assert_eq!(failed.fault, Fault::Class(PaneBusy), "{said}");
+    // The relay's close reads the same typed result: the class by type, the
+    // sentence the delivery wrote, printed and recorded as one member.
+    let reason = carried_reason(Receipt::NotDelivered, Some(&failed), &said).expect("a reason");
+    assert_eq!(reason.class, PaneBusy);
+    let closed = close("w1", Receipt::NotDelivered, Some(&reason));
+    let member = reason.member();
+    assert!(
+        closed.out.ends_with(&format!("\nreason: {member}\n")),
+        "{}",
+        closed.out
+    );
+    assert_eq!(closed.recorded, Some(member));
 }
 
 #[test]

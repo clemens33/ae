@@ -266,9 +266,11 @@ A relay that ends `not-delivered` after its claim prints a fourth receipt line, 
 `pane-unproven`, `caller`, `journal`, `delivery` and `other`, set by the arm that failed
 (`relay::Reason`, `tracked::ReasonClass`, `deliver::Failure`'s fault), never read from the
 sentence. The sentence is the arm's own, every control character a space, and the member is cut
-once at 600 scalars. A refusal before the claim puts the same `<class>: <sentence>` in
-`ae: relay REFUSED — …` and in its ref-less `relay` row; an argv refusal is `usage`, a failed
-caller proof `caller` on stderr only.
+once at 600 scalars. A refusal before the claim names the same `<class>` in
+`ae: relay REFUSED — <class>: <sentence>` and in its ref-less `relay` row. The stderr line keeps
+the whole sentence, so a repair command is never cut; the row's `<class>: <sentence>` member and
+the `refused:` summary use the 600-scalar cut. An argv refusal is `usage`, a failed caller proof
+`caller` on stderr only.
 `relay --status <id>` reads that claim back: its outcome, the recorded `reason` line when there is
 one, the target found by its recorded session
 id (a rename followed, a replacement refused), the request state and each admitted answer whole.

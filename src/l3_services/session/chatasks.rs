@@ -269,9 +269,9 @@ mod accepted {
         lines.iter().map(String::as_str).collect()
     }
 
-    /// What [`accepted`] names once the resume trim (#364) has cut `dropped`
-    /// down to the lines it holds, before `window`.
-    fn accepted_after_trim(dropped: &[String], window: &[String]) -> Vec<String> {
+    /// The journal once the resume trim (#364) has cut `dropped` down to the
+    /// lines it holds, before `window`.
+    fn trimmed(dropped: &[String], window: &[String]) -> Vec<Event> {
         let held = hold(
             &texts(dropped),
             &texts(window),
@@ -279,15 +279,39 @@ mod accepted {
             SessionKey::named("s"),
             4000,
         );
-        let kept: Vec<Event> = dropped
+        dropped
             .iter()
             .zip(&held.marks)
             .filter(|(_, mark)| **mark)
             .map(|(text, _)| text)
             .chain(window)
             .map(|text| line(text))
+            .collect()
+    }
+
+    /// What cap B reads from a journal: the console asks still open, those
+    /// whose seat accepted them, and the ids that still count against the cap
+    /// (open and not accepted), oldest first.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Standing {
+        open: Vec<String>,
+        accepted: Vec<String>,
+        counted: Vec<String>,
+    }
+
+    fn standing(events: &[Event]) -> Standing {
+        let open = open_asks(events, "s");
+        let accepted = accepted_asks(events, &open);
+        let counted = open
+            .iter()
+            .filter(|id| !accepted.contains(id))
+            .map(|id| (*id).to_owned())
             .collect();
-        accepted(&kept)
+        Standing {
+            open: open.iter().map(|id| (*id).to_owned()).collect(),
+            accepted: accepted.iter().map(|id| (*id).to_owned()).collect(),
+            counted,
+        }
     }
 
     #[test]
@@ -302,7 +326,19 @@ mod accepted {
             accept_line("a", "lead", "console:local", "%1"),
             ask_line("b"),
         ];
-        assert_eq!(accepted_after_trim(&dropped, &[memo.to_owned()]), ["a"]);
+        let kept = trimmed(&dropped, &[memo.to_owned()]);
+        let whole: Vec<Event> = dropped.iter().map(|text| line(text)).collect();
+        // Both asks stay open, the accepted one stays accepted and only the
+        // other counts: the trimmed journal stands as the whole one does.
+        assert_eq!(
+            standing(&kept),
+            Standing {
+                open: vec!["a".to_owned(), "b".to_owned()],
+                accepted: vec!["a".to_owned()],
+                counted: vec!["b".to_owned()],
+            }
+        );
+        assert_eq!(standing(&kept), standing(&whole));
         // A reply in the window closes the ask: the trim keeps its accept, and
         // the ask is not open, so it counts nowhere.
         let closed = [
@@ -315,6 +351,39 @@ mod accepted {
             r#""caller_server":"/t","caller_pane":"%1","#,
             r#""caller_session_uuid":"11111111-1111-4111-8111-111111111111","summary":"done"}"#
         );
-        assert!(accepted_after_trim(&closed, &[reply.to_owned()]).is_empty());
+        let shut = standing(&trimmed(&closed, &[reply.to_owned()]));
+        assert!(shut.open.is_empty(), "{shut:?}");
+        assert!(shut.counted.is_empty(), "{shut:?}");
+    }
+
+    #[test]
+    fn a_trim_that_sheds_an_accept_before_a_newer_opening_counts_more_never_fewer() {
+        let memo = r#"{"ts":"2026-09-30T07:00:00Z","actor":"human","action":"memo"}"#;
+        // A seat ask of the same id after the console ask and its accept: only a
+        // hand-written journal opens one id twice. The trim keeps both openings
+        // and the accept lies before the newer one.
+        let seat_ask = concat!(
+            r#"{"ts":"2026-09-30T06:03:00Z","actor":"lead","action":"ask","#,
+            r#""target":"colead","ref":"a","summary":"q"}"#
+        );
+        let dropped = [
+            ask_line("a"),
+            accept_line("a", "lead", "console:local", "%1"),
+            seat_ask.to_owned(),
+        ];
+        let events: Vec<Event> = dropped.iter().map(|text| line(text)).collect();
+        let before = standing(&events);
+        let after = standing(&trimmed(&dropped, &[memo.to_owned()]));
+        let named = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        // As written, the ask is open and accepted, so it counts nowhere.
+        assert_eq!(before.open, named(&["a"]));
+        assert_eq!(before.accepted, named(&["a"]));
+        assert!(before.counted.is_empty(), "{before:?}");
+        // After the trim the ask is still open (its slot is not freed) and its
+        // accept is shed, so it counts again: more, never fewer.
+        assert_eq!(after.open, named(&["a"]), "{after:?}");
+        assert!(after.accepted.is_empty(), "{after:?}");
+        assert_eq!(after.counted, named(&["a"]), "{after:?}");
+        assert!(after.counted.len() >= before.counted.len());
     }
 }

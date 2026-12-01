@@ -790,7 +790,7 @@ fn envelope_actor<'a>(request: &'a Request<'_>) -> &'a str {
 }
 
 /// The refusal line for this entry point.
-fn dead_pane_line(request: &Request<'_>) -> String {
+pub(crate) fn dead_pane_line(request: &Request<'_>) -> String {
     match request.shape {
         Shape::Send => format!(
             "ae: send to {} REFUSED — target pane is a shell, not a running agent (the agent process is gone). Nothing pasted; a stray Enter would EXECUTE the message as a shell command. Re-launch the agent, then re-send.",
@@ -964,7 +964,7 @@ pub enum PaneLiveness {
 
 /// What a refusal a liveness answer maps to, when it maps to one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LivenessRefusal {
+pub(crate) enum LivenessRefusal {
     Dead,
     Unproven,
 }
@@ -1101,7 +1101,7 @@ impl LivenessRefusal {
 /// The refusal a delivery that had already reached the pane ends with, and the
 /// line its caller reads. It never advises a re-send: the pane's shell may
 /// hold or have run part of the text.
-fn gone(
+pub(crate) fn gone(
     request: &Request<'_>,
     refusal: LivenessRefusal,
     stage: Stage,
@@ -2055,7 +2055,7 @@ fn quiet_or_abandoned(
 /// The under-lock unproven refusal: an absent probe, a pid-less probe, an
 /// unreadable recorded binary or an unusable process walk all land here, and
 /// NOTHING is pasted.
-fn unproven_refusal(
+pub(crate) fn unproven_refusal(
     request: &Request<'_>,
     body_file: &str,
     err: &mut impl Write,
@@ -2108,23 +2108,35 @@ fn launch_recheck(
         }
     }
     if let Err(blocker) = reconfirm_composed(request.server, request.pane, request.composed) {
-        let target = request.logged_target;
-        match blocker {
-            Some(dialog) => writeln!(
-                err,
-                "ae: brief for {target} REFUSED — {dialog} was open in the pane at the target-lock recheck; NOTHING was pasted. Body preserved at {body_file}."
-            )?,
-            None => writeln!(
-                err,
-                "ae: brief for {target} REFUSED — the pane left its composed input box while the target lock was held; NOTHING was pasted. Body preserved at {body_file}; re-send once the pane is composed."
-            )?,
-        }
-        return Ok(Err(Failure::NotComposed {
-            body_file: body_file.to_owned(),
-            blocker,
-        }));
+        return Ok(Err(not_composed(request, body_file, blocker, err)?));
     }
     Ok(Ok(()))
+}
+
+/// The refusal the under-lock Launch recheck ends with when the pane left its
+/// composed box: the line its caller reads, and the failure that names it.
+/// `blocker` is the dialog the refusing capture showed, if any.
+pub(crate) fn not_composed(
+    request: &Request<'_>,
+    body_file: &str,
+    blocker: Option<&'static str>,
+    err: &mut impl Write,
+) -> io::Result<Failure> {
+    let target = request.logged_target;
+    match blocker {
+        Some(dialog) => writeln!(
+            err,
+            "ae: brief for {target} REFUSED — {dialog} was open in the pane at the target-lock recheck; NOTHING was pasted. Body preserved at {body_file}."
+        )?,
+        None => writeln!(
+            err,
+            "ae: brief for {target} REFUSED — the pane left its composed input box while the target lock was held; NOTHING was pasted. Body preserved at {body_file}; re-send once the pane is composed."
+        )?,
+    }
+    Ok(Failure::NotComposed {
+        body_file: body_file.to_owned(),
+        blocker,
+    })
 }
 
 /// Paste `text` into `pane` and press Enter, verifying the submit.
@@ -3422,6 +3434,7 @@ pub fn store_body(
         let written = file
             .write_all(body.as_bytes())
             .and_then(|()| file.set_permissions(mode_600()));
+        let written = fail_next_write().map_or(written, Err);
         drop(file);
         if let Err(why) = written {
             let _ = std::fs::remove_file(&temp);
@@ -3480,6 +3493,24 @@ pub(crate) fn lock_target(dir: &Path, pane: &str, wait: Duration) -> Option<std:
         .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
         .collect();
     crate::store::lock(&root.join(format!("send-lock-{sanitized}")), wait).ok()
+}
+
+// The write failure a test queued for this thread; production never sets it.
+thread_local! {
+    static WRITE_FAILURE: std::cell::RefCell<Option<io::Error>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Make the next [`store_body`] write on this thread fail with `why`, as a full
+/// disk or a refused mode would after the temporary was created.
+#[cfg(test)]
+pub(crate) fn fail_next_body_write(why: io::Error) {
+    WRITE_FAILURE.with(|slot| *slot.borrow_mut() = Some(why));
+}
+
+/// The failure queued for the next body write, taken once, if any.
+fn fail_next_write() -> Option<io::Error> {
+    WRITE_FAILURE.with(|slot| slot.borrow_mut().take())
 }
 
 #[cfg(test)]

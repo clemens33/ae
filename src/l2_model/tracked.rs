@@ -3078,7 +3078,7 @@ pub(crate) struct Failed {
 }
 
 /// An error stream that keeps a copy of what it forwards.
-struct Kept<'a, W: Write> {
+pub(crate) struct Kept<'a, W: Write> {
     err: &'a mut W,
     kept: Vec<u8>,
 }
@@ -3098,7 +3098,7 @@ impl<W: Write> Write for Kept<'_, W> {
 
 /// Run `deliver` against `err`, and, when it failed and `slot` is given, leave
 /// in `slot` what the failure names and exactly what `deliver` wrote.
-fn keep_failed<T, F: FailedFault, W: Write>(
+pub(crate) fn keep_failed<T, F: FailedFault, W: Write>(
     slot: Option<&mut Option<Failed>>,
     err: &mut W,
     deliver: impl FnOnce(&mut Kept<'_, W>) -> io::Result<Result<T, F>>,
