@@ -154,6 +154,49 @@ impl Claim {
     }
 }
 
+/// The bracket's reads, each one answer of its own, so that a test can change an answer between
+/// two others.
+trait Live {
+    fn server(&self) -> Option<ServerIdentity>;
+    fn panes(&self, session: &str) -> Option<Vec<WatchPane>>;
+    fn dead(&self, pane: &str) -> Option<bool>;
+    fn table(&self) -> Option<Vec<Proc>>;
+    fn capture(&self, pane: &str) -> Option<String>;
+    fn record(&self) -> Option<Vec<u8>>;
+}
+
+/// The answers of the recorded tmux server, the process table and the record on disk.
+struct Host<'a> {
+    server: ServerId,
+    dir: &'a Path,
+}
+
+impl Live for Host<'_> {
+    fn server(&self) -> Option<ServerIdentity> {
+        crate::transport::observe_server_identity(&self.server)
+    }
+
+    fn panes(&self, session: &str) -> Option<Vec<WatchPane>> {
+        crate::transport::observe_watch_panes(&self.server, session)
+    }
+
+    fn dead(&self, pane: &str) -> Option<bool> {
+        crate::transport::observe_pane_dead(&self.server, pane)
+    }
+
+    fn table(&self) -> Option<Vec<Proc>> {
+        crate::procs::snapshot()
+    }
+
+    fn capture(&self, pane: &str) -> Option<String> {
+        crate::transport::capture_pane(&self.server, pane)
+    }
+
+    fn record(&self) -> Option<Vec<u8>> {
+        Record::again(self.dir)
+    }
+}
+
 /// One end of the bracket: what held the seat's pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Sight {
@@ -164,16 +207,16 @@ struct Sight {
 }
 
 impl Sight {
-    fn of(server: &ServerId, claim: &Claim, tool: ToolKind) -> Result<Self, Unproven> {
-        let identity = crate::transport::observe_server_identity(server)
-            .ok_or("its tmux server does not answer")?;
-        let panes = crate::transport::observe_watch_panes(server, &claim.session)
+    fn of(live: &impl Live, claim: &Claim, tool: ToolKind) -> Result<Self, Unproven> {
+        let identity = live.server().ok_or("its tmux server does not answer")?;
+        let panes = live
+            .panes(&claim.session)
             .ok_or("its session's panes cannot be read")?;
         let (pane, pid) = holder(&panes, claim)?;
-        if crate::transport::observe_pane_dead(server, &pane.pane_id) != Some(false) {
+        if live.dead(&pane.pane_id) != Some(false) {
             return Err("its pane is not proven alive");
         }
-        let table = crate::procs::snapshot();
+        let table = live.table();
         if !runs(tool, &pane.current_command, pid, table.as_deref()) {
             return Err("its pane is not proven to run its recorded harness");
         }
@@ -226,14 +269,25 @@ fn lab(tool: ToolKind, model: &str) -> Option<&'static str> {
 /// Prove what `seat` runs now, or say why nothing is proven.
 pub(super) fn prove(record: &Record, seat: &str) -> Result<Proven, Unproven> {
     let claim = Claim::of(&record.bytes, seat)?;
+    let host = Host {
+        server: ServerId::Selected(claim.server.clone()),
+        dir: &record.dir,
+    };
+    bracket(&host, &claim)
+}
+
+/// Read both ends around one capture of the pane that holds `claim`.
+fn bracket(live: &impl Live, claim: &Claim) -> Result<Proven, Unproven> {
     let tool = claim.tool()?;
-    let server = ServerId::Selected(claim.server.clone());
-    let before = Sight::of(&server, &claim, tool)?;
-    let capture = crate::transport::capture_pane(&server, &before.pane)
+    let before = Sight::of(live, claim, tool)?;
+    let capture = live
+        .capture(&before.pane)
         .ok_or("its pane cannot be captured")?;
-    let after = Sight::of(&server, &claim, tool)?;
-    let now = Record::again(&record.dir).ok_or("its session record cannot be read again")?;
-    if before != after || Claim::of(&now, seat).as_ref() != Ok(&claim) {
+    let after = Sight::of(live, claim, tool)?;
+    let now = live
+        .record()
+        .ok_or("its session record cannot be read again")?;
+    if before != after || Claim::of(&now, &claim.name).as_ref() != Ok(claim) {
         return Err("its pane or its session record changed while it was read");
     }
     let model = crate::harness_state::observed_identity(&capture, tool)
@@ -241,7 +295,7 @@ pub(super) fn prove(record: &Record, seat: &str) -> Result<Proven, Unproven> {
         .ok_or("its pane shows no model ae knows")?;
     let lab = lab(tool, &model).ok_or("no lab is known for the model its pane shows")?;
     Ok(Proven {
-        seat: seat.to_owned(),
+        seat: claim.name.clone(),
         model,
         lab,
     })
@@ -249,15 +303,19 @@ pub(super) fn prove(record: &Record, seat: &str) -> Result<Proven, Unproven> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::path::PathBuf;
 
     use super::super::Shown;
-    use super::{Claim, Proven, Record, holder, lab, line, runs};
+    use super::{Claim, Live, Proven, Record, Unproven, bracket, holder, lab, line, runs};
     use crate::meta::Selector;
     use crate::procs::Proc;
     use crate::profile::{Fact, Source};
-    use crate::tmux::WatchPane;
+    use crate::tmux::{ServerIdentity, WatchPane};
     use crate::tool::ToolKind;
+
+    const FRAME: &str =
+        include_str!("../../../tests/fixtures/harness-state/claude-opus55-1m-2.1.280.txt");
 
     const META: &str = "schema=2\nsession=s\nsession_id=11111111-1111-4111-8111-111111111111\n\
                         tmux_server_kind=socket\ntmux_server=/x/sock\nseat.main=lead\n\
@@ -351,6 +409,42 @@ mod tests {
     }
 
     #[test]
+    fn a_name_on_two_seat_rows_is_refused_in_every_row_order() {
+        let (first, second, main) = (
+            "seat.worker.0=maker\n",
+            "seat.worker.0=other\n",
+            "seat.main=maker\n",
+        );
+        for rows in [
+            [first, second, main],
+            [second, first, main],
+            [first, main, second],
+            [second, main, first],
+            [main, first, second],
+            [main, second, first],
+        ] {
+            let meta = META
+                .replace("seat.main=lead\n", "")
+                .replace("seat.worker.0=maker\n", &rows.concat())
+                + "profile.main=p\nagent_bin.main=codex\nlaunch_id.main=l2\n";
+            let record = Record {
+                dir: PathBuf::new(),
+                bytes: meta.clone().into_bytes(),
+            };
+            assert_eq!(
+                record.names("s", "maker"),
+                Err("session 's' does not name seat 'maker' exactly once".to_owned()),
+                "{rows:?}"
+            );
+            assert_eq!(
+                Claim::of(meta.as_bytes(), "maker"),
+                Err("the seats of its session record are in doubt"),
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
     fn only_a_harness_with_a_measured_model_name_can_be_a_producer() {
         for (binary, tool) in [
             ("codex", Some(ToolKind::Codex)),
@@ -424,7 +518,12 @@ mod tests {
             (d, "claude", claude, true),
             (d, "2.1.280", claude, true),
             (d, "2.1.280", &claude[..1], false),
+            (d, "2.1", claude, true),
             (d, "fish", claude, false),
+            (d, "ksh", claude, false),
+            (d, "tcsh", claude, false),
+            (d, "vim", claude, false),
+            (d, "2", claude, false),
             (d, "codex", claude, false),
             (d, "2.1.280", both, false),
         ] {
@@ -432,6 +531,119 @@ mod tests {
             assert_eq!(runs(tool, word, 9, Some(&rows)), stands, "{word} {rows:?}");
         }
         assert!(!runs(c, "codex", 9, None));
+    }
+
+    /// A live Claude seat with a retained frame. Every read is recorded, and from the read after
+    /// `replaced` on another tmux server answers.
+    struct Fake {
+        foreground: &'static str,
+        replaced: usize,
+        reads: RefCell<Vec<&'static str>>,
+    }
+
+    impl Fake {
+        fn new(foreground: &'static str, replaced: usize) -> Self {
+            Self {
+                foreground,
+                replaced,
+                reads: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn meta() -> String {
+            META.replace("=codex\n", "=claude\n")
+        }
+
+        fn note(&self, read: &'static str) -> usize {
+            let mut reads = self.reads.borrow_mut();
+            reads.push(read);
+            reads.len()
+        }
+
+        fn proof(&self) -> Result<Proven, Unproven> {
+            let claim = Claim::of(Self::meta().as_bytes(), "maker").expect("a whole record");
+            bracket(self, &claim)
+        }
+    }
+
+    impl Live for Fake {
+        fn server(&self) -> Option<ServerIdentity> {
+            let pid = if self.note("server") > self.replaced {
+                "202"
+            } else {
+                "201"
+            };
+            Some(ServerIdentity {
+                pid: pid.to_owned(),
+                start: "1700000000".to_owned(),
+            })
+        }
+
+        fn panes(&self, session: &str) -> Option<Vec<WatchPane>> {
+            self.note("panes");
+            assert_eq!(session, "s");
+            Some(vec![WatchPane {
+                current_command: self.foreground.to_owned(),
+                ..pane("worker.0", "maker", Some(9))
+            }])
+        }
+
+        fn dead(&self, pane: &str) -> Option<bool> {
+            self.note("dead");
+            assert_eq!(pane, "%1");
+            Some(false)
+        }
+
+        fn table(&self) -> Option<Vec<Proc>> {
+            self.note("table");
+            Some(table(&[(9, 1, "sh"), (10, 9, "/x/bin/claude")]))
+        }
+
+        fn capture(&self, pane: &str) -> Option<String> {
+            self.note("capture");
+            assert_eq!(pane, "%1");
+            Some(FRAME.to_owned())
+        }
+
+        fn record(&self) -> Option<Vec<u8>> {
+            self.note("record");
+            Some(Self::meta().into_bytes())
+        }
+    }
+
+    #[test]
+    fn the_far_end_reads_the_near_end_backwards_and_the_record_last() {
+        let fake = Fake::new("2.1.280", usize::MAX);
+        assert_eq!(fake.proof().expect("a whole bracket").lab, "Anthropic");
+        assert_eq!(
+            *fake.reads.borrow(),
+            [
+                "server", "panes", "dead", "table", "capture", "table", "dead", "panes", "server",
+                "record",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_server_replaced_before_the_last_live_read_proves_nothing() {
+        for after in 1..=8 {
+            assert_eq!(
+                Fake::new("claude", after).proof(),
+                Err("its pane or its session record changed while it was read"),
+                "after read {after}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unfamiliar_foreground_over_a_running_claude_and_its_frame_proves_nothing() {
+        for word in ["ksh", "tcsh", "csh", "vim", "node", "2", ""] {
+            assert_eq!(
+                Fake::new(word, usize::MAX).proof(),
+                Err("its pane is not proven to run its recorded harness"),
+                "{word}"
+            );
+        }
     }
 
     #[test]
