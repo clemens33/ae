@@ -3,9 +3,10 @@
 //!
 //! An attempt is RESERVED before its GET: the record with `reserved` is written, synced, renamed
 //! into place and its directory synced, or no request is made. A worker that dies leaves the
-//! reservation, which counts as a spent attempt for every later process. A GET starts at most
-//! [`SEND_WINDOW`] after its reservation or not at all, and the ledger holds the LATEST second its
-//! GET can have started, so it bounds requests and not only reservations. A failed attempt
+//! reservation, which counts as a spent attempt for every later process. A GET is handed to the
+//! client at most [`SEND_LIMIT`] after its reservation or not at all, so it starts within
+//! [`SEND_WINDOW`], and the ledger holds the LATEST second its GET can have started, rounded up: it
+//! bounds requests and not only reservations. A failed attempt
 //! rewrites the attempt's fields alone, so the last good result stays.
 //!
 //! THE RECORD IS HOSTILE: decoding is strict, every cell passes the adapter's own rules again,
@@ -17,8 +18,10 @@
 //!
 //! Residual, the one [`crate::store`] names: proving the directory and using a path under it are
 //! two steps, inside a 0700 directory of the same user. A staged file that a killed writer left
-//! stops only a later writer of the same pid. A process stopped between the last look at the clock
-//! and the request's first byte, and then killed, starts its GET later than the ledger says.
+//! stops only a later writer of the same pid. The client's timeouts bound each read of a TLS
+//! handshake, so a process stopped, or a server that feeds its handshake in crumbs, between the
+//! last look at the clock and the request's first byte starts a GET later than [`SEND_WINDOW`].
+//! The ledger then says too little only when that process also dies in its GET.
 
 use std::fs::File;
 use std::io;
@@ -49,8 +52,12 @@ const TTL: i64 = DAY;
 const RETRY: i64 = 6 * HOUR;
 /// The longest a 429 is believed.
 const THROTTLE_MAX: i64 = 48 * HOUR;
-/// The longest a GET starts after its reservation: it is not sent later.
+/// The longest a GET starts after its reservation.
 const SEND_WINDOW: i64 = 60;
+/// The longest after its reservation a GET is handed to the client, which holds it at most its
+/// whole-call ceiling before it ends.
+const SEND_LIMIT: Duration =
+    Duration::from_secs(SEND_WINDOW.unsigned_abs()).saturating_sub(fetch::TIMEOUT_GLOBAL);
 /// Attempts in any half-open 24 h window.
 const ATTEMPTS_MAX: usize = 4;
 /// A result older than this is marked stale.
@@ -139,7 +146,8 @@ pub struct Record {
     /// What a 429 asked for.
     not_before: Option<i64>,
     /// The attempts of the last 24 h, oldest first, the latest included: for each the latest
-    /// second its GET can have started, its end or the end of its [`SEND_WINDOW`].
+    /// second its GET can have started, rounded up: its end, or while reserved the end of its
+    /// [`SEND_WINDOW`].
     attempts: Vec<i64>,
     good: Option<Good>,
 }
@@ -158,15 +166,13 @@ impl Record {
         self.good.as_ref().filter(|good| good.url == endpoint)
     }
 
-    /// The latest second this attempt's GET can have started.
-    fn sent_by(&self) -> i64 {
-        self.completed_at
-            .unwrap_or_else(|| self.attempt_at.saturating_add(SEND_WINDOW))
-    }
-
     /// The first second another attempt may be reserved.
     pub(super) fn next_due(&self) -> i64 {
-        let ended = self.completed_at.unwrap_or(self.attempt_at);
+        let last = self.attempts.last().copied().unwrap_or(self.attempt_at);
+        let ended = match self.completed_at {
+            Some(_) => last,
+            None => last.saturating_sub(SEND_WINDOW),
+        };
         let wait = if self.outcome.landed() { TTL } else { RETRY };
         let mut due = ended.saturating_add(wait);
         if let Some(not_before) = self.not_before {
@@ -357,20 +363,24 @@ fn decode(root: &Value) -> Option<Record> {
 impl Record {
     /// Whether the fields state one history: what [`refresh_with`] writes and nothing else.
     fn coherent(&self) -> bool {
+        let last = self.attempts.last().copied().unwrap_or_default();
+        let sent = self
+            .completed_at
+            .unwrap_or_else(|| self.attempt_at.saturating_add(SEND_WINDOW));
         let ledger = self.attempts.len() <= ATTEMPTS_MAX
-            && self.attempts.last() == Some(&self.sent_by())
+            // The other times drop a fraction of a second; the ledger rounds it up.
+            && (0..=1).contains(&last.saturating_sub(sent))
             && self.attempts.windows(2).all(|pair| pair[0] < pair[1]);
         let ended = match self.completed_at {
             None => self.outcome == Outcome::Reserved,
             Some(at) => self.outcome != Outcome::Reserved && at >= self.attempt_at,
         };
-        let held = match (self.not_before, self.completed_at) {
-            (None, _) => self.outcome != Outcome::Failed(Failure::Throttled),
-            (Some(at), Some(ended)) => {
+        let held = match self.not_before {
+            None => self.outcome != Outcome::Failed(Failure::Throttled),
+            Some(at) => {
                 self.outcome == Outcome::Failed(Failure::Throttled)
-                    && (RETRY..=THROTTLE_MAX).contains(&at.saturating_sub(ended))
+                    && (RETRY..=THROTTLE_MAX).contains(&at.saturating_sub(last))
             }
-            (Some(_), None) => false,
         };
         let fetched = self.good.as_ref().map(|good| good.fetched_at);
         let landed = if self.outcome.landed() {
@@ -566,7 +576,7 @@ pub(super) enum Refresh {
     Busy,
     /// Not before this second.
     NotDue(i64),
-    /// The reservation outlived its [`SEND_WINDOW`]: no GET, a spent attempt, and the next one
+    /// The reservation outlived its [`SEND_LIMIT`]: no GET, a spent attempt, and the next one
     /// not before this second.
     Late(i64),
     /// One GET was made.
@@ -584,10 +594,20 @@ pub(super) enum Refresh {
 
 /// The time a refresh reads.
 pub(super) struct Clock<'a> {
-    /// Whole seconds of the wall clock.
-    pub(super) wall: &'a dyn Fn() -> i64,
+    /// The wall clock, since the epoch.
+    pub(super) wall: &'a dyn Fn() -> Duration,
     /// A clock that never goes back, from any origin.
     pub(super) steady: &'a dyn Fn() -> Duration,
+}
+
+/// The second `at` is in.
+fn second(at: Duration) -> i64 {
+    i64::try_from(at.as_secs()).unwrap_or(i64::MAX)
+}
+
+/// The first whole second not before `at`.
+fn second_after(at: Duration) -> i64 {
+    second(at).saturating_add(i64::from(at.subsec_nanos() > 0))
 }
 
 /// Refresh the record under `root` from `endpoint` when due.
@@ -607,7 +627,7 @@ pub(super) fn refresh_with(
     if let Err(why) = settle_dir(&dir, io) {
         return Refresh::Refused(why);
     }
-    if let Err(stop) = due_record(&dir, (clock.wall)()) {
+    if let Err(stop) = due_record(&dir, second((clock.wall)())) {
         return stop;
     }
     io.at(Step::LooksDue);
@@ -629,12 +649,12 @@ pub(super) fn refresh_with(
         return Refresh::Refused("evidence/ takes no new file");
     }
     let began = (clock.steady)();
-    let now = (clock.wall)();
-    let held = match due_record(&dir, now) {
+    let at = (clock.wall)();
+    let held = match due_record(&dir, second(at)) {
         Ok(held) => held,
         Err(stop) => return stop,
     };
-    let reserved = reservation(held, now);
+    let reserved = reservation(held, at);
     if let Err(why) = reserve(&dir, &reserved, io) {
         return Refresh::Refused(why);
     }
@@ -644,13 +664,13 @@ pub(super) fn refresh_with(
         .and_then(|good| good.etag.clone());
     // Both clocks: the wall one counts a suspended machine, the steady one survives a set-back.
     let steady = (clock.steady)().saturating_sub(began);
-    let wall = (clock.wall)().saturating_sub(now);
-    if wall > SEND_WINDOW || steady > Duration::from_secs(SEND_WINDOW.unsigned_abs()) {
+    let wall = (clock.wall)().saturating_sub(at);
+    if wall.max(steady) > SEND_LIMIT {
         return Refresh::Late(reserved.next_due());
     }
     let answer = fetch(validator.as_deref());
     io.at(Step::Answered);
-    let ended = (clock.wall)().max(now);
+    let ended = (clock.wall)().max(at);
     let (record, dropped) = settled(reserved, endpoint, validator.as_deref(), answer, ended);
     let kept = publish(&dir, &record.render(), io).is_ok();
     Refresh::Asked {
@@ -687,14 +707,15 @@ fn due_record(dir: &Path, now: i64) -> Result<Option<Record>, Refresh> {
     }
 }
 
-/// `held` with one more attempt, spent at `now`.
-fn reservation(held: Option<Record>, now: i64) -> Record {
+/// `held` with one more attempt, spent at `at`.
+fn reservation(held: Option<Record>, at: Duration) -> Record {
+    let now = second(at);
     let (mut attempts, good) = held.map_or_else(
         || (Vec::new(), None),
         |record| (record.attempts, record.good),
     );
     attempts.retain(|at| now.saturating_sub(*at) < DAY);
-    attempts.push(now.saturating_add(SEND_WINDOW));
+    attempts.push(second_after(at).saturating_add(SEND_WINDOW));
     Record {
         attempt_at: now,
         completed_at: None,
@@ -732,20 +753,22 @@ fn settled(
     endpoint: &str,
     validator: Option<&str>,
     answer: Result<Answer, Refused>,
-    ended: i64,
+    ended: Duration,
 ) -> (Record, [usize; 3]) {
+    let last = second_after(ended);
+    let ended = second(ended);
     reserved.completed_at = Some(ended);
-    if let Some(last) = reserved.attempts.last_mut() {
-        *last = ended;
+    if let Some(sent) = reserved.attempts.last_mut() {
+        *sent = last;
     }
     let mut record = reserved.clone();
     let failed = |failure, retry_after: Option<String>| {
         let mut record = reserved;
         record.outcome = Outcome::Failed(failure);
         if failure == Failure::Throttled {
-            let asked = retry_after.and_then(|text| fetch::delay(&text, ended));
+            let asked = retry_after.and_then(|text| fetch::delay(&text, last));
             let wait = asked.unwrap_or(RETRY).clamp(RETRY, THROTTLE_MAX);
-            record.not_before = Some(ended.saturating_add(wait));
+            record.not_before = Some(last.saturating_add(wait));
         }
         (record, [0; 3])
     };

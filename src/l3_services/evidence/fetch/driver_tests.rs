@@ -232,7 +232,7 @@ fn p2a_one_endpoint_answers_a_200_and_then_a_due_304() {
         ]);
         let refresh = |now: i64| {
             let clock = store::Clock {
-                wall: &|| now,
+                wall: &|| Duration::from_secs(now.unsigned_abs()),
                 steady: &|| Duration::ZERO,
             };
             store::refresh_with(&root, &url, &store::Disk, &clock, |etag| get(&url, etag))
@@ -490,6 +490,38 @@ fn p2a_retry_after_reads_seconds_and_the_three_dates() {
             "{now} {text}"
         );
     }
+}
+
+/// The real client before its first request byte: a TLS peer that never answers the handshake
+/// reads no GET, and the client gives up well inside the whole-call ceiling.
+#[test]
+fn p2a_a_silent_tls_peer_is_given_up_before_any_request_byte() {
+    use std::io::Read as _;
+    let phases = super::TIMEOUT_RESOLVE + super::TIMEOUT_CONNECT + super::TIMEOUT_CONNECT;
+    assert!(phases < super::TIMEOUT_GLOBAL && super::TIMEOUT_GLOBAL == Duration::from_secs(20));
+    let listener = TcpListener::bind("127.0.0.1:0").expect("loopback");
+    let at = listener.local_addr().expect("address");
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .expect("timeout");
+        let mut read = Vec::new();
+        let _ = stream.read_to_end(&mut read);
+        read
+    });
+    let began = std::time::Instant::now();
+    let got = get(&format!("https://{at}/models.json"), None);
+    let took = began.elapsed();
+    drop(TcpStream::connect(at));
+    let read = server.join().expect("server");
+    assert_eq!(
+        got.map_err(|refused| refused.failure),
+        Err(Failure::Timeout)
+    );
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    assert_eq!(read.first(), Some(&0x16), "a TLS handshake record came");
+    assert!(!read.windows(4).any(|bytes| bytes == b"GET "));
 }
 
 #[test]

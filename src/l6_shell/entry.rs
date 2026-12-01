@@ -321,8 +321,8 @@ Usage:
                          puts a matching manual avoid first. Advice only, offline, writes nothing
   ae profiles refresh [models.dev]
                          Ask the sources [workspace] profile_sources names for their
-                         measurements, 24 h after an answer at the earliest, for the
-                         picture to show
+                         measurements, 24 h after a 200 or a valid 304 and 6 h after a
+                         failure at the earliest, for the picture to show
   ae quota [--json]      Show local cached quota windows for configured agent profiles;
                          --json prints the same rows as one JSON document
   ae quota clear <stem> [-y]

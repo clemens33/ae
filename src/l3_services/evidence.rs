@@ -207,7 +207,11 @@ fn refreshed(shape: &crate::shape::Shape, root: &Path) -> String {
     };
     let began = std::time::Instant::now();
     let clock = store::Clock {
-        wall: &|| crate::time::Timestamp::now().epoch(),
+        wall: &|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+        },
         steady: &|| began.elapsed(),
     };
     told(&store::refresh_with(

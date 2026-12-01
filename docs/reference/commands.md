@@ -46,8 +46,8 @@ ae profiles picture [--for ROLE]
                        list price and limits, and your [profile_notes]. Advice only, offline
 ae profiles refresh [models.dev]
                        Ask the sources [workspace] profile_sources names for their
-                       measurements, 24 h after an answer at the earliest, for the
-                       picture to show
+                       measurements, 24 h after a 200 or a valid 304 and 6 h after a
+                       failure at the earliest, for the picture to show
 ae quota [--json]      Show bounded local quota snapshots for every configured account;
                        --json prints the same rows as one JSON document
 ae quota clear STEM [-y]
@@ -1646,13 +1646,14 @@ A profile then shows one line per stored cell, value and conditions as the sourc
   after a 429 as long as it asks for, 48 h at most. There is no force flag.
 - **The bound.** At most four requests start in any 24 h per state root, by the machine's clock. An
   attempt is reserved on disk first, and its request starts within 60 s of that or is not sent
-  (`not sent: …`). A spent attempt counts, also when its process died. A clock set forward, a
-  deleted store, or a process stopped right before it sends and then killed is outside the bound.
+  (`not sent: …`). A spent attempt counts, also when its process died. Outside the bound are a clock
+  set forward, a deleted store, and a process that is stopped or fed a TLS handshake in crumbs right
+  before it sends and then dies.
 - **What is sent.** One `https` GET without a credential, an account or a project fact.
 - **What is kept.** A row needs a name, a number (a plain decimal in quotes counts too) and an
   `https` citation; its date is a day or a month. Up to 5 % malformed rows are dropped, more refuse
-  the whole body. Rows of Artificial
-  Analysis origin are never stored. A failed attempt keeps the last result.
+  the whole body. Rows of Artificial Analysis origin are never stored. A failed attempt keeps the
+  last result.
 - **The numbers** are quoted from the pages they cite. ae neither rescales nor ranks them.
 
 A source or store failure is one line on stdout with exit 0: `not due until …`, `throttled; …`,

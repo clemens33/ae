@@ -23,7 +23,7 @@ use super::super::fetch::{Answer, Failure, Refused};
 use super::super::modelsdev::{CELLS_MAX, Cell};
 use super::{
     CAP, Clock, DAY, DIR, Damage, Disk, HOUR, Held, Io, LOCK, Outcome, RECORD, RESULT_CAP, Record,
-    Refresh, Step, read, refresh_with, sync_dir,
+    Refresh, SEND_LIMIT, Step, read, refresh_with, sync_dir,
 };
 
 const MATCH: &str = include_str!("../../../../tests/it/profsrc_p2a_spec/fixtures/match.json");
@@ -202,6 +202,10 @@ impl Io for Probe {
     }
 }
 
+fn secs(at: i64) -> Duration {
+    Duration::from_secs(at.unsigned_abs())
+}
+
 /// One refresh of `root` at `now`, whose GET takes `takes` seconds, and the validator of every GET.
 fn ask_for(
     root: &Root,
@@ -211,7 +215,18 @@ fn ask_for(
     takes: i64,
     answer: Body,
 ) -> (Refresh, Vec<Option<String>>) {
-    let at = Slot::new(now);
+    asked_at(root, url, io, (secs(now), secs(now + takes)), answer)
+}
+
+/// [`ask_for`] by a clock finer than a second: its time before and after the GET.
+fn asked_at(
+    root: &Root,
+    url: &str,
+    io: &dyn Io,
+    (from, until): (Duration, Duration),
+    answer: Body,
+) -> (Refresh, Vec<Option<String>>) {
+    let at = Slot::new(from);
     let clock = Clock {
         wall: &|| at.get(),
         steady: &|| Duration::ZERO,
@@ -219,7 +234,7 @@ fn ask_for(
     let sent = RefCell::new(Vec::new());
     let done = refresh_with(&root.0, url, io, &clock, |etag| {
         sent.borrow_mut().push(etag.map(str::to_owned));
-        at.set(now + takes);
+        at.set(until);
         answer
     });
     (done, sent.into_inner())
@@ -529,7 +544,7 @@ fn p2a_a_reserved_attempt_is_spent_and_the_old_cells_stay_usable() {
     let root = good("died");
     let old = root.held().good;
     let clock = Clock {
-        wall: &|| T + DAY,
+        wall: &|| secs(T + DAY),
         steady: &|| Duration::ZERO,
     };
     let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -912,25 +927,30 @@ fn p2a_a_reader_sees_the_earlier_or_the_new_whole_record_of_each_publication() {
     );
 }
 
-/// A GET starts at most 60 s after its reservation, by the wall and by the steady clock.
+/// The whole-call ceiling fits between the last hand-over and the end of the window, so a GET
+/// starts at most 60 s after its reservation, by the wall and by the steady clock.
 #[test]
 fn p2a_a_delayed_reservation_is_spent_and_not_sent() {
     for (tag, wall, steady, sends) in [
         ("prompt", 0, 0, true),
-        ("wall-at", 60, 0, true),
-        ("wall-late", 61, 0, false),
-        ("steady-at", 0, 60_000, true),
-        ("steady-late", 0, 60_001, false),
-        ("set-back", -3600, 60_001, false),
-        ("set-back-prompt", -3600, 1, true),
+        ("wall-at", 40_000, 0, true),
+        ("wall-late", 40_001, 0, false),
+        ("steady-at", 0, 40_000, true),
+        ("steady-late", 0, 40_001, false),
+        ("set-back", -3_600_000, 40_001, false),
+        ("set-back-prompt", -3_600_000, 1, true),
     ] {
+        assert_eq!(SEND_LIMIT, Duration::from_secs(40));
         let root = good(tag);
         let old = root.held().good;
         let late = std::rc::Rc::new(Slot::new(false));
         let slow = std::rc::Rc::clone(&late);
         let io = Probe::hooked(Step::Reserved, move || slow.set(true));
         let clock = Clock {
-            wall: &|| T + DAY + if late.get() { wall } else { 0 },
+            wall: &|| {
+                let millis = (T + DAY) * 1000 + if late.get() { wall } else { 0 };
+                Duration::from_millis(millis.unsigned_abs())
+            },
             steady: &|| Duration::from_millis(7000 + if late.get() { steady } else { 0 }),
         };
         let gets = Slot::new(0);
@@ -942,7 +962,7 @@ fn p2a_a_delayed_reservation_is_spent_and_not_sent() {
         if sends {
             assert!(matches!(done, Refresh::Asked { .. }), "{tag}: {done:?}");
             assert_eq!(gets.get(), 1, "{tag}");
-            assert_eq!(held.attempts, [T + DAY + wall.max(0)], "{tag}");
+            assert_eq!(held.attempts, [T + DAY + wall.max(0) / 1000], "{tag}");
         } else {
             assert_eq!(done, Refresh::Late(T + DAY + 6 * HOUR), "{tag}");
             assert_eq!((gets.get(), held.outcome), (0, Outcome::Reserved), "{tag}");
@@ -964,11 +984,11 @@ fn p2a_a_late_get_of_a_dead_worker_counts_from_the_latest_second_it_can_have_sta
     let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let reads = Slot::new(0);
         let clock = Clock {
-            // The unlocked look, the reservation, then the send check 60 s later.
+            // The unlocked look, the reservation, then the send check 40 s later.
             wall: &|| {
                 reads.set(reads.get() + 1);
-                at.set(if reads.get() > 2 { T + 60 } else { T });
-                at.get()
+                at.set(if reads.get() > 2 { T + 40 } else { T });
+                secs(at.get())
             },
             steady: &|| Duration::ZERO,
         };
@@ -978,7 +998,7 @@ fn p2a_a_late_get_of_a_dead_worker_counts_from_the_latest_second_it_can_have_sta
         })
     }));
     assert!(died.is_err());
-    assert_eq!((first.get(), root.held().attempts), (T + 60, vec![T + 60]));
+    assert_eq!((first.get(), root.held().attempts), (T + 40, vec![T + 60]));
     for step in 1..4 {
         let _ = asked(&root, T + step * 6 * HOUR, failed(Failure::Status(500)));
     }
@@ -988,6 +1008,79 @@ fn p2a_a_late_get_of_a_dead_worker_counts_from_the_latest_second_it_can_have_sta
         assert_eq!((done, sent), (Refresh::NotDue(T + DAY + 60), false));
     }
     first_due(&root, T + DAY + 60);
+}
+
+/// Every time of the ledger is rounded up, so no GET ages out a fraction of a second early; a
+/// whole second stays itself.
+#[test]
+fn p2a_a_fraction_of_a_second_is_rounded_up_in_the_ledger_and_every_wait() {
+    let ms = |at: i64, millis: u64| secs(at) + Duration::from_millis(millis);
+    let nano = Duration::from_nanos(1);
+    let at_end = |end: Duration, answer: Body| {
+        let root = Root::new("fraction");
+        let (done, sent) = asked_at(&root, URL, &Disk, (ms(T, 0), end), answer);
+        assert!(matches!(done, Refresh::Asked { kept: true, .. }) && sent.len() == 1);
+        root
+    };
+    for (end, up) in [
+        (ms(T, 0), T),
+        (ms(T, 0) + nano, T + 1),
+        (ms(T, 700), T + 1),
+        (ms(T + 1, 0), T + 1),
+    ] {
+        let landed = at_end(end, ok(MATCH, None));
+        let held = landed.held();
+        assert_eq!(held.attempts, [up]);
+        assert_eq!(held.good.expect("result").fetched_at, second_of(end));
+        first_due(&landed, up + DAY);
+        first_due(&at_end(end, failed(Failure::Timeout)), up + 6 * HOUR);
+        first_due(&at_end(end, throttled(Some("28800"))), up + 8 * HOUR);
+        let dated = throttled(Some("Tue, 20 Oct 2026 08:00:00 GMT"));
+        first_due(&at_end(end, dated), T + 8 * HOUR);
+    }
+    // The reserved attempt too, and the clock that asks: it is read down.
+    let root = Root::new("fraction-reserved");
+    let io = Probe::default();
+    io.only_first_rename.set(true);
+    let _ = asked_at(
+        &root,
+        URL,
+        &io,
+        (ms(T, 1), ms(T, 1)),
+        failed(Failure::Timeout),
+    );
+    assert_eq!(root.held().attempts, [T + 61]);
+    let due = T + 1 + 6 * HOUR;
+    let early = (ms(due - 1, 999), ms(due - 1, 999));
+    let (done, sent) = asked_at(&root, URL, &Disk, early, ok(MATCH, None));
+    assert_eq!((done, sent), (Refresh::NotDue(due), Vec::new()));
+    first_due(&root, due);
+}
+
+/// Four GETs whose first one started inside a second: the fifth waits for that second's end.
+#[test]
+fn p2a_the_budget_holds_at_the_exact_day_in_both_directions() {
+    for (millis, due) in [(0, T + DAY), (700, T + DAY + 1)] {
+        let root = Root::new("exact-day");
+        let first = secs(T) + Duration::from_millis(millis);
+        let _ = asked_at(&root, URL, &Disk, (first, first), failed(Failure::Timeout));
+        // Each later one as early as it may, so the fifth is bound by the ledger alone.
+        for _ in 0..3 {
+            let _ = asked(&root, root.held().next_due(), failed(Failure::Timeout));
+        }
+        let mut held = root.held();
+        assert_eq!(held.attempts.len(), 4);
+        let last = due - DAY + 17 * HOUR;
+        (held.attempt_at, held.completed_at) = (last, Some(last));
+        held.attempts[3] = last;
+        fs::write(root.record(), held.render()).expect("a fourth whose own wait is over");
+        assert_eq!(root.held(), held);
+        first_due(&root, due);
+    }
+}
+
+fn second_of(at: Duration) -> i64 {
+    i64::try_from(at.as_secs()).expect("seconds")
 }
 
 /// A record or a lock node swapped in after it was classified is not followed and not read.

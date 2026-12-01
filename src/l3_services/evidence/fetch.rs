@@ -12,12 +12,14 @@ use crate::time::Timestamp;
 /// The production endpoint.
 const MODELS_URL: &str = "https://models.dev/models.json";
 
-/// TCP+TLS handshake bound.
+/// Name lookup bound.
+const TIMEOUT_RESOLVE: Duration = Duration::from_secs(5);
+/// TCP connect bound, and the bound of the TLS handshake that the first write starts.
 const TIMEOUT_CONNECT: Duration = Duration::from_secs(5);
 /// Response-head bound after the request is sent.
 const TIMEOUT_RECV_RESPONSE: Duration = Duration::from_secs(15);
-/// Whole-call ceiling.
-const TIMEOUT_GLOBAL: Duration = Duration::from_secs(20);
+/// Whole-call ceiling. The phases before the request's first byte fit in it with room to spare.
+pub(super) const TIMEOUT_GLOBAL: Duration = Duration::from_secs(20);
 
 /// The longest entity tag kept, and the longest `Retry-After` read, in bytes.
 const HEADER_MAX: usize = 256;
@@ -137,6 +139,7 @@ fn agent(https_only: bool) -> ureq::Agent {
         .max_redirects(0)
         // A 4xx/5xx comes back as a response, so a 429 keeps its `Retry-After`.
         .http_status_as_error(false)
+        .timeout_resolve(Some(TIMEOUT_RESOLVE))
         .timeout_connect(Some(TIMEOUT_CONNECT))
         .timeout_recv_response(Some(TIMEOUT_RECV_RESPONSE))
         .timeout_global(Some(TIMEOUT_GLOBAL))
