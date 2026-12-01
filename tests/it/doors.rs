@@ -312,6 +312,44 @@ fn the_web_claim_store_has_exactly_its_two_doors() {
     }
 }
 
+/// Keep auth storage behind one private-directory owner. This is a source pin;
+/// the restart and corruption cases exercise the boundary through the binary.
+#[test]
+fn the_web_auth_store_has_one_private_directory_caller_and_no_raw_reads() {
+    const STORE: &str = "src/l2_model/store/private.rs";
+    const ENTRY: &str = "src/l5_ui/web.rs";
+    const WEB: &str = "src/l5_ui/web/sessions.rs";
+
+    let holders: Vec<_> = product_halves()
+        .into_iter()
+        .filter_map(|(path, code)| {
+            let calls = code.matches("PrivateDir::open(").count();
+            (calls != 0).then_some((path, calls))
+        })
+        .collect();
+    assert_eq!(
+        holders,
+        [(ENTRY.to_owned(), 1)],
+        "the web command enters the private-directory owner once"
+    );
+    for path in [STORE, WEB] {
+        let source = tree_text(path);
+        for method in [
+            "File::open(",
+            "std::fs::read(",
+            "read_dir(",
+            "read_to_string(",
+            "symlink_metadata(",
+            "a door:",
+        ] {
+            assert!(
+                !source.contains(method),
+                "{path} adds a raw read or a new door: {method}"
+            );
+        }
+    }
+}
+
 /// `transport::run_sysctl` is the FIXED-PROGRAM boot-time leg of the one
 /// process door — and it takes no arguments at all, because there is exactly
 /// one question ae asks `sysctl`.

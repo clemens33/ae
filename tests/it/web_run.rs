@@ -11,13 +11,13 @@ use std::time::{Duration, Instant};
 
 use crate::cli;
 
-const WAIT: Duration = Duration::from_secs(10);
+pub(crate) const WAIT: Duration = Duration::from_secs(10);
 
 #[allow(
     clippy::disallowed_methods,
     reason = "the fixture picks a free loopback port for the child and lets it go"
 )]
-fn free_port() -> u16 {
+pub(crate) fn free_port() -> u16 {
     TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .and_then(|listener| listener.local_addr())
         .map_or_else(
@@ -127,7 +127,7 @@ fn an_unknown_word_answers_the_usage_line_and_exit_2() {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        "ae web: unexpected --bogus\nusage: ae web [--port N]   (N in 1..=65535; default 7480)\n"
+        "ae web: unexpected --bogus\nusage: ae web [--port N] [--sign-out]   (N in 1..=65535; default 7480)\n"
     );
     assert!(output.stdout.is_empty(), "{output:?}");
 }
@@ -163,14 +163,14 @@ fn a_lock_that_cannot_be_taken_names_the_lock_not_another_listener() {
 }
 
 /// The version the follow test repoints the command link to.
-const NEXT: &str = "2099.1.1";
+pub(crate) const NEXT: &str = "2099.1.1";
 /// How long the follow test waits for the told failure after the repoint: the
 /// watcher looks every 5 s, so a passing run spends one look of it.
-const FOLLOW_DEADLINE: Duration = Duration::from_secs(20);
+pub(crate) const FOLLOW_DEADLINE: Duration = Duration::from_secs(20);
 
 /// A version directory under `versions` with its installer and manifest, the
 /// `app_upgrade_spec` `InstalledRig` recipe: the path its core goes to.
-fn version_dir(versions: &Path, version: &str) -> PathBuf {
+pub(crate) fn version_dir(versions: &Path, version: &str) -> PathBuf {
     let dir = versions.join(version);
     std::fs::create_dir_all(&dir)
         .unwrap_or_else(|error| panic!("version directory {version}: {error}"));
@@ -186,7 +186,7 @@ fn version_dir(versions: &Path, version: &str) -> PathBuf {
 }
 
 /// Point the command link `link` at `core`.
-fn relink(link: &Path, core: &Path) {
+pub(crate) fn relink(link: &Path, core: &Path) {
     drop(std::fs::remove_file(link));
     std::os::unix::fs::symlink(core, link)
         .unwrap_or_else(|error| panic!("link {}: {error}", core.display()));
@@ -257,7 +257,7 @@ fn an_installed_listener_tells_a_core_it_cannot_follow_and_keeps_serving() {
 }
 
 /// Every line `stream` prints, handed over by a reader thread.
-fn lines(stream: Option<impl std::io::Read + Send + 'static>) -> mpsc::Receiver<String> {
+pub(crate) fn lines(stream: Option<impl std::io::Read + Send + 'static>) -> mpsc::Receiver<String> {
     let stream = stream.unwrap_or_else(|| panic!("a piped stream"));
     let (lines, seen) = mpsc::channel();
     std::thread::spawn(move || {
@@ -291,3 +291,6 @@ fn state(port: u16) -> String {
         .unwrap_or_else(|error| panic!("the whole answer: {error}"));
     reply
 }
+
+#[path = "web_sessions_spec.rs"]
+pub(crate) mod web_sessions_spec;
