@@ -238,6 +238,55 @@ fn a_sweeps_own_naming_line_is_the_episodes_one_line() {
     assert_eq!(seat.lines().len(), 1, "never a second one");
 }
 
+/// One failed process read leaves the start out of the sweep's `ref`, at the
+/// naming or later: the line it wrote is still the episode's one line.
+#[test]
+fn a_start_read_on_one_cycle_only_tells_no_second_line() {
+    for (at_naming, later) in [(None, Some("start")), (Some("start"), None)] {
+        let mut seat = HeldSeat::new("held-start", true);
+        seat.seen.start = at_naming.map(str::to_owned);
+        seat.name_it();
+        assert_eq!(seat.lines().len(), 1, "the sweep tells at the naming");
+        let due = Observation {
+            sweep: seat.seen.sweep,
+            start: later.map(str::to_owned),
+            ..seat.aged(400)
+        };
+        seat.tell(&due, &read_events(&seat.scratch.0));
+        assert_eq!(seat.lines().len(), 1, "{at_naming:?} to {later:?}");
+    }
+}
+
+/// A live rename keeps the session id: a start recorded under the old name ends
+/// the episode, read through the meta as a cycle does.
+#[test]
+fn a_start_recorded_before_a_rename_ends_the_held_episode() {
+    let id = "11111111-1111-4111-8111-111111111111";
+    for (recorded, owed) in [(id, 0), ("22222222-2222-4222-8222-222222222222", 1)] {
+        let seat = HeldSeat::new("held-rename", false);
+        std::fs::write(seat.scratch.0.join("meta"), format!("session_id={id}\n"))
+            .expect("the meta is written");
+        seat.name_it();
+        let line = crate::effort::line(
+            crate::time::Timestamp::now(),
+            &crate::effort::DiscardSeat {
+                session: "before",
+                session_id: recorded,
+                slot: "main",
+                agent: "lead",
+            },
+            "conversation-resumed",
+            "bad",
+            "started",
+        );
+        crate::store::open(&seat.scratch.0)
+            .append_event(&format!("{line}\n"))
+            .expect("the start is recorded");
+        seat.tell(&seat.aged(400), &read_events(&seat.scratch.0));
+        assert_eq!(seat.lines().len(), owed, "recorded under {recorded}");
+    }
+}
+
 #[test]
 fn no_line_is_written_for_a_dead_seat_an_unread_pane_or_another_prompt() {
     let seat = HeldSeat::new("held-guards", false);
