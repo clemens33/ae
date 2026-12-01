@@ -166,6 +166,40 @@ fn readable(rig: &Rig, mode: u32) {
     .expect("the private journal's mode");
 }
 
+/// The real leg of the attempt keyed `key`, behind the rig's read gate.
+fn leg(rig: &Rig, key: Timestamp) -> super::cli::Runner {
+    let mut leg = super::cli::ae();
+    leg.env("HOME", &rig.scratch)
+        .env("AE_HOME", &rig.scratch)
+        .env("CONFIG_FILE", rig.scratch.join("config"))
+        .env("TMUX", format!("{},0,0", rig.sock.display()))
+        .env("TMUX_PANE", &rig.main_pane)
+        .env("AE_TEST_APP_READ_GATE", rig.scratch.join("read-gate"))
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .env_remove("AE_SENDER_OVERRIDE")
+        .arg("_auto-reseat")
+        .arg(&rig.dir)
+        .args([SLOT, &key.to_string()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    leg
+}
+
+/// The source and destination pair every leg of this rig moves between.
+fn paired(rig: &Rig, used: [u8; 2]) {
+    let config = rig.scratch.join("config");
+    let body = read(&config);
+    fs::write(
+        &config,
+        format!("{body}auto_reseat = all\nauto_reseat_grace_secs = 0\nauto_reseat_at = 95\n[auto_reseat]\nfake-claude-a = fake-claude-b\n"),
+    )
+    .expect("private source and destination pair");
+    for (home, used) in ["home-a", "home-b"].into_iter().zip(used) {
+        sample_quota(rig, home, used);
+    }
+}
+
 /// One real leg, held at its gate between its early read and the lifecycle
 /// lock.
 #[allow(
@@ -174,16 +208,7 @@ fn readable(rig: &Rig, mode: u32) {
 )]
 fn leg_in_the_gap(tag: &str, kind: &str, running: bool, gap: Gap) {
     let rig = Rig::new(tag);
-    let config = rig.scratch.join("config");
-    let body = read(&config);
-    fs::write(
-        &config,
-        format!("{body}auto_reseat = all\nauto_reseat_grace_secs = 0\nauto_reseat_at = 95\n[auto_reseat]\nfake-claude-a = fake-claude-b\n"),
-    )
-    .expect("private source and destination pair");
-    for (home, used) in [("home-a", 20), ("home-b", 10)] {
-        sample_quota(&rig, home, used);
-    }
+    paired(&rig, [20, 10]);
     let pane = rig.new_pane_running(SLOT, SEAT, &shell(&rig));
     rig.seat_rows(SLOT, SEAT, "claude-a", "claude");
     if running {
@@ -196,21 +221,7 @@ fn leg_in_the_gap(tag: &str, kind: &str, running: bool, gap: Gap) {
     let gate = rig.scratch.join("read-gate");
     fs::create_dir_all(&gate).expect("private barrier");
     fs::write(gate.join("@auto-reseat-pair"), "").expect("arm the read gate");
-    let mut leg = super::cli::ae();
-    leg.env("HOME", &rig.scratch)
-        .env("AE_HOME", &rig.scratch)
-        .env("CONFIG_FILE", &config)
-        .env("TMUX", format!("{},0,0", rig.sock.display()))
-        .env("TMUX_PANE", &rig.main_pane)
-        .env("AE_TEST_APP_READ_GATE", &gate)
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("CODEX_HOME")
-        .env_remove("AE_SENDER_OVERRIDE")
-        .arg("_auto-reseat")
-        .arg(&rig.dir)
-        .args([SLOT, &key.to_string()])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let mut leg = leg(&rig, key);
     let mut child = leg.spawn().expect("real leg child");
     let trace = gate.join("trace");
     until("the leg at its gate", || {
@@ -300,6 +311,52 @@ fn an_onset_before_the_lifecycle_lock_stops_the_move_that_was_already_chosen() {
 fn an_onset_stops_a_move_that_has_no_tool_to_stop() {
     leg_in_the_gap("lrnone", "limit", false, Gap::Onset);
     leg_in_the_gap("lrnocl", "limit", false, Gap::Quiet);
+}
+
+#[test]
+fn a_standing_login_names_the_hold_of_a_return_whose_origin_is_gone() {
+    for (tag, login) in [("lrgone", false), ("lrgonel", true)] {
+        let rig = Rig::new(tag);
+        paired(&rig, [20, 99]);
+        rig.new_pane_running(SLOT, SEAT, &shell(&rig));
+        rig.seat_rows(SLOT, SEAT, "claude-a", "claude");
+        let key = attempt(&rig, "return");
+        if login {
+            let now = Timestamp::now().epoch();
+            append(&rig, now, SUSPECTED, "login:gone", "provisional");
+        }
+        let out = leg(&rig, key).output().expect("the leg ends");
+        let said = format!(
+            "login={login}: {}\n{}",
+            String::from_utf8_lossy(&out.stderr),
+            rig.events()
+        );
+        let held = of(&rig, HELD_ACTION);
+        assert_eq!(held.len(), 1, "{said}");
+        let class = if login {
+            "login-suspected: held: "
+        } else {
+            "other: held: the origin account no longer proves room"
+        };
+        assert!(
+            held[0]
+                .summary
+                .as_deref()
+                .is_some_and(|text| text.starts_with(class)),
+            "{said}"
+        );
+        // The leg tells no hold of its own while a login episode stands.
+        let told = events(&rig)
+            .iter()
+            .filter(|event| event.actor == "watchdog" && event.action == "chat")
+            .count();
+        assert_eq!(told, usize::from(!login), "{said}");
+        assert!(
+            !login || of(&rig, "auto-reseat-notice").is_empty(),
+            "{said}"
+        );
+        assert_eq!(rig.meta_row("profile.spawned.0"), "fake-claude-a", "{said}");
+    }
 }
 
 #[test]
