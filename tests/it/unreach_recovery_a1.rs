@@ -150,6 +150,21 @@ mod unreach_recovery_a1 {
                         .any(|a| a.name == "lead" && a.state != "unreachable")
                 })
             });
+            // Stop retracts `@ae_agents` (`clear_published` on
+            // `Continuation::Stop`). A read after `rig.stop()` is an unset
+            // option, which the old `unwrap_or_default` turned into an empty
+            // vec whose `.all()` was true. Judge the live fact here.
+            let agents = roster(&rig).expect("roster fact still readable after recovery");
+            assert!(
+                agents.iter().any(|a| a.name == "lead"),
+                "roster still names lead"
+            );
+            assert!(
+                agents
+                    .iter()
+                    .all(|a| a.name != "lead" || a.state != "unreachable"),
+                "lead left unreachable"
+            );
             rig.stop();
             let events = rig.events();
             let failure = events
@@ -208,17 +223,6 @@ mod unreach_recovery_a1 {
                 "list clears same failure: {out}"
             );
             assert!(!out.contains("unreachable"), "seat word cleared: {out}");
-            let agents = roster(&rig).expect("roster fact still readable after recovery");
-            assert!(
-                agents.iter().any(|a| a.name == "lead"),
-                "roster still names lead"
-            );
-            assert!(
-                agents
-                    .iter()
-                    .all(|a| a.name != "lead" || a.state != "unreachable"),
-                "lead left unreachable"
-            );
         }
     }
 }
