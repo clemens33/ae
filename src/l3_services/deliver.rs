@@ -433,6 +433,37 @@ impl Failure {
     }
 }
 
+impl crate::tracked::FailedFault for Failure {
+    /// The relay reason this variant names: a variant whose text may have
+    /// reached the input names none, so its outcome is never a refusal.
+    fn fault(&self) -> crate::tracked::Fault {
+        use crate::tracked::{Fault, ReasonClass};
+        let class = match self {
+            Self::Paste { .. }
+            | Self::Unproved { .. }
+            | Self::Unconfirmed { notice: false, .. }
+            | Self::Gone {
+                stage: Stage::Entered,
+                ..
+            } => return Fault::Reached,
+            Self::DeadPane => ReasonClass::TargetStopped,
+            Self::Unproven { .. } => ReasonClass::PaneUnproven,
+            Self::Abandoned { held } => held.class(),
+            Self::Refused { .. } => ReasonClass::PaneBusy,
+            Self::Storage
+            | Self::Lock
+            | Self::NoticeRefused { .. }
+            | Self::NotComposed { .. }
+            | Self::Unconfirmed { notice: true, .. }
+            | Self::Gone {
+                stage: Stage::BeforeInput | Stage::Pasted,
+                ..
+            } => ReasonClass::Delivery,
+        };
+        Fault::Class(class)
+    }
+}
+
 /// Deliver `request` to its pane.
 ///
 /// # Errors
@@ -1220,6 +1251,26 @@ impl DeferHeld {
             | Self::Dictating
             | Self::VoiceUnreadable
             | Self::TurnRunning => false,
+        }
+    }
+
+    /// The relay reason an abandon for this hold names: a prompt only a
+    /// person may answer, or a busy pane.
+    pub(crate) const fn class(self) -> crate::tracked::ReasonClass {
+        use crate::tracked::ReasonClass;
+        match self {
+            Self::HumanPrompt | Self::EscapedPrompt => ReasonClass::HumanPrompt,
+            Self::ComposerOccupied
+            | Self::ComposerUnreadable
+            | Self::Viewed
+            | Self::OccupiedAndViewed
+            | Self::UnreadableAndViewed
+            | Self::CodexServiceWait
+            | Self::EscapedServiceWait
+            | Self::EscapedUnreadable
+            | Self::Dictating
+            | Self::VoiceUnreadable
+            | Self::TurnRunning => ReasonClass::PaneBusy,
         }
     }
 

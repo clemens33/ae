@@ -16,6 +16,8 @@ use super::shell::{Place, ShellArgv, popup_args, popup_client, refused, said};
 use super::target::{self, RoleRoute, Target};
 use super::{Console, holder, submit};
 use crate::inventory::ServerId;
+use crate::relay::Reason;
+use crate::tracked::ReasonClass;
 use crate::{archive, clipboard, doors, lifecycle, meta, theme, time, tmux, tracked, transport};
 
 /// Stamped terminal reads, until the terminal's input ends.
@@ -318,22 +320,34 @@ fn lease_unusable(kind: std::io::ErrorKind) -> String {
 ///
 /// Why the submit may not start now.
 pub(crate) fn send_locks(console: &Console) -> Result<(std::fs::File, std::fs::File), String> {
+    send_locks_classed(console).map_err(|why| why.text)
+}
+
+/// [`send_locks`], its refusal classed by the arm that failed: another holder
+/// of either lock is `held`, a lock ae cannot take for another cause `other`.
+fn send_locks_classed(console: &Console) -> Result<(std::fs::File, std::fs::File), Reason> {
     let store = crate::store::open(&console.dir);
     let busy = |at: String| {
-        format!(
-            "another window is sending to {}{at} — Enter retries",
-            console.name
+        Reason::new(
+            ReasonClass::Held,
+            format!(
+                "another window is sending to {}{at} — Enter retries",
+                console.name
+            ),
         )
     };
     let lease = store.console_writer().map_err(|why| match why.kind() {
         std::io::ErrorKind::WouldBlock => busy(format!(" ({})", holder_place(console))),
-        kind => lease_unusable(kind),
+        kind => Reason::new(ReasonClass::Other, lease_unusable(kind)),
     })?;
     let admission = store
         .console_admission_now()
         .map_err(|why| match why.kind() {
             std::io::ErrorKind::WouldBlock => busy(String::new()),
-            _ => format!("the chat admission lock is not free ({why})"),
+            _ => Reason::new(
+                ReasonClass::Other,
+                format!("the chat admission lock is not free ({why})"),
+            ),
         })?;
     Ok((lease, admission))
 }
@@ -733,6 +747,13 @@ impl Carry {
     /// [`Carry::run`], and what the delivery did to the seat's input: `None`
     /// when it never began.
     pub(crate) fn run_typed(self) -> (String, Option<tracked::Receipt>) {
+        let (said, receipt, _) = self.run_relayed();
+        (said, receipt)
+    }
+
+    /// [`Carry::run_typed`], and a failed delivery's [`tracked::Failed`]: what
+    /// its variant names and exactly what the delivery itself wrote.
+    pub(crate) fn run_relayed(self) -> (String, Option<tracked::Receipt>, Option<tracked::Failed>) {
         let sender = tracked::Sender {
             display: tracked::CONSOLE_SINK.to_owned(),
             slot: String::new(),
@@ -743,9 +764,11 @@ impl Carry {
             .redirect
             .as_ref()
             .map(|_| tracked::Receipt::NotDelivered);
+        let mut failed = None;
         let extra = tracked::Extra {
             relay: self.relay.as_ref(),
             receipt: Some(&mut receipt),
+            failed: Some(&mut failed),
             seat: None,
             role: self.redirect.as_ref().map(RoleRoute::pin),
             origin: None,
@@ -766,7 +789,7 @@ impl Carry {
         if let Err(why) = run {
             said.extend(why.to_string().bytes());
         }
-        (String::from_utf8_lossy(&said).into_owned(), receipt)
+        (String::from_utf8_lossy(&said).into_owned(), receipt, failed)
     }
 }
 
@@ -790,30 +813,24 @@ pub(crate) fn admit_relay(
     console: &Console,
     pair: &[Seat],
     seat: &str,
-    caller: impl FnOnce() -> Result<(), String>,
-) -> Result<RelayAdmitted, String> {
-    let (lease, admission) = send_locks(console)?;
-    let owns = || {
-        caller()?;
-        let bytes = meta::read_bytes(&console.dir).map_err(|_| "the target meta did not answer")?;
-        if archive::canonical_uuid(&lifecycle::meta_value(&bytes, "session_id")) != console.uuid {
-            return Err("the target session was replaced".to_owned());
-        }
-        let name = console.name();
-        let server =
-            tracked::named_server(console.dir(), name, name).map_err(|why| why.message())?;
-        let stamp = transport::observe_session_option(&server, name, theme::SESSION_ID_OPTION);
-        if stamp.as_deref().map(archive::canonical_uuid).as_deref() != Some(console.uuid.as_str()) {
-            return Err("the target session's tmux stamp is not the claimed one".to_owned());
-        }
-        still(pair, console.seats())?;
-        let Some(lead) = pair.iter().find(|lead| lead.name == seat) else {
-            return Err(format!("{seat} is no longer a lead-pair seat"));
-        };
-        // The stamp is the seat's own: a start that lost it between the proof
-        // and this lock leaves the same uuid and roster behind.
-        crate::relay::context_stamp(&bytes, &lead.slot, console.dir())
+    caller: impl FnOnce() -> Result<(), Reason>,
+) -> Result<RelayAdmitted, Reason> {
+    let stamp = |server: &ServerId, name: &str| {
+        transport::observe_session_option(server, name, theme::SESSION_ID_OPTION)
     };
+    admit_relay_with(console, pair, seat, caller, stamp)
+}
+
+/// [`admit_relay`], the target's tmux stamp read through `stamp`.
+fn admit_relay_with(
+    console: &Console,
+    pair: &[Seat],
+    seat: &str,
+    caller: impl FnOnce() -> Result<(), Reason>,
+    stamp: impl FnOnce(&ServerId, &str) -> Option<String>,
+) -> Result<RelayAdmitted, Reason> {
+    let (lease, admission) = send_locks_classed(console)?;
+    let owns = || reprove_target(console, pair, seat, caller, stamp);
     submit::admit_relay(
         &mut console.held.borrow_mut(),
         &console.dir,
@@ -824,6 +841,57 @@ pub(crate) fn admit_relay(
         _lease: lease,
         _admission: admission,
     })
+}
+
+/// A target whose recorded server does not resolve: every resolve error is a
+/// target that is not there, in the resolver's own words.
+fn resolve_refusal(why: &tracked::ResolveError) -> Reason {
+    Reason::new(ReasonClass::TargetMissing, why.message())
+}
+
+/// Under the target's locks, in order: `caller` re-proves the orchestrator,
+/// then the incarnation the relay claimed (meta, then the tmux stamp `stamp`
+/// reads on the recorded server), the lead pair read again with `seat` in it,
+/// and the seat's context stamp. Each refusal is classed where it is made.
+fn reprove_target(
+    console: &Console,
+    pair: &[Seat],
+    seat: &str,
+    caller: impl FnOnce() -> Result<(), Reason>,
+    stamp: impl FnOnce(&ServerId, &str) -> Option<String>,
+) -> Result<(), Reason> {
+    use crate::tracked::ReasonClass::{Other, SessionReplaced, TargetMissing};
+    caller()?;
+    let bytes = meta::read_bytes(&console.dir)
+        .map_err(|_| Reason::new(TargetMissing, "the target meta did not answer"))?;
+    if archive::canonical_uuid(&lifecycle::meta_value(&bytes, "session_id")) != console.uuid {
+        return Err(Reason::new(
+            SessionReplaced,
+            "the target session was replaced",
+        ));
+    }
+    let name = console.name();
+    let server =
+        tracked::named_server(console.dir(), name, name).map_err(|why| resolve_refusal(&why))?;
+    let stamp = stamp(&server, name);
+    if stamp.as_deref().map(archive::canonical_uuid).as_deref() != Some(console.uuid.as_str()) {
+        return Err(Reason::new(
+            SessionReplaced,
+            "the target session's tmux stamp is not the claimed one",
+        ));
+    }
+    let seats = console.seats_classed()?;
+    still(pair, Ok(seats)).map_err(|why| Reason::new(TargetMissing, why))?;
+    let Some(lead) = pair.iter().find(|lead| lead.name == seat) else {
+        return Err(Reason::new(
+            TargetMissing,
+            format!("{seat} is no longer a lead-pair seat"),
+        ));
+    };
+    // The stamp is the seat's own: a start that lost it between the proof
+    // and this lock leaves the same uuid and roster behind.
+    crate::relay::context_stamp(&bytes, &lead.slot, console.dir())
+        .map_err(|why| Reason::new(Other, why))
 }
 
 /// A console that takes input from its terminal.
@@ -1267,6 +1335,510 @@ impl Term {
             }
         };
         Effect::Print(line)
+    }
+}
+
+/// The A rows of the relay's reason cases that [`admit_relay`] owns, and H1:
+/// each runs the admission whole on a target whose state reaches the arm, and
+/// asserts the class word and the arm's own sentence. A31 has no row here: no
+/// arm of this path grew a new sentence.
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "tests build and inspect isolated session state"
+)]
+mod relay_reason_rows {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use super::{admit_relay_with, resolve_refusal};
+    use crate::console::Console;
+    use crate::console::lane::Seat;
+    use crate::inventory::ServerId;
+    use crate::relay::Reason;
+    use crate::store::SessionStore;
+    use crate::tracked::ReasonClass::{
+        self, CapFull, Held, Journal, Other, SessionReplaced, TargetMissing,
+    };
+    use crate::tracked::ResolveError;
+
+    const WORK: &str = "0199c0de-1111-4890-abcd-ef0123456789";
+    const OTHER: &str = "0199c0de-2222-4890-abcd-ef0123456789";
+
+    /// One scratch target session `work` under `<root>/sessions`.
+    struct Work(PathBuf);
+
+    impl Work {
+        fn new(tag: &str, meta: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("ae-admit-rows-{}-{tag}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(root.join("sessions/work")).expect("a session dir");
+            let work = Self(root);
+            work.meta(meta);
+            work
+        }
+
+        fn dir(&self) -> PathBuf {
+            self.0.join("sessions/work")
+        }
+
+        fn meta_path(&self) -> PathBuf {
+            self.dir().join("meta")
+        }
+
+        fn meta(&self, meta: &str) {
+            fs::write(self.meta_path(), meta).expect("a meta");
+        }
+
+        fn journal(&self, lines: &str) {
+            fs::write(self.dir().join("events.jsonl"), lines).expect("a journal");
+        }
+
+        fn console(&self) -> Console {
+            Console::bound("work".to_owned(), self.dir(), WORK.to_owned())
+        }
+    }
+
+    impl Drop for Work {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A lead pair `boss` (main) and `peer`, both stamped current, on server
+    /// `ae-rows`, without the rows `drop` starts, plus `extra`.
+    fn meta(drop: &[&str], extra: &str) -> String {
+        let stamp = crate::render::CONTEXT_VERSION;
+        let rows = format!(
+            "schema=2\nsession=work\nsession_id={WORK}\ntmux_server=ae-rows\nlayout=lead-pair\n\
+             seat.main=boss\nseat.worker.0=peer\nagent_bin.main=claude\ncontext.main={stamp}\n\
+             context.worker.0={stamp}\n"
+        );
+        let kept: String = rows
+            .lines()
+            .filter(|row| !drop.iter().any(|key| row.starts_with(key)))
+            .flat_map(|row| [row, "\n"])
+            .collect();
+        kept + extra
+    }
+
+    fn seat(slot: &str, name: &str) -> Seat {
+        Seat {
+            slot: slot.to_owned(),
+            name: name.to_owned(),
+            profile: None,
+        }
+    }
+
+    fn pair() -> Vec<Seat> {
+        vec![seat("main", "boss"), seat("worker.0", "peer")]
+    }
+
+    #[allow(
+        clippy::unnecessary_wraps,
+        reason = "the stamp seam reads an optional tmux stamp"
+    )]
+    fn stamped(_: &ServerId, _: &str) -> Option<String> {
+        Some(WORK.to_owned())
+    }
+
+    /// What the admission of a relay to `name` in `pair` refuses on `console`,
+    /// the tmux stamp read through `stamp`.
+    fn admitted(
+        console: &Console,
+        pair: &[Seat],
+        name: &str,
+        stamp: impl FnOnce(&ServerId, &str) -> Option<String>,
+    ) -> Reason {
+        match admit_relay_with(console, pair, name, || Ok(()), stamp) {
+            Err(reason) => reason,
+            Ok(_) => panic!("{name} was admitted"),
+        }
+    }
+
+    fn refused(work: &Work, stamp: impl FnOnce(&ServerId, &str) -> Option<String>) -> Reason {
+        admitted(&work.console(), &pair(), "boss", stamp)
+    }
+
+    /// What the admission refuses when the meta reads `then` from the second
+    /// read on: the first read and the stamp proved the claimed incarnation.
+    fn reread(tag: &str, then: Option<&str>) -> Reason {
+        let work = Work::new(tag, &meta(&[], ""));
+        let path = work.meta_path();
+        let then = then.map(str::to_owned);
+        refused(&work, move |_, _| {
+            match then {
+                Some(meta) => fs::write(&path, meta).expect("a rewritten meta"),
+                None => fs::remove_file(&path).expect("a removed meta"),
+            }
+            Some(WORK.to_owned())
+        })
+    }
+
+    fn is(reason: &Reason, class: ReasonClass, text: &str) {
+        assert_eq!((reason.class, reason.text.as_str()), (class, text));
+    }
+
+    fn starts(reason: &Reason, class: ReasonClass, head: &str) {
+        assert_eq!(reason.class, class, "{reason:?}");
+        assert!(reason.text.starts_with(head), "{reason:?}");
+    }
+
+    #[test]
+    fn a0_a_sound_relay_is_admitted() {
+        let work = Work::new("a0", &meta(&[], ""));
+        let console = work.console();
+        assert!(admit_relay_with(&console, &pair(), "boss", || Ok(()), stamped).is_ok());
+    }
+
+    #[test]
+    fn a03_a_held_writer_lease_is_held_and_names_its_holder() {
+        let work = Work::new("a03", &meta(&[], ""));
+        let lease = crate::store::open(&work.dir())
+            .console_writer()
+            .expect("the lease");
+        SessionStore::console_writer_note(&lease, b"1 work 2\n").expect("a holder record");
+        is(
+            &refused(&work, stamped),
+            Held,
+            "another window is sending to work (held at work:2) — Enter retries",
+        );
+    }
+
+    #[test]
+    fn a04_a_held_target_admission_is_held() {
+        let work = Work::new("a04", &meta(&[], ""));
+        let _admission = crate::store::open(&work.dir())
+            .console_admission_now()
+            .expect("the admission");
+        is(
+            &refused(&work, stamped),
+            Held,
+            "another window is sending to work — Enter retries",
+        );
+    }
+
+    #[test]
+    fn a05_a_writer_lease_that_is_no_regular_file_is_other() {
+        let work = Work::new("a05", &meta(&[], ""));
+        fs::create_dir_all(work.dir().join(".console-writer.lock")).expect("a lock node");
+        is(
+            &refused(&work, stamped),
+            Other,
+            "the writer lease is not a regular file",
+        );
+    }
+
+    #[test]
+    fn a06_a_writer_lease_that_cannot_be_taken_is_other() {
+        let work = Work::new("a06", &meta(&[], ""));
+        let gone = Console::bound("work".to_owned(), work.0.join("gone"), WORK.to_owned());
+        starts(
+            &admitted(&gone, &pair(), "boss", stamped),
+            Other,
+            "the writer lease could not be taken (",
+        );
+    }
+
+    #[test]
+    fn a07_a_target_admission_lock_that_is_not_free_is_other() {
+        let work = Work::new("a07", &meta(&[], ""));
+        fs::create_dir_all(work.dir().join(".console-admission.lock")).expect("a lock node");
+        starts(
+            &refused(&work, stamped),
+            Other,
+            "the chat admission lock is not free (",
+        );
+    }
+
+    #[test]
+    fn a10_a_target_meta_that_does_not_answer_is_target_missing() {
+        let work = Work::new("a10", &meta(&[], ""));
+        fs::remove_file(work.meta_path()).expect("no meta");
+        is(
+            &refused(&work, stamped),
+            TargetMissing,
+            "the target meta did not answer",
+        );
+    }
+
+    #[test]
+    fn a11_a_meta_gone_at_the_lead_pair_read_is_target_missing() {
+        starts(&reread("a11", None), TargetMissing, "meta unreadable (");
+    }
+
+    #[test]
+    fn a12_a_replaced_target_is_session_replaced() {
+        let work = Work::new(
+            "a12",
+            &meta(&["session_id="], &format!("session_id={OTHER}\n")),
+        );
+        is(
+            &refused(&work, stamped),
+            SessionReplaced,
+            "the target session was replaced",
+        );
+    }
+
+    #[test]
+    fn a13_a_target_replaced_at_the_lead_pair_read_is_session_replaced() {
+        let replaced = meta(&["session_id="], &format!("session_id={OTHER}\n"));
+        is(
+            &reread("a13", Some(&replaced)),
+            SessionReplaced,
+            "the session was replaced or renamed",
+        );
+    }
+
+    #[test]
+    fn a14_a_tmux_stamp_that_is_not_the_claimed_one_is_session_replaced() {
+        let text = "the target session's tmux stamp is not the claimed one";
+        let work = Work::new("a14", &meta(&[], ""));
+        is(&refused(&work, |_, _| None), SessionReplaced, text);
+        is(
+            &refused(&work, |_, _| Some(OTHER.to_owned())),
+            SessionReplaced,
+            text,
+        );
+    }
+
+    #[test]
+    fn a15_a_target_with_no_usable_server_is_target_missing() {
+        let work = Work::new("a15", &meta(&["tmux_server="], ""));
+        let why = ResolveError::UnresolvableServer {
+            session: "work".to_owned(),
+        };
+        is(&refused(&work, stamped), TargetMissing, &why.message());
+        assert_eq!(
+            why.message(),
+            "Error: session 'work' records no usable tmux server — refresh or migrate the \
+             session, then retry"
+        );
+    }
+
+    /// Each resolve error is a target that is not there, in its own words.
+    fn resolved(why: &ResolveError, text: &str) {
+        let reason = resolve_refusal(why);
+        is(&reason, TargetMissing, text);
+        assert_eq!(reason.text, why.message());
+    }
+
+    #[test]
+    fn a16_a_session_not_found_is_target_missing() {
+        resolved(
+            &ResolveError::SessionNotFound("work".to_owned()),
+            "Error: session 'work' not found",
+        );
+    }
+
+    #[test]
+    fn a17_an_ambiguous_name_is_target_missing() {
+        let why = ResolveError::Ambiguous {
+            target: "boss".to_owned(),
+            session: "work".to_owned(),
+        };
+        resolved(&why, "Error: ambiguous name 'boss' in session 'work'");
+    }
+
+    #[test]
+    fn a18_an_agent_not_found_is_target_missing() {
+        let why = ResolveError::NotFound {
+            target: "boss".to_owned(),
+            session: "work".to_owned(),
+        };
+        resolved(&why, "Error: agent 'boss' not found in session 'work'");
+    }
+
+    #[test]
+    fn a19_an_unreadable_roster_is_target_missing() {
+        let why = ResolveError::RosterUnreadable {
+            session: "work".to_owned(),
+        };
+        resolved(
+            &why,
+            "Error: agent roster unreadable in session 'work' — retry",
+        );
+    }
+
+    #[test]
+    fn a20_an_unreadable_target_identity_is_target_missing() {
+        let why = ResolveError::TargetUnreadable {
+            target: "boss".to_owned(),
+        };
+        resolved(
+            &why,
+            "Error: could not read target agent 'boss' identity — retry",
+        );
+    }
+
+    #[test]
+    fn a21_a_cross_session_shape_is_target_missing() {
+        resolved(
+            &ResolveError::CrossSessionShape("@work".to_owned()),
+            "Error: cross-session target must be @session:agent, got '@work'",
+        );
+        resolved(
+            &ResolveError::CrossSessionEmpty,
+            "Error: cross-session target must be @session:agent",
+        );
+    }
+
+    #[test]
+    fn a22_a_lead_pair_changed_since_the_claim_is_target_missing() {
+        let work = Work::new("a22", &meta(&[], ""));
+        let claimed = vec![seat("main", "boss"), seat("worker.0", "other")];
+        is(
+            &admitted(&work.console(), &claimed, "boss", stamped),
+            TargetMissing,
+            "the lead pair changed since this chat opened - restart this chat",
+        );
+    }
+
+    #[test]
+    fn a23_no_single_main_seat_is_target_missing() {
+        let work = Work::new("a23", &meta(&["seat.main="], ""));
+        is(
+            &refused(&work, stamped),
+            TargetMissing,
+            "the meta names no single main seat",
+        );
+    }
+
+    #[test]
+    fn a24_a_seat_without_an_agent_name_is_target_missing() {
+        let work = Work::new("a24", &meta(&["seat.worker.0="], "seat.worker.0=a b\n"));
+        is(
+            &refused(&work, stamped),
+            TargetMissing,
+            "the worker.0 seat is not an agent name",
+        );
+    }
+
+    #[test]
+    fn a25_a_seat_no_longer_in_the_pair_is_target_missing() {
+        let work = Work::new("a25", &meta(&[], ""));
+        is(
+            &admitted(&work.console(), &pair(), "nobody", stamped),
+            TargetMissing,
+            "nobody is no longer a lead-pair seat",
+        );
+    }
+
+    #[test]
+    fn a26_a_seat_without_a_current_context_stamp_is_other() {
+        let work = Work::new("a26", &meta(&["context.main="], ""));
+        starts(
+            &refused(&work, stamped),
+            Other,
+            "target seat main carries no current context stamp; ",
+        );
+    }
+
+    #[test]
+    fn a27_a_full_relay_cap_is_cap_full_with_its_sentence_whole() {
+        let work = Work::new("a27", &meta(&[], ""));
+        let asks = (1..=4)
+            .map(|n| {
+                format!(
+                    "{{\"ts\":\"2026-09-30T06:00:00Z\",\"actor\":\"console:local\",\
+                     \"action\":\"ask\",\"target\":\"boss\",\
+                     \"ref\":\"ae-20260930T060000Z-{n:08x}\",\"summary\":\"q\"}}\n"
+                )
+            })
+            .collect::<Vec<_>>()
+            .concat();
+        work.journal(&asks);
+        let reason = refused(&work, stamped);
+        starts(
+            &reason,
+            CapFull,
+            "cap-full: 4/4 console asks open, 0 accepted; open ids: ",
+        );
+        assert!(
+            reason
+                .member()
+                .starts_with("cap-full: cap-full: 4/4 console asks open"),
+            "{reason:?}"
+        );
+    }
+
+    #[test]
+    fn a28_a_target_journal_ending_in_a_partial_record_is_journal() {
+        let work = Work::new("a28", &meta(&[], ""));
+        work.journal("{\"ts\"");
+        is(
+            &refused(&work, stamped),
+            Journal,
+            "the journal ends in a partial record",
+        );
+    }
+
+    #[test]
+    fn a29_a_target_journal_line_that_is_no_record_is_journal() {
+        let work = Work::new("a29", &meta(&[], ""));
+        work.journal("x\n");
+        starts(
+            &refused(&work, stamped),
+            Journal,
+            "journal line 1 is not a record (",
+        );
+    }
+
+    #[test]
+    fn a30_an_unreadable_target_journal_is_journal() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let work = Work::new("a30", &meta(&[], ""));
+        work.journal("");
+        let journal = work.dir().join("events.jsonl");
+        fs::set_permissions(&journal, fs::Permissions::from_mode(0o000))
+            .expect("the journal is locked");
+        // Root still reads a locked file; the arm is then out of reach.
+        if fs::File::open(&journal).is_err() {
+            starts(
+                &refused(&work, stamped),
+                Journal,
+                "the journal is unreadable (",
+            );
+        }
+        fs::remove_file(&journal).expect("the locked journal is removed");
+        fs::create_dir_all(&journal).expect("a journal node");
+        is(
+            &refused(&work, stamped),
+            Journal,
+            "the journal is a directory",
+        );
+    }
+
+    #[test]
+    fn a32_a_malformed_session_id_at_the_lead_pair_read_is_target_missing() {
+        let malformed = meta(&["session_id="], "session_id=not-a-uuid\n");
+        is(
+            &reread("a32", Some(&malformed)),
+            TargetMissing,
+            "session_id is missing or malformed, so it cannot be bound",
+        );
+    }
+
+    #[test]
+    fn h1_a_holder_named_like_a_class_stays_held() {
+        let work = Work::new("h1", &meta(&[], ""));
+        let lease = crate::store::open(&work.dir())
+            .console_writer()
+            .expect("the lease");
+        SessionStore::console_writer_note(&lease, b"1 cap-full 3\n").expect("a holder record");
+        let reason = refused(&work, stamped);
+        is(
+            &reason,
+            Held,
+            "another window is sending to work (held at cap-full:3) — Enter retries",
+        );
+        assert!(
+            reason
+                .member()
+                .starts_with("held: another window is sending to work (held at cap-full:3)"),
+            "{reason:?}"
+        );
     }
 }
 
@@ -1890,6 +2462,27 @@ mod tests {
             assert!(result.is_err(), "replaced session/pair was accepted");
         }
         assert!(crate::store::open(&dir).container().is_empty());
+    }
+
+    #[test]
+    fn a_typed_carry_says_what_the_path_wrote_and_what_it_did_to_the_seat() {
+        let rig = nav_external_rig("run-typed-says");
+        let dir = rig.0.join("s");
+        let console = Console::bound("s".to_owned(), dir, ID.to_owned());
+        let minted = (crate::time::Timestamp::from_epoch(1_792_141_200), 80);
+        // A blank body is refused before anything is recorded or delivered, so
+        // the same ask can be carried twice and says the same twice.
+        let carry = || super::Carry::minted(&console, "colead", "  ".to_owned(), minted);
+        let (said, receipt) = carry().run_typed();
+        let (relayed, kept, failed) = carry().run_relayed();
+        assert!(
+            said.starts_with("ae: ask REFUSED"),
+            "the refusal is what the path wrote: {said:?}"
+        );
+        assert_eq!(said, relayed);
+        assert_eq!(receipt, kept);
+        assert_eq!(receipt, None, "a delivery that never began has no receipt");
+        assert!(failed.is_none(), "a refusal before delivery is no failure");
     }
 
     #[test]

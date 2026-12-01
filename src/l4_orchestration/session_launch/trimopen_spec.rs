@@ -1000,6 +1000,7 @@ fn a_missing_opening_is_ignored_by_state_and_named_by_the_lane() {
         target_slot: "main".to_owned(),
         text: "task".to_owned(),
         outcome: None,
+        reason: None,
     };
     assert_eq!(
         relay::opening(&events(&dir), "r-missing", ORIGIN, &claim)

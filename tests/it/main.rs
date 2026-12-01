@@ -235,6 +235,10 @@ mod regsid_spec;
 mod relay_chat_spec;
 mod relay_origin_spec;
 mod relay_status_spec;
+#[allow(
+    clippy::manual_let_else,
+    reason = "the frozen relaycap spec matches Timestamp::parse and its bytes stay as frozen"
+)]
 mod relaycap_spec;
 mod relayquiet_spec;
 mod renametell_notice_spec;

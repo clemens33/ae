@@ -265,6 +265,12 @@ impl Console {
     /// The session's identity and lead-pair seats, read from its meta NOW:
     /// `Err` says why this console no longer follows the session it opened.
     pub(crate) fn seats(&self) -> Result<Vec<Seat>, String> {
+        self.seats_classed().map_err(|why| why.text)
+    }
+
+    /// [`Console::seats`], its refusal classed by the arm that failed: a
+    /// replaced session apart from a meta that cannot be read or bound.
+    pub(crate) fn seats_classed(&self) -> Result<Vec<Seat>, crate::relay::Reason> {
         self.lead_pair().map(|(seats, ..)| seats)
     }
 
@@ -297,15 +303,23 @@ impl Console {
     /// [`Console::seats`], whether any of them records a predecessor, the meta
     /// they were read from, and whether those same bytes record the orchestrator
     /// role.
-    fn lead_pair(&self) -> Result<(Vec<Seat>, bool, meta::Meta, bool), String> {
-        let bytes =
-            meta::read_bytes(&self.dir).map_err(|err| format!("meta unreadable ({err})"))?;
+    fn lead_pair(&self) -> Result<(Vec<Seat>, bool, meta::Meta, bool), crate::relay::Reason> {
+        use crate::relay::Reason;
+        use crate::tracked::ReasonClass::{SessionReplaced, TargetMissing};
+        let bytes = meta::read_bytes(&self.dir)
+            .map_err(|err| Reason::new(TargetMissing, format!("meta unreadable ({err})")))?;
         let uuid = archive::canonical_uuid(&lifecycle::meta_value(&bytes, "session_id"));
         if uuid.is_empty() {
-            return Err("session_id is missing or malformed, so it cannot be bound".to_owned());
+            return Err(Reason::new(
+                TargetMissing,
+                "session_id is missing or malformed, so it cannot be bound",
+            ));
         }
         if uuid != self.uuid {
-            return Err("the session was replaced or renamed".to_owned());
+            return Err(Reason::new(
+                SessionReplaced,
+                "the session was replaced or renamed",
+            ));
         }
         let lead_pair = lifecycle::meta_value(&bytes, "layout") == "lead-pair";
         let meta = meta::Meta::parse(&String::from_utf8_lossy(&bytes));
@@ -416,7 +430,7 @@ impl Console {
         reach: Option<Reach>,
         records: &mut dyn FnMut(&Path) -> session::RecordSnapshot,
     ) -> Result<Read, String> {
-        let (seats, priors, meta, orchestrator) = self.lead_pair()?;
+        let (seats, priors, meta, orchestrator) = self.lead_pair().map_err(|why| why.text)?;
         let slots: Vec<&str> = seats.iter().map(|seat| seat.slot.as_str()).collect();
         let keep = |entry: &meta::RosterEntry| slots.contains(&entry.slot.as_str());
         let sessions = [usage::SessionInput {

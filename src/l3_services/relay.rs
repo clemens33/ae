@@ -23,7 +23,9 @@
 //! dropped, and the caller's journal gets one `relay-result` and at most one
 //! `ae:relay` chat echo. stdout is the receipt, three lines: the id,
 //! `outcome: sent|uncertain|not-delivered` and
-//! `request: pending|accepted|replied|cancelled|retired|absent|unknown`.
+//! `request: pending|accepted|replied|cancelled|retired|absent|unknown`; a
+//! not-delivered relay adds a fourth, `reason: <class>: <sentence>`, the same
+//! member its `relay-result` records ([`Reason`]).
 //!
 //! `relay --status <id>` reads one claimed relay back and never delivers. It
 //! writes nothing in the target, only the caller's missing echoes.
@@ -39,11 +41,11 @@ use crate::inventory::ServerId;
 use crate::meta;
 use crate::requests::{self, Status, is_slot};
 use crate::session_launch::name::is_session_name;
-use crate::state::{EXIT_FAILED, EXIT_USAGE};
+use crate::state::{EXIT_FAILED, EXIT_USAGE, REASON_MAX};
 use crate::store::{self, SourceRead};
 use crate::time::Timestamp;
 use crate::tmux::ObservedViewer;
-use crate::tracked::{self, EventFields, Kind, Receipt};
+use crate::tracked::{self, EventFields, Failed, Fault, Kind, ReasonClass, Receipt};
 use crate::{archive, lifecycle};
 
 /// The helper's argv contract.
@@ -111,6 +113,91 @@ pub struct Parsed {
 /// A refused argv: the reason, one line, the caller reads before the usage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Usage(pub String);
+
+/// Why a relay did not go through: the class the failing arm set, and that
+/// arm's own sentence as it said it. The class is never read back out of the
+/// sentence, so a sentence that names another class keeps its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Reason {
+    /// What the orchestrator can do next.
+    pub(crate) class: ReasonClass,
+    /// The arm's sentence, unchanged.
+    pub(crate) text: String,
+}
+
+impl Reason {
+    /// `text`, as the arm that sets `class` said it.
+    pub(crate) fn new(class: ReasonClass, text: impl Into<String>) -> Self {
+        Self {
+            class,
+            text: text.into(),
+        }
+    }
+
+    /// The words a refusal line on stderr prints: `{class}: {text}` with every
+    /// control in the text a space, never cut, so a repair the sentence names
+    /// stays whole. An empty sentence stays empty: `{class}:`.
+    pub(crate) fn line(&self) -> String {
+        let text = flatten_controls(&self.text);
+        let word = self.class.word();
+        if text.is_empty() {
+            format!("{word}:")
+        } else {
+            format!("{word}: {text}")
+        }
+    }
+
+    /// The one-line member the receipt prints and the journal records: the
+    /// [`Reason::line`] capped once at [`REASON_MAX`] scalars (a cut keeps 599
+    /// and ends with `…`).
+    pub(crate) fn member(&self) -> String {
+        let member = self.line();
+        if member.chars().count() <= REASON_MAX {
+            return member;
+        }
+        member
+            .chars()
+            .take(REASON_MAX - 1)
+            .chain(std::iter::once('…'))
+            .collect()
+    }
+}
+
+/// `text` with every control scalar (C0, DEL, C1) one space; format
+/// characters such as U+202E stay. A stored member is printed through this
+/// again, and never capped again.
+fn flatten_controls(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+/// What a carry wrote, as one reason sentence: its last line end dropped.
+fn said_sentence(said: &str) -> &str {
+    said.strip_suffix('\n')
+        .map_or(said, |line| line.strip_suffix('\r').unwrap_or(line))
+}
+
+/// The reason a carry's not-delivered receipt names, or `None`: a sent or
+/// uncertain receipt names none, and so does a failure whose text may have
+/// reached the pane, whatever the receipt word says. A carry that never
+/// reached a delivery is `delivery`, in what the carry said.
+fn carried_reason(receipt: Receipt, failed: Option<&Failed>, said: &str) -> Option<Reason> {
+    if receipt != Receipt::NotDelivered {
+        return None;
+    }
+    match failed {
+        None => Some(Reason::new(ReasonClass::Delivery, said_sentence(said))),
+        Some(Failed {
+            fault: Fault::Reached,
+            ..
+        }) => None,
+        Some(Failed {
+            fault: Fault::Class(class),
+            said,
+        }) => Some(Reason::new(*class, said_sentence(said))),
+    }
+}
 
 /// Every flag a relay takes, and whether it takes a value.
 const FLAGS: [(&str, bool); 6] = [
@@ -332,17 +419,8 @@ impl Grant {
             .and_then(|parsed| parsed.launch_id(&caller.slot))
             .unwrap_or_default()
             .to_owned();
-        let root = caller.dir.parent().and_then(Path::parent);
-        let dispatcher = match root {
-            Some(root) => crate::meta::dispatcher_proof(
-                &bytes,
-                root,
-                &caller.slot,
-                &caller.actor,
-                observed.and_then(|seen| seen.pane.as_deref()),
-            ),
-            None => Err("the session root could not be resolved"),
-        };
+        let pane = observed.and_then(|seen| seen.pane.as_deref());
+        let dispatcher = dispatcher_of(&bytes, &caller, pane);
         Ok(Self {
             caller,
             session_id,
@@ -364,6 +442,16 @@ impl Grant {
     /// The session directory the caller's pane belongs to.
     pub(crate) fn session_dir(&self) -> &Path {
         &self.caller.dir
+    }
+}
+
+/// Whether `caller`, standing in `pane` with session meta `bytes`, is the
+/// dispatcher ([`crate::meta::dispatcher_proof`] under its state root), or
+/// why not.
+fn dispatcher_of(bytes: &[u8], caller: &Caller, pane: Option<&str>) -> Result<(), &'static str> {
+    match caller.dir.parent().and_then(Path::parent) {
+        Some(root) => crate::meta::dispatcher_proof(bytes, root, &caller.slot, &caller.actor, pane),
+        None => Err("the session root could not be resolved"),
     }
 }
 
@@ -422,17 +510,20 @@ pub fn run(
     let parsed = match parse(tail) {
         Ok(parsed) => parsed,
         Err(Usage(why)) => {
-            writeln!(err, "ae: relay REFUSED — {why}. Nothing was sent.")?;
+            // The argv arm is `usage` whatever its sentence says.
+            let words = Reason::new(ReasonClass::Usage, why).line();
+            writeln!(err, "ae: relay REFUSED — {words}. Nothing was sent.")?;
             write!(err, "{USAGE}")?;
             return Ok(EXIT_USAGE);
         }
     };
     let grant = match Grant::of(dir, actual().as_ref()) {
         Ok(grant) => grant,
-        Err(reason) => {
+        Err(why) => {
             // With no proven caller there is no trustworthy session ledger to
             // write. The refusal itself still stays one line and fails closed.
-            writeln!(err, "ae: relay REFUSED — {reason}. Nothing was sent.")?;
+            let words = caller_refusal(why).line();
+            writeln!(err, "ae: relay REFUSED — {words}. Nothing was sent.")?;
             return Ok(EXIT_FAILED);
         }
     };
@@ -443,25 +534,18 @@ pub fn run(
     // overlap. Dropped when this function returns.
     let _origin = match store::open(&caller.dir).console_admission_now() {
         Ok(admission) => admission,
-        Err(why) => {
-            let reason = if why.kind() == io::ErrorKind::WouldBlock {
-                "the orchestrator's chat admission is held (a seat move or a send is in flight)"
-                    .to_owned()
-            } else {
-                format!("the orchestrator's chat admission lock is not free ({why})")
-            };
-            return refuse(caller, &parsed, &reason, now, err);
-        }
+        Err(why) => return refuse(caller, &parsed, &origin_held(&why), now, err),
     };
     let prepared = match prepare(&grant, &parsed, now, entropy) {
         Ok(prepared) => prepared,
         Err(reason) => return refuse(caller, &parsed, &reason, now, err),
     };
     let id = prepared.carry.id().to_owned();
-    if let Err(why) = claim(&grant, &prepared, &parsed, now) {
+    if let Err(reason) = claim(&grant, &prepared, &parsed, now) {
         writeln!(
             err,
-            "ae: relay REFUSED — the attempt could not be claimed ({why}). Nothing was sent."
+            "ae: relay REFUSED — the attempt could not be claimed ({}). Nothing was sent.",
+            reason.line()
         )?;
         return Ok(EXIT_FAILED);
     }
@@ -473,29 +557,26 @@ pub fn run(
         carry,
         ..
     } = prepared;
-    let again = || {
-        let now = Grant::of(dir, actual().as_ref())
-            .map_err(|why| format!("the orchestrator caller is unproven now ({why})"))?;
-        if now == grant {
-            Ok(())
-        } else {
-            Err("the orchestrator caller changed since the claim".to_owned())
-        }
-    };
-    let (receipt, request) = match term::admit_relay(&console, &pair, &seat.name, again) {
-        Err(why) => {
-            writeln!(err, "ae: relay {id} not delivered: {why}")?;
-            (Receipt::NotDelivered, read_back(&console, &id))
+    let again = || reprove(&grant, Grant::of(dir, actual().as_ref()));
+    let (receipt, request, reason) = match term::admit_relay(&console, &pair, &seat.name, again) {
+        Err(reason) => {
+            writeln!(err, "ae: relay {id} not delivered: {}", reason.text)?;
+            (
+                Receipt::NotDelivered,
+                read_back(&console, &id),
+                Some(reason),
+            )
         }
         Ok(admitted) => {
-            let (said, receipt) = carry.run_typed();
+            let (said, receipt, failed) = carry.run_relayed();
             err.write_all(said.as_bytes())?;
             let request = read_back(&console, &id);
             drop(admitted);
-            (receipt.unwrap_or(Receipt::NotDelivered), request)
+            let receipt = receipt.unwrap_or(Receipt::NotDelivered);
+            let reason = carried_reason(receipt, failed.as_ref(), &said);
+            (receipt, request, reason)
         }
     };
-    let outcome = receipt.word();
     let request = request.unwrap_or_else(|gap| {
         let _ = writeln!(err, "ae: relay {id}: request read gap: {gap}");
         "unknown"
@@ -506,8 +587,70 @@ pub fn run(
         id: &id,
         text: &parsed.task,
     };
-    record(caller, &said, outcome, request, err)?;
-    writeln!(out, "{id}\noutcome: {outcome}\nrequest: {request}")?;
+    finish(caller, &said, (receipt, request), reason.as_ref(), out, err)
+}
+
+/// A caller proof that failed: every arm of [`Grant::of`] is `caller`.
+fn caller_refusal(why: &'static str) -> Reason {
+    Reason::new(ReasonClass::Caller, why)
+}
+
+/// Why the origin's own admission could not be taken without waiting: held
+/// by a seat move or a send, or a lock that is not free for another cause.
+fn origin_held(why: &io::Error) -> Reason {
+    if why.kind() == io::ErrorKind::WouldBlock {
+        Reason::new(
+            ReasonClass::Held,
+            "the orchestrator's chat admission is held (a seat move or a send is in flight)",
+        )
+    } else {
+        Reason::new(
+            ReasonClass::Other,
+            format!("the orchestrator's chat admission lock is not free ({why})"),
+        )
+    }
+}
+
+/// The caller proved again under the target's locks, `now`, against the
+/// `grant` the claim was made under.
+fn reprove(grant: &Grant, now: Result<Grant, &'static str>) -> Result<(), Reason> {
+    let now = now.map_err(|why| {
+        Reason::new(
+            ReasonClass::Caller,
+            format!("the orchestrator caller is unproven now ({why})"),
+        )
+    })?;
+    if now == *grant {
+        Ok(())
+    } else {
+        Err(Reason::new(
+            ReasonClass::Caller,
+            "the orchestrator caller changed since the claim",
+        ))
+    }
+}
+
+/// A claimed relay's close: the caller's records, then the receipt on `out`
+/// — the id, the outcome, the request word and, for a not-delivered relay
+/// with a reason, the very member its `relay-result` records, last. The exit
+/// code: 0 only for a sent relay.
+fn finish(
+    caller: &Caller,
+    said: &Said<'_>,
+    (receipt, request): (Receipt, &str),
+    reason: Option<&Reason>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<u8> {
+    let member = reason
+        .filter(|_| receipt == Receipt::NotDelivered)
+        .map(Reason::member);
+    let outcome = receipt.word();
+    record(caller, said, outcome, request, member.as_deref(), err)?;
+    writeln!(out, "{}\noutcome: {outcome}\nrequest: {request}", said.id)?;
+    if let Some(member) = &member {
+        writeln!(out, "reason: {member}")?;
+    }
     Ok(if receipt == Receipt::Sent {
         0
     } else {
@@ -524,13 +667,15 @@ struct Said<'a> {
 }
 
 /// The caller's closing records: one `relay-result` carrying the transport
-/// outcome, then the `ae:relay` chat echo unless one names this id already.
-/// Either failing is said on stderr; the receipt still prints.
+/// outcome and, when given, the reason member, then the `ae:relay` chat echo
+/// unless one names this id already. Either failing is said on stderr; the
+/// receipt still prints.
 fn record(
     caller: &Caller,
     said: &Said<'_>,
     outcome: &str,
     request: &str,
+    reason: Option<&str>,
     err: &mut impl Write,
 ) -> io::Result<()> {
     let id = said.id;
@@ -548,7 +693,11 @@ fn record(
         &summary,
         "",
     );
-    let line = tracked::event_line_with(&fields, "", &[("outcome", outcome)]);
+    let mut keys = vec![("outcome", outcome)];
+    if let Some(reason) = reason {
+        keys.push(("reason", reason));
+    }
+    let line = tracked::event_line_with(&fields, "", &keys);
     let journal = store::open(&caller.dir);
     let result = journal.append_event_decided(|read| console::snapshot(read).map(|_| line));
     if let Err(why) = flatten(result) {
@@ -667,12 +816,24 @@ pub(crate) fn source_ask(
     id: &str,
     uuid: &str,
 ) -> Result<OwnerAsk, String> {
+    source_ask_classed(dir, events, id, uuid).map_err(|why| why.text)
+}
+
+/// [`source_ask`], its refusal classed by the arm that failed: no such owner
+/// ask is `other`, a stored body that does not read whole is `journal`.
+fn source_ask_classed(
+    dir: &Path,
+    events: &[Event],
+    id: &str,
+    uuid: &str,
+) -> Result<OwnerAsk, Reason> {
     let mut openings = events.iter().filter(|event| {
         event.action == Kind::Ask.action() && event.reference.as_deref() == Some(id)
     });
     let (Some(ask), None) = (openings.next(), openings.next()) else {
-        return Err(format!(
-            "{id} is not exactly one ask opening in this session"
+        return Err(Reason::new(
+            ReasonClass::Other,
+            format!("{id} is not exactly one ask opening in this session"),
         ));
     };
     let pane = ask.target_session_uuid.as_deref().filter(|s| !s.is_empty());
@@ -683,8 +844,9 @@ pub(crate) fn source_ask(
         && ask.target_session_id.value() == Some(uuid)
         && pane.is_none_or(|pane| pane == uuid);
     if !human {
-        return Err(format!(
-            "{id} is not an ask the owner opened in this session"
+        return Err(Reason::new(
+            ReasonClass::Other,
+            format!("{id} is not an ask the owner opened in this session"),
         ));
     }
     match console::ask_body(dir, ask) {
@@ -696,9 +858,12 @@ pub(crate) fn source_ask(
                 .clone()
                 .unwrap_or_else(|| tracked::CONSOLE_SINK.to_owned()),
         }),
-        gap => Err(format!(
-            "the text of {id} cannot be read whole ({})",
-            console::lane::body_gap(&gap).unwrap_or_default()
+        gap => Err(Reason::new(
+            ReasonClass::Journal,
+            format!(
+                "the text of {id} cannot be read whole ({})",
+                console::lane::body_gap(&gap).unwrap_or_default()
+            ),
         )),
     }
 }
@@ -748,11 +913,12 @@ pub(crate) fn words_name(words: &str, verb: &str, target: &str) -> Result<(), St
 /// journal is read strictly, exactly one opening carries the id, it is a
 /// console ask of this session that no relay produced, and its stored body
 /// reads whole.
-fn owner_ask(grant: &Grant, id: &str) -> Result<OwnerAsk, String> {
+fn owner_ask(grant: &Grant, id: &str) -> Result<OwnerAsk, Reason> {
     let dir = &grant.caller.dir;
     let journal = store::read_source(&store::open(dir).events_path());
-    let events = console::snapshot(journal).map_err(|why| format!("its own journal: {why}"))?;
-    source_ask(dir, &events, id, &grant.session_id)
+    let events = console::snapshot(journal)
+        .map_err(|why| Reason::new(ReasonClass::Journal, format!("its own journal: {why}")))?;
+    source_ask_classed(dir, &events, id, &grant.session_id)
 }
 
 /// `text` as its logical lines, each with the separator that ends it (`\n`,
@@ -900,60 +1066,81 @@ fn plain_session_name(name: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
-/// Every proof before the claim, in order: the orchestrator role, the caller's
-/// own session id, the target grammar, the target chat's incarnation and lead
-/// pair with the seat in it, the owner words a bound relay cites, and the exact
-/// framed ask within the paste bound.
+/// The caller's proofs before any target is read, in order: the orchestrator
+/// role, no stale seat prompt, and the caller's own session id.
+fn caller_proofs(grant: &Grant) -> Result<(), Reason> {
+    use ReasonClass::{Caller, Other};
+    if let Err(why) = grant.dispatcher {
+        return Err(Reason::new(Caller, why));
+    }
+    if let Some(root) = grant.caller.dir.parent().and_then(Path::parent)
+        && let Some(why) = stale_prompt(root)
+    {
+        return Err(Reason::new(Other, why));
+    }
+    if grant.session_id.is_empty() {
+        return Err(Reason::new(
+            Caller,
+            "caller session records no usable session id",
+        ));
+    }
+    Ok(())
+}
+
+/// Every proof before the claim, in order: [`caller_proofs`], the target
+/// grammar, the target chat's incarnation and lead pair with the seat in it,
+/// the owner words a bound relay cites, and the exact framed ask within the
+/// paste bound.
 fn prepare(
     grant: &Grant,
     parsed: &Parsed,
     now: Timestamp,
     entropy: u64,
-) -> Result<Prepared, String> {
-    if let Err(why) = grant.dispatcher {
-        return Err(why.to_owned());
-    }
-    if let Some(root) = grant.caller.dir.parent().and_then(Path::parent)
-        && let Some(why) = stale_prompt(root)
-    {
-        return Err(why);
-    }
-    if grant.session_id.is_empty() {
-        return Err("caller session records no usable session id".to_owned());
-    }
+) -> Result<Prepared, Reason> {
+    use ReasonClass::{Other, TargetMissing};
+    caller_proofs(grant)?;
     let caller = &grant.caller;
-    let target = target(caller, &parsed.target)?;
+    // Every arm of the target grammar and of its main-agent lookup is a
+    // target that is not there.
+    let target = target(caller, &parsed.target).map_err(|why| Reason::new(TargetMissing, why))?;
     let target_dir = caller
         .dir
         .parent()
         .map(|root| root.join(&target.session))
-        .ok_or("target session could not be resolved")?;
+        .ok_or_else(|| Reason::new(TargetMissing, "target session could not be resolved"))?;
     let session = &target.session;
-    let bytes = meta::read_bytes(&target_dir)
-        .map_err(|_| format!("target session '{session}' meta could not be read"))?;
+    let bytes = meta::read_bytes(&target_dir).map_err(|_| {
+        Reason::new(
+            TargetMissing,
+            format!("target session '{session}' meta could not be read"),
+        )
+    })?;
     let uuid = archive::canonical_uuid(&lifecycle::meta_value(&bytes, "session_id"));
     if uuid.is_empty() {
-        return Err(format!(
-            "target session '{session}' records no usable session id"
+        return Err(Reason::new(
+            TargetMissing,
+            format!("target session '{session}' records no usable session id"),
         ));
     }
     let console = Console::bound(session.clone(), target_dir.clone(), uuid);
-    let pair = console
-        .seats()
-        .and_then(term::pair_of)
-        .map_err(|why| format!("target session '{session}' has no lead pair ({why})"))?;
+    let pair = console.seats().and_then(term::pair_of).map_err(|why| {
+        Reason::new(
+            TargetMissing,
+            format!("target session '{session}' has no lead pair ({why})"),
+        )
+    })?;
     let Some(seat) = pair
         .iter()
         .find(|seat| seat.name == target.agent())
         .cloned()
     else {
         let names: Vec<_> = pair.iter().map(|seat| seat.name.as_str()).collect();
-        return Err(format!(
-            "target must be a lead-pair seat ({})",
-            names.join(", ")
+        return Err(Reason::new(
+            TargetMissing,
+            format!("target must be a lead-pair seat ({})", names.join(", ")),
         ));
     };
-    context_stamp(&bytes, &seat.slot, &target_dir)?;
+    context_stamp(&bytes, &seat.slot, &target_dir).map_err(|why| Reason::new(Other, why))?;
     let owner = match &parsed.owner {
         Owner::Bound(id) => Some(owner_ask(grant, id)?),
         Owner::Attested { .. } | Owner::Interim => None,
@@ -986,9 +1173,12 @@ fn prepare(
     let ask = tracked::compose_relay(id, &rendered, &footer);
     let framed = deliver::framed_send(tracked::ORCHESTRATOR_DISPLAY, &ask).len();
     if framed as u64 > deliver::notice::LIMIT {
-        return Err(format!(
-            "the relayed ask frames to {framed} B; the relay limit is {} B",
-            deliver::notice::LIMIT
+        return Err(Reason::new(
+            Other,
+            format!(
+                "the relayed ask frames to {framed} B; the relay limit is {} B",
+                deliver::notice::LIMIT
+            ),
         ));
     }
     Ok(Prepared {
@@ -1010,10 +1200,11 @@ fn claim(
     prepared: &Prepared,
     parsed: &Parsed,
     now: Timestamp,
-) -> Result<(), String> {
+) -> Result<(), Reason> {
     let caller = &grant.caller;
     let id = prepared.carry.id();
-    let body_file = deliver::store_body(&caller.dir, id, ATTEMPT, &prepared.words)?;
+    let body_file = deliver::store_body(&caller.dir, id, ATTEMPT, &prepared.words)
+        .map_err(|why| Reason::new(ReasonClass::Journal, why))?;
     let body_file = body_file.to_string_lossy();
     let uuid = prepared.console.uuid();
     let observed = tracked::observe_caller(&caller.dir);
@@ -1044,15 +1235,19 @@ fn claim(
     }
     let line = tracked::event_line_with(&fields, &grant.launch, &keys);
     let decided = store::open(&caller.dir).append_event_decided(|read| {
-        let events = console::snapshot(read)?;
+        let events =
+            console::snapshot(read).map_err(|why| Reason::new(ReasonClass::Journal, why))?;
         let claimed =
             |event: &Event| event.action == ATTEMPT && event.reference.as_deref() == Some(id);
         if events.iter().any(claimed) {
-            return Err(format!("{id} is already claimed"));
+            return Err(Reason::new(
+                ReasonClass::Other,
+                format!("{id} is already claimed"),
+            ));
         }
         Ok(line)
     });
-    flatten(decided)
+    decided.map_err(|why| Reason::new(ReasonClass::Journal, why.to_string()))?
 }
 
 fn flatten(decided: Result<Result<(), String>, store::Error>) -> Result<(), String> {
@@ -1119,6 +1314,9 @@ pub struct Claim {
     pub text: String,
     /// The recorded outcome; `None`, read as uncertain, when none was.
     pub outcome: Option<&'static str>,
+    /// The result's `reason` member as recorded; `None` when it records none
+    /// or an empty one.
+    pub reason: Option<String>,
 }
 
 /// Why a journal of `records` parsed records that names relay `id` in `claims`
@@ -1169,14 +1367,17 @@ pub fn claimed(events: &[Event], id: &str, origin: &str) -> Result<Claim, String
         return Err(format!("the claim of relay {id} names no usable target"));
     };
     let mut results = of_id(RESULT);
-    let outcome = match (results.next(), results.next()) {
-        (None, _) => None,
-        (Some(result), None) => [Receipt::Sent, Receipt::Uncertain, Receipt::NotDelivered]
-            .into_iter()
-            .map(Receipt::word)
-            .find(|word| result.outcome.as_deref() == Some(*word))
-            .map(Some)
-            .ok_or_else(|| format!("relay {id} records an unknown outcome"))?,
+    let (outcome, reason) = match (results.next(), results.next()) {
+        (None, _) => (None, None),
+        (Some(result), None) => {
+            let outcome = [Receipt::Sent, Receipt::Uncertain, Receipt::NotDelivered]
+                .into_iter()
+                .map(Receipt::word)
+                .find(|word| result.outcome.as_deref() == Some(*word))
+                .ok_or_else(|| format!("relay {id} records an unknown outcome"))?;
+            let reason = result.reason.clone().filter(|reason| !reason.is_empty());
+            (Some(outcome), reason)
+        }
         (Some(_), Some(_)) => return Err(format!("relay {id} has more than one result")),
     };
     Ok(Claim {
@@ -1185,6 +1386,7 @@ pub fn claimed(events: &[Event], id: &str, origin: &str) -> Result<Claim, String
         target_slot: slot.to_owned(),
         text: attempt.summary.clone().unwrap_or_default(),
         outcome,
+        reason,
     })
 }
 
@@ -1264,10 +1466,7 @@ fn status(
             return Ok(EXIT_FAILED);
         }
     };
-    let outcome = found.claim.outcome.unwrap_or(Receipt::Uncertain.word());
-    let request = found.request;
-    write!(out, "{id}\noutcome: {outcome}\nrequest: {request}\n")?;
-    writeln!(out, "read: {now}")?;
+    let outcome = status_head(id, &found.claim, found.request, now, out)?;
     if found.claim.outcome.is_none() {
         writeln!(err, "ae: relay {id}: no result recorded, so uncertain")?;
     }
@@ -1285,6 +1484,27 @@ fn status(
         return Ok(EXIT_FAILED);
     }
     Ok(0)
+}
+
+/// The head `relay --status` prints for `claim`: the id, the outcome (none
+/// recorded reads uncertain), the request word, the recorded reason on its
+/// own line with its controls flattened and never cut again, then the read
+/// time. A claim with no reason, or an empty one, prints no reason line. The
+/// outcome word, for the echo repair.
+fn status_head(
+    id: &str,
+    claim: &Claim,
+    request: &str,
+    now: Timestamp,
+    out: &mut impl Write,
+) -> io::Result<&'static str> {
+    let outcome = claim.outcome.unwrap_or(Receipt::Uncertain.word());
+    write!(out, "{id}\noutcome: {outcome}\nrequest: {request}\n")?;
+    if let Some(reason) = claim.reason.as_deref().filter(|reason| !reason.is_empty()) {
+        writeln!(out, "reason: {}", flatten_controls(reason))?;
+    }
+    writeln!(out, "read: {now}")?;
+    Ok(outcome)
 }
 
 /// Every strict read of `relay --status`, in order: the role and the caller's
@@ -1438,6 +1658,17 @@ pub(crate) fn recorded_session(
     session: &str,
     actual_server: &ServerId,
 ) -> Result<(PathBuf, Vec<u8>), &'static str> {
+    let mut sockets = crate::fleet_read::SocketPaths::live();
+    recorded_session_in(sessions, session, actual_server, &mut sockets)
+}
+
+/// [`recorded_session`], its two servers proved through `sockets`.
+fn recorded_session_in(
+    sessions: &Path,
+    session: &str,
+    actual_server: &ServerId,
+    sockets: &mut crate::fleet_read::SocketPaths,
+) -> Result<(PathBuf, Vec<u8>), &'static str> {
     let caller_dir = sessions.join(session);
     let Ok(bytes) = meta::read_bytes(&caller_dir) else {
         return Err("caller session meta could not be read");
@@ -1450,9 +1681,8 @@ pub(crate) fn recorded_session(
         return Err("caller session is not the recorded one");
     };
     let recorded_server = ServerId::Selected(selector);
-    let mut sockets = crate::fleet_read::SocketPaths::live();
     if !sockets.proven_same(actual_server, &recorded_server) {
-        return Err("caller session is not the recorded one");
+        return Err("caller session is not the recorded server");
     }
     Ok((caller_dir, bytes))
 }
@@ -1705,11 +1935,14 @@ fn audit_text(parsed: &Parsed) -> String {
 fn refuse(
     caller: &Caller,
     parsed: &Parsed,
-    reason: &str,
+    reason: &Reason,
     now: Timestamp,
     err: &mut impl Write,
 ) -> io::Result<u8> {
-    let summary = format!("refused: {reason}; {}", audit_text(parsed));
+    // The relay summary is kept unflattened, so the member is flattened first;
+    // it is capped as the member, and the stderr line keeps the whole sentence.
+    let summary = format!("refused: {}; {}", reason.member(), audit_text(parsed));
+    let reason = reason.line();
     let line = tracked::event_line(&EventFields::new(
         now,
         &caller.actor,
@@ -1734,6 +1967,13 @@ fn refuse(
     }
     Ok(EXIT_FAILED)
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "tests build and inspect isolated session state"
+)]
+mod reason_rows;
 
 #[cfg(test)]
 #[allow(

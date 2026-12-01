@@ -127,6 +127,13 @@ record; an older core steps over the additive key as unknown data.
 or `not-delivered`, judged by its reader. A wrong type or duplicate key
 invalidates the record; an older core steps over the additive key.
 
+`reason` is a not-delivered `relay-result`'s reason, as written:
+`<class>: <sentence>`, the same text the relay's receipt prints last, one line
+and at most 600 scalars. `relay --status` prints it with its controls
+flattened and chooses no class again. Absence or an empty string prints
+nothing. A wrong type or duplicate key invalidates the record; an older core
+steps over the additive key.
+
 `relay_origin` is the emitting orchestrator session's `session_id`, as written,
 on a `console:local` ask. On its own it is audit data: the open-ask count, the
 cap and `/close` ignore it. `ae chat` and `ae app` badge the ask
@@ -169,7 +176,7 @@ additive keys as unknown data.
 | `send` | `send` helper | One-way message between agents (or from human / watchdog). |
 | `relay` | `relay` helper | A relay refused before its claim, in the caller ledger: target + full text, no `ref`. |
 | `relay-attempt` | `relay` helper | Caller ledger: the claim, durable before any target key; `ref` = the target ask's id, `body_file` the exact text. |
-| `relay-result` | `relay` helper | Caller ledger: the claim's `outcome`; the target journal holds the `console:local` ask with `relay_origin` and `relay_mode`. |
+| `relay-result` | `relay` helper | Caller ledger: the claim's `outcome`, and for `not-delivered` its `reason`; the target journal holds the `console:local` ask with `relay_origin` and `relay_mode`. |
 | `ask` | `ask` helper; `ae chat` input as `console:local` (stored; agents see it rendered as `human:chat`) | Tracked request expecting a reply. Carries `ref`. |
 | `review` | `review` helper | Like `ask`, with the critical-review prompt template. Carries `ref`. |
 | `reply` | `reply` helper | Reply to an `ask` / `review`. Same `ref`. |

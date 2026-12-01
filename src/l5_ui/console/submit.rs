@@ -7,9 +7,11 @@ use std::sync::Arc;
 
 use super::lane;
 use crate::events::Event;
+use crate::relay::Reason;
 use crate::store::{self, Oversized, SourceRead};
 use crate::tmux::WindowPane;
 use crate::tracked;
+use crate::tracked::ReasonClass;
 
 /// The most console asks one session holds open at once.
 pub const OPEN_CAP: usize = 5;
@@ -298,12 +300,21 @@ pub(crate) fn admit_record_locked(
     admit_kept(held, dir, session, raw, owns, kept, lock)
 }
 
-/// The ONE cap: below `limit` console asks open in `session`'s journal, or a
-/// refusal naming the limit and every open id, oldest first. The owner's limit
-/// is [`OPEN_CAP`], a relay's [`RELAY_CAP`] over the same count.
+/// The ONE cap: below `limit` console asks open and not yet accepted in
+/// `session`'s journal, or a refusal naming that count, the limit, how many
+/// open asks their seat accepted, and every counted id, oldest first. An ask
+/// counts until its seat sends a proving `accept`
+/// ([`crate::session::chatasks::accepted_asks`]). The owner's limit is
+/// [`OPEN_CAP`], a relay's [`RELAY_CAP`] over the same count.
 fn cap(events: &[Event], session: &str, limit: usize) -> Result<(), String> {
     let open = lane::open_asks(events, session);
-    if open.len() < limit {
+    let accepted = crate::session::chatasks::accepted_asks(events, &open);
+    let counted: Vec<&str> = open
+        .iter()
+        .copied()
+        .filter(|id| !accepted.contains(id))
+        .collect();
+    if counted.len() < limit {
         return Ok(());
     }
     let relay = if limit < OPEN_CAP {
@@ -312,9 +323,10 @@ fn cap(events: &[Event], session: &str, limit: usize) -> Result<(), String> {
         ""
     };
     Err(format!(
-        "cap-full: {}/{limit} console asks open; open ids: {}{relay}; owner /close can withdraw an ask",
-        open.len(),
-        open.join(", ")
+        "cap-full: {}/{limit} console asks open, {} accepted; open ids: {}{relay}; owner /close can withdraw an ask",
+        counted.len(),
+        accepted.len(),
+        counted.join(", ")
     ))
 }
 
@@ -323,16 +335,20 @@ fn cap(events: &[Event], session: &str, limit: usize) -> Result<(), String> {
 ///
 /// # Errors
 ///
-/// Why nothing may be delivered.
+/// Why nothing may be delivered: `owns`'s own reason, a journal that does not
+/// read as `journal`, a full cap as `cap-full` with its sentence whole.
 pub(crate) fn admit_relay(
     held: &mut crate::events::Held,
     dir: &Path,
     session: &str,
-    owns: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
+    owns: impl FnOnce() -> Result<(), Reason>,
+) -> Result<(), Reason> {
     owns()?;
-    let events = super::snapshot_in(held, dir)?;
-    cap(&events, session, RELAY_CAP)
+    let events =
+        super::snapshot_in(held, dir).map_err(|why| Reason::new(ReasonClass::Journal, why))?;
+    // The cap's sentence already begins `cap-full: `; the class is the arm,
+    // the sentence stays the arm's own.
+    cap(&events, session, RELAY_CAP).map_err(|why| Reason::new(ReasonClass::CapFull, why))
 }
 
 fn admit_kept(

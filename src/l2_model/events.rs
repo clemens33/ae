@@ -63,6 +63,9 @@ pub struct Event {
     /// A relay result's transport outcome, as written; its grammar is the
     /// consumer's. Presence, even empty, is kept as written.
     pub outcome: Option<String>,
+    /// A not-delivered relay result's reason, `{class}: {text}` as written;
+    /// its grammar is the consumer's. Presence, even empty, is kept as written.
+    pub reason: Option<String>,
     /// The sender's slot.
     pub actor_slot: RoutingMember,
     /// The sender's session.
@@ -531,6 +534,11 @@ impl Event {
                 Some(Value::Str(outcome)) => Some(outcome.clone()),
                 Some(_) => return Err(EventError::WrongType("outcome")),
             },
+            reason: match value.get("reason") {
+                None => None,
+                Some(Value::Str(reason)) => Some(reason.clone()),
+                Some(_) => return Err(EventError::WrongType("reason")),
+            },
             actor_slot: RoutingMember::read(value, "actor_slot")?,
             actor_session: RoutingMember::read(value, "actor_session")?,
             target_slot: RoutingMember::read(value, "target_slot")?,
@@ -848,7 +856,7 @@ pub fn schema_version(record: &Value) -> SchemaVersion {
 }
 
 /// Every key this schema defines.
-const KNOWN_KEYS: [&str; 28] = [
+const KNOWN_KEYS: [&str; 29] = [
     "ts",
     "actor",
     "action",
@@ -860,6 +868,7 @@ const KNOWN_KEYS: [&str; 28] = [
     "owner_input",
     "relay_mode",
     "outcome",
+    "reason",
     "actor_slot",
     "actor_session",
     "target_slot",
@@ -1969,7 +1978,7 @@ mod tests {
 
     /// The documented key names, written out here
     /// INDEPENDENTLY of the production list.
-    const DOCUMENTED_EVENT_KEYS: [&str; 28] = [
+    const DOCUMENTED_EVENT_KEYS: [&str; 29] = [
         "ts",
         "actor",
         "action",
@@ -1981,6 +1990,7 @@ mod tests {
         "owner_input",
         "relay_mode",
         "outcome",
+        "reason",
         "actor_slot",
         "actor_session",
         "target_slot",
@@ -2018,6 +2028,28 @@ mod tests {
                 Err(EventError::WrongType("outcome"))
             );
         }
+    }
+
+    #[test]
+    fn a_relay_reason_is_a_string_key_kept_as_written_and_absent_on_old_records() {
+        let base = r#"{"ts":"2026-12-01T00:00:01Z","actor":"boss","action":"relay-result""#;
+        let legacy = Event::parse_line(&format!("{base}}}")).expect("old schema");
+        assert_eq!(legacy.reason, None, "an old result invents no reason");
+        for member in ["cap-full: cap-full: 4/4", "held:", "", "future: words"] {
+            let event = Event::parse_line(&format!("{base},\"reason\":\"{member}\"}}"))
+                .expect("string grammar belongs to the consumer");
+            assert_eq!(event.reason.as_deref(), Some(member));
+        }
+        for bad in ["null", "5", "true", "[]", "{}"] {
+            assert_eq!(
+                Event::parse_line(&format!("{base},\"reason\":{bad}}}")),
+                Err(EventError::WrongType("reason"))
+            );
+        }
+        assert_eq!(
+            Event::parse_line(&format!("{base},\"reason\":\"a\",\"reason\":\"b\"}}")),
+            Err(EventError::DuplicateKey("reason"))
+        );
     }
 
     #[test]

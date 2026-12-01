@@ -1054,7 +1054,7 @@ fn relay_authenticates_the_actual_caller_server_not_the_invoked_helper_server() 
     assert_eq!(code, Some(1));
     assert_eq!(
         stderr,
-        "ae: relay REFUSED — caller session is not an orchestrator. Nothing was sent.\n"
+        "ae: relay REFUSED — caller: caller session is not an orchestrator. Nothing was sent.\n"
     );
     assert!(target.submitted().is_empty());
     assert!(target.events().is_empty());
@@ -1076,7 +1076,7 @@ fn relay_refuses_a_foreign_caller_that_renamed_into_the_privileged_session_name(
     assert_eq!(code, Some(1), "a namesake caller must be refused: {stderr}");
     assert_eq!(
         stderr,
-        "ae: relay REFUSED — caller session is not the recorded one. Nothing was sent.\n"
+        "ae: relay REFUSED — caller: caller session is not the recorded server. Nothing was sent.\n"
     );
     assert!(target.submitted().is_empty());
     assert!(target.events().is_empty());
@@ -1094,7 +1094,7 @@ fn a_non_orchestrator_relay_is_refused_audited_at_the_caller_and_invisible_to_th
     assert_eq!(code, Some(1));
     assert_eq!(
         stderr,
-        "ae: relay REFUSED — caller session is not an orchestrator. Nothing was sent.\n"
+        "ae: relay REFUSED — caller: caller session is not an orchestrator. Nothing was sent.\n"
     );
     assert!(target.submitted().is_empty());
     assert!(target.events().is_empty());

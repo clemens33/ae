@@ -2962,7 +2962,9 @@ impl Receipt {
         }
     }
 
-    fn of(
+    /// The receipt `delivery` earns; `redirected` for a carry that keeps its
+    /// draft at the recipient. A relay's carry is never redirected.
+    pub(crate) fn of(
         delivery: &Result<crate::deliver::Delivered, crate::deliver::Failure>,
         redirected: bool,
     ) -> Self {
@@ -2997,6 +2999,128 @@ impl Receipt {
             Err(_) => Self::NotDelivered,
         }
     }
+}
+
+/// Why a relay was not delivered, as the arm that failed names it: one word of
+/// a closed set, set where the error is made and never read back out of its
+/// sentence. Each word says what the orchestrator can do next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReasonClass {
+    /// The target's lease or an admission is held: a retry can take it.
+    Held,
+    /// The relay cap is full: withdraw an open ask, or wait for one to close.
+    CapFull,
+    /// The claimed incarnation is gone: do not reuse the old id.
+    SessionReplaced,
+    /// The session, agent, name, server, roster or lead pair is not there.
+    TargetMissing,
+    /// The pane is a shell or the agent is not running: relaunch.
+    TargetStopped,
+    /// The composer, a refusal of it, or a running turn blocked the paste.
+    PaneBusy,
+    /// A person has to answer the pane.
+    HumanPrompt,
+    /// The pane was not proved live, so nothing was pasted.
+    PaneUnproven,
+    /// The caller proof failed.
+    Caller,
+    /// The journal or the claim body could not be stored or read.
+    Journal,
+    /// The carry failed after the locks.
+    Delivery,
+    /// None of the actions above: the sentence says what happened.
+    Other,
+    /// The argv is wrong; before the claim only.
+    Usage,
+}
+
+impl ReasonClass {
+    /// The word a relay prints and journals first in its reason.
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Self::Held => "held",
+            Self::CapFull => "cap-full",
+            Self::SessionReplaced => "session-replaced",
+            Self::TargetMissing => "target-missing",
+            Self::TargetStopped => "target-stopped",
+            Self::PaneBusy => "pane-busy",
+            Self::HumanPrompt => "human-prompt",
+            Self::PaneUnproven => "pane-unproven",
+            Self::Caller => "caller",
+            Self::Journal => "journal",
+            Self::Delivery => "delivery",
+            Self::Other => "other",
+            Self::Usage => "usage",
+        }
+    }
+}
+
+/// What a failed delivery's variant tells a relay's reason: its input may have
+/// reached the pane, so the outcome is no refusal and has no reason, or the
+/// class the failure names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fault {
+    /// Text may have reached the input: no reason, whatever the receipt word.
+    Reached,
+    /// Nothing was submitted, for this reason.
+    Class(ReasonClass),
+}
+
+/// One failed delivery as a relay's reason reads it: what its variant names,
+/// and the diagnostic lines the delivery itself wrote for it — nothing the
+/// carry wrote before or after the delivery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Failed {
+    /// What the failure's variant names.
+    pub(crate) fault: Fault,
+    /// Every byte the delivery wrote to its error stream, as written.
+    pub(crate) said: String,
+}
+
+/// An error stream that keeps a copy of what it forwards.
+struct Kept<'a, W: Write> {
+    err: &'a mut W,
+    kept: Vec<u8>,
+}
+
+impl<W: Write> Write for Kept<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.err.write(buf)?;
+        self.kept
+            .extend_from_slice(buf.get(..written).unwrap_or_default());
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.err.flush()
+    }
+}
+
+/// Run `deliver` against `err`, and, when it failed and `slot` is given, leave
+/// in `slot` what the failure names and exactly what `deliver` wrote.
+fn keep_failed<T, F: FailedFault, W: Write>(
+    slot: Option<&mut Option<Failed>>,
+    err: &mut W,
+    deliver: impl FnOnce(&mut Kept<'_, W>) -> io::Result<Result<T, F>>,
+) -> io::Result<Result<T, F>> {
+    let mut kept = Kept {
+        err,
+        kept: Vec::new(),
+    };
+    let delivery = deliver(&mut kept)?;
+    if let (Some(slot), Err(failure)) = (slot, &delivery) {
+        *slot = Some(Failed {
+            fault: failure.fault(),
+            said: String::from_utf8_lossy(&kept.kept).into_owned(),
+        });
+    }
+    Ok(delivery)
+}
+
+/// A delivery failure that names its relay fault.
+pub(crate) trait FailedFault {
+    /// What this failure tells a relay's reason.
+    fn fault(&self) -> Fault;
 }
 
 /// What marks an opening as a dispatcher's relay: the keys it records beside
@@ -3257,6 +3381,9 @@ pub(crate) struct Extra<'a> {
     /// Set to [`Receipt::Uncertain`] as the delivery begins, then to what its
     /// typed result says; an I/O error in between keeps it uncertain.
     pub(crate) receipt: Option<&'a mut Option<Receipt>>,
+    /// Set to a failed delivery's [`Failed`]; left `None` while no delivery
+    /// failed.
+    pub(crate) failed: Option<&'a mut Option<Failed>>,
     /// The proved orchestrator seat's dispatch: it admits a target in another
     /// session without the flag, and is bound to the resolved target and
     /// requested before the delivery.
@@ -3385,7 +3512,7 @@ pub(crate) fn run_carried(
     let caller_id = routing_id(dir, &sender.slot, caller_session, own_session);
     let caller_dir = target_meta_dir(dir, caller_session, own_session);
     let mut actor_launch = launch_id_at(&caller_dir, &sender.slot, &caller_id);
-    let mut seat = extra.seat;
+    let (mut seat, receipt, failed, role) = (extra.seat, extra.receipt, extra.failed, extra.role);
     let (resolved, server, cross_session) = match admitted_route(
         kind,
         dir,
@@ -3432,7 +3559,7 @@ pub(crate) fn run_carried(
     let meta_dir = target_meta_dir(dir, &resolved.session, own_session);
     let mut target_launch = launch_id_at(&meta_dir, &resolved.slot, &target_id);
     let (delivery, outcome) = across_cut(&server, &resolved.pane, &meta_dir, || {
-        deliver_receipted(&request, extra.receipt, seat, extra.role, expect, err)
+        deliver_receipted(&request, receipt, failed, seat, role, expect, err)
     });
     let delivery = carry_on(delivery, after_carry)?;
     keep_launch(&mut actor_launch, &caller_dir, &sender.slot, &caller_id);
@@ -3475,22 +3602,26 @@ pub(crate) fn run_carried(
 }
 
 /// [`deliver_request`], leaving in `receipt` what became of the input:
-/// uncertain once delivery begins, then what the typed result says.
+/// uncertain once delivery begins, then what the typed result says. A failed
+/// delivery leaves in `failed` what it names and exactly what it wrote.
 fn deliver_receipted(
     request: &crate::deliver::Request<'_>,
     receipt: Option<&mut Option<Receipt>>,
+    failed: Option<&mut Option<Failed>>,
     seat: Option<&mut Dispatch>,
     role: Option<RolePin<'_>>,
     expect: Expectation<'_>,
     err: &mut impl Write,
 ) -> io::Result<Result<crate::deliver::Delivered, crate::deliver::Failure>> {
-    let Some(slot) = receipt else {
-        return deliver_request_with(request, seat, role, expect, err);
-    };
-    *slot = Some(Receipt::Uncertain);
-    let delivery = deliver_request_with(request, seat, role, expect, err)?;
-    *slot = Some(Receipt::of(&delivery, role.is_some()));
-    Ok(delivery)
+    keep_failed(failed, err, |err| {
+        let Some(slot) = receipt else {
+            return deliver_request_with(request, seat, role, expect, err);
+        };
+        *slot = Some(Receipt::Uncertain);
+        let delivery = deliver_request_with(request, seat, role, expect, err)?;
+        *slot = Some(Receipt::of(&delivery, role.is_some()));
+        Ok(delivery)
+    })
 }
 
 /// `delivery`, once `after_carry`, when given, has run: its error wins.
@@ -3683,6 +3814,94 @@ pub(crate) fn delivery_code(
     Ok(u8::try_from(code).unwrap_or(EXIT_FAILED))
 }
 
+/// A relay's carry keeps the failure group its delivery wrote, whole, and
+/// nothing the carry writes after the delivery returns.
+#[cfg(test)]
+mod failed_carry {
+    use std::io::{self, Write as _};
+
+    use super::{Failed, FailedFault, Fault, ReasonClass, keep_failed};
+
+    /// A failure whose fault is `pane-busy`.
+    struct Busy;
+
+    impl FailedFault for Busy {
+        fn fault(&self) -> Fault {
+            Fault::Class(ReasonClass::PaneBusy)
+        }
+    }
+
+    #[test]
+    fn the_failure_group_is_kept_whole_and_a_later_diagnostic_is_not() {
+        let mut err = Vec::new();
+        let mut slot = None;
+        let delivery = keep_failed(Some(&mut slot), &mut err, |err| {
+            writeln!(err, "ae: send to w:boss ABANDONED — occupied.")?;
+            writeln!(err, "ae: the recovery body is preserved at /m/b.")?;
+            Ok::<_, io::Error>(Err::<(), _>(Busy))
+        })
+        .expect("the delivery ran");
+        assert!(delivery.is_err());
+        // What the carry writes once the delivery returned, such as a refusal
+        // it could not record, reaches stderr and never the reason.
+        writeln!(err, "ae: the refusal could not be recorded").expect("a later line");
+        let said = "ae: send to w:boss ABANDONED — occupied.\n\
+                    ae: the recovery body is preserved at /m/b.\n";
+        assert_eq!(
+            slot,
+            Some(Failed {
+                fault: Fault::Class(ReasonClass::PaneBusy),
+                said: said.to_owned(),
+            })
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&err),
+            format!("{said}ae: the refusal could not be recorded\n")
+        );
+    }
+
+    #[test]
+    fn a_delivery_that_did_not_fail_leaves_no_failure() {
+        let mut err = Vec::new();
+        let mut slot = None;
+        let delivery = keep_failed(Some(&mut slot), &mut err, |err| {
+            writeln!(err, "ae: notice skipped")?;
+            Ok::<_, io::Error>(Ok::<(), Busy>(()))
+        })
+        .expect("the delivery ran");
+        assert!(delivery.is_ok());
+        assert_eq!(slot, None);
+        assert_eq!(String::from_utf8_lossy(&err), "ae: notice skipped\n");
+    }
+
+    /// A stderr that counts the flushes it is asked for.
+    struct Counting(u32);
+
+    impl io::Write for Counting {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0 += 1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_flush_of_the_tee_reaches_the_stderr_it_wraps() {
+        let mut err = Counting(0);
+        let mut slot = None;
+        let delivery = keep_failed(Some(&mut slot), &mut err, |err| {
+            err.flush()?;
+            Ok::<_, io::Error>(Ok::<(), Busy>(()))
+        })
+        .expect("the delivery ran");
+        assert!(delivery.is_ok());
+        assert_eq!(err.0, 1, "the wrapped stderr was flushed once");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -3798,6 +4017,7 @@ mod tests {
             let result = super::deliver_receipted(
                 &request,
                 Some(&mut actual),
+                None,
                 None,
                 Some(pin),
                 Ok(None),

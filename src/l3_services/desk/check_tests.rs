@@ -115,6 +115,7 @@ fn claim(outcome: Option<&'static str>) -> Claim {
         target_slot: "main".to_owned(),
         text: String::new(),
         outcome,
+        reason: None,
     }
 }
 

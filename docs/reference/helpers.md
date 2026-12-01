@@ -114,13 +114,20 @@ sections that grant no authority; `requests --verify <id>` in the target proves 
 `ae app`. Before any key, the caller journals a `relay-attempt` claim; then the
 target chat's writer lease and admission are taken without waiting, and the
 caller, the target incarnation and the lead pair are proved again. Relays leave
-the owner one of the five open asks. stdout is the id, `outcome:` (`sent`, or
-exit 1 with `uncertain` / `not-delivered`) and `request:` as read back. An
+the owner one of the five open asks; an ask whose seat sent a proving `accept`
+counts toward neither limit. stdout is the id, `outcome:` (`sent`, or
+exit 1 with `uncertain` / `not-delivered`) and `request:` as read back, and a
+`not-delivered` relay adds a last line `reason: <class>: <sentence>` (classes:
+`held`, `cap-full`, `session-replaced`, `target-missing`, `target-stopped`,
+`pane-busy`, `human-prompt`, `pane-unproven`, `caller`, `journal`, `delivery`,
+`other`), the same text its `relay-result` records. A refusal before the claim
+names the same `<class>: <sentence>`, `usage` for an argv error. An
 oversized ask is refused before its claim, never replaced by a notice. Only
 explicit human instructions may be relayed; the seat is a cheap model.
 
 `relay --status <request-id>` reads one of the caller's own relays back and
 never sends: `outcome:` as recorded (`uncertain` when no result was), the
+recorded `reason:` line when there is one, the
 target found by its recorded session id, so a rename is followed and a
 replacement refused, `request:` there and each admitted answer whole. Exit 0 is
 a whole read; exit 1 names a gap in it now: a damaged claim or opening, a

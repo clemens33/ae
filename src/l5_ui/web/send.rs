@@ -698,6 +698,7 @@ impl Sending {
             tracked::Extra {
                 relay: None,
                 receipt: Some(&mut receipt),
+                failed: None,
                 seat: None,
                 role: Some(role.pin()),
                 origin: Some(tracked::WEB_ORIGIN),

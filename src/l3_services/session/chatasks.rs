@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use super::{CANCEL, retired};
+use super::{ACCEPT, CANCEL, retired};
 use crate::events::{Event, RoutingMember};
 use crate::{reply, tracked};
 
@@ -46,6 +46,37 @@ pub fn open_asks<'a>(events: &'a [Event], session: &str) -> Vec<&'a str> {
     }
     open.into_values()
         .filter_map(|ask| ask.reference.as_deref())
+        .collect()
+}
+
+/// Of `open`, ids [`open_asks`] keeps in `events`, those the seat their kept
+/// ask reached has accepted, in `open`'s order: after the newest console ask
+/// of the id, an `accept` to the console from anyone but the console itself,
+/// with that id, whose [`admission`] proves — the one acceptance row the
+/// chat's lane draws. A newer ask of the id needs its own. Closing stays
+/// [`open_asks`]'s alone: a closed id is not in `open`.
+#[must_use]
+pub(crate) fn accepted_asks<'a>(events: &[Event], open: &[&'a str]) -> Vec<&'a str> {
+    let mut kept: HashMap<&str, (&Event, bool)> = HashMap::new();
+    for event in events {
+        let Some(key) = event.reference.as_deref().filter(|key| !key.is_empty()) else {
+            continue;
+        };
+        let console = event.actor == tracked::CONSOLE_SINK;
+        if console && event.action == tracked::Kind::Ask.action() {
+            kept.insert(key, (event, false));
+        } else if !console
+            && event.action == ACCEPT
+            && event.target.as_deref() == Some(tracked::CONSOLE_SINK)
+            && let Some((ask, accepted)) = kept.get_mut(key)
+            && !*accepted
+        {
+            *accepted = admission(ask, event).is_ok();
+        }
+    }
+    open.iter()
+        .copied()
+        .filter(|id| kept.get(id).is_some_and(|(_, accepted)| *accepted))
         .collect()
 }
 
@@ -100,4 +131,128 @@ pub(crate) fn admission(ask: &Event, reply: &Event) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod accepted {
+    use super::{accepted_asks, open_asks};
+    use crate::events::Event;
+
+    const UUID: &str = "11111111-1111-4111-8111-111111111111";
+
+    fn line(body: &str) -> Event {
+        Event::parse_line(body).unwrap_or_else(|why| panic!("fixture: {why}: {body}"))
+    }
+
+    fn ask(id: &str) -> Event {
+        line(&format!(
+            concat!(
+                r#"{{"ts":"2026-09-30T06:00:00Z","actor":"console:local","action":"ask","#,
+                r#""target":"lead","ref":"{id}","target_slot":"main","target_session":"s","#,
+                r#""target_server":"/t","target_pane":"%1","target_session_uuid":"{uuid}","#,
+                r#""summary":"q"}}"#
+            ),
+            id = id,
+            uuid = UUID,
+        ))
+    }
+
+    /// An accept of `id` by `actor` to `target`, stamped from pane `pane`.
+    fn accept(id: &str, actor: &str, target: &str, pane: &str) -> Event {
+        line(&format!(
+            concat!(
+                r#"{{"ts":"2026-09-30T06:02:00Z","actor":"{actor}","action":"accept","#,
+                r#""target":"{target}","ref":"{id}","actor_slot":"main","#,
+                r#""actor_session":"s","caller_server":"/t","caller_pane":"{pane}","#,
+                r#""caller_session_uuid":"{uuid}","summary":"on it"}}"#
+            ),
+            actor = actor,
+            target = target,
+            id = id,
+            pane = pane,
+            uuid = UUID,
+        ))
+    }
+
+    fn accepted(events: &[Event]) -> Vec<String> {
+        let open = open_asks(events, "s");
+        accepted_asks(events, &open)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn only_a_proving_accept_from_the_seat_to_the_console_counts() {
+        let seat = [ask("a"), accept("a", "lead", "console:local", "%1")];
+        assert_eq!(accepted(&seat), ["a"]);
+        // The console's own record is never the seat's acceptance, even with
+        // every stamp the seat's.
+        let own = [
+            ask("a"),
+            accept("a", "console:local", "console:local", "%1"),
+        ];
+        assert!(accepted(&own).is_empty());
+        let elsewhere = [ask("a"), accept("a", "lead", "colead", "%1")];
+        assert!(accepted(&elsewhere).is_empty());
+        let foreign = [ask("a"), accept("a", "lead", "console:local", "%9")];
+        assert!(accepted(&foreign).is_empty());
+    }
+
+    #[test]
+    fn a_later_proving_accept_counts_and_a_newer_ask_needs_its_own() {
+        let late = [
+            ask("a"),
+            accept("a", "lead", "console:local", "%9"),
+            accept("a", "lead", "console:local", "%1"),
+        ];
+        assert_eq!(accepted(&late), ["a"]);
+        let renewed = [
+            ask("a"),
+            accept("a", "lead", "console:local", "%1"),
+            ask("a"),
+        ];
+        assert!(accepted(&renewed).is_empty());
+    }
+
+    #[test]
+    fn only_ids_still_open_are_named_in_their_order() {
+        let events = [
+            ask("b"),
+            ask("a"),
+            accept("a", "lead", "console:local", "%1"),
+            accept("b", "lead", "console:local", "%1"),
+            accept("c", "lead", "console:local", "%1"),
+        ];
+        assert_eq!(accepted(&events), ["b", "a"]);
+        assert_eq!(accepted_asks(&events, &["a"]), ["a"]);
+    }
+
+    #[test]
+    fn a_record_that_is_no_console_ask_does_not_reset_an_accepted_id() {
+        let seat_ask = line(concat!(
+            r#"{"ts":"2026-09-30T06:03:00Z","actor":"lead","action":"ask","#,
+            r#""target":"colead","ref":"a","summary":"q"}"#
+        ));
+        let from_seat = [
+            ask("a"),
+            accept("a", "lead", "console:local", "%1"),
+            seat_ask,
+        ];
+        assert_eq!(
+            accepted(&from_seat),
+            ["a"],
+            "a seat's own ask is no renewal"
+        );
+        let from_console = [
+            ask("a"),
+            accept("a", "lead", "console:local", "%1"),
+            accept("a", "console:local", "console:local", "%1"),
+        ];
+        assert_eq!(
+            accepted(&from_console),
+            ["a"],
+            "the console's own accept is no renewal"
+        );
+    }
 }

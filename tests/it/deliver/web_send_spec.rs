@@ -862,7 +862,7 @@ fn owner_can_use_the_fifth_slot_and_the_sixth_refusal_is_the_console_line() {
     let sixth = web.send(&web.draft(&route, "the sixth open owner ask"));
     sixth.expect(200, "outcome", "refused");
     let line = format!(
-        "cap-full: 5/5 console asks open; open ids: {}; owner /close can withdraw an ask",
+        "cap-full: 5/5 console asks open, 0 accepted; open ids: {}; owner /close can withdraw an ask",
         expected_ids.join(", "),
     );
     sixth.expect(200, "words", &line);
