@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use super::Shown;
 use crate::catalog::{Join, Request};
 use crate::inventory::ServerId;
-use crate::meta::{Meta, Selector, ServerSelector};
+use crate::meta::{Anomaly, Meta, Selector, ServerSelector};
 use crate::procs::{Observed, Proc};
 use crate::profile::Fact;
 use crate::tmux::{ServerIdentity, WatchPane};
@@ -43,16 +43,19 @@ impl Record {
         let text = std::str::from_utf8(&self.bytes)
             .map_err(|_| format!("the record of session '{session}' is not text"))?;
         let meta = Meta::parse(text);
-        match meta
-            .roster()
-            .iter()
-            .filter(|entry| entry.name == seat)
-            .count()
-        {
-            0 => Err(format!("session '{session}' has no seat '{seat}'")),
-            1 => Ok(()),
-            _ => Err(format!("session '{session}' names seat '{seat}' twice")),
+        if meta.roster().iter().any(|entry| entry.name == seat) {
+            return Ok(());
         }
+        // The reader drops every seat of a name that two rows carry, and records the collision.
+        let twice = meta
+            .anomalies()
+            .iter()
+            .any(|anomaly| matches!(anomaly, Anomaly::DuplicateName { name, .. } if name == seat));
+        Err(if twice {
+            format!("session '{session}' names seat '{seat}' twice")
+        } else {
+            format!("session '{session}' has no seat '{seat}'")
+        })
     }
 }
 
@@ -336,6 +339,10 @@ mod tests {
         assert_eq!(
             twice.names("s", "maker"),
             Err("session 's' names seat 'maker' twice".to_owned())
+        );
+        assert_eq!(
+            twice.names("s", "nobody"),
+            Err("session 's' has no seat 'nobody'".to_owned())
         );
         assert_eq!(
             record(&b"session=\xff\n"[..]).names("s", "maker"),
