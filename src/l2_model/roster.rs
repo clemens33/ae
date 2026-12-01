@@ -11,7 +11,7 @@
 //! `agent.<slot>` is never written, and never read into a seat: a v1 meta is a
 //! session to start over from, not one to migrate.
 
-use crate::meta::Anomaly;
+use crate::meta::{Anomaly, Meta};
 
 /// One seat's identity rows, ready to render.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,9 +97,38 @@ pub(crate) fn roster_doubting(a: &Anomaly) -> bool {
     }
 }
 
+/// How the seat rows of a record claim one name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NameClaim {
+    /// No row carries it.
+    Absent,
+    /// One seat carries it, and no row of the block is repeated.
+    One,
+    /// Two seats carry it, or a repeated `seat.<slot>` row lost a name that may be this one.
+    Doubted,
+}
+
+/// How `meta` claims `name`. The order of the rows never decides: the parser drops every seat of a
+/// name it has seen on two seats, and it cannot see the name of a slot it has dropped already.
+#[must_use]
+pub(crate) fn name_claim(meta: &Meta, name: &str) -> NameClaim {
+    let doubted = meta.anomalies().iter().any(|anomaly| match anomaly {
+        Anomaly::DuplicateName { name: twice, .. } => twice == name,
+        Anomaly::DuplicateKey { key, .. } => key.starts_with("seat."),
+        _ => false,
+    });
+    if doubted {
+        NameClaim::Doubted
+    } else if meta.roster().iter().any(|entry| entry.name == name) {
+        NameClaim::One
+    } else {
+        NameClaim::Absent
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{SeatLines, render};
+    use super::{NameClaim, SeatLines, name_claim, render};
     use crate::meta::Meta;
 
     fn seat(
@@ -187,6 +216,43 @@ mod tests {
             roster[0].client,
             crate::meta::RecordedClient::Label("cc-work".to_owned())
         );
+    }
+
+    #[test]
+    fn a_name_is_claimed_once_or_doubted_in_every_row_order() {
+        let claim = |text: &str| name_claim(&Meta::parse(text), "a");
+        assert_eq!(claim("seat.main=a\nseat.worker.0=b\n"), NameClaim::One);
+        assert_eq!(claim("seat.main=b\n"), NameClaim::Absent);
+        assert_eq!(claim(""), NameClaim::Absent);
+        // Damage that names no seat is not a claim.
+        assert_eq!(
+            claim("seat.main=a\nprofile.main=p\nprofile.main=q\nbare\n"),
+            NameClaim::One
+        );
+        // Another name on two seats leaves this one whole.
+        assert_eq!(
+            claim("seat.main=a\nseat.worker.0=b\nseat.worker.1=b\n"),
+            NameClaim::One
+        );
+        for rows in [
+            ["seat.main=a\n", "seat.worker.0=a\n", ""],
+            ["seat.main=a\n", "seat.worker.0=a\n", "seat.worker.0=b\n"],
+            ["seat.main=a\n", "seat.worker.0=b\n", "seat.worker.0=c\n"],
+            ["seat.main=a\n", "seat.worker.0=a\n", "seat.worker.0\n"],
+            ["seat.main=b\n", "seat.worker.0=a\n", "seat.worker.0=a\n"],
+        ] {
+            for [x, y, z] in [
+                [0, 1, 2],
+                [0, 2, 1],
+                [1, 0, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0],
+            ] {
+                let text = [rows[x], rows[y], rows[z]].concat();
+                assert_eq!(claim(&text), NameClaim::Doubted, "{text:?}");
+            }
+        }
     }
 
     #[test]

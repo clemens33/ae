@@ -2315,7 +2315,7 @@ impl ToolKind {
         }
     }
 
-    /// Whether tmux may read this harness's foreground as its version instead of its name: only
+    /// Whether tmux may read this harness's foreground as its release instead of its name: only
     /// Claude's native install is measured ([`crate::procs::observed_harness`]).
     #[must_use]
     pub(crate) const fn foreground_may_be_version(self) -> bool {

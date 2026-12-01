@@ -1548,11 +1548,14 @@ declaration names another lab, and the other way round. Every candidate that sta
 `rule 11: gate needs pane confirmation`, because neither source proves what serves it.
 
 ae reads the seat's record, the tmux server, the one pane stamped for the seat and the process
-table, captures the pane, and reads all of them again. Both ends must agree: the same session and
-its id, the same server, pane and process, the same launch, and a foreground that names the recorded
-harness. A shell in the foreground proves nothing, whatever runs behind it or stands in the frame.
-Claude's native install is named by its version, so there the process tree must show Claude and
-nothing else. Only Codex and Claude Code draw a model name ae can attribute to a lab.
+table, captures the pane, and reads all of them again backwards, so the server answers after every
+other live read and the record is read last. Both ends must agree: the same session and its id, the
+same server, pane and process, the same launch, and a foreground that names the recorded harness. A
+shell or any other word in the foreground proves nothing, whatever runs behind it or stands in the
+frame. Claude's native install is named by its release (`2.1.280`), so there such a word counts too,
+and the process tree must show Claude and nothing else. Only Codex and Claude Code draw a model name
+ae can attribute to a lab. A name that two seat rows carry, or that a repeated seat row may carry, is
+refused like an absent one, whatever the order of the rows.
 
 Anything else leaves the report as it is, with one line:
 

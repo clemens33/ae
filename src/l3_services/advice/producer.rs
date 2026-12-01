@@ -3,8 +3,8 @@
 //!
 //! One bracket proves it. The seat's record, the tmux server, the one pane stamped for the slot,
 //! the word that holds that pane's foreground and the process table below it are read before the
-//! pane is captured and again after it, and the two ends must agree. A live shell can keep a
-//! complete former frame, so the frame alone proves nothing. Nothing stored enters either: no
+//! pane is captured and again, backwards, after it, and the two ends must agree. A live shell can
+//! keep a complete former frame, so the frame alone proves nothing. Nothing stored enters either: no
 //! observed model row, no profile and no declaration, because a row has no time and no
 //! incarnation.
 //!
@@ -16,9 +16,10 @@ use std::path::{Path, PathBuf};
 use super::Shown;
 use crate::catalog::{Join, Request};
 use crate::inventory::ServerId;
-use crate::meta::{Anomaly, Meta, Selector, ServerSelector};
+use crate::meta::{Meta, Selector, ServerSelector};
 use crate::procs::{Observed, Proc};
 use crate::profile::Fact;
+use crate::roster::NameClaim;
 use crate::tmux::{ServerIdentity, WatchPane};
 use crate::tool::{DrawnLab, ToolKind};
 
@@ -42,20 +43,13 @@ impl Record {
     pub(super) fn names(&self, session: &str, seat: &str) -> Result<(), String> {
         let text = std::str::from_utf8(&self.bytes)
             .map_err(|_| format!("the record of session '{session}' is not text"))?;
-        let meta = Meta::parse(text);
-        if meta.roster().iter().any(|entry| entry.name == seat) {
-            return Ok(());
+        match crate::roster::name_claim(&Meta::parse(text), seat) {
+            NameClaim::One => Ok(()),
+            NameClaim::Absent => Err(format!("session '{session}' has no seat '{seat}'")),
+            NameClaim::Doubted => Err(format!(
+                "session '{session}' does not name seat '{seat}' exactly once"
+            )),
         }
-        // The reader drops every seat of a name that two rows carry, and records the collision.
-        let twice = meta
-            .anomalies()
-            .iter()
-            .any(|anomaly| matches!(anomaly, Anomaly::DuplicateName { name, .. } if name == seat));
-        Err(if twice {
-            format!("session '{session}' names seat '{seat}' twice")
-        } else {
-            format!("session '{session}' has no seat '{seat}'")
-        })
     }
 }
 
@@ -113,6 +107,9 @@ impl Claim {
     fn of(bytes: &[u8], seat: &str) -> Result<Self, Unproven> {
         let text = std::str::from_utf8(bytes).map_err(|_| "its session record is not text")?;
         let meta = Meta::parse(text);
+        if meta.anomalies().iter().any(crate::roster::roster_doubting) {
+            return Err("the seats of its session record are in doubt");
+        }
         let mut named = meta.roster().iter().filter(|entry| entry.name == seat);
         let (Some(entry), None) = (named.next(), named.next()) else {
             return Err("its session record names no one such seat");
@@ -197,40 +194,41 @@ impl Live for Host<'_> {
     }
 }
 
-/// One end of the bracket: what held the seat's pane.
+/// The pane that holds the seat, and what its foreground says it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Sight {
-    server: ServerIdentity,
     pane: String,
     pid: u32,
     foreground: String,
 }
 
 impl Sight {
-    fn of(live: &impl Live, claim: &Claim, tool: ToolKind) -> Result<Self, Unproven> {
-        let identity = live.server().ok_or("its tmux server does not answer")?;
+    fn of(live: &impl Live, claim: &Claim) -> Result<Self, Unproven> {
         let panes = live
             .panes(&claim.session)
             .ok_or("its session's panes cannot be read")?;
-        let (pane, pid) = holder(&panes, claim)?;
-        if live.dead(&pane.pane_id) != Some(false) {
+        holder(&panes, claim)
+    }
+
+    /// Refuse a pane that is not alive, or that runs anything but `tool`.
+    fn stands(
+        &self,
+        tool: ToolKind,
+        dead: Option<bool>,
+        table: Option<&[Proc]>,
+    ) -> Result<(), Unproven> {
+        if dead != Some(false) {
             return Err("its pane is not proven alive");
         }
-        let table = live.table();
-        if !runs(tool, &pane.current_command, pid, table.as_deref()) {
+        if !runs(tool, &self.foreground, self.pid, table) {
             return Err("its pane is not proven to run its recorded harness");
         }
-        Ok(Self {
-            server: identity,
-            pane: pane.pane_id.clone(),
-            pid,
-            foreground: pane.current_command.clone(),
-        })
+        Ok(())
     }
 }
 
 /// The one pane stamped for the slot, when its agent stamp names the seat too.
-fn holder<'a>(panes: &'a [WatchPane], claim: &Claim) -> Result<(&'a WatchPane, u32), Unproven> {
+fn holder(panes: &[WatchPane], claim: &Claim) -> Result<Sight, Unproven> {
     let mut held = panes
         .iter()
         .filter(|pane| pane.slot.as_deref() == Some(&claim.slot));
@@ -240,15 +238,19 @@ fn holder<'a>(panes: &'a [WatchPane], claim: &Claim) -> Result<(&'a WatchPane, u
     if pane.agent.as_deref() != Some(&claim.name) {
         return Err("its pane is stamped for another agent");
     }
-    Ok((pane, pane.pane_pid.ok_or("its pane has no process id")?))
+    Ok(Sight {
+        pane: pane.pane_id.clone(),
+        pid: pane.pane_pid.ok_or("its pane has no process id")?,
+        foreground: pane.current_command.clone(),
+    })
 }
 
 /// Whether the pane runs `tool` and nothing else: the foreground word decides, over a process
-/// tree that is whole. A shell's word never counts, whatever runs behind it. A word that is no
-/// shell and no harness counts for a tool whose install is named by its version.
+/// tree that is whole. It must name the tool, or be a release for a tool whose install is named by
+/// its version. Every other word, a shell's first of all, proves nothing whatever runs behind it.
 fn runs(tool: ToolKind, foreground: &str, pid: u32, table: Option<&[Proc]>) -> bool {
     let named = crate::procs::name_matches(foreground, tool.as_str())
-        || (tool.foreground_may_be_version() && !crate::procs::command_is_shell(foreground));
+        || (tool.foreground_may_be_version() && crate::toolversion::is_release(foreground));
     named
         && crate::procs::covered_reading(foreground, Some(pid), table)
             == Observed::Harness(vec![tool])
@@ -276,18 +278,24 @@ pub(super) fn prove(record: &Record, seat: &str) -> Result<Proven, Unproven> {
     bracket(&host, &claim)
 }
 
-/// Read both ends around one capture of the pane that holds `claim`.
+/// Read both ends around one capture of the pane that holds `claim`. The far end is the near end
+/// backwards, so the server answers after every other live read, and the record is read last.
 fn bracket(live: &impl Live, claim: &Claim) -> Result<Proven, Unproven> {
     let tool = claim.tool()?;
-    let before = Sight::of(live, claim, tool)?;
+    let server = live.server().ok_or("its tmux server does not answer")?;
+    let sight = Sight::of(live, claim)?;
+    let dead = live.dead(&sight.pane);
+    sight.stands(tool, dead, live.table().as_deref())?;
     let capture = live
-        .capture(&before.pane)
+        .capture(&sight.pane)
         .ok_or("its pane cannot be captured")?;
-    let after = Sight::of(live, claim, tool)?;
+    let table = live.table();
+    sight.stands(tool, live.dead(&sight.pane), table.as_deref())?;
+    let same = Sight::of(live, claim)? == sight && live.server() == Some(server);
     let now = live
         .record()
         .ok_or("its session record cannot be read again")?;
-    if before != after || Claim::of(&now, &claim.name).as_ref() != Ok(claim) {
+    if !same || Claim::of(&now, &claim.name).as_ref() != Ok(claim) {
         return Err("its pane or its session record changed while it was read");
     }
     let model = crate::harness_state::observed_identity(&capture, tool)
@@ -372,7 +380,7 @@ mod tests {
         let twice = format!("{META}seat.worker.1=maker\n");
         assert_eq!(
             Claim::of(twice.as_bytes(), "maker"),
-            Err("its session record names no one such seat")
+            Err("the seats of its session record are in doubt")
         );
         assert_eq!(
             Claim::of(b"session=\xff\n", "maker"),
@@ -396,7 +404,7 @@ mod tests {
         let twice = record(format!("{META}seat.worker.1=maker\n").as_bytes());
         assert_eq!(
             twice.names("s", "maker"),
-            Err("session 's' names seat 'maker' twice".to_owned())
+            Err("session 's' does not name seat 'maker' exactly once".to_owned())
         );
         assert_eq!(
             twice.names("s", "nobody"),
@@ -475,7 +483,7 @@ mod tests {
     fn exactly_one_pane_holds_a_slot() {
         let other = || pane("main", "lead", Some(8));
         let own = || pane("worker.0", "maker", Some(9));
-        let held = |panes: &[WatchPane]| holder(panes, &claim()).map(|(_, pid)| pid);
+        let held = |panes: &[WatchPane]| holder(panes, &claim()).map(|sight| sight.pid);
         assert_eq!(held(&[other(), own()]), Ok(9));
         assert_eq!(held(&[other()]), Err("no one pane is stamped for its slot"));
         assert_eq!(
