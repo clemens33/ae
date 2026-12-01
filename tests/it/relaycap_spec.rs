@@ -9,7 +9,7 @@
     reason = "the frozen relay cap tests build an isolated journal"
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -27,27 +27,16 @@ const TARGET: &str = "33333333-3333-4333-8333-333333333333";
 const SESSION: &str = "s";
 const NEW: &str = "ae-20260930T060500Z-000000ff";
 
-struct Scratch(PathBuf);
+struct Scratch(super::cli::OwnedScratch);
 
 impl Scratch {
     fn new(tag: &str) -> Self {
-        let pid = std::process::id();
-        let dir = std::env::temp_dir().join(format!("ae-relaycap-{tag}-{pid}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        match std::fs::create_dir_all(&dir) {
-            Ok(()) => Self(dir),
-            Err(why) => panic!("scratch {tag}: {why}"),
-        }
+        // The owner stays in this value until the rig ends. Drop reaps the root.
+        Self(super::cli::OwnedScratch::root("relaycap", tag))
     }
 
     fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        self.0.path()
     }
 }
 
