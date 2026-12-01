@@ -207,6 +207,7 @@ mod pipequiet_spec;
 mod presetreseat_spec;
 mod presetspawn_pins_spec;
 mod presetspawn_spec;
+mod profadmit_against_spec;
 mod profadmit_pair_spec;
 mod profadmit_quota_spec;
 mod profadmit_spec;

@@ -37,6 +37,7 @@ module pairpin_return_spec  # ProcessTable
 module parity  # ProcessTable
 module pipequiet_spec  # OsConditional
 module presetspawn_spec  # ProcessTable
+module profadmit_against_spec  # ProcessTable
 module profadmit_pair_spec  # ProcessTable
 module profpic_spec::custody  # ProcessTable
 module quota_agy_spec  # ProcessTable
