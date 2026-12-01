@@ -1101,6 +1101,19 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_shows_its_own_usable_row_or_none() {
+        let policy = rows(
+            "x = roles=build\nx = roles=build\n\
+             base = roles=build declared_lab=L\nheir = like=base declared_lab=K",
+        );
+        let lab = |profile| policy.row(profile).map(super::Row::declared_lab);
+        assert_eq!(lab("base"), Some(Some("L")));
+        assert_eq!(lab("heir"), Some(Some("K")));
+        assert_eq!(lab("x"), None);
+        assert_eq!(lab("unlisted"), None);
+    }
+
+    #[test]
     fn an_heir_of_an_heir_or_of_an_unusable_row_is_unusable() {
         let policy = rows(
             "base = roles=build efforts=high\nheir = like=base\nchain = like=heir\n\

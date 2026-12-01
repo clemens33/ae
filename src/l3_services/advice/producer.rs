@@ -246,8 +246,10 @@ pub(super) fn prove(record: &Record, seat: &str) -> Result<Proven, Unproven> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::super::Shown;
-    use super::{Claim, Proven, holder, lab, line, runs};
+    use super::{Claim, Proven, Record, holder, lab, line, runs};
     use crate::meta::Selector;
     use crate::procs::Proc;
     use crate::profile::{Fact, Source};
@@ -314,6 +316,30 @@ mod tests {
         assert_eq!(
             Claim::of(b"session=\xff\n", "maker"),
             Err("its session record is not text")
+        );
+    }
+
+    #[test]
+    fn a_seat_name_is_exactly_one_seat_or_says_how_it_is_not() {
+        let record = |meta: &[u8]| Record {
+            dir: PathBuf::new(),
+            bytes: meta.to_vec(),
+        };
+        let held = record(META.as_bytes());
+        assert_eq!(held.names("s", "maker"), Ok(()));
+        assert_eq!(held.names("s", "lead"), Ok(()));
+        assert_eq!(
+            held.names("s", "nobody"),
+            Err("session 's' has no seat 'nobody'".to_owned())
+        );
+        let twice = record(format!("{META}seat.worker.1=maker\n").as_bytes());
+        assert_eq!(
+            twice.names("s", "maker"),
+            Err("session 's' names seat 'maker' twice".to_owned())
+        );
+        assert_eq!(
+            record(&b"session=\xff\n"[..]).names("s", "maker"),
+            Err("the record of session 's' is not text".to_owned())
         );
     }
 
