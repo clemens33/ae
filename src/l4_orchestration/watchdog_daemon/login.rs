@@ -346,7 +346,7 @@ impl Cycle<'_> {
 
     /// The digest of the login source the meta records for `slot` now.
     fn recorded_source(&self, slot: &str) -> Option<String> {
-        let meta = crate::meta::Meta::read(self.meta_dir).ok()?;
+        let meta = crate::session::read_meta(self.meta_dir).ok()?;
         source_of(meta.roster().iter().find(|entry| entry.slot == slot)?)
     }
 }
