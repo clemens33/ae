@@ -2,8 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.1] - 2026-12-01
+Release proof: hp whole receipt of 9f6565d313a5047e7e788a7e393e231f8cec21bc
+- Pin the compact claude folder-trust layout (RED)
+- Let the startup dialog fuzz oracle accept an answerable settings block
+- Answer claude's compact folder-trust layout as the whole measured block
+- Pin Unicode blanks around the compact permission list
+- Allow the frozen compact-trust helper its expect
+- Pin the guide row's words in every compact body
+- Bind a compact folder-trust block to the rule above its own heading
+- Say a wrapped trust hint is human-only, named while its shape shows
+
 ## [v2026.11.150] - 2026-11-30
-Release proof: hp merge gate on base f6f0cb61c0595b0818c54eca64316ebb96cdeb18, whole receipt age 13234s, not selected: 0 of all
 - Check the console at the end of every web smoke stage
 - Make the web file cap test able to fail
 - Pin the disabled choices, bare sections and one-line receipt
