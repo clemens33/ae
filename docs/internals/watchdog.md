@@ -759,9 +759,10 @@ line `<agent> is waiting for you: <the naming's summary>` (`watchdog_daemon/held
 reads the journal in append order: the age and the words come from the OLDEST naming since the newest
 boundary, so a daemon restart repeats nothing and moves no age. A boundary is a `human-prompt-cleared`,
 a completed trust answer or panel dismissal, or a `spawn`, `reseat` or `ae _run` start record
-(`conversation-*`) addressed to the seat. A naming with another question or other keys opens its own
+(`conversation-*`) addressed to the seat, by the session id where the record carries one, so a live
+rename loses none. A naming with another question or other keys opens its own
 episode, and the prompt drawn now must be the one the naming is about. A sweep seat's line at its naming
-(`human-prompt:<slot>:…`) counts. Two limits: a tool start
+(`human-prompt:<slot>:…:<dialog>`) counts, whichever launch and start its `ref` names. Two limits: a tool start
 without a record for the seat (a harness started by hand) is no boundary, also when a previous daemon
 saw it, so the same prompt drawn again
 without a clear read keeps the first age and its one line; and on an ordinary seat a prompt that changes

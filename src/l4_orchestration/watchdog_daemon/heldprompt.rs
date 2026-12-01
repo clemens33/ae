@@ -6,7 +6,8 @@
 //! at the oldest `human-prompt` naming since the newest boundary and keeps that
 //! record's age and words. A boundary is a `human-prompt-cleared`, a completed
 //! trust answer or panel dismissal, a `spawn`, a `reseat` or an `ae _run` start
-//! record (`conversation-*`), each addressed to the seat, so a relaunched seat
+//! record (`conversation-*`), each addressed to the seat (by the session id where
+//! the record carries one, so a live rename loses none), so a relaunched seat
 //! that draws the same prompt is told again. A naming of another prompt
 //! ([`identity`]) opens a new episode, and the prompt the pane shows now must be
 //! the one the naming is about.
@@ -20,11 +21,14 @@
 use std::io::Write;
 
 use super::{ACTOR, Acting, Cycle, Event, Journal, read_events};
+use crate::events::SessionKey;
 
 /// How old an episode's naming must be.
 const AFTER_SECS: i64 = 300;
 /// The `ref` prefix of this module's line; the seat's slot follows.
 const LINE: &str = "held-prompt:";
+/// The `ref` prefix of the sweep's line, as `tell_held_prompt` writes it.
+const SWEEP_LINE: &str = "human-prompt:";
 
 /// The prompt a naming `summary` is about: its question and keys, without the
 /// notice, which changes with the wording of a refusal. The same parts
@@ -49,29 +53,33 @@ struct Episode<'a> {
 struct Drawn<'a> {
     /// [`identity`] of the prompt.
     identity: &'a str,
-    /// The reference the sweep's own line for it carries.
-    sweep: &'a str,
+    /// The dialog hash that ends the `ref` of the sweep's own line for it.
+    dialog: &'a str,
 }
 
 /// What a target-less line of this slot's watchdog is: this module's own, or
-/// the sweep's for `sweep` exactly.
+/// the sweep's for the dialog drawn now. The sweep's `ref` also names the launch
+/// and the tool start it read, which one failed process read leaves empty; the
+/// journal's boundaries say which episode the line is about, so neither counts.
 enum Line {
     Own,
     Sweep,
 }
 
-fn told_line(event: &Event, slot: &str, sweep: &str) -> Option<Line> {
+fn told_line(event: &Event, slot: &str, dialog: &str) -> Option<Line> {
     if event.actor != ACTOR || event.action != "chat" {
         return None;
     }
     let reference = event.reference.as_deref()?;
-    let mine = reference
-        .strip_prefix(LINE)
-        .is_some_and(|rest| rest.starts_with(&format!("{slot}:")));
-    if mine {
+    let seat = format!("{slot}:");
+    let of_seat = |prefix: &str| reference.strip_prefix(prefix)?.strip_prefix(&seat);
+    if of_seat(LINE).is_some() {
         Some(Line::Own)
     } else {
-        (reference == sweep).then_some(Line::Sweep)
+        of_seat(SWEEP_LINE)
+            .and_then(|rest| rest.rsplit_once(':'))
+            .is_some_and(|(_, named)| named == dialog)
+            .then_some(Line::Sweep)
     }
 }
 
@@ -95,14 +103,14 @@ fn ends(event: &Event) -> bool {
 /// the episode that stands when it is written.
 fn standing<'a>(
     events: &'a [Event],
-    session: &str,
+    session: SessionKey<'_>,
     (slot, agent): (&str, &str),
     drawn: &Drawn<'_>,
 ) -> Option<Episode<'a>> {
     let mut episode: Option<Episode<'a>> = None;
     let mut told_first = false;
     for event in events {
-        match told_line(event, slot, drawn.sweep) {
+        match told_line(event, slot, drawn.dialog) {
             Some(Line::Own) => {
                 if let Some(open) = episode.as_mut() {
                     open.told = true;
@@ -118,7 +126,7 @@ fn standing<'a>(
             }
             None => {}
         }
-        if !crate::watchdog::event_is_addressed_to(event, session, slot, agent) {
+        if !crate::watchdog::event_is_addressed_to_in(event, session, slot, agent) {
             continue;
         }
         if ends(event) {
@@ -148,7 +156,7 @@ fn standing<'a>(
 /// is not due.
 fn owed<'a>(
     events: &'a [Event],
-    session: &str,
+    session: SessionKey<'_>,
     seat: (&str, &str),
     drawn: &Drawn<'_>,
     now: i64,
@@ -178,18 +186,20 @@ impl Cycle<'_> {
         };
         let text =
             crate::board::terminal_text(&format!("{} — press: {}", prompt.question, prompt.keys));
-        let (_, sweep) = self.held_refs(on, super::accounting::prompt_identity(prompt));
+        let dialog = format!("{:016x}", super::accounting::prompt_identity(prompt));
         let drawn = Drawn {
             identity: identity(&text),
-            sweep: &sweep,
+            dialog: &dialog,
         };
+        let id = crate::meta::session_id_in(self.meta_dir);
+        let session = SessionKey::new(self.session, &id);
         let seat = (on.slot, on.agent);
         let now = on.seen.now_epoch;
-        if owed(on.events, self.session, seat, &drawn, now).is_none() {
+        if owed(on.events, session, seat, &drawn, now).is_none() {
             return Ok(());
         }
         let fresh = read_events(self.meta_dir);
-        let Some((first, summary)) = owed(&fresh, self.session, seat, &drawn, now) else {
+        let Some((first, summary)) = owed(&fresh, session, seat, &drawn, now) else {
             return Ok(());
         };
         let notice = format!("{} is waiting for you: {summary}", on.agent);
@@ -209,17 +219,18 @@ impl Cycle<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AFTER_SECS, Drawn, Event, identity, owed};
+    use super::{AFTER_SECS, Drawn, Event, SessionKey, identity, owed};
 
     const PROMPT: &str = "Question? — press: Enter";
     const NOTICE: &str = "Question? — press: Enter — folder trust — attach to review and answer";
     const OTHER: &str = "Another? — press: Enter — login";
     const SWEEP: &str = "human-prompt:spawned.0:L:S:00";
+    const ID: &str = "11111111-1111-4111-8111-111111111111";
 
     fn drawn(identity: &str) -> Drawn<'_> {
         Drawn {
             identity,
-            sweep: SWEEP,
+            dialog: "00",
         }
     }
 
@@ -256,7 +267,8 @@ mod tests {
     }
 
     fn due(events: &[Event], drawn: &Drawn<'_>) -> Option<(i64, String)> {
-        owed(events, "s", ("spawned.0", "w"), drawn, 10_000)
+        let session = SessionKey::new("s", ID);
+        owed(events, session, ("spawned.0", "w"), drawn, 10_000)
             .map(|(first, summary)| (first, summary.to_owned()))
     }
 
@@ -312,6 +324,9 @@ mod tests {
             "held-prompt:spawned.01:9600",
             "held-prompt:spawned.1:9600",
             "human-prompt:spawned.0:L:S:01",
+            "human-prompt:spawned.0:L:S:00:01",
+            "human-prompt:spawned.01:L:S:00",
+            "human-prompt:spawned.0",
         ] {
             assert_eq!(
                 due(&[named.clone(), told(100, reference)], &now),
@@ -328,6 +343,15 @@ mod tests {
         // The sweep writes its line right before its naming.
         let sweep_line = told(400, SWEEP);
         assert_eq!(due(&[sweep_line.clone(), named.clone()], &now), None);
+        // Its `ref` names the start and launch that one cycle read, or none.
+        for reference in [
+            "human-prompt:spawned.0:L::00",
+            "human-prompt:spawned.0:::00",
+            "human-prompt:spawned.0:L:Tue Dec  1 09:00:00 2026:00",
+        ] {
+            let told_then = [told(400, reference), named.clone()];
+            assert_eq!(due(&told_then, &now), None, "{reference}");
+        }
         // This module's own line tells its own episode, not the next one.
         let second = [
             naming(900, OTHER),
@@ -368,6 +392,26 @@ mod tests {
             due(&[named.clone(), elsewhere], &now).is_some(),
             "another seat"
         );
+    }
+
+    /// A start records the session under the name it has then; a rename keeps
+    /// the id, so the record is still this seat's. Another session's is not.
+    #[test]
+    fn a_boundary_recorded_before_a_rename_still_ends_the_episode() {
+        let now = drawn(identity(NOTICE));
+        let named = naming(900, NOTICE);
+        let start = |id: &str| {
+            let routed = format!(
+                r#","target":"w","target_slot":"spawned.0","target_session":"before","target_session_id":"{id}","ref":"bad""#
+            );
+            event(500, "conversation-resumed", &routed)
+        };
+        let again = [named.clone(), start(ID), naming(400, NOTICE)];
+        assert_eq!(due(&again, &now), Some((9_600, NOTICE.to_owned())));
+        assert_eq!(due(&[named.clone(), start(ID)], &now), None);
+        let foreign = start("22222222-2222-4222-8222-222222222222");
+        let kept = [named, foreign, naming(400, NOTICE)];
+        assert_eq!(due(&kept, &now), Some((9_100, NOTICE.to_owned())));
     }
 
     #[test]
