@@ -303,7 +303,7 @@ pub(super) fn joint(
 #[cfg(test)]
 mod tests {
     use super::super::{Admitted, Candidate, Shown};
-    use super::{Asked, Lab, joint};
+    use super::{Asked, EXAMPLES_MAX, Lab, joint};
     use crate::admission::{Class, NOTES_MAX, Policy, Tier};
     use crate::profile::{Fact, Source};
     use crate::quota::advise::Advice;
@@ -412,14 +412,79 @@ mod tests {
         );
     }
 
+    const STRONG: Asked<'static> = Asked {
+        driver: "build",
+        navigator: "review",
+        class: Class::Ordinary,
+        strong: true,
+    };
+
+    fn policy(config: &str) -> Policy {
+        crate::admission::parse_in(std::path::Path::new("/c"), config, &[]).expect("a policy")
+    }
+
+    #[test]
+    fn a_pair_line_names_a_second_tier_only_when_the_strong_lists_let_it_differ() {
+        let lists = policy("[roles]\nstrong_driver = x,d\nstrong_nav = n\n");
+        let configured = ["d", "n", "x"].into_iter().collect();
+        for (tier, line) in [
+            (
+                Tier::Top,
+                "pair d + n tier=top lab=Anthropic/OpenAI; gate needs pane confirmation",
+            ),
+            (
+                Tier::Build,
+                "pair d + n tier=top/build lab=Anthropic/OpenAI; \
+                 STRONG PAIR exception: [roles] strong_driver #2, strong_nav #1; \
+                 gate needs pane confirmation",
+            ),
+        ] {
+            let navigator = Shown {
+                tier: Some(tier),
+                effort: Fact::Known("max".to_owned(), Source::AdapterFlag),
+                ..shown(Some(claim("OpenAI")), None)
+            };
+            let drivers = [seat("d", shown(Some(claim("Anthropic")), None))];
+            let text = joint(
+                &lists,
+                &STRONG,
+                &configured,
+                &drivers,
+                &[seat("n", navigator)],
+            );
+            assert_eq!(text.lines().skip(1).collect::<Vec<_>>(), [line]);
+        }
+    }
+
+    #[test]
+    fn the_examples_of_a_reason_stop_at_the_cap_and_the_cut_is_said() {
+        let drivers = [seat("d", shown(Some(claim("OpenAI")), None))];
+        for (count, cut) in [(EXAMPLES_MAX, ""), (EXAMPLES_MAX + 1, ", ...")] {
+            let navigators: Vec<_> = (0..count)
+                .map(|at| seat(&format!("n{at}"), shown(Some(claim("OpenAI")), None)))
+                .collect();
+            let configured = std::iter::once("d").collect();
+            let text = joint(
+                &Policy::default(),
+                &Asked {
+                    strong: false,
+                    ..STRONG
+                },
+                &configured,
+                &drivers,
+                &navigators,
+            );
+            let examples: Vec<_> = (0..EXAMPLES_MAX).map(|at| format!("d + n{at}")).collect();
+            let line = format!(
+                "no pair, labs are equal: {count} ({}{cut})",
+                examples.join(", ")
+            );
+            assert_eq!(text.lines().last(), Some(line.as_str()));
+        }
+    }
+
     #[test]
     fn the_strong_list_notes_stop_at_the_cap_and_the_cut_is_said() {
-        let asked = Asked {
-            driver: "build",
-            navigator: "review",
-            class: Class::Ordinary,
-            strong: true,
-        };
         let configured = std::iter::once("n").collect();
         let text = |missing: usize| {
             let list: Vec<String> = (0..missing).map(|at| format!("gone{at}")).collect();
@@ -427,8 +492,7 @@ mod tests {
                 "[roles]\nstrong_driver = n,{}\nstrong_nav = n\n",
                 list.join(",")
             );
-            let policy = crate::admission::parse_in(std::path::Path::new("/c"), &config, &[]);
-            joint(&policy.expect("a policy"), &asked, &configured, &[], &[])
+            joint(&policy(&config), &STRONG, &configured, &[], &[])
         };
         assert_eq!(
             text(1),

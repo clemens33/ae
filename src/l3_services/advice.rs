@@ -1105,6 +1105,22 @@ mod tests {
     }
 
     #[test]
+    fn a_route_is_none_only_where_the_harness_spells_no_route() {
+        let world = World::new(
+            "[profiles]\nrouted = muse --model m1\nplain = grok --model m2\n\
+             [admission]\nrouted = roles=build\nplain = roles=build\n",
+        );
+        let (code, out, err) = world.advise(None);
+        assert_eq!((code, err.as_str()), (0, ""));
+        for line in [
+            "model=m1 effort=unknown route=unknown",
+            "model=m2 effort=unknown route=none",
+        ] {
+            assert!(out.contains(line), "{out}");
+        }
+    }
+
+    #[test]
     fn of_two_tied_readings_of_a_window_the_worse_is_named_in_any_order() {
         let used = |used| [record(60, Some(used), "")];
         for tied in [[used("96"), used("97")], [used("97"), used("96")]] {
