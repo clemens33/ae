@@ -2,8 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.4] - 2026-12-01
+Release proof: hp merge gate on base 04c646b9f5c95898cd1944812c7929143f96e301, whole receipt age 31798s, not selected: 4164 of 5435
+- Keep a loaded login cycle's roster fact inside the picker window
+- Keep stepped unreach roster facts inside the picker window
+- Pin the five-minute held-prompt chat line (RED)
+- Tell the human once for a named prompt that stands for five minutes
+- Pin the held line across a failed start read and a live rename (RED)
+- Bind the held line to its journaled episode by dialog and session id
+- Judge the recovery roster before the watchdog retracts it
+
 ## [v2026.12.3] - 2026-12-01
-Release proof: hp whole receipt of bae8bd9619f0c256a114448e4e8427e075278dfa
 - Add the slice L web polish browser checks
 - Polish the web chat: new-turns button, coverage and archive lines, receipt clear
 - Add the frozen login expiry acceptance tests
