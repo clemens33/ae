@@ -1,6 +1,11 @@
 //! Driver case of the evidence store (#257 P2a) that needs a node safe std cannot make: the lock as
 //! a FIFO without a writer, through the built binary.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test fixture: the loopback listener that no request may reach, and the nodes it left"
+)]
+
 use std::net::TcpListener;
 use std::os::unix::fs::{DirBuilderExt as _, FileTypeExt as _};
 use std::process::Stdio;

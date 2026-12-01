@@ -250,9 +250,10 @@ fn http_date(text: &str, now: i64) -> Option<i64> {
             }
             let year: i64 = year.parse().ok()?;
             let now = Timestamp::from_epoch(now).to_string();
-            let this: i64 = now.get(..4)?.parse().ok()?;
+            let (this, rest) = now.split_at_checked(4)?;
+            let this: i64 = this.parse().ok()?;
             // The latest year of these two digits that is at most 50 years ahead, to the second.
-            let ahead = format!("{:04}{}", this + 50, now.get(4..)?);
+            let ahead = format!("{:04}{rest}", this + 50);
             let century = this - this % 100;
             [100, 0, -100]
                 .into_iter()
@@ -280,7 +281,7 @@ fn is_day_name(text: &str, letters: usize) -> bool {
         "Sunday",
     ];
     DAYS.iter()
-        .any(|day| day.get(..letters.min(day.len())) == Some(text))
+        .any(|day| day.chars().take(letters).eq(text.chars()))
 }
 
 /// The instant, when the words are one real date of the strict form [`Timestamp::parse`] reads.

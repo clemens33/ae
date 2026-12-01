@@ -1644,11 +1644,11 @@ A profile then shows one line per stored cell, value and conditions as the sourc
 
 - **When.** The next request is 24 h after a 200 or a valid 304 and at least 6 h after a failure,
   after a 429 as long as it asks for, 48 h at most. There is no force flag.
-- **The bound.** At most four requests start in any 24 h per state root, by the machine's clock. An
-  attempt is reserved on disk first, and its request starts within 60 s of that or is not sent
-  (`not sent: …`). A spent attempt counts, also when its process died. Outside the bound are a clock
-  set forward, a deleted store, and a process that is stopped or fed a TLS handshake in crumbs right
-  before it sends and then dies.
+- **The bound.** At most four attempts are charged in any 24 h per state root, by the machine's
+  clock. An attempt is reserved on disk first, which is what is counted, and its request enters the
+  client within 40 s of that or is not sent (`not sent: …`). A pathological TLS handshake stall may
+  extend the time until it starts beyond 60 s. A spent attempt counts, also when its process died. A
+  clock set forward or a deleted store is outside the bound.
 - **What is sent.** One `https` GET without a credential, an account or a project fact.
 - **What is kept.** A row needs a name, a number (a plain decimal in quotes counts too) and an
   `https` citation; its date is a day or a month. Up to 5 % malformed rows are dropped, more refuse

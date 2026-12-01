@@ -1143,9 +1143,28 @@ fn p2a_a_result_newer_than_its_attempt_and_an_untagged_renewal_are_damage() {
     assert_eq!((done, sent), (damaged, false));
     assert_eq!(renewed.bytes(), bytes);
     // A reservation's ledger entry is the end of its window, an ended one's its end.
-    let mut early = reserved.clone();
-    early.attempts = vec![T + DAY];
-    assert!(!parses(&early));
+    for last in [T + DAY, T + DAY + 59, T + DAY + 62] {
+        let mut early = reserved.clone();
+        early.attempts = vec![last];
+        assert!(!parses(&early), "{last}");
+    }
+    reserved.attempts = vec![T + DAY + 61];
+    assert!(parses(&reserved), "reserved inside a second");
+    // An empty ledger charges nothing, at the epoch too.
+    let empty = Record {
+        attempt_at: 0,
+        completed_at: Some(0),
+        outcome: Outcome::Failed(Failure::Timeout),
+        not_before: None,
+        attempts: Vec::new(),
+        good: None,
+    };
+    assert!(!parses(&empty));
+    let charged = Record {
+        attempts: vec![0],
+        ..empty
+    };
+    assert!(parses(&charged));
 }
 
 /// The record states one history: a field that contradicts another is damage.

@@ -4,9 +4,9 @@
 //! An attempt is RESERVED before its GET: the record with `reserved` is written, synced, renamed
 //! into place and its directory synced, or no request is made. A worker that dies leaves the
 //! reservation, which counts as a spent attempt for every later process. A GET is handed to the
-//! client at most [`SEND_LIMIT`] after its reservation or not at all, so it starts within
-//! [`SEND_WINDOW`], and the ledger holds the LATEST second its GET can have started, rounded up: it
-//! bounds requests and not only reservations. A failed attempt
+//! client at most [`SEND_LIMIT`] after its reservation or not at all, so that it starts within
+//! [`SEND_WINDOW`], and the ledger counts each attempt from its end, rounded up, or while reserved
+//! from the end of that window: the count is by reservation. A failed attempt
 //! rewrites the attempt's fields alone, so the last good result stays.
 //!
 //! THE RECORD IS HOSTILE: decoding is strict, every cell passes the adapter's own rules again,
@@ -18,10 +18,11 @@
 //!
 //! Residual, the one [`crate::store`] names: proving the directory and using a path under it are
 //! two steps, inside a 0700 directory of the same user. A staged file that a killed writer left
-//! stops only a later writer of the same pid. The client's timeouts bound each read of a TLS
-//! handshake, so a process stopped, or a server that feeds its handshake in crumbs, between the
-//! last look at the clock and the request's first byte starts a GET later than [`SEND_WINDOW`].
-//! The ledger then says too little only when that process also dies in its GET.
+//! stops only a later writer of the same pid.
+//!
+//! NAMED LIMITATION (ruled, #257): [`SEND_WINDOW`] holds from the hand-over to the client on, under
+//! the client's timeouts, and those bound each read of a TLS handshake, not the whole of it. A
+//! pathological handshake stall, or a process stopped after the hand-over, may extend it.
 
 use std::fs::File;
 use std::io;
@@ -363,7 +364,9 @@ fn decode(root: &Value) -> Option<Record> {
 impl Record {
     /// Whether the fields state one history: what [`refresh_with`] writes and nothing else.
     fn coherent(&self) -> bool {
-        let last = self.attempts.last().copied().unwrap_or_default();
+        let Some(&last) = self.attempts.last() else {
+            return false;
+        };
         let sent = self
             .completed_at
             .unwrap_or_else(|| self.attempt_at.saturating_add(SEND_WINDOW));

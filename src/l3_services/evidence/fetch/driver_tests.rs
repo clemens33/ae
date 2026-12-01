@@ -421,7 +421,11 @@ fn p2a_retry_after_reads_seconds_and_the_three_dates() {
     ] {
         assert_eq!(delay(value, NOW), want, "{value}");
     }
-    // Two digits mean the latest such year at most 50 calendar years ahead, to the second.
+}
+
+/// Two digits mean the latest such year at most 50 calendar years ahead, to the second.
+#[test]
+fn p2a_a_two_digit_year_moves_with_the_calendar() {
     let at = |text: &str| {
         crate::time::Timestamp::parse(text)
             .expect("instant")
