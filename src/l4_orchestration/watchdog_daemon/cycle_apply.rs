@@ -492,6 +492,19 @@ impl Cycle<'_> {
         }
     }
 
+    /// The `ref` prefix of the seat's chat line for one dialog of one tool
+    /// start, and the whole `ref` of that line.
+    pub(super) fn held_refs(&self, on: &Acting<'_>, dialog: u64) -> (String, String) {
+        let prefix = format!(
+            "human-prompt:{}:{}:{}:",
+            on.slot,
+            launch_id_for(&self.launch_ids, on.slot).unwrap_or_default(),
+            on.seen.start.as_deref().unwrap_or_default()
+        );
+        let reference = format!("{prefix}{dialog:016x}");
+        (prefix, reference)
+    }
+
     /// Tell the owner once for the standing dialog, through the shared chat.
     /// The newest notice or clear also witnesses the episode across a restart.
     fn tell_held_prompt(
@@ -501,14 +514,7 @@ impl Cycle<'_> {
         summary: &str,
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
-        let launch = launch_id_for(&self.launch_ids, on.slot);
-        let start = on.seen.start.as_deref().unwrap_or_default();
-        let prefix = format!(
-            "human-prompt:{}:{}:{start}:",
-            on.slot,
-            launch.unwrap_or_default()
-        );
-        let reference = format!("{prefix}{dialog:016x}");
+        let (prefix, reference) = self.held_refs(on, dialog);
         let notice = format!("{} is waiting for you: {summary}", on.agent);
         let standing = on.events.iter().rev().find(|event| {
             event.actor == ACTOR

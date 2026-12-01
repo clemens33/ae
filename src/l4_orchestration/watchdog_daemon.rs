@@ -71,6 +71,7 @@ use accounting::{
     naming, observed_option, restore_idle, slot_latched, sweep_effects, system_time_from_epoch,
 };
 mod deadnotice;
+mod heldprompt;
 mod left_overview;
 pub use deadnotice::{Death, DeathEpisode};
 use deadnotice::{Reading, Standing};
@@ -3087,6 +3088,7 @@ impl Cycle<'_> {
                 self.tell_owed_overviews(&acting, err)?;
             }
             self.apply_booked(&booked.effects, &acting, carried, &mut quota_refresh, err)?;
+            self.tell_long_held(&acting, err)?;
             carried.desk = None;
             let standing = entry_mut(&mut carry.notices, &slot);
             self.notice_step(&acting, &reading, (settling, standing), err)?;

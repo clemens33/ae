@@ -754,6 +754,21 @@ that draw after the launch's eight samples. A delivery to a seat at trust or log
 at its guarded pane check before typing. Claude's warning summaries carry the vendor
 warning text and permission count. Grok's browser code stays in its pane.
 
+A named prompt that still stands 300 s after its naming is told once more, as one target-less `chat`
+line `<agent> is waiting for you: <the naming's summary>` (`watchdog_daemon/heldprompt.rs`). The fold
+reads the journal in append order: the age and the words come from the OLDEST naming since the newest
+boundary, so a daemon restart repeats nothing and moves no age. A boundary is a `human-prompt-cleared`,
+a completed trust answer or panel dismissal, or a `spawn`, `reseat` or `ae _run` start record
+(`conversation-*`) addressed to the seat. A naming with another question or other keys opens its own
+episode, and the prompt drawn now must be the one the naming is about. A sweep seat's line at its naming
+(`human-prompt:<slot>:…`) counts. Two limits: a tool start
+without a record for the seat (a harness started by hand) is no boundary, also when a previous daemon
+saw it, so the same prompt drawn again
+without a clear read keeps the first age and its one line; and on an ordinary seat a prompt that changes
+and returns on one start without a clear read keeps its first age, and the prompt between is not told. A dead
+seat, an unreadable capture and a prompt that is gone write nothing, and the line sends no key and no
+Notify.
+
 `reseat` and `relaunch` fail fast when two consecutive reads name the same prompt
 during a pasted turn. A session launch keeps its full 45 s wait for a pasted turn so
 the turn can still land if the human answers. Readiness wins if the prompt clears.

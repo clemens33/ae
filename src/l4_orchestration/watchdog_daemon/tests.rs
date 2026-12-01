@@ -107,6 +107,191 @@ fn prompt() -> crate::watchdog::HumanPrompt {
     }
 }
 
+/// One seat with a named prompt on the journal of `dir`: what the daemon's own
+/// naming writes through [`super::Cycle::apply`], and the seat's observation
+/// `age` seconds after it.
+struct HeldSeat {
+    scratch: Scratch,
+    helper: SendHelper,
+    server: ServerId,
+    seen: Observation,
+}
+
+impl HeldSeat {
+    fn new(tag: &str, sweep: bool) -> Self {
+        let scratch = Scratch::new(tag);
+        let helper = journaling_helper(&scratch.0);
+        let mut seen = on_a_modal();
+        seen.now_epoch = crate::time::Timestamp::now().epoch();
+        if sweep {
+            seen.sweep = Some(SweepObservation::new(at(0), None));
+        }
+        Self {
+            scratch,
+            helper,
+            server: ServerId::Ambient,
+            seen,
+        }
+    }
+
+    fn cycle(&self) -> super::Cycle<'_> {
+        demo_cycle(&self.scratch.0, &self.helper, &self.server)
+    }
+
+    /// Apply the naming at `self.seen`, as one cycle does.
+    fn name_it(&self) {
+        let events = read_events(&self.scratch.0);
+        let on = self.acting(&events);
+        let mut state = PaneState::default();
+        for effect in super::accounting::naming(&prompt()) {
+            self.cycle()
+                .apply(&effect, &on, &mut state, &mut Vec::new())
+                .expect("the naming is written");
+        }
+    }
+
+    fn acting<'a>(&'a self, events: &'a [Event]) -> super::Acting<'a> {
+        super::Acting {
+            agent: "lead",
+            slot: "main",
+            pane: "%0",
+            seen: &self.seen,
+            events,
+            overview: None,
+        }
+    }
+
+    /// One cycle's line at `age` seconds after the naming, over `events` or the
+    /// journal as it stands.
+    fn tell(&self, seen: &Observation, events: &[Event]) {
+        let on = super::Acting {
+            seen,
+            ..self.acting(events)
+        };
+        self.cycle()
+            .tell_long_held(&on, &mut Vec::new())
+            .expect("the line is written or nothing is owed");
+    }
+
+    fn lines(&self) -> Vec<Event> {
+        read_events(&self.scratch.0)
+            .into_iter()
+            .filter(|event| event.action == "chat")
+            .collect()
+    }
+
+    /// The observation `age` seconds after the naming.
+    fn aged(&self, age: i64) -> Observation {
+        Observation {
+            now_epoch: self.seen.now_epoch + age,
+            ..on_a_modal()
+        }
+    }
+}
+
+#[test]
+fn a_held_prompt_is_told_once_from_three_hundred_seconds_on() {
+    let seat = HeldSeat::new("held-once", false);
+    seat.name_it();
+    assert!(seat.lines().is_empty(), "the naming writes no chat");
+    let journal = || read_events(&seat.scratch.0);
+    seat.tell(&seat.aged(299), &journal());
+    assert!(seat.lines().is_empty(), "299 s is under five minutes");
+    let named = journal();
+    seat.tell(&seat.aged(301), &named);
+    let lines = seat.lines();
+    assert_eq!(lines.len(), 1);
+    let [line] = lines.as_slice() else {
+        panic!("one line");
+    };
+    assert_eq!(line.actor, "watchdog");
+    assert_eq!(line.target, None, "for the human, not a seat");
+    let expected = read_events(&seat.scratch.0)
+        .iter()
+        .find(|event| event.action == "human-prompt")
+        .and_then(|event| event.summary.clone())
+        .map(|summary| format!("lead is waiting for you: {summary}"));
+    assert_eq!(line.summary, expected);
+    // The next cycle and a fresh daemon read the line in the journal.
+    seat.tell(&seat.aged(900), &journal());
+    assert_eq!(seat.lines().len(), 1, "one line per episode");
+    // A clear ends the episode, and the next naming is owed its own line.
+    seat.cycle()
+        .emit("human-prompt-cleared", "lead", "gone", &mut Vec::new())
+        .expect("cleared");
+    seat.name_it();
+    seat.tell(&seat.aged(301), &journal());
+    assert_eq!(seat.lines().len(), 2, "a new episode tells its own line");
+}
+
+/// The sweep writes its own line right before the naming, and that line counts.
+#[test]
+fn a_sweeps_own_naming_line_is_the_episodes_one_line() {
+    let seat = HeldSeat::new("held-sweep", true);
+    seat.name_it();
+    assert_eq!(seat.lines().len(), 1, "the sweep tells at the naming");
+    let sweep = Observation {
+        sweep: seat.seen.sweep,
+        ..seat.aged(400)
+    };
+    seat.tell(&sweep, &read_events(&seat.scratch.0));
+    assert_eq!(seat.lines().len(), 1, "never a second one");
+}
+
+#[test]
+fn no_line_is_written_for_a_dead_seat_an_unread_pane_or_another_prompt() {
+    let seat = HeldSeat::new("held-guards", false);
+    seat.name_it();
+    let events = read_events(&seat.scratch.0);
+    let due = seat.aged(400);
+    for unread in [
+        Observation {
+            is_dead: true,
+            ..due.clone()
+        },
+        Observation {
+            capture_ok: false,
+            ..due.clone()
+        },
+        Observation {
+            human_prompt: None,
+            ..due.clone()
+        },
+        Observation {
+            human_prompt: Some(crate::watchdog::HumanPrompt {
+                question: "Another question?".to_owned(),
+                ..prompt()
+            }),
+            ..due.clone()
+        },
+    ] {
+        seat.tell(&unread, &events);
+    }
+    assert!(seat.lines().is_empty());
+    seat.tell(&due, &events);
+    assert_eq!(seat.lines().len(), 1, "control: the same seat is owed");
+}
+
+/// The snapshot is older than the cycle's own records: an answer or a clear the
+/// same cycle wrote ends the episode before the line is decided.
+#[test]
+fn a_record_of_the_same_cycle_is_read_before_the_line_is_written() {
+    for action in [crate::autotrust::TRUSTED, "human-prompt-cleared"] {
+        let seat = HeldSeat::new("held-same-cycle", false);
+        seat.name_it();
+        let snapshot = read_events(&seat.scratch.0);
+        seat.cycle()
+            .emit(action, "lead", "ended", &mut Vec::new())
+            .expect("the end is recorded");
+        seat.tell(&seat.aged(400), &snapshot);
+        assert!(seat.lines().is_empty(), "{action}");
+    }
+    let seat = HeldSeat::new("held-same-cycle", false);
+    seat.name_it();
+    seat.tell(&seat.aged(400), &read_events(&seat.scratch.0));
+    assert_eq!(seat.lines().len(), 1, "control: nothing ended it");
+}
+
 fn on_a_modal() -> Observation {
     Observation {
         human_prompt: Some(prompt()),
