@@ -964,11 +964,340 @@ fn span(seconds: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
 
-    use super::{Claims, Status, no_account, percent, span};
-    use crate::quota::{HeldConfig, Inputs, OptIns, copilot_group};
+    use super::{
+        Account, AccountKey, Asked, Cap, Case, Claims, Credits, Effective, Evidence, GAPS_MAX,
+        Group, HOUR, HeldConfig, Inputs, Judged, Observation, OptIns, PaceTable, Proof, Relief,
+        Row, Status, Stored, WEEKLY_MINUTES, WINDOWS_MAX, gap, judge, newest, no_account, percent,
+        scanned, span, spread, stored_rows, unknown, worst_each,
+    };
+    use crate::quota::{Policy, RolloutSummary, copilot_group};
     use crate::tool::ToolKind;
+
+    const AT: i64 = 1_000_000;
+
+    /// One weekly row that resets in an hour, observed `age` seconds ago.
+    fn row(bucket: &str, used: Option<&str>, age: i64) -> Row {
+        Row {
+            bucket: bucket.to_owned(),
+            qualifier: None,
+            window_minutes: Some(WEEKLY_MINUTES),
+            used_percent: used.map(str::to_owned),
+            resets_at: Some(AT + HOUR),
+            observed_at: Some(AT - age),
+            status: Status::Fresh,
+        }
+    }
+
+    fn group(rows: Vec<Row>) -> Group {
+        Group {
+            profiles: Vec::new(),
+            tool: ToolKind::Codex,
+            home: None,
+            source: None,
+            clients: Vec::new(),
+            rollout: None,
+            owner: None,
+            rows,
+            hint: None,
+            summary: None,
+            policy: Policy::default(),
+            notes: Vec::new(),
+            plan: None,
+        }
+    }
+
+    /// One candidate that every row of `group` binds.
+    fn case<'a>(group: &'a Group, pace: &'a PaceTable) -> Case<'a> {
+        let bound = |row| Stored {
+            group,
+            row,
+            here: true,
+        };
+        let shown: Vec<Stored<'a>> = group.rows.iter().map(bound).collect();
+        Case {
+            now: AT,
+            burn: false,
+            scope: "codex x".to_owned(),
+            pace,
+            source: Path::new("/x"),
+            judged: shown
+                .iter()
+                .filter_map(|held| judge(*held, &Proof::None, AT))
+                .collect(),
+            shown,
+            cap: Cap::Open,
+            credits: Proof::None,
+            gaps: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_quota_line_puts_the_fullest_window_first_and_counts_the_cut_ones() {
+        let pace = PaceTable::default();
+        let two = group(vec![row("a", None, 60), row("b", Some("0.5"), 60)]);
+        assert_eq!(
+            case(&two, &pace).readings().as_deref(),
+            Some("quota codex x: b 7d 0.5% (fresh 1m, resets in 1h, pace -); a 7d unknown")
+        );
+        for (count, cut) in [
+            (WINDOWS_MAX, ""),
+            (WINDOWS_MAX + 1, "1 more windows not shown"),
+        ] {
+            let rows = (0..count).map(|at| row(&format!("w{at}"), Some("7"), 60));
+            let many = group(rows.collect());
+            let line = case(&many, &pace).readings().expect("a line");
+            let cells: Vec<&str> = line.split("; ").collect();
+            let named = cells
+                .iter()
+                .filter(|cell| cell.contains(" 7d 7% ("))
+                .count();
+            assert_eq!(named, WINDOWS_MAX, "{line}");
+            assert_eq!(
+                cells.get(WINDOWS_MAX).copied().unwrap_or_default(),
+                cut,
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_reading_names_at_most_three_gaps_and_is_told_once() {
+        let pace = PaceTable::default();
+        let none = group(Vec::new());
+        for (count, why) in [
+            (GAPS_MAX, "g0; g1; g2"),
+            (GAPS_MAX + 1, "g0; g1; g2; 1 more"),
+        ] {
+            let gaps = (0..count).map(|at| format!("g{at}")).collect();
+            let case = Case {
+                gaps,
+                ..case(&none, &pace)
+            };
+            assert_eq!(case.missing(&[]), Some(unknown(why)));
+        }
+        for (used, minutes, told) in [
+            ("95", WEEKLY_MINUTES, true),
+            ("94", WEEKLY_MINUTES, false),
+            ("97", 300, false),
+        ] {
+            let stale = group(vec![Row {
+                window_minutes: Some(minutes),
+                ..row("w", Some(used), 1_200)
+            }]);
+            let case = case(&stale, &pace);
+            let missing = case.missing(&case.current());
+            assert_eq!(missing.is_none(), told, "{used}% {minutes}");
+        }
+    }
+
+    #[test]
+    fn a_stale_note_needs_a_stale_weekly_that_would_park() {
+        let pace = PaceTable::default();
+        let note = "stale w 95% (20m old, resets in 1h): unknown, usable; ae quota refreshes it";
+        for (used, age, notes) in [
+            ("97", 60, &[][..]),
+            ("94", 1_200, &[][..]),
+            ("95", 1_200, &[note][..]),
+        ] {
+            let held = group(vec![row("w", Some(used), age)]);
+            let case = case(&held, &pace);
+            assert_eq!(case.stale_notes(&case.current()), notes);
+        }
+    }
+
+    #[test]
+    fn the_step_names_each_window_from_80_up_to_the_park() {
+        let pace = PaceTable::default();
+        for (used, words) in [
+            ("79.99", None),
+            (
+                "80",
+                Some("80% step: lower effort first (w 80%, resets in 1h)"),
+            ),
+            (
+                "94.99",
+                Some("80% step: lower effort first (w 94.99%, resets in 1h)"),
+            ),
+            ("95", None),
+        ] {
+            let held = group(vec![row("w", Some(used), 60)]);
+            let case = case(&held, &pace);
+            let said = case.step_words(&case.current(), false);
+            assert_eq!(said.as_deref(), words);
+        }
+    }
+
+    #[test]
+    fn of_one_window_the_worst_reading_stands_and_a_tie_keeps_the_first() {
+        let pace = PaceTable::default();
+        let held = group(vec![
+            row("w", Some("90"), 60),
+            row("w", Some("90"), 61),
+            row("w", Some("91"), 62),
+        ]);
+        let case = case(&held, &pace);
+        let ages = |count| {
+            let worst = worst_each(case.judged.iter().take(count));
+            let age = |held: &&Judged<'_>| AT - held.window.observed_at;
+            worst.iter().map(age).collect::<Vec<_>>()
+        };
+        assert_eq!(ages(2), [60]);
+        assert_eq!(ages(3), [62]);
+    }
+
+    #[test]
+    fn a_spread_rate_is_the_lowest_of_fresh_weeklies_that_have_hours_left() {
+        let pace = PaceTable::default();
+        let weekly = |bucket, used, age| Row {
+            resets_at: Some(AT + 10 * HOUR),
+            ..row(bucket, Some(used), age)
+        };
+        let rate = |rows: Vec<Row>, change: fn(&mut Judged<'_>)| {
+            let held = group(rows);
+            let mut case = case(&held, &pace);
+            case.judged.iter_mut().for_each(change);
+            spread(&case.judged.iter().collect::<Vec<_>>(), AT)
+        };
+        let one = || vec![weekly("w", "40", 60)];
+        assert_eq!(rate(one(), |_| {}), Some(6.0));
+        let two = vec![weekly("w", "40", 60), weekly("v", "80", 60)];
+        assert_eq!(rate(two, |_| {}), Some(2.0));
+        assert_eq!(rate(vec![weekly("w", "40", 1_200)], |_| {}), None);
+        let credits = rate(one(), |held| held.derived.effective = Effective::Unlimited);
+        assert_eq!(credits, None);
+        assert_eq!(rate(one(), |held| held.window.resets_at = Some(AT)), None);
+        assert_eq!(rate(Vec::new(), |_| {}), None);
+    }
+
+    #[test]
+    fn a_burned_candidate_has_no_spread_rate() {
+        let pace = PaceTable::default();
+        for (used, line, rate) in [
+            ("96", "exception BURN: w 96% lifted until ", None),
+            ("40", "quota codex x: w 7d 40% (", Some(60.0)),
+        ] {
+            let held = group(vec![row("w", Some(used), 60)]);
+            let case = Case {
+                burn: true,
+                ..case(&held, &pace)
+            };
+            let advice = case.advice();
+            assert!(advice.against.is_empty(), "{advice:?}");
+            assert!(
+                advice.lines.iter().any(|said| said.starts_with(line)),
+                "{advice:?}"
+            );
+            assert_eq!(advice.spread, rate);
+        }
+    }
+
+    #[test]
+    fn a_scan_is_whole_only_when_every_summary_says_so() {
+        for (status, not_read, whole) in [
+            (None, false, true),
+            (None, true, false),
+            (Some(Status::Truncated), false, false),
+            (Some(Status::ReadError), true, false),
+        ] {
+            let summary = RolloutSummary {
+                hidden: 0,
+                unreadable: 0,
+                oldest_observed: None,
+                not_read,
+                status,
+            };
+            let told = Group {
+                summary: Some(summary),
+                ..group(Vec::new())
+            };
+            assert_eq!(scanned(&[], std::iter::once(&told)), whole, "{told:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_dash_row_that_states_nothing_is_no_window() {
+        for (bucket, used, observed_at, kept) in [
+            ("-", None, None, 0),
+            ("-", None, Some(AT), 1),
+            ("-", Some("1"), None, 1),
+            ("-", Some("1"), Some(AT), 1),
+            ("w", None, None, 1),
+        ] {
+            let held = group(vec![Row {
+                observed_at,
+                ..row(bucket, used, 0)
+            }]);
+            let rows = stored_rows(&[&held], ToolKind::Codex, None);
+            assert_eq!(rows.len(), kept, "{held:?}");
+        }
+    }
+
+    #[test]
+    fn a_newest_reading_needs_a_percentage_and_a_standing() {
+        let unusable = Some("w 7d has no usable reading");
+        for (used, resets_at, why) in [
+            (Some("40"), AT + HOUR, None),
+            (None, AT + HOUR, unusable),
+            (Some("40"), AT, unusable),
+        ] {
+            let held = group(vec![Row {
+                resets_at: Some(resets_at),
+                ..row("w", used, 60)
+            }]);
+            let rows = stored_rows(&[&held], ToolKind::Codex, None);
+            assert_eq!(gap(&rows, &newest(&rows), AT).as_deref(), why);
+        }
+    }
+
+    #[test]
+    fn of_tied_newest_rows_the_one_with_a_percentage_is_shown() {
+        let evidence = Evidence {
+            observation: Observation {
+                groups: Vec::new(),
+                rendered: Vec::new(),
+                home: None,
+                now: AT,
+            },
+            pace: PaceTable::default(),
+            accounts: HashMap::new(),
+        };
+        let account = AccountKey {
+            tool: ToolKind::Codex,
+            source: PathBuf::from("/x"),
+        };
+        let asked = Asked {
+            profile: "p",
+            client: None,
+            tool: Some(ToolKind::Codex),
+            model: None,
+            burn: false,
+        };
+        for tied in [[None, Some("0.5")], [Some("0.5"), None]] {
+            let held = group(tied.map(|used| row("w", used, 60)).to_vec());
+            let case = Case::of(&evidence, &account, &[&held], &asked);
+            let used = |held: &Stored<'_>| held.row.used_percent.clone();
+            let shown: Vec<_> = case.shown.iter().map(used).collect();
+            assert_eq!(shown, [Some("0.5".to_owned())]);
+        }
+    }
+
+    #[test]
+    fn unlimited_credits_are_a_claim_of_their_own() {
+        for (credits, relief) in [
+            (Credits::Unlimited, Relief::Unlimited),
+            (Credits::Available("12".to_owned()), Relief::Balance),
+            (Credits::Exhausted, Relief::None),
+        ] {
+            let account = Account {
+                credits,
+                ..Account::default()
+            };
+            assert_eq!(Relief::of(&account), relief);
+        }
+    }
 
     #[test]
     fn a_printed_percentage_never_reads_as_the_threshold_it_missed() {
