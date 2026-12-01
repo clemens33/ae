@@ -46,7 +46,8 @@ ae profiles picture [--for ROLE]
                        list price and limits, and your [profile_notes]. Advice only, offline
 ae profiles refresh [models.dev]
                        Ask the sources [workspace] profile_sources names for their
-                       measurements, once per 24 h at most, for the picture to show
+                       measurements, 24 h after an answer at the earliest, for the
+                       picture to show
 ae quota [--json]      Show bounded local quota snapshots for every configured account;
                        --json prints the same rows as one JSON document
 ae quota clear STEM [-y]
@@ -1641,11 +1642,16 @@ A profile then shows one line per stored cell, value and conditions as the sourc
   Caliper-P2 7.1 [subset-amber]  17.250 accuracy  [no fallback; harness fixture harness]  models.dev <- evidence.example/records/p2 2026-10-15
 ```
 
-- **When.** After an answer the next request is at least 24 h later. After any other end it is at
-  least 6 h later, after a 429 as long as it asks for, 48 h at most. At most four requests fit any
-  24 h. There is no force flag. A spent attempt counts, also when the process died in it.
+- **When.** The next request is 24 h after a 200 or a valid 304 and at least 6 h after a failure,
+  after a 429 as long as it asks for, 48 h at most. There is no force flag.
+- **The bound.** At most four requests start in any 24 h per state root, by the machine's clock. An
+  attempt is reserved on disk first, and its request starts within 60 s of that or is not sent
+  (`not sent: …`). A spent attempt counts, also when its process died. A clock set forward, a
+  deleted store, or a process stopped right before it sends and then killed is outside the bound.
 - **What is sent.** One `https` GET without a credential, an account or a project fact.
-- **What is kept.** A row needs a name, a number and an `https` citation. Rows of Artificial
+- **What is kept.** A row needs a name, a number (a plain decimal in quotes counts too) and an
+  `https` citation; its date is a day or a month. Up to 5 % malformed rows are dropped, more refuse
+  the whole body. Rows of Artificial
   Analysis origin are never stored. A failed attempt keeps the last result.
 - **The numbers** are quoted from the pages they cite. ae neither rescales nor ranks them.
 

@@ -59,11 +59,12 @@ pub const REFRESH_USAGE: &str = "usage: ae profiles refresh [models.dev]";
 pub const REFRESH_HELP: &str = "usage: ae profiles refresh [models.dev]
 
 Ask the sources that the global [workspace] profile_sources names (models.dev) for their
-measurements, at most once per 24 h, and store them under the state root for
-ae profiles picture. A source that is not named is off and is never asked.
+measurements and store them under the state root for ae profiles picture. A source that is
+not named is off and is never asked.
 
-After a failed attempt the next one is at least 6 h later; there is no force flag. A source
-or store failure is reported, keeps the last result and exits 0.
+The next request is 24 h after a 200 or a valid 304 and at least 6 h after a failure, after a
+429 as long as it asks for, 48 h at most; there is no force flag. A source or store failure
+is reported, keeps the last result and exits 0.
 ";
 
 /// The one source, and the key that opts in.
@@ -204,7 +205,11 @@ fn refreshed(shape: &crate::shape::Shape, root: &Path) -> String {
         Ok(endpoint) => endpoint,
         Err(why) => return format!("refused: {why}"),
     };
-    let clock = || crate::time::Timestamp::now().epoch();
+    let began = std::time::Instant::now();
+    let clock = store::Clock {
+        wall: &|| crate::time::Timestamp::now().epoch(),
+        steady: &|| began.elapsed(),
+    };
     told(&store::refresh_with(
         root,
         &endpoint,
@@ -220,6 +225,10 @@ fn told(done: &store::Refresh) -> String {
         store::Refresh::Refused(why) => format!("refused: {why}"),
         store::Refresh::Busy => "skipped: another refresh holds the evidence lock".to_owned(),
         store::Refresh::NotDue(at) => format!("not due until {}", until(*at)),
+        store::Refresh::Late(at) => format!(
+            "not sent: the reservation took too long, its attempt is spent; next not before {}",
+            until(*at)
+        ),
         store::Refresh::Asked { kept: false, .. } => {
             "the result could not be written; the attempt stays spent and the last result held"
                 .to_owned()
@@ -1286,6 +1295,11 @@ mod tests {
             (
                 Refresh::NotDue(1_792_454_400),
                 "not due until 2026-10-20T00:00:00Z",
+            ),
+            (
+                Refresh::Late(1_792_454_400),
+                "not sent: the reservation took too long, its attempt is spent; next not before \
+                 2026-10-20T00:00:00Z",
             ),
             (
                 asked(Outcome::Ok, true),

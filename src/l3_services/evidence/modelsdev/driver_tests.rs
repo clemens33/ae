@@ -107,6 +107,26 @@ fn p2a_every_field_is_kept_as_written_and_no_score_is_rescaled() {
     }
 }
 
+/// The source's schema has a string score and a month date: both are kept as written.
+#[test]
+fn p2a_a_decimal_string_and_a_month_are_kept_verbatim() {
+    for score in ["17.250", "-0", "0", "63.20", "-3.0"] {
+        let text = row("S", "").replace("1.50", &format!("\"{score}\""));
+        assert_eq!(cells(&body(&[text]))[0].value, score);
+    }
+    for date in ["2026-10", "2026-12", "2024-02-29", "2026-10-15"] {
+        let held = cells(&body(&[row("D", &format!(r#","date":"{date}""#))]));
+        assert_eq!(held[0].measured.as_deref(), Some(date));
+        assert!(held[0].admissible(), "{date}");
+    }
+    let mut rows: Vec<String> = (0..10).map(|at| row(&format!("N-{at}"), "")).collect();
+    rows.extend(
+        (0..10)
+            .map(|at| row(&format!("S-{at}"), r#","date":"2026-10""#).replace("1.50", "\"1.50\"")),
+    );
+    assert_eq!(cells(&body(&rows)).len(), 20, "none of them is malformed");
+}
+
 #[test]
 fn p2a_the_body_cap_is_exact() {
     let mut text = body(&[row("Cap", "")]).into_bytes();
@@ -167,14 +187,24 @@ fn p2a_malformed_rows_are_counted_and_more_than_five_percent_refuse() {
         r#"{"score":1,"source":"https://x.test/"}"#.to_owned(),
         row("", ""),
         row("  ", ""),
-        row("B", "").replace("1.50", "\"1\""),
+        row("B", "").replace("1.50", "\"1e2\""),
+        row("B", "").replace("1.50", "\"63.2%\""),
+        row("B", "").replace("1.50", "\" 1\""),
+        row("B", "").replace("1.50", "\"+1\""),
+        row("B", "").replace("1.50", "\"01\""),
+        row("B", "").replace("1.50", "\"\""),
+        row("B", "").replace("1.50", &format!("\"{}\"", "1".repeat(65))),
         row("B", "").replace("1.50", "false"),
         row("B", "").replace("1.50", &"1".repeat(65)),
         row("B", "").replace(r#""https://x.test/p""#, "7"),
         row("B", r#","variant":null"#),
         row("B", r#","metric":7"#),
         row("B", r#","date":"2026-13-01""#),
-        row("B", r#","date":"2026-10""#),
+        row("B", r#","date":"2026-13""#),
+        row("B", r#","date":"2026-00""#),
+        row("B", r#","date":"2026-1""#),
+        row("B", r#","date":"2026""#),
+        row("B", r#","date":"2026-02-30""#),
         row("B", &format!(r#","variant":"{long}""#)),
         row(&long, ""),
         row("B", &format!(r#","harness":"{long}""#)),
@@ -190,6 +220,7 @@ fn p2a_malformed_rows_are_counted_and_more_than_five_percent_refuse() {
         row(&"x".repeat(512), ""),
         row("B", &format!(r#","harness":"{}""#, "x".repeat(512))),
         row("B", "").replace("1.50", &"1".repeat(64)),
+        row("B", "").replace("1.50", &format!("\"{}\"", "1".repeat(64))),
     ] {
         assert_eq!(cells(&body(&[good])).len(), 1);
     }

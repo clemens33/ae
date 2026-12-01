@@ -150,8 +150,11 @@ fn row(model: &str, benchmark: &Value) -> Result<Cell, Dropped> {
         return Err(Dropped::Malformed);
     }
     let name = text(benchmark, "name")?.ok_or(Dropped::Malformed)?;
-    let Some(Value::Raw(value)) = benchmark.get("score") else {
-        return Err(Dropped::Malformed);
+    // The source's schema has a number or a string: a string counts when it is a plain decimal.
+    let value = match benchmark.get("score") {
+        Some(Value::Raw(number)) => number,
+        Some(Value::Str(text)) if is_plain_decimal(text) => text,
+        _ => return Err(Dropped::Malformed),
     };
     let variant = text(benchmark, "variant")?;
     if variant.as_ref().is_some_and(|text| text.len() > TEXT_MAX) {
@@ -251,7 +254,7 @@ impl Cell {
                 .effort
                 .as_deref()
                 .is_none_or(crate::harness_state::is_effort_word)
-            && self.measured.as_deref().is_none_or(is_day)
+            && self.measured.as_deref().is_none_or(is_date)
     }
 
     /// Whether the cell is of Artificial Analysis origin, by its citation's host or by a name.
@@ -285,9 +288,19 @@ fn is_decimal(text: &str) -> bool {
         && matches!(crate::json::parse_verbatim(text), Ok(Value::Raw(number)) if number == text)
 }
 
-/// `YYYY-MM-DD`, a real day.
-fn is_day(text: &str) -> bool {
-    text.len() == 10 && crate::time::Timestamp::parse(&format!("{text}T00:00:00Z")).is_some()
+/// A JSON number of at most [`SCORE_MAX`] bytes without an exponent.
+fn is_plain_decimal(text: &str) -> bool {
+    is_decimal(text) && !text.contains(['e', 'E'])
+}
+
+/// `YYYY-MM-DD` or `YYYY-MM`, a real day or month.
+fn is_date(text: &str) -> bool {
+    let day = match text.len() {
+        7 => format!("{text}-01"),
+        10 => text.to_owned(),
+        _ => return false,
+    };
+    crate::time::Timestamp::parse(&format!("{day}T00:00:00Z")).is_some()
 }
 
 /// Whether `text` says "Artificial Analysis" or holds the whole token `AA`, in any case.

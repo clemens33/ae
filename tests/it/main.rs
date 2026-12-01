@@ -216,6 +216,7 @@ mod profpic_driver;
     reason = "the frozen spec's bytes stay as profpic-spec froze them"
 )]
 mod profpic_spec;
+mod profsrc_p2a_driver;
 mod profsrc_p2a_spec;
 mod profview_spec;
 mod progress_spec;

@@ -3,7 +3,9 @@
 //!
 //! An attempt is RESERVED before its GET: the record with `reserved` is written, synced, renamed
 //! into place and its directory synced, or no request is made. A worker that dies leaves the
-//! reservation, which counts as a spent attempt for every later process. A failed attempt
+//! reservation, which counts as a spent attempt for every later process. A GET starts at most
+//! [`SEND_WINDOW`] after its reservation or not at all, and the ledger holds the LATEST second its
+//! GET can have started, so it bounds requests and not only reservations. A failed attempt
 //! rewrites the attempt's fields alone, so the last good result stays.
 //!
 //! THE RECORD IS HOSTILE: decoding is strict, every cell passes the adapter's own rules again,
@@ -15,7 +17,8 @@
 //!
 //! Residual, the one [`crate::store`] names: proving the directory and using a path under it are
 //! two steps, inside a 0700 directory of the same user. A staged file that a killed writer left
-//! stops only a later writer of the same pid.
+//! stops only a later writer of the same pid. A process stopped between the last look at the clock
+//! and the request's first byte, and then killed, starts its GET later than the ledger says.
 
 use std::fs::File;
 use std::io;
@@ -46,6 +49,8 @@ const TTL: i64 = DAY;
 const RETRY: i64 = 6 * HOUR;
 /// The longest a 429 is believed.
 const THROTTLE_MAX: i64 = 48 * HOUR;
+/// The longest a GET starts after its reservation: it is not sent later.
+const SEND_WINDOW: i64 = 60;
 /// Attempts in any half-open 24 h window.
 const ATTEMPTS_MAX: usize = 4;
 /// A result older than this is marked stale.
@@ -133,7 +138,8 @@ pub struct Record {
     pub(super) outcome: Outcome,
     /// What a 429 asked for.
     not_before: Option<i64>,
-    /// The attempts of the last 24 h, oldest first, the latest included.
+    /// The attempts of the last 24 h, oldest first, the latest included: for each the latest
+    /// second its GET can have started, its end or the end of its [`SEND_WINDOW`].
     attempts: Vec<i64>,
     good: Option<Good>,
 }
@@ -150,6 +156,12 @@ impl Record {
     /// The good result of `endpoint`, or none.
     pub(super) fn good_of(&self, endpoint: &str) -> Option<&Good> {
         self.good.as_ref().filter(|good| good.url == endpoint)
+    }
+
+    /// The latest second this attempt's GET can have started.
+    fn sent_by(&self) -> i64 {
+        self.completed_at
+            .unwrap_or_else(|| self.attempt_at.saturating_add(SEND_WINDOW))
     }
 
     /// The first second another attempt may be reserved.
@@ -346,7 +358,7 @@ impl Record {
     /// Whether the fields state one history: what [`refresh_with`] writes and nothing else.
     fn coherent(&self) -> bool {
         let ledger = self.attempts.len() <= ATTEMPTS_MAX
-            && self.attempts.last() == Some(&self.attempt_at)
+            && self.attempts.last() == Some(&self.sent_by())
             && self.attempts.windows(2).all(|pair| pair[0] < pair[1]);
         let ended = match self.completed_at {
             None => self.outcome == Outcome::Reserved,
@@ -360,9 +372,17 @@ impl Record {
             }
             (Some(_), None) => false,
         };
-        let landed = !self.outcome.landed()
-            || self.good.as_ref().map(|good| good.fetched_at) == self.completed_at;
-        ledger && ended && held && landed
+        let fetched = self.good.as_ref().map(|good| good.fetched_at);
+        let landed = if self.outcome.landed() {
+            fetched == self.completed_at
+        } else {
+            // The result an attempt found was there a whole TTL before it.
+            fetched.is_none_or(|at| at.saturating_add(TTL) <= self.attempt_at)
+        };
+        // A 304 answers a validator, so the result it renewed has one.
+        let tagged = self.good.as_ref().is_some_and(|good| good.etag.is_some());
+        let renewed = self.outcome != Outcome::NotModified || tagged;
+        ledger && ended && held && landed && renewed
     }
 }
 
@@ -443,17 +463,19 @@ const NOT_PRIVATE: &str = "evidence/ is not a real directory of mode 0700";
 
 /// Read the record under `root` without the network and without writing.
 pub(super) fn read(root: &Path) -> Held {
-    let dir = root.join(DIR);
-    match private(&dir) {
-        Ok(true) => read_record(&dir),
-        Ok(false) => Held::Absent,
-        Err(why) => Held::Refused(why),
-    }
+    read_record(&root.join(DIR))
 }
 
+/// The record in `dir`, a directory proved private first. The open itself follows no link and
+/// waits on no node.
 fn read_record(dir: &Path) -> Held {
     use crate::store::SourceRead;
-    match crate::store::read_capped_in(dir, RECORD, CAP as u64) {
+    match private(dir) {
+        Ok(true) => {}
+        Ok(false) => return Held::Absent,
+        Err(why) => return Held::Refused(why),
+    }
+    match crate::store::read_nofollow_capped(&dir.join(RECORD), CAP as u64) {
         Ok(SourceRead::Absent) => Held::Absent,
         Ok(SourceRead::Ready(bytes)) => match Record::parse(&bytes) {
             Ok(record) => Held::Record(Box::new(record)),
@@ -544,6 +566,9 @@ pub(super) enum Refresh {
     Busy,
     /// Not before this second.
     NotDue(i64),
+    /// The reservation outlived its [`SEND_WINDOW`]: no GET, a spent attempt, and the next one
+    /// not before this second.
+    Late(i64),
     /// One GET was made.
     Asked {
         outcome: Outcome,
@@ -557,24 +582,32 @@ pub(super) enum Refresh {
     },
 }
 
+/// The time a refresh reads.
+pub(super) struct Clock<'a> {
+    /// Whole seconds of the wall clock.
+    pub(super) wall: &'a dyn Fn() -> i64,
+    /// A clock that never goes back, from any origin.
+    pub(super) steady: &'a dyn Fn() -> Duration,
+}
+
 /// Refresh the record under `root` from `endpoint` when due.
 ///
 /// Order, each refusal before anything after it: the private directory, made when absent; the
 /// unlocked record and its due time; the state root's sync; the zero-wait lock; the directory
 /// again and whether it takes a file; the record and its due time again; the durable
-/// reservation; `fetch`; the result.
+/// reservation; the reservation's age by both clocks; `fetch`; the result.
 pub(super) fn refresh_with(
     root: &Path,
     endpoint: &str,
     io: &dyn Io,
-    clock: &dyn Fn() -> i64,
+    clock: &Clock<'_>,
     fetch: impl FnOnce(Option<&str>) -> Result<Answer, Refused>,
 ) -> Refresh {
     let dir = root.join(DIR);
     if let Err(why) = settle_dir(&dir, io) {
         return Refresh::Refused(why);
     }
-    if let Err(stop) = due_record(&dir, clock()) {
+    if let Err(stop) = due_record(&dir, (clock.wall)()) {
         return stop;
     }
     io.at(Step::LooksDue);
@@ -595,7 +628,8 @@ pub(super) fn refresh_with(
     if crate::store::prove_publishable(&dir).is_err() {
         return Refresh::Refused("evidence/ takes no new file");
     }
-    let now = clock();
+    let began = (clock.steady)();
+    let now = (clock.wall)();
     let held = match due_record(&dir, now) {
         Ok(held) => held,
         Err(stop) => return stop,
@@ -608,9 +642,15 @@ pub(super) fn refresh_with(
     let validator = reserved
         .good_of(endpoint)
         .and_then(|good| good.etag.clone());
+    // Both clocks: the wall one counts a suspended machine, the steady one survives a set-back.
+    let steady = (clock.steady)().saturating_sub(began);
+    let wall = (clock.wall)().saturating_sub(now);
+    if wall > SEND_WINDOW || steady > Duration::from_secs(SEND_WINDOW.unsigned_abs()) {
+        return Refresh::Late(reserved.next_due());
+    }
     let answer = fetch(validator.as_deref());
     io.at(Step::Answered);
-    let ended = clock().max(now);
+    let ended = (clock.wall)().max(now);
     let (record, dropped) = settled(reserved, endpoint, validator.as_deref(), answer, ended);
     let kept = publish(&dir, &record.render(), io).is_ok();
     Refresh::Asked {
@@ -654,7 +694,7 @@ fn reservation(held: Option<Record>, now: i64) -> Record {
         |record| (record.attempts, record.good),
     );
     attempts.retain(|at| now.saturating_sub(*at) < DAY);
-    attempts.push(now);
+    attempts.push(now.saturating_add(SEND_WINDOW));
     Record {
         attempt_at: now,
         completed_at: None,
@@ -688,17 +728,19 @@ fn publish(dir: &Path, text: &str, io: &dyn Io) -> io::Result<()> {
 
 /// `reserved` with its attempt ended at `ended` by `answer`, and the rows the adapter dropped.
 fn settled(
-    reserved: Record,
+    mut reserved: Record,
     endpoint: &str,
     validator: Option<&str>,
     answer: Result<Answer, Refused>,
     ended: i64,
 ) -> (Record, [usize; 3]) {
+    reserved.completed_at = Some(ended);
+    if let Some(last) = reserved.attempts.last_mut() {
+        *last = ended;
+    }
     let mut record = reserved.clone();
-    record.completed_at = Some(ended);
     let failed = |failure, retry_after: Option<String>| {
         let mut record = reserved;
-        record.completed_at = Some(ended);
         record.outcome = Outcome::Failed(failure);
         if failure == Failure::Throttled {
             let asked = retry_after.and_then(|text| fetch::delay(&text, ended));

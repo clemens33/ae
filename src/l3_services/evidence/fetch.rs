@@ -62,7 +62,7 @@ impl From<Failure> for Refused {
 pub(super) enum Answer {
     /// A 200 with its body and its entity tag.
     Body { body: Vec<u8>, etag: Option<String> },
-    /// A 304 with the entity tag it names.
+    /// A 304 with the entity tag it names. One that names an unusable tag is [`Failure::Malformed`].
     NotModified { etag: Option<String> },
 }
 
@@ -71,7 +71,8 @@ pub(super) enum Answer {
 ///
 /// # Errors
 ///
-/// The override names anything but a numeric loopback; it never falls back to production.
+/// The override is set and names anything but a numeric loopback, the empty text included; only an
+/// unset one means production.
 pub(super) fn endpoint(shape: &crate::shape::Shape) -> Result<String, &'static str> {
     endpoint_with(shape, || {
         #[allow(
@@ -90,7 +91,7 @@ fn endpoint_with(
     if !shape.honours_environment() {
         return Ok(MODELS_URL.to_owned());
     }
-    let Some(raw) = read().filter(|raw| !raw.is_empty()) else {
+    let Some(raw) = read() else {
         return Ok(MODELS_URL.to_owned());
     };
     raw.into_string()
@@ -161,6 +162,10 @@ pub(super) fn get(url: &str, etag: Option<&str>) -> Result<Answer, Refused> {
     let etag = head("etag").filter(|etag| is_etag(etag));
     match response.status().as_u16() {
         200 => {}
+        // A tag that is there and cannot be read is no tag left out: it validates nothing.
+        304 if etag.is_none() && response.headers().contains_key("etag") => {
+            return Err(Failure::Malformed.into());
+        }
         304 => return Ok(Answer::NotModified { etag }),
         429 => {
             return Err(Refused {
@@ -184,7 +189,8 @@ pub(super) fn get(url: &str, etag: Option<&str>) -> Result<Answer, Refused> {
     Ok(Answer::Body { body, etag })
 }
 
-/// Map a `ureq::Error` to a class: a status and a 3xx come back as answers, never here. By value: the error dies here, whatever text it carries.
+/// Map a `ureq::Error` to a class: a status and a 3xx come back as answers, never here. By value:
+/// the error dies here, whatever text it carries.
 #[allow(
     clippy::needless_pass_by_value,
     reason = "BY VALUE ON PURPOSE: the error dies here, so no caller can format it"
@@ -227,25 +233,51 @@ pub(super) fn delay(value: &str, now: i64) -> Option<i64> {
 fn http_date(text: &str, now: i64) -> Option<i64> {
     let words: Vec<&str> = text.split_whitespace().collect();
     match words.as_slice() {
-        [day_name, day, month, year, clock, "GMT"] if day_name.ends_with(',') => {
+        [name, day, month, year, clock, "GMT"] if is_day_name(name.strip_suffix(',')?, 3) => {
             civil(year, month, day, clock)
         }
-        [day_name, date, clock, "GMT"] if day_name.ends_with(',') => {
+        [name, date, clock, "GMT"] if is_day_name(name.strip_suffix(',')?, usize::MAX) => {
             let mut parts = date.split('-');
             let (day, month, year) = (parts.next()?, parts.next()?, parts.next()?);
-            if parts.next().is_some() {
+            if parts.next().is_some()
+                || year.len() != 2
+                || !year.bytes().all(|b| b.is_ascii_digit())
+            {
                 return None;
             }
-            let at = civil(&format!("20{year}"), month, day, clock)?;
-            // A two-digit year more than 50 years ahead is the century before.
-            if at.saturating_sub(now) > 50 * 366 * 86_400 {
-                return civil(&format!("19{year}"), month, day, clock);
-            }
-            Some(at)
+            let year: i64 = year.parse().ok()?;
+            let now = Timestamp::from_epoch(now).to_string();
+            let this: i64 = now.get(..4)?.parse().ok()?;
+            // The latest year of these two digits that is at most 50 years ahead, to the second.
+            let ahead = format!("{:04}{}", this + 50, now.get(4..)?);
+            let century = this - this % 100;
+            [100, 0, -100]
+                .into_iter()
+                .filter_map(|shift| {
+                    civil(&format!("{:04}", century + shift + year), month, day, clock)
+                })
+                .find(|at| Timestamp::from_epoch(*at).to_string() <= ahead)
         }
-        [_, month, day, clock, year] => civil(year, month, &format!("{day:0>2}"), clock),
+        [name, month, day, clock, year] if is_day_name(name, 3) => {
+            civil(year, month, &format!("{day:0>2}"), clock)
+        }
         _ => None,
     }
+}
+
+/// Whether `text` is the name of a weekday, cut to its first `letters`.
+fn is_day_name(text: &str, letters: usize) -> bool {
+    const DAYS: [&str; 7] = [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ];
+    DAYS.iter()
+        .any(|day| day.get(..letters.min(day.len())) == Some(text))
 }
 
 /// The instant, when the words are one real date of the strict form [`Timestamp::parse`] reads.

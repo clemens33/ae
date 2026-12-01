@@ -10,6 +10,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use super::super::store::{self, Outcome};
 use super::{
     Answer, Failure, MAX_BODY, MODELS_URL, classify, delay, endpoint_with, get, is_endpoint,
     is_etag, loopback, same_etag,
@@ -18,29 +19,37 @@ use crate::shape::Shape;
 
 /// One loopback exchange: answers `response` and hands back the request head it read.
 fn serve(response: Vec<u8>) -> (String, std::thread::JoinHandle<String>) {
+    serve_each(vec![response])
+}
+
+/// One loopback endpoint that answers each of `responses` on a connection of its own, and hands
+/// back every request head it read.
+fn serve_each(responses: Vec<Vec<u8>>) -> (String, std::thread::JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("loopback");
     let url = format!(
         "http://{}/models.json",
         listener.local_addr().expect("addr")
     );
     let handle = std::thread::spawn(move || {
-        let (stream, _) = listener.accept().expect("accept");
-        stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .expect("timeout");
-        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
-        let mut head = String::new();
-        loop {
-            let mut line = String::new();
-            if reader.read_line(&mut line).expect("line") == 0 || line == "\r\n" {
-                break;
+        let mut heads = String::new();
+        for response in responses {
+            let (stream, _) = listener.accept().expect("accept");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .expect("timeout");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).expect("line") == 0 || line == "\r\n" {
+                    break;
+                }
+                heads.push_str(&line);
             }
-            head.push_str(&line);
+            let mut stream = stream;
+            // The client may hang up mid-answer (the cap case); that is its right.
+            let _ = stream.write_all(&response);
         }
-        let mut stream = stream;
-        // The client may hang up mid-answer (the cap case); that is its right.
-        let _ = stream.write_all(&response);
-        head
+        heads
     });
     (url, handle)
 }
@@ -78,12 +87,13 @@ fn p2a_an_installed_core_asks_the_constant_and_reads_no_override() {
         endpoint_with(&Shape::Checkout, || None).as_deref(),
         Ok(MODELS_URL)
     );
-    assert_eq!(from("").as_deref(), Ok(MODELS_URL));
     assert_eq!(
         from("http://127.0.0.1:9/models.json").as_deref(),
         Ok("http://127.0.0.1:9/models.json")
     );
     for refused in [
+        "",
+        " ",
         "https://models.dev/models.json",
         "http://models.dev/models.json",
         "http://127.0.0.1:80@evil.example/",
@@ -144,6 +154,127 @@ fn p2a_the_validator_is_sent_exactly_when_one_is_held() {
     );
     let head = finish(&url, server).to_ascii_lowercase();
     assert!(head.contains("if-none-match: \"p2a-v1\"\r\n"), "{head}");
+}
+
+/// A 304 without a tag renews; one whose tag cannot be read is no answer to a validator.
+#[test]
+fn p2a_a_304_tag_is_left_out_or_readable() {
+    let over = format!("ETag: \"{}\"\r\n", "a".repeat(255));
+    for (headers, want) in [
+        ("", Ok(None)),
+        ("ETag: \"p2a-v1\"\r\n", Ok(Some("\"p2a-v1\""))),
+        ("ETag: W/\"p2a-v1\"\r\n", Ok(Some("W/\"p2a-v1\""))),
+        ("ETag: \"else\"\r\n", Ok(Some("\"else\""))),
+        ("ETag: p2a-v1\r\n", Err(Failure::Malformed)),
+        ("ETag:\r\n", Err(Failure::Malformed)),
+        (
+            "ETag: \"p2a-v1\"\r\nETag: \"p2a-v1\"\r\n",
+            Err(Failure::Malformed),
+        ),
+        (
+            "ETag: \"p2a-v1\"\r\nETag: \"else\"\r\n",
+            Err(Failure::Malformed),
+        ),
+        (over.as_str(), Err(Failure::Malformed)),
+    ] {
+        let (url, server) = serve(answer("304 Not Modified", headers, b""));
+        let got = get(&url, Some("\"p2a-v1\""));
+        finish(&url, server);
+        let want = want.map(|etag| Answer::NotModified {
+            etag: etag.map(str::to_owned),
+        });
+        assert_eq!(got.map_err(|refused| refused.failure), want, "{headers}");
+    }
+    // A 200 with such a tag lands without a validator.
+    let (url, server) = serve(answer("200 OK", "ETag: p2a-v1\r\n", b"{}"));
+    let got = get(&url, None);
+    finish(&url, server);
+    assert!(
+        matches!(got, Ok(Answer::Body { etag: None, .. })),
+        "{got:?}"
+    );
+}
+
+/// The store and the real client together: one endpoint, a 200, then a due 304.
+#[test]
+fn p2a_one_endpoint_answers_a_200_and_then_a_due_304() {
+    const T: i64 = 1_792_454_400;
+    const DAY: i64 = 86_400;
+    let body =
+        br#"{"a/b":{"benchmarks":[{"name":"Kept","score":1.50,"source":"https://x.test/"}]}}"#;
+    for (tag, second, outcome, fetched) in [
+        ("304", "", Outcome::NotModified, T + DAY),
+        (
+            "304-tag",
+            "ETag: W/\"p2a-v1\"\r\n",
+            Outcome::NotModified,
+            T + DAY,
+        ),
+        (
+            "304-else",
+            "ETag: \"else\"\r\n",
+            Outcome::Failed(Failure::Malformed),
+            T,
+        ),
+        (
+            "304-bad",
+            "ETag: p2a-v1\r\n",
+            Outcome::Failed(Failure::Malformed),
+            T,
+        ),
+    ] {
+        let root = PathBuf::from(format!("/tmp/ae-p2a-e2e-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("scratch");
+        let (url, server) = serve_each(vec![
+            answer("200 OK", "ETag: \"p2a-v1\"\r\n", body),
+            answer("304 Not Modified", second, b""),
+        ]);
+        let refresh = |now: i64| {
+            let clock = store::Clock {
+                wall: &|| now,
+                steady: &|| Duration::ZERO,
+            };
+            store::refresh_with(&root, &url, &store::Disk, &clock, |etag| get(&url, etag))
+        };
+        let held = || match store::read(&root) {
+            store::Held::Record(record) => *record,
+            other => panic!("{other:?}"),
+        };
+        let first = refresh(T);
+        assert!(
+            matches!(first, store::Refresh::Asked { kept: true, .. }),
+            "{first:?}"
+        );
+        let fresh = held();
+        assert!(matches!(refresh(T + DAY - 1), store::Refresh::NotDue(_)));
+        let again = refresh(T + DAY);
+        assert!(
+            matches!(again, store::Refresh::Asked { kept: true, .. }),
+            "{again:?}"
+        );
+        let heads = finish(&url, server).to_ascii_lowercase();
+        let (_, conditional) = heads
+            .split_once("get /models.json ")
+            .expect("the first GET");
+        let (plain, conditional) = conditional
+            .split_once("get /models.json ")
+            .expect("the second GET");
+        assert!(!plain.contains("if-none-match"), "{plain}");
+        assert!(
+            conditional.contains("if-none-match: \"p2a-v1\"\r\n"),
+            "{conditional}"
+        );
+        let renewed = held();
+        assert_eq!(renewed.outcome, outcome, "{tag}");
+        let (was, is) = (
+            fresh.good_of(&url).expect("result"),
+            renewed.good_of(&url).expect("result"),
+        );
+        assert_eq!((is.fetched_at, &is.cells), (fetched, &was.cells), "{tag}");
+        assert_eq!(is.cells[0].value, "1.50");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 #[test]
@@ -274,16 +405,91 @@ fn p2a_retry_after_reads_seconds_and_the_three_dates() {
         ("Tuesday 20-Oct-26 08:00:00 GMT", None),
         ("Tuesday, 20-Oct-ab 08:00:00 GMT", None),
         ("Tue, 20 Oct 26 08:00:00 GMT", None),
-        ("Monday, 20-Oct-36 00:00:00 GMT", Some(3653 * 86_400)),
         ("Tue Oct 20 08:00:00 26", None),
+        ("Tuesday, 20-Oct-+6 08:00:00 GMT", None),
+        // A weekday's name, in the form's own length.
+        ("Xyz, 20 Oct 2026 08:00:00 GMT", None),
+        ("Tuesday, 20 Oct 2026 08:00:00 GMT", None),
+        ("tue, 20 Oct 2026 08:00:00 GMT", None),
+        (", 20 Oct 2026 08:00:00 GMT", None),
+        ("Tue, 20-Oct-26 08:00:00 GMT", None),
+        ("Xyzday, 20-Oct-26 08:00:00 GMT", None),
+        ("Tuesday Oct 20 08:00:00 2026", None),
+        ("Xyz Oct 20 08:00:00 2026", None),
+        ("Wednesday, 21-Oct-26 00:00:00 GMT", Some(86_400)),
+        ("Monday, 20-Oct-36 00:00:00 GMT", Some(3653 * 86_400)),
     ] {
         assert_eq!(delay(value, NOW), want, "{value}");
     }
-    // Exactly the bound ahead is still this century; one second more is the last one.
-    let (at, bound) = (NOW, 50 * 366 * 86_400);
-    let text = "Tuesday, 20-Oct-26 00:00:00 GMT";
-    assert_eq!(delay(text, at - bound), Some(bound));
-    assert!(delay(text, at - bound - 1).is_some_and(|wait| wait < 0));
+    // Two digits mean the latest such year at most 50 calendar years ahead, to the second.
+    let at = |text: &str| {
+        crate::time::Timestamp::parse(text)
+            .expect("instant")
+            .epoch()
+    };
+    for (now, text, want) in [
+        (
+            "2026-10-20T08:00:00Z",
+            "Tuesday, 20-Oct-76 08:00:00 GMT",
+            "2076-10-20T08:00:00Z",
+        ),
+        (
+            "2026-10-20T08:00:00Z",
+            "Tuesday, 20-Oct-76 08:00:01 GMT",
+            "1976-10-20T08:00:01Z",
+        ),
+        (
+            "2026-10-20T08:00:00Z",
+            "Tuesday, 20-Oct-77 08:00:00 GMT",
+            "1977-10-20T08:00:00Z",
+        ),
+        (
+            "2026-10-20T08:00:00Z",
+            "Tuesday, 20-Oct-00 08:00:00 GMT",
+            "2000-10-20T08:00:00Z",
+        ),
+        (
+            "2099-12-31T23:59:59Z",
+            "Friday, 01-Jan-00 00:00:00 GMT",
+            "2100-01-01T00:00:00Z",
+        ),
+        (
+            "2099-12-31T23:59:59Z",
+            "Friday, 01-Jan-60 00:00:00 GMT",
+            "2060-01-01T00:00:00Z",
+        ),
+        (
+            "2099-12-31T23:59:59Z",
+            "Friday, 01-Jan-49 00:00:00 GMT",
+            "2149-01-01T00:00:00Z",
+        ),
+        (
+            "2099-12-31T23:59:59Z",
+            "Friday, 01-Jan-50 00:00:00 GMT",
+            "2050-01-01T00:00:00Z",
+        ),
+        (
+            "2099-12-31T23:59:59Z",
+            "Friday, 29-Feb-00 00:00:00 GMT",
+            "2000-02-29T00:00:00Z",
+        ),
+        (
+            "2024-02-29T00:00:00Z",
+            "Thursday, 28-Feb-74 00:00:00 GMT",
+            "2074-02-28T00:00:00Z",
+        ),
+        (
+            "2024-02-29T00:00:00Z",
+            "Thursday, 01-Mar-74 00:00:00 GMT",
+            "1974-03-01T00:00:00Z",
+        ),
+    ] {
+        assert_eq!(
+            delay(text, at(now)),
+            Some(at(want) - at(now)),
+            "{now} {text}"
+        );
+    }
 }
 
 #[test]

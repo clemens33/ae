@@ -17,11 +17,12 @@ use std::io;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use super::super::fetch::{Answer, Failure, Refused};
-use super::super::modelsdev::CELLS_MAX;
+use super::super::modelsdev::{CELLS_MAX, Cell};
 use super::{
-    CAP, DAY, DIR, Damage, Disk, HOUR, Held, Io, LOCK, Outcome, RECORD, RESULT_CAP, Record,
+    CAP, Clock, DAY, DIR, Damage, Disk, HOUR, Held, Io, LOCK, Outcome, RECORD, RESULT_CAP, Record,
     Refresh, Step, read, refresh_with, sync_dir,
 };
 
@@ -121,9 +122,19 @@ struct Probe {
     seen: RefCell<Vec<String>>,
     lengths: RefCell<Vec<u64>>,
     hook: RefCell<Option<Hook>>,
+    /// Runs between a write and its rename, and after a rename, with the count of renames done.
+    publishing: RefCell<Option<Publishing>>,
 }
 
+type Publishing = Box<dyn Fn(usize, bool)>;
+
 impl Probe {
+    fn publishing(&self, staged: bool) {
+        if let Some(look) = self.publishing.borrow().as_ref() {
+            look(self.renames.get(), staged);
+        }
+    }
+
     fn say(&self, what: impl Into<String>) {
         self.seen.borrow_mut().push(what.into());
     }
@@ -159,7 +170,9 @@ impl Io for Probe {
             return Err(io::Error::other("file sync refused"));
         }
         self.say("sync file");
-        file.sync_all()
+        file.sync_all()?;
+        self.publishing(true);
+        Ok(())
     }
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
@@ -169,7 +182,14 @@ impl Io for Probe {
             return Err(io::Error::other("rename refused"));
         }
         self.say("rename");
-        fs::rename(from, to)
+        assert!(
+            from.exists(),
+            "the whole record is staged beside the held one"
+        );
+        self.publishing(true);
+        fs::rename(from, to)?;
+        self.publishing(false);
+        Ok(())
     }
 
     fn at(&self, step: Step) {
@@ -191,11 +211,15 @@ fn ask_for(
     takes: i64,
     answer: Body,
 ) -> (Refresh, Vec<Option<String>>) {
-    let clock = Slot::new(now);
+    let at = Slot::new(now);
+    let clock = Clock {
+        wall: &|| at.get(),
+        steady: &|| Duration::ZERO,
+    };
     let sent = RefCell::new(Vec::new());
-    let done = refresh_with(&root.0, url, io, &|| clock.get(), |etag| {
+    let done = refresh_with(&root.0, url, io, &clock, |etag| {
         sent.borrow_mut().push(etag.map(str::to_owned));
-        clock.set(now + takes);
+        at.set(now + takes);
         answer
     });
     (done, sent.into_inner())
@@ -372,18 +396,67 @@ fn p2a_the_result_limit_is_exact_and_a_result_at_it_stays_reservable() {
     assert!(kept.bytes().len() < RESULT_CAP);
 }
 
-#[test]
-fn p2a_the_serialized_cap_holds_on_the_writer_and_on_reads() {
-    let root = good("cap");
-    let text = "x".repeat(CAP);
-    let io = Probe::default();
-    super::publish(&root.dir(), &text, &io).expect("at the cap");
-    assert_eq!(root.bytes().len(), CAP);
-    let before = io.seen.borrow().len();
-    super::publish(&root.dir(), &format!("{text}x"), &io).expect_err("over the cap");
-    assert_eq!(io.seen.borrow().len(), before, "no staged file");
-    assert_eq!(root.bytes().len(), CAP);
+/// A root whose held record, a dead reservation, is reserved again in exactly `size` bytes: the
+/// second attempt adds its eleven ledger bytes to it.
+fn reserving(tag: &str, size: usize) -> Root {
+    let root = good(tag);
+    let mut held = root.held();
+    let grown = ",1792454460".len();
+    (held.attempt_at, held.completed_at) = (T + DAY, None);
+    (held.outcome, held.attempts) = (Outcome::Reserved, vec![T + DAY + 60]);
+    let cell = |name: String| Cell {
+        name,
+        ..held.good.as_ref().expect("result").cells[0].clone()
+    };
+    let wide = cell("p".repeat(500));
+    let length = |cells: Vec<Cell>| {
+        let mut record = held.clone();
+        record.good.as_mut().expect("result").cells = cells;
+        (record.render().len(), record)
+    };
+    let one = length(vec![wide.clone()]).0;
+    let each = length(vec![wide.clone(), wide.clone()]).0 - one;
+    let fill = (size - grown - one) / each;
+    let mut cells = vec![wide; fill];
+    cells.push(cell("p".to_owned()));
+    cells.push(cell("p".to_owned()));
+    let rest = size - grown - length(cells.clone()).0;
+    for (at, cell) in cells.iter_mut().rev().take(2).enumerate() {
+        cell.name = "p".repeat(1 + rest / 2 + at * (rest % 2));
+    }
+    let (len, record) = length(cells);
+    assert_eq!(len, size - grown);
+    fs::write(root.record(), record.render()).expect("held");
+    assert_eq!(root.held(), record, "a record the reader takes");
+    root
+}
 
+#[test]
+fn p2a_a_serialized_reservation_at_the_cap_is_asked_and_one_byte_over_is_not() {
+    let due = T + DAY + 6 * HOUR;
+    let root = reserving("reserve-at", CAP);
+    let io = Probe::default();
+    let (done, sent) = ask_for(&root, URL, &io, due, 0, failed(Failure::Timeout));
+    assert!(matches!(done, Refresh::Asked { .. }) && sent.len() == 1);
+    assert_eq!(io.lengths.borrow()[0], 2_097_152);
+
+    let root = reserving("reserve-over", CAP + 1);
+    let before = root.bytes();
+    let io = Probe::default();
+    let (done, sent) = ask_for(&root, URL, &io, due, 0, ok(MATCH, None));
+    assert_eq!(
+        (done, sent),
+        (
+            Refresh::Refused("the attempt could not be reserved in evidence/"),
+            Vec::new()
+        )
+    );
+    assert!(io.lengths.borrow().is_empty(), "no staged file");
+    assert_eq!(root.bytes(), before);
+}
+
+#[test]
+fn p2a_the_serialized_cap_holds_on_reads() {
     let mut padded = good("cap-read").bytes();
     padded.resize(CAP, b' ');
     let reader = Root::new("cap-reader");
@@ -443,7 +516,7 @@ fn p2a_the_ttl_runs_from_the_answer_and_not_from_the_reservation() {
     assert!(matches!(done, Refresh::Asked { next_due, .. } if next_due == T + 19 + DAY));
     let held = root.held();
     assert_eq!(held.good.as_ref().map(|good| good.fetched_at), Some(T + 19));
-    assert_eq!((held.attempt_at, held.attempts), (T, vec![T]));
+    assert_eq!((held.attempt_at, held.attempts), (T, vec![T + 19]));
     first_due(&root, T + 19 + DAY);
     // A clock that went back during the GET ends the attempt when it began.
     let back = Root::new("back");
@@ -455,7 +528,10 @@ fn p2a_the_ttl_runs_from_the_answer_and_not_from_the_reservation() {
 fn p2a_a_reserved_attempt_is_spent_and_the_old_cells_stay_usable() {
     let root = good("died");
     let old = root.held().good;
-    let clock = || T + DAY;
+    let clock = Clock {
+        wall: &|| T + DAY,
+        steady: &|| Duration::ZERO,
+    };
     let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         refresh_with(&root.0, URL, &Disk, &clock, |_| {
             panic!("the worker dies in its GET")
@@ -476,6 +552,7 @@ fn p2a_a_429_waits_between_six_and_forty_eight_hours() {
         ("r-72h", Some("259200"), 48),
         ("r-none", None, 6),
         ("r-bad", Some("soon"), 6),
+        ("r-bad-day", Some("Xyz, 20 Oct 2026 08:00:00 GMT"), 6),
         ("r-date", Some("Tue, 20 Oct 2026 08:00:00 GMT"), 8),
         ("r-past", Some("Mon, 19 Oct 2026 08:00:00 GMT"), 6),
     ] {
@@ -795,21 +872,187 @@ fn p2a_a_result_that_cannot_be_published_leaves_the_reservation_and_the_old_cell
     first_due(&root, T + DAY + 6 * HOUR);
 }
 
-/// A reader at every step sees one whole record.
+/// While a record is staged a reader sees the earlier whole one, and after its rename the new one.
 #[test]
-fn p2a_a_reader_never_sees_a_partial_record() {
+fn p2a_a_reader_sees_the_earlier_or_the_new_whole_record_of_each_publication() {
     let root = std::rc::Rc::new(good("whole"));
-    for step in [Step::Locked, Step::Reserved, Step::Answered] {
-        let reader = std::rc::Rc::clone(&root);
-        let io = Probe::hooked(step, move || {
-            assert!(matches!(read(&reader.0), Held::Record(_)));
+    let earlier = root.held();
+    let seen = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let io = Probe::default();
+    let (reader, into) = (std::rc::Rc::clone(&root), std::rc::Rc::clone(&seen));
+    *io.publishing.borrow_mut() = Some(Box::new(move |renames, staged| {
+        into.borrow_mut().push((renames, staged, reader.held()));
+    }));
+    let (_, sent) = ask_for(&root, URL, &io, T + DAY, 0, ok(&one("Fresh"), None));
+    assert_eq!(sent.len(), 1);
+    let landed = root.held();
+    let reserved = Record {
+        attempt_at: T + DAY,
+        completed_at: None,
+        outcome: Outcome::Reserved,
+        attempts: vec![T + DAY + 60],
+        ..earlier.clone()
+    };
+    assert_eq!(
+        landed.good.as_ref().map(|good| good.cells[0].name.as_str()),
+        Some("Fresh")
+    );
+    assert_eq!(
+        *seen.borrow(),
+        [
+            // The reservation: its file synced, right before its rename, after it.
+            (0, true, earlier.clone()),
+            (1, true, earlier),
+            (1, false, reserved.clone()),
+            // The result.
+            (1, true, reserved.clone()),
+            (2, true, reserved),
+            (2, false, landed),
+        ]
+    );
+}
+
+/// A GET starts at most 60 s after its reservation, by the wall and by the steady clock.
+#[test]
+fn p2a_a_delayed_reservation_is_spent_and_not_sent() {
+    for (tag, wall, steady, sends) in [
+        ("prompt", 0, 0, true),
+        ("wall-at", 60, 0, true),
+        ("wall-late", 61, 0, false),
+        ("steady-at", 0, 60_000, true),
+        ("steady-late", 0, 60_001, false),
+        ("set-back", -3600, 60_001, false),
+        ("set-back-prompt", -3600, 1, true),
+    ] {
+        let root = good(tag);
+        let old = root.held().good;
+        let late = std::rc::Rc::new(Slot::new(false));
+        let slow = std::rc::Rc::clone(&late);
+        let io = Probe::hooked(Step::Reserved, move || slow.set(true));
+        let clock = Clock {
+            wall: &|| T + DAY + if late.get() { wall } else { 0 },
+            steady: &|| Duration::from_millis(7000 + if late.get() { steady } else { 0 }),
+        };
+        let gets = Slot::new(0);
+        let done = refresh_with(&root.0, URL, &io, &clock, |_| {
+            gets.set(gets.get() + 1);
+            failed(Failure::Timeout)
         });
-        let now = root.held().next_due();
-        let (_, sent) = ask_for(&root, URL, &io, now, 0, failed(Failure::Timeout));
-        assert_eq!(sent.len(), 1);
-        let seen = io.seen.borrow().iter().any(|at| *at == format!("{step:?}"));
-        assert!(seen, "{step:?}");
+        let held = root.held();
+        if sends {
+            assert!(matches!(done, Refresh::Asked { .. }), "{tag}: {done:?}");
+            assert_eq!(gets.get(), 1, "{tag}");
+            assert_eq!(held.attempts, [T + DAY + wall.max(0)], "{tag}");
+        } else {
+            assert_eq!(done, Refresh::Late(T + DAY + 6 * HOUR), "{tag}");
+            assert_eq!((gets.get(), held.outcome), (0, Outcome::Reserved), "{tag}");
+            assert_eq!(held.attempts, [T + DAY + 60], "{tag}");
+            first_due(&root, T + DAY + 6 * HOUR);
+        }
+        assert_eq!(held.good, old, "{tag}");
     }
+}
+
+/// A worker that sends as late as it may and dies leaves a ledger that still bounds the requests:
+/// the fifth GET is a whole day after the first one, not after its reservation.
+#[test]
+fn p2a_a_late_get_of_a_dead_worker_counts_from_the_latest_second_it_can_have_started() {
+    let root = Root::new("late-death");
+    let at = Slot::new(T);
+    let io = Probe::default();
+    let first = Slot::new(0);
+    let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let reads = Slot::new(0);
+        let clock = Clock {
+            // The unlocked look, the reservation, then the send check 60 s later.
+            wall: &|| {
+                reads.set(reads.get() + 1);
+                at.set(if reads.get() > 2 { T + 60 } else { T });
+                at.get()
+            },
+            steady: &|| Duration::ZERO,
+        };
+        refresh_with(&root.0, URL, &io, &clock, |_| {
+            first.set(at.get());
+            panic!("the worker dies in its GET")
+        })
+    }));
+    assert!(died.is_err());
+    assert_eq!((first.get(), root.held().attempts), (T + 60, vec![T + 60]));
+    for step in 1..4 {
+        let _ = asked(&root, T + step * 6 * HOUR, failed(Failure::Status(500)));
+    }
+    // A day after the reservation is less than a day after the GET it may have made.
+    for early in [T + DAY, T + DAY + 59] {
+        let (done, sent) = ask(&root, early, ok(MATCH, None));
+        assert_eq!((done, sent), (Refresh::NotDue(T + DAY + 60), false));
+    }
+    first_due(&root, T + DAY + 60);
+}
+
+/// A record or a lock node swapped in after it was classified is not followed and not read.
+#[test]
+fn p2a_a_record_swapped_for_a_link_before_its_open_is_refused() {
+    let root = good("swap");
+    let target = root.0.join("target");
+    fs::rename(root.record(), &target).expect("move");
+    fs::write(root.record(), b"{}").expect("decoy");
+    let bytes = fs::read(&target).expect("target");
+    let (path, to) = (root.record(), target.clone());
+    crate::store::classified_hook::arm(&root.record(), move || {
+        fs::remove_file(&path).expect("decoy");
+        symlink(&to, &path).expect("link");
+    });
+    assert_eq!(
+        read(&root.0),
+        Held::Refused("evidence/models.dev.json is unreadable")
+    );
+    assert_eq!(fs::read(&target).expect("target"), bytes);
+    let (done, sent) = ask(&root, T + DAY, ok(MATCH, None));
+    assert!(matches!(done, Refresh::Refused(_)) && !sent, "{done:?}");
+}
+
+/// Histories no refresh writes.
+#[test]
+fn p2a_a_result_newer_than_its_attempt_and_an_untagged_renewal_are_damage() {
+    let parses = |record: &Record| Record::parse(record.render().as_bytes()) == Ok(record.clone());
+    let root = good("history");
+    let _ = asked(&root, T + DAY, failed(Failure::Timeout));
+    let held = root.held();
+    assert!(parses(&held));
+    let fetched = |record: &Record, at: i64| {
+        let mut record = record.clone();
+        record.good.as_mut().expect("result").fetched_at = at;
+        record
+    };
+    let mut reserved = held.clone();
+    (reserved.completed_at, reserved.outcome) = (None, Outcome::Reserved);
+    reserved.attempts = vec![T + DAY + 60];
+    for record in [&held, &reserved] {
+        assert!(parses(&fetched(record, T)));
+        for never in [T + 1, T + DAY, T + DAY + 1] {
+            assert!(!parses(&fetched(record, never)), "{never}");
+        }
+    }
+    let renewed = good("renewed");
+    let _ = asked(&renewed, T + DAY, unchanged(None));
+    let held = renewed.held();
+    assert!(parses(&held));
+    let mut untagged = held;
+    untagged.good.as_mut().expect("result").etag = None;
+    assert!(!parses(&untagged), "a 304 renews a tagged result");
+    // The same damage in the file: neither the picture's read nor a refresh takes it.
+    fs::write(renewed.record(), untagged.render()).expect("damage");
+    let bytes = renewed.bytes();
+    let damaged = Refresh::Refused("evidence/models.dev.json is damaged");
+    assert!(matches!(read(&renewed.0), Held::Refused(_)));
+    let (done, sent) = ask(&renewed, T + 9 * DAY, ok(MATCH, None));
+    assert_eq!((done, sent), (damaged, false));
+    assert_eq!(renewed.bytes(), bytes);
+    // A reservation's ledger entry is the end of its window, an ended one's its end.
+    let mut early = reserved.clone();
+    early.attempts = vec![T + DAY];
+    assert!(!parses(&early));
 }
 
 /// The record states one history: a field that contradicts another is damage.
