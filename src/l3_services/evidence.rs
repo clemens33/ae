@@ -1,17 +1,27 @@
 //! `ae profiles picture` (#257 P1): every profile of the GLOBAL `[profiles]` section with its
 //! configured model, effort and client, the shipped catalog's list price and limits, and the
-//! human's own `[profile_notes]` rows ([`crate::profile_notes`]).
+//! human's own `[profile_notes]` rows ([`crate::profile_notes`]). With the global opt-in
+//! `[workspace] profile_sources = models.dev` (P2a) it also shows the measurements the evidence
+//! store holds for a profile's exact model and effort; `ae profiles refresh` fills that store.
 //!
-//! ADVICE ONLY. It reads the selected global config file and the compiled catalog, nothing else:
-//! no project config, session, caller pane, tmux server, vendor, cache or store. It starts no
-//! process and writes nothing, and no launch, spawn, reseat, admission, rule 11 or spend decision
-//! reads its answer. `[admission]` and `[roles]` are read only to say whether `--for` names a
-//! declared role; they make no statement here. `--for` annotates: a matching manual avoid leads
-//! that profile's lines, and nothing is filtered or reordered.
+//! ADVICE ONLY. The picture reads the selected global config file, the compiled catalog and, for
+//! an enabled source, the evidence store; nothing else: no project config, session, caller pane,
+//! tmux server or vendor. It starts no process and writes nothing, and no launch, spawn, reseat,
+//! admission, rule 11 or spend decision reads its answer. `[admission]` and `[roles]` are read
+//! only to say whether `--for` names a declared role; they make no statement here. `--for`
+//! annotates: a matching manual avoid leads that profile's lines, and nothing is filtered or
+//! reordered. A measurement makes no statement either.
 //!
-//! Every config, catalog and note text is hostile on the way out: ONE boundary, [`inert`], turns
-//! each control, bidi, separator and invisible format character into a visible `\u{…}` escape on
-//! every stdout and stderr line, so one value stays on one terminal line.
+//! The refresh is the one leg that reaches a vendor: [`store`] owns its transaction, [`fetch`] its
+//! one GET, [`modelsdev`] the body.
+//!
+//! Every config, catalog, vendor and note text is hostile on the way out: ONE boundary, [`inert`],
+//! turns each control, bidi, separator and invisible format character into a visible `\u{…}`
+//! escape on every stdout and stderr line, so one value stays on one terminal line.
+
+mod fetch;
+pub mod modelsdev;
+pub mod store;
 
 use std::fmt::Write as _;
 use std::io::Write;
@@ -19,8 +29,10 @@ use std::path::Path;
 
 use crate::catalog::{Key, Limit, Listing, Rates, Request};
 use crate::config::IdentityConfig;
-use crate::profile::Fact;
+use crate::profile::{Fact, Facts};
 use crate::profile_notes::{Field, Notes, Origin, Row};
+
+use modelsdev::Cell;
 
 /// The usage line of every argument refusal.
 pub const USAGE: &str = "usage: ae profiles picture [--for <role>]";
@@ -33,11 +45,34 @@ client, the shipped catalog's list price and limits, and your own [profile_notes
 With --for <role>, a profile whose manual avoid= names the role leads with that caution;
 nothing is filtered or reordered.
 
-Advice only: it reads the global config alone, asks no vendor, starts no process and
-writes nothing; no launch, spawn or reseat reads it.
+With [workspace] profile_sources = models.dev, measurements of a profile's exact model
+and effort that ae profiles refresh stored are shown too, under their source's conditions.
+
+Advice only: it reads the global config and the evidence store, asks no vendor, starts no
+process and writes nothing; no launch, spawn or reseat reads it.
 ";
 
+/// The usage line of every refresh refusal.
+pub const REFRESH_USAGE: &str = "usage: ae profiles refresh [models.dev]";
+
+/// What `ae profiles refresh --help` prints.
+pub const REFRESH_HELP: &str = "usage: ae profiles refresh [models.dev]
+
+Ask the sources that the global [workspace] profile_sources names (models.dev) for their
+measurements, at most once per 24 h, and store them under the state root for
+ae profiles picture. A source that is not named is off and is never asked.
+
+After a failed attempt the next one is at least 6 h later; there is no force flag. A source
+or store failure is reported, keeps the last result and exits 0.
+";
+
+/// The one source, and the key that opts in.
+const MODELS_DEV: &str = "models.dev";
+const SOURCES_KEY: &str = "profile_sources";
+
 const ADVICE: &str = "Advice only: no launch, spawn, reseat or config reads it.";
+const MEASURED: &str =
+    "Benchmark lines are measurements under their source's own conditions, never a role statement.";
 const NO_STATEMENT: &str = "good for: no statement";
 const NO_ROW: &str = "no exact catalog row";
 const EXIT_FAILED: u8 = 1;
@@ -96,12 +131,230 @@ pub fn refusal(why: &str) -> String {
     )
 }
 
-/// Print the picture of the global config at `global`. An absent file is an empty config.
+/// What the words after `profiles refresh` ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshParsed {
+    /// `-h` or `--help` anywhere.
+    Help,
+    /// Every enabled source; models.dev is the one there is.
+    Ask,
+}
+
+/// Read the words after `profiles refresh`, before any file is named.
+///
+/// # Errors
+///
+/// The refusal to print: an unknown source or argument, or a second operand.
+pub fn parse_refresh_args(words: &[String]) -> Result<RefreshParsed, String> {
+    if words.iter().any(|word| word == "-h" || word == "--help") {
+        return Ok(RefreshParsed::Help);
+    }
+    match words {
+        [] => Ok(RefreshParsed::Ask),
+        [source] if source == MODELS_DEV => Ok(RefreshParsed::Ask),
+        [word] => Err(format!("unknown source or argument: {word}")),
+        _ => Err("one source at most".to_owned()),
+    }
+}
+
+/// The refresh's argument refusal, both lines, through the output boundary.
+#[must_use]
+pub fn refresh_refusal(why: &str) -> String {
+    format!(
+        "{}\n{REFRESH_USAGE}\n",
+        inert(&format!("ae profiles refresh: {why}"))
+    )
+}
+
+/// Refresh the enabled source into the store under `root` and say what happened.
+///
+/// # Errors
+///
+/// Returns an I/O error only when an output stream cannot be written.
+pub fn run_refresh(
+    shape: &crate::shape::Shape,
+    root: &Path,
+    global: &Path,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
+    let enabled = crate::config::read_present(global)
+        .map_err(|why| why.to_string())
+        .and_then(|text| {
+            let text = text.unwrap_or_default();
+            crate::config::parse_identity_layers(&[(global, &text)])
+                .map_err(|why| why.to_string())?;
+            opted_in(global, &text)
+        });
+    let told = match enabled {
+        Ok(true) => refreshed(shape, root),
+        Ok(false) => format!("off ({NOT_NAMED})"),
+        Err(why) => {
+            writeln!(err, "{}", inert(&format!("ae profiles refresh: {why}")))?;
+            return Ok(EXIT_FAILED);
+        }
+    };
+    writeln!(out, "{}", inert(&format!("{MODELS_DEV}: {told}")))?;
+    Ok(0)
+}
+
+/// One refresh over the real endpoint, disk and clock, in words.
+fn refreshed(shape: &crate::shape::Shape, root: &Path) -> String {
+    let endpoint = match fetch::endpoint(shape) {
+        Ok(endpoint) => endpoint,
+        Err(why) => return format!("refused: {why}"),
+    };
+    let clock = || crate::time::Timestamp::now().epoch();
+    told(&store::refresh_with(
+        root,
+        &endpoint,
+        &store::Disk,
+        &clock,
+        |etag| fetch::get(&endpoint, etag),
+    ))
+}
+
+fn told(done: &store::Refresh) -> String {
+    let until = |at: i64| crate::time::Timestamp::from_epoch(at);
+    match done {
+        store::Refresh::Refused(why) => format!("refused: {why}"),
+        store::Refresh::Busy => "skipped: another refresh holds the evidence lock".to_owned(),
+        store::Refresh::NotDue(at) => format!("not due until {}", until(*at)),
+        store::Refresh::Asked { kept: false, .. } => {
+            "the result could not be written; the attempt stays spent and the last result held"
+                .to_owned()
+        }
+        store::Refresh::Asked {
+            outcome,
+            cells,
+            dropped: [malformed, uncited, excluded],
+            next_due,
+            kept: true,
+        } => {
+            let outcome_word = outcome.slug();
+            let next = until(*next_due);
+            match outcome {
+                store::Outcome::Ok => format!(
+                    "{outcome_word}: {cells} cells ({malformed} malformed, {uncited} uncited and \
+                     {excluded} Artificial Analysis rows dropped); next not before {next}"
+                ),
+                store::Outcome::NotModified => {
+                    format!("{outcome_word}: {cells} cells; next not before {next}")
+                }
+                store::Outcome::Reserved | store::Outcome::Failed(_) => {
+                    format!("{outcome_word}; the last result is kept; next not before {next}")
+                }
+            }
+        }
+    }
+}
+
+const NOT_NAMED: &str = "the global [workspace] profile_sources does not name it";
+
+/// Whether the global config `text` read from `file` names models.dev as a source.
+fn opted_in(file: &Path, text: &str) -> Result<bool, String> {
+    let named = crate::config::workspace_key_in(file, text, SOURCES_KEY)?;
+    Ok(named.is_some_and(|words| words.split(',').any(|word| word.trim() == MODELS_DEV)))
+}
+
+/// What the picture may show of models.dev.
+enum Source {
+    /// Not named, and why that is not more.
+    Off(&'static str),
+    /// No record, or none for this endpoint and no attempt either.
+    Unfetched,
+    /// The store or the endpoint is refused, and why.
+    Refused(&'static str),
+    /// A record, read for `endpoint` at `now`.
+    Held {
+        record: Box<store::Record>,
+        endpoint: String,
+        now: i64,
+    },
+}
+
+impl Source {
+    /// The source of the global config `text` over the store under `root`.
+    fn of(file: &Path, text: &str, read: impl FnOnce() -> Self) -> Self {
+        match opted_in(file, text) {
+            Ok(true) => read(),
+            Ok(false) => Self::Off(NOT_NAMED),
+            Err(_) => Self::Off("its profile_sources entry is unreadable"),
+        }
+    }
+
+    fn stored(endpoint: Result<String, &'static str>, root: &Path, now: i64) -> Self {
+        let endpoint = match endpoint {
+            Ok(endpoint) => endpoint,
+            Err(why) => return Self::Refused(why),
+        };
+        match store::read(root) {
+            store::Held::Absent => Self::Unfetched,
+            store::Held::Refused(why) => Self::Refused(why),
+            store::Held::Record(record) => Self::Held {
+                record,
+                endpoint,
+                now,
+            },
+        }
+    }
+
+    /// The header line's words.
+    fn header(&self) -> String {
+        match self {
+            Self::Off(why) => format!("off ({why})"),
+            Self::Unfetched => "not fetched yet (ae profiles refresh)".to_owned(),
+            Self::Refused(why) => format!("refused: {why}"),
+            Self::Held {
+                record,
+                endpoint,
+                now,
+            } => {
+                let outcome = record.outcome.slug();
+                match record.good_of(endpoint) {
+                    Some(good) => format!("{outcome}, fetched {}", aged(good.fetched_at, *now)),
+                    None => format!("{outcome}, no result of this endpoint"),
+                }
+            }
+        }
+    }
+
+    /// The cells the picture may match.
+    fn good(&self) -> Option<&store::Good> {
+        match self {
+            Self::Held {
+                record, endpoint, ..
+            } => record.good_of(endpoint),
+            Self::Off(_) | Self::Unfetched | Self::Refused(_) => None,
+        }
+    }
+}
+
+/// How long ago `at` was, stale past [`store::STALE_AFTER`] or in the future.
+fn aged(at: i64, now: i64) -> String {
+    let age = now.saturating_sub(at);
+    let words = match age {
+        ..0 => return "in the future by this clock; stale".to_owned(),
+        0..3600 => format!("{}m ago", age / 60),
+        3600..172_800 => format!("{}h ago", age / 3600),
+        _ => format!("{}d ago", age / 86_400),
+    };
+    if age > store::STALE_AFTER {
+        format!("{words}; stale")
+    } else {
+        words
+    }
+}
+
+/// Print the picture of the global config at `global`, with the evidence under `root`. An absent
+/// config file is an empty config.
 ///
 /// # Errors
 ///
 /// Returns an I/O error only when an output stream cannot be written.
 pub fn run(
+    shape: &crate::shape::Shape,
+    root: &Path,
     global: &Path,
     home: Option<&Path>,
     ask: &Ask,
@@ -110,7 +363,14 @@ pub fn run(
 ) -> crate::error::Result<u8> {
     let picture = crate::config::read_present(global)
         .map_err(|why| why.to_string())
-        .and_then(|text| picture_in(global, &text.unwrap_or_default(), ask.role.as_deref(), home));
+        .and_then(|text| {
+            let text = text.unwrap_or_default();
+            let source = Source::of(global, &text, || {
+                let now = crate::time::Timestamp::now().epoch();
+                Source::stored(fetch::endpoint(shape), root, now)
+            });
+            drawn(global, &text, ask.role.as_deref(), home, &source)
+        });
     match picture {
         Ok(picture) => {
             write!(out, "{picture}")?;
@@ -123,8 +383,8 @@ pub fn run(
     }
 }
 
-/// The picture of the global config `text` read from `file`, every line already through
-/// [`inert`]. `home` is the `HOME` a `$HOME`-rooted client path expands under.
+/// The picture of the global config `text` read from `file`, with no evidence store, every line
+/// already through [`inert`]. `home` is the `HOME` a `$HOME`-rooted client path expands under.
 ///
 /// # Errors
 ///
@@ -134,6 +394,17 @@ pub fn picture_in(
     text: &str,
     role: Option<&str>,
     home: Option<&Path>,
+) -> Result<String, String> {
+    let source = Source::of(file, text, || Source::Unfetched);
+    drawn(file, text, role, home, &source)
+}
+
+fn drawn(
+    file: &Path,
+    text: &str,
+    role: Option<&str>,
+    home: Option<&Path>,
+    source: &Source,
 ) -> Result<String, String> {
     let cfg =
         crate::config::parse_identity_layers(&[(file, text)]).map_err(|why| why.to_string())?;
@@ -148,6 +419,10 @@ pub fn picture_in(
         "Catalog snapshot {} gives list price and limits; manual rows come from the global [profile_notes].",
         crate::catalog::SNAPSHOT_DATE
     ));
+    picture.line(&format!("Sources: {MODELS_DEV} {}", source.header()));
+    if source.good().is_some() {
+        picture.line(MEASURED);
+    }
     if let Some(role) = role
         && !policy.known_roles().contains(role)
     {
@@ -160,7 +435,7 @@ pub fn picture_in(
     }
     for (name, _) in &cfg.profiles {
         let row = notes.row(name).and_then(|row| row.as_ref().ok());
-        block(&mut picture, &cfg, name, row, role, home);
+        block(&mut picture, &cfg, name, row, role, home, source);
     }
     diagnostics(&mut picture, &cfg, &notes);
     Ok(picture.0)
@@ -184,6 +459,7 @@ fn block(
     row: Option<&Row>,
     role: Option<&str>,
     home: Option<&Path>,
+    source: &Source,
 ) {
     let (facts, key) = crate::profile::pictured(cfg, name, home);
     let client = facts.client.known().map_or_else(
@@ -203,6 +479,81 @@ fn block(
         catalog_line(&key, crate::catalog::listing)
     ));
     picture.line(&format!("  {}", cost_and_speed(row)));
+    if let Some(good) = source.good() {
+        for line in cells(&good.cells, &facts, &key, crate::catalog::listing) {
+            picture.line(&format!("  {line}"));
+        }
+    }
+}
+
+/// The cells of one profile's exact catalog pair and known effort, one line each, or why there
+/// is none. `lookup` is the catalog.
+fn cells<'a>(
+    held: &[Cell],
+    facts: &Facts,
+    key: &Result<Key, &'static str>,
+    lookup: impl Fn(Request<'_>) -> Listing<'a>,
+) -> Vec<String> {
+    let unmatched = |why: &str| vec![format!("{MODELS_DEV}: unmatched ({why})")];
+    let key = match key {
+        Ok(key) => key,
+        Err(why) => return unmatched(why),
+    };
+    let pair = match lookup(key.request()) {
+        Listing::List(row) => (row.namespace, row.id),
+        Listing::RoutePrice(row) => match row.canonical {
+            Some(pair) => pair,
+            None => return unmatched("the route names no canonical model"),
+        },
+        Listing::None => return unmatched(NO_ROW),
+        Listing::Several(_) => return unmatched("ambiguous catalog rows"),
+    };
+    let Some(effort) = facts.effort.known() else {
+        return unmatched("effort unknown");
+    };
+    let model: Vec<&Cell> = held
+        .iter()
+        .filter(|cell| cell.is_about(pair.0, pair.1))
+        .collect();
+    let lines: Vec<String> = model
+        .iter()
+        .filter(|cell| cell.effort.as_ref() == Some(effort))
+        .map(|cell| cell_line(cell))
+        .collect();
+    if !lines.is_empty() {
+        return lines;
+    }
+    match model.len() {
+        0 => unmatched(&format!("no cell of {}/{}", pair.0, pair.1)),
+        count => unmatched(&format!("{count} cells of other or unstated efforts")),
+    }
+}
+
+fn cell_line(cell: &Cell) -> String {
+    let mut line = cell.name.clone();
+    if let Some(version) = &cell.version {
+        let _ = write!(line, " {version}");
+    }
+    if let Some(dataset) = &cell.dataset {
+        let _ = write!(line, " [{dataset}]");
+    }
+    let _ = write!(line, "  {}", cell.value);
+    if let Some(unit) = &cell.unit {
+        let _ = write!(line, " {unit}");
+    }
+    let harness = cell.harness.as_deref().unwrap_or("unstated");
+    let cited = modelsdev::citation(cell.source())
+        .map_or_else(|| "no citation".to_owned(), |shown| shown.to_string());
+    let measured = cell.measured.as_deref().unwrap_or("undated");
+    line.push_str("  [");
+    for condition in &cell.conditions {
+        let _ = write!(line, "{condition}; ");
+    }
+    let _ = write!(
+        line,
+        "harness {harness}]  {MODELS_DEV} <- {cited} {measured}"
+    );
+    line
 }
 
 /// A fact as the header shows it.
@@ -755,5 +1106,206 @@ mod tests {
             .expect_err("a block opener outside the prompt keys");
         assert!(refused.contains("'profile_notes.plain'"), "{refused}");
         assert!(refused.contains("\"\"\" block"), "{refused}");
+    }
+
+    const BODY: &str = r#"{"alpha/dup-x":{"benchmarks":[
+        {"name":"Bench","score":17.250,"metric":"accuracy","variant":"high effort; no fallback",
+         "version":"7.1","dataset":"amber","harness":"rig","source":"https://e.test/p","date":"2026-10-15"},
+        {"name":"Plain","score":-0,"variant":"high","source":"https://[2001:db8::1]:8443/q?x=1"},
+        {"name":"Bare","score":3,"source":"https://e.test/p"}]},
+        "beta/dup-x":{"benchmarks":[{"name":"Beta","score":1,"variant":"high","source":"https://e.test/b"}]}}"#;
+
+    /// The evidence lines of `profile` over [`BODY`] and the catalog `rows`.
+    fn evidence_of(profile: &str, rows: &[Model]) -> Vec<String> {
+        let config = "[profiles]\n\
+                      high = codex -m dup-x -c model_reasoning_effort=high\n\
+                      low = codex -m dup-x -c model_reasoning_effort=low\n\
+                      open = codex -m dup-x\n\
+                      named = muse --provider beta --model dup-x --reasoning-effort high\n\
+                      none = codex -m dup-xy -c model_reasoning_effort=high\n\
+                      route = \"opencode --model some-go/dup-x#high\"\n\
+                      shell = bash -c true\n";
+        let cfg =
+            crate::config::parse_identity_layers(&[(Path::new("config"), config)]).expect("config");
+        let (facts, key) = pictured(&cfg, profile, None);
+        let held = super::modelsdev::parse(BODY.as_bytes())
+            .expect("body")
+            .cells;
+        super::cells(&held, &facts, &key, |request| listing_in(rows, request))
+    }
+
+    #[test]
+    fn p2a_cells_join_the_exact_pair_at_the_known_effort_alone() {
+        let alpha = [native("alpha", 1, 8)];
+        assert_eq!(
+            evidence_of("high", &alpha),
+            [
+                "Bench 7.1 [amber]  17.250 accuracy  [no fallback; harness rig]  \
+                 models.dev <- e.test/p 2026-10-15",
+                "Plain  -0  [harness unstated]  models.dev <- [2001:db8::1]:8443/q undated",
+            ]
+        );
+        for (profile, why) in [
+            ("low", "3 cells of other or unstated efforts"),
+            ("open", "effort unknown"),
+            ("none", super::NO_ROW),
+        ] {
+            assert_eq!(
+                evidence_of(profile, &alpha),
+                [format!("models.dev: unmatched ({why})")],
+                "{profile}"
+            );
+        }
+        assert!(evidence_of("shell", &alpha)[0].starts_with("models.dev: unmatched ("));
+        assert_eq!(
+            evidence_of("high", &[native("gamma", 1, 8)]),
+            ["models.dev: unmatched (no cell of gamma/dup-x)"]
+        );
+    }
+
+    #[test]
+    fn p2a_an_ambiguous_catalog_matches_nothing_in_either_order() {
+        let (alpha, beta) = (native("alpha", 1, 8), native("beta", 1, 8));
+        for rows in [[alpha, beta], [beta, alpha]] {
+            assert_eq!(
+                evidence_of("high", &rows),
+                ["models.dev: unmatched (ambiguous catalog rows)"]
+            );
+        }
+        let beta_only = evidence_of("named", &[alpha, beta]);
+        assert!(beta_only[0].starts_with("Beta  1  ["), "{beta_only:?}");
+    }
+
+    #[test]
+    fn p2a_a_route_matches_its_canonical_pair_and_never_its_own_name() {
+        let route = |canonical| Model {
+            kind: Kind::Route,
+            namespace: "some-go",
+            canonical,
+            ..native("some-go", 1, 8)
+        };
+        let alpha = route(Some(("alpha", "dup-x")));
+        for rows in [&[alpha, native("alpha", 1, 8)][..], &[alpha][..]] {
+            let lines = evidence_of("route", rows);
+            assert!(lines[0].starts_with("Bench 7.1 "), "{lines:?}");
+        }
+        assert_eq!(
+            evidence_of("route", &[route(None)]),
+            ["models.dev: unmatched (the route names no canonical model)"]
+        );
+    }
+
+    #[test]
+    fn p2a_an_age_is_worded_and_marked_stale_past_72_hours_or_in_the_future() {
+        for (age, words) in [
+            (-1, "in the future by this clock; stale"),
+            (0, "0m ago"),
+            (3_599, "59m ago"),
+            (3_600, "1h ago"),
+            (172_799, "47h ago"),
+            (172_800, "2d ago"),
+            (259_200, "3d ago"),
+            (259_201, "3d ago; stale"),
+        ] {
+            assert_eq!(super::aged(1_000_000, 1_000_000 + age), words);
+        }
+    }
+
+    #[test]
+    fn p2a_the_source_is_off_until_the_global_workspace_names_it() {
+        let said = |text: &str| {
+            let picture = drawn(&format!("{text}[profiles]\nplain = codex\n"));
+            let line = picture
+                .lines()
+                .find(|line| line.starts_with("Sources: "))
+                .expect("a sources line");
+            line.to_owned()
+        };
+        for off in [
+            "",
+            "[workspace]\nprofile_sources =\n",
+            "[workspace]\nprofile_sources = Models.dev\n",
+            "[workspace]\nprofile_sources = models.dev.example\n",
+            "[workspace]\nprofile_sources = models\n",
+        ] {
+            assert!(said(off).starts_with("Sources: models.dev off ("), "{off}");
+        }
+        for on in [
+            "[workspace]\nprofile_sources = models.dev\n",
+            "[workspace]\nprofile_sources = aa , models.dev\n",
+        ] {
+            assert!(
+                said(on).starts_with("Sources: models.dev not fetched yet"),
+                "{on}"
+            );
+        }
+    }
+
+    #[test]
+    fn p2a_the_refresh_words_are_read_before_anything_else() {
+        use super::{RefreshParsed, parse_refresh_args, refresh_refusal};
+        let parse = |words: &[&str]| {
+            let words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+            parse_refresh_args(&words)
+        };
+        assert_eq!(parse(&[]), Ok(RefreshParsed::Ask));
+        assert_eq!(parse(&["models.dev"]), Ok(RefreshParsed::Ask));
+        for help in [&["-h"][..], &["--help"], &["nope", "--help"]] {
+            assert_eq!(parse(help), Ok(RefreshParsed::Help));
+        }
+        for bad in [
+            &["aa"][..],
+            &["--force"],
+            &[""],
+            &["models.dev", "models.dev"],
+        ] {
+            let refused = refresh_refusal(&parse(bad).expect_err("a refusal"));
+            assert!(refused.contains(super::REFRESH_USAGE), "{refused}");
+        }
+        let shown = refresh_refusal(&parse(&["a\u{1b}]0;x"]).expect_err("a refusal"));
+        assert!(!shown.contains('\u{1b}'), "{shown:?}");
+    }
+
+    #[test]
+    fn p2a_every_refresh_end_has_its_line() {
+        use super::fetch::Failure;
+        use super::store::{Outcome, Refresh};
+        let asked = |outcome, kept| Refresh::Asked {
+            outcome,
+            cells: 6,
+            dropped: [1, 2, 3],
+            next_due: 1_792_454_400,
+            kept,
+        };
+        for (done, line) in [
+            (Refresh::Refused("why"), "refused: why"),
+            (
+                Refresh::Busy,
+                "skipped: another refresh holds the evidence lock",
+            ),
+            (
+                Refresh::NotDue(1_792_454_400),
+                "not due until 2026-10-20T00:00:00Z",
+            ),
+            (
+                asked(Outcome::Ok, true),
+                "ok: 6 cells (1 malformed, 2 uncited and 3 Artificial Analysis rows dropped); \
+                 next not before 2026-10-20T00:00:00Z",
+            ),
+            (
+                asked(Outcome::NotModified, true),
+                "not-modified: 6 cells; next not before 2026-10-20T00:00:00Z",
+            ),
+            (
+                asked(Outcome::Failed(Failure::Throttled), true),
+                "throttled; the last result is kept; next not before 2026-10-20T00:00:00Z",
+            ),
+            (
+                asked(Outcome::Ok, false),
+                "the result could not be written; the attempt stays spent and the last result held",
+            ),
+        ] {
+            assert_eq!(super::told(&done), line);
+        }
     }
 }

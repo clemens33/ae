@@ -319,6 +319,9 @@ Usage:
                          Show every global profile with its model, effort, client, the
                          catalog's list price and limits, and your [profile_notes]; --for
                          puts a matching manual avoid first. Advice only, offline, writes nothing
+  ae profiles refresh [models.dev]
+                         Ask the sources [workspace] profile_sources names for their
+                         measurements, once per 24 h at most, for the picture to show
   ae quota [--json]      Show local cached quota windows for configured agent profiles;
                          --json prints the same rows as one JSON document
   ae quota clear <stem> [-y]

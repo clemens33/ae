@@ -270,6 +270,7 @@ fn the_listener_door_has_exactly_one_product_site() {
     assert_eq!(
         holders,
         sorted(vec![
+            "src/l3_services/evidence/fetch/driver_tests.rs".to_owned(),
             "src/l3_services/go_usage.rs".to_owned(),
             "src/l3_services/telegram.rs".to_owned(),
             "src/l5_ui/web/server.rs".to_owned(),
@@ -348,6 +349,37 @@ fn the_web_auth_store_has_one_private_directory_caller_and_no_raw_reads() {
             );
         }
     }
+}
+
+/// The evidence store has exactly one door (#257 P2a): one `File::open` of `evidence/` or the
+/// state root, as a directory, to fsync it before a GET. Its record goes through the store's
+/// readers and its own publish; its GET is one leg in one file.
+#[test]
+fn the_evidence_store_has_exactly_its_directory_sync_door() {
+    let store = tree_text("src/l3_services/evidence/store.rs");
+    for (needle, count) in [
+        ("File::open(", 1),
+        ("read_dir(", 0),
+        ("OpenOptions", 0),
+        ("std::fs::read(", 0),
+        ("read_to_string(", 0),
+        ("a door:", 1),
+        ("publish_private_steps(", 1),
+    ] {
+        assert_eq!(
+            store.matches(needle).count(),
+            count,
+            "src/l3_services/evidence/store.rs: {needle} is no longer its pinned count"
+        );
+    }
+    assert_eq!(
+        src_holders("publish_private_steps("),
+        sorted(vec![
+            "src/l2_model/store.rs".to_owned(),
+            "src/l3_services/evidence/store.rs".to_owned(),
+        ]),
+        "the staged publish gained (or lost) a holder"
+    );
 }
 
 /// `transport::run_sysctl` is the FIXED-PROGRAM boot-time leg of the one

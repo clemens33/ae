@@ -507,6 +507,9 @@ fn run_public_profiles(
     if let Some(("picture", rest)) = tail.split_first().map(|(head, rest)| (head.as_str(), rest)) {
         return run_public_picture(shape, rest, out, err);
     }
+    if let Some(("refresh", rest)) = tail.split_first().map(|(head, rest)| (head.as_str(), rest)) {
+        return run_public_refresh(shape, rest, out, err);
+    }
     let mut ask = match advice::parse_args(tail) {
         Ok(ask) => ask,
         Err(why) => {
@@ -544,8 +547,8 @@ fn run_public_profiles(
 }
 
 /// `ae profiles picture [--for <role>]`: help or usage first (exit 2 before any file is named),
-/// then the offline picture of the GLOBAL config alone. It asks for no caller pane, session,
-/// project config or tmux fact: the state root names the config file, and `HOME` expands a
+/// then the offline picture of the GLOBAL config and the evidence store. It asks for no caller
+/// pane, session, project config or tmux fact: the state root names both, and `HOME` expands a
 /// `$HOME`-rooted client path.
 fn run_public_picture(
     shape: &shape::Shape,
@@ -569,7 +572,42 @@ fn run_public_picture(
         return Ok(EXIT_UNAVAILABLE);
     };
     let global = doors::config_file(shape, &root);
-    evidence::run(&global, doors::home().as_deref(), &ask, out, err)
+    evidence::run(
+        shape,
+        &root,
+        &global,
+        doors::home().as_deref(),
+        &ask,
+        out,
+        err,
+    )
+}
+
+/// `ae profiles refresh [models.dev]`: help or usage first (exit 2 before any file is named),
+/// then one refresh of the source the GLOBAL config opts in, into the state root's store.
+fn run_public_refresh(
+    shape: &shape::Shape,
+    tail: &[String],
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<u8> {
+    match evidence::parse_refresh_args(tail) {
+        Ok(evidence::RefreshParsed::Help) => {
+            write!(out, "{}", evidence::REFRESH_HELP)?;
+            return Ok(0);
+        }
+        Ok(evidence::RefreshParsed::Ask) => {}
+        Err(why) => {
+            write!(err, "{}", evidence::refresh_refusal(&why))?;
+            return Ok(entry::EXIT_USAGE);
+        }
+    }
+    let Some(root) = doors::state_root(shape) else {
+        writeln!(err, "ae: {NO_STATE_ROOT}")?;
+        return Ok(EXIT_UNAVAILABLE);
+    };
+    let global = doors::config_file(shape, &root);
+    evidence::run_refresh(shape, &root, &global, out, err)
 }
 
 /// `ae quota clear <stem> [-y]`: the one way a vendor block ends, and the

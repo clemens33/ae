@@ -44,6 +44,9 @@ ae profiles --for ROLE [--class bounded|ordinary|reserved] [--session NAME] [--b
 ae profiles picture [--for ROLE]
                        Every global profile with its model, effort, client, the catalog's
                        list price and limits, and your [profile_notes]. Advice only, offline
+ae profiles refresh [models.dev]
+                       Ask the sources [workspace] profile_sources names for their
+                       measurements, once per 24 h at most, for the picture to show
 ae quota [--json]      Show bounded local quota snapshots for every configured account;
                        --json prints the same rows as one JSON document
 ae quota clear STEM [-y]
@@ -1559,6 +1562,7 @@ gone = good=build
 ```
 Profile picture: role=build. Advice only: no launch, spawn, reseat or config reads it.
 Catalog snapshot 2026-11-28 gives list price and limits; manual rows come from the global [profile_notes].
+Sources: models.dev off (the global [workspace] profile_sources does not name it)
 Role build is not declared: no [roles] key and no usable [admission] roles= names it.
 opus55x  claude-opus-5-5 xhigh  client unknown
   avoid for build (manual)
@@ -1582,13 +1586,13 @@ note: [profile_notes] gone (line 9) names no profile in [profiles]
 A route word such as `opencode-go/deepseek-v4.1-flash#max` shows `route price … (route
 opencode-go/deepseek-v4.1-flash)` when its canonical has no native row.
 
-It is **advice only**, and offline. It reads the selected global config file and the compiled
-catalog, nothing else: no project config, session, calling pane, tmux server, vendor, cache or store.
-It starts no process and writes nothing, and no launch, spawn, reseat, admission or rule 11 decision
+It is **advice only**, and offline. It reads the selected global config file, the compiled catalog
+and, for a source you named, the evidence store, nothing else: no project config, session, calling
+pane, tmux server or vendor. It starts no process and writes nothing, and no launch, spawn, reseat, admission or rule 11 decision
 reads it.
 
 - **Statements.** Only your `good=` and `avoid=` make a statement; with neither, the line says
-  `good for: no statement`. `[admission]`, `[roles]` and the catalog add none.
+  `good for: no statement`. `[admission]`, `[roles]`, the catalog and a measurement add none.
 - **Catalog.** The model joins the catalog by its exact id; a bare id never matches a longer one.
   A `--provider` names that provider's row only. A routed word (`opencode-go/x#high`) shows the
   native list price and limits of its canonical row, or the route row's own (`route price`) when
@@ -1603,14 +1607,51 @@ reads it.
 - **Notes.** Every void `[profile_notes]` row gets one `note:` line with its reason, and so does a
   row whose profile is not configured. The line names the key, clipped to 64 characters, and its
   config line. An inherited field shows its base and the base's date, cost, speed and note included.
-- **Terminal safety.** Every control, bidi, separator and invisible format character of a config or
-  catalog text prints as a visible `\u{…}` escape, on stdout and stderr, so one value stays one line.
+- **Measurements.** With `profile_sources = models.dev` the `Sources:` line says when the last
+  result was fetched (`stale` past 72 h) and each profile shows the stored cells of its exact model
+  and effort, or `models.dev: unmatched` with the reason. A routed profile uses its canonical pair.
+- **Terminal safety.** Every control, bidi, separator and invisible format character of a config,
+  catalog or vendor text prints as a visible `\u{…}` escape, on stdout and stderr, so one value stays one line.
 
 Exit 0 also for a missing or empty global config (`no configured profiles`), which the command never
 creates. Exit 1 is a global config that cannot be read, or an invalid one (a profile keyed twice),
 with no partial picture. Exit 2 is a usage error, printed before any file is read: an unknown
 argument, `--for` without a value, given twice or with no role word. `ae profiles picture --help`
 prints the usage and exits 0 even when the config is broken.
+
+### The profile refresh
+
+```bash
+ae profiles refresh
+ae profiles refresh models.dev
+```
+
+Asks models.dev for its benchmark rows and stores them for the picture, in
+`<state root>/evidence/models.dev.json`. It is off until the GLOBAL config opts in (see
+[Config](../getting-started/config.md#workspace)):
+
+```toml
+[workspace]
+profile_sources = models.dev
+```
+
+A profile then shows one line per stored cell, value and conditions as the source wrote them:
+
+```
+  Caliper-P2 7.1 [subset-amber]  17.250 accuracy  [no fallback; harness fixture harness]  models.dev <- evidence.example/records/p2 2026-10-15
+```
+
+- **When.** After an answer the next request is at least 24 h later. After any other end it is at
+  least 6 h later, after a 429 as long as it asks for, 48 h at most. At most four requests fit any
+  24 h. There is no force flag. A spent attempt counts, also when the process died in it.
+- **What is sent.** One `https` GET without a credential, an account or a project fact.
+- **What is kept.** A row needs a name, a number and an `https` citation. Rows of Artificial
+  Analysis origin are never stored. A failed attempt keeps the last result.
+- **The numbers** are quoted from the pages they cite. ae neither rescales nor ranks them.
+
+A source or store failure is one line on stdout with exit 0: `not due until …`, `throttled; …`,
+`refused: …`. Exit 1 is a global config that cannot be read, exit 2 a usage error printed before any
+file is read. A record that ae refuses is never replaced: move it away yourself.
 
 ## `ae quota`
 

@@ -599,6 +599,32 @@ pub(crate) fn publish_private_with(
     bytes: &[u8],
     finish: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
+    publish_private_steps(path, bytes, sync_staged, finish)
+}
+
+/// Make a staged file durable before its rename.
+fn sync_staged(file: &File) -> io::Result<()> {
+    let synced = file.sync_all();
+    #[cfg(test)]
+    if synced.is_ok() {
+        STAGED_SYNCS.with(|syncs| syncs.set(syncs.get() + 1));
+    }
+    synced
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Staged files synced by [`sync_staged`] on this thread.
+    static STAGED_SYNCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// [`publish_private_with`] with the staged file's sync handed in too.
+pub(crate) fn publish_private_steps(
+    path: &Path,
+    bytes: &[u8],
+    sync: impl FnOnce(&File) -> io::Result<()>,
+    finish: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     let mut temp = path.as_os_str().to_owned();
     temp.push(format!(".tmp.{}", std::process::id()));
     let temp = PathBuf::from(temp);
@@ -612,7 +638,7 @@ pub(crate) fn publish_private_with(
         .open(&temp)?;
     let publish = file
         .write_all(bytes)
-        .and_then(|()| file.sync_all())
+        .and_then(|()| sync(&file))
         .and_then(|()| finish(&temp, path));
     if let Err(why) = publish {
         let _ = std::fs::remove_file(&temp);
@@ -3099,6 +3125,39 @@ mod tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(sealed.is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"second, longer");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every public private publish syncs its staged file once, before the rename; a sync that
+    /// fails leaves the old bytes and no temp.
+    #[test]
+    fn every_private_publish_syncs_the_staged_file_before_the_rename() {
+        use super::{
+            STAGED_SYNCS, publish_private, publish_private_in, publish_private_steps,
+            publish_private_with,
+        };
+        let syncs = || STAGED_SYNCS.with(std::cell::Cell::get);
+        let dir = scratch("staged-sync");
+        let path = dir.join("record");
+        let before = syncs();
+        publish_private(&path, b"one").unwrap();
+        assert_eq!(syncs(), before + 1);
+        publish_private_in(&dir, "record", b"two").unwrap();
+        assert_eq!(syncs(), before + 2);
+        publish_private_with(&path, b"three", |from, to| {
+            assert_eq!(syncs(), before + 3, "synced before the rename");
+            std::fs::rename(from, to)
+        })
+        .unwrap();
+        let refused = publish_private_steps(
+            &path,
+            b"four",
+            |_| Err(std::io::Error::other("sync refused")),
+            |_, _| panic!("no rename after a failed sync"),
+        );
+        assert_eq!(refused.unwrap_err().to_string(), "sync refused");
+        assert_eq!(std::fs::read(&path).unwrap(), b"three");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temp left");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

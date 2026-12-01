@@ -601,3 +601,17 @@ path = "fuzz_targets/control_stream.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "evidence_models_dev"
+path = "fuzz_targets/evidence_models_dev.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "evidence_store"
+path = "fuzz_targets/evidence_store.rs"
+test = false
+doc = false
+bench = false

@@ -221,9 +221,29 @@ impl std::error::Error for ParseError {}
 /// # Ok::<(), ae::json::ParseError>(())
 /// ```
 pub fn parse(input: &str) -> Result<Value, ParseError> {
+    complete(input, false)
+}
+
+/// [`parse`], with every number kept as its exact text ([`Value::Raw`]): `-0` stays `-0`.
+///
+/// # Errors
+///
+/// As [`parse`].
+///
+/// ```
+/// use ae::json::{Value, parse_verbatim};
+/// assert_eq!(parse_verbatim("-0")?, Value::Raw("-0".to_owned()));
+/// # Ok::<(), ae::json::ParseError>(())
+/// ```
+pub fn parse_verbatim(input: &str) -> Result<Value, ParseError> {
+    complete(input, true)
+}
+
+fn complete(input: &str, verbatim: bool) -> Result<Value, ParseError> {
     let mut parser = Parser {
         src: input.as_bytes(),
         pos: 0,
+        verbatim,
     };
     parser.skip_ws();
     let value = parser.value(0)?;
@@ -241,6 +261,8 @@ const MAX_DEPTH: usize = 64;
 struct Parser<'a> {
     src: &'a [u8],
     pos: usize,
+    /// Keep every number as [`Value::Raw`].
+    verbatim: bool,
 }
 
 impl Parser<'_> {
@@ -385,6 +407,9 @@ impl Parser<'_> {
             }
         }
         let token = self.slice(start, self.pos)?;
+        if self.verbatim {
+            return Ok(Value::Raw(token.to_owned()));
+        }
         // An integer that fits is a number this crate understands; anything
         // else is carried verbatim rather than refused.
         token
@@ -482,7 +507,28 @@ fn utf8_len(lead: u8) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{Value, escape_into, parse};
+    use super::{Value, escape_into, parse, parse_verbatim};
+
+    #[test]
+    fn verbatim_numbers_keep_their_exact_text_and_parse_keeps_its_integers() {
+        for (text, plain) in [
+            ("-0", Value::Num(0)),
+            ("0", Value::Num(0)),
+            ("17", Value::Num(17)),
+            ("17.250", Value::Raw("17.250".to_owned())),
+            ("1e2", Value::Raw("1e2".to_owned())),
+        ] {
+            assert_eq!(parse(text), Ok(plain), "{text}");
+            assert_eq!(
+                parse_verbatim(&format!("[{text}]")),
+                Ok(Value::Arr(vec![Value::Raw(text.to_owned())])),
+                "{text}"
+            );
+        }
+        for refused in ["01", "1.", "-", "1e", "+1"] {
+            assert!(parse_verbatim(refused).is_err(), "{refused}");
+        }
+    }
 
     #[test]
     fn sc_510d_escapes_the_documented_set() {
