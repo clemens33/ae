@@ -552,7 +552,11 @@ fuzz_target!(|data: &[u8]| {
                         .all(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
                 );
             }
-            Effect::Paste(_) | Effect::Lane(_) | Effect::Styled(_) | Effect::Board => {}
+            Effect::Paste(_)
+            | Effect::Lane(_)
+            | Effect::Styled(_)
+            | Effect::Board
+            | Effect::BoardBacklog => {}
         }
     }
     let line = line.expect("an owner has a composer line");
