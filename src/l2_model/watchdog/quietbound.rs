@@ -455,4 +455,15 @@ mod tests {
             assert!(!is_wake_line(prose), "{prose}");
         }
     }
+
+    #[test]
+    fn a_wake_with_any_malformed_clock_byte_is_not_a_wake_line() {
+        let until = Timestamp::parse(T1).expect("ts");
+        let text = wake_text(until, "job");
+        assert_eq!(text.matches("13:30Z").count(), 1, "{text}");
+        for clock in ["x3:30Z", "1x:30Z", "13x30Z", "13:x0Z", "13:3xZ", "13:30X"] {
+            let bad = text.replacen("13:30Z", clock, 1);
+            assert!(!is_wake_line(&bad), "{bad}");
+        }
+    }
 }

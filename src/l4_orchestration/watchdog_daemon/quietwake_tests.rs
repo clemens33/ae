@@ -8,13 +8,20 @@
     reason = "regression fixtures create and inspect only their private session directory"
 )]
 
-use super::{Carry, Cycle, Knobs, PendingCycle, SendHelper, flush_cycle, read_events};
+use super::quietwake::{Hold, hold_of};
+use super::{
+    Carry, Cycle, HarnessObservation, Knobs, Observation, PaneState, PendingCycle, SendHelper,
+    Verdict, flush_cycle, read_events,
+};
 use crate::events::Event;
+use crate::harness_state::HarnessState;
 use crate::meta::Meta;
+use crate::procs::Descendancy;
 use crate::time::Timestamp;
 use crate::transport::quietwd_spec::Rig;
 use crate::watchdog::CycleClock;
 use crate::watchdog::quietbound::{DUE_ACTION, HELD_ACTION, WAKE_ACTION};
+use crate::watchdog::{DoneProgress, Throttle, WaitProgress};
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
@@ -161,8 +168,19 @@ impl Seat {
     }
 
     fn cycle_then(&self, carry: &mut Carry, offset: i64, after_snapshot: impl FnOnce()) {
+        self.cycle_as(carry, offset, "lead", after_snapshot);
+    }
+
+    /// One cycle whose roster names `agent` at the slot `main`; its stderr.
+    fn cycle_as(
+        &self,
+        carry: &mut Carry,
+        offset: i64,
+        agent: &str,
+        after_snapshot: impl FnOnce(),
+    ) -> String {
         let meta = format!(
-            "schema=2\nsession=current\nseat.main=lead\nagent_bin.main={}\n",
+            "schema=2\nsession=current\nseat.main={agent}\nagent_bin.main={}\n",
             self.bin
         );
         let helper = SendHelper::for_session(&self.dir);
@@ -197,6 +215,7 @@ impl Seat {
             .run_with_clock(carry, clock, after_snapshot, &mut err)
             .expect("real private watchdog cycle");
         flush_cycle(&self.rig.server, carry);
+        String::from_utf8_lossy(&err).into_owned()
     }
 }
 
@@ -272,6 +291,116 @@ fn a_released_wake_owns_the_nudge_slot_of_an_idle_pane() {
         1,
         "ordinary nudging resumes after the fresh cadence"
     );
+}
+
+/// An owed wake belongs to its seat, slot AND agent: when the roster names
+/// another agent at the slot before the release, with no spawn or retire on
+/// the record, the free cycle pastes no wake into that agent's pane.
+#[test]
+fn an_owed_wake_is_not_released_to_another_agent_at_its_slot() {
+    let seat = Seat::new("qwr-reseat", "claude", IDLE);
+    seat.bound();
+    let mut carry = Carry::new();
+    seat.cycle(&mut carry, 0);
+    carry.settle = 2;
+    seat.cycle(&mut carry, BOUND);
+    assert_eq!(seat.records(DUE_ACTION).len(), 1);
+    assert_eq!(seat.calls(WAKE_ACTION), 0, "settle holds the paste");
+    seat.rig.must(&[
+        "set-option",
+        "-p",
+        "-t",
+        &seat.rig.pane,
+        "@ae_agent",
+        "other",
+    ]);
+    seat.cycle_as(&mut carry, BOUND + 1, "other", || {});
+    assert_eq!(
+        seat.calls(WAKE_ACTION),
+        0,
+        "the owed wake of lead is not pasted at the slot another agent holds"
+    );
+}
+
+/// The missing-pane half of the same rule: when the roster names another
+/// agent at the slot and that seat has no pane, the owed wake of the old
+/// agent is not written as a held record of the new seat's absence.
+#[test]
+fn an_owed_wake_is_not_held_as_missing_for_another_agent_at_its_slot() {
+    let seat = Seat::new("qwr-reseat-gone", "claude", IDLE);
+    seat.bound();
+    let mut carry = Carry::new();
+    seat.cycle(&mut carry, 0);
+    carry.settle = 2;
+    seat.cycle(&mut carry, BOUND);
+    assert_eq!(seat.records(DUE_ACTION).len(), 1);
+    assert_eq!(seat.calls(WAKE_ACTION), 0, "settle holds the paste");
+    seat.rig
+        .must(&["split-window", "-d", "-t", &seat.rig.pane, "exec sleep 600"]);
+    seat.rig.must(&["kill-pane", "-t", &seat.rig.pane]);
+    seat.cycle_as(&mut carry, BOUND + 1, "other", || {});
+    assert_eq!(seat.calls(WAKE_ACTION), 0);
+    assert_eq!(
+        seat.records(HELD_ACTION).len(),
+        0,
+        "the owed wake of lead is not judged by the seat another agent holds"
+    );
+}
+
+/// A declaration rewritten in place before the release keeps the position
+/// of its receipt but not its reason: the owed wake names a declaration that
+/// no longer stands, so the free cycle pastes nothing.
+#[test]
+fn a_declaration_rewritten_before_the_release_releases_nothing() {
+    let seat = Seat::new("qwr-rewrite-owed", "claude", IDLE);
+    seat.bound();
+    let mut carry = Carry::new();
+    seat.cycle(&mut carry, 0);
+    carry.settle = 2;
+    seat.cycle(&mut carry, BOUND);
+    assert_eq!(seat.records(DUE_ACTION).len(), 1);
+    assert_eq!(seat.calls(WAKE_ACTION), 0, "settle holds the paste");
+    let journal = seat.dir.join(crate::store::EVENTS);
+    let before = fs::read_to_string(&journal).expect("real journal");
+    let (first, rest) = before.split_once('\n').expect("the declaration line");
+    assert!(first.contains(REASON), "{first}");
+    let other = bound_line("another job log .local/other/run.log");
+    fs::write(&journal, format!("{other}{rest}")).expect("rewrite the declaration in place");
+    seat.cycle(&mut carry, BOUND + 1);
+    assert_eq!(
+        seat.calls(WAKE_ACTION),
+        0,
+        "the owed wake names a declaration that no longer stands"
+    );
+}
+
+/// The one wake attempt reports a refusal on stderr, and only a refusal.
+#[test]
+fn only_a_refused_wake_reports_its_refusal() {
+    let refusal = "ae: watchdog: quiet wake of lead refused; its receipt spent the one attempt";
+    let seat = Seat::new("qwr-delivered", "claude", IDLE);
+    seat.bound();
+    let mut carry = Carry::new();
+    seat.cycle(&mut carry, 0);
+    let err = seat.cycle_as(&mut carry, BOUND, "lead", || {});
+    assert_eq!(seat.calls(WAKE_ACTION), 1, "the one wake is delivered");
+    assert!(!err.contains(refusal), "{err}");
+
+    let refused = Seat::new("qwr-refused", "claude", IDLE);
+    let probe = refused.dir.join("send");
+    fs::remove_file(&probe).expect("owned delivery probe");
+    fs::write(
+        &probe,
+        "#!/bin/sh\nset -eu\ncd -- \"${0%/*}\"\nprintf '%s|%s\\n' \"$_AE_EVENT_ACTION\" \"$1\" >> calls\nexit 1\n",
+    )
+    .expect("owned refusing probe");
+    fs::set_permissions(probe, fs::Permissions::from_mode(0o700)).expect("executable probe");
+    refused.bound();
+    let mut later = Carry::new();
+    refused.cycle(&mut later, 0);
+    let refused_err = refused.cycle_as(&mut later, BOUND, "lead", || {});
+    assert_eq!(refused.calls(WAKE_ACTION), 1, "the one attempt");
+    assert!(refused_err.contains(refusal), "{refused_err}");
 }
 
 /// A delivered wake restarts the idle clock: an already-idle pane under a
@@ -388,4 +517,98 @@ fn a_pane_gone_before_the_release_is_refused_as_missing_on_the_record() {
             .is_some_and(|s| s.contains("missing")),
         "{held:?}"
     );
+}
+
+/// A clear, idle observation: no fact holds a due wake.
+fn clear() -> Observation {
+    Observation {
+        now_epoch: origin(),
+        hash: 7,
+        harness: HarnessObservation {
+            frame: HarnessState::Idle,
+            human_draft: false,
+            durable_stale: false,
+            declaration: None,
+        },
+        identity: 1,
+        is_dead: false,
+        throttle: None,
+        limit_notice: None,
+        limit_reset: None,
+        limit_woke_journal: None,
+        auto_continue: false,
+        capture_ok: true,
+        human_prompt: None,
+        throttle_quota: None,
+        quiet: None,
+        ended_wait: None,
+        done_progress: DoneProgress::None,
+        wait_progress: WaitProgress::None,
+        wait_rung: 0,
+        wait_ends_elsewhere: false,
+        target_moved: None,
+        descendancy: Descendancy::Present,
+        launch_attempt: crate::tmux::Evidence::Silent,
+        outstanding_alert: None,
+        unreachable: false,
+        failed_elsewhere: false,
+        prompt_named: false,
+        start: None,
+        last_actor_event_age_secs: 10_000,
+        declared_age_secs: 0,
+        suspended: crate::watchdog::Suspensions::default(),
+        sweep: None,
+        own_work: crate::session::OwnWork::default(),
+        auto_in_flight: None,
+        auto_deadline: None,
+    }
+}
+
+/// Each captured fact, latch or verdict ALONE holds the due wake with its
+/// own condition; none of them needs a second one to agree.
+#[test]
+fn each_hold_fact_alone_holds_the_wake() {
+    let calm = PaneState::default();
+    assert_eq!(hold_of(&clear(), Verdict::Idle, &calm), None);
+    let dead = Observation {
+        is_dead: true,
+        ..clear()
+    };
+    let latched = PaneState {
+        dead_latched: true,
+        ..PaneState::default()
+    };
+    let limit_since = PaneState {
+        limit_since: Some(origin()),
+        ..PaneState::default()
+    };
+    let reached = Observation {
+        throttle: Some(Throttle::LimitReached),
+        ..clear()
+    };
+    let throttled = Observation {
+        throttle: Some(Throttle::Throttled),
+        ..clear()
+    };
+    let blind = Observation {
+        capture_ok: false,
+        ..clear()
+    };
+    let mut busy = clear();
+    busy.harness.frame = HarnessState::Busy;
+    for (seen, verdict, next, want) in [
+        (&dead, Verdict::Idle, &calm, Hold::Dead),
+        (&clear(), Verdict::Idle, &latched, Hold::Dead),
+        (&clear(), Verdict::Dead, &calm, Hold::Dead),
+        (&clear(), Verdict::HumanPrompt, &calm, Hold::Prompt),
+        (&reached, Verdict::Idle, &calm, Hold::Limit),
+        (&clear(), Verdict::Idle, &limit_since, Hold::Limit),
+        (&clear(), Verdict::Limit, &calm, Hold::Limit),
+        (&throttled, Verdict::Idle, &calm, Hold::Throttle),
+        (&clear(), Verdict::Throttled, &calm, Hold::Throttle),
+        (&blind, Verdict::Idle, &calm, Hold::Capture),
+        (&busy, Verdict::Idle, &calm, Hold::Busy),
+    ] {
+        assert_eq!(hold_of(seen, verdict, next), Some(want), "{want:?}");
+    }
 }
