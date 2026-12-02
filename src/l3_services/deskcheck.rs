@@ -300,6 +300,11 @@ impl Report {
             EXIT_UNBOARDED
         }
     }
+
+    /// The unboarded ids in report order, one for each candidate row.
+    pub(crate) fn unboarded_ids(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.unboarded.iter().map(|row| row.key.as_str())
+    }
 }
 
 fn is_id_char(c: char) -> bool {
@@ -1248,6 +1253,13 @@ fn inputs(read: &crate::fleet_read::WorldRead) -> (Vec<SessionInput>, Vec<Gap>) 
     (sessions, gaps)
 }
 
+/// Evaluate the board against an existing fleet read. The check still takes
+/// its strict journal reads for request state and relay proofs.
+pub(crate) fn report_from(board: Option<&Desk>, read: &crate::fleet_read::WorldRead) -> Report {
+    let (sessions, fleet) = inputs(read);
+    evaluate(board, &sessions, fleet, read.world.now)
+}
+
 /// The one stderr line of a board record that cannot be read: control text in
 /// the path or the reason cannot alter it.
 fn board_error_line(path: &Path, why: &dyn std::fmt::Display) -> String {
@@ -1290,8 +1302,7 @@ pub(crate) fn run(
         return Ok(EXIT_CHECK_FAILED);
     };
     let read = crate::fleet_read::world_read(root, &mut session::RecordSnapshot::read);
-    let (sessions, fleet) = inputs(&read);
-    let report = evaluate(board.as_ref(), &sessions, fleet, read.world.now);
+    let report = report_from(board.as_ref(), &read);
     out.write_all(render(&report, all).as_bytes())?;
     Ok(report.code())
 }

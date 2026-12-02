@@ -601,7 +601,7 @@ impl Cycle<'_> {
                 match self.claim_desk(booking, on.slot, err)? {
                     DeskClaim::Held => return Ok(()),
                     DeskClaim::Skipped => None,
-                    DeskClaim::Claimed(previous, claim) => Some((previous, claim)),
+                    DeskClaim::Claimed(previous, claim, line) => Some((previous, claim, line)),
                 }
             }
             _ => None,
@@ -610,8 +610,8 @@ impl Cycle<'_> {
             return Ok(());
         }
         // Delivery is CHECKED.
-        let body = if desk.is_some() {
-            overview.body_with(crate::desktick::LINE)
+        let body = if let Some((_, _, line)) = &desk {
+            overview.body_with(line)
         } else {
             overview.body()
         };
@@ -626,7 +626,7 @@ impl Cycle<'_> {
             (None, Some(&key)),
             Some(on.slot),
         );
-        if let Some((previous, claim)) = desk {
+        if let Some((previous, claim, _)) = desk {
             self.settle_desk(&previous, &claim, &delivery, err)?;
         }
         let staged = |line: &str| line == crate::send::STAGED_MARKER;
@@ -701,7 +701,7 @@ impl Cycle<'_> {
             booking.overview_last,
             &claim,
         ) {
-            Ok(true) => Ok(DeskClaim::Claimed(booking.prior, claim)),
+            Ok(true) => Ok(DeskClaim::Claimed(booking.prior, claim, booking.line)),
             Ok(false) => {
                 writeln!(
                     err,
@@ -1596,10 +1596,11 @@ impl Cycle<'_> {
 /// What the desk-stale claim decided for the turn that would carry it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum DeskClaim {
-    /// Stored: the replaced and the new claim, settled by the turn's outcome.
+    /// Stored: the replaced and new claims, and the line the turn carries.
     Claimed(
         crate::watchdog_state::DeskTick,
         crate::watchdog_state::DeskTick,
+        String,
     ),
     /// No desk-stale line, and an overview due beside it still goes.
     Skipped,

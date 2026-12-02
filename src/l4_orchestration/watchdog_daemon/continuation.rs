@@ -125,7 +125,7 @@ impl Cycle<'_> {
         // overview; the continuation still goes with its own text.
         let desk = match (overview, state.desk.take()) {
             (Some(_), Some(booking)) => match self.claim_desk(booking, on.slot, err)? {
-                DeskClaim::Claimed(previous, claim) => Some((previous, claim)),
+                DeskClaim::Claimed(previous, claim, line) => Some((previous, claim, line)),
                 DeskClaim::Skipped => None,
                 DeskClaim::Held => {
                     overview = None;
@@ -141,8 +141,8 @@ impl Cycle<'_> {
         }
         if let Some(overview) = overview {
             body.push_str("\n\n");
-            body.push_str(&if desk.is_some() {
-                overview.body_with(crate::desktick::LINE)
+            body.push_str(&if let Some((_, _, line)) = &desk {
+                overview.body_with(line)
             } else {
                 overview.body()
             });
@@ -157,7 +157,7 @@ impl Cycle<'_> {
             (Some(&claimed.launch), key.as_deref()),
             Some(on.slot),
         );
-        if let Some((previous, claim)) = &desk {
+        if let Some((previous, claim, _)) = &desk {
             self.settle_desk(previous, claim, &delivery, err)?;
         }
         let events = super::read_events(self.meta_dir);

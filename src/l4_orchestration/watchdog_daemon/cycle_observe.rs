@@ -361,6 +361,7 @@ impl Cycle<'_> {
         &self,
         now: i64,
         ack: Option<&str>,
+        charter_unresolved: bool,
         err: &mut impl Write,
     ) -> Option<(OverviewReading, DeskSight)> {
         let Some(root) = crate::doors::state_root(crate::shape::current()) else {
@@ -400,20 +401,30 @@ impl Cycle<'_> {
                 return None;
             }
         };
-        let prior = crate::watchdog_state::desk_tick(self.meta_dir);
-        let last_at = prior.last_at;
-        let booking = crate::desktick::read(&read, &positions, (self.meta_dir, ack), &prior, now)
-            .map(|stale| crate::desktick::Booking {
-                stale,
-                prior,
-                overview_last: checkpoint.last_delivered_at,
-            });
-        let sight = DeskSight { booking, last_at };
-        let reading = OverviewReading {
+        let mut reading = OverviewReading {
             rendered,
             hash,
             checkpoint,
         };
+        if charter_unresolved {
+            reading = reading.with_remedy(&super::charter_remedy(self.meta_dir, self.session));
+        }
+        let prior = crate::watchdog_state::desk_tick(self.meta_dir);
+        let last_at = prior.last_at;
+        let booking = crate::desktick::read(&read, &positions, (self.meta_dir, ack), &prior, now)
+            .map(|(stale, desk)| crate::desktick::Booking {
+                stale,
+                prior,
+                overview_last: reading.checkpoint.last_delivered_at,
+                // A stale edge can only ride a changed overview. Reuse this
+                // fleet read rather than enumerate it again for the line.
+                line: if reading.changed() {
+                    crate::desktick::line(&desk, &read, self.meta_dir, &root)
+                } else {
+                    crate::desktick::LINE.to_owned()
+                },
+            });
+        let sight = DeskSight { booking, last_at };
         Some((reading, sight))
     }
 

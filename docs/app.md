@@ -879,8 +879,8 @@ app never show the backlog.
 This app draws no board column, board tab, board keys or `desk` cue: its
 header names the work of the fleet ([Orchestrator panel](#orchestrator-panel)),
 and in full mode the [topic list](#topic-list) counts the DECIDE items per
-topic and the [topic detail](#topic-detail) lists them. The record, the `desk` helper and
-the watchdog's notices about it are unchanged. A view saved by a core that still
+topic and the [topic detail](#topic-detail) lists them. The `desk` helper and
+the watchdog still use the board record. A view saved by a core that still
 drew the column may carry its width, its hidden state and its tab. The app reads
 such a view whole, keeps every other setting and writes it back without them.
 
@@ -894,6 +894,13 @@ it in other words, so the orchestrator judges each one by hand. A stopped,
 missing or unreadable target, a lost fleet source and a seat whose launch the
 record cannot prove stay `unresolved coverage`, never answered
 ([Helpers](reference/helpers.md#board)).
+
+When a changed fleet overview carries the watchdog's `Desk stale` line, the
+line gives the count from the same check and shows up to three candidate ids.
+It shows `+M more` when it omits candidates and points the orchestrator to
+`desk check` for the full report. With zero candidates, the line simply asks
+the orchestrator to refresh the record. If the fleet count is unavailable,
+the line says `Unboarded: unknown` and still points to `desk check`.
 
 ## Session menu
 

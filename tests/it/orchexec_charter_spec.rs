@@ -31,6 +31,8 @@ mod desklive_nudge {
     const PEER: &str = "desk-peer";
     const REF: &str = "ae-20261121T084012Z-00000001";
     const TICK: &str = "desk stale";
+    const DESK_LINE: &str = "Desk stale: a seat or a request to the human changed after the desk's \
+                             last update. Refresh the desk record when it suits you.";
 
     struct Fixture {
         rig: Rig,
@@ -135,10 +137,42 @@ mod desklive_nudge {
         }
 
         fn board(&self, relative: i64) -> String {
+            self.board_with(relative, "Fixture owner's manual decision")
+        }
+
+        fn board_with(&self, relative: i64, item: &str) -> String {
             let stamp = Timestamp::from_epoch(self.now + relative).to_string();
-            let text = format!("ae-desk 1\nupdated {stamp}\nD1\tFixture owner's manual decision\n");
+            let text = format!("ae-desk 1\nupdated {stamp}\nD1\t{item}\n");
             fs::write(self.rig.tool.dir.join("desk-record"), &text).expect("manual desk record");
             text
+        }
+
+        fn owner_ask(&self, relative: i64, id: &str) {
+            let ts = Timestamp::from_epoch(self.now + relative);
+            let uuid = uuid_of(PEER);
+            let mut journal = fs::OpenOptions::new()
+                .append(true)
+                .open(self.leaf.dir.join("events.jsonl"))
+                .expect("private event journal");
+            writeln!(
+                journal,
+                r#"{{"ts":"{ts}","actor":"console:local","action":"ask","target":"worker","target_slot":"main","target_session":"{PEER}","target_session_id":"{uuid}","ref":"{id}"}}"#
+            )
+            .expect("append the owner's routed ask");
+        }
+
+        fn stale_receipt(&self, channel: &str) -> String {
+            self.event(
+                -30,
+                "state",
+                r#","ref":"blocked","summary":"fixture blocked after the board update""#,
+            );
+            let (_watchdog, _steps) = self.start(channel);
+            self.receipt()
+                .lines()
+                .find(|line| line.starts_with("Desk stale:"))
+                .expect("the changed overview contains the stale desk line")
+                .to_owned()
         }
 
         fn start(&self, channel: &str) -> (OwnedChild, Stepper) {
@@ -384,11 +418,77 @@ mod desklive_nudge {
     }
 
     #[test]
+    fn desklive_nudge_lists_only_unboarded_owner_asks() {
+        let fixture = Fixture::new("desk-candidates");
+        let second = "ae-20261121T084012Z-00000002";
+        let boarded = "ae-20261121T084012Z-00000003";
+        fixture.board_with(-700, &format!("Consider {boarded}."));
+        fixture.owner_ask(-90, REF);
+        fixture.owner_ask(-80, second);
+        fixture.owner_ask(-70, boarded);
+        assert_eq!(
+            fixture.stale_receipt("desk-candidates"),
+            format!("{DESK_LINE} Unboarded: 2 ({REF}, {second}). Run `desk check`.")
+        );
+    }
+
+    #[test]
+    fn desklive_nudge_keeps_the_old_line_when_no_candidate_is_unboarded() {
+        let fixture = Fixture::new("desk-no-candidates");
+        fixture.board_with(-700, &format!("Consider {REF}."));
+        fixture.owner_ask(-90, REF);
+        assert_eq!(fixture.stale_receipt("desk-no-candidates"), DESK_LINE);
+    }
+
+    #[test]
+    fn desklive_nudge_reports_unknown_when_a_fleet_source_is_unreadable() {
+        let fixture = Fixture::new("desk-unknown-candidates");
+        fixture.board(-700);
+        fixture.owner_ask(-90, REF);
+        fs::write(fixture.rig.root.join("worktrees"), "not a directory")
+            .expect("obstruct just the worktree source of the fleet");
+        assert_eq!(
+            fixture.stale_receipt("desk-unknown-candidates"),
+            format!("{DESK_LINE} Unboarded: unknown. Run `desk check`.")
+        );
+    }
+
+    #[test]
+    fn desklive_nudge_bounds_the_id_list_but_counts_every_candidate() {
+        let fixture = Fixture::new("desk-many-candidates");
+        fixture.board(-700);
+        for n in 1..=5 {
+            fixture.owner_ask(-100 + n, &format!("ae-20261121T084012Z-{n:08}"));
+        }
+        assert_eq!(
+            fixture.stale_receipt("desk-many-candidates"),
+            format!(
+                "{DESK_LINE} Unboarded: 5 ({REF}, ae-20261121T084012Z-00000002, \
+                 ae-20261121T084012Z-00000003, +2 more). Run `desk check`."
+            )
+        );
+    }
+
+    #[test]
+    fn desklive_nudge_omits_oversized_and_malformed_ledger_ids() {
+        let fixture = Fixture::new("desk-hostile-candidates");
+        fixture.board(-700);
+        fixture.owner_ask(-90, &"x".repeat(194));
+        fixture.owner_ask(-80, "legacy!ref");
+        fixture.owner_ask(-70, REF);
+        assert_eq!(
+            fixture.stale_receipt("desk-hostile-candidates"),
+            format!("{DESK_LINE} Unboarded: 3 ({REF}, +2 more). Run `desk check`.")
+        );
+    }
+
+    #[test]
     fn desklive_nudge_uses_the_one_due_reseat_continuation_and_overview_turn() {
         let fixture = Fixture::new("deskcontinuation");
         owe_reseat_continuation(&fixture);
         let dir = &fixture.rig.tool.dir;
         let manual = fixture.board(-700);
+        fixture.owner_ask(-90, REF);
         fixture.event(
             -30,
             "state",
@@ -416,6 +516,12 @@ mod desklive_nudge {
         );
         let folded = shown.to_ascii_lowercase();
         assert_eq!(folded.matches(TICK).count(), 1, "{shown:?}");
+        assert!(
+            shown
+                .lines()
+                .any(|line| line == format!("{DESK_LINE} Unboarded: 1 ({REF}). Run `desk check`.")),
+            "{shown:?}"
+        );
         assert!(
             peer < folded.find(TICK).expect("desk line")
                 && folded.find(TICK) < folded.find(trailer),

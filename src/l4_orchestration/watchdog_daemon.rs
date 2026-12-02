@@ -2689,15 +2689,8 @@ impl Cycle<'_> {
                 .iter()
                 .find(|pane| pane.slot.as_deref() == Some(crate::watchdog::MAIN_SLOT))
                 .and_then(|pane| pane.agent.as_deref());
-            self.overview(now, ack, err)
-                .map_or((None, None), |(reading, desk)| {
-                    let reading = if charter == charter::Charter::Unresolved {
-                        reading.with_remedy(&charter_remedy(self.meta_dir, self.session))
-                    } else {
-                        reading
-                    };
-                    (Some(reading), Some(desk))
-                })
+            self.overview(now, ack, charter == charter::Charter::Unresolved, err)
+                .map_or((None, None), |(reading, desk)| (Some(reading), Some(desk)))
         } else {
             (None, None)
         };

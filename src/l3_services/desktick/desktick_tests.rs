@@ -2,6 +2,7 @@
 //! relevant change, and what a send outcome does to the claim.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::{Journal, Settle, Stale, changed, old, settle};
 use crate::desk::Desk;
@@ -22,6 +23,34 @@ const UPDATED: i64 = 1_795_164_000;
 
 fn at(offset: i64) -> String {
     Timestamp::from_epoch(UPDATED + offset).to_string()
+}
+
+#[test]
+fn the_desk_line_requires_a_fleet_read_of_the_boards_home() {
+    let updated = Timestamp::from_epoch(UPDATED);
+    let desk = Desk {
+        updated,
+        items: Vec::new(),
+    };
+    let read = WorldRead {
+        snapshot: Snapshot {
+            sessions: Vec::new(),
+            incomplete: Vec::new(),
+        },
+        world: World::new(updated, Vec::new()),
+        panes: BTreeMap::new(),
+        pids: BTreeMap::new(),
+        sockets: SocketPaths::live(),
+    };
+    let own = Path::new("/desk-home/sessions/orch");
+    assert_eq!(
+        super::line(&desk, &read, own, Path::new("/desk-home")),
+        super::LINE
+    );
+    assert_eq!(
+        super::line(&desk, &read, own, Path::new("/another-home")),
+        format!("{} Unboarded: unknown. Run `desk check`.", super::LINE)
+    );
 }
 
 fn by(actor: &str, slot: &str, offset: i64, action: &str, tail: &str) -> Event {
@@ -371,6 +400,7 @@ fn the_desk_tick_ignores_main_done_only_for_the_own_session() {
     let checkpoint = DeskTick::default();
     let claim = |ack| {
         super::read(&read, &positions, (own, ack), &checkpoint, now)
+            .map(|(stale, _)| stale)
             .expect("at least the foreign main's done is a desk change")
             .claim(now)
             .cursor

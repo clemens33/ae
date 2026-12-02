@@ -13,8 +13,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::desk::Desk;
 use crate::digest::Status;
 use crate::events::{Cursor, Event, Identity, RefMeaning, RoutingMember, SessionKey};
+use crate::fleet_read::WorldRead;
 use crate::time::Timestamp;
 use crate::watchdog_state::DeskTick;
 
@@ -22,6 +24,43 @@ use crate::watchdog_state::DeskTick;
 /// travels alone: a desk edge waits for the next due overview turn.
 pub const LINE: &str = "Desk stale: a seat or a request to the human changed after the desk's \
                         last update. Refresh the desk record when it suits you.";
+
+const MAX_SHOWN: usize = 3;
+// The longest product id is a 128-byte session, colon and 64-byte agent.
+const MAX_ID_BYTES: usize = 193;
+
+/// Add the candidate summary from the same fleet and board the tick judged.
+/// A lost fleet source or a different board root leaves the count unknown.
+pub(crate) fn line(desk: &Desk, read: &WorldRead, own_dir: &Path, root: &Path) -> String {
+    if !read.world.inventory_complete() || crate::inventory::Roots::home_of(own_dir) != Some(root) {
+        return format!("{LINE} Unboarded: unknown. Run `desk check`.");
+    }
+    let report = crate::deskcheck::report_from(Some(desk), read);
+    let ids = report.unboarded_ids();
+    let total = ids.len();
+    if total == 0 {
+        return LINE.to_owned();
+    }
+    let mut shown: Vec<String> = ids
+        .take(MAX_SHOWN)
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= MAX_ID_BYTES
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
+        })
+        .map(str::to_owned)
+        .collect();
+    let more = total - shown.len();
+    if more > 0 {
+        shown.push(format!("+{more} more"));
+    }
+    format!(
+        "{LINE} Unboarded: {total} ({}). Run `desk check`.",
+        shown.join(", ")
+    )
+}
 
 /// A desk this old or younger, in seconds, is never stale.
 pub const STALE_AFTER_SECS: i64 = 300;
@@ -92,6 +131,8 @@ pub struct Booking {
     pub prior: DeskTick,
     /// The stored latest overview delivery the observation read.
     pub overview_last: Option<i64>,
+    /// The stale-desk line composed from this observation.
+    pub line: String,
 }
 
 /// What the claim does after the send helper answered.
@@ -246,17 +287,18 @@ pub type Positions = BTreeMap<PathBuf, Vec<Cursor>>;
 /// that is `own_dir` itself, by exact durable directory or by the same
 /// session uuid, never to a namesake. `None` when the desk is absent,
 /// damaged, not old enough, or no running session holds a relevant change
-/// past `prior`'s positions. The claim starts from `prior`: a session whose
+/// past `prior`'s positions. A stale change returns the desk it was judged
+/// against. The claim starts from `prior`: a session whose
 /// record, journal or positions are missing keeps its stored position, and a
 /// session with a change moves to the newest change the tick represents.
 #[must_use]
 pub(crate) fn read(
-    read: &crate::fleet_read::WorldRead,
+    read: &WorldRead,
     positions: &Positions,
     (own_dir, ack): (&Path, Option<&str>),
     prior: &DeskTick,
     now: i64,
-) -> Option<Stale> {
+) -> Option<(Stale, Desk)> {
     let desk = crate::deskstore::read(own_dir).ok().flatten()?;
     if !old(desk.updated, now) {
         return None;
@@ -304,10 +346,13 @@ pub(crate) fn read(
             claim.insert(stored, *end);
         }
     }
-    stale.then_some(Stale {
-        claim,
-        updated: desk.updated,
-    })
+    stale.then_some((
+        Stale {
+            claim,
+            updated: desk.updated,
+        },
+        desk,
+    ))
 }
 
 #[cfg(test)]
