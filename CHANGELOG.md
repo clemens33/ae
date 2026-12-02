@@ -2,8 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.9] - 2026-12-02
+Release proof: hp whole receipt of 346fccec200d6a12ca1c251fc8922fc8bd3e26c5
+- Install the frozen quietwork acceptance tests (round 5) with the clock and accepted_bound seams
+- Add state working --until: a bounded quiet period with one wake at the bound
+- Answer the batch 1 review of working --until: whole-witness rechecks, watchdog-only receipts, held release, cadence re-arm, wake footprint, plan grammar and output
+- Answer the batch 2 review of working --until: legacy-shape retire fallback, clear-receipt recheck at release, refused pre-paste wake record, measured-Idle re-arm scope, ruled CORE sentence
+- Install the round 6 quietwork spec: the dead-pane fixture draws /bin/bash
+- Pin the working --until mutation survivors: quiet_until rides only a working state, trailing duration digits, the writer deadline guard
+- Install the round 8 quietwork spec: a retire request alone keeps the bound, the seat's retire ends it
+- Pin the second wave of working --until survivors: the owed wake matches slot and agent, a rewritten declaration releases nothing, only a refusal is reported, each hold fact alone holds, a malformed clock is no wake line
+
 ## [v2026.12.8] - 2026-12-02
-Release proof: hp whole receipt of be82abed249628adb1c240bc92d30008eda649c6
 - Refuse retirement while a seat owes a tracked reply
 - Cover retirement closure races and routed copies
 
