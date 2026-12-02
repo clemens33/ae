@@ -194,8 +194,9 @@ pub fn parse_input(bytes: &[u8]) -> Result<Vec<Draft>, ParseError> {
 /// drafts. No items print the heading alone, which is the empty backlog. The
 /// drafts stand in id order, as [`parse_input`] returns them. Every line ends
 /// in a line break, except that the last one is left out when it alone would
-/// put the text one byte over [`INPUT_CAP`]: what this returns is never longer
-/// than the cap an input may have.
+/// put the text one byte over [`INPUT_CAP`]. So the text of the drafts of an
+/// accepted input or of a readable record is never longer than the cap an
+/// input may have; arbitrary drafts can still be.
 #[must_use]
 pub fn render_input(drafts: &[Draft]) -> String {
     let mut out = format!("{BACKLOG_HEADING}\n");

@@ -9,7 +9,7 @@
 
 use std::fs;
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::{input_up_to, parse, run};
 use crate::desk::backlog;
@@ -47,7 +47,7 @@ impl Read for Untouched {
     }
 }
 
-fn helper(dir: &PathBuf, list: &[&str]) -> (u8, String, String) {
+fn helper(dir: &Path, list: &[&str]) -> (u8, String, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = run(
         dir,
@@ -133,7 +133,11 @@ fn show_prints_no_backlog_set_then_the_input_form_without_dates_and_names_a_dama
     );
     assert_eq!(helper(&dir.0, &["backlog", "show"]), shown);
     assert_eq!(helper(&dir.0, &["backlog"]), shown);
-    assert_eq!(helper(&dir.0, &["show"]).2, "", "the board is not read");
+    assert_eq!(
+        helper(&dir.0, &["show"]),
+        (0, "no board set\n".to_owned(), String::new()),
+        "a stored backlog alone does not show on the board"
+    );
     fs::write(dir.0.join("desk-backlog"), "not a record\n").expect("damage it");
     let (code, out, err) = helper(&dir.0, &["backlog", "show"]);
     assert_eq!((code, out.as_str()), (1, ""));
