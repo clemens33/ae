@@ -1201,6 +1201,7 @@ fn enrich_list_facts(
                             current_command: String::new(),
                             pane_pid: None,
                             observed: String::new(),
+                            window: None,
                         })
                     })
                     .collect()

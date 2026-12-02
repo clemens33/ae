@@ -476,6 +476,7 @@ mod tests {
             current_command: "codex".to_owned(),
             pane_pid: pid,
             observed: String::new(),
+            window: None,
         }
     }
 

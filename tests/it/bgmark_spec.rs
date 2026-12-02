@@ -273,19 +273,25 @@ fn bgmark_entry() -> SessionEntry {
     session
 }
 
-#[test]
-fn bgmark_list_fact_provenance_false_fallback_and_table_suffix() {
-    let meta =
-        ae::meta::Meta::parse("schema=2\nlayout=lead-pair\nseat.main=lead\nprofile.main=p\n");
-    let roster = meta.roster();
-    let pane = ae::tmux::WatchPane {
+/// The lead seat's pane at `%3`, with no command, pid, state or window reading.
+fn bgmark_lead_pane() -> ae::tmux::WatchPane {
+    ae::tmux::WatchPane {
         pane_id: "%3".to_owned(),
         slot: Some("main".to_owned()),
         agent: Some("lead".to_owned()),
         current_command: String::new(),
         pane_pid: None,
         observed: String::new(),
-    };
+        window: None,
+    }
+}
+
+#[test]
+fn bgmark_list_fact_provenance_false_fallback_and_table_suffix() {
+    let meta =
+        ae::meta::Meta::parse("schema=2\nlayout=lead-pair\nseat.main=lead\nprofile.main=p\n");
+    let roster = meta.roster();
+    let pane = bgmark_lead_pane();
     for (fact, panes, expected) in [
         (
             Some("v3;2000;60;lead:p:waiting-agent:%3:claude::::1"),

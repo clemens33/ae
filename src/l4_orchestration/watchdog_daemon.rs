@@ -21,14 +21,26 @@ use crate::tracked::{self, EventFields};
 use crate::transport;
 use crate::watchdog::{
     DoneProgress, NUDGE_GOAL_PREFIX, NUDGE_IDLE_PREFIX, NUDGE_SENTENCE, NUDGE_TAIL,
-    NUDGE_WAIT_OPEN, NUDGE_WAITING_CLOSE, NUDGE_WAITING_OPEN, QuietKind, SweepAlert, SweepEffect,
-    SweepKnobs, SweepObservation, SweepState, SweepVerdict, Throttle, WaitProgress, WaitState,
-    classify_dead, declaration_key, is_sweep_target, latest_relevant_event, quiet_hash,
+    NUDGE_WAIT_OPEN, NUDGE_WAITING_CLOSE, NUDGE_WAITING_OPEN, QuietKind, ReachRefusal, SweepAlert,
+    SweepEffect, SweepKnobs, SweepObservation, SweepState, SweepVerdict, Throttle, WaitProgress,
+    WaitState, classify_dead, declaration_key, is_sweep_target, latest_relevant_event, quiet_hash,
     quiet_reason, record_sweep, stale_composite, sweep_step, throttle_class,
 };
 
 /// The event actor every watchdog emission carries.
 const ACTOR: &str = crate::watchdog::WATCHDOG_ACTOR;
+
+/// Whether the previous cycle's witness admits a booking.
+#[must_use]
+pub fn reach_admit(
+    witness: &[ReachRefusal],
+    current: &[ReachRefusal],
+    activity: Option<i64>,
+) -> Option<(u32, String)> {
+    let _ = (witness, current, activity);
+    None
+}
+
 mod facts;
 pub(crate) use facts::read_events;
 use facts::{
@@ -3523,6 +3535,9 @@ mod quietwake_tests;
 mod quietwd_spec;
 #[cfg(test)]
 mod quietwork_spec;
+#[cfg(test)]
+#[path = "watchdog_daemon/reachseat_spec.rs"]
+mod reachseat_spec;
 #[cfg(test)]
 mod sleepgap_cycle_spec;
 #[cfg(test)]

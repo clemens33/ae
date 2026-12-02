@@ -754,6 +754,8 @@ pub fn limit_block_kind(event: &Event) -> Option<crate::vendorblock::Kind> {
 pub const UNREACHABLE: &str = "nudge unreachable/occupied";
 /// The summary the `alert-cleared` that ends it opens with.
 pub const REACHABLE_AGAIN: &str = "reachable again";
+/// The summary the seat-level unreachable `alert` opens with (audit F9).
+pub const SEAT_UNREACHABLE: &str = "seat unreachable";
 
 /// Whether `event` is the unreachable failure's `alert` or the `alert-cleared`
 /// that ends it: the one reading of both words.

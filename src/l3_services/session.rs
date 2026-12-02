@@ -1684,6 +1684,10 @@ fn accepted_at(events: &[Event], request: &Event) -> Option<Timestamp> {
 include!("../../tests/unit/unreach_session.rs");
 
 #[cfg(test)]
+#[path = "session/reachseat_spec.rs"]
+mod reachseat_spec;
+
+#[cfg(test)]
 mod tests {
     #![allow(
         clippy::disallowed_methods,

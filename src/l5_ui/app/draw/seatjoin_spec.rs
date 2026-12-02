@@ -117,6 +117,7 @@ fn pane(id: &str) -> WatchPane {
         current_command: "claude".to_owned(),
         pane_pid: Some(1),
         observed: "busy".to_owned(),
+        window: None,
     }
 }
 

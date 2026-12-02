@@ -2313,6 +2313,8 @@ fn the_watchdog_format_is_pinned_to_its_printable_separator() {
         WATCH_PANE_SEPARATOR,
         "#{@ae_observed}",
         WATCH_PANE_SEPARATOR,
+        "#{window_panes}:#{window_activity}",
+        WATCH_PANE_SEPARATOR,
         "#{pane_current_command}",
     ]
     .concat();
@@ -2322,7 +2324,7 @@ fn the_watchdog_format_is_pinned_to_its_printable_separator() {
             .chars()
             .any(|character| character.is_ascii_control())
     );
-    assert_eq!(WATCH_PANE_FORMAT.matches(WATCH_PANE_SEPARATOR).count(), 5);
+    assert_eq!(WATCH_PANE_FORMAT.matches(WATCH_PANE_SEPARATOR).count(), 6);
 }
 
 #[test]
@@ -2353,7 +2355,7 @@ fn the_watchdog_pane_reading_widens_the_enumeration_and_refuses_malformed_lines(
     // A well-formed pane and a pane whose pid tmux could not print -> None
     // (never a guessed dead).
     let out = format!(
-        "%1{sep}main{sep}cl:lead{sep}9{sep}busy{sep}claude\n%2{sep}{sep}{sep}{sep}{sep}zsh\n"
+        "%1{sep}main{sep}cl:lead{sep}9{sep}busy{sep}1:1764000000{sep}claude\n%2{sep}{sep}{sep}{sep}{sep}{sep}zsh\n"
     );
     let panes = interpret_watch_panes(true, &out).expect("a successful enumeration");
     assert_eq!(panes.len(), 2);
@@ -2367,6 +2369,7 @@ fn the_watchdog_pane_reading_widens_the_enumeration_and_refuses_malformed_lines(
             current_command: "zsh".into(),
             pane_pid: None,
             observed: String::new(),
+            window: None,
         }
     );
     assert!(
@@ -2423,8 +2426,9 @@ fn the_motion_reading_is_one_strict_printable_snapshot() {
 fn the_watchdog_fixtures_preserve_tmux_version_framing() {
     use super::{WatchPane, interpret_watch_panes};
 
-    // Literal output captured from tmux 3.4 with the printable separator.
-    let tmux_3_4 = "%0 |  | cl:lead | 1234 |  | fish\n";
+    // The framing tmux 3.4 printed for the six-field format, widened by the
+    // window field the seven-field format adds (`<panes>:<activity>`).
+    let tmux_3_4 = "%0 |  | cl:lead | 1234 |  | 1:1764000000 | fish\n";
     assert_eq!(
         interpret_watch_panes(true, tmux_3_4),
         Some(vec![WatchPane {
@@ -2434,11 +2438,15 @@ fn the_watchdog_fixtures_preserve_tmux_version_framing() {
             current_command: "fish".into(),
             pane_pid: Some(1234),
             observed: String::new(),
+            window: Some(super::WindowActivity {
+                panes: 1,
+                at: 1_764_000_000,
+            }),
         }])
     );
 
-    // Literal output captured from tmux 3.7b with the printable separator.
-    let tmux_3_7b = "%1 | main | cl:lead | 4321 | idle:1:0:0:2 | claude\n";
+    // The tmux 3.7b framing, widened the same way.
+    let tmux_3_7b = "%1 | main | cl:lead | 4321 | idle:1:0:0:2 | 2:1764000001 | claude\n";
     assert_eq!(
         interpret_watch_panes(true, tmux_3_7b),
         Some(vec![WatchPane {
@@ -2448,15 +2456,29 @@ fn the_watchdog_fixtures_preserve_tmux_version_framing() {
             current_command: "claude".into(),
             pane_pid: Some(4321),
             observed: "idle:1:0:0:2".into(),
+            window: Some(super::WindowActivity {
+                panes: 2,
+                at: 1_764_000_001,
+            }),
         }])
     );
+
+    // The literal six-field captures an older core asked for are no longer
+    // the listing this core reads: the whole reading is refused.
+    for six in [
+        "%0 |  | cl:lead | 1234 |  | fish\n",
+        "%1 | main | cl:lead | 4321 | idle:1:0:0:2 | claude\n",
+    ] {
+        assert!(interpret_watch_panes(true, six).is_none(), "{six:?}");
+    }
 
     // The old tmux 3.4 control separator remains untrusted; the parser
     // must not normalize escaped producer output into data.
     let escaped_old = "%0\\037\\037cl:lead\\037fish\\0371234\n";
     assert!(interpret_watch_panes(true, escaped_old).is_none());
 
-    let command_with_separator = "%2 | worker | cl:helper | 77 | busy | tool | with separator\n";
+    let command_with_separator =
+        "%2 | worker | cl:helper | 77 | busy | 1:1764000000 | tool | with separator\n";
     let panes = interpret_watch_panes(true, command_with_separator).expect("valid reading");
     assert_eq!(panes[0].current_command, "tool | with separator");
 }

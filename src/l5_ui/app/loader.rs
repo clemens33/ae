@@ -2032,6 +2032,7 @@ fn fleet_live_facts(
                             current_command: String::new(),
                             pane_pid: None,
                             observed: String::new(),
+                            window: None,
                         })
                     })
                     .collect()
@@ -2101,6 +2102,7 @@ mod tests {
             current_command: String::new(),
             pane_pid: None,
             observed: String::new(),
+            window: None,
         }];
         let no_read = |_: &ServerId| -> Option<String> {
             panic!("new socket read");

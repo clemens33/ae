@@ -303,6 +303,10 @@ fn micros(epoch: i64) -> i64 {
 }
 
 #[cfg(test)]
+#[path = "needs/reachseat_spec.rs"]
+mod reachseat_spec;
+
+#[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
 

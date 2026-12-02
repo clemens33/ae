@@ -33,6 +33,9 @@ mod protowd_spec;
 #[path = "watchdog/quiet225_spec.rs"]
 mod quiet225_spec;
 #[cfg(test)]
+#[path = "watchdog/reachseat_spec.rs"]
+mod reachseat_spec;
+#[cfg(test)]
 #[path = "watchdog/sleepgap_spec.rs"]
 mod sleepgap_spec;
 
@@ -56,6 +59,48 @@ pub enum Throttle {
     /// The vendor's own usage limit, which persists until a reset or a
     /// re-login.
     LimitReached,
+}
+
+/// The span, in seconds, that three refused deliveries must fall within.
+pub const REACH_WINDOW_SECS: u64 = 600;
+/// How many refused deliveries in one window make a seat unreachable.
+pub const REACH_THRESHOLD: usize = 3;
+
+/// One counted refusal of the current run: its journal position, its
+/// attempt time and its exact refusal clause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReachRefusal {
+    pub pos: usize,
+    pub ts: i64,
+    pub clause: String,
+}
+
+/// Whether `event` is a delivery that landed on its target.
+#[must_use]
+pub fn reach_landing(event: &Event) -> bool {
+    let _ = event;
+    false
+}
+
+/// The counted refusals of the seat's current run, in journal order.
+#[must_use]
+pub fn reach_refusals(
+    events: &[Event],
+    session: SessionKey<'_>,
+    slot: &str,
+    agent: &str,
+    started_epoch: Option<i64>,
+    launch: Option<&str>,
+) -> Vec<ReachRefusal> {
+    let _ = (events, session, slot, agent, started_epoch, launch);
+    Vec::new()
+}
+
+/// Whether the run is due: its full length and its newest clause.
+#[must_use]
+pub fn reach_due(refusals: &[ReachRefusal], activity: Option<i64>) -> Option<(u32, String)> {
+    let _ = (refusals, activity);
+    None
 }
 
 /// The TRANSIENT heads keyed by agent BINARY, MEASURED from each tool's own

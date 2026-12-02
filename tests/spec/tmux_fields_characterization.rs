@@ -2,8 +2,8 @@ mod tmux_fields_characterization {
     use super::super::{
         FleetListingRow, FleetPane, FleetSession, LookOptions, MenuClient, MotionPane,
         ObservedClient, ObservedPane, ObservedPaneProbe, ObservedViewer, OptionReading,
-        PickerSession, ServerPanes, SessionPanes, WatchPane, WindowPane, interpret_all_panes,
-        interpret_clients, interpret_fleet_listing, interpret_fleet_panes,
+        PickerSession, ServerPanes, SessionPanes, WatchPane, WindowActivity, WindowPane,
+        interpret_all_panes, interpret_clients, interpret_fleet_listing, interpret_fleet_panes,
         interpret_fleet_sessions, interpret_menu_client, interpret_motion_panes,
         interpret_pane_probe, interpret_panes, interpret_picker_sessions, interpret_viewer,
         interpret_watch_panes, interpret_window_panes,
@@ -98,7 +98,7 @@ mod tmux_fields_characterization {
             "wrapper\tchild",
             "claude\r",
         ] {
-            let output = format!("%3 | main | cl:lead | 42 | idle | {command}\r\n");
+            let output = format!("%3 | main | cl:lead | 42 | idle | 1:1764000000 | {command}\r\n");
             assert_eq!(
                 interpret_watch_panes(true, &output),
                 Some(vec![WatchPane {
@@ -108,10 +108,18 @@ mod tmux_fields_characterization {
                     current_command: command.into(),
                     pane_pid: Some(42),
                     observed: "idle".into(),
+                    window: Some(WindowActivity {
+                        panes: 1,
+                        at: 1_764_000_000,
+                    }),
                 }])
             );
             assert_eq!(interpret_watch_panes(false, &output), None);
-            for bad in ["\n", "%3 | main | cl:lead | 42 | idle\n"] {
+            for bad in [
+                "\n",
+                "%3 | main | cl:lead | 42 | idle\n",
+                "%3 | main | cl:lead | 42 | idle | 1:1764000000\n",
+            ] {
                 assert_eq!(interpret_watch_panes(true, bad), None, "{bad:?}");
                 assert_eq!(interpret_watch_panes(true, &format!("{output}{bad}")), None);
             }

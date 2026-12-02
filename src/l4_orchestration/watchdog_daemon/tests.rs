@@ -1204,6 +1204,7 @@ fn ask_pane(slot: Option<&str>, agent: &str, cmd: &str) -> crate::tmux::WatchPan
         current_command: cmd.to_owned(),
         pane_pid: Some(4242),
         observed: String::new(),
+        window: None,
     }
 }
 
@@ -5429,6 +5430,7 @@ fn a_spawn_defers_only_while_its_seat_is_actually_held() {
         current_command: command.to_owned(),
         pane_pid: None,
         observed: String::new(),
+        window: None,
     };
     // No process table: the pane's own foreground command is the evidence.
     let spawns = |panes: &[crate::tmux::WatchPane]| {

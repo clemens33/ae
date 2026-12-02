@@ -1077,7 +1077,7 @@ pub fn interpret_agents(succeeded: bool, stdout: &str) -> Option<Vec<ObservedAge
 const WATCH_PANE_SEPARATOR: &str = FIELD_SEPARATOR;
 
 /// The `-F` string itself, in the field order [`interpret_watch_panes`] reads.
-pub const WATCH_PANE_FORMAT: &str = "#{pane_id} | #{@ae_slot} | #{@ae_agent} | #{pane_pid} | #{@ae_observed} | #{pane_current_command}";
+pub const WATCH_PANE_FORMAT: &str = "#{pane_id} | #{@ae_slot} | #{@ae_agent} | #{pane_pid} | #{@ae_observed} | #{window_panes}:#{window_activity} | #{pane_current_command}";
 
 /// The number of fields [`WATCH_PANE_FORMAT`] yields.
 const WATCH_PANE_FIELDS: usize = fields::count(WATCH_PANE_FORMAT, WATCH_PANE_SEPARATOR);
@@ -1112,6 +1112,39 @@ pub struct WatchPane {
     pub pane_pid: Option<u32>,
     /// The watchdog-owned raw current-frame option, including idle carry.
     pub observed: String,
+    /// `#{window_panes}:#{window_activity}` of the pane's window, or `None`
+    /// when the field is not exactly `<digits>:<digits>` with at least one
+    /// pane and a positive second ([`WindowActivity::parse`]).
+    pub window: Option<WindowActivity>,
+}
+
+/// The pane's window as one listing field reads it: how many panes share it,
+/// and the second tmux last saw output from any of them (`activity_time`,
+/// moved by every non-empty output buffer of the window's panes; present at
+/// the tmux 3.4 floor).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowActivity {
+    /// `#{window_panes}`: the window's pane count, at least one.
+    pub panes: u32,
+    /// `#{window_activity}`: the epoch second of the window's newest output.
+    pub at: i64,
+}
+
+impl WindowActivity {
+    /// The strict reading of `<panes>:<at>`: ASCII digits only on both sides,
+    /// `panes >= 1`, `at > 0`. Anything else is `None`, never a guess.
+    #[must_use]
+    pub fn parse(field: &str) -> Option<Self> {
+        let digits =
+            |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+        let (panes, at) = field.split_once(':')?;
+        if !digits(panes) || !digits(at) {
+            return None;
+        }
+        let panes = panes.parse::<u32>().ok().filter(|panes| *panes >= 1)?;
+        let at = at.parse::<i64>().ok().filter(|at| *at > 0)?;
+        Some(Self { panes, at })
+    }
 }
 
 /// What a completed watchdog enumeration means: `None` on a failed run or an
@@ -1123,16 +1156,18 @@ pub struct WatchPane {
 /// verdict.
 ///
 /// ```
-/// use ae::tmux::{WatchPane, interpret_watch_panes};
+/// use ae::tmux::{WatchPane, WindowActivity, interpret_watch_panes};
 ///
 /// let sep = " | ";
-/// let out = format!("%1{sep}main{sep}cl:lead{sep}4321{sep}idle:1:0:0:2{sep}claude\n%2{sep}{sep}{sep}88{sep}{sep}zsh\n");
+/// let out = format!("%1{sep}main{sep}cl:lead{sep}4321{sep}idle:1:0:0:2{sep}1:1700000000{sep}claude\n%2{sep}{sep}{sep}88{sep}{sep}{sep}zsh\n");
 /// let panes = interpret_watch_panes(true, &out).unwrap();
 /// assert_eq!(panes[0], WatchPane {
 ///     pane_id: "%1".into(), slot: Some("main".into()), agent: Some("cl:lead".into()),
 ///     current_command: "claude".into(), pane_pid: Some(4321),
 ///     observed: "idle:1:0:0:2".into(),
+///     window: Some(WindowActivity { panes: 1, at: 1_700_000_000 }),
 /// });
+/// assert_eq!(panes[1].window, None);
 /// assert_eq!(panes[1].slot, None);
 /// assert_eq!(panes[1].agent, None);
 /// assert_eq!(panes[1].pane_pid, Some(88));
@@ -1146,7 +1181,7 @@ pub fn interpret_watch_panes(succeeded: bool, stdout: &str) -> Option<Vec<WatchP
     let reading = |field: &str| (!field.is_empty()).then(|| field.to_owned());
     let mut panes = Vec::new();
     for line in stdout.lines() {
-        let [pane_id, slot, agent, pid, observed, current_command] =
+        let [pane_id, slot, agent, pid, observed, window, current_command] =
             fields::bounded::<WATCH_PANE_FIELDS>(line, WATCH_PANE_SEPARATOR)?;
         panes.push(WatchPane {
             pane_id: pane_id.to_owned(),
@@ -1155,6 +1190,7 @@ pub fn interpret_watch_panes(succeeded: bool, stdout: &str) -> Option<Vec<WatchP
             current_command: current_command.to_owned(),
             pane_pid: pid.parse::<u32>().ok(),
             observed: observed.to_owned(),
+            window: WindowActivity::parse(window),
         });
     }
     if !stdout.is_empty() && panes.is_empty() {
