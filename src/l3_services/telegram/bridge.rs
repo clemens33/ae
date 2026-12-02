@@ -713,7 +713,7 @@ fn forward(
 struct Fleet<'a> {
     root: &'a Path,
     scope: &'a super::scope::Scope,
-    cache: &'a mut crate::desklive::Cache,
+    cache: &'a mut crate::desklive::Cache<crate::desklive::BoardLive>,
 }
 
 impl Fleet<'_> {
@@ -729,31 +729,36 @@ impl Fleet<'_> {
         seat_dir: &Path,
         running: &[RunningSession],
         seat: &str,
+        desk: &crate::desk::Desk,
         now: i64,
     ) -> super::desk::FleetRows {
         let root = self.root;
-        let live = self.cache.get(now, || crate::desklive::collect(root, seat));
+        let sample = self.cache.get(now, || {
+            crate::desklive::BoardLive::collect(root, seat, seat_dir)
+        });
+        let live = &sample.live;
         let admitted = self.scope.admitted_in(seat_dir, running);
-        let admits = |session: &crate::desklive::LiveSession| {
-            let Some(dirs) = &admitted else {
-                return true;
-            };
-            let (Some(dir), Some(uuid)) = (&session.dir, &session.uuid) else {
-                return false;
-            };
+        let proved = |dir: &Path, uuid: &str| {
             running.iter().any(|held| {
-                held.dir == *dir
-                    && dirs.contains(&held.dir)
+                held.dir == dir
+                    && admitted.as_ref().is_none_or(|dirs| dirs.contains(dir))
                     && !held.session_id.is_empty()
                     && held.session_id.eq_ignore_ascii_case(uuid)
             })
+        };
+        let proved_live = |session: &crate::desklive::LiveSession| {
+            session
+                .dir
+                .as_deref()
+                .zip(session.uuid.as_deref())
+                .is_some_and(|(dir, uuid)| proved(dir, uuid))
         };
         let shown = crate::desklive::Live {
             as_of: live.as_of,
             sessions: live
                 .sessions
                 .iter()
-                .filter(|s| admits(s))
+                .filter(|s| admitted.is_none() || proved_live(s))
                 .cloned()
                 .collect(),
             losses: if admitted.is_none() { live.losses } else { 0 },
@@ -762,12 +767,17 @@ impl Fleet<'_> {
         if shown.partial() {
             rows.push("(partial: some of the fleet could not be read)".to_owned());
         }
+        let unboarded = sample
+            .candidates
+            .as_ref()
+            .and_then(|candidates| candidates.scoped_line(desk, admitted.is_none(), proved));
         rows.extend(crate::desklive::rows(
             &shown,
             crate::desklive::Elapsed::Since,
         ));
         super::desk::FleetRows {
             as_of: live.as_of.epoch(),
+            unboarded,
             rows,
         }
     }
@@ -828,8 +838,8 @@ fn board_pass_with(
             // The fleet is read only for a board that is shown.
             let rows = found
                 .as_ref()
-                .and(fleet)
-                .map(|fleet| fleet.rows(&dir, &running, &name, now));
+                .zip(fleet)
+                .map(|(desk, fleet)| fleet.rows(&dir, &running, &name, desk, now));
             let _ = board.pass_with_fleet(api, api.chat(), found.as_ref(), rows.as_ref(), now, err);
         }
         Err(why) => board.unreadable(api.chat(), &why.to_string(), err),

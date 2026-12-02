@@ -20,7 +20,7 @@ use crate::telegram::scope::{Mode, Scope};
 use crate::telegram::tests::{FAKE_TOKEN, Fake, Reply};
 use crate::transport::{fixture_tmux, run_tmux_op};
 
-use super::super::{ForwardingMachine, Machine, Relay, pump};
+use super::super::{Fleet, ForwardingMachine, Machine, Relay, board_pass_with, pump};
 use super::{Knobs, Paths};
 
 const SEAT: &str = "review-seat";
@@ -241,6 +241,8 @@ fn a_pinned_board_exports_only_live_rows_allowed_by_the_existing_scope() {
     use crate::telegram::scope::Selector as ScopeSelector;
     use crate::time::Timestamp;
 
+    const DISPATCHER_ID: &str = "0199c0de-5555-4890-abcd-ef0123456789";
+    const OTHER_ID: &str = "0199c0de-4444-4890-abcd-ef0123456789";
     let fixture = Fixture::new();
     let paths = Paths::under(&fixture.root);
     fs::create_dir_all(paths.state()).expect("bridge state");
@@ -249,20 +251,22 @@ fn a_pinned_board_exports_only_live_rows_allowed_by_the_existing_scope() {
     let other = sessions.join(ORDINARY);
     let private = sessions.join("private-probe");
     let now = Timestamp::now().epoch();
-    for (name, dir, id, role, reason) in [
+    for (name, dir, id, role, reason, asks) in [
         (
             SEAT,
             &dispatcher,
-            "0199c0de-5555-4890-abcd-ef0123456789",
+            DISPATCHER_ID,
             true,
             "dispatcher reason",
+            &[(1, 380), (2, 200)][..],
         ),
         (
             ORDINARY,
             &other,
-            "0199c0de-4444-4890-abcd-ef0123456789",
+            OTHER_ID,
             false,
             "included reason",
+            &[(3, 740)][..],
         ),
         (
             "private-probe",
@@ -270,6 +274,7 @@ fn a_pinned_board_exports_only_live_rows_allowed_by_the_existing_scope() {
             "0199c0de-7777-4890-abcd-ef0123456789",
             false,
             "private diagnostic reason",
+            &[(4, 1100)][..],
         ),
     ] {
         fixture.start(name);
@@ -288,43 +293,58 @@ fn a_pinned_board_exports_only_live_rows_allowed_by_the_existing_scope() {
             ));
             assert!(ok, "{output}");
         }
-        fs::write(dir.join(".launch-attempt"), (now - 600).to_string())
+        fs::write(dir.join(".launch-attempt"), (now - 1200).to_string())
             .expect("fixture launch attempt");
+        let asks = asks
+            .iter()
+            .map(|(number, age)| {
+                let stamp = Timestamp::from_epoch(now - age);
+                format!(
+                    r#"{{"ts":"{stamp}","actor":"console:local","action":"ask","target":"lead","target_slot":"main","target_session":"{name}","target_session_id":"{id}","ref":"ae-20261120T084012Z-{number:08}"}}"#
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         fs::write(
             dir.join("events.jsonl"),
             format!(
-                "{{\"ts\":\"{}\",\"actor\":\"lead\",\"action\":\"state\",\
+                "{asks}\n{{\"ts\":\"{}\",\"actor\":\"lead\",\"action\":\"state\",\
                  \"ref\":\"blocked\",\"summary\":\"{reason}\"}}\n",
                 Timestamp::from_epoch(now - 100)
             ),
         )
         .expect("fixture declaration");
     }
+    let ts = Timestamp::from_epoch(now - 920);
+    let path = dispatcher.join("events.jsonl");
+    let prior = fs::read_to_string(&path).expect("dispatcher journal");
+    fs::write(
+        path,
+        format!(
+            r#"{{"ts":"{ts}","actor":"lead","actor_slot":"main","actor_session":"{SEAT}","actor_session_id":"{DISPATCHER_ID}","action":"relay-attempt","target":"{ORDINARY}:lead","target_slot":"main","target_session":"{ORDINARY}","target_session_id":"{OTHER_ID}","target_session_uuid":"{OTHER_ID}","ref":"ae-20261120T084012Z-00000005","summary":"request an answer"}}
+{prior}"#
+        ),
+    )
+    .expect("record a relay to the extra session");
     let original = fs::read(dispatcher.join("desk-record")).expect("manual input bytes");
     let fake = Fake::start(vec![Reply::ok(), Reply::json(200, PIN_OK)]);
     let api = fake.api();
+    let world = ForwardingMachine(
+        Machine::under(paths.roots()).with_census(crate::settings_menu::role_holder),
+    );
     let pass = |mode, also| {
-        let relay = Relay::new(
-            i64::MIN,
-            paths.config.clone(),
-            Scope { mode, also },
-            crate::settings_menu::role_holder,
-        );
-        let mut err = Vec::new();
-        let code = pump(
+        board_pass_with(
             &api,
-            &paths,
-            Knobs {
-                once: true,
-                ..Knobs::default()
-            },
-            &relay,
-            None,
-            &AtomicBool::new(false),
-            &mut err,
-        )
-        .expect("real outbound pass");
-        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+            &world,
+            Some(Fleet {
+                root: &fixture.root,
+                scope: &Scope { mode, also },
+                cache: &mut crate::desklive::Cache::default(),
+            }),
+            &mut crate::telegram::desk::Machine::new(paths.state()),
+            now,
+            &mut Vec::new(),
+        );
     };
     let text = |index: usize| {
         let requests = fake.requests();
@@ -340,6 +360,13 @@ fn a_pinned_board_exports_only_live_rows_allowed_by_the_existing_scope() {
     assert_eq!(fake.requests().len(), 2, "one board and its pin");
     let default = text(0);
     assert!(!default.contains("partial"), "{default}");
+    assert_eq!(
+        default
+            .split_once("<b>LIVE</b>")
+            .and_then(|(_, live)| live.lines().nth(1)),
+        Some("unboarded: 2, oldest 6m"),
+        "{default}"
+    );
     assert!(
         default.contains(SEAT) && default.contains("dispatcher reason"),
         "{default}"
@@ -367,7 +394,7 @@ fn a_pinned_board_exports_only_live_rows_allowed_by_the_existing_scope() {
         "losses outside the scope cannot change or edit the restricted pin"
     );
     fs::remove_dir(&private_events).expect("remove unreadable journal node");
-    fs::write(&private_events, saved_events).expect("restore excluded journal");
+    fs::write(&private_events, &saved_events).expect("restore excluded journal");
 
     fake.script(vec![Reply::ok()]);
     pass(
@@ -380,6 +407,10 @@ fn a_pinned_board_exports_only_live_rows_allowed_by_the_existing_scope() {
         "one edit for the admitted session"
     );
     let additional = text(2);
+    assert!(
+        additional.contains("\nunboarded: 4, oldest 15m\n"),
+        "{additional}"
+    );
     assert!(
         additional.contains(ORDINARY) && additional.contains("included reason"),
         "{additional}"
@@ -405,6 +436,7 @@ fn a_pinned_board_exports_only_live_rows_allowed_by_the_existing_scope() {
         all.contains("partial"),
         "all includes the failed worktree: {all}"
     );
+    assert!(!all.contains("unboarded:"), "{all}");
 
     fs::remove_file(&private_events).expect("remove admitted journal");
     fs::create_dir(&private_events).expect("make admitted journal unreadable");
@@ -415,6 +447,7 @@ fn a_pinned_board_exports_only_live_rows_allowed_by_the_existing_scope() {
     );
     let unavailable = text(4);
     assert!(unavailable.contains("partial"), "{unavailable}");
+    assert!(!unavailable.contains("unboarded:"), "{unavailable}");
     assert!(
         unavailable
             .lines()
@@ -430,12 +463,83 @@ fn a_pinned_board_exports_only_live_rows_allowed_by_the_existing_scope() {
         fs::read(dispatcher.join("desk-record")).expect("manual output bytes"),
         original,
     );
+
+    fs::remove_dir(&private_events).expect("remove unreadable journal node");
+    fs::write(&private_events, &saved_events).expect("restore the private journal");
+    fs::remove_file(broken.join(".ae")).expect("restore complete fleet evidence");
+    fake.script(vec![Reply::ok()]);
+    pass(Mode::All, Vec::new());
+    let complete = text(5);
+    assert!(
+        complete.contains("\nunboarded: 5, oldest 18m\n"),
+        "{complete}"
+    );
+
+    let mut torn = saved_events.clone();
+    torn.push(b'{');
+    fs::write(&private_events, torn).expect("tear an admitted journal");
+    fake.script(vec![Reply::ok()]);
+    pass(
+        Mode::Orchestrator,
+        vec![ScopeSelector::Name("private-probe".to_owned())],
+    );
+    let torn_pin = text(6);
+    assert!(torn_pin.contains("private diagnostic reason"), "{torn_pin}");
+    fs::write(&private_events, &saved_events).expect("restore the private journal");
+
+    fake.script(vec![Reply::ok()]);
+    pass(Mode::Orchestrator, Vec::new());
+    let restored = text(7);
+    let default_rows = default
+        .lines()
+        .filter(|line| !line.starts_with("<b>LIVE</b>"));
+    let restored_rows = restored
+        .lines()
+        .filter(|line| !line.starts_with("<b>LIVE</b>"));
+    assert!(restored_rows.eq(default_rows), "{restored}");
+
+    let other_events = other.join("events.jsonl");
+    let saved_other = fs::read_to_string(&other_events).expect("relay target journal");
+    fs::write(
+        &other_events,
+        format!(
+            r#"{saved_other}{{"ts":"{ts}","actor":"console:local","action":"ask","target":"lead","target_slot":"main","target_session":"{ORDINARY}","target_session_id":"{OTHER_ID}","relay_origin":"{OTHER_ID}","ref":"ae-20261120T084012Z-00000005"}}
+"#
+        ),
+    )
+    .expect("record a relay opening with the wrong origin");
+    pass(Mode::Orchestrator, Vec::new());
+    assert_eq!(
+        fake.requests().len(),
+        8,
+        "a relay gap with an excluded target cannot change the restricted pin"
+    );
+    fake.script(vec![Reply::ok()]);
+    pass(
+        Mode::Orchestrator,
+        vec![ScopeSelector::Name(ORDINARY.to_owned())],
+    );
+    let relay_gap = text(8);
+    assert!(relay_gap.contains("included reason"), "{relay_gap}");
+    assert!(
+        !torn_pin.contains("unboarded:") && !relay_gap.contains("unboarded:"),
+        "torn journal:\n{torn_pin}\nrelay identity gap:\n{relay_gap}"
+    );
+
+    write_board(
+        &dispatcher,
+        "Manual choice remains: ae-20261120T084012Z-00000001 and ae-20261120T084012Z-00000002",
+    );
+    fake.script(vec![Reply::ok()]);
+    pass(Mode::Orchestrator, Vec::new());
+    let boarded = text(9);
+    assert!(!boarded.contains("unboarded:"), "{boarded}");
 }
 
 mod live_scope_identity {
     use std::cell::Cell;
 
-    use crate::desklive::{Cache, Live, LiveSeat, LiveSession, SessionBody};
+    use crate::desklive::{BoardLive, Cache, Live, LiveSeat, LiveSession, SessionBody};
     use crate::telegram::desk::Machine as Board;
     use crate::telegram::routing::{RunningSession, Seat, World};
     use crate::telegram::scope::Selector;
@@ -521,13 +625,16 @@ mod live_scope_identity {
         }
     }
 
-    fn cache(as_of: i64, sessions: Vec<LiveSession>) -> Cache {
+    fn cache(as_of: i64, sessions: Vec<LiveSession>) -> Cache<BoardLive> {
         Cache::holding(
             as_of,
-            Live {
-                as_of: Timestamp::from_epoch(as_of),
-                sessions,
-                losses: 0,
+            BoardLive {
+                live: Live {
+                    as_of: Timestamp::from_epoch(as_of),
+                    sessions,
+                    losses: 0,
+                },
+                candidates: None,
             },
         )
     }
@@ -616,7 +723,7 @@ mod live_scope_identity {
         };
         let mut board = Board::new(paths.state());
         let fake = Fake::start(vec![Reply::ok(), Reply::json(200, PIN_OK)]);
-        let mut pass = |world: &Census, cache: &mut Cache, now: i64| {
+        let mut pass = |world: &Census, cache: &mut Cache<BoardLive>, now: i64| {
             board_pass_with(
                 &fake.api(),
                 world,

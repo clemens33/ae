@@ -76,6 +76,7 @@ fn a_near_full_manual_pin_keeps_its_entries_and_stays_within_the_budget() {
     };
     let fleet = FleetRows {
         as_of: 1_795_166_000,
+        unboarded: None,
         rows: vec!["birch  running workers: 1 · open asks to you: 0".to_owned()],
     };
     let dir = Temp::new("desk-wide-manual");
@@ -114,6 +115,7 @@ fn an_available_live_sample_cannot_create_a_pin_without_a_manual_record() {
     let start = 1_795_164_012;
     let live = FleetRows {
         as_of: start,
+        unboarded: None,
         rows: vec!["dispatch  lead  blocked  since 08:30  needs an answer".to_owned()],
     };
 
@@ -600,6 +602,7 @@ fn live_pin_cadence_tracks_the_last_confirmed_display_even_after_restart() {
     let desk = ours("Manual decision remains", start - 1000);
     let rows = |at, reason: &str| FleetRows {
         as_of: at,
+        unboarded: None,
         rows: vec![format!("dispatch  lead  blocked  since 08:30  {reason}")],
     };
     let first = rows(start, "first reason");
@@ -724,6 +727,7 @@ fn a_pin_shows_a_standing_prompt_from_the_journal_without_the_declaration() {
     let live = desklive::from_reads(&[input], "orchestrator", Timestamp::from_epoch(NOW), 0);
     let fleet = FleetRows {
         as_of: NOW,
+        unboarded: None,
         rows: desklive::rows(&live, Elapsed::Since),
     };
     let board = ours("A manual decision exists", NOW);

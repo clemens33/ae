@@ -10,6 +10,8 @@
 //! A session whose record cannot be read is `unavailable`, never a zero, and
 //! makes the whole snapshot `partial`.
 
+use std::path::Path;
+
 use crate::digest::{ObservedAttention, SessionEntry, Status};
 use crate::session::PendingRequest;
 use crate::time::Timestamp;
@@ -326,15 +328,21 @@ pub fn rows(live: &Live, style: Elapsed) -> Vec<String> {
 }
 
 /// A snapshot kept for [`CACHE_SECS`]: each reader process holds one.
-#[derive(Debug, Default)]
-pub struct Cache {
-    held: Option<(i64, Live)>,
+#[derive(Debug)]
+pub struct Cache<T = Live> {
+    held: Option<(i64, T)>,
 }
 
-impl Cache {
+impl<T> Default for Cache<T> {
+    fn default() -> Self {
+        Self { held: None }
+    }
+}
+
+impl<T> Cache<T> {
     /// A cache already holding `live`, sampled at `at`.
     #[must_use]
-    pub const fn holding(at: i64, live: Live) -> Self {
+    pub const fn holding(at: i64, live: T) -> Self {
         Self {
             held: Some((at, live)),
         }
@@ -343,13 +351,13 @@ impl Cache {
     /// The snapshot held now, however old: what a reader that refreshes it
     /// elsewhere publishes.
     #[must_use]
-    pub fn held(&self) -> Option<&Live> {
+    pub fn held(&self) -> Option<&T> {
         self.held.as_ref().map(|(_, live)| live)
     }
 
     /// The held snapshot while it is younger than [`CACHE_SECS`] at `now`,
     /// else the one `read` takes, which is then held.
-    pub fn get(&mut self, now: i64, read: impl FnOnce() -> Live) -> &Live {
+    pub fn get(&mut self, now: i64, read: impl FnOnce() -> T) -> &T {
         let fresh = self
             .held
             .as_ref()
@@ -358,6 +366,24 @@ impl Cache {
             self.held = None;
         }
         &self.held.get_or_insert_with(|| (now, read())).1
+    }
+}
+
+/// A board reader's live sample and the desk check's obligation evidence.
+#[derive(Debug)]
+pub(crate) struct BoardLive {
+    pub(crate) live: Live,
+    pub(crate) candidates: Option<crate::deskcheck::Candidates>,
+}
+
+impl BoardLive {
+    pub(crate) fn collect(root: &Path, own: &str, board_dir: &Path) -> Self {
+        let read = crate::fleet_read::world_read(root, &mut crate::session::RecordSnapshot::read);
+        Self {
+            live: from_world(&read, own),
+            candidates: (crate::inventory::Roots::home_of(board_dir) == Some(root))
+                .then(|| crate::deskcheck::Candidates::from_read(&read)),
+        }
     }
 }
 

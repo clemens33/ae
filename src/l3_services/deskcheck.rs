@@ -44,7 +44,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::desk::{self as record, Desk, Item};
 use crate::deskstore;
@@ -260,6 +260,9 @@ pub(crate) struct Row {
     /// When it began, for its age and its order.
     at: Option<Timestamp>,
     detail: String,
+    /// Positions in the same fleet input as the report.
+    origin: usize,
+    relay_target: Option<usize>,
 }
 
 /// The item that names an obligation, and in which field.
@@ -274,6 +277,18 @@ pub(crate) struct Hint {
 pub(crate) struct Gap {
     subject: String,
     reason: String,
+    source: GapSource,
+}
+
+/// Which fleet input positions the gap concerns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GapSource {
+    Fleet,
+    Session(usize),
+    Relay {
+        origin: usize,
+        target: Option<usize>,
+    },
 }
 
 /// The result of one check.
@@ -352,13 +367,13 @@ fn hint(items: &[Item], key: &str) -> Option<Hint> {
 
 /// The sessions of the fleet by the `session_id` their meta names, built once
 /// so that a relay finds its target without walking the fleet again.
-type Holders<'a> = HashMap<&'a str, Vec<&'a SessionInput>>;
+type Holders<'a> = HashMap<&'a str, Vec<(usize, &'a SessionInput)>>;
 
 fn holders(sessions: &[SessionInput]) -> Holders<'_> {
     let mut held: Holders<'_> = HashMap::new();
-    for session in sessions {
+    for (index, session) in sessions.iter().enumerate() {
         if let Some(uuid) = session.uuid.as_deref() {
-            held.entry(uuid).or_default().push(session);
+            held.entry(uuid).or_default().push((index, session));
         }
     }
     held
@@ -367,19 +382,26 @@ fn holders(sessions: &[SessionInput]) -> Holders<'_> {
 /// What a claimed relay reads as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Fate {
-    /// Not answered: the request word and a label for the line.
-    Open(&'static str, String),
+    /// Not answered: the request word, a label, and the proved target's index.
+    Open(&'static str, String, usize),
     /// Answered, cancelled or retired.
-    Closed(&'static str),
-    /// Not established, and why.
-    Unresolved(String),
+    Closed(&'static str, usize),
+    /// Not established, and why, with the target's index when known.
+    Unresolved(String, Option<usize>),
 }
 
 impl Fate {
     fn word(&self) -> &str {
         match self {
-            Self::Open(word, _) | Self::Closed(word) => word,
-            Self::Unresolved(_) => "unresolved",
+            Self::Open(word, _, _) | Self::Closed(word, _) => word,
+            Self::Unresolved(..) => "unresolved",
+        }
+    }
+
+    fn target(&self) -> Option<usize> {
+        match *self {
+            Self::Open(_, _, target) | Self::Closed(_, target) => Some(target),
+            Self::Unresolved(_, target) => target,
         }
     }
 }
@@ -391,45 +413,52 @@ fn fate(claim: &Claim, id: &str, origin: &str, holders: &Holders<'_>) -> Fate {
     let held = holders
         .get(claim.target_uuid.as_str())
         .map_or(&[][..], Vec::as_slice);
-    let target = match held {
+    let (index, target) = match held {
         [] => {
-            return Fate::Unresolved(format!(
-                "no session in the fleet holds the target id {}",
-                claim.target_uuid
-            ));
+            return Fate::Unresolved(
+                format!(
+                    "no session in the fleet holds the target id {}",
+                    claim.target_uuid
+                ),
+                None,
+            );
         }
         [one] => *one,
         many => {
-            return Fate::Unresolved(format!(
-                "{} sessions hold the target id {}",
-                many.len(),
-                claim.target_uuid
-            ));
+            return Fate::Unresolved(
+                format!(
+                    "{} sessions hold the target id {}",
+                    many.len(),
+                    claim.target_uuid
+                ),
+                None,
+            );
         }
     };
+    let unresolved = |why| Fate::Unresolved(why, Some(index));
     match target.status {
-        Status::Stopped => return Fate::Unresolved("target session stopped".to_owned()),
-        Status::Unknown => return Fate::Unresolved("target liveness unknown".to_owned()),
+        Status::Stopped => return unresolved("target session stopped".to_owned()),
+        Status::Unknown => return unresolved("target liveness unknown".to_owned()),
         Status::Running => {}
     }
     if let Some(why) = &target.record_gap {
-        return Fate::Unresolved(format!("the target's record: {why}"));
+        return unresolved(format!("the target's record: {why}"));
     }
     let journal = match &target.journal {
         Ok(journal) => journal,
-        Err(why) => return Fate::Unresolved(format!("the target journal: {why}")),
+        Err(why) => return unresolved(format!("the target journal: {why}")),
     };
     // Only a whole read proves a request state: a partial one never does.
     if let Some(why) = &journal.lost {
-        return Fate::Unresolved(format!("the target journal is only partly readable: {why}"));
+        return unresolved(format!("the target journal is only partly readable: {why}"));
     }
     match relay::opening(&journal.ask_events(id), id, origin, claim) {
-        Err(why) => Fate::Unresolved(why),
-        Ok(None) => Fate::Open("absent", absent_label(claim)),
+        Err(why) => unresolved(why),
+        Ok(None) => Fate::Open("absent", absent_label(claim), index),
         Ok(Some(_)) => match journal.request_word(id) {
-            word @ ("pending" | "accepted") => Fate::Open(word, String::new()),
-            word @ ("replied" | "cancelled" | "retired") => Fate::Closed(word),
-            other => Fate::Unresolved(format!(
+            word @ ("pending" | "accepted") => Fate::Open(word, String::new(), index),
+            word @ ("replied" | "cancelled" | "retired") => Fate::Closed(word, index),
+            other => unresolved(format!(
                 "the target holds the opening and its request reads as {other}"
             )),
         },
@@ -484,10 +513,33 @@ struct Relay {
     fate: Fate,
 }
 
+/// A malformed claim can still identify its endpoints when every attempt
+/// names the same origin and target and the target has a single fleet holder.
+fn malformed_target(
+    records: &[Event],
+    attempt: &Event,
+    origin: &str,
+    holders: &Holders<'_>,
+) -> Option<usize> {
+    let uuid = attempt.target_session_id.value()?;
+    let [(target, _)] = holders.get(uuid)?.as_slice() else {
+        return None;
+    };
+    records
+        .iter()
+        .filter(|event| event.action == relay::ATTEMPT)
+        .all(|event| {
+            event.actor_session_id.value() == Some(origin)
+                && event.target_session_id.value() == Some(uuid)
+        })
+        .then_some(*target)
+}
+
 /// Every relay claimed in `session`'s journal, each followed to its target.
 fn relays(
     session: &SessionInput,
-    origin: &str,
+    origin: usize,
+    uuid: &str,
     journal: &Journal,
     holders: &Holders<'_>,
     gaps: &mut Vec<Gap>,
@@ -498,10 +550,14 @@ fn relays(
         let Some(attempt) = records.iter().find(|event| event.action == relay::ATTEMPT) else {
             continue;
         };
-        match relay::claimed(&records, id, origin) {
+        match relay::claimed(&records, id, uuid) {
             Err(why) => gaps.push(Gap {
                 subject: format!("relay {id} ({})", session.name),
                 reason: why,
+                source: GapSource::Relay {
+                    origin,
+                    target: malformed_target(&records, attempt, uuid, holders),
+                },
             }),
             Ok(claim) => {
                 let place = format!(
@@ -513,7 +569,7 @@ fn relays(
                     join: join(attempt),
                     at: attempt.ts,
                     place,
-                    fate: fate(&claim, id, origin, holders),
+                    fate: fate(&claim, id, uuid, holders),
                 });
             }
         }
@@ -597,6 +653,7 @@ fn owner_rows(
     journal: &Journal,
     uuid: &str,
     by_ask: &HashMap<&str, Vec<&Relay>>,
+    origin: usize,
 ) -> Vec<Row> {
     let mut rows = Vec::new();
     for ask in owner_asks(journal, &session.name, uuid) {
@@ -620,6 +677,8 @@ fn owner_rows(
             place: session.name.clone(),
             at: Some(ask.ts),
             detail: format!("{detail}{}", origin_note(session.status)),
+            origin,
+            relay_target: None,
         });
     }
     rows
@@ -636,7 +695,7 @@ fn open_rows(
 ) -> Vec<Row> {
     let mut open = Vec::new();
     let held = holders(sessions);
-    for session in sessions {
+    for (origin, session) in sessions.iter().enumerate() {
         if session.record_gap.is_some() {
             continue;
         }
@@ -648,11 +707,12 @@ fn open_rows(
                 unresolved.push(Gap {
                     subject: format!("session {}", session.name),
                     reason: "no session id recorded, so its journal cannot be bound".to_owned(),
+                    source: GapSource::Session(origin),
                 });
             }
             continue;
         };
-        let claimed = relays(session, uuid, journal, &held, unresolved);
+        let claimed = relays(session, origin, uuid, journal, &held, unresolved);
         // Each bound join is judged once: a relay whose cited ask is not one
         // owner opening of this journal is a gap and never a link, so the
         // owner's line and the gap read the same verdict. A partial read
@@ -669,7 +729,7 @@ fn open_rows(
             }
         }
         if journal.lost.is_none() {
-            open.extend(owner_rows(session, journal, uuid, &by_ask));
+            open.extend(owner_rows(session, journal, uuid, &by_ask, origin));
         }
         let claim_note = if journal.lost.is_some() {
             ", origin journal partly unreadable"
@@ -677,46 +737,46 @@ fn open_rows(
             ""
         };
         for relay in &claimed {
-            let subject = format!("relay {} ({})", relay.id, relay.place);
+            let gap = |reason| Gap {
+                subject: format!("relay {} ({})", relay.id, relay.place),
+                reason,
+                source: GapSource::Relay {
+                    origin,
+                    target: relay.fate.target(),
+                },
+            };
             match &relay.join {
-                Join::Malformed(why) => unresolved.push(Gap {
-                    subject: subject.clone(),
-                    reason: format!("owner join not read: {why}"),
-                }),
+                Join::Malformed(why) => unresolved.push(gap(format!("owner join not read: {why}"))),
                 Join::Bound(cited) if unjoined.contains(relay.id.as_str()) => {
-                    unresolved.push(Gap {
-                        subject: subject.clone(),
-                        reason: format!(
+                    unresolved.push(gap(format!(
                             "owner join not read: it cites {cited}, which this journal does not hold as one owner opening"
-                        ),
-                    });
+                    )));
                 }
                 Join::Absent | Join::Bound(_) => {}
             }
-            let row = |detail: String| Row {
+            let row = |detail: String, relay_target| Row {
                 kind: Kind::Relay,
                 key: relay.id.clone(),
                 place: relay.place.clone(),
                 at: Some(relay.at),
                 detail,
+                origin,
+                relay_target,
             };
             match &relay.fate {
-                Fate::Open(word, label) => {
+                Fate::Open(word, label, target) => {
                     let detail = if label.is_empty() {
                         (*word).to_owned()
                     } else {
                         format!("{word}, {label}")
                     };
-                    open.push(row(format!(
-                        "{detail}{}{claim_note}",
-                        origin_note(session.status)
-                    )));
+                    open.push(row(
+                        format!("{detail}{}{claim_note}", origin_note(session.status)),
+                        Some(*target),
+                    ));
                 }
-                Fate::Closed(word) => closed.push(row((*word).to_owned())),
-                Fate::Unresolved(reason) => unresolved.push(Gap {
-                    subject: format!("relay {} ({})", relay.id, relay.place),
-                    reason: reason.clone(),
-                }),
+                Fate::Closed(word, _) => closed.push(row((*word).to_owned(), None)),
+                Fate::Unresolved(reason, _) => unresolved.push(gap(reason.clone())),
             }
         }
     }
@@ -726,7 +786,7 @@ fn open_rows(
 /// The seats waiting on the owner that are bound to their current launch.
 fn wait_rows(sessions: &[SessionInput], unresolved: &mut Vec<Gap>) -> Vec<Row> {
     let mut open = Vec::new();
-    for session in sessions {
+    for (origin, session) in sessions.iter().enumerate() {
         if session.status != Status::Running || session.record_gap.is_some() {
             continue;
         }
@@ -736,6 +796,7 @@ fn wait_rows(sessions: &[SessionInput], unresolved: &mut Vec<Gap>) -> Vec<Row> {
                 unresolved.push(Gap {
                     subject: format!("seats of {}", session.name),
                     reason: why.clone(),
+                    source: GapSource::Session(origin),
                 });
                 continue;
             }
@@ -746,6 +807,7 @@ fn wait_rows(sessions: &[SessionInput], unresolved: &mut Vec<Gap>) -> Vec<Row> {
                 unresolved.push(Gap {
                     subject: format!("seat {key}"),
                     reason,
+                    source: GapSource::Session(origin),
                 });
             };
             let Some(uuid) = session.uuid.as_deref() else {
@@ -813,6 +875,8 @@ fn wait_rows(sessions: &[SessionInput], unresolved: &mut Vec<Gap>) -> Vec<Row> {
                 place: format!("uuid {uuid}  launch {launch}"),
                 at: Some(since),
                 detail: format!("waiting-user since {since}"),
+                origin,
+                relay_target: None,
             });
         }
     }
@@ -829,7 +893,7 @@ pub(crate) fn evaluate(
     let mut unresolved: Vec<Gap> = fleet;
     let mut closed: Vec<Row> = Vec::new();
     let (mut read, mut stopped, mut unreadable) = (0, 0, 0);
-    for session in sessions {
+    for (index, session) in sessions.iter().enumerate() {
         let reason = match (session.status, session.proof_gap()) {
             (Status::Unknown, None) => Some("liveness unknown".to_owned()),
             (Status::Unknown, Some(why)) => Some(format!("liveness unknown, and {why}")),
@@ -849,6 +913,7 @@ pub(crate) fn evaluate(
             unresolved.push(Gap {
                 subject: format!("session {}", session.name),
                 reason,
+                source: GapSource::Session(index),
             });
         }
     }
@@ -971,6 +1036,7 @@ fn fleet_gaps(incomplete: &[FailedSource], complete: bool, paired: bool) -> Vec<
         .iter()
         .map(|source| Gap {
             subject: "fleet source".to_owned(),
+            source: GapSource::Fleet,
             reason: match source {
                 FailedSource::CanonicalRoot(path) => {
                     format!("the session root {} would not enumerate", path.display())
@@ -992,12 +1058,14 @@ fn fleet_gaps(incomplete: &[FailedSource], complete: bool, paired: bool) -> Vec<
         gaps.push(Gap {
             subject: "fleet".to_owned(),
             reason: "the inventory is incomplete and names no source".to_owned(),
+            source: GapSource::Fleet,
         });
     }
     if !paired {
         gaps.push(Gap {
             subject: "fleet".to_owned(),
             reason: "the fleet read did not pair its records".to_owned(),
+            source: GapSource::Fleet,
         });
     }
     gaps
@@ -1258,6 +1326,94 @@ fn inputs(read: &crate::fleet_read::WorldRead) -> (Vec<SessionInput>, Vec<Gap>) 
 pub(crate) fn report_from(board: Option<&Desk>, read: &crate::fleet_read::WorldRead) -> Report {
     let (sessions, fleet) = inputs(read);
     evaluate(board, &sessions, fleet, read.world.now)
+}
+
+/// Proved open obligations from one fleet sample, before matching a desk.
+/// A reader can compare a fresh desk with these candidates without resampling
+/// the fleet or re-reading its journals.
+#[derive(Debug)]
+pub(crate) struct Candidates {
+    as_of: Timestamp,
+    rows: Vec<Row>,
+    gaps: Vec<GapSource>,
+    sources: Vec<Option<(PathBuf, String)>>,
+}
+
+impl Candidates {
+    pub(crate) fn from_read(read: &crate::fleet_read::WorldRead) -> Self {
+        let report = report_from(None, read);
+        let sources = read
+            .snapshot
+            .sessions
+            .iter()
+            .zip(&read.world.sessions)
+            .map(|(classified, entry)| {
+                let record = classified.candidate.durable.as_ref()?;
+                Some((record.path.clone(), entry.session_uuid.clone()?))
+            })
+            .collect();
+        Self {
+            as_of: report.as_of,
+            rows: report.unboarded,
+            gaps: report
+                .unresolved
+                .into_iter()
+                .map(|gap| gap.source)
+                .collect(),
+            sources,
+        }
+    }
+
+    /// Omit the line when coverage is incomplete or all obligations are
+    /// already on the desk.
+    pub(crate) fn fleet_line(&self, board: Option<&Desk>) -> Option<String> {
+        if !self.gaps.is_empty() {
+            return None;
+        }
+        self.line(board, |_| true)
+    }
+
+    /// The pin may name a candidate only when its origin and, for a relay,
+    /// its proved target are admitted by the same live identity check.
+    /// Gaps suppress the line only within that same scope. An all-mode pin
+    /// also needs a complete inventory.
+    pub(crate) fn scoped_line(
+        &self,
+        board: &Desk,
+        require_complete: bool,
+        admits: impl Fn(&Path, &str) -> bool,
+    ) -> Option<String> {
+        let allows = |index: usize| {
+            self.sources
+                .get(index)
+                .and_then(Option::as_ref)
+                .is_some_and(|(dir, uuid)| admits(dir, uuid))
+        };
+        if self.gaps.iter().any(|gap| match *gap {
+            GapSource::Fleet => require_complete,
+            GapSource::Session(index) => allows(index),
+            GapSource::Relay { origin, target } => allows(origin) && target.is_some_and(allows),
+        }) {
+            return None;
+        }
+        self.line(Some(board), |row| {
+            allows(row.origin) && row.relay_target.is_none_or(allows)
+        })
+    }
+
+    fn line(&self, board: Option<&Desk>, admits: impl Fn(&Row) -> bool) -> Option<String> {
+        let items: &[Item] = board.map_or(&[], |desk| &desk.items);
+        let mut missing = self
+            .rows
+            .iter()
+            .filter(|row| admits(row) && hint(items, &row.key).is_none());
+        let oldest = missing.next()?;
+        Some(format!(
+            "unboarded: {}, oldest {}",
+            missing.count() + 1,
+            age(oldest.at, self.as_of)
+        ))
+    }
 }
 
 /// The one stderr line of a board record that cannot be read: control text in

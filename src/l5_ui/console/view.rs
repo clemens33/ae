@@ -784,7 +784,7 @@ pub struct Printed {
     /// The watchdog silence stays graced while the wall clock is before this.
     needs_grace_until: Option<i64>,
     /// The live part `/board` printed last, reused for a minute.
-    live: crate::desklive::Cache,
+    live: crate::desklive::Cache<crate::desklive::BoardLive>,
     /// The doubt classes the section last disclosed.
     needs_doubt: BTreeSet<&'static str>,
 }
@@ -906,18 +906,33 @@ impl Printed {
             &super::deskview::BacklogView::read(dir),
         ));
         let now = crate::time::Timestamp::now().epoch();
-        let live = self.live.get(now, || {
+        let sample = self.live.get(now, || {
             crate::doors::state_root(crate::shape::current()).map_or_else(
-                || crate::desklive::Live {
-                    as_of: crate::time::Timestamp::from_epoch(now),
-                    sessions: Vec::new(),
-                    losses: 1,
+                || crate::desklive::BoardLive {
+                    live: crate::desklive::Live {
+                        as_of: crate::time::Timestamp::from_epoch(now),
+                        sessions: Vec::new(),
+                        losses: 1,
+                    },
+                    candidates: None,
                 },
-                |root| crate::desklive::collect(&root, own),
+                |root| crate::desklive::BoardLive::collect(&root, own, dir),
             )
         });
+        let unboarded = sample
+            .candidates
+            .as_ref()
+            .and_then(|candidates| match &view {
+                super::deskview::DeskView::Shown(desk) => candidates.fleet_line(Some(desk)),
+                super::deskview::DeskView::Absent => candidates.fleet_line(None),
+                super::deskview::DeskView::Unreadable(_) => None,
+            });
         text.push('\n');
-        text.push_str(&super::deskview::live_text(live, zone));
+        text.push_str(&super::deskview::live_text_with_summary(
+            &sample.live,
+            zone,
+            unboarded.as_deref(),
+        ));
         self.lane(text)
     }
 

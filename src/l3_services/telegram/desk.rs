@@ -326,6 +326,10 @@ fn item_html(item: &Item) -> String {
 /// many and where to see them.
 #[must_use]
 pub(super) fn render(desk: &Desk) -> String {
+    render_to(desk, BUDGET)
+}
+
+fn render_to(desk: &Desk, budget: usize) -> String {
     let stamp = desk.updated.to_string();
     let clock = stamp.get(11..16).unwrap_or("--:--");
     let mut text = format!("<b>BOARD</b>  updated {clock} UTC");
@@ -343,7 +347,7 @@ pub(super) fn render(desk: &Desk) -> String {
             }
             block.push('\n');
             block.push_str(&item_html(item));
-            if units(&text) + units(&block) + TRAILER_ROOM > BUDGET {
+            if units(&text) + units(&block) + TRAILER_ROOM > budget {
                 fits = false;
                 break;
             }
@@ -366,6 +370,8 @@ pub(super) fn render(desk: &Desk) -> String {
 pub struct FleetRows {
     /// When the fleet was read, epoch seconds.
     pub as_of: i64,
+    /// The unboarded obligations in scope, before the session rows.
+    pub unboarded: Option<String>,
     /// The rows below the `LIVE` line, plain text.
     pub rows: Vec<String>,
 }
@@ -373,17 +379,21 @@ pub struct FleetRows {
 /// What starts the `LIVE` line of a pinned board; the stamp follows it.
 const LIVE_LEAD: &str = "<b>LIVE</b>  as of ";
 
-/// `text` (a rendered board) with the live part appended, within [`BUDGET`]
-/// units. The board itself always comes first and unchanged. The whole live
-/// part (its `LIVE` line and every row) is appended when it fits. Otherwise
-/// the `LIVE` line and the rows that fit are appended, then the notice
-/// `… N more: /board` for the N rows left out. When the `LIVE` line and that
-/// notice do not fit beside the board, the live part is left out whole.
-fn with_fleet(mut text: String, fleet: &FleetRows) -> String {
-    let heading = format!(
+/// Render the board and its live part within [`BUDGET`] units. Reserve room
+/// for an available obligation summary. Append whole session rows and leave
+/// a notice for rows that did not fit. Without a summary, the live block can
+/// be left out when the rendered board leaves too little room.
+fn with_fleet(desk: &Desk, fleet: &FleetRows) -> String {
+    let mut heading = format!(
         "\n\n{LIVE_LEAD}{}",
         crate::time::Timestamp::from_epoch(fleet.as_of)
     );
+    let mut text = if let Some(line) = &fleet.unboarded {
+        let _ = write!(heading, "\n{}", escape(line));
+        render_to(desk, BUDGET.saturating_sub(units(&heading) + TRAILER_ROOM))
+    } else {
+        render(desk)
+    };
     let lines: Vec<String> = fleet
         .rows
         .iter()
@@ -752,7 +762,7 @@ impl Machine {
             return Pass::default();
         };
         let text = match fleet {
-            Some(fleet) => with_fleet(render(desk), fleet),
+            Some(fleet) => with_fleet(desk, fleet),
             None => render(desk),
         };
         let placed = if let Some(placed) = live.pin.placed {

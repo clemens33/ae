@@ -350,8 +350,19 @@ pub fn backlog_text(view: &BacklogView) -> String {
 /// human, with ages. `zone` is the tmux answer for the viewer's clock.
 #[must_use]
 pub fn live_text(live: &crate::desklive::Live, zone: Option<&str>) -> String {
+    live_text_with_summary(live, zone, None)
+}
+
+pub(super) fn live_text_with_summary(
+    live: &crate::desklive::Live,
+    zone: Option<&str>,
+    unboarded: Option<&str>,
+) -> String {
     let mut text = crate::desklive::header(live, &clock(live.as_of, zone));
     text.push('\n');
+    if let Some(line) = unboarded {
+        let _ = writeln!(text, "{line}");
+    }
     for row in crate::desklive::rows(live, crate::desklive::Elapsed::Age) {
         text.push_str(&row);
         text.push('\n');

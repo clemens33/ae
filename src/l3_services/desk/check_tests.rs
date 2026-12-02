@@ -8,9 +8,10 @@
 )]
 
 use super::{
-    CLOSED_SHOWN, EXIT_UNBOARDED, Fate, Gap, Hint, Join, Journal, Kind, Report, Row, SessionInput,
-    Wait, Witness, absent_label, board_error_line, degradation, evaluate, fate, fleet_gaps, hint,
-    holders, is_owner_opening, join, keyed_declaration, mentions, render, waits_of, witness_of,
+    CLOSED_SHOWN, EXIT_UNBOARDED, Fate, Gap, GapSource, Hint, Join, Journal, Kind, Report, Row,
+    SessionInput, Wait, Witness, absent_label, board_error_line, degradation, evaluate, fate,
+    fleet_gaps, hint, holders, is_owner_opening, join, keyed_declaration, mentions, render,
+    waits_of, witness_of,
 };
 use crate::desk::{Desk, parse_input};
 use crate::digest::Status;
@@ -374,7 +375,7 @@ fn a_target_is_followed_by_uuid_and_only_a_running_readable_one_is_read() {
     let origin = ORCH;
     let sessions = |targets: Vec<SessionInput>| targets;
     let none = sessions(vec![session("other", ORCH, Status::Running, &[])]);
-    let Fate::Unresolved(why) = fate(&claim(None), "r1", origin, &holders(&none)) else {
+    let Fate::Unresolved(why, None) = fate(&claim(None), "r1", origin, &holders(&none)) else {
         panic!("a target no session holds is unresolved");
     };
     assert!(why.contains(TARGET), "{why}");
@@ -382,25 +383,27 @@ fn a_target_is_followed_by_uuid_and_only_a_running_readable_one_is_read() {
         session("one", TARGET, Status::Running, &[]),
         session("two", TARGET, Status::Running, &[]),
     ]);
-    let Fate::Unresolved(why) = fate(&claim(None), "r1", origin, &holders(&twice)) else {
+    let Fate::Unresolved(why, None) = fate(&claim(None), "r1", origin, &holders(&twice)) else {
         panic!("a target two sessions hold is unresolved");
     };
     assert!(why.starts_with("2 sessions hold"), "{why}");
     for (status, word) in [(Status::Stopped, "stopped"), (Status::Unknown, "unknown")] {
         let held = sessions(vec![session("t", TARGET, status, &[])]);
-        let Fate::Unresolved(why) = fate(&claim(None), "r1", origin, &holders(&held)) else {
+        let Fate::Unresolved(why, Some(0)) = fate(&claim(None), "r1", origin, &holders(&held))
+        else {
             panic!("a {word} target is unresolved");
         };
         assert!(why.contains(word), "{why}");
     }
     let mut unreadable = session("t", TARGET, Status::Running, &[]);
     unreadable.journal = Err("the journal is a directory".to_owned());
-    let Fate::Unresolved(why) = fate(&claim(None), "r1", origin, &holders(&[unreadable])) else {
+    let Fate::Unresolved(why, Some(0)) = fate(&claim(None), "r1", origin, &holders(&[unreadable]))
+    else {
         panic!("an unreadable target journal is unresolved");
     };
     assert!(why.starts_with("the target journal: "), "{why}");
     let silent = sessions(vec![session("t", TARGET, Status::Running, &[])]);
-    let Fate::Open(word, label) = fate(
+    let Fate::Open(word, label, _) = fate(
         &claim(Some("not-delivered")),
         "r1",
         origin,
@@ -521,6 +524,8 @@ fn closed_row(index: i64) -> Row {
         place: "orch -> target:main".to_owned(),
         at: Some(at(1_000 + index)),
         detail: "replied".to_owned(),
+        origin: 0,
+        relay_target: None,
     }
 }
 
@@ -590,6 +595,8 @@ fn the_report_prints_every_section_in_order_with_its_count() {
         place: format!("uuid {TARGET}  launch tok-1"),
         at: Some(at(4_000)),
         detail: "waiting-user since 1970-01-01T01:06:40Z".to_owned(),
+        origin: 0,
+        relay_target: None,
     });
     report.hinted.push((
         closed_row(2),
@@ -601,6 +608,7 @@ fn the_report_prints_every_section_in_order_with_its_count() {
     report.unresolved.push(Gap {
         subject: "session x".to_owned(),
         reason: "liveness unknown".to_owned(),
+        source: GapSource::Session(0),
     });
     let text = render(&report, false);
     let headings: Vec<&str> = text
@@ -636,6 +644,7 @@ fn shown_fields_cannot_carry_control_text() {
     report.unresolved.push(Gap {
         subject: "session \u{1b}[31mred".to_owned(),
         reason: "line one\nline two".to_owned(),
+        source: GapSource::Session(0),
     });
     let text = render(&report, false);
     assert!(!text.contains('\u{1b}'), "{text:?}");

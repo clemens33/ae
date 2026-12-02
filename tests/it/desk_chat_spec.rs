@@ -118,7 +118,7 @@ mod desklive_snapshot {
 
     use super::Rig;
 
-    const DESK: &str = "ae-desk 1\nupdated 2026-11-20T08:40:12Z\nD7\tManual desk decision\n";
+    const DESK: &str = "ae-desk 1\nupdated 2026-11-20T08:40:12Z\nD7\tManual desk decision for birch-live:birchlead\n";
     const PEER_UUID: &str = "0199c0de-aabb-4890-abcd-ef0123456789";
 
     fn row(at: i64, actor: &str, action: &str, fields: &str) -> String {
@@ -140,10 +140,9 @@ mod desklive_snapshot {
     fn peer(rig: &Rig, name: &str, now: i64, running: bool) -> std::path::PathBuf {
         let dir = rig.root.join("sessions").join(name);
         fs::create_dir_all(&dir).expect("peer record");
-        let uuid = if running {
-            PEER_UUID
-        } else {
-            "0199c0de-aacc-4890-abcd-ef0123456789"
+        let uuid = match name {
+            "birch-live" => PEER_UUID,
+            _ => "0199c0de-aacc-4890-abcd-ef0123456789",
         };
         let mut meta = format!(
             "schema=2\nsession={name}\nmode=local\nsession_id={uuid}\nlayout=vertical\n\
@@ -160,6 +159,12 @@ mod desklive_snapshot {
         for (slot, agent) in roster {
             writeln!(meta, "seat.{slot}={agent}\nagent_bin.{slot}=codex").expect("format roster");
         }
+        writeln!(
+            meta,
+            "launch_id.main=tok-birch\nlaunch_time.main={}",
+            now - 900
+        )
+        .expect("format launch witness");
         fs::write(dir.join("meta"), meta).expect("peer meta");
         fs::write(dir.join(".launch-attempt"), (now - 900).to_string())
             .expect("peer launch attempt");
@@ -205,6 +210,17 @@ mod desklive_snapshot {
         })
     }
 
+    fn owner_ask(at: i64, id: &str) -> String {
+        row(
+            at,
+            "console:local",
+            "ask",
+            &format!(
+                r#","ref":"{id}","target":"birchlead","target_slot":"main","target_session":"birch-live","target_session_id":"{PEER_UUID}""#
+            ),
+        )
+    }
+
     #[test]
     #[allow(
         clippy::too_many_lines,
@@ -236,6 +252,7 @@ mod desklive_snapshot {
         let internal = "ae-20261120T084012Z-00000003";
         let owner_inbound = "ae-20261120T084012Z-00000004";
         let automation = "ae-20261120T084012Z-00000005";
+        let newer_inbound = "ae-20261120T084012Z-00000006";
         let events = [
             row(
                 now - 850,
@@ -261,12 +278,7 @@ mod desklive_snapshot {
                 "ask",
                 &format!(r#","ref":"{internal}","target":"elm""#),
             ),
-            row(
-                now - 830,
-                "console:local",
-                "ask",
-                &format!(r#","ref":"{owner_inbound}","target":"birchlead""#),
-            ),
+            owner_ask(now - 830, owner_inbound),
             row(
                 now - 825,
                 "oak",
@@ -279,6 +291,7 @@ mod desklive_snapshot {
                 "state",
                 r#","ref":"waiting-user","summary":"amber decision""#,
             ),
+            owner_ask(now - 530, newer_inbound),
             row(
                 now - 490,
                 "cedar",
@@ -317,6 +330,11 @@ mod desklive_snapshot {
             live.lines().next().is_some_and(|row| row.contains("as of")),
             "{screen}"
         );
+        assert_eq!(
+            live.lines().nth(1).map(str::trim),
+            Some("unboarded: 2, oldest 13m"),
+            "{screen}"
+        );
         assert!(
             live.contains(&rig.name),
             "the bound session is also in the fleet: {screen}"
@@ -346,6 +364,7 @@ mod desklive_snapshot {
             closed_human,
             internal,
             owner_inbound,
+            newer_inbound,
             automation,
             "stopped-decoy",
         ] {
@@ -361,15 +380,48 @@ mod desklive_snapshot {
             fs::read_to_string(birch.join("events.jsonl")).expect("peer journal"),
             events,
         );
+
+        fs::write(
+            &dir,
+            format!(
+                "ae-desk 1\nupdated 2026-11-20T08:40:13Z\nD7\tBoarded both {owner_inbound} and {newer_inbound} for birch-live:birchlead\n"
+            ),
+        )
+        .expect("board covers both asks");
+        rig.paste("/board");
+        rig.key("Enter");
+        let updated = rig.wait("the new board and its LIVE section appear", |screen| {
+            screen.split_once("Boarded both").is_some_and(|(_, rest)| {
+                rest.contains("LIVE  as of") && rest.contains("birch-live")
+            })
+        });
+        let (_, updated_live) = updated
+            .rsplit_once("LIVE  as of")
+            .expect("new LIVE section");
+        assert!(!updated_live.contains("unboarded:"), "{updated}");
+    }
+
+    fn fleet_with_journal_gap(name: &str, damage: impl FnOnce(&std::path::Path)) -> String {
+        let rig = Rig::new(name, 150, 38);
+        fs::write(rig.tool.dir.join("desk-record"), DESK).expect("manual desk record");
+        mark_owned(&rig, &rig.name);
+        let now = Timestamp::now().epoch();
+        let readable = peer(&rig, "birch-live", now, true);
+        fs::write(
+            readable.join("events.jsonl"),
+            format!("{}\n", owner_ask(now - 380, "ae-20261120T084012Z-00000001")),
+        )
+        .expect("readable journal with an unboarded ask");
+        let gap = peer(&rig, "missing-facts", now, true);
+        damage(&gap.join("events.jsonl"));
+        screen_with_board(&rig)
     }
 
     #[test]
     fn a_running_session_with_an_unreadable_journal_is_shown_as_unavailable() {
-        let rig = Rig::new("desklivegap", 150, 38);
-        fs::write(rig.tool.dir.join("desk-record"), DESK).expect("manual desk record");
-        let unread = peer(&rig, "missing-facts", Timestamp::now().epoch(), true);
-        fs::create_dir(unread.join("events.jsonl")).expect("unreadable journal node");
-        let screen = screen_with_board(&rig);
+        let screen = fleet_with_journal_gap("desklivegap", |path| {
+            fs::create_dir(path).expect("unreadable journal node");
+        });
         let (_, live) = screen.split_once("LIVE").expect("live block");
         assert!(
             live.lines()
@@ -383,5 +435,20 @@ mod desklive_snapshot {
                 && !line.contains("open asks to you: 0")),
             "{screen}"
         );
+        assert!(!live.contains("unboarded:"), "{screen}");
+    }
+
+    #[test]
+    fn a_torn_journal_suppresses_the_fleet_obligation_count() {
+        let screen = fleet_with_journal_gap("desktorn", |path| {
+            fs::write(path, b"{").expect("torn journal");
+        });
+        let (_, live) = screen.split_once("LIVE").expect("live block");
+        assert!(
+            live.lines()
+                .any(|line| line.contains("missing-facts") && line.contains("running workers:")),
+            "{screen}"
+        );
+        assert!(!live.contains("unboarded:"), "{screen}");
     }
 }

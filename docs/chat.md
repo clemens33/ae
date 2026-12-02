@@ -171,8 +171,11 @@ its `desk` helper ([Orchestrator board](app.md#orchestrator-board)).
 Below the board, `/board` prints the live part, also when no board is set. ae
 computes it from the fleet's own records, not from the orchestrator, and reads
 the fleet at most once a minute per chat. It starts with `LIVE  as of HH:MM:SS
-<zone>`, with ` (partial)` appended when a source could not be read. Each
-running session follows with `running workers: N` (its seats other than `main`
+<zone>`, with ` (partial)` appended when a source could not be read. When
+`desk check` can establish a positive count of obligations missing from the
+desk across the fleet, the first row shows `unboarded: N, oldest <age>`.
+Incomplete evidence or a count of zero omits the row. Each running session
+follows with `running workers: N` (its seats other than `main`
 that declared `working`) and `open asks to you: N` (open asks whose target is
 you on a chat bridge or the console). Then one row per seat gives its
 observed condition, age and detail when it has one, with a `declared` suffix

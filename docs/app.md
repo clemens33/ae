@@ -861,11 +861,18 @@ items: `desk set` refuses an input over a section's limit and names the limit it
 The board shows in two places and never in
 the chat lane: `/board` in the chat ([Chat](chat.md#what-it-shows)) and one
 pinned Telegram message ([Telegram bridge](reference/telegram.md#the-board-message)).
-The chat's `/board` and the Telegram pin show LIVE beneath the board. A standing
+The chat's `/board` and the Telegram pin show LIVE beneath the board. When
+`desk check` finds obligations missing from the board, the first LIVE row shows
+`unboarded: N, oldest <age>`. The age is measured at the LIVE sample time.
+`/board` counts the fleet. The Telegram pin counts only sessions in its outbound
+scope, including both ends of a relay. A strict evidence gap in a session
+omits the count on `/board` and on pins whose scope includes the session.
+A relay gap also omits the count on `/board` and on pins whose scope includes
+both endpoints. A count of zero omits the line. A standing
 observed condition leads its seat's row with the watchdog's detail and time,
 when known. Otherwise the row shows the declaration. `/board` keeps the
 declared state as a suffix when the observation leads. The pin shows the
-time as `since HH:MM` (UTC) and fits whole rows within 3,900 UTF-16 units.
+seat's time as `since HH:MM` (UTC) and fits whole rows within 3,900 UTF-16 units.
 The fleet overview uses the combined attention reason for human needs. When
 an observation supplies that reason, the need uses its detail and age. A LIVE
 `human prompt` can give a `blocked` need. An absent pane with no alert time

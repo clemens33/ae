@@ -283,8 +283,10 @@ fn a_crowded_pin_keeps_manual_items_and_observed_rows_inside_the_wire_budget() {
         now,
         0,
     );
+    let summary = "unboarded: 2, oldest 13m";
     let fleet = FleetRows {
         as_of: now.epoch(),
+        unboarded: Some(summary.to_owned()),
         rows: desklive::rows(&live, Elapsed::Since),
     };
     assert_eq!(fleet.rows.len(), 17, "session header and every seat");
@@ -321,6 +323,7 @@ fn a_crowded_pin_keeps_manual_items_and_observed_rows_inside_the_wire_budget() {
     let body = crate::json::parse(&requests[0].body).expect("outbound JSON");
     let text = body.get_str("text").expect("pin text");
     assert!(text.contains("C4 Coming 4"), "{text}");
+    assert!(text.contains(summary), "{text}");
     assert!(
         text.contains("  seat-00  human prompt  since 20:16  Confirm folder 😀&amp;"),
         "{text}"
@@ -329,4 +332,28 @@ fn a_crowded_pin_keeps_manual_items_and_observed_rows_inside_the_wire_budget() {
     assert!(!text.contains("writing a plan"), "{text}");
     let units = text.encode_utf16().count();
     assert!(units <= 3900, "the pin contains {units} UTF-16 units");
+}
+
+#[test]
+fn a_pin_reserves_room_for_the_summary_beside_a_saturated_manual_board() {
+    use std::fmt::Write as _;
+
+    let mut items = "DECIDE\n".to_owned();
+    for (id, ampersands) in [(1, 160), (2, 160), (3, 160), (4, 160), (5, 122)] {
+        writeln!(items, "D{id} | {}", "&".repeat(ampersands)).expect("manual item");
+    }
+    let board = Desk {
+        updated: Timestamp::from_epoch(1_780_000_000),
+        items: parse_input(items.as_bytes()).expect("manual board"),
+    };
+    let fleet = super::FleetRows {
+        as_of: board.updated.epoch(),
+        unboarded: Some("unboarded: 2, oldest >7d".to_owned()),
+        rows: vec!["birch  running workers: 0 · open asks to you: 0".to_owned()],
+    };
+    assert!(super::render(&board).contains("\nD5 "));
+    let pin = super::with_fleet(&board, &fleet);
+    assert!(pin.contains("\nunboarded: 2, oldest &gt;7d\n"), "{pin}");
+    assert!(pin.contains("\n… 1 more: /board"), "{pin}");
+    assert!(pin.encode_utf16().count() <= 3900);
 }
