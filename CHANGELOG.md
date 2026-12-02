@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.10] - 2026-12-02
+Release proof: hp merge gate on base 90728ca8de42249be1f469dc4b3e0cd756a18dae, whole receipt age 6852s, not selected: 4201 of 5526
+- Show unboarded candidates in stale desk notices
+
 ## [v2026.12.9] - 2026-12-02
-Release proof: hp whole receipt of 346fccec200d6a12ca1c251fc8922fc8bd3e26c5
 - Install the frozen quietwork acceptance tests (round 5) with the clock and accepted_bound seams
 - Add state working --until: a bounded quiet period with one wake at the bound
 - Answer the batch 1 review of working --until: whole-witness rechecks, watchdog-only receipts, held release, cadence re-arm, wake footprint, plan grammar and output
