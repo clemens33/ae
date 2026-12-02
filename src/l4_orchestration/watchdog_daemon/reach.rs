@@ -232,6 +232,10 @@ impl Cycle<'_> {
 }
 
 #[cfg(test)]
+#[path = "reach_step_tests.rs"]
+mod step_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -248,7 +252,3 @@ mod tests {
         assert_ne!(line(&parsed("spawned.1")), line(&parsed("spawned.2")));
     }
 }
-
-#[cfg(test)]
-#[path = "reach_step_tests.rs"]
-mod step_tests;
