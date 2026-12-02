@@ -240,6 +240,11 @@ fn same_session(event: &Event, session: SessionKey<'_>) -> bool {
 
 /// The counted clause of a refused delivery, exactly as the table spells it.
 fn counted_clause(event: &Event) -> Option<&'static str> {
+    // An unverifiable delivery neither clears nor counts, even on a row that
+    // also carries a refused summary.
+    if event.unverifiable.is_some() {
+        return None;
+    }
     let summary = event.summary.as_deref()?;
     let (clause, _) = summary.strip_prefix(REFUSED_HEAD)?.split_once("; ")?;
     REACH_COUNTED
