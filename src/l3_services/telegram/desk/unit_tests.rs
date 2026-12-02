@@ -336,10 +336,27 @@ fn a_crowded_pin_keeps_manual_items_and_observed_rows_inside_the_wire_budget() {
 
 #[test]
 fn a_pin_reserves_room_for_the_summary_beside_a_saturated_manual_board() {
+    assert_pin_reserves_room_for_summary(122);
+}
+
+#[test]
+fn a_pin_keeps_the_summary_when_a_manual_item_leaves_no_room_for_the_live_rows() {
+    // The full manual board uses 3,826 units. The heading and summary fit
+    // beside it, but the live row does not.
+    assert_pin_reserves_room_for_summary(112);
+}
+
+fn assert_pin_reserves_room_for_summary(final_item_ampersands: usize) {
     use std::fmt::Write as _;
 
     let mut items = "DECIDE\n".to_owned();
-    for (id, ampersands) in [(1, 160), (2, 160), (3, 160), (4, 160), (5, 122)] {
+    for (id, ampersands) in [
+        (1, 160),
+        (2, 160),
+        (3, 160),
+        (4, 160),
+        (5, final_item_ampersands),
+    ] {
         writeln!(items, "D{id} | {}", "&".repeat(ampersands)).expect("manual item");
     }
     let board = Desk {
