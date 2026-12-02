@@ -370,3 +370,59 @@ pub fn reach_stand(
     }
     stand
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::time::Timestamp;
+
+    const SID: &str = "33333333-3333-4333-8333-333333333333";
+    const LAUNCH: &str = "11111111-1111-4111-8111-111111111111";
+
+    fn line(ts: i64, rest: &str) -> Event {
+        Event::parse_line(&format!(
+            r#"{{"ts":"{}",{rest}}}"#,
+            Timestamp::from_epoch(ts)
+        ))
+        .expect("a fixture line")
+    }
+
+    fn refused(ts: i64, unverifiable: &str) -> Event {
+        line(
+            ts,
+            &format!(
+                r#""actor":"worker","actor_slot":"spawned.1","actor_session":"current","action":"delivery-abandoned","target":"lead","target_slot":"main","target_session":"current","target_session_id":"{SID}","summary":"refused: {}; send: status?"{unverifiable}"#,
+                REACH_COUNTED[0]
+            ),
+        )
+    }
+
+    #[test]
+    fn a_refusal_with_an_unverifiable_member_does_not_count() {
+        // The lead ruling: an unverifiable delivery neither clears nor counts,
+        // also on a hand-edited row that joins the marker to a refusal.
+        let start = line(
+            100,
+            &format!(
+                r#""actor":"watchdog","action":"conversation-new","target":"lead","target_slot":"main","target_session":"current","target_session_id":"{SID}","ref":"main:{LAUNCH}:700 - pending","summary":"lead start chose pending""#
+            ),
+        );
+        let events = [
+            start,
+            refused(101, ""),
+            refused(102, r#","unverifiable":"unparseable-input""#),
+            refused(103, r#","unverifiable":"""#),
+            refused(104, ""),
+        ];
+        let run = reach_refusals(
+            &events,
+            SessionKey::named("current"),
+            "main",
+            "lead",
+            Some(0),
+            Some(LAUNCH),
+        );
+        let times: Vec<i64> = run.iter().map(|refusal| refusal.ts).collect();
+        assert_eq!(times, vec![101, 104]);
+    }
+}
