@@ -198,6 +198,11 @@ const LEDGER: &[Released] = &[
         file: "3f74e87ec950a20e4767df1e8757940dbe2443e0af4df12f89d38134f9009a90",
         stanza: Some("0c2862ecdc0b53cb0ab526982ee93b57c2d4d2b027ed939a8f0a51f10cb7d1cf"),
     },
+    Released {
+        tag: "v2026.12.7",
+        file: "c4e4d49d0d8480af19a1f548f92f43b54310f5da3e8126568092b6309e9791d1",
+        stanza: Some("66e1a71f460d568cfaf32d469a48de6153729e47725f842f786e9d8a12035536"),
+    },
 ];
 
 /// What a publish does with one seat config.

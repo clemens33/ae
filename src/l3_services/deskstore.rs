@@ -14,6 +14,7 @@ use std::fmt;
 use std::io;
 use std::path::Path;
 
+use crate::desk::backlog::{self, Backlog};
 use crate::desk::{self as record, Delta, Desk, Item, ParseError, RECORD_FILE, STORED_CAP};
 use crate::relay::{Grant, Observed};
 use crate::store::{self, SourceRead};
@@ -36,14 +37,17 @@ mod desk_store_spec;
 #[path = "desk/desk_sync_spec.rs"]
 mod desk_sync_spec;
 #[cfg(test)]
+#[path = "desk/deskbl_backlog_store_spec.rs"]
+mod deskbl_backlog_store_spec;
+#[cfg(test)]
+#[path = "desk/deskbl_store_pin_spec.rs"]
+mod deskbl_store_pin_spec;
+#[cfg(test)]
 #[path = "desk/render_tests.rs"]
 mod render_tests;
 #[cfg(test)]
 #[path = "desk/update_tests.rs"]
 mod update_tests;
-#[cfg(test)]
-#[path = "desk/deskbl_store_pin_spec.rs"]
-mod deskbl_store_pin_spec;
 
 /// Why the record could not be shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +91,42 @@ pub fn read(dir: &Path) -> Result<Option<Desk>, ReadError> {
     }
 }
 
+/// The backlog in `dir`, or `None` when there is none: the sidecar
+/// `desk-backlog`, read as [`read`] reads the board and never by any path that
+/// reads the board. An older core never opens this file.
+///
+/// # Errors
+///
+/// [`ReadError`], as [`read`]: a file over the stored cap is reported as a
+/// damaged record, because a set replaces both the same way.
+pub fn read_backlog(dir: &Path) -> Result<Option<Backlog>, ReadError> {
+    match store::read_capped_in(dir, backlog::RECORD_FILE, backlog::STORED_CAP as u64) {
+        Err(store::Oversized) => Err(ReadError::Parse(ParseError {
+            line: 0,
+            why: "the record is longer than the stored cap",
+        })),
+        Ok(SourceRead::Absent) => Ok(None),
+        Ok(SourceRead::Invalid(_)) => Err(ReadError::NotRegular),
+        Ok(SourceRead::Unreadable(why)) => Err(ReadError::Io(why)),
+        Ok(SourceRead::Ready(bytes)) => backlog::parse(&bytes).map(Some).map_err(ReadError::Parse),
+    }
+}
+
+/// What a backlog set did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BacklogOutcome {
+    /// The new items equal the stored ones: nothing was written or journaled,
+    /// and the directory entry of the stored record was synced.
+    Unchanged,
+    /// The record was replaced.
+    Changed {
+        /// What differs from the record it replaced.
+        delta: backlog::Delta,
+        /// The items the new record holds.
+        total: usize,
+    },
+}
+
 /// What a set did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SetOutcome {
@@ -124,14 +164,19 @@ impl SetError {
     /// The one-line reason for stderr.
     #[must_use]
     pub fn message(&self) -> String {
+        self.message_of("board")
+    }
+
+    /// [`Self::message`] for the record `what` names: `board` or `backlog`.
+    fn message_of(&self, what: &str) -> String {
         match self {
-            Self::Lock(why) => format!("the board is locked by another writer: {why}"),
-            Self::Blocked(why) => format!("the stored board cannot be replaced: {why}"),
-            Self::Write(why) => format!("the board was not written: {why}"),
+            Self::Lock(why) => format!("the {what} is locked by another writer: {why}"),
+            Self::Blocked(why) => format!("the stored {what} cannot be replaced: {why}"),
+            Self::Write(why) => format!("the {what} was not written: {why}"),
             Self::Event(why) => {
-                format!("the board was written but its event was not recorded: {why}")
+                format!("the {what} was written but its event was not recorded: {why}")
             }
-            Self::Unsynced(why) => format!("the board was written but not synced: {why}"),
+            Self::Unsynced(why) => format!("the {what} was written but not synced: {why}"),
             Self::Admission(why) => why.clone(),
         }
     }
@@ -176,6 +221,41 @@ pub(crate) fn set_with_sync(
 ) -> Result<SetOutcome, SetError> {
     let held = lock_writer(dir)?;
     publish_locked(dir, items, now, actor, sync, &held)
+}
+
+/// Replace the backlog in `dir` with `drafts` when they differ from what
+/// stands, journaling one `desk` event for `actor`.
+///
+/// A backlog set takes the same writer lock as a board set and touches no
+/// other file: `desk-record` is never opened, replaced or removed. An id the
+/// stored backlog holds keeps its parked date, any other id gets `now`.
+///
+/// # Errors
+///
+/// [`SetError`]: see its variants. A damaged backlog is replaced, never
+/// refused.
+pub fn set_backlog(
+    dir: &Path,
+    drafts: Vec<backlog::Draft>,
+    now: Timestamp,
+    actor: &str,
+) -> Result<BacklogOutcome, SetError> {
+    set_backlog_with_sync(dir, drafts, now, actor, sync_dir)
+}
+
+/// [`set_backlog`] with the directory sync injected. `sync` runs once with the
+/// session directory and the writer lock held, also when nothing changed: an
+/// identical retry is how a writer whose first set ended `UNCONFIRMED` learns
+/// the stored record is durable.
+pub(crate) fn set_backlog_with_sync(
+    dir: &Path,
+    drafts: Vec<backlog::Draft>,
+    now: Timestamp,
+    actor: &str,
+    sync: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<BacklogOutcome, SetError> {
+    let held = lock_writer(dir)?;
+    publish_backlog_locked(dir, drafts, now, actor, sync, &held)
 }
 
 /// The writer lock of one session's board, held until it is dropped. A
@@ -271,6 +351,62 @@ fn publish_locked(
     Ok(SetOutcome::Changed { delta, total })
 }
 
+/// [`set_backlog`] with the writer lock held by the caller: stage and sync the
+/// record, rename it, sync the directory, then append the `desk` event. A
+/// failure before the rename leaves the old record. A failed directory sync
+/// reports the new record as published but unconfirmed and writes no event.
+/// A set that changes nothing writes nothing and journals nothing, and still
+/// syncs the directory, so that an identical retry confirms the record.
+fn publish_backlog_locked(
+    dir: &Path,
+    drafts: Vec<backlog::Draft>,
+    now: Timestamp,
+    actor: &str,
+    sync: impl FnOnce(&Path) -> io::Result<()>,
+    _held: &DeskLock,
+) -> Result<BacklogOutcome, SetError> {
+    // Only a record that parses can equal the new items: a missing or
+    // damaged one is replaced, an empty backlog included.
+    let stored = match read_backlog(dir) {
+        Ok(found) => found,
+        Err(ReadError::Parse(_) | ReadError::TooLarge) => None,
+        Err(blocked) => return Err(SetError::Blocked(blocked)),
+    };
+    let before: &[backlog::Item] = stored.as_ref().map_or(&[], |kept| kept.items.as_slice());
+    let items = backlog::stamp(stored.as_ref(), &drafts, now);
+    let delta = backlog::diff(before, &items);
+    if stored.is_some() && delta.is_empty() {
+        sync(dir).map_err(|why| SetError::Unsynced(why.to_string()))?;
+        return Ok(BacklogOutcome::Unchanged);
+    }
+    let total = items.len();
+    let summary = backlog::summary(before, &items);
+    store::publish_private_in(
+        dir,
+        backlog::RECORD_FILE,
+        &backlog::encode(&Backlog { items }),
+    )
+    .map_err(|why| SetError::Write(why.to_string()))?;
+    sync(dir).map_err(|why| SetError::Unsynced(why.to_string()))?;
+    let fields = EventFields::new(
+        now,
+        actor,
+        record::ACTION,
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        &summary,
+        "",
+    );
+    store::open(dir)
+        .append_event(&event_line(&fields))
+        .map_err(|why| SetError::Event(why.to_string()))?;
+    Ok(BacklogOutcome::Changed { delta, total })
+}
+
 /// The grant of one reading of the calling pane for the board writer: the
 /// helper of the caller's own session, held by that session's orchestrator
 /// seat in its recorded main pane. The session is compared before the role, so
@@ -338,6 +474,43 @@ pub(crate) fn publish_admitted_with_sync(
     sync: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<SetOutcome, SetError> {
     let held = lock_writer(dir)?;
+    let second = prove_again(dir, first, observe)?;
+    publish_locked(dir, items, now, second.actor(), sync, &held)
+}
+
+/// [`publish_admitted_with_sync`] for the backlog: the same two proofs and the
+/// same writer lock, then [`set_backlog_with_sync`]'s publish.
+pub(crate) fn publish_backlog_admitted_with_sync(
+    dir: &Path,
+    first: &Admitted,
+    observe: &mut impl FnMut() -> Option<Observed>,
+    drafts: Vec<backlog::Draft>,
+    now: Timestamp,
+    sync: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<BacklogOutcome, SetError> {
+    let held = lock_writer(dir)?;
+    let second = prove_again(dir, first, observe)?;
+    publish_backlog_locked(dir, drafts, now, second.actor(), sync, &held)
+}
+
+/// [`publish_backlog_admitted_with_sync`] with the real directory sync.
+pub(crate) fn publish_backlog_admitted(
+    dir: &Path,
+    first: &Admitted,
+    observe: &mut impl FnMut() -> Option<Observed>,
+    drafts: Vec<backlog::Draft>,
+    now: Timestamp,
+) -> Result<BacklogOutcome, SetError> {
+    publish_backlog_admitted_with_sync(dir, first, observe, drafts, now, sync_dir)
+}
+
+/// The second proof of the caller, taken under the writer lock: it must be
+/// the seat `first` proved.
+fn prove_again(
+    dir: &Path,
+    first: &Admitted,
+    observe: &mut impl FnMut() -> Option<Observed>,
+) -> Result<Grant, SetError> {
     let second = writer_grant(dir, observe().as_ref())
         .map_err(|why| SetError::Admission(format!("the caller is unproven now: {why}")))?;
     if second != first.0 {
@@ -345,7 +518,7 @@ pub(crate) fn publish_admitted_with_sync(
             "the seat changed while the board was set",
         )));
     }
-    publish_locked(dir, items, now, second.actor(), sync, &held)
+    Ok(second)
 }
 
 /// The one-call form of [`admit_caller`] then [`publish_admitted`], for a
@@ -395,40 +568,71 @@ fn items_noun(total: usize) -> String {
     format!("{total} {}", if total == 1 { "item" } else { "items" })
 }
 
+/// What the end of a set reports: nothing changed, or the ids a change touched
+/// and how many items the record now holds.
+enum Done {
+    Unchanged,
+    Written { ids: String, total: usize },
+}
+
 /// The helper's words for the end of a set of `total` items. Every refusal
 /// starts `desk set REFUSED` and changed nothing; the two exit-2 words start
 /// `FAILED AFTER WRITE` and `UNCONFIRMED` and say the board DID change.
 #[must_use]
 pub fn render_set(result: &Result<SetOutcome, SetError>, total: usize) -> Rendered {
+    let done = match result {
+        Ok(SetOutcome::Unchanged) => Ok(Done::Unchanged),
+        Ok(SetOutcome::Changed { delta, total }) => Ok(Done::Written {
+            ids: record::change_ids(delta),
+            total: *total,
+        }),
+        Err(error) => Err(error),
+    };
+    render_words("desk set", "board", done, total)
+}
+
+/// [`render_set`] for `desk backlog set`: the same exit codes and the same
+/// three words, after the helper's name `desk backlog set`. A retry of an
+/// `UNCONFIRMED` set says what to run.
+#[must_use]
+pub fn render_backlog(result: &Result<BacklogOutcome, SetError>, total: usize) -> Rendered {
+    let done = match result {
+        Ok(BacklogOutcome::Unchanged) => Ok(Done::Unchanged),
+        Ok(BacklogOutcome::Changed { delta, total }) => Ok(Done::Written {
+            ids: backlog::change_ids(delta),
+            total: *total,
+        }),
+        Err(error) => Err(error),
+    };
+    render_words("desk backlog set", "backlog", done, total)
+}
+
+fn render_words(word: &str, what: &str, done: Result<Done, &SetError>, total: usize) -> Rendered {
     let refused = |why: String| Rendered {
         code: 1,
         stdout: String::new(),
-        stderr: format!("desk set REFUSED: {why}\n"),
+        stderr: format!("{word} REFUSED: {why}\n"),
     };
-    match result {
-        Ok(SetOutcome::Unchanged) => Rendered {
+    match done {
+        Ok(Done::Unchanged) => Rendered {
             code: 0,
-            stdout: format!("desk set: unchanged ({})\n", items_noun(total)),
+            stdout: format!("{word}: unchanged ({})\n", items_noun(total)),
             stderr: String::new(),
         },
-        Ok(SetOutcome::Changed { delta, total }) => Rendered {
+        Ok(Done::Written { ids, total }) => Rendered {
             code: 0,
-            stdout: format!(
-                "desk set: {} written ({})\n",
-                items_noun(*total),
-                record::change_ids(delta)
-            ),
+            stdout: format!("{word}: {} written ({ids})\n", items_noun(total)),
             stderr: String::new(),
         },
         Err(error @ (SetError::Lock(_) | SetError::Blocked(_) | SetError::Write(_))) => {
-            refused(error.message())
+            refused(error.message_of(what))
         }
         Err(SetError::Admission(why)) => refused(why.clone()),
         Err(SetError::Event(why)) => Rendered {
             code: 2,
             stdout: String::new(),
             stderr: format!(
-                "desk set FAILED AFTER WRITE: the board was replaced ({}) and its journal event was not recorded (the detail says when the journal's state is unknown): {why}\n",
+                "{word} FAILED AFTER WRITE: the {what} was replaced ({}) and its journal event was not recorded (the detail says when the journal's state is unknown): {why}\n",
                 items_noun(total)
             ),
         },
@@ -436,7 +640,7 @@ pub fn render_set(result: &Result<SetOutcome, SetError>, total: usize) -> Render
             code: 2,
             stdout: String::new(),
             stderr: format!(
-                "desk set UNCONFIRMED: the board was replaced ({}) but its directory entry could not be synced, so it may not survive a crash, and no journal event was written: {why}\n",
+                "{word} UNCONFIRMED: the {what} was replaced ({}) but its directory entry could not be synced, so it may not survive a crash, and no journal event was written: {why}\n",
                 items_noun(total)
             ),
         },

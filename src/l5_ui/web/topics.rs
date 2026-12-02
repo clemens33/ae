@@ -553,9 +553,9 @@ fn ask_waits(seat: &Seat, column: &mut Column) {
 }
 
 #[cfg(test)]
-mod web_topics_waits_spec;
-#[cfg(test)]
 mod deskbl_web_spec;
+#[cfg(test)]
+mod web_topics_waits_spec;
 
 #[cfg(test)]
 mod tests {

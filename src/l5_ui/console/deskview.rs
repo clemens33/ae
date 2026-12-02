@@ -7,10 +7,12 @@
 //! passes the one terminal-output gate, so a control character in a hostile
 //! record never reaches a terminal as an escape.
 
+use std::fmt::Write as _;
 use std::ops::Range;
 use std::path::Path;
 
 use crate::board::terminal_text;
+use crate::desk::backlog::{self, Backlog};
 use crate::desk::{Desk, Item, Section};
 use crate::time::Timestamp;
 
@@ -256,6 +258,89 @@ pub fn board_text(view: &DeskView, zone: Option<&str>) -> String {
                     text.push('\n');
                     text
                 })
+        }
+    }
+}
+
+/// What reading the backlog of a session found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BacklogView {
+    /// No backlog record is set.
+    Absent,
+    /// A record stands that cannot be shown, and why.
+    Unreadable(String),
+    /// The record.
+    Shown(Backlog),
+}
+
+impl BacklogView {
+    /// The backlog in the session directory `dir`, read now. The board's
+    /// record is never opened: the two are separate files.
+    #[must_use]
+    pub fn read(dir: &Path) -> Self {
+        match crate::deskstore::read_backlog(dir) {
+            Ok(None) => Self::Absent,
+            Ok(Some(kept)) => Self::Shown(kept),
+            Err(why) => Self::Unreadable(terminal_text(&why.to_string())),
+        }
+    }
+}
+
+/// `BACKLOG  <n> parked, oldest <date>`: the count and the UTC date of the
+/// longest-parked item. No item text.
+fn backlog_head(kept: &Backlog) -> String {
+    let oldest = kept
+        .items
+        .iter()
+        .map(|item| item.since)
+        .min_by_key(|since| since.epoch());
+    match oldest {
+        Some(since) => format!(
+            "BACKLOG  {} parked, oldest {}",
+            kept.items.len(),
+            backlog::day(since)
+        ),
+        None => String::from("BACKLOG  0 parked"),
+    }
+}
+
+/// The one line `/board` adds under the board for a backlog: its count and
+/// its oldest date, ending in a line break. A backlog that is absent or holds
+/// nothing adds no line; one that cannot be read says so, so that damage does
+/// not hide the parked items.
+#[must_use]
+pub fn backlog_line(view: &BacklogView) -> String {
+    match view {
+        BacklogView::Absent => String::new(),
+        BacklogView::Unreadable(why) => format!("BACKLOG unreadable: {why}\n"),
+        BacklogView::Shown(kept) if kept.items.is_empty() => String::new(),
+        BacklogView::Shown(kept) => format!("{}\n", backlog_head(kept)),
+    }
+}
+
+/// The lines `/board backlog` prints, each ending in a line break: the count
+/// line, then one `<id>  <date>  <text>` row per item in id order with each
+/// link on a row of its own. It carries no live part.
+#[must_use]
+pub fn backlog_text(view: &BacklogView) -> String {
+    match view {
+        BacklogView::Absent => "no backlog set\n".to_owned(),
+        BacklogView::Unreadable(why) => format!("backlog unreadable: {why}\n"),
+        BacklogView::Shown(kept) => {
+            let mut text = format!("{}\n", backlog_head(kept));
+            for item in &kept.items {
+                let _ = writeln!(
+                    text,
+                    "{}  {}  {}",
+                    item.id,
+                    backlog::day(item.since),
+                    terminal_text(&item.text)
+                );
+                for link in &item.links {
+                    let _ = writeln!(text, "{}{}", " ".repeat(LINK_INDENT), destination(link).0);
+                }
+            }
+            text
         }
     }
 }

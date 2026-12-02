@@ -902,6 +902,9 @@ impl Printed {
         let view = super::deskview::DeskView::read(dir);
         let zone = self.style.zone();
         let mut text = super::deskview::board_text(&view, zone);
+        text.push_str(&super::deskview::backlog_line(
+            &super::deskview::BacklogView::read(dir),
+        ));
         let now = crate::time::Timestamp::now().epoch();
         let live = self.live.get(now, || {
             crate::doors::state_root(crate::shape::current()).map_or_else(
@@ -916,6 +919,13 @@ impl Printed {
         text.push('\n');
         text.push_str(&super::deskview::live_text(live, zone));
         self.lane(text)
+    }
+
+    /// `/board backlog`: the backlog of the session in `dir`, read now, as the
+    /// lane text that shows it. It has no live part.
+    pub(super) fn backlog(&mut self, dir: &std::path::Path) -> Effect {
+        let view = super::deskview::BacklogView::read(dir);
+        self.lane(super::deskview::backlog_text(&view))
     }
 
     /// Keep an outcome until its ask row prints, or two readable passes have

@@ -146,12 +146,23 @@ fn s3a_state_and_cards_keep_decision_identity_and_board_order() {
     clock.advance(1);
     assert_ne!(bind(&web), first_bind);
 
+    // `desk set` stops at 12 DECIDE items, but a board of the older form holds
+    // 16 in one section and still reads: publish it as the stored record.
     use std::fmt::Write as _;
-    let mut full = String::from("DECIDE\n");
-    for number in (1..=16).rev() {
-        writeln!(full, "D{number} | Decision {number}").expect("format fixture");
+    let mut full = String::from("ae-desk 1\nupdated 1970-01-01T00:00:00Z\n");
+    for number in 1..=16 {
+        writeln!(full, "D{number}\tDecision {number}").expect("format fixture");
     }
-    board(&rig, &full);
+    let items = ae::desk::parse(full.as_bytes())
+        .expect("a stored board of 16 DECIDE items")
+        .items;
+    ae::deskstore::set(
+        &rig.dir,
+        items,
+        ae::time::Timestamp::from_epoch(EPOCH),
+        "tui",
+    )
+    .expect("publish the fixture board");
     clock.advance(1);
     let full = get(&web, "/api/state");
     assert_eq!(decide(&full).len(), 16);

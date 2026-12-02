@@ -50,8 +50,20 @@ pub const INPUT_CAP: usize = 4096;
 /// two header lines. The stored text of an item is never longer than its
 /// input line, so an accepted input always fits.
 pub const STORED_CAP: usize = INPUT_CAP + 256;
-/// The most items a board holds.
+/// The most items the active board holds in all: the limit of every core that
+/// wrote or read this record before section caps existed. A core that meets a
+/// 17th item refuses the whole record and then replaces it, so this number
+/// never rises. The backlog is [`backlog`], a file of its own.
 pub const MAX_ITEMS: usize = 16;
+/// What a `desk set` input says when the whole active board is over
+/// [`MAX_ITEMS`]: it names the limit as the board's, not a section's.
+const TOTAL_OVER: &str = "the active board holds more than 16 items across its five sections";
+/// What a stored record says when it is over [`MAX_ITEMS`].
+const STORED_OVER: &str = "the board holds more than 16 items";
+/// The heading of the backlog in the backlog's own input. The board's input
+/// refuses it and names the verb that takes it.
+const BACKLOG_HEADING: &str = "BACKLOG";
+const BACKLOG_ELSEWHERE: &str = "BACKLOG is not part of this board: use `desk backlog set`";
 /// The most characters in an item's text.
 pub const MAX_TEXT: usize = 160;
 /// The most links an item carries.
@@ -64,6 +76,11 @@ pub const ACTION: &str = "desk";
 /// is a link of that other name, so the record cannot share it.
 pub const RECORD_FILE: &str = "desk-record";
 
+#[path = "desk/backlog.rs"]
+pub mod backlog;
+#[cfg(test)]
+#[path = "desk/backlog_spec.rs"]
+mod backlog_spec;
 #[cfg(test)]
 #[path = "desk/input_tests.rs"]
 mod input_tests;
@@ -120,6 +137,32 @@ impl Section {
             Self::Running => "RUNNING",
             Self::Waiting => "WAITING ON OTHERS",
             Self::Links => "LINKS",
+        }
+    }
+
+    /// The most items `desk set` accepts in this section. Every cap sits
+    /// inside [`MAX_ITEMS`]: DECIDE leaves four slots to the other sections.
+    #[must_use]
+    pub const fn cap(self) -> usize {
+        match self {
+            Self::Decide => 12,
+            Self::Coming | Self::Running | Self::Waiting => 6,
+            Self::Links => 4,
+        }
+    }
+
+    /// The reason `desk set` gives for the item after the last one this
+    /// section holds. It names the heading and the number, and DECIDE names
+    /// the way out.
+    const fn over_cap(self) -> &'static str {
+        match self {
+            Self::Decide => {
+                "DECIDE holds more than 12 items; park items with desk backlog set first"
+            }
+            Self::Coming => "COMING holds more than 6 items",
+            Self::Running => "RUNNING holds more than 6 items",
+            Self::Waiting => "WAITING ON OTHERS holds more than 6 items",
+            Self::Links => "LINKS holds more than 4 items",
         }
     }
 
@@ -218,7 +261,12 @@ impl Delta {
 pub(crate) fn parse_id(token: &str) -> Option<Id> {
     let mut chars = token.chars();
     let section = Section::of_letter(chars.next()?)?;
-    let digits = chars.as_str();
+    let number = parse_number(chars.as_str())?;
+    Some(Id { section, number })
+}
+
+/// The number of an id: one or two digits, 1 to 99, no leading zero.
+fn parse_number(digits: &str) -> Option<u8> {
     if digits.is_empty()
         || digits.len() > 2
         || digits.starts_with('0')
@@ -226,8 +274,29 @@ pub(crate) fn parse_id(token: &str) -> Option<Id> {
     {
         return None;
     }
-    let number: u8 = digits.parse().ok()?;
-    Some(Id { section, number })
+    digits.parse().ok()
+}
+
+/// The text and links of one input item line, once its id is read: `parts` is
+/// what follows the id after `" | "`. The one reading of an item body, shared
+/// by the board and the backlog.
+fn input_body<'a>(
+    number: usize,
+    mut parts: impl Iterator<Item = &'a str>,
+) -> Result<(String, Vec<String>), ParseError> {
+    let Some(text) = parts.next() else {
+        return Err(fail(number, "an item needs ` | ` and a text"));
+    };
+    // A control character is refused where it stands: trimming first
+    // would quietly drop a boundary tab or carriage return.
+    if text.chars().any(char::is_control) {
+        return Err(fail(number, "the text holds a control character"));
+    }
+    let text = text.trim();
+    check_text(text).map_err(|why| fail(number, why))?;
+    let links: Vec<String> = parts.map(str::to_owned).collect();
+    check_links(&links).map_err(|why| fail(number, why))?;
+    Ok((text.to_owned(), links))
 }
 
 fn check_text(text: &str) -> Result<(), &'static str> {
@@ -322,6 +391,9 @@ pub fn parse_input(bytes: &[u8]) -> Result<Vec<Item>, ParseError> {
             heading = Some(section);
             continue;
         }
+        if line == BACKLOG_HEADING {
+            return Err(fail(number, BACKLOG_ELSEWHERE));
+        }
         let mut parts = line.split(" | ");
         let Some(id) = parts.next().and_then(parse_id) else {
             return Err(fail(number, "neither a heading nor an item id"));
@@ -332,29 +404,24 @@ pub fn parse_input(bytes: &[u8]) -> Result<Vec<Item>, ParseError> {
         if id.section != section {
             return Err(fail(number, "the id does not belong to the heading"));
         }
-        let Some(text) = parts.next() else {
-            return Err(fail(number, "an item needs ` | ` and a text"));
-        };
-        // A control character is refused where it stands: trimming first
-        // would quietly drop a boundary tab or carriage return.
-        if text.chars().any(char::is_control) {
-            return Err(fail(number, "the text holds a control character"));
-        }
-        let text = text.trim();
-        check_text(text).map_err(|why| fail(number, why))?;
-        let links: Vec<String> = parts.map(str::to_owned).collect();
-        check_links(&links).map_err(|why| fail(number, why))?;
+        let (text, links) = input_body(number, parts)?;
         if items.iter().any(|item| item.id == id) {
             return Err(fail(number, "the id is used twice"));
         }
-        if items.len() == MAX_ITEMS {
-            return Err(fail(number, "the board holds more than 16 items"));
+        // The section's own cap first: it is the limit the writer can act on.
+        // The total is the board's, and it speaks only when no section is full.
+        if items
+            .iter()
+            .filter(|item| item.id.section == section)
+            .count()
+            == section.cap()
+        {
+            return Err(fail(number, section.over_cap()));
         }
-        items.push(Item {
-            id,
-            text: text.to_owned(),
-            links,
-        });
+        if items.len() == MAX_ITEMS {
+            return Err(fail(number, TOTAL_OVER));
+        }
+        items.push(Item { id, text, links });
     }
     items.sort_by_key(|item| item.id);
     Ok(items)
@@ -410,8 +477,10 @@ pub fn parse(bytes: &[u8]) -> Result<Desk, ParseError> {
         if items.last().is_some_and(|last| last.id >= item.id) {
             return Err(fail(number, "the ids are repeated or out of order"));
         }
+        // The stored record keeps the old rule and nothing finer: a board a
+        // core wrote before section caps (16 items in one section) must read.
         if items.len() == MAX_ITEMS {
-            return Err(fail(number, "the board holds more than 16 items"));
+            return Err(fail(number, STORED_OVER));
         }
         items.push(item);
     }

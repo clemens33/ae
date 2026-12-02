@@ -15,9 +15,9 @@
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-use crate::desk::{self as record, INPUT_CAP};
+use crate::desk::{self as record, INPUT_CAP, backlog};
 use crate::deskcheck;
-use crate::deskstore::{self, ReadError, Rendered, render_set};
+use crate::deskstore::{self, ReadError, Rendered, render_backlog, render_set};
 use crate::relay::Observed;
 use crate::state::{EXIT_FAILED, EXIT_USAGE};
 use crate::store::{self, SourceRead};
@@ -37,6 +37,10 @@ enum Command<'a> {
     /// Compare the board with the obligations of the fleet; `all` lifts the cut
     /// of the known-closed list.
     Check { all: bool },
+    /// Print the backlog.
+    BacklogShow,
+    /// Replace the backlog from this file, or from standard input.
+    BacklogSet(Option<&'a str>),
 }
 
 /// Why an argv is no command: a bare `-` is standard input, every other word
@@ -47,6 +51,9 @@ fn parse(tail: &[String]) -> Option<Command<'_>> {
         [] | ["show"] => Some(Command::Show),
         ["set"] | ["set", "-"] => Some(Command::Set(None)),
         ["set", path] => Some(Command::Set(Some(path))),
+        ["backlog"] | ["backlog", "show"] => Some(Command::BacklogShow),
+        ["backlog", "set"] | ["backlog", "set", "-"] => Some(Command::BacklogSet(None)),
+        ["backlog", "set", path] => Some(Command::BacklogSet(Some(path))),
         ["check"] => Some(Command::Check { all: false }),
         ["check", "--all"] => Some(Command::Check { all: true }),
         _ => None,
@@ -78,11 +85,50 @@ fn show(dir: &Path, out: &mut impl Write, err: &mut impl Write) -> io::Result<u8
     }
 }
 
-/// The input of a set, at most one byte over the cap so the grammar can refuse
-/// an oversize text by name: a file is read without opening a node that is not
-/// a regular file, standard input is read as far as the cap.
+/// The backlog as `desk backlog show` prints it, without the parked dates, or
+/// the reason it cannot.
+fn show_backlog(dir: &Path, out: &mut impl Write, err: &mut impl Write) -> io::Result<u8> {
+    match deskstore::read_backlog(dir) {
+        Ok(None) => {
+            writeln!(out, "no backlog set")?;
+            Ok(0)
+        }
+        Ok(Some(kept)) => {
+            out.write_all(backlog::render_input(&backlog::drafts(&kept.items)).as_bytes())?;
+            Ok(0)
+        }
+        Err(why @ (ReadError::NotRegular | ReadError::TooLarge | ReadError::Io(_))) => {
+            writeln!(
+                err,
+                "desk backlog show: the backlog record cannot be read: {why}"
+            )?;
+            Ok(EXIT_FAILED)
+        }
+        Err(ReadError::Parse(why)) => {
+            writeln!(
+                err,
+                "desk backlog show: the backlog record is damaged ({why}); set the backlog again to repair it"
+            )?;
+            Ok(EXIT_FAILED)
+        }
+    }
+}
+
+/// The input of a board set: [`input_up_to`] the board's cap.
 fn input(source: Option<&str>, stdin: &mut impl Read) -> Result<Vec<u8>, String> {
-    let cap = INPUT_CAP as u64 + 1;
+    input_up_to(source, stdin, INPUT_CAP)
+}
+
+/// The input of a set whose grammar allows `limit` bytes, at most one byte
+/// over it so the grammar can refuse an oversize text by name: a file is read
+/// without opening a node that is not a regular file, standard input is read
+/// as far as the cap.
+fn input_up_to(
+    source: Option<&str>,
+    stdin: &mut impl Read,
+    limit: usize,
+) -> Result<Vec<u8>, String> {
+    let cap = limit as u64 + 1;
     let Some(path) = source else {
         let mut bytes = Vec::new();
         stdin
@@ -96,12 +142,16 @@ fn input(source: Option<&str>, stdin: &mut impl Read) -> Result<Vec<u8>, String>
         Ok(SourceRead::Absent) => Err(format!("cannot read {path}: no such file")),
         Ok(SourceRead::Invalid(why)) => Err(format!("{path} is not a regular file: {why}")),
         Ok(SourceRead::Unreadable(why)) => Err(format!("cannot read {path}: {why}")),
-        Err(store::Oversized) => Err(format!("{path} is longer than {INPUT_CAP} bytes")),
+        Err(store::Oversized) => Err(format!("{path} is longer than {limit} bytes")),
     }
 }
 
 fn refuse(why: &str) -> Rendered {
     render_set(&Err(deskstore::SetError::Admission(why.to_owned())), 0)
+}
+
+fn refuse_backlog(why: &str) -> Rendered {
+    render_backlog(&Err(deskstore::SetError::Admission(why.to_owned())), 0)
 }
 
 /// The refusal of an input the grammar rejects: `input line <n>: <reason>`, or
@@ -132,15 +182,14 @@ pub(crate) fn run(
 ) -> io::Result<u8> {
     let rendered = match parse(tail) {
         None => {
-            writeln!(
-                err,
-                "Usage: desk show\n       desk set [<file>|-]\n       desk check [--all]\nThe board replaces whole: `desk set` reads the complete board from a file or standard input."
-            )?;
+            writeln!(err, "{USAGE}")?;
             return Ok(EXIT_USAGE);
         }
         Some(Command::Show) => return show(dir, out, err),
+        Some(Command::BacklogShow) => return show_backlog(dir, out, err),
         Some(Command::Check { all }) => return deskcheck::run(dir, all, out, err),
         Some(Command::Set(source)) => set(dir, source, observe, now, stdin),
+        Some(Command::BacklogSet(source)) => set_backlog(dir, source, observe, now, stdin),
     };
     out.write_all(rendered.stdout.as_bytes())?;
     err.write_all(rendered.stderr.as_bytes())?;
@@ -172,3 +221,36 @@ fn set(
         total,
     )
 }
+
+/// `desk backlog set`: the same proof before any input is read and again under
+/// the writer lock as [`set`], then the backlog's own grammar and record. It
+/// never reads or writes the board.
+fn set_backlog(
+    dir: &Path,
+    source: Option<&str>,
+    observe: &mut impl FnMut() -> Option<Observed>,
+    now: Timestamp,
+    stdin: &mut impl Read,
+) -> Rendered {
+    let admitted = match deskstore::admit_caller(dir, observe) {
+        Ok(admitted) => admitted,
+        Err(denied) => return render_backlog(&Err(denied), 0),
+    };
+    let bytes = match input_up_to(source, stdin, backlog::INPUT_CAP) {
+        Ok(bytes) => bytes,
+        Err(why) => return refuse_backlog(&why),
+    };
+    let drafts = match backlog::parse_input(&bytes) {
+        Ok(drafts) => drafts,
+        Err(why) => return refuse_backlog(&grammar_refusal(&why)),
+    };
+    let total = drafts.len();
+    render_backlog(
+        &deskstore::publish_backlog_admitted(dir, &admitted, observe, drafts, now),
+        total,
+    )
+}
+
+/// What `desk` prints for an argv it does not know. The static `--help` of the
+/// helper link (`l6_shell/shim.rs`) says the same in fewer words.
+const USAGE: &str = "Usage: desk show\n       desk set [<file>|-]\n       desk check [--all]\n       desk backlog show\n       desk backlog set [<file>|-]\nThe board replaces whole: `desk set` reads the complete board from a file or standard input.\nThe backlog is a second list, also replaced whole by `desk backlog set`, that the board never shows. To move an item off the board, run `desk backlog set` with the item first, and run `desk set` without it only after that command exits 0.";

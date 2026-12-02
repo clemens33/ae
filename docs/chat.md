@@ -158,8 +158,13 @@ none), then each section that holds items with its heading, its items by id and
 each item's links on rows of their own, unwrapped (the chat wraps them). It
 prints `no board set` when none exists and `board unreadable: <why>` when the
 record is damaged, never a guess. It writes no event, no draft and no file, and
-works in a read-only chat too. It takes no word: `/board x` prints
-`refused: /board takes no argument` and clears the submitted line, which is not
+works in a read-only chat too. One line under the board, above the live part, shows the
+backlog when it holds items: `BACKLOG  <n> parked, oldest <date>`, the count and the UTC
+date the longest-parked item was parked, never an item's text (a backlog that cannot be
+read says `BACKLOG unreadable: <why>`). `/board backlog` lists the backlog alone, with no
+live part: that count line, then one `<id>  <date>  <text>` row per item, each link on a row
+of its own, or `no backlog set`. Any other word, `/board x` or `/board backlog x`, prints
+`refused: /board takes no argument but backlog` and clears the submitted line, which is not
 kept for a command that only reads. The chat reads the board and never writes it: the orchestrator seat sets it with
 its `desk` helper ([Orchestrator board](app.md#orchestrator-board)).
 

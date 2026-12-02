@@ -341,6 +341,7 @@ impl App {
                         .to_owned()
                 }
                 Effect::Board => "refused: /board is the tmux chat's".to_owned(),
+                Effect::BoardBacklog => "refused: /board backlog is the tmux chat's".to_owned(),
                 Effect::Paste(_) | Effect::Lane(_) | Effect::Styled(_) => continue,
             };
             self.notice(&about, line);

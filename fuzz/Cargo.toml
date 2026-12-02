@@ -540,6 +540,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "desk_backlog"
+path = "fuzz_targets/desk_backlog.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "desk_record"
 path = "fuzz_targets/desk_record.rs"
 test = false

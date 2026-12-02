@@ -106,6 +106,10 @@ mod desk_record_edges_spec;
 mod desk_record_spec;
 mod desk_status_pending_spec;
 mod desk_status_spec;
+#[allow(
+    clippy::similar_names,
+    reason = "the frozen spec binds `seat` and `set` in one test and its bytes stay as deskbl-spec froze them"
+)]
 mod deskbl_route_spec;
 mod deskbl_spec;
 mod dialogseat_live_spec;

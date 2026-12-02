@@ -855,12 +855,26 @@ Only the orchestrator seat writes it, with its `desk` helper
 ([Helpers](reference/helpers.md#board)); the chat and the Telegram bridge only
 read it. It has five sections in this order: DECIDE, COMING, RUNNING, WAITING ON OTHERS and
 LINKS, with items `D1` to `L99` of at most 160 characters and up to three links
-each, a web URL or an absolute path. The board shows in two places and never in
+each, a web URL or an absolute path. It holds at most 16 items in all and, inside
+that total, at most 12 DECIDE, 6 COMING, 6 RUNNING, 6 WAITING ON OTHERS and 4 LINKS
+items: `desk set` refuses an input over a section's limit and names the limit it hit.
+The board shows in two places and never in
 the chat lane: `/board` in the chat ([Chat](chat.md#what-it-shows)) and one
 pinned Telegram message ([Telegram bridge](reference/telegram.md#the-board-message)).
 The chat's `/board` and the Telegram message also show the live part of the
 fleet below the board: seat states, ages, reasons and open asks to you,
 computed by ae itself ([Chat](chat.md#what-it-shows)).
+
+The backlog holds what the orchestrator parks on purpose: up to 30 items of the same
+shape with ids `B1` to `B99`, in a second record of the same directory
+(`desk-backlog`), replaced whole by `desk backlog set` and read by nothing but `desk backlog show`
+and the chat's `/board` and `/board backlog`. It is a record of its own because an older core
+that meets a `B` line or a 17th item refuses the board record and then replaces it:
+the board's record keeps the grammar and the limits that core reads, so a rollback
+never erases a parked item. The core stamps each backlog item with the date its id first
+appeared (a kept id keeps its date, a returning id gets a new one), which the chat shows
+and the orchestrator never writes. The Telegram message, the web column and the
+app never show the backlog.
 
 This app draws no board column, board tab, board keys or `desk` cue: its
 header names the work of the fleet ([Orchestrator panel](#orchestrator-panel)),

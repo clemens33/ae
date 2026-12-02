@@ -1119,6 +1119,10 @@ impl Term {
                 let dir = console.dir().to_owned();
                 console.printed.board(&dir, &console.name)
             }
+            Effect::BoardBacklog => {
+                let dir = console.dir().to_owned();
+                console.printed.backlog(&dir)
+            }
             effect => effect,
         };
         Some(effects.into_iter().map(act).collect())
