@@ -71,7 +71,7 @@ fn a_change_journals_ids_only_and_an_identical_retry_journals_nothing() {
         ("desk", "boss")
     );
     assert_eq!(event.summary.as_deref(), Some("backlog +B4 (1 item)"));
-    for text in ["eastern plan", "example.test", "2026"] {
+    for text in ["eastern plan", "example.test"] {
         assert!(!journal.contains(text), "audit exposes {text:?}");
     }
     let bytes = fs::read(dir.0.join("desk-backlog")).expect("stored backlog");

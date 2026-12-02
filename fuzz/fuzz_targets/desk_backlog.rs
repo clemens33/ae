@@ -1,6 +1,8 @@
 #![no_main]
 
-use ae::desk::backlog::{Backlog, diff, drafts, encode, parse, parse_input, render_input, stamp};
+use ae::desk::backlog::{
+    Backlog, INPUT_CAP, diff, drafts, encode, parse, parse_input, render_input, stamp,
+};
 use ae::time::Timestamp;
 use libfuzzer_sys::fuzz_target;
 
@@ -20,6 +22,10 @@ fuzz_target!(|data: &[u8]| {
             "a parsed record encodes back to itself"
         );
         let shown = render_input(&drafts(&record.items));
+        assert!(
+            shown.len() <= INPUT_CAP,
+            "a readable record shows within the cap"
+        );
         assert_eq!(
             parse_input(shown.as_bytes()).expect("a readable record shows as an input"),
             drafts(&record.items),
@@ -34,6 +40,10 @@ fuzz_target!(|data: &[u8]| {
         let again = parse(&stored).expect("an encoded backlog parses");
         assert_eq!(again, record, "the encoded backlog parses back to itself");
         let shown = render_input(&drafts(&record.items));
+        assert!(
+            shown.len() <= INPUT_CAP,
+            "an accepted input shows within the cap"
+        );
         assert_eq!(
             parse_input(shown.as_bytes()).expect("a shown backlog is an input"),
             parsed,

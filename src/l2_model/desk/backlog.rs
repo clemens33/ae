@@ -17,10 +17,10 @@
 //!
 //! The one heading `BACKLOG` opens the list. An item is `ID | text` with up to
 //! three ` | link` parts, as on the board. The ID is `B` and a number 1 to 99
-//! without a leading zero, at most 30 items in at most 8192 bytes, counted as
-//! `desk backlog show` prints the items: every line, the last one included, ends
-//! in a line break, so what `show` prints always sets back. The heading
-//! alone is the empty backlog. The orchestrator owns the ids: an item that
+//! without a leading zero, at most 30 items in at most 8192 bytes as written.
+//! `desk backlog show` prints every line with a line break and leaves out the
+//! last one only when that break alone would put the text over 8192 bytes, so
+//! what `show` prints always sets back. The heading alone is the empty backlog. The orchestrator owns the ids: an item that
 //! stays keeps its id, and a different item takes an id the backlog does not
 //! hold. The origin of a moved item is a convention in its text, `(was D17)`:
 //! the core does not read it.
@@ -48,8 +48,7 @@ use crate::time::Timestamp;
 /// The most items a backlog holds. A ceiling, not a promise: a fat item meets
 /// [`INPUT_CAP`] first.
 pub const MAX_ITEMS: usize = 30;
-/// The most bytes a set may carry, and the most the items may show as: an
-/// input that is within it only before its last line break is added is refused.
+/// The most bytes a set may carry, and the most the items may show as.
 pub const INPUT_CAP: usize = 8192;
 /// The most bytes a stored backlog may hold: the input cap and room for the
 /// magic line and a stamp on each item. A stored item is at most 19 bytes
@@ -63,6 +62,9 @@ const OVER_COUNT: &str = "BACKLOG holds more than 30 items";
 const OVER_INPUT: &str = "the input is longer than 8192 bytes";
 /// What separates the parts of an input item line.
 const ITEM_SEPARATOR: &str = " | ";
+/// The separator without its closing space: a link that another follows must
+/// not end in it.
+const SEPARATOR_HEAD: &str = " |";
 
 const _: () = assert!(MAGIC.len() + 1 + MAX_ITEMS * 22 < STORED_CAP - INPUT_CAP);
 
@@ -181,18 +183,19 @@ pub fn parse_input(bytes: &[u8]) -> Result<Vec<Draft>, ParseError> {
         drafts.push(Draft { id, text, links });
     }
     drafts.sort_by_key(|draft| draft.id);
-    // The size `desk backlog show` gives them back at, not the size they came
-    // in: an input without its last line break would show one byte longer.
-    if render_input(&drafts).len() > INPUT_CAP {
-        return Err(fail(0, OVER_INPUT));
-    }
+    // No check of the shown size is needed: the spelling only drops bytes (a
+    // blank line, a trim) and adds the last line break, which [`render_input`]
+    // leaves out when it alone would pass the cap. The fuzz target holds that.
     Ok(drafts)
 }
 
 /// `drafts` in the INPUT spelling: the heading, then one
 /// `<id> | <text> | <link>` line per item, so the text parses back to the same
 /// drafts. No items print the heading alone, which is the empty backlog. The
-/// drafts stand in id order, as [`parse_input`] returns them.
+/// drafts stand in id order, as [`parse_input`] returns them. Every line ends
+/// in a line break, except that the last one is left out when it alone would
+/// put the text one byte over [`INPUT_CAP`]: what this returns is never longer
+/// than the cap an input may have.
 #[must_use]
 pub fn render_input(drafts: &[Draft]) -> String {
     let mut out = format!("{BACKLOG_HEADING}\n");
@@ -205,6 +208,9 @@ pub fn render_input(drafts: &[Draft]) -> String {
             out.push_str(link);
         }
         out.push('\n');
+    }
+    if out.len() == INPUT_CAP + 1 {
+        out.pop();
     }
     out
 }
@@ -274,6 +280,16 @@ fn parse_stored_item(line: &str) -> Result<Item, &'static str> {
     // write: shown, it would split into two links.
     if links.iter().any(|link| link.contains(ITEM_SEPARATOR)) {
         return Err("a link holds the item separator");
+    }
+    // Nor can one that another follows end in the separator's first two bytes:
+    // the join `plan | | next` splits after `plan`, leaving `| next`.
+    if links
+        .iter()
+        .rev()
+        .skip(1)
+        .any(|link| link.ends_with(SEPARATOR_HEAD))
+    {
+        return Err("a link that another follows ends with the separator's pipe");
     }
     Ok(Item {
         id,

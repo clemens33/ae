@@ -24,6 +24,9 @@ use crate::store::{self, SourceRead};
 use crate::time::Timestamp;
 
 #[cfg(test)]
+#[path = "desk/backlog_cmd_tests.rs"]
+mod backlog_cmd_tests;
+#[cfg(test)]
 #[path = "desk/cmd_tests.rs"]
 mod cmd_tests;
 

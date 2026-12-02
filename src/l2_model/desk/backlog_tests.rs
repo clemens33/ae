@@ -247,9 +247,9 @@ fn drafts_are_the_stored_items_without_the_stamp() {
 }
 
 /// 30 items of 160 characters, each with one web link, whose input spelling
-/// is exactly `shown` bytes with every line break counted, the last one too.
-/// The links carry the bytes the text cannot.
-fn drafts_showing(shown: usize) -> Vec<Draft> {
+/// with every line break counted is exactly `spelled` bytes. The links carry
+/// the bytes the text cannot.
+fn drafts_spelled(spelled: usize) -> Vec<Draft> {
     let mut items: Vec<Draft> = (1..=30)
         .map(|number| Draft {
             id: Id { number },
@@ -257,41 +257,49 @@ fn drafts_showing(shown: usize) -> Vec<Draft> {
             links: vec!["https://example.test/".to_owned()],
         })
         .collect();
-    let extra = shown - render_input(&items).len();
+    let extra = spelled - render_input(&items).len();
     for (index, draft) in items.iter_mut().enumerate() {
         let tail = extra / 30 + usize::from(index < extra % 30);
         draft.links[0].push_str(&"x".repeat(tail));
     }
-    assert_eq!(render_input(&items).len(), shown);
     items
 }
 
 #[test]
-fn the_cap_counts_the_input_as_show_prints_it() {
-    let at_cap = drafts_showing(8192);
+fn the_input_cap_is_inclusive_and_what_show_prints_always_sets_back() {
+    // 8192 bytes with their last line break: shown whole.
+    let at_cap = drafts_spelled(8192);
     let shown = render_input(&at_cap);
-    assert_eq!(shown.len(), 8192);
+    assert_eq!((shown.len(), shown.ends_with('\n')), (8192, true));
     assert_eq!(parse_input(shown.as_bytes()).expect("at the cap"), at_cap);
-    let bare = shown.trim_end_matches('\n');
-    assert_eq!(bare.len(), 8191);
+    // One byte more would be 8193 with the break, 8192 without it: the input
+    // may be 8192 bytes written without its last break, and `show` leaves that
+    // break out, so what it prints is within the cap.
+    let tight = drafts_spelled(8193);
+    let shown = render_input(&tight);
+    assert_eq!((shown.len(), shown.ends_with('\n')), (8192, false));
+    assert_eq!(
+        parse_input(shown.as_bytes()).expect("8192 bytes as written"),
+        tight
+    );
+    assert_eq!(
+        refused(format!("{shown}\n").as_bytes()),
+        (0, "the input is longer than 8192 bytes"),
+        "the same text with its break is 8193 bytes"
+    );
+    // Under the cap the break is always printed, and an input without it sets.
+    let bare = render_input(&at_cap);
+    let bare = bare.trim_end_matches('\n');
     assert_eq!(
         parse_input(bare.as_bytes()).expect("one byte under"),
         at_cap
     );
-    // One byte more is 8192 bytes before its last line break and shows as 8193:
-    // it is refused, or `desk backlog show` would print what `set` then refuses.
-    let over = render_input(&drafts_showing(8193));
-    let bare = over.trim_end_matches('\n');
-    assert_eq!(bare.len(), 8192);
-    let why = "the input is longer than 8192 bytes";
-    assert_eq!(refused(bare.as_bytes()), (0, why));
-    assert_eq!(refused(over.as_bytes()), (0, why));
 }
 
 #[test]
-fn a_stored_record_that_would_show_over_the_cap_is_damaged() {
+fn a_stored_record_that_shows_over_the_cap_is_damaged_and_one_that_just_fits_is_not() {
     let over = encode(&Backlog {
-        items: stamp(None, &drafts_showing(8193), at(STAMP)),
+        items: stamp(None, &drafts_spelled(8194), at(STAMP)),
     });
     assert!(
         over.len() <= STORED_CAP,
@@ -301,24 +309,53 @@ fn a_stored_record_that_would_show_over_the_cap_is_damaged() {
         stored_refused(&over),
         (0, "the record shows as more than 8192 input bytes")
     );
-    let fits = encode(&Backlog {
-        items: stamp(None, &drafts_showing(8192), at(STAMP)),
-    });
-    let read = parse(&fits).expect("a record that shows at the cap");
-    let shown = render_input(&drafts(&read.items));
-    assert_eq!(
-        parse_input(shown.as_bytes()).expect("what show prints sets back"),
-        drafts(&read.items)
-    );
+    for spelled in [8192, 8193] {
+        let fits = encode(&Backlog {
+            items: stamp(None, &drafts_spelled(spelled), at(STAMP)),
+        });
+        let read = parse(&fits).expect("a record that shows within the cap");
+        let shown = render_input(&drafts(&read.items));
+        assert!(
+            shown.len() <= 8192,
+            "{spelled} spelled shows as {}",
+            shown.len()
+        );
+        assert_eq!(
+            parse_input(shown.as_bytes()).expect("what show prints sets back"),
+            drafts(&read.items)
+        );
+    }
 }
 
 #[test]
-fn a_stored_path_that_holds_the_input_separator_is_damaged() {
-    let split = "ae-desk-backlog 1\nB1\t2026-11-20T08:40:12Z\ta\t/var/tmp/plan | next\n";
-    assert_eq!(
-        stored_refused(split.as_bytes()),
-        (2, "a link holds the item separator")
-    );
-    let whole = "ae-desk-backlog 1\nB1\t2026-11-20T08:40:12Z\ta\t/var/tmp/a|b\n";
-    assert!(parse(whole.as_bytes()).is_ok());
+fn a_stored_link_that_would_split_when_shown_is_damaged() {
+    let row = |links: &str| format!("ae-desk-backlog 1\nB1\t{STAMP}\ta{links}\n");
+    for (links, why) in [
+        ("\t/var/tmp/plan | next", "a link holds the item separator"),
+        (
+            "\t/var/tmp/plan |\t/var/tmp/next",
+            "a link that another follows ends with the separator's pipe",
+        ),
+        (
+            "\t/var/tmp/a |\t/var/tmp/b\t/var/tmp/c",
+            "a link that another follows ends with the separator's pipe",
+        ),
+    ] {
+        assert_eq!(stored_refused(row(links).as_bytes()), (2, why), "{links:?}");
+    }
+    // The same bytes in the last link, or a pipe without the space, show and
+    // set back whole.
+    for links in [
+        "\t/var/tmp/a|b",
+        "\t/var/tmp/a|\t/var/tmp/b",
+        "\t/var/tmp/a\t/var/tmp/b |",
+    ] {
+        let read = parse(row(links).as_bytes()).expect("a link that shows whole");
+        let shown = render_input(&drafts(&read.items));
+        assert_eq!(
+            parse_input(shown.as_bytes()).expect("what show prints sets back"),
+            drafts(&read.items),
+            "{links:?}"
+        );
+    }
 }

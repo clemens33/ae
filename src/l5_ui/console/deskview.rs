@@ -386,4 +386,79 @@ mod tests {
             "BOARD  updated 00:00:00 UTC"
         );
     }
+
+    fn at(text: &str) -> Timestamp {
+        Timestamp::parse(text).expect("a fixture stamp")
+    }
+
+    /// B4 parked on 2 November, B5 on 1 December.
+    fn parked() -> Backlog {
+        let first = backlog::parse_input(
+            b"BACKLOG\nB4 | (was D17) parked-origin | https://example.test/a\n",
+        )
+        .expect("first input");
+        let kept = Backlog {
+            items: backlog::stamp(None, &first, at("2026-11-02T01:00:00Z")),
+        };
+        let both = backlog::parse_input(
+            b"BACKLOG\nB4 | (was D17) parked-origin | https://example.test/a\nB5 | second-parked\n",
+        )
+        .expect("second input");
+        Backlog {
+            items: backlog::stamp(Some(&kept), &both, at("2026-12-01T00:00:00Z")),
+        }
+    }
+
+    #[test]
+    fn the_one_line_under_the_board_counts_and_dates_the_backlog_and_shows_no_text() {
+        let view = BacklogView::Shown(parked());
+        assert_eq!(
+            backlog_line(&view),
+            "BACKLOG  2 parked, oldest 2026-11-02\n"
+        );
+        let one = backlog::parse_input(b"BACKLOG\nB1 | a\n").expect("one");
+        let single = Backlog {
+            items: backlog::stamp(None, &one, at("2026-12-01T00:00:00Z")),
+        };
+        assert_eq!(
+            backlog_line(&BacklogView::Shown(single)),
+            "BACKLOG  1 parked, oldest 2026-12-01\n"
+        );
+    }
+
+    #[test]
+    fn the_line_is_empty_for_no_backlog_and_for_an_empty_one_and_says_so_when_damaged() {
+        assert_eq!(backlog_line(&BacklogView::Absent), "");
+        let empty = Backlog { items: Vec::new() };
+        assert_eq!(backlog_line(&BacklogView::Shown(empty)), "");
+        assert_eq!(
+            backlog_line(&BacklogView::Unreadable("line 2: broken".to_owned())),
+            "BACKLOG unreadable: line 2: broken\n"
+        );
+    }
+
+    #[test]
+    fn the_listing_has_a_row_per_item_with_its_day_and_its_links_and_no_live_part() {
+        let text = backlog_text(&BacklogView::Shown(parked()));
+        let want = [
+            "BACKLOG  2 parked, oldest 2026-11-02",
+            "B4  2026-11-02  (was D17) parked-origin",
+            "  https://example.test/a",
+            "B5  2026-12-01  second-parked",
+        ]
+        .join("\n")
+            + "\n";
+        assert_eq!(text, want);
+        assert!(!text.contains("LIVE"));
+        assert_eq!(backlog_text(&BacklogView::Absent), "no backlog set\n");
+        assert_eq!(
+            backlog_text(&BacklogView::Unreadable("broken".to_owned())),
+            "backlog unreadable: broken\n"
+        );
+        let empty = Backlog { items: Vec::new() };
+        assert_eq!(
+            backlog_text(&BacklogView::Shown(empty)),
+            "BACKLOG  0 parked\n"
+        );
+    }
 }
