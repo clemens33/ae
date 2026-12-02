@@ -5,8 +5,11 @@ Each session's watchdog appends evidence under its own
 date. The existing quota cadence controls writes: quota off or a zero cadence
 writes nothing. A recovery refresh writes too when the cadence is enabled;
 it may share a collection timestamp with the normal pass in that cycle.
-History supplies display PACE; advisories and checkpoint asks use current quota
-facts and do not read history.
+History supplies display PACE and the PACE in `ae profiles` advice. The advice
+uses PACE for forecast lines. It requires complete evidence and a pace that lasts
+to reset for every window before it can show `USE IT` or lift an 80% step near
+reset. Watchdog advisories and checkpoint asks use current quota facts and do not
+read history.
 
 The directory is 0700; date files and the nonblocking `.lock` are 0600. Broader
 existing permissions refuse access. A failure leaves quota accounting running
