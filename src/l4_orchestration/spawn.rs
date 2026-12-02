@@ -25,10 +25,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::deliver::{self, Shape};
+use crate::events::{RETIRE_REQUEST, SessionKey};
 use crate::identity::{ProvenSeat, RemovalRefusal};
 use crate::inventory::ServerId;
 use crate::launch;
 use crate::meta::{self, Meta, ServerSelector};
+use crate::request_verb::{other_ledger, same_opening};
+use crate::requests::{self, Request, Status};
 use crate::session_launch::capture;
 use crate::state::{self, EXIT_FAILED, EXIT_USAGE};
 use crate::store;
@@ -43,7 +46,8 @@ pub const SPAWN_USAGE: &str =
     "Usage: spawn <name> --using <profile[@client]> [--dir <absolute path>] [--] [prompt]";
 
 /// The `retire` usage.
-pub const RETIRE_USAGE: &str = "Usage: retire <agent-name|pane-id> [--keep-worktree] [reason]";
+pub const RETIRE_USAGE: &str =
+    "Usage: retire <agent-name|pane-id> [--keep-worktree] [--drop-owed] [reason]";
 
 /// How long to wait for a new pane's shell before pasting.
 const SHELL_SETTLE: Duration = Duration::from_millis(300);
@@ -67,10 +71,11 @@ const SPAWN_FAILED_ACTION: &str = "spawn-failed";
 /// The event action a retire records.
 const RETIRE_ACTION: &str = "retire";
 
-/// The one retire flag, recognized only as the first word after the target:
+/// Recognized only as the first word after the target:
 /// retire a worker that still owns a dirty or unmerged worktree, and record
 /// that the caller now owns its cleanup.
 const KEEP_WORKTREE_FLAG: &str = "--keep-worktree";
+const DROP_OWED_FLAG: &str = "--drop-owed";
 
 // ---- argv -----------------------------------------------------------------
 
@@ -2128,6 +2133,95 @@ struct Retired {
     slot: String,
     identity: Option<meta::RosterEntry>,
     kept_worktree: String,
+    owed: Vec<OwedReply>,
+}
+
+struct RetireOptions {
+    keep_worktree: bool,
+    drop_owed: bool,
+    reason: String,
+    now: Timestamp,
+}
+
+struct OwedReply {
+    request: Request,
+    asker_ledger: Option<(String, PathBuf)>,
+}
+
+fn retire_ledger(read: store::SourceRead) -> Result<Vec<u8>, String> {
+    match read {
+        store::SourceRead::Ready(bytes) => Ok(bytes),
+        store::SourceRead::Absent => Ok(Vec::new()),
+        store::SourceRead::Invalid(why) | store::SourceRead::Unreadable(why) => Err(why),
+    }
+}
+
+/// Read the request ledger after both older guards. The proven slot, not the
+/// display name, owns the obligation. Acceptance leaves the request pending.
+fn retire_owed_guard(
+    dir: &Path,
+    key: SessionKey<'_>,
+    slot: &str,
+    agent: &str,
+    options: &RetireOptions,
+    err: &mut impl Write,
+) -> io::Result<Option<Vec<OwedReply>>> {
+    let bytes = match retire_ledger(store::open(dir).events_source()) {
+        Ok(bytes) => bytes,
+        Err(why) => {
+            writeln!(
+                err,
+                "Error: cannot read the request ledger ({why}); nothing was retired."
+            )?;
+            return Ok(None);
+        }
+    };
+    let owed = requests::states_in(&bytes, key)
+        .into_iter()
+        .filter(|request| request.owed_by(key, slot))
+        .collect::<Vec<_>>();
+    if !options.drop_owed && !owed.is_empty() {
+        writeln!(
+            err,
+            "Error: '{agent}' owes tracked replies; nothing was retired."
+        )?;
+        for request in &owed {
+            let age = Timestamp::parse(&String::from_utf8_lossy(&request.at))
+                .map_or(0, |sent| sent.seconds_until(options.now).max(0));
+            let cell = |text| crate::event_text::sanitize_menu_text(&String::from_utf8_lossy(text));
+            writeln!(
+                err,
+                "  {} {} from {} ({age}s ago)",
+                cell(&request.id),
+                cell(&request.kind),
+                cell(&request.from)
+            )?;
+        }
+        writeln!(
+            err,
+            "Have '{agent}' reply, ask the senders to withdraw their requests, or use 'retire {agent} {DROP_OWED_FLAG} <reason>'."
+        )?;
+        return Ok(None);
+    }
+    let mut replies = Vec::new();
+    for request in owed {
+        let asker_ledger = match other_ledger(dir, &request, key.name, key.id.unwrap_or_default()) {
+            Ok(ledger) => ledger,
+            Err(why) => {
+                let id = String::from_utf8_lossy(&request.id);
+                writeln!(
+                    err,
+                    "note: cannot locate the asker ledger for {id} ({why}); its closure will be recorded here only."
+                )?;
+                None
+            }
+        };
+        replies.push(OwedReply {
+            request,
+            asker_ledger,
+        });
+    }
+    Ok(Some(replies))
 }
 
 /// The worktree guard between the proof and the first mutation: a seat that
@@ -2156,18 +2250,10 @@ fn retire_worktree_guard(
     } else {
         String::new()
     };
-    if !kept.is_empty() {
-        writeln!(
-            err,
-            "note: '{}' retired with {KEEP_WORKTREE_FLAG}; the caller now owns the cleanup of {}.",
-            crate::event_text::sanitize_menu_text(agent),
-            crate::event_text::sanitize_menu_text(&kept)
-        )?;
-    }
     Ok(Some(kept))
 }
 
-/// Prove the seat, check its worktrees, take its pane, and drop the slot the
+/// Prove the seat, check its worktrees and owed replies, take its pane, and drop the slot the
 /// PROOF named: the retire ladder between the target's resolution and the
 /// record. `Ok(None)` means a refusal was written and the caller exits 1. The
 /// event's identity comes from the proven slot, so a name that resolves
@@ -2177,7 +2263,7 @@ fn retire_proven_seat(
     facts: &Facts,
     resolved: &str,
     agent: &str,
-    keep_worktree: bool,
+    options: &RetireOptions,
     err: &mut impl Write,
 ) -> io::Result<Option<Retired>> {
     let proven = match crate::identity::prove_removable(dir, agent) {
@@ -2194,11 +2280,31 @@ fn retire_proven_seat(
             .find(|entry| entry.slot == proven.slot)
             .cloned()
     });
-    let Some(kept_worktree) =
-        retire_worktree_guard(meta.as_ref(), &proven.slot, agent, keep_worktree, err)?
+    let Some(kept_worktree) = retire_worktree_guard(
+        meta.as_ref(),
+        &proven.slot,
+        agent,
+        options.keep_worktree,
+        err,
+    )?
     else {
         return Ok(None);
     };
+    let id = meta::session_id_in(dir);
+    let key = SessionKey::new(&facts.session, &id);
+    let Some(owed) = retire_owed_guard(dir, key, &proven.slot, agent, options, err)? else {
+        return Ok(None);
+    };
+    if !kept_worktree.is_empty() {
+        writeln!(
+            err,
+            "note: '{}' retired with {KEEP_WORKTREE_FLAG}; the caller now owns the cleanup of {}.",
+            crate::event_text::sanitize_menu_text(agent),
+            crate::event_text::sanitize_menu_text(&kept_worktree)
+        )?;
+    }
+    // A delivery can publish its opening after the snapshot. The ordinary
+    // retire record still closes a late opening already in this ledger.
     if !resolved.is_empty() && kill_retire_pane(facts, resolved, agent, err)? {
         return Ok(None);
     }
@@ -2208,6 +2314,7 @@ fn retire_proven_seat(
             slot,
             identity: retired_identity,
             kept_worktree,
+            owed,
         })),
         Err(crate::identity::RemovalRefusal::Moved { now, proven }) => {
             writeln!(
@@ -2257,6 +2364,133 @@ fn retire_line(fields: &EventFields<'_>, reason: &str, kept_worktree: &str) -> S
     )
 }
 
+/// A drop follows a successful removal. Re-read under the journal lock so a
+/// concurrent reply or withdrawal keeps its own outcome. The ordinary retire
+/// goes in the same append, after the individual closures.
+fn record_owed_retirement(
+    dir: &Path,
+    key: SessionKey<'_>,
+    owed: Vec<OwedReply>,
+    fields: &EventFields<'_>,
+    reason: &str,
+    retire: &str,
+) -> Result<(), String> {
+    let mut copies = Vec::new();
+    let result = store::open(dir)
+        .append_event_decided(|read| {
+            let current = requests::states_in(&retire_ledger(read)?, key);
+            let mut records = String::new();
+            for OwedReply {
+                request,
+                asker_ledger,
+            } in owed
+            {
+                if !current
+                    .iter()
+                    .any(|row| row.status == Status::Pending && same_opening(row, &request))
+                {
+                    continue;
+                }
+                let id = String::from_utf8_lossy(&request.id);
+                let line = tracked::event_line(&EventFields {
+                    action: RETIRE_REQUEST,
+                    reference: &id,
+                    target_session: key.name,
+                    target_session_id: key.id.unwrap_or_default(),
+                    summary: reason,
+                    ..*fields
+                });
+                records.push_str(&line);
+                if let Some((name, path)) = asker_ledger {
+                    copies.push((name, path, request, line));
+                }
+            }
+            records.push_str(retire);
+            Ok::<_, String>(records)
+        })
+        .map_err(|why| why.to_string())
+        .and_then(|chosen| chosen);
+    if let Err(why) = result {
+        return Err(format!(
+            "the local retire record and request closures could not be recorded ({why})"
+        ));
+    }
+
+    let mut failed = Vec::new();
+    for (name, path, request, line) in copies {
+        let id = meta::session_id_in(&path);
+        let asker_key = SessionKey::new(&name, &id);
+        let result = store::open(&path).append_event_decided(|read| {
+            let bytes = retire_ledger(read).map_err(Some)?;
+            let rows = requests::states_in(&bytes, asker_key);
+            let current = rows.iter().find(|row| row.id == request.id);
+            match current {
+                Some(row) if !same_opening(row, &request) => {
+                    Err(Some("the opening changed".to_owned()))
+                }
+                Some(row) if row.status == Status::Pending => Ok(line),
+                _ => Err(None),
+            }
+        });
+        let why = match result {
+            Ok(Ok(()) | Err(None)) => continue,
+            Ok(Err(Some(why))) => why,
+            Err(why) => why.to_string(),
+        };
+        failed.push(format!(
+            "{} could not be copied into {name} ({why})",
+            String::from_utf8_lossy(&request.id)
+        ));
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(failed.join("\n"))
+    }
+}
+
+fn retire_options<'a>(
+    tail: &'a [String],
+    now: Timestamp,
+    err: &mut impl Write,
+) -> io::Result<Option<(&'a String, RetireOptions)>> {
+    let Some((target, rest)) = tail.split_first() else {
+        writeln!(err, "{RETIRE_USAGE}")?;
+        writeln!(err, "  Examples: retire researcher")?;
+        writeln!(err, "           retire %5")?;
+        writeln!(err, "           retire researcher 'review done'")?;
+        writeln!(
+            err,
+            "           retire researcher {KEEP_WORKTREE_FLAG} 'lead merges its worktree'"
+        )?;
+        return Ok(None);
+    };
+    // Keep the first-word rule for --keep-worktree. --drop-owed may follow
+    // it; once the reason begins, all later words are text.
+    let (keep_worktree, rest) = match rest.split_first() {
+        Some((first, words)) if first == KEEP_WORKTREE_FLAG => (true, words),
+        _ => (false, rest),
+    };
+    let (drop_owed, reason_words) = match rest.split_first() {
+        Some((first, words)) if first == DROP_OWED_FLAG => (true, words),
+        _ => (false, rest),
+    };
+    let options = RetireOptions {
+        keep_worktree,
+        drop_owed,
+        reason: retire_reason(reason_words),
+        now,
+    };
+    if options.drop_owed && options.reason.is_empty() {
+        writeln!(
+            err,
+            "Error: {DROP_OWED_FLAG} requires a nonblank reason.\n{RETIRE_USAGE}"
+        )?;
+        return Ok(None);
+    }
+    Ok(Some((target, options)))
+}
+
 /// `_retire <meta-dir> <name|%pane>`.
 ///
 /// # Errors
@@ -2270,24 +2504,9 @@ pub fn run_retire(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<u8> {
-    let Some((target, rest)) = tail.split_first() else {
-        writeln!(err, "{RETIRE_USAGE}")?;
-        writeln!(err, "  Examples: retire researcher")?;
-        writeln!(err, "           retire %5")?;
-        writeln!(err, "           retire researcher 'review done'")?;
-        writeln!(
-            err,
-            "           retire researcher {KEEP_WORKTREE_FLAG} 'lead merges its worktree'"
-        )?;
+    let Some((target, options)) = retire_options(tail, now, err)? else {
         return Ok(EXIT_USAGE);
     };
-    // The flag counts only as the FIRST word after the target: later it is
-    // reason text, so a reason can never turn into an override.
-    let (keep_worktree, reason_words) = match rest.split_first() {
-        Some((first, words)) if first == KEEP_WORKTREE_FLAG => (true, words),
-        _ => (false, rest),
-    };
-    let reason = retire_reason(reason_words);
     let facts = match facts(dir) {
         Ok(facts) => facts,
         Err(why) => {
@@ -2327,7 +2546,8 @@ pub fn run_retire(
         slot,
         identity: retired_identity,
         kept_worktree,
-    }) = retire_proven_seat(dir, &facts, &resolved, &agent, keep_worktree, err)?
+        owed,
+    }) = retire_proven_seat(dir, &facts, &resolved, &agent, &options, err)?
     else {
         return Ok(EXIT_FAILED);
     };
@@ -2370,7 +2590,21 @@ pub fn run_retire(
         &summary,
         "",
     );
-    let _ = store::open(dir).append_event(&retire_line(&fields, &reason, &kept_worktree));
+    let retire = retire_line(&fields, &options.reason, &kept_worktree);
+    if owed.is_empty() {
+        let _ = store::open(dir).append_event(&retire);
+    } else {
+        let id = meta::session_id_in(dir);
+        let key = SessionKey::new(&facts.session, &id);
+        if let Err(why) = record_owed_retirement(dir, key, owed, &fields, &options.reason, &retire)
+        {
+            writeln!(
+                err,
+                "Error: '{agent}' was retired, but its request closures could not all be recorded:\n{why}"
+            )?;
+            return Ok(EXIT_FAILED);
+        }
+    }
     Ok(0)
 }
 

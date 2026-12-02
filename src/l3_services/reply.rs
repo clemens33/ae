@@ -807,6 +807,7 @@ mod tests {
             accepted: None,
             withdrawal: None,
             relay: crate::requests::RelayFacts::default(),
+            ledger_valid: true,
         }
     }
 

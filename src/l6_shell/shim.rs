@@ -181,7 +181,7 @@ pub const HELPERS: [Helper; 28] = [
     },
     Helper {
         name: "retire",
-        usage: "Usage: retire <agent-name|pane-id> [--keep-worktree] [reason]\nRemove a spawned agent. The optional reason is journaled on the retire record.\nA worker that still owns a dirty or unmerged git worktree is refused; --keep-worktree,\nonly as the first word after the target, retires it anyway and journals the refusing\nworktrees as yours to clean up.\n",
+        usage: "Usage: retire <agent-name|pane-id> [--keep-worktree] [--drop-owed] [reason]\nRemove a spawned agent. The optional reason is journaled on the retire record.\nA worker that still owns a dirty or unmerged git worktree is refused; --keep-worktree,\nonly as the first word after the target, retires it anyway and journals the refusing\nworktrees as yours to clean up.\nOpen tracked asks and reviews block retirement. Use --drop-owed before the reason,\nafter --keep-worktree if present, to close each owed request with a nonblank reason.\n",
         entry: crate::cli::RETIRE,
         prefix: &[],
     },

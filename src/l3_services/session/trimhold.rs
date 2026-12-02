@@ -20,11 +20,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::chatasks::{admission, open_asks};
-use super::{ACCEPT, CANCEL, closes, retired, retired_asker, withdrawn};
+use super::{ACCEPT, CANCEL};
 use crate::event_text::extract;
-use crate::events::{Event, SessionKey};
+use crate::events::{Event, RETIRE_REQUEST, SessionKey};
 use crate::relay::{ATTEMPT, RESULT};
 use crate::requests::Status;
+use crate::requests::ledger::{closes, dropped_by_retire, retired, retired_asker, withdrawn};
 use crate::{reply, tracked};
 
 /// What one trim holds back.
@@ -264,7 +265,9 @@ impl<'a> Journal<'a> {
             };
             match event.action.as_str() {
                 "ask" | "review" => threads.entry(id).or_default().openings.push(at),
-                reply::ACTION | CANCEL | ACCEPT => threads.entry(id).or_default().rest.push(at),
+                reply::ACTION | CANCEL | ACCEPT | RETIRE_REQUEST => {
+                    threads.entry(id).or_default().rest.push(at);
+                }
                 _ => {}
             }
         }
@@ -304,7 +307,7 @@ impl<'a> Journal<'a> {
     }
 
     /// The records that the readers of `id` judge it by, in the thread its
-    /// `newest` opening began: that opening; the first reply or cancel, else
+    /// `newest` opening began: that opening; the first terminal, else
     /// the first accept; the first reply; the first that the request sensor
     /// admits as its answer or its withdrawal; and the first the chat admits as
     /// its answer.
@@ -325,6 +328,7 @@ impl<'a> Journal<'a> {
             first(&|event| event.action == reply::ACTION),
             first(&|event| event.action == reply::ACTION && closes(opening, event, id)),
             first(&|event| event.action == CANCEL && withdrawn(opening, event, id)),
+            first(&|event| event.action == RETIRE_REQUEST && dropped_by_retire(opening, event)),
             first(&|event| {
                 console
                     && event.action == reply::ACTION

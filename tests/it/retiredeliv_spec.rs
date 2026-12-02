@@ -254,12 +254,203 @@ fn a_retire_after_a_rename_still_refuses_the_reply() {
 }
 
 #[test]
+fn retire_refuses_owed_reviews_and_records_each_reasoned_drop() {
+    let rig = Rig::new("rdowed");
+    let [lead, ..] = rig.create("s", A);
+    let worker = seat(&rig, "s", "worker", "tok-owed");
+    let review = rig.helper("s", "review", &["worker", "review this"], Some(&lead));
+    assert_eq!(review.0, Some(0), "review setup: {review:?}");
+    let review = review.1.trim();
+    assert!(review.starts_with("review-"), "{review}");
+    let ask = ask(&rig, "s", &lead, "worker");
+    let accepted = rig.helper("s", "accept", &[review, "I will review it"], Some(&worker));
+    assert_eq!(accepted.0, Some(0), "accept setup: {accepted:?}");
+    std::thread::sleep(Duration::from_secs(1));
+
+    let dir = rig.dir("s");
+    let journal = dir.join("events.jsonl");
+    let before = fs::read(&journal).expect("session ledger");
+    let meta = fs::read(dir.join("meta")).expect("session meta");
+    let refused = rig.helper("s", "retire", &["worker"], Some(&lead));
+    assert_eq!(
+        refused.0,
+        Some(1),
+        "owed replies must block retire: {refused:?}"
+    );
+    for (id, kind) in [(review, "review"), (&ask, "ask")] {
+        let label = format!("  {id} {kind} from lead (");
+        let age = refused.2.lines().find_map(|line| {
+            line.strip_prefix(&label)?
+                .strip_suffix("s ago)")?
+                .parse::<u64>()
+                .ok()
+        });
+        assert!(
+            age.is_some_and(|seconds| seconds > 0),
+            "retire must list the request, kind, asker and age: {refused:?}"
+        );
+    }
+    let blank = rig.helper("s", "retire", &["worker", "--drop-owed", "  "], Some(&lead));
+    assert_eq!(blank.0, Some(2), "drop must require a reason: {blank:?}");
+    let literal = rig.helper(
+        "s",
+        "retire",
+        &["worker", "cleanup", "--drop-owed"],
+        Some(&lead),
+    );
+    assert_eq!(
+        literal.0,
+        Some(1),
+        "a flag in the reason is literal: {literal:?}"
+    );
+    assert_eq!(fs::read(&journal).expect("session ledger"), before);
+    assert_eq!(fs::read(dir.join("meta")).expect("session meta"), meta);
+    composer(&rig, &worker);
+
+    let reason = "Reviewer assignment superseded";
+    let retired = rig.helper(
+        "s",
+        "retire",
+        &[&worker, "--keep-worktree", "--drop-owed", reason],
+        Some(&lead),
+    );
+    assert_eq!(
+        retired.0,
+        Some(0),
+        "explicit drop must allow retire: {retired:?}"
+    );
+    let panes = rig.tmux(&["list-panes", "-s", "-t", "s", "-F", "#{pane_id}"]);
+    assert!(!panes.lines().any(|pane| pane == worker), "{panes}");
+    let listed = rig.helper("s", "requests", &["mine"], Some(&lead));
+    assert_eq!(listed.0, Some(0), "requests mine: {listed:?}");
+    let journal = fs::read_to_string(&journal).expect("session ledger");
+    for id in [review, &ask] {
+        assert_eq!(
+            journal
+                .lines()
+                .filter(|line| line.contains(id) && line.contains(reason))
+                .count(),
+            1,
+            "one closure record for {id}: {journal}"
+        );
+        assert!(
+            listed
+                .1
+                .lines()
+                .any(|line| line.contains(id) && line.contains("retired") && line.contains(reason)),
+            "the asker sees why {id} closed: {listed:?}"
+        );
+    }
+}
+
+#[test]
+fn replied_and_withdrawn_requests_allow_ordinary_retirement() {
+    let rig = Rig::new("rdclosed");
+    let [lead, ..] = rig.create("s", A);
+    let worker = seat(&rig, "s", "worker", "tok-closed");
+    let answered = ask(&rig, "s", &lead, "worker");
+    let result = rig.helper("s", "reply", &[&answered, "answer"], Some(&worker));
+    assert_eq!(result.0, Some(0), "reply setup: {result:?}");
+    let withdrawn = ask(&rig, "s", &lead, "worker");
+    let result = rig.helper(
+        "s",
+        "withdraw",
+        &[&withdrawn, "answered elsewhere"],
+        Some(&lead),
+    );
+    assert_eq!(result.0, Some(0), "withdraw setup: {result:?}");
+
+    retire(&rig, "s", &lead, "worker");
+    let view = rig.helper("s", "requests", &["mine"], Some(&lead));
+    for (id, state) in [(&answered, "replied "), (&withdrawn, "cancelled ")] {
+        assert!(
+            view.1
+                .lines()
+                .any(|line| line.starts_with(state) && line.contains(id)),
+            "{view:?}"
+        );
+    }
+}
+
+#[test]
+fn a_cross_session_drop_keeps_the_reason_after_the_asker_renames() {
+    let rig = Rig::new("rdowedcross");
+    let [lead, ..] = rig.create("req", A);
+    let [retirer, ..] = rig.create("resp", B);
+    seat(&rig, "resp", "worker", "tok-mirror");
+    let id = ask(&rig, "req", &lead, "@resp:worker");
+    let rename = rig.run(&["rename", "req", "renamed"], None);
+    assert_eq!(rename.0, Some(0), "rename setup: {rename:?}");
+    let refused = rig.helper("resp", "retire", &["worker"], Some(&retirer));
+    assert_eq!(refused.0, Some(1), "cross-session ask blocks: {refused:?}");
+    assert!(refused.2.contains(&id), "{refused:?}");
+
+    let reason = "Own the follow-up in the requester session";
+    let result = rig.helper(
+        "resp",
+        "retire",
+        &["worker", "--drop-owed", reason],
+        Some(&retirer),
+    );
+    assert_eq!(result.0, Some(0), "cross-session drop: {result:?}");
+    for session in ["resp", "renamed"] {
+        let ledger = ae::session::SessionRead::open(&rig.dir(session)).expect("session ledger");
+        assert!(ledger.pending.is_empty(), "{session} still owes {id}");
+        let listed = rig.helper(session, "requests", &["all"], None);
+        assert!(
+            listed.1.lines().any(|line| line.contains(&id)
+                && line.contains("retired")
+                && line.contains(reason)),
+            "{session} must show who closed the request and why: {listed:?}"
+        );
+    }
+}
+
+#[test]
+fn drop_records_the_local_closure_when_the_asker_session_is_ambiguous() {
+    let rig = Rig::new("rdambiguous");
+    let [lead, ..] = rig.create("req", A);
+    let [retirer, ..] = rig.create("resp", B);
+    seat(&rig, "resp", "worker", "tok-drop");
+    let id = ask(&rig, "req", &lead, "@resp:worker");
+    rig.create("duplicate", A);
+    let ask_log = rig.dir("req").join("events.jsonl");
+    let before = fs::read(&ask_log).expect("asker's ledger");
+    let reason = "Retirer owns the local close";
+    let result = rig.helper(
+        "resp",
+        "retire",
+        &["worker", "--drop-owed", reason],
+        Some(&retirer),
+    );
+    assert_eq!(result.0, Some(0), "the override still retires: {result:?}");
+    assert!(
+        result.2.contains(&id) && result.2.contains("recorded here only"),
+        "{result:?}"
+    );
+    assert_eq!(fs::read(&ask_log).expect("asker's ledger"), before);
+    let view = rig.helper("resp", "requests", &["all"], None);
+    assert!(
+        view.1.lines().any(|line| line.starts_with("retired ")
+            && line.contains(&id)
+            && line.contains(reason)),
+        "{view:?}"
+    );
+}
+
+#[test]
 fn a_successor_at_a_retired_targets_slot_cannot_answer_its_predecessors_request() {
     let rig = Rig::new("rdtarget");
     let panes = rig.create("s", A);
     seat(&rig, "s", "old-worker", "tok-old");
     let id = ask(&rig, "s", &panes[0], "old-worker");
-    retire(&rig, "s", &panes[0], "old-worker");
+    let retired = rig.helper(
+        "s",
+        "retire",
+        &["old-worker", "--drop-owed", "fixture retires target"],
+        Some(&panes[0]),
+    );
+    assert_eq!(retired.0, Some(0), "retire setup: {retired:?}");
     let new = seat(&rig, "s", "new-worker", "tok-new");
     let before = screen(&rig, &panes[0]);
     let reply = rig.helper("s", "reply", &[&id, "answer"], Some(&new));

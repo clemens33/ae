@@ -195,7 +195,7 @@ fn find(container: &[u8], key: SessionKey<'_>, id: &str) -> Option<Request> {
 /// Whether two rows are the SAME opening: what it is, when, and both ends by
 /// display and routing key — the bytes a cross-session ask writes into both
 /// ledgers alike. A newer opening that reuses the id is another request.
-fn same_opening(left: &Request, right: &Request) -> bool {
+pub(crate) fn same_opening(left: &Request, right: &Request) -> bool {
     left.id == right.id
         && left.kind == right.kind
         && left.at == right.at

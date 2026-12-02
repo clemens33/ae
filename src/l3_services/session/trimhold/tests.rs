@@ -230,6 +230,31 @@ fn nothing_held_says_nothing() {
 }
 
 #[test]
+fn a_reasoned_retire_in_the_window_keeps_its_opening_by_request_id() {
+    let old = [seat_ask("a", "spawned.0")];
+    let drop = |slot| {
+        record(
+            "lead",
+            "retire-request",
+            "worker",
+            "a",
+            &format!(
+                r#","target_slot":"{slot}","target_session":"{S}","target_session_id":"{SID}","summary":"cleanup""#
+            ),
+        )
+    };
+    for (slot, expected) in [
+        ("spawned.0", Status::Retired),
+        ("spawned.1", Status::Pending),
+    ] {
+        let newer = [drop(slot)];
+        let keep = marks(&old, &newer);
+        assert_eq!(keep, [true]);
+        assert_eq!(status(&old, &newer, &keep, "a"), Some(expected));
+    }
+}
+
+#[test]
 fn a_retire_stays_only_where_a_reader_still_needs_it() {
     let old = [
         seat_ask("a", "w.0"),

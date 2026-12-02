@@ -223,7 +223,8 @@ Conventions:
 - Result contract (worker replies with): Outcome / Changed / Verified (command
   + result) / Risks / Need-from-spawner. No raw logs unless asked.
 - Lifecycle: worker declares `state working` on start, `state done` when
-  finished, then WAITS. The spawner reviews the output/diff, then
+  finished, then WAITS. The spawner reviews the output/diff and resolves any
+  open tracked asks or reviews owed by the worker, then
   `retire <name>` — workers never self-retire (the pane must survive until
   reviewed). THE LOOP CLOSES ONLY AT RETIRE, and the spawner owns it: retire
   promptly after review, never park a finished worker "just in case", and
@@ -236,10 +237,11 @@ Conventions:
 
 Remove a spawned agent from the workspace:
 ```bash
-{{DIR}}/retire <agent_name|pane_id> [reason]
+{{DIR}}/retire <agent_name|pane_id> [--keep-worktree] [--drop-owed] [reason]
 ```
 
 Kills the pane, removes meta entry, and updates the manifest. Only works on spawned agents. The optional reason is journaled on the retire record.
+An open ask or review blocks retirement, even after `accept`. Have the worker reply or the asker withdraw. Use `--drop-owed <reason>` to close each open request and record the reason.
 
 ## Cross-session
 

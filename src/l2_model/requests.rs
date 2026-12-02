@@ -29,7 +29,7 @@
 //! who may answer a request is who may accept it — and the FIRST valid one
 //! after the newest opening counts, in append order.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
 use crate::event_text::{
@@ -38,6 +38,8 @@ use crate::event_text::{
 use crate::events::{Event, Identity, RoutingMember, SessionKey};
 use crate::json::{self, Value};
 use crate::tmux::ObservedViewer;
+
+pub(crate) mod ledger;
 
 /// `requests [mine|inbox|all]` — signature, defaulting to `mine`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -233,6 +235,8 @@ pub struct Request {
     /// The opening's relay keys, read only from a line that parsed as a ledger
     /// event; empty otherwise.
     pub(crate) relay: RelayFacts,
+    /// Opaque compatibility rows are displayed but cannot authorize a closure.
+    pub(crate) ledger_valid: bool,
 }
 
 /// The relay keys of an opening, as written.
@@ -325,7 +329,7 @@ impl Request {
             .iter()
             .filter(|event| event.action == "retire")
         {
-            if crate::session::retired(opening, retire, session) {
+            if ledger::retired(opening, retire, session) {
                 let target_retired = retire.target_slot.value().is_some_and(|slot| {
                     opening
                         .target_identity()
@@ -333,7 +337,7 @@ impl Request {
                 });
                 return Lifetime::Retired(if target_retired { "target" } else { "asker" });
             }
-            if crate::session::retired_asker(opening, retire, session) {
+            if ledger::retired_asker(opening, retire, session) {
                 return Lifetime::Retired("asker");
             }
         }
@@ -376,6 +380,11 @@ impl Request {
     #[must_use]
     pub(crate) fn sent_to(&self, session: SessionKey<'_>, slot: &str) -> bool {
         self.askee_identity().matches(session.seat(slot))
+    }
+
+    /// Whether this row is an open, routed obligation of the proven seat.
+    pub(crate) fn owed_by(&self, session: SessionKey<'_>, slot: &str) -> bool {
+        self.ledger_valid && self.status == Status::Pending && self.sent_to(session, slot)
     }
 
     /// Whether this row was sent BY the seat at `slot` of `session`.
@@ -641,15 +650,41 @@ fn first_acceptance(
     })
 }
 
+/// A closing record belongs only to the opening it actually closed.
+#[must_use]
+fn latest_endings<'a>(
+    ledger: &'a [Event],
+    session: SessionKey<'_>,
+) -> HashMap<&'a [u8], &'a Event> {
+    let latest = ledger
+        .iter()
+        .filter(|event| matches!(event.action.as_str(), "ask" | "review"))
+        .filter_map(|event| Some((event.reference.as_deref()?, event)))
+        .collect::<HashMap<_, _>>();
+    ledger::request_closures(ledger, session)
+        .into_iter()
+        .filter_map(|(at, request)| {
+            let id = request.reference.as_deref()?;
+            std::ptr::eq(request, *latest.get(id)?).then_some((id.as_bytes(), &ledger[at]))
+        })
+        .collect()
+}
+
+fn retired_summary(opening: &Opening, end: &Event) -> Vec<u8> {
+    end.summary
+        .as_deref()
+        .filter(|_| end.action == crate::events::RETIRE_REQUEST)
+        .map_or_else(
+            || opening.summary.clone(),
+            |text| fold_newlines(text.as_bytes().to_vec()),
+        )
+}
+
 /// THE request sensor for a known session.
 #[must_use]
 pub(crate) fn states_in(container: &[u8], session: SessionKey<'_>) -> Vec<Request> {
     let ledger = ledger_events(container);
-    let open = crate::session::open_requests(&ledger, session)
-        .into_iter()
-        .filter_map(|event| event.reference.as_ref())
-        .map(|reference| reference.as_bytes().to_vec())
-        .collect::<HashSet<_>>();
+    let ended = latest_endings(&ledger, session);
     let stream = reversed(container);
     // Every retained record carries its SCAN ORDINAL — its position in the
     // container, i.e. LEDGER ORDER, which is APPEND ORDER and NEVER `ts`
@@ -725,10 +760,12 @@ pub(crate) fn states_in(container: &[u8], session: SessionKey<'_>) -> Vec<Reques
             let (status, summary) = match (cancel, reply) {
                 (Some((_, closing)), _) => (Status::Cancelled, closing.summary.clone()),
                 (None, Some((_, closing))) => (Status::Replied, closing.summary.clone()),
-                (None, None) if opening.ledger_valid && !open.contains(&reference) => {
-                    (Status::Retired, opening.summary.clone())
-                }
-                (None, None) => (Status::Pending, opening.summary.clone()),
+                (None, None) => match ended.get(reference.as_slice()) {
+                    Some(end) if opening.ledger_valid => {
+                        (Status::Retired, retired_summary(&opening, end))
+                    }
+                    _ => (Status::Pending, opening.summary.clone()),
+                },
             };
             let withdrawal = cancel
                 .filter(|_| status == Status::Cancelled)
@@ -756,6 +793,7 @@ pub(crate) fn states_in(container: &[u8], session: SessionKey<'_>) -> Vec<Reques
                 summary,
                 accepted,
                 withdrawal,
+                ledger_valid: opening.ledger_valid,
             })
         })
         .collect()

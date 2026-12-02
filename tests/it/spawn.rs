@@ -2288,7 +2288,9 @@ fn a_retire_takes_an_optional_reason_and_journals_it() {
     let (code, _, stderr) = rig.run(ae::cli::RETIRE, &[]);
     assert_eq!(code, Some(2), "{stderr}");
     assert!(
-        stderr.contains("Usage: retire <agent-name|pane-id> [--keep-worktree] [reason]"),
+        stderr.contains(
+            "Usage: retire <agent-name|pane-id> [--keep-worktree] [--drop-owed] [reason]"
+        ),
         "{stderr}"
     );
 }
@@ -2339,7 +2341,7 @@ fn a_wait_on_an_unknown_seat_warns_on_stderr_and_still_records() {
 
 /// The RETIRE half of the retire rule, against the writer that really records
 /// one: the seat is spawned and retired for real, and the record it leaves is
-/// what closes the request.
+/// what closes the request a retiring asker sent.
 ///
 /// Driving `_retire` rather than composing its line is the whole point. The
 /// rule reads the slot off that record, and a fixture that wrote the record
@@ -2347,7 +2349,7 @@ fn a_wait_on_an_unknown_seat_warns_on_stderr_and_still_records() {
 /// `src/l4_orchestration/spawn.rs` and the request below stays open forever, which is the bug
 /// this rule exists to end.
 #[test]
-fn a_real_retire_closes_the_request_that_seat_was_sent() {
+fn a_real_retire_closes_the_request_that_seat_sent() {
     let present = tmux_present(&super::cli::OwnedScratch::root("sp", "probe-zomb"));
     if !present {
         return;
@@ -2356,13 +2358,13 @@ fn a_real_retire_closes_the_request_that_seat_was_sent() {
     let (code, _, stderr) = rig.run(ae::cli::SPAWN, &["hand", "--using", "fake", "--", "hi"]);
     assert_eq!(code, Some(0), "{stderr}");
 
-    // A request to that seat, in the shape the tracked writer records one —
+    // A request from that seat, in the shape the tracked writer records one —
     // whose own shape is pinned where IT can be run, in `cli.rs`.
     let asked = format!(
         concat!(
-            r#"{{"ts":"2026-08-27T07:11:12Z","actor":"lead","action":"ask","target":"hand","#,
-            r#""ref":"ae-1","actor_slot":"main","actor_session":"{session}","#,
-            r#""target_slot":"spawned.0","target_session":"{session}","summary":"still there"}}"#,
+            r#"{{"ts":"2026-08-27T07:11:12Z","actor":"hand","action":"ask","target":"lead","#,
+            r#""ref":"ae-1","actor_slot":"spawned.0","actor_session":"{session}","#,
+            r#""target_slot":"main","target_session":"{session}","summary":"still there"}}"#,
         ),
         session = rig.session,
     );

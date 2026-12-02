@@ -311,6 +311,9 @@ pub struct SessionKey<'a> {
     pub id: Option<&'a str>,
 }
 
+/// A reasoned closure of one request by retirement of its target seat.
+pub(crate) const RETIRE_REQUEST: &str = "retire-request";
+
 impl<'a> SessionKey<'a> {
     /// A key that knows only the name: every id-pinned record is judged by
     /// the name it spelled.
@@ -589,7 +592,9 @@ impl Event {
             return RefMeaning::Undefined;
         };
         match self.action.as_str() {
-            "ask" | "review" | "reply" | "cancel" | "accept" => RefMeaning::RequestId(value),
+            "ask" | "review" | "reply" | "cancel" | "accept" | RETIRE_REQUEST => {
+                RefMeaning::RequestId(value)
+            }
             "memo" => RefMeaning::MemoTopic(value),
             "recover" => RefMeaning::CapturedSessionId(value),
             "done-challenge" | "wait-challenge" | "wait-held" => RefMeaning::LaunchId(value),
