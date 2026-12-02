@@ -27,6 +27,8 @@ mod desk_chat_fifo_spec;
 mod desk_chat_ordinary_spec;
 #[path = "desk_chat_spec.rs"]
 mod desk_chat_spec;
+#[path = "deskbl_chat_spec.rs"]
+mod deskbl_chat_spec;
 
 const UUID: &str = "0199c0de-aaaa-4890-abcd-ef0123456789";
 const PROMPT: &str = "to lead> ";

@@ -106,6 +106,8 @@ mod desk_record_edges_spec;
 mod desk_record_spec;
 mod desk_status_pending_spec;
 mod desk_status_spec;
+mod deskbl_route_spec;
+mod deskbl_spec;
 mod dialogseat_live_spec;
 mod dialogseat_spec;
 mod doctor;

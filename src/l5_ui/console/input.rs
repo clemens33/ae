@@ -1424,6 +1424,9 @@ pub struct View {
 
 /// What `/board` answers when an operand follows it.
 const BOARD_OPERAND: &str = "refused: /board takes no argument";
+#[cfg(test)]
+#[path = "deskbl_cmd_spec.rs"]
+mod deskbl_cmd_spec;
 
 /// What one entered line asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]

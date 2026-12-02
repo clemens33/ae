@@ -41,6 +41,9 @@ mod render_tests;
 #[cfg(test)]
 #[path = "desk/update_tests.rs"]
 mod update_tests;
+#[cfg(test)]
+#[path = "desk/deskbl_store_pin_spec.rs"]
+mod deskbl_store_pin_spec;
 
 /// Why the record could not be shown.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -2964,6 +2964,9 @@ mod banked_grammar_spec;
 #[path = "config/desk_template_spec.rs"]
 mod desk_template_spec;
 #[cfg(test)]
+#[path = "config/deskbl_prompt_spec.rs"]
+mod deskbl_prompt_spec;
+#[cfg(test)]
 #[path = "config/overlay_spec.rs"]
 mod overlay_spec;
 
