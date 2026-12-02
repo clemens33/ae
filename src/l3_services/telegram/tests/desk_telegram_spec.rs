@@ -363,19 +363,24 @@ fn telegram_budget_omits_whole_lower_priority_items_and_keeps_valid_html() {
     use super::super::desk::render;
     use std::fmt::Write as _;
 
-    let mut input =
-        String::from("DECIDE\nD7 | Decide first | https://example.test/decision\nLINKS\n");
+    // `desk set` stops at 4 LINKS items, but a board of the older form holds
+    // more in that section and still reads: the budget keeps its promise for it.
+    let mut stored = String::from(
+        "ae-desk 1\nupdated 1970-01-01T00:00:00Z\nD7\tDecide first\thttps://example.test/decision\n",
+    );
     for id in 1..=12 {
         writeln!(
-            input,
-            "L{id} | {} | https://example.test/next?row={id}&tab=notes",
+            stored,
+            "L{id}\t{}\thttps://example.test/next?row={id}&tab=notes",
             "&".repeat(160)
         )
-        .expect("fill the accepted board");
+        .expect("fill the stored board");
     }
     let board = Desk {
         updated: Timestamp::from_epoch(1000),
-        items: parse_input(input.as_bytes()).expect("valid board with expanded HTML"),
+        items: parse(stored.as_bytes())
+            .expect("a stored board with 12 LINKS items and expanded HTML")
+            .items,
     };
     let text = render(&board);
     assert!(text.chars().count() <= 4096);

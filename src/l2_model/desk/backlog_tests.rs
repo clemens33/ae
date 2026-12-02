@@ -55,6 +55,10 @@ fn the_input_grammar_refuses_each_malformed_line_by_number_and_reason() {
     );
     assert_eq!(
         refused(b"BACKLOG\nB1\n"),
+        (2, "an item needs ` | ` and a text")
+    );
+    assert_eq!(
+        refused(b"BACKLOG\nD1 | a\n"),
         (2, "neither a heading nor an item id")
     );
     assert_eq!(
