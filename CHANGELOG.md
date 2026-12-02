@@ -2,8 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.7] - 2026-12-02
+Release proof: hp merge gate on base 0558c169284f3f52fc94c3c4df4b7ec7a95e457d, whole receipt age 8787s, not selected: 0 of all
+- Run every whole-tree source census in the guard set
+- Name the compiler census exception beside the guard list
+- Cover the fuzz seed corpora in the census and require every compiler census in the guard list
+- Document justfile_string again, say what justfile_words checks and make the seed-corpus pin comment exact
+- Pin the desk section caps and the BACKLOG sidecar (RED)
+- Cap the desk sections and keep parked items in a desk backlog record
+- Count the backlog input as show prints it and keep the backlog set behind the seat proof
+- Keep the backlog input cap inclusive and refuse a stored link that splits when shown
+- Take the helper test's directory as a Path and pin that a backlog alone leaves the board view bare
+- Stamp backlog drafts by value and let the set words be copied
+- Keep the owned backlog stamp inside the crate
+- Let the console fuzz target take the /board backlog effect
+- Carry /board backlog in the board-forms fuzz seed and its oracle comment
+- Fix the three failures of the first hp run: fuzz target list, grammar pin and legacy Telegram board
+- Pin the survivors of the first mutation shards
+
 ## [v2026.12.6] - 2026-12-02
-Release proof: hp merge gate on base 6353444a4b129fac5718e3f6b6209e4e7f9bebf1, whole receipt age 10444s, not selected: 0 of all
 - Pin the profile evidence store, refresh and picture cells (RED)
 - Store models.dev measurements and show them in the profile picture
 - Answer the P2a gate: bound the requests themselves and read the source's whole schema
