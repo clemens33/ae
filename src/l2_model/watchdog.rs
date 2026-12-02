@@ -61,59 +61,20 @@ pub enum Throttle {
     LimitReached,
 }
 
-/// The span, in seconds, that three refused deliveries must fall within.
-pub const REACH_WINDOW_SECS: u64 = 600;
-/// How many refused deliveries in one window make a seat unreachable.
-pub const REACH_THRESHOLD: usize = 3;
-
-/// One counted refusal of the current run: its journal position, its
-/// attempt time and its exact refusal clause.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReachRefusal {
-    pub pos: usize,
-    pub ts: i64,
-    pub clause: String,
-}
-
-/// Whether `event` is a delivery that landed on its target.
-#[must_use]
-pub fn reach_landing(event: &Event) -> bool {
-    let _ = event;
-    false
-}
-
-/// The counted refusals of the seat's current run, in journal order.
-#[must_use]
-pub fn reach_refusals(
-    events: &[Event],
-    session: SessionKey<'_>,
-    slot: &str,
-    agent: &str,
-    started_epoch: Option<i64>,
-    launch: Option<&str>,
-) -> Vec<ReachRefusal> {
-    let _ = (events, session, slot, agent, started_epoch, launch);
-    Vec::new()
-}
-
-/// Whether the run is due: its full length and its newest clause.
-#[must_use]
-pub fn reach_due(refusals: &[ReachRefusal], activity: Option<i64>) -> Option<(u32, String)> {
-    let _ = (refusals, activity);
-    None
-}
-
 /// The TRANSIENT heads keyed by agent BINARY, MEASURED from each tool's own
 /// error row, and kept when an older version drew them. Each is a START of the
 /// row's text: claude 2.1.281 classifies an API error by its `API Error`
-/// prefix, and codex 0.156.1 draws its error's Display string. A 429, a 503
-/// and an overload book; a 500 does not.
+/// prefix, and codex 0.156.1 draws its error's Display string. A 429, a 503,
+/// an overload and an unreachable API server book; a 500 does not. The
+/// unreachable server is issue #350's measured row (`API Error: Can not reach
+/// the API server — check your internet or DNS (ENOTFOUND)`).
 const CLAUDE_TRANSIENT: &[&str] = &[
     "API Error: Server is temporarily limiting requests",
     "API Error: Request rejected (429)",
     "API Error: Repeated 529 Overloaded errors",
     "API Error: 503 Service Unavailable",
     "API Error: Overloaded",
+    "API Error: Can not reach the API server",
 ];
 const CODEX_TRANSIENT: &[&str] = &[
     "rate limit exceeded",
@@ -296,7 +257,13 @@ const NOTICE_CELLS: usize = 160;
 pub(crate) mod blocked;
 pub mod login;
 pub mod quietbound;
+pub mod reach;
 pub(crate) mod startup;
+
+pub use reach::{
+    REACH_COUNTED, REACH_THRESHOLD, REACH_WINDOW_SECS, ReachCut, ReachRefusal, reach_cut,
+    reach_due, reach_head, reach_landing, reach_refusals, reach_stand, reach_summary,
+};
 
 /// The accepted `quiet_until` deadline of a `working` state declaration
 /// (`state working --until`), or `None` for every other record: the predicate

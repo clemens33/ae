@@ -1584,7 +1584,7 @@ impl Cycle<'_> {
 
     /// The transient alert shown beside every watchdog event
     /// (`display-message -d 10000`).
-    fn notify(&self, agent: &str, text: &str) {
+    pub(super) fn notify(&self, agent: &str, text: &str) {
         let Some(session_id) = transport::observe_session_id(self.server, self.session) else {
             return;
         };

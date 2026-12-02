@@ -597,6 +597,11 @@ pub(crate) fn alerts_since_in(
 ) -> Alerts {
     let mut alerts = Alerts::default();
     for (at, event) in events.iter().enumerate() {
+        // The seat-level unreachable row (F9) is its own fold
+        // (`watchdog::reach_stand`): it never raises, clears or names here.
+        if crate::watchdog::reach_head(event) {
+            continue;
+        }
         if crate::events::landed(event)
             && crate::watchdog::event_is_addressed_to(event, session, slot, reference)
         {
@@ -629,23 +634,35 @@ pub(crate) fn alerts_since_in(
 
 /// Choose among the observed inputs alone. LIVE leads with this winner even
 /// when the combined list reason ranks a declaration higher. Brief needs use
-/// that combined reason to choose the source of the detail and age.
+/// that combined reason to choose the source of the detail and age. A standing
+/// seat-level unreachable row (F9, `reach`) is one `blocked` journal candidate.
 fn observed_attention(
     runtime: Option<Reason>,
     events: Option<&[Event]>,
     alert: Option<(usize, Reason)>,
     login: Option<crate::watchdog::login::Standing<'_>>,
+    reach: Option<usize>,
 ) -> Option<ObservedAttention> {
+    // A standing F9 row claims the human: it ranks as the needs-you projection
+    // does, so it beats a `stale` reading and keeps every higher reason.
+    let claims = |reason: &Reason| reach.is_none() || reason.needs_you();
     let journal = events.and_then(|events| {
         let (at, reason) = alert
             .into_iter()
             .chain(login.map(|login| (login.at, Reason::Blocked)))
+            .chain(reach.map(|at| (at, Reason::Blocked)))
+            .filter(|(_, reason)| claims(reason))
             .max_by_key(|&(at, reason)| (reason, at))?;
         Some((reason, events.get(at)?))
     });
     // On partial records, only the runtime's positive proof of death is exact.
     let runtime = runtime.filter(|reason| events.is_some() || reason.is_severity_maximum());
-    let reason = Reason::rollup(runtime.into_iter().chain(journal.map(|(reason, _)| reason)))?;
+    let reason = Reason::rollup(
+        runtime
+            .into_iter()
+            .chain(journal.map(|(reason, _)| reason))
+            .filter(claims),
+    )?;
     let record = journal
         .filter(|(record_reason, _)| *record_reason == reason)
         .map(|(_, event)| ObservedAttentionRecord {
@@ -654,6 +671,18 @@ fn observed_attention(
             at: event.ts,
         });
     Some(ObservedAttention { reason, record })
+}
+
+/// The position of the seat's standing seat-level unreachable row (F9), read
+/// against the launch id `meta` records for `slot` now.
+pub(crate) fn reach_record(
+    events: &[Event],
+    key: SessionKey<'_>,
+    slot: &str,
+    reference: &str,
+    meta: &Meta,
+) -> Option<usize> {
+    crate::watchdog::reach_stand(events, key, slot, reference, meta.launch_id(slot))
 }
 
 /// What one record settles for one agent, when it settles anything at all.
@@ -1231,6 +1260,8 @@ fn agent_entries(
             let login = read.and_then(|read| {
                 crate::watchdog::login::standing(&read.events, key, &slot.slot, &reference)
             });
+            let reach =
+                read.and_then(|read| reach_record(&read.events, key, &slot.slot, &reference, meta));
             // Model drift: only the two harnesses whose live model ae can read
             // are ever marked with an observation; every other tool's model is
             // UNKNOWN, never silently implied preserved.
@@ -1349,13 +1380,22 @@ fn agent_entries(
                                 declared_current && !elsewhere,
                             )
                         });
-                    Reason::rollup(alerts.into_iter().flatten().chain(declared))
+                    let reason = Reason::rollup(alerts.into_iter().flatten().chain(declared));
+                    // The human projection of a standing seat-level
+                    // unreachable row (F9): a stale or quiet seat reads
+                    // `blocked`, and a rank above it keeps its own reason.
+                    if reach.is_some() {
+                        Reason::needs_you_rollup(reason.into_iter().chain([Reason::Blocked]))
+                    } else {
+                        reason
+                    }
                 },
                 observed_attention: observed_attention(
                     runtime_alert,
                     complete_events,
                     alert_record,
                     login,
+                    reach,
                 ),
                 // A seat that is gone is waiting for nothing: its open requests
                 // are somebody else's problem now, and the line would only be

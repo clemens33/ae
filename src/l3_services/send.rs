@@ -589,11 +589,7 @@ pub(crate) const REFUSED_PRE_PASTE: &str = "; refused pre-paste: ";
 /// paste that may have landed, and for a refusal the journal already carries
 /// (`delivery-abandoned`, unconfirmed).
 fn refused_before_paste(action: &str, failure: &deliver::Failure) -> Option<&'static str> {
-    if action != crate::watchdog::DONE_CHALLENGE_ACTION
-        && action != crate::watchdog::WAIT_CHALLENGE_ACTION
-        && action != crate::watchdog::TARGET_MOVED_ACTION
-        && action != crate::watchdog::quietbound::WAKE_ACTION
-    {
+    if !crate::watchdog::reach::PRE_PASTE_ACTIONS.contains(&action) {
         return None;
     }
     pre_paste_reason(failure)

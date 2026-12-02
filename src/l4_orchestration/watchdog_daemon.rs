@@ -30,19 +30,25 @@ use crate::watchdog::{
 /// The event actor every watchdog emission carries.
 const ACTOR: &str = crate::watchdog::WATCHDOG_ACTOR;
 
-/// Whether the previous cycle's witness admits a booking.
+/// Whether the previous cycle's witness admits a booking (F9): `current`,
+/// the run this cycle read, must begin with every witnessed row, unchanged;
+/// then the WITNESS alone is judged against the pane's silence, so a row first
+/// seen this cycle never joins the triple or the count.
 #[must_use]
 pub fn reach_admit(
     witness: &[ReachRefusal],
     current: &[ReachRefusal],
     activity: Option<i64>,
 ) -> Option<(u32, String)> {
-    let _ = (witness, current, activity);
-    None
+    let kept =
+        current.len() >= witness.len() && witness.iter().zip(current).all(|(old, new)| old == new);
+    kept.then(|| crate::watchdog::reach_due(witness, activity))
+        .flatten()
 }
 
 mod facts;
 pub(crate) use facts::read_events;
+mod reach;
 use facts::{
     agents_fact, announced, bar_glyph, descendancy_of, entry_mut, is_meta_agent,
     schedule_automatic_upgrade, seat_client_label, session_name, slot_mark, watch_segment,
@@ -366,6 +372,11 @@ pub struct PaneState {
     /// orchestrator main's delivery, taken by the turn that carries it and
     /// cleared after the pane's effects. Never carried into a next cycle.
     pub desk: Option<crate::desktick::Booking>,
+    /// The seat-level unreachable witness (F9): the counted refusals of the
+    /// current run as the PREVIOUS cycle's journal snapshot showed them,
+    /// under the start key they were read against. Memory only: a restart
+    /// only witnesses, and the next cycle may book.
+    pub reach_witness: Option<reach::Witness>,
 }
 
 /// What the cycle knows BESIDE its [`Observation`] (#225, #283): carried as a
@@ -3148,6 +3159,21 @@ impl Cycle<'_> {
             let owed = (settling, &mut carry.quiet_owed);
             self.quiet_step(&quiet, (&mut booked.effects, &mut *carried), owed, err)?;
             self.apply_booked(&booked.effects, &acting, carried, &mut quota_refresh, err)?;
+            let reach = reach::Sight {
+                seat: reach::Seat {
+                    key,
+                    slot: &slot,
+                    agent,
+                },
+                events: &events,
+                window: pane.window,
+                start: seen.start.as_deref(),
+                launch,
+                dead: seen.is_dead || carried.dead_latched,
+                settling,
+                now,
+            };
+            self.reach_step(&reach, carried, err)?;
             self.tell_long_held(&acting, err)?;
             carried.desk = None;
             let standing = entry_mut(&mut carry.notices, &slot);

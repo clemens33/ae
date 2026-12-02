@@ -9,7 +9,7 @@
 
 use crate::attention::Reason;
 use crate::digest::SessionEntry;
-use crate::events::Event;
+use crate::events::{Event, SessionKey};
 use crate::meta::RosterEntry;
 use crate::session::{AgentRuntime, RecordSnapshot, SessionRuntime};
 use crate::time::Timestamp;
@@ -270,6 +270,16 @@ fn attribute(
     reason: Reason,
 ) -> Found {
     let (session, reference) = (inputs.session, seat.reference());
+    // A standing seat-level unreachable row (F9) is the evidence of the
+    // `blocked` its projection raised.
+    let reach = inputs.snapshot.meta.as_ref().and_then(|meta| {
+        let key = SessionKey::new(session, meta.session_id().unwrap_or_default());
+        crate::session::reach_record(events, key, &seat.slot, &reference, meta)
+    });
+    if let Some(at) = reach.filter(|_| reason == Reason::Blocked) {
+        let action = events[at].action.clone();
+        return Found::record(events, at, Source::Alert { action });
+    }
     let raised = crate::session::alert_record_since_in(
         events,
         session,

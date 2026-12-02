@@ -1,8 +1,9 @@
 #![no_main]
 
 use ae::attention::Reason;
-use ae::events::{Event, REACHABLE_AGAIN, UNREACHABLE};
+use ae::events::{Event, REACHABLE_AGAIN, SEAT_UNREACHABLE, SessionKey, UNREACHABLE};
 use ae::session::alert_reason_in;
+use ae::watchdog::{REACH_COUNTED, reach_due, reach_head, reach_refusals, reach_stand};
 use libfuzzer_sys::fuzz_target;
 
 const SEAT: &str = r#""target":"lead","target_slot":"main","target_session":"s""#;
@@ -80,4 +81,38 @@ fuzz_target!(|data: &[u8]| {
         "the reachable-again clear ends it"
     );
     assert_eq!(after(&[record("alert", "dead pane")]), Some(Reason::Dead));
+
+    // The seat-level unreachable folds (F9) over the same journal: no input
+    // panics, each is a function of its records, the run holds only counted
+    // clauses in journal order, the due count is the whole run, the stand is
+    // a head row, and the head row never moves the incumbent fold.
+    let key = SessionKey::named("s");
+    let launch = Some("11111111-1111-4111-8111-111111111111");
+    let run = reach_refusals(&events, key, "main", "lead", None, launch);
+    assert_eq!(
+        run,
+        reach_refusals(&events, key, "main", "lead", None, launch)
+    );
+    assert!(run.windows(2).all(|pair| pair[0].pos < pair[1].pos));
+    assert!(
+        run.iter().all(|refusal| refusal.pos < events.len()
+            && REACH_COUNTED.contains(&refusal.clause.as_str()))
+    );
+    let activity = run.first().map(|refusal| refusal.ts.saturating_sub(1));
+    if let Some((count, newest)) = reach_due(&run, activity) {
+        assert_eq!(usize::try_from(count).ok(), Some(run.len()));
+        assert_eq!(
+            run.last().map(|refusal| refusal.clause.as_str()),
+            Some(newest.as_str())
+        );
+    }
+    if let Some(at) = reach_stand(&events, key, "main", "lead", launch) {
+        assert!(reach_head(&events[at]));
+    }
+    let mut headed = events.clone();
+    headed.push(record(
+        "alert",
+        &format!("{SEAT_UNREACHABLE} — 3 refused deliveries within 10m, 3 since the last delivery that landed; newest: x"),
+    ));
+    assert_eq!(fold(&headed), read, "the F9 row is its own fold");
 });
