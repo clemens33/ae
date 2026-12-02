@@ -241,7 +241,11 @@ pub fn stamp(previous: Option<&Backlog>, drafts: &[Draft], now: Timestamp) -> Ve
 /// [`stamp`] for drafts the caller gives up: the same items without copying
 /// their text and links.
 #[must_use]
-pub fn stamp_owned(previous: Option<&Backlog>, drafts: Vec<Draft>, now: Timestamp) -> Vec<Item> {
+pub(crate) fn stamp_owned(
+    previous: Option<&Backlog>,
+    drafts: Vec<Draft>,
+    now: Timestamp,
+) -> Vec<Item> {
     let kept: BTreeMap<Id, Timestamp> = previous
         .map(|record| {
             record
