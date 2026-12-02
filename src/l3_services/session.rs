@@ -1724,6 +1724,10 @@ fn accepted_at(events: &[Event], request: &Event) -> Option<Timestamp> {
 include!("../../tests/unit/unreach_session.rs");
 
 #[cfg(test)]
+#[path = "session/reach_observed_tests.rs"]
+mod reach_observed_tests;
+
+#[cfg(test)]
 #[path = "session/reachseat_spec.rs"]
 mod reachseat_spec;
 
