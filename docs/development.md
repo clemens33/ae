@@ -179,7 +179,7 @@ Every `just` recipe of the Rust lanes and what it is. AGENTS.md carries the shor
 | `just test` / `just rust-check` | **the whole gate**: `rust-fmt-check` + `rust-lint` + `rust-fuzz-check` + `rust-test`. The hp runs it for a release, unless the hp's merge gate on a whole-green base proves the tree ([Release proof](#release-proof)) |
 | `just test-affected [base=<ref>] [print=yes]` | **the merge gate** (M1, one hop): `rust-fmt-check` + `rust-lint` + `rust-fuzz-check`, then every unit test, the `doors`, `floor` and `gate` guard modules and the integration modules the change reaches, through the lane's filtered arm, plus the doctests when a `src/` file changed and `just check` when `install` changed. The whole lane when the selector cannot place the change. A clean committed tree that does not move; a green run writes the merge-gate receipt `merge-<tree hash>`, never the whole receipt. `print=yes` measures the working tree and prints the selection. It runs no test but may compile the selector, so run it inside a lane claim or at low load (see [The merge gate](#the-merge-gate)) |
 | `just pre` | **ADVISORY, NOT the gate**, never cited as it: `rust-fmt-check` + `rust-lint` + the unit tests + the guard tests of `just guards`, through the lane's filtered arm. No doctests, no fuzz compile, no retries; `just test` stays exact |
-| `just guards` | **ADVISORY, NOT the gate**, never cited as it: `rust-fmt-check` + the `doors`, `floor` and `gate` guard modules of `tests/it` + the whole-tree source censuses outside them (`GUARD_TESTS`: every test that reads a tree of source files, which `every_census_test_runs_in_just_guards` derives from the source and fails for one missing from the list), one justfile variable (`GUARD_FILTER`) that `just pre` reads too. No unit tests, lint, doctests, fuzz compile or retries. On a shared host it takes a lane claim like any multi-file filter |
+| `just guards` | **ADVISORY, NOT the gate**, never cited as it: `rust-fmt-check` + the `doors`, `floor` and `gate` guard modules of `tests/it` + the whole-tree source censuses outside them (`GUARD_TESTS`: every `tests/it` test that reads a tree of source files or a seed corpus, which `every_census_test_runs_in_just_guards` derives from the source and fails for one missing from the list; the unit census `sc_147_every_watchdog_action_carries_its_pinned_alert_meaning`, `src/l2_model/events.rs:2860`, runs in `just pre` only), one justfile variable (`GUARD_FILTER`) that `just pre` reads too. No unit tests, lint, doctests, fuzz compile or retries. On a shared host it takes a lane claim like any multi-file filter |
 | `just lane-lock claim <name> [secs]` / `release <name>` / `cancel-wait <name>` / `status` | the gate lane lock, one gate per machine: the MAIN checkout's `.local/locks/gate` directory (resolved from a linked worktree), whose `owner` line the recipe creates EXCLUSIVELY: that create is the claim, because `mkdir` is not atomic on every host (Ubuntu 26.04's uutils reports success for a directory that exists) and there the hand protocol has no owner proof; the `next` file. Same on-disk protocol as the hand one. A claim with `secs` above 0 takes a ticket in `.local/locks/queue/` and claims first come, first served across every worktree and session; a `next` written outside the queue still outranks it, and `status` lists the queue (see The lane lock). A won claim prints `bind runs to this claim: export AE_LANE_CLAIM=<name>`. `release` refuses any other owner; it never steals or clears a stale lock, it reports one (`status` exit 1 while held). `claim` refuses, taking no lock, when a volume it is about to fill has less than `AE_LANE_MIN_FREE_GIB` free (see The lane lock). `claim` and `release` print the package temperature and throttle count, and a claim cools before it takes a free gate while the package is above `AE_LANE_MAX_TEMP_C` (default 75 °C, at most 10 min; see The lane lock). `cancel-wait <name>` stops a claim that is still waiting, never a holder (see The lane lock) |
 | `just check` | the bash lane: shellcheck + shfmt over `install` |
 | `just rust-fmt` / `rust-fmt-check` | `cargo fmt` + `taplo fmt`, including the separate fuzz crate with the product rustfmt, without the fuzz nightly |
@@ -222,8 +222,8 @@ the rest of `tests/it`, the fuzz compile and the doctests, retries nothing, and 
 `just test` (the whole gate) are.
 
 **The census tests are guards too.** A whole-tree census is an integration test that reads a
-tree of source files (the shared source view, a module family, a directory of the checkout)
-instead of one named file, so one new or changed file anywhere turns it red: a product file that
+tree of source files (the shared source view, a module family, a directory under `src/`,
+`tests/` or `fuzz/`) instead of one named file, so one new or changed file anywhere turns it red: a product file that
 reads `Meta` directly, or a frozen spec that rolls its own scratch root. A guard run that skips
 them is green while a whole lane is red (trains 1128z and 1129b, 2026-12-01). `GUARD_TESTS` in
 the justfile lists the census tests that live outside the `doors`, `floor` and `gate` modules,
@@ -232,7 +232,9 @@ and `GUARD_FILTER` selects them for `just guards` and `just pre`. The guard
 from the source with the selector's own source reads (`tests/it/gate/census.rs`) and fails,
 naming each, for one that is in neither list, so a new census joins the guard set in the commit
 that adds it. A test that reaches a census only through a helper of another file, by a `use`
-import, is not seen: the whole hp run stays the backstop. A test that runs clippy over the
+import, is not seen: the whole hp run stays the backstop. A census among the unit tests of
+`src/` (today `sc_147_*` in `src/l2_model/events.rs`) is outside `just guards`, which runs
+`--test it`, and runs in `just pre` and the whole lane. A test that runs clippy over the
 product reads no source file, so no read marks it: `COMPILER_CENSUSES` in the spec names it
 (today `phase3::criterion_3_the_places_this_crate_can_read_the_world_are_the_inventoried_ones`)
 and `GUARD_TESTS` lists it by hand.

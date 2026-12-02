@@ -1467,11 +1467,18 @@ impl SourceRead {
     }
 }
 
+/// The fns of the shared source view that load the checkout. The census guard reads this list
+/// too, so a new loading fn is one edit.
+pub(crate) const SOURCE_VIEW_APIS: [&str; 4] = ["tree", "product", "module_family", "load"];
+
 /// References to the checkout-loading APIs, including named, aliased and grouped imports.
 /// Helpers that take already loaded text are pure and introduce no source dependency.
 fn source_view_uses(lexed: &Lexed) -> Vec<(usize, &'static str)> {
-    const APIS: [&str; 4] = ["tree", "product", "module_family", "load"];
-    let api = |name: &str| APIS.into_iter().find(|candidate| *candidate == name);
+    let api = |name: &str| {
+        SOURCE_VIEW_APIS
+            .into_iter()
+            .find(|candidate| *candidate == name)
+    };
     let mut modules = BTreeSet::from(["source_view".to_owned()]);
     let mut functions = BTreeMap::new();
     for (_, _, leaves) in uses(lexed) {
@@ -1479,7 +1486,7 @@ fn source_view_uses(lexed: &Lexed) -> Vec<(usize, &'static str)> {
             let segments: Vec<_> = path.iter().map(String::as_str).collect();
             match segments.as_slice() {
                 [.., "source_view"] if glob => {
-                    functions.extend(APIS.map(|name| (name.to_owned(), name)));
+                    functions.extend(SOURCE_VIEW_APIS.map(|name| (name.to_owned(), name)));
                 }
                 [.., "source_view"] => {
                     modules.insert(alias);

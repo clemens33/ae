@@ -2,19 +2,22 @@
 //!
 //! A CENSUS is a test whose verdict depends on a tree of source files, not on a file it names:
 //! it reads the shared source view (`source_view::tree` or `product`), a module family
-//! (`module_family`), a directory of the checkout (`read_dir` of `src`, `tests` or a directory
-//! below them), or a source path the selector's reader cannot place. One new or changed file
+//! (`module_family`), a directory of the checkout (`read_dir` of `src`, `tests`, `fuzz` or a
+//! directory below them), or a source path the selector's reader cannot place. One new file
 //! anywhere in that tree can turn it red, so the advisory guard run (`just guards`, `just pre`)
 //! must run it, or a frozen spec or a new product file reddens a whole run after the guards were
 //! green. [`census_tests`] finds those tests, and `census_spec` pins each one into the guard set
-//! of the justfile.
+//! of the justfile. The census is the integration crate's: a unit test that walks `src` runs in
+//! `just pre` and the whole lane, and `just guards` is `--test it`.
 //!
 //! The reads are the merge-gate selector's own (`affected::source_reads`), so the guard and the
 //! selector share one idea of "a test reads the checkout". A read is a census when it is a call
 //! of the source view (a local variable that happens to be called `product` is not), a module
-//! family, an unplaced path, or a directory of `src/` or `tests/` (a fixture corpus included) read
-//! by a fn that enumerates it (`read_dir`, its own or a callee's). The read of one named file or
-//! of one named directory is not.
+//! family, an unplaced path, or a directory of `src/` or `tests/` (a fixture corpus included) or
+//! of `fuzz/` (the seed corpora) read by a fn that enumerates it (`read_dir`, its own or a
+//! callee's). The selector does not place a `fuzz/` path, so the corpus read is this module's
+//! own scan of the string literals. The read of one named file is not a census, and neither is
+//! the `include_str!` of one seed.
 //!
 //! A read belongs to every fn whose body holds it, a nested fn included. A fn that calls a census
 //! fn is a census fn: a bare or method call resolves to a fn of the same file, a path call
@@ -35,7 +38,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::affected::{SourceRead, source_reads};
+use super::affected::{SOURCE_VIEW_APIS, SourceRead, source_reads};
 use super::modtree::{self, Crate, Files, Lexed, TreeError, join_path, lex};
 
 /// One census test and the read that makes it one.
@@ -76,15 +79,18 @@ type Found = BTreeMap<(usize, usize), Site>;
 /// The census fns that carry a name, as (file index, site).
 type ByName<'a> = BTreeMap<&'a str, Vec<(usize, &'a Site)>>;
 
-/// The fns of the source view that load a tree of the checkout.
-const VIEW_APIS: [&str; 4] = ["tree", "product", "module_family", "load"];
-
 /// Whether a path is a directory of the checkout's source trees: `src`, `tests` or one below.
 fn in_source_trees(path: &str) -> bool {
     std::path::Path::new(path).extension().is_none()
         && (matches!(path, "src" | "tests")
             || path.starts_with("src/")
             || path.starts_with("tests/"))
+}
+
+/// Whether a path is a directory below `fuzz/`, which the selector does not place: a seed corpus.
+/// The bare word `fuzz` is no path (`expect("fuzz")` is a message).
+fn in_corpus(path: &str) -> bool {
+    std::path::Path::new(path).extension().is_none() && path.starts_with("fuzz/")
 }
 
 /// The `{ }` span of the fn whose `fn` keyword is at `at`: the first `{` at bracket depth zero
@@ -124,7 +130,10 @@ fn items(lexed: &Lexed) -> Vec<Item> {
 
 /// What the file calls the source view's loading fns by: their own names and every alias.
 fn view_names(lexed: &Lexed) -> BTreeSet<String> {
-    let mut names: BTreeSet<String> = VIEW_APIS.iter().map(|api| (*api).to_owned()).collect();
+    let mut names: BTreeSet<String> = SOURCE_VIEW_APIS
+        .iter()
+        .map(|api| (*api).to_owned())
+        .collect();
     for at in (0..lexed.tokens.len()).filter(|at| lexed.is_ident(*at, "use")) {
         let Some(end) = (at + 1..lexed.tokens.len()).find(|end| lexed.is_punct(*end, b';')) else {
             continue;
@@ -134,7 +143,7 @@ fn view_names(lexed: &Lexed) -> BTreeSet<String> {
         for (path, alias, _) in leaves {
             let segments: Vec<&str> = path.iter().map(String::as_str).collect();
             if let [.., "source_view", api] = segments.as_slice()
-                && VIEW_APIS.contains(api)
+                && SOURCE_VIEW_APIS.contains(api)
             {
                 names.insert(alias);
             }
@@ -256,9 +265,42 @@ fn view_called_on(source: &Source, line: usize) -> bool {
     })
 }
 
+/// The fns of the file whose body spans `line`.
+fn fns_at(source: &Source, line: usize) -> impl Iterator<Item = usize> {
+    let lexed = &source.lexed;
+    (0..source.items.len()).filter(move |index| {
+        let item = &source.items[*index];
+        lexed.line(lexed.tokens[item.open].start) <= line
+            && line <= lexed.line(lexed.tokens[item.close].start)
+    })
+}
+
+/// The fns that enumerate a corpus under `fuzz/`: a string literal naming one, in a fn of
+/// `enumerating`.
+fn corpora(sources: &[Source], enumerating: &Found) -> Found {
+    let mut found = Found::new();
+    for (file_index, source) in sources.iter().enumerate() {
+        let lexed = &source.lexed;
+        for at in 0..lexed.tokens.len() {
+            if !lexed.literal(at).is_some_and(in_corpus) {
+                continue;
+            }
+            let line = lexed.line(lexed.tokens[at].start);
+            for fn_index in fns_at(source, line) {
+                if enumerating.contains_key(&(file_index, fn_index)) {
+                    found
+                        .entry((file_index, fn_index))
+                        .or_insert_with(|| (source.file.to_owned(), line));
+                }
+            }
+        }
+    }
+    found
+}
+
 /// The fns whose body holds a census read.
 fn direct(sources: &[Source], tracked: &BTreeSet<String>, enumerating: &Found) -> Found {
-    let mut found = Found::new();
+    let mut found = corpora(sources, enumerating);
     for (file_index, source) in sources.iter().enumerate() {
         let lexed = &source.lexed;
         for (line, read) in source_reads(lexed, tracked) {
@@ -269,16 +311,14 @@ fn direct(sources: &[Source], tracked: &BTreeSet<String>, enumerating: &Found) -
             if viewed && !view_called_on(source, line) {
                 continue;
             }
-            for (fn_index, item) in source.items.iter().enumerate() {
-                let first = lexed.line(lexed.tokens[item.open].start);
-                let last = lexed.line(lexed.tokens[item.close].start);
+            for fn_index in fns_at(source, line) {
                 let counts = match &read {
                     SourceRead::Path(path) => {
                         in_source_trees(path) && enumerating.contains_key(&(file_index, fn_index))
                     }
                     _ => true,
                 };
-                if counts && first <= line && line <= last {
+                if counts {
                     found
                         .entry((file_index, fn_index))
                         .or_insert_with(|| (source.file.to_owned(), line));

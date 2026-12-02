@@ -114,6 +114,27 @@ fn a_directory_below_src_or_tests_is_a_census_and_an_unplaced_path_too() {
 }
 
 #[test]
+fn a_directory_of_the_fuzz_seeds_is_a_census_and_one_embedded_seed_is_not() {
+    let files = tree(
+        "mod scan;",
+        &[(
+            "tests/it/scan.rs",
+            "#[test] fn the_seeds() {\n\
+                 let root = std::path::Path::new(\"x\").join(\"fuzz/seeds/board\");\n\
+                 let _ = std::fs::read_dir(root);\n\
+             }\n\
+             #[test] fn a_helper_reads() { seeds(); }\n\
+             fn seeds() { let _ = std::fs::read_dir(\"y\"); let _ = \"fuzz/seeds/a\"; }\n\
+             #[test] fn one_seed() { let _ = include_str!(\"../../fuzz/seeds/a/b\"); }\n\
+             #[test] fn names_the_corpus_without_reading_it() { let _ = \"fuzz/seeds/a\"; }\n\
+             #[test] fn a_fuzz_file() { let _ = std::fs::read_dir(\"fuzz/fuzz_targets/x.rs\"); }\n\
+             #[test] fn a_message_called_fuzz() { let _ = std::fs::read_dir(\"y\").expect(\"fuzz\"); }\n",
+        )],
+    );
+    assert_eq!(names(&files), ["scan::a_helper_reads", "scan::the_seeds"]);
+}
+
+#[test]
 fn a_local_variable_called_like_a_view_fn_is_no_read_and_an_alias_call_is() {
     let files = tree(
         "mod scan;",
@@ -160,15 +181,6 @@ fn an_inline_module_is_part_of_the_name_and_a_file_with_two_owners_names_both() 
     assert_eq!(names(&files), ["copy::inner::deep", "scan::inner::deep"]);
 }
 
-/// The words of a justfile string variable, one space apart.
-fn words(justfile: &str, name: &str) -> Vec<String> {
-    super::justfile_string(justfile, name)
-        .split(' ')
-        .filter(|word| !word.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
 fn real_census() -> Vec<Census> {
     let files: Files = source_view::tree().iter().cloned().collect();
     census::census_tests(&files).unwrap_or_else(|why| panic!("the real tree resolves: {why:?}"))
@@ -182,6 +194,10 @@ fn the_derivation_finds_the_censuses_that_reddened_the_trains() {
         "cli::no_test_file_rolls_its_own_scratch_root",
         // 1128z: a product file that read `Meta` directly failed this one.
         "phase2::criterion_14_the_named_read_functions_appear_only_where_they_should",
+        // A tracked seed corpus under `fuzz/`, which the selector does not place: one new seed
+        // reddens each of these in a whole lane (board_stream_spec asserts 116 seeds).
+        "board_stream_spec::record_or_verify_seed_goldens",
+        "redact_spec::tracked_redactor_seeds_replay_with_valid_spans_and_preserved_outside_text",
     ] {
         assert!(
             found.iter().any(|name| name == known),
@@ -201,8 +217,8 @@ const COMPILER_CENSUSES: [&str; 1] =
 #[test]
 fn every_census_test_runs_in_just_guards() {
     let justfile = super::read(&super::root().join("justfile"));
-    let modules = words(&justfile, "GUARD_MODULES");
-    let listed = words(&justfile, "GUARD_TESTS");
+    let modules = super::justfile_words(&justfile, "GUARD_MODULES");
+    let listed = super::justfile_words(&justfile, "GUARD_TESTS");
     let in_module = |test: &str| {
         modules
             .iter()
@@ -240,6 +256,15 @@ fn every_census_test_runs_in_just_guards() {
         stale.is_empty(),
         "GUARD_TESTS names tests that are no census, or that a guard module already runs: \
          drop {stale:?}, or name a compiler census in COMPILER_CENSUSES"
+    );
+    let unlisted: Vec<&str> = COMPILER_CENSUSES
+        .into_iter()
+        .filter(|name| !listed.iter().any(|entry| entry == name))
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "COMPILER_CENSUSES names tests that GUARD_TESTS does not list, so `just guards` never \
+         runs them: add {unlisted:?} to GUARD_TESTS"
     );
     let mut sorted = listed.clone();
     sorted.sort();
