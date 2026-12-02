@@ -1,0 +1,2 @@
+{"ts":"2026-08-26T12:00:00Z","actor":"lead","action":"state","ref":"working","summary":"hp gate log .local/q/lane.log","quiet_until":"2026-08-26T13:30:00Z","actor_slot":"main","actor_session":"s","actor_session_id":"11111111-1111-4111-8111-111111111111"}
+{"ts":"2026-08-26T13:30:00Z","actor":"lead","action":"quiet-expired","target":"lead","target_slot":"main","target_session":"s","target_session_id":"11111111-1111-4111-8111-111111111111","summary":"working until 2026-08-26T13:30:00Z expired: hp gate log .local/q/lane.log"}

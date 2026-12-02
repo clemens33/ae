@@ -74,7 +74,8 @@ fuzz_target!(|data: &[u8]| {
     }
     // `state working --until` (#225 F6): an accepted deadline rides only a
     // `working` state, later than its `ts` and at most four hours after it, and
-    // the bound fold over these rows names a declaration before its receipt.
+    // the bound fold over these rows names a declaration before its receipt,
+    // which only the watchdog writes.
     for event in &events {
         if let Some(until) = event.quiet_until {
             assert!(event.action == "state" && event.reference.as_deref() == Some("working"));
@@ -90,6 +91,10 @@ fuzz_target!(|data: &[u8]| {
                 .receipt
                 .is_none_or(|at| at > bound.declared && at < events.len())
         );
+        if let Some(at) = bound.receipt {
+            assert_eq!(events[at].actor, ae::watchdog::WATCHDOG_ACTOR);
+            assert_eq!(events[at].action, ae::watchdog::quietbound::DUE_ACTION);
+        }
     }
     // `_run`'s conversation choices: a decoded record spells its own `ref`
     // back. The currency fold takes its seat, baseline, live start and

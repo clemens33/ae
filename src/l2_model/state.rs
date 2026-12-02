@@ -252,7 +252,7 @@ pub fn parse(tail: &[String]) -> Result<Command, Usage> {
 }
 
 /// The seconds of a `--until` duration: one or more `<digits><unit>` groups
-/// with the units `h`, `m` and `s` in that order, each at most once (`90m`,
+/// with the units `h` and `m` in that order, each at most once (`90m`,
 /// `4h`, `1h30m`). Longer than zero and at most [`UNTIL_CAP_SECS`].
 fn until_duration(text: &str) -> Result<u32, Usage> {
     let malformed = || {
@@ -262,7 +262,7 @@ fn until_duration(text: &str) -> Result<u32, Usage> {
     };
     let mut total: u64 = 0;
     let mut digits: Option<u64> = None;
-    // The rank of the last unit: h 3, m 2, s 1. Each later unit ranks lower.
+    // The rank of the last unit: h 3, m 2. A later unit ranks lower.
     let mut last = 4;
     for ch in text.chars() {
         if let Some(digit) = ch.to_digit(10) {
@@ -273,7 +273,6 @@ fn until_duration(text: &str) -> Result<u32, Usage> {
         let (rank, unit) = match ch {
             'h' => (3, 3_600),
             'm' => (2, 60),
-            's' => (1, 1),
             _ => return Err(malformed()),
         };
         let Some(count) = digits.take() else {
@@ -450,7 +449,36 @@ pub fn read(dir: &Path, viewer: &Viewer) -> Vec<u8> {
         "human"
     };
     let container = store::open(dir).container();
-    read_line(actor, latest(&container, actor).as_ref())
+    let mut out = read_line(actor, latest(&container, actor).as_ref());
+    if let Some(until) = quiet_until_of(&container, actor)
+        && out.ends_with(b")\n")
+    {
+        out.truncate(out.len() - 2);
+        out.extend_from_slice(format!(", quiet until {until})\n").as_bytes());
+    }
+    out
+}
+
+/// The accepted `quiet_until` deadline of `actor`'s newest declaration, when
+/// that declaration is `working --until` ([`latest`]'s scan rules; the
+/// deadline as [`crate::events::Event`] accepts it).
+fn quiet_until_of(container: &[u8], actor: &str) -> Option<Timestamp> {
+    let stream = event_text::reversed(container);
+    for line in event_text::read_lines(&stream) {
+        let Some(line) = event_text::event_line(line) else {
+            continue;
+        };
+        if event_text::extract(line, "actor").as_slice() != actor.as_bytes() {
+            continue;
+        }
+        match event_text::extract(line, "action").as_slice() {
+            b"state" | b"done" => {}
+            _ => continue,
+        }
+        let event = crate::events::Event::parse_line(&String::from_utf8_lossy(line)).ok()?;
+        return crate::watchdog::accepted_bound(&event);
+    }
+    None
 }
 
 /// The reason as the event carries it: newlines and tabs flattened to spaces,
@@ -524,10 +552,7 @@ fn line_with(
 #[must_use]
 pub fn event_body(ts: Timestamp, actor: &str, declaration: &Declaration) -> String {
     let summary = summary_of(&declaration.reason);
-    let until = declaration
-        .until_secs
-        .filter(|_| declaration.value == "working")
-        .map(|secs| Timestamp::from_epoch(ts.epoch().saturating_add(i64::from(secs))).to_string());
+    let until = deadline(ts, declaration).map(|until| until.to_string());
     let extra = match (declaration.on.as_deref(), until.as_deref()) {
         (Some(on), _) => Some(("wait_on", on)),
         (None, Some(until)) => Some((crate::events::QUIET_UNTIL, until)),
@@ -538,6 +563,14 @@ pub fn event_body(ts: Timestamp, actor: &str, declaration: &Declaration) -> Stri
         body.push_str(&event_line(ts, actor, "done", "", &summary));
     }
     body
+}
+
+/// The absolute deadline of a `working --until` declaration made at `ts`.
+fn deadline(ts: Timestamp, declaration: &Declaration) -> Option<Timestamp> {
+    declaration
+        .until_secs
+        .filter(|_| declaration.value == "working" && declaration.on.is_none())
+        .map(|secs| Timestamp::from_epoch(ts.epoch().saturating_add(i64::from(secs))))
 }
 
 /// Whether a roster slot is a spawned seat — the grammar `spawned.<n>`, the
@@ -608,8 +641,11 @@ pub fn declare(
     } else {
         format!(": {}", declaration.reason)
     };
+    let bound = deadline(now, declaration)
+        .map(|until| format!(" until {}", crate::watchdog::quietbound::until_clock(until)))
+        .unwrap_or_default();
     Ok(format!(
-        "Marked {} {}{reason}\n",
+        "Marked {} {}{bound}{reason}\n",
         viewer.display, declaration.value
     ))
 }
@@ -626,7 +662,7 @@ mod tests {
     use super::{
         CHAT_SUMMARY_CAP, Command, Declaration, Failure, Latest, REASON_MAX, REASON_MIN,
         SPAWNED_WAITING_USER, USAGE, Usage, declare, event_body, event_line, is_spawned_slot,
-        latest, latest_for_all, parse, read, read_line, summary_for, summary_of,
+        latest, latest_for_all, parse, read, read_line, summary_for, summary_of, until_duration,
     };
     use crate::requests::Viewer;
     use crate::time::Timestamp;
@@ -1006,6 +1042,55 @@ mod tests {
         ] {
             assert!(!is_spawned_slot(other), "{other:?}");
         }
+    }
+
+    /// `working --until` names its bound on success and on read; a plain
+    /// declaration keeps the old lines byte for byte, and a later plain one
+    /// drops the bound from the read.
+    #[test]
+    fn a_bounded_declaration_names_its_clock_and_read_names_its_deadline() {
+        let dir = scratch("until");
+        let at = Timestamp::parse("2026-08-26T12:00:00Z").unwrap();
+        let bounded = Declaration {
+            value: "working".to_owned(),
+            reason: "hp gate; log .local/x/gate.log".to_owned(),
+            on: None,
+            until_secs: Some(5_400),
+        };
+        let line = declare(&dir, &lead(), &bounded, at).unwrap();
+        assert_eq!(
+            line,
+            "Marked cl:lead working until 13:30Z: hp gate; log .local/x/gate.log\n"
+        );
+        assert_eq!(
+            String::from_utf8(read(&dir, &lead())).unwrap(),
+            "cl:lead state: working — hp gate; log .local/x/gate.log  \
+             (since 2026-08-26T12:00:00Z, quiet until 2026-08-26T13:30:00Z)\n"
+        );
+        let plain = Declaration {
+            until_secs: None,
+            ..bounded
+        };
+        let line = declare(&dir, &lead(), &plain, at).unwrap();
+        assert_eq!(
+            line,
+            "Marked cl:lead working: hp gate; log .local/x/gate.log\n"
+        );
+        assert_eq!(
+            String::from_utf8(read(&dir, &lead())).unwrap(),
+            "cl:lead state: working — hp gate; log .local/x/gate.log  \
+             (since 2026-08-26T12:00:00Z)\n"
+        );
+    }
+
+    #[test]
+    fn a_seconds_unit_is_not_a_quiet_duration() {
+        for text in ["90s", "1h30s", "1m30s", "1h30m15s", "14400"] {
+            assert!(until_duration(text).is_err(), "{text}");
+        }
+        assert_eq!(until_duration("1h30m").ok(), Some(5_400));
+        assert_eq!(until_duration("90m").ok(), Some(5_400));
+        assert_eq!(until_duration("4h").ok(), Some(14_400));
     }
 
     #[test]

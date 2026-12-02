@@ -2609,22 +2609,6 @@ impl Cycle<'_> {
         self.run_on(carry, clock, &|| Timestamp::now().epoch(), || {}, err)
     }
 
-    /// One pass over the session's panes on `clock`: its wall time is the
-    /// cycle's `now` and every capture's time, so a test drives the cycle on a
-    /// synthetic clock. `after_snapshot` runs right after the cycle's one
-    /// journal read, so a change it makes is absent from this cycle's snapshot
-    /// and present on the next real read.
-    #[cfg(test)]
-    fn run_with_clock(
-        &self,
-        carry: &mut Carry,
-        clock: crate::watchdog::CycleClock,
-        after_snapshot: impl FnOnce(),
-        err: &mut impl Write,
-    ) -> crate::error::Result<()> {
-        self.run_on(carry, clock, &move || clock.wall, after_snapshot, err)
-    }
-
     /// One pass over the session's panes. `clock` is the cycle's start for
     /// the suspension detector. `wall` reads the wall clock: once right after
     /// the journal snapshot for the cycle's `now`, and again at each pane's
@@ -3157,7 +3141,7 @@ impl Cycle<'_> {
                 hold: quietwake::hold_of(&seen, booked.verdict, carried),
             };
             let owed = (settling, &mut carry.quiet_owed);
-            self.quiet_step(&quiet, &mut booked.effects, owed, err)?;
+            self.quiet_step(&quiet, (&mut booked.effects, &mut *carried), owed, err)?;
             self.apply_booked(&booked.effects, &acting, carried, &mut quota_refresh, err)?;
             self.tell_long_held(&acting, err)?;
             carried.desk = None;
@@ -3355,7 +3339,8 @@ impl Cycle<'_> {
                 err,
             )?;
         }
-        self.quiet_missing(&live, (&events, key), now, err)?;
+        let owed = (settling, &mut carry.quiet_owed);
+        self.quiet_missing(&live, (&events, key), now, owed, err)?;
         // A held quiet wake is released on the first free cycle or never.
         if !settling {
             carry.quiet_owed.clear();
@@ -3540,6 +3525,8 @@ mod leadfloor2_notice_spec;
 #[path = "watchdog_daemon/protowd_spec.rs"]
 mod protowd_spec;
 #[cfg(test)]
+mod quietwake_tests;
+#[cfg(test)]
 mod quietwd_spec;
 #[cfg(test)]
 mod quietwork_spec;
@@ -3559,6 +3546,26 @@ mod waithold_cycle_spec;
 mod vendorblock_latch_spec;
 #[cfg(test)]
 pub(crate) use vendorblock_latch_spec::apply_booked;
+
+// Kept below every `#[cfg(test)]` module line: the source censuses of
+// `tests.rs` read this file only up to its first `#[cfg(test)]`.
+#[cfg(test)]
+impl Cycle<'_> {
+    /// One pass over the session's panes on `clock`: its wall time is the
+    /// cycle's `now` and every capture's time, so a test drives the cycle on a
+    /// synthetic clock. `after_snapshot` runs right after the cycle's one
+    /// journal read, so a change it makes is absent from this cycle's snapshot
+    /// and present on the next real read.
+    fn run_with_clock(
+        &self,
+        carry: &mut Carry,
+        clock: crate::watchdog::CycleClock,
+        after_snapshot: impl FnOnce(),
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
+        self.run_on(carry, clock, &move || clock.wall, after_snapshot, err)
+    }
+}
 
 #[cfg(test)]
 mod tests;

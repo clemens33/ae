@@ -1664,7 +1664,7 @@ fn raw_env(line: &str) -> bool {
 }
 
 /// `Marked <agent> <state>` and its optional `:`/`.` remainder — the tail every
-/// echo form ends with.
+/// echo form ends with — or the bounded `Marked <agent> working until HH:MMZ:`.
 fn echo_tail(rest: &str) -> bool {
     let Some(sep) = rest.find(' ') else {
         return false;
@@ -1679,7 +1679,12 @@ fn echo_tail(rest: &str) -> bool {
         after_agent
             .strip_prefix(state)
             .is_some_and(|tail| tail.is_empty() || tail.starts_with([':', '.']))
-    })
+    }) || after_agent
+        .strip_prefix("working until ")
+        .and_then(|tail| tail.split_at_checked(6))
+        .is_some_and(|(clock, tail)| {
+            clock.strip_suffix('Z').is_some_and(is_hhmm) && tail.starts_with(':')
+        })
 }
 
 /// `HH:MM`, the claude echo's timestamp — `[0-9][0-9]:[0-9][0-9]` exactly.
@@ -1748,7 +1753,7 @@ pub fn quiet_filter(buf: &str) -> String {
         }
         // A held raw envelope is only dropped when the raw nudge follows it.
         if let Some(envelope) = held.take() {
-            if raw_nudge(line) {
+            if raw_nudge(line) || quietbound::is_wake_line(line) {
                 continue;
             }
             keep(envelope);
@@ -1761,8 +1766,8 @@ pub fn quiet_filter(buf: &str) -> String {
             held = Some(line); // unmodeled pane: pair form
             continue;
         }
-        if raw_nudge(line) || is_echo(line) {
-            continue; // unmodeled / legacy watchdog, and the state echo
+        if raw_nudge(line) || quietbound::is_wake_line(line) || is_echo(line) {
+            continue; // unmodeled / legacy watchdog, the quiet wake, and the state echo
         }
         keep(line);
     }
@@ -2327,7 +2332,8 @@ pub fn declaration_current(relevant: &Relevant<'_>) -> bool {
 
 /// The watchdog's newest delivery to the seat that may have reached its pane —
 /// an idle or sweep nudge, a desk-stale tick, an automatic reseat continuation, a challenge, a
-/// quota advisory or checkpoint ask,
+/// quota advisory or checkpoint ask, or the one quiet-period wake (not its
+/// `quiet-expired` receipt or a `quiet-wake-held` record, which paint nothing),
 /// unconfirmed ones included because they may have landed. A challenge
 /// refused before its paste painted nothing, so it is not one.
 #[must_use]
@@ -2346,6 +2352,7 @@ pub fn last_watchdog_delivery(
         TARGET_MOVED_ACTION,
         crate::quota::action::ADVISORY,
         crate::quota::action::CHECKPOINT,
+        quietbound::WAKE_ACTION,
     ];
     let refused = |event: &Event| {
         event
@@ -6708,6 +6715,84 @@ credits or try again at Sep 26th, 2026 10:11 AM.";
                 .replace(r#""target_slot":"main""#, r#""target_slot":"spawned.1""#),
         ] {
             assert_eq!(last(&record), None, "{record}");
+        }
+    }
+
+    /// The one quiet-period wake paints, delivered or unconfirmed; refused
+    /// before its paste it does not. Its `quiet-expired` receipt and a
+    /// `quiet-wake-held` record deliver nothing and never paint.
+    #[test]
+    fn the_quiet_wake_paints_and_its_records_do_not() {
+        use super::quietbound::{DUE_ACTION, HELD_ACTION, WAKE_ACTION};
+        let me = "opus5:builder";
+        let last = |record: &str| {
+            let events = log(&[DECL_USER, record]);
+            super::last_watchdog_delivery(&events, "aerewrite", "main", me)
+                .map(|found| found.to_string())
+        };
+        let painted = Some("2026-08-29T04:05:00Z".to_owned());
+        for summary in [
+            r#","summary":"working until 2026-08-29T04:05:00Z expired: job""#,
+            r#","summary":"[unconfirmed] working until 2026-08-29T04:05:00Z expired: job""#,
+        ] {
+            let record = after_declaration("watchdog", WAKE_ACTION, summary);
+            assert_eq!(last(&record), painted, "{summary}");
+        }
+        let refused = format!(
+            r#","summary":"[unconfirmed] working until x expired: job{}busy""#,
+            crate::send::REFUSED_PRE_PASTE
+        );
+        for record in [
+            after_declaration("watchdog", WAKE_ACTION, &refused),
+            after_declaration("watchdog", DUE_ACTION, r#","summary":"working until x""#),
+            after_declaration("watchdog", HELD_ACTION, r#","summary":"working until x""#),
+            after_declaration("lead", WAKE_ACTION, ""),
+        ] {
+            assert_eq!(last(&record), None, "{record}");
+        }
+    }
+
+    /// The delivered wake leaves no footprint: alone on its line and behind a
+    /// held raw envelope. Ordinary prose with the wake's opener stays, and so
+    /// does an envelope the wake does not follow.
+    #[test]
+    fn the_quiet_filter_strips_the_wake_and_keeps_prose_with_its_opener() {
+        use super::quietbound::wake_text;
+        let until = Timestamp::parse("2026-08-29T13:30:00Z").expect("test time");
+        let wake = wake_text(until, "hp gate; log .local/x/gate.log");
+        assert_eq!(quiet_filter(&format!("{wake}\n")), "");
+        let envelope = crate::provenance::peer(super::WATCHDOG_ACTOR);
+        assert_eq!(quiet_filter(&format!("{envelope}\n{wake}\n")), "");
+        assert_eq!(
+            quiet_filter(&format!("{envelope}\nplain output\n")),
+            format!("{envelope}\nplain output\n")
+        );
+        for prose in [
+            "Quiet period over: you declared working until lunch.",
+            "Quiet period over: you declared working until 13:30Z: \"job\". Done.",
+            &format!("> {wake}"),
+        ] {
+            assert_eq!(quiet_filter(&format!("{prose}\n")), format!("{prose}\n"));
+        }
+    }
+
+    /// The bounded declaration's echo is the state echo too, in every captured
+    /// rendering; a near miss stays output.
+    #[test]
+    fn the_bounded_working_echo_is_stripped_like_the_plain_one() {
+        for echo in [
+            "Marked lead working until 13:30Z: hp gate",
+            "  └ Marked lead working until 13:30Z: hp gate",
+            "⏺ [12:00] Done — output: Marked lead working until 13:30Z: hp gate",
+        ] {
+            assert_eq!(quiet_filter(&format!("{echo}\n")), "", "{echo}");
+        }
+        for kept in [
+            "Marked lead working until lunch: hp gate",
+            "Marked lead working until 1:30Z: hp gate",
+            "Marked lead working until 13:30Z hp gate",
+        ] {
+            assert_eq!(quiet_filter(&format!("{kept}\n")), format!("{kept}\n"));
         }
     }
 

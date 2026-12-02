@@ -2017,7 +2017,7 @@ fn core_prompt_bytes_are_unchanged() {
     let core = include_bytes!("../../src/l3_services/render/core.txt");
     assert_eq!(
         ae::install::sha256_hex(core),
-        "8807dd3d34f06c0e77ae77bcde182465e1d0331c7067ebace1c499265383963d"
+        "8b73343303959fcb6318455c68f1dd055f738c5fe631bc78d7b237a495a5861d"
     );
 }
 

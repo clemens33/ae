@@ -10,18 +10,22 @@
 //! - In the first cycle at or after the bound, the cycle books ONE routed
 //!   [`DUE_ACTION`] receipt under every verdict, a dead or missing seat
 //!   included, and it takes that cycle's routine nudge slot. The receipt is
-//!   written under the journal lock after the fold is read again there, so a
-//!   declaration that landed after the cycle's snapshot authorizes nothing.
+//!   written under the journal lock after the fold is read again there and
+//!   still names the same declaration (position, ts, deadline and reason), so
+//!   a declaration that landed or was rewritten after the cycle's snapshot
+//!   authorizes nothing.
 //! - A clear pane then gets the one guarded wake, through the one delivery
-//!   site, with a zero defer budget. A held condition (dead, missing, human
-//!   prompt, usage limit, throttle, failed capture, busy frame) is named in
-//!   the receipt and spends the wake, and so does a helper refusal. The
-//!   receipt stands before the paste, so a crash between them loses the
-//!   paste and never repeats it.
+//!   site, with a zero defer budget. A held condition (dead pane, pane missing,
+//!   human-only prompt, usage limit, throttle, failed capture, busy frame) is
+//!   named in the receipt and spends the wake, and so does a helper refusal.
+//!   The receipt stands before the paste, so a crash between them loses the
+//!   paste and never repeats it. A delivered wake re-arms the idle cadence.
 //! - During the wake settle the receipt still lands. Only this daemon may
 //!   release the held paste, on the first free cycle, after a fresh journal
-//!   read proves the same declaration and the same receipt. A restarted
-//!   daemon starts with no owed paste.
+//!   read proves the same declaration and the same receipt. The release judges
+//!   the seat as it is then: a condition that holds it is written as one
+//!   [`HELD_ACTION`] record and spends the wake. Either way the release takes
+//!   that cycle's nudge slot. A restarted daemon starts with no owed paste.
 
 use std::io::Write;
 
@@ -32,7 +36,8 @@ use crate::events::SessionKey;
 use crate::store;
 use crate::time::Timestamp;
 use crate::watchdog::quietbound::{
-    DUE_ACTION, QuietBound, WAKE_ACTION, due_summary, quiet_bound, wake_text,
+    DUE_ACTION, HELD_ACTION, WAKE_ACTION, Witness, due_summary, held_summary, quiet_bound,
+    wake_text,
 };
 
 /// Why a due wake was not pasted. The receipt names it and the wake is spent.
@@ -55,12 +60,12 @@ pub(super) enum Hold {
 }
 
 impl Hold {
-    /// The condition as the receipt names it.
+    /// The condition as the records name it.
     const fn word(self) -> &'static str {
         match self {
-            Self::Dead => "dead",
-            Self::Missing => "missing",
-            Self::Prompt => "human prompt",
+            Self::Dead => "dead pane",
+            Self::Missing => "pane missing",
+            Self::Prompt => "human-only prompt",
             Self::Limit => "usage limit",
             Self::Throttle => "throttled",
             Self::Capture => "capture failed",
@@ -93,15 +98,14 @@ pub(super) fn hold_of(seen: &Observation, verdict: Verdict, next: &PaneState) ->
     }
 }
 
-/// A wake the settle held: the seat, the declaration and receipt positions
-/// that authorize it, and the reason it repeats. Memory only.
+/// A wake the settle held: the seat, the declaration that authorizes it, and
+/// the receipt position this daemon's own append produced. Memory only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Owed {
     slot: String,
     agent: String,
-    declared: usize,
+    witness: Witness,
     receipt: usize,
-    reason: String,
 }
 
 /// One seat as the quiet step reads it this cycle.
@@ -125,14 +129,25 @@ fn withhold_nudge(effects: &mut Vec<Effect>) {
     effects.retain(|effect| !matches!(effect, Effect::Nudge));
 }
 
+/// A delivered wake re-arms the seat's idle cadence as a fresh start: the
+/// idle clock restarts now and the nudge budget is whole again.
+fn rearm(state: &mut PaneState, now: i64) {
+    if state.idle_since_epoch.is_some() {
+        state.idle_since_epoch = Some(now);
+    }
+    state.nudge_count = 0;
+    state.undelivered_streak = 0;
+}
+
 impl Cycle<'_> {
     /// The quiet step of one seat with a pane, between its accounting and the
     /// application of `effects`: release a paste an earlier settle held,
     /// withhold the routine nudge while a bound stands, and book a due bound.
+    /// `state` is the seat's next pane state, which a delivered wake re-arms.
     pub(super) fn quiet_step(
         &self,
         sight: &Sight<'_>,
-        effects: &mut Vec<Effect>,
+        (effects, state): (&mut Vec<Effect>, &mut PaneState),
         (settling, owed): (bool, &mut Vec<Owed>),
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
@@ -142,7 +157,13 @@ impl Cycle<'_> {
                 .position(|held| held.slot == sight.slot && held.agent == sight.agent)
         {
             let held = owed.swap_remove(at);
-            self.release(&held, sight.key, err)?;
+            if let Some(delivered) = self.release(&held, (sight.key, sight.hold, sight.now), err)? {
+                // The released wake owns this cycle's routine nudge slot.
+                withhold_nudge(effects);
+                if delivered {
+                    rearm(state, sight.now);
+                }
+            }
         }
         let Some(bound) = quiet_bound(sight.events, sight.key, sight.slot, sight.agent) else {
             return Ok(());
@@ -156,7 +177,8 @@ impl Cycle<'_> {
         }
         // The expiry owns this cycle's routine nudge slot.
         withhold_nudge(effects);
-        let Some(receipt) = self.book_due(sight, &bound, err)? else {
+        let witness = bound.witness();
+        let Some(receipt) = self.book_due(sight, &witness, err)? else {
             return Ok(());
         };
         if sight.hold.is_some() {
@@ -165,29 +187,39 @@ impl Cycle<'_> {
         let wake = Owed {
             slot: sight.slot.to_owned(),
             agent: sight.agent.to_owned(),
-            declared: bound.declared,
+            witness,
             receipt,
-            reason: bound.reason.to_owned(),
         };
         if settling {
             owed.push(wake);
-            return Ok(());
+        } else if self.wake(&wake, err)? {
+            rearm(state, sight.now);
         }
-        self.wake(&wake, err)
+        Ok(())
     }
 
     /// Book the due receipt of every roster seat with no pane: the wake is
-    /// held as missing and spent.
+    /// held as missing and spent. A wake an earlier settle held for a seat
+    /// whose pane has gone since is refused as missing, on the record.
     pub(super) fn quiet_missing(
         &self,
         live: &[String],
         (events, key): (&[Event], SessionKey<'_>),
         now: i64,
+        (settling, owed): (bool, &mut Vec<Owed>),
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
         for entry in &self.roster {
             if live.contains(&entry.reference()) {
                 continue;
+            }
+            if !settling
+                && let Some(at) = owed
+                    .iter()
+                    .position(|held| held.slot == entry.slot && held.agent == entry.name)
+            {
+                let held = owed.swap_remove(at);
+                self.release(&held, (key, Some(Hold::Missing), now), err)?;
             }
             let sight = Sight {
                 events,
@@ -200,34 +232,52 @@ impl Cycle<'_> {
             if let Some(bound) = quiet_bound(events, key, &entry.slot, &entry.name)
                 && bound.due(now)
             {
-                self.book_due(&sight, &bound, err)?;
+                self.book_due(&sight, &bound.witness(), err)?;
             }
         }
         Ok(())
     }
 
-    /// Append the routed receipt for `bound`, after reading the fold again
-    /// under the journal lock: it must still name the same declaration, due
-    /// and unspent. The receipt's position, or `None` when nothing was
-    /// appended.
+    /// One routed watchdog line addressed to the seat, stamped `now`. The
+    /// route is read fresh at write time.
+    fn routed_line(
+        &self,
+        now: i64,
+        action: &str,
+        (agent, slot): (&str, &str),
+        (reference, summary): (&str, &str),
+    ) -> String {
+        Journal {
+            meta_dir: self.meta_dir,
+            session: self.session,
+        }
+        .referring_line_at(
+            Timestamp::from_epoch(now),
+            action,
+            (agent, slot),
+            reference,
+            summary,
+            &[],
+        )
+    }
+
+    /// Append the routed receipt for the declaration `witness` names, after
+    /// reading the fold again under the journal lock: it must still be that
+    /// declaration, due and unspent. The receipt's position, or `None` when
+    /// nothing was appended.
     fn book_due(
         &self,
         sight: &Sight<'_>,
-        bound: &QuietBound<'_>,
+        witness: &Witness,
         err: &mut impl Write,
     ) -> crate::error::Result<Option<usize>> {
-        let summary = due_summary(bound.reason, sight.hold.map(Hold::word));
-        let journal = Journal {
-            meta_dir: self.meta_dir,
-            session: self.session,
-        };
-        let line = journal.referring_line_at(
-            Timestamp::from_epoch(sight.now),
+        let summary = due_summary(witness.until, &witness.reason, sight.hold.map(Hold::word));
+        let reference = format!("{}/{}", witness.declared_ts, witness.until);
+        let line = self.routed_line(
+            sight.now,
             DUE_ACTION,
             (sight.agent, sight.slot),
-            "",
-            &summary,
-            &[],
+            (&reference, &summary),
         );
         let mut position = None;
         let decided = store::open(self.meta_dir).append_event_decided(|journal| {
@@ -243,7 +293,7 @@ impl Cycle<'_> {
                 .filter_map(|row| Event::parse_line(&String::from_utf8_lossy(row)).ok())
                 .collect();
             let current = quiet_bound(&events, sight.key, sight.slot, sight.agent);
-            if current.is_some_and(|now| now.declared == bound.declared && now.due(sight.now)) {
+            if current.is_some_and(|now| now.is(witness) && now.due(sight.now)) {
                 position = Some(events.len());
                 Ok(line)
             } else {
@@ -265,28 +315,50 @@ impl Cycle<'_> {
     }
 
     /// Release a wake the settle held, once, when a fresh journal read still
-    /// names the same declaration and the same receipt.
+    /// names the same declaration and the same receipt: the wake goes when
+    /// the seat is clear NOW, and a condition that holds it now is written as
+    /// the one named [`HELD_ACTION`] record instead. `None` when the owed wake
+    /// is no longer valid; otherwise whether the wake was delivered. A valid
+    /// owed wake owns the seat's nudge slot of this cycle either way.
     fn release(
         &self,
         held: &Owed,
-        key: SessionKey<'_>,
+        (key, condition, now): (SessionKey<'_>, Option<Hold>, i64),
         err: &mut impl Write,
-    ) -> crate::error::Result<()> {
+    ) -> crate::error::Result<Option<bool>> {
         let events = read_events(self.meta_dir);
         let current = quiet_bound(&events, key, &held.slot, &held.agent);
-        if current
-            .is_some_and(|now| now.declared == held.declared && now.receipt == Some(held.receipt))
-        {
-            self.wake(held, err)?;
+        let valid = current
+            .is_some_and(|bound| bound.is(&held.witness) && bound.receipt == Some(held.receipt));
+        if !valid {
+            return Ok(None);
         }
-        Ok(())
+        let Some(condition) = condition else {
+            return self.wake(held, err).map(Some);
+        };
+        let summary = held_summary(held.witness.until, &held.witness.reason, condition.word());
+        let reference = format!("{}/{}", held.witness.declared_ts, held.witness.until);
+        let line = self.routed_line(
+            now,
+            HELD_ACTION,
+            (&held.agent, &held.slot),
+            (&reference, &summary),
+        );
+        if let Err(why) = store::open(self.meta_dir).append_event(&line) {
+            writeln!(
+                err,
+                "ae: watchdog: held quiet wake of {} not recorded: {why}",
+                held.agent
+            )?;
+        }
+        Ok(Some(false))
     }
 
-    /// The one guarded wake attempt. A refusal spends it: the receipt
-    /// already stands, and nothing retries.
-    fn wake(&self, wake: &Owed, err: &mut impl Write) -> crate::error::Result<()> {
-        let text = wake_text(&wake.reason);
-        let summary = format!("quiet period over: {}", wake.reason);
+    /// The one guarded wake attempt: whether it was delivered. A refusal
+    /// spends it: the receipt already stands, and nothing retries.
+    fn wake(&self, wake: &Owed, err: &mut impl Write) -> crate::error::Result<bool> {
+        let text = wake_text(wake.witness.until, &wake.witness.reason);
+        let summary = due_summary(wake.witness.until, &wake.witness.reason, None);
         let delivery = self.deliver_with(
             &wake.agent,
             &text,
@@ -295,13 +367,14 @@ impl Cycle<'_> {
             Some(&wake.slot),
             &[("AE_SEND_DEFER_SEC", "0")],
         );
-        if delivery.code != Some(0) {
+        let delivered = delivery.code == Some(0);
+        if !delivered {
             writeln!(
                 err,
                 "ae: watchdog: quiet wake of {} refused; its receipt spent the one attempt",
                 wake.agent
             )?;
         }
-        Ok(())
+        Ok(delivered)
     }
 }
