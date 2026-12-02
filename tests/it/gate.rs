@@ -42,6 +42,8 @@ mod receipt_spec;
 mod affected;
 mod bashfloor;
 mod build_host;
+mod census;
+mod census_spec;
 mod gatereap_lost;
 mod lanequeue_spec;
 mod lanesafe_spec;
@@ -9973,10 +9975,16 @@ fn the_advisory_pre_check_stays_out_of_the_gate_and_the_contract_says_so() {
 #[test]
 fn the_guards_recipe_runs_the_shared_guard_filter() {
     const COPILOT: &str = "copilot_spec::the_watchdog_neither_fetches_nor_feeds_copilot";
-    const GUARD_FILTER: &str = "binary(it) & (test(/^(doors|floor|gate)::/) | \
-         test(=copilot_spec::the_watchdog_neither_fetches_nor_feeds_copilot))";
 
     let justfile = read(&root().join("justfile"));
+    let census: Vec<String> = justfile_string(&justfile, "GUARD_TESTS")
+        .split(' ')
+        .map(str::to_owned)
+        .collect();
+    let filter = format!(
+        "binary(it) & (test(/^(doors|floor|gate)::/) | test(/^({})$/))",
+        census.join("|")
+    );
     assert_eq!(
         recipe_deps(&justfile, "guards"),
         ["_build-host", "rust-fmt-check"]
@@ -9995,6 +10003,10 @@ fn the_guards_recipe_runs_the_shared_guard_filter() {
     assert!(
         definition.contains(r#"replace(GUARD_MODULES, " ", "|")"#),
         "GUARD_FILTER derives its module list from GUARD_MODULES: {definition:?}"
+    );
+    assert!(
+        definition.contains(r#"replace(GUARD_TESTS, " ", "|")"#),
+        "GUARD_FILTER derives its census tests from GUARD_TESTS: {definition:?}"
     );
     let selection = recipe_text(&justfile, "test-affected *args:");
     assert!(
@@ -10031,12 +10043,12 @@ fn the_guards_recipe_runs_the_shared_guard_filter() {
     };
     assert_eq!(
         resolved("guards"),
-        format!("exec just _tmux-isolated test --test it -E '{GUARD_FILTER}'"),
+        format!("exec just _tmux-isolated test --test it -E '{filter}'"),
         "guards runs one filtered lane over the integration target and nothing else"
     );
     assert_eq!(
         resolved("_pre-test"),
-        format!("exec just _tmux-isolated test -E 'kind(lib) | kind(bin) | ({GUARD_FILTER})'"),
+        format!("exec just _tmux-isolated test -E 'kind(lib) | kind(bin) | ({filter})'"),
         "pre runs the unit tests and the same guard filter"
     );
     assert!(
@@ -10053,10 +10065,20 @@ fn the_guards_recipe_runs_the_shared_guard_filter() {
         );
     }
     assert!(
-        names.iter().any(|name| name == COPILOT),
-        "{COPILOT} is not a compiled test, so its term of the guard filter selects nothing"
+        census.iter().any(|name| name == COPILOT),
+        "{COPILOT} is a census of the guard filter: its term is part of GUARD_TESTS"
     );
+    for test in &census {
+        assert!(
+            names.iter().any(|name| name == test),
+            "{test} is not a compiled test, so its term of the guard filter selects nothing"
+        );
+    }
+}
 
+/// The `just guards` row of both docs says what the guard set holds, and that it is no gate.
+#[test]
+fn the_guards_rows_say_advisory_and_name_the_census_list() {
     for path in ["AGENTS.md", "docs/development.md"] {
         let text = read(&root().join(path));
         let row = text
@@ -10064,8 +10086,8 @@ fn the_guards_recipe_runs_the_shared_guard_filter() {
             .find(|line| line.starts_with("| `just guards` |"))
             .unwrap_or_default();
         assert!(
-            row.contains("ADVISORY") && row.contains("NOT the gate") && row.contains(COPILOT),
-            "{path} needs a `just guards` row that says ADVISORY, NOT the gate and names {COPILOT}: {row:?}"
+            row.contains("ADVISORY") && row.contains("NOT the gate") && row.contains("GUARD_TESTS"),
+            "{path} needs a `just guards` row that says ADVISORY, NOT the gate and names GUARD_TESTS: {row:?}"
         );
     }
 }

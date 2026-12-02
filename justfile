@@ -142,15 +142,22 @@ test: rust-check
 # THE GUARD FILTER: the one nextest term that `just pre` and `just guards` share, so they cannot
 # disagree. It selects the guard modules of the integration target, `doors` (capability
 # boundary), `floor` (tmux floor boundary) and `gate` (justfile/install hazards, fuzz target
-# lists, the Mac subset manifest), plus the one source guard that lives in a feature module, the
-# Copilot watchdog guard. The module list is `GUARD_MODULES`, one space between names: this
-# filter and the guard check of `test-affected` derive from it. `GUARDS` in
+# lists, the Mac subset manifest), plus the whole-tree source censuses that live in feature
+# modules: every integration test that reads a tree of source files rather than one named file
+# (the shared source view, a module family, a directory of the checkout), because one new or
+# changed file anywhere in that tree turns it red. The module list is `GUARD_MODULES`, one space
+# between names: this filter and the guard check of `test-affected` derive from it. `GUARDS` in
 # tests/it/gate/affected.rs is the one copy. `the_guards_recipe_runs_the_shared_guard_filter` in
 # tests/it/gate.rs pins that copy equal to `GUARD_MODULES`, the resolved filter and that both
 # recipes read it. A new guard module goes into `GUARD_MODULES` and `GUARDS`; the selector specs
-# under tests/it/gate/affected also spell the names out.
+# under tests/it/gate/affected also spell the names out. The census tests outside those modules
+# are `GUARD_TESTS`, exact names sorted one space apart. `every_census_test_runs_in_just_guards`
+# in tests/it/gate/census_spec.rs derives the census tests from the source and fails, naming each,
+# for one that is in neither list; it also refuses an entry that is no census. A new census test
+# goes into `GUARD_TESTS` in the commit that adds it.
 GUARD_MODULES := "doors floor gate"
-GUARD_FILTER := "binary(it) & (test(/^(" + replace(GUARD_MODULES, " ", "|") + ")::/) | test(=copilot_spec::the_watchdog_neither_fetches_nor_feeds_copilot))"
+GUARD_TESTS := "aeinstance_p1_spec::every_self_invocation_reference_has_a_reviewed_census_row app_family_spec::a_needle_in_a_base_sibling_is_outside_the_family app_family_spec::a_needle_in_every_extracted_child_is_found_for_each_call app_family_spec::a_needle_in_the_retained_parent_is_found_for_each_call app_family_spec::an_unrecognised_cfg_or_cfg_attr_fails_the_classification_so_the_family_is_refused app_family_spec::every_row_path_resolves_from_a_registered_name app_family_spec::the_app_family_builds_no_live_seat_facts app_family_spec::the_base_siblings_are_exactly_the_23_the_parent_registers cli::no_test_file_rolls_its_own_scratch_root console_input_spec::the_fixed_shell_literal_is_present_and_the_opened_pane_uses_it copilot_spec::no_new_agent_and_no_foreign_auth_store copilot_spec::the_watchdog_neither_fetches_nor_feeds_copilot fixtures::the_fixture_corpus_is_exactly_the_named_set fleet_read_spec::r4_world_clock_read_positions_and_observation_order_stay_explicit goquota_spec::watchdog_refresh_is_gated_on_quota_aware_and_is_single_flight menu::cell_clipping_runs_through_the_one_cutter o8snap_spec::verbatim_append_has_exactly_one_product_caller_in_request_repair phase2::criterion_14_the_named_read_functions_appear_only_where_they_should phase2::the_scan_reaches_the_app_registrations_after_its_spec_block phase3::criterion_3_the_places_this_crate_can_read_the_world_are_the_inventoried_ones quota::the_quota_surface_cannot_pair_a_level_with_an_observation_it_did_not_judge quota_muse_spec::observers_settings_watchdog_and_reseat_never_name_the_paid_muse_leg quota_muse_spec::the_only_paid_muse_caller_is_inside_the_cli_run_path quota_pace_history_spec::no_decision_path_reads_quota_history restore::only_the_restore_loop_starts_a_guarded_launch restore::only_the_watchdog_cycle_writes_the_beat sanitize::no_rendered_site_prints_a_record_field_unprojected shape::only_shape_asks_the_os_where_this_binary_is telegram::the_bridge_writes_to_no_log_of_its_own telegram::the_locked_agent_has_exactly_one_construction_site toolversion_spec::a_tool_no_fixture_names_has_no_measured_release toolversion_spec::the_measured_release_of_each_tool_is_the_newest_its_fixture_names_prove"
+GUARD_FILTER := "binary(it) & (test(/^(" + replace(GUARD_MODULES, " ", "|") + ")::/) | test(/^(" + replace(GUARD_TESTS, " ", "|") + ")$/))"
 
 # ADVISORY pre-check, NOT the gate and never citable as it: a red gate costs
 # minutes to learn that a format, lint or guard check failed, and this learns

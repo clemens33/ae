@@ -1436,7 +1436,7 @@ fn in_source_root(path: &str, root: &str) -> bool {
         .is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
 }
 
-enum SourceRead {
+pub(crate) enum SourceRead {
     /// `source_view::product()` classifies all Rust sources. `tree()` also returns test text.
     RustTree {
         tests: bool,
@@ -1605,7 +1605,7 @@ fn checkout_path_argument<'t>(
     rooted_source(&normalize(path)).then_some((path, close))
 }
 
-fn source_reads(lexed: &Lexed, tracked: &BTreeSet<String>) -> Vec<(usize, SourceRead)> {
+pub(crate) fn source_reads(lexed: &Lexed, tracked: &BTreeSet<String>) -> Vec<(usize, SourceRead)> {
     let line = |at: usize| lexed.line(lexed.tokens[at].start);
     let manifest =
         (0..lexed.tokens.len()).any(|at| lexed.literal(at) == Some("CARGO_MANIFEST_DIR"));
