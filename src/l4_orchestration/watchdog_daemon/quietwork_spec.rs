@@ -651,7 +651,7 @@ fn missing_roster_pane_has_a_due_receipt_and_keeps_the_missing_alert() {
 #[test]
 fn dead_pane_has_a_due_receipt_and_keeps_the_dead_alert() {
     let seat = Seat::new("qw-dead", "claude", UNKNOWN);
-    seat.draw(UNKNOWN, "/bin/sh", "sh");
+    seat.draw(UNKNOWN, "/bin/bash", "bash");
     seat.bound(0, REASON);
     seat.cycle(&mut Carry::new(), BOUND);
     assert!(
