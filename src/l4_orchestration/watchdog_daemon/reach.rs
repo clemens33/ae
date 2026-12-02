@@ -230,3 +230,25 @@ impl Cycle<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(actor_slot: &str) -> Event {
+        Event::parse_line(&format!(
+            r#"{{"ts":"2026-12-02T19:00:00Z","actor":"worker","actor_slot":"{actor_slot}","action":"delivery-abandoned","target":"lead","target_slot":"main","summary":"refused: dead pane"}}"#
+        ))
+        .expect("a fixture line")
+    }
+
+    #[test]
+    fn two_rows_that_differ_in_one_field_hash_apart() {
+        assert_eq!(line(&parsed("spawned.1")), line(&parsed("spawned.1")));
+        assert_ne!(line(&parsed("spawned.1")), line(&parsed("spawned.2")));
+    }
+}
+
+#[cfg(test)]
+#[path = "reach_step_tests.rs"]
+mod step_tests;

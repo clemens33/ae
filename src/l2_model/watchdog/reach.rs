@@ -431,4 +431,130 @@ mod tests {
         let times: Vec<i64> = run.iter().map(|refusal| refusal.ts).collect();
         assert_eq!(times, vec![101, 104]);
     }
+
+    fn start() -> Event {
+        line(
+            100,
+            &format!(
+                r#""actor":"watchdog","action":"conversation-new","target":"lead","target_slot":"main","target_session":"current","target_session_id":"{SID}","ref":"main:{LAUNCH}:700 - pending","summary":"lead start chose pending""#
+            ),
+        )
+    }
+
+    /// A record addressed to the seat: `actor` and `action` with the rest of
+    /// its fields in `extra`.
+    fn to_seat(ts: i64, actor: &str, action: &str, extra: &str) -> Event {
+        line(
+            ts,
+            &format!(
+                r#""actor":"{actor}","actor_slot":"spawned.1","actor_session":"current","action":"{action}","target":"lead","target_slot":"main","target_session":"current","target_session_id":"{SID}"{extra}"#
+            ),
+        )
+    }
+
+    fn run_around(middle: Event) -> Vec<i64> {
+        let events = [
+            start(),
+            refused(101, ""),
+            refused(102, ""),
+            middle,
+            refused(104, ""),
+        ];
+        reach_refusals(
+            &events,
+            SessionKey::named("current"),
+            "main",
+            "lead",
+            Some(0),
+            Some(LAUNCH),
+        )
+        .iter()
+        .map(|refusal| refusal.ts)
+        .collect()
+    }
+
+    #[test]
+    fn a_peer_interrupt_ends_the_run_only_with_a_body() {
+        let body = r#","summary":"stop","body_file":"/m/interrupt.txt""#;
+        assert_eq!(
+            run_around(to_seat(103, "worker", "interrupt", body)),
+            vec![104],
+            "an interrupt that carried a body landed"
+        );
+        for bodyless in [
+            r#","summary":"stop""#,
+            r#","summary":"stop","body_file":"""#,
+        ] {
+            assert_eq!(
+                run_around(to_seat(103, "worker", "interrupt", bodyless)),
+                vec![101, 102, 104],
+                "an Escape alone delivered nothing: {bodyless}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_pre_paste_marker_blocks_only_its_own_watchdog_actions() {
+        let marked = r#","summary":"Idle nudge; refused pre-paste: dead pane""#;
+        assert_eq!(
+            run_around(to_seat(103, "watchdog", NUDGE_ACTION, marked)),
+            vec![104],
+            "a nudge never writes the marker, so quoting it does not block its landing"
+        );
+        assert_eq!(
+            run_around(to_seat(103, "watchdog", DONE_CHALLENGE_ACTION, marked)),
+            vec![101, 102, 104],
+            "a challenge refused before its paste painted nothing"
+        );
+        assert_eq!(
+            run_around(to_seat(
+                103,
+                "watchdog",
+                DONE_CHALLENGE_ACTION,
+                r#","summary":"done challenge""#
+            )),
+            vec![104],
+            "a confirmed challenge without the marker landed"
+        );
+    }
+
+    #[test]
+    fn only_an_auto_reseat_notice_with_a_conversation_ref_lands() {
+        let conversation = format!(r#","summary":"reseated","ref":"{LAUNCH}""#);
+        assert_eq!(
+            run_around(to_seat(
+                103,
+                "watchdog",
+                AUTO_RESEAT_NOTICE_ACTION,
+                &conversation
+            )),
+            vec![104],
+            "the notice names the new conversation it reached"
+        );
+        assert_eq!(
+            run_around(to_seat(
+                103,
+                "watchdog",
+                AUTO_RESEAT_NOTICE_ACTION,
+                r#","summary":"reseated","ref":"main""#
+            )),
+            vec![101, 102, 104],
+            "a notice without a conversation proves nothing"
+        );
+        assert_eq!(
+            run_around(to_seat(
+                103,
+                "watchdog",
+                AUTO_RESEAT_NOTICE_ACTION,
+                r#","summary":"reseated""#
+            )),
+            vec![101, 102, 104],
+            "a notice with no ref proves nothing"
+        );
+        assert_eq!(
+            run_around(to_seat(103, "watchdog", "reseat-attempt", &conversation)),
+            vec![101, 102, 104],
+            "a conversation ref lands only on the notice"
+        );
+    }
 }
