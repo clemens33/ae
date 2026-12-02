@@ -956,3 +956,43 @@ fn declarations_retire_and_slot_replacement_cancel_the_old_bound() {
     seat.cycle(&mut Carry::new(), BOUND + 1);
     seat.assert_due("lead", BOUND + 1, NEW_REASON, None);
 }
+
+#[test]
+fn a_retire_request_keeps_the_bound_until_the_seat_is_retired() {
+    let at = Timestamp::from_epoch(origin() + 1);
+    let closure = format!(
+        r#"{{"ts":"{at}","actor":"lead","action":"retire-request","ref":"ae-1","target":"runner","target_slot":"spawned.0","target_session":"current","target_session_id":"{SID}","summary":"close the owed reply"}}"#
+    );
+
+    let live = Seat::new("qw-retire-request", "", UNKNOWN);
+    live.add_pane("spawned.0", "runner");
+    live.routed_bound(0, BOUND, REASON, "spawned.0", "runner");
+    live.append(&closure);
+    live.cycle(&mut Carry::new(), BOUND);
+    live.assert_due("runner", BOUND, REASON, None);
+    assert_eq!(live.calls(WAKE), 1, "the closure alone leaves the wake due");
+    let calls = fs::read_to_string(live.dir.join("calls")).expect("delivery trace");
+    assert!(
+        calls
+            .lines()
+            .any(|call| call == "quiet-wake|runner|spawned.0"),
+        "{calls}"
+    );
+
+    let retired = Seat::new("qw-retire-request-then-seat", "", UNKNOWN);
+    // Keep an observed pane to exercise the journal cancellation boundary.
+    retired.add_pane("spawned.0", "runner");
+    retired.routed_bound(0, BOUND, REASON, "spawned.0", "runner");
+    retired.append(&closure);
+    // The writer's ordinary retire follows the routed request closure and
+    // names the slot without a session key.
+    retired.append(&format!(
+        r#"{{"ts":"{at}","actor":"lead","action":"retire","target":"runner","target_slot":"spawned.0","summary":"seat retired"}}"#
+    ));
+    retired.cycle(&mut Carry::new(), BOUND);
+    assert!(
+        retired.receipts("runner").is_empty(),
+        "retire ends the bound"
+    );
+    assert_eq!(retired.calls(WAKE), 0);
+}
