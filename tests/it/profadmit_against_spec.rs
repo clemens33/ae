@@ -170,7 +170,7 @@ impl World {
         for phase in ["before", "after"] {
             self.write(
                 &format!("panes.{phase}"),
-                &format!("%17 | main | {SEAT} | 901 |  | {foreground}\n"),
+                &format!("%17 | main | {SEAT} | 901 |  |  | {foreground}\n"),
             );
             self.write(
                 &format!("process.{phase}"),
@@ -512,12 +512,12 @@ fn a_foreign_harness_stays_outside_the_pane_only_with_complete_lineage() {
 fn a_dead_unstamped_or_duplicated_producer_slot_is_unproven() {
     let world = World::new("panes");
     let plain = world.plain();
-    let valid = "%17 | main | maker | 901 |  | codex\n";
+    let valid = "%17 | main | maker | 901 |  |  | codex\n";
     for bad in [
-        "%17 | main | anyone | 901 |  | codex\n",
-        "%17 | worker.0 | maker | 901 |  | codex\n",
-        "%17 | main | maker |  |  | codex\n",
-        "%17 | main | maker | 901 |  | codex\n%18 | main | someone | 902 |  | codex\n",
+        "%17 | main | anyone | 901 |  |  | codex\n",
+        "%17 | worker.0 | maker | 901 |  |  | codex\n",
+        "%17 | main | maker |  |  |  | codex\n",
+        "%17 | main | maker | 901 |  |  | codex\n%18 | main | someone | 902 |  |  | codex\n",
     ] {
         world.write("panes.before", bad);
         unproven(&world.against(), &plain);
@@ -530,11 +530,14 @@ fn a_dead_unstamped_or_duplicated_producer_slot_is_unproven() {
 #[test]
 fn a_changed_pane_id_pid_foreground_dead_flag_or_server_cancels_the_proof() {
     for (file, changed) in [
-        ("panes.after", "%18 | main | maker | 901 |  | codex\n"),
-        ("panes.after", "%17 | main | maker | 902 |  | codex\n"),
-        ("panes.after", "%17 | main | maker | 901 |  | sh\n"),
-        ("panes.after", "%17 | main | another | 901 |  | codex\n"),
-        ("panes.after", "%17 | worker.0 | maker | 901 |  | codex\n"),
+        ("panes.after", "%18 | main | maker | 901 |  |  | codex\n"),
+        ("panes.after", "%17 | main | maker | 902 |  |  | codex\n"),
+        ("panes.after", "%17 | main | maker | 901 |  |  | sh\n"),
+        ("panes.after", "%17 | main | another | 901 |  |  | codex\n"),
+        (
+            "panes.after",
+            "%17 | worker.0 | maker | 901 |  |  | codex\n",
+        ),
         ("dead.after", "1\n"),
         ("server.after", "202 | 1700000000\n"),
         ("server.after", "201 | 1700000001\n"),
@@ -604,7 +607,7 @@ fn a_missing_empty_or_repeated_launch_id_refuses_and_watchdog_chatter_does_not()
     );
     world.write(
         "panes.after",
-        "%17 | main | maker | 901 | idle:1:0:0:2 | codex\n",
+        "%17 | main | maker | 901 | idle:1:0:0:2 |  | codex\n",
     );
     proven(&world.against(), SEAT, "gpt-6.2-sol", "OpenAI");
 }
