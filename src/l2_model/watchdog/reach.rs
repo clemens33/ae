@@ -543,6 +543,30 @@ mod tests {
     }
 
     #[test]
+    fn a_peer_record_under_a_watchdog_delivery_name_does_not_land() {
+        assert_eq!(
+            run_around(to_seat(
+                103,
+                "worker",
+                NUDGE_ACTION,
+                r#","summary":"Idle nudge""#
+            )),
+            vec![101, 102, 104],
+            "only the watchdog writes its own deliveries"
+        );
+        assert_eq!(
+            run_around(to_seat(
+                103,
+                "watchdog",
+                NUDGE_ACTION,
+                r#","summary":"Idle nudge""#
+            )),
+            vec![104],
+            "the same row from the watchdog landed"
+        );
+    }
+
+    #[test]
     fn only_an_auto_reseat_notice_with_a_conversation_ref_lands() {
         let conversation = format!(r#","summary":"reseated","ref":"{LAUNCH}""#);
         assert_eq!(
