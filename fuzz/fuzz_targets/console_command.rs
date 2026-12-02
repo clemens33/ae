@@ -436,7 +436,8 @@ fn refused_line(line: &[u8]) -> bool {
             ["/close"] | ["/close", _] => false,
             ["/open", name] => !ae::config::is_agent_name(name),
             ["/more", n] => n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()),
-            // `/board` takes no word: an operand is told off in a printed line and the composer stays clean.
+            // `/board` takes no word but `backlog`: any other operand is told off in a printed
+            // line, and the composer stays clean either way.
             ["/board", ..] => false,
             _ => true,
         };
