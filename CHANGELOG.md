@@ -2,8 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.6] - 2026-12-02
+Release proof: hp merge gate on base 6353444a4b129fac5718e3f6b6209e4e7f9bebf1, whole receipt age 10444s, not selected: 0 of all
+- Pin the profile evidence store, refresh and picture cells (RED)
+- Store models.dev measurements and show them in the profile picture
+- Answer the P2a gate: bound the requests themselves and read the source's whole schema
+- Bound the GET by the client's own ceiling and round the ledger up
+- Name the handshake limit of the request window and refuse an empty ledger
+- Freeze the S3b2 part B acceptance for ae profiles --against (RED)
+- Exclude the lab a producer pane names in ae profiles --against
+- Pin the admission row and seat refusals the mutants could move
+- Say which seat name two rows of a record carry
+- Pin the producer bracket order, its foreground and a doubled seat row (RED)
+- Read the far end of the producer bracket backwards and refuse a doubted seat name
+- Name the evidence GET as the fourth locked agent in the telegram census
+
 ## [v2026.12.5] - 2026-12-02
-Release proof: hp whole receipt of bb21ec5e0af25d2b8afa91e495a8ac894f663d37
 - Pin the relay reason classes and cap B over accepted asks (RED)
 - Say why a relay was not delivered and leave accepted asks out of the cap (#349)
 - Pin the accept row of an open ask across the resume trim
