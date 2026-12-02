@@ -10,7 +10,7 @@
 //! A session whose record cannot be read is `unavailable`, never a zero, and
 //! makes the whole snapshot `partial`.
 
-use crate::digest::{SessionEntry, Status};
+use crate::digest::{ObservedAttention, SessionEntry, Status};
 use crate::session::PendingRequest;
 use crate::time::Timestamp;
 
@@ -22,7 +22,7 @@ pub const WORKERS_LABEL: &str = "running workers";
 /// The label of the per-session count of open asks whose target is a human.
 pub const ASKS_LABEL: &str = "open asks to you";
 
-/// The most characters of a declared reason a row shows.
+/// The most characters of detail a seat row shows.
 const REASON_CHARS: usize = 96;
 
 /// One roster seat as the live part shows it.
@@ -40,6 +40,8 @@ pub struct LiveSeat {
     pub since: Option<Timestamp>,
     /// The reason it declared with, empty when it gave none.
     pub reason: String,
+    /// The standing observed condition that leads the rendered row.
+    pub observed_attention: Option<ObservedAttention>,
 }
 
 /// One open ask whose target is a human sink.
@@ -144,6 +146,7 @@ fn seats(entry: &SessionEntry, as_of: Timestamp) -> Vec<LiveSeat> {
             name: line.name,
             state: line.state,
             reason: line.reason,
+            observed_attention: line.observed_attention,
         })
         .collect();
     seats.sort_by_key(|seat| rank(&seat.state));
@@ -272,16 +275,39 @@ pub fn rows(live: &Live, style: Elapsed) -> Vec<String> {
                     body.asks.len()
                 ));
                 for seat in &body.seats {
+                    let (label, since, detail) = seat.observed_attention.as_ref().map_or_else(
+                        || (seat.state.as_str(), seat.since, seat.reason.as_str()),
+                        |observed| {
+                            let record = observed.record.as_ref();
+                            let label = match record.map(|record| record.action.as_str()) {
+                                Some("human-prompt") => "human prompt",
+                                Some(crate::watchdog::login::SUSPECTED_ACTION) => "suspected login",
+                                _ => observed.reason.as_str(),
+                            };
+                            (
+                                label,
+                                record.map(|record| record.at),
+                                record.map_or("", |record| record.summary.as_str()),
+                            )
+                        },
+                    );
                     let mut row = format!(
                         "  {}  {}  {}",
                         crate::board::terminal_text(&seat.name),
-                        crate::board::terminal_text(&seat.state),
-                        elapsed(seat.since, live.as_of, style)
+                        crate::board::terminal_text(label),
+                        elapsed(since, live.as_of, style)
                     );
-                    let reason = clip(&seat.reason);
-                    if !reason.is_empty() {
+                    let detail = clip(detail);
+                    if !detail.is_empty() {
                         row.push_str("  ");
-                        row.push_str(&reason);
+                        row.push_str(&detail);
+                    }
+                    if style == Elapsed::Age && seat.observed_attention.is_some() {
+                        let declared = clip(&seat.state);
+                        if !matches!(declared.as_str(), "" | "-" | "unknown") {
+                            row.push_str(" · declared ");
+                            row.push_str(&declared);
+                        }
                     }
                     out.push(row);
                 }

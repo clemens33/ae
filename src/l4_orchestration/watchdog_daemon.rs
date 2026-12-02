@@ -728,7 +728,7 @@ pub struct Observation {
     /// The alert the log still shows this seat, if any.
     pub outstanding_alert: Option<crate::attention::Reason>,
     /// The seat's one unreachable failure stands in the log
-    /// ([`crate::session::unreachable_standing`]).
+    /// (`session::Alerts::unreachable`).
     pub unreachable: bool,
     /// That failure was booked against another proven tool start, and so
     /// ended with it.

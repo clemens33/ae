@@ -672,3 +672,78 @@ fn live_pin_cadence_tracks_the_last_confirmed_display_even_after_restart() {
     let edited = edited.get_str("text").expect("relevant edit text");
     assert!(edited.contains("relevant changed reason"), "{edited}");
 }
+
+/// Frozen seenstate acceptance (F2): the pinned board's live row names the
+/// observed condition, its own time and the record's words, with no declared
+/// suffix, and the message keeps the 3,900-unit cap. Oracle:
+/// `.local/brief-seenstate.md` items 1 and 3, review `review-20261202T130841Z-bd424f6c`.
+#[test]
+fn a_pin_shows_a_standing_prompt_from_the_journal_without_the_declaration() {
+    use super::super::desk::FleetRows;
+    use crate::desklive::{self, Elapsed, Input};
+    use crate::digest::Status;
+    use crate::session::{DEFAULT_UNANSWERED_SECS, SessionRuntime, entry_for};
+    use crate::time::Timestamp;
+
+    const NOW: i64 = 1_780_000_000;
+    let temp = Temp::new("desk-seenstate-prompt");
+    let session = temp.path().join("sessions").join("live");
+    fs::create_dir_all(&session).expect("the session dir");
+    fs::write(
+        session.join("meta"),
+        "mode=local\norigin=/src\nwork_dir=/src\nseat.main=lead\nprofile.main=claude\n",
+    )
+    .expect("a planted meta");
+    let at = |ago: i64| Timestamp::from_epoch(NOW - ago).to_string();
+    let declaration = format!(
+        r#"{{"ts":"{}","actor":"lead","action":"state","ref":"working","summary":"on the release gate"}}"#,
+        at(7_200)
+    );
+    let prompt = format!(
+        r#"{{"ts":"{}","actor":"watchdog","action":"human-prompt","target":"lead","summary":"Trust this folder? — press: 1"}}"#,
+        at(720)
+    );
+    fs::write(
+        session.join("events.jsonl"),
+        format!("{declaration}\n{prompt}\n"),
+    )
+    .expect("a planted journal");
+
+    let entry = entry_for(
+        &session,
+        "live",
+        &SessionRuntime::new(Status::Running),
+        Timestamp::from_epoch(NOW),
+        DEFAULT_UNANSWERED_SECS,
+    );
+    let input = Input {
+        entry: &entry,
+        dir: Some(&session),
+        pending: Ok(&[]),
+    };
+    let live = desklive::from_reads(&[input], "orchestrator", Timestamp::from_epoch(NOW), 0);
+    let fleet = FleetRows {
+        as_of: NOW,
+        rows: desklive::rows(&live, Elapsed::Since),
+    };
+    let board = ours("A manual decision exists", NOW);
+    let mut machine = Machine::new(temp.path().to_owned());
+    let fake = Fake::start(vec![by_id(42), pin_ok()]);
+    let mut err = Vec::new();
+    let _ = machine.pass_with_fleet(&fake.api(), CHAT, Some(&board), Some(&fleet), NOW, &mut err);
+
+    let received = fake.requests();
+    assert_eq!(received.len(), 2, "one send and one pin");
+    let sent = wire(&received[0], "sendMessage", None);
+    let text = sent.get_str("text").expect("pin text");
+    let stamp = at(720);
+    let clock = &stamp[11..16];
+    let want = format!("  lead  human prompt  since {clock}  Trust this folder? — press: 1");
+    assert!(text.contains(&want), "{text}");
+    assert!(
+        !text.contains("declared working"),
+        "the pin carries no declared suffix: {text}"
+    );
+    let units = text.encode_utf16().count();
+    assert!(units <= 3900, "the pin contains {units} UTF-16 units");
+}

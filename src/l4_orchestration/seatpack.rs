@@ -1226,6 +1226,7 @@ mod tests {
             age_secs: Some(age),
             reason: reason.to_owned(),
             attention: None,
+            observed_attention: None,
             login: false,
         }
     }

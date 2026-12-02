@@ -2564,9 +2564,10 @@ phone (a custom `include` containing `nudge` would forward them).
 
 The **orchestrator** is an ordinary local ae session named `orchestrator`. It
 receives a watchdog-rendered `NEEDS YOU` / `WORKING` / `QUIET` overview only
-when that text changes. `NEEDS YOU` is grouped by session and contains only the
-main/`colead` decisions that need the human; open asks are counts on `WORKING`
-rows. A human answer for a session is relayed to that session's lead, or to the
+when that text changes. `NEEDS YOU` groups seats that need the human by session.
+The first `WORKING` row shows the session's open-ask count when positive. If an
+observation moves the last worker to `NEEDS YOU`, its session heading shows the
+count. A human answer for a session is relayed to that session's lead, or to the
 named seat when the human selects one. When idle, its entire overview turn is
 `state done`: it prints nothing and stays done until another change. If a human
 instruction is already in progress, the overview is only a notification: the

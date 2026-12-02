@@ -541,6 +541,7 @@ fn the_charter_pins_the_watchdog_overview_turn_and_retires_the_model_sweep() {
                     reason: "FOCUS export: enable | defer (recommend enable for billing)"
                         .to_owned(),
                     attention: None,
+                    observed_attention: None,
                     login: false,
                 },
                 AgentLine {
@@ -550,6 +551,7 @@ fn the_charter_pins_the_watchdog_overview_turn_and_retires_the_model_sweep() {
                     age_secs: Some(3_600),
                     reason: "gate needs a second provider: none seated".to_owned(),
                     attention: None,
+                    observed_attention: None,
                     login: false,
                 },
             ],
@@ -594,6 +596,7 @@ fn the_charter_pins_the_watchdog_overview_turn_and_retires_the_model_sweep() {
                 age_secs: Some(0),
                 reason: String::new(),
                 attention: None,
+                observed_attention: None,
                 login: false,
             }],
             needs: vec![Need::Unanswered {

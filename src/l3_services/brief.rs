@@ -53,7 +53,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::attention::Reason;
-use crate::digest::{SessionEntry, Status};
+use crate::digest::{ObservedAttention, SessionEntry, Status};
 use crate::events::SessionKey;
 use crate::meta::Meta;
 use crate::requests::{self, Status as RequestStatus};
@@ -255,7 +255,7 @@ pub struct TopicLine {
     pub text: String,
 }
 
-/// One agent's declared work state.
+/// One agent's declared work state and observed attention.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentLine {
     /// The agent's name.
@@ -268,8 +268,10 @@ pub struct AgentLine {
     pub age_secs: Option<i64>,
     /// The reason it declared with the state, empty when it gave none.
     pub reason: String,
-    /// The watchdog-derived attention class for this agent, when exact.
+    /// The combined list attention class for this agent, when exact.
     pub attention: Option<Reason>,
+    /// The standing observed condition from the same world read.
+    pub observed_attention: Option<ObservedAttention>,
     /// The seat's suspected expired login stands, when exact.
     pub login: bool,
 }
@@ -277,17 +279,17 @@ pub struct AgentLine {
 /// One human-needed seat or open-request fact used by brief and overview.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Need {
-    /// A roster seat — any slot — whose attention reason needs the human
-    /// ([`Reason::needs_you`]): `dead`, `waiting-user`, `blocked` (an escalated
-    /// `waiting-agent` included), `limit` or `throttled`.
+    /// A roster seat that needs the human by its attention reason
+    /// ([`Reason::needs_you`]), or a stale seat with a retained `blocked`
+    /// reason or `waiting-user` question.
     Seat {
         /// The seat's name.
         owner: String,
         /// The seat's attention reason.
         reason: Reason,
-        /// How long ago its current declaration was made, when one matches.
+        /// How long ago the observed or declared condition was recorded.
         age_secs: Option<i64>,
-        /// The reason it declared, empty when it gave none.
+        /// The leading detail, with the retained declaration when present.
         detail: String,
     },
     /// A tracked `ask`/`review` nobody has answered.
@@ -321,7 +323,8 @@ impl Need {
         matches!(self, Self::Seat { .. })
     }
 
-    /// The reason this fact claims the human for, when it claims one.
+    /// The displayed seat reason, including `Stale` when a declaration
+    /// claims the human.
     #[must_use]
     pub const fn human_reason(&self) -> Option<Reason> {
         match self {
@@ -396,16 +399,16 @@ impl Card {
         }
     }
 
-    /// The severity this card sorts by — higher is more actionable: the rank
-    /// of the most actionable reason that needs the human, `0` for none, so a
-    /// `stale` session never sorts ahead of one that needs nobody.
+    /// The highest displayed reason rank that needs the human, or `0` for
+    /// none. A stale-led row with a retained declaration adds no rank.
     #[must_use]
     pub fn urgency(&self) -> i64 {
         Reason::needs_you_rollup(self.needs.iter().filter_map(Need::human_reason))
             .map_or(0, Reason::rank)
     }
 
-    /// Direct human claims: every seat whose reason needs the human.
+    /// Direct human claims, including a declaration that still needs a human
+    /// while the seat is stale.
     pub fn human_needs(&self) -> impl Iterator<Item = &Need> {
         self.needs.iter().filter(|need| need.claims_human())
     }
@@ -955,6 +958,7 @@ pub(crate) fn agent_lines(
                     .map(|latest| String::from_utf8_lossy(&latest.reason).into_owned())
                     .unwrap_or_default(),
                 attention: entry.attention_is_exact().then_some(agent.reason).flatten(),
+                observed_attention: agent.observed_attention.clone(),
                 login: entry.attention_is_exact() && agent.login,
             }
         })
@@ -962,22 +966,15 @@ pub(crate) fn agent_lines(
 }
 
 /// Collect the human-needed seats and the open requests once. Every roster
-/// seat whose attention reason [`Reason::needs_you`] claims the human; open
-/// requests remain available as a count for the overview's working line.
-///
-/// The reason is the SESSION's classification (`AgentEntry.reason`, carried on
-/// the agent line only when exact), never the state word: a fresh
-/// `waiting-agent` contributes none (R3: quiet), an escalated one contributes
-/// exactly `blocked` (R4) and a declaration a later relevant event superseded
-/// contributes nothing, so the card cannot claim the human for a wait the
-/// daemon has already yielded.
+/// seat whose attention or retained declaration claims the human. The overview
+/// also uses the count of open requests.
 fn needs(
     agents: &[AgentLine],
     container: &[u8],
     session: SessionKey<'_>,
     now: Timestamp,
 ) -> Vec<Need> {
-    let mut needs = seat_needs(agents);
+    let mut needs = seat_needs(agents, now);
     for request in requests::states_in(container, session) {
         if request.status != RequestStatus::Pending {
             continue;
@@ -996,22 +993,68 @@ fn needs(
     needs
 }
 
-/// The seats among `agents` whose attention reason [`Reason::needs_you`] claims
-/// the human: [`needs`] without the open requests, which are never a claim on
-/// the human and so never print.
-fn seat_needs(agents: &[AgentLine]) -> Vec<Need> {
+/// The seats among `agents` that claim the human. A stale record alone claims
+/// nobody, but it can lead the need from an explicit human question or block.
+fn seat_needs(agents: &[AgentLine], now: Timestamp) -> Vec<Need> {
     agents
         .iter()
         .filter_map(|agent| {
-            let reason = agent.attention.filter(|reason| reason.needs_you())?;
+            let reason = agent.attention?;
+            let observed = agent
+                .observed_attention
+                .as_ref()
+                .filter(|observed| observed.reason == reason);
+            // These declarations keep their words when a record leads. An
+            // escalated waiting-agent can yield to the observed reason alone.
+            let keep_declaration = matches!(agent.state.as_str(), "waiting-user" | "blocked");
+            if !(reason.needs_you() || keep_declaration && observed.is_some()) {
+                return None;
+            }
+            let (age_secs, detail) = if let Some(observed) = observed {
+                let record = observed.record.as_ref();
+                let detail = match record {
+                    Some(record) => record.summary.as_str(),
+                    None if reason == Reason::Dead => "pane is absent",
+                    None => "",
+                };
+                (
+                    record.map(|record| record.at.seconds_until(now)),
+                    if keep_declaration {
+                        detail_with_declaration(detail, &agent.state, &agent.reason)
+                    } else {
+                        detail.to_owned()
+                    },
+                )
+            } else {
+                (agent.age_secs, agent.reason.clone())
+            };
             Some(Need::Seat {
                 owner: agent.name.clone(),
                 reason,
-                age_secs: agent.age_secs,
-                detail: agent.reason.clone(),
+                age_secs,
+                detail,
             })
         })
         .collect()
+}
+
+fn detail_with_declaration(detail: &str, state: &str, declared: &str) -> String {
+    let declared = clean_text(declared);
+    if declared.is_empty() {
+        return detail.to_owned();
+    }
+    let detail = clean_text(detail);
+    let marker = if detail.is_empty() {
+        format!("{state}: ")
+    } else {
+        format!(" · {state}: ")
+    };
+    // Both need renderers can wrap REASON_MAX characters. Keep up to a line
+    // of the declaration available when the observation fills that budget.
+    let room = state::REASON_MAX - marker.chars().count();
+    let detail = clip(Some(&detail), "", room - declared.chars().count().min(96));
+    let declared = clip(Some(&declared), "", room - detail.chars().count());
+    format!("{detail}{marker}{declared}")
 }
 
 /// One line per agent, in roster order, from the WORLD alone.
@@ -1049,6 +1092,7 @@ pub(crate) fn agent_lines_from_world(entry: &SessionEntry, now: Timestamp) -> Ve
                     .map(|(reason, _)| reason.clone())
                     .unwrap_or_default(),
                 attention: entry.attention_is_exact().then_some(agent.reason).flatten(),
+                observed_attention: agent.observed_attention.clone(),
                 login: entry.attention_is_exact() && agent.login,
             }
         })
@@ -1188,7 +1232,7 @@ pub fn full_card_for(
         topics_note = Some(format!("unavailable ({CHANGED})"));
     }
     let agents = agent_lines_from_world(entry, now);
-    let needs = seat_needs(&agents);
+    let needs = seat_needs(&agents, now);
     let card = build_card(
         entry,
         home,
@@ -1619,6 +1663,7 @@ mod tests {
                 age_secs: Some(720),
                 reason: String::new(),
                 attention: None,
+                observed_attention: None,
                 login: false,
             },
             AgentLine {
@@ -1628,6 +1673,7 @@ mod tests {
                 age_secs: Some(600),
                 reason: String::new(),
                 attention: None,
+                observed_attention: None,
                 login: false,
             },
             AgentLine {
@@ -1637,6 +1683,7 @@ mod tests {
                 age_secs: Some(300),
                 reason: String::new(),
                 attention: None,
+                observed_attention: None,
                 login: false,
             },
         ];
@@ -1697,6 +1744,7 @@ mod tests {
             age_secs: Some(9_999),
             reason: "waiting on colead's gate".to_owned(),
             attention,
+            observed_attention: None,
             login: false,
         };
         let now = Timestamp::from_epoch(0);
@@ -1822,6 +1870,7 @@ mod tests {
                 age_secs: Some(180),
                 reason: String::new(),
                 attention: None,
+                observed_attention: None,
                 login: false,
             },
             AgentLine {
@@ -1831,6 +1880,7 @@ mod tests {
                 age_secs: Some(720),
                 reason: "codex read".to_owned(),
                 attention: Some(Reason::Blocked),
+                observed_attention: None,
                 login: false,
             },
         ];

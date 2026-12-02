@@ -174,8 +174,11 @@ the fleet at most once a minute per chat. It starts with `LIVE  as of HH:MM:SS
 <zone>`, with ` (partial)` appended when a source could not be read. Each
 running session follows with `running workers: N` (its seats other than `main`
 that declared `working`) and `open asks to you: N` (open asks whose target is
-you on a chat bridge or the console). Then one row per seat gives its state,
-its age and its reason, waits first. One row per open ask to you follows. A
+you on a chat bridge or the console). Then one row per seat gives its
+observed condition, age and detail when it has one, with a `declared` suffix
+for its work state. Otherwise the row gives the declaration and its age and
+reason. Rows keep their declared-state order, with waits first.
+One row per open ask to you follows. A
 session whose record cannot be read shows `unavailable: <why>`, never a zero.
 
 ## Needs you

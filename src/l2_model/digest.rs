@@ -74,6 +74,9 @@ pub struct AgentEntry {
     pub wait_progress: Option<crate::watchdog::WaitProgress>,
     /// "each agent's `reason` is its own contribution" to the session marker.
     pub reason: Option<Reason>,
+    /// The standing observed condition, with its own record when available.
+    /// TABLE only, same rule as `own_work`.
+    pub observed_attention: Option<ObservedAttention>,
     /// What this agent is still owed by somebody else, when the event stream
     /// was readable at all. TABLE only: the JSON digest's key set is a
     /// published contract, and this is a rendering of facts `events[]` already
@@ -89,7 +92,7 @@ pub struct AgentEntry {
     /// only, same rule as `own_work`: the JSON key set is a published contract.
     pub block: Option<crate::vendorblock::Kind>,
     /// The seat's one unreachable failure stands
-    /// ([`crate::session::unreachable_standing`]). TABLE only.
+    /// (the unreachable leg of the session alert fold). TABLE only.
     pub unreachable: bool,
     /// The seat's suspected expired login stands
     /// ([`crate::watchdog::login::standing`]). TABLE only.
@@ -128,6 +131,26 @@ pub struct AgentEntry {
     /// it to ([`crate::run::pair_judge::recorded_seat_successors`]). TABLE only,
     /// same rule as `own_work`. Filled by `ae list` alone.
     pub successor: Option<String>,
+}
+
+/// The winning runtime or journal attention condition for one seat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedAttention {
+    /// The seat's observed attention reason.
+    pub reason: Reason,
+    /// The record that raised this reason, absent for a runtime-only verdict.
+    pub record: Option<ObservedAttentionRecord>,
+}
+
+/// The words and time of the same record that supplies the observed reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedAttentionRecord {
+    /// The event action distinguishes a human prompt or suspected login.
+    pub action: String,
+    /// The record's detail, empty when it gave none.
+    pub summary: String,
+    /// When the condition was recorded.
+    pub at: Timestamp,
 }
 
 /// A pane that runs known harnesses the seat's records do not name — for
@@ -959,6 +982,7 @@ mod tests {
                 model_drift: crate::model_drift::ModelDrift::Quiet,
                 auto_reseat_open: false,
                 block: None,
+                observed_attention: None,
                 unreachable: false,
                 login: false,
                 declaration: None,
@@ -1000,6 +1024,7 @@ mod tests {
             model_drift: crate::model_drift::ModelDrift::Quiet,
             auto_reseat_open: false,
             block: None,
+            observed_attention: None,
             unreachable: false,
             login: false,
             declaration: None,
@@ -1057,6 +1082,7 @@ mod tests {
             model_drift: crate::model_drift::ModelDrift::Quiet,
             auto_reseat_open: false,
             block: None,
+            observed_attention: None,
             unreachable: false,
             login: false,
             declaration: None,
@@ -1425,6 +1451,7 @@ mod tests {
             model_drift: crate::model_drift::ModelDrift::Quiet,
             auto_reseat_open: false,
             block: None,
+            observed_attention: None,
             unreachable: false,
             login: false,
             declaration: None,

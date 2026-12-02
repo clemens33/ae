@@ -4,6 +4,7 @@
 //! same [`crate::brief::Card`] facts as `ae brief --all` and owns only stable,
 //! bounded presentation. No clock and no filesystem read enters this module.
 
+use crate::attention::Reason;
 use crate::brief::{self, Card, Need};
 
 /// The final line of every overview turn.
@@ -28,24 +29,25 @@ struct Row {
 
 #[derive(Debug, Clone)]
 struct NeedRow {
-    age_secs: Option<i64>,
+    priority: (bool, Option<i64>),
     order: usize,
     text: String,
 }
 
 #[derive(Debug, Clone)]
 struct NeedSession {
-    oldest_age_secs: Option<i64>,
+    priority: (bool, Option<i64>),
     order: usize,
     name: String,
     needs: Vec<NeedRow>,
+    open_asks: usize,
 }
 
 /// Render `cards` as `NEEDS YOU`, `WORKING`, and `QUIET` sections.
 ///
 /// `own_session` is omitted before any row is classified. Human needs are
-/// grouped per session, oldest session first, then oldest need first. Rust's
-/// stable sort preserves fleet and roster creation order among ties.
+/// grouped per session. A pane absent since an unknown time leads, then the
+/// oldest session and need lead. Creation order breaks ties.
 #[must_use]
 pub fn render(cards: &[Card], own_session: &str) -> String {
     let mut needs = Vec::new();
@@ -61,47 +63,54 @@ pub fn render(cards: &[Card], own_session: &str) -> String {
         let mut session_needs = card
             .human_needs()
             .filter_map(|need| {
-                let (owner, state, detail, age_secs) = human_need_parts(need)?;
+                let (owner, reason, detail, age_secs) = human_need_parts(need)?;
                 let row = NeedRow {
-                    age_secs,
+                    priority: (reason == Reason::Dead && age_secs.is_none(), age_secs),
                     order,
-                    text: needs_line(owner, state, &detail, age_secs),
+                    text: needs_line(owner, reason.as_str(), detail, age_secs),
                 };
                 order = order.saturating_add(1);
                 Some(row)
             })
             .collect::<Vec<_>>();
         session_needs.sort_by(|left, right| {
-            age_order(right.age_secs)
-                .cmp(&age_order(left.age_secs))
+            right
+                .priority
+                .cmp(&left.priority)
                 .then_with(|| left.order.cmp(&right.order))
         });
-        if !session_needs.is_empty() {
-            needs.push(NeedSession {
-                oldest_age_secs: session_needs.first().and_then(|need| need.age_secs),
-                order,
-                name: card.name.clone(),
-                needs: session_needs,
-            });
-            session_has_news = true;
+
+        let mut open_asks = card.open_ask_count();
+        for agent in &card.agents {
+            if is_working(agent) {
+                working.push(Row {
+                    order,
+                    text: working_line(
+                        &card.name,
+                        &agent.name,
+                        working_detail(card),
+                        std::mem::take(&mut open_asks),
+                    ),
+                });
+                session_has_news = true;
+            }
             order = order.saturating_add(1);
         }
 
-        let mut ask_count_shown = false;
-        for agent in &card.agents {
-            if agent.state == "working" {
-                let open_asks = if ask_count_shown {
-                    0
-                } else {
-                    card.open_ask_count()
-                };
-                working.push(Row {
-                    order,
-                    text: working_line(&card.name, &agent.name, working_detail(card), open_asks),
-                });
-                ask_count_shown = true;
-                session_has_news = true;
+        if let Some(first) = session_needs.first() {
+            // A declared worker that moved to NEEDS YOU leaves its count on
+            // the heading when no WORKING row can display it.
+            if open_asks != 0 && !card.agents.iter().any(|agent| agent.state == "working") {
+                open_asks = 0;
             }
+            needs.push(NeedSession {
+                priority: first.priority,
+                order,
+                name: card.name.clone(),
+                needs: session_needs,
+                open_asks,
+            });
+            session_has_news = true;
             order = order.saturating_add(1);
         }
 
@@ -111,8 +120,9 @@ pub fn render(cards: &[Card], own_session: &str) -> String {
     }
 
     needs.sort_by(|left, right| {
-        age_order(right.oldest_age_secs)
-            .cmp(&age_order(left.oldest_age_secs))
+        right
+            .priority
+            .cmp(&left.priority)
             .then_with(|| left.order.cmp(&right.order))
     });
     working.sort_by_key(|row| row.order);
@@ -157,7 +167,7 @@ pub fn semantic_hash(cards: &[Card], own_session: &str) -> String {
 }
 
 /// The human needs the `NEEDS YOU` section shows: per session, each seat's
-/// owner, reason and declared detail, never an age.
+/// owner, reason and detail, never an age.
 fn needs_digest(cards: &[Card], own_session: &str) -> u64 {
     let mut value = 0xcbf2_9ce4_8422_2325_u64;
     for card in cards
@@ -197,8 +207,9 @@ fn fleet_digest(cards: &[Card], own_session: &str) -> u64 {
             hash_field(&mut value, &topic.topic);
             hash_field(&mut value, &topic.text);
         }
-        let has_working = card.agents.iter().any(|agent| agent.state == "working");
-        for agent in card.agents.iter().filter(|agent| agent.state == "working") {
+        let mut has_working = false;
+        for agent in card.agents.iter().filter(|agent| is_working(agent)) {
+            has_working = true;
             hash_field(&mut value, "working-agent");
             hash_field(&mut value, &agent.name);
             hash_field(&mut value, &agent.state);
@@ -233,6 +244,14 @@ fn fleet_digest(cards: &[Card], own_session: &str) -> u64 {
         hash_field(&mut value, "end-session");
     }
     value
+}
+
+fn is_working(agent: &brief::AgentLine) -> bool {
+    agent.state == "working"
+        && !agent
+            .observed_attention
+            .as_ref()
+            .is_some_and(|observed| observed.reason.needs_you())
 }
 
 fn hash_optional(value: &mut u64, field: Option<&str>) {
@@ -277,7 +296,11 @@ fn push_need_sessions(sections: &mut Vec<String>, sessions: &[NeedSession]) {
     let mut section = String::from("NEEDS YOU");
     for session in sessions {
         section.push('\n');
-        section.push_str(&need_session_line(&session.name, session.needs.len()));
+        section.push_str(&need_session_line(
+            &session.name,
+            session.needs.len(),
+            session.open_asks,
+        ));
         for need in &session.needs {
             section.push('\n');
             section.push_str(&need.text);
@@ -286,7 +309,7 @@ fn push_need_sessions(sections: &mut Vec<String>, sessions: &[NeedSession]) {
     sections.push(section);
 }
 
-fn human_need_parts(need: &Need) -> Option<(&str, &str, String, Option<i64>)> {
+fn human_need_parts(need: &Need) -> Option<(&str, Reason, &str, Option<i64>)> {
     match need {
         Need::Seat {
             owner,
@@ -295,20 +318,16 @@ fn human_need_parts(need: &Need) -> Option<(&str, &str, String, Option<i64>)> {
             detail,
         } => Some((
             owner,
-            reason.as_str(),
+            *reason,
             if detail.is_empty() {
-                "no reason given".to_owned()
+                "no reason given"
             } else {
-                detail.clone()
+                detail
             },
             *age_secs,
         )),
         Need::Unanswered { .. } => None,
     }
-}
-
-fn age_order(age_secs: Option<i64>) -> i64 {
-    age_secs.unwrap_or(i64::MIN)
 }
 
 fn working_detail(card: &Card) -> &str {
@@ -324,8 +343,8 @@ fn working_detail(card: &Card) -> &str {
         .unwrap_or("-")
 }
 
-fn need_session_line(session: &str, count: usize) -> String {
-    let suffix = format!(" ({count})");
+fn need_session_line(session: &str, count: usize, open_asks: usize) -> String {
+    let suffix = format!(" ({count}){}", open_asks_suffix(open_asks));
     let room = WIDTH.saturating_sub(2 + suffix.chars().count());
     format!("  {}{suffix}", clipped(session, room))
 }
@@ -356,15 +375,19 @@ fn working_line(session: &str, agent: &str, detail: &str, open_asks: usize) -> S
     push_field(&mut prefix, &clipped(session, 28), 12);
     push_field(&mut prefix, &clipped(agent, 20), 12);
     let remaining = WIDTH.saturating_sub(prefix.chars().count());
-    let suffix = match open_asks {
-        0 => String::new(),
-        1 => " (1 open ask)".to_owned(),
-        count => format!(" ({count} open asks)"),
-    };
+    let suffix = open_asks_suffix(open_asks);
     let detail_width = DETAIL_WIDTH.min(remaining.saturating_sub(suffix.chars().count()));
     prefix.push_str(&clipped(detail, detail_width));
     prefix.push_str(&suffix);
     prefix
+}
+
+fn open_asks_suffix(open_asks: usize) -> String {
+    match open_asks {
+        0 => String::new(),
+        1 => " (1 open ask)".to_owned(),
+        count => format!(" ({count} open asks)"),
+    }
 }
 
 fn quiet_chunk(card: &Card) -> String {
@@ -449,6 +472,7 @@ mod tests {
             age_secs: Some(age_secs),
             reason: String::new(),
             attention,
+            observed_attention: None,
             login: false,
         }
     }

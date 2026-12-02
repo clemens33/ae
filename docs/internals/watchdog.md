@@ -307,14 +307,17 @@ omits the orchestrator's own session and bounds data lines to 100 characters.
 `NEEDS YOU` has one heading per session and one need per roster seat — main,
 colead, workers and spawned seats alike — whose attention reason needs the human:
 `waiting-user`, `blocked` (a `waiting-agent` past its ceiling is materialized as
-`blocked`), `limit`, `throttled` or `dead`; a stale seat is not listed. Sessions and
-their needs sort oldest first. Each need occupies at most twelve lines: after
-the first identity-bearing line, continuation lines have a four-space indent
+`blocked`), `limit`, `throttled` or `dead`. A stale seat appears only when it
+also declares `blocked` or `waiting-user`. Its stale record comes first, then
+the declaration. A runtime-only dead pane leads dated needs with age `-`.
+Other sessions and needs sort oldest first. Each need occupies at most twelve
+lines. After the first identity-bearing line, continuation lines have a four-space indent
 and a 96-character body. Word wrapping consumes at least half of each
 non-final line, so even the worst split carries a full 600-character reason;
 only text beyond that bound is ellipsized.
-Unanswered asks/reviews never enter `NEEDS YOU`; their count is appended once to
-the session's first `WORKING` row when nonzero. The renderer groups the remaining
+The first `WORKING` row for a session shows the count of open asks and reviews
+when positive. When observations move all of its declared workers to `NEEDS YOU`,
+the session heading there shows the count. The renderer groups the remaining
 facts under `WORKING` and `QUIET`. The watchdog hashes the semantic facts behind
 that text and pastes it only when the last delivered hash differs and the minimum
 spacing has elapsed. Elapsed age labels and request bodies never change the hash;

@@ -230,3 +230,103 @@ fn a_namesake_of_the_seat_is_told_once_per_episode() {
     let line = "ae: telegram: desk skipped: running session seat is at /state/worktrees/topic/.ae/seat, not the census-held /state/sessions/seat";
     assert_eq!(told.matches(line).count(), 2, "{told}");
 }
+
+#[test]
+fn a_crowded_pin_keeps_manual_items_and_observed_rows_inside_the_wire_budget() {
+    use std::fmt::Write as _;
+
+    use super::FleetRows;
+    use crate::desklive::{self, Elapsed, Input};
+    use crate::digest::Status;
+    use crate::session::{DEFAULT_UNANSWERED_SECS, SessionRuntime, entry_for};
+
+    let now = Timestamp::from_epoch(1_780_000_000);
+    let scratch = Scratch::new("crowded-pin");
+    let dir = scratch.path().join("live");
+    fs::create_dir(&dir).expect("session fixture");
+    let mut meta = String::from("mode=local\n");
+    let mut events = String::new();
+    let stamp = Timestamp::from_epoch(now.epoch() - 600);
+    let detail = format!("Confirm folder {}?", "😀&".repeat(55));
+    for index in 0..16 {
+        let slot = if index == 0 {
+            "main".to_owned()
+        } else {
+            format!("spawned.{}", index - 1)
+        };
+        let seat = format!("seat-{index:02}");
+        writeln!(meta, "seat.{slot}={seat}\nprofile.{slot}=claude").expect("meta");
+        writeln!(
+            events,
+            r#"{{"ts":"{stamp}","actor":"{seat}","action":"state","ref":"working","summary":"writing a plan"}}
+{{"ts":"{stamp}","actor":"watchdog","action":"human-prompt","target":"{seat}","summary":"{detail}"}}"#,
+        )
+        .expect("journal");
+    }
+    fs::write(dir.join("meta"), meta).expect("planted meta");
+    fs::write(dir.join("events.jsonl"), events).expect("planted journal");
+
+    let entry = entry_for(
+        &dir,
+        "live",
+        &SessionRuntime::new(Status::Running),
+        now,
+        DEFAULT_UNANSWERED_SECS,
+    );
+    let live = desklive::from_reads(
+        &[Input {
+            entry: &entry,
+            dir: Some(&dir),
+            pending: Ok(&[]),
+        }],
+        "orchestrator",
+        now,
+        0,
+    );
+    let fleet = FleetRows {
+        as_of: now.epoch(),
+        rows: desklive::rows(&live, Elapsed::Since),
+    };
+    assert_eq!(fleet.rows.len(), 17, "session header and every seat");
+
+    let mut items = "DECIDE\n".to_owned();
+    for index in 1..=12 {
+        writeln!(items, "D{index} | Decision {index} {}", "x".repeat(132)).expect("decision");
+    }
+    items.push_str("COMING\n");
+    for index in 1..=4 {
+        writeln!(items, "C{index} | Coming {index} {}", "y".repeat(132)).expect("coming item");
+    }
+    let board = Desk {
+        updated: now,
+        items: parse_input(items.as_bytes()).expect("board input"),
+    };
+    assert_eq!(board.items.len(), 16);
+    let mut machine = Machine::new(scratch.path().to_owned());
+    let fake = Fake::start(vec![
+        by_id(42),
+        Reply::json(200, r#"{"ok":true,"result":true}"#),
+    ]);
+    let _ = machine.pass_with_fleet(
+        &fake.api(),
+        CHAT,
+        Some(&board),
+        Some(&fleet),
+        now.epoch(),
+        &mut Vec::new(),
+    );
+    assert_eq!(pins(&fake), 1);
+    let requests = fake.requests();
+    assert!(requests[0].path.ends_with("/sendMessage"));
+    let body = crate::json::parse(&requests[0].body).expect("outbound JSON");
+    let text = body.get_str("text").expect("pin text");
+    assert!(text.contains("C4 Coming 4"), "{text}");
+    assert!(
+        text.contains("  seat-00  human prompt  since 20:16  Confirm folder 😀&amp;"),
+        "{text}"
+    );
+    assert!(text.ends_with(" more: /board"), "{text}");
+    assert!(!text.contains("writing a plan"), "{text}");
+    let units = text.encode_utf16().count();
+    assert!(units <= 3900, "the pin contains {units} UTF-16 units");
+}

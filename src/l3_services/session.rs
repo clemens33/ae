@@ -14,7 +14,10 @@ use std::io;
 use std::path::Path;
 
 use crate::attention::Reason;
-use crate::digest::{AgentEntry, Declaration, FactState, RenderKnowledge, SessionEntry, Status};
+use crate::digest::{
+    AgentEntry, Declaration, FactState, ObservedAttention, ObservedAttentionRecord,
+    RenderKnowledge, SessionEntry, Status,
+};
 use crate::events::{
     AlertMeaning, Cursor, Drain, Event, EventLog, RefMeaning, SessionKey, SkippedLine,
 };
@@ -543,6 +546,7 @@ pub(crate) fn alert_record_since_in(
 }
 
 /// Whether the seat's ONE unreachable failure is what its alert fold reads.
+#[cfg(test)]
 pub(crate) fn unreachable_standing(
     events: &[Event],
     session: &str,
@@ -621,6 +625,35 @@ pub(crate) fn alerts_since_in(
         }
     }
     alerts
+}
+
+/// Choose among the observed inputs alone. LIVE leads with this winner even
+/// when the combined list reason ranks a declaration higher. Brief needs use
+/// that combined reason to choose the source of the detail and age.
+fn observed_attention(
+    runtime: Option<Reason>,
+    events: Option<&[Event]>,
+    alert: Option<(usize, Reason)>,
+    login: Option<crate::watchdog::login::Standing<'_>>,
+) -> Option<ObservedAttention> {
+    let journal = events.and_then(|events| {
+        let (at, reason) = alert
+            .into_iter()
+            .chain(login.map(|login| (login.at, Reason::Blocked)))
+            .max_by_key(|&(at, reason)| (reason, at))?;
+        Some((reason, events.get(at)?))
+    });
+    // On partial records, only the runtime's positive proof of death is exact.
+    let runtime = runtime.filter(|reason| events.is_some() || reason.is_severity_maximum());
+    let reason = Reason::rollup(runtime.into_iter().chain(journal.map(|(reason, _)| reason)))?;
+    let record = journal
+        .filter(|(record_reason, _)| *record_reason == reason)
+        .map(|(_, event)| ObservedAttentionRecord {
+            action: event.action.clone(),
+            summary: event.summary.clone().unwrap_or_default(),
+            at: event.ts,
+        });
+    Some(ObservedAttention { reason, record })
 }
 
 /// What one record settles for one agent, when it settles anything at all.
@@ -1127,6 +1160,9 @@ fn agent_entries(
     let slept = read.map_or_else(crate::watchdog::Suspensions::default, |read| {
         crate::watchdog::Suspensions::read(&read.events)
     });
+    let complete_events = read
+        .filter(|read| !read.lost_records() && roster_complete(meta))
+        .map(|read| read.events.as_slice());
     let agents = meta
         .roster()
         .iter()
@@ -1187,6 +1223,14 @@ fn agent_entries(
             let declared_current = declaration.is_some_and(|(_, current)| current);
             let elsewhere = crate::wait_on::ends_elsewhere(&links, &slot.name);
             let runtime_agent = runtime.agent(&slot.slot);
+            let runtime_alert = runtime_agent.and_then(|agent| agent.alert);
+            let alerts = read.map_or_else(Alerts::default, |read| {
+                alerts_since_in(&read.events, session, &slot.slot, &reference, started_epoch)
+            });
+            let alert_record = alerts.winner();
+            let login = read.and_then(|read| {
+                crate::watchdog::login::standing(&read.events, key, &slot.slot, &reference)
+            });
             // Model drift: only the two harnesses whose live model ae can read
             // are ever marked with an observation; every other tool's model is
             // UNKNOWN, never silently implied preserved.
@@ -1285,21 +1329,10 @@ fn agent_entries(
                 // over a declaration only when it is — so it REPLACES the
                 // declared half rather than losing the tie to `blocked`.
                 reason: {
-                    let alerts: Vec<Reason> = runtime_agent
-                        .and_then(|agent| agent.alert)
-                        .into_iter()
-                        .chain(read.and_then(|read| {
-                            read.alert_reason_of_since(
-                                session,
-                                &slot.slot,
-                                &reference,
-                                started_epoch,
-                            )
-                        }))
-                        .collect();
+                    let alerts = [runtime_alert, alert_record.map(|(_, reason)| reason)];
                     let declared = declared_state
                         .zip(declared_age_secs)
-                        .filter(|_| !alerts.contains(&Reason::Limit))
+                        .filter(|_| !alerts.contains(&Some(Reason::Limit)))
                         .and_then(|(state, age_secs)| {
                             declared_reason(
                                 state,
@@ -1316,8 +1349,14 @@ fn agent_entries(
                                 declared_current && !elsewhere,
                             )
                         });
-                    Reason::rollup(alerts.into_iter().chain(declared))
+                    Reason::rollup(alerts.into_iter().flatten().chain(declared))
                 },
+                observed_attention: observed_attention(
+                    runtime_alert,
+                    complete_events,
+                    alert_record,
+                    login,
+                ),
                 // A seat that is gone is waiting for nothing: its open requests
                 // are somebody else's problem now, and the line would only be
                 // noise on a stopped session.
@@ -1334,19 +1373,8 @@ fn agent_entries(
                 model_drift,
                 auto_reseat_open: false,
                 block: None,
-                login: read.is_some_and(|read| {
-                    crate::watchdog::login::standing(&read.events, key, &slot.slot, &reference)
-                        .is_some()
-                }),
-                unreachable: read.is_some_and(|read| {
-                    unreachable_standing(
-                        &read.events,
-                        session,
-                        &slot.slot,
-                        &reference,
-                        started_epoch,
-                    )
-                }),
+                login: login.is_some(),
+                unreachable: alerts.unreachable(),
                 effort: Some(meta.effort(&slot.slot)),
                 client: None,
                 account: None,
@@ -1384,20 +1412,10 @@ fn agent_entries(
                 });
             // The kind of the same `limit` record the standing reason reads:
             // its summary head says whether the vendor refused the account.
-            entry.block = read
-                .filter(|_| entry.reason == Some(Reason::Limit))
-                .and_then(|read| {
-                    let (at, reason) = alert_record_since_in(
-                        &read.events,
-                        session,
-                        &slot.slot,
-                        &reference,
-                        started_epoch,
-                    )?;
-                    (reason == Reason::Limit)
-                        .then(|| crate::events::limit_block_kind(read.events.get(at)?))
-                        .flatten()
-                });
+            entry.block = alert_record
+                .filter(|&(_, reason)| reason == Reason::Limit && entry.reason == Some(reason))
+                .and_then(|(at, _)| read?.events.get(at))
+                .and_then(crate::events::limit_block_kind);
             // A suspected login joins the reason AFTER the two reads above: a
             // limit keeps what it says of itself while the login stands.
             entry.reason = Reason::rollup(

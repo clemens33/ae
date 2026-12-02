@@ -2266,3 +2266,410 @@ fn list_all_json_carries_the_full_session_uuid_on_running_and_stopped_rows() {
     assert_eq!(row("nouuid").get_str("uuid"), Some("unknown"), "{stdout}");
     assert_eq!(row("twouuids").get_str("uuid"), Some("unknown"), "{stdout}");
 }
+
+#[test]
+fn observed_throttle_and_max_nudges_lead_the_board_rows() {
+    use ae::desklive::{self, Elapsed, Input};
+    use ae::digest::Status;
+    use ae::session::{DEFAULT_UNANSWERED_SECS, SessionRuntime, entry_for};
+    use ae::time::Timestamp;
+
+    let root = scratch("board-observed-alerts");
+    let dir = plant(&root, "live", &root.join("work"));
+    let now = Timestamp::from_epoch(1_780_000_000);
+    event(
+        &dir,
+        &state_line("2026-05-28T18:26:40Z", "lead", "working", "writing a plan"),
+    );
+    event(
+        &dir,
+        &state_line("2026-05-28T18:26:40Z", "scribe", "working", "reading logs"),
+    );
+    event(
+        &dir,
+        r#"{"ts":"2026-05-28T20:16:40Z","actor":"watchdog","action":"throttled","target":"lead","summary":"upstream throttling detected"}"#,
+    );
+    event(
+        &dir,
+        r#"{"ts":"2026-05-28T20:21:40Z","actor":"watchdog","action":"alert","target":"scribe","summary":"max nudges reached (no recent events), needs attention"}"#,
+    );
+    let entry = entry_for(
+        &dir,
+        "live",
+        &SessionRuntime::new(Status::Running),
+        now,
+        DEFAULT_UNANSWERED_SECS,
+    );
+    let live = desklive::from_reads(
+        &[Input {
+            entry: &entry,
+            dir: Some(&dir),
+            pending: Ok(&[]),
+        }],
+        "orchestrator",
+        now,
+        0,
+    );
+    let rows = desklive::rows(&live, Elapsed::Age);
+    assert!(
+        rows.iter()
+            .any(|row| row
+                == "  lead  throttled  10m  upstream throttling detected · declared working"),
+        "{rows:?}"
+    );
+    assert!(
+        rows.iter().any(|row| row == "  scribe  stale  5m  max nudges reached (no recent events), needs attention · declared working"),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn observed_death_and_usage_limit_show_their_own_age_and_detail_in_the_overview() {
+    use ae::digest::Status;
+    use ae::session::{DEFAULT_UNANSWERED_SECS, SessionRuntime, entry_for};
+    use ae::time::Timestamp;
+
+    let root = scratch("overview-observed-alerts");
+    let dir = plant(&root, "live", &root.join("work"));
+    let now = Timestamp::from_epoch(1_780_000_000);
+    for actor in ["lead", "scribe"] {
+        event(
+            &dir,
+            &state_line("2026-05-28T18:26:40Z", actor, "working", "old task"),
+        );
+    }
+    event(
+        &dir,
+        r#"{"ts":"2026-05-28T20:11:40Z","actor":"watchdog","action":"alert","target":"lead","summary":"agent process dead — dropped to shell"}"#,
+    );
+    event(
+        &dir,
+        r#"{"ts":"2026-05-28T20:19:40Z","actor":"watchdog","action":"limit","target":"scribe","summary":"vendor usage limit reached"}"#,
+    );
+    let entry = entry_for(
+        &dir,
+        "live",
+        &SessionRuntime::new(Status::Running),
+        now,
+        DEFAULT_UNANSWERED_SECS,
+    );
+    let full = ae::brief::full_card_for(&entry, &dir, None, false, now, None);
+    let view = ae::overview::render(&[full.card], "orchestrator");
+    assert!(view.contains("NEEDS YOU"), "{view}");
+    assert!(!view.contains("\nWORKING\n"), "{view}");
+    assert!(!view.contains("old task"), "{view}");
+    for (owner, state, age, detail) in [
+        (
+            "lead",
+            "dead",
+            "15m",
+            "agent process dead — dropped to shell",
+        ),
+        ("scribe", "limit", "7m", "vendor usage limit reached"),
+    ] {
+        let row = view
+            .lines()
+            .find(|row| row.split_whitespace().next() == Some(owner))
+            .expect(&view);
+        let normalized = row.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(
+            normalized,
+            format!("{owner} {state} {age} {detail}"),
+            "{view}"
+        );
+    }
+}
+
+fn render_alert_overview(dir: &Path, runtime: &ae::session::SessionRuntime) -> String {
+    use ae::session::{DEFAULT_UNANSWERED_SECS, entry_for};
+    use ae::time::Timestamp;
+
+    let now = Timestamp::from_epoch(1_780_000_000);
+    let entry = entry_for(dir, "live", runtime, now, DEFAULT_UNANSWERED_SECS);
+    let card = ae::brief::card_for(&entry, dir, None, false, now, None);
+    ae::overview::render(&[card], "orchestrator")
+}
+
+fn needs_words(overview: &str) -> String {
+    overview.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn weaker_observations_keep_the_declared_questions_in_needs_you() {
+    let root = scratch("overview-declared-question");
+    let dir = plant(&root, "live", &root.join("work"));
+    let runtime = ae::session::SessionRuntime::new(ae::digest::Status::Running);
+    event(
+        &dir,
+        &state_line(
+            "2026-05-28T20:06:40Z",
+            "lead",
+            "waiting-user",
+            "Approve the release?",
+        ),
+    );
+    event(
+        &dir,
+        &state_line(
+            "2026-05-28T20:08:40Z",
+            "scribe",
+            "blocked",
+            "Waiting on the mirror",
+        ),
+    );
+    event(
+        &dir,
+        r#"{"ts":"2026-05-28T20:16:40Z","actor":"watchdog","action":"throttled","target":"lead","summary":"upstream throttle"}"#,
+    );
+    event(
+        &dir,
+        r#"{"ts":"2026-05-28T20:16:40Z","actor":"watchdog","action":"throttled","target":"scribe","summary":"upstream throttle"}"#,
+    );
+    let view = render_alert_overview(&dir, &runtime);
+    let words = needs_words(&view);
+    assert!(
+        words.contains("lead waiting-user 20m Approve the release?"),
+        "{view}"
+    );
+    assert!(
+        words.contains("scribe blocked 18m Waiting on the mirror"),
+        "{view}"
+    );
+
+    event(
+        &dir,
+        r#"{"ts":"2026-05-28T20:21:40Z","actor":"watchdog","action":"human-prompt","target":"lead","summary":"Trust this folder?"}"#,
+    );
+    event(
+        &dir,
+        r#"{"ts":"2026-05-28T20:22:40Z","actor":"watchdog","action":"human-prompt","target":"scribe","summary":"Confirm this tool?"}"#,
+    );
+    let view = render_alert_overview(&dir, &runtime);
+    let words = needs_words(&view);
+    assert!(
+        words.contains("lead waiting-user 20m Approve the release?"),
+        "{view}"
+    );
+    assert!(
+        words.contains("scribe blocked 4m Confirm this tool? · blocked: Waiting on the mirror"),
+        "{view}"
+    );
+}
+
+#[test]
+fn dead_and_limit_lead_and_keep_declared_block_reasons() {
+    let root = scratch("overview-observed-keeps-block");
+    let dir = plant(&root, "live", &root.join("work"));
+    let runtime = ae::session::SessionRuntime::new(ae::digest::Status::Running);
+    for (seat, detail) in [
+        ("lead", "Waiting on the mirror"),
+        ("scribe", "Need the artifact"),
+    ] {
+        event(
+            &dir,
+            &state_line("2026-05-28T20:06:40Z", seat, "blocked", detail),
+        );
+    }
+    event(
+        &dir,
+        r#"{"ts":"2026-05-28T20:16:40Z","actor":"watchdog","action":"alert","target":"lead","summary":"agent process dead — dropped to shell"}"#,
+    );
+    event(
+        &dir,
+        r#"{"ts":"2026-05-28T20:19:40Z","actor":"watchdog","action":"limit","target":"scribe","summary":"vendor usage limit reached"}"#,
+    );
+    let view = render_alert_overview(&dir, &runtime);
+    let words = needs_words(&view);
+    assert!(
+        words.contains(
+            "lead dead 10m agent process dead — dropped to shell · blocked: Waiting on the mirror"
+        ),
+        "{view}"
+    );
+    assert!(
+        words.contains("scribe limit 7m vendor usage limit reached · blocked: Need the artifact"),
+        "{view}"
+    );
+}
+
+#[test]
+fn stale_leads_and_keeps_a_block_or_human_question_visible() {
+    let root = scratch("overview-stale-keeps-declaration");
+    let dir = plant(&root, "live", &root.join("work"));
+    let runtime = ae::session::SessionRuntime::new(ae::digest::Status::Running);
+    event(
+        &dir,
+        &state_line("2026-05-28T20:01:40Z", "lead", "working", "Old task"),
+    );
+    event(
+        &dir,
+        r#"{"ts":"2026-05-28T20:02:40Z","actor":"watchdog","action":"alert","target":"lead","summary":"max nudges reached"}"#,
+    );
+    let ordinary_stale = render_alert_overview(&dir, &runtime);
+    assert!(!ordinary_stale.contains("NEEDS YOU"), "{ordinary_stale}");
+
+    for (seat, state, detail) in [
+        ("lead", "waiting-user", "Approve the release?"),
+        ("scribe", "blocked", "Waiting on the mirror"),
+    ] {
+        event(
+            &dir,
+            &state_line("2026-05-28T20:06:40Z", seat, state, detail),
+        );
+        event(
+            &dir,
+            &format!(
+                r#"{{"ts":"2026-05-28T20:23:40Z","actor":"watchdog","action":"alert","target":"{seat}","summary":"max nudges reached"}}"#
+            ),
+        );
+    }
+    let view = render_alert_overview(&dir, &runtime);
+    let words = needs_words(&view);
+    assert!(
+        words.contains("lead stale 3m max nudges reached · waiting-user: Approve the release?"),
+        "{view}"
+    );
+    assert!(
+        words.contains("scribe stale 3m max nudges reached · blocked: Waiting on the mirror"),
+        "{view}"
+    );
+}
+
+#[test]
+fn an_observed_dead_record_leads_and_keeps_the_waiting_user_question() {
+    let root = scratch("overview-death-keeps-question");
+    let dir = plant(&root, "live", &root.join("work"));
+    let runtime = ae::session::SessionRuntime::new(ae::digest::Status::Running);
+    event(
+        &dir,
+        &state_line(
+            "2026-05-28T20:06:40Z",
+            "lead",
+            "waiting-user",
+            "Approve the release?",
+        ),
+    );
+    event(
+        &dir,
+        r#"{"ts":"2026-05-28T20:16:40Z","actor":"watchdog","action":"alert","target":"lead","summary":"agent process dead — dropped to shell"}"#,
+    );
+    let view = render_alert_overview(&dir, &runtime);
+    assert!(
+        needs_words(&view).contains(
+            "lead dead 10m agent process dead — dropped to shell · waiting-user: Approve the release?"
+        ),
+        "{view}"
+    );
+}
+
+#[test]
+fn an_observed_limit_leads_and_leaves_room_for_the_waiting_user_question() {
+    let root = scratch("overview-limit-keeps-question");
+    let dir = plant(&root, "live", &root.join("work"));
+    let runtime = ae::session::SessionRuntime::new(ae::digest::Status::Running);
+    let question = format!(
+        "Approve the alternate vendor? {}",
+        "alternative ".repeat(42)
+    );
+    event(
+        &dir,
+        &state_line(
+            "2026-05-28T20:06:40Z",
+            "lead",
+            "waiting-user",
+            question.trim_end(),
+        ),
+    );
+    let detail = "both quota windows are full; ".repeat(20);
+    event(
+        &dir,
+        &format!(
+            r#"{{"ts":"2026-05-28T20:16:40Z","actor":"watchdog","action":"limit","target":"lead","summary":"vendor usage limit reached — {detail}"}}"#,
+        ),
+    );
+    let view = render_alert_overview(&dir, &runtime);
+    let words = needs_words(&view);
+    assert!(
+        words.contains("lead limit 10m vendor usage limit reached"),
+        "{view}"
+    );
+    assert!(
+        words.contains("· waiting-user: Approve the alternate vendor?"),
+        "{view}"
+    );
+    assert!(
+        view.lines()
+            .all(|line| line.chars().count() <= ae::overview::WIDTH),
+        "{view}"
+    );
+}
+
+#[test]
+fn runtime_only_death_has_an_unknown_age_and_leads_dated_needs() {
+    use ae::attention::Reason;
+    use ae::harness_state::HarnessState;
+    use ae::session::AgentRuntime;
+
+    let root = scratch("overview-runtime-death");
+    let dir = plant(&root, "live", &root.join("work"));
+    let mut runtime = ae::session::SessionRuntime::new(ae::digest::Status::Running);
+    runtime.agents.push(AgentRuntime {
+        pane_id: None,
+        slot: "main".to_owned(),
+        alive: Some(false),
+        alert: Some(Reason::Dead),
+        observed: HarnessState::Unknown,
+    });
+    event(
+        &dir,
+        &state_line("2026-05-28T18:26:40Z", "lead", "working", "old task"),
+    );
+    event(
+        &dir,
+        &state_line(
+            "2026-05-28T20:06:40Z",
+            "scribe",
+            "blocked",
+            "waiting on the mirror",
+        ),
+    );
+    let view = render_alert_overview(&dir, &runtime);
+    assert!(
+        needs_words(&view)
+            .contains("lead dead - pane is absent scribe blocked 20m waiting on the mirror"),
+        "{view}"
+    );
+    assert!(!view.contains("no reason given"), "{view}");
+    assert!(!view.contains("old task"), "{view}");
+}
+
+#[test]
+fn open_asks_stay_visible_after_the_only_working_seat_needs_you() {
+    let root = scratch("overview-observed-ask-count");
+    let dir = plant(&root, "live", &root.join("work"));
+    let runtime = ae::session::SessionRuntime::new(ae::digest::Status::Running);
+    event(
+        &dir,
+        &state_line("2026-05-28T20:06:40Z", "lead", "working", "old task"),
+    );
+    event(
+        &dir,
+        r#"{"ts":"2026-05-28T20:16:40Z","actor":"lead","action":"ask","target":"scribe","ref":"ae-7","summary":"Private ask body"}"#,
+    );
+    let working = render_alert_overview(&dir, &runtime);
+    assert!(
+        working.contains("WORKING") && working.contains("(1 open ask)"),
+        "{working}"
+    );
+    event(
+        &dir,
+        r#"{"ts":"2026-05-28T20:21:40Z","actor":"watchdog","action":"human-prompt","target":"lead","summary":"Trust this folder?"}"#,
+    );
+    let needs = render_alert_overview(&dir, &runtime);
+    assert!(
+        needs.contains("NEEDS YOU\n  live (1) (1 open ask)"),
+        "{needs}"
+    );
+    assert!(!needs.contains("WORKING"), "{needs}");
+    assert!(!needs.contains("Private ask body"), "{needs}");
+}

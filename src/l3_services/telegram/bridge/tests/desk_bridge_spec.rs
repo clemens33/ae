@@ -514,6 +514,7 @@ mod live_scope_identity {
                     state: "blocked".to_owned(),
                     since: Some(Timestamp::from_epoch(START - 60)),
                     reason: reason.to_owned(),
+                    observed_attention: None,
                 }],
                 asks: Vec::new(),
             }),

@@ -861,9 +861,19 @@ items: `desk set` refuses an input over a section's limit and names the limit it
 The board shows in two places and never in
 the chat lane: `/board` in the chat ([Chat](chat.md#what-it-shows)) and one
 pinned Telegram message ([Telegram bridge](reference/telegram.md#the-board-message)).
-The chat's `/board` and the Telegram message also show the live part of the
-fleet below the board: seat states, ages, reasons and open asks to you,
-computed by ae itself ([Chat](chat.md#what-it-shows)).
+The chat's `/board` and the Telegram pin show LIVE beneath the board. A standing
+observed condition leads its seat's row with the watchdog's detail and time,
+when known. Otherwise the row shows the declaration. `/board` keeps the
+declared state as a suffix when the observation leads. The pin shows the
+time as `since HH:MM` (UTC) and fits whole rows within 3,900 UTF-16 units.
+The fleet overview uses the combined attention reason for human needs. When
+an observation supplies that reason, the need uses its detail and age. A LIVE
+`human prompt` can give a `blocked` need. An absent pane with no alert time
+shows `-` for age and leads dated needs. When an observation leads, a declared
+block or waiting-user question follows its detail. This includes a stale seat
+with one of those declarations. When an observation moves the last worker to
+NEEDS YOU, the open-ask count moves to that section's session heading. The web
+state exposes fleet counts and has no per-seat roster.
 
 The backlog holds what the orchestrator parks on purpose: up to 30 items of the same
 shape with ids `B1` to `B99`, in a second record of the same directory
