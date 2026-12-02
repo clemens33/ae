@@ -1503,6 +1503,32 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
+    /// The `quiet_until` reader reads only a `state` record whose `ref` is
+    /// `working`: the same member on another state, or on another action
+    /// with the `ref` `working`, reads as `None` in the parsed record itself.
+    #[test]
+    fn quiet_until_rides_only_a_working_state_record() {
+        let line = |action: &str, reference: &str| {
+            Event::parse_line(&format!(
+                r#"{{"ts":"2026-08-26T12:00:00Z","actor":"lead","action":"{action}","ref":"{reference}","quiet_until":"2026-08-26T13:30:00Z"}}"#
+            ))
+            .expect("the record parses")
+            .quiet_until
+        };
+        assert_eq!(
+            line("state", "working"),
+            Some(Timestamp::parse("2026-08-26T13:30:00Z").expect("ts"))
+        );
+        for (action, reference) in [
+            ("state", "done"),
+            ("state", "blocked"),
+            ("send", "working"),
+            ("memo", "working"),
+        ] {
+            assert_eq!(line(action, reference), None, "{action}/{reference}");
+        }
+    }
+
     thread_local! {
         static PARSED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }

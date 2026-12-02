@@ -1083,9 +1083,36 @@ mod tests {
         );
     }
 
+    /// The writer arms a deadline only for `working` without `--on`: a
+    /// hand-built declaration of another state, or a working one that names a
+    /// wait target, writes no `quiet_until` and reports no bound.
+    #[test]
+    fn only_a_plain_working_declaration_writes_a_deadline() {
+        let at = Timestamp::parse("2026-08-26T12:00:00Z").unwrap();
+        for (value, on) in [
+            ("done", None),
+            ("blocked", None),
+            ("working", Some("colead".to_owned())),
+        ] {
+            let declaration = Declaration {
+                value: value.to_owned(),
+                reason: "hp gate; log .local/x/gate.log".to_owned(),
+                on,
+                until_secs: Some(5_400),
+            };
+            let body = event_body(at, "cl:lead", &declaration);
+            assert!(!body.contains("quiet_until"), "{value}: {body}");
+            let dir = scratch(&format!("until-{value}"));
+            let line = declare(&dir, &lead(), &declaration, at).unwrap();
+            assert!(!line.contains(" until "), "{value}: {line}");
+        }
+    }
+
     #[test]
     fn a_seconds_unit_is_not_a_quiet_duration() {
-        for text in ["90s", "1h30s", "1m30s", "1h30m15s", "14400"] {
+        for text in [
+            "90s", "1h30s", "1m30s", "1h30m15s", "14400", "90m5", "1h30", "", "h", "m30",
+        ] {
             assert!(until_duration(text).is_err(), "{text}");
         }
         assert_eq!(until_duration("1h30m").ok(), Some(5_400));
