@@ -2,8 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.5] - 2026-12-02
+Release proof: hp whole receipt of bb21ec5e0af25d2b8afa91e495a8ac894f663d37
+- Pin the relay reason classes and cap B over accepted asks (RED)
+- Say why a relay was not delivered and leave accepted asks out of the cap (#349)
+- Pin the accept row of an open ask across the resume trim
+- Pin the relay failure diagnostics the delivery writes, the store write error and the trim limit; set membership in the cap
+- Freeze the acceptance specs for ae web sign-ins that survive a restart
+- Keep ae web sign-ins across a restart and an upgrade
+- Take the relay acceptance spec's scratch root from the owned-scratch helper
+
 ## [v2026.12.4] - 2026-12-01
-Release proof: hp merge gate on base 04c646b9f5c95898cd1944812c7929143f96e301, whole receipt age 31798s, not selected: 4164 of 5435
 - Keep a loaded login cycle's roster fact inside the picker window
 - Keep stepped unreach roster facts inside the picker window
 - Pin the five-minute held-prompt chat line (RED)
