@@ -519,6 +519,30 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_before_the_cut_in_journal_order_never_joins_the_run() {
+        // The row stands before the newest start but carries a later second:
+        // the cut bounds the run by position as well as by time.
+        let events = [
+            refused(150, ""),
+            start(),
+            refused(101, ""),
+            refused(102, ""),
+        ];
+        let run: Vec<i64> = reach_refusals(
+            &events,
+            SessionKey::named("current"),
+            "main",
+            "lead",
+            Some(0),
+            Some(LAUNCH),
+        )
+        .iter()
+        .map(|refusal| refusal.ts)
+        .collect();
+        assert_eq!(run, vec![101, 102]);
+    }
+
+    #[test]
     fn only_an_auto_reseat_notice_with_a_conversation_ref_lands() {
         let conversation = format!(r#","summary":"reseated","ref":"{LAUNCH}""#);
         assert_eq!(
