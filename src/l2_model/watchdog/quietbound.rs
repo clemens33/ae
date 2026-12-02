@@ -111,14 +111,18 @@ impl QuietBound<'_> {
 }
 
 /// Whether `event` ends the seat at `slot` / `agent` or gives its slot a new
-/// seat: a `retire` addressed to it or naming its slot (the retire writer
-/// routes by slot alone), or a `spawn` addressed to it (the spawn writer
-/// names the new seat, keyless).
+/// seat: a `retire` addressed to it, or in the retire writer's own shape (the
+/// slot with no session key at all) naming its slot; or a `spawn` addressed to
+/// it (the spawn writer names the new seat, keyless). A retire that carries any
+/// session key is judged by its route alone, so one for another session, or a
+/// malformed route, cancels nothing here.
 fn cancels(event: &Event, session: SessionKey<'_>, slot: &str, agent: &str) -> bool {
     match event.action.as_str() {
         "retire" => {
-            event_is_addressed_to_in(event, session, slot, agent)
-                || event.target_slot.value() == Some(slot)
+            let slot_only = !event.target_session.is_present()
+                && !event.target_session_id.is_present()
+                && event.target_slot.value() == Some(slot);
+            slot_only || event_is_addressed_to_in(event, session, slot, agent)
         }
         "spawn" => event_is_addressed_to_in(event, session, slot, agent),
         _ => false,
@@ -387,6 +391,36 @@ mod tests {
                 "{action}"
             );
         }
+    }
+
+    /// The slot-only fallback is the retire writer's shape alone: a retire of
+    /// the same slot routed to another session id, or with a malformed route,
+    /// leaves the bound standing.
+    #[test]
+    fn a_same_slot_retire_routed_elsewhere_or_malformed_cancels_nothing() {
+        const OTHER: &str = "22222222-2222-4222-8222-222222222222";
+        for route in [
+            format!(r#","target_session":"s","target_session_id":"{OTHER}""#),
+            format!(r#","target_session":"t","target_session_id":"{OTHER}""#),
+            r#","target_session":"t""#.to_owned(),
+            format!(r#","target_session_id":"{OTHER}""#),
+            r#","target_session":"""#.to_owned(),
+            r#","target_session_id":"""#.to_owned(),
+        ] {
+            let retire = format!(
+                r#"{{"ts":"{T0}","actor":"o","action":"retire","target":"lead","target_slot":"main"{route}}}"#
+            );
+            let after = events(&[bound(T0, T1), retire]);
+            assert!(
+                quiet_bound(&after, key(), "main", "lead").is_some(),
+                "{route} cancels nothing"
+            );
+        }
+        let legacy = format!(
+            r#"{{"ts":"{T0}","actor":"o","action":"retire","target":"lead","target_slot":"main"}}"#
+        );
+        let after = events(&[bound(T0, T1), legacy]);
+        assert_eq!(quiet_bound(&after, key(), "main", "lead"), None);
     }
 
     #[test]

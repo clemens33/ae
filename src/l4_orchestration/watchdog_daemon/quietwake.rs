@@ -19,10 +19,12 @@
 //!   human-only prompt, usage limit, throttle, failed capture, busy frame) is
 //!   named in the receipt and spends the wake, and so does a helper refusal.
 //!   The receipt stands before the paste, so a crash between them loses the
-//!   paste and never repeats it. A delivered wake re-arms the idle cadence.
+//!   paste and never repeats it. A delivered wake re-arms the measured Idle
+//!   cadence; the legacy path for an unmeasured frame keeps its own clocks.
 //! - During the wake settle the receipt still lands. Only this daemon may
 //!   release the held paste, on the first free cycle, after a fresh journal
-//!   read proves the same declaration and the same receipt. The release judges
+//!   read proves the same declaration and the same clear receipt, at the same
+//!   position with the same ref and summary. The release judges
 //!   the seat as it is then: a condition that holds it is written as one
 //!   [`HELD_ACTION`] record and spends the wake. Either way the release takes
 //!   that cycle's nudge slot. A restarted daemon starts with no owed paste.
@@ -129,8 +131,20 @@ fn withhold_nudge(effects: &mut Vec<Effect>) {
     effects.retain(|effect| !matches!(effect, Effect::Nudge));
 }
 
-/// A delivered wake re-arms the seat's idle cadence as a fresh start: the
-/// idle clock restarts now and the nudge budget is whole again.
+/// The `ref` and summary of the receipt for the declaration `witness` names,
+/// with the condition that held its wake, if any.
+fn receipt_words(witness: &Witness, hold: Option<Hold>) -> (String, String) {
+    (
+        format!("{}/{}", witness.declared_ts, witness.until),
+        due_summary(witness.until, &witness.reason, hold.map(Hold::word)),
+    )
+}
+
+/// A delivered wake re-arms the seat's nudge cadence as a fresh start: the
+/// nudge budget is whole again and, on a measured Idle frame, the idle clock
+/// restarts now. The legacy path for an unmeasured frame judges pane motion
+/// and the seat's own records, which a wake does not change, so it resumes
+/// on its own clocks (plan r3 disposition, quietwork batch 3).
 fn rearm(state: &mut PaneState, now: i64) {
     if state.idle_since_epoch.is_some() {
         state.idle_since_epoch = Some(now);
@@ -271,8 +285,7 @@ impl Cycle<'_> {
         witness: &Witness,
         err: &mut impl Write,
     ) -> crate::error::Result<Option<usize>> {
-        let summary = due_summary(witness.until, &witness.reason, sight.hold.map(Hold::word));
-        let reference = format!("{}/{}", witness.declared_ts, witness.until);
+        let (reference, summary) = receipt_words(witness, sight.hold);
         let line = self.routed_line(
             sight.now,
             DUE_ACTION,
@@ -315,7 +328,8 @@ impl Cycle<'_> {
     }
 
     /// Release a wake the settle held, once, when a fresh journal read still
-    /// names the same declaration and the same receipt: the wake goes when
+    /// names the same declaration and the same clear receipt (position, ref
+    /// and summary): the wake goes when
     /// the seat is clear NOW, and a condition that holds it now is written as
     /// the one named [`HELD_ACTION`] record instead. `None` when the owed wake
     /// is no longer valid; otherwise whether the wake was delivered. A valid
@@ -328,9 +342,17 @@ impl Cycle<'_> {
     ) -> crate::error::Result<Option<bool>> {
         let events = read_events(self.meta_dir);
         let current = quiet_bound(&events, key, &held.slot, &held.agent);
-        let valid = current
+        let same_bound = current
             .is_some_and(|bound| bound.is(&held.witness) && bound.receipt == Some(held.receipt));
-        if !valid {
+        // The receipt this daemon appended was a clear one: its ref and
+        // summary must still read so, or an edit at the same position has
+        // turned it into a refusal that already spent the wake.
+        let (reference, clear) = receipt_words(&held.witness, None);
+        let same_receipt = events.get(held.receipt).is_some_and(|receipt| {
+            receipt.reference.as_deref() == Some(reference.as_str())
+                && receipt.summary.as_deref() == Some(clear.as_str())
+        });
+        if !(same_bound && same_receipt) {
             return Ok(None);
         }
         let Some(condition) = condition else {

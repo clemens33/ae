@@ -3344,9 +3344,10 @@ mod tests {
         // it and the anchor is excluded by the invariant.
         let words = 2 + document[start..stop].split_whitespace().count();
         // 763: the 2026-11-12 Background doctrine joined CORE (ae-20261112T091850Z-fdacb03e).
-        // 768: `working --until` joined CORE (lead ruling ae-20261202T084452Z-4d6e3f90).
+        // 769: `working --until` joined CORE (lead ruling ae-20261202T090203Z-e69ec976,
+        // superseding ae-20261202T084452Z-4d6e3f90).
         assert!(
-            words <= 768,
+            words <= 769,
             "CORE + WORKER card is {words} words: {document}"
         );
     }

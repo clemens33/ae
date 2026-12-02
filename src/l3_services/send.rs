@@ -583,14 +583,16 @@ fn write_retryable_marker(
 /// a challenge that painted nothing from one that reached the pane.
 pub(crate) const REFUSED_PRE_PASTE: &str = "; refused pre-paste: ";
 
-/// Why a watchdog challenge or moved nudge was refused BEFORE its paste — only for the
-/// failures that prove nothing reached the pane and record nothing of their
-/// own. `None` for any other action, for a paste that may have landed, and for
-/// a refusal the journal already carries (`delivery-abandoned`, unconfirmed).
+/// Why a watchdog challenge, moved nudge or quiet-period wake was refused
+/// BEFORE its paste — only for the failures that prove nothing reached the
+/// pane and record nothing of their own. `None` for any other action, for a
+/// paste that may have landed, and for a refusal the journal already carries
+/// (`delivery-abandoned`, unconfirmed).
 fn refused_before_paste(action: &str, failure: &deliver::Failure) -> Option<&'static str> {
     if action != crate::watchdog::DONE_CHALLENGE_ACTION
         && action != crate::watchdog::WAIT_CHALLENGE_ACTION
         && action != crate::watchdog::TARGET_MOVED_ACTION
+        && action != crate::watchdog::quietbound::WAKE_ACTION
     {
         return None;
     }
@@ -962,6 +964,32 @@ mod tests {
                     "{action}/{tag}: counted"
                 );
             }
+        }
+    }
+
+    /// A quiet-period wake refused before its paste (a pane that died after
+    /// the cycle's capture, among others) is journaled as that wake's
+    /// unconfirmed, refused record, for exactly the failures that prove
+    /// nothing reached the pane; that record paints nothing. Every other
+    /// failure keeps its own record or none.
+    #[test]
+    fn a_quiet_wake_refused_before_its_paste_is_on_the_record() {
+        use crate::watchdog::quietbound::WAKE_ACTION;
+        let summary = "working until 2026-08-27T07:05:00Z expired: hp gate";
+        for (tag, (failure, why)) in refusals().into_iter().enumerate() {
+            let records = refused(WAKE_ACTION, summary, failure, tag);
+            let Some(why) = why else {
+                assert!(records.is_empty(), "{tag}: no refused wake record");
+                continue;
+            };
+            assert_eq!(records.len(), 1, "{tag}");
+            let expected = format!("[unconfirmed] {summary}; refused pre-paste: {why}");
+            assert_eq!(records[0].summary.as_deref(), Some(expected.as_str()));
+            assert_eq!(
+                crate::watchdog::last_watchdog_delivery(&records, "s", "main", "lead"),
+                None,
+                "{tag}: a refused wake paints nothing"
+            );
         }
     }
 

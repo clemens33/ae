@@ -2506,8 +2506,8 @@ watchdog sends that seat no idle nudge; every alert, verdict and notification st
 In the first cycle at or after the bound it writes one routed `quiet-expired` record and makes
 one guarded `quiet-wake` delivery, also when `idle_nudge_secs = 0`. A dead, missing, prompted,
 limited, throttled, uncaptured or busy seat gets the record with that condition and no wake.
-A delivered wake restarts the idle cadence, so the next ordinary nudge comes a whole cadence
-later. A wake the settle held is judged again at release; a condition then writes one
+On a measured Idle frame a delivered wake restarts the idle cadence, so the next ordinary nudge
+comes a whole cadence later; the legacy unmeasured path resumes on its own clocks. A wake the settle held is judged again at release; a condition then writes one
 `quiet-wake-held` record and spends it.
 Any later declaration of the seat, a retire or a new spawn into its slot cancels the bound.
 The bound is read from the journal, so a restarted watchdog keeps it and never wakes twice.

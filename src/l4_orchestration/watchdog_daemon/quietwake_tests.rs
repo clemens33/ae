@@ -327,6 +327,41 @@ fn a_declaration_replaced_at_the_same_index_after_the_snapshot_books_nothing() {
     assert_eq!(seat.calls(WAKE_ACTION), 1);
 }
 
+/// A clear receipt rewritten in place into a named refusal, at the same
+/// position, before the settle releases its wake: the receipt now says the
+/// wake was spent, so the release pastes nothing and writes nothing.
+#[test]
+fn a_receipt_rewritten_into_a_refusal_at_the_same_index_releases_nothing() {
+    let seat = Seat::new("qwr-receipt", "agy", UNKNOWN);
+    seat.bound();
+    let mut carry = Carry::new();
+    carry.settle = 2;
+    seat.cycle(&mut carry, BOUND);
+    let due = seat.records(DUE_ACTION);
+    assert_eq!(due.len(), 1, "clear receipt booked");
+    let clear = due[0].summary.clone().unwrap_or_default();
+    assert!(!clear.contains("not pasted"), "{clear}");
+    let journal = seat.dir.join(crate::store::EVENTS);
+    let text = fs::read_to_string(&journal).expect("real journal");
+    let refused = format!("{clear}; not pasted: busy");
+    let edited = text.replacen(&format!("\"{clear}\""), &format!("\"{refused}\""), 1);
+    assert_ne!(edited, text, "the receipt summary was rewritten");
+    fs::write(&journal, edited).expect("rewrite the journal in place");
+    let due = seat.records(DUE_ACTION);
+    assert_eq!(due.len(), 1, "same index, same receipt count");
+    assert_eq!(due[0].summary.as_deref(), Some(refused.as_str()));
+    seat.cycle(&mut carry, BOUND + 1);
+    assert_eq!(
+        seat.calls(WAKE_ACTION),
+        0,
+        "a refused receipt spent the wake"
+    );
+    assert!(seat.records(HELD_ACTION).is_empty(), "nothing is owed");
+    seat.cycle(&mut carry, BOUND + 2);
+    assert_eq!(seat.calls(WAKE_ACTION), 0);
+    assert_eq!(seat.records(DUE_ACTION).len(), 1);
+}
+
 #[test]
 fn a_pane_gone_before_the_release_is_refused_as_missing_on_the_record() {
     let seat = Seat::new("qwr-missing", "", UNKNOWN);
