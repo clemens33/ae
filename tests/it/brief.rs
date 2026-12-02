@@ -2340,11 +2340,11 @@ fn observed_death_and_usage_limit_show_their_own_age_and_detail_in_the_overview(
     }
     event(
         &dir,
-        r#"{"ts":"2026-05-28T20:11:40Z","actor":"watchdog","action":"alert","target":"lead","summary":"agent process dead — dropped to shell"}"#,
+        r#"{"ts":"2026-05-28T20:19:40Z","actor":"watchdog","action":"alert","target":"lead","summary":"agent process dead — dropped to shell"}"#,
     );
     event(
         &dir,
-        r#"{"ts":"2026-05-28T20:19:40Z","actor":"watchdog","action":"limit","target":"scribe","summary":"vendor usage limit reached"}"#,
+        r#"{"ts":"2026-05-28T20:11:40Z","actor":"watchdog","action":"limit","target":"scribe","summary":"vendor usage limit reached"}"#,
     );
     let entry = entry_for(
         &dir,
@@ -2362,10 +2362,10 @@ fn observed_death_and_usage_limit_show_their_own_age_and_detail_in_the_overview(
         (
             "lead",
             "dead",
-            "15m",
+            "7m",
             "agent process dead — dropped to shell",
         ),
-        ("scribe", "limit", "7m", "vendor usage limit reached"),
+        ("scribe", "limit", "15m", "vendor usage limit reached"),
     ] {
         let row = view
             .lines()
@@ -2378,16 +2378,20 @@ fn observed_death_and_usage_limit_show_their_own_age_and_detail_in_the_overview(
             "{view}"
         );
     }
+    assert!(view.find("scribe") < view.find("lead"), "{view}");
 }
 
-fn render_alert_overview(dir: &Path, runtime: &ae::session::SessionRuntime) -> String {
+fn alert_card(dir: &Path, runtime: &ae::session::SessionRuntime) -> ae::brief::Card {
     use ae::session::{DEFAULT_UNANSWERED_SECS, entry_for};
     use ae::time::Timestamp;
 
     let now = Timestamp::from_epoch(1_780_000_000);
     let entry = entry_for(dir, "live", runtime, now, DEFAULT_UNANSWERED_SECS);
-    let card = ae::brief::card_for(&entry, dir, None, false, now, None);
-    ae::overview::render(&[card], "orchestrator")
+    ae::brief::card_for(&entry, dir, None, false, now, None)
+}
+
+fn render_alert_overview(dir: &Path, runtime: &ae::session::SessionRuntime) -> String {
+    ae::overview::render(&[alert_card(dir, runtime)], "orchestrator")
 }
 
 fn needs_words(overview: &str) -> String {
@@ -2587,7 +2591,16 @@ fn an_observed_limit_leads_and_leaves_room_for_the_waiting_user_question() {
             r#"{{"ts":"2026-05-28T20:16:40Z","actor":"watchdog","action":"limit","target":"lead","summary":"vendor usage limit reached — {detail}"}}"#,
         ),
     );
-    let view = render_alert_overview(&dir, &runtime);
+    let card = alert_card(&dir, &runtime);
+    let detail = card
+        .human_needs()
+        .find_map(|need| match need {
+            ae::brief::Need::Seat { owner, detail, .. } if owner == "lead" => Some(detail),
+            _ => None,
+        })
+        .expect("the limit needs the human");
+    assert!(detail.chars().count() <= ae::state::REASON_MAX, "{detail}");
+    let view = ae::overview::render(&[card], "orchestrator");
     let words = needs_words(&view);
     assert!(
         words.contains("lead limit 10m vendor usage limit reached"),
@@ -2641,6 +2654,13 @@ fn runtime_only_death_has_an_unknown_age_and_leads_dated_needs() {
     );
     assert!(!view.contains("no reason given"), "{view}");
     assert!(!view.contains("old task"), "{view}");
+
+    event(&dir, "malformed journal record");
+    let partial = render_alert_overview(&dir, &runtime);
+    assert!(
+        needs_words(&partial).contains("lead dead - pane is absent"),
+        "{partial}"
+    );
 }
 
 #[test]
@@ -2672,4 +2692,21 @@ fn open_asks_stay_visible_after_the_only_working_seat_needs_you() {
     );
     assert!(!needs.contains("WORKING"), "{needs}");
     assert!(!needs.contains("Private ask body"), "{needs}");
+
+    event(
+        &dir,
+        &state_line(
+            "2026-05-28T20:25:40Z",
+            "lead",
+            "blocked",
+            "waiting on the mirror",
+        ),
+    );
+    let card = alert_card(&dir, &runtime);
+    assert_eq!(card.open_ask_count(), 1, "the ask is still open");
+    let declared_block = ae::overview::render(&[card], "orchestrator");
+    assert!(
+        declared_block.contains("NEEDS YOU\n  live (1)\n"),
+        "{declared_block}"
+    );
 }
