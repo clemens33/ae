@@ -2573,18 +2573,32 @@ impl Cycle<'_> {
         let _ = writeln!(file, "{line}");
     }
 
-    /// One pass over the session's panes.
+    /// One pass over the session's panes, on the real wall and monotonic clocks.
+    fn run(&self, carry: &mut Carry, err: &mut impl Write) -> crate::error::Result<()> {
+        let clock = crate::watchdog::CycleClock {
+            wall: Timestamp::now().epoch(),
+            mono: Instant::now(),
+        };
+        self.run_with_clock(carry, clock, || {}, err)
+    }
+
+    /// One pass over the session's panes on `clock`: its wall time is the
+    /// cycle's `now` and its capture time. `after_snapshot` runs right after
+    /// the cycle's one journal read, so a change it makes is absent from this
+    /// cycle's snapshot and present on the next real read.
     #[allow(
         clippy::too_many_lines,
         reason = "the cycle's branch order and its per-pane handoff read as one place; the \
                   cycle-wide quota request is the one addition past the line limit"
     )]
-    fn run(&self, carry: &mut Carry, err: &mut impl Write) -> crate::error::Result<()> {
+    fn run_with_clock(
+        &self,
+        carry: &mut Carry,
+        clock: crate::watchdog::CycleClock,
+        after_snapshot: impl FnOnce(),
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
         // FIRST, so this cycle's journal read already folds the record (I15).
-        let clock = crate::watchdog::CycleClock {
-            wall: Timestamp::now().epoch(),
-            mono: Instant::now(),
-        };
         let found = carry.clock.replace(clock).and_then(|prev| {
             crate::watchdog::host_suspended(prev, clock, self.knobs.interval_secs)
         });
@@ -2624,8 +2638,9 @@ impl Cycle<'_> {
         let stat_table = procs::stat_snapshot();
         let table = procs::plain_table(stat_table.as_deref());
         let events = read_events(self.meta_dir);
+        after_snapshot();
         let suspended = crate::watchdog::Suspensions::read(&events);
-        let now = Timestamp::now().epoch();
+        let now = clock.wall;
         let mut continuation = self.read_reseat_obligation();
         let continuation_owed = continuation.is_some();
         // An owed continuation gets the seat's turn. Otherwise, the charter's
@@ -2749,7 +2764,7 @@ impl Cycle<'_> {
                 crate::tool::ToolKind::from_binary_name(agent_bin.as_deref().unwrap_or_default());
 
             let (capture, capture_ok) = capture_pane(self.server, &pane.pane_id);
-            let capture_at = capture_ok.then(|| Timestamp::now().epoch());
+            let capture_at = capture_ok.then_some(clock.wall);
             let hash = quiet_hash(&capture);
             // Model drift rides the SAME capture, under the seat's launch
             // guard, and shares this cycle's one reading of the profile pin
@@ -3465,6 +3480,8 @@ mod leadfloor2_notice_spec;
 mod protowd_spec;
 #[cfg(test)]
 mod quietwd_spec;
+#[cfg(test)]
+mod quietwork_spec;
 #[cfg(test)]
 mod sleepgap_cycle_spec;
 #[cfg(test)]

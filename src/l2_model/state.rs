@@ -516,6 +516,9 @@ pub fn declare(
 }
 
 #[cfg(test)]
+mod quietwork_spec;
+
+#[cfg(test)]
 #[allow(
     clippy::disallowed_methods,
     reason = "tests read back what the door wrote; the boundary is on product code — see clippy.toml"

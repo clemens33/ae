@@ -9067,3 +9067,10 @@ tail line
         }
     }
 }
+
+/// The accepted `quiet_until` deadline of a `working` declaration: the
+/// predicate the bound fold consumes. RED seam: no deadline is accepted yet.
+#[must_use]
+pub(crate) fn accepted_bound(_event: &crate::events::Event) -> Option<crate::time::Timestamp> {
+    None
+}
