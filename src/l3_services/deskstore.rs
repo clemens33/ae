@@ -22,6 +22,9 @@ use crate::time::Timestamp;
 use crate::tracked::{EventFields, event_line};
 
 #[cfg(test)]
+#[path = "desk/backlog_store_tests.rs"]
+mod backlog_store_tests;
+#[cfg(test)]
 #[path = "desk/desk_admission_spec.rs"]
 mod desk_admission_spec;
 #[cfg(test)]
@@ -224,29 +227,17 @@ pub(crate) fn set_with_sync(
 }
 
 /// Replace the backlog in `dir` with `drafts` when they differ from what
-/// stands, journaling one `desk` event for `actor`.
+/// stands, journaling one `desk` event for `actor`, with the directory sync
+/// injected. Only the seat-proved [`publish_backlog_admitted`] sets the backlog
+/// in production; this is the test seam of its publish.
 ///
 /// A backlog set takes the same writer lock as a board set and touches no
 /// other file: `desk-record` is never opened, replaced or removed. An id the
-/// stored backlog holds keeps its parked date, any other id gets `now`.
-///
-/// # Errors
-///
-/// [`SetError`]: see its variants. A damaged backlog is replaced, never
-/// refused.
-pub fn set_backlog(
-    dir: &Path,
-    drafts: Vec<backlog::Draft>,
-    now: Timestamp,
-    actor: &str,
-) -> Result<BacklogOutcome, SetError> {
-    set_backlog_with_sync(dir, drafts, now, actor, sync_dir)
-}
-
-/// [`set_backlog`] with the directory sync injected. `sync` runs once with the
-/// session directory and the writer lock held, also when nothing changed: an
-/// identical retry is how a writer whose first set ended `UNCONFIRMED` learns
-/// the stored record is durable.
+/// stored backlog holds keeps its parked date, any other id gets `now`. `sync`
+/// runs once with the session directory and the writer lock held, also when
+/// nothing changed: an identical retry is how a writer whose first set ended
+/// `UNCONFIRMED` learns the stored record is durable.
+#[cfg(test)]
 pub(crate) fn set_backlog_with_sync(
     dir: &Path,
     drafts: Vec<backlog::Draft>,
@@ -351,7 +342,7 @@ fn publish_locked(
     Ok(SetOutcome::Changed { delta, total })
 }
 
-/// [`set_backlog`] with the writer lock held by the caller: stage and sync the
+/// A backlog set with the writer lock held by the caller: stage and sync the
 /// record, rename it, sync the directory, then append the `desk` event. A
 /// failure before the rename leaves the old record. A failed directory sync
 /// reports the new record as published but unconfirmed and writes no event.
@@ -588,12 +579,20 @@ pub fn render_set(result: &Result<SetOutcome, SetError>, total: usize) -> Render
         }),
         Err(error) => Err(error),
     };
-    render_words("desk set", "board", done, total)
+    render_words(
+        Words {
+            word: "desk set",
+            what: "board",
+            unsynced: "was replaced",
+        },
+        done,
+        total,
+    )
 }
 
 /// [`render_set`] for `desk backlog set`: the same exit codes and the same
-/// three words, after the helper's name `desk backlog set`. A retry of an
-/// `UNCONFIRMED` set says what to run.
+/// three words, after the helper's name `desk backlog set`. `UNCONFIRMED` also
+/// answers an identical retry that wrote nothing, when its directory sync fails.
 #[must_use]
 pub fn render_backlog(result: &Result<BacklogOutcome, SetError>, total: usize) -> Rendered {
     let done = match result {
@@ -604,10 +603,33 @@ pub fn render_backlog(result: &Result<BacklogOutcome, SetError>, total: usize) -
         }),
         Err(error) => Err(error),
     };
-    render_words("desk backlog set", "backlog", done, total)
+    render_words(
+        Words {
+            word: "desk backlog set",
+            what: "backlog",
+            unsynced: "is stored",
+        },
+        done,
+        total,
+    )
 }
 
-fn render_words(word: &str, what: &str, done: Result<Done, &SetError>, total: usize) -> Rendered {
+/// The words one set verb speaks in: its helper name, the record it replaces
+/// and what it says of that record when the directory sync fails. A backlog
+/// retry that changes nothing can fail there too, so its record `is stored`
+/// where a board set `was replaced`.
+struct Words<'a> {
+    word: &'a str,
+    what: &'a str,
+    unsynced: &'a str,
+}
+
+fn render_words(words: Words<'_>, done: Result<Done, &SetError>, total: usize) -> Rendered {
+    let Words {
+        word,
+        what,
+        unsynced,
+    } = words;
     let refused = |why: String| Rendered {
         code: 1,
         stdout: String::new(),
@@ -640,7 +662,7 @@ fn render_words(word: &str, what: &str, done: Result<Done, &SetError>, total: us
             code: 2,
             stdout: String::new(),
             stderr: format!(
-                "{word} UNCONFIRMED: the {what} was replaced ({}) but its directory entry could not be synced, so it may not survive a crash, and no journal event was written: {why}\n",
+                "{word} UNCONFIRMED: the {what} {unsynced} ({}) but its directory entry could not be synced, so it may not survive a crash, and no journal event was written: {why}\n",
                 items_noun(total)
             ),
         },

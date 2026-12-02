@@ -82,6 +82,9 @@ pub mod backlog;
 #[path = "desk/backlog_spec.rs"]
 mod backlog_spec;
 #[cfg(test)]
+#[path = "desk/backlog_tests.rs"]
+mod backlog_tests;
+#[cfg(test)]
 #[path = "desk/input_tests.rs"]
 mod input_tests;
 

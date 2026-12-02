@@ -9,13 +9,21 @@ use libfuzzer_sys::fuzz_target;
 // spelling per backlog, so a record that parses must encode back to the very
 // bytes read. An input that parses must stamp into a record that parses back
 // to the same items, show back as an input that parses to the same drafts,
-// and keep every stamp when it is set again over what it produced.
+// and keep every stamp when it is set again over what it produced. A record
+// that parses must show as an input that parses back to its own drafts: what
+// `desk backlog show` prints for a readable record always sets.
 fuzz_target!(|data: &[u8]| {
     if let Ok(record) = std::hint::black_box(parse(data)) {
         assert_eq!(
             encode(&record),
             data,
             "a parsed record encodes back to itself"
+        );
+        let shown = render_input(&drafts(&record.items));
+        assert_eq!(
+            parse_input(shown.as_bytes()).expect("a readable record shows as an input"),
+            drafts(&record.items),
+            "a readable record shows as an input that sets back"
         );
     }
     if let Ok(parsed) = std::hint::black_box(parse_input(data)) {

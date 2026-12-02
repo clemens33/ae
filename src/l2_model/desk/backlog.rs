@@ -17,7 +17,9 @@
 //!
 //! The one heading `BACKLOG` opens the list. An item is `ID | text` with up to
 //! three ` | link` parts, as on the board. The ID is `B` and a number 1 to 99
-//! without a leading zero, at most 30 items in at most 8192 bytes. The heading
+//! without a leading zero, at most 30 items in at most 8192 bytes, counted as
+//! `desk backlog show` prints the items: every line, the last one included, ends
+//! in a line break, so what `show` prints always sets back. The heading
 //! alone is the empty backlog. The orchestrator owns the ids: an item that
 //! stays keeps its id, and a different item takes an id the backlog does not
 //! hold. The origin of a moved item is a convention in its text, `(was D17)`:
@@ -46,7 +48,8 @@ use crate::time::Timestamp;
 /// The most items a backlog holds. A ceiling, not a promise: a fat item meets
 /// [`INPUT_CAP`] first.
 pub const MAX_ITEMS: usize = 30;
-/// The most bytes a set may carry.
+/// The most bytes a set may carry, and the most the items may show as: an
+/// input that is within it only before its last line break is added is refused.
 pub const INPUT_CAP: usize = 8192;
 /// The most bytes a stored backlog may hold: the input cap and room for the
 /// magic line and a stamp on each item. A stored item is at most 19 bytes
@@ -58,6 +61,8 @@ pub const RECORD_FILE: &str = "desk-backlog";
 const MAGIC: &str = "ae-desk-backlog 1";
 const OVER_COUNT: &str = "BACKLOG holds more than 30 items";
 const OVER_INPUT: &str = "the input is longer than 8192 bytes";
+/// What separates the parts of an input item line.
+const ITEM_SEPARATOR: &str = " | ";
 
 const _: () = assert!(MAGIC.len() + 1 + MAX_ITEMS * 22 < STORED_CAP - INPUT_CAP);
 
@@ -159,7 +164,7 @@ pub fn parse_input(bytes: &[u8]) -> Result<Vec<Draft>, ParseError> {
             opened = true;
             continue;
         }
-        let mut parts = line.split(" | ");
+        let mut parts = line.split(ITEM_SEPARATOR);
         let Some(id) = parts.next().and_then(parse_id) else {
             return Err(fail(number, "neither a heading nor an item id"));
         };
@@ -176,6 +181,11 @@ pub fn parse_input(bytes: &[u8]) -> Result<Vec<Draft>, ParseError> {
         drafts.push(Draft { id, text, links });
     }
     drafts.sort_by_key(|draft| draft.id);
+    // The size `desk backlog show` gives them back at, not the size they came
+    // in: an input without its last line break would show one byte longer.
+    if render_input(&drafts).len() > INPUT_CAP {
+        return Err(fail(0, OVER_INPUT));
+    }
     Ok(drafts)
 }
 
@@ -188,10 +198,10 @@ pub fn render_input(drafts: &[Draft]) -> String {
     let mut out = format!("{BACKLOG_HEADING}\n");
     for draft in drafts {
         out.push_str(&draft.id.to_string());
-        out.push_str(" | ");
+        out.push_str(ITEM_SEPARATOR);
         out.push_str(&draft.text);
         for link in &draft.links {
-            out.push_str(" | ");
+            out.push_str(ITEM_SEPARATOR);
             out.push_str(link);
         }
         out.push('\n');
@@ -260,6 +270,11 @@ fn parse_stored_item(line: &str) -> Result<Item, &'static str> {
     }
     let links: Vec<String> = fields.map(str::to_owned).collect();
     check_links(&links)?;
+    // A path may hold the separator of the input spelling, which no input can
+    // write: shown, it would split into two links.
+    if links.iter().any(|link| link.contains(ITEM_SEPARATOR)) {
+        return Err("a link holds the item separator");
+    }
     Ok(Item {
         id,
         since,
@@ -296,6 +311,11 @@ pub fn parse(bytes: &[u8]) -> Result<Backlog, ParseError> {
             return Err(fail(number, OVER_COUNT));
         }
         items.push(item);
+    }
+    // Every readable record is a settable view: what `desk backlog show` prints
+    // for it is an input within the cap.
+    if render_input(&drafts(&items)).len() > INPUT_CAP {
+        return Err(fail(0, "the record shows as more than 8192 input bytes"));
     }
     Ok(Backlog { items })
 }
