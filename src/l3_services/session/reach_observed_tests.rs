@@ -141,10 +141,9 @@ fn an_incumbent_stale_reading_alone_is_shown_and_never_claims_the_human() {
         .clone()
         .expect("the incumbent reading is observed");
     assert_eq!(observed.reason, Reason::Stale);
-    assert_eq!(
-        observed.record.map(|record| record.summary).as_deref(),
-        Some(NUDGE)
-    );
+    let record = observed.record.expect("the nudge failure is the record");
+    assert_eq!(record.summary, NUDGE);
+    assert!(!record.seat_unreachable, "an incumbent alert is not F9");
     assert_eq!(seat_need(&entry, &scratch.0), None);
     let rows = live_rows(&entry, &scratch.0);
     assert!(
@@ -166,6 +165,7 @@ fn a_standing_reach_row_beats_the_stale_reading_with_its_booked_words() {
     assert_eq!(record.action, "alert");
     assert_eq!(record.summary, REACH);
     assert_eq!(record.at, Timestamp::from_epoch(NOW - 20));
+    assert!(record.seat_unreachable, "the record is the standing F9 row");
 
     assert_eq!(
         seat_need(&entry, &scratch.0),

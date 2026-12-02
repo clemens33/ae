@@ -1000,10 +1000,16 @@ fn seat_needs(agents: &[AgentLine], now: Timestamp) -> Vec<Need> {
         .iter()
         .filter_map(|agent| {
             let reason = agent.attention?;
-            let observed = agent
-                .observed_attention
-                .as_ref()
-                .filter(|observed| observed.reason == reason);
+            // The observed record leads when it raised the seat's reason, and
+            // a standing seat-level unreachable row (F9) leads before a
+            // higher-ranked declaration, which then follows its words.
+            let observed = agent.observed_attention.as_ref().filter(|observed| {
+                observed.reason == reason
+                    || observed
+                        .record
+                        .as_ref()
+                        .is_some_and(|record| record.seat_unreachable)
+            });
             // These declarations keep their words when a record leads. An
             // escalated waiting-agent can yield to the observed reason alone.
             let keep_declaration = matches!(agent.state.as_str(), "waiting-user" | "blocked");

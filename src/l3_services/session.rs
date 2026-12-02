@@ -653,22 +653,23 @@ fn observed_attention(
             .chain(reach.map(|at| (at, Reason::Blocked)))
             .filter(|(_, reason)| claims(reason))
             .max_by_key(|&(at, reason)| (reason, at))?;
-        Some((reason, events.get(at)?))
+        Some((reason, at, events.get(at)?))
     });
     // On partial records, only the runtime's positive proof of death is exact.
     let runtime = runtime.filter(|reason| events.is_some() || reason.is_severity_maximum());
     let reason = Reason::rollup(
         runtime
             .into_iter()
-            .chain(journal.map(|(reason, _)| reason))
+            .chain(journal.map(|(reason, _, _)| reason))
             .filter(claims),
     )?;
     let record = journal
-        .filter(|(record_reason, _)| *record_reason == reason)
-        .map(|(_, event)| ObservedAttentionRecord {
+        .filter(|(record_reason, _, _)| *record_reason == reason)
+        .map(|(_, at, event)| ObservedAttentionRecord {
             action: event.action.clone(),
             summary: event.summary.clone().unwrap_or_default(),
             at: event.ts,
+            seat_unreachable: reach == Some(at),
         });
     Some(ObservedAttention { reason, record })
 }

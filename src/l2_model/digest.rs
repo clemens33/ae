@@ -151,6 +151,10 @@ pub struct ObservedAttentionRecord {
     pub summary: String,
     /// When the condition was recorded.
     pub at: Timestamp,
+    /// Whether the record is the seat's standing seat-level unreachable row
+    /// (F9). Its words lead the brief's seat need before a declaration even
+    /// when the declaration ranks higher.
+    pub seat_unreachable: bool,
 }
 
 /// A pane that runs known harnesses the seat's records do not name — for
