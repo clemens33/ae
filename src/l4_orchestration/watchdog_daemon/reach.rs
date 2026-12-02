@@ -197,7 +197,7 @@ impl Cycle<'_> {
                 .into_iter()
                 .filter_map(|row| Event::parse_line(&String::from_utf8_lossy(row)).ok())
                 .collect();
-            let launch = crate::meta::Meta::read(self.meta_dir)
+            let launch = crate::session::read_meta(self.meta_dir)
                 .ok()
                 .and_then(|meta| meta.launch_id(sight.seat.slot).map(ToOwned::to_owned));
             let fresh = read(&events, sight.seat, self.started, launch.as_deref());

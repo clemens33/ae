@@ -19,8 +19,9 @@ use crate::events::{Event, RoutingMember, SessionKey};
 
 use super::{
     AUTO_RESEAT_NOTICE_ACTION, DESK_TICK_ACTION, DONE_CHALLENGE_ACTION, LIMIT_WAKE_ACTION,
-    NUDGE_ACTION, SWEEP_NUDGE_ACTION, TARGET_MOVED_ACTION, WAIT_CHALLENGE_ACTION, WATCHDOG_ACTOR,
-    event_is_addressed_to_in, quietbound,
+    NUDGE_ACTION, PRE_PASTE_MARKER, QUOTA_DELIVERY_ACTIONS, SWEEP_NUDGE_ACTION,
+    TARGET_MOVED_ACTION, WAIT_CHALLENGE_ACTION, WATCHDOG_ACTOR, event_is_addressed_to_in,
+    quietbound,
 };
 
 /// The span, in seconds, that three refused deliveries must fall within.
@@ -121,7 +122,7 @@ pub fn reach_landing(event: &Event) -> bool {
         action
             if event.actor == WATCHDOG_ACTOR
                 && PRE_PASTE_ACTIONS.contains(&action)
-                && summary.contains(crate::send::REFUSED_PRE_PASTE) =>
+                && summary.contains(PRE_PASTE_MARKER) =>
         {
             false
         }
@@ -133,8 +134,8 @@ pub fn reach_landing(event: &Event) -> bool {
                 DONE_CHALLENGE_ACTION,
                 WAIT_CHALLENGE_ACTION,
                 TARGET_MOVED_ACTION,
-                crate::quota::action::ADVISORY,
-                crate::quota::action::CHECKPOINT,
+                QUOTA_DELIVERY_ACTIONS[0],
+                QUOTA_DELIVERY_ACTIONS[1],
                 quietbound::WAKE_ACTION,
                 LIMIT_WAKE_ACTION,
             ]

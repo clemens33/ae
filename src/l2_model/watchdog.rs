@@ -2342,6 +2342,17 @@ pub fn declaration_current(relevant: &Relevant<'_>) -> bool {
     }
 }
 
+/// The quota pass's two delivery actions, the advisory and the checkpoint ask,
+/// spelled once in this layer for every reader here.
+pub(crate) const QUOTA_DELIVERY_ACTIONS: [&str; 2] = [
+    crate::quota::action::ADVISORY,
+    crate::quota::action::CHECKPOINT,
+];
+
+/// The marker a delivery refused before its paste carries in its summary
+/// (`send::REFUSED_PRE_PASTE`), named once in this layer.
+pub(crate) const PRE_PASTE_MARKER: &str = crate::send::REFUSED_PRE_PASTE;
+
 /// The watchdog's newest delivery to the seat that may have reached its pane —
 /// an idle or sweep nudge, a desk-stale tick, an automatic reseat continuation, a challenge, a
 /// quota advisory or checkpoint ask, or the one quiet-period wake (not its
@@ -2362,15 +2373,15 @@ pub fn last_watchdog_delivery(
         DONE_CHALLENGE_ACTION,
         WAIT_CHALLENGE_ACTION,
         TARGET_MOVED_ACTION,
-        crate::quota::action::ADVISORY,
-        crate::quota::action::CHECKPOINT,
+        QUOTA_DELIVERY_ACTIONS[0],
+        QUOTA_DELIVERY_ACTIONS[1],
         quietbound::WAKE_ACTION,
     ];
     let refused = |event: &Event| {
         event
             .summary
             .as_deref()
-            .is_some_and(|summary| summary.contains(crate::send::REFUSED_PRE_PASTE))
+            .is_some_and(|summary| summary.contains(PRE_PASTE_MARKER))
     };
     events
         .iter()
