@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.8] - 2026-12-02
+Release proof: hp whole receipt of be82abed249628adb1c240bc92d30008eda649c6
+- Refuse retirement while a seat owes a tracked reply
+- Cover retirement closure races and routed copies
+
 ## [v2026.12.7] - 2026-12-02
-Release proof: hp merge gate on base 0558c169284f3f52fc94c3c4df4b7ec7a95e457d, whole receipt age 8787s, not selected: 0 of all
 - Run every whole-tree source census in the guard set
 - Name the compiler census exception beside the guard list
 - Cover the fuzz seed corpora in the census and require every compiler census in the guard list
