@@ -373,27 +373,29 @@ fn replied_and_withdrawn_requests_allow_ordinary_retirement() {
 }
 
 #[test]
-fn a_cross_session_drop_keeps_the_reason_after_the_asker_renames() {
+fn a_cross_session_drop_keeps_the_reason_after_both_sessions_rename() {
     let rig = Rig::new("rdowedcross");
     let [lead, ..] = rig.create("req", A);
     let [retirer, ..] = rig.create("resp", B);
     seat(&rig, "resp", "worker", "tok-mirror");
     let id = ask(&rig, "req", &lead, "@resp:worker");
-    let rename = rig.run(&["rename", "req", "renamed"], None);
-    assert_eq!(rename.0, Some(0), "rename setup: {rename:?}");
-    let refused = rig.helper("resp", "retire", &["worker"], Some(&retirer));
+    for (old, new) in [("req", "renamed-asker"), ("resp", "renamed-target")] {
+        let rename = rig.run(&["rename", old, new], None);
+        assert_eq!(rename.0, Some(0), "rename setup: {rename:?}");
+    }
+    let refused = rig.helper("renamed-target", "retire", &["worker"], Some(&retirer));
     assert_eq!(refused.0, Some(1), "cross-session ask blocks: {refused:?}");
     assert!(refused.2.contains(&id), "{refused:?}");
 
     let reason = "Own the follow-up in the requester session";
     let result = rig.helper(
-        "resp",
+        "renamed-target",
         "retire",
         &["worker", "--drop-owed", reason],
         Some(&retirer),
     );
     assert_eq!(result.0, Some(0), "cross-session drop: {result:?}");
-    for session in ["resp", "renamed"] {
+    for session in ["renamed-target", "renamed-asker"] {
         let ledger = ae::session::SessionRead::open(&rig.dir(session)).expect("session ledger");
         assert!(ledger.pending.is_empty(), "{session} still owes {id}");
         let listed = rig.helper(session, "requests", &["all"], None);
@@ -436,6 +438,75 @@ fn drop_records_the_local_closure_when_the_asker_session_is_ambiguous() {
             && line.contains(reason)),
         "{view:?}"
     );
+}
+
+#[test]
+fn a_reasoned_retire_leaves_a_closed_asker_copy_byte_identical() {
+    let rig = Rig::new("rdaskerclosed");
+    let [lead, ..] = rig.create("req", A);
+    let [retirer, ..] = rig.create("resp", B);
+    seat(&rig, "resp", "worker", "tok-askerclosed");
+    let id = ask(&rig, "req", &lead, "@resp:worker");
+    let target_log = rig.dir("resp").join("events.jsonl");
+    let open_copy = fs::read(&target_log).expect("target ledger before withdrawal");
+    let withdrawn = rig.helper("req", "withdraw", &[&id, "no answer needed"], Some(&lead));
+    assert_eq!(withdrawn.0, Some(0), "withdraw setup: {withdrawn:?}");
+    // Keep the valid withdrawal on the asker side only, as if its mirror failed.
+    fs::write(&target_log, open_copy).expect("restore open target copy");
+    let asker_log = rig.dir("req").join("events.jsonl");
+    let closed_copy = fs::read(&asker_log).expect("asker ledger after withdrawal");
+
+    let dropped = rig.helper(
+        "resp",
+        "retire",
+        &["worker", "--drop-owed", "close the remaining target copy"],
+        Some(&retirer),
+    );
+    assert_eq!(dropped.0, Some(0), "local drop: {dropped:?}");
+    assert_eq!(fs::read(&asker_log).expect("asker ledger"), closed_copy);
+}
+
+#[test]
+fn a_reasoned_retire_does_not_close_a_different_opening_in_the_asker_ledger() {
+    let rig = Rig::new("rdaskerreopen");
+    let [lead, ..] = rig.create("req", A);
+    let [retirer, ..] = rig.create("resp", B);
+    seat(&rig, "resp", "worker", "tok-askerreopen");
+    let id = ask(&rig, "req", &lead, "@resp:worker");
+    let asker_log = rig.dir("req").join("events.jsonl");
+    let journal = fs::read_to_string(&asker_log).expect("asker ledger");
+    let reference = format!(r#""ref":"{id}""#);
+    let line = journal
+        .lines()
+        .find(|line| line.contains(&reference))
+        .expect("the real opening");
+    let opening = ae::events::Event::parse_line(line).expect("valid opening");
+    let newer = ae::time::Timestamp::from_epoch(opening.ts.epoch() + 1);
+    let reopened = line.replacen(
+        &format!(r#""ts":"{}""#, opening.ts),
+        &format!(r#""ts":"{newer}""#),
+        1,
+    );
+    assert_ne!(reopened, line, "the newest opening has a different stamp");
+    rig.append("req", &reopened);
+    let changed_copy = fs::read(&asker_log).expect("asker ledger with new opening");
+
+    let dropped = rig.helper(
+        "resp",
+        "retire",
+        &["worker", "--drop-owed", "close the original target copy"],
+        Some(&retirer),
+    );
+    assert_eq!(
+        dropped.0,
+        Some(1),
+        "the mirror must name its gap: {dropped:?}"
+    );
+    assert!(
+        dropped.2.contains(&id) && dropped.2.contains("the opening changed"),
+        "{dropped:?}"
+    );
+    assert_eq!(fs::read(&asker_log).expect("asker ledger"), changed_copy);
 }
 
 #[test]

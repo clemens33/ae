@@ -3413,6 +3413,67 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_request_withdrawn_after_the_retire_snapshot_keeps_its_withdrawal() {
+        use super::{OwedReply, record_owed_retirement};
+        use crate::events::SessionKey;
+        use crate::requests::{Status, states_in};
+        use crate::tracked::{EventFields, event_line};
+
+        let rig = TmuxRig::new("owed-cut", "demo", "fake");
+        let ledger = crate::store::open(&rig.dir);
+        let key = SessionKey::named("demo");
+        let opened = EventFields::new(
+            Timestamp::from_epoch(1),
+            "lead",
+            "ask",
+            "worker",
+            "ask-one",
+            "main",
+            "demo",
+            "spawned.0",
+            "demo",
+            "question",
+            "",
+        );
+        ledger.append_event(&event_line(&opened)).unwrap();
+        let request = states_in(&ledger.container(), key).pop().unwrap();
+        assert_eq!(request.status, Status::Pending);
+        ledger
+            .append_event(&event_line(&EventFields {
+                action: "cancel",
+                summary: "already handled",
+                ..opened
+            }))
+            .unwrap();
+        let retired = EventFields {
+            action: "retire",
+            reference: "",
+            ..opened
+        };
+        record_owed_retirement(
+            &rig.dir,
+            key,
+            vec![OwedReply {
+                request,
+                asker_ledger: None,
+            }],
+            &retired,
+            "retirement reason",
+            &event_line(&retired),
+        )
+        .unwrap();
+
+        let bytes = ledger.container();
+        let journal = String::from_utf8_lossy(&bytes);
+        assert!(journal.contains(r#""action":"retire""#), "{journal}");
+        assert_eq!(states_in(&bytes, key)[0].status, Status::Cancelled);
+        assert!(
+            !journal.contains(r#""action":"retire-request""#),
+            "{journal}"
+        );
+    }
+
     // The reason rides as its OWN member: `usage` reads the retire summary and
     // takes everything after `config_home_base=` as the base, so a reason
     // appended there would corrupt a seat's attribution.
