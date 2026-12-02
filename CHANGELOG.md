@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.12] - 2026-12-02
+Release proof: hp merge gate on base 4e2d2d634df9071a6cee37b727562233b888cfe7, whole receipt age 9841s, not selected: 4063 of 5548
+- Show unboarded obligations under LIVE
+- Cover the pinned LIVE summary budget boundary
+
 ## [v2026.12.11] - 2026-12-02
-Release proof: hp whole receipt of 389634757fea3052948bd3ad5c33b60ee6eee762
 - Show observed seat conditions on LIVE and human needs
 - Strengthen observed seat regression tests
 
