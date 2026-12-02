@@ -232,7 +232,10 @@ and `GUARD_FILTER` selects them for `just guards` and `just pre`. The guard
 from the source with the selector's own source reads (`tests/it/gate/census.rs`) and fails,
 naming each, for one that is in neither list, so a new census joins the guard set in the commit
 that adds it. A test that reaches a census only through a helper of another file, by a `use`
-import, is not seen: the whole hp run stays the backstop.
+import, is not seen: the whole hp run stays the backstop. A test that runs clippy over the
+product reads no source file, so no read marks it: `COMPILER_CENSUSES` in the spec names it
+(today `phase3::criterion_3_the_places_this_crate_can_read_the_world_are_the_inventoried_ones`)
+and `GUARD_TESTS` lists it by hand.
 
 **The lane lock.** One machine runs one gate at a time. `just lane-lock claim <name> [secs]`
 takes the lock (waiting up to `secs`, printing the holder every 30 s), `release <name>` gives it
