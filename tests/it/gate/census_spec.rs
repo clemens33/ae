@@ -194,8 +194,9 @@ fn the_derivation_finds_the_censuses_that_reddened_the_trains() {
         "cli::no_test_file_rolls_its_own_scratch_root",
         // 1128z: a product file that read `Meta` directly failed this one.
         "phase2::criterion_14_the_named_read_functions_appear_only_where_they_should",
-        // A tracked seed corpus under `fuzz/`, which the selector does not place: one new seed
-        // reddens each of these in a whole lane (board_stream_spec asserts 116 seeds).
+        // Tracked seed corpora under `fuzz/`, which the selector does not place. One new seed
+        // reddens board_stream_spec (it asserts exactly 116); redact_spec replays every seed, so
+        // only a seed of a new shape can redden it.
         "board_stream_spec::record_or_verify_seed_goldens",
         "redact_spec::tracked_redactor_seeds_replay_with_valid_spans_and_preserved_outside_text",
     ] {

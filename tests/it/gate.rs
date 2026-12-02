@@ -6131,7 +6131,6 @@ fn a_release_builds_both_bundles_locally_and_proves_its_rights_before_the_bump()
     }
 }
 
-/// The string value of a `NAME := "value"` line of the justfile, or empty.
 /// The words of a justfile string variable, one space apart. An empty word (a doubled, leading
 /// or trailing space, or an empty value) fails here with its own message and not later, as a name
 /// that is not a compiled test.
@@ -6140,12 +6139,13 @@ fn justfile_words(justfile: &str, name: &str) -> Vec<String> {
     let words: Vec<String> = value.split(' ').map(str::to_owned).collect();
     assert!(
         words.iter().all(|word| !word.is_empty()),
-        "{name} has an empty entry: words are one space apart, none leading or trailing, and \
-         the list is not empty: {value:?}"
+        "{name} has an empty word: the value between the quotes is at least one word, words \
+         are one space apart, and no space stands at either end: {value:?}"
     );
     words
 }
 
+/// The string value of a `NAME := "value"` line of the justfile, or empty.
 fn justfile_string(justfile: &str, name: &str) -> String {
     justfile
         .lines()
