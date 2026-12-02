@@ -235,6 +235,13 @@ pub fn drafts(items: &[Item]) -> Vec<Draft> {
 /// removed and comes back included. A missing `previous` stamps every item.
 #[must_use]
 pub fn stamp(previous: Option<&Backlog>, drafts: &[Draft], now: Timestamp) -> Vec<Item> {
+    stamp_owned(previous, drafts.to_vec(), now)
+}
+
+/// [`stamp`] for drafts the caller gives up: the same items without copying
+/// their text and links.
+#[must_use]
+pub fn stamp_owned(previous: Option<&Backlog>, drafts: Vec<Draft>, now: Timestamp) -> Vec<Item> {
     let kept: BTreeMap<Id, Timestamp> = previous
         .map(|record| {
             record
@@ -245,12 +252,12 @@ pub fn stamp(previous: Option<&Backlog>, drafts: &[Draft], now: Timestamp) -> Ve
         })
         .unwrap_or_default();
     drafts
-        .iter()
+        .into_iter()
         .map(|draft| Item {
             id: draft.id,
             since: kept.get(&draft.id).copied().unwrap_or(now),
-            text: draft.text.clone(),
-            links: draft.links.clone(),
+            text: draft.text,
+            links: draft.links,
         })
         .collect()
 }

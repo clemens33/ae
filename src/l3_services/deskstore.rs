@@ -364,7 +364,7 @@ fn publish_backlog_locked(
         Err(blocked) => return Err(SetError::Blocked(blocked)),
     };
     let before: &[backlog::Item] = stored.as_ref().map_or(&[], |kept| kept.items.as_slice());
-    let items = backlog::stamp(stored.as_ref(), &drafts, now);
+    let items = backlog::stamp_owned(stored.as_ref(), drafts, now);
     let delta = backlog::diff(before, &items);
     if stored.is_some() && delta.is_empty() {
         sync(dir).map_err(|why| SetError::Unsynced(why.to_string()))?;
@@ -618,6 +618,7 @@ pub fn render_backlog(result: &Result<BacklogOutcome, SetError>, total: usize) -
 /// and what it says of that record when the directory sync fails. A backlog
 /// retry that changes nothing can fail there too, so its record `is stored`
 /// where a board set `was replaced`.
+#[derive(Clone, Copy)]
 struct Words<'a> {
     word: &'a str,
     what: &'a str,
