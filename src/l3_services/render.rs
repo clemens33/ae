@@ -124,8 +124,11 @@ ${sessions_dir}/state waiting-user "Which layout should we use? Vertical keeps p
 ${sessions_dir}/state waiting-agent "Waiting on colead's re-review of .local/slice.md; the gate is the only blocker, chase colead if this ages past 20m; details: .local/waiting.md"
 ${sessions_dir}/state blocked "Codex review blocks merge; lead unblocks req-Z. I ran local tests and recorded failures in .local/review.md."
 ${sessions_dir}/state done "shipped X"
+${sessions_dir}/state working --until 90m "your hp gate job; log .local/x/gate.log, exit .local/x/gate.exit"
 ${sessions_dir}/state                                                # print current state
 ```
+
+`state working --until <duration> "<reason>"` (at most 4h, such as `90m` or `1h30m`) is for your own running job: the watchdog sends no idle nudge until the bound and exactly one wake at it, even when idle nudges are off. The reason names the job and its log or exit file. Any later declaration, a retire or a new spawn into your slot ends it.
 
 `mark-done "<summary>"` is preserved as shorthand for `state done`. A human decision elsewhere also counts as an external `blocked` impediment.
 

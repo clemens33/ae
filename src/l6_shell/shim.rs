@@ -97,7 +97,7 @@ pub const HELPERS: [Helper; 28] = [
     },
     Helper {
         name: "state",
-        usage: "Usage: state [working|waiting-user|waiting-agent|blocked|done] [reason]\n       state waiting-agent --on <agent|session:agent|@session> <reason>\nShow or declare your work state.\n",
+        usage: "Usage: state [working|waiting-user|waiting-agent|blocked|done] [reason]\n       state waiting-agent --on <agent|session:agent|@session> <reason>\n       state working --until <duration> <reason>   (your own job, at most 4h)\nShow or declare your work state.\n",
         entry: crate::cli::STATE,
         prefix: &[],
     },

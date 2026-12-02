@@ -2499,6 +2499,15 @@ session `send` path and orders the seat to continue assigned work, then declare 
 A `done` declaration uses that cadence for verified proof challenges until
 `[workspace] done_confirmations` later declarations confirm it (default 2, range 0–9; 0 disables).
 
+A seat waiting on its own running job declares `state working --until <duration> '<reason>'`
+(at most 4h; `90m`, `1h30m`). The reason names your own job and its log or exit file. Until the
+bound the watchdog sends that seat no idle nudge; every alert, verdict and notification stays.
+In the first cycle at or after the bound it writes one routed `quiet-expired` record and makes
+one guarded `quiet-wake` delivery, also when `idle_nudge_secs = 0`. A dead, missing, prompted,
+limited, throttled, uncaptured or busy seat gets the record with that condition and no wake.
+Any later declaration of the seat, a retire or a new spawn into its slot cancels the bound.
+The bound is read from the journal, so a restarted watchdog keeps it and never wakes twice.
+
 ### Meta-agent (orchestrator) overview spacing
 
 A session marked as the fleet orchestrator with `[workspace] orchestrator = true` (or its

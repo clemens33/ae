@@ -560,6 +560,17 @@ Concretely:
 - Human types unblock info in the pane → a client viewing the pane reports input newer than the declaration and the watchdog's last delivery → the wait ends → normal state machine resumes; if the agent then hangs, it gets nudged.
 - Another agent's message, or the agent's own sends and memos, leave it standing; the human's chat-bridge message, the agent's re-declaration and — for `waiting-agent` — a reply to one of its own asks end it.
 
+### Bounded quiet period: `working --until`
+
+A seat that waits on its own running job declares `state working --until <duration> '<reason>'`, at most 4h (`90m`, `1h30m`). The reason names your job and its log or exit file. The `state` record carries the absolute deadline as the lenient `quiet_until` member; an older core reads the same record as a plain `working` declaration. The one wake at the bound runs even when idle nudges are off (`idle_nudge_secs = 0`).
+
+- **One fold.** `watchdog::quietbound::quiet_bound` reads the seat's newest own declaration (bare `done` included). It is the bound when it is `working` with an accepted deadline (later than `ts`, at most 4h after it) and no `retire` or `spawn` addressed to the seat follows it. Tool starts, reseats, sends, asks, memos, pane output and turns leave it standing. The receipt is the first routed `quiet-expired` record addressed to the seat after the declaration in append order; identity is that position, never a timestamp.
+- **Before the bound** the seat's routine idle nudge is withheld, on a measured Idle frame and on the legacy path alike. Motion and turn clocks, every verdict, alert and transient notification stay as the accounting booked them.
+- **At the bound** the first cycle books the `quiet-expired` receipt under every verdict, stamped with the cycle's wall time, after it reads the fold again under the journal lock. It takes that cycle's nudge slot. A clear pane then gets one guarded `quiet-wake` delivery with `AE_SEND_DEFER_SEC=0`, also when `idle_nudge_secs = 0` turns idle nudges off and on a sweep-enabled orchestrator main. A dead, missing, human-prompt, usage-limit, throttled, uncaptured or busy seat keeps its ordinary handling, and the receipt names the condition and spends the wake. A helper refusal spends it too; nothing retries. Ordinary nudging resumes after the receipt.
+- **Wake settle.** The receipt still lands while the settle holds deliveries. Only the daemon that appended it releases the held paste, on the first free cycle, after a fresh read proves the same declaration and receipt. A newer declaration or a restart drops the paste. The receipt is durable before the paste, so a crash between them loses the paste and never repeats it.
+
+Owners: `src/l2_model/state.rs` (grammar and writer), `src/l2_model/events.rs` (`quiet_until` reader), `src/l2_model/watchdog/quietbound.rs` (fold, receipt and wake words), `src/l4_orchestration/watchdog_daemon/quietwake.rs` (nudge hold, receipt, wake and settle carry).
+
 ### `done` dual-emit
 
 `state done` (and its `mark-done` alias) emit both a `state ref=done` event and an `action=done` event; the watchdog reads either, so a watchdog process started before the `state` helper still recognizes completions.

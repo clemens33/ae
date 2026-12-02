@@ -252,6 +252,7 @@ fn state_done_writes_both_versioned_records_through_the_real_append_door() {
         value: "done".into(),
         reason: "finished".into(),
         on: None,
+        until_secs: None,
     };
     ae::state::declare(
         scratch.path(),

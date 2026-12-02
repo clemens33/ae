@@ -43,7 +43,10 @@ pub const VALUES: [&str; 5] = [
 ];
 
 /// The usage text.
-pub const USAGE: &str = "Usage: state <working|waiting-user|waiting-agent|blocked|done> [reason]\n       state waiting-agent --on <agent|session:agent|@session> <reason>\n       state                              # print current state\n\n  working        actively making progress\n  waiting-user   needs human input\n  waiting-agent  waiting on another ae agent — REASON REQUIRED\n  blocked        stuck on external dep — REASON REQUIRED\n  done           complete or paused\n";
+pub const USAGE: &str = "Usage: state <working|waiting-user|waiting-agent|blocked|done> [reason]\n       state waiting-agent --on <agent|session:agent|@session> <reason>\n       state working --until <duration> <reason>\n       state                              # print current state\n\n  working        actively making progress\n  waiting-user   needs human input\n  waiting-agent  waiting on another ae agent — REASON REQUIRED\n  blocked        stuck on external dep — REASON REQUIRED\n  done           complete or paused\n\n  working --until <duration> <reason>\n                 your own running job: no idle nudge until the bound, then one\n                 wake. Duration like 90m or 1h30m, at most 4h. The reason names\n                 the job and its log or exit file. Any later declaration ends it.\n";
+
+/// The longest `working --until` quiet period, in seconds: four hours.
+pub const UNTIL_CAP_SECS: u32 = crate::events::QUIET_CAP_SECS;
 
 const REASON_SHAPE: &str = "Reason required: waiting-user gives a self-contained decision in 80–600 characters: '<what you need decided>: 1. <option and impact> | 2. <option and impact> (recommend 1 because <reason>; details: .local/<file> or memo <topic>)', options numbered so the human answers by number; waiting-agent names who you wait on, what you need from them, and a long-form path in 80–600 characters; blocked names what blocks, who/what unblocks it, what you tried, and a long-form path in 80–600 characters";
 
@@ -71,6 +74,9 @@ pub struct Declaration {
     /// The `--on` target of a `waiting-agent`, grammar-checked by
     /// [`crate::wait_on::Target::parse`]; `None` keeps today's record.
     pub on: Option<String>,
+    /// The `--until` quiet period of a `working` declaration, in seconds
+    /// (1 to [`UNTIL_CAP_SECS`]); `None` keeps today's record.
+    pub until_secs: Option<u32>,
 }
 
 /// The stderr line for a `--on` that names a seat of THIS session which the
@@ -122,6 +128,9 @@ pub enum Usage {
     /// `--on` on a state other than `waiting-agent`, given twice, or with a
     /// target outside the agent and session grammars.
     BadTarget(String),
+    /// `--until` on a state other than `working`, given twice, with a missing,
+    /// malformed, zero or over-cap duration, or with a blank reason.
+    BadUntil(String),
 }
 
 impl Usage {
@@ -140,7 +149,7 @@ impl Usage {
                 format!("Error: 'waiting-agent' requires a reason\n{REASON_SHAPE}\n{USAGE}")
             }
             Self::UnknownValue(_) => USAGE.to_owned(),
-            Self::BadTarget(why) => format!("Error: {why}\n{USAGE}"),
+            Self::BadTarget(why) | Self::BadUntil(why) => format!("Error: {why}\n{USAGE}"),
         }
     }
 }
@@ -190,6 +199,32 @@ pub fn parse(tail: &[String]) -> Result<Command, Usage> {
         }
         _ => (None, rest),
     };
+    let (until_secs, rest) = match rest.split_first() {
+        Some((flag, after)) if flag == "--until" => {
+            if value != "working" {
+                return Err(Usage::BadUntil(format!(
+                    "--until bounds a working declaration, not a {value} one"
+                )));
+            }
+            let Some((duration, after)) = after.split_first() else {
+                return Err(Usage::BadUntil(
+                    "--until needs a duration such as 90m".to_owned(),
+                ));
+            };
+            let secs = until_duration(duration)?;
+            if after.first().is_some_and(|word| word == "--until") {
+                return Err(Usage::BadUntil("--until given twice".to_owned()));
+            }
+            if after.join(" ").trim().is_empty() {
+                return Err(Usage::BadUntil(
+                    "--until needs a reason that names your job and its log or exit file"
+                        .to_owned(),
+                ));
+            }
+            (Some(secs), after)
+        }
+        _ => (None, rest),
+    };
     let reason = rest.join(" ");
     let trimmed_len = reason.trim().chars().count();
     if trimmed_len < REASON_MIN {
@@ -204,6 +239,7 @@ pub fn parse(tail: &[String]) -> Result<Command, Usage> {
                 value: value.clone(),
                 reason,
                 on,
+                until_secs,
             }));
         });
     }
@@ -211,7 +247,60 @@ pub fn parse(tail: &[String]) -> Result<Command, Usage> {
         value: value.clone(),
         reason,
         on,
+        until_secs,
     }))
+}
+
+/// The seconds of a `--until` duration: one or more `<digits><unit>` groups
+/// with the units `h`, `m` and `s` in that order, each at most once (`90m`,
+/// `4h`, `1h30m`). Longer than zero and at most [`UNTIL_CAP_SECS`].
+fn until_duration(text: &str) -> Result<u32, Usage> {
+    let malformed = || {
+        Usage::BadUntil(format!(
+            "--until duration {text:?} is not like 90m, 4h or 1h30m"
+        ))
+    };
+    let mut total: u64 = 0;
+    let mut digits: Option<u64> = None;
+    // The rank of the last unit: h 3, m 2, s 1. Each later unit ranks lower.
+    let mut last = 4;
+    for ch in text.chars() {
+        if let Some(digit) = ch.to_digit(10) {
+            let so_far = digits.unwrap_or(0);
+            digits = Some(so_far.saturating_mul(10).saturating_add(u64::from(digit)));
+            continue;
+        }
+        let (rank, unit) = match ch {
+            'h' => (3, 3_600),
+            'm' => (2, 60),
+            's' => (1, 1),
+            _ => return Err(malformed()),
+        };
+        let Some(count) = digits.take() else {
+            return Err(malformed());
+        };
+        if rank >= last {
+            return Err(malformed());
+        }
+        last = rank;
+        total = total.saturating_add(count.saturating_mul(unit));
+    }
+    if digits.is_some() || last == 4 {
+        return Err(malformed());
+    }
+    if total == 0 {
+        return Err(Usage::BadUntil(
+            "--until duration must be longer than zero".to_owned(),
+        ));
+    }
+    u32::try_from(total)
+        .ok()
+        .filter(|secs| *secs <= UNTIL_CAP_SECS)
+        .ok_or_else(|| {
+            Usage::BadUntil(format!(
+                "--until {text} is longer than the 4h cap (14400 seconds)"
+            ))
+        })
 }
 
 /// The newest declaration an actor made, as `ae_latest_state_for` finds it.
@@ -429,12 +518,22 @@ fn line_with(
 }
 
 /// The bytes one declaration appends: the `state` line, carrying `wait_on`
-/// only when typed, plus the bare `done` line for `done`.
+/// only when typed and a `working --until`'s absolute `quiet_until` deadline
+/// (`ts` plus the duration) only when typed, plus the bare `done` line for
+/// `done`.
 #[must_use]
 pub fn event_body(ts: Timestamp, actor: &str, declaration: &Declaration) -> String {
     let summary = summary_of(&declaration.reason);
-    let on = declaration.on.as_deref().map(|on| ("wait_on", on));
-    let mut body = line_with(ts, actor, "state", &declaration.value, &summary, on);
+    let until = declaration
+        .until_secs
+        .filter(|_| declaration.value == "working")
+        .map(|secs| Timestamp::from_epoch(ts.epoch().saturating_add(i64::from(secs))).to_string());
+    let extra = match (declaration.on.as_deref(), until.as_deref()) {
+        (Some(on), _) => Some(("wait_on", on)),
+        (None, Some(until)) => Some((crate::events::QUIET_UNTIL, until)),
+        (None, None) => None,
+    };
+    let mut body = line_with(ts, actor, "state", &declaration.value, &summary, extra);
     if declaration.value == "done" {
         body.push_str(&event_line(ts, actor, "done", "", &summary));
     }
@@ -576,6 +675,7 @@ mod tests {
             value: "waiting-agent".to_owned(),
             reason: "waiting on the named seat for its review verdict, then I merge".to_owned(),
             on: Some(target.to_owned()),
+            until_secs: None,
         }
     }
 
@@ -612,6 +712,7 @@ mod tests {
         }
         let untyped = Declaration {
             on: None,
+            until_secs: None,
             ..waiting_on("x")
         };
         assert_eq!(warn(&untyped, "mac", &meta), None);
@@ -634,7 +735,8 @@ mod tests {
             Ok(Command::Declare(Declaration {
                 value: "working".to_owned(),
                 reason: "two words".to_owned(),
-                on: None
+                on: None,
+                until_secs: None
             }))
         );
         assert_eq!(
@@ -642,7 +744,8 @@ mod tests {
             Ok(Command::Declare(Declaration {
                 value: "done".to_owned(),
                 reason: String::new(),
-                on: None
+                on: None,
+                until_secs: None
             }))
         );
         assert_eq!(parse(&words(&["blocked"])), Err(Usage::BlockedNeedsReason));
@@ -793,6 +896,7 @@ mod tests {
             value: "done".to_owned(),
             reason: "fin".to_owned(),
             on: None,
+            until_secs: None,
         };
         let body = event_body(ts, "cl:lead", &done);
         assert_eq!(body.lines().count(), 2);
@@ -801,6 +905,7 @@ mod tests {
             value: "working".to_owned(),
             reason: String::new(),
             on: None,
+            until_secs: None,
         };
         assert_eq!(event_body(ts, "cl:lead", &working).lines().count(), 1);
     }
@@ -812,6 +917,7 @@ mod tests {
             value: "working".to_owned(),
             reason: String::new(),
             on: None,
+            until_secs: None,
         };
         let result = declare(&dir, &Viewer::default(), &decl, Timestamp::now());
         assert!(matches!(result, Err(Failure::NoIdentity)));
@@ -828,6 +934,7 @@ mod tests {
             value: "waiting-user".to_owned(),
             reason: "x".repeat(REASON_MIN),
             on: None,
+            until_secs: None,
         };
         let failure = declare(&dir, &spawned(), &decl, Timestamp::now())
             .expect_err("a spawned seat has no human question to own");
@@ -851,6 +958,7 @@ mod tests {
                 value: value.to_owned(),
                 reason: "x".repeat(REASON_MIN),
                 on: None,
+                until_secs: None,
             };
             declare(&dir, &spawned(), &decl, Timestamp::now())
                 .expect("a spawned seat keeps every state but waiting-user");
@@ -870,6 +978,7 @@ mod tests {
                 value: "waiting-user".to_owned(),
                 reason: "x".repeat(REASON_MIN),
                 on: None,
+                until_secs: None,
             };
             let line = declare(&dir, &viewer, &decl, Timestamp::now())
                 .expect("only spawned.<n> is refused");
@@ -906,6 +1015,7 @@ mod tests {
             value: "done".to_owned(),
             reason: "all green".to_owned(),
             on: None,
+            until_secs: None,
         };
         let line = declare(&dir, &lead(), &decl, Timestamp::now()).unwrap();
         assert_eq!(line, "Marked cl:lead done: all green\n");
@@ -921,6 +1031,7 @@ mod tests {
             value: "working".to_owned(),
             reason: String::new(),
             on: None,
+            until_secs: None,
         };
         declare(&dir, &lead(), &again, Timestamp::now()).unwrap();
         let container = std::fs::read_to_string(dir.join("events.jsonl")).unwrap();

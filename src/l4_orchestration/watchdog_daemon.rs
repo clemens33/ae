@@ -82,6 +82,7 @@ mod cycle_apply;
 mod cycle_observe;
 mod cycle_publish;
 mod login;
+mod quietwake;
 mod reset_expiry;
 mod self_reseat;
 
@@ -1891,6 +1892,27 @@ impl Journal<'_> {
         summary: &str,
         extra: &[(&'static str, &str)],
     ) -> String {
+        self.referring_line_at(
+            Timestamp::now(),
+            action,
+            (target, slot),
+            reference,
+            summary,
+            extra,
+        )
+    }
+
+    /// [`Self::referring_line_with`] stamped `ts`: a record a cycle decided
+    /// carries that cycle's wall time.
+    fn referring_line_at(
+        &self,
+        ts: Timestamp,
+        action: &str,
+        (target, slot): (&str, &str),
+        reference: &str,
+        summary: &str,
+        extra: &[(&'static str, &str)],
+    ) -> String {
         let session_id;
         let (target_session, target_session_id) = if slot.is_empty() {
             ("", "")
@@ -1900,7 +1922,7 @@ impl Journal<'_> {
             (self.session, key.id.unwrap_or(""))
         };
         let fields = EventFields {
-            ts: Timestamp::now(),
+            ts,
             actor: ACTOR,
             action,
             target,
@@ -2041,6 +2063,10 @@ struct Carry {
     /// A limit-release quota refresh the wake settle held (#238): owed until
     /// the first free cycle's refresh returns.
     refresh_owed: bool,
+    /// Quiet wakes the wake settle held after this daemon booked their
+    /// receipts ([`quietwake`]). In memory on purpose: a restarted daemon
+    /// never pastes a wake another process booked.
+    quiet_owed: Vec<quietwake::Owed>,
 }
 
 /// One verdict cycle's publication while the cycle is still deciding it: every
@@ -2106,6 +2132,7 @@ impl Carry {
             clock: None,
             settle: 0,
             refresh_owed: false,
+            quiet_owed: Vec::new(),
         }
     }
 
@@ -2579,22 +2606,39 @@ impl Cycle<'_> {
             wall: Timestamp::now().epoch(),
             mono: Instant::now(),
         };
-        self.run_with_clock(carry, clock, || {}, err)
+        self.run_on(carry, clock, &|| Timestamp::now().epoch(), || {}, err)
     }
 
     /// One pass over the session's panes on `clock`: its wall time is the
-    /// cycle's `now` and its capture time. `after_snapshot` runs right after
-    /// the cycle's one journal read, so a change it makes is absent from this
-    /// cycle's snapshot and present on the next real read.
+    /// cycle's `now` and every capture's time, so a test drives the cycle on a
+    /// synthetic clock. `after_snapshot` runs right after the cycle's one
+    /// journal read, so a change it makes is absent from this cycle's snapshot
+    /// and present on the next real read.
+    #[cfg(test)]
+    fn run_with_clock(
+        &self,
+        carry: &mut Carry,
+        clock: crate::watchdog::CycleClock,
+        after_snapshot: impl FnOnce(),
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
+        self.run_on(carry, clock, &move || clock.wall, after_snapshot, err)
+    }
+
+    /// One pass over the session's panes. `clock` is the cycle's start for
+    /// the suspension detector. `wall` reads the wall clock: once right after
+    /// the journal snapshot for the cycle's `now`, and again at each pane's
+    /// capture, so the quota history ages each sample from its own capture.
     #[allow(
         clippy::too_many_lines,
         reason = "the cycle's branch order and its per-pane handoff read as one place; the \
                   cycle-wide quota request is the one addition past the line limit"
     )]
-    fn run_with_clock(
+    fn run_on(
         &self,
         carry: &mut Carry,
         clock: crate::watchdog::CycleClock,
+        wall: &dyn Fn() -> i64,
         after_snapshot: impl FnOnce(),
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
@@ -2640,7 +2684,7 @@ impl Cycle<'_> {
         let events = read_events(self.meta_dir);
         after_snapshot();
         let suspended = crate::watchdog::Suspensions::read(&events);
-        let now = clock.wall;
+        let now = wall();
         let mut continuation = self.read_reseat_obligation();
         let continuation_owed = continuation.is_some();
         // An owed continuation gets the seat's turn. Otherwise, the charter's
@@ -2764,7 +2808,7 @@ impl Cycle<'_> {
                 crate::tool::ToolKind::from_binary_name(agent_bin.as_deref().unwrap_or_default());
 
             let (capture, capture_ok) = capture_pane(self.server, &pane.pane_id);
-            let capture_at = capture_ok.then_some(clock.wall);
+            let capture_at = capture_ok.then(wall);
             let hash = quiet_hash(&capture);
             // Model drift rides the SAME capture, under the seat's launch
             // guard, and shares this cycle's one reading of the profile pin
@@ -3102,6 +3146,18 @@ impl Cycle<'_> {
             if self.meta_agent && seen.sweep.is_some() {
                 self.tell_owed_overviews(&acting, err)?;
             }
+            // The quiet bound (`state working --until`): it withholds this
+            // seat's routine nudge, or books its due receipt and one wake.
+            let quiet = quietwake::Sight {
+                events: &events,
+                key,
+                slot: &slot,
+                agent,
+                now,
+                hold: quietwake::hold_of(&seen, booked.verdict, carried),
+            };
+            let owed = (settling, &mut carry.quiet_owed);
+            self.quiet_step(&quiet, &mut booked.effects, owed, err)?;
             self.apply_booked(&booked.effects, &acting, carried, &mut quota_refresh, err)?;
             self.tell_long_held(&acting, err)?;
             carried.desk = None;
@@ -3298,6 +3354,11 @@ impl Cycle<'_> {
                 Timestamp::from_epoch(now),
                 err,
             )?;
+        }
+        self.quiet_missing(&live, (&events, key), now, err)?;
+        // A held quiet wake is released on the first free cycle or never.
+        if !settling {
+            carry.quiet_owed.clear();
         }
         self.close(
             carry,

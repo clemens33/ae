@@ -250,7 +250,19 @@ const NOTICE_CELLS: usize = 160;
 
 pub(crate) mod blocked;
 pub mod login;
+pub mod quietbound;
 pub(crate) mod startup;
+
+/// The accepted `quiet_until` deadline of a `working` state declaration
+/// (`state working --until`), or `None` for every other record: the predicate
+/// [`quietbound::quiet_bound`] folds. The reader already refused a missing,
+/// repeated, malformed, past or over-cap value.
+#[must_use]
+pub(crate) fn accepted_bound(event: &Event) -> Option<crate::time::Timestamp> {
+    (event.action == "state" && event.reference.as_deref() == Some("working"))
+        .then_some(event.quiet_until)
+        .flatten()
+}
 
 /// The human decision holding a seat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9066,11 +9078,4 @@ tail line
             assert!(drawn(count, list).is_none(), "not measured: {list}");
         }
     }
-}
-
-/// The accepted `quiet_until` deadline of a `working` declaration: the
-/// predicate the bound fold consumes. RED seam: no deadline is accepted yet.
-#[must_use]
-pub(crate) fn accepted_bound(_event: &crate::events::Event) -> Option<crate::time::Timestamp> {
-    None
 }

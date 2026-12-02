@@ -72,6 +72,25 @@ fuzz_target!(|data: &[u8]| {
             assert_eq!(event.summary.as_deref(), Some(spelled.as_str()));
         }
     }
+    // `state working --until` (#225 F6): an accepted deadline rides only a
+    // `working` state, later than its `ts` and at most four hours after it, and
+    // the bound fold over these rows names a declaration before its receipt.
+    for event in &events {
+        if let Some(until) = event.quiet_until {
+            assert!(event.action == "state" && event.reference.as_deref() == Some("working"));
+            let span = until.epoch() - event.ts.epoch();
+            assert!(span > 0 && span <= i64::from(ae::events::QUIET_CAP_SECS));
+        }
+    }
+    let quiet_key = ae::events::SessionKey::new("s", "11111111-1111-4111-8111-111111111111");
+    if let Some(bound) = ae::watchdog::quietbound::quiet_bound(&events, quiet_key, "main", "lead") {
+        assert!(bound.declared < events.len());
+        assert!(
+            bound
+                .receipt
+                .is_none_or(|at| at > bound.declared && at < events.len())
+        );
+    }
     // `_run`'s conversation choices: a decoded record spells its own `ref`
     // back. The currency fold takes its seat, baseline, live start and
     // completeness from the hostile rows too: any ref's first token, or none.

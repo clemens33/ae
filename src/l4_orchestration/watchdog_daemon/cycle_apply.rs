@@ -818,6 +818,28 @@ impl Cycle<'_> {
         (reference, overview): (Option<&str>, Option<&str>),
         seat: Option<&str>,
     ) -> transport::Delivery {
+        self.deliver_with(
+            agent,
+            text,
+            (action, summary),
+            (reference, overview),
+            seat,
+            &[],
+        )
+    }
+
+    /// [`Self::deliver_keyed`] with `extra` environment for the send helper:
+    /// the quiet wake passes a zero defer budget, so a pane that turned busy
+    /// after its capture refuses at once rather than holding the cycle.
+    pub(super) fn deliver_with(
+        &self,
+        agent: &str,
+        text: &str,
+        (action, summary): (&str, &str),
+        (reference, overview): (Option<&str>, Option<&str>),
+        seat: Option<&str>,
+        extra: &[(&'static str, &str)],
+    ) -> transport::Delivery {
         let mut vars = vec![
             ("AE_SENDER_OVERRIDE", ACTOR),
             ("_AE_EVENT_ACTION", action),
@@ -825,6 +847,7 @@ impl Cycle<'_> {
         ];
         vars.extend(reference.map(|value| ("_AE_EVENT_REF", value)));
         vars.extend(overview.map(|key| ("_AE_EVENT_OVERVIEW", key)));
+        vars.extend(extra.iter().copied());
         if let Some(slot) = seat {
             match tracked::expected_members(slot, self.launch_row(slot)) {
                 Ok(members) => vars.extend(members),

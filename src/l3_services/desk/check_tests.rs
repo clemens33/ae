@@ -1041,6 +1041,7 @@ fn declaration_with(ts: i64, actor: &str, value: &str, tail: &str) -> Event {
             value: value.to_owned(),
             reason: "needs the owner for the next decision".to_owned(),
             on: None,
+            until_secs: None,
         },
     );
     let line = body.lines().next().expect("a record");

@@ -276,6 +276,7 @@ fn foreign_declaration(rig: &Rig, value: &str) {
             reason: "an earlier incarnation under the same session name speaks for its own seat"
                 .to_owned(),
             on: None,
+            until_secs: None,
         },
     );
     let line = body.lines().next().expect("a record");

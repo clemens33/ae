@@ -125,6 +125,12 @@ pub struct Event {
     /// ungrammatical or later-version one, or one on any other record, reads as
     /// `None` and never costs the record.
     pub login_source: Option<String>,
+    /// A `working` state's absolute quiet deadline (`state working --until`).
+    /// LENIENT like `wait_on`, so outside [`KNOWN_KEYS`]: a missing, repeated,
+    /// non-string or unparseable one, one not later than `ts`, one more than
+    /// four hours after `ts`, or one on any other record reads as `None` and
+    /// never costs the record.
+    pub quiet_until: Option<Timestamp>,
 }
 
 /// One half of a routing key, exactly as the record carries it.
@@ -564,9 +570,13 @@ impl Event {
             origin: None,
             overview: None,
             login_source: None,
+            quiet_until: None,
         };
         if event.action == "state" && event.reference.as_deref() == Some("waiting-agent") {
             event.wait_on = wait_on_of(fields);
+        }
+        if event.action == "state" && event.reference.as_deref() == Some("working") {
+            event.quiet_until = quiet_until_of(fields, event.ts);
         }
         event.birth = crate::birth::Raw::of(&event.action, fields);
         event.origin = origin_of(fields);
@@ -700,6 +710,13 @@ impl Event {
         }
     }
 }
+
+/// The `working` state member that carries a `state working --until` deadline.
+pub const QUIET_UNTIL: &str = "quiet_until";
+
+/// The longest quiet period a [`QUIET_UNTIL`] deadline may name, in seconds:
+/// four hours after the record's `ts`.
+pub const QUIET_CAP_SECS: u32 = 14_400;
 
 /// The summary a usage-limit `limit` record opens with.
 pub const LIMIT_USAGE: &str = "vendor usage limit reached";
@@ -914,6 +931,22 @@ fn wait_on_of(fields: &[(String, Value)]) -> Option<String> {
         return None;
     }
     crate::wait_on::Target::parse(text, "").map(|_| text.clone())
+}
+
+/// The record's one [`QUIET_UNTIL`] deadline, when it is exactly one string
+/// timestamp later than `ts` and at most [`QUIET_CAP_SECS`]
+/// after it.
+fn quiet_until_of(fields: &[(String, Value)], ts: Timestamp) -> Option<Timestamp> {
+    let mut named = fields.iter().filter(|(key, _)| key == QUIET_UNTIL);
+    let (_, Value::Str(text)) = named.next()? else {
+        return None;
+    };
+    if named.next().is_some() {
+        return None;
+    }
+    let until = Timestamp::parse(text)?;
+    let cap = ts.epoch().saturating_add(i64::from(QUIET_CAP_SECS));
+    (until.epoch() > ts.epoch() && until.epoch() <= cap).then_some(until)
 }
 
 /// The record's one `origin` member when it is exactly the web label: any
