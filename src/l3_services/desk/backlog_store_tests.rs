@@ -130,8 +130,13 @@ fn a_damaged_backlog_is_replaced_and_a_node_that_is_no_file_blocks_the_set() {
     assert!(matches!(read_backlog(&dir.0), Err(ReadError::Parse(_))));
     set(&dir, "BACKLOG\nB1 | a\n", 1_795_164_012).expect("a damaged backlog is replaced");
     assert!(read_backlog(&dir.0).ok().flatten().is_some());
-    fs::write(&path, vec![b'x'; backlog::STORED_CAP + 1]).expect("oversize record");
-    assert!(matches!(read_backlog(&dir.0), Err(ReadError::Parse(_))));
+    // One byte over 9216, from a literal: the bound is read from the file, not
+    // from the constant under test.
+    fs::write(&path, vec![b'x'; 9217]).expect("oversize record");
+    let Err(ReadError::Parse(why)) = read_backlog(&dir.0) else {
+        panic!("an oversize record is no record");
+    };
+    assert_eq!(why.why, "the record is longer than the stored cap");
     set(&dir, "BACKLOG\nB1 | a\n", 1_795_164_013).expect("an oversize backlog is replaced");
     fs::remove_file(&path).expect("remove the record");
     fs::create_dir(&path).expect("a directory");

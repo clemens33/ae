@@ -2360,6 +2360,9 @@ pub(super) fn paint_target(
 }
 
 #[cfg(test)]
+mod board_backlog_tests;
+
+#[cfg(test)]
 mod imgtoken_spec;
 
 #[cfg(test)]

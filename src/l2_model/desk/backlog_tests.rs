@@ -363,3 +363,18 @@ fn a_stored_link_that_would_split_when_shown_is_damaged() {
         );
     }
 }
+
+#[test]
+fn the_stored_cap_is_the_input_cap_and_a_kilobyte_and_not_a_byte_more() {
+    assert_eq!(STORED_CAP, 9216);
+    // 9216 bytes pass the byte cap and fail on the missing line end; one more
+    // byte is over the cap itself.
+    assert_eq!(
+        stored_refused(&vec![b'x'; 9216]),
+        (0, "the record ends in a torn line")
+    );
+    assert_eq!(
+        stored_refused(&vec![b'x'; 9217]),
+        (0, "the record is longer than the stored cap")
+    );
+}
