@@ -2,8 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.14] - 2026-12-03
+Release proof: hp whole receipt of c5b9e03e2560385032b4a3de3d22a951c494134b
+- Install the frozen spawntask acceptance tests (spec v1)
+- Open a tracked assign request for a spawn brief and reply to it
+- Keep spawn on its pinned identity entry and pin the new spawn test helpers
+- Name the unsynced publish as the one late seat-write refusal
+- Pin the request-opening actions and the publish refusal wordings
+- Pin the session ids on the assignment opening and its rollback cancel
+- Decide every spawn rollback's removal proof through one verdict predicate
+- Pin that an unsynced seat publish keeps the spawn's assignment and seat
+- Name the permission constructor through the anonymous trait import
+- Pin the core prompt bytes after the brief return-command sentence
+
 ## [v2026.12.13] - 2026-12-03
-Release proof: hp whole receipt of 7337a53d0624c419969327a083bcb90f0be0b1e2
 - Install the reachseat spec: a seat unreachable after three refused deliveries in ten minutes, with the window-activity listing field and stubs
 - Book a seat unreachable alert after three refused deliveries within ten minutes, cleared only by a verified landing, a new incarnation, a retire or an end; add the #350 API server head to the transient set
 - Pin that a refusal carrying an unverifiable marker does not count toward the unreachable run
