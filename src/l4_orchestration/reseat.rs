@@ -3302,19 +3302,8 @@ fn publish_move(
         )?;
         return Err(Halt::End(broke));
     }
-    // A pair starts on EXACTLY the command its gate judged — the global
-    // definitions, never a project overlay's redefinition of either name —
-    // as a spawn does, and so does a guarded move of the orchestrator, on either
-    // watchdog route (`Route::Automatic` or `Route::Requested`): the model its
-    // gate judged is the model that starts, whatever a config edit since the
-    // stop says. A bare move reads the seat as it always did.
     ask.parsed.ended.borrow_mut().orchestrator_continuation = orchestrator_continuation;
-    let snapshot = judged_command(
-        moving.pair.is_some(),
-        orchestrator_continuation,
-        &moving.command,
-    );
-    match crate::run::read_seat(&seat.dir, &target.slot, snapshot) {
+    match start_seat(&seat.dir, &target.slot, moving) {
         Ok(read) => Ok(Proven {
             seat: read,
             agent_bin: moving.binary.clone(),
@@ -3337,11 +3326,14 @@ fn publish_move(
     }
 }
 
-/// The command a seat read starts on: the one the move's gate judged, for a
-/// pair and for a guarded move of the orchestrator; none for a bare move,
-/// which reads the seat as it always did.
-fn judged_command(pair: bool, orchestrator_continuation: bool, command: &str) -> Option<&str> {
-    (pair || orchestrator_continuation).then_some(command)
+/// The seat a move starts, read under the command its admission resolved, for
+/// every move: a pair's command is the global definition its gate judged,
+/// never a project overlay's redefinition, and a guarded orchestrator move's
+/// is the model its gate judged. So the start runs exactly the command the move
+/// admitted, and a config edit made during the move's own stop applies at the
+/// next launch. A later `relaunch` reads the config again.
+fn start_seat(dir: &Path, slot: &str, moving: &Moving) -> Result<crate::run::Seat, String> {
+    crate::run::read_seat(dir, slot, Some(&moving.command))
 }
 
 /// The pasted tool was not seen: `_run` may have fallen back before its tool
@@ -3766,21 +3758,42 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn a_pair_and_a_guarded_orchestrator_move_each_start_on_the_command_their_gate_judged() {
-        let judged =
-            |pair, orchestrator| super::judged_command(pair, orchestrator, "claude --model m");
-        assert_eq!(judged(true, false), Some("claude --model m"), "a pair");
-        assert_eq!(
-            judged(false, true),
-            Some("claude --model m"),
-            "the orchestrator"
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the fixture writes a session meta and its config, then edits the config"
+    )]
+    fn every_move_starts_on_the_command_its_admission_resolved_whatever_the_config_says_since() {
+        let dir = std::env::temp_dir().join(format!("ae-reseat-admitted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a session dir");
+        let config = dir.join("config");
+        let define = |model: &str| {
+            std::fs::write(
+                &config,
+                format!("[profiles]\nmover = \"claude --model {model}\"\n"),
+            )
+            .expect("the global config");
+        };
+        define("admitted");
+        let meta = format!(
+            "session=admitted\nwork_dir={dir}\nconfig={config}\nseat.main=lead\nprofile.main=mover\nagent_bin.main=claude\n",
+            dir = dir.display(),
+            config = config.display()
         );
-        assert_eq!(judged(true, true), Some("claude --model m"), "both");
+        std::fs::write(dir.join("meta"), &meta).expect("the session meta");
+        let moving = super::resolve_profile(&dir, meta.as_bytes(), "mover", "lead")
+            .expect("the move is admitted");
+        // The config changes while the move stops the old tool.
+        define("edited");
+        let fresh = crate::run::read_seat(&dir, "main", None).expect("a fresh read");
         assert_eq!(
-            judged(false, false),
-            None,
-            "a bare move reads the seat as it always did"
+            fresh.command.as_str(),
+            "claude --model edited",
+            "the edit is what a later relaunch reads"
         );
+        let started = super::start_seat(&dir, "main", &moving).expect("the move's start");
+        assert_eq!(started.command.as_str(), "claude --model admitted");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
