@@ -526,3 +526,17 @@ fn a_seat_launch_of_an_unknown_version_moves_the_seat_but_proves_no_facts() {
         );
     }
 }
+
+#[test]
+fn the_closed_task_pass_adds_no_open_task_and_no_task_whose_opening_stays() {
+    let session = SessionKey::new("fx", S);
+    let open = [assign(ID, "spawned.0", Some(A))];
+    let open: Vec<&str> = open.iter().map(String::as_str).collect();
+    assert_eq!(hold(&open, &[], &[false], session, 5), [false]);
+    let closed = [assign(ID, "spawned.0", Some(A)), reply(ID, T1)];
+    let closed: Vec<&str> = closed.iter().map(String::as_str).collect();
+    assert_eq!(
+        hold(&closed, &[], &[true, false], session, 5),
+        [false, false]
+    );
+}
