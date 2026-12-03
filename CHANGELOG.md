@@ -2,8 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.15] - 2026-12-03
+Release proof: hp merge gate on base 09a26f211ada64c5f15fef6218ada1f6db2ea736, whole receipt age 37484s, not selected: 0 of all
+- Install the frozen task record acceptance tests
+- Start every reseat on the command its admission resolved
+- Record each assigned task and add ae stats tasks
+- Index task chains by launch and keep every start witness through the trim
+- Pin the task record words, flag reading and clock skew bound
+- Pin the seat-launch writer, an open task's closing and the trim's room
+- Pin that a seat-launch of an unknown version proves no facts
+- Pin which tasks the trim's closed-task pass may add
+- Pin how ae stats tasks reads its sessions root and bad lines
+- Pin session entries that are no directory and the archive label
+- Pin the per-outcome counts and the clock skew coverage count
+- Pin the profile cell, row padding and duration cells of the table
+- Parse only whole journal lines while a rig daemon may append
+- Cut the rig journal at its last newline before decoding it
+- Fail an undecodable rig journal through panic instead of expect
+- Show a topic's older tagged turns in the ae web topic chat
+- Cut the app panel chat to the selected topic
+
 ## [v2026.12.14] - 2026-12-03
-Release proof: hp whole receipt of c5b9e03e2560385032b4a3de3d22a951c494134b
 - Install the frozen spawntask acceptance tests (spec v1)
 - Open a tracked assign request for a spawn brief and reply to it
 - Keep spawn on its pinned identity entry and pin the new spawn test helpers
