@@ -3078,6 +3078,8 @@ fn a_taskless_spawn_skips_a_slot_a_pending_assignment_reserves() {
 mod s4_spawn;
 #[path = "spawntask_spec.rs"]
 mod spawntask_spec;
+#[path = "taskrec_spec.rs"]
+mod taskrec_spec;
 #[path = "spawnwin_spec.rs"]
 mod spawnwin_spec;
 #[path = "stats3_spawn_spec.rs"]

@@ -40,6 +40,9 @@ mod effort_trim_damage_spec;
 #[cfg(test)]
 #[path = "session_launch/effort_trim_spec.rs"]
 mod effort_trim_spec;
+#[cfg(test)]
+#[path = "session_launch/taskrec_trim_spec.rs"]
+mod taskrec_trim_spec;
 pub(crate) mod name;
 mod overrides;
 mod plan;
