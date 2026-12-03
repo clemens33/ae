@@ -4383,6 +4383,73 @@ mod tests {
         assert!(events.contains("\"action\":\"assign\""), "{events}");
     }
 
+    // A seat publish whose rename landed but whose directory sync failed may
+    // have left the row: the journaled assignment is no proof of removal, so
+    // settling it keeps both the seat row and the pending assignment.
+    #[test]
+    fn tmux_an_unsynced_seat_publish_keeps_the_assignment_open() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let rig = TmuxRig::new("unsynced", "ae-tmux-unsynced", "grok");
+        let tail = ["scout", "--using", "fake", "go"]
+            .map(str::to_owned)
+            .to_vec();
+        let live = crate::meta::Meta::parse(&rig.meta())
+            .launch_id("main")
+            .map(str::to_owned);
+        let mut assignment = super::Assignment {
+            id: "ae-20260901T100000Z-00000011".to_owned(),
+            asker: "lead".to_owned(),
+            asker_slot: "main".to_owned(),
+            asker_session: super::session_name(&rig.dir).to_owned(),
+            asker_seat: live,
+            asker_launch: String::new(),
+            journaled: None,
+            removed: false,
+        };
+        let before = std::fs::metadata(&rig.dir)
+            .expect("the session dir")
+            .permissions();
+        let mode = |bits| std::fs::set_permissions(&rig.dir, PermissionsExt::from_mode(bits));
+        mode(0o300).expect("write and search only");
+        if std::fs::read_dir(&rig.dir).is_ok() {
+            std::fs::set_permissions(&rig.dir, before).expect("restore");
+            eprintln!("SKIP: an unreadable directory is readable on this host");
+            return;
+        }
+        let refused = super::record_spawned_seat_opening(
+            &rig.dir,
+            &tail,
+            Timestamp::now(),
+            (None, None, &rig.scratch),
+            Some(&mut assignment),
+        );
+        std::fs::set_permissions(&rig.dir, before).expect("restore");
+        let Err(why) = refused else {
+            panic!("an unsynced publish must refuse: {}", rig.meta());
+        };
+        assert!(why.contains("IS published"), "{why}");
+        assert_eq!(assignment.journaled.as_deref(), Some("spawned.0"));
+        assert!(!assignment.removed, "an unsynced publish proved a removal");
+        let mut err = Vec::new();
+        super::settle_assignment(
+            &rig.dir,
+            Some(&assignment),
+            "scout",
+            assignment.removed,
+            Timestamp::now(),
+            &mut err,
+        )
+        .expect("stderr");
+        assert!(
+            rig.meta().contains("seat.spawned.0=scout"),
+            "{}",
+            rig.meta()
+        );
+        let events = std::fs::read_to_string(rig.dir.join("events.jsonl")).unwrap_or_default();
+        assert!(events.contains("\"action\":\"assign\""), "{events}");
+        assert!(!events.contains("\"action\":\"cancel\""), "{events}");
+    }
+
     // E10-T1: inherited staging + malformed row + invalid session dir refuses
     // on the raw gate BEFORE lossy scalar/FS/remove/new_window; hostile bytes stay.
     #[test]
