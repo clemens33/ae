@@ -99,6 +99,23 @@ pub enum Kind {
     Fleet { id: String, words: String },
 }
 
+impl Kind {
+    /// Whether this is something an agent wrote whose whole text the lane
+    /// holds, a decision card's parts included: what a surface may read as
+    /// Markdown. A journal summary, a human's line and ae's own notice are
+    /// not.
+    pub(crate) fn agent_prose(&self) -> bool {
+        match self {
+            Self::Assistant { .. }
+            | Self::Answer { gap: None, .. }
+            | Self::Card { .. }
+            | Self::PastCard { .. } => true,
+            Self::Said { who } => who != "ae",
+            _ => false,
+        }
+    }
+}
+
 /// Where a console ask's `relay_origin` points, as one read resolved it: audit
 /// only, never authority, and never the origin's UUID itself.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

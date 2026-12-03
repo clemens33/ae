@@ -1795,7 +1795,8 @@ fn carried_ask(echoes: &Echoes, session_id: &str, id: &str) -> Option<bool> {
 /// a lead-pair seat's or ae's own `say`, a chat ask this bridge did not carry
 /// itself, or an answer to the chat or to a bridge. Every other record — a
 /// seat's talk with another, a worker's `say`, a state, a tool or a transcript
-/// row — is none.
+/// row — is none. The bridge sends plain text, so a seat's own words go without
+/// their Markdown marks ([`crate::chatmd::plain`]).
 fn human_facing<'a>(
     event: &'a crate::events::Event,
     watch: &Watch,
@@ -1805,10 +1806,17 @@ fn human_facing<'a>(
     let summary = || event.summary.clone().unwrap_or_default();
     let target = event.target.as_deref().unwrap_or("");
     let action = event.action.as_str();
+    let own = event.actor == "watchdog" || event.actor.starts_with("ae:");
+    let spoken = |text: String| {
+        if own {
+            text
+        } else {
+            crate::chatmd::plain(&text).into_owned()
+        }
+    };
     if action == CHAT_ACTION {
         let seat = watch.pair.is_empty() || watch.pair.contains(&event.actor);
-        let own = event.actor == "watchdog" || event.actor.starts_with("ae:");
-        return (seat || own).then(|| (event.actor.as_str(), summary()));
+        return (seat || own).then(|| (event.actor.as_str(), spoken(summary())));
     }
     if action == crate::tracked::Kind::Ask.action() && event.actor == crate::tracked::CONSOLE_SINK {
         let id = event.reference.as_deref().unwrap_or("");
@@ -1827,7 +1835,7 @@ fn human_facing<'a>(
     let answers = target == crate::tracked::CONSOLE_SINK || target.starts_with("telegram:");
     if action == crate::reply::ACTION && answers {
         let body = crate::console::stored_body(dir, event).unwrap_or_else(summary);
-        return Some((event.actor.as_str(), body));
+        return Some((event.actor.as_str(), spoken(body)));
     }
     None
 }
@@ -2506,6 +2514,28 @@ mod tests {
     }
 
     // ─── the pump and its cursor ─────────────────────────────────────────
+
+    /// docs/chat.md "Telegram": a seat's words go without their Markdown marks;
+    /// a human's ask and ae's own lines go as written.
+    #[test]
+    fn only_a_seats_words_are_sent_without_their_markdown_marks() {
+        let watch = nav_watch(0);
+        let sent = |actor: &str, action: &str, target: &str| {
+            let line = nav_shared_event(actor, action, target, "ae-1", "**k**");
+            let event = crate::events::Event::parse_line(&line)
+                .unwrap_or_else(|error| panic!("{error:?}: {line}"));
+            super::human_facing(&event, &watch, "s", Path::new("/nonexistent"))
+                .map(|(_, body)| body)
+        };
+        assert_eq!(sent("lead", "chat", "").as_deref(), Some("k"));
+        assert_eq!(sent("lead", "reply", "console:local").as_deref(), Some("k"));
+        assert_eq!(sent("watchdog", "chat", "").as_deref(), Some("**k**"));
+        assert_eq!(sent("ae:relay", "chat", "").as_deref(), Some("**k**"));
+        assert_eq!(
+            sent("console:local", "ask", "lead").as_deref(),
+            Some("**k**")
+        );
+    }
 
     #[test]
     fn chat_events_are_forwarded_and_everything_else_is_skipped() {

@@ -19,6 +19,7 @@ use super::choice::{self, Choices};
 use super::clock::Clock;
 use super::files::{self, Places};
 use super::fleet;
+use super::rich;
 use super::topics::{self, Sticky, Wait};
 use crate::console::lane::Seat;
 use crate::console::link;
@@ -443,8 +444,9 @@ fn topic_chats<'a>(chat: &'a Chat, known: &BTreeSet<&str>) -> BTreeMap<&'a str, 
 }
 
 /// The chat rows as JSON objects, comma-separated: each row's key, time, header
-/// words, served text, links and the topics of `known` it tags. Returns the
-/// path of every file link the rows carry.
+/// words, served text, links, the `md` value of an agent's formatted turn
+/// ([`rich`]) and the topics of `known` it tags. Returns the path of every file
+/// link the served texts hold.
 fn chat_rows<'a>(
     out: &mut String,
     rows: impl IntoIterator<Item = &'a chat::Row>,
@@ -454,7 +456,12 @@ fn chat_rows<'a>(
     use std::fmt::Write as _;
 
     let mut files = BTreeSet::new();
-    for (at, row) in rows.into_iter().enumerate() {
+    let rows: Vec<&chat::Row> = rows.into_iter().collect();
+    let texts: Vec<_> = (rows.iter())
+        .map(|row| chat::plain(&row.body, chat::BODY_MAX))
+        .collect();
+    let forms = rich::forms(&rows, &texts);
+    for (at, ((row, text), form)) in rows.iter().zip(&texts).zip(&forms).enumerate() {
         if at > 0 {
             out.push(',');
         }
@@ -473,10 +480,15 @@ fn chat_rows<'a>(
             string(out, &chat::words(text));
         }
         out.push_str(",\"body\":");
-        let text = chat::plain(&row.body, chat::BODY_MAX);
-        string(out, &text);
+        string(out, text);
         out.push_str(",\"links\":");
-        links(out, &text, base, &mut files);
+        let mut offered = scan(text, base, &mut files);
+        offered.retain(|link| form.offers(&link.range));
+        links(out, text, &offered);
+        if let Some(md) = form.md(text, &offered, base) {
+            out.push_str(",\"md\":");
+            out.push_str(&md);
+        }
         // Read from the turn's own text, as the board reads an item's: removing
         // a control character must not make a tag.
         out.push_str(",\"tags\":");
@@ -486,40 +498,54 @@ fn chat_rows<'a>(
     files
 }
 
-/// The links of the served row text `text` as a JSON array, each with its
-/// UTF-16 range in `text` (`from`, `to`) and its `href`: the file route for a
-/// file link, the URL for a web one. Every file link's path goes into `linked`.
-/// One cursor walks the ranges in order, so a row of many links stays linear;
-/// a text without a slash holds no link and is not scanned.
-fn links(out: &mut String, text: &str, base: &link::Base, linked: &mut BTreeSet<String>) {
+/// The links of the served row text `text`, in order, each with what the page
+/// opens: the file route for a file link, the URL for a web one. Every file
+/// link's path goes into `linked`. A text without a slash holds no link and is
+/// not scanned.
+fn scan(text: &str, base: &link::Base, linked: &mut BTreeSet<String>) -> Vec<rich::Offered> {
+    if !text.as_bytes().contains(&b'/') {
+        return Vec::new();
+    }
+    (link::found(text, base).into_iter())
+        .filter_map(|(found, file)| {
+            let range = found.start..found.end;
+            let Some(file) = file else {
+                return Some(rich::Offered {
+                    range,
+                    href: found.url,
+                    file: false,
+                });
+            };
+            let href = files::href(&found.url)?;
+            linked.insert(file.path);
+            Some(rich::Offered {
+                range,
+                href,
+                file: true,
+            })
+        })
+        .collect()
+}
+
+/// `offered` as a JSON array, each link with its UTF-16 range in `text`
+/// (`from`, `to`) and its `href`. One cursor walks the ranges in order, so a
+/// row of many links stays linear.
+fn links(out: &mut String, text: &str, offered: &[rich::Offered]) {
     use std::fmt::Write as _;
 
     let units = |piece: Option<&str>| piece.map_or(0, |piece| piece.encode_utf16().count());
     out.push('[');
-    if text.as_bytes().contains(&b'/') {
-        let (mut byte, mut unit, mut first) = (0, 0, true);
-        for (found, file) in link::found(text, base) {
-            let href = match &file {
-                Some(file) => {
-                    let Some(href) = files::href(&found.url) else {
-                        continue;
-                    };
-                    linked.insert(file.path.clone());
-                    href
-                }
-                None => found.url,
-            };
-            let from = unit + units(text.get(byte..found.start));
-            let to = from + units(text.get(found.start..found.end));
-            (byte, unit) = (found.end, to);
-            if !first {
-                out.push(',');
-            }
-            first = false;
-            let _ = write!(out, "{{\"from\":{from},\"to\":{to},\"href\":");
-            string(out, &href);
-            out.push('}');
+    let (mut byte, mut unit) = (0, 0);
+    for (at, link) in offered.iter().enumerate() {
+        let from = unit + units(text.get(byte..link.range.start));
+        let to = from + units(text.get(link.range.clone()));
+        (byte, unit) = (link.range.end, to);
+        if at > 0 {
+            out.push(',');
         }
+        let _ = write!(out, "{{\"from\":{from},\"to\":{to},\"href\":");
+        string(out, &link.href);
+        out.push('}');
     }
     out.push(']');
 }
@@ -994,7 +1020,7 @@ fn origin(out: &mut String, origin: &crate::topic::Origin) {
 /// An indexed loop, not an iterator chain, so an unoptimized build escapes a
 /// full chat within the first-byte budget: the runs that need no escape are
 /// copied whole, and a run of one escaped byte is written by doubling.
-fn string(out: &mut String, text: &str) {
+pub(super) fn string(out: &mut String, text: &str) {
     out.push('"');
     let bytes = text.as_bytes();
     let (mut run, mut at) = (0, 0);

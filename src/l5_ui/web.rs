@@ -15,6 +15,7 @@ pub mod fleet;
 pub mod http;
 pub mod nonce;
 pub mod paste;
+mod rich;
 pub mod send;
 pub mod server;
 pub mod sessions;

@@ -141,7 +141,8 @@ show, and it does not come back by itself when the line goes. After a failed car
 poll, even a `304`, reads the card again. Only a `404` shows All; its note says that the topic is
 gone and shows also while a poll's line shows.
 
-Every text from an agent is shown as plain text, never as markup: control characters are removed,
+No text from an agent is ever shown as markup: an agent's turn shows a safe subset of Markdown
+([Formatting](#formatting)) and every other text shows as it is written. Control characters are removed,
 a turn's text is capped at 64 KiB and a speaker or qualifier at 200 characters. An `ae web` one-time
 code in any served text, `#c=` followed by 32 or more hex digits, is shown as `#c=…`, so neither
 `GET /api/state` nor `GET /api/topic/<slug>` carries it. The journals, transcripts and memos keep
@@ -155,6 +156,40 @@ the bottom hides it too. Pressed from the keyboard, it gives the focus to the dr
 chat only turns that the state brings are counted, not older turns that arrive with the topic's
 card.
 
+## Formatting
+
+An agent's turn (a transcript turn, an answer, a decision card, a `say`) shows a subset of
+Markdown. Your own lines and ae's notices show as they are written. The subset:
+
+- bold, italic and inline code;
+- code blocks, fenced or indented;
+- bullet lists and numbered lists, nested ones included; a numbered list keeps its first number;
+- links to `http://` and `https://` addresses, written `[label](address)` or `<address>`;
+- headings of levels 1 to 3, each shown as one emphasized line;
+- paragraphs, every line break kept.
+
+Everything else shows as the text it is: headings of levels 4 to 6, headings underlined with `===`
+or `---`, quotes, tables, strikethrough, rules, HTML, images, reference-style links and a link to
+any other destination, a relative path or a `javascript:` address among them. A refused link, image
+or reference definition shows its whole source, and nothing in it is a link. A list or a quote that
+holds a reference definition shows as its source too, and nothing in it is a link. A bare path or
+web address elsewhere in the turn stays a link as [Links](#links) says.
+
+The server reads the Markdown with the parser of the file reader (`pulldown-cmark`) and sends a
+closed tree beside the row's text, in `md`. The page builds its own elements from that tree, puts
+every string in as text and checks each address again, so no HTML of an agent reaches the page. A
+turn shows as plain text instead when it uses nothing of the subset, when it nests deeper than 32
+levels or makes more than 20 000 parts, or when its formatted strings would spell a one-time code
+that the text masks. One chat answer reads at most the newest 4 MiB of agent turns that may hold
+Markdown; an older one shows as plain text, and shows no link at all when it holds `](`, `]:` or
+`![`.
+
+Telegram and the terminal chat show no formatting. They print an agent's turn without the marks of
+the subset: the delimiters of bold, italic and code, the fence lines, the `#` of a heading and the
+brackets of a link, so `[label](address)` reads `label (address)`. List markers and everything
+outside the subset stay as written. `ae app` draws Markdown its own way
+([app](app.md#reading-a-linked-file)).
+
 ## Links
 
 A chat turn links what the `ae app` lane links ([Links](app.md#links)): a web URL (`http://` or
@@ -163,16 +198,18 @@ orchestrator session's meta records, `~/…` against your home, and an absolute 
 two segments. A `:line` or `:line:col` suffix stays in the text and out of the link. The server
 finds the links with the app's own scanner in the text it serves, and `GET /api/state` and
 `GET /api/topic/<slug>` carry them per row as `links`: each with its range in the row's text
-(`from`, `to`, in UTF-16 code units) and its `href`. Every other text stays plain.
+(`from`, `to`, in UTF-16 code units) and its `href`. A turn with [formatting](#formatting) carries
+the same links inside `md`. A link inside a refused Markdown link, image or reference definition is
+not offered, nor one in a list or quote that holds such a definition.
 
 A click opens the link in a new tab (`target="_blank"`, `rel="noopener noreferrer"`). The new tab
 has no opener and no copy of the page's `sessionStorage`, so it never holds the session secret,
 and its address carries no code. A file link opens `GET /file/<path>`, the absolute path
 percent-encoded. That route needs no session and serves a path only when all of this holds:
 
-- the path is, exactly, a file link of a chat turn that the listener serves now, in the
-  orchestrator row's chat or in a topic's chat: a path that only turns outside all of those link,
-  or one that no turn links, is refused (`404`);
+- the path is, exactly, a path the scanner finds in a chat turn that the listener serves now, in
+  the orchestrator row's chat or in a topic's chat: a path that only turns outside all of those
+  hold, or one that no turn holds, is refused (`404`);
 - its folder, proven by its real path, lies under the work dir that the meta of a placed ae session
   of this state root records; your home and the folders above it never count, and a listener that
   cannot prove your home serves no file (`403`);
@@ -567,6 +604,8 @@ outcome, and does not resend automatically. An older charter may still read the 
     machine sleeps, and a restart counts on the wall clock. A wall clock set forward ends kept
     sessions earlier. One set back, or a sleep before a write, extends them by that time. A record
     from the future is dropped.
+- Agent text is never markup in the page: [Formatting](#formatting) names the closed subset, and
+  the page makes no HTML from a string.
 - Every answer carries `Cache-Control: no-store`, a content security policy without inline script
   or style, `nosniff`, `no-referrer` and same-origin opener and resource policies, and closes its
   connection. The one exception: an HTML file of the file route has no content security policy, so

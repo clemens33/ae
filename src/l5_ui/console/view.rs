@@ -7,6 +7,7 @@
 //! reason, coverage, tag, body — reaches the terminal through the board's
 //! terminal renderer, applied once over the finished text.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -43,6 +44,16 @@ pub(crate) fn body_parts(item: &Item) -> Vec<Part<'_>> {
         role: Role::Text,
         text: &item.body,
     }]
+}
+
+/// `text` of a `kind` turn as the console draws it: what an agent wrote goes
+/// without its Markdown marks ([`crate::chatmd::plain`]).
+fn drawn<'a>(kind: &Kind, text: &'a str) -> Cow<'a, str> {
+    if kind.agent_prose() {
+        crate::chatmd::plain(text)
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 /// Lane text a [`Style`] has already neutralised and dressed: the one text a
@@ -1228,7 +1239,9 @@ impl Printed {
         ))
     }
 
-    /// The rows of `item`'s body below its header, one string each.
+    /// The rows of `item`'s body below its header, one string each, as
+    /// [`drawn`]. A decision card is cut as it was written, and each of its
+    /// parts is drawn.
     fn body_rows(&self, item: &Item) -> Vec<String> {
         // An acceptance's note rides its header ([`heading`]), and a fleet
         // line is its header.
@@ -1236,15 +1249,19 @@ impl Printed {
             return Vec::new();
         }
         if !matches!(item.kind, Kind::Card { .. } | Kind::PastCard { .. }) {
-            let lines = item.body.lines();
-            let rows = lines.flat_map(|line| {
+            let body = drawn(&item.kind, &item.body);
+            let rows = body.lines().flat_map(|line| {
                 self.style
                     .line_rows(&item.kind, line, self.width, self.fold)
             });
             return rows.collect();
         }
-        let parts = body_parts(item).into_iter();
-        let rows = parts.flat_map(|part| {
+        let rows = body_parts(item).into_iter().flat_map(|part| {
+            let text = drawn(&item.kind, part.text);
+            let part = Part {
+                role: part.role,
+                text: &text,
+            };
             self.style
                 .part_rows(&item.kind, part, self.width, self.fold)
         });
@@ -2032,6 +2049,21 @@ mod tests {
                 "{body:?}"
             );
         }
+    }
+
+    /// docs/web.md "Formatting": a decision card is cut as the seat wrote it,
+    /// and each line is drawn without its Markdown marks, an option's own label
+    /// kept.
+    #[test]
+    fn a_marked_card_is_cut_as_written_and_drawn_without_its_marks() {
+        assert_eq!(
+            cardread_plain("**Which?** 1. ship | 2. wait"),
+            ["  Which? 1.", "  ", "  - ship", "  2. wait"]
+        );
+        assert_eq!(
+            cardread_plain("Pick one: 1) *now* | 2) `later`"),
+            ["  Pick one:", "  ", "  1) now", "  2) later"]
+        );
     }
 
     #[test]

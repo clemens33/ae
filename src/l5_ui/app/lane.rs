@@ -409,7 +409,7 @@ fn markdown<'a>(
     (width, bullet): (usize, &'a str),
     md: &RefCell<lanemd::Cache>,
 ) -> Option<Vec<Md<'a>>> {
-    if !lanemd::eligible(&item.kind) {
+    if !item.kind.agent_prose() {
         return None;
     }
     let jobs: Vec<(Role, &str, &str)> = (parts.iter())

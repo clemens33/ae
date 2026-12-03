@@ -270,10 +270,15 @@ function clock(micros) {
   });
 }
 
-// What a link the server found may open: its own file route, spelled exactly,
-// or a web page, whose scheme the server matches in any case.
-const opens = (url) =>
-  typeof url === "string" && (url.startsWith("/file/") || /^https?:\/\//i.test(url));
+// What a link may open: a web page, whose scheme the server matches in any case,
+// or, for a link the server proved to be a file, its own file route spelled exactly.
+const opensWeb = (url) => typeof url === "string" && /^https?:\/\//i.test(url);
+const opensFile = (url) => typeof url === "string" && url.startsWith("/file/");
+const opens = (url) => opensWeb(url) || opensFile(url);
+
+// A link in a turn, opened in a new tab.
+const anchor = (href, label) =>
+  html`<a href=${href} target="_blank" rel="noopener noreferrer">${label}</a>`;
 
 // A turn's text with the links the server found in it: each one a link that
 // opens in a new tab, the rest plain text children. A link whose range or
@@ -288,7 +293,7 @@ function linked(text, links) {
       continue;
     }
     parts.push(text.slice(at, from));
-    parts.push(html`<a href=${href} target="_blank" rel="noopener noreferrer">${text.slice(from, to)}</a>`);
+    parts.push(anchor(href, text.slice(from, to)));
     at = to;
   }
   parts.push(text.slice(at));
@@ -304,12 +309,10 @@ function linked(text, links) {
 // Any other closing mark stays outside the span. A turn that is only the tag
 // keeps it. The text itself is unchanged.
 const LEAD = /^#([a-z0-9][a-z0-9-]*)(?=$|[\p{White_Space}.,;:!?)\]}"'])(?::[ \t]*|\r?\n|[ \t])?/u;
-function lead(row, tag) {
-  const parts = linked(row.body, row.links);
+function leadTag(row, tag) {
   const found = LEAD.exec(row.body);
-  if (!found || !(row.tags || []).includes(found[1]) || typeof parts[0] !== "string" ||
-      parts[0].length < found[0].length) {
-    return parts;
+  if (!found || !(row.tags || []).includes(found[1])) {
+    return null;
   }
   let mark = "lead-tag";
   if (!tag) {
@@ -317,7 +320,75 @@ function lead(row, tag) {
   } else if (found[1] === tag && found[0].length < row.body.length) {
     mark = "lead-tag own";
   }
-  return [html`<span class=${mark}>${found[0]}</span>`, parts[0].slice(found[0].length), ...parts.slice(1)];
+  return { word: found[0], mark };
+}
+
+// `parts` with the leading tag in its span, when the first part starts with the tag. A
+// paragraph that is only the tag ends before the line break the tag was read with.
+function tagged(parts, found) {
+  const [first, ...rest] = parts;
+  if (!found || typeof first !== "string" ||
+      !(first.startsWith(found.word) || first === found.word.trimEnd())) {
+    return parts;
+  }
+  const word = first.slice(0, found.word.length);
+  return [html`<span class=${found.mark}>${word}</span>`, first.slice(word.length), ...rest];
+}
+
+const lead = (row, tag) => tagged(linked(row.body, row.links), leadTag(row, tag));
+
+// A formatted turn, from the tree the server sends with it: a fixed set of elements, each
+// string a text child, each address checked again before it is a link. A node of no known
+// kind shows only what it holds.
+const run = (nodes) => (Array.isArray(nodes) ? nodes.map(inline) : []);
+
+function inline(node) {
+  if (!Array.isArray(node)) {
+    return typeof node === "string" ? node : null;
+  }
+  const [kind, first, second] = node;
+  switch (kind) {
+    case "b":
+      return html`<strong>${run(first)}</strong>`;
+    case "i":
+      return html`<em>${run(first)}</em>`;
+    case "code":
+      return html`<code>${run(first)}</code>`;
+    case "a":
+      return opensWeb(first) ? anchor(first, run(second)) : run(second);
+    case "f":
+      return opensFile(first) ? anchor(first, run(second)) : run(second);
+    default:
+      return run(first);
+  }
+}
+
+const blocks = (nodes, found) =>
+  Array.isArray(nodes) ? nodes.map((node, at) => block(node, at === 0 ? found : null)) : [];
+
+const items = (list) =>
+  Array.isArray(list) ? list.map((item) => html`<li>${blocks(item)}</li>`) : [];
+
+// `found` is the leading tag the block may start with.
+function block(node, found) {
+  if (!Array.isArray(node)) {
+    return null;
+  }
+  const [kind, first, second] = node;
+  switch (kind) {
+    case "p":
+      return html`<p>${tagged(run(first), found)}</p>`;
+    case "h":
+      return html`<p class="head"><strong>${run(first)}</strong></p>`;
+    case "pre":
+      return html`<pre>${run(first)}</pre>`;
+    case "ul":
+      return html`<ul>${items(first)}</ul>`;
+    case "ol":
+      return html`<ol start=${first}>${items(second)}</ol>`;
+    default:
+      return run(first);
+  }
 }
 
 // The qualifier words a turn's kind already says: an answer "answers", a said
@@ -344,7 +415,7 @@ function Row({ row, tag }) {
       ${row.what ? qualifier(row) : null}
       <time>${clock(row.micros)}</time>
     </div>
-    ${row.body ? html`<div class="bub">${lead(row, tag)}</div>` : null}
+    ${row.body ? html`<div class=${row.md ? "bub md" : "bub"}>${row.md ? blocks(row.md, leadTag(row, tag)) : lead(row, tag)}</div>` : null}
   </article>`;
 }
 

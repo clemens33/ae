@@ -19,7 +19,6 @@ use super::draw::{Paint, markdown_style};
 use super::lane::Links;
 use super::markdown::{Budget, Document, Marks, Opts, Rendered};
 use crate::board::terminal_text;
-use crate::console::lane::Kind;
 use crate::console::link;
 
 /// The most source bytes one turn may hand the renderer, summed over parts.
@@ -38,20 +37,6 @@ const BUCKET: usize = size_of::<((u64, usize), Entry)>() + 1;
 const CONTROL_TAIL: usize = 16;
 /// The counts an `Rc` keeps ahead of its value.
 const RC_HEADER: usize = 2 * size_of::<usize>();
-
-/// Whether `kind` is something an agent wrote whose whole text the lane holds,
-/// a decision card's parts included. A journal summary, a human's line and
-/// ae's own notice stay plain.
-pub(super) fn eligible(kind: &Kind) -> bool {
-    match kind {
-        Kind::Assistant { .. }
-        | Kind::Answer { gap: None, .. }
-        | Kind::Card { .. }
-        | Kind::PastCard { .. } => true,
-        Kind::Said { who } => who != "ae",
-        _ => false,
-    }
-}
 
 /// One source text laid out at one width: the rows, or the refusal that sent
 /// the turn back to plain rows.

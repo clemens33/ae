@@ -227,6 +227,14 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
 }
 .bub a:hover { text-decoration-color: currentColor; }
+/* A formatted turn: paragraphs, lists and code a short gap apart. */
+.bub p, .bub ul, .bub ol, .bub pre { margin: 0; }
+.bub.md > * + *, .bub li > * + * { margin-top: .55em; }
+.bub ul, .bub ol { padding-left: 1.6em; }
+.bub .head { color: var(--strong); }
+.bub code, .bub pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; }
+.bub code { padding: 0 .25em; background: var(--soft); border-radius: var(--r-s); }
+.bub pre { padding: 8px 10px; background: var(--soft); border-radius: var(--r-s); white-space: pre-wrap; }
 .msg.you .bub a { color: var(--strong); }
 .msg.system { max-width: 100%; }
 .msg.system .who b { color: var(--mute); font-size: var(--small); font-weight: 500; }

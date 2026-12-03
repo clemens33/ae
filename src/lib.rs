@@ -18,6 +18,7 @@ mod l5_ui;
 mod l6_shell;
 
 pub use l0_base::attention;
+pub use l0_base::chatmd;
 pub use l0_base::error;
 pub use l0_base::event_text;
 pub use l0_base::json;

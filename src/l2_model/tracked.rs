@@ -216,12 +216,13 @@ pub const CONSOLE_DISPLAY: &str = "human:chat";
 /// ae chat: the chat-asker footer in [`compose`] and the seats' context in
 /// `render::console_turns` both read this, so the guidance cannot drift. One
 /// plain-ASCII line, no quotes or apostrophes a shell could read.
-pub const CHAT_REPLY_STYLE: &str = "The human reads this reply in ae chat: answer first in one short line, then short lines, a blank line between points, numbered lines for choices, no tables, headings or bold markers, about 15 lines unless asked for more. The reply must stand alone, as a phone shows text only. Put a substantial report in ONE local self-contained file; add its absolute path, no spaces, after the answer.";
+pub const CHAT_REPLY_STYLE: &str = "The human reads this reply in ae chat: answer first in one short line, then short lines, a blank line between points, numbered lines for choices, about 15 lines unless asked for more. Markdown is allowed: bold for the few things that matter, italic, inline code, code blocks, numbered and bullet lists, http or https links and headings up to level 3; no tables, images or HTML. The reply must stand alone, as a phone shows text only. Put a substantial report in ONE local self-contained file; add its absolute path, no spaces, after the answer.";
 
 /// Every chat style line a stored ask may end in, the current one first.
 /// [`uncompose_ask`] accepts each on read; only the first is ever written.
-const ACCEPTED_CHAT_REPLY_STYLES: [&str; 2] = [
+const ACCEPTED_CHAT_REPLY_STYLES: [&str; 3] = [
     CHAT_REPLY_STYLE,
+    "The human reads this reply in ae chat: answer first in one short line, then short lines, a blank line between points, numbered lines for choices, no tables, headings or bold markers, about 15 lines unless asked for more. The reply must stand alone, as a phone shows text only. Put a substantial report in ONE local self-contained file; add its absolute path, no spaces, after the answer.",
     "The human reads this reply in ae chat: answer first in one short line, then short lines, a blank line between points, numbered lines for choices, no tables, headings or bold markers, about 15 lines unless asked for more.",
 ];
 

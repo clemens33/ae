@@ -1230,7 +1230,8 @@ or the column is under 20 cells wide, the turn shows the text it always did,
 unmarked. A file path in a rendered turn is as clickable and as readable with
 `r` as before, in the order it is drawn. Link targets stay text and OSC 8 is
 unchanged. A drag copies what is drawn, and `y` copies the turn's source. `ae
-chat` prints the same bytes as ever.
+chat` prints the same turns without their Markdown marks
+([Formatting](web.md#formatting)).
 
 A decision card that stopped standing stays in the lane as a closed card, drawn
 like the standing one (same layout, same Markdown, same fold) but headed

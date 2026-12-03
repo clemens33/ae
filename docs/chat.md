@@ -513,8 +513,11 @@ whose first line is `⟦ae:msg from human:chat⟧` is the human's words, to be
 answered once with the reply command it carries, and that text typed in their
 pane is mirrored but not threaded, so what the human must see goes out by `say`.
 The same context tells them how to shape that reply for a glance — answer first
-in one short line, short lines, numbered lines for choices, no tables or bold
-markers — and a chat ask's footer repeats the guidance in one line.
+in one short line, short lines, numbered lines for choices, only the
+[Markdown subset](web.md#formatting) and no tables, images or HTML — and a chat
+ask's footer repeats the guidance in one line. `ae web` shows that subset; this
+chat prints an agent's turn without its marks, and a journal summary shown for a
+missing body as it was written.
 `human:chat` is display only: the journal still records the ask as
 `console:local`, and older records show that spelling for the same route.
 
@@ -564,7 +567,9 @@ message to a selected session (`/use <session>`, `@session`, or a reply to a
 forwarded line) becomes a chat ask exactly as one typed here: the same
 admission, the same lead-pair router and the same cap of five open asks. A plain
 message with no selection is asked of the orchestrator seat the same way. It
-never takes an `ae app`'s writer lease. By default, the phone receives the
+never takes an `ae app`'s writer lease. It sends plain text: a seat's `say` and
+reply go without their [Markdown marks](web.md#formatting), and a human's ask, a
+relayed ask and ae's own lines go as written. By default, the phone receives the
 proven orchestrator's chat, labelled `[session]`. Add sessions with
 `[telegram] also`, or set `scope = all` to receive every running session's
 chat. The bridge also uses the full scope when it cannot prove an orchestrator
