@@ -307,3 +307,75 @@ fn the_trim_keeps_a_competing_start_of_the_first_launch_so_ambiguity_survives() 
     let after = read(&survived, Source::Registered);
     assert_eq!(after[0].task, before[0].task, "the trim changes no reading");
 }
+
+#[test]
+fn a_flag_names_its_state_and_only_a_value_has_one() {
+    let flags = [
+        (Flag::Value("m".to_owned()), Some("m"), "value"),
+        (Flag::Unproved("unsupported".to_owned()), None, "unproved"),
+        (Flag::Absent, None, "absent"),
+        (Flag::Unknown, None, "unknown"),
+    ];
+    for (flag, value, state) in flags {
+        assert_eq!((flag.value(), flag.state()), (value, state), "{flag:?}");
+    }
+}
+
+#[test]
+fn a_flag_is_read_from_its_value_and_unproved_members() {
+    let some = |word: &str| Ok(Some(word.to_owned()));
+    assert_eq!(Flag::of(some("m"), Ok(None)), Flag::Value("m".to_owned()));
+    assert_eq!(
+        Flag::of(Ok(None), some("unsupported")),
+        Flag::Unproved("unsupported".to_owned())
+    );
+    assert_eq!(Flag::of(Ok(None), some("guessed")), Flag::Unknown);
+    assert_eq!(Flag::of(Ok(None), Ok(None)), Flag::Absent);
+    assert_eq!(Flag::of(some("m"), some("unsupported")), Flag::Unknown);
+    assert_eq!(Flag::of(Err(()), Ok(None)), Flag::Unknown);
+    assert_eq!(Flag::of(Ok(None), Err(())), Flag::Unknown);
+}
+
+#[test]
+fn every_outcome_and_end_has_its_report_word() {
+    let outcomes = [
+        (Outcome::Done, "done"),
+        (Outcome::Cancelled, "cancelled"),
+        (Outcome::Unfinished, "unfinished"),
+        (Outcome::Open, "open"),
+    ];
+    for (outcome, word) in outcomes {
+        assert_eq!(outcome.word(), word);
+    }
+    let ends = [
+        (Ended::Producer, "producer-retired"),
+        (Ended::Spawner, "spawner-retired"),
+        (Ended::Session, "session-ended"),
+    ];
+    for (ended, word) in ends {
+        assert_eq!(ended.word(), word);
+    }
+}
+
+#[test]
+fn only_a_closure_strictly_before_the_opening_is_clock_skewed() {
+    let task = |terminal: Option<i64>| super::Task {
+        id: ID.to_owned(),
+        spawner: "lead".to_owned(),
+        producer: "w".to_owned(),
+        slot: "spawned.0".to_owned(),
+        opened: crate::time::Timestamp::from_epoch(100),
+        terminal: terminal.map(crate::time::Timestamp::from_epoch),
+        outcome: Outcome::Done,
+        reason: None,
+        ended: None,
+        segments: Vec::new(),
+        incomplete: false,
+    };
+    assert!(!task(None).clock_skewed());
+    assert!(!task(Some(100)).clock_skewed());
+    assert!(!task(Some(101)).clock_skewed());
+    assert!(task(Some(99)).clock_skewed());
+    assert_eq!(task(Some(100)).duration(), Some(0));
+    assert_eq!(task(Some(99)).duration(), None);
+}
