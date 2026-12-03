@@ -333,3 +333,27 @@ fn each_outcome_is_counted_in_its_own_column() {
         .collect();
     assert_eq!(row, ["p", "7", "3", "3", "1", "0"], "{text}");
 }
+
+#[test]
+fn a_profile_cell_replaces_every_control_and_space_character() {
+    assert_eq!(super::cell("a b\tc\u{1b}d\u{a0}e"), "a_b_c_d_e");
+    assert_eq!(super::cell("plain-name.1"), "plain-name.1");
+}
+
+#[test]
+fn a_spaced_profile_renders_as_one_padded_cell_and_keeps_its_name_in_json() {
+    let known = || Flag::Value("x".to_owned());
+    let report = Report {
+        tasks: vec![task(
+            vec![segment(Some("two words"), known(), known())],
+            false,
+        )],
+        ..Report::default()
+    };
+    let text = render_text(&report);
+    let row = text.lines().nth(1).unwrap_or_default();
+    assert!(row.starts_with("two_words  "), "{text}");
+    let cells: Vec<&str> = row.split_whitespace().collect();
+    assert_eq!(cells[cells.len() - 2..], ["10s", "10s–10s"], "{text}");
+    assert!(render_json(&report).contains(r#""profile":"two words""#));
+}
