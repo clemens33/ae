@@ -183,3 +183,69 @@ fn the_fixed_report_prose_advises_nothing() {
         }
     }
 }
+
+#[test]
+fn every_line_that_does_not_parse_is_counted() {
+    let fx = crate::stats_store::s5_fixture::Fixture::new();
+    let mut journal = assignment("ae-20261203T100000Z-0000000a");
+    journal.extend_from_slice(b"{not json\n\n[]\n");
+    fx.live("again", crate::stats_store::s5_fixture::S, &journal);
+    let report = super::read(&fx.0);
+    assert_eq!((report.tasks.len(), report.unparsed), (1, 2), "{report:?}");
+}
+
+#[test]
+fn a_missing_sessions_root_is_a_whole_empty_census() {
+    let fx = crate::stats_store::s5_fixture::Fixture::new();
+    fx.archive(
+        crate::stats_store::s5_fixture::S,
+        &assignment("ae-20261203T100000Z-0000000a"),
+    );
+    std::fs::remove_dir(fx.0.join("sessions")).expect("empty sessions root");
+    let report = super::read(&fx.0);
+    assert!(report.unreadable.is_empty(), "{report:?}");
+    assert_eq!((report.registered, report.archived), (0, 1), "{report:?}");
+}
+
+#[test]
+fn a_sessions_root_that_cannot_be_read_proves_no_archive_ended() {
+    let fx = crate::stats_store::s5_fixture::Fixture::new();
+    let file = fx.live("plain", crate::stats_store::s5_fixture::S, b"");
+    // `<home>/sessions` below a regular file: not absent, unreadable.
+    let report = super::read(&file.join("meta"));
+    assert!(
+        report
+            .unreadable
+            .first()
+            .is_some_and(|why| why.starts_with("sessions (")),
+        "{report:?}"
+    );
+    assert_eq!((report.registered, report.archived), (0, 0), "{report:?}");
+}
+
+#[test]
+fn a_sessions_root_that_is_a_file_or_a_link_is_no_directory() {
+    for link in [false, true] {
+        let fx = crate::stats_store::s5_fixture::Fixture::new();
+        fx.archive(
+            crate::stats_store::s5_fixture::S,
+            &assignment("ae-20261203T100000Z-0000000a"),
+        );
+        let sessions = fx.0.join("sessions");
+        std::fs::remove_dir(&sessions).expect("empty sessions root");
+        if link {
+            let real = fx.0.join("real");
+            std::fs::create_dir(&real).expect("link target");
+            std::os::unix::fs::symlink(&real, &sessions).expect("sessions link");
+        } else {
+            std::fs::write(&sessions, b"").expect("sessions file");
+        }
+        let report = super::read(&fx.0);
+        assert_eq!(
+            report.unreadable.first().map(String::as_str),
+            Some("sessions (no directory)"),
+            "link={link}: {report:?}"
+        );
+        assert_eq!(report.archived, 0, "link={link}: {report:?}");
+    }
+}
