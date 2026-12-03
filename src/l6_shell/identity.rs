@@ -2673,6 +2673,22 @@ mod tests {
         )
     }
 
+    // A refused publish says what is known: nothing changed, or the meta is
+    // visible but its directory entry is not known to be durable. Both name
+    // their cause.
+    #[test]
+    fn a_publish_refusal_says_whether_the_meta_changed() {
+        let cause = || std::io::Error::other("disk gone");
+        assert_eq!(
+            super::publish_words(crate::meta::RewriteError::NotWritten(cause())),
+            "the meta was not published, and nothing changed: disk gone"
+        );
+        assert_eq!(
+            super::publish_words(crate::meta::RewriteError::Unknown(cause())),
+            "the meta IS published but its directory entry was not synced, so whether it survives a crash is unknown: disk gone"
+        );
+    }
+
     // A pending `assign` reserves its `spawned.<n>` even with no roster row
     // (a crash between the opening and the publish): every seat write skips
     // it, and the spawner's withdrawal frees it again.

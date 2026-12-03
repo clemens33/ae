@@ -1531,6 +1531,20 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
+    // Exactly ask, review and assign open a request, as text and as bytes;
+    // a reply, another action or another spelling does not.
+    #[test]
+    fn only_ask_review_and_assign_open_a_request() {
+        for action in ["ask", "review", "assign"] {
+            assert!(super::opens_request(action), "{action}");
+            assert!(super::opens_request_bytes(action.as_bytes()), "{action}");
+        }
+        for action in ["reply", "cancel", "spawn", "Assign", "assignx", ""] {
+            assert!(!super::opens_request(action), "{action}");
+            assert!(!super::opens_request_bytes(action.as_bytes()), "{action}");
+        }
+    }
+
     /// The `quiet_until` reader reads only a `state` record whose `ref` is
     /// `working`: the same member on another state, or on another action
     /// with the `ref` `working`, reads as `None` in the parsed record itself.
