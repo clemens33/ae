@@ -3151,6 +3151,63 @@ mod tests {
         }
     }
 
+    // The assign opening and the rollback's cancel both pin this session by
+    // its meta id on each end, so a rename cannot unpin the request.
+    #[test]
+    fn the_assignment_records_pin_both_ends_by_session_id() {
+        const SID: &str = "0b6c4a3e-1f2d-4c5b-8a7e-9d0f1e2a3b4c";
+        let dir = std::path::PathBuf::from(format!("/tmp/ae-assignids.{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch dir");
+        std::fs::write(
+            dir.join("meta"),
+            format!("session_id={SID}\nseat.main=lead\n"),
+        )
+        .expect("a meta");
+        let assignment = super::Assignment {
+            id: "ae-20260901T100000Z-00000010".to_owned(),
+            asker: "lead".to_owned(),
+            asker_slot: "main".to_owned(),
+            asker_session: super::session_name(&dir).to_owned(),
+            asker_seat: None,
+            asker_launch: String::new(),
+            journaled: Some("spawned.0".to_owned()),
+            removed: false,
+        };
+        let pinned = |line: &str| {
+            let event = crate::events::Event::parse_line(line.trim_end()).expect("an event");
+            let id = crate::events::RoutingMember::Value(SID.to_owned());
+            assert_eq!(event.actor_session_id, id, "{line}");
+            assert_eq!(event.target_session_id, id, "{line}");
+        };
+        let opening = super::assignment_line(
+            &dir,
+            &assignment,
+            "scout",
+            "spawned.0",
+            "go",
+            Timestamp::now(),
+        );
+        pinned(&opening);
+        let mut err = Vec::new();
+        super::settle_assignment(
+            &dir,
+            Some(&assignment),
+            "scout",
+            true,
+            Timestamp::now(),
+            &mut err,
+        )
+        .expect("stderr");
+        let journal = std::fs::read_to_string(dir.join("events.jsonl")).expect("the cancel");
+        let cancel = journal
+            .lines()
+            .find(|line| line.contains("\"action\":\"cancel\""))
+            .expect("one cancel");
+        pinned(cancel);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // #194 T4: a rollback over a refused kill keeps the seat but still drops
     // the launch artifacts; the tail names the pane. A dead socket reads
     // Unreadable with no tmux.
