@@ -106,13 +106,42 @@ sub lose_agent {
     }
     note('shell');
 }
+sub journal_brief_tail {
+    # The spawn mints its id inside the seat write, so the receipt must match
+    # the FULL return command, never a prefix: a fault cannot fire on a
+    # half-rendered line. The record whose target_slot is this fixture's
+    # spawned.0 carries both the seat name and the id.
+    my $dir = $meta;
+    $dir =~ s{/meta\z}{};
+    my $events = read_file("$dir/events.jsonl");
+    my $tail = '';
+    for my $line (split /\n/, $events) {
+        next unless $line =~ /"action":"assign"/;
+        next unless $line =~ /"target_slot":"spawned\.0"/;
+        next unless $line =~ /"target":"([^"]+)"/;
+        my $name = $1;
+        next unless $line =~ /"ref":"([^"]+)"/;
+        $tail = "$dir/reply --as \"$name\" \"$1\" \"<your reply>\"";
+    }
+    return $tail;
+}
+sub expected_tail {
+    # Only the spawn calls set this: their payload carries an id minted inside
+    # the spawn, so the receipt must be the full journaled command. Every other
+    # shim user (send, interrupt, context, compact, retry) names its actual
+    # payload in SPAWNWIN_TAIL.
+    return $ENV{SPAWNWIN_TAIL} unless ($ENV{SPAWNWIN_DYNAMIC} // 'no') eq 'yes';
+    return journal_brief_tail();
+}
 sub wait_for_body {
     my ($pane) = @_;
     await('the full brief bytes at the live agent', sub {
+        my $tail = expected_tail();
+        return 0 unless length $tail;
         my $text = $modelled
             ? capture('capture-pane', '-p', '-t', $pane)
             : read_file($received);
-        index($text, $ENV{SPAWNWIN_TAIL}) != -1
+        index($text, $tail) != -1
     });
 }
 
@@ -154,14 +183,20 @@ if ($pane ne '' && flag('-t') eq $pane) {
         forward();
         await('the first Enter at the live agent', sub {
             my $receipt = read_file($received);
-            return index($receipt, $ENV{SPAWNWIN_TAIL}) != -1 if $modelled;
+            if ($modelled) {
+                my $tail = expected_tail();
+                return 0 unless length $tail;
+                return index($receipt, $tail) != -1;
+            }
             return $receipt =~ /\r\z/;
         });
         if ($modelled && $mode eq 'result') {
             await('the modelled composer cleared', sub {
+                my $tail = expected_tail();
+                return 0 unless length $tail;
                 my $screen = capture('capture-pane', '-p', '-t', $pane);
                 index($screen, 'fake claude transcript') != -1
-                    && index($screen, $ENV{SPAWNWIN_TAIL}) == -1
+                    && index($screen, $tail) == -1
             });
         }
         lose_agent($pane) if $mode eq 'result';
@@ -191,7 +226,8 @@ if ($pane ne '' && flag('-t') eq $pane) {
     if ($cmd eq 'capture-pane' && $mode eq 'retry-enter'
             && -e $ENV{SPAWNWIN_DROPPED_ENTER} && read_file($trace) !~ /^shell$/m) {
         my $screen = capture(@ARGV);
-        if (index($screen, $ENV{SPAWNWIN_TAIL}) != -1) {
+        my $tail = expected_tail();
+        if (length $tail && index($screen, $tail) != -1) {
             note('retry capture');
             lose_agent($pane);
         }
@@ -433,14 +469,23 @@ fn spawn_at_boundary(tag: &str, boundary: Boundary, unproven: bool, modelled: bo
     } else {
         TASK
     };
-    let tail = format!("{}/send \"lead\" \"<your reply>\"", rig.dir.display());
-    let brief = format!("{task} — When done, reply back via: {tail}");
-    let vars = fixture.env(boundary, unproven, &tail);
+    // The id is minted inside the spawn, so the shim's completion locator is
+    // the stable head of the return sentence; the full brief below is built
+    // from the id the journal records and compared byte for byte.
+    let locator = format!("{task} — When done, reply back via: ");
+    let mut vars = fixture.env(boundary, unproven, &locator);
+    vars.push(("SPAWNWIN_DYNAMIC", "yes".to_owned()));
     let (code, stdout, stderr) = rig.run_with_env(
         ae::cli::SPAWN,
         &[tag, "--using", fixture.profile, "--", task],
         &env_refs(&vars),
     );
+    let assignment = super::spawntask_spec::single_assign_id(&rig.events());
+    let tail = format!(
+        "{}/reply --as \"{tag}\" \"{assignment}\" \"<your reply>\"",
+        rig.dir.display()
+    );
+    let brief = format!("{task} — When done, reply back via: {tail}");
 
     let trace = fixture.trace();
     let diagnostic = format!("trace: {trace:?}\nstdout: {stdout}\nstderr: {stderr}");
@@ -711,8 +756,13 @@ fn spawnwin_the_brief_retry_gives_up_on_death_after_its_first_enter() {
     wait_for_path(&frames.switched, "idle composer");
 
     let boundary = Boundary::Result;
-    let tail = format!("{}/send \"lead\" \"<your reply>\"", rig.dir.display());
+    let assignment = super::spawntask_spec::single_assign_id(&rig.events());
+    let tail = format!(
+        "{}/reply --as \"{tag}\" \"{assignment}\" \"<your reply>\"",
+        rig.dir.display()
+    );
     let mut vars = fixture.env(boundary, false, &tail);
+    vars.push(("SPAWNWIN_DYNAMIC", "yes".to_owned()));
     vars.push(("_AE_EVENT_ACTION", ae::brief_retry::RETRY_ACTION.to_owned()));
     let before = rig.events();
     let (code, stdout, stderr) = rig.run_with_env(ae::cli::SEND, &[tag, ""], &env_refs(&vars));

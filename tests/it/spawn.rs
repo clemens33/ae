@@ -814,6 +814,10 @@ fn wait_for_fake_gone(rig: &Rig, slot: &str, control: &OcControl) -> String {
 /// The whole operation, end to end: seat, window, stamps, manifest, launch
 /// script, launched process and the brief in the agent's own input box.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one end-to-end spawn story: seat, pane, manifest, brief, event"
+)]
 fn a_spawn_seats_stamps_launches_and_briefs_its_agent() {
     let present = tmux_present(&super::cli::OwnedScratch::root("sp", "probe"));
     if !present {
@@ -907,7 +911,14 @@ fn a_spawn_seats_stamps_launches_and_briefs_its_agent() {
         submitted.contains("\ndo the thing — When done, reply back via:"),
         "{submitted}"
     );
-    assert!(submitted.contains("/send \"lead\""), "{submitted}");
+    let assignment = spawntask_spec::single_assign_id(&rig.events());
+    assert!(
+        submitted.contains(&format!(
+            "/reply --as \"helper\" \"{assignment}\" \"<your reply>\""
+        )),
+        "{submitted}"
+    );
+    assert!(!submitted.contains("/send \"lead\""), "{submitted}");
     assert!(
         !submitted.contains("⟦ae:msg from"),
         "a brief is the agent's own task contract, not a framed peer message: {submitted}"
@@ -984,7 +995,14 @@ fn a_spawned_muse_agent_receives_positional_context_and_its_brief() {
         argv.contains("read the Muse brief — When done, reply back via:"),
         "{argv}"
     );
-    assert!(argv.contains("/send \"lead\""), "{argv}");
+    let assignment = spawntask_spec::single_assign_id(&rig.events());
+    assert!(
+        argv.contains(&format!(
+            "/reply --as \"museworker\" \"{assignment}\" \"<your reply>\""
+        )),
+        "{argv}"
+    );
+    assert!(!argv.contains("/send \"lead\""), "{argv}");
     assert!(argv.contains("START NOW"), "{argv}");
     assert!(
         !argv.contains("This is context only"),
@@ -1002,7 +1020,7 @@ fn a_spawned_muse_agent_receives_positional_context_and_its_brief() {
     let prompt =
         std::fs::read_to_string(rig.dir.join("launch.spawned.0.prompt")).unwrap_or_default();
     let framed = format!(
-        "{header}\nread the Muse brief — When done, reply back via: {}/send \"lead\" \"<your reply>\"",
+        "{header}\nread the Muse brief — When done, reply back via: {}/reply --as \"museworker\" \"{assignment}\" \"<your reply>\"",
         rig.dir.display()
     );
     assert_eq!(prompt, framed, "brief only, byte-exact");
@@ -2060,6 +2078,19 @@ fn an_unreadable_meta_with_a_stale_composer_cannot_take_the_brief() {
         !canary.exists(),
         "a guess must never reach the shell: the canary would mean EXECUTION"
     );
+    // The seat was PRESERVED for repair, so its opening stays owed: a kept row
+    // and a stored brief are a seat that can still receive the text.
+    let assignment = spawntask_spec::single_assign_id(&rig.events());
+    assert!(
+        rig.meta().contains("seat.spawned.0=ocmeta"),
+        "the preserved seat keeps its row: {}",
+        rig.meta()
+    );
+    let (_, table, _) = rig.run(ae::cli::REQUESTS, &["all"]);
+    assert!(
+        spawntask_spec::row(&table, "pending", "assign", &assignment),
+        "a preserved seat keeps its assignment pending: {table}"
+    );
 }
 
 /// A pane that survives its first-brief delivery failure is still a live seat:
@@ -2895,6 +2926,8 @@ fn a_retire_whose_kill_pane_fails_keeps_its_seat() {
 
 #[path = "s4_spawn.rs"]
 mod s4_spawn;
+#[path = "spawntask_spec.rs"]
+mod spawntask_spec;
 #[path = "spawnwin_spec.rs"]
 mod spawnwin_spec;
 #[path = "stats3_spawn_spec.rs"]
