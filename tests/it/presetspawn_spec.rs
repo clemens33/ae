@@ -720,6 +720,14 @@ fn presetspawn_retire_removes_client_row() {
     assert_eq!(code, Some(0), "{stdout}{stderr}");
     rig.launched_wait(1);
     assert!(rig.meta().contains("client.spawned.0=cc-work\n"));
+    for id in super::spawn::open_assignment_ids(
+        &std::fs::read_to_string(rig.dir.join("events.jsonl")).unwrap_or_default(),
+        "helper",
+    ) {
+        let (code, stdout, stderr) =
+            rig.run(ae::cli::WITHDRAW, &[&id, "the test retires this seat"]);
+        assert_eq!(code, Some(0), "withdraw {id}: {stdout}{stderr}");
+    }
     let (code, stdout, stderr) = rig.run(ae::cli::RETIRE, &["helper"]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
     assert!(

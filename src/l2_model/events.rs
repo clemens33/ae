@@ -320,6 +320,32 @@ pub struct SessionKey<'a> {
 /// A reasoned closure of one request by retirement of its target seat.
 pub(crate) const RETIRE_REQUEST: &str = "retire-request";
 
+/// The opening of a spawn's brief: the spawner is the asker, the new seat
+/// the target, and the seat's first reply answers it.
+pub const ASSIGN: &str = "assign";
+
+/// Whether a record with `action` OPENS a tracked request: an `ask`, a
+/// `review`, or a spawn's [`ASSIGN`]. The one list every reader of the
+/// request ledger uses.
+///
+/// ```
+/// use ae::events::opens_request;
+///
+/// assert!(opens_request("ask") && opens_request("review") && opens_request("assign"));
+/// assert!(!opens_request("reply") && !opens_request("spawn") && !opens_request("Assign"));
+/// ```
+#[must_use]
+pub fn opens_request(action: &str) -> bool {
+    opens_request_bytes(action.as_bytes())
+}
+
+/// [`opens_request`] over raw bytes, for the scanners that read a line
+/// without parsing it.
+#[must_use]
+pub fn opens_request_bytes(action: &[u8]) -> bool {
+    matches!(action, b"ask" | b"review") || action == ASSIGN.as_bytes()
+}
+
 impl<'a> SessionKey<'a> {
     /// A key that knows only the name: every id-pinned record is judged by
     /// the name it spelled.
@@ -602,7 +628,7 @@ impl Event {
             return RefMeaning::Undefined;
         };
         match self.action.as_str() {
-            "ask" | "review" | "reply" | "cancel" | "accept" | RETIRE_REQUEST => {
+            "ask" | "review" | ASSIGN | "reply" | "cancel" | "accept" | RETIRE_REQUEST => {
                 RefMeaning::RequestId(value)
             }
             "memo" => RefMeaning::MemoTopic(value),

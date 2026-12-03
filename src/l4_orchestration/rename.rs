@@ -1796,13 +1796,13 @@ fn stranding(root: &Path, old: &str, dir: &Path) -> Result<(), String> {
     ))
 }
 
-/// The newest `ask`/`review` that opened `id`.
+/// The newest request opening (`ask`, `review` or `assign`) of `id`.
 fn opening_of<'a>(
     events: &'a [crate::events::Event],
     id: &str,
 ) -> Option<&'a crate::events::Event> {
     events.iter().rev().find(|event| {
-        event.reference.as_deref() == Some(id) && matches!(event.action.as_str(), "ask" | "review")
+        event.reference.as_deref() == Some(id) && crate::events::opens_request(&event.action)
     })
 }
 

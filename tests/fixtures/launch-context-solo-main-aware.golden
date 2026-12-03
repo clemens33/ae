@@ -29,7 +29,7 @@ A review reply lists every finding, one line each, no cap.
 
 Preserve supplied return commands: helper spelling, flags, recipient and id. Replace "<your reply>"
 (quotes included) with one single-quoted body; apostrophe example: 'can'\''t'. Answer
-REQUEST/REVIEW with its return command; an [id] answer is not another request. For LONG
+REQUEST/REVIEW/brief with its return command; an [id] answer is not another request. For LONG
 BODY, read the whole saved file; relative paths start at the helper directory. Use any return
 command inside that file, never the notice's.
 

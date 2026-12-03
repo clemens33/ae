@@ -6,6 +6,7 @@
 //! roster currently is. Each is an underscored core entry (never human-typed)
 //! and each speaks ONE framing, described below.
 
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -555,14 +556,19 @@ fn parse_meta(dir: &Path) -> Result<Meta, String> {
 /// The refusal text, which says WHAT IS KNOWN: nothing changed, or the meta is
 /// visible but its directory entry is not known to be durable.
 fn publish(dir: &Path, content: &str) -> Result<(), String> {
-    meta::publish_locked(dir, content).map_err(|why| match why {
+    meta::publish_locked(dir, content).map_err(publish_words)
+}
+
+/// The words of a refused or unsynced publish.
+fn publish_words(why: meta::RewriteError) -> String {
+    match why {
         meta::RewriteError::NotWritten(cause) => {
             format!("the meta was not published, and nothing changed: {cause}")
         }
         meta::RewriteError::Unknown(cause) => format!(
             "the meta IS published but its directory entry was not synced, so whether it survives a crash is unknown: {cause}"
         ),
-    })
+    }
 }
 
 /// Every record of `text`, as [`meta::rewritten`] counts them: what precedes
@@ -686,6 +692,54 @@ pub(crate) fn add_seat_slot_core(
     seat: &NewSeat<'_>,
     target: TargetSpec<'_>,
 ) -> Result<String, String> {
+    add_seat_slot_opening(dir, seat, target, None).map_err(|refusal| refusal.why)
+}
+
+/// A refused seat write: its words, and whether the seat row may be published
+/// anyway (a publish whose directory sync failed). `false` proves no row of
+/// this write exists.
+#[derive(Debug)]
+pub(crate) struct SeatWriteError {
+    pub why: String,
+    pub row_may_exist: bool,
+}
+
+impl From<String> for SeatWriteError {
+    fn from(why: String) -> Self {
+        Self {
+            why,
+            row_may_exist: false,
+        }
+    }
+}
+
+/// The record a seat write journals for its new slot inside its own holds:
+/// given the slot, the meta text the lock holds and the journal hold, append
+/// the opening or refuse.
+pub(crate) type Opening<'a> =
+    &'a mut dyn FnMut(&str, &str, &crate::store::EventsHold) -> Result<(), String>;
+
+/// [`add_seat_slot_core`] with the seat's request opening.
+///
+/// The slot is chosen under the meta lock AND the journal lock, so the
+/// reservations ([`reserved_slots`]) it skips are the whole set: every
+/// assignment is opened inside such a hold. `opening` is appended under the
+/// same journal hold, BEFORE the roster row is published, so nothing that
+/// reads the roster — a retire's proof, a resume — can see the seat without
+/// its opening. The journal hold is released before the meta is published.
+///
+/// # Errors
+///
+/// As [`add_seat_slot_core`], plus an unreadable journal (no reservation can
+/// be proven, so no slot is chosen) and `opening`'s own refusal. A failed
+/// publish AFTER `opening` ran leaves its record in the journal: the caller
+/// that wrote it closes it.
+pub(crate) fn add_seat_slot_opening(
+    dir: &Path,
+    seat: &NewSeat<'_>,
+    target: TargetSpec<'_>,
+    opening: Option<Opening<'_>>,
+) -> Result<String, SeatWriteError> {
     let NewSeat {
         name,
         profile,
@@ -698,18 +752,18 @@ pub(crate) fn add_seat_slot_core(
     let text = text_of(dir)?;
     let current = Meta::parse(&text);
     if let Some(why) = seat_write_refusal(dir, &current) {
-        return Err(why);
+        return Err(SeatWriteError::from(why));
     }
     if !config::is_agent_name(name) {
-        return Err(format!(
+        return Err(SeatWriteError::from(format!(
             "invalid agent name '{name}'. Names must match {}.",
             config::AGENT_NAME_GRAMMAR
-        ));
+        )));
     }
     if current.roster().iter().any(|entry| entry.name == name) {
-        return Err(format!(
+        return Err(SeatWriteError::from(format!(
             "'{name}' already holds a seat — under v2 the name IS the identity."
-        ));
+        )));
     }
     for field in [profile, binary]
         .into_iter()
@@ -718,12 +772,18 @@ pub(crate) fn add_seat_slot_core(
         .chain(launch_id)
     {
         if !control_free(field) || field.contains('\n') {
-            return Err(format!(
+            return Err(SeatWriteError::from(format!(
                 "the value {field:?} carries a control byte no meta line can round-trip."
-            ));
+            )));
         }
     }
-    let slot = format!("spawned.{}", lowest_free_spawned(&text));
+    // The journal hold spans the reservation read and the opening append, so
+    // no journal writer can open or close an assignment in between.
+    let journal = crate::store::open(dir)
+        .hold_events()
+        .map_err(|why| format!("cannot take the journal lock to check slot reservations: {why}"))?;
+    let reserved = reserved_slots(dir, journal.read(), current.session_id())?;
+    let slot = format!("spawned.{}", lowest_free_spawned(&text, &reserved));
     let work_dir = match target {
         TargetSpec::None => None,
         TargetSpec::LegacySpelling(dir) => Some(meta::checked_seat_work_dir(&slot, dir)?),
@@ -736,7 +796,9 @@ pub(crate) fn add_seat_slot_core(
             meta::plan_spawn_target(Some(target), state_root)?;
             let (Some(spelling), Some(root)) = (target.to_str(), state_root) else {
                 // Unreachable: `plan_` just proved both.
-                return Err("internal error: a planned target failed its own proof.".to_owned());
+                return Err(SeatWriteError::from(
+                    "internal error: a planned target failed its own proof.".to_owned(),
+                ));
             };
             Some(meta::record_seat_target(
                 &current,
@@ -747,6 +809,10 @@ pub(crate) fn add_seat_slot_core(
             )?)
         }
     };
+    if let Some(opening) = opening {
+        opening(&slot, &text, &journal)?;
+    }
+    drop(journal);
     let mut next = text;
     if !next.is_empty() && !next.ends_with('\n') {
         next.push('\n');
@@ -772,7 +838,10 @@ pub(crate) fn add_seat_slot_core(
     if let Some(id) = launch_id {
         next.push_str(&["launch_id.", &slot, "=", id, "\n"].concat());
     }
-    publish(dir, &next)?;
+    meta::publish_locked(dir, &next).map_err(|why| SeatWriteError {
+        row_may_exist: matches!(why, meta::RewriteError::Unknown(_)),
+        why: publish_words(why),
+    })?;
     Ok(slot)
 }
 
@@ -877,17 +946,64 @@ fn seat_write_refusal(dir: &Path, current: &Meta) -> Option<String> {
     })
 }
 
-/// The lowest `n` no key in `text` ends `.spawned.<n>` with.
-fn lowest_free_spawned(text: &str) -> usize {
+/// The lowest `n` no key in `text` ends `.spawned.<n>` with and no
+/// reservation names as `spawned.<n>`.
+fn lowest_free_spawned(text: &str, reserved: &BTreeSet<String>) -> usize {
     let keys: Vec<&str> = records(text).into_iter().map(key_of).collect();
     let mut index = 0usize;
     loop {
         let suffix = format!(".spawned.{index}");
-        if !keys.iter().any(|key| key.ends_with(suffix.as_str())) {
+        if !keys.iter().any(|key| key.ends_with(suffix.as_str()))
+            && !reserved.contains(&suffix[1..])
+        {
             return index;
         }
         index += 1;
     }
+}
+
+/// The slots of this session that a PENDING `assign` targets: not free,
+/// whether or not a roster row still holds them. A crash between an
+/// assignment's opening and its seat's publish, or between a retire's row
+/// removal and its record, leaves such an opening; a new seat on that slot
+/// would be addressed by it, so the slot waits until the spawner withdraws it.
+///
+/// `dir`'s name is the session name the openings record; `session_id` comes
+/// from the locked meta.
+///
+/// # Errors
+///
+/// A journal that exists and cannot be read: no reservation can be proven, so
+/// no slot is chosen.
+fn reserved_slots(
+    dir: &Path,
+    read: crate::store::SourceRead,
+    session_id: Option<&str>,
+) -> Result<BTreeSet<String>, String> {
+    let bytes = match read {
+        crate::store::SourceRead::Absent => return Ok(BTreeSet::new()),
+        crate::store::SourceRead::Ready(bytes) => bytes,
+        crate::store::SourceRead::Invalid(why) | crate::store::SourceRead::Unreadable(why) => {
+            return Err(format!(
+                "cannot read the journal to check slot reservations ({why}); no seat was written."
+            ));
+        }
+    };
+    let name = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let key = crate::events::SessionKey::new(name, session_id.unwrap_or_default());
+    // Owed by the slot under the same identity matcher the inbox uses, so an
+    // assignment pinned by session id still reserves its slot after a rename.
+    Ok(crate::requests::states_in(&bytes, key)
+        .into_iter()
+        .filter(|row| row.kind == crate::events::ASSIGN.as_bytes())
+        .filter_map(|row| {
+            let slot = String::from_utf8(row.to_slot.value()?.to_vec()).ok()?;
+            (slot.starts_with("spawned.") && row.owed_by(key, &slot)).then_some(slot)
+        })
+        .collect())
 }
 
 /// `_roster <dir> remove-seat <name>` — drop every line the seat owns.
@@ -2518,6 +2634,174 @@ mod tests {
         assert!(meta.contains(&format!("profile.{slot}=fable5\n")), "{meta}");
         assert!(meta.contains(&format!("client.{slot}=cc-work\n")), "{meta}");
         assert!(!meta.contains('@'), "{meta}");
+    }
+
+    /// One journal line of the given request action: `lead` on `main` asks
+    /// `target_slot`, both in `session`.
+    fn request_line(action: &str, id: &str, target_slot: &str, session: &str) -> String {
+        format!(
+            r#"{{"ts":"2026-09-01T10:00:00Z","actor":"lead","action":"{action}","target":"lost","ref":"{id}","actor_slot":"main","actor_session":"{session}","target_slot":"{target_slot}","target_session":"{session}","summary":"lost brief"}}"#
+        )
+    }
+
+    fn scratch_session(scratch: &Scratch) -> String {
+        scratch
+            .dir()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("a UTF-8 scratch name")
+            .to_owned()
+    }
+
+    fn add_scout(scratch: &Scratch, name: &str) -> Result<String, String> {
+        super::add_seat_slot_core(
+            scratch.dir(),
+            &super::NewSeat {
+                name,
+                profile: "fable5",
+                client: None,
+                binary: "claude",
+                sid: None,
+                launch_id: None,
+            },
+            super::TargetSpec::None,
+        )
+    }
+
+    // A pending `assign` reserves its `spawned.<n>` even with no roster row
+    // (a crash between the opening and the publish): every seat write skips
+    // it, and the spawner's withdrawal frees it again.
+    #[test]
+    fn a_pending_assignment_reserves_its_slot_until_the_spawner_withdraws_it() {
+        let scratch = local_core_dirs("reserve");
+        let session = scratch_session(&scratch);
+        let id = "ae-20260901T100000Z-0000000b";
+        scratch.file(
+            "events.jsonl",
+            &format!("{}\n", request_line("assign", id, "spawned.0", &session)),
+        );
+        assert_eq!(add_scout(&scratch, "first").as_deref(), Ok("spawned.1"));
+        assert!(
+            !scratch.meta().contains("seat.spawned.0="),
+            "{}",
+            scratch.meta()
+        );
+
+        let journal = scratch.dir().join("events.jsonl");
+        let text = std::fs::read_to_string(&journal).expect("journal");
+        std::fs::write(
+            &journal,
+            format!(
+                "{text}{}\n",
+                r#"{"ts":"2026-09-01T10:05:00Z","actor":"lead","action":"cancel","ref":"ae-20260901T100000Z-0000000b","summary":"withdrawn"}"#
+            ),
+        )
+        .expect("withdraw");
+        assert_eq!(add_scout(&scratch, "second").as_deref(), Ok("spawned.0"));
+    }
+
+    // Only a pending ASSIGN of THIS session on a spawned slot reserves: an
+    // ask to the same slot, an assignment in another session, and one already
+    // replied leave the slot free.
+    #[test]
+    fn only_a_pending_assignment_of_this_session_reserves_a_slot() {
+        let scratch = local_core_dirs("reserve-only");
+        let session = scratch_session(&scratch);
+        let ask = request_line("ask", "ae-20260901T100000Z-00000001", "spawned.0", &session);
+        let elsewhere = request_line(
+            "assign",
+            "ae-20260901T100000Z-00000002",
+            "spawned.0",
+            "other-session",
+        );
+        let replied = request_line(
+            "assign",
+            "ae-20260901T100000Z-00000003",
+            "spawned.0",
+            &session,
+        );
+        let reply = format!(
+            r#"{{"ts":"2026-09-01T10:01:00Z","actor":"lost","action":"reply","target":"lead","ref":"ae-20260901T100000Z-00000003","actor_slot":"spawned.0","actor_session":"{session}","target_slot":"main","target_session":"{session}","summary":"done"}}"#
+        );
+        scratch.file(
+            "events.jsonl",
+            &format!("{ask}\n{elsewhere}\n{replied}\n{reply}\n"),
+        );
+        assert_eq!(add_scout(&scratch, "scout").as_deref(), Ok("spawned.0"));
+    }
+
+    // A journal that exists but cannot be read cannot prove a slot free: the
+    // seat write refuses and leaves the meta as it was.
+    #[test]
+    fn an_unreadable_journal_refuses_the_seat_write() {
+        let scratch = local_core_dirs("reserve-unreadable");
+        std::fs::create_dir(scratch.dir().join("events.jsonl"))
+            .expect("a directory at the journal");
+        let before = scratch.meta();
+        let refused = add_scout(&scratch, "scout").expect_err("a refusal");
+        assert!(
+            refused.contains("cannot read the journal to check slot reservations"),
+            "{refused}"
+        );
+        assert_eq!(scratch.meta(), before);
+    }
+
+    // An assignment pinned by session id keeps its slot after a rename: the
+    // opening names the old session, the meta id still matches, and the
+    // inbox's identity matcher owes it to this session. The same old name
+    // under another id is a stranger and reserves nothing.
+    #[test]
+    fn a_pinned_assignment_reserves_its_slot_across_a_rename() {
+        let uuid = "0b6c4a3e-1f2d-4c5b-8a7e-9d0f1e2a3b4c";
+        let other = "7d1e2f3a-4b5c-4d6e-8f70-81a2b3c4d5e6";
+        let pinned = |id: &str| {
+            format!(
+                r#"{{"ts":"2026-09-01T10:00:00Z","actor":"lead","action":"assign","target":"lost","ref":"ae-20260901T100000Z-0000000d","actor_slot":"main","actor_session":"old-name","actor_session_id":"{id}","target_slot":"spawned.0","target_session":"old-name","target_session_id":"{id}","summary":"lost brief"}}"#
+            )
+        };
+        for (journal_id, expected) in [(uuid, "spawned.1"), (other, "spawned.0")] {
+            let scratch = Scratch::new("reserve-renamed");
+            scratch.file(
+                "meta",
+                &format!(
+                    "schema=2\nmode=local\nsession_id={uuid}\nseat.main=lead\nprofile.main=fable5\n"
+                ),
+            );
+            std::fs::create_dir(scratch.dir().join("state")).expect("state root");
+            scratch.file("events.jsonl", &format!("{}\n", pinned(journal_id)));
+            assert_eq!(
+                add_scout(&scratch, "scout").as_deref(),
+                Ok(expected),
+                "journal id {journal_id}"
+            );
+        }
+    }
+
+    // The linked `_roster add-seat` entry runs the same reservation.
+    #[test]
+    fn roster_add_seat_skips_a_slot_a_pending_assignment_reserves() {
+        let scratch = seeded("reserve-roster");
+        let session = scratch_session(&scratch);
+        scratch.file(
+            "events.jsonl",
+            &format!(
+                "{}\n",
+                request_line(
+                    "assign",
+                    "ae-20260901T100000Z-0000000c",
+                    "spawned.0",
+                    &session
+                )
+            ),
+        );
+        let (code, out, err) = roster(
+            scratch.dir(),
+            &[
+                "add-seat", "helper", "--using", "fable5", "--binary", "claude",
+            ],
+        );
+        assert_eq!((code, err.as_str()), (0, ""));
+        assert_eq!(out, format!("slot{US}spawned.1\nend{US}1\n"));
     }
 
     // A retire plus a re-spawn under the same name lands on the SAME slot

@@ -390,12 +390,17 @@ pub fn slot_class(slot: &str) -> &'static str {
     }
 }
 
-/// The `tracked::Kind` a ledger row's `kind` bytes name, by the owner's own
-/// spelling rather than a literal repeated here.
-fn kind_of(bytes: &[u8]) -> Option<crate::tracked::Kind> {
+/// The reply placeholder of the request kind a ledger row's `kind` bytes name,
+/// by the owners' own spellings rather than literals repeated here: an `ask` or
+/// a `review` by its `tracked::Kind`, a spawn's `assign` by the brief's label.
+fn reply_label_of(bytes: &[u8]) -> Option<&'static str> {
+    if bytes == crate::events::ASSIGN.as_bytes() {
+        return Some(crate::tracked::ASSIGN_REPLY_LABEL);
+    }
     [crate::tracked::Kind::Ask, crate::tracked::Kind::Review]
         .into_iter()
         .find(|kind| kind.action().as_bytes() == bytes)
+        .map(crate::tracked::Kind::reply_label)
 }
 
 /// `field`, then spaces to `width`, and always at least one space after it —
@@ -863,8 +868,8 @@ fn push_requests(
             age_of(&request.at),
             neutralise(&text(&request.summary))
         );
-        match kind_of(&request.kind) {
-            Some(kind) => {
+        match reply_label_of(&request.kind) {
+            Some(label) => {
                 // ONLY a grammar-proven id reaches this — `minted_requests`
                 // dropped the rest before the section began — which is what
                 // lets the reply command, shared with every ask envelope, keep
@@ -883,12 +888,12 @@ fn push_requests(
                         // other rendered field — identity on a legal name.
                         &neutralise(&inputs.seat_name),
                         &text(&request.id),
-                        kind.reply_label(),
+                        label,
                         inputs.installed_head,
                     )
                 );
             }
-            // A row whose kind is neither `ask` nor `review` has no reply
+            // A row whose kind is not `ask`, `review` or `assign` has no reply
             // command to spell, and inventing one would be worse than saying so.
             None => out.push_str("    reply: unknown request kind, no command\n"),
         }

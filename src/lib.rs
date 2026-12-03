@@ -5644,6 +5644,10 @@ pub fn run_with(
                     dir,
                     tail,
                     &viewer.display,
+                    spawn::Asker {
+                        slot: &viewer.slot,
+                        session: &viewer.session,
+                    },
                     time::Timestamp::now(),
                     out,
                     err,

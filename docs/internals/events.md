@@ -64,7 +64,7 @@ Every event has these keys; `target`, `ref`, and `summary` are optional and omit
 
 `ref` carries different correlation values depending on `action`:
 
-- `ask` / `review` / `reply` — the request id pairing the three.
+- `ask` / `review` / `assign` / `reply` — the request id pairing an opening with its reply.
 - `memo` — the topic the memo was filed under.
 - `recover` — the captured session id (Codex/Gemini/OpenCode UUID).
 - Other actions — usually absent.
@@ -179,7 +179,8 @@ additive keys as unknown data.
 | `relay-result` | `relay` helper | Caller ledger: the claim's `outcome`, and for `not-delivered` its `reason`; the target journal holds the `console:local` ask with `relay_origin` and `relay_mode`. |
 | `ask` | `ask` helper; `ae chat` input as `console:local` (stored; agents see it rendered as `human:chat`) | Tracked request expecting a reply. Carries `ref`. |
 | `review` | `review` helper | Like `ask`, with the critical-review prompt template. Carries `ref`. |
-| `reply` | `reply` helper | Reply to an `ask` / `review`. Same `ref`. |
+| `assign` | `spawn` helper, inside the seat write | A spawn brief's tracked request: the spawner (`actor`, `actor_slot`, `actor_session`, `actor_session_id`, `actor_launch_id`) asks the new seat (`target`, `target_slot`, `target_session`, `target_session_id`) to do the task in `summary`. Carries `ref` (an `ae-` id). Appended before the roster row, the pane and the launch prompt exist. An older core steps over the unknown action and keeps the journal. |
+| `reply` | `reply` helper | Reply to an `ask` / `review` / `assign`. Same `ref`. |
 | `state` | `state` helper | Agent declares its work state — `working` / `waiting-user` / `waiting-agent` / `blocked` / `done` (in `ref`). The watchdog honors quiet states; a `waiting-agent` past its ceiling reads as `blocked`. |
 | `done` | `mark-done` helper | Completion / pause signal. `mark-done` is an alias for `state done`; both are read as `done`. |
 | `chat` | `say` helper | Agent's free-text line to the human, forwarded by the Telegram bridge when a lead-pair seat (or the watchdog) wrote it. Text in `summary`. |
@@ -240,7 +241,7 @@ attempt and the paste is pasted next cycle, not this one.
 
 `requests [mine|inbox|all] [--limit N]` walks `events.jsonl` backward via `tac` and collects:
 
-- The latest `ask` / `review` event per `ref` → request row.
+- The latest `ask` / `review` / `assign` event per `ref` → request row. The archive digest's pending count still reads `ask` / `review` only: its fold has no `retire` or `retire-request` terminal, so it does not list assignments yet.
 - The latest `reply` or authorized `cancel` event per `ref` → terminal row.
 - The ledger's forward closure reading → whether an otherwise-pending valid row is `retired`. A `retire` closes by seat and a `retire-request` closes by request ID and target route. A reasoned closure displays the reason in the summary cell.
 
@@ -288,7 +289,7 @@ Every record ae appends ends in `"schema_version":1`. A record without it is **v
 
 A resume caps the journal at its newest 1000 lines (`store::EVENTS_KEEP`). Besides the carve-outs above, the trim keeps the state of every open request and relay from the dropped region, in append order (`session::trimhold`, pure; the readers' own folds decide what is open).
 
-- **Open request.** Pending for `requests`, or still in the chat's open asks. Its newest opening stays whatever its age, with every reply, cancel and accept after it. An opening that stays keeps the older openings of its id, so a reader that refuses a duplicated id still refuses it.
+- **Open request.** Pending for `requests`, or still in the chat's open asks. An open `assign` counts like an open `ask`. Its newest opening stays whatever its age, with every reply, cancel and accept after it. An opening that stays keeps the older openings of its id, so a reader that refuses a duplicated id still refuses it.
 - **Open relay.** No `relay-result`, or a bound claim whose cited ask is open in the same journal. Its `relay-attempt` and its result stay, so `relay --status` and `requests --verify` still read it; the cited ask, without a result also an answered one, is one unit with the relay.
 - **State pair.** A closed request is the newest opening plus the records its readers judge it by (the first reply or cancel, else the first accept; the first admitted answer, the first valid withdrawal). When one of them lies in the window, the others stay. A closed relay follows the same rule. A closed unit that lies whole in the dropped region may go, and so may extra replies.
 - **Retire.** A dropped `retire` that ends a request whose opening the rule holds stays with it. A matching `retire-request` is a terminal record for that request's thread.

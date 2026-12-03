@@ -43,6 +43,10 @@ pub const REVIEW_USAGE: &str = "Usage: review [--cross-session] <agent-name|pane
 /// The explicit capability flag for a delivery outside the helper's session.
 pub const CROSS_SESSION_FLAG: &str = "--cross-session";
 
+/// The placeholder in a spawn brief's reply command: the `assign` it opened is
+/// answered like a question.
+pub const ASSIGN_REPLY_LABEL: &str = "<your reply>";
+
 /// The review instructions — its continuation lines carry four spaces of
 /// indentation.
 pub const REVIEW_INSTRUCTIONS: &str = "Review instructions:\n    - Focus on correctness, regressions, edge cases, missing tests, and callers/docs needing updates.\n    - Findings first. Keep summaries brief.\n    - Use severity labels: BLOCKER, IMPORTANT, NIT.\n    - If no issues are found, say \"No findings\" explicitly.";
@@ -2361,6 +2365,13 @@ pub(crate) fn stamp_caller<'a>(
 #[must_use]
 pub fn event_line(fields: &EventFields<'_>) -> String {
     render_event_line(fields, false, None, None, &[])
+}
+
+/// A request opening written by a verb other than the ask helpers: the
+/// common shape plus the asker's launch id, as an event-only opening carries.
+#[must_use]
+pub(crate) fn opening_line(fields: &EventFields<'_>, actor_launch: &str) -> String {
+    render_event_line(fields, false, None, Some((actor_launch, "")), &[])
 }
 
 /// The ONE `chat` record: a line the Telegram bridge forwards, written by

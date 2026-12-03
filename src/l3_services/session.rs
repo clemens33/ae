@@ -199,7 +199,12 @@ impl<'a> Outstanding<'a> {
     #[must_use]
     pub fn read_in(events: &'a [Event], session: SessionKey<'_>, live: &[String]) -> Self {
         Self {
-            sent: open_requests(events, session),
+            // An open assignment is the spawn leg's own worker: `spawned`
+            // counts it, so `sent` does not count it a second time.
+            sent: open_requests(events, session)
+                .into_iter()
+                .filter(|event| event.action != crate::events::ASSIGN)
+                .collect(),
             spawned: live_spawns(events, live),
             id: session.id.map(ToOwned::to_owned),
         }

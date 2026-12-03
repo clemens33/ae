@@ -3129,7 +3129,7 @@ mod tests {
                 "unresolved, notify your owner with the saved-body path.",
                 "Preserve supplied return commands: helper spelling, flags, recipient and id.",
                 "Replace \"<your reply>\" (quotes included) with one single-quoted body; apostrophe example: 'can'\\''t'.",
-                "Answer REQUEST/REVIEW with its return command; an [id] answer is not another request.",
+                "Answer REQUEST/REVIEW/brief with its return command; an [id] answer is not another request.",
                 "For LONG BODY, read the whole saved file; relative paths start at the helper directory.",
                 "Use any return command inside that file, never the notice's.",
                 "ABANDONED: nothing pasted; retry when the obstruction clears.",

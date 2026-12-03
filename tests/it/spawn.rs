@@ -32,6 +32,59 @@ use super::support::{SETUP_WAIT, first_pane};
 /// this; a passing run does not.
 const BRIEF_STORED_WAIT: Duration = Duration::from_mins(1);
 
+/// The ids of the `assign` openings in `events` that target `name` and that no
+/// `cancel` has closed yet. A retire test withdraws them first (the spawner's
+/// own closure), because it pins the retire itself, not the brief's
+/// obligation, and an open assignment refuses the retire.
+pub(super) fn open_assignment_ids(events: &str, name: &str) -> Vec<String> {
+    let target = format!("\"target\":\"{name}\"");
+    let reference = |line: &str| {
+        line.split("\"ref\":\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .map(str::to_owned)
+    };
+    let cancelled: Vec<String> = events
+        .lines()
+        .filter(|line| line.contains("\"action\":\"cancel\""))
+        .filter_map(reference)
+        .collect();
+    events
+        .lines()
+        .filter(|line| line.contains("\"action\":\"assign\"") && line.contains(&target))
+        .filter_map(reference)
+        .filter(|id| !cancelled.contains(id))
+        .collect()
+}
+
+/// A tmux shim that loses the journal at the launch command submit: at the
+/// first `load-buffer` after `events.jsonl` holds an `assign`, it moves the
+/// journal aside and puts a directory in its place, then runs the real tmux.
+/// Every journal append after that point fails, while the assignment stays
+/// durable in the moved file. A spawn that opened no assignment never loses
+/// its journal, so a test built on it fails loudly instead of passing vacuously.
+const JOURNAL_LOSS_TMUX: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+my $tmux = $ENV{JOURNAL_LOSS_TMUX} // die "missing JOURNAL_LOSS_TMUX";
+my $journal = $ENV{JOURNAL_LOSS_EVENTS} // die "missing JOURNAL_LOSS_EVENTS";
+my $i = 0;
+while ($i < @ARGV && $ARGV[$i] =~ /^-/) {
+    $i += ($ARGV[$i] =~ /^-[SLf]$/) ? 2 : 1;
+}
+my $cmd = $ARGV[$i] // '';
+if ($cmd eq 'load-buffer' && -f $journal) {
+    open my $fh, '<', $journal or die "read the journal: $!";
+    my $text = do { local $/; <$fh> };
+    close $fh;
+    if ($text =~ /"action":"assign"/) {
+        rename $journal, "$journal.lost" or die "move the journal: $!";
+        mkdir $journal or die "block the journal: $!";
+    }
+}
+exec {$tmux} $tmux, @ARGV;
+"#;
+
 /// A claude-shaped fake agent.
 const FAKE_CLAUDE: &str = r#"#!/usr/bin/perl
 use strict;
@@ -325,6 +378,62 @@ impl Rig {
     /// Run one core subcommand as the lead's pane.
     fn run(&self, sub: &str, tail: &[&str]) -> (Option<i32>, String, String) {
         self.run_with_env(sub, tail, &[])
+    }
+
+    /// The spawner withdraws every open assignment of `name`
+    /// ([`open_assignment_ids`]); each withdrawal must succeed.
+    fn withdraw_assignments_of(&self, name: &str) {
+        let ids = open_assignment_ids(&self.events(), name);
+        assert!(
+            !ids.is_empty(),
+            "'{name}' has an open assignment: {}",
+            self.events()
+        );
+        for id in ids {
+            let (code, stdout, stderr) =
+                self.run(ae::cli::WITHDRAW, &[&id, "the test retires this seat"]);
+            assert_eq!(code, Some(0), "withdraw {id}: {stdout}{stderr}");
+        }
+    }
+
+    /// [`Self::run`] with [`JOURNAL_LOSS_TMUX`] first on `PATH`: the journal
+    /// becomes unwritable at the launch command submit, after the spawn's
+    /// assignment is durable and before the birth and brief facts.
+    fn run_losing_the_journal_at_launch(
+        &self,
+        sub: &str,
+        tail: &[&str],
+    ) -> (Option<i32>, String, String) {
+        use std::os::unix::fs::PermissionsExt;
+        let inherited = std::env::var_os("PATH").unwrap_or_else(|| panic!("fixture PATH"));
+        let real = std::env::split_paths(&inherited)
+            .map(|dir| dir.join("tmux"))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| panic!("real tmux"));
+        let bin = self.scratch.join("journal-loss-bin");
+        std::fs::create_dir_all(&bin).unwrap_or_else(|why| panic!("shim directory: {why}"));
+        let shim = bin.join("tmux");
+        std::fs::write(&shim, JOURNAL_LOSS_TMUX)
+            .unwrap_or_else(|why| panic!("tmux journal-loss shim: {why}"));
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|why| panic!("executable shim: {why}"));
+        let path =
+            std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&inherited)))
+                .unwrap_or_else(|why| panic!("shim PATH: {why}"));
+        let path = path
+            .into_string()
+            .unwrap_or_else(|path| panic!("shim PATH text: {}", path.to_string_lossy()));
+        let real = real.display().to_string();
+        let events = self.dir.join("events.jsonl").display().to_string();
+        self.run_with_env(
+            sub,
+            tail,
+            &[
+                ("PATH", path.as_str()),
+                ("JOURNAL_LOSS_TMUX", real.as_str()),
+                ("JOURNAL_LOSS_EVENTS", events.as_str()),
+            ],
+        )
     }
 
     fn run_with_env(
@@ -2154,6 +2263,7 @@ fn a_live_partial_spawn_opens_a_seat_keeps_its_failure_and_retires_cleanly() {
         "the partial pane is attributed to its spawner"
     );
 
+    rig.withdraw_assignments_of("stalled");
     let (code, retire_stdout, retire_stderr) = rig.run(ae::cli::RETIRE, &["stalled"]);
     assert_eq!(
         code,
@@ -2233,6 +2343,7 @@ fn a_retire_purges_the_seat_and_refuses_what_is_not_its_to_take() {
     );
 
     // The real one.
+    rig.withdraw_assignments_of("worker");
     let (code, stdout, stderr) = rig.run(ae::cli::RETIRE, &["worker"]);
     assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
     assert!(stdout.starts_with("Retired worker (pane %"), "{stdout}");
@@ -2286,6 +2397,7 @@ fn a_retire_takes_an_optional_reason_and_journals_it() {
     for name in ["plain", "reasoned"] {
         let (code, _, stderr) = rig.run(ae::cli::SPAWN, &[name, "--using", "fake", "--", "hi"]);
         assert_eq!(code, Some(0), "{stderr}");
+        rig.withdraw_assignments_of(name);
     }
 
     let (code, stdout, stderr) = rig.run(ae::cli::RETIRE, &["plain"]);
@@ -2399,6 +2511,7 @@ fn a_real_retire_closes_the_request_that_seat_sent() {
         ),
         session = rig.session,
     );
+    rig.withdraw_assignments_of("hand");
     let mut log = rig.events();
     log.push_str(&asked);
     log.push('\n');
@@ -2487,6 +2600,7 @@ fn a_reused_codex_slot_never_inherits_the_retired_seats_session_id() {
         "a stale first handshake"
     );
     assert!(rig.dir.join("codex.spawned.0.sid").is_file());
+    rig.withdraw_assignments_of("first");
     let (code, _, stderr) = rig.run(ae::cli::RETIRE, &["first"]);
     assert_eq!(code, Some(0), "{stderr}");
     assert!(
@@ -2843,6 +2957,7 @@ fn a_retire_over_a_refused_kill_or_a_silent_server_keeps_its_seat() {
     );
     let panes_before = rig.panes().len();
     let meta_before = rig.meta();
+    rig.withdraw_assignments_of("worker");
     let events_before = rig.events();
     let (code, stdout, stderr) = rig.run(ae::cli::RETIRE, &["worker"]);
     assert_eq!(code, Some(1), "phase 1 retire worker: {stdout}\n{stderr}");
@@ -2863,6 +2978,7 @@ fn a_retire_over_a_refused_kill_or_a_silent_server_keeps_its_seat() {
     let rig = Rig::new("retirei0");
     let (code, _, stderr) = rig.run(ae::cli::SPAWN, &["worker", "--using", "fake", "--", "hi"]);
     assert_eq!(code, Some(0), "{stderr}");
+    rig.withdraw_assignments_of("worker");
     assert!(
         rig.tmux(&["new-session", "-d", "-s", "i0keeper", "sleep", "60"])
             .0,
@@ -2909,6 +3025,7 @@ fn a_retire_whose_kill_pane_fails_keeps_its_seat() {
     assert!(!worker_pane.is_empty(), "the worker pane");
     super::refusal_rig::refuse_kill_pane(&|tail: &[&str]| rig.tmux(tail));
     let meta_before = rig.meta();
+    rig.withdraw_assignments_of("worker");
     let events_before = rig.events();
     let (code, stdout, stderr) = rig.run(ae::cli::RETIRE, &["worker"]);
     assert_eq!(code, Some(1), "{stdout}\n{stderr}");
@@ -2922,6 +3039,39 @@ fn a_retire_whose_kill_pane_fails_keeps_its_seat() {
     );
     assert_eq!(rig.meta(), meta_before, "the seat rows stay");
     assert_eq!(rig.events(), events_before, "no retire event");
+}
+
+/// A taskless spawn opens no assignment but still skips a slot that a pending
+/// assignment reserves with no roster row (crash residue), because every seat
+/// write shares the one allocator.
+#[test]
+fn a_taskless_spawn_skips_a_slot_a_pending_assignment_reserves() {
+    let present = tmux_present(&super::cli::OwnedScratch::root("sp", "probe-reserve"));
+    if !present {
+        return;
+    }
+    let rig = Rig::new("reservetl");
+    let planted = format!(
+        r#"{{"ts":"2026-09-01T10:00:00Z","actor":"lead","action":"assign","target":"lost","ref":"ae-20260901T100000Z-0000000e","actor_slot":"main","actor_session":"{s}","target_slot":"spawned.0","target_session":"{s}","summary":"lost brief"}}"#,
+        s = rig.session
+    );
+    let existing = rig.events();
+    std::fs::write(
+        rig.dir.join("events.jsonl"),
+        format!("{existing}{planted}\n"),
+    )
+    .expect("the crash-shaped journal");
+    let (code, stdout, stderr) = rig.run(ae::cli::SPAWN, &["fresh", "--using", "fake"]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    let meta = rig.meta();
+    assert!(meta.contains("seat.spawned.1=fresh"), "{meta}");
+    assert!(!meta.contains("seat.spawned.0="), "{meta}");
+    assert!(
+        !rig.events()
+            .contains("\"action\":\"assign\",\"target\":\"fresh\""),
+        "a taskless spawn opens no assignment: {}",
+        rig.events()
+    );
 }
 
 #[path = "s4_spawn.rs"]

@@ -265,8 +265,9 @@ fn a_dispatched_spawn_whose_harness_exec_fails_still_has_one_birth() {
 #[test]
 fn a_failed_certificate_append_is_reported_and_does_not_fail_the_committed_spawn() {
     let rig = rig("wblost");
-    std::fs::create_dir(rig.dir.join("events.jsonl")).expect("unwritable journal fixture");
-    let (code, stdout, stderr) = rig.run(
+    // The journal is lost at the launch command submit, after the spawn's
+    // assignment is durable: the birth certificate append fails.
+    let (code, stdout, stderr) = rig.run_losing_the_journal_at_launch(
         ae::cli::SPAWN,
         &["retained", "--using", "fake", "--", CANARY],
     );
@@ -444,6 +445,7 @@ fn fixed_seats_restart_reseat_and_session_resume_do_not_create_new_births() {
 fn retiring_then_spawning_the_same_name_is_a_distinct_birth() {
     let rig = rig("wbreborn");
     let first = committed(&rig, "scout", "fake");
+    rig.withdraw_assignments_of("scout");
     let (code, out, err) = rig.run(ae::cli::RETIRE, &["scout"]);
     assert_eq!(code, Some(0), "{out}\n{err}");
     assert_eq!(

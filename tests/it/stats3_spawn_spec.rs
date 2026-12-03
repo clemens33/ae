@@ -26,8 +26,9 @@ fn stats3_a_failed_brief_fact_append_keeps_the_launched_worker_and_reports_the_g
         .0
     );
     rig.make_claude_input_busy();
-    std::fs::create_dir(rig.dir.join("events.jsonl")).expect("journal append failure");
-    let (code, stdout, stderr) = rig.run(
+    // The journal is lost at the launch command submit, after the spawn's
+    // assignment is durable: the brief-failed fact append fails.
+    let (code, stdout, stderr) = rig.run_losing_the_journal_at_launch(
         ae::cli::SPAWN,
         &["busy", "--using", "fake", "--", "stats3 canary"],
     );

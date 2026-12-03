@@ -69,7 +69,7 @@ fn request_pass<'a>(
             continue;
         };
         let ends: fn(&Event, &Event, &str) -> bool = match event.action.as_str() {
-            "ask" | "review" => {
+            action if crate::events::opens_request(action) => {
                 if let Some(older) = of_id.insert(id, at) {
                     open.remove(&older);
                 }

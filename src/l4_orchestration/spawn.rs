@@ -306,22 +306,220 @@ pub fn run_spawn(
     dir: &Path,
     tail: &[String],
     caller: &str,
+    asker: Asker<'_>,
     now: Timestamp,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<u8> {
     let state_root = crate::doors::state_root(crate::shape::current());
     let invoker_cwd = crate::doors::cwd();
-    run_spawn_inner(
+    run_spawn_routed(
         dir,
         tail,
         caller,
+        Some(asker),
         now,
         out,
         err,
         None,
         state_root.as_deref(),
         &invoker_cwd,
+    )
+}
+
+/// Where the spawning pane is routed: its slot and its tmux session, as the
+/// pane identity reads them. Empty when the pane carries none.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Asker<'a> {
+    /// The caller's routing slot.
+    pub slot: &'a str,
+    /// The caller's tmux session.
+    pub session: &'a str,
+}
+
+/// The tracked request a spawn's brief opens: the spawner asks, the new seat
+/// answers with the brief's reply command, and until then the seat owes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Assignment {
+    /// The request id the brief's reply command names.
+    id: String,
+    /// The spawner's display.
+    asker: String,
+    /// The spawner's routing slot.
+    asker_slot: String,
+    /// The spawner's session, which is this session.
+    asker_session: String,
+    /// The spawner's `launch_id.<slot>` row when the spawn began, the
+    /// incarnation the locked seat write must still find in that slot.
+    asker_seat: Option<String>,
+    /// The spawner's launch id as a request opening records it.
+    asker_launch: String,
+    /// The slot the journaled opening targets, once it is journaled.
+    journaled: Option<String>,
+    /// Step A proved the seat row it wrote removed, or never published.
+    removed: bool,
+}
+
+/// The assignment a spawn opens, or `None` when nobody could receive a reply
+/// in this slice: no task, no verified caller, a caller without a routing
+/// slot, or a caller from another session (those keep the plain send line).
+fn mint_assignment(
+    dir: &Path,
+    prompt: &str,
+    caller: &str,
+    asker: Option<Asker<'_>>,
+    now: Timestamp,
+) -> Option<Assignment> {
+    let asker = asker?;
+    let routed = !prompt.is_empty()
+        && !caller.is_empty()
+        && requests::is_slot(asker.slot)
+        && asker.session == session_name(dir);
+    routed.then(|| Assignment {
+        id: tracked::request_id(tracked::Kind::Ask.id_prefix(), now, crate::entropy()),
+        asker: caller.to_owned(),
+        asker_slot: asker.slot.to_owned(),
+        asker_session: asker.session.to_owned(),
+        asker_seat: Meta::parse(&String::from_utf8_lossy(
+            &meta::read_bytes(dir).unwrap_or_default(),
+        ))
+        .launch_id(asker.slot)
+        .map(str::to_owned),
+        asker_launch: tracked::launch_id_at(dir, asker.slot, &meta::session_id_in(dir)),
+        journaled: None,
+        removed: false,
+    })
+}
+
+/// The session a meta directory holds: its own name.
+fn session_name(dir: &Path) -> &str {
+    dir.file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+}
+
+/// The `assign` record: the spawner as asker by its routing key, the new
+/// seat's slot in this session as target, the task as summary.
+fn assignment_line(
+    dir: &Path,
+    assignment: &Assignment,
+    name: &str,
+    slot: &str,
+    prompt: &str,
+    now: Timestamp,
+) -> String {
+    let session = session_name(dir);
+    let session_id = meta::session_id_in(dir);
+    tracked::opening_line(
+        &EventFields {
+            actor_session_id: &session_id,
+            target_session_id: &session_id,
+            ..EventFields::new(
+                now,
+                &assignment.asker,
+                crate::events::ASSIGN,
+                name,
+                &assignment.id,
+                &assignment.asker_slot,
+                &assignment.asker_session,
+                slot,
+                session,
+                prompt,
+                "",
+            )
+        },
+        &assignment.asker_launch,
+    )
+}
+
+/// Settle a journaled assignment after a spawn refused before its launch
+/// command: withdrawn only when `removed` carries a PROOF that the seat row is
+/// gone or was never published (a successful removal, a rollback that read
+/// `Done`, a seat write refused before its publish), because a resume starts
+/// roster seats only and nothing can then deliver the brief. Every other
+/// outcome keeps it open: a kept or doubtful row can be repaired and handed
+/// the same brief and its id, so the meta is never read for absence here. A pending assignment reserves its slot
+/// ([`crate::identity`]), so no successor can make the row reappear first.
+fn settle_assignment(
+    dir: &Path,
+    assignment: Option<&Assignment>,
+    name: &str,
+    removed: bool,
+    now: Timestamp,
+    err: &mut impl Write,
+) -> io::Result<()> {
+    let Some((assignment, slot)) =
+        assignment.and_then(|a| a.journaled.as_deref().map(|slot| (a, slot)))
+    else {
+        return Ok(());
+    };
+    let id = &assignment.id;
+    if !removed {
+        return writeln!(
+            err,
+            "ae: assignment {id} stays open: the seat of '{name}' is kept; its reply, or 'retire {name} {DROP_OWED_FLAG} <reason>', closes it."
+        );
+    }
+    let session = session_name(dir);
+    let session_id = meta::session_id_in(dir);
+    let summary = format!("spawn of {name} rolled back");
+    let line = tracked::event_line(&EventFields {
+        actor_session_id: &session_id,
+        target_session_id: &session_id,
+        ..EventFields::new(
+            now,
+            &assignment.asker,
+            crate::session::CANCEL,
+            name,
+            id,
+            &assignment.asker_slot,
+            &assignment.asker_session,
+            slot,
+            session,
+            &summary,
+            "",
+        )
+    });
+    match store::open(dir).append_event(&line) {
+        Ok(()) => writeln!(
+            err,
+            "ae: assignment {id} withdrawn: the seat of '{name}' was removed."
+        ),
+        Err(why) => writeln!(
+            err,
+            "ae: assignment {id} stays open: its withdrawal could not be journaled ({why}); close it with: withdraw {id} '<reason>'"
+        ),
+    }
+}
+
+/// [`run_spawn_routed`] with no routed asker: no assignment is opened.
+#[cfg(test)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the seam's typed inputs ride one signature"
+)]
+fn run_spawn_inner(
+    dir: &Path,
+    tail: &[String],
+    caller: &str,
+    now: Timestamp,
+    out: &mut impl Write,
+    err: &mut impl Write,
+    target: Option<&Path>,
+    state_root: Option<&Path>,
+    invoker_cwd: &Path,
+) -> io::Result<u8> {
+    run_spawn_routed(
+        dir,
+        tail,
+        caller,
+        None,
+        now,
+        out,
+        err,
+        target,
+        state_root,
+        invoker_cwd,
     )
 }
 
@@ -332,10 +530,11 @@ pub fn run_spawn(
     clippy::too_many_arguments,
     reason = "the frozen order, kept in one place; the seam's typed inputs ride one signature"
 )]
-fn run_spawn_inner(
+fn run_spawn_routed(
     dir: &Path,
     tail: &[String],
     caller: &str,
+    asker: Option<Asker<'_>>,
     now: Timestamp,
     out: &mut impl Write,
     err: &mut impl Write,
@@ -353,10 +552,28 @@ fn run_spawn_inner(
         )?;
         return Ok(EXIT_USAGE);
     }
-    let staged = match record_spawned_seat(dir, tail, now, target, state_root, invoker_cwd) {
+    let mut assignment = parse(tail)
+        .ok()
+        .and_then(|parsed| mint_assignment(dir, &parsed.prompt, caller, asker, now));
+    let staged = match record_spawned_seat_opening(
+        dir,
+        tail,
+        now,
+        (target, state_root, invoker_cwd),
+        assignment.as_mut(),
+    ) {
         Ok(staged) => staged,
         Err(why) => {
             writeln!(err, "{why}")?;
+            let name = parse(tail).map(|parsed| parsed.name).unwrap_or_default();
+            settle_assignment(
+                dir,
+                assignment.as_ref(),
+                &name,
+                assignment.as_ref().is_some_and(|a| a.removed),
+                now,
+                err,
+            )?;
             return Ok(EXIT_FAILED);
         }
     };
@@ -374,6 +591,14 @@ fn run_spawn_inner(
         Ok(pane) => pane,
         Err(why) => {
             writeln!(err, "{why}")?;
+            settle_assignment(
+                dir,
+                assignment.as_ref(),
+                &staged.argv.name,
+                staged.removed.get(),
+                now,
+                err,
+            )?;
             return Ok(EXIT_FAILED);
         }
     };
@@ -394,6 +619,24 @@ fn run_spawn_inner(
         )
     } else if caller.is_empty() {
         parsed.prompt.clone()
+    } else if let Some(id) = assignment
+        .as_ref()
+        .filter(|assignment| assignment.journaled.is_some())
+        .map(|assignment| assignment.id.as_str())
+    {
+        // The return command answers the journaled assignment, spelled by the
+        // one chooser every ask and review footer uses.
+        format!(
+            "{} — When done, reply back via: {}",
+            parsed.prompt,
+            tracked::reply_footer_command(
+                dir,
+                &facts.session,
+                &parsed.name,
+                id,
+                tracked::ASSIGN_REPLY_LABEL,
+            )
+        )
     } else {
         format!(
             "{} — When done, reply back via: {}/send \"{caller}\" \"<your reply>\"",
@@ -411,6 +654,14 @@ fn run_spawn_inner(
             err,
             "Error: '{}' pane {pane} could not be stamped ({refused}) {tail}",
             parsed.name
+        )?;
+        settle_assignment(
+            dir,
+            assignment.as_ref(),
+            &staged.argv.name,
+            verdict == RollbackVerdict::Done,
+            now,
+            err,
         )?;
         return Ok(EXIT_FAILED);
     }
@@ -436,6 +687,14 @@ fn run_spawn_inner(
             err,
             "Error: '{}' could not claim slot {slot} ({why}) {tail}",
             parsed.name
+        )?;
+        settle_assignment(
+            dir,
+            assignment.as_ref(),
+            &staged.argv.name,
+            verdict == RollbackVerdict::Done,
+            now,
+            err,
         )?;
         return Ok(EXIT_FAILED);
     }
@@ -474,6 +733,14 @@ fn run_spawn_inner(
                 "Error: '{}' task body could not be stored ({why}) {tail}",
                 parsed.name
             )?;
+            settle_assignment(
+                dir,
+                assignment.as_ref(),
+                &staged.argv.name,
+                verdict == RollbackVerdict::Done,
+                now,
+                err,
+            )?;
             return Ok(EXIT_FAILED);
         }
     }
@@ -492,6 +759,14 @@ fn run_spawn_inner(
     )? {
         Err(failure) => {
             writeln!(err, "{}", failure.message)?;
+            settle_assignment(
+                dir,
+                assignment.as_ref(),
+                &staged.argv.name,
+                staged.removed.get(),
+                now,
+                err,
+            )?;
             return Ok(EXIT_FAILED);
         }
         Ok(turned) => matches!(turned, BranchTurn::Folded(_full)),
@@ -501,6 +776,14 @@ fn run_spawn_inner(
         let verdict = rollback(dir, facts, &staged.proven(), &pane, &parsed.name, true, err)?;
         let tail = rollback_tail(&verdict, &pane, &parsed.name, &facts.session);
         writeln!(err, "Error: the core could not name its own binary {tail}")?;
+        settle_assignment(
+            dir,
+            assignment.as_ref(),
+            &staged.argv.name,
+            verdict == RollbackVerdict::Done,
+            now,
+            err,
+        )?;
         return Ok(EXIT_FAILED);
     };
     // The pane command is pasted into a SHELL, which is the one delivery in ae
@@ -661,6 +944,9 @@ struct StagedSeat {
     explicit: bool,
     /// The launch id this incarnation was born with, in the seat's own write.
     launch_id: String,
+    /// Set once a cleanup PROVED this seat's rows removed: a successful
+    /// [`release`] or a rollback that read [`RollbackVerdict::Done`].
+    removed: std::cell::Cell<bool>,
 }
 
 impl StagedSeat {
@@ -740,12 +1026,8 @@ fn pair_command(
     )
 }
 
-/// Step A: validate, record the seat and stamp the attempt — no pane yet.
-/// A refusal is the `Err` for the inner to print.
-#[allow(
-    clippy::too_many_lines,
-    reason = "step A owns the frozen order through the stamp"
-)]
+/// [`record_spawned_seat_opening`] for a seat that opens no assignment.
+#[cfg(test)]
 fn record_spawned_seat(
     dir: &Path,
     tail: &[String],
@@ -753,6 +1035,24 @@ fn record_spawned_seat(
     target: Option<&Path>,
     state_root: Option<&Path>,
     invoker_cwd: &Path,
+) -> Result<StagedSeat, String> {
+    record_spawned_seat_opening(dir, tail, now, (target, state_root, invoker_cwd), None)
+}
+
+/// Step A: validate, record the seat and stamp the attempt — no pane yet.
+/// A refusal is the `Err` for the inner to print.
+/// `assignment`, when given, is journaled inside the seat write (see
+/// [`crate::identity::add_seat_slot_opening`]) and records its slot there.
+#[allow(
+    clippy::too_many_lines,
+    reason = "step A owns the frozen order through the stamp"
+)]
+fn record_spawned_seat_opening(
+    dir: &Path,
+    tail: &[String],
+    now: Timestamp,
+    (target, state_root, invoker_cwd): (Option<&Path>, Option<&Path>, &Path),
+    mut assignment: Option<&mut Assignment>,
 ) -> Result<StagedSeat, String> {
     let parsed = parse(tail)?;
     // `--dir` rides the same typed target as the seam: one explicit-target
@@ -831,9 +1131,54 @@ fn record_spawned_seat(
         sid,
         launch_id: Some(&launch_id),
     };
-    let slot = match crate::identity::add_seat_slot_core(dir, &new_seat, spec) {
+    // The assignment's opening is journaled inside the seat write, before the
+    // roster row is published: nothing that reads the roster can see this seat
+    // without it.
+    let mut journal_opening = |slot: &str, locked: &str, journal: &crate::store::EventsHold| {
+        let Some(assignment) = assignment.as_deref_mut() else {
+            return Ok(());
+        };
+        // The asker must still hold its seat, as the same incarnation, in the
+        // meta this write holds: a retire (or a retire plus re-spawn under the
+        // same name) between the caller check and this lock would otherwise
+        // open a request from a seat that no longer exists.
+        let held = Meta::parse(locked);
+        let holds = held
+            .roster()
+            .iter()
+            .any(|entry| entry.slot == assignment.asker_slot)
+            && held.launch_id(&assignment.asker_slot) == assignment.asker_seat.as_deref();
+        if !holds {
+            return Err(format!(
+                "the spawning seat {} no longer holds its seat (retired or replaced since the spawn began); nothing was spawned.",
+                assignment.asker_slot
+            ));
+        }
+        let line = assignment_line(dir, assignment, &parsed.name, slot, &parsed.prompt, now);
+        journal.append_event(&line).map_err(|why| {
+            format!(
+                "the assignment {} could not be journaled ({why}); nothing was spawned.",
+                assignment.id
+            )
+        })?;
+        assignment.journaled = Some(slot.to_owned());
+        Ok(())
+    };
+    let slot = match crate::identity::add_seat_slot_opening(
+        dir,
+        &new_seat,
+        spec,
+        Some(&mut journal_opening),
+    ) {
         Ok(slot) => slot,
-        Err(why) => return Err(format!("Error: {why}")),
+        Err(refusal) => {
+            // A refused seat write published no row unless its publish landed
+            // unsynced: only then can a journaled opening still name a seat.
+            if let Some(assignment) = assignment.as_deref_mut() {
+                assignment.removed = !refusal.row_may_exist;
+            }
+            return Err(format!("Error: {}", refusal.why));
+        }
     };
     let seat = ProvenSeat {
         slot: slot.clone(),
@@ -849,7 +1194,10 @@ fn record_spawned_seat(
         )
         .is_err()
     {
-        let _ = crate::identity::remove_proven_slot(dir, &parsed.name, &seat, || {});
+        let removed = crate::identity::remove_proven_slot(dir, &parsed.name, &seat, || {}).is_ok();
+        if let Some(assignment) = assignment.as_deref_mut() {
+            assignment.removed = removed;
+        }
         return Err(format!(
             "Error: '{}' capture floor could not be recorded — nothing was spawned.",
             parsed.name
@@ -862,7 +1210,10 @@ fn record_spawned_seat(
     // CHECKED: an unrecorded attempt would make a later reboot proof read this
     // session as untouched since the boot, so nothing is spawned instead.
     if let Err(why) = crate::store::open(dir).stamp_launch_attempt(now.epoch()) {
-        let _ = crate::identity::remove_proven_slot(dir, &parsed.name, &seat, || {});
+        let removed = crate::identity::remove_proven_slot(dir, &parsed.name, &seat, || {}).is_ok();
+        if let Some(assignment) = assignment {
+            assignment.removed = removed;
+        }
         return Err(format!(
             "Error: '{}' launch attempt could not be recorded ({why}) — nothing was spawned.",
             parsed.name
@@ -877,6 +1228,7 @@ fn record_spawned_seat(
         command,
         explicit,
         launch_id,
+        removed: std::cell::Cell::new(false),
     })
 }
 
@@ -889,14 +1241,14 @@ fn retained_for_repair(name: &str) -> String {
 /// concurrent retire plus re-spawn landed under the name.
 fn release(dir: &Path, staged: &StagedSeat) -> Result<String, String> {
     let name = &staged.argv.name;
-    crate::identity::remove_proven_slot(dir, name, &staged.proven(), || {}).map_err(|refusal| {
-        match refusal {
+    crate::identity::remove_proven_slot(dir, name, &staged.proven(), || {})
+        .inspect(|_| staged.removed.set(true))
+        .map_err(|refusal| match refusal {
             RemovalRefusal::Refused(why) => why,
             RemovalRefusal::Moved { .. } | RemovalRefusal::Replaced { .. } => {
                 format!("a new seat holds '{name}' now and was left untouched")
             }
-        }
-    })
+        })
 }
 
 fn cleanup_outcome(released: &str, cleanup: &Result<String, String>) -> String {
@@ -1086,6 +1438,7 @@ fn store_brief_or_fallback(
                 true,
                 err,
             )?;
+            staged.removed.set(verdict == RollbackVerdict::Done);
             let tail = rollback_tail(&verdict, pane, &staged.argv.name, &staged.session.session);
             return Ok(Err(CtxFailure {
                 mode: RollbackMode::Full,
@@ -1144,6 +1497,7 @@ fn spawn_launch_turn_branch(
                     true,
                     err,
                 )?;
+                staged.removed.set(verdict == RollbackVerdict::Done);
                 if verdict != RollbackVerdict::Done {
                     let tail = rollback_tail(&verdict, pane, name, &staged.session.session);
                     failure.message.push(' ');
@@ -2126,14 +2480,83 @@ fn retire_replaced_failure(pane: &str, name: &str, slot: &str) -> String {
     }
 }
 
-/// What a completed retire ladder hands the record: the proven slot, the
-/// retired seat's roster identity, and the worktrees a `--keep-worktree`
-/// caller took over (empty when none).
+/// What a completed retire ladder hands its caller: the outcome of the local
+/// record, written inside the removal's hold.
 struct Retired {
+    /// The local append's outcome: the closures to copy into asker ledgers,
+    /// or why the retire record could not be journaled.
+    local: Result<Vec<ClosureCopy>, String>,
+}
+
+/// A `retire-request` closure owed to an asker ledger in another session:
+/// that session's name, its meta directory, the request, and the line.
+type ClosureCopy = (String, PathBuf, Request, String);
+
+/// The `retire` record's members, read from the seat before its removal.
+struct RetireRecord {
+    now: Timestamp,
+    actor: String,
+    agent: String,
     slot: String,
-    identity: Option<meta::RosterEntry>,
-    kept_worktree: String,
-    owed: Vec<OwedReply>,
+    reference: String,
+    summary: String,
+}
+
+impl RetireRecord {
+    fn new(
+        now: Timestamp,
+        actor: &str,
+        agent: &str,
+        slot: &str,
+        identity: Option<&meta::RosterEntry>,
+    ) -> Self {
+        let reference = identity
+            .and_then(|entry| entry.harness_session.as_deref())
+            .filter(|id| crate::archive::is_canonical_uuid(id))
+            .unwrap_or("")
+            .to_owned();
+        let summary = identity.map_or_else(String::new, |entry| {
+            let config_home = match &entry.config_home {
+                crate::meta::RecordedConfigHome::Invalid => "invalid".to_owned(),
+                value => value.record_value().unwrap_or_default(),
+            };
+            let config_home_base = match &entry.config_home_base {
+                crate::meta::RecordedConfigHomeBase::Invalid => "invalid".to_owned(),
+                value => value.record_value().unwrap_or_default(),
+            };
+            format!(
+                "tool={} profile={} config_home={} config_home_base={}",
+                entry.binary.as_deref().unwrap_or(""),
+                entry.profile.as_deref().unwrap_or(""),
+                config_home,
+                config_home_base,
+            )
+        });
+        Self {
+            now,
+            actor: actor.to_owned(),
+            agent: agent.to_owned(),
+            slot: slot.to_owned(),
+            reference,
+            summary,
+        }
+    }
+
+    fn fields(&self) -> EventFields<'_> {
+        EventFields::new(
+            self.now,
+            &self.actor,
+            RETIRE_ACTION,
+            &self.agent,
+            &self.reference,
+            "",
+            "",
+            &self.slot,
+            "",
+            &self.summary,
+            "",
+        )
+    }
 }
 
 struct RetireOptions {
@@ -2261,8 +2684,7 @@ fn retire_worktree_guard(
 fn retire_proven_seat(
     dir: &Path,
     facts: &Facts,
-    resolved: &str,
-    agent: &str,
+    (resolved, agent, caller): (&str, &str, &str),
     options: &RetireOptions,
     err: &mut impl Write,
 ) -> io::Result<Option<Retired>> {
@@ -2308,13 +2730,35 @@ fn retire_proven_seat(
     if !resolved.is_empty() && kill_retire_pane(facts, resolved, agent, err)? {
         return Ok(None);
     }
-    let drop = || drop_launch_artifacts(dir, &proven.slot);
-    match crate::identity::remove_proven_slot(dir, agent, &proven, drop) {
-        Ok(slot) => Ok(Some(Retired {
-            slot,
-            identity: retired_identity,
-            kept_worktree,
+    // The record is composed from what was read BEFORE the removal and
+    // appended INSIDE its hold, after the rows drop: a successor's seat write
+    // waits on that hold, so this retire record always precedes any opening
+    // addressed to the next occupant of the slot. The copies into other
+    // sessions' ledgers wait until the hold is released.
+    let record = RetireRecord::new(
+        options.now,
+        actor_of(caller),
+        agent,
+        &proven.slot,
+        retired_identity.as_ref(),
+    );
+    let mut local = None;
+    let drop = || {
+        drop_launch_artifacts(dir, &proven.slot);
+        let fields = record.fields();
+        let line = retire_line(&fields, &options.reason, &kept_worktree);
+        local = Some(record_local_retirement(
+            dir,
+            key,
             owed,
+            &fields,
+            &options.reason,
+            &line,
+        ));
+    };
+    match crate::identity::remove_proven_slot(dir, agent, &proven, drop) {
+        Ok(_) => Ok(Some(Retired {
+            local: local.unwrap_or_else(|| Err("the retire record was not written".to_owned())),
         })),
         Err(crate::identity::RemovalRefusal::Moved { now, proven }) => {
             writeln!(
@@ -2367,6 +2811,7 @@ fn retire_line(fields: &EventFields<'_>, reason: &str, kept_worktree: &str) -> S
 /// A drop follows a successful removal. Re-read under the journal lock so a
 /// concurrent reply or withdrawal keeps its own outcome. The ordinary retire
 /// goes in the same append, after the individual closures.
+#[cfg(test)]
 fn record_owed_retirement(
     dir: &Path,
     key: SessionKey<'_>,
@@ -2375,6 +2820,32 @@ fn record_owed_retirement(
     reason: &str,
     retire: &str,
 ) -> Result<(), String> {
+    copy_retirement_closures(record_local_retirement(
+        dir, key, owed, fields, reason, retire,
+    )?)
+}
+
+/// The local half of a retirement: the `retire-request` closures still owed
+/// and the `retire` record, in ONE decided append to this session's journal.
+/// A retire that owes nothing appends its record alone, and its failure is
+/// reported too. `Ok` holds the closures to copy into asker
+/// ledgers in other sessions ([`copy_retirement_closures`]).
+fn record_local_retirement(
+    dir: &Path,
+    key: SessionKey<'_>,
+    owed: Vec<OwedReply>,
+    fields: &EventFields<'_>,
+    reason: &str,
+    retire: &str,
+) -> Result<Vec<ClosureCopy>, String> {
+    if owed.is_empty() {
+        // Nothing to judge against the ledger: the record goes in alone, and a
+        // damaged journal does not stop it.
+        return store::open(dir)
+            .append_event(retire)
+            .map(|()| Vec::new())
+            .map_err(|why| format!("the local retire record could not be recorded ({why})"));
+    }
     let mut copies = Vec::new();
     let result = store::open(dir)
         .append_event_decided(|read| {
@@ -2415,7 +2886,12 @@ fn record_owed_retirement(
             "the local retire record and request closures could not be recorded ({why})"
         ));
     }
+    Ok(copies)
+}
 
+/// The mirror half of a retirement: each closure copied into its asker's
+/// ledger, judged again there under that ledger's lock.
+fn copy_retirement_closures(copies: Vec<ClosureCopy>) -> Result<(), String> {
     let mut failed = Vec::new();
     for (name, path, request, line) in copies {
         let id = meta::session_id_in(&path);
@@ -2542,12 +3018,8 @@ pub fn run_retire(
         )?;
         return Ok(EXIT_FAILED);
     }
-    let Some(Retired {
-        slot,
-        identity: retired_identity,
-        kept_worktree,
-        owed,
-    }) = retire_proven_seat(dir, &facts, &resolved, &agent, &options, err)?
+    let Some(Retired { local }) =
+        retire_proven_seat(dir, &facts, (&resolved, &agent, caller), &options, err)?
     else {
         return Ok(EXIT_FAILED);
     };
@@ -2555,55 +3027,19 @@ pub fn run_retire(
     // pane closed that window and the main window's layout was never touched.
     facts.regenerate_manifest(dir);
     writeln!(out, "Retired {agent} (pane {resolved})")?;
-    let reference = retired_identity
-        .as_ref()
-        .and_then(|entry| entry.harness_session.as_deref())
-        .filter(|id| crate::archive::is_canonical_uuid(id))
-        .unwrap_or("");
-    let summary = retired_identity.as_ref().map_or_else(String::new, |entry| {
-        let config_home = match &entry.config_home {
-            crate::meta::RecordedConfigHome::Invalid => "invalid".to_owned(),
-            value => value.record_value().unwrap_or_default(),
-        };
-        let config_home_base = match &entry.config_home_base {
-            crate::meta::RecordedConfigHomeBase::Invalid => "invalid".to_owned(),
-            value => value.record_value().unwrap_or_default(),
-        };
-        format!(
-            "tool={} profile={} config_home={} config_home_base={}",
-            entry.binary.as_deref().unwrap_or(""),
-            entry.profile.as_deref().unwrap_or(""),
-            config_home,
-            config_home_base,
-        )
-    });
-    let fields = EventFields::new(
-        now,
-        actor_of(caller),
-        RETIRE_ACTION,
-        &agent,
-        reference,
-        "",
-        "",
-        &slot,
-        "",
-        &summary,
-        "",
-    );
-    let retire = retire_line(&fields, &options.reason, &kept_worktree);
-    if owed.is_empty() {
-        let _ = store::open(dir).append_event(&retire);
-    } else {
-        let id = meta::session_id_in(dir);
-        let key = SessionKey::new(&facts.session, &id);
-        if let Err(why) = record_owed_retirement(dir, key, owed, &fields, &options.reason, &retire)
-        {
-            writeln!(
-                err,
-                "Error: '{agent}' was retired, but its request closures could not all be recorded:\n{why}"
-            )?;
+    let copies = match local {
+        Ok(copies) => copies,
+        Err(why) => {
+            writeln!(err, "Error: '{agent}' was retired, but {why}.")?;
             return Ok(EXIT_FAILED);
         }
+    };
+    if let Err(why) = copy_retirement_closures(copies) {
+        writeln!(
+            err,
+            "Error: '{agent}' was retired, but its request closures could not all be recorded:\n{why}"
+        )?;
+        return Ok(EXIT_FAILED);
     }
     Ok(0)
 }
@@ -3809,6 +4245,60 @@ mod tests {
         assert!(!rig.dir.join("brief-retry.spawned.0.rec").exists());
     }
 
+    // A spawner retired or replaced between its caller check and the seat
+    // write opens nothing: the locked roster no longer holds the incarnation
+    // the assignment snapshot names, so the write refuses before any row or
+    // opening. The same spawn from the live incarnation journals its opening.
+    #[test]
+    fn tmux_a_stale_asker_opens_no_assignment_and_takes_no_seat() {
+        let rig = TmuxRig::new("staleask", "ae-tmux-staleask", "grok");
+        let tail = ["scout", "--using", "fake", "go"]
+            .map(str::to_owned)
+            .to_vec();
+        let live = crate::meta::Meta::parse(&rig.meta())
+            .launch_id("main")
+            .map(str::to_owned);
+        let assignment = |seat: Option<String>| super::Assignment {
+            id: "ae-20260901T100000Z-0000000f".to_owned(),
+            asker: "lead".to_owned(),
+            asker_slot: "main".to_owned(),
+            asker_session: super::session_name(&rig.dir).to_owned(),
+            asker_seat: seat,
+            asker_launch: String::new(),
+            journaled: None,
+            removed: false,
+        };
+        let mut stale = assignment(Some("an-earlier-incarnation".to_owned()));
+        let refused = super::record_spawned_seat_opening(
+            &rig.dir,
+            &tail,
+            Timestamp::now(),
+            (None, None, &rig.scratch),
+            Some(&mut stale),
+        );
+        let Err(why) = refused else {
+            panic!("a stale asker must refuse: {}", rig.meta());
+        };
+        assert!(why.contains("no longer holds its seat"), "{why}");
+        assert_eq!(stale.journaled, None);
+        assert!(!rig.meta().contains("seat.spawned."), "{}", rig.meta());
+        let events = std::fs::read_to_string(rig.dir.join("events.jsonl")).unwrap_or_default();
+        assert!(!events.contains("\"action\":\"assign\""), "{events}");
+
+        let mut current = assignment(live);
+        let staged = super::record_spawned_seat_opening(
+            &rig.dir,
+            &tail,
+            Timestamp::now(),
+            (None, None, &rig.scratch),
+            Some(&mut current),
+        );
+        assert!(staged.is_ok(), "the live asker spawns: {}", rig.meta());
+        assert_eq!(current.journaled.as_deref(), Some("spawned.0"));
+        let events = std::fs::read_to_string(rig.dir.join("events.jsonl")).unwrap_or_default();
+        assert!(events.contains("\"action\":\"assign\""), "{events}");
+    }
+
     // E10-T1: inherited staging + malformed row + invalid session dir refuses
     // on the raw gate BEFORE lossy scalar/FS/remove/new_window; hostile bytes stay.
     #[test]
@@ -4156,6 +4646,7 @@ mod tests {
             command: crate::config::IdentityConfig::resolved_snapshot("grok"),
             explicit: false,
             launch_id: String::new(),
+            removed: std::cell::Cell::new(false),
         };
         let held = crate::meta::SeatTarget {
             canonical: std::fs::canonicalize(&dir).expect("canon"),

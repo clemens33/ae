@@ -264,7 +264,9 @@ impl<'a> Journal<'a> {
                 continue;
             };
             match event.action.as_str() {
-                "ask" | "review" => threads.entry(id).or_default().openings.push(at),
+                action if crate::events::opens_request(action) => {
+                    threads.entry(id).or_default().openings.push(at);
+                }
                 reply::ACTION | CANCEL | ACCEPT | RETIRE_REQUEST => {
                     threads.entry(id).or_default().rest.push(at);
                 }

@@ -312,7 +312,7 @@ impl Request {
     pub(crate) fn lifetime_in(&self, container: &[u8], session: SessionKey<'_>) -> Lifetime {
         let events = ledger_events(container);
         let Some(at) = events.iter().rposition(|event| {
-            matches!(event.action.as_str(), "ask" | "review")
+            crate::events::opens_request(&event.action)
                 && event.reference.as_deref().map(str::as_bytes) == Some(self.id.as_slice())
         }) else {
             return Lifetime::Unproven;
@@ -658,7 +658,7 @@ fn latest_endings<'a>(
 ) -> HashMap<&'a [u8], &'a Event> {
     let latest = ledger
         .iter()
-        .filter(|event| matches!(event.action.as_str(), "ask" | "review"))
+        .filter(|event| crate::events::opens_request(&event.action))
         .filter_map(|event| Some((event.reference.as_deref()?, event)))
         .collect::<HashMap<_, _>>();
     ledger::request_closures(ledger, session)
@@ -708,7 +708,7 @@ pub(crate) fn states_in(container: &[u8], session: SessionKey<'_>) -> Vec<Reques
             continue;
         }
         match extract(line, "action").as_slice() {
-            action @ (b"ask" | b"review") => {
+            action if crate::events::opens_request_bytes(action) => {
                 // First seen in a newest-first scan is the NEWEST opening.
                 if opened.contains_key(&reference) {
                     continue;
@@ -814,7 +814,7 @@ pub fn bound_opening(
     for (side, bytes) in ledgers.into_iter().enumerate() {
         let mut opens = read_lines(bytes).into_iter().filter(|line| {
             extract(line, "ref") == id.as_bytes()
-                && matches!(extract(line, "action").as_slice(), b"ask" | b"review")
+                && crate::events::opens_request_bytes(&extract(line, "action"))
         });
         let line = opens.next().ok_or("missing opening")?;
         if opens.next().is_some() {
