@@ -294,3 +294,42 @@ fn a_session_entry_that_is_a_file_or_a_link_is_no_directory() {
         );
     }
 }
+
+#[test]
+fn each_outcome_is_counted_in_its_own_column() {
+    let known = || Flag::Value("x".to_owned());
+    let with = |outcome: Outcome| {
+        let (label, mut task) = task(vec![segment(Some("p"), known(), known())], false);
+        task.outcome = outcome;
+        (label, task)
+    };
+    let mut skewed = with(Outcome::Done);
+    skewed.1.terminal = Some(Timestamp::from_epoch(90));
+    let report = Report {
+        tasks: vec![
+            with(Outcome::Done),
+            with(Outcome::Done),
+            with(Outcome::Cancelled),
+            with(Outcome::Cancelled),
+            with(Outcome::Cancelled),
+            with(Outcome::Unfinished),
+            skewed,
+        ],
+        ..Report::default()
+    };
+    assert_eq!(aggregate(&report.tasks).1.clock_skewed, 1);
+    let json = render_json(&report);
+    assert!(
+        json.contains(r#""tasks":7,"done":3,"cancelled":3,"unfinished":1,"open":0"#),
+        "{json}"
+    );
+    let text = render_text(&report);
+    let row: Vec<&str> = text
+        .lines()
+        .nth(1)
+        .unwrap_or_default()
+        .split_whitespace()
+        .take(6)
+        .collect();
+    assert_eq!(row, ["p", "7", "3", "3", "1", "0"], "{text}");
+}
