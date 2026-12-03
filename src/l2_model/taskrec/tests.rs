@@ -494,3 +494,35 @@ fn the_trim_spends_its_room_once() {
         [false, true, false, true]
     );
 }
+
+#[test]
+fn a_seat_launch_of_an_unknown_version_moves_the_seat_but_proves_no_facts() {
+    for version in [
+        r#""seat_v":2,"#,
+        "",
+        r#""seat_v":"1","#,
+        r#""seat_v":1,"seat_v":1,"#,
+    ] {
+        let moved = fact(A, B, "second").replace(r#""seat_v":1,"#, version);
+        let lines = [
+            assign(ID, "spawned.0", Some(A)),
+            birth("spawned.0", A, "first"),
+            moved,
+            start(B, 8),
+        ];
+        let reads = read(&lines, Source::Registered);
+        assert!(!reads[0].task.incomplete, "{version}");
+        let segment = &reads[0].task.segments[1];
+        assert_eq!(segment.launch.as_deref(), Some(B), "{version}");
+        assert_eq!(
+            (
+                &segment.profile,
+                &segment.tool,
+                &segment.model,
+                &segment.effort
+            ),
+            (&None, &None, &Flag::Unknown, &Flag::Unknown),
+            "{version}"
+        );
+    }
+}
