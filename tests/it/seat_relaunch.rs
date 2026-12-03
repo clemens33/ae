@@ -573,14 +573,10 @@ impl Rig {
 
     /// The journal up to and including its last newline. A daemon may be
     /// appending while a test polls, and an unlocked read can end inside that
-    /// append: the line without its newline is not whole yet, so a parsing
-    /// reader skips it and sees it on its next read.
+    /// append, even inside one character: the line without its newline is not
+    /// whole yet, so a parsing reader skips it and sees it on its next read.
     pub fn complete_events(&self) -> String {
-        let text = self.events();
-        text.rfind('\n')
-            .and_then(|at| text.get(..=at))
-            .unwrap_or_default()
-            .to_owned()
+        whole_lines(std::fs::read(self.dir.join("events.jsonl")).unwrap_or_default())
     }
 
     pub fn received(&self) -> String {
@@ -1192,4 +1188,29 @@ fn a_launch_turn_that_never_lands_fails_the_relaunch_and_names_the_preserved_tex
         rig.tool_pid(&pane, "codex").is_some(),
         "the tool DID come up — it is the turn that failed, and nothing is rolled back"
     );
+}
+
+/// The whole lines of `bytes`: everything through the last newline, decoded
+/// strictly. Whole lines that are not UTF-8 are a broken journal, never a
+/// line still being written.
+fn whole_lines(mut bytes: Vec<u8>) -> String {
+    let whole = bytes
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |at| at + 1);
+    bytes.truncate(whole);
+    String::from_utf8(bytes).expect("the whole lines of a journal are UTF-8")
+}
+
+#[test]
+fn a_read_that_ends_inside_a_line_keeps_only_the_whole_lines_before_it() {
+    let whole = "{\"summary\":\"a \u{2014} b\"}\n";
+    let em_dash = "\u{2014}".as_bytes();
+    let mut torn = whole.as_bytes().to_vec();
+    torn.extend_from_slice(b"{\"summary\":\"c ");
+    torn.extend_from_slice(em_dash.get(..2).unwrap_or_default());
+    assert_eq!(whole_lines(torn), whole);
+    assert_eq!(whole_lines(whole.as_bytes().to_vec()), whole);
+    assert_eq!(whole_lines(b"{\"no newline\":".to_vec()), "");
+    assert_eq!(whole_lines(Vec::new()), "");
 }
