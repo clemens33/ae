@@ -108,7 +108,7 @@ fn isolate(rig: &Rig, pane: &str) {
 }
 
 fn records(rig: &Rig) -> Vec<Event> {
-    rig.events()
+    rig.complete_events()
         .lines()
         .map(|line| Event::parse_line(line).expect("valid journal record"))
         .collect()

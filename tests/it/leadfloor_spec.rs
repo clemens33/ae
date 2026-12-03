@@ -186,7 +186,7 @@ fn run_leg(seat: &Seat) -> std::process::Output {
 
 fn records(seat: &Seat, action: &str) -> Vec<Event> {
     seat.rig
-        .events()
+        .complete_events()
         .lines()
         .map(|line| Event::parse_line(line).expect("valid journal"))
         .filter(|event| {

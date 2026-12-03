@@ -496,7 +496,7 @@ fn quota(seat: &Seat, weekly: f64, short: f64) {
 }
 
 fn records(rig: &Rig, action: &str) -> Vec<Event> {
-    rig.events()
+    rig.complete_events()
         .lines()
         .map(|line| Event::parse_line(line).expect("valid audit journal"))
         .filter(|event| event.action == action)

@@ -268,7 +268,7 @@ fn core(f: &Fixture) -> super::cli::Runner {
 
 fn events(f: &Fixture, action: &str) -> Vec<Event> {
     f.rig
-        .events()
+        .complete_events()
         .lines()
         .map(|line| Event::parse_line(line).expect("journal grammar"))
         .filter(|e| {

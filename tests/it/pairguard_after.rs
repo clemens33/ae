@@ -131,7 +131,7 @@ fn episode(rig: &Rig) -> Timestamp {
 }
 
 fn of(rig: &Rig, action: &str) -> Vec<Event> {
-    rig.events()
+    rig.complete_events()
         .lines()
         .map(|line| Event::parse_line(line).expect("valid event"))
         .filter(|event| event.action == action)

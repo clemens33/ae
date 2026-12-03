@@ -510,7 +510,7 @@ impl Seat {
 
     fn records(&self, action: &str) -> Vec<ae::events::Event> {
         self.rig
-            .events()
+            .complete_events()
             .lines()
             .map(|line| ae::events::Event::parse_line(line).expect("journal record"))
             .filter(|event| event.action == action)

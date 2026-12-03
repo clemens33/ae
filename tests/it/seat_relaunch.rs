@@ -571,6 +571,18 @@ impl Rig {
         std::fs::read_to_string(self.dir.join("events.jsonl")).unwrap_or_default()
     }
 
+    /// The journal up to and including its last newline. A daemon may be
+    /// appending while a test polls, and an unlocked read can end inside that
+    /// append: the line without its newline is not whole yet, so a parsing
+    /// reader skips it and sees it on its next read.
+    pub fn complete_events(&self) -> String {
+        let text = self.events();
+        text.rfind('\n')
+            .and_then(|at| text.get(..=at))
+            .unwrap_or_default()
+            .to_owned()
+    }
+
     pub fn received(&self) -> String {
         std::fs::read_to_string(self.scratch.join("received")).unwrap_or_default()
     }

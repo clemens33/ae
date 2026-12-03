@@ -212,7 +212,7 @@ fn fixture(tag: &str, knobs: &str) -> (Rig, String, i64) {
 }
 
 fn records(rig: &Rig) -> Vec<Event> {
-    rig.events()
+    rig.complete_events()
         .lines()
         .map(|line| Event::parse_line(line).expect("valid fixture/product journal"))
         .collect()
