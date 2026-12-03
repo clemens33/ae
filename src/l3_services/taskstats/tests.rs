@@ -1,0 +1,171 @@
+use super::{Args, Report, Row, aggregate, parse_args, render_json, render_text, span};
+use crate::taskrec::{Flag, Outcome, Segment, Task};
+use crate::time::Timestamp;
+
+fn words(text: &[&str]) -> Vec<String> {
+    text.iter().map(|word| (*word).to_owned()).collect()
+}
+
+fn segment(profile: Option<&str>, model: Flag, effort: Flag) -> Segment {
+    Segment {
+        launch: None,
+        profile: profile.map(ToOwned::to_owned),
+        tool: None,
+        model,
+        effort,
+    }
+}
+
+fn task(segments: Vec<Segment>, incomplete: bool) -> (String, Task) {
+    (
+        "fx".to_owned(),
+        Task {
+            id: "ae-1".to_owned(),
+            spawner: "lead".to_owned(),
+            producer: "w".to_owned(),
+            slot: "spawned.0".to_owned(),
+            opened: Timestamp::from_epoch(100),
+            terminal: Some(Timestamp::from_epoch(110)),
+            outcome: Outcome::Done,
+            reason: None,
+            ended: None,
+            segments,
+            incomplete,
+        },
+    )
+}
+
+#[test]
+fn the_grammar_is_tasks_with_an_optional_json_flag() {
+    assert_eq!(parse_args(&words(&["tasks"])), Ok(Args { json: false }));
+    assert_eq!(
+        parse_args(&words(&["tasks", "--json"])),
+        Ok(Args { json: true })
+    );
+    assert_eq!(parse_args(&[]), Err(None));
+    assert_eq!(
+        parse_args(&words(&["seats"])),
+        Err(Some("seats".to_owned()))
+    );
+    assert_eq!(
+        parse_args(&words(&["tasks", "--csv"])),
+        Err(Some("--csv".to_owned()))
+    );
+}
+
+#[test]
+fn the_median_is_arithmetic_and_floored() {
+    let row = |durations: &[i64]| Row {
+        durations: durations.to_vec(),
+        ..Row::default()
+    };
+    assert_eq!(row(&[]).median(), None);
+    assert_eq!(row(&[7]).median(), Some(7));
+    assert_eq!(row(&[2, 100]).median(), Some(51));
+    assert_eq!(row(&[2, 51]).median(), Some(26));
+    assert_eq!(row(&[1, 2, 9]).median(), Some(2));
+}
+
+#[test]
+fn spans_read_in_whole_units() {
+    assert_eq!(span(0), "0s");
+    assert_eq!(span(59), "59s");
+    assert_eq!(span(65), "1m05s");
+    assert_eq!(span(3600 + 7 * 60 + 30), "1h07m");
+}
+
+#[test]
+fn coverage_counts_a_task_when_any_segment_lacks_a_value() {
+    let known = || Flag::Value("x".to_owned());
+    let tasks = [
+        task(vec![segment(Some("p"), known(), known())], false),
+        task(
+            vec![
+                segment(Some("p"), known(), known()),
+                segment(Some("q"), Flag::Absent, known()),
+            ],
+            false,
+        ),
+        task(vec![segment(Some("p"), known(), known())], true),
+        task(vec![segment(None, Flag::Unknown, Flag::Unknown)], false),
+        task(vec![segment(Some("unknown"), known(), known())], false),
+    ];
+    let (rows, coverage) = aggregate(&tasks);
+    assert_eq!(coverage.tasks, 5);
+    assert_eq!(coverage.model_unknown, 3);
+    assert_eq!(coverage.effort_unknown, 2);
+    assert_eq!(coverage.incomplete, 1);
+    assert_eq!(coverage.without_profile, 1);
+    assert_eq!(coverage.reseated, 1);
+    let row = |name: Option<&str>| rows.get(&name.map(ToOwned::to_owned)).map(|row| row.tasks);
+    assert_eq!(row(Some("p")), Some(3));
+    // A profile named `unknown` is a profile, never the row of no profile.
+    assert_eq!(row(Some("unknown")), Some(1));
+    assert_eq!(row(None), Some(1));
+    let report = Report {
+        tasks: tasks.to_vec(),
+        ..Report::default()
+    };
+    let text = render_text(&report);
+    let cells: Vec<&str> = text
+        .lines()
+        .skip(1)
+        .take(3)
+        .map(|line| line.split("  ").next().unwrap_or_default())
+        .collect();
+    assert_eq!(cells, ["p", "unknown", "(no profile)"], "{text}");
+    let json = render_json(&report);
+    assert!(json.contains(r#"{"profile":null,"tasks":1,"#), "{json}");
+    assert!(
+        json.contains(r#"{"profile":"unknown","tasks":1,"#),
+        "{json}"
+    );
+}
+
+fn assignment(id: &str) -> Vec<u8> {
+    format!(
+        "{{\"ts\":\"2026-12-03T10:00:00Z\",\"actor\":\"lead\",\"action\":\"assign\",\"target\":\"w\",\"target_slot\":\"spawned.0\",\"ref\":\"{id}\"}}\n"
+    )
+    .into_bytes()
+}
+
+#[test]
+fn a_registered_session_wins_over_its_archive_whatever_case_its_meta_spells_the_id() {
+    let fx = crate::stats_store::s5_fixture::Fixture::new();
+    let journal = assignment("ae-20261203T100000Z-0000000a");
+    fx.archive(crate::stats_store::s5_fixture::S, &journal);
+    let ended = super::read(&fx.0);
+    assert_eq!((ended.registered, ended.archived), (0, 1));
+    assert_eq!(ended.tasks.len(), 1);
+
+    let upper = crate::stats_store::s5_fixture::S.to_ascii_uppercase();
+    fx.live("again", &upper, &journal);
+    let report = super::read(&fx.0);
+    assert_eq!(
+        (report.registered, report.archived),
+        (1, 0),
+        "the archive is not ended while its incarnation is registered: {report:?}"
+    );
+    assert_eq!(report.tasks.len(), 1, "{report:?}");
+    assert_eq!(report.tasks[0].1.outcome, Outcome::Open);
+    assert!(report.unreadable.is_empty(), "{report:?}");
+}
+
+#[test]
+fn a_registration_without_a_valid_id_is_unreadable_and_proves_no_archive_ended() {
+    let fx = crate::stats_store::s5_fixture::Fixture::new();
+    let journal = assignment("ae-20261203T100000Z-0000000a");
+    fx.archive(crate::stats_store::s5_fixture::S, &journal);
+    fx.live("broken", "not-a-uuid", &journal);
+    let report = super::read(&fx.0);
+    assert_eq!((report.registered, report.archived), (0, 0));
+    assert!(report.tasks.is_empty());
+    assert_eq!(report.unreadable.len(), 2, "{report:?}");
+    assert!(report.unreadable[0].starts_with("broken ("), "{report:?}");
+    assert!(
+        report.unreadable[1].contains("registration census incomplete"),
+        "{report:?}"
+    );
+    let text = super::render_text(&report);
+    assert!(text.contains("2 unreadable (broken ("), "{text}");
+}

@@ -76,11 +76,12 @@ const FACT_KINDS: [&str; 4] = [
 /// The longest cell a member may carry, in bytes.
 const CELL_MAX_BYTES: usize = 256;
 
-/// Whether `action` is one of the family's two actions: the records the trim
-/// keeps, and that no activity or quiet fold reads as news.
+/// Whether `action` is one of the durable seat facts: the family's two actions
+/// and a reseat's [`crate::taskrec::SEAT_LAUNCH`]. The trim keeps them, and no
+/// activity or quiet fold reads them as news.
 #[must_use]
 pub fn is_family(action: &str) -> bool {
-    matches!(action, BIRTH | FACT)
+    matches!(action, BIRTH | FACT) || action == crate::taskrec::SEAT_LAUNCH
 }
 
 /// Whether a raw journal line is one the resume trim must keep. Decided on the
@@ -193,12 +194,15 @@ fn is_cell(text: &str) -> bool {
 pub struct Raw(Vec<(&'static str, Member)>);
 
 impl Raw {
-    /// What `action` carries, or `None` for any other record and for a `spawn`
-    /// with no link. Never an error.
+    /// What `action` carries, or `None` for any other record, and for a `spawn`,
+    /// `assign` or `seat-launch` that carries none of its members. Never an
+    /// error.
     pub(crate) fn of(action: &str, fields: &[(String, Value)]) -> Option<Self> {
         let known: &[&'static str] = match action {
             BIRTH | FACT => &MEMBERS,
             SPAWN => &[ID],
+            crate::taskrec::SEAT_LAUNCH => &crate::taskrec::SEAT_MEMBERS,
+            crate::events::ASSIGN => &[crate::taskrec::ASSIGN_LAUNCH],
             _ => return None,
         };
         let members: Vec<_> = fields
@@ -208,7 +212,7 @@ impl Raw {
                 Some((*name, Member::of(value)))
             })
             .collect();
-        (action != SPAWN || !members.is_empty()).then_some(Self(members))
+        (matches!(action, BIRTH | FACT) || !members.is_empty()).then_some(Self(members))
     }
 
     /// The one value of `key`: `Ok(None)` absent, `Err` repeated.
@@ -220,8 +224,16 @@ impl Raw {
         }
     }
 
+    /// The one integer of `key`: `None` when absent, repeated or no integer.
+    pub(crate) fn int(&self, key: &str) -> Option<i64> {
+        match self.sole(key) {
+            Ok(Some(Member::Int(number))) => Some(*number),
+            _ => None,
+        }
+    }
+
     /// The one text of `key`: `Ok(None)` absent, `Err` repeated or no cell.
-    fn text(&self, key: &str) -> Result<Option<String>, ()> {
+    pub(crate) fn text(&self, key: &str) -> Result<Option<String>, ()> {
         match self.sole(key)? {
             None => Ok(None),
             Some(Member::Text(text)) => Ok(Some(text.clone())),

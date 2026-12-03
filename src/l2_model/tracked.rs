@@ -2370,8 +2370,12 @@ pub fn event_line(fields: &EventFields<'_>) -> String {
 /// A request opening written by a verb other than the ask helpers: the
 /// common shape plus the asker's launch id, as an event-only opening carries.
 #[must_use]
-pub(crate) fn opening_line(fields: &EventFields<'_>, actor_launch: &str) -> String {
-    render_event_line(fields, false, None, Some((actor_launch, "")), &[])
+pub(crate) fn opening_line(
+    fields: &EventFields<'_>,
+    actor_launch: &str,
+    extra: &[(&'static str, &str)],
+) -> String {
+    render_event_line(fields, false, None, Some((actor_launch, "")), extra)
 }
 
 /// The ONE `chat` record: a line the Telegram bridge forwards, written by

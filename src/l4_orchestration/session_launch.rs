@@ -40,9 +40,6 @@ mod effort_trim_damage_spec;
 #[cfg(test)]
 #[path = "session_launch/effort_trim_spec.rs"]
 mod effort_trim_spec;
-#[cfg(test)]
-#[path = "session_launch/taskrec_trim_spec.rs"]
-mod taskrec_trim_spec;
 pub(crate) mod name;
 mod overrides;
 mod plan;
@@ -57,6 +54,12 @@ mod stamp;
 mod start_spec;
 #[cfg(test)]
 mod start_wiring_spec;
+#[cfg(test)]
+#[path = "session_launch/taskrec_trim_spec.rs"]
+mod taskrec_trim_spec;
+#[cfg(test)]
+#[path = "session_launch/taskrec_trim_tests.rs"]
+mod taskrec_trim_tests;
 #[cfg(test)]
 #[allow(
     clippy::cloned_ref_to_slice_refs,
@@ -3235,7 +3238,23 @@ fn trim_journal(dir: &Path) -> Option<String> {
             for (keep, mark) in held.iter_mut().zip(&state.marks) {
                 *keep = *keep || *mark;
             }
-            said = state.notice(EVENTS_HOLD_MAX);
+            let notice = state.notice(EVENTS_HOLD_MAX);
+            // Task history only spends what the operational hold left: the
+            // requests that survive are exactly the ones above.
+            let budget = EVENTS_HOLD_MAX.saturating_sub(state.kept);
+            let tasks = crate::taskrec::hold(dropped, window, &held, session, budget);
+            let history = tasks.iter().filter(|mark| **mark).count();
+            for (keep, mark) in held.iter_mut().zip(&tasks) {
+                *keep = *keep || *mark;
+            }
+            let note = format!("{history} record(s) of task history");
+            said = match (notice, history) {
+                (notice, 0) => notice,
+                (None, _) => Some(format!(
+                    "ae: resume kept {note} that the trim would have cut"
+                )),
+                (Some(earlier), _) => Some(format!("{earlier}; it also kept {note}")),
+            };
             held
         },
     );

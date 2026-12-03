@@ -105,9 +105,10 @@ pub struct Event {
     /// ungrammatical one, or one on any other record, reads as `None` and
     /// never costs the record.
     pub wait_on: Option<String>,
-    /// The worker birth family's members, repeats included. LENIENT like
-    /// `wait_on`, so outside [`KNOWN_KEYS`]: no value costs the record, and
-    /// [`crate::birth::decode`] is its one reader.
+    /// The worker birth family's members, and the task record members of an
+    /// `assign` or `seat-launch`, repeats included. LENIENT like `wait_on`, so
+    /// outside [`KNOWN_KEYS`]: no value costs the record, and
+    /// [`crate::birth::decode`] and [`crate::taskrec`] are its readers.
     pub birth: Option<crate::birth::Raw>,
     /// The ingress label an `ae web` opening carries, exactly
     /// [`crate::tracked::WEB_ORIGIN`]. LENIENT like `wait_on`, so outside

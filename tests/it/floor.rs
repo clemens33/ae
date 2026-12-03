@@ -446,9 +446,11 @@ fn no_tmux_format_literal_in_src_carries_a_control_character() {
             "src/l4_orchestration/session_launch/tests.rs",
             "src/l2_model/meta/tests.rs",
             "src/l2_model/store/private/tests.rs",
+            "src/l2_model/taskrec/tests.rs",
             "src/l2_model/tmux/tests.rs",
             "src/l4_orchestration/watchdog_daemon/tests.rs",
             "src/l3_services/session/trimhold/tests.rs",
+            "src/l3_services/taskstats/tests.rs",
             "src/l5_ui/web/sessions/tests.rs"
         ]),
         "the extracted test modules the scan leaves out changed: review the new one"

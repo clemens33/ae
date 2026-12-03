@@ -168,11 +168,11 @@ A file may name its own layer and the layers below it. A `crate::` path that nam
   `tool`, `harness_state`, `launch_cmd`, `theme`, `store`, `events`, `effort_journal`, `state`,
   `requests`, `inventory`, `tracked`, `desk`, `roster`, `pairs`, `admission`, `profile`, `profile_notes`, `catalog`, `tmux`, `session_tmux`,
   `archive`, `digest`, `filters`, `memo`, `goal`, `wait_on`, `birth`, `model_drift`, `liveness`,
-  `conversation`, `topic`, `watchdog`, `vendorblock`, `toolversion`, `successors`.
+  `conversation`, `topic`, `watchdog`, `vendorblock`, `toolversion`, `successors`, `taskrec`.
 - **3 services** — one capability each over that state: delivery and the helper verbs, the board,
   usage and Statistics reads, Telegram, launch builders, install and upgrade. Modules: `deliver`,
   `send`, `reply`, `relay`, `brief`, `brief_retry`, `board`, `deskcheck`, `deskcmd`, `desklive`, `deskstore`, `desktick`, `dictate`, `quota`, `advice`, `evidence`, `usage`, `watchdog_state`,
-  `go_usage`, `muse_usage`, `stats`, `stats_store`, `tool_stats`, `telegram`, `render`, `listing`, `fleet_read`, `fleetfeed`,
+  `go_usage`, `muse_usage`, `stats`, `stats_store`, `taskstats`, `tool_stats`, `telegram`, `render`, `listing`, `fleet_read`, `fleetfeed`,
   `session`, `launch`, `run`, `install`, `upgrade`, `autoupgrade`, `init`, `compact`, `carry`,
   `opencode_variant`.
 - **4 seat and session orchestration** — operations on a live session or seat: launch, spawn,

@@ -35,6 +35,7 @@ pub mod stats;
 #[cfg(test)]
 pub(crate) mod stats_fixture;
 pub mod stats_store;
+pub mod taskstats;
 pub mod telegram;
 pub mod tool_stats;
 #[cfg(test)]

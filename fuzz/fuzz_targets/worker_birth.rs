@@ -17,7 +17,8 @@ fuzz_target!(|data: &[u8]| {
     let family = is_family(&event.action);
     assert_eq!(durable, family);
     match decode(&event) {
-        None => assert!(!family),
+        // A reseat's seat-launch fact is durable without being a birth record.
+        None => assert!(!family || event.action == ae::taskrec::SEAT_LAUNCH),
         Some(Ok(Record::Birth(birth))) => assert!(!birth.birth.is_empty()),
         Some(Ok(Record::Fact(fact))) => assert!(!fact.kind.is_empty() && !fact.birth.is_empty()),
         Some(Ok(Record::SpawnLink { birth })) => {

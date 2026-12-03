@@ -716,6 +716,7 @@ fn resolve_profile(dir: &Path, bytes: &[u8], profile: &str, agent: &str) -> Resu
     // NO tool-class judgement here, deliberately: a seat may be moved to
     // exactly the profiles a LAUNCH accepts, and the launch asks the adapter
     // rows for its behaviour rather than refusing a binary it does not know.
+    let configured = crate::birth::configured(&command, parsed.tool(), profile);
     Ok(Moving {
         account: account_of(&command, parsed.tool(), home.as_deref()),
         tool: parsed.tool(),
@@ -723,6 +724,7 @@ fn resolve_profile(dir: &Path, bytes: &[u8], profile: &str, agent: &str) -> Resu
         binary: parsed.binary,
         command: command.as_str().to_owned(),
         pair: None,
+        configured,
     })
 }
 
@@ -752,6 +754,7 @@ fn resolve_pair(bytes: &[u8], profile: &str, label: &str, agent: &str) -> Result
              '{profile}', so the move cannot record it. Nothing was reseated."
         ));
     };
+    let configured = crate::birth::configured(&command, parsed.tool(), profile);
     Ok(Moving {
         account: Some(account),
         tool: parsed.tool(),
@@ -759,6 +762,7 @@ fn resolve_pair(bytes: &[u8], profile: &str, label: &str, agent: &str) -> Result
         binary: parsed.binary,
         command: command.as_str().to_owned(),
         pair: Some(label.to_owned()),
+        configured,
     })
 }
 
@@ -775,6 +779,9 @@ struct Moving {
     /// The approved `[clients]` label of a `profile@client` move, whose
     /// account [`resolve_pair`] proved is `account`; `None` is a bare move.
     pair: Option<String>,
+    /// The configured facts of that command, read as a spawn reads them for
+    /// its birth certificate: the analytic seat-launch record of the move.
+    configured: crate::birth::Configured,
 }
 
 /// The account a profile selects, resolved once and kept whole: the path a
@@ -3266,6 +3273,12 @@ fn publish_move(
         crate::launch::PENDING.to_owned()
     };
     let orchestrator_continuation = staged.is_some() && target.slot == crate::watchdog::MAIN_SLOT;
+    // An orchestrator's successor launch was minted and guarded before the
+    // stop ([`stage_guard`]), so the row that names it is never exposed
+    // without its strict resume record.
+    let launch_id = crate::session_launch::launch_token(moving.tool, staged.map(ToOwned::to_owned));
+    let replaced = recorded_launch(&seat.dir, &target.slot);
+    record_seat_launch(ask, seat, (&launch_id, &replaced), &moving.configured, err);
     let moved = crate::meta::publish_seat_move_from(
         &seat.dir,
         &target.slot,
@@ -3273,13 +3286,7 @@ fn publish_move(
         &crate::meta::SeatMove {
             profile: &ask.parsed.profile,
             binary: &moving.binary,
-            // An orchestrator's successor launch was minted and guarded before
-            // the stop ([`stage_guard`]), so the row that names it is never
-            // exposed without its strict resume record.
-            launch_id: &crate::session_launch::launch_token(
-                moving.tool,
-                staged.map(ToOwned::to_owned),
-            ),
+            launch_id: &launch_id,
             conversation: seat_conversation(
                 carried,
                 moving.account.as_ref(),
@@ -3329,9 +3336,9 @@ fn publish_move(
 /// The seat a move starts, read under the command its admission resolved, for
 /// every move: a pair's command is the global definition its gate judged,
 /// never a project overlay's redefinition, and a guarded orchestrator move's
-/// is the model its gate judged. So the start runs exactly the command the move
-/// admitted, and a config edit made during the move's own stop applies at the
-/// next launch. A later `relaunch` reads the config again.
+/// is the model its gate judged. So the start runs exactly what the move's
+/// seat-launch record names, and a config edit made during the move's own
+/// stop applies at the next launch. A later `relaunch` reads the config again.
 fn start_seat(dir: &Path, slot: &str, moving: &Moving) -> Result<crate::run::Seat, String> {
     crate::run::read_seat(dir, slot, Some(&moving.command))
 }
@@ -3712,6 +3719,54 @@ fn summary(
     format!("{outcome} [from {} to {to}{about}]", named(from))
 }
 
+/// The launch id the seat's meta records for `slot` now; empty when none.
+fn recorded_launch(dir: &Path, slot: &str) -> String {
+    let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
+    crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes))
+        .launch_id(slot)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// Journal the [`crate::taskrec::SEAT_LAUNCH`] fact of `launch`, which replaces
+/// `replaced`: before the move publishes `launch`, so no start of it, by this
+/// move or any other path, can precede its fact. A failed append is said in
+/// one warning line, itself unchecked: the fact never stops the move, and the
+/// task view reads the start as unmatched.
+fn record_seat_launch(
+    ask: &Ask<'_>,
+    seat: &Admitted<'_>,
+    (launch, replaced): (&str, &str),
+    configured: &crate::birth::Configured,
+    err: &mut impl Write,
+) {
+    let (dir, target) = (&seat.dir, &seat.target);
+    let session_id = crate::meta::session_id_in(dir);
+    let line = crate::taskrec::seat_launch_line(
+        ask.now,
+        if seat.caller.display.is_empty() {
+            "human"
+        } else {
+            &seat.caller.display
+        },
+        &crate::taskrec::Seat {
+            name: &target.agent,
+            slot: &target.slot,
+            session: &ask.parsed.session,
+            session_id: &session_id,
+        },
+        (launch, replaced),
+        configured,
+    );
+    if let Err(why) = crate::store::open(dir).append_event(&line) {
+        let _ = writeln!(
+            err,
+            "ae: warning: the seat-launch record of '{}' could not be journaled ({why}); the move goes on",
+            target.agent
+        );
+    }
+}
+
 fn record(dir: &Path, at: &Record<'_>, target: &Target, outcome: &str, mentions: Mentions) {
     let summary = summary(outcome, at.from, at.to, at.prior, &at.carry, mentions);
     let _ = crate::store::open(dir).append_event(&tracked::event_line(&EventFields {
@@ -3793,6 +3848,11 @@ mod tests {
         );
         let started = super::start_seat(&dir, "main", &moving).expect("the move's start");
         assert_eq!(started.command.as_str(), "claude --model admitted");
+        assert_eq!(
+            crate::birth::configured(&started.command, started.tool, "mover"),
+            moving.configured,
+            "the start runs what the seat-launch record names"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

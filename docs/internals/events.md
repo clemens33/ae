@@ -179,7 +179,7 @@ additive keys as unknown data.
 | `relay-result` | `relay` helper | Caller ledger: the claim's `outcome`, and for `not-delivered` its `reason`; the target journal holds the `console:local` ask with `relay_origin` and `relay_mode`. |
 | `ask` | `ask` helper; `ae chat` input as `console:local` (stored; agents see it rendered as `human:chat`) | Tracked request expecting a reply. Carries `ref`. |
 | `review` | `review` helper | Like `ask`, with the critical-review prompt template. Carries `ref`. |
-| `assign` | `spawn` helper, inside the seat write | A spawn brief's tracked request: the spawner (`actor`, `actor_slot`, `actor_session`, `actor_session_id`, `actor_launch_id`) asks the new seat (`target`, `target_slot`, `target_session`, `target_session_id`) to do the task in `summary`. Carries `ref` (an `ae-` id). Appended before the roster row, the pane and the launch prompt exist. An older core steps over the unknown action and keeps the journal. |
+| `assign` | `spawn` helper, inside the seat write | A spawn brief's tracked request: the spawner (`actor`, `actor_slot`, `actor_session`, `actor_session_id`, `actor_launch_id`) asks the new seat (`target`, `target_slot`, `target_session`, `target_session_id`) to do the task in `summary`. Carries `ref` (an `ae-` id). Appended before the roster row, the pane and the launch prompt exist. `assign_launch` names the new seat's first launch id, the `worker-birth` it joins (see [Task records](#task-records)). An older core steps over the unknown action and keeps the journal. |
 | `reply` | `reply` helper | Reply to an `ask` / `review` / `assign`. Same `ref`. |
 | `state` | `state` helper | Agent declares its work state — `working` / `waiting-user` / `waiting-agent` / `blocked` / `done` (in `ref`). The watchdog honors quiet states; a `waiting-agent` past its ceiling reads as `blocked`. |
 | `done` | `mark-done` helper | Completion / pause signal. `mark-done` is an alias for `state done`; both are read as `done`. |
@@ -189,6 +189,7 @@ additive keys as unknown data.
 | `spawn` | ae internal | A new agent joined the workspace. `summary` is its task text. A modern record carries `birth`, the link to its certificate. |
 | `worker-birth` | ae internal | The durable birth certificate of one committed new worker. No summary; see [Worker birth records](#worker-birth-records). |
 | `worker-fact` | ae internal | A later fact about a birth: `brief-failed` from `spawn` (actor the caller), `start-attempted` and `start-failed` from `_run` (actor `watchdog`). No summary; see [Worker birth records](#worker-birth-records). |
+| `seat-launch` | `reseat`, inside the move | The configured facts of the launch a move published, chained to the launch it replaced. No summary; see [Task records](#task-records). |
 | `retire` | ae internal | A spawned agent was removed. |
 | `retire-request` | `retire --drop-owed` helper | The retiring caller closed one open request. `ref` names the request, `target_slot` and `target_session` route to the retired seat, and `target_session_id` pins its session when known. `summary` carries the reason. The target's journal records the closure before its `retire` event. A cross-session closure is also copied to the asker's journal when its opening still matches. |
 | `focus` | `focus` helper | tmux focus switch (informational). |
@@ -296,7 +297,8 @@ A resume caps the journal at its newest 1000 lines (`store::EVENTS_KEEP`). Besid
 - **Damage.** A line that does not parse opens, closes and holds nothing. A journal that is not UTF-8 is a failed read: no trim runs.
 - **Cap.** At most 4000 records (`EVENTS_HOLD_MAX`). Above it, follow-up replies and `relay-result` records go first, oldest first; then whole units, by their oldest held record. Records of another carve-out neither count nor go. A limit: an overflow can take an old duplicate opening while its twin stays in the window, so the refusal of a duplicated ask is not guaranteed past the cap.
 - **Accepted asks (cap B).** The chat's cap counts open asks minus those their seat accepted (`chatasks::accepted_asks`: the first accept to the console after the newest console ask of the id that the chat's lane admits). With one opening per id the trim keeps that accept beside its ask, so a retained ask counts as before the trim. A limit: the 4000-record cap above can drop whole units, unaccepted asks included, and a dropped ask no longer counts. Another limit: when a seat `ask` or `review` of the same id follows the console ask and its accept, and all three lie in the dropped region, the trim keeps the openings and sheds the accept that precedes the newest opening, so the cap counts the console ask as not accepted. For a retained ask the count is more, never fewer, than before the trim, and the trim itself frees no slot wrongly. Only a hand-written journal holds one id twice.
-- **Notice.** One line on the resume's error stream when something was held: `ae: resume kept <n> record(s) of open requests and relays that the trim would have cut`, plus `; the 4000-record cap dropped <k> older record(s)` when this publication dropped any.
+- **Task history.** A second pass (`taskrec::hold`) spends only the room under the cap that the rules above left. First it keeps the start attempts of the producer's route inside the window of every task whose `assign` survives, a task at a time: the activations and every unmatched or competing start, the witnesses its attribution was judged by. Then it keeps whole closed tasks of the dropped region (opening, closure and witnesses), newest first. It adds a task only whole and unmarks nothing. A limit: without room for a task's witnesses the cut takes them, and a task they made incomplete can then read complete, because no other record marks that gap. `worker-birth`, `worker-fact` and `seat-launch` stay by action alone.
+- **Notice.** One line on the resume's error stream when something was held: `ae: resume kept <n> record(s) of open requests and relays that the trim would have cut`, plus `; the 4000-record cap dropped <k> older record(s)` when this publication dropped any. When the second pass kept records, the line ends `; it also kept <h> record(s) of task history`, or reads `ae: resume kept <h> record(s) of task history that the trim would have cut` alone.
 - **Publication.** Under the journal lock: a new, exclusively created `events.jsonl.trim.<pid>`, then one rename. Any failure, a taken name included, leaves the journal as it was. A second trim changes no byte.
 
 An older trim is not repaired: the records it cut stay gone.
@@ -333,6 +335,41 @@ Reason words are a closed v1 list, `birth::UNPROVED_WORDS`: `unsupported`, `not-
 | `spawn` with no `birth` | not classified: legacy |
 
 The resume trim keeps every parsed record of the family by action alone (the family is not the only carve-out: see [what a resume trim keeps open](#what-a-resume-trim-keeps-open)), so a newer core's record survives an older core's trim. The family is not activity: `last_active` steps over it, and it is not news against a quiet state.
+
+## Task records
+
+`ae stats tasks` folds one task record per `assign` id from records that already exist, plus two additive members. Nothing stores the task record itself; the journal is its only source.
+
+- **`assign_launch`** on `assign` is the new seat's first `launch_id`, the same value as its `worker-birth` `birth`. It is a member an older core does not know, so it steps over it. `target_launch_id` is not used: it carries role authorization.
+- **`seat-launch`** is written by a successful `reseat`, one per move, after the seat's new rows are published and before `_run` starts the new launch. It names the move, never the task.
+
+```json
+{"ts":"2026-12-03T10:00:00Z","actor":"lead","action":"seat-launch","target":"scout","target_slot":"spawned.3",
+ "target_session":"<session>","target_session_id":"<session uuid>","seat_v":1,"seat_launch":"<new launch_id>",
+ "seat_prior_launch":"<replaced launch_id>","seat_tool":"codex","seat_profile":"gpt55h","seat_model":"gpt-5.5",
+ "seat_effort_unproved":"unsupported"}
+```
+
+| Member | Meaning |
+|---|---|
+| `seat_v` | The member set's version, 1. |
+| `seat_launch` | The launch id the move published. |
+| `seat_prior_launch` | The launch id the seat's meta recorded before the move; absent when none. |
+| `seat_tool`, `seat_client`, `seat_profile` | The tool class, `[clients]` label and profile of the command `_run` starts. |
+| `seat_model`, `seat_effort` or `seat_model_unproved`, `seat_effort_unproved` | The CONFIGURED flags of that command, in the three flag states of [worker birth records](#worker-birth-records). Never the served model. |
+
+The fact is appended before the move publishes the new launch id, so no start of that launch, by the move or by any other path, precedes it. It names the command the move resolved at admission, and every move starts on exactly that command (`reseat::start_seat`): a config edit made during the move's own stop applies at the next launch. The move holds the session's lifecycle lock from before the publish through the start, so no `relaunch` or session launch starts the launch in between. Retry boundary: when the move's start fails and a later `relaunch` starts the same launch, that relaunch reads the config again, and a config edited since the admission runs a command the fact does not name. A failed append prints one `ae: warning:` line and never stops the move; the view then reads the new launch's start as unmatched.
+
+**Segments.** A task's first segment is the `worker-birth` whose `birth` equals the `assign`'s `assign_launch`, in the same session id (the birth id is unique, so the slot is not compared). An `assign` without the member (an older core) has one segment of unknown profile, model and effort; the view never guesses by slot. A later segment is a `seat-launch` whose `seat_prior_launch` is the previous segment's launch, ACTIVATED by a start attempt (`conversation-*` from `_run`, its `ref` slot and the record's `target_slot`, `target_session` and `target_session_id` all naming the producer) of its `seat_launch` inside the task window (after the opening, before the closure). Positions decide, never timestamps.
+
+- When several facts name one prior launch (a failed publish and its retry), the uniquely activated one wins. Zero or several activated ones end the chain and mark the task `attribution_incomplete`.
+- Each next fact must lie after the previous activation, and a launch id the chain already admitted ends it as incomplete, so a reordered or cyclic journal cannot loop.
+- A start attempt of the producer inside the window whose launch the chain does not hold marks the task incomplete.
+- A limit: when neither the `seat-launch` fact nor any start attempt of the new launch reached the journal, nothing witnesses the move, and the view keeps the earlier segment for the rest of the task.
+
+**Outcomes.** The first closure of the request (`requests::ledger::request_closures`) decides: `reply` is `done`; `cancel` and `retire-request` are `cancelled`, with the closure's summary as the reason; a `retire` of either end is `unfinished`, naming `producer-retired` or `spawner-retired`. With no closure the task is `open` in a registered session and `unfinished` (`session-ended`, censored, no terminal time) in an ended archive. A closure stamped before its opening is clock-skewed: the outcome stands, the duration is unknown.
+
+**Visibility.** A task is visible while its `assign` is. The resume trim's second pass (see [what a resume trim keeps open](#what-a-resume-trim-keeps-open)) keeps closed tasks only within the room the operational hold left, so an old task can still age out; a core older than this one trims without that pass. An older core reads the journal unchanged: it steps over `assign_launch` and the unknown `seat-launch` action, and its trim keeps the `seat-launch` record only as an ordinary line.
 
 ## Consuming the stream: snapshot + cursor
 

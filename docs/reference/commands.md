@@ -2250,6 +2250,62 @@ final event follows a valid counter, the valid counter remains as an approximate
 archives stay out of scope: retained vendor transcripts may remain unless `--purge-history` was used,
 but archive metadata carries no harness ids.
 
+## `ae stats tasks`
+
+Lists the outcome and duration of every task a spawn assigned, per configured profile. It is the
+first step of task statistics: an outcome per task and the launch flags it was configured with.
+Role, effort class, reviewer verdicts, tokens and cost are not part of it yet.
+
+```bash
+ae stats tasks          # one table
+ae stats tasks --json   # every task, the rows and the coverage facts
+```
+
+A task is one `assign` request, the brief a `spawn` sends. Its outcome is the request's first
+closure: a reply is `done`; a withdrawal or a `retire --drop-owed` closure is `cancelled`, and
+the JSON keeps the closure's reason; a retire of the producer or of the spawner without a reply
+is `unfinished`. A task with no closure is `open` in a registered session and `unfinished` in an
+ended archive. That one is censored: it has no terminal time and no duration. Failed and
+cancelled tasks stay in every count.
+
+The sources are every registered session in this ae home, running or stopped, and every ended
+archive. A session registered again after an archive counts once, from its registered journal.
+The command reads journals through capped reads, writes nothing, and makes no network request.
+
+Each row is the profile of the task's first seat, sorted by name. A last row `(no profile)`
+(JSON `null`) holds the tasks whose assign predates this step. The columns count tasks by
+outcome. MEDIAN is the arithmetic median of the durations (the mean of the two middle values,
+floored to whole seconds) and RANGE their minimum and maximum. A task without a duration, open, censored or clock-skewed, counts in
+its outcome column and not in MEDIAN or RANGE. The rows are a description, not a ranking.
+
+A seat moved by `reseat` while its task is open adds a segment, with the moved seat's configured
+profile, model and effort. The model and effort are the CONFIGURED launch flags, never the
+served model. A move starts on the command it admitted, so its segment names what runs. A
+`relaunch` that retries a failed move start reads the config again: a config edited since the
+admission then runs a command the segment does not name. When neither the move's record nor a
+start of its new launch reached the journal, nothing witnesses the move, and the report keeps the
+earlier segment. The coverage line names the gaps the journal shows:
+
+```text
+coverage: 12 task(s); without configured profile: 2; configured model unknown: 3; configured effort unknown: 5; attribution incomplete: 1; served model observed 0 of 12; clock-skewed: 0
+```
+
+- **without configured profile**: no profile of the first seat is proved, for example because
+  the assign predates this step. The producer's name can still be known.
+- **configured model unknown**, **configured effort unknown**: some segment has no value for
+  the flag (the flag is absent or unproved, or the segment is unknown), or the task's
+  attribution is incomplete.
+- **attribution incomplete**: a reseat of the task's seat could not be followed. Examples are a
+  move whose record is missing or ambiguous, and a start of the seat that no record names.
+- **served model observed 0 of N**: no served model is recorded yet.
+- **clock-skewed**: the closure is stamped before the opening.
+
+Two more lines follow: `sources:` names the registered and archived journals read, each
+unreadable source and why, and the count of lines that did not parse. `history from` names the
+oldest assign in reach. A resume trims a journal, so an old task can drop out of reach, and a
+trim without room for a task's start records can turn an incomplete task complete. The
+journal format is in [events](../internals/events.md#task-records).
+
 ## `ae worktree gc`
 
 ```
@@ -2812,6 +2868,10 @@ longer answer.
 ae reseat my-feature colead --using lunam
 ae reseat my-feature colead --using opus55x@cc-work   # same preset, another account
 ```
+
+Every move starts on the command its admission resolved, before the old tool stopped. A config
+edit made during the move's own stop applies at the next launch. A `relaunch` that finishes a
+move whose start failed reads the config again.
 
 **Another account, same preset.** `--using <profile>@<client>` moves the seat onto the
 profile run through another `[clients]` account of the SAME harness, without a duplicate

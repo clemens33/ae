@@ -64,6 +64,7 @@ pub(crate) use l2_model::session_tmux;
 pub use l2_model::state;
 pub use l2_model::store;
 pub use l2_model::successors;
+pub use l2_model::taskrec;
 pub use l2_model::theme;
 pub use l2_model::tmux;
 pub use l2_model::tool;
@@ -108,6 +109,7 @@ pub use l3_services::stats;
 #[cfg(test)]
 pub(crate) use l3_services::stats_fixture;
 pub use l3_services::stats_store;
+pub use l3_services::taskstats;
 pub use l3_services::telegram;
 pub use l3_services::tool_stats;
 #[cfg(test)]
@@ -419,6 +421,7 @@ pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Resul
         Some("profiles") => Some(run_public_profiles(shape, &args[1..], out, err)?),
         Some("quota") => Some(run_public_quota(shape, &args[1..], out, err)?),
         Some("usage") => Some(run_public_usage(shape, &args[1..], out, err)?),
+        Some("stats") => Some(run_public_stats(shape, &args[1..], out, err)?),
         Some("worktree") => Some(run_public_worktree(shape, &args[1..], out, err)?),
         _ => None,
     };
@@ -794,6 +797,19 @@ fn run_public_worktree(
     };
     let now = crate::time::Timestamp::now().epoch();
     Ok(worktrees::run(&root, &parsed, now, out, err)?)
+}
+
+fn run_public_stats(
+    shape: &shape::Shape,
+    tail: &[String],
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<u8> {
+    let Some(root) = doors::state_root(shape) else {
+        writeln!(err, "ae: {NO_STATE_ROOT}")?;
+        return Ok(EXIT_UNAVAILABLE);
+    };
+    Ok(crate::taskstats::run(&root, tail, out, err)?)
 }
 
 fn run_public_usage(

@@ -409,6 +409,7 @@ fn assignment_line(
     assignment: &Assignment,
     name: &str,
     slot: &str,
+    launch: &str,
     prompt: &str,
     now: Timestamp,
 ) -> String {
@@ -433,6 +434,7 @@ fn assignment_line(
             )
         },
         &assignment.asker_launch,
+        &[(crate::taskrec::ASSIGN_LAUNCH, launch)],
     )
 }
 
@@ -1158,7 +1160,15 @@ fn record_spawned_seat_opening(
                 assignment.asker_slot
             ));
         }
-        let line = assignment_line(dir, assignment, &parsed.name, slot, &parsed.prompt, now);
+        let line = assignment_line(
+            dir,
+            assignment,
+            &parsed.name,
+            slot,
+            &launch_id,
+            &parsed.prompt,
+            now,
+        );
         journal.append_event(&line).map_err(|why| {
             format!(
                 "the assignment {} could not be journaled ({why}); nothing was spawned.",
@@ -3194,6 +3204,7 @@ mod tests {
             &assignment,
             "scout",
             "spawned.0",
+            "33333333-3333-4333-8333-333333333333",
             "go",
             Timestamp::now(),
         );
