@@ -319,6 +319,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{Form, forms};
+    use crate::json;
     use crate::web::chat::Row;
     use crate::web::state;
 
@@ -379,6 +380,14 @@ mod tests {
         );
         assert!(document.contains(md), "{document}");
         assert_eq!(files, ["/a/b", "/w/src/lib.rs"]);
+    }
+
+    #[test]
+    fn a_list_of_two_items_is_written_as_one_json_value() {
+        let (document, _) = served("- one\n- **two**");
+        let md = r#""md":[["ul",[[["p",["one"]]],[["p",[["b",["two"]]]]]]]]"#;
+        assert!(document.contains(md), "{document}");
+        assert!(json::parse(&document).is_ok(), "{document}");
     }
 
     #[test]
