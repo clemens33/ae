@@ -376,7 +376,11 @@ fn mint_assignment(
         && requests::is_slot(asker.slot)
         && asker.session == session_name(dir);
     routed.then(|| Assignment {
-        id: tracked::request_id(tracked::Kind::Ask.id_prefix(), now, crate::entropy()),
+        id: tracked::request_id(
+            tracked::Kind::Ask.id_prefix(),
+            now,
+            crate::lifecycle::bound::entropy(),
+        ),
         asker: caller.to_owned(),
         asker_slot: asker.slot.to_owned(),
         asker_session: asker.session.to_owned(),
@@ -1042,7 +1046,7 @@ fn record_spawned_seat(
 /// Step A: validate, record the seat and stamp the attempt — no pane yet.
 /// A refusal is the `Err` for the inner to print.
 /// `assignment`, when given, is journaled inside the seat write (see
-/// [`crate::identity::add_seat_slot_opening`]) and records its slot there.
+/// [`crate::identity::add_seat_slot_core`]) and records its slot there.
 #[allow(
     clippy::too_many_lines,
     reason = "step A owns the frozen order through the stamp"
@@ -1164,22 +1168,19 @@ fn record_spawned_seat_opening(
         assignment.journaled = Some(slot.to_owned());
         Ok(())
     };
-    let slot = match crate::identity::add_seat_slot_opening(
-        dir,
-        &new_seat,
-        spec,
-        Some(&mut journal_opening),
-    ) {
-        Ok(slot) => slot,
-        Err(refusal) => {
-            // A refused seat write published no row unless its publish landed
-            // unsynced: only then can a journaled opening still name a seat.
-            if let Some(assignment) = assignment.as_deref_mut() {
-                assignment.removed = !refusal.row_may_exist;
+    let slot =
+        match crate::identity::add_seat_slot_core(dir, &new_seat, spec, Some(&mut journal_opening))
+        {
+            Ok(slot) => slot,
+            Err(refusal) => {
+                // A refused seat write published no row unless its publish landed
+                // unsynced: only then can a journaled opening still name a seat.
+                if let Some(assignment) = assignment.as_deref_mut() {
+                    assignment.removed = !refusal.row_may_exist;
+                }
+                return Err(format!("Error: {}", refusal.why));
             }
-            return Err(format!("Error: {}", refusal.why));
-        }
-    };
+        };
     let seat = ProvenSeat {
         slot: slot.clone(),
         launch_id: Some(launch_id.clone()),

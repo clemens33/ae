@@ -687,12 +687,14 @@ pub(crate) struct NewSeat<'a> {
 /// doubtful roster, an unwritable meta, a control byte in a value, an
 /// unusable seat dir, or a refused explicit target — every refusal lands
 /// before any write.
-pub(crate) fn add_seat_slot_core(
+///
+/// [`add_seat_slot_core`] with no opening, its refusal as words.
+fn add_seat_slot_plain(
     dir: &Path,
     seat: &NewSeat<'_>,
     target: TargetSpec<'_>,
 ) -> Result<String, String> {
-    add_seat_slot_opening(dir, seat, target, None).map_err(|refusal| refusal.why)
+    add_seat_slot_core(dir, seat, target, None).map_err(|refusal| refusal.why)
 }
 
 /// A refused seat write: its words, and whether the seat row may be published
@@ -719,7 +721,8 @@ impl From<String> for SeatWriteError {
 pub(crate) type Opening<'a> =
     &'a mut dyn FnMut(&str, &str, &crate::store::EventsHold) -> Result<(), String>;
 
-/// [`add_seat_slot_core`] with the seat's request opening.
+/// The seat write as [`add_seat_slot_plain`] describes it, with the seat's
+/// optional request opening.
 ///
 /// The slot is chosen under the meta lock AND the journal lock, so the
 /// reservations ([`reserved_slots`]) it skips are the whole set: every
@@ -730,11 +733,11 @@ pub(crate) type Opening<'a> =
 ///
 /// # Errors
 ///
-/// As [`add_seat_slot_core`], plus an unreadable journal (no reservation can
+/// As [`add_seat_slot_plain`], plus an unreadable journal (no reservation can
 /// be proven, so no slot is chosen) and `opening`'s own refusal. A failed
 /// publish AFTER `opening` ran leaves its record in the journal: the caller
 /// that wrote it closes it.
-pub(crate) fn add_seat_slot_opening(
+pub(crate) fn add_seat_slot_core(
     dir: &Path,
     seat: &NewSeat<'_>,
     target: TargetSpec<'_>,
@@ -851,7 +854,7 @@ pub(crate) fn add_seat_slot_opening(
 ///
 /// # Errors
 ///
-/// Whatever [`add_seat_slot_core`] refuses with for the mapped spec.
+/// Whatever [`add_seat_slot_plain`] refuses with for the mapped spec.
 pub fn add_seat_slot(
     dir: &Path,
     name: &str,
@@ -864,7 +867,7 @@ pub fn add_seat_slot(
         None => TargetSpec::None,
         Some(spelling) => TargetSpec::LegacySpelling(spelling),
     };
-    add_seat_slot_core(
+    add_seat_slot_plain(
         dir,
         &NewSeat {
             name,
@@ -2424,7 +2427,7 @@ mod tests {
         target: &Path,
         state: Option<&Path>,
     ) -> Result<String, String> {
-        super::add_seat_slot_core(
+        super::add_seat_slot_plain(
             scratch.dir(),
             &super::NewSeat {
                 name,
@@ -2594,7 +2597,7 @@ mod tests {
                 sid: None,
                 launch_id: id,
             };
-            super::add_seat_slot_core(scratch.dir(), &seat, none)
+            super::add_seat_slot_plain(scratch.dir(), &seat, none)
         };
         assert!(add(Some("bad\u{7}")).is_err());
         assert!(!scratch.meta().contains("scout"), "{}", scratch.meta());
@@ -2624,7 +2627,7 @@ mod tests {
                 sid: None,
                 launch_id: None,
             };
-            super::add_seat_slot_core(scratch.dir(), &seat, super::TargetSpec::None)
+            super::add_seat_slot_plain(scratch.dir(), &seat, super::TargetSpec::None)
         };
         assert!(add(Some("cc\nseat.main=x")).is_err());
         assert!(add(Some("cc\u{7}")).is_err());
@@ -2654,7 +2657,7 @@ mod tests {
     }
 
     fn add_scout(scratch: &Scratch, name: &str) -> Result<String, String> {
-        super::add_seat_slot_core(
+        super::add_seat_slot_plain(
             scratch.dir(),
             &super::NewSeat {
                 name,
