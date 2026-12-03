@@ -249,3 +249,48 @@ fn a_sessions_root_that_is_a_file_or_a_link_is_no_directory() {
         assert_eq!(report.archived, 0, "link={link}: {report:?}");
     }
 }
+
+#[test]
+fn an_ended_archive_is_labelled_by_its_source_session() {
+    let fx = crate::stats_store::s5_fixture::Fixture::new();
+    fx.archive(
+        crate::stats_store::s5_fixture::S,
+        &assignment("ae-20261203T100000Z-0000000a"),
+    );
+    let report = super::read(&fx.0);
+    let labels: Vec<&str> = report
+        .tasks
+        .iter()
+        .map(|(label, _)| label.as_str())
+        .collect();
+    assert_eq!(labels, ["old"], "{report:?}");
+}
+
+#[test]
+fn a_session_entry_that_is_a_file_or_a_link_is_no_directory() {
+    for link in [false, true] {
+        let fx = crate::stats_store::s5_fixture::Fixture::new();
+        let journal = assignment("ae-20261203T100000Z-0000000a");
+        fx.archive(crate::stats_store::s5_fixture::S, &journal);
+        let entry = fx.0.join("sessions").join("plain");
+        if link {
+            let dir = fx.live("plain", crate::stats_store::s5_fixture::S, &journal);
+            let moved = fx.0.join("moved");
+            std::fs::rename(&dir, &moved).expect("move the registration out");
+            std::os::unix::fs::symlink(&moved, &entry).expect("session link");
+        } else {
+            std::fs::write(&entry, b"").expect("session file");
+        }
+        let report = super::read(&fx.0);
+        assert_eq!(
+            report.unreadable.first().map(String::as_str),
+            Some("plain (no directory)"),
+            "link={link}: {report:?}"
+        );
+        assert_eq!(
+            (report.registered, report.archived),
+            (0, 0),
+            "link={link}: {report:?}"
+        );
+    }
+}
