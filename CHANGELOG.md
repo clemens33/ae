@@ -2,8 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.13] - 2026-12-03
+Release proof: hp whole receipt of 7337a53d0624c419969327a083bcb90f0be0b1e2
+- Install the reachseat spec: a seat unreachable after three refused deliveries in ten minutes, with the window-activity listing field and stubs
+- Book a seat unreachable alert after three refused deliveries within ten minutes, cleared only by a verified landing, a new incarnation, a retire or an end; add the #350 API server head to the transient set
+- Pin that a refusal carrying an unverifiable marker does not count toward the unreachable run
+- Count no refusal that carries an unverifiable marker; limit the docs no-count wording to unverifiable and unconfirmed deliveries
+- Pin the unreachable row on the F2 observed path: the brief needs line and desk LIVE lead with its booked words over a stale reading, and a higher reason keeps its own
+- Lead the brief seat need with a standing unreachable row before a higher-ranked declaration: the observed record carries seat_unreachable
+- Keep the unreachable fold inside its layers: name the quota deliveries and the pre-paste marker once in the watchdog model, read the meta through session::read_meta
+- Give the profiles --against fixture rows the window activity listing field
+- Review the reachseat fixture's self-invocation reference into the census: it copies the test binary and never runs ae
+- Pin the reach landing arms and each booking guard that the mutants left uncovered
+- Pin that a refusal before the newest start in journal order stays out of the run even with a later second
+- Register the reach step tests before the inline test module, which stays the file's last item
+- Pin that a peer record under a watchdog delivery name does not land
+- Correct quota history advice documentation
+
 ## [v2026.12.12] - 2026-12-02
-Release proof: hp merge gate on base 4e2d2d634df9071a6cee37b727562233b888cfe7, whole receipt age 9841s, not selected: 4063 of 5548
 - Show unboarded obligations under LIVE
 - Cover the pinned LIVE summary budget boundary
 
