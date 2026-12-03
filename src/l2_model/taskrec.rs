@@ -15,7 +15,7 @@
 //! `unfinished`. With no closure a registered session's task is `open`, and an
 //! ended session's task is `unfinished` with no terminal time.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::archive::is_canonical_uuid;
 use crate::events::{ASSIGN, Event, RETIRE_REQUEST, SessionKey};
@@ -352,9 +352,9 @@ pub struct Unit {
     pub closing: Option<usize>,
     /// The start attempts that activate its later segments.
     pub activations: Vec<usize>,
-    /// Every start attempt of the producer's route inside the window except
-    /// those of the first launch: the activations and each unmatched or
-    /// competing one, the records the
+    /// Every start attempt of the producer's route inside the window: the
+    /// activations and each unmatched or competing one, the first launch's
+    /// own starts included, the records the
     /// attribution was judged by. The trim keeps them with the task, so a
     /// task it read as incomplete never turns complete for lack of them.
     pub witnesses: Vec<usize>,
@@ -370,12 +370,24 @@ pub struct Read {
 /// One producer route: a session id and a slot.
 type Route = (String, String);
 
+/// The reseat facts and start attempts of one producer route, indexed once,
+/// every list in append order.
+#[derive(Default)]
+struct RouteIndex {
+    /// The facts, by the launch each replaces.
+    facts: HashMap<String, Vec<(usize, Move)>>,
+    /// The start attempts' positions, by the launch each starts.
+    launches: HashMap<String, Vec<usize>>,
+    /// Every start attempt and the launch it starts.
+    starts: Vec<(usize, String)>,
+}
+
 /// Every assignment of `events` as a task, in opening order. `session` keys
 /// the request closures; `source` decides what an unclosed task is.
 ///
 /// One pass indexes the birth certificates, and the reseat facts and start
-/// attempts by producer route in append order, so a task reads only its own
-/// route inside its own window.
+/// attempts by producer route and launch, so a task reads only its own route
+/// inside its own window, and each chain step is a lookup.
 #[must_use]
 pub fn fold(events: &[Event], session: SessionKey<'_>, source: Source) -> Vec<Read> {
     let position: HashMap<*const Event, usize> = events
@@ -391,22 +403,33 @@ pub fn fold(events: &[Event], session: SessionKey<'_>, source: Source) -> Vec<Re
     }
     // The newest opening of an id is the request; an older one is replaced.
     let mut newest: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut moves: HashMap<Route, Vec<(usize, Move)>> = HashMap::new();
-    let mut starts: HashMap<Route, Vec<(usize, String)>> = HashMap::new();
+    let mut routes: HashMap<Route, RouteIndex> = HashMap::new();
     for (at, event) in events.iter().enumerate() {
         if event.action == ASSIGN
             && let Some(id) = event.reference.as_deref()
         {
             newest.insert(id, at);
         } else if let Some(fact) = decode_move(event) {
-            let route = (fact.session.clone(), fact.slot.clone());
-            moves.entry(route).or_default().push((at, fact));
+            let route = routes
+                .entry((fact.session.clone(), fact.slot.clone()))
+                .or_default();
+            route
+                .facts
+                .entry(fact.prior.clone())
+                .or_default()
+                .push((at, fact));
         } else if let Some(attempt) = start_attempt(event) {
-            let route = (attempt.session, attempt.slot);
-            starts.entry(route).or_default().push((at, attempt.launch));
+            let route = routes.entry((attempt.session, attempt.slot)).or_default();
+            route
+                .launches
+                .entry(attempt.launch.clone())
+                .or_default()
+                .push(at);
+            route.starts.push((at, attempt.launch));
         }
     }
     let births = birth_index(events);
+    let none = RouteIndex::default();
     let mut openings: Vec<usize> = newest.into_values().collect();
     openings.sort_unstable();
     openings
@@ -424,8 +447,7 @@ pub fn fold(events: &[Event], session: SessionKey<'_>, source: Source) -> Vec<Re
             let window = Window {
                 opening: at,
                 end: closes.get(&at).copied().unwrap_or(events.len()),
-                moves: moves.get(&route).map_or(&[], Vec::as_slice),
-                starts: starts.get(&route).map_or(&[], Vec::as_slice),
+                route: routes.get(&route).unwrap_or(&none),
             };
             read_one(events, &window, &births, source)
         })
@@ -433,13 +455,11 @@ pub fn fold(events: &[Event], session: SessionKey<'_>, source: Source) -> Vec<Re
 }
 
 /// One task's window: the positions strictly between its opening and its
-/// first closure (the journal's end while open), and its producer route's
-/// facts and start attempts, each in append order.
+/// first closure (the journal's end while open), over its producer route.
 struct Window<'a> {
     opening: usize,
     end: usize,
-    moves: &'a [(usize, Move)],
-    starts: &'a [(usize, String)],
+    route: &'a RouteIndex,
 }
 
 /// The later segments a window admits, and what it saw on the way.
@@ -448,7 +468,7 @@ struct Chain {
     segments: Vec<Segment>,
     activations: Vec<usize>,
     /// Every launch id the chain admitted or a candidate named.
-    known: Vec<String>,
+    known: HashSet<String>,
     incomplete: bool,
 }
 
@@ -460,10 +480,17 @@ fn between<T>(records: &[(usize, T)], after: usize, end: usize) -> &[(usize, T)]
     records.get(low..high.max(low)).unwrap_or_default()
 }
 
+/// The first of `positions` (in append order) strictly after `after` and
+/// before `end`.
+fn first_between(positions: &[usize], after: usize, end: usize) -> Option<usize> {
+    let low = positions.partition_point(|pos| *pos <= after);
+    positions.get(low).copied().filter(|pos| *pos < end)
+}
+
 impl Window<'_> {
     /// The route's start attempts inside the window.
     fn starts(&self) -> &[(usize, String)] {
-        between(self.starts, self.opening, self.end)
+        between(&self.route.starts, self.opening, self.end)
     }
 
     /// Follow the launch chain from `first`. Each step takes the facts that
@@ -477,29 +504,29 @@ impl Window<'_> {
         let Some(first) = first else {
             return chain;
         };
-        chain.known.push(first.to_owned());
-        let mut admitted = vec![first.to_owned()];
+        chain.known.insert(first.to_owned());
+        let mut admitted = HashSet::from([first.to_owned()]);
         let mut after = self.opening;
         let mut current = first.to_owned();
         loop {
-            let candidates: Vec<&(usize, Move)> = between(self.moves, after, self.end)
-                .iter()
-                .filter(|(_, fact)| fact.prior == current)
-                .collect();
+            let facts = self
+                .route
+                .facts
+                .get(&current)
+                .map_or(&[][..], Vec::as_slice);
+            let candidates = between(facts, after, self.end);
             if candidates.is_empty() {
                 return chain;
             }
-            for (_, fact) in &candidates {
+            for (_, fact) in candidates {
                 chain.known.extend(fact.segment.launch.clone());
             }
             let activated: Vec<(&Move, usize)> = candidates
                 .iter()
                 .filter_map(|(pos, fact)| {
                     let next = fact.segment.launch.as_deref()?;
-                    between(self.starts, *pos, self.end)
-                        .iter()
-                        .find(|(_, launch)| launch == next)
-                        .map(|(start, _)| (fact, *start))
+                    let starts = self.route.launches.get(next)?;
+                    first_between(starts, *pos, self.end).map(|start| (fact, start))
                 })
                 .collect();
             let [(fact, start)] = activated.as_slice() else {
@@ -510,13 +537,12 @@ impl Window<'_> {
                 chain.incomplete = true;
                 return chain;
             };
-            if admitted.contains(&next) {
+            if !admitted.insert(next.clone()) {
                 chain.incomplete = true;
                 return chain;
             }
             chain.activations.push(*start);
             chain.segments.push(fact.segment.clone());
-            admitted.push(next.clone());
             after = *start;
             current = next;
         }
@@ -550,13 +576,7 @@ fn read_one(
         .any(|(_, launch)| !chain.known.contains(launch));
     let incomplete = chain.incomplete || unmatched;
     let activations = chain.activations;
-    // A start of the first launch is known from the birth and changes nothing.
-    let witnesses = window
-        .starts()
-        .iter()
-        .filter(|(_, started)| launch.as_ref() != Some(started))
-        .map(|(start, _)| *start)
-        .collect();
+    let witnesses = window.starts().iter().map(|(start, _)| *start).collect();
     let (outcome, terminal, reason, ended) = match closing.and_then(|pos| events.get(pos)) {
         Some(close) => {
             let reason = close.summary.as_deref().map(crate::state::summary_of);

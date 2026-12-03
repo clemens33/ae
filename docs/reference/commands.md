@@ -2273,7 +2273,8 @@ archive. A session registered again after an archive counts once, from its regis
 The command reads journals through capped reads, writes nothing, and makes no network request.
 
 Each row is the profile of the task's first seat, sorted by name. A last row `(no profile)`
-(JSON `null`) holds the tasks whose assign predates this step. The columns count tasks by
+(JSON `null`) holds the tasks whose first seat has no readable configured profile: the assign
+predates this step, or no linked birth record names a profile. The columns count tasks by
 outcome. MEDIAN is the arithmetic median of the durations (the mean of the two middle values,
 floored to whole seconds) and RANGE their minimum and maximum. A task without a duration, open, censored or clock-skewed, counts in
 its outcome column and not in MEDIAN or RANGE. The rows are a description, not a ranking.

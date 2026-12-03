@@ -169,3 +169,17 @@ fn a_registration_without_a_valid_id_is_unreadable_and_proves_no_archive_ended()
     let text = super::render_text(&report);
     assert!(text.contains("2 unreadable (broken ("), "{text}");
 }
+
+#[test]
+fn the_fixed_report_prose_advises_nothing() {
+    let known = || Flag::Value("x".to_owned());
+    let report = Report {
+        tasks: vec![task(vec![segment(Some("p"), known(), known())], false)],
+        ..Report::default()
+    };
+    for text in [render_text(&report), render_text(&Report::default())] {
+        for word in ["recommend", "best", "prefer", "rank", "should"] {
+            assert!(!text.contains(word), "{word}: {text}");
+        }
+    }
+}

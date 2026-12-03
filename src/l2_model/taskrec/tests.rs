@@ -277,3 +277,33 @@ fn the_trim_pass_adds_a_closed_task_only_whole() {
     assert_eq!(hold(&dropped, &[], &kept, session, 2), [true, true]);
     assert_eq!(hold(&dropped, &[], &kept, session, 0), [false, false]);
 }
+
+#[test]
+fn the_trim_keeps_a_competing_start_of_the_first_launch_so_ambiguity_survives() {
+    let lines = [
+        assign(ID, "spawned.0", Some(A)),
+        birth("spawned.0", A, "first"),
+        fact(A, A, "again"),
+        fact(A, B, "second"),
+        start(A, 7),
+        start(B, 8),
+    ];
+    let before = read(&lines, Source::Registered);
+    assert!(before[0].task.incomplete, "two activated candidates");
+    assert_eq!(profiles(&before[0]), [Some("first")]);
+    // Every line lies in the trimmed region; the operational rules keep the
+    // open opening, and the family rule the certificate and both facts.
+    let dropped: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let kept = [true, true, true, true, false, false];
+    let session = SessionKey::new("fx", S);
+    let marks = hold(&dropped, &[], &kept, session, 10);
+    assert_eq!(marks, [false, false, false, false, true, true]);
+    let survived: Vec<String> = lines
+        .iter()
+        .zip(kept.iter().zip(&marks))
+        .filter(|(_, (kept, mark))| **kept || **mark)
+        .map(|(line, _)| line.clone())
+        .collect();
+    let after = read(&survived, Source::Registered);
+    assert_eq!(after[0].task, before[0].task, "the trim changes no reading");
+}
