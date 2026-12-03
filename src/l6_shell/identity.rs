@@ -686,7 +686,9 @@ pub(crate) struct NewSeat<'a> {
 /// The refusal, phrased as [`refuse`] prints it: a bad or taken name, a v1 or
 /// doubtful roster, an unwritable meta, a control byte in a value, an
 /// unusable seat dir, or a refused explicit target — every refusal lands
-/// before any write.
+/// before any write, except one: a publish whose directory sync failed is
+/// refused AFTER the meta is visible, so its seat row may exist
+/// ([`SeatWriteError::row_may_exist`]).
 ///
 /// [`add_seat_slot_core`] with no opening, its refusal as words.
 fn add_seat_slot_plain(
