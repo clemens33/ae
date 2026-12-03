@@ -379,6 +379,60 @@ fn web_p5_file_needs_the_exact_current_link_and_a_placed_work_dir() {
 }
 
 #[test]
+fn web_p5_topic_file_needs_a_turn_in_a_served_window() {
+    let rig = smoke_rig();
+    let here = worktree(&rig);
+    let shown = here.join("older-shown.txt");
+    let cut = here.join("older-cut.txt");
+    let unlinked = here.join("older-unlinked.txt");
+    for path in [&shown, &cut, &unlinked] {
+        write_file(path, "historical file fixture\n");
+    }
+    let journal: String = (0_i64..1001)
+        .map(|i| {
+            let words = match i {
+                0 => format!("#smoke Cut file {}", cut.display()),
+                500 => format!("#smoke Shown file {}", shown.display()),
+                1..=499 => format!("#smoke Other historical turn {i}"),
+                _ => format!("Recent untagged turn {i}"),
+            };
+            let at = ae::time::Timestamp::from_epoch(1_800_000_000 + i);
+            ae::tracked::chat_line_for(at, "tui", "main", "", &words)
+        })
+        .collect();
+    ae::store::open(&rig.dir)
+        .append_event(&journal)
+        .expect("publish historical file fixture");
+
+    let web = Web::start(&rig);
+    let bearer = web.bearer();
+    let state = web.state(&bearer);
+    assert_eq!(rows(&state).len(), 500, "All retains its original window");
+    assert!(rows(&state).iter().all(|row| {
+        row.get_str("body")
+            .is_some_and(|body| body.starts_with("Recent untagged turn "))
+    }));
+    let topic = web.get(
+        "/api/topic/smoke",
+        &format!("Authorization: Bearer {bearer}\r\n"),
+    );
+    assert_eq!(topic.status(), 200, "the topic is selectable");
+    assert_eq!(
+        web.file(&cut).status(),
+        404,
+        "linked only before both windows"
+    );
+    assert_eq!(
+        web.file(&unlinked).status(),
+        404,
+        "unlinked under the same work dir"
+    );
+    let reply = web.file(&shown);
+    assert_eq!(reply.status(), 200, "linked in the topic window only");
+    assert_eq!(reply.body, b"historical file fixture\n");
+}
+
+#[test]
 fn web_p5_a_placed_home_work_dir_does_not_authorize_the_home() {
     let rig = smoke_rig();
     let project = worktree(&rig);

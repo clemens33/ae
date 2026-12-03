@@ -5,11 +5,13 @@
 //!
 //! The render is the outbound boundary: whatever a [`Source`] returns, the
 //! document carries at most [`chat::ROWS_MAX`] rows and each text within its
-//! cap, control characters removed.
+//! cap, control characters removed. A topic document carries the chat of its
+//! topic through the same boundary: at most [`chat::ROWS_MAX`] turns that tag
+//! it, older ones than the state's rows included.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::chat::{self, Chat};
@@ -234,9 +236,35 @@ pub struct Snapshot {
     pub read_at: i64,
     /// The read it renders, which the topic route answers from.
     pub read: Arc<Read>,
-    /// The path of every file link its chat rows carry: all the file route
-    /// may serve.
+    /// The path of every file link its chat rows carry.
     pub files: BTreeSet<String>,
+    /// [`files`](Self::files) and every file link of the turns of each topic's
+    /// chat, found on the first use ([`linked`](Self::linked)).
+    linked: OnceLock<BTreeSet<String>>,
+}
+
+impl Snapshot {
+    /// The path of every file link of a turn the pages are served from this
+    /// snapshot, in its rows or in the chat of a topic: all the file route may
+    /// serve.
+    #[must_use]
+    pub fn linked(&self) -> &BTreeSet<String> {
+        self.linked.get_or_init(|| {
+            let known = known(&self.read.desk);
+            let mut linked = self.files.clone();
+            let mut out = String::new();
+            for topic in topic_chats(&self.read.chat, &known).into_values() {
+                out.clear();
+                linked.append(&mut chat_rows(
+                    &mut out,
+                    topic.rows,
+                    &known,
+                    &self.read.base,
+                ));
+            }
+            linked
+        })
+    }
 }
 
 /// How often the source may be read: once per this span of the monotonic
@@ -307,15 +335,7 @@ pub fn render(read: Arc<Read>, version: &str, read_at: i64, key: &[u8; 32]) -> S
     let chat = &read.chat;
     let over = chat.rows.len().saturating_sub(chat::ROWS_MAX);
     let rows = chat.rows.get(over..).unwrap_or_default();
-    // The topics a row may tag: every card of the desk.
-    let known: BTreeSet<&str> = read
-        .desk
-        .groups
-        .iter()
-        .flat_map(|(_, cards)| cards)
-        .map(|card| card.slug.as_str())
-        .filter(|slug| *slug != topics::RESERVED)
-        .collect();
+    let known = known(&read.desk);
     // A tab or a quote doubles on the wire; reserve for the worst case.
     let texts: usize = rows
         .iter()
@@ -378,22 +398,63 @@ pub fn render(read: Arc<Read>, version: &str, read_at: i64, key: &[u8; 32]) -> S
         read_at,
         read,
         files,
+        linked: OnceLock::new(),
     }
+}
+
+/// The topics a row may tag: every card of the desk.
+fn known(desk: &topics::Column) -> BTreeSet<&str> {
+    desk.groups
+        .iter()
+        .flat_map(|(_, cards)| cards)
+        .map(|card| card.slug.as_str())
+        .filter(|slug| *slug != topics::RESERVED)
+        .collect()
+}
+
+/// The chat of one topic: its turns, oldest first, and how many older turns
+/// that tag the topic it leaves out.
+#[derive(Default)]
+struct TopicChat<'a> {
+    rows: Vec<&'a chat::Row>,
+    cut: usize,
+}
+
+/// The chat of every topic of `known` that a turn of `chat` tags: its newest
+/// [`chat::ROWS_MAX`] tagged turns among the older turns and the rows. A turn
+/// that tags two topics is in both. The topic document serves these turns and
+/// the file route serves the files they link.
+fn topic_chats<'a>(chat: &'a Chat, known: &BTreeSet<&str>) -> BTreeMap<&'a str, TopicChat<'a>> {
+    let mut chats: BTreeMap<&str, TopicChat<'_>> = BTreeMap::new();
+    for row in chat.rows.iter().rev().chain(chat.older.iter().rev()) {
+        for slug in chat::row_tags(&row.body, known) {
+            let topic = chats.entry(slug).or_default();
+            if topic.rows.len() < chat::ROWS_MAX {
+                topic.rows.push(row);
+            } else {
+                topic.cut += 1;
+            }
+        }
+    }
+    for topic in chats.values_mut() {
+        topic.rows.reverse();
+    }
+    chats
 }
 
 /// The chat rows as JSON objects, comma-separated: each row's key, time, header
 /// words, served text, links and the topics of `known` it tags. Returns the
 /// path of every file link the rows carry.
-fn chat_rows(
+fn chat_rows<'a>(
     out: &mut String,
-    rows: &[chat::Row],
+    rows: impl IntoIterator<Item = &'a chat::Row>,
     known: &BTreeSet<&str>,
     base: &link::Base,
 ) -> BTreeSet<String> {
     use std::fmt::Write as _;
 
     let mut files = BTreeSet::new();
-    for (at, row) in rows.iter().enumerate() {
+    for (at, row) in rows.into_iter().enumerate() {
         if at > 0 {
             out.push(',');
         }
@@ -738,9 +799,11 @@ fn waits(out: &mut String, waits: &[Wait]) {
 /// The `/api/topic/<slug>` document of `slug` in `read`, and its entity tag:
 /// the card's group, review time, the origin of its highest-ranked record
 /// (`null` for a card no record files), unreadable text, each shown field with
-/// the record it came from, its waits and the records that show no field, each
-/// with its raw text and its parts ([`record_fields`]). `None` for a text that
-/// is no slug and for a slug no card has.
+/// the record it came from, its waits, the records that show no field, each
+/// with its raw text and its parts ([`record_fields`]), and the topic's chat:
+/// its newest [`chat::ROWS_MAX`] tagged turns as state rows and the count of
+/// the older ones left out. `None` for a text that is no slug and for a slug no
+/// card has.
 #[must_use]
 pub fn topic(read: &Read, slug: &str) -> Option<(Arc<[u8]>, String)> {
     use std::fmt::Write as _;
@@ -828,7 +891,13 @@ pub fn topic(read: &Read, slug: &str) -> Option<(Arc<[u8]>, String)> {
         record_fields(&mut out, &entry.text);
         out.push('}');
     }
-    out.push_str("]}");
+    out.push_str("],\"turns\":{\"rows\":[");
+    let known = known(&read.desk);
+    let turns = topic_chats(&read.chat, &known)
+        .remove(slug)
+        .unwrap_or_default();
+    chat_rows(&mut out, turns.rows, &known, &read.base);
+    let _ = write!(out, "],\"cut\":{}}}}}", turns.cut);
     let bytes: Arc<[u8]> = out.into_bytes().into();
     let tag = etag(&bytes);
     Some((bytes, tag))
@@ -1755,6 +1824,65 @@ mod tests {
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let parsed = json::parse(&text).unwrap_or_else(|error| panic!("{error}: {text}"));
         assert!(matches!(parsed.get("origin"), Some(Value::Null)), "{text}");
+    }
+
+    /// docs/web.md "Topic tags": a topic document carries the newest
+    /// [`chat::ROWS_MAX`] turns that tag the topic, older ones than the state's
+    /// rows included, oldest first, and counts the rest; a turn that tags two
+    /// topics is in both. The file route may serve the files that the state rows
+    /// and the topic chats link, and no file of a turn that no page is served.
+    #[test]
+    fn a_topic_chat_reaches_past_the_state_rows_and_admits_only_what_it_serves() {
+        let turn = |body: String| chat::Row {
+            body,
+            ..chat::Row::default()
+        };
+        let mut read = Read::default();
+        read.desk.groups = vec![(Group::Moving, vec![Card::bare("alpha"), Card::bare("beta")])];
+        read.chat.older = (0..=chat::ROWS_MAX)
+            .map(|at| turn(format!("#alpha /w/old{at}.md")))
+            .collect();
+        read.chat.rows = vec![
+            turn("#alpha #beta /w/both.md".to_owned()),
+            turn("/w/plain.md".to_owned()),
+        ];
+        let turns = |read: &Read, slug: &str| {
+            let (bytes, _) = topic(read, slug).unwrap_or_else(|| panic!("no topic {slug}"));
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            let parsed = json::parse(&text).unwrap_or_else(|error| panic!("{error}: {text}"));
+            let turns = parsed.get("turns");
+            let bodies: Vec<String> = array(turns.and_then(|each| each.get("rows")))
+                .iter()
+                .filter_map(|row| row.get_str("body").map(str::to_owned))
+                .collect();
+            let cut = match turns.and_then(|each| each.get("cut")) {
+                Some(Value::Num(number)) => *number,
+                other => panic!("no cut: {other:?}"),
+            };
+            (bodies, cut)
+        };
+        let (alpha, cut) = turns(&read, "alpha");
+        assert_eq!((alpha.len(), cut), (chat::ROWS_MAX, 2));
+        assert_eq!(alpha.first().map(String::as_str), Some("#alpha /w/old2.md"));
+        assert_eq!(
+            alpha.last().map(String::as_str),
+            Some("#alpha #beta /w/both.md")
+        );
+        assert_eq!(
+            turns(&read, "beta"),
+            (vec!["#alpha #beta /w/both.md".to_owned()], 0)
+        );
+        let snapshot = render(Arc::new(read), "v", 0, &[7; 32]);
+        let state: Vec<&str> = snapshot.files.iter().map(String::as_str).collect();
+        assert_eq!(state, ["/w/both.md", "/w/plain.md"]);
+        let linked = snapshot.linked();
+        assert_eq!(linked.len(), chat::ROWS_MAX + 1, "{linked:?}");
+        for served in ["/w/both.md", "/w/plain.md", "/w/old2.md", "/w/old500.md"] {
+            assert!(linked.contains(served), "{served}");
+        }
+        for cut in ["/w/old0.md", "/w/old1.md"] {
+            assert!(!linked.contains(cut), "{cut}");
+        }
     }
 
     /// Any change of place opens a fresh console, even with the same name and

@@ -237,7 +237,7 @@ return {ok: !!panel && panel.dataset.slug === want && row?.getAttribute('aria-cu
 
 const EMPTY: &str = r"
 const text = document.querySelector('.stream')?.innerText || '';
-return {ok: text.includes('No messages with #' + want + ' in the newest turns.'), saw: text.slice(0, 160)};
+return {ok: text.includes('No messages with #' + want + '.'), saw: text.slice(0, 160)};
 ";
 
 const ALL_PANEL: &str = r"

@@ -127,16 +127,19 @@ read. `GET /api/state` carries the counts as `fleet` (`sessions`, `agents`, `wor
 its orchestrator panel header is another count (every running session `ae list` reads, the
 orchestrator included), so the two can differ.
 
-The chat column in the middle shows the newest 500 turns, oldest first. The orchestrator row's
-chat adds one line per coverage gap; a topic's chat shows none. The page asks for
-changes every 2 s while it is visible and every 30 s while it is hidden; an unchanged answer is
-a `304` and costs no render. One failed poll shows nothing; the second in a row shows why at the
-top of the page. A poll that ae web answers with a `401` breaks the run of failed polls, and a
-`401` for this tab's session shows the no-session line at once. A card read that fails or has no
-answer in 10 s keeps the topic, its tag and the draft, and says why there until a good read; while
-a poll's line shows, that note does not show, and it does not come back by itself when the line
-goes. After a failed card read, each good poll, even a `304`, reads the card again. Only a `404`
-shows All; its note says that the topic is gone and shows also while a poll's line shows.
+The chat column in the middle shows turns oldest first. The orchestrator row's chat shows the
+newest 500 turns and adds one line per coverage gap. A topic's chat shows the newest 500 turns
+tagged with the topic (see [Topic side panel](#topic-side-panel)) and no coverage gap. Those turns
+can be older than all the turns of the orchestrator row's chat. When older turns are left out, a
+line at the top of the chat counts them. The page asks for changes every 2 s while it is visible
+and every 30 s while it is hidden; an unchanged answer is a `304` and costs no render. One failed
+poll shows nothing; the second in a row shows why at the top of the page. A poll that ae web
+answers with a `401` breaks the run of failed polls, and a `401` for this tab's session shows the
+no-session line at once. A card read that fails or has no answer in 10 s keeps the topic, its tag
+and the draft, and says why there until a good read; while a poll's line shows, that note does not
+show, and it does not come back by itself when the line goes. After a failed card read, each good
+poll, even a `304`, reads the card again. Only a `404` shows All; its note says that the topic is
+gone and shows also while a poll's line shows.
 
 Every text from an agent is shown as plain text, never as markup: control characters are removed,
 a turn's text is capped at 64 KiB and a speaker or qualifier at 200 characters. An `ae web` one-time
@@ -148,7 +151,9 @@ While the chat shows its newest turn, it stays at the newest turn when a turn ar
 is resized or a narrow screen switches views. Scrolled up, it stays where it is. When turns arrive
 while it is scrolled up, a `↓ N new` button at the bottom of the chat, above the composer, counts
 them, and nothing else moves. Pressing it shows the newest turn and hides the button; scrolling to
-the bottom hides it too. Pressed from the keyboard, it gives the focus to the draft.
+the bottom hides it too. Pressed from the keyboard, it gives the focus to the draft. In a topic's
+chat only turns that the state brings are counted, not older turns that arrive with the topic's
+card.
 
 ## Links
 
@@ -156,17 +161,18 @@ A chat turn links what the `ae app` lane links ([Links](app.md#links)): a web UR
 `https://`) and a path: `src/…`, `docs/…`, `tests/…` or `.local/…` against the work dir that the
 orchestrator session's meta records, `~/…` against your home, and an absolute `/…` with at least
 two segments. A `:line` or `:line:col` suffix stays in the text and out of the link. The server
-finds the links with the app's own scanner in the text it serves, and `GET /api/state` carries
-them per row as `links`: each with its range in the row's text (`from`, `to`, in UTF-16 code
-units) and its `href`. Every other text stays plain.
+finds the links with the app's own scanner in the text it serves, and `GET /api/state` and
+`GET /api/topic/<slug>` carry them per row as `links`: each with its range in the row's text
+(`from`, `to`, in UTF-16 code units) and its `href`. Every other text stays plain.
 
 A click opens the link in a new tab (`target="_blank"`, `rel="noopener noreferrer"`). The new tab
 has no opener and no copy of the page's `sessionStorage`, so it never holds the session secret,
 and its address carries no code. A file link opens `GET /file/<path>`, the absolute path
 percent-encoded. That route needs no session and serves a path only when all of this holds:
 
-- the path is, exactly, a file link of a chat turn that the listener serves now: a path that left
-  the newest 500 turns, or one that no turn links, is refused (`404`);
+- the path is, exactly, a file link of a chat turn that the listener serves now, in the
+  orchestrator row's chat or in a topic's chat: a path that only turns outside all of those link,
+  or one that no turn links, is refused (`404`);
 - its folder, proven by its real path, lies under the work dir that the meta of a placed ae session
   of this state root records; your home and the folders above it never count, and a listener that
   cannot prove your home serves no file (`403`);
@@ -262,7 +268,14 @@ shows **orchestrator**
 - A selected topic shows the chat turns tagged with it, and the right panel its card with the
   decisions that wait on it. A turn is tagged with each `#<slug>` of a desk topic in the first 512
   bytes of its text, read as the board reads tags; a tag cut off by that limit does not count.
-  `GET /api/state` names them in each row's `tags`. A topic with no tagged turn says so. A turn
+  `GET /api/state` names them in each row's `tags`. The topic's chat shows its newest 500 tagged
+  turns among all turns that `ae web` reads for the orchestrator chat (the journal and the
+  conversations of the lane, so not every turn there ever was), oldest first. `GET
+  /api/topic/<slug>` carries them as `turns`: `rows` as in the state and `cut`, the number of
+  older tagged turns left out. When `cut` is above zero, the chat says `<n> older turns with
+  #<slug> are not shown.` A topic with no tagged turn says `No messages with #<slug>.` Until the
+  card arrives, the chat shows the tagged turns of the state. Every tagged turn of the state shows
+  beside the card's turns, so a new turn shows also while the card cannot be read again. A turn
   that starts with the selected topic's tag shows its text without the tag and a colon right
   after it (`#<slug>: `), unless the tag is its whole text; under **orchestrator** a leading tag is
   dim on an agent's turn. A turn's label leaves out the words its kind already says ("answers",

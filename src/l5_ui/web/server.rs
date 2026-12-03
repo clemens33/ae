@@ -932,13 +932,14 @@ impl Shared {
         }
     }
 
-    /// `GET /file<encoded>`: the file a chat row of the shared snapshot links,
-    /// read only from the places the source names.
+    /// `GET /file<encoded>`: the file a turn of the shared snapshot links, one
+    /// of its rows or of a topic's chat, read only from the places the source
+    /// names.
     fn file(&self, encoded: &str) -> (Response, Csp) {
         let snapshot = self
             .cache
             .get(&*self.clock, &*self.source, &self.version, &self.key);
-        files::serve(encoded, &snapshot.files, || self.source.places())
+        files::serve(encoded, snapshot.linked(), || self.source.places())
     }
 }
 

@@ -566,6 +566,122 @@ fn send_drafts(tab: &mut Tab, rig: &Rig) -> Checked {
     Ok(())
 }
 
+fn append_history(rig: &Rig, turns: impl IntoIterator<Item = (i64, String)>) {
+    let mut log = String::new();
+    for (offset, words) in turns {
+        log.push_str(&ae::tracked::chat_line_for(
+            ae::time::Timestamp::from_epoch(1_800_000_000 + offset),
+            "tui",
+            "main",
+            "",
+            &words,
+        ));
+    }
+    ae::store::open(&rig.dir)
+        .append_event(&log)
+        .expect("publish historical chat turns");
+}
+
+fn seed_history(rig: &Rig) {
+    append_history(
+        rig,
+        [
+            (0, "#calm wt-calm-old".to_owned()),
+            (1, "#smoke wt-smoke-0".to_owned()),
+        ],
+    );
+}
+
+fn history_rows(tab: &mut Tab, check: &'static str, slug: &str) -> Checked {
+    wait(
+        tab,
+        check,
+        r"
+        const selected = document.querySelector('nav[aria-label=Topics] button[aria-current=true]');
+        const stream = document.querySelector('.stream');
+        const rows = [...(stream?.querySelectorAll('article.msg') || [])].map(row =>
+          row.querySelector('.bub')?.textContent.match(/\bwt-(?:calm-old|shared|(?:smoke|recent)-\d+)\b/)?.[0] ?? null);
+        const notices = [...(stream?.querySelectorAll('p, [role=status]') || [])]
+          .filter(p => !p.closest('article') && p.getClientRects().length)
+          .map(p => p.textContent)
+          .filter(words => /\b(?:older|earlier)\b/i.test(words) && /\b(?:turns|messages)\b/i.test(words));
+        const sequences = {
+          '': Array.from({length: 500}, (_, i) => 'wt-recent-' + i),
+          smoke: [...Array.from({length: 499}, (_, i) => 'wt-smoke-' + (i + 4)), 'wt-shared'],
+          calm: ['wt-calm-old', 'wt-shared', 'wt-recent-499'],
+        };
+        const gap = want === '' || (want === 'smoke' ? notices.some(text => /\b4\b/.test(text)) : !notices.length);
+        const active = selected ? selected.dataset.slug || '' : null;
+        const exact = rows.length === sequences[want].length && rows.every((id, i) => id === sequences[want][i]);
+        const saw = {active, count: rows.length, first: rows[0], last: rows.at(-1), notices};
+        return {ok: active === want && Boolean(stream?.getClientRects().length) && exact && gap, saw};
+        ",
+        slug,
+    )
+}
+
+fn older_topic_turns(tab: &mut Tab, rig: &Rig) -> Checked {
+    wait(
+        tab,
+        "t1-history-fixture",
+        r"
+        const calm = document.querySelector('.stream article[data-tags=calm]');
+        const smoke = document.querySelector('.stream article[data-tags=smoke]');
+        const saw = [calm?.textContent, smoke?.textContent];
+        return {ok: saw[0]?.includes('wt-calm-old') && saw[1]?.includes('wt-smoke-0'), saw};
+        ",
+        "",
+    )?;
+    append_history(
+        rig,
+        (1..=502)
+            .map(|i| (i + 1, format!("#smoke wt-smoke-{i}")))
+            .chain(std::iter::once((504, "#smoke #calm wt-shared".to_owned())))
+            .chain((0..500).map(|i| {
+                let tag = if i == 499 { "#calm " } else { "" };
+                (505 + i, format!("{tag}wt-recent-{i}"))
+            })),
+    );
+
+    history_rows(tab, "t1-history-all-before", "")?;
+    choose(tab, "t1-history-side-row", "smoke")?;
+    history_rows(tab, "t1-history-older-turns", "smoke")?;
+    choose(tab, "t1-history-reopen-all", "")?;
+    tab.holds(
+        "t1-history-find-overview-row",
+        r"
+        const row = [...document.querySelectorAll('[data-panel=all] button.row')]
+          .find(button => button.querySelector('.ln')?.textContent.split(' ')[0] === '#calm');
+        if (row) row.dataset.t1HistoryCalm = '';
+        return {ok: Boolean(row), saw: row?.textContent};
+        ",
+        "",
+    )?;
+    tab.click_selector("t1-history-overview-row", "[data-t1-history-calm]")?;
+    history_rows(tab, "t1-history-two-topics", "calm")?;
+
+    let phone = Cell {
+        width: 360,
+        height: 740,
+        ..CELL
+    };
+    tab.view(phone);
+    for slug in ["smoke", "calm", ""] {
+        const CHECK: &str = "t1-history-narrow-topics";
+        tab.click_selector(CHECK, "button[data-role=view-topics]")?;
+        wait(
+            tab,
+            CHECK,
+            "const saw = document.querySelector('.app')?.className; return {ok: saw === 'app view-topics', saw};",
+            "",
+        )?;
+        choose(tab, CHECK, slug)?;
+        history_rows(tab, CHECK, slug)?;
+    }
+    ok("t1-history", phone);
+    Ok(())
+}
+
 fn run(
     tab: &mut Tab,
     fixture: impl FnOnce(&Rig),
@@ -604,5 +720,6 @@ pub(super) fn check_t1(tab: &mut Tab) -> Checked {
         tabs_and_filter(tab, rig)?;
         decision(tab, rig)
     })?;
-    run(tab, |_| {}, "t1-drafts-census", send_drafts)
+    run(tab, |_| {}, "t1-drafts-census", send_drafts)?;
+    run(tab, seed_history, "t1-history-census", older_topic_turns)
 }

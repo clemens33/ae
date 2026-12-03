@@ -29,6 +29,9 @@ const PINS_MAX = 32;
 const LATE_MICROS = 120 * 1000 * 1000;
 // The most missing turns the unread book remembers: one full chat window.
 const MISSING_MAX = 500;
+// The most turns the chat of one topic shows, the newest; the server's topic
+// document carries as many.
+const TOPIC_MAX = 500;
 
 // The keys that only modify another: pressed alone, they type nothing.
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta"]);
@@ -345,25 +348,62 @@ function Row({ row, tag }) {
   </article>`;
 }
 
-// The shared chat; with a topic selected, the turns the server tagged with it.
+// The chat of topic `tag`: its rows, how many older turns it leaves out, and
+// `live`, the state's turns of the topic. `turns` are the turns of the topic's
+// card, which reach past the state's rows, or `null` until the card is read.
+// Every live turn shows, whether or not the card is read again: one the card
+// holds too shows once per copy, the card's order stands, and any other takes
+// its place by time. The newest TOPIC_MAX show.
+function topicChat(rows, tag, turns) {
+  const live = rows.filter((row) => (row.tags || []).includes(tag));
+  if (!turns) {
+    return { rows: live, cut: 0, live };
+  }
+  const held = new Map();
+  for (const row of turns.rows) {
+    held.set(row.key, (held.get(row.key) || 0) + 1);
+  }
+  const extra = live.filter((row) => {
+    const copies = held.get(row.key) || 0;
+    held.set(row.key, copies - 1);
+    return copies <= 0;
+  });
+  const all = [];
+  let next = 0;
+  for (const row of turns.rows) {
+    while (next < extra.length && extra[next].micros < row.micros) {
+      all.push(extra[next]);
+      next += 1;
+    }
+    all.push(row);
+  }
+  all.push(...extra.slice(next));
+  const over = Math.max(0, all.length - TOPIC_MAX);
+  return { rows: all.slice(over), cut: turns.cut + over, live };
+}
+
+// The shared chat; with a topic selected, the topic's turns (topicChat).
 // While the newest turn is in view the stream stays at it: after a new turn, a
 // resize and a view switch alike. A hidden stream (a narrow screen's other
 // view) reads no scroll, so hiding it never lets go of the newest turn.
 // Scrolled up, the turns that arrive in this view are counted, and `report`
 // hands the count and the way to the newest turn to the composer, which shows
 // them as one `↓ N new` button (see Composer). Pressing it goes to the newest
-// turn, and a scroll to the bottom ends the count as well.
-function Stream({ chat, tag, report }) {
+// turn, and a scroll to the bottom ends the count as well. Only a turn of the
+// state can be new: a topic's card brings older ones.
+function Stream({ chat, tag, turns, report }) {
   const box = useRef(null);
   const end = useRef(null);
   const pinned = useRef(true);
-  // The keys of this view's rows, and the keys it held when the reader was
-  // last at the newest turn.
-  const keys = useRef([]);
+  // The state's turns of this view, the rows it shows, and the keys it showed
+  // when the reader was last at the newest turn.
+  const liveRows = useRef([]);
+  const shownRows = useRef([]);
   const seen = useRef(null);
   const [unseen, setUnseen] = useState(0);
+  const mark = () => new Set(shownRows.current.map((row) => row.key));
   const caught = () => {
-    seen.current = new Set(keys.current);
+    seen.current = mark();
     setUnseen(0);
   };
   const toNewest = useCallback(() => {
@@ -391,10 +431,9 @@ function Stream({ chat, tag, report }) {
       }
       caught();
     } else {
-      const before = seen.current;
-      setUnseen(keys.current.filter((key) => !before.has(key)).length);
+      setUnseen(liveRows.current.filter((row) => !seen.current.has(row.key)).length);
     }
-  }, [chat]);
+  }, [chat, turns]);
   useEffect(() => {
     const stream = box.current;
     if (!stream || typeof ResizeObserver !== "function") {
@@ -411,10 +450,11 @@ function Stream({ chat, tag, report }) {
     }
     return () => follow.disconnect();
   }, []);
-  const rows = tag ? chat.rows.filter((row) => (row.tags || []).includes(tag)) : chat.rows;
-  keys.current = rows.map((row) => row.key);
+  const { rows, cut, live = rows } = tag ? topicChat(chat.rows, tag, turns) : chat;
+  liveRows.current = live;
+  shownRows.current = rows;
   if (!seen.current) {
-    seen.current = new Set(keys.current);
+    seen.current = mark();
   }
   const items = [];
   let shown = "";
@@ -426,15 +466,17 @@ function Stream({ chat, tag, report }) {
     }
     items.push(html`<${Row} key=${row.key} row=${row} tag=${tag} />`);
   }
-  // A topic reads only the newest turns, so it names that limit and neither the
-  // count of older turns nor the coverage gaps, which belong to All.
+  // The coverage gaps belong to All. Until a topic's card is read, its chat
+  // cannot say that it has no turn.
+  let empty = "No messages yet.";
+  if (tag) {
+    empty = turns ? "No messages with #" + tag + "." : "Reading #" + tag + ".";
+  }
   return html`<div class="stream" ref=${box} onScroll=${onScroll}>
     <div class="inner">
-      ${chat.cut > 0 && !tag ? html`<p class="gap">${chat.cut} older turns are not shown.</p>` : null}
+      ${cut > 0 ? html`<p class="gap">${cut} older turns ${tag ? "with #" + tag + " " : ""}are not shown.</p>` : null}
       ${!tag ? chat.coverage.map((gap) => html`<p class="gap" key=${"c" + gap}>coverage incomplete: ${gap}</p>`) : null}
-      ${!rows.length
-        ? html`<p class="gap">${tag ? "No messages with #" + tag + " in the newest turns." : "No messages yet."}</p>`
-        : null}
+      ${!rows.length ? html`<p class="gap">${empty}</p>` : null}
       ${items}
       <div ref=${end}></div>
     </div>
@@ -3277,7 +3319,13 @@ function App() {
           ? html`<${Strip} entry=${current} count=${quiet.length} next=${nextRevisit} open=${openTopic} />`
           : null}
         ${state
-          ? html`<${Stream} key=${"s" + active} chat=${state.chat} tag=${active} report=${setNews} />`
+          ? html`<${Stream}
+              key=${"s" + active}
+              chat=${state.chat}
+              tag=${active}
+              turns=${(shown && shown.turns) || null}
+              report=${setNews}
+            />`
           : html`<div class="stream"></div>`}
         <${Composer}
           route=${state ? state.route : null}

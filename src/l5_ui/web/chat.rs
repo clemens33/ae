@@ -1,16 +1,19 @@
 //! The orchestrator chat as the page shows it: the app panel's lane, each
 //! turn with the app's own header words. The state render is the outbound
 //! boundary: it keeps the newest [`ROWS_MAX`] rows and makes every text plain,
-//! masked and capped with [`plain`] and [`words`], whatever built the chat.
+//! masked and capped with [`plain`] and [`words`], whatever built the chat. The
+//! older turns that carry a tag stay beside those rows ([`Chat::older`]), so
+//! the chat of one topic can reach past them.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use crate::app::{LaneVoice, lane_head, lane_key};
-use crate::console::lane::{Kind, Lane};
+use crate::console::lane::{Item, Kind, Lane};
 use crate::topic;
 
-/// The most rows a snapshot carries, newest kept.
+/// The most rows a snapshot carries, and the most turns the chat of one topic
+/// carries, newest kept.
 pub const ROWS_MAX: usize = 500;
 /// The most bytes of one row's body or one coverage line.
 pub const BODY_MAX: usize = 65_536;
@@ -43,44 +46,52 @@ pub struct Row {
     pub body: String,
 }
 
-/// The chat: its rows oldest first, its coverage gaps, and how many older
-/// rows were left out.
+/// The chat: its rows oldest first, the older turns that carry a tag, its
+/// coverage gaps, and how many older rows were left out.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Chat {
     /// The rows, oldest first.
     pub rows: Vec<Row>,
+    /// The turns before [`rows`](Self::rows) whose first [`TAGS_WINDOW`] bytes
+    /// carry a `#slug`, oldest first.
+    pub older: Vec<Row>,
     /// One line per gap in what was read.
     pub coverage: Vec<String>,
-    /// The older rows left out.
+    /// The older rows left out of [`rows`](Self::rows).
     pub cut: usize,
 }
 
 /// The page's chat for `lane`, whose lead pair's main seat is `main`: the
-/// newest [`ROWS_MAX`] turns with the app's header words, text unchanged.
+/// newest [`ROWS_MAX`] turns as rows and, of the ones before them, those that
+/// carry a tag, each with the app's header words, text unchanged.
 #[must_use]
 pub fn rows(lane: &Lane, main: &str) -> Chat {
     let cut = lane.items.len().saturating_sub(ROWS_MAX);
-    let rows = lane
-        .items
+    let (before, newest) = lane.items.split_at(cut);
+    let older = before
         .iter()
-        .skip(cut)
-        .map(|item| {
-            let (who, what, voice) = lane_head(&item.kind, main, false);
-            Row {
-                key: lane_key(item),
-                micros: item.micros,
-                kind: kind_word(&item.kind).to_owned(),
-                who,
-                what,
-                voice: voice_word(voice).to_owned(),
-                body: item.body.clone(),
-            }
-        })
+        .filter(|item| !topic::tags(window(&item.body)).is_empty())
+        .map(|item| row(item, main))
         .collect();
     Chat {
-        rows,
+        rows: newest.iter().map(|item| row(item, main)).collect(),
+        older,
         coverage: lane.coverage.clone(),
         cut,
+    }
+}
+
+/// The turn of lane item `item`.
+fn row(item: &Item, main: &str) -> Row {
+    let (who, what, voice) = lane_head(&item.kind, main, false);
+    Row {
+        key: lane_key(item),
+        micros: item.micros,
+        kind: kind_word(&item.kind).to_owned(),
+        who,
+        what,
+        voice: voice_word(voice).to_owned(),
+        body: item.body.clone(),
     }
 }
 
@@ -238,7 +249,42 @@ mod tests {
     use std::borrow::Cow;
     use std::collections::BTreeSet;
 
-    use super::{TAGS_WINDOW, plain, row_tags};
+    use super::{ROWS_MAX, TAGS_WINDOW, plain, row_tags, rows};
+    use crate::console::lane::{Item, Kind, Lane};
+
+    /// docs/web.md: the newest [`ROWS_MAX`] turns are the rows, the older ones
+    /// are counted, and of those only the turns that carry a tag are kept,
+    /// oldest first.
+    #[test]
+    fn older_turns_stay_beside_the_rows_only_when_they_carry_a_tag() {
+        let item = |at: usize, body: &str| Item {
+            micros: i64::try_from(at).unwrap_or_else(|error| panic!("{error}")),
+            kind: Kind::Fleet {
+                id: format!("{at}"),
+                words: String::new(),
+            },
+            body: body.to_owned(),
+            record: None,
+        };
+        let early = ["#alpha first", "no tag", "#beta third"];
+        let mut items: Vec<Item> = early
+            .iter()
+            .enumerate()
+            .map(|(at, body)| item(at, body))
+            .collect();
+        items.extend((0..ROWS_MAX).map(|at| item(early.len() + at, "#alpha newer")));
+        let chat = rows(
+            &Lane {
+                items,
+                coverage: Vec::new(),
+            },
+            "lead",
+        );
+        assert_eq!(chat.rows.len(), ROWS_MAX);
+        assert_eq!(chat.cut, early.len());
+        let kept: Vec<&str> = chat.older.iter().map(|row| row.body.as_str()).collect();
+        assert_eq!(kept, ["#alpha first", "#beta third"]);
+    }
 
     /// A body of exactly [`TAGS_WINDOW`] bytes is read whole, and a longer one
     /// keeps a tag whose closer is the first character past the window, even

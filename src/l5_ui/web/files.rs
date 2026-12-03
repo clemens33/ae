@@ -1,12 +1,14 @@
-//! The file route: `GET /file/<path>` opens a file that a chat row links, in
+//! The file route: `GET /file/<path>` opens a file that a chat turn links, in
 //! its own browser tab, without the page's session.
 //!
-//! A path is served only when it is, exactly, a file link of the snapshot the
-//! listener serves now, and its parent directory, proven canonical, lies under
-//! the work dir of a placed ae session that is not the home or above it. The
-//! file itself is read through the store's capped reader, which refuses a
-//! symlink, folder, FIFO, socket or device leaf before it opens anything.
-//! Named residual: a same-user swap between the proof and the open.
+//! A path is served only when it is, exactly, a file link of a turn that the
+//! snapshot the listener serves now gives a page, in its rows or in the chat of
+//! a topic ([`super::state::Snapshot::linked`]), and its parent directory,
+//! proven canonical, lies under the work dir of a placed ae session that is not
+//! the home or above it. The file itself is read through the store's capped
+//! reader, which refuses a symlink, folder, FIFO, socket or device leaf before
+//! it opens anything. Named residual: a same-user swap between the proof and
+//! the open.
 //!
 //! An `.html` or `.htm` file is served as HTML without the content security
 //! policy, so its own scripts and styles run (the owner's decision); text is

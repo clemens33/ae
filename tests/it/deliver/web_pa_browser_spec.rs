@@ -262,7 +262,7 @@ const stream = document.querySelector('.stream');
 const chip = document.querySelector('[data-role=tag-chip]')?.dataset.slug;
 const saw = {chip, turns: stream.querySelectorAll('article.msg').length, text: stream.innerText};
 return {ok: chip === want && saw.turns === 0 &&
-  saw.text.includes('No messages with #' + want + ' in the newest turns.'), saw};
+  saw.text.includes('No messages with #' + want + '.'), saw};
 ";
 
 const CARD_READY: &str = r"
