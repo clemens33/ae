@@ -663,7 +663,7 @@ fn run_spawn_routed(
             dir,
             assignment.as_ref(),
             &staged.argv.name,
-            verdict == RollbackVerdict::Done,
+            verdict.seat_removed(),
             now,
             err,
         )?;
@@ -696,7 +696,7 @@ fn run_spawn_routed(
             dir,
             assignment.as_ref(),
             &staged.argv.name,
-            verdict == RollbackVerdict::Done,
+            verdict.seat_removed(),
             now,
             err,
         )?;
@@ -741,7 +741,7 @@ fn run_spawn_routed(
                 dir,
                 assignment.as_ref(),
                 &staged.argv.name,
-                verdict == RollbackVerdict::Done,
+                verdict.seat_removed(),
                 now,
                 err,
             )?;
@@ -784,7 +784,7 @@ fn run_spawn_routed(
             dir,
             assignment.as_ref(),
             &staged.argv.name,
-            verdict == RollbackVerdict::Done,
+            verdict.seat_removed(),
             now,
             err,
         )?;
@@ -1439,7 +1439,7 @@ fn store_brief_or_fallback(
                 true,
                 err,
             )?;
-            staged.removed.set(verdict == RollbackVerdict::Done);
+            staged.removed.set(verdict.seat_removed());
             let tail = rollback_tail(&verdict, pane, &staged.argv.name, &staged.session.session);
             return Ok(Err(CtxFailure {
                 mode: RollbackMode::Full,
@@ -1498,8 +1498,8 @@ fn spawn_launch_turn_branch(
                     true,
                     err,
                 )?;
-                staged.removed.set(verdict == RollbackVerdict::Done);
-                if verdict != RollbackVerdict::Done {
+                staged.removed.set(verdict.seat_removed());
+                if !verdict.seat_removed() {
                     let tail = rollback_tail(&verdict, pane, name, &staged.session.session);
                     failure.message.push(' ');
                     failure.message.push_str(&tail);
@@ -2308,6 +2308,15 @@ enum RollbackVerdict {
     /// The pane is gone and a NEW seat holds the name: a retire plus a
     /// re-spawn replaced this one, and the successor is left alone.
     Superseded,
+}
+
+impl RollbackVerdict {
+    /// Whether the rollback proved this seat removed: only [`Self::Done`].
+    /// A kept seat, a kept pane, and a superseded name are no proof, so a
+    /// pending assignment of the spawn stays open on every other verdict.
+    fn seat_removed(&self) -> bool {
+        matches!(self, Self::Done)
+    }
 }
 
 /// The rollback's tail line from its verdict: success reads exactly as it
@@ -3206,6 +3215,23 @@ mod tests {
             .expect("one cancel");
         pinned(cancel);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Only a Done rollback proves the seat removed; every kept or superseded
+    // verdict leaves a spawn's assignment open.
+    #[test]
+    fn only_a_done_rollback_proves_the_seat_removed() {
+        use super::RollbackVerdict;
+        use crate::watchdog_glue::KillOutcome;
+        assert!(RollbackVerdict::Done.seat_removed());
+        for kept in [
+            RollbackVerdict::SeatKept("meta locked".to_owned()),
+            RollbackVerdict::PaneKept(KillOutcome::Unreadable),
+            RollbackVerdict::UnstampedKept(KillOutcome::KillFailed("busy".to_owned())),
+            RollbackVerdict::Superseded,
+        ] {
+            assert!(!kept.seat_removed(), "{kept:?}");
+        }
     }
 
     // #194 T4: a rollback over a refused kill keeps the seat but still drops
