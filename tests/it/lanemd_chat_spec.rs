@@ -1,4 +1,4 @@
-//! #270 compatibility: both ae chat surfaces retain released plain Markdown bytes.
+//! Chat shows a readable interpretation of the advertised reply subset.
 use ae::console::{
     lane::{Item, Kind, Lane},
     view::{Printed, Style},
@@ -6,28 +6,46 @@ use ae::console::{
 use ae::theme::Look;
 
 #[test]
-fn plain_and_dressed_chat_keep_markdown_source_bytes() {
-    let body = "# head\n**raw** `code`\n- one\n- two";
-    let kind = Kind::Said { who: "lead".into() };
-    assert_eq!(Style::PLAIN.line(&kind, body), format!("  {body}\n"));
-    let look = Look::read("on", "neutral", "on", "on");
-    let style = Style::resolve(true, Some(look), None, "lead");
-    assert_eq!(
-        style.line(&kind, body),
-        format!("\x1b[38;2;87;182;194m▌\x1b[0m  {body}\n")
+fn webmd_plain_and_dressed_chat_keep_readable_reply_text() {
+    let body = concat!(
+        "### Readable heading\n\n",
+        "**favoured** and *ordinary* plus `inline token`.\n\n",
+        "1. first numbered choice\n2. second numbered choice\n\n",
+        "- bullet choice\n\n",
+        "```text\n**literal code**\n```",
     );
     let lane = Lane {
         items: vec![Item {
             micros: 1_759_500_000_000_000,
-            kind,
+            kind: Kind::Said { who: "lead".into() },
             body: body.into(),
             record: None,
         }],
         coverage: vec![],
     };
-    for style in [Style::PLAIN, style] {
+    let look = Look::read("on", "neutral", "on", "on");
+    for style in [Style::PLAIN, Style::resolve(true, Some(look), None, "lead")] {
         let got = Printed::styled(style).step(&lane, 0, true);
-        assert!(got.contains("# head") && got.contains("**raw** `code`"));
-        assert!(got.contains("- one") && got.contains("- two"));
+        for words in [
+            "Readable heading",
+            "favoured",
+            "ordinary",
+            "inline token",
+            "first numbered choice",
+            "second numbered choice",
+            "bullet choice",
+            "**literal code**",
+        ] {
+            assert!(got.contains(words), "{words:?} missing in {got:?}");
+        }
+        for marker in [
+            "### ",
+            "**favoured**",
+            "*ordinary*",
+            "`inline token`",
+            "```",
+        ] {
+            assert!(!got.contains(marker), "raw delimiter {marker:?} in {got:?}");
+        }
     }
 }

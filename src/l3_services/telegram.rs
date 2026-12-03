@@ -3533,6 +3533,60 @@ mod tests {
     }
 
     #[test]
+    fn webmd_telegram_posts_the_full_answer_with_readable_text() {
+        use crate::json::Value;
+
+        let temp = Temp::new("webmd-telegram");
+        let body = concat!(
+            "### Phone heading\n\n",
+            "**ready** and *verified* with `fixture token`.\n\n",
+            "1. first option\n2. second option",
+        );
+        let id = "ae-20261128T201500Z-0000abcd";
+        let name = format!("{id}.reply.abcdef.txt");
+        let messages = temp.path().join("messages");
+        std::fs::create_dir(&messages).unwrap();
+        std::fs::write(messages.join(&name), body).unwrap();
+        let reply = Value::obj([
+            ("ts", Value::str("2026-11-28T20:15:00Z")),
+            ("actor", Value::str("lead")),
+            ("action", Value::str("reply")),
+            ("target", Value::str("console:local")),
+            ("ref", Value::str(id)),
+            ("summary", Value::str("Summary only")),
+            ("body_file", Value::str(format!("messages/{name}"))),
+        ]);
+        append(temp.path(), &[reply.render()]);
+        let fake = Fake::one(Reply::ok());
+        let mut outbound = Outbound::watching(temp.path(), "webmd", nav_watch(i64::MIN));
+        let pass = outbound.pump(&fake.api());
+        assert_eq!(pass.failure, None);
+        assert_eq!(pass.delivered, 1);
+        let sent = texts(&fake);
+        let text = &sent[0];
+        assert!(text.starts_with("[webmd] lead\n"), "{text:?}");
+        for words in [
+            "Phone heading",
+            "ready",
+            "verified",
+            "fixture token",
+            "first option",
+            "second option",
+        ] {
+            assert!(text.contains(words), "{words:?} missing in {text:?}");
+        }
+        for marker in [
+            "### ",
+            "**ready**",
+            "*verified*",
+            "`fixture token`",
+            "Summary only",
+        ] {
+            assert!(!text.contains(marker), "{marker:?} in {text:?}");
+        }
+    }
+
+    #[test]
     fn a_chat_event_with_no_summary_still_carries_its_header() {
         let temp = Temp::new("nosummary");
         std::fs::write(

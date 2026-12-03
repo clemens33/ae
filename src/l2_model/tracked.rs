@@ -4385,6 +4385,37 @@ mod tests {
     }
 
     #[test]
+    fn webmd_reply_style_keeps_both_released_footer_envelopes_readable() {
+        const OLD: [&str; 2] = [
+            "The human reads this reply in ae chat: answer first in one short line, then short lines, a blank line between points, numbered lines for choices, no tables, headings or bold markers, about 15 lines unless asked for more. The reply must stand alone, as a phone shows text only. Put a substantial report in ONE local self-contained file; add its absolute path, no spaces, after the answer.",
+            "The human reads this reply in ae chat: answer first in one short line, then short lines, a blank line between points, numbered lines for choices, no tables, headings or bold markers, about 15 lines unless asked for more.",
+        ];
+        let id = "ae-20261128T201500Z-0000abcd";
+        let sender = super::CONSOLE_DISPLAY;
+        let command = "/x/reply \"<your reply>\"";
+        let current = super::compose(Kind::Ask, id, sender, "question", command);
+        let prefix = current
+            .strip_suffix(super::CHAT_REPLY_STYLE)
+            .unwrap_or_else(|| panic!("chat ask missing its reply footer: {current}"));
+        let peer = crate::provenance::peer(sender);
+        for line in [super::CHAT_REPLY_STYLE, OLD[0], OLD[1]] {
+            let frame = crate::provenance::first_line(&peer, &format!("{prefix}{line}"));
+            assert_eq!(super::uncompose_ask(&frame, id), Some("question"), "{line}");
+        }
+        let guidance = super::CHAT_REPLY_STYLE.to_ascii_lowercase();
+        assert!(
+            guidance.contains("markdown")
+                && guidance.contains("bold")
+                && guidance.contains("italic"),
+            "the footer does not offer basic Markdown: {guidance}"
+        );
+        assert!(
+            !guidance.contains("no tables, headings or bold"),
+            "the old prohibition survived: {guidance}"
+        );
+    }
+
+    #[test]
     fn the_id_has_the_frozen_shape_and_the_message_the_frozen_bytes() {
         let now = Timestamp::parse("2026-08-27T07:11:12Z").unwrap();
         let id = request_id("review", now, u64::MAX);
