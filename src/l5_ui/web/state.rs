@@ -9,6 +9,7 @@
 //! topic through the same boundary: at most [`chat::ROWS_MAX`] turns that tag
 //! it, older ones than the state's rows included.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -253,15 +254,8 @@ impl Snapshot {
         self.linked.get_or_init(|| {
             let known = known(&self.read.desk);
             let mut linked = self.files.clone();
-            let mut out = String::new();
             for topic in topic_chats(&self.read.chat, &known).into_values() {
-                out.clear();
-                linked.append(&mut chat_rows(
-                    &mut out,
-                    topic.rows,
-                    &known,
-                    &self.read.base,
-                ));
+                linked.append(&mut census(topic.rows, &self.read.base));
             }
             linked
         })
@@ -443,6 +437,25 @@ fn topic_chats<'a>(chat: &'a Chat, known: &BTreeSet<&str>) -> BTreeMap<&'a str, 
     chats
 }
 
+/// A turn's text as the pages are served it.
+fn served(row: &chat::Row) -> Cow<'_, str> {
+    chat::plain(&row.body, chat::BODY_MAX)
+}
+
+/// The path of every file link the served texts of `rows` hold: what
+/// [`chat_rows`] returns for them, for turns that are not written out here.
+/// Their Markdown is not read.
+fn census<'a>(
+    rows: impl IntoIterator<Item = &'a chat::Row>,
+    base: &link::Base,
+) -> BTreeSet<String> {
+    let mut files = BTreeSet::new();
+    for row in rows {
+        scan(&served(row), base, &mut files);
+    }
+    files
+}
+
 /// The chat rows as JSON objects, comma-separated: each row's key, time, header
 /// words, served text, links, the `md` value of an agent's formatted turn
 /// ([`rich`]) and the topics of `known` it tags. Returns the path of every file
@@ -457,9 +470,7 @@ fn chat_rows<'a>(
 
     let mut files = BTreeSet::new();
     let rows: Vec<&chat::Row> = rows.into_iter().collect();
-    let texts: Vec<_> = (rows.iter())
-        .map(|row| chat::plain(&row.body, chat::BODY_MAX))
-        .collect();
+    let texts: Vec<_> = rows.iter().map(|row| served(row)).collect();
     let forms = rich::forms(&rows, &texts);
     for (at, ((row, text), form)) in rows.iter().zip(&texts).zip(&forms).enumerate() {
         if at > 0 {
@@ -1850,6 +1861,28 @@ mod tests {
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let parsed = json::parse(&text).unwrap_or_else(|error| panic!("{error}: {text}"));
         assert!(matches!(parsed.get("origin"), Some(Value::Null)), "{text}");
+    }
+
+    /// docs/web.md "Formatting" and "Links": a topic's chat is written as the
+    /// state rows are, its Markdown read. The file route's census of it reads
+    /// the served text alone, so it holds a refused destination as well.
+    #[test]
+    fn a_topic_chat_is_formatted_and_its_census_reads_the_served_text() {
+        let mut read = Read::default();
+        read.desk.groups = vec![(Group::Moving, vec![Card::bare("alpha")])];
+        read.chat.older = vec![chat::Row {
+            kind: "answer".to_owned(),
+            who: "lead".to_owned(),
+            body: "#alpha **k** [x](/w/refused.md)".to_owned(),
+            ..chat::Row::default()
+        }];
+        let (bytes, _) = topic(&read, "alpha").unwrap_or_else(|| panic!("no topic"));
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        assert!(text.contains(r#""links":[],"md":"#), "{text}");
+        let snapshot = render(Arc::new(read), "v", 0, &[7; 32]);
+        assert!(snapshot.files.is_empty(), "{:?}", snapshot.files);
+        let linked: Vec<&str> = snapshot.linked().iter().map(String::as_str).collect();
+        assert_eq!(linked, ["/w/refused.md"]);
     }
 
     /// docs/web.md "Topic tags": a topic document carries the newest

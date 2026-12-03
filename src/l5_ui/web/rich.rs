@@ -318,7 +318,7 @@ mod tests {
     use std::borrow::Cow;
     use std::sync::Arc;
 
-    use super::{Form, PARSE_BUDGET, forms};
+    use super::{Form, forms};
     use crate::web::chat::Row;
     use crate::web::state;
 
@@ -413,7 +413,9 @@ mod tests {
 
     #[test]
     fn the_newest_rows_are_read_until_the_budget_is_spent() {
-        let big = format!("**k** {}", "x".repeat(PARSE_BUDGET / 2));
+        // Two rows of half the 4 MiB docs/web.md "Formatting" names, and a bit:
+        // the newer one fits, the older one does not.
+        let big = format!("**k** {}", "x".repeat(2 << 20));
         let rows = [
             row("answer", "lead", "**old** [x](/a/b)"),
             row("answer", "lead", "**old** words"),

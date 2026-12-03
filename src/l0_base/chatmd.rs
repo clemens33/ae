@@ -764,6 +764,47 @@ mod tests {
     }
 
     #[test]
+    fn a_literal_block_is_passed_whole_and_what_follows_it_is_read() {
+        assert_eq!(
+            blocks("> *x* y\n\n**b**"),
+            [
+                Block::Paragraph(vec![text("> *x* y", 0)]),
+                Block::Paragraph(vec![Inline::Strong(vec![text("b", 11)])]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tight_item_keeps_its_text_before_its_inner_list_and_a_break_is_one_line_end() {
+        assert_eq!(
+            blocks("- **a** b\n  - c"),
+            [Block::Bullets(vec![vec![
+                Block::Paragraph(vec![Inline::Strong(vec![text("a", 4)]), text(" b", 7)]),
+                Block::Bullets(vec![vec![Block::Paragraph(vec![text("c", 14)])]]),
+            ]])]
+        );
+        assert_eq!(shown("**a**\\\nb  \nc\nd").0, "a\nb\nc\nd\n");
+    }
+
+    #[test]
+    fn a_code_span_names_where_its_text_stands_and_is_a_label_of_its_own() {
+        let code = |text: &str, at: usize| {
+            Inline::Code(Leaf {
+                text: text.to_owned(),
+                at: Some(at),
+            })
+        };
+        assert_eq!(blocks("` a `"), [Block::Paragraph(vec![code("a", 2)])]);
+        assert_eq!(
+            blocks("[`x`](https://a.example)"),
+            [Block::Paragraph(vec![Inline::Link {
+                href: "https://a.example".to_owned(),
+                content: vec![code("x", 2)],
+            }])]
+        );
+    }
+
+    #[test]
     fn a_link_keeps_its_address_in_plain_text() {
         let body = "see [the *page*](https://example.invalid/a_b) or <http://example.invalid>";
         assert_eq!(
@@ -777,6 +818,11 @@ mod tests {
         assert_eq!(
             shown("[x](HTTPS://example.invalid/\u{fc})").1,
             ["HTTPS://example.invalid/%C3%BC"]
+        );
+        // A label that ends before the indentation of its closing line.
+        assert_eq!(
+            plain("- [a\n  ](https://a.example)"),
+            "- a\n   (https://a.example)"
         );
     }
 
@@ -814,6 +860,8 @@ mod tests {
             assert!(shown(&body).0.contains(kept), "{kept:?}");
             assert_eq!(plain(&body), format!("k\n\n{kept}"));
         }
+        // A heading the next line underlines stays as written when indented.
+        assert_eq!(read("   title\n===").blocks, None);
         for inline in ["~~gone~~", "<b onclick=x>", "<a@example.invalid>"] {
             assert!(
                 shown(&format!("*k* {inline}")).0.contains(inline),
@@ -830,6 +878,17 @@ mod tests {
         assert!(seen.contains("[a]"));
         assert!(links.is_empty());
         assert!(read(body).inert.iter().any(|it| it.contains(&15)));
+        // Each definition stands where it was written.
+        assert_eq!(
+            shown("[a]: /x\n\n**k**\n\n[b]: /y").0,
+            "[a]: /x\nk\n[b]: /y\n"
+        );
+    }
+
+    #[test]
+    fn a_definition_in_a_list_below_a_leading_line_end_offers_no_link() {
+        let reading = read("\n- [a]: /file/x/y");
+        assert!(reading.inert.iter().any(|it| it.contains(&8)));
     }
 
     #[test]
@@ -897,6 +956,8 @@ mod tests {
             assert_eq!(plain(body), body);
         }
         assert!(!marked("plain words\nand 2 lines"));
+        // Digits mark a list only before `.` or `)`, and neither does alone.
+        assert!(!marked("2026 was long\n.hidden\n) closed"));
         assert_eq!(read("words"), Reading::default());
         assert_eq!(
             read("[x](/a/b)").inert.as_slice(),
@@ -958,6 +1019,7 @@ mod tests {
             ("```\na\n~~~", "a\n~~~"),
             ("```\na\n    ```", "a\n    ```"),
             ("```\n```", ""),
+            ("x\n\n```\n```", "x\n\n"),
             ("```\r\na\r\n```\r\nb", "a\r\nb"),
             ("  ```\n  a\n  ```\nb", "  a\nb"),
             ("***x***", "x"),
@@ -985,8 +1047,13 @@ mod tests {
             assert_eq!(reading.blocks, None);
             assert_eq!(reading.inert.len(), 1);
         }
-        let shallow = format!("{}x", "- ".repeat(MAX_DEPTH / 4));
-        assert!(read(&shallow).blocks.is_some());
+        // At the bound exactly: the document, a list and an item for each
+        // bullet, and the bold.
+        let full = format!("{}**b**", "- ".repeat((MAX_DEPTH - 2) / 2));
+        assert!(read(&full).blocks.is_some());
+        // Two parts for each plain paragraph and four for the last one.
+        let many = format!("{}**b** c", "a\n\n".repeat((MAX_NODES - 4) / 2));
+        assert!(read(&many).blocks.is_some());
     }
 
     #[test]

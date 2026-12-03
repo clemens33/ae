@@ -180,9 +180,9 @@ closed tree beside the row's text, in `md`. The page builds its own elements fro
 every string in as text and checks each address again, so no HTML of an agent reaches the page. A
 turn shows as plain text instead when it uses nothing of the subset, when it nests deeper than 32
 levels or makes more than 20 000 parts, or when its formatted strings would spell a one-time code
-that the text masks. One chat answer reads at most the newest 4 MiB of agent turns that may hold
-Markdown; an older one shows as plain text, and shows no link at all when it holds `](`, `]:` or
-`![`.
+that the text masks. `GET /api/state` and `GET /api/topic/<slug>` each read, per answer, at most the
+newest 4 MiB of agent turns that may hold Markdown; an older one shows as plain text, and shows no
+link at all when it holds `](`, `]:` or `![`.
 
 Telegram and the terminal chat show no formatting. They print an agent's turn without the marks of
 the subset: the delimiters of bold, italic and code, the fence lines, the `#` of a heading and the
