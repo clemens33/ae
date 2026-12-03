@@ -4388,7 +4388,6 @@ mod tests {
     // settling it keeps both the seat row and the pending assignment.
     #[test]
     fn tmux_an_unsynced_seat_publish_keeps_the_assignment_open() {
-        use std::os::unix::fs::PermissionsExt as _;
         let rig = TmuxRig::new("unsynced", "ae-tmux-unsynced", "grok");
         let tail = ["scout", "--using", "fake", "go"]
             .map(str::to_owned)
@@ -4409,7 +4408,7 @@ mod tests {
         let before = std::fs::metadata(&rig.dir)
             .expect("the session dir")
             .permissions();
-        let mode = |bits| std::fs::set_permissions(&rig.dir, PermissionsExt::from_mode(bits));
+        let mode = |bits| std::fs::set_permissions(&rig.dir, std::fs::Permissions::from_mode(bits));
         mode(0o300).expect("write and search only");
         if std::fs::read_dir(&rig.dir).is_ok() {
             std::fs::set_permissions(&rig.dir, before).expect("restore");
