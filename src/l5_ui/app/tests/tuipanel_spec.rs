@@ -12,6 +12,9 @@
 #[path = "tuipanel_detail_spec.rs"]
 mod detail;
 
+#[path = "appchat_spec.rs"]
+mod appchat;
+
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
@@ -439,6 +442,8 @@ fn topic_mouse_input_stays_out_of_chat_and_a_delayed_click_keeps_its_frame() {
     assert_eq!(turn_state(&mut rig.app), newest);
     rig.press(MouseKind::WheelUp, list, Instant::now());
     assert_eq!(turn_state(&mut rig.app), newest);
+    rig.click(cell(&open, "Topics 1"));
+    let _ = rig.frame(WIDTH, HEIGHT);
     rig.press(MouseKind::WheelUp, (LIST + 5, list.1), Instant::now());
     assert!(
         turn_state(&mut rig.app).1 > newest.1,

@@ -187,6 +187,16 @@ pub(super) struct Column {
     drawn: Option<Drawn>,
 }
 
+/// What a panel frame draws of its chat's turns, one entry per turn.
+struct PanelTurns {
+    keys: Rc<[u64]>,
+    folds: Vec<u64>,
+    open: Vec<bool>,
+    sent: Vec<bool>,
+    /// The cut to the topic the chat stands under.
+    only: Option<topics::Sifted>,
+}
+
 /// The orchestrator's state beside the main column.
 #[derive(Default)]
 pub(super) struct Orch {
@@ -1236,6 +1246,54 @@ impl App {
         (self.orch.topics.read.as_ref()).filter(|read| read.seat.as_deref() == Some(pin))
     }
 
+    /// The topic the panel's chat shows the turns of: the one the topic
+    /// columns select, while [`App::topic_read`] answers. `None` shows the
+    /// whole chat: a side panel and a status column have no topic view, and
+    /// the selection stays for the full one.
+    pub(super) fn topic_filter(&self) -> Option<&str> {
+        self.topic_read()?;
+        self.orch.topics.selected.as_deref()
+    }
+
+    /// Move the panel's chat to the topic it stands under now. When that
+    /// changed, the chat shows its newest turn and drops the turn mark, and
+    /// the turns of every panel frame drawn before are gone
+    /// ([`App::turns_gone`]). A draft is untouched. While the panel's column
+    /// is in the app's fields nothing changes the topic, so it waits for the
+    /// main column to be back.
+    pub(super) fn sync_filter(&mut self) {
+        if self.orch.active {
+            return;
+        }
+        let filter = self.topic_filter().map(str::to_owned);
+        if filter == self.orch.topics.applied {
+            return;
+        }
+        self.orch.topics.applied = filter;
+        self.orch.topics.cuts = self.orch.topics.cuts.wrapping_add(1);
+        if let Some(panel) = self.orch.panel.as_mut() {
+            panel.column.chat.rewind();
+            self.model.reshaped();
+        }
+    }
+
+    /// Whether the turns of the layout in the app's fields are gone: the
+    /// panel's, drawn before its chat last moved to another topic. A press or
+    /// a turn step through it could reach a turn the chat no longer shows. Its
+    /// other targets, the topic rows among them, still answer for their own
+    /// frame.
+    pub(super) const fn turns_gone(&self) -> bool {
+        self.orch.active && self.layout.cuts != self.orch.topics.cuts
+    }
+
+    /// `a` while the chat stands under a topic: select All. Whether the
+    /// selection changed.
+    pub(super) fn clear_topic(&mut self) -> bool {
+        let cleared = self.orch.topics.select(None);
+        self.sync_filter();
+        cleared
+    }
+
     /// Whether the topic column `side` stands: the human has not folded it,
     /// and [`App::topic_read`] lists a topic, or for the detail a topic or a
     /// decision. A read with neither stands no column.
@@ -1308,13 +1366,15 @@ impl App {
     }
 
     /// One read of the topic columns landed. One that adds or drops a column
-    /// moves the chat's cells, so a selection they drew ends.
+    /// moves the chat's cells, so a selection they drew ends; one that drops
+    /// the selected topic gives the whole chat back.
     pub(super) fn topics_landed(&mut self, read: topics::TopicRead) {
         let before = self.topic_sides();
         self.orch.topics.land(read);
         if self.topic_sides() != before {
             self.model.reshaped();
         }
+        self.sync_filter();
     }
 
     /// `T` and the header's list control: fold the topic list away, or show
@@ -1350,11 +1410,11 @@ impl App {
     /// A key while the full panel offers its topic columns and holds the
     /// keys: `Tab` moves them round the chat and each column that stands,
     /// and a column that holds them takes its own. The arrows and the page
-    /// keys step the list's selection, which the detail follows at once, or
-    /// scroll the detail; `Enter` moves the keys from the list into the
-    /// detail, `Esc` gives them to the chat. None of them sends or touches
-    /// the chat, its draft or its scroll. `None` for a key that acts as it
-    /// does while the chat holds the keys.
+    /// keys step the list's selection, which the detail and the chat follow
+    /// at once, or scroll the detail; `Enter` moves the keys from the list
+    /// into the detail, `Esc` gives them to the chat. None of them sends or
+    /// touches the draft, and only a new selection moves the chat. `None` for
+    /// a key that acts as it does while the chat holds the keys.
     pub(super) fn column_key(&mut self, key: &Key) -> Option<bool> {
         if !self.panel_focused() || !self.topics_bound() {
             return None;
@@ -1400,10 +1460,12 @@ impl App {
             _ => return None,
         };
         let kept = &mut self.orch.topics;
-        Some(match side {
+        let moved = match side {
             Side::List => kept.step(by, shown.max(1)),
             Side::Detail => kept.scroll(by, max),
-        })
+        };
+        self.sync_filter();
+        Some(moved)
     }
 
     /// `j` and `k` while a topic column holds the panel's keys: the column's
@@ -1471,6 +1533,7 @@ impl App {
                     }
                     _ => {}
                 }
+                self.sync_filter();
                 if !self.composing() && self.reachable(side) {
                     self.focus_topic(Some(side));
                 }
@@ -1515,6 +1578,33 @@ impl App {
         }
     }
 
+    /// The chat in the app's fields as a panel frame draws its turns: each
+    /// turn's key, fold key, whether it shows whole and whether it went
+    /// through, and under a topic the cut that shows its turns alone, with
+    /// those cut in step.
+    fn panel_turns(&mut self) -> PanelTurns {
+        let keys = self.keys();
+        let (folds, open, sent) = self.fold_state();
+        let slug = self.topic_filter().map(str::to_owned);
+        let only = slug.map(|slug| self.orch.topics.sift(&self.lane, &slug, &self.notices));
+        match only {
+            Some(only) => PanelTurns {
+                keys: only.cut(&keys).into(),
+                folds: only.cut(&folds),
+                open: only.cut(&open),
+                sent: only.cut(&sent),
+                only: Some(only),
+            },
+            None => PanelTurns {
+                keys,
+                folds,
+                open,
+                sent,
+                only: None,
+            },
+        }
+    }
+
     /// Take back what [`App::topic_rows`] lent the frame, and keep each topic
     /// column's scroll at a row the frame just drawn still reaches.
     fn keep_topics(&mut self, lent: topics::Lent) {
@@ -1538,6 +1628,9 @@ impl App {
         {
             self.focus_topic(None);
         }
+        // A mode or a seat that changed since the last frame changes the
+        // chat's topic with it.
+        self.sync_filter();
         let mut columns = self.columns();
         if draw::panel_area(buf.area, self.model.split(), columns).is_none() {
             return;
@@ -1570,8 +1663,7 @@ impl App {
             };
             let shown = app.shown_input().map(|i| (i.bare_view(size), i.draft()));
             (app.draft_view, app.draft) = shown.unwrap_or_default();
-            let keys = app.keys();
-            let (folds, open, sent) = app.fold_state();
+            let turns = app.panel_turns();
             // A panel bound to no running seat is a status column: it draws
             // no session, so never a stopped one.
             let bound = app.panel_line().is_none();
@@ -1583,7 +1675,7 @@ impl App {
                 selected: entry,
                 pair: &app.pair,
                 agents: app.facts.get(ORCH).filter(|_| bound),
-                lane: &app.lane,
+                lane: turns.only.as_ref().map_or(&app.lane, |only| &only.lane),
                 composer: app.composer(),
                 look,
                 zone: zone.as_deref(),
@@ -1594,23 +1686,27 @@ impl App {
             let wait = draw::Wait {
                 fleet: !app.fleeted,
                 lane: app.loading,
-                keys: &keys,
-                folds: &folds,
-                open: &open,
-                sent: &sent,
+                keys: &turns.keys,
+                folds: &turns.folds,
+                open: &turns.open,
+                sent: &turns.sent,
                 dest: dest.as_ref().map(draw::Dest::of),
                 target: bound.then(|| (&target, app.target_look(ORCH, look.as_ref()))),
                 confirming: false,
                 md: Some(&app.md),
                 work: Some(fleet::Work::of(&app.world)),
                 mic: mic.filter(|_| bound),
-                topics: lent.frame(),
+                topics: lent.frame().map(|frame| topics::TopicFrame {
+                    chat: turns.only.as_ref(),
+                    ..frame
+                }),
             };
             let drawn = draw::draw_panel(&screen, wait, buf);
             let replaced = std::mem::replace(&mut app.layout, drawn);
             // Its `pane` word opens what this frame read, whatever a later
             // read changes.
             app.layout.pane = bound.then(|| app.pane_target()).flatten();
+            app.layout.cuts = app.orch.topics.cuts;
             app.frames.push(replaced, Instant::now());
             app.settle_chat_scroll();
             app.drawn = Some(app.freeze(ORCH));

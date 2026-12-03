@@ -252,6 +252,7 @@ Browsing:
 | `T`, click `T hide` / `T topics` | with the orchestrator panel over the whole frame: fold the topic list left of its chat, or show it again; text while writing ([Topic list](#topic-list)) |
 | `D`, click `D hide` / `D decisions` | with the orchestrator panel over the whole frame: fold the topic detail right of its chat, or show it again; text while writing ([Topic detail](#topic-detail)) |
 | `Tab` | with the orchestrator panel over the whole frame: the panel's keys to the topic list, the detail, the chat in turn ([Topic detail](#topic-detail)) |
+| `a` | while the orchestrator panel over the whole frame cuts its chat to a topic: show all of it again; text while writing ([Topic chat](#topic-chat)) |
 | `oo`, click `pane` in the panel header | open the highlighted seat's pane: the first `o` only arms (`o again to open <seat>`), the second within 2 seconds opens that same seat. While the orchestrator panel holds the keys, `oo` and the click open the orchestrator's pane ([Orchestrator panel](#orchestrator-panel)) |
 | `m`, right-click a card | the session menu on that card ([Session menu](#session-menu)) |
 | Click a seat, or `v` on the highlighted seat | inside tmux: watch that seat's live screen in the chat column, read-only ([Peeking at an agent](#peeking-at-an-agent)); outside tmux a click works in the seat itself ([Working in a seat](#working-in-a-seat)) |
@@ -836,16 +837,47 @@ past a column that does not stand; with none standing, or in a frame too
 small for the columns, it does nothing. A column that holds the keys gives
 them back to the chat when the frame becomes too small for it. With
 the list holding them, `j`/`k`, the arrows and `PgUp`/`PgDn` move the
-selection over All and each topic row, and the detail follows at once; the
-panel stays full, nothing is sent and the chat, its draft and its scroll stay
-as they were. `Enter` gives the keys to the detail, where the same keys scroll
-it. `Esc` gives them back to the chat; a second `Esc` hides the panel as
-before. A click on a row selects it, a click in either column gives it the
-keys, a click on the chat gives them back, and the wheel scrolls the column
+selection over All and each topic row, and the detail and the
+[topic chat](#topic-chat) follow at once; the panel stays full, nothing is sent
+and the draft stays as it was. `Enter` gives the keys to the detail, where the
+same keys scroll it. `Esc` gives them back to the chat; a second `Esc` hides the
+panel as before. A click on a row selects it, a click in either column gives it
+the keys, a click on the chat gives them back, and the wheel scrolls the column
 under it. While a draft is written, `Tab` does nothing, `T` and `D` are draft
-text, and a click in a column selects but keeps the keys with the draft. A refresh keeps the selected topic, also when it
-changes group; one the newest read no longer lists falls back to All. A click
-selects the topic its own frame drew under it.
+text, and a click in a column selects but keeps the keys with the draft. A
+refresh keeps the selected topic, also when it changes group; one the newest
+read no longer lists falls back to All. A click selects the topic its own frame
+drew under it.
+
+#### Topic chat
+
+While a topic is selected, the full panel's chat shows only the turns whose own
+text tags it, oldest first, and ae's own lines about what this app did. The tag
+is the one the [web page](web.md) reads for its chat: `#slug` standing as a word
+in the first 512 bytes of the turn's text. The rule under the header says
+`only #slug · a shows all`; while a draft is written or the keys are held it
+says `only #slug · Esc, then a shows all`. `a`, a click on the heading
+`Topics N · All` or `k` up to All brings the whole chat back, and so does a
+read that no longer lists the topic. A topic that no turn tags says
+`no turns tagged #slug in what the app holds`; until the first read of the chat
+lands, it says `loading` instead. The `coverage incomplete` and `loading` rows
+stay, because they name turns the app has not read.
+
+The app cuts only the turns it holds: the session's journal, the lead pair's
+current conversations and then their earlier ones ([Reading](#reading)). It
+reads nothing older for a topic. The 500 turns the web page carries are no limit
+here.
+
+A change of topic shows the newest turn and drops the turn mark. Until the new
+chat is drawn, a press on a turn, its links or a fold row, and `[` / `]`, read
+after the change do nothing: the old frame's turns moved or went. Writing and
+sending work as under All: the line goes out as typed, with no tag added, and
+the draft stays. The sent ask is a row of the whole chat, and of a topic's chat
+only when its own text tags the topic; its outcome, `sent`, `uncertain: …` or
+`not delivered`, also shows on the hint row. A side panel, its narrow fallback
+and the main column always show the whole chat. The selection stays, so the
+full panel cuts the chat again. Under 92 columns, and with both topic columns
+folded, the full panel still cuts it.
 
 ### Orchestrator board
 

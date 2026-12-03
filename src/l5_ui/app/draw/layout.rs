@@ -115,6 +115,9 @@ pub(crate) struct Layout {
     pub turns: Vec<(u64, usize, usize)>,
     /// The turns with a fold row: fingerprint, then fold key.
     pub folds: Vec<(u64, u64)>,
+    /// How often the panel's chat had moved to another topic when the panel
+    /// drew these turns; 0 in a main column's frame.
+    pub(in crate::l5_ui::app) cuts: u64,
     /// The cell the terminal cursor shows: the draft's, while writing.
     pub cursor: Option<Position>,
     /// Body rows the open full-pane panel (settings or peek) shows at once.

@@ -308,6 +308,11 @@ impl Chat {
             ..Self::default()
         }
     }
+
+    /// Show the newest turn with none marked: its turns are others now.
+    pub(crate) fn rewind(&mut self) {
+        (self.pages, self.rows, self.scroll, self.turn) = (0, 0, None, None);
+    }
 }
 
 /// How the orchestrator panel stands in the frame, written by the App before

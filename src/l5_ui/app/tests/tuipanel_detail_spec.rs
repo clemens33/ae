@@ -402,7 +402,6 @@ fn list_focus_previews_on_cursor_steps_and_enter_transfers_the_keys() {
             (0, 0),
             "the full panel stays in place"
         );
-        assert_eq!(turn_state(&mut rig.app), chat);
         assert_eq!(panel_draft(&mut rig.app), draft);
         assert!(!rig.app.composing());
         assert!(rig.app.queued.is_empty());
@@ -427,7 +426,6 @@ fn list_focus_previews_on_cursor_steps_and_enter_transfers_the_keys() {
     rig.key(Key::PageUp);
     let first = rig.frame(WIDTH, 20);
     assert!(detail_text(&first).contains("No decisions"));
-    assert_eq!(turn_state(&mut rig.app), chat);
     assert_eq!(panel_draft(&mut rig.app), draft);
     assert_eq!(crate::store::open(&rig.dir()).container(), journal);
 

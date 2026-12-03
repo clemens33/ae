@@ -1,23 +1,28 @@
 //! The topic columns of the orchestrator panel's full mode: the list left of
 //! the panel's chat and the detail of the selected topic right of it, folded
 //! from the desk column the web page reads (`web::topics::collect`), what the
-//! human keeps of them for this run, and the reader's clock of the one read
-//! in flight.
+//! human keeps of them for this run, the chat cut to the selected topic's
+//! turns and the reader's clock of the one read in flight.
 //!
 //! The rows are pure. The read runs on a thread of its own the reader starts
 //! ([`Leg`]), never on the reader's one thread. The detail's rows are built
 //! on the UI thread, bounded in bytes and rows per body and kept until the
-//! read, the selection, the width or the minute changes.
+//! read, the selection, the width or the minute changes. The chat's cut is
+//! kept until its lane or its topic changes.
 
+use std::collections::BTreeSet;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Instant;
 
 use ratatui_core::layout::Rect;
 use ratatui_core::text::Span;
 
+use crate::console::lane::{Item, Lane};
 use crate::time::Timestamp;
 use crate::topic::{Card, Entry, Group};
+use crate::web::chat::row_tags;
 use crate::web::topics::{Column, RESERVED, Sticky, Wait, WaitKind};
 
 use super::REFRESH;
@@ -124,6 +129,13 @@ pub(super) struct Shelf {
     pub(super) area: Rect,
     /// The detail's rows and what they were built from.
     built: Option<(Built, Vec<DetailRow>)>,
+    /// The chat [`Shelf::sift`] cut last.
+    sifted: Option<Sifted>,
+    /// The topic the panel's chat last stood under; `None` for the whole.
+    pub(super) applied: Option<String>,
+    /// How often that changed: a panel frame drawn at another count drew
+    /// another chat's turns.
+    pub(super) cuts: u64,
 }
 
 /// The topic columns the human folded away.
@@ -237,6 +249,69 @@ impl Shelf {
     pub(super) fn keep(&mut self, built: (Built, Vec<DetailRow>)) {
         self.built = Some(built);
     }
+
+    /// The chat `base` as the topic `slug` cuts it: the turns whose own text
+    /// tags it, and ae's own lines `own`, which say what this app just did.
+    /// Built once for a lane and a topic, so a frame that changed neither
+    /// reads no tag again.
+    pub(super) fn sift(&mut self, base: &Rc<Lane>, slug: &str, own: &[(String, Item)]) -> Sifted {
+        if let Some(kept) = &self.sifted
+            && Rc::ptr_eq(&kept.base, base)
+            && kept.slug == slug
+        {
+            return kept.clone();
+        }
+        // The web page's rule over the same bytes, [`row_tags`], with the
+        // reserved word no topic there either.
+        let known = (slug != RESERVED).then(|| BTreeSet::from([slug]));
+        let tags: Vec<bool> = (base.items.iter())
+            .map(|item| {
+                (known.as_ref()).is_some_and(|known| !row_tags(&item.body, known).is_empty())
+            })
+            .collect();
+        let shown: Rc<[bool]> = (base.items.iter().zip(&tags))
+            .map(|(item, tag)| *tag || own.iter().any(|(_, line)| line == item))
+            .collect();
+        let items = (base.items.iter().zip(shown.iter()))
+            .filter(|(_, shown)| **shown)
+            .map(|(item, _)| item.clone())
+            .collect();
+        let sifted = Sifted {
+            base: Rc::clone(base),
+            slug: slug.to_owned(),
+            lane: Rc::new(Lane {
+                items,
+                coverage: base.coverage.clone(),
+            }),
+            empty: !tags.contains(&true),
+            shown,
+        };
+        self.sifted = Some(sifted.clone());
+        sifted
+    }
+}
+
+/// The panel's chat under one topic.
+#[derive(Debug, Clone)]
+pub(crate) struct Sifted {
+    base: Rc<Lane>,
+    /// The topic.
+    pub(crate) slug: String,
+    /// The turns shown, oldest first, with every coverage line of the whole.
+    pub(super) lane: Rc<Lane>,
+    /// Which turns of the whole lane are shown.
+    shown: Rc<[bool]>,
+    /// No turn of the whole lane tags the topic.
+    pub(crate) empty: bool,
+}
+
+impl Sifted {
+    /// `all`, one entry per turn of the whole lane, cut to the turns shown.
+    pub(super) fn cut<T: Copy>(&self, all: &[T]) -> Vec<T> {
+        (all.iter().zip(self.shown.iter()))
+            .filter_map(|(each, shown)| shown.then_some(*each))
+            .collect()
+    }
 }
 
 /// One body row of the drawn list, below its heading and rule.
@@ -325,6 +400,9 @@ pub(crate) struct TopicFrame<'a> {
     pub(crate) list: Option<Listing<'a>>,
     pub(crate) detail: Option<Detailing<'a>>,
     pub(crate) focus: Option<Side>,
+    /// The chat's cut to the topic it stands under; `None` draws the whole
+    /// chat.
+    pub(crate) chat: Option<&'a Sifted>,
 }
 
 /// The topic columns' rows of one frame, owned while it draws: the list's,
@@ -377,6 +455,7 @@ impl Lent {
             list,
             detail,
             focus: self.focus,
+            chat: None,
         })
     }
 }

@@ -34,6 +34,7 @@ use crate::render::Audience;
 use crate::theme::Mark;
 use crate::time::Timestamp;
 use crate::tmux;
+mod appchat_units;
 mod chatstick_more_spec;
 mod chatstick_spec;
 mod composercopy_app_spec;

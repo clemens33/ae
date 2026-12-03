@@ -298,6 +298,8 @@ pub(super) fn browse(app: &mut App, key: &Key, origin: Instant) -> Option<bool> 
         }
         return Some(redraw);
     }
+    // A key earlier in this read may have changed the chat's topic.
+    app.sync_filter();
     // A full panel's topic columns take `Tab`, and a column that holds the
     // keys its own.
     if !app.orch.active
@@ -384,6 +386,8 @@ pub(super) fn browse_byte(app: &mut App, byte: u8, origin: Instant) -> Option<bo
     if app.spent(origin) {
         return Some(false);
     }
+    // A key earlier in this read may have changed the chat's topic.
+    app.sync_filter();
     let disarmed = !matches!(byte, b'q' | b'o') && app.armed.take().is_some();
     let mut turned = false;
     if !app.orch.active {
@@ -403,6 +407,8 @@ pub(super) fn browse_byte(app: &mut App, byte: u8, origin: Instant) -> Option<bo
             // else `T` and `D` do what they did before the columns.
             b'T' if app.topics_bound() => return Some(app.fold_topics() || disarmed),
             b'D' if app.topics_bound() => return Some(app.fold_detail() || disarmed),
+            // The way out of a topic's chat, whether the list stands or not.
+            b'a' if app.topic_filter().is_some() => return Some(app.clear_topic() || disarmed),
             _ => {}
         }
         // `j` and `k` are the cursor of a topic column that holds the keys.
@@ -594,8 +600,12 @@ impl App {
 
     /// `[` / `]`: mark the next older / newer turn the last frame produced and
     /// bring it into view; with none marked, the newest turn the frame shows.
-    /// An edge is a no-op that keeps the mark. Whether anything moved.
+    /// An edge is a no-op that keeps the mark, and so is a frame whose turns
+    /// are gone ([`App::turns_gone`]). Whether anything moved.
     pub(super) fn step_turn(&mut self, older: bool) -> bool {
+        if self.turns_gone() {
+            return false;
+        }
         let page = self.layout.page_rows;
         let scroll = self.model.scroll_rows(page);
         let turns = &self.layout.turns;

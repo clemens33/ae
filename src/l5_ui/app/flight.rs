@@ -2,9 +2,9 @@
 
 use super::{
     App, Arc, Binding, Cell, Duration, Effect, FLASH_WINDOW, File, Instant, Item, Key, Kind,
-    LeaseFile, MouseKind, NOTICES, QUIT_WINDOW, Reading, Receiver, RecvTimeoutError, RoleRoute,
-    Stage, Timestamp, Write, console, lines_word, mpsc, select, shell, submit, term, terminal_text,
-    transport, upgrade,
+    LeaseFile, MouseKind, NOTICES, ORCH, QUIT_WINDOW, Reading, Receiver, RecvTimeoutError,
+    RoleRoute, Stage, Timestamp, Write, console, lines_word, mpsc, select, shell, submit, term,
+    terminal_text, transport, upgrade,
 };
 use crate::clipboard;
 
@@ -61,7 +61,8 @@ pub(super) struct Settling {
     pub(super) at: Instant,
     pub(super) id: String,
     pub(super) word: String,
-    /// The session the ask went to: its hint row alone shows the word.
+    /// The session the ask went to: its hint row shows the word, and for the
+    /// panel's ask so does the hint row while the chat stands under a topic.
     pub(super) about: String,
 }
 
@@ -99,8 +100,8 @@ impl App {
     }
 
     /// The hint-row line now, loudest first: an ask on its way, an armed
-    /// key, a refused paste, an outcome the lane has not caught up with,
-    /// another installed core.
+    /// key, a refused paste, an outcome the lane has not caught up with or a
+    /// topic's chat may not draw, another installed core.
     pub(super) fn note(&self) -> Option<String> {
         let queued = self.queued.first().map(|ask| ask.seat.as_str());
         let flying = self.flight.as_ref().map(|flight| flight.seat.as_str());
@@ -110,7 +111,12 @@ impl App {
             .or_else(|| self.flash.as_ref().map(|(line, _)| line.clone()))
             .or_else(|| {
                 let settling = self.settling.as_ref();
-                let here = |s: &&Settling| self.model.selected() == Some(s.about.as_str());
+                // An ask that tags no selected topic shows in no row of that
+                // topic's chat: its outcome is said here as well.
+                let here = |s: &&Settling| {
+                    self.model.selected() == Some(s.about.as_str())
+                        || (s.about == ORCH && self.topic_filter().is_some())
+                };
                 settling.filter(here).map(|settling| settling.word.clone())
             })
             .or_else(|| {

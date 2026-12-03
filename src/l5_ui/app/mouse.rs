@@ -228,7 +228,19 @@ impl App {
     }
 
     /// A press: what it always did, then a selection armed where it landed.
+    /// On a turn or fold cell of a chat that moved to another topic since
+    /// ([`App::turns_gone`]) it only ends a HELD entry: no mark, fold, file,
+    /// link hint or selection starts there. A border grabbed there still is.
     pub(super) fn clicked(&mut self, mouse: Mouse, fresh: bool) -> bool {
+        if self.turns_gone()
+            && self.layout.grab(mouse).is_none()
+            && matches!(
+                self.layout.hit(mouse),
+                Some(draw::Hit::Turn(_) | draw::Hit::Fold(_))
+            )
+        {
+            return self.held.take().is_some();
+        }
         let before = self.model.turn();
         let acted = if let Some(hit) = self.layout.file(mouse).cloned() {
             self.held = None;

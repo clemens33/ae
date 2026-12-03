@@ -8,6 +8,7 @@ use ratatui_core::text::{Line, Span};
 
 use crate::app::model::{ChatAnchor, ChatScroll};
 use crate::app::select;
+use crate::app::topics::Sifted;
 use crate::console::input::View;
 use crate::console::lane::Kind;
 use crate::console::target;
@@ -18,7 +19,7 @@ use super::geometry::{Stand, stand};
 use super::header::header;
 use super::layout::{Hit, Layout};
 use super::overlay::{overlay_open, tail};
-use super::paint::{Paint, cells, put, put_line};
+use super::paint::{Paint, cells, drawn_cols, fit, put, put_line};
 use super::{Composer, Ctx};
 
 /// The address a draft to `target` is drawn under.
@@ -32,6 +33,55 @@ fn chat_head(ctx: &Ctx<'_, '_>, buf: &mut Buffer, columns: &Range<u16>, layout: 
     let room = end - left;
     let rule = ctx.paint.fg(|p| p.border);
     put(buf, left, 1, &"─".repeat(usize::from(room)), room, rule);
+    // A topic's chat says so on the rule, which costs the lane no row.
+    if let Some(sift) = sifted(ctx) {
+        // While the keys write a draft or are held, `a` is not read yet.
+        let writing = matches!(
+            ctx.screen.composer,
+            Composer::Home { view: Some(_), .. } | Composer::Held { .. }
+        );
+        let words = sift_words(&sift.slug, writing, room.saturating_sub(4), ctx.icons);
+        let words = format!(" {words} ");
+        let ink = ctx.paint.fg(|p| p.title);
+        put(
+            buf,
+            left.saturating_add(1),
+            1,
+            &words,
+            room.saturating_sub(1),
+            ink,
+        );
+    }
+}
+
+/// The chat column's cut to the topic it stands under, if any.
+fn sifted<'s>(ctx: &Ctx<'s, '_>) -> Option<&'s Sifted> {
+    ctx.wait.topics.and_then(|frame| frame.chat)
+}
+
+/// The rule's words under the topic `slug`, in `room` cells: the topic and the
+/// key that shows all, the topic cut so that the key always fits. While the
+/// keys are `writing` a draft or held, the key follows `Esc`.
+fn sift_words(slug: &str, writing: bool, room: u16, icons: bool) -> String {
+    let divider = if icons { "·" } else { "-" };
+    let way = if writing {
+        "Esc, then a shows all"
+    } else {
+        "a shows all"
+    };
+    let tail = format!(" {divider} {way}");
+    let topic = format!("only #{slug}");
+    let topic = fit(&topic, "", room.saturating_sub(drawn_cols(&tail)));
+    format!("{topic}{tail}")
+}
+
+/// One dim row below the lane's own, with no link or file in it.
+fn say_below(ctx: &Ctx<'_, '_>, tail: &mut crate::app::lane::Tail, words: &str) {
+    let dim = ctx.paint.fg(|p| p.dim);
+    tail.rows
+        .push(Line::from(Span::styled(words.to_owned(), dim)));
+    tail.links.push(Vec::new());
+    tail.files.push(Vec::new());
 }
 
 /// The chat column over `columns`: the header, the chat window, the composer.
@@ -163,11 +213,14 @@ fn chat_window(
         (at, margin.saturating_add(scroll.saturating_sub(back)))
     });
     let mut tail = body_tail(ctx, &clock, main, (room, need), through);
+    // A topic no held turn tags says so: its chat is never blank. A lane not
+    // read yet says `loading` instead.
+    if let Some(sift) = sifted(ctx).filter(|sift| sift.empty && !ctx.wait.lane) {
+        let words = format!("no turns tagged #{} in what the app holds", sift.slug);
+        say_below(ctx, &mut tail, &fit(&words, "", room));
+    }
     if ctx.wait.lane {
-        let dim = ctx.paint.fg(|p| p.dim);
-        tail.rows.push(Line::from(Span::styled("loading", dim)));
-        tail.links.push(Vec::new());
-        tail.files.push(Vec::new());
+        say_below(ctx, &mut tail, "loading");
     }
     let pinned = anchor.and_then(|(at, offset, back)| {
         let turn = tail.turns.iter().find(|turn| turn.at == at)?;
