@@ -1199,7 +1199,8 @@ fn whole_lines(mut bytes: Vec<u8>) -> String {
         .rposition(|byte| *byte == b'\n')
         .map_or(0, |at| at + 1);
     bytes.truncate(whole);
-    String::from_utf8(bytes).expect("the whole lines of a journal are UTF-8")
+    String::from_utf8(bytes)
+        .unwrap_or_else(|why| panic!("the whole lines of a journal are UTF-8: {why}"))
 }
 
 #[test]
