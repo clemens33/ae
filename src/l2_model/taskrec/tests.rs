@@ -379,3 +379,118 @@ fn only_a_closure_strictly_before_the_opening_is_clock_skewed() {
     assert_eq!(task(Some(100)).duration(), Some(0));
     assert_eq!(task(Some(99)).duration(), None);
 }
+
+fn configured() -> crate::birth::Configured {
+    crate::birth::Configured {
+        tool: "codex".to_owned(),
+        client: None,
+        model: Some("m2".to_owned()),
+        effort: None,
+        model_unproved: None,
+        effort_unproved: Some("unsupported"),
+        profile: "second".to_owned(),
+    }
+}
+
+#[test]
+fn a_written_seat_launch_line_names_its_route_and_prior_and_the_fold_reads_it() {
+    let seat = super::Seat {
+        name: "w",
+        slot: "spawned.0",
+        session: "fx",
+        session_id: S,
+    };
+    let at = crate::time::Timestamp::from_epoch(1_796_292_000);
+    let line = super::seat_launch_line(at, "lead", &seat, (B, A), &configured());
+    assert!(line.ends_with('\n'), "{line}");
+    let line = line.trim_end().to_owned();
+    for member in [
+        r#""action":"seat-launch""#.to_owned(),
+        r#""target_session":"fx""#.to_owned(),
+        format!(r#""target_session_id":"{S}""#),
+        format!(r#""seat_prior_launch":"{A}""#),
+        format!(r#""seat_launch":"{B}""#),
+    ] {
+        assert!(line.contains(&member), "{member}: {line}");
+    }
+    let lines = [
+        assign(ID, "spawned.0", Some(A)),
+        birth("spawned.0", A, "first"),
+        line,
+        start(B, 8),
+    ];
+    let reads = read(&lines, Source::Registered);
+    assert!(!reads[0].task.incomplete);
+    assert_eq!(profiles(&reads[0]), [Some("first"), Some("second")]);
+    let moved = &reads[0].task.segments[1];
+    assert_eq!(moved.model, Flag::Value("m2".to_owned()));
+    assert_eq!(moved.effort, Flag::Unproved("unsupported".to_owned()));
+}
+
+#[test]
+fn a_seat_launch_line_leaves_out_what_the_seat_does_not_know() {
+    let seat = super::Seat {
+        name: "w",
+        slot: "spawned.0",
+        session: "",
+        session_id: "",
+    };
+    let at = crate::time::Timestamp::from_epoch(1_796_292_000);
+    let line = super::seat_launch_line(at, "lead", &seat, (B, ""), &configured());
+    for member in ["target_session", "seat_prior_launch"] {
+        assert!(!line.contains(member), "{member}: {line}");
+    }
+}
+
+#[test]
+fn only_a_closed_task_names_a_closing_record() {
+    let open = [assign(ID, "spawned.0", Some(A))];
+    let reads = read(&open, Source::Registered);
+    assert_eq!(reads[0].unit.closing, None);
+    let closed = [assign(ID, "spawned.0", Some(A)), reply(ID, T1)];
+    let reads = read(&closed, Source::Registered);
+    assert_eq!(reads[0].unit.closing, Some(1));
+}
+
+#[test]
+fn the_trim_spends_room_only_on_dropped_witnesses_nothing_else_keeps() {
+    let lines = [
+        assign(ID, "spawned.0", Some(A)),
+        start(A, 7),
+        start(B, 8),
+        start(C, 9),
+    ];
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let (dropped, window) = lines.split_at(3);
+    // The opening and the first start are kept by other rules; the last start
+    // lies in the window. Only the middle start needs the one line of room.
+    let kept = [true, true, false];
+    let session = SessionKey::new("fx", S);
+    assert_eq!(
+        hold(dropped, window, &kept, session, 1),
+        [false, false, true]
+    );
+}
+
+#[test]
+fn the_trim_spends_its_room_once() {
+    const OLDER: &str = "ae-20261203T100000Z-0000000b";
+    let lines = [
+        assign(OLDER, "spawned.0", Some(A)),
+        start(A, 7),
+        assign(ID, "spawned.0", Some(A)),
+        start(B, 8),
+    ];
+    let dropped: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let kept = [true, false, true, false];
+    let session = SessionKey::new("fx", S);
+    // The newer task takes the one line; the older one's own witness has no room.
+    assert_eq!(
+        hold(&dropped, &[], &kept, session, 1),
+        [false, false, false, true]
+    );
+    assert_eq!(
+        hold(&dropped, &[], &kept, session, 2),
+        [false, true, false, true]
+    );
+}
