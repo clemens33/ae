@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.25] - 2026-12-04
+Release proof: hp whole receipt of 569deb81842f11f1ed601a961a6995d85a9a4264
+- Settle a failing spawn when stderr refuses its lines
+- Say that spawn drops refused stderr lines and tighten its tests
+
 ## [v2026.12.24] - 2026-12-04
-Release proof: hp merge gate on base 6634d6069a5761f64fe652f35103aa620afbb2da, whole receipt age 4572s, not selected: 0 of all
 - Read codex's interrupt hint as a running turn
 
 ## [v2026.12.23] - 2026-12-04
