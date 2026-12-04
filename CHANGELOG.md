@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.18] - 2026-12-04
+Release proof: hp merge gate on base 7d1e4278c4997b1f0a5e3045bff2e243b6c63e33, whole receipt age 12243s, not selected: 0 of all
+- Read an unterminated journal line as not yet written
+- Give the render its own wait before the first response byte in the web deadline spec
+
 ## [v2026.12.17] - 2026-12-04
-Release proof: hp whole receipt of c60e5353ec44e2c3b5fba0977fd7947a1022f59a
 - Pin the AGE column of the requests table before it exists
 - Show the age of every row in the requests table
 - Pin an unreadable re-opening and the withdrawal line of the request sensor
