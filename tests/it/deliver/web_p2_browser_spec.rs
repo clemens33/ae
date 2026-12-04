@@ -21,12 +21,13 @@ while (outer?.parentElement && outer.parentElement !== main) outer = outer.paren
 const rect = node => node?.getBoundingClientRect()?.toJSON();
 const a = rect(outer), b = rect(main?.querySelector('.chat')), c = rect(main?.querySelector('.panel'));
 const near = (x, y) => Math.abs(x - y) <= 1;
-const saw = {a, b, c, innerWidth, scrollWidth: document.documentElement.scrollWidth};
+const panel = Math.min(360, Math.max(280, 0.24 * innerWidth));
+const saw = {a, b, c, panel, innerWidth, scrollWidth: document.documentElement.scrollWidth};
 return {ok: !!a && !!b && !!c && Math.abs(innerWidth - Number(want)) <= 1 &&
-    a.width > 0 && b.width > 0 && c.width > 0 && near(a.width, c.width) &&
+    near(a.width, 232) && b.width > 0 && near(c.width, panel) &&
     near(a.top, c.top) && near(a.top, b.top) && a.right <= b.left + 1 &&
     b.right <= c.left + 1 && near(b.left - a.right, c.left - b.right) &&
-    near(b.left + b.right, innerWidth) && near(a.left + c.right, innerWidth) &&
+    near(a.left + c.right, innerWidth) &&
     near(a.left, 0) && near(c.right, innerWidth) &&
     saw.scrollWidth <= innerWidth, saw};
 ";

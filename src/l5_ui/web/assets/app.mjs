@@ -26,6 +26,17 @@ const PINS_KEY = "ae-web-pins";
 const PINS_MAX = 32;
 // A colour choice the browser may hold. The page offers none, reads none and removes it.
 const SCHEME_KEY = "ae-web-scheme";
+// The widths of the two side columns the owner has set by hand: a decimal number of px each.
+const LEFT_KEY = "ae-web-left-width";
+const RIGHT_KEY = "ae-web-right-width";
+// Each side column: its key, its property on `main` (app.css), its limits, and the way its drag
+// handle moves to widen it. The chat between them keeps CHAT_MIN px.
+const LEFT = { key: LEFT_KEY, property: "--left", min: 180, max: 480, widens: 1, role: "resize-left", name: "Topic list width" };
+const RIGHT = { key: RIGHT_KEY, property: "--right", min: 240, max: 560, widens: -1, role: "resize-right", name: "Right column width" };
+const CHAT_MIN = 360;
+// One arrow key moves a handle this far, with Shift the larger step.
+const STEP_PX = 16;
+const SHIFT_STEP_PX = 64;
 // A turn that first shows up this much older than the newest turn already seen is
 // an old one come back, not a new one.
 const LATE_MICROS = 120 * 1000 * 1000;
@@ -695,7 +706,7 @@ function SideRow({ slug, label, title, group, pinned, unread, decisions, active,
 }
 
 // The tooltip of the side panel's first row, the chat without a topic.
-const WHOLE_CHAT = "The whole orchestrator chat. A message from here has no topic.";
+const WHOLE_CHAT = "The whole ae chat. A message from here has no topic.";
 const SIDE_ROWS = "button:is([data-role=side-all],[data-role=side-row])";
 const CURRENT_SIDE_ROW = SIDE_ROWS + "[aria-current=true]";
 
@@ -728,16 +739,15 @@ function offBy(panel, element) {
 // How far the panel has to scroll to show its selected row whole.
 const cutOff = (panel) => offBy(panel, panel.querySelector(CURRENT_SIDE_ROW));
 
-// The "Topics" heading and the orchestrator row first, then the groups; `active`
-// is "" for that row, the whole orchestrator chat without a topic. The heading
-// is inside the panel, so the panel's top stays level with the right panel's,
-// and it shares a first child with the row. The panel scrolls to show
-// the selected row when the selection changes, and when a change would push a row
-// it showed whole out of view. A row the owner scrolled away from stays away.
-// While a narrow screen hides the panel, it neither scrolls nor reads a scroll.
-// Whether the last group is open lives in this page only. Opening it scrolls the
-// group into view when it is cut off: whole when it fits, else its heading at
-// the top.
+// The ae row first, then the "Topics" heading and the groups; `active` is "" for
+// that row, the whole orchestrator chat without a topic. The row and the heading
+// are inside the panel, so the panel's top stays level with the right panel's,
+// and they share a first child. The panel scrolls to show the selected row when
+// the selection changes, and when a change would push a row it showed whole out
+// of view. A row the owner scrolled away from stays away. While a narrow screen
+// hides the panel, it neither scrolls nor reads a scroll. Whether the last group
+// is open lives in this page only. Opening it scrolls the group into view when it
+// is cut off: whole when it fits, else its heading at the top.
 function SidePanel({ lists, unread, active, select }) {
   const panel = useRef(null);
   const follow = useRef(true);
@@ -822,8 +832,8 @@ function SidePanel({ lists, unread, active, select }) {
     onKeyDown=${moveSideFocus}
   >
     <div class="side-top">
+      <ul><li><${SideRow} slug="" label="ae" title=${WHOLE_CHAT} active=${!active} select=${pick} /></li></ul>
       <h2 class="side-head">Topics</h2>
-      <ul><li><${SideRow} slug="" label="orchestrator" title=${WHOLE_CHAT} active=${!active} select=${pick} /></li></ul>
     </div>
     ${lists.filter(({ group }) => !group.hidden).map(({ group, topics }) => {
       const rows = group.fold && !unfolded ? topics.filter(({ row }) => row.slug === active) : topics;
@@ -1106,6 +1116,159 @@ function cannotSend(state) {
   return { words: "Cannot send: ae cannot check the orchestrator.", tip: name && why ? name + ": " + why : why || name };
 }
 
+// A width the browser keeps for `column`, or null when it keeps none that reads
+// as whole px in decimal digits. One outside the limits counts as the nearer
+// limit and stays as it is stored.
+function readWidth(column) {
+  let text = null;
+  try {
+    text = localStorage.getItem(column.key);
+  } catch (_) {
+    // A store that cannot be read holds no width.
+  }
+  const digits = (text || "").trim();
+  return /^-?\d+$/.test(digits) ? Math.min(column.max, Math.max(column.min, Number(digits))) : null;
+}
+
+// What `column` shows now, and the widths a handle may give it: its limits, and
+// no more than leaves the chat CHAT_MIN px. The right column yields to the left
+// one (app.css), so the left one may take all but the right one's least.
+function columnRange(main, column) {
+  const left = main.querySelector(":scope > .left").getBoundingClientRect().width;
+  const own = column === LEFT ? left : main.querySelector(":scope > .panel").getBoundingClientRect().width;
+  const room = Math.floor(main.clientWidth - CHAT_MIN - (column === LEFT ? RIGHT.min : left));
+  return { now: Math.round(own), min: column.min, max: Math.max(column.min, Math.min(column.max, room)) };
+}
+
+// The drag handle on the inner edge of a side column; its parent is `main`. The
+// column keeps the style sheet's default until the owner drags the handle or
+// presses an arrow key on it, and the browser keeps that width. A double click
+// or Home goes back to the default. The style sheet bounds what shows, so a
+// narrow window changes no kept width.
+function Handle({ column }) {
+  const handle = useRef(null);
+  // The drag under way: its pointer, where and at what width it began, and the
+  // width it last gave, null until the pointer moves.
+  const drag = useRef(null);
+  const [width, setWidth] = useState(() => readWidth(column));
+  const [dragging, setDragging] = useState(false);
+  const range = () => columnRange(handle.current.parentElement, column);
+  const measure = () => {
+    const { now, min, max } = range();
+    handle.current.setAttribute("aria-valuenow", now);
+    handle.current.setAttribute("aria-valuemin", min);
+    handle.current.setAttribute("aria-valuemax", max);
+  };
+  useLayoutEffect(() => {
+    const main = handle.current.parentElement;
+    if (width === null) {
+      main.style.removeProperty(column.property);
+    } else {
+      main.style.setProperty(column.property, width + "px");
+    }
+    measure();
+  });
+  // A new window size or left column width changes what the handle may give.
+  useEffect(() => {
+    if (typeof ResizeObserver !== "function") {
+      return undefined;
+    }
+    const main = handle.current.parentElement;
+    const watch = new ResizeObserver(measure);
+    watch.observe(main);
+    watch.observe(main.querySelector(":scope > .left"));
+    return () => watch.disconnect();
+  }, []);
+  const keep = (next) => {
+    try {
+      if (next === null) {
+        localStorage.removeItem(column.key);
+      } else {
+        localStorage.setItem(column.key, String(next));
+      }
+    } catch (_) {
+      // The width holds in this page only.
+    }
+  };
+  const set = (next) => {
+    setWidth(next);
+    keep(next);
+  };
+  const within = (wanted) => {
+    const { min, max } = range();
+    return Math.round(Math.min(max, Math.max(min, wanted)));
+  };
+  // A press takes the pointer and leaves the focus where it was.
+  const down = (event) => {
+    if (!event.isPrimary || event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { pointer: event.pointerId, from: event.clientX, width: range().now, before: width, last: null };
+    setDragging(true);
+  };
+  const move = (event) => {
+    const held = drag.current;
+    if (!held || event.pointerId !== held.pointer || (held.last === null && event.clientX === held.from)) {
+      return;
+    }
+    held.last = within(held.width + column.widens * (event.clientX - held.from));
+    setWidth(held.last);
+  };
+  // A drag that ends at another width keeps it. A press that never moved, or a
+  // drag back to where it began, leaves the kept width as it was.
+  const release = () => {
+    const held = drag.current;
+    if (!held) {
+      return;
+    }
+    drag.current = null;
+    setDragging(false);
+    if (held.last === held.width) {
+      setWidth(held.before);
+    } else if (held.last !== null) {
+      keep(held.last);
+    }
+  };
+  // The arrow keys move the handle itself, so each widens the column it moves
+  // away from.
+  const onKeyDown = (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    const way = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    if (event.key === "Home") {
+      event.preventDefault();
+      set(null);
+    } else if (way) {
+      event.preventDefault();
+      const { now } = range();
+      const next = within(now + way * column.widens * (event.shiftKey ? SHIFT_STEP_PX : STEP_PX));
+      if (next !== now) {
+        set(next);
+      }
+    }
+  };
+  return html`<div
+    ref=${handle}
+    class="resize"
+    role="separator"
+    tabindex="0"
+    aria-orientation="vertical"
+    aria-label=${column.name}
+    data-role=${column.role}
+    data-drag=${dragging ? "" : undefined}
+    onPointerDown=${down}
+    onPointerMove=${move}
+    onPointerUp=${release}
+    onPointerCancel=${release}
+    onLostPointerCapture=${release}
+    onDblClick=${() => set(null)}
+    onKeyDown=${onKeyDown}
+  ></div>`;
+}
+
 // The standing line under the topic list: nothing about the orchestrator while
 // a send can work, else why it cannot; then the version and the fleet line.
 function Standing({ state }) {
@@ -1148,8 +1311,9 @@ function fleetLine(fleet) {
     lines.push("Some running sessions could not be read.");
   }
   return {
-    text: "Sessions " + fleet.sessions + more + " · Agents " + fleet.agents + more +
-      " · Working " + fleet.working + more,
+    // Each name keeps its number on one line: a narrow column breaks only at a dot.
+    text: "Sessions\u00a0" + fleet.sessions + more + " · Agents\u00a0" + fleet.agents + more +
+      " · Working\u00a0" + fleet.working + more,
     title: lines.join(" "),
   };
 }
@@ -2095,12 +2259,13 @@ function carriesFiles(event) {
 const CLIP =
   "M17 8v8a5 5 0 0 1-10 0V6a3.5 3.5 0 0 1 7 0v10a1.75 1.75 0 0 1-3.5 0V8";
 
-// The composer's placeholder: the seat, and its session only when the two names
-// differ ("Message orchestrator", "Message main in aeweb"), so a route never
-// repeats a name. Without a proven route it says why nothing can be sent.
+// The composer's placeholder. Every proven route is to the chat the page calls
+// ae: one whose seat and session share a name reads "Message ae", one whose
+// names differ names both ("Message main in aeweb"). Without a proven route it
+// says why nothing can be sent.
 function addressee(route) {
   if (!route) return NO_ROUTE;
-  return "Message " + route.seat + (route.to === route.seat ? "" : " in " + route.to);
+  return route.to === route.seat ? "Message ae" : "Message " + route.seat + " in " + route.to;
 }
 
 // ---------------------------------------------------------------------------
@@ -2535,7 +2700,7 @@ function Composer({ route, slug, untagged, setUntagged, news }) {
         ref=${box}
         name="draft"
         rows=${rows}
-        aria-label="Message to the orchestrator"
+        aria-label="Message to ae"
         placeholder=${addressee(route)}
         value=${text}
         readOnly=${frozen}
@@ -3395,6 +3560,7 @@ function App() {
         <${SidePanel} lists=${lists} unread=${unread} active=${active} select=${selectTab} />
         <${Standing} state=${state} />
       </div>
+      <${Handle} column=${LEFT} />
       <section class="chat" aria-label="Chat">
         ${current && !active && !walk
           ? html`<${Strip} entry=${current} count=${quiet.length} next=${nextRevisit} open=${openTopic} />`
@@ -3416,6 +3582,7 @@ function App() {
           news=${news}
         />
       </section>
+      <${Handle} column=${RIGHT} />
       ${panel}
     </main>
     <nav class="views" aria-label="Views">

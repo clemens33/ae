@@ -41,7 +41,7 @@ const saw = {
   ])
 };
 const expected = JSON.parse(want);
-return {ok: saw.all === 'orchestrator' && saw.selected === 'true' && saw.vertical &&
+return {ok: saw.all === 'ae' && saw.selected === 'true' && saw.vertical &&
   saw.groups.length === expected.length && expected.every(([id, label, slugs], at) => {
     const [actualId, actualLabel, actualSlugs] = saw.groups[at];
     return actualId === id && actualLabel === label &&
@@ -128,7 +128,9 @@ return {ok: saw.dark === (want === 'dark') && (want === 'dark' || (hue >= 15 && 
   saw.text.every(value => value >= 4.5) && saw.marker.every(value => value >= 3), saw};
 ";
 
+/// `want` is the topic list's width and the right panel's.
 const LAYOUT: &str = r"
+const [leftWidth, rightWidth] = JSON.parse(want);
 const side = document.querySelector('nav[aria-label=Topics]');
 const chat = document.querySelector('main .chat')?.getBoundingClientRect();
 const right = document.querySelector('main .panel')?.getBoundingClientRect();
@@ -138,8 +140,8 @@ const saw = {sideWidth: bounds?.width, chatWidth: chat?.width, rightWidth: right
   tops: [bounds?.top, right?.top],
   sideScrolls: side?.scrollHeight > side?.clientHeight && /auto|scroll/.test(getComputedStyle(side).overflowY),
   page: [document.documentElement.scrollWidth, document.documentElement.scrollHeight], viewport: [innerWidth, innerHeight]};
-return {ok: Math.abs(saw.sideWidth - Number(want)) <= 2 && saw.chatWidth >= 259 &&
-  Math.abs(saw.sideWidth - saw.rightWidth) <= 2 && Math.abs(saw.tops[0] - saw.tops[1]) <= 1 &&
+return {ok: Math.abs(saw.sideWidth - leftWidth) <= 2 && saw.chatWidth >= 259 &&
+  Math.abs(saw.rightWidth - rightWidth) <= 2 && Math.abs(saw.tops[0] - saw.tops[1]) <= 1 &&
   saw.leftOfChat && saw.rightOfChat && saw.sideScrolls && saw.page[0] <= innerWidth && saw.page[1] <= innerHeight, saw};
 ";
 
@@ -451,10 +453,10 @@ fn opened(tab: &mut Tab) -> Checked {
 
 fn layout(tab: &mut Tab) -> Checked {
     const CHECK: &str = "t4-layout";
-    for (width, panel) in [(1440, "346"), (1000, "240"), (760, "240")] {
+    for (width, columns) in [(1440, "[232,346]"), (1000, "[240,240]"), (760, "[240,240]")] {
         let cell = Cell { width, ..WIDE };
         tab.view(cell);
-        wait(tab, CHECK, LAYOUT, panel)?;
+        wait(tab, CHECK, LAYOUT, columns)?;
         ok(CHECK, cell);
     }
     Ok(())
@@ -579,7 +581,7 @@ pub(super) fn check_t4(tab: &mut Tab) -> Checked {
 
 /// The side panel's structure, read from `side` alone so that it also judges a
 /// detached copy: a navigation landmark named Topics with no tab roles, the
-/// orchestrator row first, every row a button in a list item of a list, each group's one
+/// `ae` row first, every row a button in a list item of a list, each group's one
 /// list named by a heading of that group outside the list, exactly one element
 /// with `aria-current`, the selected row with the value `true`, and the fold
 /// button outside every list, its `aria-expanded` as wanted and its
@@ -606,7 +608,7 @@ const shape = (side, [current, expanded, rest]) => {
   const saw = {
     nav: side.tagName === 'NAV' && !side.hasAttribute('role') && side.getAttribute('aria-label') === 'Topics',
     tabRoles: side.querySelectorAll('[role=tab],[role=tablist],[role=tabpanel],[aria-selected],[aria-orientation]').length,
-    allFirst: rows[0]?.dataset.role === 'side-all' && rows[0].textContent.trim() === 'orchestrator' &&
+    allFirst: rows[0]?.dataset.role === 'side-all' && rows[0].textContent.trim() === 'ae' &&
       rows.slice(1).every(row => row.dataset.role === 'side-row'),
     listed: rows.length > 1 && rows.every(listed),
     named: named.length > 0 && named.every(Boolean),
@@ -799,7 +801,7 @@ fn shape_holds(
 }
 
 /// The accessibility tree Chrome builds for the page: one navigation landmark
-/// named Topics, no tab, tab list or tab panel, a button named orchestrator, and one
+/// named Topics, no tab, tab list or tab panel, a button named `ae`, and one
 /// list per group whose name holds the group's label, compared without case.
 fn tree(tab: &mut Tab, check: &'static str) -> Checked {
     tab.try_call("Accessibility.enable", Value::Obj(Vec::new()))
@@ -833,7 +835,7 @@ fn tree(tab: &mut Tab, check: &'static str) -> Checked {
         .into_iter()
         .map(|role| count(role, &|_| true))
         .sum::<usize>();
-    let all = count("button", &|name| name == "orchestrator");
+    let all = count("button", &|name| name == "ae");
     let lists: Vec<usize> = LABELS
         .into_iter()
         .map(|label| {
@@ -854,7 +856,7 @@ fn tree(tab: &mut Tab, check: &'static str) -> Checked {
     Err(Failed::new(
         check,
         format!(
-            "landmarks {landmarks}, tab roles {tabs}, orchestrator buttons {all}, lists {lists:?}: {roles:?}"
+            "landmarks {landmarks}, tab roles {tabs}, ae buttons {all}, lists {lists:?}: {roles:?}"
         ),
     ))
 }
@@ -917,7 +919,7 @@ fn structure(tab: &mut Tab) -> Checked {
 fn keys(tab: &mut Tab) -> Checked {
     const CHECK: &str = "t5-keys";
     // On a freshly loaded page nothing has the focus, and the first Tab
-    // reaches the orchestrator row in the Topics landmark.
+    // reaches the `ae` row in the Topics landmark.
     script(tab, CHECK, "window.__aeStale = 1")?;
     tab.call("Page.reload", Value::Obj(Vec::new()));
     wait(tab, CHECK, READY, "")?;

@@ -624,6 +624,10 @@ fn live_web_smoke() {
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }
     if failure.is_none() {
+        let ran = web_widths_browser_spec::check_widths(&mut tab, out.as_deref());
+        failure = later_stage(&mut tab, out.as_deref(), ran);
+    }
+    if failure.is_none() {
         let ran = web_pi_browser_spec::check_pi(&mut tab);
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }
@@ -1727,6 +1731,9 @@ mod web_rs3_browser_spec;
 
 #[path = "web_pf_browser_spec.rs"]
 mod web_pf_browser_spec;
+
+#[path = "web_widths_browser_spec.rs"]
+mod web_widths_browser_spec;
 
 #[path = "web_pi_browser_spec.rs"]
 mod web_pi_browser_spec;

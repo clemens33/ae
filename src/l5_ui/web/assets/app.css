@@ -78,12 +78,30 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .card .hd .pin:focus-visible { outline-offset: -7px; border-radius: 13px; }
 /* Thin scroll bars without a track. The composer has the stream's, so their gutters stay equal. */
 .side, .stream, .panel, .composer, textarea { scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
-/* Three columns: the topic list and the card panel share one width, so the chat sits in the
-   middle and takes the rest of the window. */
+/* Three columns, the topic list, the chat and the right panel, and a track of no width on each
+   side of the chat for the column's drag handle. Each side column has a width of its own, which
+   its handle sets on this element. The chat takes the rest and keeps 360 px: on a window too
+   narrow for both widths the right column gives way first, and no width is forgotten. */
 main {
-  --side: clamp(280px, 24vw, 360px);
+  --left: 232px; --right: clamp(280px, 24vw, 360px);
   flex: 1; min-height: 0; width: 100%;
-  display: grid; grid-template-columns: var(--side) minmax(0, 1fr) var(--side);
+  display: grid;
+  grid-template-columns:
+    minmax(180px, min(var(--left), 480px)) 0 minmax(360px, 1fr) 0
+    minmax(240px, min(var(--right), 560px, 100% - 360px - min(var(--left), 480px)));
+}
+/* A handle's hit area reaches from its column's edge into the chat on the left and into the
+   panel's padding on the right, so it covers no scroll bar. The composer lies over it, so its
+   whole width takes a dropped file. Hovered, focused or dragged a handle draws a 2 px line on
+   its column's side of the edge. */
+.resize { position: relative; z-index: 2; justify-self: start; width: 8px; cursor: col-resize; touch-action: none; }
+.resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; }
+.resize[data-role="resize-left"]::after { left: -2px; }
+.resize:is(:hover, :focus-visible, [data-drag])::after { background: var(--focus); }
+.resize:focus-visible { outline: none; }
+main:has(> .resize[data-drag]) { user-select: none; }
+@media (pointer: coarse) {
+  .resize { width: 16px; }
 }
 /* The left column: the topic list in its own scroll box, its "Topics" heading at the top of that
    box, so the box stays level with the right panel, and the standing line under it. The heading
@@ -94,11 +112,12 @@ main {
   flex: 1; min-width: 0; min-height: 0; overflow: hidden auto; overflow-anchor: none; padding: 10px 8px 12px;
   font-size: var(--ui); line-height: 20px;
 }
-.side-head { margin: 0; padding: 0 8px 6px; font-size: var(--ui); font-weight: 600; line-height: 20px; color: var(--strong); }
-/* The standing line: why a send cannot work on a row of its own, then the fleet and the version. */
+.side-head { margin: 0; padding: 12px 8px 6px; font-size: var(--ui); font-weight: 600; line-height: 20px; color: var(--strong); }
+/* The standing line: why a send cannot work on a row of its own, then the fleet and the version,
+   which share a row from a left column of 336 px. */
 .standing {
   flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px;
-  padding: 8px 16px 10px; border-top: 1px solid var(--line); font-size: var(--small); line-height: 18px; color: var(--mute);
+  padding: 8px 4px 10px 16px; border-top: 1px solid var(--line); font-size: var(--small); line-height: 18px; color: var(--mute);
   overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
 }
 .standing [data-role=seat] { flex-basis: 100%; }
@@ -293,7 +312,7 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   padding-block: 9px; color: var(--board-item-ink); background: var(--board-item-bg);
   box-shadow: inset 2px 0 var(--need); border-radius: var(--r-s);
 }
-.composer { flex: none; padding: 8px 18px 12px; background: var(--read); }
+.composer { flex: none; z-index: 3; padding: 8px 18px 12px; background: var(--read); }
 /* The composer is one bar: the tag chip, the draft and Send inside one border. The bar has a
    1 px focus ring while anything in it has focus, and a halo only while the draft has; the
    chip's remove button and Send show their own 2 px ring. The draft grows with its lines up to
@@ -518,8 +537,10 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   .dq-choice, .dq-go, .dq-btn, .panel .dq .dq-input, .jump { min-height: 34px; font-size: var(--ui); }
   .dq-talk > .dq-btn { min-height: 28px; font-size: var(--small); }
 }
+/* Below 1100 px both side columns are 240 px, whatever width is kept, and have no handle. */
 @media (max-width: 1099px) {
-  main { --side: 240px; }
+  main { grid-template-columns: 240px minmax(0, 1fr) 240px; }
+  .resize { display: none; }
 }
 @media (max-width: 759px) {
   .pq {

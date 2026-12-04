@@ -116,9 +116,11 @@ counted. `N` and `W` count the agents the way the `ae app` sidebar summary does
 stopped session's saved seats and a dead seat are not counted. `W` is how many of them work or run
 background work. `+?` follows all three counts while a running session's agents or a session's
 liveness are unknown, because each count can then be low. The line's title adds how many agents
-do not work and how many sessions need you, with `at least` while the counts are partial. At
-1588 px the line and the version share one row with known counts at today's scale; a partial line
-or a three-digit count may move the version to a second row, and nothing is cut. `Sessions ?` means
+do not work and how many sessions need you, with `at least` while the counts are partial. From a
+topic panel of 336 px ([Column widths](#column-widths)) the line and the version share one row with
+known counts at today's scale. In a narrower panel, the default 232 px included, the version takes
+a row of its own, and the line breaks only between its counts. A partial line or a three-digit count
+may move the version to a second row in any width, and nothing is cut. `Sessions ?` means
 that the listener has no fresh fleet counts: no read has finished yet, a source of the read
 failed, or the newest read is older than 15 s. `ae web` reads the fleet every 5 s, but only while
 a signed-in page has asked for `/api/state` within the last minute, and no answer waits for the
@@ -127,10 +129,10 @@ read. `GET /api/state` carries the counts as `fleet` (`sessions`, `agents`, `wor
 its orchestrator panel header is another count (every running session `ae list` reads, the
 orchestrator included), so the two can differ.
 
-The chat column in the middle shows turns oldest first. The orchestrator row's chat shows the
+The chat column in the middle shows turns oldest first. The **ae** row's chat shows the
 newest 500 turns and adds one line per coverage gap. A topic's chat shows the newest 500 turns
 tagged with the topic (see [Topic side panel](#topic-side-panel)) and no coverage gap. Those turns
-can be older than all the turns of the orchestrator row's chat. When older turns are left out, a
+can be older than all the turns of the **ae** row's chat. When older turns are left out, a
 line at the top of the chat counts them. The page asks for changes every 2 s while it is visible
 and every 30 s while it is hidden; an unchanged answer is a `304` and costs no render. One failed
 poll shows nothing; the second in a row shows why at the top of the page. A poll that ae web
@@ -229,7 +231,7 @@ and its address carries no code. A file link opens `GET /file/<path>`, the absol
 percent-encoded. That route needs no session and serves a path only when all of this holds:
 
 - the path is, exactly, a path the scanner finds in a chat turn that the listener serves now, in
-  the orchestrator row's chat or in a topic's chat: a path that only turns outside all of those
+  the **ae** row's chat or in a topic's chat: a path that only turns outside all of those
   hold, or one that no turn holds, is refused (`404`);
 - its folder, proven by its real path, lies under the work dir that the meta of a placed ae session
   of this state root records; your home and the folders above it never count, and a listener that
@@ -246,9 +248,9 @@ that swaps the file or a folder between them can still change what the tab shows
 
 ## Topic side panel
 
-A panel on the left lists the topics under the heading **Topics**. Its first row, **orchestrator**,
-is the whole orchestrator chat without a topic and is selected when the page loads.
-Below it come these groups; a topic is in the first one that fits, and an empty group is not shown:
+A panel on the left lists the topics. Its first row, **ae**, is the whole orchestrator chat without
+a topic and is selected when the page loads. Below it come the heading **Topics** and these groups;
+a topic is in the first one that fits, and an empty group is not shown:
 
 1. **Needs you:** the state `needs`, or something waits for you on it: an open DECIDE item or your
    own open ask tags it. The topic leaves the group when its last wait ends, unless its state is
@@ -272,11 +274,11 @@ both. It is in the need colour, and in the text colour on a selected or hovered 
 last group scrolls it into view when it is cut off: whole when it fits, else its heading at the top.
 
 Selecting a row shows the topic's chat, tags the draft and shows its card on the right. A topic in
-the last group also opens from the orchestrator row's panel, the Revisit line or the strip. A
+the last group also opens from the **ae** row's panel, the Revisit line or the strip. A
 selected topic stays selected when it moves to another group, also into the last one, for example
 when its last wait ends. Closing is the exception (see **Closed topics**). The panel and the card
-panel on the right have one width, 24% of the window between 280 and 360 px (240 px below 1100 px),
-and the same top edge, so the chat sits in the middle. The chat column takes the rest of the window.
+panel on the right have the same top edge, and the chat column takes the rest of the window (see
+[Column widths](#column-widths)).
 An agent's turn has no box: its text stands on the chat's own surface under its name. On a desktop
 that text starts where the draft's text and the chip's name start, and the turn and the composer bar
 share both edges. Your own turn is a box of at most 720 px at the right edge under its label, a line
@@ -301,8 +303,8 @@ last group when its button has focus.
   topic shows, clearing the site's data in the browser frees the pins.
 - **Closed topics.** A closed topic leaves the panel unless it is pinned or something waits for
   you on it (see **Needs you**); **All topics** still lists it. When the selected topic closes with
-  neither, the page shows **orchestrator**, also when you had opened it from the last group. It also
-shows **orchestrator**
+  neither, the page shows **ae**, also when you had opened it from the last group. It also
+shows **ae**
   when the last wait of a selected closed topic ends and the topic is not pinned. A topic that is
   already closed when you open it from **All topics** stays selected until you select another one.
 - **Unread.** A row shows the number of turns with its tag that arrived since you last had the
@@ -316,7 +318,7 @@ shows **orchestrator**
   select scrolls into view, and stays in view when rows move around it. When you scroll away from
   it, the panel does not pull you back. With many topics, **All topics** and its search reach
   every one.
-- **orchestrator** shows the whole chat. Its panel holds the new-topic line first, then every DECIDE
+- **ae** shows the whole chat. Its panel holds the new-topic line first, then every DECIDE
   item under **Decisions**, then the Revisit line, **All topics** with a search over slug and title,
   and the desk's gaps. The new-topic line never moves; a decision that arrives moves the Revisit
   line down. **All topics** lists every topic: the side panel's topics in its order (its groups, the
@@ -335,7 +337,7 @@ shows **orchestrator**
   card arrives, the chat shows the tagged turns of the state. Every tagged turn of the state shows
   beside the card's turns, so a new turn shows also while the card cannot be read again. A turn
   that starts with the selected topic's tag shows its text without the tag and a colon right
-  after it (`#<slug>: `), unless the tag is its whole text; under **orchestrator** a leading tag is
+  after it (`#<slug>: `), unless the tag is its whole text; under **ae** a leading tag is
   dim on an agent's turn. A turn's label leaves out the words its kind already says ("answers",
   "said", "to orchestrator") and keeps what follows them, and its time is on a 24-hour clock. While
   the card loads, the panel shows the topic's title and `#<slug> · <group>`.
@@ -375,12 +377,24 @@ shows **orchestrator**
 Clicking a row in **All topics** selects the topic. `GET /api/topic/<slug>` serves its card from
 the same snapshot as the chat.
 
+## Column widths
+
+From 1100 px the topic panel is 232 px wide and the right panel 24% of the window between 280 and
+360 px. A handle on the inner edge of each of the two resizes it: drag it with the mouse or a
+finger, or move the focus to it and press Left or Right, which move the handle 16 px, or 64 px
+with Shift. A double click on the handle, or Home on it, gives the column its default again. The
+topic panel takes 180 to 480 px and the right panel 240 to 560 px, and the chat column keeps at
+least 360 px. On a window too narrow for both widths the right panel gives way first, and the
+widths come back when the window has room. Below 1100 px both side columns are 240 px and have no
+handle, and below 760 px the page shows one view at a time. Your browser keeps each width you set
+(see [Security](#security)).
+
 ## Revisit and the walk
 
-The orchestrator row's panel holds the Revisit line: one quiet topic by name, with its next step
+The **ae** row's panel holds the Revisit line: one quiet topic by name, with its next step
 (else its last state, else what it is), its last review time, **Open topic**, **Next** and **Walk
 the quiet topics (n)**. On a narrow screen the same line also sits above the chat while
-**orchestrator** is selected. The shown topic lives only in the browser tab, and one that stops
+**ae** is selected. The shown topic lives only in the browser tab, and one that stops
 being quiet falls back to the first. The Revisit line is a section of the panel with a small
 heading, not a box. The walk is a dialog in the rail colour with a thin step bar in the moving
 colour.
@@ -448,7 +462,8 @@ focus, the chip's **×** and **Send** also show their own 2 px ring. Tab from th
 **Send**, then **Attach image**. The draft grows with its lines up to 40%
 of the window and then scrolls. Enter or **Send** sends; Alt+Enter
 or Shift+Enter starts a new line. No hint line names the keys. The placeholder names the route:
-`Message <seat>`, followed by ` in <session>` only when the session's name differs from the seat's.
+`Message ae` when the orchestrator's seat has its session's name, else
+`Message <seat> in <session>`.
 On a desktop the bar is as wide as the messages and has two rows: the draft over the bar's full
 width, and under it the chip at the left, and **Attach image** and **Send** at the right. An empty
 draft is one line, a long placeholder ends in an ellipsis, and so does a slug longer than about 24
@@ -529,7 +544,7 @@ the same admission as the composer, so the cap of five open asks not yet accepte
 verbatim.
 
 - **Answer a decision.** A DECIDE item is answered on the card of each topic it tags, or in the
-  orchestrator row's panel when it tags none. The page sends one chat line, `D<n> <answer>`: for
+  **ae** row's panel when it tags none. The page sends one chat line, `D<n> <answer>`: for
   example the item `D67` and the answer `1` send `D67 1`.
   - A text `Question? 1) a 2) b (recommend 2) #slug` offers the options as one choice. The options
     are numbered `1)` to at most `9)` in order, each at the start of a word, and `(recommend N)` or
@@ -549,7 +564,7 @@ verbatim.
 - **No orchestrator to send to.** Without a route to a proven orchestrator, the options, **Talk it
   over**, the talk line's **Send** and a card's **Close with one line** are off, and they say the
   composer's words, `No orchestrator to send to`. An open attempt keeps **Check again**.
-- **Ask for a new topic.** The box at the top of the orchestrator row's panel takes a title of 1 to
+- **Ask for a new topic.** The box at the top of the **ae** row's panel takes a title of 1 to
   80 scalar values and suggests a slug: umlauts folded, lowercase, every other run of characters one
   hyphen, at most 48 characters. **Edit slug** turns the slug into a field of its own, and it stays
   one. The line is `#<slug> new <title>`, shown before it is sent; Enter or **Ask** sends it. A slug
@@ -595,8 +610,12 @@ outcome, and does not resend automatically. An older charter may still read the 
   `Origin` (`403`). Every `/api/` route but the code exchange needs the session secret as a bearer
   header (`401`); no cookie exists, so another site's page cannot ride on a session. The file route
   `GET /file/<path>` needs no session; [Links](#links) says what it serves.
-- The page keeps two things in the browser. The session secret is in the tab's `sessionStorage`,
-  as above. The pins are in `localStorage` under the key `ae-web-pins`: a JSON list of topic slugs
+- The page keeps three things in the browser. The session secret is in the tab's `sessionStorage`,
+  as above. The column widths you set ([Column widths](#column-widths)) are in `localStorage` under
+  `ae-web-left-width` and `ae-web-right-width`, whole pixels in decimal digits and nothing else.
+  The page reads them as untrusted: another value counts as none, one outside a column's limits
+  shows as the nearer limit, and loading the page never rewrites them. The pins are in
+  `localStorage` under the key `ae-web-pins`: a JSON list of topic slugs
   and nothing else, no chat, card or memo text. The browser keeps it for this profile and this
   address (host and port), also after `ae web` stops, so a later page served at the same address
   can read it, and a slug can give away what a topic is about. Clearing the site's data in the
@@ -678,7 +697,7 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
 - Every cell checks the Revisit line: the oldest quiet topic shows, Next cycles through the
   fixture's three quiet topics and wraps (`revisit`), and on a narrow screen the walk dialog fits
   the viewport with the focus on Keep (`walk-fits`).
-- The 1440x900 dark cell selects **orchestrator**, clicks Send and waits for the `Delivered` receipt with
+- The 1440x900 dark cell selects **ae**, clicks Send and waits for the `Delivered` receipt with
   its request id in its tooltip;
   the fake TUI must have received the draft once (`sent`). It then walks the three quiet topics,
   each verdict reaching the fake TUI once as the exact line (`walk-keep`, `walk-ask`,
@@ -724,7 +743,7 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   asks and after one closes), their order and the fold, newest activity first, a long hostile title
   in two lines, the need colour and its contrast in both schemes, a topic opened from the folded
   group, the columns at 1440, 1000 and 760 px, and the three views at 360x740. The `t4c-*` cases
-  end them: the selected topic that closes shows **orchestrator**, and the one whose last wait ends stays
+  end them: the selected topic that closes shows **ae**, and the one whose last wait ends stays
   selected in the folded group.
 - The Topics accessibility cases follow (`t5-*`). They check the landmark and named
   lists in Chrome's accessibility tree, the fold and current row, and keyboard navigation and
@@ -745,14 +764,14 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
 - The chat cases follow on a listener of their own (`pa-*`), with a journal ask, answer and said
   line, a two-turn topic and a long owner and agent turn. The words a kind already says and the
   selected topic's leading tag with its colon stay in the page but are not shown, so the turn
-  starts with its first word, a leading tag under **orchestrator** is dim on
+  starts with its first word, a leading tag under **ae** is dim on
   an agent's turn, and times read `20:15` and `00:14` under a 12-hour locale. At 1920 px a line
   holds 80 to 125 characters and the owner's bubble is at most 812 px wide. At 1588 x 671 the
   owner's bubble sits at the bar's right edge beside its label, the agent's keeps both edges and
   the topic's last turn ends at most 24 px above the composer. At 759 px the owner's bubble keeps
   its width. A topic without a turn names the newest-turn limit.
-- The owner feedback cases follow (`p2-*`): equal side columns with one top edge that reach the
-  window's edges, the chat in the middle, no header row, the standing line in view with `ae
+- The owner feedback cases follow (`p2-*`): the default side columns with one top edge that reach
+  the window's edges, the chat between them, no header row, the standing line in view with `ae
   <version>`, Enter and the new-line keys in the composer, which names no keys, and in every
   one-line field, one press that sends once, and the composer bar with its chip and **Send** under
   the draft, its focus ring and growth.
@@ -762,16 +781,17 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   no session (`p5-report-new-tab`), and of three closed topics the side panel shows only the
   pinned one and the waited-on one, while **All topics** lists all three (`p5-closed-topics`).
 - The list and frame cases follow on a listener of their own (`pc-*`). At 1588 x 671 the
-  orchestrator row's panel shows the new-topic line, then two decisions, the first at most 140 px below the panel's top,
+  **ae** row's panel shows the new-topic line, then two decisions, the first at most 140 px below the panel's top,
   then the Revisit line. A tagged decision shows its question or its text without the trailing
   tag, and its topic link is compact on a desktop and 44 px high on a phone. The search box lines
   up with the new-topic line, and an empty preview takes no room. The scroll bars are thin, and a disabled Send, Ask and
   Answer have no fill and muted text at 4.5:1. A Needs-you row with one decision is one line
   high, its count in the need colour at rest and in the text colour when hovered or selected.
 - The plain label cases follow on a listener of their own (`pe-*`). At 1588 x 671 the side
-  panel starts with the **Topics** heading and the **orchestrator** row, which is selected and
-  shows the whole chat. The topic rows keep their size and sit at most 32 px lower than without
-  the heading. The standing line says nothing about the orchestrator while a send can work, and
+  panel starts with the **ae** row, which is selected and shows the whole chat, then the
+  **Topics** heading above the groups. The rows below the heading keep their size and sit at most
+  40 px lower than without it, and the **ae** row does not move. The standing line says nothing
+  about the orchestrator while a send can work, and
   a sent message shows **Delivered** with its request id only in the tooltip. A stopped and an
   absent orchestrator each show one `Cannot send:` sentence. At 360x740 the three views stay.
 - The composer cases follow on a listener of their own (`pd-*`), with a 24-character tag
@@ -821,11 +841,20 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   `ae-web-scheme` value, a scheme's name or not, is gone after a reload while another key stays,
   and the page shows **Auto**. The 360 px **Topics** view has no selector. Screenshots of each
   scheme go to the run's `schemes/` directory.
-- The session count cases run last, on a listener of their own (`pf-*`), at 1588 x 671 dark, each
-  with one fleet object in the state reply. Known counts read `Sessions 5 · Agents 28 · Working 9`
-  in one row with the version, no taller than the old `Agents 28 · Working 9` line; one session,
-  zero, partial (`+?` on all three) and three-digit counts read as the line above says, the fleet
-  text on one line and nothing cut; a missing, failed or malformed count reads `Sessions ?`.
+- The session count cases follow on a listener of their own (`pf-*`), at 1588 x 671 dark with a
+  kept 360 px topic panel, each with one fleet object in the state reply. Known counts read
+  `Sessions 5 · Agents 28 · Working 9` in one row with the version, no taller than the old
+  `Agents 28 · Working 9` line; one session, zero, partial (`+?` on all three) and three-digit
+  counts read as the line above says, the fleet text on one line and nothing cut; a missing,
+  failed or malformed count reads `Sessions ?`. A double click on the handle then gives the
+  default 232 px: known, partial and three-digit counts keep each name on its number's line, the
+  version sits below them and nothing is cut.
+- The column width cases (`widths-*`) follow on a listener of their own, at 1440 x 900 px unless
+  named: the default widths and the handles' roles and values; a press that does not move; mouse
+  drags of both handles, a reload, and a double click that forgets one width and keeps the other;
+  the arrow keys and Home; the limits at 1600 px; one page resized between 1600 and 1100 px with
+  both kept widths at their most; stored values outside the limits or unreadable; kept widths at
+  900, 760, 759 and 360 px; and one touch drag. Screenshots go to the run's `widths/` directory.
 - Each cell leaves a screenshot, and the run its log, in `.local/web-smoke/<UTC stamp>/`.
 
 `just web-smoke plant` serves `app.mjs` without the topic row's mousedown `preventDefault`, the

@@ -321,7 +321,6 @@ fn matching_route(tab: &mut Tab, rig: &Rig) -> Checked {
     const CHECK: &str = "pd-matching-route";
     ae::meta::rewrite(&rig.dir, "seat.main", Some(rig.session.as_str()))
         .map_err(|why| Failed::new(CHECK, format!("set the main seat name: {why:?}")))?;
-    let destination = format!("Message {}", rig.session);
     for cell in [
         EDGE,
         Cell {
@@ -333,7 +332,7 @@ fn matching_route(tab: &mut Tab, rig: &Rig) -> Checked {
         tab.until(
             CHECK,
             "const saw = document.querySelector('.composer textarea')?.placeholder; return {ok: saw === want, saw};",
-            &destination,
+            "Message ae",
             PAGE_WAIT,
         )?;
         ok(CHECK, cell);

@@ -2,9 +2,10 @@
 //! standing line and the delivered receipt.
 //!
 //! The four points of the owner's 07:45Z feedback, as docs/web.md now words
-//! them: a visible `Topics` heading above the topic list, the no-topic row
-//! named `orchestrator`, the right panel's `All topics` list unchanged, and a
-//! delivered send that reads `Delivered` with its request id only in its title.
+//! them: a visible `Topics` heading above the topic groups, the no-topic row
+//! named `ae` above that heading (the owner's 2026-12-04 words), the right
+//! panel's `All topics` list unchanged, and a delivered send that reads
+//! `Delivered` with its request id only in its title.
 //!
 //! The standing line is quiet while a send can work: no `[data-role=seat]`, no
 //! bare state word anywhere in the footer. When a send cannot work the line
@@ -14,9 +15,9 @@
 //!
 //! The geometry pin is the brief's "nothing else in the side panel moves more
 //! than 2 px": the heading is hidden in the same page and the rows are measured
-//! again, so every row must shift by the same delta (0 < delta <= 32) while its
-//! x, width and height, and the chat, right panel and standing boxes, hold
-//! within 2 px.
+//! again, so the `ae` row above it holds and every row below it shifts by the
+//! same delta (0 < delta <= 40) while its x, width and height, and the chat,
+//! right panel and standing boxes, hold within 2 px.
 
 use std::path::Path;
 
@@ -49,8 +50,9 @@ return {ok: window.__aeStale === undefined && !!foot && !seat && !!version &&
   box().placeholder.startsWith('Message '), seen};
 ";
 
-/// Point 2 and point 3: the heading above the list, the first row named
-/// `orchestrator` and selected, and the right panel's list still `All topics`.
+/// Point 2 and point 3: the first row at the top of the column, named `ae` and
+/// selected, the heading under it and above the groups, and the right panel's
+/// list still `All topics`.
 const LABELS: &str = r"
 const left = document.querySelector('main > .left');
 const nav = left?.querySelector('nav[aria-label=Topics]');
@@ -62,19 +64,24 @@ const head = heads[0];
 const hr = head?.getBoundingClientRect();
 const lr = left?.getBoundingClientRect();
 const first = rows[0]?.getBoundingClientRect();
+const below = left?.querySelector('[data-group] .sg')?.getBoundingClientRect();
 const panel = document.querySelector('[data-panel=all]');
 const groups = [...(panel?.querySelectorAll('.grp') || [])]
   .map(node => node.textContent.replace(/\s+/g, ' ').trim());
 const seen = {heads: heads.length, tag: head?.tagName,
   head: hr && [hr.left, hr.top, hr.right, hr.bottom].map(Math.round),
   left: lr && [lr.left, lr.top, lr.right, lr.bottom].map(Math.round),
+  first: first && [first.left, first.top, first.right, first.bottom].map(Math.round),
+  group: below && Math.round(below.top),
   row: all?.textContent.replace(/\s+/g, ' ').trim(), current: all?.getAttribute('aria-current'),
   title: all?.getAttribute('title'), nav: nav?.getAttribute('aria-label'), groups};
 return {ok: !!left && !!nav && seen.nav === 'Topics' && heads.length === 1 &&
   /^H[1-6]$/.test(head.tagName) && hr.width > 0 && hr.height > 0 &&
   getComputedStyle(head).visibility !== 'hidden' && getComputedStyle(head).display !== 'none' &&
-  hr.top >= lr.top - 1 && hr.top - lr.top <= 40 && hr.bottom <= first.top + 1 &&
-  seen.row === 'orchestrator' && seen.current === 'true' &&
+  first.top >= lr.top - 1 && first.top - lr.top <= 12 &&
+  hr.top >= first.bottom - 1 && hr.top - first.bottom <= 8 &&
+  !!below && below.top >= hr.bottom - 1 &&
+  seen.row === 'ae' && seen.current === 'true' &&
   groups.some(text => text.startsWith('All topics')), seen};
 ";
 
@@ -88,7 +95,8 @@ const seen = {current: all?.getAttribute('aria-current'), panel: !!panel, chip: 
 return {ok: !!all && all.getAttribute('aria-current') === 'true' && !!panel && !chip, seen};
 ";
 
-/// The heading's own height pushes the rows down; nothing else moves.
+/// The heading's own height pushes the rows below it down; the `ae` row above
+/// it and everything else hold.
 const GEOMETRY: &str = r"
 const left = document.querySelector('main > .left');
 const nav = left?.querySelector('nav[aria-label=Topics]');
@@ -107,8 +115,8 @@ const hiddenOther = others();
 if (head) head.style.display = '';
 const delta = shown.map((one, at) => (one && hidden[at] ? one[1] - hidden[at][1] : 0));
 const seen = {rows: rows.length, delta, others: shownOther, hidden: hiddenOther, head: rect(head)};
-return {ok: !!head && rows.length >= 3 &&
-  delta.every(step => step > 0 && step <= 32 && Math.abs(step - delta[0]) <= 2) &&
+return {ok: !!head && rows.length >= 3 && Math.abs(delta[0]) <= 2 &&
+  delta.slice(1).every(step => step > 0 && step <= 40 && Math.abs(step - delta[1]) <= 2) &&
   shown.every((one, at) => [0, 2, 3].every(key => Math.abs(one[key] - hidden[at][key]) <= 2)) &&
   shownOther.every((one, at) => same(one, hiddenOther[at])), seen};
 ";
@@ -124,7 +132,7 @@ const seen = {seat: !!seat, version: version?.textContent.trim(),
   fleet: fleet?.textContent.trim(), placeholder: box()?.placeholder,
   proven: /\bproven\b/.test(foot?.textContent || '')};
 return {ok: !!foot && !seat && !!version && /^ae /.test(seen.version || '') &&
-  !!fleet && /^Sessions /.test(seen.fleet || '') &&
+  !!fleet && /^Sessions\s/.test(seen.fleet || '') &&
   (seen.placeholder || '').startsWith('Message ') && !seen.proven, seen};
 ";
 
@@ -298,12 +306,14 @@ const head = [...(left?.querySelectorAll('h1,h2,h3,h4,h5,h6') || [])]
   .find(node => node.textContent.trim() === 'Topics');
 const all = document.querySelector('button[data-role=side-all]');
 const hr = head?.getBoundingClientRect();
+const ar = all?.getBoundingClientRect();
 const foot = document.querySelector('[data-role=standing]')?.getBoundingClientRect();
 const seen = {head: !!head && hr.width > 0 && hr.height > 0 && hr.top >= 0 &&
   hr.bottom <= innerHeight, row: all?.textContent.replace(/\s+/g, ' ').trim(),
+  above: !!ar && !!hr && ar.height >= 44 && ar.top >= 0 && ar.bottom <= hr.top + 1,
   width: innerWidth, scroll: document.documentElement.scrollWidth,
   foot: !!foot && foot.bottom <= innerHeight + 1, nav: !!nav};
-return {ok: innerWidth === 360 && seen.nav && seen.head && seen.row === 'orchestrator' &&
+return {ok: innerWidth === 360 && seen.nav && seen.head && seen.row === 'ae' && seen.above &&
   seen.scroll <= innerWidth && seen.foot, seen};
 ",
         "",

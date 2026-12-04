@@ -130,7 +130,16 @@ fn the_application_source_keeps_agent_text_away_from_html_and_code_sinks() {
         assert!(!words.clone().any(|word| word == forbidden), "{forbidden}");
     }
 
-    let app = compact(&app);
+    // The column widths are the page's one style write: the column's own variable, set or
+    // removed on `main` through the CSSOM, which the policy allows. No other style sink.
+    let mut app = compact(&app);
+    for write in [
+        r#"main.style.setProperty(column.property,width+"px")"#,
+        "main.style.removeProperty(column.property)",
+    ] {
+        assert_eq!(app.matches(write).count(), 1, "{write}");
+        app = app.replacen(write, "", 1);
+    }
     for forbidden in [
         "newFunction(",
         "document.write(",
@@ -167,8 +176,60 @@ fn the_page_offers_no_colour_selector() {
     }
 }
 
+/// The side panel's first entry reads `ae`, above the `Topics` heading, and the groups follow.
 #[test]
-fn browser_storage_has_only_the_session_and_pin_keys_and_removes_the_scheme_key() {
+fn the_side_panel_names_the_whole_chat_ae_above_the_topics_heading() {
+    let app = compact(&source("app.mjs"));
+    let marks = [
+        r#"<divclass="side-top">"#,
+        r#"<ul><li><${SideRow}slug=""label="ae"title=${WHOLE_CHAT}"#,
+        r#"<h2class="side-head">Topics</h2>"#,
+        "${lists.filter(({group})=>!group.hidden)",
+    ];
+    let places: Vec<usize> = marks
+        .iter()
+        .map(|mark| {
+            assert_eq!(app.matches(mark).count(), 1, "{mark}");
+            app.find(mark).unwrap_or_default()
+        })
+        .collect();
+    assert!(places.is_sorted(), "side panel order: {places:?}");
+    assert!(!app.contains(r#"label="orchestrator""#));
+    assert!(app.contains(r#"constWHOLE_CHAT="Thewholeaechat."#));
+    assert!(app.contains(r#"aria-label="Messagetoae""#));
+}
+
+/// The side columns' widths: the style sheet's defaults and limits, the right column yielding
+/// first so the chat keeps 360 px, no handle below 1100 px, and the handles' own limits and steps.
+#[test]
+fn the_side_columns_have_their_own_bounded_widths() {
+    let css = compact(&source("app.css"));
+    for rule in [
+        "--left:232px;--right:clamp(280px,24vw,360px);",
+        "grid-template-columns:minmax(180px,min(var(--left),480px))0minmax(360px,1fr)0\
+         minmax(240px,min(var(--right),560px,100%-360px-min(var(--left),480px)));",
+        "@media(max-width:1099px){main{grid-template-columns:240pxminmax(0,1fr)240px;}\
+         .resize{display:none;}}",
+    ] {
+        assert_eq!(css.matches(rule).count(), 1, "{rule}");
+    }
+    let app = compact(&source("app.mjs"));
+    for line in [
+        r#"constLEFT={key:LEFT_KEY,property:"--left",min:180,max:480,widens:1,"#,
+        r#"constRIGHT={key:RIGHT_KEY,property:"--right",min:240,max:560,widens:-1,"#,
+        "constCHAT_MIN=360;",
+        "constSTEP_PX=16;",
+        "constSHIFT_STEP_PX=64;",
+        "<${Handle}column=${LEFT}/>",
+        "<${Handle}column=${RIGHT}/>",
+    ] {
+        assert_eq!(app.matches(line).count(), 1, "{line}");
+    }
+    assert_eq!(app.matches("<${Handle}").count(), 2, "handles");
+}
+
+#[test]
+fn browser_storage_has_only_the_session_pin_and_width_keys_and_removes_the_scheme_key() {
     let app = compact(&source("app.mjs"));
     for (area, binding, key, methods) in [
         (
@@ -198,11 +259,28 @@ fn browser_storage_has_only_the_session_and_pin_keys_and_removes_the_scheme_key(
             assert_eq!(app.matches(&call).count(), 1, "{key}: {method}");
         }
     }
+    // The width keys: one read, one write and one removal, of the column's own key, and a
+    // column is only ever the left or the right one.
+    for (binding, key) in [
+        ("LEFT_KEY", "ae-web-left-width"),
+        ("RIGHT_KEY", "ae-web-right-width"),
+    ] {
+        let declaration = format!(r#"const{binding}="{key}";"#);
+        assert_eq!(app.matches(&declaration).count(), 1, "{key} binding");
+        assert_eq!(app.matches(binding).count(), 2, "{key}: declared and given");
+    }
+    for call in [
+        "localStorage.getItem(column.key)",
+        "localStorage.setItem(column.key,",
+        "localStorage.removeItem(column.key)",
+    ] {
+        assert_eq!(app.matches(call).count(), 1, "{call}");
+    }
     assert_eq!(app.matches("sessionStorage").count(), 3);
-    assert_eq!(app.matches("localStorage").count(), 3);
-    assert_eq!(app.matches(".getItem(").count(), 2, "storage reads");
-    assert_eq!(app.matches(".setItem(").count(), 2, "storage writes");
-    assert_eq!(app.matches(".removeItem(").count(), 2, "storage removal");
+    assert_eq!(app.matches("localStorage").count(), 6);
+    assert_eq!(app.matches(".getItem(").count(), 3, "storage reads");
+    assert_eq!(app.matches(".setItem(").count(), 3, "storage writes");
+    assert_eq!(app.matches(".removeItem(").count(), 3, "storage removal");
 }
 
 #[test]

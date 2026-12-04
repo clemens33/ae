@@ -8,17 +8,22 @@
 //! `Sessions ?`, never an old number.
 //!
 //! The arms replace only `state.fleet`, as p3 does, so each case pins one input.
-//! The geometry pin is at 1588 px (the owner's desktop): the fleet span and the
-//! version share one row, and the footer is no taller than with the old
-//! `Agents 28 · Working 9` text measured in the same page, so the pin holds in
-//! any font. The partial form, and three-digit counts, may move the version to
-//! a second row; the fleet span still stays one line and nothing is cut.
+//! The geometry pin is at 1588 px (the owner's desktop) with a 360 px left
+//! column the browser keeps: the fleet span and the version share one row, and
+//! the footer is no taller than with the old `Agents 28 · Working 9` text
+//! measured in the same page, so the pin holds in any font. The partial form,
+//! and three-digit counts, may move the version to a second row; the fleet span
+//! still stays one line and nothing is cut.
+//!
+//! The last arms put the column back to its 232 px default: the version takes a
+//! row of its own, the fleet span may wrap, but no name leaves its number and
+//! nothing in the footer is cut.
 
 use std::path::Path;
 
 use super::{Cell, Checked, Failed, PAGE_WAIT, Tab, Value, ok, smoke_rig, start_listener};
 
-/// The owner's desktop: the narrow left column is 360 px there.
+/// The owner's desktop.
 const OWNER: Cell = Cell {
     width: 1588,
     height: 671,
@@ -27,6 +32,7 @@ const OWNER: Cell = Cell {
 
 const FIXTURE: &str = r"
 (() => {
+  try { localStorage.setItem('ae-web-left-width', '360'); } catch (_) {}
   const real = window.fetch.bind(window);
   const probe = window.__pfFleet = {arm: 'known', seen: null};
   window.fetch = async (url, init) => {
@@ -125,6 +131,63 @@ const seen = {shown, old, restored: node.data === shown.text};
 return {ok: shown.height > 0 && shown.row && old.row && seen.restored &&
   Math.abs(shown.height - old.height) <= 1, seen};
 ";
+
+/// `want` is `{arm, text}` at the default left column: the fleet span's text,
+/// each name on one line with its number, the version below it, and nothing in
+/// the footer cut.
+const DEFAULT_WIDTH: &str = r"
+const {arm, text} = JSON.parse(want);
+const footer = document.querySelector('[data-role=standing]');
+const line = footer?.querySelector('[data-role=fleet]');
+const version = footer?.querySelector('[data-role=version]');
+const column = document.querySelector('main > .left')?.getBoundingClientRect().width;
+const node = line?.firstChild;
+const pairs = [...(node?.data || '').matchAll(/(Sessions|Agents|Working) [^ ]+/g)];
+const lines = pairs.map(pair => {
+  const range = document.createRange();
+  range.setStart(node, pair.index);
+  range.setEnd(node, pair.index + pair[0].length);
+  return range.getClientRects().length;
+});
+const panel = footer?.getBoundingClientRect();
+const boxes = [line, version].map(one => one?.getBoundingClientRect());
+const cut = [footer, line, version].map(one => !one || one.scrollWidth > one.clientWidth + 1);
+const seen = {seen: window.__pfFleet?.seen, text: line?.textContent.replace(/\s+/g, ' ').trim(),
+  column, lines, cut, below: !!boxes[0] && !!boxes[1] && boxes[1].top >= boxes[0].bottom - 1,
+  inside: !!panel && panel.bottom <= innerHeight + 1 && boxes.every(box => !!box && box.width > 0 &&
+    box.left >= panel.left - 1 && box.right <= panel.right + 1 && box.top >= panel.top - 1 &&
+    box.bottom <= panel.bottom + 1)};
+return {ok: seen.seen === arm && seen.text === text && Math.abs(column - 232) <= 1 &&
+  lines.length === 3 && lines.every(count => count === 1) && cut.every(one => !one) &&
+  seen.below && seen.inside, seen};
+";
+
+/// A double click on the left handle: the default width, and nothing kept.
+fn default_width(tab: &mut Tab) -> Checked {
+    const CHECK: &str = "pf-default-width";
+    tab.until(
+        CHECK,
+        r"
+const handle = document.querySelector('[data-role=resize-left]');
+handle?.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
+const saw = {handle: !!handle, kept: localStorage.getItem('ae-web-left-width')};
+return {ok: saw.handle && saw.kept === null, saw};
+",
+        "",
+        PAGE_WAIT,
+    )?;
+    for (name, text) in [
+        ("known", "Sessions 5 · Agents 28 · Working 9"),
+        ("partial", "Sessions 5+? · Agents 28+? · Working 9+?"),
+        ("three", "Sessions 12 · Agents 128 · Working 19"),
+    ] {
+        arm(tab, name)?;
+        let want = Value::obj([("arm", Value::str(name)), ("text", Value::str(text))]).render();
+        tab.until(CHECK, DEFAULT_WIDTH, &want, PAGE_WAIT)?;
+    }
+    ok(CHECK, OWNER);
+    Ok(())
+}
 
 fn arm(tab: &mut Tab, name: &str) -> Checked {
     let script = format!(
@@ -297,6 +360,8 @@ pub(super) fn check_pf(tab: &mut Tab, out: Option<&Path>) -> Checked {
             ok(check, OWNER);
         }
         still(tab, out, "pf-failed")?;
+        default_width(tab)?;
+        still(tab, out, "pf-default-width")?;
         tab.flush();
         if !tab.problems.is_empty() {
             return Err(Failed::new("pf-console", tab.problems.join("; ")));
