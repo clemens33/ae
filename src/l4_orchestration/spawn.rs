@@ -351,8 +351,8 @@ fn cover_warning(
 ///
 /// # Errors
 ///
-/// Only a failure to write `out`: `err` is best effort. Every refusal is an
-/// exit code.
+/// None for a refused write: `out` and `err` are best effort. Every refusal is
+/// an exit code.
 pub fn run_spawn(
     dir: &Path,
     tail: &[String],
@@ -1028,8 +1028,10 @@ fn run_spawn_routed(
         }
         return Ok(EXIT_FAILED);
     }
-    writeln!(out, "Spawned {} in pane {pane}", parsed.name)?;
     record_spawn(dir, now, caller, staged.birth_of(), &parsed.prompt);
+    // Best effort: the seat is live and recorded, so a stdout that refuses the
+    // line changes no status.
+    let _ = writeln!(out, "Spawned {} in pane {pane}", parsed.name);
     Ok(0)
 }
 
@@ -3095,7 +3097,7 @@ fn retire_options<'a>(
 ///
 /// # Errors
 ///
-/// Only a failure to write `out` or `err`.
+/// Only a failure to write `err`: the `out` line is best effort.
 pub fn run_retire(
     dir: &Path,
     tail: &[String],
@@ -3150,7 +3152,9 @@ pub fn run_retire(
     // No layout rebalance: the worker lived in its own window, so killing the
     // pane closed that window and the main window's layout was never touched.
     facts.regenerate_manifest(dir);
-    writeln!(out, "Retired {agent} (pane {resolved})")?;
+    // Best effort: the seat is gone, so a stdout that refuses the line must not
+    // skip the closure copies below or change the status.
+    let _ = writeln!(out, "Retired {agent} (pane {resolved})");
     let copies = match local {
         Ok(copies) => copies,
         Err(why) => {
@@ -4439,6 +4443,98 @@ mod tests {
         }
     }
 
+    // The seat is live and the launch dispatched before the success line: a
+    // stdout that refuses it still leaves the spawn recorded, and exits 0.
+    #[test]
+    fn tmux_a_refused_success_line_still_records_the_spawn() {
+        let rig = TmuxRig::new("noyes", "ae-tmux-noyes", "grok");
+        let tail = ["scout", "--using", "fake", "go"]
+            .map(str::to_owned)
+            .to_vec();
+        let mut out = Refusing::default();
+        let mut err = Vec::new();
+        let rc = super::run_spawn_inner(
+            &rig.dir,
+            &tail,
+            "",
+            Timestamp::now(),
+            &mut out,
+            &mut err,
+            None,
+            None,
+            &rig.scratch,
+        );
+        let said = String::from_utf8_lossy(&out.0).into_owned();
+        assert!(said.starts_with("Spawned "), "the line was tried: {said:?}");
+        assert_eq!(rc.map_err(|why| why.kind()), Ok(0), "{}", rig.meta());
+        let events = std::fs::read_to_string(rig.dir.join("events.jsonl")).unwrap_or_default();
+        assert!(journals(&events, super::SPAWN_ACTION), "{events}");
+    }
+
+    // The seat is gone before retire's success line: a stdout that refuses it
+    // still lets the closure reach the asker's ledger, and exits 0.
+    #[test]
+    fn tmux_a_refused_success_line_still_copies_the_retirement_closure() {
+        use crate::tracked::{EventFields, event_line};
+
+        let rig = TmuxRig::new("noyesretire", "ae-tmux-noyesretire", "grok");
+        let tail = ["scout", "--using", "fake", "go"]
+            .map(str::to_owned)
+            .to_vec();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let rc = super::run_spawn_inner(
+            &rig.dir,
+            &tail,
+            "",
+            Timestamp::now(),
+            &mut out,
+            &mut err,
+            None,
+            None,
+            &rig.scratch,
+        )
+        .expect("spawn runs");
+        assert_eq!(rc, 0, "{}", String::from_utf8_lossy(&err));
+        let peer = rig.scratch.join("peer");
+        std::fs::create_dir(&peer).expect("the asker's session dir");
+        std::fs::write(peer.join("meta"), "session=peer\nschema=2\n").expect("its meta");
+        let opening = event_line(&EventFields::new(
+            Timestamp::from_epoch(1),
+            "asker",
+            "ask",
+            "scout",
+            "ask-peer",
+            "main",
+            "peer",
+            "spawned.0",
+            &rig.session,
+            "question",
+            "",
+        ));
+        for dir in [&rig.dir, &peer] {
+            crate::store::open(dir)
+                .append_event(&opening)
+                .expect("the opening");
+        }
+        let tail = ["scout", super::DROP_OWED_FLAG, "gone"]
+            .map(str::to_owned)
+            .to_vec();
+        let mut out = Refusing::default();
+        let mut err = Vec::new();
+        let rc = super::run_retire(&rig.dir, &tail, "", Timestamp::now(), &mut out, &mut err);
+        let said = String::from_utf8_lossy(&out.0).into_owned();
+        assert!(said.starts_with("Retired "), "the line was tried: {said:?}");
+        assert_eq!(
+            rc.map_err(|why| why.kind()),
+            Ok(0),
+            "{}",
+            String::from_utf8_lossy(&err)
+        );
+        assert!(!rig.meta().contains("spawned.0="), "{}", rig.meta());
+        let copied = std::fs::read_to_string(peer.join("events.jsonl")).unwrap_or_default();
+        assert!(journals(&copied, super::RETIRE_REQUEST), "{copied}");
+    }
+
     // The flag drives the same explicit-target path the seam does: the seat
     // records `work_dir.<slot>`, the pane starts there, and a directory that
     // is not there refuses before any seat or pane exists.
@@ -5381,7 +5477,7 @@ mod tests {
         }
     }
 
-    /// A stderr that refuses every write and keeps what it was asked to say.
+    /// A stream that refuses every write and keeps what it was asked to say.
     #[derive(Default)]
     struct Refusing(Vec<u8>);
 
