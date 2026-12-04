@@ -61,6 +61,8 @@ use crate::state;
 use crate::store::SourceRead;
 use crate::time::Timestamp;
 
+pub use crate::time::age;
+
 /// What `ae brief` prints when its argv does not parse.
 pub const USAGE: &str = "Usage: ae brief [session] [--all] [--since <duration>] [--full] [--seat <agent>]\n\n  \
                          session          the session to card; default is the caller's own,\n                   \
@@ -693,26 +695,6 @@ fn clip(text: Option<&str>, fallback: &str, max: usize) -> String {
     let mut clipped: String = text.chars().take(max.saturating_sub(1)).collect();
     clipped.push('…');
     clipped
-}
-
-/// A compact age: `12s`, `4m`, `3h`, `2d`, `>7d`, or `-`.
-#[must_use]
-pub fn age(secs: Option<i64>) -> String {
-    let Some(secs) = secs else {
-        return "-".to_owned();
-    };
-    let secs = secs.max(0);
-    if secs < 60 {
-        format!("{secs}s")
-    } else if secs < 3_600 {
-        format!("{}m", secs / 60)
-    } else if secs < 86_400 {
-        format!("{}h", secs / 3_600)
-    } else if secs < 604_800 {
-        format!("{}d", secs / 86_400)
-    } else {
-        ">7d".to_owned()
-    }
 }
 
 // ── collection: the one place a session directory is read ───────────────────
@@ -1530,7 +1512,7 @@ fn push_full_card(out: &mut String, full: &FullCard) {
 #[cfg(test)]
 mod tests {
     use super::{
-        AgentLine, Args, Card, Need, Target, TopicLine, age, card_for, clip, duration_secs, needs,
+        AgentLine, Args, Card, Need, Target, TopicLine, card_for, clip, duration_secs, needs,
         ordered, parse, render, short_path, topic_lines,
     };
     use crate::attention::Reason;
@@ -2061,18 +2043,6 @@ mod tests {
         assert_eq!(clip(Some("αα"), "", 8), "αα");
         assert_eq!(clip(None, "none", 8), "none");
         assert_eq!(clip(Some(""), "none", 8), "none");
-    }
-
-    #[test]
-    fn an_age_reads_in_the_largest_unit_that_fits() {
-        assert_eq!(age(None), "-");
-        assert_eq!(age(Some(-5)), "0s", "a clock skew is not a negative age");
-        assert_eq!(age(Some(59)), "59s");
-        assert_eq!(age(Some(60)), "1m");
-        assert_eq!(age(Some(3_599)), "59m");
-        assert_eq!(age(Some(3_600)), "1h");
-        assert_eq!(age(Some(86_400)), "1d");
-        assert_eq!(age(Some(604_800)), ">7d");
     }
 
     #[test]

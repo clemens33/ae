@@ -185,6 +185,26 @@ impl fmt::Display for Timestamp {
     }
 }
 
+/// A compact age: `12s`, `4m`, `3h`, `2d`, `>7d`, or `-`.
+#[must_use]
+pub fn age(secs: Option<i64>) -> String {
+    let Some(secs) = secs else {
+        return "-".to_owned();
+    };
+    let secs = secs.max(0);
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3_600 {
+        format!("{}m", secs / 60)
+    } else if secs < 86_400 {
+        format!("{}h", secs / 3_600)
+    } else if secs < 604_800 {
+        format!("{}d", secs / 86_400)
+    } else {
+        ">7d".to_owned()
+    }
+}
+
 /// Parse a run of ASCII digits.
 fn number(text: &str) -> Option<i64> {
     if text.bytes().all(|b| b.is_ascii_digit()) {
@@ -221,7 +241,19 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Timestamp, civil_from_days, days_from_civil};
+    use super::{Timestamp, age, civil_from_days, days_from_civil};
+
+    #[test]
+    fn an_age_reads_in_the_largest_unit_that_fits() {
+        assert_eq!(age(None), "-");
+        assert_eq!(age(Some(-5)), "0s", "a clock skew is not a negative age");
+        assert_eq!(age(Some(59)), "59s");
+        assert_eq!(age(Some(60)), "1m");
+        assert_eq!(age(Some(3_599)), "59m");
+        assert_eq!(age(Some(3_600)), "1h");
+        assert_eq!(age(Some(86_400)), "1d");
+        assert_eq!(age(Some(604_800)), ">7d");
+    }
 
     #[test]
     fn the_sc_509_example_round_trips() {

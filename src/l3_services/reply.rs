@@ -804,6 +804,7 @@ mod tests {
             to_session_id: Key::Absent,
             recorded: None,
             summary: Vec::new(),
+            status_since: Vec::new(),
             accepted: None,
             withdrawal: None,
             relay: crate::requests::RelayFacts::default(),

@@ -225,6 +225,10 @@ pub struct Request {
     /// The DISPLAY summary: the request's own text while pending, the closing
     /// event's text once closed.
     pub summary: Vec<u8>,
+    /// The `ts` the AGE cell counts from: the opening's while pending; once
+    /// closed, that of the FIRST record that gave the row its status, so a
+    /// follow-up reply or a second withdrawal does not restart the age.
+    pub status_since: Vec<u8>,
     /// The target's acceptance, set only on a [`Status::Pending`] row: the
     /// FIRST valid `accept` after the newest opening. The row stays pending,
     /// because the reply is still owed.
@@ -411,16 +415,28 @@ impl Request {
         }
     }
 
-    /// The table line for this row, `\n` included. The identity cells render
-    /// through the ONE display mapping; the row keeps the stored bytes.
-    fn write_line(&self, out: &mut Vec<u8>) {
+    /// The AGE cell at `now`: the time since [`Self::status_since`] through
+    /// the ONE age spelling, `-` where that is no timestamp.
+    fn age_cell(&self, now: Timestamp) -> String {
+        let since = std::str::from_utf8(&self.status_since)
+            .ok()
+            .and_then(Timestamp::parse);
+        crate::time::age(since.map(|since| since.seconds_until(now)))
+    }
+
+    /// The table line for this row at `now`, `\n` included. The identity cells
+    /// render through the ONE display mapping; the row keeps the stored bytes.
+    fn write_line(&self, out: &mut Vec<u8>, now: Timestamp) {
         write_row(
             out,
-            self.status_cell().as_bytes(),
-            &self.kind,
-            &self.id,
-            &self.sender_cell(),
-            displayed(&self.to),
+            [
+                self.status_cell().as_bytes(),
+                &self.kind,
+                &self.id,
+                self.age_cell(now).as_bytes(),
+                &self.sender_cell(),
+                displayed(&self.to),
+            ],
             &clip_summary(&self.summary),
         );
     }
@@ -454,18 +470,11 @@ fn displayed(stored: &[u8]) -> &[u8] {
     }
 }
 
-/// `printf "%-8s %-8s %-28s %-20s %-20s %s\n"` — the one format, used for the
-/// header and every row, so the two can never drift apart.
-fn write_row(
-    out: &mut Vec<u8>,
-    status: &[u8],
-    kind: &[u8],
-    id: &[u8],
-    from: &[u8],
-    to: &[u8],
-    summary: &[u8],
-) {
-    for (field, width) in [(status, 8), (kind, 8), (id, 28), (from, 20), (to, 20)] {
+/// `printf "%-8s %-8s %-28s %-4s %-20s %-20s %s\n"` — the one format, used for
+/// the header and every row, so the two can never drift apart. `cells` are
+/// STATUS, TYPE, ID, AGE, FROM and TO.
+fn write_row(out: &mut Vec<u8>, cells: [&[u8]; 6], summary: &[u8]) {
+    for (field, width) in cells.into_iter().zip([8, 8, 28, 4, 20, 20]) {
         pad_left_aligned(out, field, width);
         out.push(b' ');
     }
@@ -505,7 +514,9 @@ pub const EXIT_NO_IDENTITY: u8 = 1;
 pub fn header() -> Vec<u8> {
     let mut out = Vec::new();
     write_row(
-        &mut out, b"STATUS", b"TYPE", b"ID", b"FROM", b"TO", b"SUMMARY",
+        &mut out,
+        [b"STATUS", b"TYPE", b"ID", b"AGE", b"FROM", b"TO"],
+        b"SUMMARY",
     );
     out
 }
@@ -543,14 +554,15 @@ pub struct Output {
     pub code: u8,
 }
 
-/// Render the surface over `dir`, bounded by `limit` (`None` = default, `Some(0)` = all).
+/// Render the surface over `dir` with ages as of `now`, bounded by `limit`
+/// (`None` = default, `Some(0)` = all).
 #[must_use]
 pub fn render(
     dir: &Path,
     mode: Mode,
     viewer: &Viewer,
     limit: Option<usize>,
-    _now: Timestamp,
+    now: Timestamp,
 ) -> Output {
     if mode.needs_identity() && !viewer.is_known() {
         return Output {
@@ -571,7 +583,7 @@ pub fn render(
     };
     let key = SessionKey::new(session, &own_id);
     Output {
-        stdout: table_in(Some(dir), &container, key, mode, &viewer, limit),
+        stdout: table_in(Some(dir), &container, key, mode, &viewer, limit, now),
         stderr: Vec::new(),
         code: 0,
     }
@@ -580,7 +592,7 @@ pub fn render(
 /// The session-less compatibility table: pre-retire statuses and no bound,
 /// having no session to name in a footer; session surfaces use [`render`].
 #[must_use]
-pub fn table(container: &[u8], mode: Mode, viewer: &Viewer, _now: Timestamp) -> Vec<u8> {
+pub fn table(container: &[u8], mode: Mode, viewer: &Viewer, now: Timestamp) -> Vec<u8> {
     table_in(
         None,
         container,
@@ -588,6 +600,7 @@ pub fn table(container: &[u8], mode: Mode, viewer: &Viewer, _now: Timestamp) -> 
         mode,
         viewer,
         Some(0),
+        now,
     )
 }
 
@@ -600,6 +613,7 @@ fn table_in(
     mode: Mode,
     viewer: &Viewer,
     limit: Option<usize>,
+    now: Timestamp,
 ) -> Vec<u8> {
     let shown: Vec<Request> = states_in(container, session)
         .into_iter()
@@ -618,7 +632,7 @@ fn table_in(
             skipped += 1;
             continue;
         }
-        request.write_line(&mut out);
+        request.write_line(&mut out, now);
     }
     if let Some(dir) = dir.filter(|_| hidden > 0) {
         out.extend_from_slice(&footer(dir, hidden, mode));
@@ -655,6 +669,52 @@ fn first_acceptance(
         note: closing.summary.clone(),
         line: closing.line.clone()?,
     })
+}
+
+/// Of one id's `candidates`, newest first, the ones that close the opening at
+/// scan ordinal `opened_at`: the NEWEST, whose words the row prints, and the
+/// FIRST appended, which gave the row its status.
+fn newest_and_first(
+    candidates: &[(usize, Closing)],
+    opened_at: usize,
+    closes: impl Fn(&Closing) -> bool,
+) -> Option<(&Closing, &Closing)> {
+    // A terminal event terminates only the newest opening that PRECEDES it,
+    // and validity is decided here, not during the scan: an invalid newer
+    // record cannot bury a valid older one.
+    let mut valid = candidates
+        .iter()
+        .filter(|(at, candidate)| *at < opened_at && closes(candidate))
+        .map(|(_, closing)| closing);
+    let newest = valid.next()?;
+    Some((newest, valid.next_back().unwrap_or(newest)))
+}
+
+/// What an opening's row reads, from the withdrawal and the reply that close
+/// it ([`newest_and_first`]) and the ledger's own ending: its status, the words
+/// it prints and the `ts` its AGE counts from.
+fn row_state(
+    opening: &Opening,
+    cancel: Option<(&Closing, &Closing)>,
+    reply: Option<(&Closing, &Closing)>,
+    end: Option<&Event>,
+) -> (Status, Vec<u8>, Vec<u8>) {
+    // A valid withdrawal wins over any reply, however late: a straggler
+    // answer must not reopen a request nobody is waiting on.
+    match (cancel, reply, end) {
+        (Some((newest, first)), ..) => {
+            (Status::Cancelled, newest.summary.clone(), first.at.clone())
+        }
+        (None, Some((newest, first)), _) => {
+            (Status::Replied, newest.summary.clone(), first.at.clone())
+        }
+        (None, None, Some(end)) if opening.ledger_valid => (
+            Status::Retired,
+            retired_summary(opening, end),
+            end.ts.to_string().into_bytes(),
+        ),
+        (None, None, _) => (Status::Pending, opening.summary.clone(), opening.at.clone()),
+    }
 }
 
 /// A closing record belongs only to the opening it actually closed.
@@ -745,38 +805,19 @@ pub(crate) fn states_in(container: &[u8], session: SessionKey<'_>) -> Vec<Reques
         .filter_map(|reference| {
             let (opened_at, opening) = opened.remove(&reference)?;
             let no_candidates = Vec::new();
-            // A terminal event terminates only the newest opening that PRECEDES
-            // it.
-            let after = |(at, _): &&(usize, Closing)| *at < opened_at;
             let cancelled = cancels.get(&reference).unwrap_or(&no_candidates);
             let answered = replies.get(&reference).unwrap_or(&no_candidates);
-            // Candidates were appended newest-first, so the FIRST that passes
-            // both tests is the newest that counts — and an invalid newer one
-            // cannot bury a valid older one, because validity is decided here
-            // and not during the scan.
-            let cancel = cancelled
-                .iter()
-                .filter(after)
-                .find(|(_, candidate)| opening.withdrawn_by(candidate));
-            let reply = answered
-                .iter()
-                .filter(after)
-                .find(|(_, candidate)| opening.answered_by(candidate));
-            // A valid withdrawal wins over any reply, however late: a straggler
-            // answer must not reopen a request nobody is waiting on.
-            let (status, summary) = match (cancel, reply) {
-                (Some((_, closing)), _) => (Status::Cancelled, closing.summary.clone()),
-                (None, Some((_, closing))) => (Status::Replied, closing.summary.clone()),
-                (None, None) => match ended.get(reference.as_slice()) {
-                    Some(end) if opening.ledger_valid => {
-                        (Status::Retired, retired_summary(&opening, end))
-                    }
-                    _ => (Status::Pending, opening.summary.clone()),
-                },
-            };
+            let cancel = newest_and_first(cancelled, opened_at, |candidate| {
+                opening.withdrawn_by(candidate)
+            });
+            let reply = newest_and_first(answered, opened_at, |candidate| {
+                opening.answered_by(candidate)
+            });
+            let end = ended.get(reference.as_slice()).copied();
+            let (status, summary, status_since) = row_state(&opening, cancel, reply, end);
             let withdrawal = cancel
                 .filter(|_| status == Status::Cancelled)
-                .and_then(|(_, closing)| closing.line.clone());
+                .and_then(|(newest, _)| newest.line.clone());
             let accepted = accepts
                 .get(&reference)
                 .filter(|_| status == Status::Pending)
@@ -798,6 +839,7 @@ pub(crate) fn states_in(container: &[u8], session: SessionKey<'_>) -> Vec<Reques
                 to_session_id: opening.to_session_id,
                 recorded: opening.recorded,
                 summary,
+                status_since,
                 accepted,
                 withdrawal,
                 ledger_valid: opening.ledger_valid,
