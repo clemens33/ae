@@ -1,0 +1,40 @@
+ 
+  >_ OpenAI Codex (v0.174.0)
+     /private/tmp/probe-0000/s/000000000000/scratchpad/p/proj
+  permissions: YOLO mode
+ 
+                                                                                
+› S:hang initial context turn                                                   
+                                                                                
+ 
+ 
+ 
+                                        
+                                                 
+                                                    
+                                                     
+                                                      
+                                                      
+                                                       
+                                                        
+                                                        
+                                                         
+                                                        
+                                                        
+                                                       
+                                                    
+                                                  
+                                                 
+                                               
+ 
+◦ Working (0s • esc to interrupt)
+ 
+• Messages to be submitted after next tool call (press esc to interrupt and send
+  immediately)
+  ↳ delivery during startup                                   
+ 
+                                                                                
+› Ask Codex to do anything                                                      
+                                                                                
+  GPT-6.2-Sol high · /private/tmp/probe-0000/s/000000000000/scratchpad/p/proj   
+  ← for agents · ? for shortcuts

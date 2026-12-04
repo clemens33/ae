@@ -1,0 +1,40 @@
+ 
+  >_ OpenAI Codex (v0.173.0)
+     /private/tmp/probe-0000/s/000000000000/scratchpad/p/proj
+  permissions: YOLO mode
+ 
+ 
+› S:done first turn
+ 
+ 
+• Answer paragraph 1: the stub streams one committed line.
+ 
+  Answer paragraph 2: the stub streams one committed line.
+                                                  
+  Answer paragraph 3: the stub streams one committed line.
+                                                     
+  Answer paragraph 4: the stub streams one committed line.
+                                                      
+  Worked for <1s • 15:37                                                        
+                                                        
+                                                        
+› S:stream now                                           
+                                                        
+                                                        
+• Answer paragraph 1: the stub streams one committed line.
+                                                     
+  Answer paragraph 2: the stub streams one committed line.
+                                                 
+  Answer paragraph 3: the stub streams one committed line.
+ 
+  Answer paragraph 4: the stub streams one committed line.
+ 
+ 
+                                 
+ 
+ 
+› Ask Codex to do anything
+                          
+  GPT-6.2-Sol high · /private/tmp/probe-0000/s/000000000000/scratchpad/p/proj ·
+  S:done first turn                                                             
+  ← for agents · ? for shortcuts

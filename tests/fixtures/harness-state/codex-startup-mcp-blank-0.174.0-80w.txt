@@ -1,0 +1,40 @@
+ 
+  >_ OpenAI Codex (v0.174.0)
+     /private/tmp/probe-0000/s/000000000000/scratchpad/p/proj
+  permissions: YOLO mode
+ 
+                                                                                
+› S:hang initial context turn                                                   
+                                                                                
+ 
+ 
+ 
+                                        
+                                                 
+                                                    
+                                                     
+                                                      
+                                                      
+                                                       
+                                                        
+                                                        
+                                                         
+                                                        
+                                                        
+                                                       
+                                                    
+                                                  
+                                                 
+                                               
+ 
+ 
+ 
+ 
+ 
+• Starting MCP servers (1/2): slowboot (0s • esc to interrupt)
+ 
+                                                                                
+› Ask Codex to do anything                                                      
+                                                                                
+  GPT-6.2-Sol high · /private/tmp/probe-0000/s/000000000000/scratchpad/p/proj   
+  ← for agents · ? for shortcuts

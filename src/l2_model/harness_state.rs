@@ -745,14 +745,16 @@ fn read_codex(capture: &str) -> Option<FrameReading> {
             current: None,
         });
     }
-    let frame = codex_frame(capture)?;
-    if !codex_placeholder(&frame.prompt)
-        || !codex_footer(&frame.footer)
-        || frame.above.as_deref().is_some_and(codex_modal)
-    {
-        return None;
-    }
-    frame.turn
+    codex_frame(capture)
+        .filter(|frame| {
+            codex_placeholder(&frame.prompt)
+                && codex_footer(&frame.footer)
+                && !frame.above.as_deref().is_some_and(codex_modal)
+        })
+        .and_then(|frame| frame.turn)
+        // A blank-row frame `codex_frame` cannot cut: its status rows are not
+        // read, only an interrupt hint under its footer proves a turn.
+        .or_else(|| codex_hint_turn(&codex_hinted_cut(capture)?.1))
 }
 
 /// Codex's self-continuing service wait replaces the composer. The vendor's
@@ -947,8 +949,16 @@ fn codex_ruled_frame(capture: &str) -> Option<CodexFrame> {
         .rev()
         .map(|row| braille_blanked(row))
         .find(|row| !row.is_empty());
+    // While the answer streams codex draws no status row over the box, so the
+    // last row under it is asked first.
+    let turn = under
+        .iter()
+        .rev()
+        .find(|row| !row.is_empty())
+        .and_then(|row| codex_hint_turn(row))
+        .or_else(|| codex_ruled_turn(over, above.as_deref()));
     Some(CodexFrame {
-        turn: codex_ruled_turn(over, above.as_deref()),
+        turn,
         prompt: input.join("\n"),
         footer: braille_blanked(footer),
         above,
@@ -1412,16 +1422,45 @@ fn codex_agents_hint(row: &str) -> bool {
     })
 }
 
+/// Whether `row` is the hint codex 0.174.0 draws instead of `? for shortcuts`
+/// while its answer streams with no status row over the composer: the key, then
+/// `to interrupt`, indented, alone or after the agents label. Only cells set
+/// apart by a blank may follow. codex draws no such row under a composer at rest,
+/// and no release before 0.174.0 draws one under a composer at all.
+fn codex_interrupt_hint(row: &str) -> bool {
+    let Some(row) = row.strip_prefix("  ") else {
+        return false;
+    };
+    let row = row.strip_prefix("← for agents · ").unwrap_or(row);
+    row.split_once(" to interrupt").is_some_and(|(key, rest)| {
+        // A vim composer in insert mode asks for the key twice.
+        let key = key.strip_suffix(" twice").unwrap_or(key);
+        (rest.is_empty() || rest.starts_with(' '))
+            && !key.is_empty()
+            && !key.starts_with(' ')
+            && !key.contains('·')
+            && key.split(' ').count() <= 2
+    })
+}
+
+/// The running turn `row` proves when it is codex's interrupt hint.
+fn codex_hint_turn(row: &str) -> Option<FrameReading> {
+    codex_interrupt_hint(row).then(|| FrameReading {
+        state: HarnessState::Busy,
+        current: Some(row.trim().to_owned()),
+    })
+}
+
 /// How many rows a footer codex wraps itself was measured over.
 const CODEX_FOOTER_ROWS: usize = 3;
 
-/// The identity on a codex 0.172 frame, whose wrapped footer and hint row [`codex_frame`] cannot
-/// cut. IDENTITY ONLY: it proves no state, so such a frame stays [`HarnessState::Unknown`].
+/// The first footer row and the hint row of a blank-row frame codex 0.172 and
+/// later draw, whose wrapped footer and hint [`codex_frame`] cannot cut.
 ///
-/// Every doubt proves nothing: one placeholder in the whole capture, no modal on the nearest ink
-/// above it, one to three footer rows under a blank row, the measured hint as the last ink, no
-/// second row that reads as a footer, and a model and an effort both known.
-fn codex_wrapped_identity(capture: &str) -> Option<HarnessIdentity> {
+/// Every doubt cuts nothing: one placeholder in the whole capture, no modal on
+/// the nearest ink above it, one to three footer rows under a blank row, a
+/// measured hint as the last ink, and no second row that reads as a footer.
+fn codex_hinted_cut(capture: &str) -> Option<(String, String)> {
     let placeholder = |row: &str| codex_placeholder(&normalized_row(row));
     let mut prompts = capture
         .lines()
@@ -1453,14 +1492,20 @@ fn codex_wrapped_identity(capture: &str) -> Option<HarnessIdentity> {
     };
     if gap.is_empty()
         || footer.len() > CODEX_FOOTER_ROWS
-        || !codex_agents_hint(hint)
+        || !(codex_agents_hint(hint) || codex_interrupt_hint(hint))
         || !footer.iter().all(indented)
         || !codex_footer(head)
         || above.iter().chain(rest).any(|row| codex_footer(row))
     {
         return None;
     }
-    let identity = parse_codex_identity(head);
+    Some((head.clone(), hint.clone()))
+}
+
+/// The identity on the frame [`codex_hinted_cut`] cuts, a model and an effort
+/// both known.
+fn codex_wrapped_identity(capture: &str) -> Option<HarnessIdentity> {
+    let identity = parse_codex_identity(&codex_hinted_cut(capture)?.0);
     (identity.model.is_some() && identity.effort.is_some()).then_some(identity)
 }
 
@@ -4154,6 +4199,211 @@ mod tests {
             assert_eq!(state(&capture), None);
             assert!(!has_human_draft(&capture, ToolKind::Codex));
             identities(&capture, &HarnessIdentity::default(), "a modal");
+        }
+    }
+
+    /// Frames the real codex 0.174.0 and 0.173.0 drew against a stub model on a
+    /// private tmux server, as plain text: the state each one proves is held to
+    /// what codex was doing when it was captured.
+    /// Provenance: tests/fixtures/harness-state/README.md.
+    mod streaming {
+        use super::super::{
+            HarnessIdentity, HarnessState, classify, current_identity, has_human_draft,
+            observed_identity, read_frame,
+        };
+        use crate::tool::ToolKind;
+
+        macro_rules! frame {
+            ($name:literal) => {
+                include_str!(concat!(
+                    "../../tests/fixtures/harness-state/",
+                    $name,
+                    ".txt"
+                ))
+            };
+        }
+
+        const BLANK_80: &str = frame!("codex-stream-blank-0.174.0-80w");
+        const BLANK_28: &str = frame!("codex-stream-blank-0.174.0-28w");
+        const RULED_80: &str = frame!("codex-stream-ruled-0.174.0-80w");
+        const RULED_28: &str = frame!("codex-stream-ruled-0.174.0-28w");
+        const IDLE_BLANK: &str = frame!("codex-idle-blank-0.174.0-80w");
+
+        fn sol_high() -> HarnessIdentity {
+            HarnessIdentity {
+                model: Some("gpt-6.2-sol".to_owned()),
+                effort: Some("high".to_owned()),
+            }
+        }
+
+        fn identities(capture: &str, want: &HarnessIdentity, why: &str) {
+            for got in [
+                current_identity(capture, ToolKind::Codex),
+                observed_identity(capture, ToolKind::Codex),
+            ] {
+                assert_eq!(&got, want, "{why}\n{capture}");
+            }
+        }
+
+        fn state(capture: &str) -> Option<HarnessState> {
+            read_frame(capture, ToolKind::Codex).map(|frame| frame.state)
+        }
+
+        fn busy_by_the_hint(capture: &str, hint: &str, why: &str) {
+            let frame = read_frame(capture, ToolKind::Codex);
+            assert_eq!(
+                frame.as_ref().map(|frame| frame.state),
+                Some(HarnessState::Busy),
+                "{why}"
+            );
+            assert_eq!(
+                frame.and_then(|frame| frame.current).as_deref(),
+                Some(hint),
+                "{why}: the row the verdict is judged by"
+            );
+            assert!(!has_human_draft(capture, ToolKind::Codex), "{why}");
+            identities(capture, &sol_high(), why);
+        }
+
+        #[test]
+        fn a_streaming_answer_on_the_blank_row_layout_is_busy_by_its_interrupt_hint() {
+            busy_by_the_hint(BLANK_80, "← for agents · esc to interrupt", "80 wide");
+            busy_by_the_hint(BLANK_28, "esc to interrupt", "28 wide, no agents label");
+        }
+
+        #[test]
+        fn a_streaming_answer_under_the_ruled_box_is_busy_not_idle() {
+            busy_by_the_hint(RULED_80, "← for agents · esc to interrupt", "80 wide");
+            busy_by_the_hint(RULED_28, "esc to interrupt", "28 wide, no agents label");
+        }
+
+        #[test]
+        fn a_blank_row_frame_with_no_interrupt_hint_proves_no_state() {
+            for (name, capture) in [
+                ("0.174.0 working", frame!("codex-working-blank-0.174.0-80w")),
+                (
+                    "0.174.0 reasoning heading",
+                    frame!("codex-reasoning-blank-0.174.0-80w"),
+                ),
+                (
+                    "0.174.0 queued follow-up",
+                    frame!("codex-queued-blank-0.174.0-80w"),
+                ),
+                (
+                    "0.174.0 pending steer during startup",
+                    frame!("codex-steer-pending-blank-0.174.0-80w"),
+                ),
+                (
+                    "0.174.0 MCP startup",
+                    frame!("codex-startup-mcp-blank-0.174.0-80w"),
+                ),
+                ("0.174.0 idle", IDLE_BLANK),
+                (
+                    "0.174.0 idle after an interrupted turn",
+                    frame!("codex-idle-blank-warning-0.174.0-80w"),
+                ),
+                (
+                    "0.173.0 streaming, drawn as its idle frame",
+                    frame!("codex-stream-blank-0.173.0-80w"),
+                ),
+                (
+                    "0.173.0 idle with composer rows left wide",
+                    frame!("codex-idle-blank-padded-0.173.0-100w"),
+                ),
+            ] {
+                assert_eq!(
+                    classify(capture, ToolKind::Codex),
+                    HarnessState::Unknown,
+                    "{name}"
+                );
+                assert!(!has_human_draft(capture, ToolKind::Codex), "{name}");
+                identities(capture, &sol_high(), name);
+            }
+        }
+
+        #[test]
+        fn only_codexs_own_interrupt_hint_row_is_one() {
+            for (row, hint) in [
+                ("  esc to interrupt", true),
+                ("  ← for agents · esc to interrupt", true),
+                ("  ← for agents · esc twice to interrupt", true),
+                ("  ⌃x a to interrupt", true),
+                (
+                    "  f12 to interrupt                    ⚠ 1 warning · f2 to view",
+                    true,
+                ),
+                ("  ← for agents · esc to interrupt · 98% context left", true),
+                ("  ← for agents · ? for shortcuts", false),
+                ("  ← for agents", false),
+                ("  to interrupt", false),
+                ("   to interrupt", false),
+                ("  esc to interrupted", false),
+                ("  esc to interrupt)", false),
+                ("  press the esc to interrupt", false),
+                ("  S:done · esc to interrupt", false),
+                ("  ← for agents esc to interrupt", false),
+                ("esc to interrupt", false),
+                ("    esc to interrupt", false),
+                ("• Working (3s • esc to interrupt)", false),
+            ] {
+                assert_eq!(super::super::codex_interrupt_hint(row), hint, "{row:?}");
+            }
+        }
+
+        #[test]
+        fn an_interrupt_hint_that_is_not_the_foot_of_a_codex_frame_proves_no_turn() {
+            let rule = "─".repeat(80);
+            let footer = "  GPT-6.2-Sol high · ~/work";
+            let prompt = "› Ask Codex to do anything";
+            let hint = "  ← for agents · esc to interrupt";
+            for (why, capture) in [
+                (
+                    "transcript under it",
+                    format!("{}\n• Ran just test\n", BLANK_80.trim_end()),
+                ),
+                ("a second placeholder", format!("{prompt}\n\n{BLANK_80}")),
+                (
+                    "a draft in the composer",
+                    BLANK_80.replace(prompt, "› fix the bug"),
+                ),
+                (
+                    "no blank row under the composer",
+                    format!("{prompt}\n{footer}\n{hint}\n"),
+                ),
+                ("no footer", format!("{prompt}\n\n{hint}\n")),
+                (
+                    "a modal over the composer",
+                    format!(
+                        "Allow command? Press enter to confirm or esc to cancel\n\n{prompt}\n\n{footer}\n{hint}\n"
+                    ),
+                ),
+            ] {
+                assert_eq!(state(&capture), None, "{why}\n{capture}");
+            }
+            for (why, capture) in [
+                (
+                    "quoted over the box",
+                    format!("• Done.\n{hint}\n\n{rule}\n{prompt}\n{rule}\n{footer}\n"),
+                ),
+                (
+                    "a footer row over the idle hint",
+                    format!(
+                        "• Done.\n\n{rule}\n{prompt}\n{rule}\n{footer}\n{hint}\n  ← for agents · ? for shortcuts\n"
+                    ),
+                ),
+                (
+                    "a footer title that reads past the key",
+                    format!(
+                        "• Done.\n\n{rule}\n{prompt}\n{rule}\n{footer}\n  How to interrupt a turn\n  ← for agents · ? for shortcuts\n"
+                    ),
+                ),
+            ] {
+                assert_eq!(
+                    state(&capture),
+                    Some(HarnessState::Idle),
+                    "{why}\n{capture}"
+                );
+            }
         }
     }
 

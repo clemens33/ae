@@ -1,0 +1,40 @@
+ 
+  >_ OpenAI Codex (v0.174.0)
+     /private/tmp/…/p/proj
+  permissions: YOLO mode
+ 
+                            
+› S:stream now              
+                            
+ 
+• Answer paragraph 1: the
+  stub streams one committed
+  line.
+ 
+  Answer paragraph 2: the
+  stub streams one committed
+  line.
+ 
+  Answer paragraph 3: the
+  stub streams one committed
+  line.
+ 
+  Answer paragraph 4: the
+  stub streams one committed
+  line.
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+                            
+ 
+                            
+› Ask Codex to do anything  
+                            
+  GPT-6.2-Sol high · /      
+  private/tmp/probe-0000/   
+  s/000000000000/scratchpad…
+  esc to interrupt
