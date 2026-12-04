@@ -2,8 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.17] - 2026-12-04
+Release proof: hp whole receipt of c60e5353ec44e2c3b5fba0977fd7947a1022f59a
+- Pin the AGE column of the requests table before it exists
+- Show the age of every row in the requests table
+- Pin an unreadable re-opening and the withdrawal line of the request sensor
+
 ## [v2026.12.16] - 2026-12-04
-Release proof: hp whole receipt of d0c4ebfb019aad0a6acfb5d562fa007848530f86
 - Install the frozen web chat Markdown acceptance tests
 - Show a safe Markdown subset in web chat and print it plain elsewhere
 - Collect a topic chat's file links without reading its Markdown
