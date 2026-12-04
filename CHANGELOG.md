@@ -2,8 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.16] - 2026-12-04
+Release proof: hp whole receipt of d0c4ebfb019aad0a6acfb5d562fa007848530f86
+- Install the frozen web chat Markdown acceptance tests
+- Show a safe Markdown subset in web chat and print it plain elsewhere
+- Collect a topic chat's file links without reading its Markdown
+- Pin that a two-item list is written as one JSON value
+
 ## [v2026.12.15] - 2026-12-03
-Release proof: hp merge gate on base 09a26f211ada64c5f15fef6218ada1f6db2ea736, whole receipt age 37484s, not selected: 0 of all
 - Install the frozen task record acceptance tests
 - Start every reseat on the command its admission resolved
 - Record each assigned task and add ae stats tasks
