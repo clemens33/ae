@@ -1021,6 +1021,14 @@ fn stalebusy_cycle_is(seat: &Seat, carry: &mut Carry, at: i64, expected: &str) {
     );
 }
 
+fn stalebusy_settled_seat(tag: &str, tool: &'static str, frame: &str, observed: &str) -> Seat {
+    let seat = Seat::new(tag, tool, frame);
+    // The first publication can install status rows and resize the pane.
+    // Let it finish before taking the initial capture with a fresh carry.
+    stalebusy_cycle_is(&seat, &mut Carry::new(), 0, observed);
+    seat
+}
+
 // Repaint exactly one visible row through the fixture's private terminal.
 // Respawning the pane here would also move the process identity and would not
 // prove that a new capture alone recovers the existing seat.
@@ -1060,7 +1068,7 @@ fn stalebusy_repaint(seat: &Seat, from: &str, to: &str) {
 }
 
 fn stalebusy_counted_row_decays_and_recovers(tag: &str, frame: &str, row: &str, next: &str) {
-    let mut seat = Seat::new(tag, "codex", frame);
+    let mut seat = stalebusy_settled_seat(tag, "codex", frame, "busy");
     seat.knobs.stale_secs = 1;
     let mut carry = Carry::new();
     let original = seat.capture();
@@ -1116,7 +1124,7 @@ fn stalebusy_ruled_row_decays_and_recovers() {
 
 #[test]
 fn stalebusy_advancing_counter_stays_busy() {
-    let seat = Seat::new("sb-advance", "codex", STALEBUSY_SPEC_BLANK);
+    let seat = stalebusy_settled_seat("sb-advance", "codex", STALEBUSY_SPEC_BLANK, "busy");
     let mut carry = Carry::new();
     stalebusy_cycle_is(&seat, &mut carry, 0, "busy");
     stalebusy_repaint(&seat, STALEBUSY_SPEC_WORKING, STALEBUSY_SPEC_ADVANCED);
@@ -1134,7 +1142,7 @@ fn stalebusy_changed_frame_with_frozen_counter_stays_busy() {
     let alpha = "  └ Marked lead working: alpha";
     let bravo = "  └ Marked lead working: bravo";
     let frame = STALEBUSY_SPEC_BLANK.replace("[redacted live transcript]", alpha);
-    let seat = Seat::new("sb-other", "codex", &frame);
+    let seat = stalebusy_settled_seat("sb-other", "codex", &frame, "busy");
     let before = seat.capture();
     let mut carry = Carry::new();
     stalebusy_cycle_is(&seat, &mut carry, 0, "busy");
@@ -1152,7 +1160,7 @@ fn stalebusy_changed_frame_with_frozen_counter_stays_busy() {
 
 #[test]
 fn stalebusy_suspension_does_not_spend_the_awake_bound() {
-    let mut seat = Seat::new("sb-sleep", "codex", STALEBUSY_SPEC_BLANK);
+    let mut seat = stalebusy_settled_seat("sb-sleep", "codex", STALEBUSY_SPEC_BLANK, "busy");
     let slept = 600;
     let sleep_duration = Duration::from_secs(u64::try_from(slept).expect("positive sleep"));
     seat.mono += sleep_duration;
@@ -1183,7 +1191,7 @@ fn stalebusy_only_codex_counted_row_busy_can_decay() {
         ),
         ("sb-claude", "claude", BUSY, "busy"),
     ] {
-        let seat = Seat::new(tag, tool, frame);
+        let seat = stalebusy_settled_seat(tag, tool, frame, observed);
         let mut carry = Carry::new();
         let original = seat.capture();
         for at in [0, STALEBUSY_SPEC_BOUND, 2 * STALEBUSY_SPEC_BOUND] {
