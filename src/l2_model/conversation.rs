@@ -267,7 +267,7 @@ pub fn attributable(events: &[Event], slot: &str, launch_id: &str) -> bool {
 
 /// `main|worker.N|spawned.N`, a lowercase uuid and a pid with no sign, no
 /// leading zero and not 0.
-fn start_key(key: &str) -> bool {
+pub(crate) fn start_key(key: &str) -> bool {
     let Ok([slot, launch, pid]) = <[&str; 3]>::try_from(key.split(':').collect::<Vec<_>>()) else {
         return false;
     };

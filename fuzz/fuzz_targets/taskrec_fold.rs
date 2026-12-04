@@ -1,11 +1,87 @@
 #![no_main]
 
+use ae::birth::{self, Record};
 use ae::events::{Event, SessionKey};
-use ae::taskrec::{Outcome, Source, fold, hold};
+use ae::taskrec::{Outcome, Read, Source, fold, hold};
 use ae::taskstats::{Report, render_json, render_text};
 use libfuzzer_sys::fuzz_target;
 
 const SID: &str = "11111111-1111-4111-8111-111111111111";
+
+/// Whether an `observed` fact states `model` of segment `at`'s launch: of the
+/// opening's session, the task's slot and birth, with a whole start key, inside
+/// the span that segment is in force, which a start of another launch ends.
+fn stated(events: &[Event], read: &Read, at: usize, model: &str) -> bool {
+    let segments = &read.task.segments;
+    let (Some(born), Some(launch)) = (
+        segments.first().and_then(|first| first.launch.as_deref()),
+        segments
+            .get(at)
+            .and_then(|segment| segment.launch.as_deref()),
+    ) else {
+        return false;
+    };
+    let unit = &read.unit;
+    let Some(opening) = events.get(unit.opening) else {
+        return false;
+    };
+    let slot = read.task.slot.as_str();
+    let begin = at
+        .checked_sub(1)
+        .and_then(|before| unit.activations.get(before))
+        .copied()
+        .unwrap_or(unit.opening);
+    let ends = unit.closing.unwrap_or(events.len());
+    let foreign = unit.witnesses.iter().copied().find(|start| {
+        *start > begin
+            && events
+                .get(*start)
+                .and_then(|event| event.reference.as_deref())
+                .and_then(|key| key.split(':').nth(1))
+                != Some(launch)
+    });
+    let end = foreign.map_or(ends, |start| start.min(ends));
+    events
+        .get(begin + 1..end)
+        .unwrap_or_default()
+        .iter()
+        .any(|event| match birth::decode(event) {
+            Some(Ok(Record::Fact(fact))) => {
+                fact.kind == "observed"
+                    && fact.session.as_deref() == opening.target_session_id.value()
+                    && event.target_slot.value() == Some(slot)
+                    && fact.birth == born
+                    && fact.observed_model.as_deref() == Some(model)
+                    && fact.start.is_some_and(|key| whole_key(&key, slot, launch))
+            }
+            _ => false,
+        })
+}
+
+/// `<slot>:<launch>:<pid>` of exactly `slot` and `launch`: a worker slot, a
+/// lowercase uuid and a `u32` pid with no sign and no leading zero.
+fn whole_key(key: &str, slot: &str, launch: &str) -> bool {
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let worker = slot == "main"
+        || ["worker.", "spawned."]
+            .iter()
+            .any(|prefix| slot.strip_prefix(prefix).is_some_and(digits));
+    let uuid = launch.len() == 36
+        && launch.bytes().enumerate().all(|(at, b)| match at {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => matches!(b, b'0'..=b'9' | b'a'..=b'f'),
+        });
+    worker
+        && uuid
+        && matches!(
+            key.split(':').collect::<Vec<_>>().as_slice(),
+            [s, l, pid] if *s == slot
+                && *l == launch
+                && digits(pid)
+                && !pid.starts_with('0')
+                && pid.parse::<u32>().is_ok()
+        )
+}
 
 // One journal folded into task records, as a registered session and as an
 // ended archive, then rendered, and its lines split at a fuzz-chosen point
@@ -14,7 +90,8 @@ const SID: &str = "11111111-1111-4111-8111-111111111111";
 // No input may panic, the fold is a function of its records, an ended source
 // has no open task, a duration is never negative, the report renders, and
 // the trim pass marks only dropped lines no
-// other rule kept, never more than its budget.
+// other rule kept, never more than its budget. A served model stands only on
+// a segment a fact states it for, as [`stated`] spells out.
 fuzz_target!(|data: &[u8]| {
     let (split, kept_bits, budget, body) = match data {
         [split, kept, budget, body @ ..] => (*split, *kept, usize::from(*budget), body),
@@ -49,6 +126,14 @@ fuzz_target!(|data: &[u8]| {
                     .iter()
                     .all(|at| *at > read.unit.opening)
             );
+            for (at, segment) in task.segments.iter().enumerate() {
+                if let Some(served) = &segment.served {
+                    assert!(
+                        stated(&events, read, at, &served.model),
+                        "a served model no fact states for its launch: {served:?}"
+                    );
+                }
+            }
             tasks.push(("fx".to_owned(), task.clone()));
         }
     }

@@ -2252,9 +2252,9 @@ but archive metadata carries no harness ids.
 
 ## `ae stats tasks`
 
-Lists the outcome and duration of every task a spawn assigned, per configured profile. It is the
-first step of task statistics: an outcome per task and the launch flags it was configured with.
-Role, effort class, reviewer verdicts, tokens and cost are not part of it yet.
+Lists the outcome and duration of every task a spawn assigned, by configured profile, role and
+size. Task statistics start here: an outcome per task, the class the spawner gave it and the
+launch flags it was configured with. Reviewer verdicts, tokens and cost are not part of it yet.
 
 ```bash
 ae stats tasks          # one table
@@ -2272,23 +2272,34 @@ The sources are every registered session in this ae home, running or stopped, an
 archive. A session registered again after an archive counts once, from its registered journal.
 The command reads journals through capped reads, writes nothing, and makes no network request.
 
-Each row is the profile of the task's first seat, sorted by name. A last row `(no profile)`
-(JSON `null`) holds the tasks whose first seat has no readable configured profile: the assign
-predates this step, or no linked birth record names a profile. The columns count tasks by
-outcome. MEDIAN is the arithmetic median of the durations (the mean of the two middle values,
-floored to whole seconds) and RANGE their minimum and maximum. A task without a duration, open, censored or clock-skewed, counts in
-its outcome column and not in MEDIAN or RANGE. The rows are a description, not a ranking.
+A task has a role and a size when its spawn named them: `spawn --role`
+(`build`, `review`, `navigate`, `chore`, `research`, `judge`) and `spawn --size` (`S`, `M`, `L`).
+Without a flag that class is `unclassified`; nothing guesses it from the profile or the brief,
+and a `reseat` does not change it.
+
+Each row is one profile of the task's first seat, one role and one size. The columns are
+`PROFILE ROLE SIZE TASKS DONE CANCELLED UNFINISHED OPEN MEDIAN RANGE`. Rows follow the profile
+name; within a profile, roles follow the order above and sizes S, M, L, each with
+`unclassified` last. The rows `(no profile)` (JSON `null`) come last: they hold the tasks whose
+first seat has no readable configured profile, because the assign predates task records or no
+linked birth record names a profile. The columns count tasks by outcome. MEDIAN is the
+arithmetic median of the durations (the mean of the two middle values, floored to whole seconds)
+and RANGE their minimum and maximum. A task without a duration, open, censored or clock-skewed,
+counts in its outcome column and not in MEDIAN or RANGE. The rows are a description, not a
+ranking. JSON carries `role` and `size` on every task and on every row of `profiles`.
 
 A seat moved by `reseat` while its task is open adds a segment, with the moved seat's configured
-profile, model and effort. The model and effort are the CONFIGURED launch flags, never the
-served model. A move starts on the command it admitted, so its segment names what runs. A
+profile, model and effort. The model and effort are the CONFIGURED launch flags. Where an
+observation proves what a segment's launch served, JSON shows it beside them as `served_model`
+and `served_source`; no ae command writes such an observation yet
+([events](../internals/events.md#task-records)). A move starts on the command it admitted, so its segment names what runs. A
 `relaunch` that retries a failed move start reads the config again: a config edited since the
 admission then runs a command the segment does not name. When neither the move's record nor a
 start of its new launch reached the journal, nothing witnesses the move, and the report keeps the
 earlier segment. The coverage line names the gaps the journal shows:
 
 ```text
-coverage: 12 task(s); without configured profile: 2; configured model unknown: 3; configured effort unknown: 5; attribution incomplete: 1; served model observed 0 of 12; clock-skewed: 0
+coverage: 12 task(s); without configured profile: 2; configured model unknown: 3; configured effort unknown: 5; attribution incomplete: 1; served model observed 0 of 12; unclassified: 7; clock-skewed: 0
 ```
 
 - **without configured profile**: no profile of the first seat is proved, for example because
@@ -2298,7 +2309,8 @@ coverage: 12 task(s); without configured profile: 2; configured model unknown: 3
   attribution is incomplete.
 - **attribution incomplete**: a reseat of the task's seat could not be followed. Examples are a
   move whose record is missing or ambiguous, and a start of the seat that no record names.
-- **served model observed 0 of N**: no served model is recorded yet.
+- **served model observed X of N**: the tasks with a served model on at least one segment.
+- **unclassified**: the tasks whose role or size is unclassified. A task counts once.
 - **clock-skewed**: the closure is stamped before the opening.
 
 Two more lines follow: `sources:` names the registered and archived journals read, each

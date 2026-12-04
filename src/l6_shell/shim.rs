@@ -175,7 +175,7 @@ pub const HELPERS: [Helper; 28] = [
     },
     Helper {
         name: "spawn",
-        usage: "Usage: spawn <name> --using <profile[@client]> [--dir <absolute path>] [--] [prompt]\nAdd an agent to this session. --dir starts it in that existing directory, e.g. its own git worktree, instead of the session's.\n",
+        usage: "Usage: spawn <name> --using <profile[@client]> [--dir <absolute path>] [--role <role>] [--size <S|M|L>] [--] [prompt]\nAdd an agent to this session. --dir starts it in that existing directory, e.g. its own git worktree, instead of the session's.\n--role (build, review, navigate, chore, research or judge) and --size class the task for `ae stats tasks`; without them it is unclassified.\n",
         entry: crate::cli::SPAWN,
         prefix: &[],
     },

@@ -1,10 +1,13 @@
 //! `ae stats tasks`: the task records of every registered session and every
-//! ended archive, one descriptive table per configured profile.
+//! ended archive, in one descriptive table by configured profile, role and
+//! size.
 //!
 //! Read-only: journals are read through capped reads and nothing is written.
-//! The model and effort are the CONFIGURED launch flags a seat started with;
-//! no served model is observed yet, and the coverage line says so. No row is
-//! ranked: rows follow the profile name, and nothing advises.
+//! The model and effort are the CONFIGURED launch flags a seat started with. A
+//! served model stands beside them only where an observation of that launch
+//! exists, and the coverage line counts the tasks that have one. No row is
+//! ranked: rows follow the profile name and then the class, and nothing
+//! advises.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -14,7 +17,7 @@ use std::path::{Path, PathBuf};
 use crate::events::{Event, SessionKey};
 use crate::json::Value;
 use crate::store::{self, SourceRead};
-use crate::taskrec::{self, Outcome, Source, Task};
+use crate::taskrec::{self, Outcome, Role, Size, Source, Task};
 
 /// The usage line.
 pub const USAGE: &str = "Usage: ae stats tasks [--json]";
@@ -297,7 +300,16 @@ fn ended(root: &Path, census: &Census, unreadable: &mut Vec<String>) -> Vec<Jour
     journals
 }
 
-/// The aggregate of one configured profile.
+/// What one row aggregates: the first segment's configured profile and the
+/// task's class.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Group {
+    pub profile: Option<String>,
+    pub role: Role,
+    pub size: Size,
+}
+
+/// The aggregate of one group.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Row {
     pub tasks: usize,
@@ -337,13 +349,16 @@ pub struct Coverage {
     pub incomplete: usize,
     pub clock_skewed: usize,
     pub reseated: usize,
+    /// The tasks with a served model on any segment.
+    pub served_observed: usize,
+    /// The tasks whose role or size is unclassified.
+    pub unclassified: usize,
 }
 
-/// The per-profile rows, keyed by the first segment's configured profile, and
-/// the coverage facts.
+/// The rows by [`Group`], and the coverage facts.
 #[must_use]
-pub fn aggregate(tasks: &[(String, Task)]) -> (BTreeMap<Option<String>, Row>, Coverage) {
-    let mut rows: BTreeMap<Option<String>, Row> = BTreeMap::new();
+pub fn aggregate(tasks: &[(String, Task)]) -> (BTreeMap<Group, Row>, Coverage) {
+    let mut rows: BTreeMap<Group, Row> = BTreeMap::new();
     let mut coverage = Coverage::default();
     for (_, task) in tasks {
         let profile = task
@@ -364,7 +379,16 @@ pub fn aggregate(tasks: &[(String, Task)]) -> (BTreeMap<Option<String>, Row>, Co
         coverage.incomplete += usize::from(task.incomplete);
         coverage.clock_skewed += usize::from(task.clock_skewed());
         coverage.reseated += usize::from(task.segments.len() > 1);
-        let row = rows.entry(profile).or_default();
+        coverage.served_observed +=
+            usize::from(task.segments.iter().any(|segment| segment.served.is_some()));
+        coverage.unclassified +=
+            usize::from(task.role == Role::Unclassified || task.size == Size::Unclassified);
+        let group = Group {
+            profile,
+            role: task.role,
+            size: task.size,
+        };
+        let row = rows.entry(group).or_default();
         row.tasks += 1;
         *row.outcomes.entry(task.outcome).or_default() += 1;
         row.durations.extend(task.duration());
@@ -398,22 +422,20 @@ fn cell(text: &str) -> String {
         .collect()
 }
 
-/// The rows in report order: by profile name, the row of no profile last.
-fn ordered(rows: &BTreeMap<Option<String>, Row>) -> Vec<(Option<&String>, &Row)> {
-    let mut ordered: Vec<_> = rows
-        .iter()
-        .filter_map(|(name, row)| Some((Some(name.as_ref()?), row)))
-        .collect();
-    ordered.extend(rows.get(&None).map(|row| (None, row)));
+/// The rows in report order: by profile name, the rows of no profile last, and
+/// within a profile by role and then size, as their words are declared.
+fn ordered(rows: &BTreeMap<Group, Row>) -> Vec<(&Group, &Row)> {
+    let mut ordered: Vec<_> = rows.iter().collect();
+    ordered.sort_by_key(|(group, _)| group.profile.is_none());
     ordered
 }
 
-/// The text report.
-#[must_use]
-pub fn render_text(report: &Report) -> String {
-    let (rows, coverage) = aggregate(&report.tasks);
+/// The padded table of the rows, header first.
+fn table_text(rows: &BTreeMap<Group, Row>) -> String {
     let header = [
         "PROFILE",
+        "ROLE",
+        "SIZE",
         "TASKS",
         "DONE",
         "CANCELLED",
@@ -423,7 +445,7 @@ pub fn render_text(report: &Report) -> String {
         "RANGE",
     ];
     let mut table: Vec<Vec<String>> = vec![header.iter().map(|h| (*h).to_owned()).collect()];
-    for (name, row) in ordered(&rows) {
+    for (group, row) in ordered(rows) {
         let (median, range) = match (row.median(), row.durations.first(), row.durations.last()) {
             (Some(median), Some(low), Some(high)) => {
                 (span(median), format!("{}–{}", span(*low), span(*high)))
@@ -431,7 +453,12 @@ pub fn render_text(report: &Report) -> String {
             _ => ("-".to_owned(), "-".to_owned()),
         };
         table.push(vec![
-            name.map_or_else(|| NO_PROFILE.to_owned(), |name| cell(name)),
+            group
+                .profile
+                .as_deref()
+                .map_or_else(|| NO_PROFILE.to_owned(), cell),
+            group.role.word().to_owned(),
+            group.size.word().to_owned(),
             row.tasks.to_string(),
             row.count(Outcome::Done).to_string(),
             row.count(Outcome::Cancelled).to_string(),
@@ -466,18 +493,28 @@ pub fn render_text(report: &Report) -> String {
         out.push_str(line.trim_end());
         out.push('\n');
     }
+    out
+}
+
+/// The text report.
+#[must_use]
+pub fn render_text(report: &Report) -> String {
+    let (rows, coverage) = aggregate(&report.tasks);
+    let mut out = table_text(&rows);
     let _ = writeln!(out, "reseated while open: {}", coverage.reseated);
     let _ = writeln!(
         out,
         "coverage: {} task(s); without configured profile: {}; configured model unknown: {}; \
-         configured effort unknown: {}; attribution incomplete: {}; served model observed 0 of {}; \
-         clock-skewed: {}",
+         configured effort unknown: {}; attribution incomplete: {}; served model observed {} of {}; \
+         unclassified: {}; clock-skewed: {}",
         coverage.tasks,
         coverage.without_profile,
         coverage.model_unknown,
         coverage.effort_unknown,
         coverage.incomplete,
+        coverage.served_observed,
         coverage.tasks,
+        coverage.unclassified,
         coverage.clock_skewed
     );
     let unreadable = if report.unreadable.is_empty() {
@@ -533,6 +570,12 @@ fn segment_json(segment: &taskrec::Segment) -> Value {
         }
         members.push((state, Value::str(flag.state())));
     }
+    if let Some(served) = &segment.served {
+        members.push(("served_model", Value::str(served.model.as_str())));
+        if let Some(source) = &served.source {
+            members.push(("served_source", Value::str(source.as_str())));
+        }
+    }
     Value::obj(members)
 }
 
@@ -548,6 +591,8 @@ fn task_json(session: &str, task: &Task) -> Value {
             ]),
         ),
         ("spawner", Value::str(task.spawner.as_str())),
+        ("role", Value::str(task.role.word())),
+        ("size", Value::str(task.size.word())),
         ("opened_at", Value::str(task.opened.to_string())),
     ];
     if let Some(at) = task.terminal {
@@ -571,19 +616,20 @@ fn task_json(session: &str, task: &Task) -> Value {
     Value::obj(members)
 }
 
-/// The JSON report: every task, the per-profile rows and the coverage facts.
+/// The JSON report: every task, the rows of `profiles` (one per [`Group`]) and
+/// the coverage facts.
 #[must_use]
 pub fn render_json(report: &Report) -> String {
     let (rows, coverage) = aggregate(&report.tasks);
     let count = |n: usize| Value::Num(i64::try_from(n).unwrap_or(i64::MAX));
     let profiles = ordered(&rows)
         .into_iter()
-        .map(|(name, row)| {
+        .map(|(group, row)| {
+            let profile = group.profile.as_deref();
             let mut members: Vec<(&str, Value)> = vec![
-                (
-                    "profile",
-                    name.map_or(Value::Null, |name| Value::str(name.as_str())),
-                ),
+                ("profile", profile.map_or(Value::Null, Value::str)),
+                ("role", Value::str(group.role.word())),
+                ("size", Value::str(group.size.word())),
                 ("tasks", count(row.tasks)),
                 ("done", count(row.count(Outcome::Done))),
                 ("cancelled", count(row.count(Outcome::Cancelled))),
@@ -623,7 +669,8 @@ pub fn render_json(report: &Report) -> String {
                 ("configured_model_unknown", count(coverage.model_unknown)),
                 ("configured_effort_unknown", count(coverage.effort_unknown)),
                 ("attribution_incomplete", count(coverage.incomplete)),
-                ("served_model_observed", count(0)),
+                ("served_model_observed", count(coverage.served_observed)),
+                ("unclassified", count(coverage.unclassified)),
                 ("clock_skewed", count(coverage.clock_skewed)),
                 ("reseated_while_open", count(coverage.reseated)),
             ]),

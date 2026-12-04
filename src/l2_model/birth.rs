@@ -73,6 +73,8 @@ const FACT_KINDS: [&str; 4] = [
     "start-failed",
     "observed",
 ];
+/// The kind of an observation fact, which [`crate::taskrec`] reads.
+pub(crate) const OBSERVED: &str = FACT_KINDS[3];
 /// The longest cell a member may carry, in bytes.
 const CELL_MAX_BYTES: usize = 256;
 
@@ -202,7 +204,7 @@ impl Raw {
             BIRTH | FACT => &MEMBERS,
             SPAWN => &[ID],
             crate::taskrec::SEAT_LAUNCH => &crate::taskrec::SEAT_MEMBERS,
-            crate::events::ASSIGN => &[crate::taskrec::ASSIGN_LAUNCH],
+            crate::events::ASSIGN => &crate::taskrec::ASSIGN_MEMBERS,
             _ => return None,
         };
         let members: Vec<_> = fields

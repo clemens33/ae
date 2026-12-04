@@ -1,5 +1,6 @@
 //! Task records: one per spawn assignment, joined to the producer seat's
-//! configured launch facts, with the outcome its first closure decides.
+//! configured launch facts, with the class the spawner gave it and the outcome
+//! its first closure decides.
 //!
 //! Pure: parsed journal records in, records out, no IO and no clock. Inclusion
 //! is decided by journal POSITION (append order); a timestamp only dates a
@@ -8,6 +9,14 @@
 //! the current launch of the same session and slot and that a start attempt
 //! (`conversation-*`) of its new launch ACTIVATES inside the task window. The
 //! facts are configured launch flags, never what a vendor served.
+//!
+//! The class is the opening's own [`ASSIGN_ROLE`] and [`ASSIGN_SIZE`]; nothing
+//! guesses it. A served model comes only from an `observed` `worker-fact` of the
+//! task's birth, inside the window, whose start key names the launch of the
+//! segment in force at its position. A segment is in force until a start of
+//! another launch, so after competing moves or a start no record names, later
+//! facts count nowhere. The birth id outlives every reseat, so a fact without a
+//! start key proves no launch and counts for no segment.
 //!
 //! The outcome is the first closure [`crate::requests::ledger::request_closures`]
 //! reports: a reply is `done`, a withdrawal and an explicit `--drop-owed` are
@@ -27,6 +36,106 @@ pub const SEAT_LAUNCH: &str = "seat-launch";
 /// The `assign` member naming the new seat's first launch id: the birth it
 /// joins. Outside `events::KNOWN_KEYS`, so no request reader sees it.
 pub const ASSIGN_LAUNCH: &str = "assign_launch";
+/// The `assign` member naming the task's [`Role`], written only when the spawn
+/// was given one. Outside `events::KNOWN_KEYS` like [`ASSIGN_LAUNCH`].
+pub const ASSIGN_ROLE: &str = "assign_role";
+/// The same for the task's [`Size`].
+pub const ASSIGN_SIZE: &str = "assign_size";
+/// Every member this module reads off an `assign`.
+pub(crate) const ASSIGN_MEMBERS: [&str; 3] = [ASSIGN_LAUNCH, ASSIGN_ROLE, ASSIGN_SIZE];
+/// The report word of an unnamed class. No flag and no journal member says it.
+const UNCLASSIFIED: &str = "unclassified";
+
+/// What a task asks of its seat, as the spawner said. Declared in report order,
+/// the unclassified last.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Role {
+    Build,
+    Review,
+    Navigate,
+    Chore,
+    Research,
+    Judge,
+    #[default]
+    Unclassified,
+}
+
+impl Role {
+    /// Every role a flag and the journal may name, in report order.
+    pub const NAMED: [Self; 6] = [
+        Self::Build,
+        Self::Review,
+        Self::Navigate,
+        Self::Chore,
+        Self::Research,
+        Self::Judge,
+    ];
+
+    /// The role's report word.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Build => "build",
+            Self::Review => "review",
+            Self::Navigate => "navigate",
+            Self::Chore => "chore",
+            Self::Research => "research",
+            Self::Judge => "judge",
+            Self::Unclassified => UNCLASSIFIED,
+        }
+    }
+
+    /// The role `word` names, when it is one of [`Self::NAMED`], spelled so.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::NAMED.into_iter().find(|role| role.word() == word)
+    }
+}
+
+/// How large the spawner said a task is. Declared in report order, the
+/// unclassified last.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Size {
+    S,
+    M,
+    L,
+    #[default]
+    Unclassified,
+}
+
+impl Size {
+    /// Every size a flag and the journal may name, in report order.
+    pub const NAMED: [Self; 3] = [Self::S, Self::M, Self::L];
+
+    /// The size's report word.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::S => "S",
+            Self::M => "M",
+            Self::L => "L",
+            Self::Unclassified => UNCLASSIFIED,
+        }
+    }
+
+    /// The size `word` names, when it is one of [`Self::NAMED`], spelled so.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::NAMED.into_iter().find(|size| size.word() == word)
+    }
+}
+
+/// The class `member` of the opening names: exactly one spelling of a word
+/// `parse` admits, else unclassified. A bad member costs its own axis only.
+fn class_of<T: Default>(opening: &Event, member: &str, parse: fn(&str) -> Option<T>) -> T {
+    opening
+        .birth
+        .as_ref()
+        .and_then(|raw| raw.text(member).ok().flatten())
+        .and_then(|word| parse(&word))
+        .unwrap_or_default()
+}
+
 /// The fact's own version member.
 const SEAT_VERSION: &str = "seat_v";
 /// The fact version this core reads and writes.
@@ -99,7 +208,16 @@ impl Flag {
     }
 }
 
-/// The configured facts of one launch of the producer seat.
+/// What an `observed` fact says one launch served.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Served {
+    pub model: String,
+    /// The writer's word for where it saw the model, when it says.
+    pub source: Option<String>,
+}
+
+/// The configured facts of one launch of the producer seat, and what was
+/// observed of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Segment {
     /// The launch id, when known.
@@ -108,6 +226,8 @@ pub struct Segment {
     pub tool: Option<String>,
     pub model: Flag,
     pub effort: Flag,
+    /// The latest observation that counts for this launch.
+    pub served: Option<Served>,
 }
 
 impl Segment {
@@ -118,6 +238,7 @@ impl Segment {
             tool: None,
             model: Flag::Unknown,
             effort: Flag::Unknown,
+            served: None,
         }
     }
 }
@@ -177,6 +298,9 @@ pub struct Task {
     /// The producer seat's display name and slot.
     pub producer: String,
     pub slot: String,
+    /// The class the opening names.
+    pub role: Role,
+    pub size: Size,
     pub opened: Timestamp,
     /// The closing record's time; `None` while open or when censored.
     pub terminal: Option<Timestamp>,
@@ -285,6 +409,7 @@ fn decode_move(event: &Event) -> Option<Move> {
             tool: text("seat_tool"),
             model: flag(MODEL, MODEL_UNPROVED),
             effort: flag(EFFORT, EFFORT_UNPROVED),
+            served: None,
         },
     })
 }
@@ -312,6 +437,41 @@ fn start_attempt(event: &Event) -> Option<Attempt> {
     })
 }
 
+/// One observation of a launch: the launch its start key proves it saw, and
+/// what it saw.
+struct Sighting {
+    launch: String,
+    served: Served,
+}
+
+/// A supported `observed` fact that names its session and a model and carries a
+/// start key of its own slot: the producer route, the birth and the sighting.
+fn sighting(event: &Event) -> Option<(Route, String, Sighting)> {
+    let Some(Ok(crate::birth::Record::Fact(fact))) = crate::birth::decode(event) else {
+        return None;
+    };
+    if fact.kind != crate::birth::OBSERVED {
+        return None;
+    }
+    let slot = event.target_slot.value()?;
+    let start = fact
+        .start
+        .filter(|key| crate::conversation::start_key(key))?;
+    let mut key = start.split(':');
+    let (named, launch) = (key.next()?, key.next()?);
+    if named != slot {
+        return None;
+    }
+    let seen = Sighting {
+        launch: launch.to_owned(),
+        served: Served {
+            model: fact.observed_model?,
+            source: fact.observed_source,
+        },
+    };
+    Some(((fact.session?, slot.to_owned()), fact.birth, seen))
+}
+
 /// Every birth certificate of `events`, keyed by its session id and birth id,
 /// in one pass; the first certificate of a key is the one a task joins.
 fn birth_index(events: &[Event]) -> HashMap<(String, String), Segment> {
@@ -337,6 +497,7 @@ fn birth_index(events: &[Event]) -> HashMap<(String, String), Segment> {
                 tool: birth.tool,
                 model: flag(birth.model, birth.model_unproved),
                 effort: flag(birth.effort, birth.effort_unproved),
+                served: None,
             });
     }
     births
@@ -370,8 +531,8 @@ pub struct Read {
 /// One producer route: a session id and a slot.
 type Route = (String, String);
 
-/// The reseat facts and start attempts of one producer route, indexed once,
-/// every list in append order.
+/// The reseat facts, start attempts and observations of one producer route,
+/// indexed once, every list in append order.
 #[derive(Default)]
 struct RouteIndex {
     /// The facts, by the launch each replaces.
@@ -380,14 +541,17 @@ struct RouteIndex {
     launches: HashMap<String, Vec<usize>>,
     /// Every start attempt and the launch it starts.
     starts: Vec<(usize, String)>,
+    /// The observations, by the birth each names.
+    sightings: HashMap<String, Vec<(usize, Sighting)>>,
 }
 
 /// Every assignment of `events` as a task, in opening order. `session` keys
 /// the request closures; `source` decides what an unclosed task is.
 ///
-/// One pass indexes the birth certificates, and the reseat facts and start
-/// attempts by producer route and launch, so a task reads only its own route
-/// inside its own window, and each chain step is a lookup.
+/// One pass indexes the birth certificates, and the reseat facts, start
+/// attempts and observations by producer route and launch or birth, so a task
+/// reads only its own route inside its own window, and each chain step is a
+/// lookup.
 #[must_use]
 pub fn fold(events: &[Event], session: SessionKey<'_>, source: Source) -> Vec<Read> {
     let position: HashMap<*const Event, usize> = events
@@ -426,6 +590,9 @@ pub fn fold(events: &[Event], session: SessionKey<'_>, source: Source) -> Vec<Re
                 .or_default()
                 .push(at);
             route.starts.push((at, attempt.launch));
+        } else if let Some((route, birth, seen)) = sighting(event) {
+            let route = routes.entry(route).or_default();
+            route.sightings.entry(birth).or_default().push((at, seen));
         }
     }
     let births = birth_index(events);
@@ -491,6 +658,32 @@ impl Window<'_> {
     /// The route's start attempts inside the window.
     fn starts(&self) -> &[(usize, String)] {
         between(&self.route.starts, self.opening, self.end)
+    }
+
+    /// Give each segment the latest observation of `birth` that names its
+    /// launch while that launch is in force: from where the segment begins
+    /// (the opening, then `activations`) until a start attempt of any other
+    /// launch. That start is the next segment's, or one after which the
+    /// running launch is unknown.
+    fn observe(&self, birth: Option<&str>, activations: &[usize], segments: &mut [Segment]) {
+        let Some(sightings) = birth.and_then(|birth| self.route.sightings.get(birth)) else {
+            return;
+        };
+        let begins = std::iter::once(self.opening).chain(activations.iter().copied());
+        for (segment, begin) in segments.iter_mut().zip(begins) {
+            let Some(launch) = segment.launch.as_deref() else {
+                continue;
+            };
+            let end = between(&self.route.starts, begin, self.end)
+                .iter()
+                .find(|(_, started)| started != launch)
+                .map_or(self.end, |(at, _)| *at);
+            segment.served = between(sightings, begin, end)
+                .iter()
+                .rev()
+                .find(|(_, seen)| seen.launch == launch)
+                .map(|(_, seen)| seen.served.clone());
+        }
     }
 
     /// Follow the launch chain from `first`. Each step takes the facts that
@@ -576,6 +769,7 @@ fn read_one(
         .any(|(_, launch)| !chain.known.contains(launch));
     let incomplete = chain.incomplete || unmatched;
     let activations = chain.activations;
+    window.observe(launch.as_deref(), &activations, &mut segments);
     let witnesses = window.starts().iter().map(|(start, _)| *start).collect();
     let (outcome, terminal, reason, ended) = match closing.and_then(|pos| events.get(pos)) {
         Some(close) => {
@@ -604,6 +798,8 @@ fn read_one(
             spawner: opening.actor.clone(),
             producer: opening.target.clone().unwrap_or_default(),
             slot,
+            role: class_of(opening, ASSIGN_ROLE, Role::parse),
+            size: class_of(opening, ASSIGN_SIZE, Size::parse),
             opened: opening.ts,
             terminal,
             outcome,

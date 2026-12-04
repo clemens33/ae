@@ -35,6 +35,7 @@ use crate::requests::{self, Request, Status};
 use crate::session_launch::capture;
 use crate::state::{self, EXIT_FAILED, EXIT_USAGE};
 use crate::store;
+use crate::taskrec::{self, Role, Size};
 use crate::time::Timestamp;
 use crate::tool::ToolKind;
 use crate::tracked::{self, EventFields};
@@ -42,8 +43,7 @@ use crate::transport;
 use crate::watchdog_glue;
 
 /// The usage line.
-pub const SPAWN_USAGE: &str =
-    "Usage: spawn <name> --using <profile[@client]> [--dir <absolute path>] [--] [prompt]";
+pub const SPAWN_USAGE: &str = "Usage: spawn <name> --using <profile[@client]> [--dir <absolute path>] [--role <role>] [--size <S|M|L>] [--] [prompt]";
 
 /// The `retire` usage.
 pub const RETIRE_USAGE: &str =
@@ -91,8 +91,43 @@ pub struct Parsed {
     pub client: Option<String>,
     /// The absolute directory the seat starts in (`--dir`), when one was named.
     pub dir: Option<String>,
+    /// The task's class (`--role`, `--size`), unclassified where no flag named
+    /// it.
+    pub role: Role,
+    pub size: Size,
     /// The task, as typed.
     pub prompt: String,
+}
+
+/// An occurrence of the option `flag` at the front of `words`, in either
+/// spelling: its value, `None` when the words end first, and the words after it.
+fn class_flag<'a>(words: &'a [String], flag: &str) -> Option<(Option<&'a str>, &'a [String])> {
+    let [first, rest @ ..] = words else {
+        return None;
+    };
+    if first == flag {
+        return Some(match rest {
+            [value, tail @ ..] => (Some(value.as_str()), tail),
+            [] => (None, rest),
+        });
+    }
+    let value = first.strip_prefix(flag)?.strip_prefix('=')?;
+    Some((Some(value), rest))
+}
+
+/// The class `value` names for `flag`, or the refusal that lists the admitted
+/// words.
+fn class_value<T>(
+    flag: &str,
+    value: Option<&str>,
+    parse: fn(&str) -> Option<T>,
+    admitted: &[&str],
+) -> Result<T, String> {
+    let admitted = admitted.join(", ");
+    let Some(value) = value else {
+        return Err(format!("Error: {flag} requires one of {admitted}."));
+    };
+    parse(value).ok_or_else(|| format!("Error: {flag} '{value}' is not one of {admitted}."))
 }
 
 /// Parse `<name> --using <profile[@client]> [--] [prompt…]`.
@@ -100,7 +135,8 @@ pub struct Parsed {
 /// # Errors
 ///
 /// The usage line to print, when the name is missing or option-shaped, when
-/// `--using` has no value, or when no profile was named at all.
+/// `--using` has no value, when no profile was named at all, or when `--role`
+/// or `--size` names no word of its set.
 pub fn parse(tail: &[String]) -> Result<Parsed, String> {
     let [name, rest @ ..] = tail else {
         return Err(SPAWN_USAGE.to_owned());
@@ -110,8 +146,20 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
     }
     let mut profile = String::new();
     let mut dir: Option<String> = None;
+    let mut role = Role::Unclassified;
+    let mut size = Size::Unclassified;
     let mut rest = rest;
     loop {
+        if let Some((value, tail)) = class_flag(rest, "--role") {
+            role = class_value("--role", value, Role::parse, &Role::NAMED.map(Role::word))?;
+            rest = tail;
+            continue;
+        }
+        if let Some((value, tail)) = class_flag(rest, "--size") {
+            size = class_value("--size", value, Size::parse, &Size::NAMED.map(Size::word))?;
+            rest = tail;
+            continue;
+        }
         match rest {
             [flag, value, tail @ ..] if flag == "--using" => {
                 profile.clone_from(value);
@@ -165,6 +213,8 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
         profile,
         client,
         dir,
+        role,
+        size,
         prompt: rest.join(" "),
     })
 }
@@ -354,6 +404,9 @@ struct Assignment {
     asker_seat: Option<String>,
     /// The spawner's launch id as a request opening records it.
     asker_launch: String,
+    /// The class the spawn's flags named.
+    role: Role,
+    size: Size,
     /// The slot the journaled opening targets, once it is journaled.
     journaled: Option<String>,
     /// Step A proved the seat row it wrote removed, or never published.
@@ -365,13 +418,13 @@ struct Assignment {
 /// slot, or a caller from another session (those keep the plain send line).
 fn mint_assignment(
     dir: &Path,
-    prompt: &str,
+    parsed: &Parsed,
     caller: &str,
     asker: Option<Asker<'_>>,
     now: Timestamp,
 ) -> Option<Assignment> {
     let asker = asker?;
-    let routed = !prompt.is_empty()
+    let routed = !parsed.prompt.is_empty()
         && !caller.is_empty()
         && requests::is_slot(asker.slot)
         && asker.session == session_name(dir);
@@ -390,6 +443,8 @@ fn mint_assignment(
         .launch_id(asker.slot)
         .map(str::to_owned),
         asker_launch: tracked::launch_id_at(dir, asker.slot, &meta::session_id_in(dir)),
+        role: parsed.role,
+        size: parsed.size,
         journaled: None,
         removed: false,
     })
@@ -415,6 +470,13 @@ fn assignment_line(
 ) -> String {
     let session = session_name(dir);
     let session_id = meta::session_id_in(dir);
+    let mut members = vec![(taskrec::ASSIGN_LAUNCH, launch)];
+    if assignment.role != Role::Unclassified {
+        members.push((taskrec::ASSIGN_ROLE, assignment.role.word()));
+    }
+    if assignment.size != Size::Unclassified {
+        members.push((taskrec::ASSIGN_SIZE, assignment.size.word()));
+    }
     tracked::opening_line(
         &EventFields {
             actor_session_id: &session_id,
@@ -434,7 +496,7 @@ fn assignment_line(
             )
         },
         &assignment.asker_launch,
-        &[(crate::taskrec::ASSIGN_LAUNCH, launch)],
+        &members,
     )
 }
 
@@ -560,7 +622,7 @@ fn run_spawn_routed(
     }
     let mut assignment = parse(tail)
         .ok()
-        .and_then(|parsed| mint_assignment(dir, &parsed.prompt, caller, asker, now));
+        .and_then(|parsed| mint_assignment(dir, &parsed, caller, asker, now));
     let staged = match record_spawned_seat_opening(
         dir,
         tail,
@@ -583,6 +645,17 @@ fn run_spawn_routed(
             return Ok(EXIT_FAILED);
         }
     };
+    // The assignment is the one record of a class: without one, say that the
+    // flags name nothing. Best effort: the seat is published, so a stderr that
+    // refuses the line must not end the spawn before its pane starts.
+    if assignment.is_none()
+        && (staged.argv.role != Role::Unclassified || staged.argv.size != Size::Unclassified)
+    {
+        let _ = writeln!(
+            err,
+            "ae: --role/--size not recorded: this spawn opens no assignment."
+        );
+    }
     // The moment of choice: say once if the seat has no exit off the account
     // it runs on — a `profile@client` spawn's own, not the profile's default.
     // The spawn goes on either way.
@@ -3268,6 +3341,8 @@ mod tests {
             asker_session: super::session_name(&dir).to_owned(),
             asker_seat: None,
             asker_launch: String::new(),
+            role: super::Role::Unclassified,
+            size: super::Size::Unclassified,
             journaled: Some("spawned.0".to_owned()),
             removed: false,
         };
@@ -3304,6 +3379,80 @@ mod tests {
             .expect("one cancel");
         pinned(cancel);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A spawn opens an assignment only when someone can receive the reply: a
+    // task, and a named caller in a routing slot of this session.
+    #[test]
+    fn an_assignment_opens_only_for_a_task_of_a_routed_caller_in_this_session() {
+        use super::{Asker, Role, Size};
+        let dir = std::path::PathBuf::from("/tmp/ae-assignopen/ours");
+        let parsed = |tail: &[&str]| {
+            let words: Vec<String> = tail.iter().map(|word| (*word).to_owned()).collect();
+            super::parse(&words).expect("a spawn")
+        };
+        let task = parsed(&[
+            "scout", "--using", "fake", "--role", "review", "--size", "L", "go",
+        ]);
+        let idle = parsed(&["scout", "--using", "fake"]);
+        let here = Asker {
+            slot: "main",
+            session: "ours",
+        };
+        let mint = |parsed, caller, asker| {
+            super::mint_assignment(&dir, parsed, caller, asker, Timestamp::now())
+        };
+        let opened = mint(&task, "lead", Some(here)).expect("an assignment");
+        assert_eq!(
+            (opened.asker.as_str(), opened.asker_slot.as_str()),
+            ("lead", "main")
+        );
+        assert_eq!((opened.role, opened.size), (Role::Review, Size::L));
+        assert_eq!(mint(&idle, "lead", Some(here)), None, "no task");
+        assert_eq!(mint(&task, "", Some(here)), None, "no caller");
+        assert_eq!(mint(&task, "lead", None), None, "no pane");
+        let unslotted = Asker { slot: "", ..here };
+        assert_eq!(mint(&task, "lead", Some(unslotted)), None, "no slot");
+        let foreign = Asker {
+            session: "theirs",
+            ..here
+        };
+        assert_eq!(mint(&task, "lead", Some(foreign)), None, "another session");
+    }
+
+    // The assign record writes a class member only for a word a flag named.
+    #[test]
+    fn the_assignment_record_names_each_class_member_only_when_a_flag_did() {
+        let dir = std::path::PathBuf::from("/tmp/ae-assignclass/ours");
+        let record = |flag: &str, word: &str| {
+            let words: Vec<String> = ["scout", "--using", "fake", flag, word, "go"]
+                .iter()
+                .map(|word| (*word).to_owned())
+                .collect();
+            let parsed = super::parse(&words).expect("a classed spawn");
+            let here = super::Asker {
+                slot: "main",
+                session: "ours",
+            };
+            let opened =
+                super::mint_assignment(&dir, &parsed, "lead", Some(here), Timestamp::now())
+                    .expect("an assignment");
+            super::assignment_line(
+                &dir,
+                &opened,
+                "scout",
+                "spawned.0",
+                "33333333-3333-4333-8333-333333333333",
+                "go",
+                Timestamp::now(),
+            )
+        };
+        let role = record("--role", "review");
+        assert!(role.contains(r#""assign_role":"review""#), "{role}");
+        assert!(!role.contains("assign_size"), "{role}");
+        let size = record("--size", "M");
+        assert!(size.contains(r#""assign_size":"M""#), "{size}");
+        assert!(!size.contains("assign_role"), "{size}");
     }
 
     // Only a Done rollback proves the seat removed; every kept or superseded
@@ -3909,6 +4058,188 @@ mod tests {
         }
     }
 
+    /// `--role` and `--size` are two more options of that grammar: either
+    /// spelling, any order before `--`, every occurrence validated and the last
+    /// one kept.
+    #[test]
+    fn the_class_flags_parse_in_either_spelling_and_admit_their_sets_only() {
+        use super::{Role, Size};
+        let words = |items: &[&str]| -> Vec<String> {
+            items.iter().map(|item| (*item).to_owned()).collect()
+        };
+        let parse = |tail: &[&str]| super::parse(&words(tail));
+        let class = |tail: &[&str]| {
+            let parsed = parse(tail).expect("a classed spawn");
+            (parsed.role, parsed.size, parsed.prompt)
+        };
+        assert_eq!(
+            class(&["scout", "--using", "fake", "go"]),
+            (Role::Unclassified, Size::Unclassified, "go".to_owned())
+        );
+        assert_eq!(
+            class(&[
+                "scout",
+                "--role",
+                "navigate",
+                "--using=fake",
+                "--size=L",
+                "go",
+                "now"
+            ]),
+            (Role::Navigate, Size::L, "go now".to_owned())
+        );
+        assert_eq!(
+            class(&[
+                "scout",
+                "--role=build",
+                "--size",
+                "S",
+                "--using",
+                "fake",
+                "--role",
+                "chore",
+            ]),
+            (Role::Chore, Size::S, String::new())
+        );
+        assert_eq!(
+            class(&[
+                "scout", "--using", "fake", "--", "--role", "judge", "--size", "XL"
+            ]),
+            (
+                Role::Unclassified,
+                Size::Unclassified,
+                "--role judge --size XL".to_owned()
+            )
+        );
+        assert_eq!(
+            class(&["scout", "--using", "fake", "go", "--role", "judge"]).2,
+            "go --role judge"
+        );
+
+        let roles = "build, review, navigate, chore, research, judge";
+        let sizes = "S, M, L";
+        for (tail, refusal) in [
+            (
+                &["--role", "triage"][..],
+                format!("Error: --role 'triage' is not one of {roles}."),
+            ),
+            (
+                &["--role=Build"][..],
+                format!("Error: --role 'Build' is not one of {roles}."),
+            ),
+            (
+                &["--role", "unclassified"][..],
+                format!("Error: --role 'unclassified' is not one of {roles}."),
+            ),
+            (
+                &["--role="][..],
+                format!("Error: --role '' is not one of {roles}."),
+            ),
+            (
+                &["--role"][..],
+                format!("Error: --role requires one of {roles}."),
+            ),
+            (
+                &["--size", "m"][..],
+                format!("Error: --size 'm' is not one of {sizes}."),
+            ),
+            (
+                &["--size"][..],
+                format!("Error: --size requires one of {sizes}."),
+            ),
+            (
+                &["--size", "XL", "--size", "S"][..],
+                format!("Error: --size 'XL' is not one of {sizes}."),
+            ),
+        ] {
+            let mut argv = vec!["scout", "--using", "fake"];
+            argv.extend_from_slice(tail);
+            assert_eq!(parse(&argv), Err(refusal), "{tail:?}");
+        }
+        // A word that only begins like a flag is the start of the prompt.
+        assert_eq!(
+            class(&["scout", "--using", "fake", "--roles", "x"]).2,
+            "--roles x"
+        );
+    }
+
+    // A class flag on a spawn that opens no assignment is recorded nowhere, and
+    // the spawn says so once; without the flags it stays silent.
+    #[test]
+    fn tmux_a_class_flag_without_an_assignment_says_it_is_not_recorded() {
+        const LINE: &str = "ae: --role/--size not recorded: this spawn opens no assignment.";
+        let rig = TmuxRig::new("noclass", "ae-tmux-noclass", "grok");
+        let spawn = |tail: &[&str]| {
+            let tail: Vec<String> = tail.iter().map(|word| (*word).to_owned()).collect();
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let rc = super::run_spawn_inner(
+                &rig.dir,
+                &tail,
+                "",
+                Timestamp::now(),
+                &mut out,
+                &mut err,
+                None,
+                None,
+                &rig.scratch,
+            )
+            .expect("spawn runs");
+            let err = String::from_utf8_lossy(&err).into_owned();
+            assert_eq!(rc, 0, "stderr: {err}");
+            err
+        };
+        let said = spawn(&["scout", "--using", "fake", "--size", "S", "go"]);
+        assert_eq!(
+            said.lines().filter(|line| *line == LINE).count(),
+            1,
+            "{said}"
+        );
+        let silent = spawn(&["second", "--using", "fake", "go"]);
+        assert!(!silent.contains(LINE), "{silent}");
+        let events = std::fs::read_to_string(rig.dir.join("events.jsonl")).unwrap_or_default();
+        assert!(!events.contains("assign_"), "{events}");
+    }
+
+    // The advisory comes after the seat is published: a stderr that refuses it
+    // must not end the spawn before the pane starts.
+    #[test]
+    fn tmux_a_refused_class_advisory_never_stops_the_spawn() {
+        struct Closed;
+        impl std::io::Write for Closed {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let rig = TmuxRig::new("noadvice", "ae-tmux-noadvice", "grok");
+        let tail = ["scout", "--using", "fake", "--role", "build", "go"]
+            .map(str::to_owned)
+            .to_vec();
+        let mut out = Vec::new();
+        let rc = super::run_spawn_inner(
+            &rig.dir,
+            &tail,
+            "",
+            Timestamp::now(),
+            &mut out,
+            &mut Closed,
+            None,
+            None,
+            &rig.scratch,
+        );
+        assert_eq!(rc.map_err(|why| why.kind()), Ok(0), "{}", rig.meta());
+        let slots = crate::transport::observe_slots(&rig.server(), &rig.session).expect("slots");
+        assert!(
+            slots
+                .iter()
+                .any(|seen| seen.slot == "spawned.0" && seen.agent == "scout"),
+            "a live pane stamped spawned.0/scout: {slots:?}"
+        );
+    }
+
     // The flag drives the same explicit-target path the seam does: the seat
     // records `work_dir.<slot>`, the pane starts there, and a directory that
     // is not there refuses before any seat or pane exists.
@@ -4438,6 +4769,8 @@ mod tests {
             asker_session: super::session_name(&rig.dir).to_owned(),
             asker_seat: seat,
             asker_launch: String::new(),
+            role: super::Role::Unclassified,
+            size: super::Size::Unclassified,
             journaled: None,
             removed: false,
         };
@@ -4491,6 +4824,8 @@ mod tests {
             asker_session: super::session_name(&rig.dir).to_owned(),
             asker_seat: live,
             asker_launch: String::new(),
+            role: super::Role::Unclassified,
+            size: super::Size::Unclassified,
             journaled: None,
             removed: false,
         };

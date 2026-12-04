@@ -1,5 +1,5 @@
-use super::{Args, Report, Row, aggregate, parse_args, render_json, render_text, span};
-use crate::taskrec::{Flag, Outcome, Segment, Task};
+use super::{Args, Group, Report, Row, aggregate, parse_args, render_json, render_text, span};
+use crate::taskrec::{Flag, Outcome, Role, Segment, Served, Size, Task};
 use crate::time::Timestamp;
 
 fn words(text: &[&str]) -> Vec<String> {
@@ -13,6 +13,7 @@ fn segment(profile: Option<&str>, model: Flag, effort: Flag) -> Segment {
         tool: None,
         model,
         effort,
+        served: None,
     }
 }
 
@@ -24,6 +25,8 @@ fn task(segments: Vec<Segment>, incomplete: bool) -> (String, Task) {
             spawner: "lead".to_owned(),
             producer: "w".to_owned(),
             slot: "spawned.0".to_owned(),
+            role: Role::Unclassified,
+            size: Size::Unclassified,
             opened: Timestamp::from_epoch(100),
             terminal: Some(Timestamp::from_epoch(110)),
             outcome: Outcome::Done,
@@ -97,7 +100,14 @@ fn coverage_counts_a_task_when_any_segment_lacks_a_value() {
     assert_eq!(coverage.incomplete, 1);
     assert_eq!(coverage.without_profile, 1);
     assert_eq!(coverage.reseated, 1);
-    let row = |name: Option<&str>| rows.get(&name.map(ToOwned::to_owned)).map(|row| row.tasks);
+    let row = |name: Option<&str>| {
+        rows.get(&Group {
+            profile: name.map(ToOwned::to_owned),
+            role: Role::Unclassified,
+            size: Size::Unclassified,
+        })
+        .map(|row| row.tasks)
+    };
     assert_eq!(row(Some("p")), Some(3));
     // A profile named `unknown` is a profile, never the row of no profile.
     assert_eq!(row(Some("unknown")), Some(1));
@@ -115,11 +125,102 @@ fn coverage_counts_a_task_when_any_segment_lacks_a_value() {
         .collect();
     assert_eq!(cells, ["p", "unknown", "(no profile)"], "{text}");
     let json = render_json(&report);
-    assert!(json.contains(r#"{"profile":null,"tasks":1,"#), "{json}");
-    assert!(
-        json.contains(r#"{"profile":"unknown","tasks":1,"#),
-        "{json}"
+    let unclassed = r#""role":"unclassified","size":"unclassified","tasks":1,"#;
+    for profile in ["null", r#""unknown""#] {
+        let opening = format!(r#"{{"profile":{profile},{unclassed}"#);
+        assert!(json.contains(&opening), "{opening}: {json}");
+    }
+}
+
+#[test]
+fn rows_follow_the_profile_then_the_declared_class_order_with_no_profile_last() {
+    let known = || Flag::Value("x".to_owned());
+    let classed = |profile: Option<&str>, role: Role, size: Size| {
+        let (label, mut task) = task(vec![segment(profile, known(), known())], false);
+        task.role = role;
+        task.size = size;
+        (label, task)
+    };
+    let report = Report {
+        tasks: vec![
+            classed(None, Role::Build, Size::S),
+            classed(Some("p"), Role::Unclassified, Size::Unclassified),
+            classed(Some("p"), Role::Unclassified, Size::S),
+            classed(Some("p"), Role::Judge, Size::Unclassified),
+            classed(Some("p"), Role::Build, Size::L),
+            classed(Some("p"), Role::Build, Size::M),
+            classed(Some("p"), Role::Build, Size::S),
+            classed(Some("p"), Role::Review, Size::M),
+            classed(Some("a"), Role::Chore, Size::M),
+        ],
+        ..Report::default()
+    };
+    let text = render_text(&report);
+    let rows: Vec<Vec<&str>> = text
+        .lines()
+        .skip(1)
+        .take(report.tasks.len())
+        .map(|line| {
+            line.split("  ")
+                .map(str::trim)
+                .filter(|cell| !cell.is_empty())
+                .take(3)
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ["a", "chore", "M"],
+            ["p", "build", "S"],
+            ["p", "build", "M"],
+            ["p", "build", "L"],
+            ["p", "review", "M"],
+            ["p", "judge", "unclassified"],
+            ["p", "unclassified", "S"],
+            ["p", "unclassified", "unclassified"],
+            ["(no profile)", "build", "S"],
+        ],
+        "{text}"
     );
+    // One task counts once however many of its two axes are unclassified.
+    assert_eq!(aggregate(&report.tasks).1.unclassified, 3);
+    assert!(text.contains("; unclassified: 3; "), "{text}");
+    assert!(render_json(&report).contains(r#""unclassified":3,"#));
+}
+
+#[test]
+fn a_task_counts_as_observed_once_and_shows_what_each_segment_served() {
+    let known = || Flag::Value("x".to_owned());
+    let served = |model: &str, source: Option<&str>| Segment {
+        served: Some(Served {
+            model: model.to_owned(),
+            source: source.map(ToOwned::to_owned),
+        }),
+        ..segment(Some("p"), known(), known())
+    };
+    let report = Report {
+        tasks: vec![
+            task(
+                vec![served("one", Some("frame")), served("two", None)],
+                false,
+            ),
+            task(vec![segment(Some("p"), known(), known())], false),
+        ],
+        ..Report::default()
+    };
+    assert_eq!(aggregate(&report.tasks).1.served_observed, 1);
+    let json = render_json(&report);
+    for segment in [
+        r#""configured_effort_state":"value","served_model":"one","served_source":"frame"}"#,
+        r#""configured_effort_state":"value","served_model":"two"}"#,
+        r#""configured_effort_state":"value"}"#,
+    ] {
+        assert!(json.contains(segment), "{segment}: {json}");
+    }
+    assert!(json.contains(r#""served_model_observed":1,"#), "{json}");
+    let text = render_text(&report);
+    assert!(text.contains("served model observed 1 of 2;"), "{text}");
 }
 
 fn assignment(id: &str) -> Vec<u8> {
@@ -329,9 +430,13 @@ fn each_outcome_is_counted_in_its_own_column() {
         .nth(1)
         .unwrap_or_default()
         .split_whitespace()
-        .take(6)
+        .take(8)
         .collect();
-    assert_eq!(row, ["p", "7", "3", "3", "1", "0"], "{text}");
+    assert_eq!(
+        row,
+        ["p", "unclassified", "unclassified", "7", "3", "3", "1", "0"],
+        "{text}"
+    );
 }
 
 #[test]

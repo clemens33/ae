@@ -1,4 +1,4 @@
-use super::{Ended, Flag, Outcome, Read, Source, fold, hold};
+use super::{Ended, Flag, Outcome, Read, Role, Size, Source, fold, hold};
 use crate::events::{Event, SessionKey};
 
 const S: &str = "11111111-1111-4111-8111-111111111111";
@@ -364,6 +364,8 @@ fn only_a_closure_strictly_before_the_opening_is_clock_skewed() {
         spawner: "lead".to_owned(),
         producer: "w".to_owned(),
         slot: "spawned.0".to_owned(),
+        role: Role::Unclassified,
+        size: Size::Unclassified,
         opened: crate::time::Timestamp::from_epoch(100),
         terminal: terminal.map(crate::time::Timestamp::from_epoch),
         outcome: Outcome::Done,
@@ -539,4 +541,201 @@ fn the_closed_task_pass_adds_no_open_task_and_no_task_whose_opening_stays() {
         hold(&closed, &[], &[true, false], session, 5),
         [false, false]
     );
+}
+
+/// One `observed` fact of the producer route `slot`, naming birth `birth`.
+fn observed(slot: &str, birth: &str, start: Option<&str>, model: &str) -> String {
+    let start = start.map_or_else(String::new, |key| format!(r#","start":"{key}""#));
+    format!(
+        r#"{{"ts":"{T0}","actor":"watchdog","action":"worker-fact"{},"birth_v":1,"birth":"{birth}","fact":"observed"{start},"observed_source":"frame","observed_model":"{model}"}}"#,
+        route(slot)
+    )
+}
+
+/// An observation of birth [`A`] on its own slot, proving the launch `launch`.
+fn saw(launch: &str, model: &str) -> String {
+    let key = format!("spawned.0:{launch}:7");
+    observed("spawned.0", A, Some(&key), model)
+}
+
+/// A task born at launch [`A`] and moved to [`B`], with `before` and `after`
+/// around the start that activates [`B`].
+fn moved(before: &[String], after: &[String]) -> Vec<Read> {
+    let mut lines = vec![
+        assign(ID, "spawned.0", Some(A)),
+        birth("spawned.0", A, "first"),
+        start(A, 7),
+        fact(A, B, "second"),
+    ];
+    lines.extend_from_slice(before);
+    lines.push(start(B, 8));
+    lines.extend_from_slice(after);
+    read(&lines, Source::Registered)
+}
+
+fn served(read: &Read) -> Vec<Option<&str>> {
+    read.task
+        .segments
+        .iter()
+        .map(|segment| segment.served.as_ref().map(|served| served.model.as_str()))
+        .collect()
+}
+
+#[test]
+fn an_observation_serves_only_the_launch_in_force_at_its_position() {
+    let (of_a, of_b) = (saw(A, "of-a"), saw(B, "of-b"));
+    let reads = moved(std::slice::from_ref(&of_a), std::slice::from_ref(&of_b));
+    assert_eq!(served(&reads[0]), [Some("of-a"), Some("of-b")]);
+    assert_eq!(
+        reads[0].task.segments[0]
+            .served
+            .as_ref()
+            .and_then(|served| served.source.as_deref()),
+        Some("frame")
+    );
+    // The observation stands beside the configured flag and changes neither it
+    // nor the attribution.
+    assert_eq!(reads[0].task.segments[0].model, Flag::Value("m".to_owned()));
+    assert!(!reads[0].task.incomplete);
+    // The same two lines the other way round: one names a launch that is not
+    // activated yet, the other a launch already replaced.
+    let reads = moved(&[of_b], &[of_a]);
+    assert_eq!(served(&reads[0]), [None, None]);
+}
+
+#[test]
+fn the_latest_observation_of_a_launch_stays() {
+    let reads = moved(&[saw(A, "first-look"), saw(A, "second-look")], &[]);
+    assert_eq!(served(&reads[0]), [Some("second-look"), None]);
+}
+
+#[test]
+fn an_observation_counts_only_with_a_whole_start_key_of_its_own_slot() {
+    let task = |line: String| {
+        read(
+            &[
+                assign(ID, "spawned.0", Some(A)),
+                birth("spawned.0", A, "first"),
+                line,
+            ],
+            Source::Registered,
+        )
+    };
+    let own = format!("spawned.0:{A}:7");
+    let other = format!("spawned.1:{A}:7");
+    assert_eq!(
+        served(&task(observed("spawned.0", A, Some(&own), "ok"))[0]),
+        [Some("ok")]
+    );
+    let refused = [
+        observed("spawned.0", A, None, "no-start"),
+        observed("spawned.0", A, Some(&format!("spawned.0:{A}")), "no-pid"),
+        observed("spawned.0", A, Some(&format!("spawned.0:{A}:07")), "zero"),
+        observed("spawned.0", A, Some(&other), "start-of-another-slot"),
+        observed("spawned.1", A, Some(&own), "record-of-another-slot"),
+        observed("spawned.1", A, Some(&other), "another-route"),
+    ];
+    for line in refused {
+        let reads = task(line.clone());
+        assert_eq!(served(&reads[0]), [None], "{line}");
+        assert!(!reads[0].task.incomplete, "{line}");
+    }
+}
+
+#[test]
+fn a_class_is_one_exact_word_of_its_set_per_member() {
+    let classed = |members: &str| {
+        let opening = assign(ID, "spawned.0", Some(A));
+        let opening = format!("{}{members}}}", &opening[..opening.len() - 1]);
+        let reads = read(&[opening], Source::Registered);
+        (reads[0].task.role, reads[0].task.size)
+    };
+    assert_eq!(classed(""), (Role::Unclassified, Size::Unclassified));
+    for role in Role::NAMED {
+        let members = format!(r#","assign_role":"{}""#, role.word());
+        assert_eq!(classed(&members), (role, Size::Unclassified));
+    }
+    for size in Size::NAMED {
+        let members = format!(r#","assign_size":"{}""#, size.word());
+        assert_eq!(classed(&members), (Role::Unclassified, size));
+    }
+    for bad in [
+        r#""Build""#,
+        r#""unclassified""#,
+        r#""""#,
+        "1",
+        "null",
+        r#"["build"]"#,
+    ] {
+        let members = format!(r#","assign_role":{bad},"assign_size":"L""#);
+        assert_eq!(classed(&members), (Role::Unclassified, Size::L), "{bad}");
+    }
+    assert_eq!(
+        classed(r#","assign_role":"judge","assign_size":"S","assign_size":"S""#),
+        (Role::Judge, Size::Unclassified)
+    );
+    assert_eq!(Role::parse("unclassified"), None);
+    assert_eq!(Size::parse("unclassified"), None);
+    assert_eq!(Size::parse("m"), None);
+}
+
+#[test]
+fn an_unproved_running_launch_takes_no_later_observation() {
+    let task = |after: Vec<String>| {
+        let mut lines = vec![
+            assign(ID, "spawned.0", Some(A)),
+            birth("spawned.0", A, "first"),
+            start(A, 7),
+            saw(A, "proved"),
+        ];
+        lines.extend(after);
+        read(&lines, Source::Registered)
+    };
+    // Two competing moves both start: from the first of those starts on,
+    // which launch runs is unknown. What was proved before stands.
+    let competing = task(vec![
+        fact(A, B, "one"),
+        fact(A, C, "two"),
+        start(B, 8),
+        saw(A, "between-the-starts"),
+        start(C, 9),
+        saw(A, "after-both"),
+    ]);
+    assert!(competing[0].task.incomplete);
+    assert_eq!(served(&competing[0]), [Some("proved")]);
+    // A start no record names leaves the same doubt.
+    let unnamed = task(vec![start(C, 8), saw(A, "late"), saw(C, "unnamed")]);
+    assert!(unnamed[0].task.incomplete);
+    assert_eq!(served(&unnamed[0]), [Some("proved")]);
+    // A later activated move proves its own launch again, and only that one.
+    let moved_on = task(vec![
+        start(C, 8),
+        saw(A, "late"),
+        fact(A, B, "second"),
+        start(B, 9),
+        saw(B, "of-b"),
+    ]);
+    assert_eq!(served(&moved_on[0]), [Some("proved"), Some("of-b")]);
+    // A start of the replaced launch ends the span of its successor.
+    let back = moved(&[], &[saw(B, "of-b"), start(A, 9), saw(B, "after-a")]);
+    assert_eq!(served(&back[0]), [None, Some("of-b")]);
+}
+
+#[test]
+fn a_restart_of_the_same_launch_or_a_move_that_never_started_keeps_the_span() {
+    let task = |after: Vec<String>| {
+        let mut lines = vec![
+            assign(ID, "spawned.0", Some(A)),
+            birth("spawned.0", A, "first"),
+            start(A, 7),
+        ];
+        lines.extend(after);
+        read(&lines, Source::Registered)
+    };
+    let restarted = task(vec![start(A, 9), saw(A, "again")]);
+    assert_eq!(served(&restarted[0]), [Some("again")]);
+    // Incomplete attribution alone takes no observation away.
+    let unstarted = task(vec![fact(A, B, "second"), saw(A, "still")]);
+    assert!(unstarted[0].task.incomplete);
+    assert_eq!(served(&unstarted[0]), [Some("still")]);
 }

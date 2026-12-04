@@ -513,30 +513,32 @@ fn taskrec_table_uses_the_median_and_counts_incomplete_duration_samples() {
     .concat();
     let root = stat_fixture("table", &records);
     let text = stats(root.path(), false);
-    assert!(
-        text.split_whitespace()
-            .collect::<Vec<_>>()
-            .windows(8)
-            .any(|columns| columns
-                == [
-                    "PROFILE",
-                    "TASKS",
-                    "DONE",
-                    "CANCELLED",
-                    "UNFINISHED",
-                    "OPEN",
-                    "MEDIAN",
-                    "RANGE"
-                ]),
-        "{text}"
-    );
+    let header: Vec<_> = text
+        .lines()
+        .next()
+        .expect("task table header")
+        .split_whitespace()
+        .collect();
     let row = profile_row(&text, "bucket");
-    assert_eq!(
-        &row[..7],
-        ["bucket", "3", "3", "0", "0", "0", "26s"],
-        "{text}"
-    );
-    let ends: Vec<_> = row[7].split(['–', '-']).collect();
+    let cell = |name| {
+        let col = header
+            .iter()
+            .position(|column| *column == name)
+            .expect("task table column");
+        row[col]
+    };
+    for (name, value) in [
+        ("PROFILE", "bucket"),
+        ("TASKS", "3"),
+        ("DONE", "3"),
+        ("CANCELLED", "0"),
+        ("UNFINISHED", "0"),
+        ("OPEN", "0"),
+        ("MEDIAN", "26s"),
+    ] {
+        assert_eq!(cell(name), value, "{text}");
+    }
+    let ends: Vec<_> = cell("RANGE").split(['–', '-']).collect();
     assert_eq!(ends, ["2s", "51s"], "{text}");
     assert!(text.contains("clock-skewed: 1"), "{text}");
     assert!(text.contains("served model observed 0 of 3"), "{text}");
@@ -596,3 +598,6 @@ fn taskrec_marks_a_surviving_unmatched_start_and_ignores_a_post_close_attempt() 
     assert!(text.contains("configured model unknown: 1"), "{text}");
     assert!(text.contains("configured effort unknown: 1"), "{text}");
 }
+
+#[path = "taskclass_spec.rs"]
+mod taskclass_spec;

@@ -192,7 +192,7 @@ additive keys as unknown data.
 | `relay-result` | `relay` helper | Caller ledger: the claim's `outcome`, and for `not-delivered` its `reason`; the target journal holds the `console:local` ask with `relay_origin` and `relay_mode`. |
 | `ask` | `ask` helper; `ae chat` input as `console:local` (stored; agents see it rendered as `human:chat`) | Tracked request expecting a reply. Carries `ref`. |
 | `review` | `review` helper | Like `ask`, with the critical-review prompt template. Carries `ref`. |
-| `assign` | `spawn` helper, inside the seat write | A spawn brief's tracked request: the spawner (`actor`, `actor_slot`, `actor_session`, `actor_session_id`, `actor_launch_id`) asks the new seat (`target`, `target_slot`, `target_session`, `target_session_id`) to do the task in `summary`. Carries `ref` (an `ae-` id). Appended before the roster row, the pane and the launch prompt exist. `assign_launch` names the new seat's first launch id, the `worker-birth` it joins (see [Task records](#task-records)). An older core steps over the unknown action and keeps the journal. |
+| `assign` | `spawn` helper, inside the seat write | A spawn brief's tracked request: the spawner (`actor`, `actor_slot`, `actor_session`, `actor_session_id`, `actor_launch_id`) asks the new seat (`target`, `target_slot`, `target_session`, `target_session_id`) to do the task in `summary`. Carries `ref` (an `ae-` id). Appended before the roster row, the pane and the launch prompt exist. `assign_launch` names the new seat's first launch id, the `worker-birth` it joins, and `assign_role` / `assign_size` the class `spawn --role` / `--size` gave the task, each only when given (see [Task records](#task-records)). An older core steps over the unknown action and keeps the journal. |
 | `reply` | `reply` helper | Reply to an `ask` / `review` / `assign`. Same `ref`. |
 | `state` | `state` helper | Agent declares its work state — `working` / `waiting-user` / `waiting-agent` / `blocked` / `done` (in `ref`). The watchdog honors quiet states; a `waiting-agent` past its ceiling reads as `blocked`. |
 | `done` | `mark-done` helper | Completion / pause signal. `mark-done` is an alias for `state done`; both are read as `done`. |
@@ -335,7 +335,7 @@ An older trim is not repaired: the records it cut stay gone.
 
 Reason words are a closed v1 list, `birth::UNPROVED_WORDS`: `unsupported`, `not-simple`, `ambiguous-model`, `model-missing-value`, `ambiguous-effort`, `effort-missing-value`, `unknown-effort`, `env-effort`. A harness with no flag ae reads and a command that is no simple command are unproved, not absent. The words are fixed, so no value or command text reaches the wire.
 
-`worker-fact` shares the frozen identity members and adds `fact` (`brief-failed`, `start-attempted`, `start-failed`, `observed`), `start`, `observed_source`, `observed_model` and `observed_effort`. Three kinds have writers. A spawn whose brief is never delivered appends `brief-failed` after its `spawn-failed`. `_run` appends `start-attempted` right before it execs the tool of a worker's first start (`Create` on a `spawned.*` slot whose launch id is a birth id), and `start-failed` when that exec returns; both carry `start`, `<slot>:<launch_id>:<pid>`. A reseat's `Create` carries its new launch id, so its facts match no birth and stay inert. A failed append is said on stderr, naming the kind, and never stops the spawn or the start. `observed` has no writer yet.
+`worker-fact` shares the frozen identity members and adds `fact` (`brief-failed`, `start-attempted`, `start-failed`, `observed`), `start`, `observed_source`, `observed_model` and `observed_effort`. Three kinds have writers. A spawn whose brief is never delivered appends `brief-failed` after its `spawn-failed`. `_run` appends `start-attempted` right before it execs the tool of a worker's first start (`Create` on a `spawned.*` slot whose launch id is a birth id), and `start-failed` when that exec returns; both carry `start`, `<slot>:<launch_id>:<pid>`. A reseat's `Create` carries its new launch id, so its facts match no birth and stay inert. A failed append is said on stderr, naming the kind, and never stops the spawn or the start. `observed` has no writer yet; `ae stats tasks` reads one (see [Task records](#task-records)).
 
 `birth_v` is the family's own version. `birth_v`, `birth`, `target_session_id`, `target` and `target_slot` are frozen across versions; additive optional members keep `birth_v=1`, unknown members are inert, and a change of meaning bumps it. `events::schema_version` is not consulted.
 
@@ -351,9 +351,10 @@ The resume trim keeps every parsed record of the family by action alone (the fam
 
 ## Task records
 
-`ae stats tasks` folds one task record per `assign` id from records that already exist, plus two additive members. Nothing stores the task record itself; the journal is its only source.
+`ae stats tasks` folds one task record per `assign` id from records that already exist, plus a few additive members and one action. Nothing stores the task record itself; the journal is its only source.
 
 - **`assign_launch`** on `assign` is the new seat's first `launch_id`, the same value as its `worker-birth` `birth`. It is a member an older core does not know, so it steps over it. `target_launch_id` is not used: it carries role authorization.
+- **`assign_role`** and **`assign_size`** on `assign` are the task's class: one of `build`, `review`, `navigate`, `chore`, `research`, `judge`, and one of `S`, `M`, `L`. `spawn` writes each only when its flag names it. The two are read independently: a missing, repeated, non-string or unknown value is `unclassified` on its own axis and never costs the record. An older core steps over both.
 - **`seat-launch`** is written by a successful `reseat`, one per move, after the seat's new rows are published and before `_run` starts the new launch. It names the move, never the task.
 
 ```json
@@ -380,9 +381,19 @@ The fact is appended before the move publishes the new launch id, so no start of
 - A start attempt of the producer inside the window whose launch the chain does not hold marks the task incomplete.
 - A limit: when neither the `seat-launch` fact nor any start attempt of the new launch reached the journal, nothing witnesses the move, and the view keeps the earlier segment for the rest of the task.
 
+**Served model.** A segment gets a served model only from a supported `worker-fact` of kind `observed` with an `observed_model` that meets all of these:
+
+- its `target_session_id` is the opening's, its `target_slot` the task's and its `birth` the opening's `assign_launch`;
+- it lies inside the task window (after the opening, before the closure);
+- it carries a `start` key (`<slot>:<launch_id>:<pid>`) of that slot, whose launch is the launch of the segment in force at the fact's position.
+
+A segment is in force from where it begins (the first from the opening, each later one from its activating start) until a start attempt of any other launch. That start is the next segment's, or one after which the running launch is unknown: competing moves that both started, or a start no record names. What was observed before it stands.
+
+So a fact never backfills a later launch, none counts after its launch was replaced, and a fact without `start` counts for no segment: the birth id outlives every reseat, so only the start key proves which launch was seen. The latest counting fact of a segment wins, with its `observed_source`. `observed_effort` is not read. A fact that fails a condition changes nothing, the attribution included. No ae command writes `observed` yet.
+
 **Outcomes.** The first closure of the request (`requests::ledger::request_closures`) decides: `reply` is `done`; `cancel` and `retire-request` are `cancelled`, with the closure's summary as the reason; a `retire` of either end is `unfinished`, naming `producer-retired` or `spawner-retired`. With no closure the task is `open` in a registered session and `unfinished` (`session-ended`, censored, no terminal time) in an ended archive. A closure stamped before its opening is clock-skewed: the outcome stands, the duration is unknown.
 
-**Visibility.** A task is visible while its `assign` is. The resume trim's second pass (see [what a resume trim keeps open](#what-a-resume-trim-keeps-open)) keeps closed tasks only within the room the operational hold left, so an old task can still age out; a core older than this one trims without that pass. An older core reads the journal unchanged: it steps over `assign_launch` and the unknown `seat-launch` action, and its trim keeps the `seat-launch` record only as an ordinary line.
+**Visibility.** A task is visible while its `assign` is. The resume trim's second pass (see [what a resume trim keeps open](#what-a-resume-trim-keeps-open)) keeps closed tasks only within the room the operational hold left, so an old task can still age out; a core before task records trims without that pass. Older cores read the journal unchanged. A core with task records and without the class reads `assign_launch` and `seat-launch` and steps over `assign_role` and `assign_size`. A core before task records also steps over `assign_launch` and the unknown `seat-launch` action, and its trim keeps the `seat-launch` record only as an ordinary line.
 
 ## Consuming the stream: snapshot + cursor
 
