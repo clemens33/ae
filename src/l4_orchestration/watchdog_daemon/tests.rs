@@ -12836,6 +12836,7 @@ mod frozen_counter {
         }
     }
 
+    /// `read` is `None` for a failed capture, else (counted, digest) at `now`.
     fn step(
         prior: Option<FrozenRead>,
         read: Option<(bool, u64)>,
@@ -12843,13 +12844,8 @@ mod frozen_counter {
         now: i64,
         interval: u64,
     ) -> (Option<FrozenRead>, bool) {
-        frozen_step(
-            prior,
-            read,
-            launch,
-            (now, &Suspensions::default()),
-            interval,
-        )
+        let read = read.map(|(counted, digest)| (now, counted.then_some(digest)));
+        frozen_step(prior, read, launch, &Suspensions::default(), interval)
     }
 
     #[test]

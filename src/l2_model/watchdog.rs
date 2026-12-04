@@ -1795,9 +1795,10 @@ pub fn quiet_hash(buf: &str) -> u64 {
     fnv1a(quiet_filter(buf).as_bytes())
 }
 
-/// The digest of a pane capture as drawn, every byte of it: unlike
+/// The digest of a pane capture as drawn, over every byte of it: unlike
 /// [`quiet_hash`] it drops no watchdog footprint, so two captures that differ
-/// anywhere never share it.
+/// only in such a line read apart. Two different captures share it only on a
+/// 64-bit FNV-1a collision.
 #[must_use]
 pub fn capture_digest(buf: &str) -> u64 {
     fnv1a(buf.as_bytes())

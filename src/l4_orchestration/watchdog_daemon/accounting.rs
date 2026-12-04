@@ -845,7 +845,7 @@ fn book_sweep(
 /// Whether the seat is latched dead before this cycle's booking: the carried
 /// latch, or a dead alert the journal holds for its current episode, which is
 /// how a restarted daemon learns a death it already alerted.
-fn dead_before(prior: &PaneState, activity: &Activity) -> bool {
+pub(super) fn dead_before(prior: &PaneState, activity: &Activity) -> bool {
     prior.dead_latched || matches!(activity.death, DeathEpisode::Open(_))
 }
 

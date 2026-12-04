@@ -85,8 +85,9 @@ pub use accounting::{
     wait_challenge_text,
 };
 use accounting::{
-    capture_pane, epoch_second, held_seats, last_done_event_at, last_working_declaration_at,
-    naming, observed_option, restore_idle, slot_latched, sweep_effects, system_time_from_epoch,
+    capture_pane, dead_before, epoch_second, held_seats, last_done_event_at,
+    last_working_declaration_at, naming, observed_option, restore_idle, slot_latched,
+    sweep_effects, system_time_from_epoch,
 };
 mod deadnotice;
 mod heldprompt;
@@ -408,24 +409,26 @@ pub struct FrozenRead {
 /// proves a frozen screen, and its Busy decays: the returned `true`. Unknown,
 /// never Idle, is the caller's to draw.
 ///
-/// `counted` is this cycle's read, `None` when the capture failed: a failed
-/// read keeps the run and decays nothing. A read that is not counted ends the
-/// run; a counted read of another capture or under another launch starts a
-/// new one. `prior` must already be dropped for another seat identity.
+/// `read` is this cycle's read with the epoch of its capture: `None` when the
+/// capture failed, which keeps the run and decays nothing; a `None` digest
+/// when the read is not counted, which ends the run; else the counted
+/// capture's digest. A counted read of another capture or under another launch
+/// starts a new run. `prior` must already be dropped for another seat
+/// identity.
 #[must_use]
 pub fn frozen_step(
     prior: Option<FrozenRead>,
-    counted: Option<(bool, u64)>,
+    read: Option<(i64, Option<u64>)>,
     launch: Option<&str>,
-    (now, suspended): (i64, &crate::watchdog::Suspensions),
+    suspended: &crate::watchdog::Suspensions,
     interval_secs: u64,
 ) -> (Option<FrozenRead>, bool) {
-    let Some((counted, digest)) = counted else {
+    let Some((now, read)) = read else {
         return (prior, false);
     };
-    if !counted {
+    let Some(digest) = read else {
         return (None, false);
-    }
+    };
     let run = prior
         .filter(|held| held.digest == digest && held.launch.as_deref() == launch)
         .unwrap_or_else(|| FrozenRead {
@@ -3027,26 +3030,28 @@ impl Cycle<'_> {
                 .flatten();
             // ONE effective frame a cycle: a codex status row frozen past its
             // bound reads Unknown to every consumer below (`frozen_step`).
+            // A run of another seat, or of a seat whose death is latched or
+            // open, is never spent: accounting resets or clears that state
+            // only after this frame was used.
             let mut harness = self.harness_observation(&capture, tool, &events, &slot, agent);
             let frozen_prior = carried
                 .frozen
                 .take()
-                .filter(|_| carried.identity == Some(identity));
-            let frozen_read = capture_ok.then(|| {
-                (
-                    harness.frame == HarnessState::Busy
-                        && crate::harness_state::counted_busy(&capture, tool),
-                    crate::watchdog::capture_digest(&capture),
-                )
+                .filter(|_| carried.identity == Some(identity) && !dead_before(carried, &activity));
+            // Timed by the capture itself, not by the cycle's start.
+            let frozen_read = capture_at.map(|at| {
+                let digest = (harness.frame == HarnessState::Busy
+                    && crate::harness_state::counted_busy(&capture, tool))
+                .then(|| crate::watchdog::capture_digest(&capture));
+                (at, digest)
             });
             let (frozen, decayed) = frozen_step(
                 frozen_prior,
                 frozen_read,
                 launch,
-                (now, &suspended),
+                &suspended,
                 self.knobs.interval_secs,
             );
-            carried.frozen = frozen;
             if decayed {
                 harness.frame = HarnessState::Unknown;
             }
@@ -3182,6 +3187,8 @@ impl Cycle<'_> {
                 &activity,
                 settling,
             );
+            // This cycle's run outlives any reset accounting made of the rest.
+            booked.next.frozen = frozen;
             if seen.sweep.is_some()
                 && let Some(owed) = continuation.take()
             {
