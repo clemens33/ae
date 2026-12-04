@@ -14,6 +14,18 @@ the last transcript row through the footer.
 | `codex-service-wait-0.152.1-80w.esc` | codex-cli 0.152.1 | the same menu under its older title | RECONSTRUCTED, see below |
 | `codex-service-wait-noretry-0.170.0-80w.esc` | codex-cli 0.170.0 | the menu without the retry option, `› 1. Dismiss and keep waiting` selected | RECONSTRUCTED, see below |
 | `codex-idle-quoting-service-wait-0.156.1-200w.esc` | codex-cli 0.156.1 grammar | idle: an unstyled transcript quote of the whole 0.170.0 menu above the measured idle composer and footer of `codex-idle-0.156.1-200x40.esc` | COMPOSITE control |
+| `codex-idle-0.174.0-80x30.esc` | codex-cli 0.174.0, gpt-6.2-sol high | idle before any turn: the composer between two grey rules from column 0 and no blank row below it; under the lower rule the footer wraps over two rows above the `← for agents` row with its warnings cell. Base read 195 content cells on 4 rows here | 2026-12-04, private tmux server, real login, no prompt sent, measured, path redacted |
+| `codex-idle-0.174.0-88x30.esc` | codex-cli 0.174.0, gpt-6.2-sol high | the same with the footer on one row | as above, pane resized |
+| `codex-idle-0.174.0-52x30.esc` | codex-cli 0.174.0, gpt-6.2-sol high | the same with the footer broken at a separator, braille art above the box | as above, pane resized |
+| `codex-typed-short-0.174.0-80x30.esc` | codex-cli 0.174.0, gpt-6.2-sol high | the unsent draft `fix the bug`; the row under the footer keeps only the warnings cell | as above, typed, never submitted |
+| `codex-typed-wrapped-0.174.0-80x30.esc` | codex-cli 0.174.0, gpt-6.2-sol high | one unsent line codex wrapped over four rows under the `›` indent | as above |
+| `codex-typed-wrapped-0.174.0-52x30.esc` | codex-cli 0.174.0, gpt-6.2-sol high | the same line over six rows | as above, pane resized |
+| `codex-typed-multiline-0.174.0-80x30.esc` | codex-cli 0.174.0, gpt-6.2-sol high | typed with Ctrl+J: `alpha`, an empty line, 90 `─` codex wraps over two rows, an empty line, `bravo`; the typed rule sits under the indent | as above |
+| `codex-working-0.174.0-80x30.esc` | codex-cli 0.174.0, stub provider | a running turn over the empty box | 2026-12-04, private tmux server, scratch `CODEX_HOME`, silent local listener, measured |
+| `codex-working-draft-0.174.0-80x30.esc` | codex-cli 0.174.0, stub provider | a 1520-character paste staged mid-turn BEFORE any Enter: the chip in the box, `tab` to queue message on the second row under the lower rule | as above |
+
+No 0.174.0 frame of a turn held for startup exists: with a scratch MCP server
+that never answered, a turn entered during startup ran at once (2026-12-04).
 
 `codex-starfield-216.esc` is a composite frame. Its rows,
 cells and glyphs are the measured plain capture of a live seat (2026-09-22,

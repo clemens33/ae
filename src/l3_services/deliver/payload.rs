@@ -316,4 +316,48 @@ mod tests {
             assert_eq!(shown(&mixed, CODEX, pasted), None, "{beside}");
         }
     }
+
+    /// codex-cli 0.174.0 between its two rules: one typed line codex wrapped at
+    /// two widths, and one paste it drew as a chip. Provenance:
+    /// tests/fixtures/codex-composer/README.md.
+    #[test]
+    fn a_payload_between_the_rules_of_a_codex_box_is_proved_and_nothing_else_is() {
+        let typed = "please review the composer detector in the delivery path and report every \
+                     row it counts as content, including the footer rows below the box, before \
+                     you change anything in the parser or its fixtures so that the cause is shown \
+                     on a recorded frame first";
+        let pasted = "x register this payload and then wait ".repeat(40);
+        let wrapped = |columns, frame| {
+            let drawing = Drawing {
+                columns: Some(columns),
+                ..CODEX
+            };
+            assert_eq!(shown(frame, drawing, typed), Some(Shown::Text), "{columns}");
+            assert_eq!(
+                shown(frame, drawing, &format!("{typed}.")),
+                None,
+                "{columns}"
+            );
+        };
+        wrapped(
+            80,
+            include_str!(
+                "../../../tests/fixtures/codex-composer/codex-typed-wrapped-0.174.0-80x30.esc"
+            ),
+        );
+        wrapped(
+            52,
+            include_str!(
+                "../../../tests/fixtures/codex-composer/codex-typed-wrapped-0.174.0-52x30.esc"
+            ),
+        );
+        let chip = include_str!(
+            "../../../tests/fixtures/codex-composer/codex-working-draft-0.174.0-80x30.esc"
+        );
+        assert_eq!(
+            shown(chip, CODEX, &pasted),
+            Some(Shown::Chip("[Pasted Content 1520 chars]".to_owned()))
+        );
+        assert_eq!(shown(chip, CODEX, &format!("{pasted}x")), None);
+    }
 }

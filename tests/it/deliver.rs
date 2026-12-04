@@ -4012,3 +4012,34 @@ fn submit_verification_never_reads_the_codex_service_wait_as_a_staged_paste() {
         assert!(rig.wire().is_empty(), "{tag}: reading sends nothing");
     }
 }
+
+/// codex-cli 0.174.0 draws its composer between two rules with no blank row
+/// below it, and a footer that wraps under the lower one
+/// (tests/fixtures/codex-composer/README.md). The whole send reaches such an
+/// idle seat and reads its submit from the emptied box; an unsent draft in the
+/// same box still holds it, by the draft's own cells.
+#[test]
+fn a_send_lands_in_an_idle_ruled_codex_box_and_a_draft_in_it_still_holds() {
+    let idle = include_str!("../fixtures/codex-composer/codex-idle-0.174.0-80x30.esc");
+    let working = include_str!("../fixtures/codex-composer/codex-working-0.174.0-80x30.esc");
+    let draft = include_str!("../fixtures/codex-composer/codex-typed-short-0.174.0-80x30.esc");
+    let now = [("AE_SEND_DEFER_SEC", "0")];
+    let rig = Rig::with_frame("cx174-send", "codex", idle);
+    rig.arm_frame("onenter", working);
+    let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "into the ruled box"], &now);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(rig.transitions(), "onenter\n", "one Enter, no key after it");
+    assert_eq!(rig.enter_count(), 1);
+    let wire = String::from_utf8_lossy(&rig.wire()).into_owned();
+    assert!(wire.contains("into the ruled box"), "{wire:?}");
+
+    let rig = Rig::with_frame("cx174-draft", "codex", draft);
+    let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "held by the draft"], &now);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("target stayed busy (composer occupied: 9 content cells on 1 row)"),
+        "{stderr}"
+    );
+    assert!(rig.wire().is_empty(), "nothing reaches the draft");
+    assert_eq!(rig.enter_count(), 0);
+}

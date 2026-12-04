@@ -236,7 +236,8 @@ impl CaptureSpec {
 pub enum InputModel {
     /// A prompt bounded by a structural bottom border.
     BorderDelimited,
-    /// A styled prompt bounded by the last blank row before its footer.
+    /// A styled prompt bounded by the rule that closes its box, or without one
+    /// by the last blank row before its footer.
     StyleDelimited,
     /// No input-box grammar is modelled.
     Unmodelled,
@@ -1395,7 +1396,7 @@ const CODEX: ToolAdapter = ToolAdapter {
     kind: ToolKind::Codex,
     name: "codex",
     process_family_prefix: None,
-    measured_version: Some("0.171.0"),
+    measured_version: Some("0.174.0"),
     label: Some("codex"),
     client: "cx",
     launch_marker: Some("CODEX"),
@@ -2837,7 +2838,7 @@ mod tests {
                     kind: ToolKind::Codex,
                     name: "codex",
                     process_family_prefix: None,
-                    measured_version: Some("0.171.0"),
+                    measured_version: Some("0.174.0"),
                     label: Some("codex"),
                     client: "cx",
                     launch_marker: Some("CODEX"),

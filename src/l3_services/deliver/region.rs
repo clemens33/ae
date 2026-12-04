@@ -35,9 +35,10 @@ enum StopAt {
     /// claude: the box's bottom border — a row whose printable content is
     /// ENTIRELY U+2500 and which spans the full width of the region.
     Border,
-    /// codex: no bottom border at all, so the LAST blank row below the prompt
-    /// (its separator above the model/path footer).
-    Blank,
+    /// codex, whose footer follows the box: the lower rule of a ruled box
+    /// ([`ruled_end`], 0.174.0), else the LAST blank row below the prompt (the
+    /// separator above the model/path footer).
+    Footer,
 }
 
 /// The live prompt found in a parsed region.
@@ -109,6 +110,24 @@ fn is_border(row: &str, max_width: usize) -> bool {
     !row.is_empty() && row.chars().all(|ch| ch == '─') && row.chars().count() == max_width
 }
 
+/// The row that closes a ruled codex box: the first under the prompt that is a
+/// rule as wide as the one directly over it. Codex draws both from the first
+/// column and every draft row under the `›` indent, so a rule typed into the
+/// box is neither. Whatever follows that row is footer, however it wraps and
+/// whatever it says. `None` without such a pair.
+fn ruled_end(rows: &[String], prompt_line: usize) -> Option<usize> {
+    let width = rule_cells(rows.get(prompt_line.checked_sub(1)?)?)?;
+    (prompt_line + 1..rows.len()).find(|&line| rule_cells(&rows[line]) == Some(width))
+}
+
+/// The width of a row that is a rule from its first column: U+2500 throughout,
+/// a braille dot standing on a later cell being furniture.
+fn rule_cells(row: &str) -> Option<usize> {
+    let row = row.trim_end_matches(is_space);
+    (row.starts_with('─') && row.chars().all(|ch| ch == '─' || is_braille(ch)))
+        .then(|| row.chars().count())
+}
+
 /// Where the input box ends — `_input_region_content_end`.
 fn content_end(segments: &[Segment], prompt_line: usize, stop_at: StopAt) -> usize {
     let Some(last) = segments.last() else {
@@ -149,7 +168,12 @@ fn content_end(segments: &[Segment], prompt_line: usize, stop_at: StopAt) -> usi
             end = seg.line;
         }
     }
-    if stop_at == StopAt::Blank {
+    if stop_at == StopAt::Footer {
+        // A ruled box has no blank row under it, and a blank row inside it is a
+        // row of the draft.
+        if let Some(lower) = ruled_end(&rows, prompt_line) {
+            return lower;
+        }
         // The LAST blank row below the prompt — codex's separator above the
         // footer.
         for line in ((prompt_line + 1)..end).rev() {
@@ -206,7 +230,7 @@ fn gather(segments: &[Segment], model: InputModel) -> Option<Gathered> {
             // the same ornament bold AND dim.
             let found = prompt(segments, true, &["›"])?;
             let composer = segments[found.index].line;
-            let end = content_end(segments, composer, StopAt::Blank);
+            let end = content_end(segments, composer, StopAt::Footer);
             // Content is everything after the ANCHOR ornament only.
             let mut gathered = Gathered {
                 text: String::new(),
@@ -2531,6 +2555,138 @@ mod tests {
     const CODEX_DRAFT: &str = include_str!(
         "../../../tests/fixtures/codex-composer/codex-working-draft-0.162.1-200x40.esc"
     );
+    /// codex 0.174.0 draws its box between two rules and no blank row below it.
+    /// Idle at three widths, the footer wrapped over two rows at 80 and 52
+    /// columns. Provenance: tests/fixtures/codex-composer/README.md.
+    const CODEX_174_IDLE_80: &str =
+        include_str!("../../../tests/fixtures/codex-composer/codex-idle-0.174.0-80x30.esc");
+    const CODEX_174_IDLE_88: &str =
+        include_str!("../../../tests/fixtures/codex-composer/codex-idle-0.174.0-88x30.esc");
+    const CODEX_174_IDLE_52: &str =
+        include_str!("../../../tests/fixtures/codex-composer/codex-idle-0.174.0-52x30.esc");
+    /// A running turn over the same empty box.
+    const CODEX_174_WORKING: &str =
+        include_str!("../../../tests/fixtures/codex-composer/codex-working-0.174.0-80x30.esc");
+    /// Unsent drafts: one short row, one long line codex wrapped, and one with
+    /// empty lines and a typed rule between two words.
+    const CODEX_174_SHORT: &str =
+        include_str!("../../../tests/fixtures/codex-composer/codex-typed-short-0.174.0-80x30.esc");
+    const CODEX_174_WRAPPED_80: &str = include_str!(
+        "../../../tests/fixtures/codex-composer/codex-typed-wrapped-0.174.0-80x30.esc"
+    );
+    const CODEX_174_WRAPPED_52: &str = include_str!(
+        "../../../tests/fixtures/codex-composer/codex-typed-wrapped-0.174.0-52x30.esc"
+    );
+    const CODEX_174_MULTILINE: &str = include_str!(
+        "../../../tests/fixtures/codex-composer/codex-typed-multiline-0.174.0-80x30.esc"
+    );
+    /// A paste chip staged mid-turn, before any Enter.
+    const CODEX_174_CHIP: &str = include_str!(
+        "../../../tests/fixtures/codex-composer/codex-working-draft-0.174.0-80x30.esc"
+    );
+
+    /// An occupied box holding `text`, whose blanks are no cells, on `rows`.
+    fn typed(text: &str, rows: usize) -> Reading {
+        Reading {
+            occupancy: Occupancy::Occupied,
+            cells: text.chars().filter(|ch| !ch.is_whitespace()).count(),
+            rows,
+        }
+    }
+
+    const EMPTY_BOX: Reading = Reading {
+        occupancy: Occupancy::Idle,
+        cells: 0,
+        rows: 0,
+    };
+
+    #[test]
+    fn an_empty_codex_box_between_two_rules_is_idle_whatever_is_drawn_under_it() {
+        for (frame, name) in [
+            (CODEX_174_IDLE_80, "idle 80"),
+            (CODEX_174_IDLE_88, "idle 88"),
+            (CODEX_174_IDLE_52, "idle 52"),
+            (CODEX_174_WORKING, "working 80"),
+        ] {
+            assert_eq!(read(frame, InputModel::StyleDelimited), EMPTY_BOX, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_draft_between_the_rules_is_counted_by_its_own_cells_and_nothing_under_the_box() {
+        let style = InputModel::StyleDelimited;
+        let line = "please review the composer detector in the delivery path and report every \
+                    row it counts as content, including the footer rows below the box, before \
+                    you change anything in the parser or its fixtures so that the cause is shown \
+                    on a recorded frame first";
+        assert_eq!(read(CODEX_174_SHORT, style), typed("fix the bug", 1));
+        // The row counts are codex's own wrap at each width.
+        for (frame, rows) in [(CODEX_174_WRAPPED_80, 4), (CODEX_174_WRAPPED_52, 6)] {
+            assert_eq!(read(frame, style), typed(line, rows));
+            assert!(holds_pasted(frame, style, line));
+        }
+        // Typed: `alpha`, an empty line, 90 rules codex wraps over two rows, an
+        // empty line, `bravo`. The typed rule sits under the `›` indent.
+        let multiline = format!("alpha{}bravo", "─".repeat(90));
+        assert_eq!(read(CODEX_174_MULTILINE, style), typed(&multiline, 4));
+    }
+
+    #[test]
+    fn a_paste_chip_between_the_rules_is_ae_own_staged_paste_and_not_yet_submitted() {
+        let style = InputModel::StyleDelimited;
+        assert_eq!(
+            read(CODEX_174_CHIP, style),
+            typed("[Pasted Content 1520 chars]", 1)
+        );
+        assert!(staged_paste(CODEX_174_CHIP, style));
+        assert!(!queued_submission(CODEX_174_CHIP, style));
+    }
+
+    #[test]
+    fn a_blank_row_between_the_rules_is_a_row_of_the_draft() {
+        // Synthetic: the 0.174.0 layout around a draft whose first line is empty.
+        let rule = "─".repeat(40);
+        let frame = format!("{rule}\n\u{1b}[1m›\u{1b}[0m\n\n  bravo\n{rule}\n  model · ~/x\n");
+        assert_eq!(read(&frame, InputModel::StyleDelimited), typed("bravo", 1));
+    }
+
+    #[test]
+    fn only_an_equal_rule_from_column_zero_closes_the_codex_box_a_rule_opens() {
+        let style = InputModel::StyleDelimited;
+        let rule = "─".repeat(40);
+        let boxed = |upper: &str, under: &str| {
+            format!("t\n{upper}\n\u{1b}[1m›\u{1b}[0m\n{under}\n  footer\n")
+        };
+        assert_eq!(read(&boxed(&rule, &rule), style), EMPTY_BOX);
+        // A braille dot standing on a rule cell is furniture, as everywhere.
+        let dotted = format!("{}⠁{}", "─".repeat(10), "─".repeat(29));
+        assert_eq!(read(&boxed(&rule, &dotted), style), EMPTY_BOX);
+        assert_eq!(read(&boxed(&dotted, &rule), style), EMPTY_BOX);
+        // Typed rows sit under the indent, however long the rule in them.
+        let indented = format!("  {}\n{rule}", "─".repeat(38));
+        assert_eq!(
+            read(&boxed(&rule, &indented), style),
+            typed(&"─".repeat(38), 1)
+        );
+        // A rule of another width, one with a word on it, or one whose first
+        // cell is not drawn, closes nothing: the footer stays counted.
+        for under in [
+            "─".repeat(39),
+            "─".repeat(41),
+            format!("{} x {}", "─".repeat(20), "─".repeat(17)),
+            format!("⠁{}", "─".repeat(39)),
+        ] {
+            let counted = typed(&format!("{under}footer").replace('⠁', ""), 2);
+            assert_eq!(read(&boxed(&rule, &under), style), counted, "{under}");
+        }
+        // No rule over the prompt: no ruled box, and a rule under it is content.
+        assert_eq!(
+            read(&boxed("", &rule), style),
+            typed(&format!("{rule}footer"), 2)
+        );
+        // The older layout under a transcript rule: its blank row still ends it.
+        assert_eq!(read(&boxed(&rule, ""), style), EMPTY_BOX, "blank separator");
+    }
 
     #[test]
     fn a_codex_turn_held_for_its_startup_reads_as_queued_and_an_unsent_one_does_not() {

@@ -4336,6 +4336,25 @@ mod tests {
         assert_eq!(staged_verdict(Some(&echo), style), SubmitState::StillStaged);
     }
 
+    /// codex-cli 0.174.0, idle at 80 columns and mid-turn with an empty box and
+    /// with a staged chip. Provenance: tests/fixtures/codex-composer/README.md.
+    #[test]
+    fn a_codex_0_174_seat_is_delivered_to_and_its_submit_is_read_from_the_box_alone() {
+        let style = InputModel::StyleDelimited;
+        let idle = include_str!("../../tests/fixtures/codex-composer/codex-idle-0.174.0-80x30.esc");
+        let working =
+            include_str!("../../tests/fixtures/codex-composer/codex-working-0.174.0-80x30.esc");
+        let chip = include_str!(
+            "../../tests/fixtures/codex-composer/codex-working-draft-0.174.0-80x30.esc"
+        );
+        // The quiet gate: nothing holds an idle seat, whatever its footer draws.
+        let held = Snapshot::of(Some(crate::deliver::region::read(idle, style)), None);
+        assert_eq!(held.map(Snapshot::evidence), None);
+        // After Enter the empty box is the submit; a chip in it is not.
+        assert_eq!(staged_verdict(Some(working), style), SubmitState::Submitted);
+        assert_eq!(staged_verdict(Some(chip), style), SubmitState::StillStaged);
+    }
+
     #[test]
     fn a_viewer_counts_only_on_the_pane_and_inside_the_grace() {
         let client = |pane: &str, activity: Option<u64>| crate::tmux::ObservedClient {
