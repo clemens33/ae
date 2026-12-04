@@ -2,8 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.26] - 2026-12-04
+Release proof: hp merge gate on base ba207f5a6f103b225e1d6987e6eee14af4beae12, whole receipt age 6603s, not selected: 3264 of 5584
+- Freeze the stalebusy acceptance: a frozen codex status row decays to Unknown
+- Decay a codex Busy frozen on its status row to Unknown
+- Keep a fresh frozen-row run through accounting, timed by its capture
+- Install the stalebusy acceptance R2: settle the rig before each measurement
+- Answer the stalebusy mutation survivors
+
 ## [v2026.12.25] - 2026-12-04
-Release proof: hp whole receipt of 569deb81842f11f1ed601a961a6995d85a9a4264
 - Settle a failing spawn when stderr refuses its lines
 - Say that spawn drops refused stderr lines and tighten its tests
 
