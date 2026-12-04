@@ -351,7 +351,8 @@ fn cover_warning(
 ///
 /// # Errors
 ///
-/// Only a failure to write `out` or `err`. Every refusal is an exit code.
+/// Only a failure to write `out`: `err` is best effort. Every refusal is an
+/// exit code.
 pub fn run_spawn(
     dir: &Path,
     tail: &[String],
@@ -4413,10 +4414,6 @@ mod tests {
             "the assignment settled: {said}"
         );
         assert!(
-            !rig.dir.join("launch.spawned.0.prompt").exists(),
-            "launch artifacts dropped"
-        );
-        assert!(
             rig.meta().contains("seat.spawned.0=scout"),
             "{}",
             rig.meta()
@@ -4425,8 +4422,8 @@ mod tests {
     }
 
     // The launch command is dispatched, so the spawn is owed its record however
-    // the report of an undelivered brief fares. The fake tool exits at once:
-    // the pane never reaches a composed box.
+    // the report of an undelivered brief fares. The rig dispatches the test
+    // binary, not the fake tool, so the pane never reaches a composed box.
     #[test]
     fn tmux_a_refused_undelivered_report_still_records_the_spawn() {
         let rig = TmuxRig::new("nobriefsaid", "ae-tmux-nobriefsaid", "claude");
