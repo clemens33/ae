@@ -201,6 +201,18 @@ pub fn read_frame(capture: &str, tool: ToolKind) -> Option<FrameReading> {
     }
 }
 
+/// Whether `capture` reads Busy on codex's status row alone: the verdict rests
+/// on `(<elapsed> • <key> to interrupt)`, whose elapsed counter a live codex
+/// redraws every second. The interrupt hint of a streaming answer, a service
+/// wait and every other harness's frame carry no such counter.
+#[must_use]
+pub fn counted_busy(capture: &str, tool: ToolKind) -> bool {
+    matches!(tool.input_model(), InputModel::StyleDelimited)
+        && read_frame(capture, tool).is_some_and(|frame| {
+            frame.state == HarnessState::Busy && frame.current.as_deref().is_some_and(codex_status)
+        })
+}
+
 /// Whether the grammar [`classify`] routes this tool to is the frame the tool
 /// draws. Muse is routed to claude's grammar and draws its own frame.
 #[must_use]

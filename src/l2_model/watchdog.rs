@@ -1792,10 +1792,23 @@ pub fn quiet_filter(buf: &str) -> String {
 /// The baseline hash of a pane, over [`quiet_filter`]'s output.
 #[must_use]
 pub fn quiet_hash(buf: &str) -> u64 {
+    fnv1a(quiet_filter(buf).as_bytes())
+}
+
+/// The digest of a pane capture as drawn, every byte of it: unlike
+/// [`quiet_hash`] it drops no watchdog footprint, so two captures that differ
+/// anywhere never share it.
+#[must_use]
+pub fn capture_digest(buf: &str) -> u64 {
+    fnv1a(buf.as_bytes())
+}
+
+/// FNV-1a 64 over `bytes`.
+fn fnv1a(bytes: &[u8]) -> u64 {
     const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
     let mut hash = OFFSET_BASIS;
-    for byte in quiet_filter(buf).as_bytes() {
+    for byte in bytes {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(PRIME);
     }

@@ -913,6 +913,7 @@ fn clear_death_latch(
         human_prompt_streak: 0,
         proof_frame: None,
         task_since: None,
+        frozen: None,
         ..next.clone()
     })
 }

@@ -12813,3 +12813,129 @@ fn a_joined_desk_notice_has_its_own_line_before_the_overview_trailer() {
         );
     }
 }
+
+/// stalebusy: a frozen codex status row ([`super::frozen_step`]), the cases the
+/// whole-cycle acceptance in `quietwork_spec` does not reach.
+mod frozen_counter {
+    use super::super::{FrozenRead, frozen_step};
+    use crate::tool::ToolKind;
+    use crate::watchdog::Suspensions;
+
+    const WORKING: &str =
+        include_str!("../../../tests/fixtures/harness-state/codex-busy-280x40.txt");
+    const STREAM: &str =
+        include_str!("../../../tests/fixtures/harness-state/codex-stream-ruled-0.174.0-80w.txt");
+    const CLAUDE: &str =
+        include_str!("../../../tests/fixtures/harness-state/claude-busy-167x40.txt");
+
+    fn run(digest: u64, since: i64, launch: Option<&str>) -> FrozenRead {
+        FrozenRead {
+            digest,
+            since,
+            launch: launch.map(str::to_owned),
+        }
+    }
+
+    fn step(
+        prior: Option<FrozenRead>,
+        read: Option<(bool, u64)>,
+        launch: Option<&str>,
+        now: i64,
+        interval: u64,
+    ) -> (Option<FrozenRead>, bool) {
+        frozen_step(
+            prior,
+            read,
+            launch,
+            (now, &Suspensions::default()),
+            interval,
+        )
+    }
+
+    #[test]
+    fn the_bound_is_two_cycles_and_never_under_sixty_seconds() {
+        let held = || Some(run(7, 0, Some("L")));
+        let decays = |now, interval| step(held(), Some((true, 7)), Some("L"), now, interval).1;
+        assert!(!decays(59, 5), "a short cadence still waits the floor");
+        assert!(decays(60, 5));
+        assert!(!decays(119, 60));
+        assert!(decays(120, 60));
+        assert!(!decays(199, 100), "a long cadence waits two cycles");
+        assert!(decays(200, 100));
+    }
+
+    #[test]
+    fn a_first_counted_read_starts_its_run_at_this_read() {
+        assert_eq!(
+            step(None, Some((true, 7)), Some("L"), 42, 60),
+            (Some(run(7, 42, Some("L"))), false)
+        );
+    }
+
+    #[test]
+    fn another_capture_or_another_launch_starts_a_new_run() {
+        let held = || Some(run(7, 0, Some("L")));
+        assert_eq!(
+            step(held(), Some((true, 8)), Some("L"), 500, 60),
+            (Some(run(8, 500, Some("L"))), false)
+        );
+        assert_eq!(
+            step(held(), Some((true, 7)), Some("M"), 500, 60),
+            (Some(run(7, 500, Some("M"))), false)
+        );
+        assert_eq!(
+            step(held(), Some((true, 7)), None, 500, 60),
+            (Some(run(7, 500, None)), false)
+        );
+    }
+
+    #[test]
+    fn an_uncounted_read_ends_the_run_and_a_failed_read_keeps_it() {
+        let held = || Some(run(7, 0, Some("L")));
+        assert_eq!(
+            step(held(), Some((false, 7)), Some("L"), 500, 60),
+            (None, false)
+        );
+        assert_eq!(
+            step(held(), None, Some("L"), 500, 60),
+            (held(), false),
+            "no reading decays nothing and forgets nothing"
+        );
+    }
+
+    #[test]
+    fn only_codexs_status_row_busy_is_counted() {
+        assert!(crate::harness_state::counted_busy(WORKING, ToolKind::Codex));
+        assert_eq!(
+            crate::harness_state::classify(STREAM, ToolKind::Codex),
+            crate::harness_state::HarnessState::Busy,
+            "premise: the streaming hint reads Busy"
+        );
+        assert!(!crate::harness_state::counted_busy(STREAM, ToolKind::Codex));
+        assert!(!crate::harness_state::counted_busy(
+            CLAUDE,
+            ToolKind::Claude
+        ));
+        assert!(!crate::harness_state::counted_busy(
+            WORKING,
+            ToolKind::Claude
+        ));
+    }
+
+    #[test]
+    fn the_capture_digest_reads_what_the_motion_hash_filters() {
+        let echo = "  └ Marked lead working: alpha";
+        let other = "  └ Marked lead working: bravo";
+        let before = format!("x\n{echo}\ny\n");
+        let after = format!("x\n{other}\ny\n");
+        assert_eq!(
+            crate::watchdog::quiet_hash(&before),
+            crate::watchdog::quiet_hash(&after),
+            "premise: the motion hash drops the state echo"
+        );
+        assert_ne!(
+            crate::watchdog::capture_digest(&before),
+            crate::watchdog::capture_digest(&after)
+        );
+    }
+}

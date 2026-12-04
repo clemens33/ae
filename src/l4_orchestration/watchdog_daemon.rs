@@ -377,6 +377,67 @@ pub struct PaneState {
     /// under the start key they were read against. Memory only: a restart
     /// only witnesses, and the next cycle may book.
     pub reach_witness: Option<reach::Witness>,
+    /// The episode of one unchanged codex status row ([`frozen_step`]).
+    /// Memory only: a restart proves the bound again.
+    pub frozen: Option<FrozenRead>,
+}
+
+/// How many cycles a codex capture whose Busy rests on its status row alone
+/// may stay byte-identical before that Busy decays to Unknown.
+const FROZEN_COUNTER_CYCLES: u64 = 2;
+
+/// The least awake time that decays such a Busy, whatever the cadence.
+const FROZEN_COUNTER_FLOOR_SECS: u64 = 60;
+
+/// One unbroken run of byte-identical captures that each read Busy on codex's
+/// status row alone ([`crate::harness_state::counted_busy`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FrozenRead {
+    /// [`crate::watchdog::capture_digest`] of the capture.
+    pub digest: u64,
+    /// Epoch of the first read of that capture.
+    pub since: i64,
+    /// The seat's launch the run was read under.
+    pub launch: Option<String>,
+}
+
+/// One cycle of a frozen codex status row. Codex counts the elapsed time of a
+/// running turn in whole seconds on that row, so a live seat never draws the
+/// same capture twice a cycle apart. A capture that reads Busy on the row
+/// alone and stays byte-identical for `max(2 cycles, 60 s)` of awake time
+/// proves a frozen screen, and its Busy decays: the returned `true`. Unknown,
+/// never Idle, is the caller's to draw.
+///
+/// `counted` is this cycle's read, `None` when the capture failed: a failed
+/// read keeps the run and decays nothing. A read that is not counted ends the
+/// run; a counted read of another capture or under another launch starts a
+/// new one. `prior` must already be dropped for another seat identity.
+#[must_use]
+pub fn frozen_step(
+    prior: Option<FrozenRead>,
+    counted: Option<(bool, u64)>,
+    launch: Option<&str>,
+    (now, suspended): (i64, &crate::watchdog::Suspensions),
+    interval_secs: u64,
+) -> (Option<FrozenRead>, bool) {
+    let Some((counted, digest)) = counted else {
+        return (prior, false);
+    };
+    if !counted {
+        return (None, false);
+    }
+    let run = prior
+        .filter(|held| held.digest == digest && held.launch.as_deref() == launch)
+        .unwrap_or_else(|| FrozenRead {
+            digest,
+            since: now,
+            launch: launch.map(str::to_owned),
+        });
+    let bound = FROZEN_COUNTER_CYCLES
+        .saturating_mul(interval_secs)
+        .max(FROZEN_COUNTER_FLOOR_SECS);
+    let decayed = suspended.awake_secs(run.since, now) >= bound;
+    (Some(run), decayed)
 }
 
 /// What the cycle knows BESIDE its [`Observation`] (#225, #283): carried as a
@@ -2964,10 +3025,35 @@ impl Cycle<'_> {
             let limit_reset = reads_reset(throttle, carried.limit_since.is_some())
                 .then(|| self.own_reset(&carry.quota, &slot, pin.as_deref(), now))
                 .flatten();
+            // ONE effective frame a cycle: a codex status row frozen past its
+            // bound reads Unknown to every consumer below (`frozen_step`).
+            let mut harness = self.harness_observation(&capture, tool, &events, &slot, agent);
+            let frozen_prior = carried
+                .frozen
+                .take()
+                .filter(|_| carried.identity == Some(identity));
+            let frozen_read = capture_ok.then(|| {
+                (
+                    harness.frame == HarnessState::Busy
+                        && crate::harness_state::counted_busy(&capture, tool),
+                    crate::watchdog::capture_digest(&capture),
+                )
+            });
+            let (frozen, decayed) = frozen_step(
+                frozen_prior,
+                frozen_read,
+                launch,
+                (now, &suspended),
+                self.knobs.interval_secs,
+            );
+            carried.frozen = frozen;
+            if decayed {
+                harness.frame = HarnessState::Unknown;
+            }
             let seen = Observation {
                 now_epoch: now,
                 hash,
-                harness: self.harness_observation(&capture, tool, &events, &slot, agent),
+                harness,
                 identity,
                 is_dead: classify_dead(&pane.current_command, descendancy),
                 throttle,
@@ -3025,11 +3111,7 @@ impl Cycle<'_> {
                         (overview.as_ref(), desk.as_ref()),
                         now,
                     )
-                    .map(|sweep| {
-                        sweep.with_turn_running(
-                            crate::harness_state::classify(&capture, tool).is_busy(),
-                        )
-                    }),
+                    .map(|sweep| sweep.with_turn_running(harness.frame.is_busy())),
                 own_work: outstanding.of(Seat::new(self.session, &slot, agent)),
                 auto_in_flight: if crate::autoreseat::in_flight(
                     &self.auto,
