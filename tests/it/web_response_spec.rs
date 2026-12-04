@@ -13,6 +13,12 @@ use ae::web::server::{self, Cut, Options, Probe, Running, Seen};
 use ae::web::state::{Read, Source};
 
 const WAIT: Duration = Duration::from_secs(5);
+/// The wait for the first response byte of the full state. [`Seen::FirstByte`]
+/// reports the first byte of the request, so the response starts only after the
+/// worker has rendered the whole snapshot, and on a loaded machine that takes
+/// longer than [`WAIT`] in a test build. This only bounds a hang: the deadline
+/// under test runs on the manual clock, from the first write.
+const RENDER_WAIT: Duration = Duration::from_mins(1);
 const BODY_CAP: usize = 65_536;
 const ROW_CAP: usize = 500;
 
@@ -224,6 +230,9 @@ fn a_client_that_does_not_read_is_cut_at_the_whole_response_deadline() {
     }) else {
         panic!("state request worker");
     };
+    stalled
+        .set_read_timeout(Some(RENDER_WAIT))
+        .unwrap_or_else(|error| panic!("fixture render deadline: {error}"));
     let mut first_byte = [0];
     assert_eq!(
         stalled
