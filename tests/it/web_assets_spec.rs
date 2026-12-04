@@ -208,7 +208,7 @@ fn the_side_columns_have_their_own_bounded_widths() {
         "--left:232px;--right:clamp(280px,24vw,360px);",
         "grid-template-columns:minmax(180px,min(var(--left),480px))0minmax(360px,1fr)0\
          minmax(240px,min(var(--right),560px,100%-360px-min(var(--left),480px)));",
-        "@media(max-width:1099px){main{grid-template-columns:240pxminmax(0,1fr)240px;}\
+        "@medianotalland(min-width:1100px){main{grid-template-columns:240pxminmax(0,1fr)240px;}\
          .resize{display:none;}}",
     ] {
         assert_eq!(css.matches(rule).count(), 1, "{rule}");

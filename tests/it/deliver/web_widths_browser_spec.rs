@@ -202,6 +202,30 @@ fn mouse(tab: &mut Tab, kind: &str, x: i64, y: i64, held: bool, count: i64) {
     );
 }
 
+fn touch_emulation(tab: &mut Tab, enabled: bool) {
+    tab.call(
+        "Emulation.setTouchEmulationEnabled",
+        Value::obj([
+            ("enabled", Value::Bool(enabled)),
+            ("maxTouchPoints", Value::Num(1)),
+        ]),
+    );
+}
+
+/// One finger, at `at` or lifted.
+fn finger(tab: &mut Tab, kind: &str, at: Option<(i64, i64)>) {
+    let points = at.map_or_else(Vec::new, |(x, y)| {
+        vec![Value::obj([("x", Value::Num(x)), ("y", Value::Num(y))])]
+    });
+    tab.call(
+        "Input.dispatchTouchEvent",
+        Value::obj([
+            ("type", Value::str(kind)),
+            ("touchPoints", Value::Arr(points)),
+        ]),
+    );
+}
+
 /// The `side` handle pressed, moved `by` px sideways in two steps and released.
 fn drag(tab: &mut Tab, check: &'static str, side: &str, by: i64) -> Checked {
     let (x, y) = spot(tab, check, side)?;
@@ -377,6 +401,97 @@ fn keys(tab: &mut Tab) -> Checked {
     Ok(())
 }
 
+/// Another pointer on the dragged handle: a press, a move, and each way a drag can end.
+const OTHER_POINTER: &str = r"
+const handle = document.querySelector('[data-role=resize-left]');
+const x = handle.getBoundingClientRect().left + 4;
+const send = (type, primary) => handle.dispatchEvent(new PointerEvent(type, {pointerId: 99,
+  pointerType: 'touch', isPrimary: primary, button: 0, clientX: x + 100, bubbles: true,
+  cancelable: true}));
+send('pointerdown', true);
+send('pointermove', true);
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach(type => send(type, false));
+return {ok: true};
+";
+
+/// A double click that reaches the dragged handle from elsewhere.
+const DOUBLE_CLICK: &str = r"
+const handle = document.querySelector('[data-role=resize-left]');
+handle.dispatchEvent(new MouseEvent('dblclick', {bubbles: true, cancelable: true}));
+return {ok: true};
+";
+
+const HELD_DEFAULT: &str =
+    r#"{"left":262,"right":346,"kept":[null,null],"aria":[[262,180,480],[346,240,560]]}"#;
+
+/// The left handle held with the mouse, moved 30 px from its default, on a fresh page.
+fn holding(tab: &mut Tab, check: &'static str) -> Result<(i64, i64), Failed> {
+    tab.view(WIDE);
+    reload_with(tab, check, None, None)?;
+    columns(tab, check, DEFAULTS)?;
+    let (x, y) = spot(tab, check, "left")?;
+    mouse(tab, "mouseMoved", x, y, false, 0);
+    mouse(tab, "mousePressed", x, y, true, 1);
+    mouse(tab, "mouseMoved", x + 30, y, true, 0);
+    columns(tab, check, HELD_DEFAULT)?;
+    Ok((x, y))
+}
+
+/// A drag belongs to the pointer that began it: another one neither takes it, moves it nor ends it.
+fn held_against_pointers(tab: &mut Tab) -> Checked {
+    const CHECK: &str = "widths-held-pointer";
+    let want =
+        r#"{"left":292,"right":346,"kept":["292",null],"aria":[[292,180,480],[346,240,560]]}"#;
+    touch_emulation(tab, true);
+    let ran = holding(tab, CHECK).and_then(|(x, y)| {
+        tab.holds(CHECK, OTHER_POINTER, "")?;
+        // A finger on the handle is the primary pointer of its own type.
+        finger(tab, "touchStart", Some((x + 30, y)));
+        finger(tab, "touchEnd", None);
+        mouse(tab, "mouseMoved", x + 60, y, true, 0);
+        mouse(tab, "mouseReleased", x + 60, y, false, 1);
+        columns(tab, CHECK, want)
+    });
+    touch_emulation(tab, false);
+    ran?;
+    ok(CHECK, WIDE);
+    Ok(())
+}
+
+/// The keys and a double click wait while a handle is dragged, so what shows and what is
+/// kept cannot part.
+fn held_against_keys(tab: &mut Tab) -> Checked {
+    const CHECK: &str = "widths-held-keys";
+    let (x, y) = holding(tab, CHECK)?;
+    focus(tab, CHECK, "left")?;
+    press(tab, HOME, false);
+    press(tab, RIGHTWARD, true);
+    tab.holds(CHECK, DOUBLE_CLICK, "")?;
+    mouse(tab, "mouseReleased", x + 30, y, false, 1);
+    let want =
+        r#"{"left":262,"right":346,"kept":["262",null],"aria":[[262,180,480],[346,240,560]]}"#;
+    columns(tab, CHECK, want)?;
+    reload(tab, CHECK)?;
+    columns(tab, CHECK, want)?;
+    // Released, the keys work again.
+    focus(tab, CHECK, "left")?;
+    press(tab, HOME, false);
+    columns(tab, CHECK, DEFAULTS)?;
+    ok(CHECK, WIDE);
+    Ok(())
+}
+
+/// Both held cases run, and a failure names each that failed.
+fn held(tab: &mut Tab) -> Checked {
+    match (held_against_pointers(tab), held_against_keys(tab)) {
+        (Err(first), Err(second)) => Err(Failed::new(
+            first.check,
+            format!("{}; {}: {}", first.detail, second.check, second.detail),
+        )),
+        (first, second) => first.and(second),
+    }
+}
+
 /// Drags past either end stop at the column's limits.
 fn limits(tab: &mut Tab) -> Checked {
     const CHECK: &str = "widths-limits";
@@ -542,36 +657,14 @@ fn touched(tab: &mut Tab) -> Checked {
     tab.view(WIDE);
     reload_with(tab, CHECK, None, None)?;
     columns(tab, CHECK, DEFAULTS)?;
-    let touch = |tab: &mut Tab, enabled: bool| {
-        tab.call(
-            "Emulation.setTouchEmulationEnabled",
-            Value::obj([
-                ("enabled", Value::Bool(enabled)),
-                ("maxTouchPoints", Value::Num(1)),
-            ]),
-        );
-    };
-    touch(tab, true);
+    touch_emulation(tab, true);
     let moved = spot(tab, CHECK, "left").map(|(x, y)| {
-        for (kind, at) in [
-            ("touchStart", Some(x)),
-            ("touchMove", Some(x + 20)),
-            ("touchMove", Some(x + 40)),
-            ("touchEnd", None),
-        ] {
-            let points = at.map_or_else(Vec::new, |at| {
-                vec![Value::obj([("x", Value::Num(at)), ("y", Value::Num(y))])]
-            });
-            tab.call(
-                "Input.dispatchTouchEvent",
-                Value::obj([
-                    ("type", Value::str(kind)),
-                    ("touchPoints", Value::Arr(points)),
-                ]),
-            );
-        }
+        finger(tab, "touchStart", Some((x, y)));
+        finger(tab, "touchMove", Some((x + 20, y)));
+        finger(tab, "touchMove", Some((x + 40, y)));
+        finger(tab, "touchEnd", None);
     });
-    touch(tab, false);
+    touch_emulation(tab, false);
     moved?;
     columns(
         tab,
@@ -600,6 +693,7 @@ pub(super) fn check_widths(tab: &mut Tab, out: Option<&Path>) -> Checked {
         defaults(tab, out)?;
         dragged(tab, out)?;
         keys(tab)?;
+        held(tab)?;
         limits(tab)?;
         constrained(tab)?;
         stored(tab)?;

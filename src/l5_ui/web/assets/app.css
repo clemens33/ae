@@ -538,7 +538,7 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   .dq-talk > .dq-btn { min-height: 28px; font-size: var(--small); }
 }
 /* Below 1100 px both side columns are 240 px, whatever width is kept, and have no handle. */
-@media (max-width: 1099px) {
+@media not all and (min-width: 1100px) {
   main { grid-template-columns: 240px minmax(0, 1fr) 240px; }
   .resize { display: none; }
 }

@@ -382,12 +382,13 @@ the same snapshot as the chat.
 From 1100 px the topic panel is 232 px wide and the right panel 24% of the window between 280 and
 360 px. A handle on the inner edge of each of the two resizes it: drag it with the mouse or a
 finger, or move the focus to it and press Left or Right, which move the handle 16 px, or 64 px
-with Shift. A double click on the handle, or Home on it, gives the column its default again. The
-topic panel takes 180 to 480 px and the right panel 240 to 560 px, and the chat column keeps at
-least 360 px. On a window too narrow for both widths the right panel gives way first, and the
-widths come back when the window has room. Below 1100 px both side columns are 240 px and have no
-handle, and below 760 px the page shows one view at a time. Your browser keeps each width you set
-(see [Security](#security)).
+with Shift. A double click on the handle, or Home on it, gives the column its default again. While
+you drag a handle, its keys, a double click and other presses on it change nothing. The topic panel
+takes 180 to 480 px and the right panel 240 to 560 px, and the chat column keeps at least 360 px.
+On a window too narrow for both widths the right panel gives way first, and the widths come back
+when the window has room. Below 1100 px both side columns are 240 px and have no handle, and below
+760 px the page shows one view at a time. Your browser keeps each width you set (see
+[Security](#security)).
 
 ## Revisit and the walk
 
@@ -852,7 +853,8 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
 - The column width cases (`widths-*`) follow on a listener of their own, at 1440 x 900 px unless
   named: the default widths and the handles' roles and values; a press that does not move; mouse
   drags of both handles, a reload, and a double click that forgets one width and keeps the other;
-  the arrow keys and Home; the limits at 1600 px; one page resized between 1600 and 1100 px with
+  the arrow keys and Home; a drag that a second finger, another pointer's end, the keys and a
+  double click leave alone; the limits at 1600 px; one page resized between 1600 and 1100 px with
   both kept widths at their most; stored values outside the limits or unreadable; kept widths at
   900, 760, 759 and 360 px; and one touch drag. Screenshots go to the run's `widths/` directory.
 - Each cell leaves a screenshot, and the run its log, in `.local/web-smoke/<UTC stamp>/`.

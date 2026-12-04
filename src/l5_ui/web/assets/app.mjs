@@ -21,7 +21,7 @@ const UNREACHABLE = "ae web is not reachable";
 // Why nothing can be sent: the composer's words, also on every control that
 // would send without a route.
 const NO_ROUTE = "No orchestrator to send to";
-// The one thing the browser keeps beyond the session: the slugs of the pinned topics, nothing else.
+// The key of the pinned topics. It keeps their slugs, nothing else.
 const PINS_KEY = "ae-web-pins";
 const PINS_MAX = 32;
 // A colour choice the browser may hold. The page offers none, reads none and removes it.
@@ -1198,9 +1198,11 @@ function Handle({ column }) {
     const { min, max } = range();
     return Math.round(Math.min(max, Math.max(min, wanted)));
   };
-  // A press takes the pointer and leaves the focus where it was.
+  // A press takes the pointer and leaves the focus where it was. One drag runs
+  // at a time: until its own pointer ends it, other presses, the keys and a
+  // double click change nothing.
   const down = (event) => {
-    if (!event.isPrimary || event.button !== 0) {
+    if (drag.current || !event.isPrimary || event.button !== 0) {
       return;
     }
     event.preventDefault();
@@ -1218,9 +1220,9 @@ function Handle({ column }) {
   };
   // A drag that ends at another width keeps it. A press that never moved, or a
   // drag back to where it began, leaves the kept width as it was.
-  const release = () => {
+  const release = (event) => {
     const held = drag.current;
-    if (!held) {
+    if (!held || event.pointerId !== held.pointer) {
       return;
     }
     drag.current = null;
@@ -1229,6 +1231,11 @@ function Handle({ column }) {
       setWidth(held.before);
     } else if (held.last !== null) {
       keep(held.last);
+    }
+  };
+  const reset = () => {
+    if (!drag.current) {
+      set(null);
     }
   };
   // The arrow keys move the handle itself, so each widens the column it moves
@@ -1240,12 +1247,12 @@ function Handle({ column }) {
     const way = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     if (event.key === "Home") {
       event.preventDefault();
-      set(null);
+      reset();
     } else if (way) {
       event.preventDefault();
       const { now } = range();
       const next = within(now + way * column.widens * (event.shiftKey ? SHIFT_STEP_PX : STEP_PX));
-      if (next !== now) {
+      if (!drag.current && next !== now) {
         set(next);
       }
     }
@@ -1264,7 +1271,7 @@ function Handle({ column }) {
     onPointerUp=${release}
     onPointerCancel=${release}
     onLostPointerCapture=${release}
-    onDblClick=${() => set(null)}
+    onDblClick=${reset}
     onKeyDown=${onKeyDown}
   ></div>`;
 }
