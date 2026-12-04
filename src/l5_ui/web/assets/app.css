@@ -117,9 +117,11 @@ main:has(> .resize[data-drag]) { user-select: none; }
    which share a row from a left column of 336 px. */
 .standing {
   flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px;
-  padding: 8px 4px 10px 16px; border-top: 1px solid var(--line); font-size: var(--small); line-height: 18px; color: var(--mute);
+  padding: 8px 16px 10px; border-top: 1px solid var(--line); font-size: var(--small); line-height: 18px; color: var(--mute);
   overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
 }
+/* From 1100 px the left column starts at 232 px: the line takes most of its right padding. */
+@media (min-width: 1100px) { .standing { padding-right: 4px; } }
 .standing [data-role=seat] { flex-basis: 100%; }
 .standing .st-need { color: var(--need); }
 .standing [data-role=version] { order: 1; }

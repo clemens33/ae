@@ -200,7 +200,8 @@ fn the_side_panel_names_the_whole_chat_ae_above_the_topics_heading() {
 }
 
 /// The side columns' widths: the style sheet's defaults and limits, the right column yielding
-/// first so the chat keeps 360 px, no handle below 1100 px, and the handles' own limits and steps.
+/// first so the chat keeps 360 px, no handle below 1100 px, the standing line's narrow right
+/// padding only from there up, and the handles' own limits and steps.
 #[test]
 fn the_side_columns_have_their_own_bounded_widths() {
     let css = compact(&source("app.css"));
@@ -210,6 +211,8 @@ fn the_side_columns_have_their_own_bounded_widths() {
          minmax(240px,min(var(--right),560px,100%-360px-min(var(--left),480px)));",
         "@medianotalland(min-width:1100px){main{grid-template-columns:240pxminmax(0,1fr)240px;}\
          .resize{display:none;}}",
+        "padding:8px16px10px;border-top:1pxsolidvar(--line);font-size:var(--small);",
+        "@media(min-width:1100px){.standing{padding-right:4px;}}",
     ] {
         assert_eq!(css.matches(rule).count(), 1, "{rule}");
     }

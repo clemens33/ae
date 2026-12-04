@@ -414,6 +414,26 @@ send('pointermove', true);
 return {ok: true};
 ";
 
+/// Records every press the page gets from now on.
+const WATCH_PRESSES: &str = r"
+window.__presses = [];
+addEventListener('pointerdown', event => window.__presses.push({trusted: event.isTrusted,
+  primary: event.isPrimary, kind: event.pointerType, id: event.pointerId,
+  role: event.target.dataset?.role}), {capture: true});
+return {ok: true};
+";
+
+/// One real finger press reached the left handle, a primary pointer of its own, while the
+/// handle still held the mouse.
+const FINGER_PRESSED: &str = r"
+const presses = window.__presses || [];
+const handle = document.querySelector('[data-role=resize-left]');
+const [press] = presses;
+const saw = {presses, mouse: handle.hasPointerCapture(1)};
+return {ok: presses.length === 1 && press.trusted && press.primary && press.kind === 'touch' &&
+  press.id !== 1 && press.role === 'resize-left' && saw.mouse, saw};
+";
+
 /// A double click that reaches the dragged handle from elsewhere.
 const DOUBLE_CLICK: &str = r"
 const handle = document.querySelector('[data-role=resize-left]');
@@ -442,18 +462,17 @@ fn held_against_pointers(tab: &mut Tab) -> Checked {
     const CHECK: &str = "widths-held-pointer";
     let want =
         r#"{"left":292,"right":346,"kept":["292",null],"aria":[[292,180,480],[346,240,560]]}"#;
-    touch_emulation(tab, true);
-    let ran = holding(tab, CHECK).and_then(|(x, y)| {
-        tab.holds(CHECK, OTHER_POINTER, "")?;
-        // A finger on the handle is the primary pointer of its own type.
-        finger(tab, "touchStart", Some((x + 30, y)));
-        finger(tab, "touchEnd", None);
-        mouse(tab, "mouseMoved", x + 60, y, true, 0);
-        mouse(tab, "mouseReleased", x + 60, y, false, 1);
-        columns(tab, CHECK, want)
-    });
-    touch_emulation(tab, false);
-    ran?;
+    let (x, y) = holding(tab, CHECK)?;
+    tab.holds(CHECK, OTHER_POINTER, "")?;
+    // A finger on the handle is the primary pointer of its own type. Touch emulation stays
+    // off: it would turn the window's pointer coarse and drop the mouse's state.
+    tab.holds(CHECK, WATCH_PRESSES, "")?;
+    finger(tab, "touchStart", Some((x + 30, y)));
+    tab.until(CHECK, FINGER_PRESSED, "", PAGE_WAIT)?;
+    finger(tab, "touchEnd", None);
+    mouse(tab, "mouseMoved", x + 60, y, true, 0);
+    mouse(tab, "mouseReleased", x + 60, y, false, 1);
+    columns(tab, CHECK, want)?;
     ok(CHECK, WIDE);
     Ok(())
 }
@@ -610,7 +629,14 @@ fn stored(tab: &mut Tab) -> Checked {
     Ok(())
 }
 
+/// The standing line's right padding.
+const STANDING_EDGE: &str = r"
+const saw = getComputedStyle(document.querySelector('[data-role=standing]')).paddingRight;
+return {ok: saw === want, saw};
+";
+
 /// Below 1100 px the kept widths are ignored: two 240 px columns, then one view, without handles.
+/// There the standing line keeps its 16 px right padding; the 232 px default needs 4.
 fn narrow(tab: &mut Tab, out: Option<&Path>) -> Checked {
     const CHECK: &str = "widths-narrow";
     const MIDDLE: &str = r#"{"left":240,"right":240,"kept":["480","560"],"aria":null}"#;
@@ -621,6 +647,7 @@ fn narrow(tab: &mut Tab, out: Option<&Path>) -> Checked {
     for width in [1099, 760] {
         tab.view(Cell { width, ..WIDE });
         columns(tab, CHECK, MIDDLE)?;
+        tab.until(CHECK, STANDING_EDGE, "16px", PAGE_WAIT)?;
     }
     tab.view(LEAST);
     columns(
@@ -628,11 +655,13 @@ fn narrow(tab: &mut Tab, out: Option<&Path>) -> Checked {
         CHECK,
         r#"{"left":480,"right":260,"kept":["480","560"],"aria":[[480,180,480],[260,240,260]]}"#,
     )?;
+    tab.until(CHECK, STANDING_EDGE, "4px", PAGE_WAIT)?;
     tab.view(Cell {
         width: 759,
         ..PHONE
     });
     tab.until(CHECK, ONE_VIEW, kept, PAGE_WAIT)?;
+    tab.until(CHECK, STANDING_EDGE, "16px", PAGE_WAIT)?;
     tab.view(PHONE);
     tab.click_selector(CHECK, "[data-role=view-topics]")?;
     tab.until(CHECK, ONE_VIEW, kept, PAGE_WAIT)?;
