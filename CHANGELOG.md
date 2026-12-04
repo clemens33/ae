@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.23] - 2026-12-04
+Release proof: hp whole receipt of a1117d854aee54c59e81d1939b03cb0bb40e840f
+- Keep a spawn going when stderr refuses an advisory line
+
 ## [v2026.12.22] - 2026-12-04
-Release proof: hp merge gate on base 287b2583bb7dea764aac4a7f9b613a999b60bb10, whole receipt age 6314s, not selected: 0 of all
 - Take the colour scheme selector off the ae web front
 - Make the ae web side columns resizable and name the top entry ae
 - Keep an ae web column drag to the pointer that began it
