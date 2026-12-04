@@ -996,3 +996,199 @@ fn a_retire_request_keeps_the_bound_until_the_seat_is_retired() {
     );
     assert_eq!(retired.calls(WAKE), 0);
 }
+
+// Frozen stalebusy spec. Append this fragment byte-identically to this module.
+const STALEBUSY_SPEC_BOUND: i64 = 120;
+const STALEBUSY_SPEC_BLANK: &str =
+    include_str!("../../../tests/fixtures/harness-state/codex-busy-280x40.txt");
+const STALEBUSY_SPEC_STREAM: &str =
+    include_str!("../../../tests/fixtures/harness-state/codex-stream-ruled-0.174.0-80w.txt");
+const STALEBUSY_SPEC_WAIT: &str =
+    include_str!("../../../tests/fixtures/harness-state/codex-service-wait-0.170.0-80w.txt");
+const STALEBUSY_SPEC_WORKING: &str = "• Working (5m 03s • esc to interrupt)";
+const STALEBUSY_SPEC_ADVANCED: &str = "• Working (7m 03s • esc to interrupt)";
+
+fn stalebusy_cycle_is(seat: &Seat, carry: &mut Carry, at: i64, expected: &str) {
+    let diagnostics = seat.cycle(carry, at);
+    let observed = seat
+        .rig
+        .option("-p", &seat.rig.pane, crate::theme::OBSERVED_OPTION);
+    assert_eq!(
+        observed,
+        expected,
+        "published state at +{at}s, pane state {}, diagnostics {diagnostics}",
+        seat.verdict()
+    );
+}
+
+// Repaint exactly one visible row through the fixture's private terminal.
+// Respawning the pane here would also move the process identity and would not
+// prove that a new capture alone recovers the existing seat.
+fn stalebusy_repaint(seat: &Seat, from: &str, to: &str) {
+    use std::io::Write as _;
+
+    let pane = &seat.rig.pane;
+    let before = seat.capture();
+    assert_eq!(before.matches(from).count(), 1, "unique original row");
+    let screen = seat.rig.must(&["capture-pane", "-p", "-t", pane]);
+    let row = screen
+        .lines()
+        .position(|line| line.trim_end() == from)
+        .expect("original row in the viewport")
+        + 1;
+    let tty = seat
+        .rig
+        .must(&["display-message", "-p", "-t", pane, "#{pane_tty}"]);
+    let mut output = fs::OpenOptions::new()
+        .write(true)
+        .open(tty.trim())
+        .expect("private pane terminal");
+    write!(output, "\x1b7\x1b[{row};1H\x1b[2K{to}\x1b8").expect("repaint one row");
+    let expected = before.replacen(from, to, 1);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let captured = seat.capture();
+        if captured == expected {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "only the requested row may change, expected {expected:?}, captured {captured:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn stalebusy_counted_row_decays_and_recovers(tag: &str, frame: &str, row: &str, next: &str) {
+    let mut seat = Seat::new(tag, "codex", frame);
+    seat.knobs.stale_secs = 1;
+    let mut carry = Carry::new();
+    let original = seat.capture();
+    for at in [0, 60, STALEBUSY_SPEC_BOUND - 1] {
+        stalebusy_cycle_is(&seat, &mut carry, at, "busy");
+        assert_eq!(seat.capture(), original);
+    }
+    for at in [STALEBUSY_SPEC_BOUND, STALEBUSY_SPEC_BOUND + 60] {
+        stalebusy_cycle_is(&seat, &mut carry, at, "unknown");
+        assert_eq!(seat.capture(), original);
+    }
+    assert!(
+        seat.verdict().ends_with(" unknown"),
+        "unchanged Unknown and an inactive journal have the ordinary Stale presentation: {}",
+        seat.verdict()
+    );
+    stalebusy_repaint(&seat, row, next);
+    let resumed = STALEBUSY_SPEC_BOUND + 61;
+    stalebusy_cycle_is(&seat, &mut carry, resumed, "busy");
+    stalebusy_cycle_is(
+        &seat,
+        &mut carry,
+        resumed + STALEBUSY_SPEC_BOUND - 1,
+        "busy",
+    );
+    stalebusy_cycle_is(&seat, &mut carry, resumed + STALEBUSY_SPEC_BOUND, "unknown");
+}
+
+#[test]
+fn stalebusy_blank_row_decays_and_recovers() {
+    stalebusy_counted_row_decays_and_recovers(
+        "sb-blank",
+        STALEBUSY_SPEC_BLANK,
+        STALEBUSY_SPEC_WORKING,
+        STALEBUSY_SPEC_ADVANCED,
+    );
+}
+
+#[test]
+fn stalebusy_ruled_row_decays_and_recovers() {
+    // Reuse the measured ruled composer and replace the streaming signal with
+    // the measured reasoning status form over that composer.
+    let row = "• Looking at the code. (4s • esc to interrupt)";
+    let next = "• Looking at the code. (3m 05s • esc to interrupt)";
+    let mut frame = STALEBUSY_SPEC_STREAM.replace(
+        "← for agents · esc to interrupt",
+        "← for agents · ? for shortcuts",
+    );
+    let first_rule = frame.find('─').expect("measured ruled composer");
+    frame.insert_str(first_rule, &format!("{row}\n"));
+    stalebusy_counted_row_decays_and_recovers("sb-ruled", &frame, row, next);
+}
+
+#[test]
+fn stalebusy_advancing_counter_stays_busy() {
+    let seat = Seat::new("sb-advance", "codex", STALEBUSY_SPEC_BLANK);
+    let mut carry = Carry::new();
+    stalebusy_cycle_is(&seat, &mut carry, 0, "busy");
+    stalebusy_repaint(&seat, STALEBUSY_SPEC_WORKING, STALEBUSY_SPEC_ADVANCED);
+    stalebusy_cycle_is(&seat, &mut carry, STALEBUSY_SPEC_BOUND, "busy");
+    stalebusy_repaint(
+        &seat,
+        STALEBUSY_SPEC_ADVANCED,
+        "• Working (9m 03s • esc to interrupt)",
+    );
+    stalebusy_cycle_is(&seat, &mut carry, 2 * STALEBUSY_SPEC_BOUND, "busy");
+}
+
+#[test]
+fn stalebusy_changed_frame_with_frozen_counter_stays_busy() {
+    let alpha = "  └ Marked lead working: alpha";
+    let bravo = "  └ Marked lead working: bravo";
+    let frame = STALEBUSY_SPEC_BLANK.replace("[redacted live transcript]", alpha);
+    let seat = Seat::new("sb-other", "codex", &frame);
+    let before = seat.capture();
+    let mut carry = Carry::new();
+    stalebusy_cycle_is(&seat, &mut carry, 0, "busy");
+    stalebusy_repaint(&seat, alpha, bravo);
+    let after = seat.capture();
+    assert_ne!(before, after);
+    assert_eq!(
+        crate::watchdog::quiet_hash(&before),
+        crate::watchdog::quiet_hash(&after),
+        "the rendered state echo changes the capture but the legacy motion filter removes it"
+    );
+    stalebusy_cycle_is(&seat, &mut carry, STALEBUSY_SPEC_BOUND, "busy");
+    stalebusy_cycle_is(&seat, &mut carry, 2 * STALEBUSY_SPEC_BOUND, "unknown");
+}
+
+#[test]
+fn stalebusy_suspension_does_not_spend_the_awake_bound() {
+    let mut seat = Seat::new("sb-sleep", "codex", STALEBUSY_SPEC_BLANK);
+    let slept = 600;
+    let sleep_duration = Duration::from_secs(u64::try_from(slept).expect("positive sleep"));
+    seat.mono += sleep_duration;
+    let mut carry = Carry::new();
+    stalebusy_cycle_is(&seat, &mut carry, 0, "busy");
+
+    // Replay the persisted wake record on the synthetic wall clock. The real
+    // journal writer timestamps its own record independently of run_with_clock.
+    let wake = Timestamp::from_epoch(origin() + slept + 1);
+    seat.append(&format!(
+        r#"{{"ts":"{wake}","actor":"watchdog","action":"host-suspended","summary":"suspended {slept}s: wall clock +601s, monotonic clock +1s"}}"#
+    ));
+    seat.mono -= sleep_duration;
+    stalebusy_cycle_is(&seat, &mut carry, slept + 1, "busy");
+    stalebusy_cycle_is(&seat, &mut carry, slept + STALEBUSY_SPEC_BOUND - 1, "busy");
+    stalebusy_cycle_is(&seat, &mut carry, slept + STALEBUSY_SPEC_BOUND, "unknown");
+}
+
+#[test]
+fn stalebusy_only_codex_counted_row_busy_can_decay() {
+    for (tag, tool, frame, observed) in [
+        ("sb-stream", "codex", STALEBUSY_SPEC_STREAM, "busy"),
+        (
+            "sb-service",
+            "codex",
+            STALEBUSY_SPEC_WAIT,
+            "codex-service-wait",
+        ),
+        ("sb-claude", "claude", BUSY, "busy"),
+    ] {
+        let seat = Seat::new(tag, tool, frame);
+        let mut carry = Carry::new();
+        let original = seat.capture();
+        for at in [0, STALEBUSY_SPEC_BOUND, 2 * STALEBUSY_SPEC_BOUND] {
+            stalebusy_cycle_is(&seat, &mut carry, at, observed);
+            assert_eq!(seat.capture(), original);
+        }
+    }
+}
