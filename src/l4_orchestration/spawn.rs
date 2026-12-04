@@ -3152,21 +3152,19 @@ pub fn run_retire(
     // No layout rebalance: the worker lived in its own window, so killing the
     // pane closed that window and the main window's layout was never touched.
     facts.regenerate_manifest(dir);
-    // Best effort: the seat is gone, so a stdout that refuses the line must not
-    // skip the closure copies below or change the status.
-    let _ = writeln!(out, "Retired {agent} (pane {resolved})");
-    let copies = match local {
-        Ok(copies) => copies,
-        Err(why) => {
-            writeln!(err, "Error: '{agent}' was retired, but {why}.")?;
-            return Ok(EXIT_FAILED);
-        }
+    let recorded = match local {
+        Ok(copies) => copy_retirement_closures(copies).map_err(|why| {
+            format!(
+                "Error: '{agent}' was retired, but its request closures could not all be recorded:\n{why}"
+            )
+        }),
+        Err(why) => Err(format!("Error: '{agent}' was retired, but {why}.")),
     };
-    if let Err(why) = copy_retirement_closures(copies) {
-        writeln!(
-            err,
-            "Error: '{agent}' was retired, but its request closures could not all be recorded:\n{why}"
-        )?;
+    // Best effort, and after the closure copies: the seat is gone, so a stdout
+    // that refuses or blocks the line must not keep them from the askers.
+    let _ = writeln!(out, "Retired {agent} (pane {resolved})");
+    if let Err(line) = recorded {
+        writeln!(err, "{line}")?;
         return Ok(EXIT_FAILED);
     }
     Ok(0)
@@ -4519,10 +4517,10 @@ mod tests {
         let tail = ["scout", super::DROP_OWED_FLAG, "gone"]
             .map(str::to_owned)
             .to_vec();
-        let mut out = Refusing::default();
+        let mut out = RefusingBeside::new(peer.join("events.jsonl"));
         let mut err = Vec::new();
         let rc = super::run_retire(&rig.dir, &tail, "", Timestamp::now(), &mut out, &mut err);
-        let said = String::from_utf8_lossy(&out.0).into_owned();
+        let said = String::from_utf8_lossy(&out.said).into_owned();
         assert!(said.starts_with("Retired "), "the line was tried: {said:?}");
         assert_eq!(
             rc.map_err(|why| why.kind()),
@@ -4531,8 +4529,85 @@ mod tests {
             String::from_utf8_lossy(&err)
         );
         assert!(!rig.meta().contains("spawned.0="), "{}", rig.meta());
-        let copied = std::fs::read_to_string(peer.join("events.jsonl")).unwrap_or_default();
+        // A confirmation that blocks must find the closures already copied.
+        let copied = out.journal_then;
         assert!(journals(&copied, super::RETIRE_REQUEST), "{copied}");
+    }
+
+    /// A stdout that refuses every write, and keeps what `journal` held when it
+    /// was first asked to write.
+    struct RefusingBeside {
+        journal: std::path::PathBuf,
+        journal_then: String,
+        said: Vec<u8>,
+    }
+
+    impl RefusingBeside {
+        fn new(journal: std::path::PathBuf) -> Self {
+            Self {
+                journal,
+                journal_then: String::new(),
+                said: Vec::new(),
+            }
+        }
+    }
+
+    impl std::io::Write for RefusingBeside {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.said.is_empty() {
+                self.journal_then = std::fs::read_to_string(&self.journal).unwrap_or_default();
+            }
+            self.said.extend_from_slice(bytes);
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A stdout that takes every write and fails every flush with an error that
+    /// is not a gone reader: a full disk under a buffered line.
+    #[derive(Default)]
+    struct Unflushable(Vec<u8>);
+
+    impl std::io::Write for Unflushable {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::StorageFull.into())
+        }
+    }
+
+    // The dispatch flushes stdout after the verb: for a spawn or a retire whose
+    // effect is made, that flush changes no status. Every other verb still
+    // reports it.
+    #[test]
+    fn tmux_a_failed_final_flush_keeps_the_status_of_a_spawn_and_a_retire() {
+        let rig = TmuxRig::new("noflush", "ae-tmux-noflush", "grok");
+        let dir = rig.dir.display().to_string();
+        let dispatch = |words: &[&str]| {
+            let args: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+            let mut out = Unflushable::default();
+            let mut err = Vec::new();
+            let rc = crate::run(&args, &mut out, &mut err).map_err(|why| why.to_string());
+            let said = String::from_utf8_lossy(&out.0).into_owned();
+            (rc, said, String::from_utf8_lossy(&err).into_owned())
+        };
+        let (rc, said, err) = dispatch(&["_spawn", &dir, "scout", "--using", "fake", "go"]);
+        assert!(said.starts_with("Spawned scout "), "{said:?} {err}");
+        assert_eq!(rc, Ok(0), "{err}");
+        let (rc, said, err) = dispatch(&["_retire", &dir, "scout", super::DROP_OWED_FLAG, "gone"]);
+        assert!(said.starts_with("Retired scout "), "{said:?} {err}");
+        assert_eq!(rc, Ok(0), "{err}");
+        let (rc, said, err) = dispatch(&["_retire", &dir, "nobody"]);
+        assert_eq!(rc, Ok(crate::state::EXIT_FAILED), "{said:?} {err}");
+        let (rc, said, _) = dispatch(&["--version"]);
+        assert!(
+            rc.is_err(),
+            "another verb reports its flush: {said:?} {rc:?}"
+        );
     }
 
     // The flag drives the same explicit-target path the seam does: the seat

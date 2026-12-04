@@ -5494,7 +5494,9 @@ fn refuse_unwired_orchestrator(tail: &[String], err: &mut impl Write) -> Result<
 ///
 /// # Errors
 ///
-/// Returns [`Error::Io`] if `out` or `err` cannot be written or flushed.
+/// Returns [`Error::Io`] if `out` or `err` cannot be written or flushed. A
+/// `spawn` or a `retire` prints only its confirmation on `out`: that line and its
+/// flush are best effort.
 ///
 /// ```
 /// use ae::digest::{SessionEntry, Status};
@@ -5865,7 +5867,16 @@ pub fn run_with(
         }
     };
     err.flush()?;
-    error::with_status(code, out.flush())?;
+    // `spawn` and `retire` write only their confirmation to `out`: it is best
+    // effort through this flush, so it changes no status, done or refused.
+    if matches!(
+        request,
+        cli::Request::Spawn { .. } | cli::Request::Retire { .. }
+    ) {
+        let _ = out.flush();
+    } else {
+        error::with_status(code, out.flush())?;
+    }
     Ok(code)
 }
 
