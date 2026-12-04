@@ -453,8 +453,32 @@ fn holding(tab: &mut Tab, check: &'static str) -> Result<(i64, i64), Failed> {
     mouse(tab, "mouseMoved", x, y, false, 0);
     mouse(tab, "mousePressed", x, y, true, 1);
     mouse(tab, "mouseMoved", x + 30, y, true, 0);
-    columns(tab, check, HELD_DEFAULT)?;
-    Ok((x, y))
+    let held = columns(tab, check, HELD_DEFAULT);
+    if held.is_err() {
+        // The next case runs on this tab: leave nothing pressed.
+        mouse(tab, "mouseReleased", x + 30, y, false, 1);
+    }
+    held.map(|()| (x, y))
+}
+
+/// Another pointer's events, then a real finger, on the handle the mouse holds from `x`, `y`.
+fn other_pointers(tab: &mut Tab, check: &'static str, (x, y): (i64, i64)) -> Checked {
+    tab.holds(check, OTHER_POINTER, "")?;
+    // A finger on the handle is the primary pointer of its own type. Touch emulation stays
+    // off: it would turn the window's pointer coarse and drop the mouse's state.
+    tab.holds(check, WATCH_PRESSES, "")?;
+    finger(tab, "touchStart", Some((x + 30, y)));
+    let pressed = tab.until(check, FINGER_PRESSED, "", PAGE_WAIT).map(drop);
+    finger(tab, "touchEnd", None);
+    pressed
+}
+
+/// The keys and a double click on the handle, while it is held.
+fn keys_on_held(tab: &mut Tab, check: &'static str) -> Checked {
+    focus(tab, check, "left")?;
+    press(tab, HOME, false);
+    press(tab, RIGHTWARD, true);
+    tab.holds(check, DOUBLE_CLICK, "")
 }
 
 /// A drag belongs to the pointer that began it: another one neither takes it, moves it nor ends it.
@@ -463,15 +487,10 @@ fn held_against_pointers(tab: &mut Tab) -> Checked {
     let want =
         r#"{"left":292,"right":346,"kept":["292",null],"aria":[[292,180,480],[346,240,560]]}"#;
     let (x, y) = holding(tab, CHECK)?;
-    tab.holds(CHECK, OTHER_POINTER, "")?;
-    // A finger on the handle is the primary pointer of its own type. Touch emulation stays
-    // off: it would turn the window's pointer coarse and drop the mouse's state.
-    tab.holds(CHECK, WATCH_PRESSES, "")?;
-    finger(tab, "touchStart", Some((x + 30, y)));
-    tab.until(CHECK, FINGER_PRESSED, "", PAGE_WAIT)?;
-    finger(tab, "touchEnd", None);
+    let pressed = other_pointers(tab, CHECK, (x, y));
     mouse(tab, "mouseMoved", x + 60, y, true, 0);
     mouse(tab, "mouseReleased", x + 60, y, false, 1);
+    pressed?;
     columns(tab, CHECK, want)?;
     ok(CHECK, WIDE);
     Ok(())
@@ -482,11 +501,9 @@ fn held_against_pointers(tab: &mut Tab) -> Checked {
 fn held_against_keys(tab: &mut Tab) -> Checked {
     const CHECK: &str = "widths-held-keys";
     let (x, y) = holding(tab, CHECK)?;
-    focus(tab, CHECK, "left")?;
-    press(tab, HOME, false);
-    press(tab, RIGHTWARD, true);
-    tab.holds(CHECK, DOUBLE_CLICK, "")?;
+    let keyed = keys_on_held(tab, CHECK);
     mouse(tab, "mouseReleased", x + 30, y, false, 1);
+    keyed?;
     let want =
         r#"{"left":262,"right":346,"kept":["262",null],"aria":[[262,180,480],[346,240,560]]}"#;
     columns(tab, CHECK, want)?;
