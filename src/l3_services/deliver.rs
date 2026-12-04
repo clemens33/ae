@@ -4276,6 +4276,19 @@ mod tests {
     const CODEX_DRAFT: &str =
         include_str!("../../tests/fixtures/codex-composer/codex-working-draft-0.162.1-200x40.esc");
 
+    /// codex-cli 0.174.0 draws the same hold under its model footer.
+    /// Provenance: tests/fixtures/codex-composer/README.md.
+    #[test]
+    fn a_codex_0_174_turn_held_under_the_model_footer_is_submitted() {
+        let held = include_str!(
+            "../../tests/fixtures/codex-composer/codex-held-startup-0.174.0-80x30.esc"
+        );
+        assert_eq!(
+            staged_verdict(Some(held), InputModel::StyleDelimited),
+            SubmitState::Submitted
+        );
+    }
+
     #[test]
     fn a_codex_turn_held_for_its_startup_is_submitted_and_an_unsent_draft_is_not() {
         let style = InputModel::StyleDelimited;

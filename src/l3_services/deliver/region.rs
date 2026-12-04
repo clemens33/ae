@@ -10,7 +10,8 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-use crate::harness_state::{CLAUDE_HINTS, Hint};
+pub(crate) use crate::harness_state::is_braille;
+use crate::harness_state::{CLAUDE_HINTS, Hint, ruled_end};
 use crate::tool::{Composed, ComposerAnchor, DialogFooter, DialogSig, InputModel, NamedDialog};
 
 use crate::sgr::plain_rows;
@@ -108,24 +109,6 @@ fn prompt(segments: &[Segment], live_only: bool, ornaments: &[&'static str]) -> 
 /// Is this row the input box's structural BORDER — `_input_region_is_border`?
 fn is_border(row: &str, max_width: usize) -> bool {
     !row.is_empty() && row.chars().all(|ch| ch == '─') && row.chars().count() == max_width
-}
-
-/// The row that closes a ruled codex box: the first under the prompt that is a
-/// rule as wide as the one directly over it. Codex draws both from the first
-/// column and every draft row under the `›` indent, so a rule typed into the
-/// box is neither. Whatever follows that row is footer, however it wraps and
-/// whatever it says. `None` without such a pair.
-fn ruled_end(rows: &[String], prompt_line: usize) -> Option<usize> {
-    let width = rule_cells(rows.get(prompt_line.checked_sub(1)?)?)?;
-    (prompt_line + 1..rows.len()).find(|&line| rule_cells(&rows[line]) == Some(width))
-}
-
-/// The width of a row that is a rule from its first column: U+2500 throughout,
-/// a braille dot standing on a later cell being furniture.
-fn rule_cells(row: &str) -> Option<usize> {
-    let row = row.trim_end_matches(is_space);
-    (row.starts_with('─') && row.chars().all(|ch| ch == '─' || is_braille(ch)))
-        .then(|| row.chars().count())
 }
 
 /// Where the input box ends — `_input_region_content_end`.
@@ -1116,33 +1099,27 @@ pub fn queued_submission(region: &str, model: InputModel) -> bool {
 
 /// Did codex take the turn in its box and HOLD it until its startup ends?
 ///
-/// An Enter pressed while codex still starts (measured on 0.162.1: inside the
-/// MCP boot window) is not dropped: the composer keeps the pasted chip, the
-/// footer row below the box becomes `Waiting for startup  · esc cancel`, and
-/// codex submits the held turn itself when its startup turn ends. The footer is
-/// drawn only once a submit is pending — before any Enter the same chip reads
-/// `tab to queue message` — so the box holding content under that footer is the
-/// pending submit, whatever the content is. Pressing Enter again changes
-/// nothing (three presses submitted once). The footer is read only BELOW the
-/// box, so a transcript row quoting it never counts.
+/// An Enter pressed while codex still starts is not dropped: the composer keeps
+/// the pasted chip, a footer row below the box reads
+/// `Waiting for startup  · esc cancel`, and codex submits the held turn itself
+/// when its startup turn ends. That row is the footer on 0.162.1 (measured
+/// inside the MCP boot window); under a 0.174.0 ruled box it is the row under
+/// the lower rule before the model footer is drawn and the row under that
+/// footer, however it wraps, afterwards (measured with the app-server stopped).
+/// It is drawn only once a submit is pending — before any Enter the same chip
+/// reads `tab to queue message` — so the box holding content over such a row is
+/// the pending submit, whatever the content is. Pressing Enter again changes
+/// nothing (three presses submitted once). The row is read only BELOW the box,
+/// so a transcript row quoting it never counts.
 fn held_for_startup(segments: &[Segment], found: &Gathered) -> bool {
     if squeezed(&found.text).is_empty() {
         return false;
     }
-    let Some(first) = segments
-        .iter()
-        .find(|seg| seg.line > found.end && !squeezed(&seg.text).is_empty())
-    else {
-        return false;
-    };
-    let row: String = segments
-        .iter()
-        .filter(|seg| seg.line == first.line)
-        .map(|seg| seg.text.as_str())
-        .collect();
-    trim_posix(&row)
-        .strip_prefix("Waiting for startup")
-        .is_some_and(|rest| rest.starts_with(is_space) && rest.contains("esc cancel"))
+    plain_rows(segments).lines().skip(found.end).any(|row| {
+        trim_posix(row)
+            .strip_prefix("Waiting for startup")
+            .is_some_and(|rest| rest.starts_with(is_space) && rest.contains("esc cancel"))
+    })
 }
 
 /// Everything after the first `needle` in `text`, or all of it when there is
@@ -1249,12 +1226,6 @@ fn is_space(ch: char) -> bool {
 /// Whether every character is a POSIX space.
 pub(super) fn is_blank(text: &str) -> bool {
     text.chars().all(is_space)
-}
-
-/// A braille-pattern cell, U+2800 to U+28FF: drawn decoration on every
-/// harness ae models, never typed text.
-pub(crate) fn is_braille(ch: char) -> bool {
-    ('\u{2800}'..='\u{28ff}').contains(&ch)
 }
 
 /// Whether `text` holds nothing but POSIX spaces and braille cells.
@@ -2722,6 +2693,37 @@ mod tests {
             style
         ));
         assert!(!queued_submission(&held("", "Waiting for startup"), style));
+    }
+
+    /// codex 0.174.0 holds a turn submitted during startup and names the hold on
+    /// its hint row: directly under the box before the model footer is drawn,
+    /// and under that footer once it is.
+    const CODEX_174_HELD: &str =
+        include_str!("../../../tests/fixtures/codex-composer/codex-held-startup-0.174.0-80x30.esc");
+    const CODEX_174_HELD_BEFORE_THE_MODEL: &str = include_str!(
+        "../../../tests/fixtures/codex-composer/codex-held-startup-draft-0.174.0-80x30.esc"
+    );
+
+    #[test]
+    fn a_codex_0_174_startup_hold_is_read_under_the_model_footer_too() {
+        let style = InputModel::StyleDelimited;
+        for held in [CODEX_174_HELD, CODEX_174_HELD_BEFORE_THE_MODEL] {
+            assert!(queued_submission(held, style), "{held}");
+            assert_eq!(occupancy(held, style), Occupancy::Occupied, "{held}");
+        }
+        let (rule, hint) = ("─".repeat(40), "Waiting for startup  · esc cancel");
+        let boxed = |above: &str, input: &str, footer: &str| {
+            format!("{above}\n{rule}\n\u{1b}[1m›\u{1b}[0m {input}\n{rule}\n{footer}\n")
+        };
+        let wrapped = format!("  GPT-6.2-Sol high · ~/\n  w · main\n  {hint}");
+        assert!(queued_submission(&boxed("t", "held", &wrapped), style));
+        // The same footer without the hint, the hint over the box, and the hint
+        // under an empty box hold nothing.
+        let unsent = "  GPT-6.2-Sol high · ~/w\n  tab to queue message";
+        assert!(!queued_submission(&boxed("t", "held", unsent), style));
+        assert!(!queued_submission(&boxed(hint, "held", unsent), style));
+        assert!(!queued_submission(&boxed("t", hint, unsent), style));
+        assert!(!queued_submission(&boxed("t", "", &wrapped), style));
     }
 
     #[test]

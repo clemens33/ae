@@ -746,22 +746,13 @@ fn read_codex(capture: &str) -> Option<FrameReading> {
         });
     }
     let frame = codex_frame(capture)?;
-    let above = frame.above.as_deref();
     if !codex_placeholder(&frame.prompt)
         || !codex_footer(&frame.footer)
-        || above.is_some_and(codex_modal)
+        || frame.above.as_deref().is_some_and(codex_modal)
     {
         return None;
     }
-    let state = if above.is_some_and(codex_working) {
-        HarnessState::Busy
-    } else {
-        HarnessState::Idle
-    };
-    Some(FrameReading {
-        state,
-        current: frame.above,
-    })
+    frame.turn
 }
 
 /// Codex's self-continuing service wait replaces the composer. The vendor's
@@ -852,15 +843,20 @@ fn codex_working(row: &str) -> bool {
 /// `⚠ N warning` cell; the only row [`codex_frame`] skips below the footer.
 const CODEX_HINT_ROW: &str = "? for shortcuts";
 
-/// Codex's last two inked rows, read as its composer and footer, and the row
-/// above the composer.
+/// Codex's composer, the first row of its footer, and what is over the composer.
 struct CodexFrame {
+    /// The nearest inked row above the composer, where a modal is looked for.
     above: Option<String>,
     prompt: String,
     footer: String,
+    /// The turn the rows above the composer prove, with the row that proves it.
+    /// `None` proves neither a running turn nor its absence.
+    turn: Option<FrameReading>,
 }
 
 /// Read `capture` as a codex frame — the one owner of how its rows are cut.
+/// A [`codex_ruled_frame`] is cut at its rules; any other capture by the
+/// blank-row layout's last two rows.
 ///
 /// Codex's idle starfield paints braille dots over the rows around its
 /// composer: a row of dots alone is dropped, and dots on the row above and on
@@ -874,6 +870,9 @@ struct CodexFrame {
 /// the row above the composer. A row quoting either anywhere else is transcript
 /// and moves nothing.
 fn codex_frame(capture: &str) -> Option<CodexFrame> {
+    if let Some(ruled) = codex_ruled_frame(capture) {
+        return Some(ruled);
+    }
     let mut lines: Vec<Cow<'_, str>> = clean_lines(capture)
         .into_iter()
         .filter(|line| !crate::deliver::region::is_furniture(line))
@@ -891,23 +890,184 @@ fn codex_frame(capture: &str) -> Option<CodexFrame> {
         lines.remove(lines.len() - 3);
     }
     let (before, [prompt, footer]) = lines.as_slice().split_last_chunk::<2>()?;
+    let above = before.last().map(|line| braille_blanked(line));
+    let state = if above.as_deref().is_some_and(codex_working) {
+        HarnessState::Busy
+    } else {
+        HarnessState::Idle
+    };
     Some(CodexFrame {
-        above: before.last().map(|line| braille_blanked(line)),
+        turn: Some(FrameReading {
+            state,
+            current: above.clone(),
+        }),
+        above,
         prompt: prompt.to_string(),
         footer: braille_blanked(footer),
     })
 }
 
+/// The most inked rows codex was measured drawing under a ruled composer, with
+/// room to spare: a footer wrapped over three rows and its hint row, at 24
+/// columns.
+const CODEX_RULED_FOOTER_ROWS: usize = 8;
+
+/// The frame codex 0.174 draws when it does not know the terminal's background:
+/// the composer between two full-width rules and the footer directly under the
+/// lower one. The rules cut it, so no footer word and no pane width is read.
+///
+/// The composer opens at the last row with a `›` in the first column. The footer
+/// starts on the row on the lower rule, and every inked row from there down is
+/// indented: anything else means the capture does not end at this composer. A
+/// draft of several rows is one `prompt`, so it can never read as the
+/// placeholder.
+fn codex_ruled_frame(capture: &str) -> Option<CodexFrame> {
+    let rows: Vec<String> = capture.lines().map(str::to_owned).collect();
+    let prompt = rows.iter().rposition(|row| row.starts_with('›'))?;
+    let lower = ruled_end(&rows, prompt)?;
+    let under: Vec<String> = rows[lower + 1..]
+        .iter()
+        .map(|row| codex_drawn(row))
+        .collect();
+    let footer = under.first().filter(|row| !row.is_empty())?;
+    let inked = under.iter().filter(|row| !row.is_empty());
+    if inked.clone().count() > CODEX_RULED_FOOTER_ROWS
+        || inked.clone().any(|row| !row.starts_with(' '))
+    {
+        return None;
+    }
+    let input: Vec<Cow<'_, str>> = rows[prompt..lower]
+        .iter()
+        .map(|row| normalized_row(row))
+        .collect();
+    // `ruled_end` proved the upper rule, the row on the prompt.
+    let over = &rows[..prompt - 1];
+    let above = over
+        .iter()
+        .rev()
+        .map(|row| braille_blanked(row))
+        .find(|row| !row.is_empty());
+    Some(CodexFrame {
+        turn: codex_ruled_turn(over, above.as_deref()),
+        prompt: input.join("\n"),
+        footer: braille_blanked(footer),
+        above,
+    })
+}
+
+/// The row that closes a ruled codex box: the first under the prompt that is a
+/// rule as wide as the one directly over it. Codex draws both from the first
+/// column and every draft row under the `›` indent, so a rule typed into the
+/// box is neither. Whatever follows that row is footer, however it wraps and
+/// whatever it says. `None` without such a pair.
+pub(crate) fn ruled_end(rows: &[String], prompt_line: usize) -> Option<usize> {
+    let width = rule_cells(rows.get(prompt_line.checked_sub(1)?)?)?;
+    (prompt_line + 1..rows.len()).find(|&line| rule_cells(&rows[line]) == Some(width))
+}
+
+/// The width of a row that is a rule from its first column: U+2500 throughout,
+/// a braille dot standing on a later cell being furniture.
+fn rule_cells(row: &str) -> Option<usize> {
+    let row = row.trim_end_matches([' ', '\t', '\n', '\u{b}', '\u{c}', '\r']);
+    (row.starts_with('─') && row.chars().all(|ch| ch == '─' || is_braille(ch)))
+        .then(|| row.chars().count())
+}
+
+/// What the rows over a ruled composer prove. Codex draws its status row, the
+/// rows that detail it, the previews of input waiting for the turn, and then the
+/// box; only a row from the first column heads one of those blocks, so the
+/// nearest such row over the previews is the status row or the transcript.
+///
+/// A running status row is [`HarnessState::Busy`]. Anything else is
+/// [`HarnessState::Idle`], judged by `nearest`, unless the head row looks like a
+/// status row codex did not finish ([`codex_status_doubt`]) or input waits with
+/// no running row over it: neither proves a seat at rest.
+fn codex_ruled_turn(over: &[String], nearest: Option<&str>) -> Option<FrameReading> {
+    let mut waiting = false;
+    let mut head = None;
+    for row in over.iter().rev() {
+        let row = braille_as_blanks(row);
+        if row.starts_with([' ', '\u{a0}']) || normalized_row(&row).is_empty() {
+            continue;
+        }
+        if codex_waiting_input(&row) {
+            waiting = true;
+            continue;
+        }
+        head = Some(normalized_row(&row).into_owned());
+        break;
+    }
+    match head {
+        Some(head) if codex_status(&head) => Some(FrameReading {
+            state: HarnessState::Busy,
+            current: Some(head),
+        }),
+        Some(head) if codex_status_doubt(&head) => None,
+        _ if waiting => None,
+        _ => Some(FrameReading {
+            state: HarnessState::Idle,
+            current: nearest.map(str::to_owned),
+        }),
+    }
+}
+
+/// The two headings codex draws over input that waits for the running turn.
+fn codex_waiting_input(row: &str) -> bool {
+    row.starts_with("• Queued follow-up inputs") || row.starts_with("• Messages to be submitted")
+}
+
+/// A running turn's status row: an optional bullet, a header codex words freely,
+/// then `(<elapsed> • <key> to interrupt)`, with nothing or ` · …` after it.
+fn codex_status(row: &str) -> bool {
+    let Some((head, tail)) = row.split_once(" to interrupt)") else {
+        return false;
+    };
+    let Some((lead, key)) = head.rsplit_once(" • ") else {
+        return false;
+    };
+    (tail.is_empty() || tail.starts_with(" · "))
+        && !key.is_empty()
+        && lead
+            .rsplit_once('(')
+            .is_some_and(|(_, elapsed)| codex_elapsed(elapsed))
+}
+
+/// A status row that proves no turn and no rest: drawn with the blink-off
+/// bullet, cut by a narrow pane, or without its interrupt hint. A cut row counts
+/// with or without a bullet, which codex omits under reduced motion.
+fn codex_status_doubt(row: &str) -> bool {
+    row.starts_with("◦ ")
+        || row.ends_with('…')
+        || row.split('(').skip(1).any(|rest| {
+            rest.split_once([')', '•', '…'])
+                .is_some_and(|(elapsed, _)| codex_elapsed(elapsed.trim_end()))
+        })
+}
+
+/// The elapsed time codex counts on its status row: `5s`, `1m 05s`,
+/// `1h 02m 05s`.
+fn codex_elapsed(text: &str) -> bool {
+    const UNITS: [char; 3] = ['h', 'm', 's'];
+    let words: Vec<&str> = text.split(' ').collect();
+    UNITS.len().checked_sub(words.len()).is_some_and(|skipped| {
+        words.iter().zip(&UNITS[skipped..]).all(|(word, unit)| {
+            word.strip_suffix(*unit).is_some_and(|number| {
+                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        })
+    })
+}
+
+/// A braille-pattern cell, U+2800 to U+28FF: drawn decoration on every
+/// harness ae models, never typed text.
+pub(crate) fn is_braille(ch: char) -> bool {
+    ('\u{2800}'..='\u{28ff}').contains(&ch)
+}
+
 /// `row` with every braille cell drawn as a blank, edges kept.
 fn braille_as_blanks(row: &str) -> String {
     row.chars()
-        .map(|ch| {
-            if crate::deliver::region::is_braille(ch) {
-                ' '
-            } else {
-                ch
-            }
-        })
+        .map(|ch| if is_braille(ch) { ' ' } else { ch })
         .collect()
 }
 
@@ -922,9 +1082,9 @@ fn braille_blanked(row: &str) -> String {
 fn codex_placeholder(row: &str) -> bool {
     let mut cells = row.chars();
     CODEX_PLACEHOLDER.chars().enumerate().all(|(at, expected)| {
-        cells.next().is_some_and(|cell| {
-            cell == expected || (at > 0 && crate::deliver::region::is_braille(cell))
-        })
+        cells
+            .next()
+            .is_some_and(|cell| cell == expected || (at > 0 && is_braille(cell)))
     }) && crate::deliver::region::is_furniture(cells.as_str())
 }
 
@@ -3663,6 +3823,338 @@ mod tests {
             ),
             HarnessIdentity::default()
         );
+    }
+
+    /// codex-cli 0.174.0 draws its composer between two full-width rules when it
+    /// does not know the terminal's background. Measured frames, read as the
+    /// plain text the watchdog captures; the state each one must prove is what
+    /// codex was doing when it was captured.
+    /// Provenance: tests/fixtures/codex-composer/README.md.
+    mod ruled {
+        use super::super::{
+            HarnessIdentity, HarnessState, classify, current_identity, has_human_draft,
+            observed_identity, read_frame,
+        };
+        use crate::tool::ToolKind;
+
+        macro_rules! frame {
+            ($name:literal) => {
+                include_str!(concat!(
+                    "../../tests/fixtures/codex-composer/",
+                    $name,
+                    ".esc"
+                ))
+            };
+        }
+
+        const IDLE_80: &str = frame!("codex-idle-0.174.0-80x30");
+        const IDLE_88: &str = frame!("codex-idle-0.174.0-88x30");
+        const IDLE_52: &str = frame!("codex-idle-0.174.0-52x30");
+        const IDLE_30: &str = frame!("codex-idle-0.174.0-30x30");
+        const INTERRUPTED: &str = frame!("codex-interrupted-0.174.0-80x30");
+        const WORKING: &str = frame!("codex-working-0.174.0-80x30");
+        const REASONING: &str = frame!("codex-reasoning-0.174.0-80x30");
+        const STEER: &str = frame!("codex-steer-0.174.0-80x30");
+        const QUEUED: &str = frame!("codex-queued-0.174.0-80x30");
+        const QUEUED_30: &str = frame!("codex-queued-0.174.0-30x40");
+        const TYPED_SHORT: &str = frame!("codex-typed-short-0.174.0-80x30");
+        const TYPED_WRAPPED_80: &str = frame!("codex-typed-wrapped-0.174.0-80x30");
+        const TYPED_WRAPPED_52: &str = frame!("codex-typed-wrapped-0.174.0-52x30");
+        const TYPED_MULTILINE: &str = frame!("codex-typed-multiline-0.174.0-80x30");
+        const CHIP: &str = frame!("codex-working-draft-0.174.0-80x30");
+        const HELD: &str = frame!("codex-held-startup-0.174.0-80x30");
+        const HELD_BEFORE_THE_MODEL: &str = frame!("codex-held-startup-draft-0.174.0-80x30");
+
+        fn plain(styled: &str) -> String {
+            crate::sgr::plain_text(styled)
+        }
+
+        fn sol_high() -> HarnessIdentity {
+            HarnessIdentity {
+                model: Some("gpt-6.2-sol".to_owned()),
+                effort: Some("high".to_owned()),
+            }
+        }
+
+        fn identities(capture: &str, want: &HarnessIdentity, why: &str) {
+            for got in [
+                current_identity(capture, ToolKind::Codex),
+                observed_identity(capture, ToolKind::Codex),
+            ] {
+                assert_eq!(&got, want, "{why}\n{capture}");
+            }
+        }
+
+        fn state(capture: &str) -> Option<HarnessState> {
+            read_frame(capture, ToolKind::Codex).map(|frame| frame.state)
+        }
+
+        /// A codex 0.174.0 screen: `above` over the box, `footer` under it.
+        fn screen(above: &str, input: &str, footer: &str) -> String {
+            let rule = "─".repeat(80);
+            format!("{above}\n\n{rule}\n{input}\n{rule}\n{footer}\n")
+        }
+
+        const EMPTY: &str = "› Ask Codex to do anything";
+        const FOOTER: &str = "  GPT-6.2-Sol high · ~/work\n  ← for agents · ? for shortcuts";
+
+        #[test]
+        fn an_empty_ruled_box_with_no_turn_over_it_is_idle_and_names_its_model() {
+            for (name, frame) in [
+                ("idle 80, the footer over two rows", IDLE_80),
+                ("idle 88", IDLE_88),
+                ("idle 52, braille art over the box", IDLE_52),
+                ("idle 30, nothing over the box", IDLE_30),
+                ("idle after an interrupted turn", INTERRUPTED),
+            ] {
+                let capture = plain(frame);
+                assert_eq!(state(&capture), Some(HarnessState::Idle), "{name}");
+                assert!(!has_human_draft(&capture, ToolKind::Codex), "{name}");
+                identities(&capture, &sol_high(), name);
+            }
+        }
+
+        #[test]
+        fn a_turn_over_the_ruled_box_is_busy_however_codex_heads_it() {
+            for (name, frame, head) in [
+                (
+                    "the Working row",
+                    WORKING,
+                    "• Working (11s • esc to interrupt)",
+                ),
+                (
+                    "a reasoning heading",
+                    REASONING,
+                    "• Looking at the code. (4s • esc to interrupt)",
+                ),
+                (
+                    "a pending steer under the Working row",
+                    STEER,
+                    "• Working (8s • esc to interrupt)",
+                ),
+                (
+                    "queued follow-ups under the Working row",
+                    QUEUED,
+                    "• Working (10s • esc to interrupt)",
+                ),
+            ] {
+                let capture = plain(frame);
+                let frame = read_frame(&capture, ToolKind::Codex);
+                assert_eq!(
+                    frame.as_ref().map(|frame| frame.state),
+                    Some(HarnessState::Busy),
+                    "{name}"
+                );
+                assert_eq!(
+                    frame.and_then(|frame| frame.current).as_deref(),
+                    Some(head),
+                    "{name}: the row the verdict is judged by"
+                );
+                assert!(!has_human_draft(&capture, ToolKind::Codex), "{name}");
+                identities(&capture, &sol_high(), name);
+            }
+        }
+
+        #[test]
+        fn every_running_status_row_codex_draws_is_busy() {
+            for row in [
+                "• Working (1h 16m 13s • esc to interrupt)",
+                "◦ Working (3s • esc to interrupt)",
+                "Working (3s • esc to interrupt)",
+                "• Mapping the app structure (1m 00s • ctrl+c to interrupt)",
+                "• Waiting for background terminal (55m 04s • esc to interrupt) · 1 background t…",
+                "• Booting MCP server: codex_tui (0s • esc to interrupt)",
+                "• Working (5s • esc to interrupt)\n  └ Tip: Use /export to save your conversation.",
+                "• Working (5s • esc to interrupt) · Running hook (2)\n  └ a detail row",
+            ] {
+                let capture = screen(row, EMPTY, FOOTER);
+                assert_eq!(state(&capture), Some(HarnessState::Busy), "{row}");
+            }
+        }
+
+        #[test]
+        fn a_status_row_that_proves_neither_turn_nor_rest_is_no_idle_frame() {
+            let cut = plain(QUEUED_30);
+            assert!(cut.contains("• Working (15s • esc to inter…"), "premise");
+            assert_eq!(state(&cut), None, "queued under a cut Working row");
+            identities(&cut, &sol_high(), "the footer still names the model");
+            for row in [
+                "• Working (15s • esc to inter…",
+                "• Working (1m 0…",
+                "• Waiting for background ter…",
+                "◦ Mapping the app structure",
+                "• Reconnecting to server… (5s)",
+                "• Working (1m 02s)",
+                "• Working (3s)\n  └ Tip: an example",
+                "• Working (3s • esc to interrupt) and more",
+                "Working (1m 0…",
+                "Waiting for background ter…",
+            ] {
+                let capture = screen(row, EMPTY, FOOTER);
+                assert_eq!(state(&capture), None, "{row}");
+                assert_eq!(
+                    classify(&capture, ToolKind::Codex),
+                    HarnessState::Unknown,
+                    "{row}"
+                );
+                identities(&capture, &sol_high(), row);
+            }
+        }
+
+        #[test]
+        fn queued_input_with_no_running_row_over_it_is_no_idle_frame() {
+            for preview in [
+                "• Queued follow-up inputs\n  ↳ later\n    ⇧← edit last queued message",
+                "• Messages to be submitted at end of turn\n  ↳ later",
+                "• Messages to be submitted after next tool call (press esc to interrupt and\n  send immediately)\n  ↳ later",
+                "• Messages to be submitted at end of turn\n  ↳ first\n\n• Queued follow-up inputs\n  ↳ later",
+            ] {
+                let quiet = screen(&format!("• Done.\n\n{preview}"), EMPTY, FOOTER);
+                assert_eq!(state(&quiet), None, "{preview}");
+                let running = screen(
+                    &format!("• Working (2s • esc to interrupt)\n\n{preview}"),
+                    EMPTY,
+                    FOOTER,
+                );
+                assert_eq!(state(&running), Some(HarnessState::Busy), "{preview}");
+            }
+        }
+
+        #[test]
+        fn transcript_over_the_ruled_box_is_idle_and_judged_by_its_nearest_row() {
+            for above in [
+                "• Ran just test\n  └ ok",
+                "• The run finished and every test passed.\n\n  Worked for 2s • 08:53",
+                "▸ Worked for 1m 4s • 08:32",
+                "› fix the bug",
+            ] {
+                let capture = screen(above, EMPTY, FOOTER);
+                let frame = read_frame(&capture, ToolKind::Codex);
+                assert_eq!(
+                    frame.as_ref().map(|frame| frame.state),
+                    Some(HarnessState::Idle),
+                    "{above}"
+                );
+                assert_eq!(
+                    frame.and_then(|frame| frame.current).as_deref(),
+                    above.lines().last().map(str::trim),
+                    "{above}"
+                );
+            }
+        }
+
+        #[test]
+        fn brackets_in_a_transcript_row_make_no_status_row_of_it() {
+            for above in [
+                "• Fixed the failing test(s)",
+                "• Renamed render(args)",
+                "• Ran 3 checks (1.2s)",
+                "• Press (ctrl • esc to interrupt)",
+            ] {
+                let capture = screen(above, EMPTY, FOOTER);
+                assert_eq!(state(&capture), Some(HarnessState::Idle), "{above}");
+            }
+        }
+
+        #[test]
+        fn a_draft_in_the_ruled_box_is_a_human_draft_and_never_idle() {
+            for (name, frame) in [
+                ("one short row", TYPED_SHORT),
+                ("one line wrapped over four rows", TYPED_WRAPPED_80),
+                ("one line wrapped over six rows", TYPED_WRAPPED_52),
+                ("empty rows and a typed rule", TYPED_MULTILINE),
+                ("a paste chip mid-turn", CHIP),
+                ("a turn held for startup", HELD),
+            ] {
+                let capture = plain(frame);
+                assert_eq!(
+                    classify(&capture, ToolKind::Codex),
+                    HarnessState::Unknown,
+                    "{name}"
+                );
+                assert!(has_human_draft(&capture, ToolKind::Codex), "{name}");
+                identities(&capture, &HarnessIdentity::default(), name);
+            }
+            for input in [
+                "›\n\n  bravo",
+                "› Ask Codex to do anything\n  and more",
+                "› Ask Codex to\n  do anything",
+            ] {
+                let capture = screen("• Done.", input, FOOTER);
+                assert_eq!(state(&capture), None, "{input:?}");
+                assert!(has_human_draft(&capture, ToolKind::Codex), "{input:?}");
+            }
+        }
+
+        #[test]
+        fn a_ruled_box_before_codex_draws_its_model_proves_nothing() {
+            for capture in [
+                plain(HELD_BEFORE_THE_MODEL),
+                screen(">_ OpenAI Codex (v0.174.0)", EMPTY, "  ? for shortcuts"),
+            ] {
+                assert_eq!(state(&capture), None, "{capture}");
+                assert!(!has_human_draft(&capture, ToolKind::Codex), "{capture}");
+                identities(&capture, &HarnessIdentity::default(), "no model drawn");
+            }
+        }
+
+        #[test]
+        fn no_footer_word_past_the_model_and_effort_is_read_under_the_ruled_box() {
+            for footer in [
+                "  GPT-6.2-Sol high · /",
+                "  GPT-6.2-Sol high · x\n  anything\n    at all\n  ⚠ 9",
+                "  gpt-6.2-sol high · ~/w\n  · weekly\n  0% left\n  tab to queue message",
+                "  GPT-6.2-Sol high · a\n  b\n  c\n  d\n  e\n  f\n  g\n  h",
+            ] {
+                let capture = screen("• Done.", EMPTY, footer);
+                assert_eq!(state(&capture), Some(HarnessState::Idle), "{footer}");
+                identities(&capture, &sol_high(), footer);
+            }
+        }
+
+        #[test]
+        fn only_the_ruled_box_at_the_foot_of_the_screen_is_the_composer() {
+            let rule = "─".repeat(80);
+            let live = screen("• Done.", EMPTY, FOOTER);
+            for (why, capture) in [
+                ("transcript under it", format!("{live}• Ran just test\n")),
+                (
+                    "a ninth footer row",
+                    screen(
+                        "• Done.",
+                        EMPTY,
+                        "  GPT-6.2-Sol high · a\n  b\n  c\n  d\n  e\n  f\n  g\n  h\n  i",
+                    ),
+                ),
+                (
+                    "no footer row on the lower rule",
+                    format!("• Done.\n\n{rule}\n{EMPTY}\n{rule}\n\n{FOOTER}\n"),
+                ),
+                (
+                    "a lower rule of another width",
+                    format!("• Done.\n\n{rule}\n{EMPTY}\n{rule}─\n{FOOTER}\n"),
+                ),
+                (
+                    "a later prompt with no box",
+                    format!("{live}› Ask Codex to do anything\n"),
+                ),
+            ] {
+                assert_eq!(state(&capture), None, "{why}\n{capture}");
+                identities(&capture, &HarnessIdentity::default(), why);
+            }
+        }
+
+        #[test]
+        fn a_modal_over_the_ruled_box_proves_no_state() {
+            let capture = screen(
+                "Allow command? Press enter to confirm or esc to cancel",
+                EMPTY,
+                FOOTER,
+            );
+            assert_eq!(state(&capture), None);
+            assert!(!has_human_draft(&capture, ToolKind::Codex));
+            identities(&capture, &HarnessIdentity::default(), "a modal");
+        }
     }
 
     #[test]

@@ -79,7 +79,6 @@ pub(super) const DEBT: &[Row] = &[
     ("src/l2_model/harness_state.rs", "crate::deliver::region::Occupancy::Unreadable", 1),
     ("src/l2_model/harness_state.rs", "crate::deliver::region::composed_ui", 1),
     ("src/l2_model/harness_state.rs", "crate::deliver::region::heavy_rail_status", 1),
-    ("src/l2_model/harness_state.rs", "crate::deliver::region::is_braille", 2),
     ("src/l2_model/harness_state.rs", "crate::deliver::region::is_furniture", 3),
     ("src/l2_model/harness_state.rs", "crate::deliver::region::occupancy", 1),
     ("src/l3_services/init.rs", "crate::doctor::resolve_on_path", 1),

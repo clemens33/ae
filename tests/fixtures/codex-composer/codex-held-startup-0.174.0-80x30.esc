@@ -1,0 +1,8 @@
+[1m[38;2;128;128;128m•[0m [2mReconnecting... waiting for network[0m [2m(35s • [0;1mesc[0;2m to interrupt)[0m
+[2m  └ Connection failed: error sending request[0m
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m delivery during startup
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;246;226;183mGPT-6.2-Sol high[39m · [38;2;171;223;167m/private/tmp/cs.eUA3FS/p[39m · [38;2;249;226;175minitial context turn[39m
+  [1mWaiting for startup[0m  · [1mesc[0m cancel

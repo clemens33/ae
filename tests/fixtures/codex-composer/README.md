@@ -23,9 +23,18 @@ the last transcript row through the footer.
 | `codex-typed-multiline-0.174.0-80x30.esc` | codex-cli 0.174.0, gpt-6.2-sol high | typed with Ctrl+J: `alpha`, an empty line, 90 `─` codex wraps over two rows, an empty line, `bravo`; the typed rule sits under the indent | as above |
 | `codex-working-0.174.0-80x30.esc` | codex-cli 0.174.0, stub provider | a running turn over the empty box | 2026-12-04, private tmux server, scratch `CODEX_HOME`, silent local listener, measured |
 | `codex-working-draft-0.174.0-80x30.esc` | codex-cli 0.174.0, stub provider | a 1520-character paste staged mid-turn BEFORE any Enter: the chip in the box, `tab` to queue message on the second row under the lower rule | as above |
+| `codex-idle-0.174.0-30x30.esc` | codex-cli 0.174.0, gpt-6.2-sol high, stub provider | idle before any turn at 30 columns: the footer wraps over two rows under the lower rule | 2026-12-04, private tmux server, scratch `CODEX_HOME`, silent local listener, measured, from the upper rule |
+| `codex-interrupted-0.174.0-80x30.esc` | codex-cli 0.174.0, stub provider | idle after an interrupted turn: the `■ Conversation interrupted` row over the box | as above |
+| `codex-reasoning-0.174.0-80x30.esc` | codex-cli 0.174.0, stub provider | a running turn headed by a reasoning heading instead of `Working` | as above, the listener streaming one reasoning summary part and then nothing |
+| `codex-steer-0.174.0-80x30.esc` | codex-cli 0.174.0, stub provider | a running turn with a message pending for the next tool call: the preview block sits between the Working row and the box | as above, the silent listener, a message entered mid-turn |
+| `codex-queued-0.174.0-80x30.esc` | codex-cli 0.174.0, stub provider | a running turn with two queued follow-ups: their preview rows and the edit hint sit between the Working row and the box | as above, queued with Tab |
+| `codex-queued-0.174.0-30x40.esc` | codex-cli 0.174.0, stub provider | the same at 30 columns: the Working row is cut with `…` before its closing `)` | as above, pane resized |
+| `codex-held-startup-0.174.0-80x30.esc` | codex-cli 0.174.0, stub provider | a turn entered during startup and held once the session is up: the box keeps it, the model footer sits under the lower rule and `Waiting for startup` on the row under that, while codex reconnects the launch turn | 2026-12-04, private tmux server, scratch `CODEX_HOME`, the app-server daemon stopped with SIGSTOP while the turn was entered and then resumed, measured |
+| `codex-held-startup-draft-0.174.0-80x30.esc` | codex-cli 0.174.0, stub provider | the same hold before the session is up: no model footer yet, the hint directly under the lower rule | as above, captured while the daemon was stopped, from the upper rule |
 
-No 0.174.0 frame of a turn held for startup exists: with a scratch MCP server
-that never answered, a turn entered during startup ran at once (2026-12-04).
+A turn entered while codex 0.174.0 waits on an MCP server that never answers
+runs at once (2026-12-04): the measured hold comes from a stopped app-server
+daemon with a launch turn.
 
 `codex-starfield-216.esc` is a composite frame. Its rows,
 cells and glyphs are the measured plain capture of a live seat (2026-09-22,
