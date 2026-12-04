@@ -227,6 +227,7 @@ helper tests/it/deliver/web_restart_browser_spec.rs::check_restart = deliver::we
 helper tests/it/deliver/web_smoke.rs::smoke_rig = deliver::web_smoke::live_web_smoke
 helper tests/it/deliver/web_topic_lifecycle_browser_spec.rs::check_t2 = deliver::web_smoke::live_web_smoke
 helper tests/it/deliver/web_topic_tabs_browser_spec.rs::check_t1 = deliver::web_smoke::live_web_smoke
+helper tests/it/deliver/web_widths_browser_spec.rs::check_widths = deliver::web_smoke::live_web_smoke
 helper tests/it/dialogseat_live_spec.rs::install_fakes = dialogseat_live_spec::dialogseat_a_launch_and_a_resume_report_a_seat_held_at_the_settings_dialog
 helper tests/it/effort_live_spec.rs::remap_main = effort_live_spec::spawned::p2_s1_spawned_claude_adjusts_and_restores_without_changing_identity
 helper tests/it/effort_live_spec.rs::reserve_same_episode = effort_live_spec::leadat::leadat_new_red_detached_effort_leg_rechecks_lead_bar
