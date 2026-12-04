@@ -1355,6 +1355,36 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_reopening_stays_pending_after_the_earlier_openings_retire() {
+        // The ledger closes the id's last READABLE opening. The newer one it
+        // cannot read is not that request, so the retire neither closes it nor
+        // gives it an age.
+        let body = container(&[
+            r#"{"ts":"2026-10-01T06:00:00Z","actor":"lead","action":"ask","target":"worker","ref":"r1","actor_slot":"main","actor_session":"live","target_slot":"worker.0","target_session":"live","summary":"first"}"#,
+            r#"{"ts":"2026-10-01T07:00:00Z","actor":"lead","action":"retire","target":"worker","ref":"0199c0de-1234-4890-abcd-ef0123456789","target_slot":"worker.0"}"#,
+            r#"{"ts":"t1","actor":"lead","action":"ask","target":"worker","ref":"r1","actor_slot":"main","actor_session":"live","target_slot":"worker.0","target_session":"live","summary":"again"}"#,
+        ]);
+        let rows = states_in(&body, SessionKey::named("live"));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].status, Status::Pending);
+        assert_eq!(rows[0].status_since, b"t1");
+    }
+
+    #[test]
+    fn a_twice_withdrawn_row_keeps_the_newest_cancel_line() {
+        const AGAIN: &str =
+            r#"{"ts":"t3","actor":"a:lead","action":"cancel","ref":"r1","summary":"again"}"#;
+        let body = container(&[
+            ASK,
+            r#"{"ts":"t2","actor":"a:lead","action":"cancel","ref":"r1","summary":"withdrawn"}"#,
+            AGAIN,
+        ]);
+        let rows = states(&body);
+        assert_eq!(rows[0].status, Status::Cancelled);
+        assert_eq!(rows[0].withdrawal.as_deref(), Some(AGAIN.as_bytes()));
+    }
+
+    #[test]
     fn an_empty_container_is_the_header_alone() {
         assert_eq!(table(b"", Mode::All, &Viewer::default(), NOW), header());
     }
