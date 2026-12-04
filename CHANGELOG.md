@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.21] - 2026-12-04
+Release proof: hp whole receipt of b5788880429c9874ae87bb3a7b10fbd1beb07285
+- Read codex 0.174.0's ruled composer for state and identity
+
 ## [v2026.12.20] - 2026-12-04
-Release proof: hp merge gate on base a60f11ccb3a1354db536bfb6582087d66a1c11f1, whole receipt age 4070s, not selected: 0 of all
 - Add colour schemes to ae web, Darcula among them
 - Record a task's role and size and the model a seat was observed serving
 
