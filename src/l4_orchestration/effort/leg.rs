@@ -331,14 +331,19 @@ fn client_input(
     stamps.map(|stamps| stamps.into_iter().max()).ok_or(())
 }
 
-/// An ask or review to the seat that is not answered yet (plan D6).
+/// An ask or review to the seat that is not answered yet (plan D6), or an
+/// unterminated journal line that may be one: read without the journal lock,
+/// only a whole journal says nothing is inbound.
 fn inbound(dir: &Path, seat: &Seat) -> bool {
     let key = SessionKey::new(&seat.session, &seat.session_id);
-    crate::requests::states_in(&crate::store::open(dir).container(), key)
-        .iter()
-        .any(|request| {
-            request.status == crate::requests::Status::Pending && request.sent_to(key, seat.slot())
-        })
+    let journal = crate::store::open(dir).container();
+    crate::event_text::unterminated(&journal)
+        || crate::requests::states_in(&journal, key)
+            .iter()
+            .any(|request| {
+                request.status == crate::requests::Status::Pending
+                    && request.sent_to(key, seat.slot())
+            })
 }
 
 /// ONE snapshot with state flags, and the seat's one recorded tool under the pane.
@@ -1101,6 +1106,50 @@ mod tests {
         ] {
             assert!(!told_of(other, mover), "{other} of {mover}");
         }
+    }
+
+    /// The read takes no journal lock: an ask stays inbound while an unrelated
+    /// line is unfinished behind it, and an unfinished line alone is held too,
+    /// because it may be an ask.
+    #[test]
+    fn an_unterminated_line_hides_no_ask_and_is_held_alone() {
+        let dir = applied_session("inbound-torn");
+        let seat = read(&dir, "fx", "main").expect("the fixture seat reads");
+        let journal = dir.join("events.jsonl");
+        let quiet = std::fs::read_to_string(&journal).expect("journal");
+        assert!(!super::inbound(&dir, &seat), "control: nothing is inbound");
+        let ask = |reference: &str, target: &str, slot: &str| {
+            let line = crate::tracked::event_line(&crate::tracked::EventFields {
+                target_session_id: SID,
+                ..crate::tracked::EventFields::new(
+                    crate::time::Timestamp::now(),
+                    "mate",
+                    "ask",
+                    target,
+                    reference,
+                    "worker.0",
+                    "fx",
+                    slot,
+                    "fx",
+                    "question",
+                    "",
+                )
+            });
+            crate::store::open(&dir)
+                .append_event(&line)
+                .expect("the ask");
+        };
+        ask("ae-20231114T221320Z-ffff0000", "other", "worker.1");
+        assert!(!super::inbound(&dir, &seat), "control: another seat's ask");
+        ask("ae-20231114T221320Z-abcd1234", "lead", "main");
+        assert!(super::inbound(&dir, &seat), "control: the whole ask");
+        let torn = "{\"action\":\"state\",\"ref\":\"working\",";
+        let asked = std::fs::read_to_string(&journal).expect("journal");
+        std::fs::write(&journal, asked + torn).expect("an unfinished line");
+        assert!(super::inbound(&dir, &seat), "the ask before it");
+        std::fs::write(&journal, quiet + torn).expect("an unfinished line alone");
+        assert!(super::inbound(&dir, &seat), "it may be an ask");
+        std::fs::remove_dir_all(dir).expect("remove scratch session");
     }
 
     #[test]

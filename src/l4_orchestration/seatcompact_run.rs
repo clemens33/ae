@@ -73,7 +73,7 @@ pub(crate) fn run(
     // blocked on the run. A caller ae cannot place is never guessed at.
     let caller = tracked::observe_caller(&dir).ok();
     let storage = store::open(&dir);
-    for line in seatcompact::audit_warning(&storage.container(), &actor, Timestamp::now()) {
+    for line in seatcompact::audit_warning(&storage.complete_records(), &actor, Timestamp::now()) {
         writeln!(err, "{line}")?;
     }
     let run = tracked::request_id("seats", Timestamp::now(), entropy());
@@ -239,7 +239,7 @@ fn run_seat(
     cancel_own_pending(&storage, actor, &entry.slot, key)?;
     let goal = storage.goal()?.unwrap_or_default();
     let memo = storage.memo_bytes_or_empty();
-    let states = crate::requests::states(&storage.container());
+    let states = crate::requests::states(&storage.complete_records());
     let refs = open_refs(&states, &entry.slot, key);
     let prepared =
         match crate::sanitize::prepare_body(&goal, latest_decision(&memo), &entry.name, &refs) {
@@ -255,7 +255,7 @@ fn run_seat(
     let now = Timestamp::now();
     let entropy = entropy();
     let expected = tracked::request_id(tracked::Kind::Ask.id_prefix(), now, entropy);
-    let boundary = storage.container().len();
+    let boundary = storage.complete_records().len();
     let baseline = memo.len();
     let body = compose_body(&expected, &prepared, baseline, &triple, dir);
     let sender = tracked::Sender {
@@ -288,7 +288,7 @@ fn run_seat(
             };
         return Ok(seat);
     }
-    let found = crate::requests::states(&storage.container())
+    let found = crate::requests::states(&storage.complete_records())
         .into_iter()
         .find(|req| {
             req.id == expected.as_bytes() && req.status == crate::requests::Status::Pending

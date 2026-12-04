@@ -42,14 +42,15 @@ pub(super) enum Seen {
     Replaced,
 }
 
-/// The newest failure this End's owner recorded past `position`. A journal
-/// now shorter than `position` is not the journal the position was taken in,
-/// so nothing in it counts.
+/// The newest failure this End's owner recorded past `position`, among the
+/// journal's complete lines. A journal now shorter than `position` is not the
+/// journal the position was taken in, so nothing in it counts.
 fn failure(events: &SourceRead, position: usize) -> Option<String> {
     let SourceRead::Ready(bytes) = events else {
         return None;
     };
-    let stream = event_text::reversed(bytes.get(position..)?);
+    let complete = event_text::complete_prefix(bytes);
+    let stream = event_text::reversed(complete.get(position..)?);
     event_text::read_lines(&stream)
         .into_iter()
         .filter_map(event_text::event_line)

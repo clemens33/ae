@@ -449,8 +449,14 @@ impl Admitted {
         deliver: impl FnOnce() -> (String, Option<tracked::Receipt>),
     ) -> Finished {
         let (said, receipt) = deliver();
-        let outcome = match super::snapshot_in(held, &self.dir) {
-            Ok(events) => read_back(&events, id, &said),
+        let outcome = match super::complete_in(held, &self.dir) {
+            Ok((events, unfinished)) => match read_back(&events, id, &said) {
+                // No committed record: the unfinished line may be it.
+                Outcome::Unknown(id, _) if unfinished => {
+                    Outcome::Unknown(id, super::PARTIAL_RECORD.to_owned())
+                }
+                found => found,
+            },
             Err(why) => Outcome::Unknown(id.to_owned(), why),
         };
         let definitive = receipt.map_or_else(

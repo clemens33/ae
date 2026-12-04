@@ -4,7 +4,7 @@
 
 ## Producers and consumers
 
-Single writer, single file, multiple readers. The writer is the ae core, reached through whichever helper link the agent called. The append-only structure plus lock-serialized writes mean readers can scan safely without coordination.
+Single writer, single file, multiple readers. The writer is the ae core, reached through whichever helper link the agent called. Writes are lock-serialized and append-only; readers take no lock, so each one follows [the contract for a read during an append](#reading-while-a-writer-appends).
 
 ```mermaid
 flowchart LR
@@ -45,6 +45,19 @@ flowchart LR
 ```
 
 Inspection helpers (`peek`, `agents`, `requests`, `events-tail`, `watchdog status`) read but don't write. Mutating helpers and the watchdog write through the core's single emit choke point.
+
+## Reading while a writer appends
+
+A writer holds `<events.jsonl>.lock` and appends whole LF-terminated lines. A reader takes no lock, so a read can end inside the line being written, also when those bytes already parse as JSON or stop inside a UTF-8 character. **An unterminated last line is not yet written.** `event_text::complete_prefix` is the one cut and `event_text::unterminated` the one test. Cut before parsing: `event_text::reversed`, the `tac` order, keeps a remainder and joins it to the newest complete line.
+
+- **A reader that reports what it finds** reads the complete prefix: `state`, `requests`, the reply and request lookups, `events-tail`, the session views, the usage and task reports and the archive preview. The next read takes the new line.
+- **A reader that must prove an absence before something is permitted** treats an unterminated journal as unknown and holds or refuses, unless the complete lines already settle the question: nothing owed at a retire, nothing inbound before an effort restart, a relay claim or request that reads as absent, no owner exchange before a move. The handover preflight holds on every unterminated journal, also behind a recorded request, because each route from it appends.
+- **A strict reader whose refusal is the safe answer** keeps it: console admission, stored owner words, relay verification, the auto-trust and dismissal proofs, and the desk check.
+- **Under the journal lock** no ae writer can be inside a line, so an unterminated one there is crash residue, and nothing about it changes. The append checks that refuse it still do (close, the relay claim, the auto-trust reservation, send recovery). A plain append still writes at the end of the file and can join the next line onto it. Only the writes that already end a torn line before they add one repair it (the effort episode's end record, the fleet journal's bounded append).
+- **Unchanged without the lock:** reply admission still reads the journal as it is, and the readers that already skipped an unterminated line without turning that into a permission keep doing so (the End, rename and restore session reads, the watchdog's fact readers).
+- **A damaged line in the middle** keeps each reader's own handling.
+- **A followed journal** (`events::Cursor`, `events::Held`) stops before the tail.
+- **Copies keep bytes.** Archive publication copies the journal as it is. The statistics store counts the unterminated last line of an ended archive, which no writer can finish.
 
 ## Schema
 

@@ -721,7 +721,7 @@ pub fn card_for(
     since_secs: Option<i64>,
 ) -> Card {
     let store = crate::store::open(dir);
-    let container = store.container();
+    let container = store.complete_records();
     let agents = agent_lines(entry, &container, now);
     // LOUD, deliberately: `memo_bytes_or_empty` is the compaction handover's
     // quiet read, and rendering an unreadable memory as an empty one is the

@@ -464,7 +464,7 @@ fn profile_retired(
     let mut malformed = 0_usize;
     let mut unattributed = 0_usize;
     let mut spawns: Vec<(String, String, i64, usize)> = Vec::new();
-    for line in String::from_utf8_lossy(bytes)
+    for line in String::from_utf8_lossy(crate::event_text::complete_prefix(bytes))
         .lines()
         .filter(|line| !line.trim().is_empty())
     {
@@ -1657,7 +1657,7 @@ fn add_retired(
             };
         }
     };
-    let text = String::from_utf8_lossy(&bytes);
+    let text = String::from_utf8_lossy(crate::event_text::complete_prefix(&bytes));
     let mut scan = RetiredScan::default();
     for line in text.lines() {
         let Ok(event) = crate::events::Event::parse_line(line) else {

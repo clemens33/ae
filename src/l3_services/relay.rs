@@ -1254,28 +1254,39 @@ fn flatten(decided: Result<Result<(), String>, store::Error>) -> Result<(), Stri
     decided.map_err(|why| why.to_string())?
 }
 
-/// What the target's journal, read strictly and without a lock, says of
-/// request `id` in the claimed session: the word, or the read gap.
+/// What the target's journal, read without a lock, says of request `id` in the
+/// claimed session: the word, or the read gap. "absent" needs a whole journal.
 fn read_back(console: &Console, id: &str) -> Result<&'static str, String> {
-    let (bytes, _) = target_journal(console)?;
-    Ok(request_in(console, &bytes, id))
+    let (bytes, _, unfinished) = target_journal(console)?;
+    match request_in(console, &bytes, id) {
+        "absent" if unfinished => Err(console::PARTIAL_RECORD.to_owned()),
+        word => Ok(word),
+    }
 }
 
-/// The target's journal, read strictly and without a lock: bytes and records.
-fn target_journal(console: &Console) -> Result<(Vec<u8>, Vec<Event>), String> {
-    strict_journal(console.dir())
+/// The target's journal, read without a lock: its complete lines read
+/// strictly, bytes and records, and whether an unfinished line followed them.
+fn target_journal(console: &Console) -> Result<(Vec<u8>, Vec<Event>, bool), String> {
+    let read = store::read_source(&store::open(console.dir()).events_path());
+    let unfinished = read.unterminated();
+    let (bytes, events) = strict_records(read.complete())?;
+    Ok((bytes, events, unfinished))
 }
 
 /// The journal of the session at `dir`, read strictly and without a lock:
-/// its bytes and its records. The read `relay --status` takes of a target, and
-/// the one `desk check` takes of every running session.
+/// its bytes and its records. The read `desk check` takes of every running
+/// session: its joins judge what is missing, so an unfinished line is a gap.
 ///
 /// # Errors
 ///
 /// Why the journal is not whole: a node that is not a file, an unreadable or
 /// partial file, or a line that is no record.
 pub(crate) fn strict_journal(dir: &Path) -> Result<(Vec<u8>, Vec<Event>), String> {
-    let read = store::read_source(&store::open(dir).events_path());
+    strict_records(store::read_source(&store::open(dir).events_path()))
+}
+
+/// `read`'s bytes and its records, read strictly.
+fn strict_records(read: SourceRead) -> Result<(Vec<u8>, Vec<Event>), String> {
     let bytes = match &read {
         SourceRead::Ready(bytes) => bytes.clone(),
         _ => Vec::new(),
@@ -1515,8 +1526,22 @@ fn read_status(grant: &Grant, id: &str) -> Result<Found, String> {
     }
     let caller = &grant.caller;
     let journal = store::read_source(&store::open(&caller.dir).events_path());
-    let events = console::snapshot(journal).map_err(|why| format!("its own journal: {why}"))?;
-    let claim = claimed(&events, id, &grant.session_id)?;
+    let unfinished = journal.unterminated();
+    let events =
+        console::snapshot(journal.complete()).map_err(|why| format!("its own journal: {why}"))?;
+    let claim = claimed(&events, id, &grant.session_id);
+    // An unfinished line may be the claim or its result: neither is missing on
+    // this read, and no echo is ever written for a result that only seems so.
+    if unfinished
+        && claim
+            .as_ref()
+            .ok()
+            .and_then(|claim| claim.outcome)
+            .is_none()
+    {
+        return Err(format!("its own journal: {}", console::PARTIAL_RECORD));
+    }
+    let claim = claim?;
     let mut found = Found {
         caller: caller.dir.clone(),
         claim,
@@ -1532,9 +1557,12 @@ fn read_status(grant: &Grant, id: &str) -> Result<Found, String> {
 /// opening, then the request state and each admitted answer whole.
 fn read_target(found: &mut Found, id: &str, origin: &str) -> Result<(), String> {
     let console = bound_target(&found.caller, &found.claim.target_uuid)?;
-    let (bytes, events) =
+    let (bytes, events, unfinished) =
         target_journal(&console).map_err(|why| format!("the target journal: {why}"))?;
     if opening(&events, id, origin, &found.claim)?.is_none() {
+        if unfinished {
+            return Err(format!("the target journal: {}", console::PARTIAL_RECORD));
+        }
         found.request = "absent";
         return Ok(());
     }
@@ -2174,6 +2202,29 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).expect("remove owned journal directory");
         assert_eq!(got, [Ok("retired"), Ok("retired"), Ok("pending")]);
+    }
+
+    #[test]
+    fn a_request_is_absent_only_on_a_whole_target_journal() {
+        let dir = std::env::temp_dir().join(format!("ae-relay-torn-{}", std::process::id()));
+        std::fs::create_dir(&dir).expect("fresh journal directory");
+        let uuid = "0199c0de-aaaa-4890-abcd-ef0123456789";
+        let console =
+            crate::console::Console::bound("work".to_owned(), dir.clone(), uuid.to_owned());
+        let ask = format!(
+            r#"{{"ts":"2026-10-27T10:00:00Z","actor":"console:local","action":"ask","target":"peer","ref":"q","target_slot":"worker.0","target_session":"work","target_session_id":"{uuid}"}}"#
+        );
+        let read = |journal: String, id: &str| {
+            std::fs::write(dir.join("events.jsonl"), journal).expect("journal");
+            super::read_back(&console, id)
+        };
+        let unwritten = read(ask.clone(), "q");
+        let recorded = read(format!("{ask}\n{{\"ts\":"), "q");
+        let missing = read(format!("{ask}\n"), "other");
+        std::fs::remove_dir_all(&dir).expect("remove owned journal directory");
+        assert_eq!(unwritten, Err(crate::console::PARTIAL_RECORD.to_owned()));
+        assert_eq!(recorded, Ok("pending"));
+        assert_eq!(missing, Ok("absent"));
     }
 
     #[test]

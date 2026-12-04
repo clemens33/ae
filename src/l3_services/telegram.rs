@@ -1865,9 +1865,7 @@ fn read_window(file: &mut fs::File, from: u64, length: u64) -> io::Result<Vec<u8
 
 /// The COMPLETE lines in `bytes`, each including its trailing `\n`.
 fn complete_lines(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
-    bytes
-        .split_inclusive(|byte| *byte == b'\n')
-        .filter(|line| line.last() == Some(&b'\n'))
+    crate::event_text::complete_prefix(bytes).split_inclusive(|byte| *byte == b'\n')
 }
 
 /// A `usize` as a byte count, saturating rather than wrapping.

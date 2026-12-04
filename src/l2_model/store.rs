@@ -219,6 +219,29 @@ pub enum SourceRead {
     Unreadable(String),
 }
 
+impl SourceRead {
+    /// A journal read as a reader that holds no journal lock takes it: ready
+    /// bytes cut to their [`crate::event_text::complete_prefix`], every other
+    /// classification as it is.
+    #[must_use]
+    pub fn complete(self) -> Self {
+        match self {
+            Self::Ready(mut bytes) => {
+                bytes.truncate(crate::event_text::complete_prefix(&bytes).len());
+                Self::Ready(bytes)
+            }
+            other => other,
+        }
+    }
+
+    /// Whether [`Self::complete`] leaves bytes out: ready bytes with an
+    /// [`crate::event_text::unterminated`] line.
+    #[must_use]
+    pub fn unterminated(&self) -> bool {
+        matches!(self, Self::Ready(bytes) if crate::event_text::unterminated(bytes))
+    }
+}
+
 /// Which non-regular leg a node's OWN file type is, in the one spelling every
 /// gate in this module refuses by. `None` is returned EXACTLY for a regular
 /// file — the only shape these gates open, because a FIFO write-open BLOCKS
@@ -1213,6 +1236,15 @@ impl SessionStore {
         )]
         let body = std::fs::read(self.events_path());
         body.unwrap_or_default()
+    }
+
+    /// [`Self::container`] as a reader that holds no journal lock takes it:
+    /// its [`crate::event_text::complete_prefix`].
+    #[must_use]
+    pub fn complete_records(&self) -> Vec<u8> {
+        let mut body = self.container();
+        body.truncate(crate::event_text::complete_prefix(&body).len());
+        body
     }
 
     /// The event container classified for a human read — the noisy variant

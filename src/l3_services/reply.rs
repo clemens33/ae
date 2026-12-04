@@ -126,7 +126,7 @@ impl Replier {
 /// `requests` shows.
 #[must_use]
 pub fn find(dir: &Path, id: &str) -> Option<Request> {
-    let container = store::open(dir).container();
+    let container = store::open(dir).complete_records();
     states(&container)
         .into_iter()
         .find(|request| request.id == id.as_bytes())

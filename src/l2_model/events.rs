@@ -1137,10 +1137,7 @@ impl Held {
         read.skipped.extend(tail.skipped);
         read.cursor = tail.cursor;
         read.drained = tail.drained;
-        let complete = bytes
-            .iter()
-            .rposition(|byte| *byte == b'\n')
-            .map_or(0, |at| at + 1);
+        let complete = crate::event_text::complete_prefix(&bytes).len();
         bytes.truncate(complete);
         self.clean = read.skipped.is_empty() && !bytes.contains(&b'\r');
         self.bytes = bytes;

@@ -11,6 +11,16 @@ use libfuzzer_sys::fuzz_target;
 // `wait_on` is lenient: whatever the bytes, a target survives only on a
 // `waiting-agent` state record and only when the target grammar admits it.
 fuzz_target!(|data: &[u8]| {
+    // The cut a read without the journal lock takes: through the last LF.
+    let complete = ae::event_text::complete_prefix(data);
+    assert!(data.starts_with(complete));
+    assert!(complete.last().is_none_or(|byte| *byte == b'\n'));
+    assert!(!data[complete.len()..].contains(&b'\n'));
+    assert_eq!(
+        ae::event_text::unterminated(data),
+        complete.len() != data.len()
+    );
+    let _ = std::hint::black_box(ae::requests::states(complete));
     let text = String::from_utf8_lossy(data);
     if let Ok(event) = std::hint::black_box(ae::events::Event::parse_line(&text))
         && let Some(on) = &event.wait_on

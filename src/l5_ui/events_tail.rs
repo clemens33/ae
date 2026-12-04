@@ -9,8 +9,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::event_text::{
-    char_count, char_prefix, char_slice, event_line, extract, last_records, pad_left_aligned,
-    read_lines,
+    char_count, char_prefix, char_slice, complete_prefix, event_line, extract, last_records,
+    pad_left_aligned, read_lines,
 };
 
 /// How many records the replay shows.
@@ -123,10 +123,12 @@ fn cut_summary(summary: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The replay: the last [`REPLAY_RECORDS`] records of `container`, formatted.
+/// The replay: the last [`REPLAY_RECORDS`] complete records of `container`,
+/// formatted. An unterminated line is not yet written, so it takes no slot and
+/// the follow prints it once its `\n` arrives.
 #[must_use]
 pub fn replay(container: &[u8]) -> Vec<u8> {
-    let window = last_records(container, REPLAY_RECORDS);
+    let window = last_records(complete_prefix(container), REPLAY_RECORDS);
     let mut out = Vec::new();
     for line in read_lines(&window) {
         if let Some(rendered) = format_event(line) {
@@ -171,7 +173,7 @@ pub fn follow(dir: &Path, out: &mut impl Write) -> io::Result<std::convert::Infa
                 // belongs to the follow.
                 out.write_all(&replay(&body))?;
                 out.flush()?;
-                consumed = Some(complete_len(&body));
+                consumed = Some(complete_prefix(&body).len());
             }
             // Truncated or replaced beneath us.
             Some(offset) if body.len() < offset => consumed = None,
@@ -184,7 +186,7 @@ pub fn follow(dir: &Path, out: &mut impl Write) -> io::Result<std::convert::Infa
                         }
                     }
                     out.flush()?;
-                    consumed = Some(offset + complete_len(fresh));
+                    consumed = Some(offset + complete_prefix(fresh).len());
                 }
             }
         }
@@ -192,18 +194,9 @@ pub fn follow(dir: &Path, out: &mut impl Write) -> io::Result<std::convert::Infa
     }
 }
 
-/// The length of `bytes` up to and including its last `\n` — the offset a reader
-/// that only consumes whole records stops at.
-fn complete_len(bytes: &[u8]) -> usize {
-    bytes
-        .iter()
-        .rposition(|byte| *byte == b'\n')
-        .map_or(0, |index| index + 1)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{REPLAY_RECORDS, banner, complete_len, cut_summary, format_event, replay};
+    use super::{REPLAY_RECORDS, banner, cut_summary, format_event, replay};
     use std::fs;
     use std::path::PathBuf;
 
@@ -370,7 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unterminated_remainder_costs_a_replay_slot_and_is_never_shown() {
+    fn an_unterminated_remainder_takes_no_replay_slot_and_is_never_shown() {
         let mut body = Vec::new();
         for index in 0..31 {
             body.extend_from_slice(
@@ -385,13 +378,67 @@ mod tests {
         let rendered = text(&replay(&body));
         assert_eq!(
             rendered.lines().count(),
-            29,
-            "the remainder occupies one of the thirty and yields nothing"
+            REPLAY_RECORDS,
+            "the remainder is not yet written: thirty complete records show"
         );
         assert!(!rendered.contains("tor"));
         assert!(rendered.contains("n30"));
-        assert!(rendered.contains("n2 "));
-        assert!(!rendered.contains("n1 "));
+        assert!(rendered.contains("n1 "));
+        assert!(!rendered.contains("n0 "));
+    }
+
+    /// A pane that appends the next piece of the journal as each read is
+    /// flushed, and closes after the last one.
+    struct Pane {
+        journal: PathBuf,
+        appends: Vec<String>,
+        flushes: usize,
+        shown: Vec<u8>,
+    }
+
+    impl std::io::Write for Pane {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.shown.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.flushes += 1;
+            // The first flush is the banner; every later one is a read.
+            if self.flushes == 1 {
+                return Ok(());
+            }
+            let Some(piece) = self.appends.get(self.flushes - 2) else {
+                return Err(std::io::Error::other("the pane closes"));
+            };
+            let mut file = fs::OpenOptions::new().append(true).open(&self.journal)?;
+            std::io::Write::write_all(&mut file, piece.as_bytes())
+        }
+    }
+
+    #[test]
+    fn the_follow_shows_each_appended_record_once() {
+        let scratch = Scratch::new("follow-once");
+        let first = r#"{"ts":"2026-08-20T16:00:00Z","actor":"a","action":"first","summary":"the longest of the three records"}"#;
+        let second = r#"{"ts":"2026-08-20T16:00:01Z","actor":"a","action":"second"}"#;
+        let third = r#"{"ts":"2026-08-20T16:00:02Z","actor":"a","action":"third"}"#;
+        let journal = crate::store::open(&scratch.0).events_path();
+        fs::write(&journal, container(&[first])).expect("journal");
+        let (half, rest) = third.split_at(third.len() / 2);
+        let mut pane = Pane {
+            journal,
+            appends: vec![format!("{second}\n{half}"), format!("{rest}\n")],
+            flushes: 0,
+            shown: Vec::new(),
+        };
+        assert!(super::follow(&scratch.0, &mut pane).is_err());
+        let label = scratch.0.file_name().expect("a name");
+        let mut want = banner(label.as_encoded_bytes());
+        want.extend(replay(&container(&[first])));
+        for line in [second, third] {
+            want.extend(format_event(line.as_bytes()).expect("an event line"));
+        }
+        assert_eq!(text(&pane.shown), text(&want));
     }
 
     #[test]
@@ -406,13 +453,5 @@ mod tests {
         fs::create_dir_all(crate::store::open(&scratch.0).events_path())
             .expect("a directory in its place");
         assert!(replay(&crate::store::open(&scratch.0).container()).is_empty());
-    }
-
-    #[test]
-    fn the_consumed_offset_stops_at_the_last_complete_record() {
-        assert_eq!(complete_len(b"a\nb\n"), 4);
-        assert_eq!(complete_len(b"a\nb"), 2, "the remainder is not consumed");
-        assert_eq!(complete_len(b"nope"), 0);
-        assert_eq!(complete_len(b""), 0);
     }
 }

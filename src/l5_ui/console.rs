@@ -995,6 +995,9 @@ pub(crate) fn excerpt(said: &str) -> String {
 /// The most characters of an ask's words a close notice quotes.
 pub(crate) const CLOSED_CHARS: usize = 80;
 
+/// What a strict read says of a journal whose last line is unfinished.
+pub(crate) const PARTIAL_RECORD: &str = "the journal ends in a partial record";
+
 /// The journal as `/close` decides on it: every complete line an [`Event`],
 /// or a refusal naming the first that is not — never a guess past it.
 #[doc(hidden)]
@@ -1008,7 +1011,7 @@ pub fn snapshot(journal: SourceRead) -> Result<Vec<Event>, String> {
     count_strict(bytes.len());
     let text = String::from_utf8(bytes).map_err(|_| "the journal is not UTF-8".to_owned())?;
     if !text.is_empty() && !text.ends_with('\n') {
-        return Err("the journal ends in a partial record".to_owned());
+        return Err(PARTIAL_RECORD.to_owned());
     }
     let lines = text.lines().enumerate();
     lines
@@ -1048,7 +1051,7 @@ pub fn snapshot_at(
     count_strict(tail.len());
     let text = std::str::from_utf8(tail).map_err(|_| "the journal is not UTF-8".to_owned())?;
     if !text.is_empty() && !text.ends_with('\n') {
-        return Err("the journal ends in a partial record".to_owned());
+        return Err(PARTIAL_RECORD.to_owned());
     }
     let mut events = held.events();
     for (at, line) in text
@@ -1073,6 +1076,17 @@ fn snapshot_in(held: &mut Held, dir: &Path) -> Result<Vec<Event>, String> {
         source,
         store.events_identity().map(store::Identity::file_key),
     )
+}
+
+/// [`snapshot_in`] as a reader that holds no journal lock takes it: the
+/// complete lines read strictly, and whether an unfinished one followed them.
+/// A caller that needs a record to be absent refuses an unfinished journal.
+fn complete_in(held: &mut Held, dir: &Path) -> Result<(Vec<Event>, bool), String> {
+    let store = store::open(dir);
+    let source = store.events_source();
+    let unfinished = source.unterminated();
+    let key = store.events_identity().map(store::Identity::file_key);
+    Ok((snapshot_at(held, source.complete(), key)?, unfinished))
 }
 
 /// The bytes a strict read hands its parser are counted by tests alone, in

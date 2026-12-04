@@ -571,7 +571,7 @@ pub fn render(
             code: EXIT_NO_IDENTITY,
         };
     }
-    let container = crate::store::open(dir).container();
+    let container = crate::store::open(dir).complete_records();
     let session = dir
         .file_name()
         .and_then(|name| name.to_str())

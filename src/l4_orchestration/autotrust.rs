@@ -436,7 +436,9 @@ fn book(
         Ok(Err(why)) => return Err(why),
         Ok(Ok(())) => {}
     }
-    let events = ledger(store.events_source())?;
+    // Read back without the lock: another writer's unfinished line is not yet
+    // written, and the committed row is whole.
+    let events = ledger(store.events_source().complete())?;
     let count = events
         .iter()
         .filter(|event| {
@@ -548,7 +550,7 @@ pub(crate) fn reserve_dismissal(
     input: Option<i64>,
 ) -> Result<Proof, String> {
     let at = (seat.session, seat.slot, start.name.as_str());
-    let events = ledger(crate::store::open(seat.dir).events_source())?;
+    let events = ledger(crate::store::open(seat.dir).events_source().complete())?;
     let first = first_sight(&events, at, &start.episode).ok_or("the panel has no first sight")?;
     let proof = Proof {
         episode: format!("{}@{first}", start.episode),

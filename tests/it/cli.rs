@@ -4955,3 +4955,113 @@ fn attach_reports_being_already_there_rather_than_jumping_to_it() {
     );
     assert!(already.2.is_empty(), "{already:?}");
 }
+
+const TORNFIX_INCOMPLETE_STATE: &[u8] =
+    br#"{"ts":"2026-12-04T00:00:00Z","actor":"worker","action":"state","ref":"working""#;
+
+#[test]
+fn tornfix_requests_keeps_the_latest_complete_reply() {
+    let fx = Tracked::new("tfqr");
+    let id = ask_from_main(&fx, "tornfix question");
+    let replied = fx.run(
+        ae::cli::REPLY,
+        Some(&fx.worker),
+        &[&id, "complete answer"],
+        &[],
+    );
+    assert_eq!(replied, (Some(0), String::new(), String::new()));
+    let journal = fx.dir.join("events.jsonl");
+    let complete = std::fs::read(&journal).expect("the real ask and reply");
+    assert!(complete.ends_with(b"\n"));
+    let read = || ae::reply::find(&fx.dir, &id).map(|request| request.status);
+    assert_eq!(read(), Some(ae::requests::Status::Replied));
+    let before = requests_all(&fx);
+    assert!(
+        before.lines().any(|line| line.contains(&id)
+            && line.contains("replied")
+            && line.contains("complete answer")),
+        "requests must show the complete reply: {before}"
+    );
+    let mut torn = complete;
+    torn.extend_from_slice(TORNFIX_INCOMPLETE_STATE);
+    std::fs::write(&journal, torn).expect("snapshot with an unfinished state row");
+    // The journal decides each row. The wall clock only supplies AGE.
+    let header = before.lines().next().expect("requests table header");
+    let without_age = |table: &str| {
+        let mut bytes = table.as_bytes().to_vec();
+        if let Some(age_start) = header.find(" AGE ").map(|at| at + 1) {
+            let age_end = header.find(" FROM ").expect("FROM follows AGE");
+            for row in bytes
+                .split_mut(|byte| *byte == b'\n')
+                .skip(1)
+                .take_while(|row| row.first().is_some_and(u8::is_ascii_alphabetic))
+            {
+                row.get_mut(age_start..age_end)
+                    .expect("complete AGE cell")
+                    .fill(b' ');
+            }
+        }
+        bytes
+    };
+    assert_eq!(
+        without_age(&requests_all(&fx)),
+        without_age(&before),
+        "the unfinished row must leave the requests table unchanged"
+    );
+    assert_eq!(read(), Some(ae::requests::Status::Replied));
+}
+
+#[test]
+fn tornfix_reply_lookup_still_finds_the_latest_open_request() {
+    let fx = Tracked::new("tfqo");
+    let id = ask_from_main(&fx, "still open");
+    let journal = fx.dir.join("events.jsonl");
+    let mut bytes = std::fs::read(&journal).expect("the real ask");
+    let read = || ae::reply::find(&fx.dir, &id).map(|request| request.status);
+    assert_eq!(read(), Some(ae::requests::Status::Pending));
+    assert!(bytes.ends_with(b"\n"));
+    bytes.extend_from_slice(TORNFIX_INCOMPLETE_STATE);
+    std::fs::write(&journal, bytes).expect("snapshot with an unfinished state row");
+    assert_eq!(read(), Some(ae::requests::Status::Pending));
+}
+
+#[test]
+fn tornfix_state_takes_the_new_declaration_only_after_its_newline() {
+    let fx = Tracked::new("tfs");
+    let working = fx.run(
+        ae::cli::STATE,
+        Some(&fx.main),
+        &["working", "--until", "20m", "keep this declaration"],
+        &[],
+    );
+    assert_eq!(working.0, Some(0), "{working:?}");
+    let read = || fx.run(ae::cli::STATE, Some(&fx.main), &[], &[]);
+    let before = read();
+    assert_eq!(before.0, Some(0), "{before:?}");
+    assert!(
+        before
+            .1
+            .contains("lead state: working — keep this declaration"),
+        "{before:?}"
+    );
+    assert!(before.1.contains("quiet until "), "{before:?}");
+    let journal = fx.dir.join("events.jsonl");
+    let mut bytes = std::fs::read(&journal).expect("the real state declaration");
+    assert!(bytes.ends_with(b"\n"));
+    bytes.extend_from_slice(br#"{"ts":"2026-12-04T00:00:00Z","actor":"lead","action":"state","ref":"blocked","summary":"new declaration"}"#);
+    std::fs::write(&journal, &bytes).expect("valid JSON without its terminating line feed");
+    assert_eq!(
+        read(),
+        before,
+        "the incomplete declaration cannot displace the prior one"
+    );
+    bytes.push(b'\n');
+    std::fs::write(&journal, bytes).expect("the same declaration, now complete");
+    let after = read();
+    assert_eq!(after.0, Some(0), "{after:?}");
+    assert!(
+        after.1.contains("lead state: blocked — new declaration"),
+        "{after:?}"
+    );
+    assert!(!after.1.contains("quiet until "), "{after:?}");
+}

@@ -6333,6 +6333,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn tornfix_orchestrator_exchange_keeps_a_torn_journal_unknown() {
+        let root =
+            Root(std::env::temp_dir().join(format!("ae-tornfix-orch-{}", std::process::id())));
+        std::fs::create_dir_all(&root.0).expect("isolated session directory");
+        let journal = root.0.join("events.jsonl");
+        let read = || orchestrator_exchange(&root.0, ("tornfix", "main", "lead"));
+        let mut bytes =
+            br#"{"ts":"2026-12-04T00:00:00Z","actor":"lead","action":"state","ref":"working"}"#
+                .to_vec();
+        bytes.push(b'\n');
+        std::fs::write(&journal, &bytes).expect("one complete record, no open exchange");
+        assert_eq!(read(), None);
+
+        let id = "ae-20261204T000001Z-0000beef";
+        let opening = format!(
+            r#"{{"ts":"2026-12-04T00:00:01Z","actor":"scout","actor_slot":"spawned.1","actor_session":"tornfix","action":"ask","target":"lead","target_slot":"main","target_session":"tornfix","ref":"{id}","summary":"please answer before moving"}}"#
+        );
+        bytes.extend_from_slice(opening.as_bytes());
+        std::fs::write(&journal, &bytes).expect("the request is still in flight on disk");
+        assert!(
+            read().is_some(),
+            "a partial journal cannot prove that moving is safe"
+        );
+
+        bytes.push(b'\n');
+        std::fs::write(&journal, &bytes).expect("the ask now stands as a complete record");
+        let completed = read().expect("the complete request holds the move");
+        assert!(completed.contains(id), "{completed}");
+    }
+
     #[cfg(test)]
     mod keepconv_spec {
         #[test]

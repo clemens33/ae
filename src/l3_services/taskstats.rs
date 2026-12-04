@@ -81,7 +81,8 @@ pub fn read(root: &Path) -> Report {
     journals.extend(archived);
     let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
     for journal in journals {
-        let text = match text_of(store::read_capped(&journal.path, JOURNAL_CAP)) {
+        let read = store::read_capped(&journal.path, JOURNAL_CAP);
+        let text = match text_of(read.map(SourceRead::complete)) {
             Ok(text) => text,
             Err(why) => {
                 unreadable.push(format!("{} ({why})", journal.label));

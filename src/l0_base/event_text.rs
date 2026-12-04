@@ -5,6 +5,48 @@
 
 use std::borrow::Cow;
 
+/// The journal as a reader that holds no journal lock takes it: every byte
+/// through the last `\n`, and nothing when there is none.
+///
+/// An append is one whole line under the journal lock, and a lock-free read can
+/// see part of it. To such a reader a last line without its `\n` is NOT YET
+/// WRITTEN, even when its bytes already parse; a damaged line before the last
+/// `\n` stays and keeps each reader's own handling. A reader whose verdict is a
+/// negative proof (nothing pending, nothing owed, safe to act) must not take
+/// the cut for absence: it holds on an [`unterminated`] journal. A reader under
+/// the lock sees only crash residue and keeps the raw bytes.
+///
+/// ```
+/// use ae::event_text::complete_prefix;
+///
+/// assert_eq!(complete_prefix(b"a\nb\n{partial"), b"a\nb\n");
+/// assert_eq!(complete_prefix(b"a\nb\n"), b"a\nb\n");
+/// assert_eq!(complete_prefix(b"{partial"), b"");
+/// assert_eq!(complete_prefix(b""), b"");
+/// ```
+#[must_use]
+pub fn complete_prefix(bytes: &[u8]) -> &[u8] {
+    let complete = bytes
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |at| at + 1);
+    bytes.get(..complete).unwrap_or_default()
+}
+
+/// Whether bytes follow the last `\n`: a line [`complete_prefix`] leaves out.
+///
+/// ```
+/// use ae::event_text::unterminated;
+///
+/// assert!(unterminated(b"a\n{partial"));
+/// assert!(!unterminated(b"a\n"));
+/// assert!(!unterminated(b""));
+/// ```
+#[must_use]
+pub fn unterminated(bytes: &[u8]) -> bool {
+    bytes.last().is_some_and(|byte| *byte != b'\n')
+}
+
 /// The records `tac` and `tail` count: every byte up to and including a `\n`,
 /// plus a final unterminated remainder when the container does not end in one.
 fn records(bytes: &[u8]) -> Vec<&[u8]> {
@@ -24,18 +66,18 @@ fn records(bytes: &[u8]) -> Vec<&[u8]> {
 
 /// The byte stream `_ae_tac` produces — records in reverse order, concatenated.
 ///
-/// The glue is the point. Reversing RECORDS rather than lines reproduces
-/// `tail -r`'s refusal to invent a newline for an unterminated tail, so the
-/// remainder lands first and runs into what was the line before it. Modelling
-/// this as "lines, reversed" would silently repair a torn container that the
-/// frozen helper reads corrupted.
+/// The reversal is of the bytes AS GIVEN. Reversing RECORDS rather than lines
+/// keeps `tail -r`'s refusal to invent a newline for an unterminated tail, so a
+/// remainder lands first and runs into what was the line before it: a reader
+/// under the journal lock sees crash residue as the damage it is. A reader that
+/// holds no lock cuts first with [`complete_prefix`].
 ///
 /// ```
-/// use ae::event_text::{read_lines, reversed};
+/// use ae::event_text::{complete_prefix, read_lines, reversed};
 ///
-/// let stream = reversed(b"a\nb\n{partial");
-/// assert_eq!(stream, b"{partialb\na\n");
-/// assert_eq!(read_lines(&stream), [b"{partialb".as_slice(), b"a".as_slice()]);
+/// let stream = reversed(complete_prefix(b"a\nb\n{partial"));
+/// assert_eq!(stream, b"b\na\n");
+/// assert_eq!(read_lines(&stream), [b"b".as_slice(), b"a".as_slice()]);
 /// ```
 #[must_use]
 pub fn reversed(bytes: &[u8]) -> Vec<u8> {
@@ -68,15 +110,10 @@ pub fn last_records(bytes: &[u8], count: usize) -> Vec<u8> {
 /// The lines a `while IFS= read -r line` loop yields: complete lines only.
 #[must_use]
 pub fn read_lines(bytes: &[u8]) -> Vec<&[u8]> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    for (index, byte) in bytes.iter().enumerate() {
-        if *byte == b'\n' {
-            out.push(&bytes[start..index]);
-            start = index + 1;
-        }
-    }
-    out
+    complete_prefix(bytes)
+        .split_inclusive(|byte| *byte == b'\n')
+        .filter_map(|line| line.strip_suffix(b"\n"))
+        .collect()
 }
 
 /// A line both helpers accept as an event: nonempty and `{`-prefixed.
@@ -493,8 +530,8 @@ fn consume_escape(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
 mod tests {
     use super::{
         Cut, char_count, char_prefix, char_slice, clip_head, clip_tail, clip_to_width,
-        display_cell, display_column, event_line, extract, last_records, pad_left_aligned,
-        read_lines, records, reversed,
+        complete_prefix, display_cell, display_column, event_line, extract, last_records,
+        pad_left_aligned, read_lines, records, reversed, unterminated,
     };
 
     fn padded(field: &[u8], width: usize) -> Vec<u8> {
@@ -556,6 +593,37 @@ mod tests {
             29,
             "the remainder occupies a slot and is then never yielded"
         );
+    }
+
+    #[test]
+    fn the_complete_prefix_ends_at_the_last_newline() {
+        assert_eq!(complete_prefix(b"a\nb\n"), b"a\nb\n");
+        assert_eq!(
+            complete_prefix(b"a\nb"),
+            b"a\n",
+            "the remainder is not yet written"
+        );
+        assert_eq!(complete_prefix(b"nope"), b"");
+        assert_eq!(complete_prefix(b""), b"");
+        assert_eq!(
+            complete_prefix(b"a\n{\"ref\":\"r\"}"),
+            b"a\n",
+            "a remainder that already parses is still not written"
+        );
+        assert_eq!(
+            complete_prefix(b"a\n\xc3"),
+            b"a\n",
+            "a remainder torn inside a character"
+        );
+        assert_eq!(
+            complete_prefix(b"{bad\n\n"),
+            b"{bad\n\n",
+            "a damaged complete line stays"
+        );
+        assert!(unterminated(b"nope"));
+        assert!(unterminated(b"a\nb"));
+        assert!(!unterminated(b"a\nb\n"));
+        assert!(!unterminated(b""));
     }
 
     #[test]

@@ -750,11 +750,10 @@ fn memo_after(memo: &[u8], baseline: usize) -> bool {
     })
 }
 
-/// The request `reference` names, from the live ledger, or `None` if the ledger has no such
+/// The request `reference` names among `ledger`'s rows, or `None` if they hold no such
 /// request.
-fn request_by_ref(dir: &Path, reference: &str) -> Option<requests::Request> {
-    let container = store::open(dir).container();
-    requests::states(&container)
+fn request_in(ledger: &[u8], reference: &str) -> Option<requests::Request> {
+    requests::states(ledger)
         .into_iter()
         .find(|r| r.id == reference.as_bytes())
 }
@@ -772,7 +771,8 @@ pub(crate) fn wait_step(
         .and_then(|n| n.to_str())
         .unwrap_or_default()
         .to_owned();
-    let Some(req) = request_by_ref(dir, reference) else {
+    let store = store::open(dir);
+    let Some(req) = request_in(&store.complete_records(), reference) else {
         writeln!(
             err,
             "reboot: cannot wait on {reference} — the ledger has no such request. Nothing was stopped and nothing was archived."
@@ -789,8 +789,6 @@ pub(crate) fn wait_step(
         )?;
         return Ok(EXIT_FAILED);
     };
-    let store = store::open(dir);
-
     let deadline = Instant::now() + Duration::from_secs(timeout_secs);
     let mut saw_reply;
     let mut saw_memo;
@@ -839,7 +837,9 @@ pub(crate) fn wait_step(
 /// `_compact-cancel <session-dir> <ref>` core — withdraw an outstanding reboot
 /// handover request, the `--digest-only` degradation.
 pub(crate) fn cancel_step(dir: &Path, reference: &str, err: &mut impl Write) -> io::Result<u8> {
-    let Some(req) = request_by_ref(dir, reference) else {
+    // Read raw: the withdrawal is appended on what is found here, and an unfinished line
+    // would take it.
+    let Some(req) = request_in(&store::open(dir).container(), reference) else {
         writeln!(
             err,
             "reboot: cannot withdraw {reference} — the ledger has no such request."
@@ -913,22 +913,59 @@ pub(crate) fn memo_baseline_step(dir: &Path, out: &mut impl Write) -> io::Result
     Ok(0)
 }
 
-/// `_compact-find-outstanding <dir>` core — print the ref of the FIRST
-/// still-pending handover request opened by this session's reboot actor — or
-/// its legacy pre-rename actor — or nothing.
-pub(crate) fn find_outstanding_step(dir: &Path, out: &mut impl Write) -> io::Result<u8> {
+/// The journal ends in an unterminated line: it may open or settle a handover
+/// request, and a handover step appends on the answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Unproven;
+
+/// What an [`Unproven`] lookup says.
+pub(crate) const UNPROVEN: &str = "the journal ends in an unterminated line, so ae cannot prove \
+     which handover request is outstanding";
+
+/// The ref of the outstanding handover request ([`pending_handover`]), asked
+/// before a handover is sent, reused or withdrawn: each of those leads to an
+/// append, so only a whole journal answers.
+///
+/// # Errors
+///
+/// [`Unproven`].
+pub(crate) fn outstanding_request(dir: &Path) -> Result<Option<Vec<u8>>, Unproven> {
+    let container = store::open(dir).container();
+    if crate::event_text::unterminated(&container) {
+        return Err(Unproven);
+    }
+    Ok(pending_handover(dir, &container))
+}
+
+/// The ref of the FIRST still-pending handover request among `ledger`'s rows
+/// opened by this session's reboot actor — or its legacy pre-rename actor.
+pub(crate) fn pending_handover(dir: &Path, ledger: &[u8]) -> Option<Vec<u8>> {
     let actor = reboot_actor(dir);
     let legacy = legacy_compact_actor(dir);
     if actor.is_empty() {
-        return Ok(0);
+        return None;
     }
-    let container = store::open(dir).container();
-    if let Some(req) = requests::states(&container).into_iter().find(|r| {
-        r.status == requests::Status::Pending
-            && (r.from == actor.as_bytes() || r.from == legacy.as_bytes())
-    }) {
-        out.write_all(&req.id)?;
-    }
+    requests::states(ledger)
+        .into_iter()
+        .find(|r| {
+            r.status == requests::Status::Pending
+                && (r.from == actor.as_bytes() || r.from == legacy.as_bytes())
+        })
+        .map(|r| r.id)
+}
+
+/// `_compact-find-outstanding <dir>` core — print [`outstanding_request`]'s
+/// ref, or nothing; an [`Unproven`] lookup is refused.
+pub(crate) fn find_outstanding_step(
+    dir: &Path,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<u8> {
+    let Ok(found) = outstanding_request(dir) else {
+        writeln!(err, "reboot: {UNPROVEN}.")?;
+        return Ok(EXIT_FAILED);
+    };
+    out.write_all(&found.unwrap_or_default())?;
     Ok(0)
 }
 
@@ -1800,7 +1837,7 @@ mod tests {
         )
         .unwrap();
         let mut out = Vec::new();
-        find_outstanding_step(&dir, &mut out).unwrap();
+        find_outstanding_step(&dir, &mut out, &mut Vec::new()).unwrap();
         assert_eq!(
             String::from_utf8_lossy(&out),
             REF,
@@ -1808,7 +1845,7 @@ mod tests {
         );
         append_reply(&dir);
         let mut out = Vec::new();
-        find_outstanding_step(&dir, &mut out).unwrap();
+        find_outstanding_step(&dir, &mut out, &mut Vec::new()).unwrap();
         assert!(
             out.is_empty(),
             "answered: {:?}",
@@ -1969,23 +2006,23 @@ mod tests {
         // No events → nothing outstanding.
         std::fs::write(dir.join("events.jsonl"), "").unwrap();
         let mut out = Vec::new();
-        find_outstanding_step(&dir, &mut out).unwrap();
+        find_outstanding_step(&dir, &mut out, &mut Vec::new()).unwrap();
         assert!(out.is_empty(), "no request → no ref");
         // A pending reboot handover → its ref.
         seed_handover_as(&dir, 0, &format!("ae:reboot:{UUID}"));
         let mut out2 = Vec::new();
-        find_outstanding_step(&dir, &mut out2).unwrap();
+        find_outstanding_step(&dir, &mut out2, &mut Vec::new()).unwrap();
         assert_eq!(out2, REF.as_bytes());
         // Once withdrawn it is no longer outstanding.
         let mut e = Vec::new();
         cancel_step(&dir, REF, &mut e).unwrap();
         let mut out3 = Vec::new();
-        find_outstanding_step(&dir, &mut out3).unwrap();
+        find_outstanding_step(&dir, &mut out3, &mut Vec::new()).unwrap();
         assert!(out3.is_empty(), "a cancelled request is not outstanding");
         // A pending LEGACY handover → its ref too, permanently.
         seed_handover(&dir, 0);
         let mut out4 = Vec::new();
-        find_outstanding_step(&dir, &mut out4).unwrap();
+        find_outstanding_step(&dir, &mut out4, &mut Vec::new()).unwrap();
         assert_eq!(out4, REF.as_bytes());
     }
 
@@ -2000,7 +2037,7 @@ mod tests {
         );
         std::fs::write(dir.join("events.jsonl"), ask).unwrap();
         let mut out = Vec::new();
-        find_outstanding_step(&dir, &mut out).unwrap();
+        find_outstanding_step(&dir, &mut out, &mut Vec::new()).unwrap();
         assert!(out.is_empty(), "only a handover-actor request counts");
     }
 }

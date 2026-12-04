@@ -503,7 +503,7 @@ fn decide_waits(seat: &Seat, column: &mut Column) {
 
 /// The owner's console asks of the seat still open and not retired.
 fn ask_waits(seat: &Seat, column: &mut Column) {
-    let container = crate::store::open(&seat.dir).container();
+    let container = crate::store::open(&seat.dir).complete_records();
     let events: Vec<Event> = container
         .split(|byte| *byte == b'\n')
         .filter_map(|line| std::str::from_utf8(line).ok())

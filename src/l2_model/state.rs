@@ -448,7 +448,7 @@ pub fn read(dir: &Path, viewer: &Viewer) -> Vec<u8> {
     } else {
         "human"
     };
-    let container = store::open(dir).container();
+    let container = store::open(dir).complete_records();
     let mut out = read_line(actor, latest(&container, actor).as_ref());
     if let Some(until) = quiet_until_of(&container, actor)
         && out.ends_with(b")\n")

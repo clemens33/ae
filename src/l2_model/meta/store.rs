@@ -338,10 +338,7 @@ fn journal_records(bytes: &[u8]) -> (Vec<crate::events::Event>, bool) {
         .into_iter()
         .filter_map(parse)
         .collect();
-    let complete = bytes
-        .iter()
-        .rposition(|byte| *byte == b'\n')
-        .map_or(0, |at| at + 1);
+    let complete = crate::event_text::complete_prefix(bytes).len();
     let tail = &bytes[complete..];
     events.extend(parse(tail));
     (events, !tail.is_empty())

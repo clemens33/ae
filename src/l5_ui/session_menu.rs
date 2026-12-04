@@ -850,7 +850,8 @@ pub fn root_rows(
         ))],
         crate::store::SourceRead::Absent => vec![RootRow::Gap("state: none declared".to_owned())],
         crate::store::SourceRead::Ready(bytes) => {
-            let found = crate::state::latest_for_all(bytes, actors);
+            let found =
+                crate::state::latest_for_all(crate::event_text::complete_prefix(bytes), actors);
             if found.is_empty() {
                 return vec![RootRow::Gap("state: none declared".to_owned())];
             }
@@ -976,7 +977,7 @@ pub fn activity_cells(
         Ok(bytes) => bytes,
         Err(gap) => return vec![CellRow::Gap(gap)],
     };
-    let stream = crate::event_text::reversed(bytes);
+    let stream = crate::event_text::reversed(crate::event_text::complete_prefix(bytes));
     let mut rows: Vec<CellRow> = Vec::new();
     for line in crate::event_text::read_lines(&stream) {
         if rows.len() >= ACTIVITY_ROWS_MAX {

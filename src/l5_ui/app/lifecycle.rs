@@ -250,7 +250,10 @@ impl App {
         }
         let position = match crate::store::open(&dir).events_source() {
             crate::store::SourceRead::Absent => 0,
-            crate::store::SourceRead::Ready(bytes) => bytes.len(),
+            // The complete lines' end: an unfinished line is not yet written.
+            crate::store::SourceRead::Ready(bytes) => {
+                crate::event_text::complete_prefix(&bytes).len()
+            }
             crate::store::SourceRead::Invalid(why) | crate::store::SourceRead::Unreadable(why) => {
                 return Err(format!("ae cannot read its journal: {why}"));
             }

@@ -191,9 +191,20 @@ fn r8_foreign_origin_torn_target_and_damaged_result_are_visible_gaps() {
     }
     write_rows(&r.owner.tool.dir, &original);
     let good = ledger(&r.owner.tool.dir);
-    fs::write(r.owner.tool.dir.join("events.jsonl"), good + "{torn").expect("torn tail");
+    let journal = r.owner.tool.dir.join("events.jsonl");
+    let torn = good + "{torn";
+    fs::write(&journal, &torn).expect("torn tail");
     let out = read_only(&r, &id);
-    assert_eq!(out.0, Some(1), "strict snapshot refuses torn tail");
+    assert_eq!(
+        out.0,
+        Some(0),
+        "the opening remains visible: {}",
+        words(&out)
+    );
+    receipt(&out, &id, "sent", "pending");
+    fs::write(&journal, torn + "\n").expect("malformed complete row");
+    let out = read_only(&r, &id);
+    assert_eq!(out.0, Some(1), "strict snapshot refuses the complete row");
     receipt(&out, &id, "sent", "unknown");
     write_rows(&r.owner.tool.dir, &original);
     let mut emitter = rows(&r.caller.dir);
@@ -334,4 +345,63 @@ fn r7_missing_reply_body_is_a_gap_without_a_reply_echo() {
         words(&out)
     );
     assert_eq!(echo_count(&r, &id), 1, "no fabricated reply echo");
+}
+
+#[test]
+fn tornfix_relay_status_ignores_a_tail_even_inside_a_utf8_character() {
+    let r = Rig::dispatcher("tfr");
+    let id = r.ask("still pending after the complete opening");
+    let before = read_only(&r, &id);
+    assert_eq!(before.0, Some(0), "{}", words(&before));
+    receipt(&before, &id, "sent", "pending");
+
+    let journal = r.owner.tool.dir.join("events.jsonl");
+    let mut bytes = fs::read(&journal).expect("the real opening");
+    assert!(bytes.ends_with(b"\n"));
+    bytes.extend_from_slice(b"{\"summary\":\"\xc3");
+    fs::write(&journal, &bytes).expect("snapshot torn inside an encoded character");
+    let observed = read_only(&r, &id);
+    assert_eq!(observed.0, Some(0), "{}", words(&observed));
+    receipt(&observed, &id, "sent", "pending");
+    let verdict = |out: &Out| {
+        out.1
+            .lines()
+            .filter(|line| !line.starts_with("read: "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(
+        verdict(&observed),
+        verdict(&before),
+        "a torn tail does not change the read verdict"
+    );
+    assert_eq!(observed.2, before.2);
+
+    bytes.extend_from_slice(b"\n\n");
+    fs::write(&journal, bytes).expect("a malformed complete row before a blank row");
+    let damaged = read_only(&r, &id);
+    assert_eq!(damaged.0, Some(1), "{}", words(&damaged));
+    receipt(&damaged, &id, "sent", "unknown");
+}
+
+#[test]
+fn tornfix_close_refuses_to_append_to_a_persisted_fragment() {
+    let r = Rig::dispatcher("tfclose");
+    let id = r.ask("close must append a row that stands alone");
+    let journal = r.owner.tool.dir.join("events.jsonl");
+    let complete = fs::read(&journal).expect("the real opening");
+    assert!(complete.ends_with(b"\n"));
+    let mut torn = complete.clone();
+    torn.extend_from_slice(b"{\"ts\":");
+    fs::write(&journal, &torn).expect("persisted crash residue");
+    let close = || ae::console::close(&r.owner.tool.dir, &r.owner.home, Some(&id));
+    let refused = close();
+    assert!(
+        refused.is_err(),
+        "close admitted a torn journal: {refused:?}"
+    );
+    assert_eq!(fs::read(&journal).expect("unchanged journal"), torn);
+
+    fs::write(&journal, complete).expect("control with only complete rows");
+    assert_eq!(close().expect("close is admitted in the control").id, id);
 }

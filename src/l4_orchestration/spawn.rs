@@ -2619,10 +2619,19 @@ fn retire_owed_guard(
             return Ok(None);
         }
     };
-    let owed = requests::states_in(&bytes, key)
+    // Read without the journal lock: the complete lines say what is owed, and
+    // only a whole journal says that nothing more is.
+    let owed = requests::states_in(crate::event_text::complete_prefix(&bytes), key)
         .into_iter()
         .filter(|request| request.owed_by(key, slot))
         .collect::<Vec<_>>();
+    if (options.drop_owed || owed.is_empty()) && crate::event_text::unterminated(&bytes) {
+        writeln!(
+            err,
+            "Error: the request ledger ends in an unterminated line, so ae cannot prove what '{agent}' owes; nothing was retired. Retry once the line is complete."
+        )?;
+        return Ok(None);
+    }
     if !options.drop_owed && !owed.is_empty() {
         writeln!(
             err,
@@ -3113,6 +3122,75 @@ mod tests {
         assert_eq!(linger(&warming, "not on screen", claude), Linger::Leave);
         let codex = crate::deliver::VoiceGate::of(dir, "w1", Some(ToolKind::Codex));
         assert_eq!(linger(&warming, HEAD, codex), Linger::Enter);
+    }
+
+    /// An unfinished ledger line may be a request the retiring seat owes: the
+    /// complete lines list what is owed, and only a whole ledger says that
+    /// nothing more is, so `--drop-owed` cannot pass an unfinished one either.
+    #[test]
+    fn retire_holds_on_an_unterminated_ledger() {
+        use super::{RetireOptions, retire_owed_guard};
+        use crate::events::SessionKey;
+        use crate::tracked::{EventFields, event_line};
+
+        let dir = std::env::temp_dir().join(format!("ae-spawn-owed-torn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ledger = crate::store::open(&dir);
+        let key = SessionKey::named("demo");
+        let owed = event_line(&EventFields::new(
+            Timestamp::from_epoch(1),
+            "lead",
+            "ask",
+            "worker",
+            "ask-one",
+            "main",
+            "demo",
+            "spawned.0",
+            "demo",
+            "question",
+            "",
+        ));
+        let guard = |journal: &str, drop_owed: bool| {
+            std::fs::write(ledger.events_path(), journal).unwrap();
+            let options = RetireOptions {
+                keep_worktree: false,
+                drop_owed,
+                reason: "done".to_owned(),
+                now: Timestamp::from_epoch(10),
+            };
+            let mut err = Vec::new();
+            let admitted = retire_owed_guard(&dir, key, "spawned.0", "worker", &options, &mut err)
+                .unwrap()
+                .map(|replies| replies.len());
+            (admitted, String::from_utf8(err).unwrap())
+        };
+        assert_eq!(
+            guard("", false).0,
+            Some(0),
+            "a whole ledger proves nothing owed"
+        );
+        let unfinished = "{\"action\":\"state\",\"ref\":\"working\",";
+        let listed = format!("{owed}{unfinished}");
+        let (admitted, said) = guard(&listed, false);
+        assert_eq!(admitted, None, "{said}");
+        assert!(
+            said.contains("owes tracked replies") && said.contains("ask-one"),
+            "{said}"
+        );
+        for (journal, drop_owed) in [
+            (unfinished, false),
+            (unfinished, true),
+            (listed.as_str(), true),
+        ] {
+            let (admitted, said) = guard(journal, drop_owed);
+            assert_eq!(admitted, None, "{drop_owed}: {said}");
+            assert!(
+                said.contains("cannot prove what 'worker' owes"),
+                "{drop_owed}: {said}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // #194 I-2: after a Killed pane, a seat-removal failure must say the pane

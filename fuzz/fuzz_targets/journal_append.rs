@@ -31,6 +31,19 @@ fuzz_target!(|data: &[u8]| {
             ae::console::snapshot_at(&mut shared, SourceRead::Ready(bytes.clone()), key),
             expected
         );
+        // A read without the journal lock takes the complete lines through
+        // the same held state: it answers as the whole parser does for them,
+        // and never as a partial record.
+        let complete = SourceRead::Ready(bytes.clone()).complete();
+        let lockless = ae::console::snapshot(complete.clone());
+        assert_ne!(
+            lockless,
+            Err("the journal ends in a partial record".to_owned())
+        );
+        assert_eq!(
+            ae::console::snapshot_at(&mut shared, complete, key),
+            lockless
+        );
         let Some(head) = ops.get(..2) else {
             break;
         };

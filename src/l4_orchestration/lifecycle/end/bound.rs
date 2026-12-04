@@ -454,7 +454,7 @@ fn granted(seat: &crate::relay::Dispatcher, uuid: &str) -> bool {
     else {
         return false;
     };
-    let text = String::from_utf8_lossy(&bytes);
+    let text = String::from_utf8_lossy(crate::event_text::complete_prefix(&bytes));
     let rows: Vec<crate::events::Event> = text
         .lines()
         .filter_map(|line| crate::events::Event::parse_line(line).ok())

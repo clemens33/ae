@@ -132,7 +132,7 @@ pub fn run(
     let own_id = crate::meta::session_id_in(dir);
     let key = SessionKey::new(own_session, &own_id);
     let ledger = store::open(dir);
-    let Some(request) = find(&ledger.container(), key, &id) else {
+    let Some(request) = find(&ledger.complete_records(), key, &id) else {
         writeln!(
             err,
             "Error: request id '{id}' not found in {}",

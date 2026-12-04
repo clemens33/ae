@@ -3836,7 +3836,7 @@ pub(crate) fn seat_pack(
         seatpack::Journal::Damaged
     };
     let container = match journal {
-        seatpack::Journal::Read => store::open(dir).container(),
+        seatpack::Journal::Read => store::open(dir).complete_records(),
         // Deliberately NOT read: nothing consumes it, and a distrusted read is
         // one more chance to render damage as absence.
         seatpack::Journal::Damaged => Vec::new(),
@@ -5833,7 +5833,9 @@ pub fn run_with(
         }
         cli::Request::NetProbe { host, port } => netprobe::run(host, *port, out, err)?,
         cli::Request::CompactMemoBaseline { dir } => compact::memo_baseline_step(dir, out)?,
-        cli::Request::CompactFindOutstanding { dir } => compact::find_outstanding_step(dir, out)?,
+        cli::Request::CompactFindOutstanding { dir } => {
+            compact::find_outstanding_step(dir, out, err)?
+        }
         cli::Request::ListEnded => {
             if let Some(root) = state_root() {
                 archive::ended(&root, out, err)?

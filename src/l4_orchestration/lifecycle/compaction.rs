@@ -252,8 +252,20 @@ fn handover(
     err: &mut impl Write,
 ) -> io::Result<ControlFlow<u8, String>> {
     // A retry reuses an outstanding request (and, through its stored body,
-    // its baseline) rather than delivering a duplicate.
-    let mut pending = outstanding(dir)?;
+    // its baseline) rather than delivering a duplicate. Every route from here
+    // may append, so the answer needs a whole journal.
+    let Ok(mut pending) = outstanding(dir) else {
+        writeln!(
+            err,
+            "Error: {} — refusing to send, reuse or withdraw a handover. Retry once the line is complete.",
+            compact::UNPROVEN
+        )?;
+        writeln!(
+            err,
+            "  Nothing was stopped and nothing was archived; the session is untouched."
+        )?;
+        return Ok(ControlFlow::Break(EXIT_FAILED));
+    };
     match handover_route(digest_only, !pending.is_empty()) {
         // The ONLY degradation, and it is explicit.
         Handover::Skip { withdraw } => {
@@ -323,7 +335,10 @@ fn request_handover(
         )?;
         return Ok(ControlFlow::Break(EXIT_FAILED));
     }
-    let pending = outstanding(dir)?;
+    // The read-back of what was just delivered: its record is evidence
+    // whatever follows it, and nothing is appended on it.
+    let ledger = crate::store::open(dir).complete_records();
+    let pending = ref_text(compact::pending_handover(dir, &ledger));
     if pending.is_empty() {
         writeln!(
             err,
@@ -750,11 +765,16 @@ fn shell_quote(word: &str) -> String {
 }
 
 /// The ref of the still-pending handover request this session's reboot actor
-/// opened, or empty.
-fn outstanding(dir: &Path) -> io::Result<String> {
-    let mut found = Vec::new();
-    compact::find_outstanding_step(dir, &mut found)?;
-    Ok(String::from_utf8_lossy(&found).trim().to_owned())
+/// opened, or empty ([`compact::outstanding_request`]).
+fn outstanding(dir: &Path) -> Result<String, compact::Unproven> {
+    compact::outstanding_request(dir).map(ref_text)
+}
+
+/// A found request ref as text, empty when none was found.
+fn ref_text(found: Option<Vec<u8>>) -> String {
+    found.map_or_else(String::new, |id| {
+        String::from_utf8_lossy(&id).trim().to_owned()
+    })
 }
 
 /// The handover budget — `AE_COMPACT_HANDOVER_SECS` when it is a positive
@@ -951,6 +971,68 @@ mod tests {
         );
         assert_eq!(handover_route(false, true), Handover::Reuse);
         assert_eq!(handover_route(false, false), Handover::Request);
+    }
+
+    /// An unfinished journal line may open or settle a handover request, and
+    /// every route of this step may append, so nothing is sent, reused or
+    /// withdrawn on it — also behind a recorded request. A whole journal goes
+    /// on.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the fixture builds and inspects a real journal"
+    )]
+    fn an_unterminated_journal_holds_every_handover_route() {
+        let dir = std::env::temp_dir().join(format!("ae-compaction-torn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let frozen = Frozen::parse(&tuple()).expect("ten fields parse");
+        let meta = format!("session_id={}\nmode=local\n", frozen.uuid);
+        std::fs::write(dir.join("meta"), meta).expect("meta");
+        let events = dir.join("events.jsonl");
+        let step = |journal: &str, digest_only: bool| {
+            std::fs::write(&events, journal).expect("journal");
+            let mut err = Vec::new();
+            let step = super::handover(&dir, &frozen, digest_only, &mut err).expect("answers");
+            let kept = std::fs::read(&events).expect("journal");
+            assert_eq!(kept, journal.as_bytes(), "nothing is appended");
+            (step, String::from_utf8_lossy(&err).into_owned())
+        };
+        let id = "ae-20260829T000000Z-abcd1234";
+        let ask = format!(
+            "{{\"ts\":\"2026-08-29T00:00:00Z\",\"actor\":\"ae:reboot:{}\",\"action\":\"ask\",\
+             \"target\":\"lead\",\"ref\":\"{id}\",\"actor_session\":\"proj\",\
+             \"target_slot\":\"main\",\"target_session\":\"proj\"}}\n",
+            frozen.uuid
+        );
+        for recorded in ["", ask.as_str()] {
+            for digest_only in [true, false] {
+                let journal = format!("{recorded}{{\"ts\":");
+                let (held, said) = step(&journal, digest_only);
+                assert_eq!(
+                    held,
+                    std::ops::ControlFlow::Break(crate::state::EXIT_FAILED),
+                    "{digest_only} {journal}: {said}"
+                );
+                assert!(
+                    said.contains("cannot prove which handover request is outstanding"),
+                    "{digest_only} {journal}: {said}"
+                );
+            }
+        }
+        let (skipped, said) = step("", true);
+        assert_eq!(
+            skipped,
+            std::ops::ControlFlow::Continue(String::new()),
+            "a whole journal proves none: {said}"
+        );
+        let (reused, said) = step(&ask, false);
+        assert_eq!(
+            reused,
+            std::ops::ControlFlow::Continue(id.to_owned()),
+            "a whole journal names the request: {said}"
+        );
+        std::fs::remove_dir_all(&dir).expect("remove scratch");
     }
 
     #[test]
