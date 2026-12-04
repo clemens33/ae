@@ -591,6 +591,23 @@ fn run_spawn_inner(
     )
 }
 
+/// A stderr no spawn step depends on: a refused write is dropped, so it can
+/// never end a spawn between a refusal and its rollback and settle, nor between
+/// the launch command and the spawn record.
+struct BestEffort<'a, W: Write>(&'a mut W);
+
+impl<W: Write> Write for BestEffort<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let _ = self.0.write_all(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let _ = self.0.flush();
+        Ok(())
+    }
+}
+
 /// Step A then step B then the inherited tail, against typed seam inputs.
 /// `None` target is the shipped path, byte for byte.
 #[allow(
@@ -610,6 +627,8 @@ fn run_spawn_routed(
     state_root: Option<&Path>,
     invoker_cwd: &Path,
 ) -> io::Result<u8> {
+    // Every line below is a report: none of them may decide what a spawn does.
+    let err = &mut BestEffort(err);
     if let Ok(parsed) = parse(tail)
         && crate::config::is_reserved_actor(&parsed.name)
     {
@@ -4292,6 +4311,134 @@ mod tests {
                 events.contains(&format!("\"action\":\"{action}\"")),
                 "{action}: {events}"
             );
+        }
+    }
+
+    /// One routed spawn of `scout` for `lead`, with a stderr that refuses every
+    /// write: the exit status, what it tried to say, and the journal.
+    fn refused_stderr_spawn(rig: &TmuxRig) -> (Result<u8, std::io::ErrorKind>, String, String) {
+        let tail = ["scout", "--using", "fake", "go"]
+            .map(str::to_owned)
+            .to_vec();
+        let asker = super::Asker {
+            slot: "main",
+            session: super::session_name(&rig.dir),
+        };
+        let mut out = Vec::new();
+        let mut err = Refusing::default();
+        let rc = super::run_spawn_routed(
+            &rig.dir,
+            &tail,
+            "lead",
+            Some(asker),
+            Timestamp::now(),
+            &mut out,
+            &mut err,
+            None,
+            None,
+            &rig.scratch,
+        );
+        let said = String::from_utf8_lossy(&err.0).into_owned();
+        let events = std::fs::read_to_string(rig.dir.join("events.jsonl")).unwrap_or_default();
+        (rc.map_err(|why| why.kind()), said, events)
+    }
+
+    fn journals(events: &str, action: &str) -> bool {
+        events.contains(&format!("\"action\":\"{action}\""))
+    }
+
+    // The refusal line of a spawn that got no pane is written before the
+    // assignment is settled.
+    #[test]
+    fn tmux_a_refused_pane_refusal_still_withdraws_the_assignment() {
+        let rig = TmuxRig::new("nopanesaid", "ae-tmux-nopanesaid", "grok");
+        let gone = rig.meta().replace(
+            &format!("work_dir={}\n", rig.scratch.display()),
+            &format!("work_dir={}\n", rig.scratch.join("gone").display()),
+        );
+        std::fs::write(rig.dir.join("meta"), gone).expect("a vanished work dir");
+        let (rc, said, events) = refused_stderr_spawn(&rig);
+        assert_eq!(rc, Ok(crate::state::EXIT_FAILED), "{said}");
+        assert!(said.contains("The staged seat was released"), "{said}");
+        assert!(!rig.meta().contains("spawned.0="), "{}", rig.meta());
+        assert!(journals(&events, crate::events::ASSIGN), "{events}");
+        assert!(journals(&events, crate::session::CANCEL), "{events}");
+    }
+
+    // The launch-turn branch rolls back, then its line is written before the
+    // assignment is settled.
+    #[test]
+    fn tmux_a_refused_launch_turn_refusal_still_withdraws_the_assignment() {
+        let rig = TmuxRig::new("noturnsaid", "ae-tmux-noturnsaid", "grok");
+        std::fs::write(rig.dir.join("messages"), "not a directory").expect("the blocker");
+        let (rc, said, events) = refused_stderr_spawn(&rig);
+        assert_eq!(rc, Ok(crate::state::EXIT_FAILED), "{said}");
+        assert!(said.contains("task body could not be stored"), "{said}");
+        assert!(!rig.meta().contains("spawned.0="), "{}", rig.meta());
+        assert!(journals(&events, crate::session::CANCEL), "{events}");
+    }
+
+    // A rollback whose pane kill is refused writes from inside the kill helper,
+    // before it cleans the seat or the spawn settles. The hook renames the
+    // session as the window opens, so the kill reads a foreign owner.
+    #[test]
+    fn tmux_a_refused_kill_diagnostic_never_stops_the_rollback() {
+        let rig = TmuxRig::new("nokillsaid", "ae-tmux-nokillsaid", "grok");
+        std::fs::write(rig.dir.join("messages"), "not a directory").expect("the blocker");
+        let server = rig.server();
+        assert!(
+            crate::transport::publish_option(
+                &server,
+                crate::tmux::OptionScope::Session,
+                &rig.session,
+                "after-new-window[0]",
+                &format!("rename-session -t ={} ae-tmux-moved", rig.session),
+            ),
+            "the hook is set"
+        );
+        let (rc, said, events) = refused_stderr_spawn(&rig);
+        let (back, why) = crate::transport::run_tmux_op(&crate::session_tmux::argv(
+            &server,
+            &crate::session_tmux::Op::RenameSession {
+                target: "ae-tmux-moved",
+                name: &rig.session,
+            },
+        ));
+        assert!(back, "the hook renamed the session: {why} {said}");
+        assert_eq!(rc, Ok(crate::state::EXIT_FAILED), "{said}");
+        assert!(said.contains("refusing to kill pane"), "{said}");
+        assert!(said.contains("NOT fully rolled back"), "{said}");
+        assert!(
+            said.contains("stays open"),
+            "the assignment settled: {said}"
+        );
+        assert!(
+            !rig.dir.join("launch.spawned.0.prompt").exists(),
+            "launch artifacts dropped"
+        );
+        assert!(
+            rig.meta().contains("seat.spawned.0=scout"),
+            "{}",
+            rig.meta()
+        );
+        assert!(!journals(&events, crate::session::CANCEL), "{events}");
+    }
+
+    // The launch command is dispatched, so the spawn is owed its record however
+    // the report of an undelivered brief fares. The fake tool exits at once:
+    // the pane never reaches a composed box.
+    #[test]
+    fn tmux_a_refused_undelivered_report_still_records_the_spawn() {
+        let rig = TmuxRig::new("nobriefsaid", "ae-tmux-nobriefsaid", "claude");
+        let (rc, said, events) = refused_stderr_spawn(&rig);
+        assert_eq!(rc, Ok(crate::state::EXIT_FAILED), "{said}");
+        assert!(said.contains("SPAWN INCOMPLETE"), "{said}");
+        for action in [
+            crate::events::ASSIGN,
+            super::SPAWN_ACTION,
+            super::SPAWN_FAILED_ACTION,
+        ] {
+            assert!(journals(&events, action), "{action}: {events}");
         }
     }
 
