@@ -658,13 +658,13 @@ fn run_spawn_routed(
     }
     // The moment of choice: say once if the seat has no exit off the account
     // it runs on — a `profile@client` spawn's own, not the profile's default.
-    // The spawn goes on either way.
+    // The spawn goes on either way, so this line is best effort too.
     if let Some(line) = cover_warning(
         &staged.session,
         &staged.argv.profile,
         staged.argv.client.is_some().then_some(&staged.command),
     ) {
-        writeln!(err, "{line}")?;
+        let _ = writeln!(err, "{line}");
     }
     let (pane, _spelling, held) = match start_spawned_pane(dir, &staged, caller, now, out, err) {
         Ok(pane) => pane,
@@ -1534,13 +1534,15 @@ fn store_brief_or_fallback(
         }
         Ok(Ok(BranchTurn::Folded(full)))
     } else {
-        writeln!(
+        // Best effort: the pane is open and its launch command is still owed,
+        // so a stderr that refuses the line must not end the spawn here.
+        let _ = writeln!(
             err,
             "ae: spawn '{}': folded launch turn {} bytes exceeds {} — briefing by paste instead.",
             staged.argv.name,
             launch::quoted_turn_len(&full),
             launch::MAX_FOLDED_TURN_BYTES
-        )?;
+        );
         Ok(Ok(BranchTurn::PasteFallback))
     }
 }
@@ -4240,6 +4242,59 @@ mod tests {
         );
     }
 
+    // The no-exit warning comes after the seat and its assignment are
+    // published: a stderr that refuses it must still leave the assignment with
+    // a pane that was handed its launch command.
+    #[test]
+    fn tmux_a_refused_cover_warning_never_strands_the_assignment() {
+        let rig = TmuxRig::new("nocover", "ae-tmux-nocover", "grok");
+        let config = rig.scratch.join("config");
+        let mut body = std::fs::read_to_string(&config).expect("config");
+        body.push_str("[workspace]\nauto_reseat = on\n");
+        std::fs::write(&config, body).expect("auto reseat on");
+        let tail = ["scout", "--using", "fake", "go"]
+            .map(str::to_owned)
+            .to_vec();
+        let asker = super::Asker {
+            slot: "main",
+            session: super::session_name(&rig.dir),
+        };
+        let mut out = Vec::new();
+        let mut err = Refusing::default();
+        let rc = super::run_spawn_routed(
+            &rig.dir,
+            &tail,
+            "lead",
+            Some(asker),
+            Timestamp::now(),
+            &mut out,
+            &mut err,
+            None,
+            None,
+            &rig.scratch,
+        );
+        let said = String::from_utf8_lossy(&err.0).into_owned();
+        assert!(
+            said.contains("has no auto-reseat exit"),
+            "the warning was written: {said:?}"
+        );
+        assert_eq!(rc.map_err(|why| why.kind()), Ok(0), "{}", rig.meta());
+        let slots = crate::transport::observe_slots(&rig.server(), &rig.session).expect("slots");
+        assert!(
+            slots
+                .iter()
+                .any(|seen| seen.slot == "spawned.0" && seen.agent == "scout"),
+            "a live pane stamped spawned.0/scout: {slots:?}"
+        );
+        let events = std::fs::read_to_string(rig.dir.join("events.jsonl")).unwrap_or_default();
+        for action in [crate::events::ASSIGN, crate::birth::BIRTH] {
+            assert!(
+                events.contains(&format!("\"action\":\"{action}\"")),
+                "{action}: {events}"
+            );
+        }
+    }
+
     // The flag drives the same explicit-target path the seam does: the seat
     // records `work_dir.<slot>`, the pane starts there, and a directory that
     // is not there refuses before any seat or pane exists.
@@ -5182,23 +5237,29 @@ mod tests {
         }
     }
 
-    struct FailWriter;
+    /// A stderr that refuses every write and keeps what it was asked to say.
+    #[derive(Default)]
+    struct Refusing(Vec<u8>);
 
-    impl std::io::Write for FailWriter {
-        fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::other("boom"))
+    impl std::io::Write for Refusing {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.extend_from_slice(bytes);
+            Err(std::io::ErrorKind::BrokenPipe.into())
         }
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
     }
 
+    // The paste fallback line is advisory and comes after the pane exists but
+    // before the launch command: a stderr that refuses it must not end the
+    // spawn there.
     #[test]
     #[allow(
         clippy::disallowed_methods,
         reason = "T5i stages a valid seat plus oversized brief for the branch"
     )]
-    fn b2a_t5i_oversized_fold_with_failing_writer_propagates_io_error() {
+    fn b2a_t5i_oversized_fold_with_failing_writer_still_falls_back_to_paste() {
         let dir = std::env::temp_dir().join(format!("ae-b2a-t5i-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a fixture dir");
@@ -5228,12 +5289,20 @@ mod tests {
         };
         let brief = "x".repeat(crate::launch::MAX_FOLDED_TURN_BYTES + 1);
         let mut out = Vec::new();
-        let mut err = FailWriter;
-        let refused = super::spawn_launch_turn_branch(
+        let mut err = Refusing::default();
+        let turned = super::spawn_launch_turn_branch(
             &dir, &staged, &held, &brief, "actor", "%9", "scout", &mut out, &mut err,
         );
-        let boom = refused.expect_err("the warning write fails");
-        assert_eq!(boom.to_string(), "boom");
+        assert!(
+            err.0.starts_with(b"ae: spawn '"),
+            "the fallback line was written: {:?}",
+            String::from_utf8_lossy(&err.0)
+        );
+        let turned = turned.expect("a refused advisory is no io error");
+        assert!(
+            matches!(turned, Ok(super::BranchTurn::PasteFallback)),
+            "{turned:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
