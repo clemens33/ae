@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.19] - 2026-12-04
+Release proof: hp whole receipt of 6a57854ad0ba008f2d979c2772986c9ffda7b377
+- Read codex 0.174.0's ruled composer as far as its lower rule
+- Start the delivery count test's verbose server on an unlinked socket path
+
 ## [v2026.12.18] - 2026-12-04
-Release proof: hp merge gate on base 7d1e4278c4997b1f0a5e3045bff2e243b6c63e33, whole receipt age 12243s, not selected: 0 of all
 - Read an unterminated journal line as not yet written
 - Give the render its own wait before the first response byte in the web deadline spec
 
