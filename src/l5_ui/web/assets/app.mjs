@@ -21,9 +21,14 @@ const UNREACHABLE = "ae web is not reachable";
 // Why nothing can be sent: the composer's words, also on every control that
 // would send without a route.
 const NO_ROUTE = "No orchestrator to send to";
-// The one thing the browser keeps beyond the session: the slugs of the pinned topics, nothing else.
+// Beyond the session the browser keeps two things, and nothing else: the slugs of the pinned
+// topics and the chosen colour scheme.
 const PINS_KEY = "ae-web-pins";
 const PINS_MAX = 32;
+const SCHEME_KEY = "ae-web-scheme";
+// The schemes the standing line offers, each with its words. Any other stored value, or none, is
+// the first one.
+const SCHEMES = [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"], ["darcula", "Darcula"]];
 // A turn that first shows up this much older than the newest turn already seen is
 // an old one come back, not a new one.
 const LATE_MICROS = 120 * 1000 * 1000;
@@ -122,6 +127,25 @@ function usePins() {
   };
   return [pins, press];
 }
+
+function readScheme() {
+  let value = null;
+  try {
+    value = localStorage.getItem(SCHEME_KEY);
+  } catch (_) {
+    // A store that cannot be read holds no choice.
+  }
+  return SCHEMES.some(([id]) => id === value) ? value : SCHEMES[0][0];
+}
+
+// The page's colours follow one attribute of the root element (app.css).
+function showScheme(scheme) {
+  document.documentElement.setAttribute("data-scheme", scheme);
+}
+
+// Read and shown as the module loads, so the first render already has its colours.
+const FIRST_SCHEME = readScheme();
+showScheme(FIRST_SCHEME);
 
 // What each topic has not shown yet, kept in this page only. A turn is known by
 // whether it is the owner's, its time, its speaker and its text. For each one the
@@ -1096,8 +1120,30 @@ function cannotSend(state) {
   return { words: "Cannot send: ae cannot check the orchestrator.", tip: name && why ? name + ": " + why : why || name };
 }
 
+// The colour scheme choice. It takes effect at once. A browser that refuses to store it keeps it
+// until the page is reloaded.
+function SchemePicker() {
+  const [scheme, setScheme] = useState(FIRST_SCHEME);
+  const choose = (event) => {
+    const next = event.currentTarget.value;
+    showScheme(next);
+    setScheme(next);
+    try {
+      localStorage.setItem(SCHEME_KEY, next);
+    } catch (_) {
+      // The choice holds in this page only.
+    }
+  };
+  return html`<label class="scheme">Colors
+    <select name="scheme" data-role="scheme" value=${scheme} onChange=${choose}>
+      ${SCHEMES.map(([id, words]) => html`<option key=${id} value=${id}>${words}</option>`)}
+    </select>
+  </label>`;
+}
+
 // The standing line under the topic list: nothing about the orchestrator while
-// a send can work, else why it cannot; then the version and the fleet line.
+// a send can work, else why it cannot; then the version and the fleet line, and
+// last the colour scheme.
 function Standing({ state }) {
   const blocked = state ? cannotSend(state) : null;
   const version = state ? "ae " + state.version : "";
@@ -1107,6 +1153,7 @@ function Standing({ state }) {
     ${blocked ? html`<span class="st-need" data-role="seat" title=${blocked.tip || null}>${blocked.words}</span>` : null}
     ${version ? html` <span class="mute" data-role="version">${version}</span>` : null}
     ${state ? html`<span class="fleet" data-role="fleet" title=${fleet.title}>${fleet.text}</span>` : null}
+    <${SchemePicker} />
   </footer>`;
 }
 

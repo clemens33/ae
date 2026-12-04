@@ -1,5 +1,7 @@
 //! Markdown chat through the real listener, journal, and browser.
 
+use std::path::Path;
+
 use ae::time::Timestamp;
 use ae::tracked::{CONSOLE_SINK, EventFields, IdentityTriple, event_line};
 
@@ -55,7 +57,7 @@ fn seed(rig: &Rig, long: &str) {
         "",
         "main",
         &rig.session,
-        "Which formatting is available?",
+        "#smoke Which formatting is available? https://example.invalid/owner",
         "",
     )
     .with_target(Some(&stamp));
@@ -142,10 +144,16 @@ const checks = {
 return {ok: Object.values(checks).every(Boolean), saw: {checks, seenTargets}};
 "#;
 
-pub(super) fn check_md(tab: &mut Tab) -> Option<String> {
+pub(super) fn check_md(tab: &mut Tab, out: Option<&Path>) -> Option<String> {
     let rig = smoke_rig();
     let long = format!("WEBMD-LONG {} WEBMD-TAIL", "é".repeat(16_384));
     seed(&rig, &long);
+    if let Err(failed) = super::web_theme_browser_spec::seed(&rig) {
+        return Some(format!(
+            "web-smoke FAILED at {}: {}",
+            failed.check, failed.detail
+        ));
+    }
     let listener = start_listener(&rig.scratch);
     let result: Checked = (|| {
         let cell = CELLS[3];
@@ -160,7 +168,7 @@ pub(super) fn check_md(tab: &mut Tab) -> Option<String> {
         tab.until("webmd-fixture", PRESENT, "", PAGE_WAIT)?;
         tab.holds("webmd-rendered-subset", VERIFY, &long)?;
         ok("webmd-rendered-subset", cell);
-        Ok(())
+        super::web_theme_browser_spec::check(tab, cell, out)
     })();
     let result = super::stage_end(tab, "webmd-census", listener.addr(), result);
     listener.shutdown();

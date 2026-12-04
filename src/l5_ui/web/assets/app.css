@@ -1,25 +1,61 @@
-/* Light is IntelliJ Light, dark is Darcula. Three surfaces: --read is the chat, --rail the side
-   columns, --field what you type in. Tone and space part things; a line is the exception. Text has
-   three inks: --strong for names and titles, --ink for reading, --mute for the rest. --link is
-   text you can press, --accent the one filled control, --focus the ring. --line is decorative,
-   --edge the 3:1 border of a control and the scroll thumb. */
+/* Four colour schemes. Auto follows the system: light is IntelliJ Light, dark a greyer Darcula.
+   Light and Dark hold one of them against the system, and Darcula takes its inks from the
+   JetBrains editor theme. The root element's data-scheme picks one; with none, or `auto`, the
+   system does. Three surfaces: --read is the chat, --rail the side columns, --field what you type
+   in. Tone and space part things; a line is the exception. Text has three inks: --strong for names
+   and titles, --ink for reading, --mute for the rest. --link is text you can press, --accent the
+   one filled control, --focus the ring. --line is decorative, --edge the 3:1 border of a control
+   and the scroll thumb.
+   The chat has roles of its own (--chat-*, --board-item-*): they share an ink above unless a
+   scheme gives them their own. A formatted turn sits on the reading surface or, as a decision or
+   a needs-you turn, on the board item's; every ink it can show reaches 4.5:1 there. The two dark
+   blocks below hold the same values: one is Auto on a dark system, one is Dark. */
 :root {
   --bg: #f7f8fa; --panel: #ffffff;
   --read: #ffffff; --rail: #f7f8fa; --field: #ffffff; --raise: #ffffff; --soft: #eceff3;
   --strong: #14181d; --ink: #2a2f36; --mute: #5d656f; --line: #e2e5ea; --edge: #878f99;
   --link: #1f63ad; --accent: #2c6cb5; --on-accent: #ffffff; --accent-soft: #dbe7f6; --focus: #2c6cb5; --halo: #2c6cb52e; --live: #4a83c2;
   --need: #985000; --need-soft: #fdf4e6; --you: #e9f0f9;
+  --chat-agent-bg: var(--read); --chat-own-bg: var(--you); --chat-heading: var(--strong);
+  --chat-strong: var(--ink); --chat-emphasis: var(--ink); --chat-link: var(--link); --chat-own-link: var(--strong);
+  --chat-inline-code-ink: var(--ink); --chat-inline-code-bg: var(--soft);
+  --chat-block-code-ink: var(--ink); --chat-block-code-bg: var(--soft);
+  --chat-marker: var(--ink); --chat-tag: var(--mute); --chat-own-tag: var(--ink);
+  --board-item-ink: var(--ink); --board-item-bg: var(--need-soft);
   --title: 17px; --f: 15px; --ui: 14px; --small: 12.5px;
   --r-s: 6px; --r: 10px;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:where(:not([data-scheme="light"])) {
     --bg: #2b2b2b; --panel: #313335;
     --read: #2b2b2b; --rail: #313335; --field: #2b2b2b; --raise: #333638; --soft: #393c3f;
     --strong: #e1e4e8; --ink: #c3c8cf; --mute: #a1a7af; --line: #3e4144; --edge: #7b8086;
     --link: #74a9ea; --accent: #3d6699; --on-accent: #f4f7fb; --accent-soft: #35465b; --focus: #6a9ad8; --halo: #6a9ad83d; --live: #6b96cb;
     --need: #dc9a60; --need-soft: #37322c; --you: #354152;
   }
+}
+:root[data-scheme="light"] { color-scheme: light; }
+:root[data-scheme="dark"] {
+  color-scheme: dark;
+  --bg: #2b2b2b; --panel: #313335;
+  --read: #2b2b2b; --rail: #313335; --field: #2b2b2b; --raise: #333638; --soft: #393c3f;
+  --strong: #e1e4e8; --ink: #c3c8cf; --mute: #a1a7af; --line: #3e4144; --edge: #7b8086;
+  --link: #74a9ea; --accent: #3d6699; --on-accent: #f4f7fb; --accent-soft: #35465b; --focus: #6a9ad8; --halo: #6a9ad83d; --live: #6b96cb;
+  --need: #dc9a60; --need-soft: #37322c; --you: #354152;
+}
+/* The editor background #2b2b2b, text #a9b7c6, panel #3c3f41 and selection #214283 are the
+   JetBrains Darcula colours. Its orange, green, blue and purple are lighter here and the comment
+   grey too, because the editor's own do not reach 4.5:1 on every surface they meet. */
+:root[data-scheme="darcula"] {
+  color-scheme: dark;
+  --bg: #2b2b2b; --panel: #3c3f41;
+  --read: #2b2b2b; --rail: #313335; --field: #2b2b2b; --raise: #3c3f41; --soft: #3c3f41;
+  --strong: #e6e8eb; --ink: #a9b7c6; --mute: #a8abaf; --line: #45484a; --edge: #8c9094;
+  --link: #8fbbdd; --accent: #365880; --on-accent: #ffffff; --accent-soft: #214283; --focus: #6897bb; --halo: #6897bb3d; --live: #6897bb;
+  --need: #e8a96a; --need-soft: #3b3426; --you: #2d3d5e;
+  --chat-heading: #ffc66d; --chat-strong: #e0955a; --chat-emphasis: #c1a8d3;
+  --chat-inline-code-ink: #9bc185; --chat-inline-code-bg: #3c3f41;
+  --chat-block-code-ink: #9bc185; --chat-block-code-bg: #313335; --chat-marker: #e0955a;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -33,10 +69,10 @@ body {
 .mute { color: var(--mute); } .sm { font-size: var(--small); }
 .problem { margin: 0; padding: 8px 16px; background: var(--need-soft); color: var(--ink); font-size: var(--ui); flex: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-/* One 2 px focus ring for every button, link and summary that has none of its own; Pin's ring
-   sits inside its 44 px hit area. A field you type in (the All search, a decision's answer, the
-   walk's reason) has 1 px and a halo. */
-:is(button, a, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-s); }
+/* One 2 px focus ring for every button, link, summary and select that has none of its own; Pin's
+   ring sits inside its 44 px hit area. A field you type in (the All search, a decision's answer,
+   the walk's reason) has 1 px and a halo. */
+:is(button, a, summary, select):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-s); }
 :is(.tab, .row, .sg-fold):focus-visible { outline-offset: -2px; }
 .card .hd .pin:focus-visible { outline-offset: -7px; border-radius: 13px; }
 /* Thin scroll bars without a track. The composer has the stream's, so their gutters stay equal. */
@@ -67,6 +103,12 @@ main {
 .standing [data-role=seat] { flex-basis: 100%; }
 .standing .st-need { color: var(--need); }
 .standing [data-role=version] { order: 1; }
+/* The colour scheme has a row of its own, last in the standing line. */
+.standing .scheme { flex-basis: 100%; order: 2; display: flex; align-items: center; gap: 8px; }
+.scheme select {
+  font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--edge); border-radius: var(--r-s);
+  min-height: 28px; padding: 0 6px;
+}
 .side ul { list-style: none; margin: 0; padding: 0; }
 .tab {
   display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-content: center; align-items: start;
@@ -110,7 +152,7 @@ main {
 }
 .sg-fold[aria-expanded="true"]::before, .hist-box[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
 .sgroup[data-group="needs"] .sg { color: var(--need); }
-.chat { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--read); }
+.chat { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--chat-agent-bg); }
 .panel {
   min-width: 0; overflow: auto; scrollbar-gutter: stable; padding: 12px 12px 24px;
   background: var(--rail); font-size: var(--ui);
@@ -217,13 +259,18 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .msg.you .who { justify-content: flex-end; margin: 0 2px 4px; }
 .msg.you .who b { color: var(--mute); font-size: var(--small); font-weight: 500; }
 /* The qualifier words the kind already says, and a turn's leading tag of the selected topic,
-   stay in the page but are not shown. In All a leading tag is dim on a plain agent bubble. */
+   stay in the page but are not shown. In All a leading tag is dim on a plain agent bubble. Your
+   own turn's tag has an ink of its own. */
 .msg .who .q, .lead-tag.own { display: none; }
-.msg:not(.you, .system, .k-card, .k-past_card, .k-needs_you) .lead-tag.dim { color: var(--mute); }
+.msg:not(.you, .system, .k-card, .k-past_card, .k-needs_you) .lead-tag.dim { color: var(--chat-tag); }
+/* Darcula gives an agent's leading tag the tag ink wherever it shows, also in a topic's chat and
+   on a board turn. */
+:root[data-scheme="darcula"] .msg:not(.you, .system) .lead-tag { color: var(--chat-tag); }
+.msg.you .lead-tag { color: var(--chat-own-tag); }
 .bub { padding: 0 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg.you .bub { padding: 8px 14px; background: var(--you); border-radius: var(--r); line-height: 1.5; }
+.msg.you .bub { padding: 8px 14px; background: var(--chat-own-bg); border-radius: var(--r); line-height: 1.5; }
 .bub a {
-  color: var(--link); text-decoration: underline; text-underline-offset: 3px;
+  color: var(--chat-link); text-decoration: underline; text-underline-offset: 3px;
   text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
 }
 .bub a:hover { text-decoration-color: currentColor; }
@@ -231,16 +278,25 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .bub p, .bub ul, .bub ol, .bub pre { margin: 0; }
 .bub.md > * + *, .bub li > * + * { margin-top: .55em; }
 .bub ul, .bub ol { padding-left: 1.6em; }
-.bub .head { color: var(--strong); }
+.bub .head { color: var(--chat-heading); }
 .bub code, .bub pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; }
-.bub code { padding: 0 .25em; background: var(--soft); border-radius: var(--r-s); }
-.bub pre { padding: 8px 10px; background: var(--soft); border-radius: var(--r-s); white-space: pre-wrap; }
-.msg.you .bub a { color: var(--strong); }
+.bub code { padding: 0 .25em; background: var(--chat-inline-code-bg); border-radius: var(--r-s); }
+.bub pre { padding: 8px 10px; background: var(--chat-block-code-bg); border-radius: var(--r-s); white-space: pre-wrap; }
+/* A formatted turn's roles. Bold, italic and code inside a heading or a link keep its ink, and a
+   system turn stays quiet. */
+.msg:not(.system) .bub.md strong { color: var(--chat-strong); }
+.msg:not(.system) .bub.md em { color: var(--chat-emphasis); }
+.msg:not(.system) .bub.md code { color: var(--chat-inline-code-ink); }
+.msg:not(.system) .bub.md pre { color: var(--chat-block-code-ink); }
+.msg:not(.system) .bub.md li::marker { color: var(--chat-marker); }
+.msg .bub.md :is(.head, a) :is(strong, em, code) { color: inherit; }
+.msg.you .bub a { color: var(--chat-own-link); }
 .msg.system { max-width: 100%; }
 .msg.system .who b { color: var(--mute); font-size: var(--small); font-weight: 500; }
 .msg.system .bub { color: var(--mute); font-size: var(--ui); }
 .msg.k-card .bub, .msg.k-needs_you .bub {
-  padding-block: 9px; background: var(--need-soft); box-shadow: inset 2px 0 var(--need); border-radius: var(--r-s);
+  padding-block: 9px; color: var(--board-item-ink); background: var(--board-item-bg);
+  box-shadow: inset 2px 0 var(--need); border-radius: var(--r-s);
 }
 .composer { flex: none; padding: 8px 18px 12px; background: var(--read); }
 /* The composer is one bar: the tag chip, the draft and Send inside one border. The bar has a
@@ -264,6 +320,9 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .composer[data-drop] .bar {
   border-style: dashed; border-color: var(--focus); outline: none; background: var(--accent-soft);
 }
+/* Darcula's muted ink does not reach 4.5:1 on its selection blue; the placeholder takes the
+   reading ink there. */
+:root[data-scheme="darcula"] .composer[data-drop] textarea::placeholder { color: var(--ink); }
 .composer[data-drop] .tag-chip { background: var(--raise); box-shadow: inset 0 0 0 1px var(--mute); }
 .composer textarea[readonly] { color: var(--mute); }
 .composer .tag-chip {
@@ -484,6 +543,7 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   .view-panel .panel { display: block; }
   .tab, .sg-fold { min-height: 44px; }
   .sg-fold { align-items: center; }
+  .scheme select { min-height: 44px; font-size: 16px; }
   .views { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); background: var(--rail); flex: none; }
   .views button { padding: 11px 0 13px; color: var(--mute); font-weight: 600; }
   .views button.on { color: var(--link); box-shadow: inset 0 2px 0 var(--link); }

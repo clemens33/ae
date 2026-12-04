@@ -472,6 +472,11 @@ fn static_shell_is_public_with_security_headers_and_no_range_or_upgrade() {
     let asset = rig.request("GET", "/assets/app.mjs", &[], "");
     assert_eq!(asset.status, 200, "{asset:?}");
     assert!(asset.body.contains("/api/"));
+    security_fields(&asset);
+    let css = rig.request("GET", "/assets/app.css", &[], "");
+    assert_eq!(css.status, 200, "{css:?}");
+    assert_eq!(css.field("Content-Type"), Some("text/css; charset=utf-8"));
+    security_fields(&css);
     let missing = rig.request("GET", "/assets/VENDOR.md", &[], "");
     assert_eq!(missing.status, 404, "{missing:?}");
     security_fields(&missing);

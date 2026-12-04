@@ -604,7 +604,7 @@ fn live_web_smoke() {
         let ran = web_p5_browser_spec::check_p5(&mut tab, &browser, out.as_deref());
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }
-    failure = failure.or_else(|| web_md_browser_spec::check_md(&mut tab));
+    failure = failure.or_else(|| web_md_browser_spec::check_md(&mut tab, out.as_deref()));
     failure = failure.or_else(|| web_pc_browser_spec::check_pc(&mut tab, out.as_deref()));
     if failure.is_none() {
         let base = format!("http://{}/", listen.addr());
@@ -1678,6 +1678,8 @@ mod web_p5_browser_spec;
 
 #[path = "web_md_browser_spec.rs"]
 mod web_md_browser_spec;
+#[path = "web_theme_browser_spec.rs"]
+mod web_theme_browser_spec;
 
 #[path = "web_pc_browser_spec.rs"]
 mod web_pc_browser_spec;

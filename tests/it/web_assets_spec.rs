@@ -158,7 +158,7 @@ fn the_application_source_keeps_agent_text_away_from_html_and_code_sinks() {
 }
 
 #[test]
-fn browser_storage_has_only_the_session_and_pin_keys() {
+fn browser_storage_has_only_the_session_pin_and_scheme_keys() {
     let app = compact(&source("app.mjs"));
     for (area, binding, key, methods) in [
         (
@@ -173,18 +173,25 @@ fn browser_storage_has_only_the_session_and_pin_keys() {
             "ae-web-pins",
             &["getItem", "setItem"][..],
         ),
+        (
+            "localStorage",
+            "SCHEME_KEY",
+            "ae-web-scheme",
+            &["getItem", "setItem"][..],
+        ),
     ] {
         let declaration = format!(r#"const{binding}="{key}";"#);
         assert_eq!(app.matches(&declaration).count(), 1, "{key} binding");
-        assert_eq!(app.matches(area).count(), methods.len(), "{area} uses");
         for method in methods {
             let after_key = if *method == "setItem" { ',' } else { ')' };
             let call = format!("{area}.{method}({binding}{after_key}");
             assert_eq!(app.matches(&call).count(), 1, "{key}: {method}");
         }
     }
-    assert_eq!(app.matches(".getItem(").count(), 2, "storage reads");
-    assert_eq!(app.matches(".setItem(").count(), 2, "storage writes");
+    assert_eq!(app.matches("sessionStorage").count(), 3);
+    assert_eq!(app.matches("localStorage").count(), 4);
+    assert_eq!(app.matches(".getItem(").count(), 3, "storage reads");
+    assert_eq!(app.matches(".setItem(").count(), 3, "storage writes");
     assert_eq!(app.matches(".removeItem(").count(), 1, "storage removal");
 }
 
@@ -269,3 +276,6 @@ fn the_index_names_the_embedded_same_origin_icon() {
     assert!(file.trim_start().starts_with("<svg"));
     assert_eq!(served.bytes, file.as_bytes());
 }
+
+#[path = "web_theme_palette_spec.rs"]
+mod web_theme_palette_spec;
