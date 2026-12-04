@@ -2,8 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.22] - 2026-12-04
+Release proof: hp merge gate on base 287b2583bb7dea764aac4a7f9b613a999b60bb10, whole receipt age 6314s, not selected: 0 of all
+- Take the colour scheme selector off the ae web front
+- Make the ae web side columns resizable and name the top entry ae
+- Keep an ae web column drag to the pointer that began it
+- Keep the ae web standing line's padding below 1100 px
+- Let go of held inputs when an ae web drag case fails
+- List the ae web column-width leg in the macOS subset
+
 ## [v2026.12.21] - 2026-12-04
-Release proof: hp whole receipt of b5788880429c9874ae87bb3a7b10fbd1beb07285
 - Read codex 0.174.0's ruled composer for state and identity
 
 ## [v2026.12.20] - 2026-12-04
