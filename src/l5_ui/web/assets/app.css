@@ -1,11 +1,12 @@
 /* Four colour schemes. Auto follows the system: light is IntelliJ Light, dark a greyer Darcula.
    Light and Dark hold one of them against the system, and Darcula takes its inks from the
    JetBrains editor theme. The root element's data-scheme picks one; with none, or `auto`, the
-   system does. Three surfaces: --read is the chat, --rail the side columns, --field what you type
-   in. Tone and space part things; a line is the exception. Text has three inks: --strong for names
-   and titles, --ink for reading, --mute for the rest. --link is text you can press, --accent the
-   one filled control, --focus the ring. --line is decorative, --edge the 3:1 border of a control
-   and the scroll thumb.
+   system does. The page sets none, so it shows Auto; the other three are for a settings entry.
+   Three surfaces: --read is the chat, --rail the side columns, --field what you type in. Tone and
+   space part things; a line is the exception. Text has three inks: --strong for names and titles,
+   --ink for reading, --mute for the rest. --link is text you can press, --accent the one filled
+   control, --focus the ring. --line is decorative, --edge the 3:1 border of a control and the
+   scroll thumb.
    The chat has roles of its own (--chat-*, --board-item-*): they share an ink above unless a
    scheme gives them their own. A formatted turn sits on the reading surface or, as a decision or
    a needs-you turn, on the board item's; every ink it can show reaches 4.5:1 there. The two dark
@@ -69,10 +70,10 @@ body {
 .mute { color: var(--mute); } .sm { font-size: var(--small); }
 .problem { margin: 0; padding: 8px 16px; background: var(--need-soft); color: var(--ink); font-size: var(--ui); flex: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-/* One 2 px focus ring for every button, link, summary and select that has none of its own; Pin's
-   ring sits inside its 44 px hit area. A field you type in (the All search, a decision's answer,
-   the walk's reason) has 1 px and a halo. */
-:is(button, a, summary, select):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-s); }
+/* One 2 px focus ring for every button, link and summary that has none of its own; Pin's ring
+   sits inside its 44 px hit area. A field you type in (the All search, a decision's answer, the
+   walk's reason) has 1 px and a halo. */
+:is(button, a, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-s); }
 :is(.tab, .row, .sg-fold):focus-visible { outline-offset: -2px; }
 .card .hd .pin:focus-visible { outline-offset: -7px; border-radius: 13px; }
 /* Thin scroll bars without a track. The composer has the stream's, so their gutters stay equal. */
@@ -103,12 +104,6 @@ main {
 .standing [data-role=seat] { flex-basis: 100%; }
 .standing .st-need { color: var(--need); }
 .standing [data-role=version] { order: 1; }
-/* The colour scheme has a row of its own, last in the standing line. */
-.standing .scheme { flex-basis: 100%; order: 2; display: flex; align-items: center; gap: 8px; }
-.scheme select {
-  font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--edge); border-radius: var(--r-s);
-  min-height: 28px; padding: 0 6px;
-}
 .side ul { list-style: none; margin: 0; padding: 0; }
 .tab {
   display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-content: center; align-items: start;
@@ -543,7 +538,6 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   .view-panel .panel { display: block; }
   .tab, .sg-fold { min-height: 44px; }
   .sg-fold { align-items: center; }
-  .scheme select { min-height: 44px; font-size: 16px; }
   .views { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); background: var(--rail); flex: none; }
   .views button { padding: 11px 0 13px; color: var(--mute); font-weight: 600; }
   .views button.on { color: var(--link); box-shadow: inset 0 2px 0 var(--link); }

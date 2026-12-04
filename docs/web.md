@@ -105,8 +105,8 @@ shows one of four sentences in the need colour, and its tooltip adds what ae kno
 - `Cannot send: the orchestrator is not ready.` The session runs but ae finds no route to it, and
   the tooltip reads `ae cannot send to <name> now.`
 
-Then come the version as `ae <version>` and the fleet line, and last the **Colors** selector
-([Colour schemes](#colour-schemes)). On a narrow screen the line shows in the **Topics** view.
+Then come the version as `ae <version>` and the fleet line. On a narrow screen the line shows in
+the **Topics** view.
 
 Under it, the fleet line counts the sessions and the agents: `Sessions S · Agents N · Working W`.
 `S` is the sessions that the fleet read proves running, each counted once, even with no live
@@ -158,27 +158,24 @@ card.
 
 ## Colour schemes
 
-The **Colors** selector at the end of the standing line has four schemes. On a narrow screen it is
-in the **Topics** view. A choice applies at once.
+The page shows **Auto** and offers no choice of colours: light on a light system, dark on a dark
+one, also when the system changes while the page is open.
 
-- **Auto** is the default. The page follows the system: light on a light system, dark on a dark
-  one, also when the system changes while the page is open.
-- **Light** and **Dark** keep one of those two, whatever the system says.
+`app.css` also holds three named schemes, which the `data-scheme` attribute of the root element
+selects. The page sets no such attribute: they exist for a later settings entry.
+
+- **Light** and **Dark** keep one of Auto's two looks, whatever the system says.
 - **Darcula** takes its colours from the JetBrains Darcula editor theme, with the same editor
   background. In an agent's formatted turn the headings are yellow, bold text and list markers
   orange, italic text purple, code green and links blue. Your own turns have a blue background, and
   decision and needs-you turns a brown one.
 
-The browser keeps the choice (see [Security](#security)) and the page reads it when it loads, so
-another open tab keeps its colours until it is reloaded. A stored value that is not one of the
-four counts as none. When the browser refuses to read or store it, the page starts in **Auto**,
-and a new choice lasts only until the page is reloaded. Until the page's script runs, a page with
-a stored choice shows the system's colours.
+As it loads, the page removes the `localStorage` entry `ae-web-scheme` and does not read it.
 
-In every scheme each text and background pair of a chat role reaches 4.5:1, and the selector's
-edge and focus ring and the need bar of a board turn reach 3:1
-([WCAG 2.2](https://www.w3.org/TR/WCAG22/#contrast-minimum)). The gate computes these ratios from
-`app.css`.
+In every scheme each text and background pair of a chat role reaches 4.5:1. A control's edge on a
+field and on the side columns, the focus ring on the side columns and the need bar of a board turn
+reach 3:1 ([WCAG 2.2](https://www.w3.org/TR/WCAG22/#contrast-minimum)). The gate computes these
+ratios from `app.css`.
 
 ## Formatting
 
@@ -598,17 +595,14 @@ outcome, and does not resend automatically. An older charter may still read the 
   `Origin` (`403`). Every `/api/` route but the code exchange needs the session secret as a bearer
   header (`401`); no cookie exists, so another site's page cannot ride on a session. The file route
   `GET /file/<path>` needs no session; [Links](#links) says what it serves.
-- The page keeps three things in the browser. The session secret is in the tab's `sessionStorage`,
+- The page keeps two things in the browser. The session secret is in the tab's `sessionStorage`,
   as above. The pins are in `localStorage` under the key `ae-web-pins`: a JSON list of topic slugs
   and nothing else, no chat, card or memo text. The browser keeps it for this profile and this
   address (host and port), also after `ae web` stops, so a later page served at the same address
   can read it, and a slug can give away what a topic is about. Clearing the site's data in the
   browser removes it. The page reads the list as untrusted: it takes only valid slugs, each once,
   at most 32. When the browser refuses to store the list, the pins live in that page only until
-  it is reloaded, and the page stops reading and writing the stored list. The colour scheme
-  ([Colour schemes](#colour-schemes)) is in `localStorage` under the key `ae-web-scheme`: one of
-  `auto`, `light`, `dark` and `darcula`, kept for the same profile and address. The page takes only
-  those four words from it.
+  it is reloaded, and the page stops reading and writing the stored list.
 - The kept sign-ins ([Kept sign-ins](#kept-sign-ins)) have these limits:
   - Another process of this machine that binds the port while `ae web` is down receives the session
     secret of an open tab that polls, and it can use that secret against the next `ae web` for up to
@@ -820,12 +814,13 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   colour, a 12 px radius and a 3 px step bar; its reason field has the field colour, 15 px text
   and a 1 px focus ring with a 3 px halo. At 360 and 759 px the selected view button has a 2 px
   stripe in the link colour, and the decision targets stay 44 px high with a 16 px answer field.
-- The Markdown cases go on to switch the colour scheme (`webtheme-*`), at 1440 x 900 on a light
-  and on a dark system: a fresh store shows **Auto**, each choice applies at once and holds across
-  a reload, Light and Dark match Auto's colours on their own system, Darcula differs from Dark, an
-  unknown stored value reads as **Auto**, the rendered text of every chat role reaches 4.5:1, and
-  the selector shows in the 360 px **Topics** view. Screenshots of each scheme go to the run's
-  `schemes/` directory.
+- The Markdown cases go on to the colour schemes (`webtheme-*`), at 1440 x 900 on a light and on a
+  dark system: a fresh store shows **Auto** with no colour selector. The test then sets the root
+  element's `data-scheme` itself: Light and Dark match Auto's colours on their own system, Darcula
+  differs from Dark, and the rendered text of every chat role reaches 4.5:1. A stored
+  `ae-web-scheme` value, a scheme's name or not, is gone after a reload while another key stays,
+  and the page shows **Auto**. The 360 px **Topics** view has no selector. Screenshots of each
+  scheme go to the run's `schemes/` directory.
 - The session count cases run last, on a listener of their own (`pf-*`), at 1588 x 671 dark, each
   with one fleet object in the state reply. Known counts read `Sessions 5 · Agents 28 · Working 9`
   in one row with the version, no taller than the old `Agents 28 · Working 9` line; one session,

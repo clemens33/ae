@@ -1,37 +1,18 @@
 // Run inside the actual ae page. Chrome parses the served app.css and resolves
 // its cascade. Canvas normalizes CSS colours without creating inline styles.
+// The page offers no choice of scheme, so `set` puts one on the root element, as
+// app.css selects it.
 ({ mode, system, action }) => {
-  const names = ['auto', 'light', 'dark', 'darcula'];
   const root = document.documentElement;
-  const selects = [...document.querySelectorAll('select')];
-  const picker = selects.find(select => [...select.options].some(option => option.value === 'darcula'));
-  if (!picker) return { ok: false, saw: 'No scheme selector in the served page' };
-  const options = [...picker.options];
-  const size = picker.getBoundingClientRect();
-  const name = [
-    picker.getAttribute('aria-label'), picker.title,
-    ...[...picker.labels].map(label => label.textContent),
-    ...(picker.getAttribute('aria-labelledby') || '').split(/\s+/)
-      .map(id => document.getElementById(id)?.textContent),
-  ].some(text => text?.trim());
-  const valid = options.length === names.length && names.every(id => options.some(option =>
-    option.value === id && !option.disabled && option.textContent.toLowerCase().includes(id)));
-  if (!valid || !name || !size.width || !size.height || picker.disabled ||
-      getComputedStyle(picker).visibility !== 'visible') {
-    return { ok: false, saw: { options: options.map(option => [option.value, option.textContent]), name,
-      width: size.width, height: size.height, disabled: picker.disabled } };
-  }
-  if (action === 'choose') {
-    picker.value = mode;
-    picker.dispatchEvent(new Event('input', { bubbles: true }));
-    picker.dispatchEvent(new Event('change', { bubbles: true }));
-  }
+  const selectors = document.querySelectorAll('select, option, [data-role=scheme]').length;
+  if (selectors) return { ok: false, saw: { selectors } };
+  if (action === 'set') root.setAttribute('data-scheme', mode);
   const active = root.getAttribute('data-scheme');
   const stored = localStorage.getItem('ae-web-scheme');
   const systemDark = matchMedia('(prefers-color-scheme: dark)').matches;
-  if (picker.value !== mode || (active !== mode && !(mode === 'auto' && active === null)) ||
-      systemDark !== (system === 'dark') || (action === 'choose' && stored !== mode)) {
-    return { ok: false, saw: { mode, system, action, selected: picker.value, active, stored, systemDark } };
+  if ((active !== mode && !(mode === 'auto' && active === null)) ||
+      systemDark !== (system === 'dark') || stored !== null) {
+    return { ok: false, saw: { mode, system, action, active, stored, systemDark } };
   }
 
   const canvas = document.createElement('canvas').getContext('2d');
@@ -105,22 +86,12 @@
   sample('Overview decision', nodes('[data-section=decisions] [data-item] .dq-text'));
   sample('Overview decision tag', nodes('[data-section=decisions] [data-item] .link'));
 
-  const pickerStyle = css(picker);
-  const outer = surface(picker.parentElement);
-  const inner = surface(picker);
-  const control = {
-    label: ratio(rgb(pickerStyle.color), inner),
-    boundary: Math.max(ratio(inner, outer), ...['Top', 'Right', 'Bottom', 'Left'].map(side =>
-      parseFloat(pickerStyle['border' + side + 'Width']) > 0 &&
-      !['none', 'hidden'].includes(pickerStyle['border' + side + 'Style'])
-        ? ratio(rgb(pickerStyle['border' + side + 'Color']), outer) : 0)),
-  };
   const inline = nodes('style, [style]').length;
   const body = rgb(css(document.body).backgroundColor);
   const defaultBody = rgb(systemDark ? '#2b2b2b' : '#f7f8fa');
   const explicitBody = rgb(mode === 'light' ? '#f7f8fa' : '#2b2b2b');
   const rightBody = equal(body, mode === 'auto' ? defaultBody : explicitBody);
-  const seen = { mode, system, active, stored, missing, tables, control, inline, body, rightBody };
-  return { ok: rightBody && missing.length === 0 && tables.every(row => row.ok) &&
-    control.label >= 4.5 && control.boundary >= 3 && inline === 0, saw: seen };
+  const seen = { mode, system, active, stored, missing, tables, inline, body, rightBody };
+  return { ok: rightBody && missing.length === 0 && tables.every(row => row.ok) && inline === 0,
+    saw: seen };
 }

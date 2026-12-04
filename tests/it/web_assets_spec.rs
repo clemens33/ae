@@ -158,7 +158,17 @@ fn the_application_source_keeps_agent_text_away_from_html_and_code_sinks() {
 }
 
 #[test]
-fn browser_storage_has_only_the_session_pin_and_scheme_keys() {
+fn the_page_offers_no_colour_selector() {
+    for name in ["app.mjs", "index.html"] {
+        let markup = source(name).to_ascii_lowercase();
+        for tag in ["<select", "<option"] {
+            assert!(!markup.contains(tag), "{name} holds {tag}");
+        }
+    }
+}
+
+#[test]
+fn browser_storage_has_only_the_session_and_pin_keys_and_removes_the_scheme_key() {
     let app = compact(&source("app.mjs"));
     for (area, binding, key, methods) in [
         (
@@ -177,7 +187,7 @@ fn browser_storage_has_only_the_session_pin_and_scheme_keys() {
             "localStorage",
             "SCHEME_KEY",
             "ae-web-scheme",
-            &["getItem", "setItem"][..],
+            &["removeItem"][..],
         ),
     ] {
         let declaration = format!(r#"const{binding}="{key}";"#);
@@ -189,10 +199,10 @@ fn browser_storage_has_only_the_session_pin_and_scheme_keys() {
         }
     }
     assert_eq!(app.matches("sessionStorage").count(), 3);
-    assert_eq!(app.matches("localStorage").count(), 4);
-    assert_eq!(app.matches(".getItem(").count(), 3, "storage reads");
-    assert_eq!(app.matches(".setItem(").count(), 3, "storage writes");
-    assert_eq!(app.matches(".removeItem(").count(), 1, "storage removal");
+    assert_eq!(app.matches("localStorage").count(), 3);
+    assert_eq!(app.matches(".getItem(").count(), 2, "storage reads");
+    assert_eq!(app.matches(".setItem(").count(), 2, "storage writes");
+    assert_eq!(app.matches(".removeItem(").count(), 2, "storage removal");
 }
 
 #[test]

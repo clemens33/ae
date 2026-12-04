@@ -1,10 +1,22 @@
-//! Named colour schemes through the served page, real CSS cascade and browser storage.
+//! The colour schemes through the served page, real CSS cascade and browser storage. The page
+//! shows Auto and offers no choice, so the named schemes are set on the root element here.
 
 use std::path::Path;
 
 use super::{Cell, Checked, Failed, PAGE_WAIT, Rig, Tab, Value};
 
 const CHECK: &str = "webtheme-palette";
+const REMOVED: &str = r"
+const choice = localStorage.getItem('ae-web-scheme');
+const other = localStorage.getItem('webtheme-other');
+return {ok: choice === null && other === 'kept', saw: {choice, other}};
+";
+const TOPICS: &str = r"
+const box = document.querySelector('[data-role=standing] [data-role=version]')?.getBoundingClientRect();
+const selectors = document.querySelectorAll('select, option, [data-role=scheme]').length;
+return {ok: !!box && box.width > 0 && box.height > 0 && selectors === 0,
+  saw: {box: box?.toJSON(), selectors}};
+";
 const PALETTE: &str = concat!(
     "return (",
     include_str!("web_theme_browser_fixture.js"),
@@ -103,17 +115,13 @@ pub(super) fn check(tab: &mut Tab, cell: Cell, out: Option<&Path>) -> Checked {
     let auto_dark = palette(tab, "auto", dark, "read")?;
     picture(tab, out, "auto-dark")?;
 
-    let explicit_light = palette(tab, "light", dark, "choose")?;
+    let explicit_light = palette(tab, "light", dark, "set")?;
     picture(tab, out, "light")?;
-    reload(tab)?;
-    palette(tab, "light", dark, "read")?;
     tab.view(light);
-    let explicit_dark = palette(tab, "dark", light, "choose")?;
+    let explicit_dark = palette(tab, "dark", light, "set")?;
     picture(tab, out, "dark")?;
-    reload(tab)?;
-    palette(tab, "dark", light, "read")?;
 
-    let darcula = palette(tab, "darcula", light, "choose")?;
+    let darcula = palette(tab, "darcula", light, "set")?;
     let paint = |measurement: &Value| {
         measurement
             .get("saw")
@@ -133,20 +141,24 @@ pub(super) fn check(tab: &mut Tab, cell: Cell, out: Option<&Path>) -> Checked {
         ));
     }
     picture(tab, out, "darcula")?;
-    reload(tab)?;
-    palette(tab, "darcula", light, "read")?;
     tab.view(dark);
     palette(tab, "darcula", dark, "read")?;
-    palette(tab, "auto", dark, "choose")?;
-    tab.view(light);
-    palette(tab, "auto", light, "read")?;
 
-    tab.eval("localStorage.setItem('ae-web-scheme', 'unknown-theme')")
-        .map_err(|error| Failed::new("webtheme-unknown-storage", error))?;
-    reload(tab)?;
-    palette(tab, "auto", light, "read")?;
-    tab.view(dark);
-    palette(tab, "auto", dark, "read")?;
+    // A choice the browser holds, a scheme's name or not, is removed as the page
+    // loads and the page shows Auto. Another key stays.
+    for stored in ["darcula", "unknown-theme"] {
+        tab.eval(&format!(
+            "localStorage.setItem('ae-web-scheme', '{stored}'); \
+             localStorage.setItem('webtheme-other', 'kept')"
+        ))
+        .map_err(|error| Failed::new("webtheme-stored-choice", error))?;
+        reload(tab)?;
+        tab.holds("webtheme-stored-choice", REMOVED, "")?;
+        tab.view(dark);
+        palette(tab, "auto", dark, "read")?;
+        tab.view(light);
+        palette(tab, "auto", light, "read")?;
+    }
 
     tab.view(Cell {
         width: 360,
@@ -154,17 +166,7 @@ pub(super) fn check(tab: &mut Tab, cell: Cell, out: Option<&Path>) -> Checked {
         dark: true,
     });
     tab.click_selector("webtheme-phone-topics", "[data-role=view-topics]")?;
-    tab.until(
-        "webtheme-phone-selector",
-        "const option = document.querySelector('option[value=darcula]');
-         const picker = option?.closest('select');
-         const box = picker?.getBoundingClientRect();
-         return {ok: !!box && box.width > 0 && box.height > 0 && box.top >= 0 &&
-           box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
-           getComputedStyle(picker).visibility === 'visible', saw: box?.toJSON()};",
-        "",
-        PAGE_WAIT,
-    )?;
+    tab.until("webtheme-phone-topics", TOPICS, "", PAGE_WAIT)?;
     let result = picture(tab, out, "phone-topics");
     tab.view(dark);
     result
