@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.24] - 2026-12-04
+Release proof: hp merge gate on base 6634d6069a5761f64fe652f35103aa620afbb2da, whole receipt age 4572s, not selected: 0 of all
+- Read codex's interrupt hint as a running turn
+
 ## [v2026.12.23] - 2026-12-04
-Release proof: hp whole receipt of a1117d854aee54c59e81d1939b03cb0bb40e840f
 - Keep a spawn going when stderr refuses an advisory line
 
 ## [v2026.12.22] - 2026-12-04
