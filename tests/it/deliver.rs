@@ -29,7 +29,7 @@ use ae::meta::Selector;
 use ae::tool::{Composed, InputModel};
 
 use super::cli::ae;
-use super::phase2::run_tmux;
+use super::phase2::{TmuxOutput, capture_tmux, run_tmux};
 use super::support::{PANE_WAIT, SETUP_WAIT, first_pane, is_shell, observe, pane_command};
 
 mod d54_voice;
@@ -464,9 +464,15 @@ impl Rig {
     }
 
     fn tmux(&self, tail: &[&str]) -> (bool, String) {
+        let output = self.tmux_output(tail);
+        (output.succeeded, output.stdout)
+    }
+
+    /// [`Self::tmux`], keeping the status and stderr of a refusal.
+    fn tmux_output(&self, tail: &[&str]) -> TmuxOutput {
         let mut args = ae::tmux::server_args(&self.server());
         args.extend(tail.iter().map(|arg| (*arg).to_owned()));
-        run_tmux(&args, &self.scratch)
+        capture_tmux(&args, &self.scratch)
     }
 
     /// Wait until the pane really runs a shell. `respawn-pane` returns before
@@ -2548,9 +2554,19 @@ fn a_fifo_at_the_meta_path_leaves_the_critical_section_unaffected() {
 }
 
 /// Restart the rig's server VERBOSE: the server log then records every
-/// client's lifecycle for the count pin. Pane, stamps and meta rebuilt.
+/// client's lifecycle for the count pin. Pane and stamps rebuilt; the meta
+/// keeps naming the same socket path.
 fn restart_verbose(rig: &mut Rig) {
     assert!(rig.tmux(&["kill-server"]).0, "the plain server dies");
+    // `kill-server` answers before the old server has exited, and until then
+    // that server accepts and closes every client: a `new-session` that
+    // reaches it fails with `server exited unexpectedly`. With the path
+    // unlinked, the client cannot reach it and starts a new server there.
+    let unlinked = std::fs::remove_file(&rig.sock);
+    assert!(
+        unlinked.is_ok(),
+        "the old socket path unlinks: {unlinked:?}"
+    );
     let command = format!(
         "exec perl {}/faketui.pl {} {} 400 claude 0 ",
         rig.scratch.display(),
@@ -2571,7 +2587,8 @@ fn restart_verbose(rig: &mut Rig) {
     ];
     tail.push(&rig.session);
     tail.push(&command);
-    assert!(rig.tmux(&tail).0, "the verbose server starts");
+    let started = rig.tmux_output(&tail);
+    assert!(started.succeeded, "the verbose server starts: {started:?}");
     rig.pane = first_pane(
         |args| rig.tmux(args),
         &["-s", "-t", &rig.session],
@@ -2666,6 +2683,37 @@ fn the_critical_section_bills_three_calls_per_enter() {
     let free_life = lock_is_free(&rig.lifecycle_lock_path());
     assert!(free_send, "the send-lock releases");
     assert!(free_life, "the lifecycle lock releases");
+}
+
+#[test]
+fn the_verbose_server_starts_while_the_killed_server_is_still_exiting() {
+    // `kill-server` answers before the old server has exited. A job started by
+    // its `session-closed` hook holds it there until `release` appears, the
+    // rig drops its scratch, or at least 60 s pass: the window that load opens
+    // by itself, held open.
+    let mut rig = Rig::new("guardexit", "claude", 0);
+    let release = rig.scratch.join("release");
+    let ended = rig.scratch.join("job-ended");
+    let hold = format!(
+        "run-shell 'n=0; while [ -d \"{}\" ] && [ ! -e \"{}\" ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done; : > \"{}\"'",
+        rig.scratch.display(),
+        release.display(),
+        ended.display()
+    );
+    assert!(
+        rig.tmux(&["set-hook", "-g", "session-closed", &hold]).0,
+        "the plain server takes the hook"
+    );
+    restart_verbose(&mut rig);
+    assert!(
+        !ended.exists(),
+        "the job still held the old server when the restart returned"
+    );
+    assert!(std::fs::write(&release, "").is_ok(), "the release file");
+    assert!(
+        await_evidence(WITNESS_WAIT, || ended.exists().then_some(())).is_some(),
+        "the job never ran, so nothing held the old server"
+    );
 }
 
 #[test]
