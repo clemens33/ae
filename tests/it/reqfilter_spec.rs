@@ -249,8 +249,8 @@ fn excerpts_keep_short_text_and_clip_long_unicode_to_159_chars_plus_ellipsis() {
         };
         assert_eq!(view.lines().count(), 2, "one request stays one line");
         let row = view.lines().nth(1).expect("request row");
-        assert_eq!(&row[89..], expected, "bounded excerpt");
-        assert!(row[89..].chars().count() <= 160);
+        assert_eq!(&row[94..], expected, "bounded excerpt");
+        assert!(row[94..].chars().count() <= 160);
     }
 }
 

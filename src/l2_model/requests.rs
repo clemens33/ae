@@ -37,6 +37,7 @@ use crate::event_text::{
 };
 use crate::events::{Event, Identity, RoutingMember, SessionKey};
 use crate::json::{self, Value};
+use crate::time::Timestamp;
 use crate::tmux::ObservedViewer;
 
 pub(crate) mod ledger;
@@ -544,7 +545,13 @@ pub struct Output {
 
 /// Render the surface over `dir`, bounded by `limit` (`None` = default, `Some(0)` = all).
 #[must_use]
-pub fn render(dir: &Path, mode: Mode, viewer: &Viewer, limit: Option<usize>) -> Output {
+pub fn render(
+    dir: &Path,
+    mode: Mode,
+    viewer: &Viewer,
+    limit: Option<usize>,
+    _now: Timestamp,
+) -> Output {
     if mode.needs_identity() && !viewer.is_known() {
         return Output {
             stdout: Vec::new(),
@@ -573,7 +580,7 @@ pub fn render(dir: &Path, mode: Mode, viewer: &Viewer, limit: Option<usize>) -> 
 /// The session-less compatibility table: pre-retire statuses and no bound,
 /// having no session to name in a footer; session surfaces use [`render`].
 #[must_use]
-pub fn table(container: &[u8], mode: Mode, viewer: &Viewer) -> Vec<u8> {
+pub fn table(container: &[u8], mode: Mode, viewer: &Viewer, _now: Timestamp) -> Vec<u8> {
     table_in(
         None,
         container,
@@ -1199,8 +1206,12 @@ mod tests {
         states_in, table,
     };
     use crate::events::SessionKey;
+    use crate::time::Timestamp;
     use std::fs;
     use std::path::PathBuf;
+
+    /// The clock for the tests whose subject is not the AGE column.
+    const NOW: Timestamp = Timestamp::from_epoch(0);
 
     /// One session's events, as a `\n`-joined container.
     fn container(lines: &[&str]) -> Vec<u8> {
@@ -1252,19 +1263,64 @@ mod tests {
     fn the_header_is_the_frozen_bytes() {
         assert_eq!(
             text(&header()),
-            "STATUS   TYPE     ID                           FROM                 TO                   SUMMARY\n"
+            "STATUS   TYPE     ID                           AGE  FROM                 TO                   SUMMARY\n"
+        );
+    }
+
+    #[test]
+    fn a_row_ages_from_its_opening_while_pending_and_from_its_close_once_closed() {
+        // Each row has other records whose time a wrong rule would count from:
+        // the opening of a closed row, an earlier opening of a reused id, a
+        // closing record nobody may write, a follow-up, a second withdrawal
+        // and an acceptance.
+        let scratch = Scratch::new("ages");
+        let dir = scratch.0.join("live");
+        fs::create_dir_all(&dir).expect("session directory");
+        fs::write(
+            dir.join("events.jsonl"),
+            container(&[
+                r#"{"ts":"t1","actor":"a:lead","action":"ask","target":"a:worker","ref":"q-undated","summary":"undated"}"#,
+                r#"{"ts":"2026-09-28T12:00:00Z","actor":"lead","action":"ask","target":"gone","ref":"q-retired","actor_slot":"main","actor_session":"live","target_slot":"spawned.3","target_session":"live","summary":"about to leave"}"#,
+                r#"{"ts":"2026-09-29T11:00:00Z","actor":"lead","action":"retire","target":"gone","ref":"0199c0de-1234-4890-abcd-ef0123456789","target_slot":"spawned.3"}"#,
+                r#"{"ts":"2026-10-01T01:00:00Z","actor":"lead","action":"ask","target":"worker","ref":"q-replied","actor_slot":"main","actor_session":"live","target_slot":"worker.0","target_session":"live","summary":"first round"}"#,
+                r#"{"ts":"2026-10-01T02:00:00Z","actor":"worker","action":"reply","target":"lead","ref":"q-replied","actor_slot":"worker.0","actor_session":"live","target_slot":"main","target_session":"live","summary":"stale answer"}"#,
+                r#"{"ts":"2026-10-01T06:00:00Z","actor":"lead","action":"ask","target":"worker","ref":"q-replied","actor_slot":"main","actor_session":"live","target_slot":"worker.0","target_session":"live","summary":"second round"}"#,
+                r#"{"ts":"2026-10-01T07:00:00Z","actor":"other","action":"reply","target":"lead","ref":"q-replied","actor_slot":"spawned.9","actor_session":"live","target_slot":"main","target_session":"live","summary":"not mine"}"#,
+                r#"{"ts":"2026-10-01T09:00:00Z","actor":"worker","action":"reply","target":"lead","ref":"q-replied","actor_slot":"worker.0","actor_session":"live","target_slot":"main","target_session":"live","summary":"first answer"}"#,
+                r#"{"ts":"2026-10-01T07:00:00Z","actor":"lead","action":"review","target":"worker","ref":"q-withdrawn","actor_slot":"main","actor_session":"live","target_slot":"worker.0","target_session":"live","summary":"please review"}"#,
+                r#"{"ts":"2026-10-01T08:00:00Z","actor":"worker","action":"cancel","target":"lead","ref":"q-withdrawn","actor_slot":"worker.0","actor_session":"live","target_slot":"main","target_session":"live","summary":"not the asker"}"#,
+                r#"{"ts":"2026-10-01T11:48:00Z","actor":"lead","action":"ask","target":"worker","ref":"q-pending","actor_slot":"main","actor_session":"live","target_slot":"worker.0","target_session":"live","summary":"open question"}"#,
+                r#"{"ts":"2026-10-01T11:55:00Z","actor":"worker","action":"accept","target":"lead","ref":"q-pending","actor_slot":"worker.0","actor_session":"live","target_slot":"main","target_session":"live","summary":"on it"}"#,
+                r#"{"ts":"2026-10-01T11:59:00Z","actor":"worker","action":"reply","target":"lead","ref":"q-replied","actor_slot":"worker.0","actor_session":"live","target_slot":"main","target_session":"live","summary":"follow-up"}"#,
+                r#"{"ts":"2026-10-01T11:59:15Z","actor":"lead","action":"cancel","target":"worker","ref":"q-withdrawn","actor_slot":"main","actor_session":"live","target_slot":"worker.0","target_session":"live","summary":"withdrawn"}"#,
+                r#"{"ts":"2026-10-01T11:59:50Z","actor":"lead","action":"cancel","target":"worker","ref":"q-withdrawn","actor_slot":"main","actor_session":"live","target_slot":"worker.0","target_session":"live","summary":"withdrawn again"}"#,
+            ]),
+        )
+        .expect("write ledger");
+        let now = Timestamp::parse("2026-10-01T12:00:00Z").expect("the fixed clock");
+
+        let view = text(&render(&dir, Mode::All, &Viewer::default(), None, now).stdout);
+
+        assert_eq!(
+            view,
+            "STATUS   TYPE     ID                           AGE  FROM                 TO                   SUMMARY\n\
+             pending  ask      q-undated                    -    a:lead               a:worker             undated\n\
+             retired  ask      q-retired                    2d   lead                 gone                 about to leave\n\
+             replied  ask      q-replied                    3h   lead                 worker               follow-up\n\
+             cancelled review   q-withdrawn                  45s  lead                 worker               withdrawn again\n\
+             accepted ask      q-pending                    12m  lead                 worker               open question\n"
         );
     }
 
     #[test]
     fn an_empty_container_is_the_header_alone() {
-        assert_eq!(table(b"", Mode::All, &Viewer::default()), header());
+        assert_eq!(table(b"", Mode::All, &Viewer::default(), NOW), header());
     }
 
     #[test]
     fn a_missing_container_is_quiet_and_succeeds() {
         let scratch = Scratch::new("absent");
-        let out = render(&scratch.0, Mode::All, &Viewer::default(), None);
+        let out = render(&scratch.0, Mode::All, &Viewer::default(), None, NOW);
         assert_eq!(out.stdout, header());
         assert!(out.stderr.is_empty(), "absent is quiet, not degraded");
         assert_eq!(out.code, 0);
@@ -1275,7 +1331,7 @@ mod tests {
         let scratch = Scratch::new("noid");
         fs::write(scratch.0.join("events.jsonl"), container(&[ASK])).expect("write");
         for mode in [Mode::Mine, Mode::Inbox] {
-            let out = render(&scratch.0, mode, &Viewer::default(), None);
+            let out = render(&scratch.0, mode, &Viewer::default(), None, NOW);
             assert!(
                 out.stdout.is_empty(),
                 "{mode:?}: the refusal precedes the header"
@@ -1290,7 +1346,7 @@ mod tests {
     fn all_needs_no_identity() {
         let scratch = Scratch::new("all-noid");
         fs::write(scratch.0.join("events.jsonl"), container(&[ASK])).expect("write");
-        let out = render(&scratch.0, Mode::All, &Viewer::default(), None);
+        let out = render(&scratch.0, Mode::All, &Viewer::default(), None, NOW);
         assert_eq!(out.code, 0);
         assert!(text(&out.stdout).contains("the question"));
     }
@@ -1303,6 +1359,7 @@ mod tests {
             ]),
             Mode::All,
             &Viewer::default(),
+            NOW,
         ));
         assert!(shown.contains("human:chat"), "{shown}");
         assert!(shown.contains("the question"), "{shown}");
@@ -1337,7 +1394,7 @@ mod tests {
         )
         .expect("write ledger");
 
-        let view = text(&render(&dir, Mode::All, &Viewer::default(), None).stdout);
+        let view = text(&render(&dir, Mode::All, &Viewer::default(), None, NOW).stdout);
         assert!(view.contains("retired"), "{view}");
         assert!(!view.contains("pending"), "{view}");
     }
@@ -1356,7 +1413,7 @@ mod tests {
         )
         .expect("write ledger");
 
-        let view = text(&render(&dir, Mode::All, &Viewer::default(), None).stdout);
+        let view = text(&render(&dir, Mode::All, &Viewer::default(), None, NOW).stdout);
         assert!(view.contains("retired"), "{view}");
         assert!(!view.contains("pending"), "{view}");
     }
@@ -1374,7 +1431,7 @@ mod tests {
         )
         .expect("write ledger");
 
-        let view = text(&render(&dir, Mode::All, &Viewer::default(), None).stdout);
+        let view = text(&render(&dir, Mode::All, &Viewer::default(), None, NOW).stdout);
         assert!(view.contains("pending"), "{view}");
         assert!(!view.contains("retired"), "{view}");
     }
@@ -1395,7 +1452,7 @@ mod tests {
         )
         .expect("write ledger");
 
-        let view = text(&render(&dir, Mode::All, &Viewer::default(), None).stdout);
+        let view = text(&render(&dir, Mode::All, &Viewer::default(), None, NOW).stdout);
         let retired = view
             .lines()
             .find(|line| line.contains("retired-request"))
@@ -1984,12 +2041,12 @@ mod tests {
             display: "someone-else".to_owned(),
             session_id: String::new(),
         };
-        assert!(text(&table(&body, Mode::Mine, &lead)).contains("r1"));
-        assert_eq!(table(&body, Mode::Inbox, &lead), header());
-        assert!(text(&table(&body, Mode::Inbox, &worker)).contains("r1"));
-        assert_eq!(table(&body, Mode::Mine, &worker), header());
+        assert!(text(&table(&body, Mode::Mine, &lead, NOW)).contains("r1"));
+        assert_eq!(table(&body, Mode::Inbox, &lead, NOW), header());
+        assert!(text(&table(&body, Mode::Inbox, &worker, NOW)).contains("r1"));
+        assert_eq!(table(&body, Mode::Mine, &worker, NOW), header());
         // The routing keys decide even though the display ref matches neither.
-        assert!(text(&table(&body, Mode::All, &Viewer::default())).contains("r1"));
+        assert!(text(&table(&body, Mode::All, &Viewer::default(), NOW)).contains("r1"));
     }
 
     #[test]
@@ -2005,7 +2062,7 @@ mod tests {
             session_id: String::new(),
         };
         assert_eq!(
-            table(&keyless, Mode::Mine, &routed_viewer),
+            table(&keyless, Mode::Mine, &routed_viewer, NOW),
             header(),
             "mixed identity does not select a row either"
         );
@@ -2016,7 +2073,7 @@ mod tests {
             display: "a:lead".to_owned(),
             session_id: String::new(),
         };
-        assert!(text(&table(&keyless, Mode::Mine, &display_viewer)).contains("r1"));
+        assert!(text(&table(&keyless, Mode::Mine, &display_viewer, NOW)).contains("r1"));
         // And the same viewer does not collect somebody else's row.
         let stranger = Viewer {
             slot: String::new(),
@@ -2024,7 +2081,7 @@ mod tests {
             display: "a:third".to_owned(),
             session_id: String::new(),
         };
-        assert_eq!(table(&keyless, Mode::Mine, &stranger), header());
+        assert_eq!(table(&keyless, Mode::Mine, &stranger, NOW), header());
     }
 
     #[test]
@@ -2110,7 +2167,7 @@ mod tests {
         let body = container(&[
             r#"{"ts":"t1","actor":"a:lead","action":"ask","target":"a:w","ref":"r1","summary":"one\ntwo"}"#,
         ]);
-        let rendered = table(&body, Mode::All, &Viewer::default());
+        let rendered = table(&body, Mode::All, &Viewer::default(), NOW);
         assert_eq!(
             text(&rendered).lines().count(),
             2,
@@ -2137,8 +2194,8 @@ mod tests {
             r#"{"ts":"t1","actor":"a:lead","action":"review","target":"a:w","ref":"review-20260820T161305Z-dc302d09","summary":"s"}"#,
         ]);
         assert!(
-            text(&table(&body, Mode::All, &Viewer::default()))
-                .contains("review-20260820T161305Z-dc302d09 a:lead"),
+            text(&table(&body, Mode::All, &Viewer::default(), NOW))
+                .contains("review-20260820T161305Z-dc302d09 -    a:lead"),
             "one space after an over-wide id, as the A6 capture shows"
         );
     }

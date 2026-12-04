@@ -1630,9 +1630,10 @@ fn requests_all_prints_the_table_on_stdout_and_says_nothing_else() {
     assert_eq!(out.status.code(), Some(0), "{:?}", out.status);
     assert!(out.stderr.is_empty(), "stderr: {:?}", out.stderr);
     // The bytes, not a substring: this surface's whole contract is its bytes.
+    // The planted ask is more than seven days old on any clock that runs this.
     let mut expected = ae::requests::header();
     expected.extend_from_slice(
-        b"pending  ask      ae-1                         lead                 worker               the planted question\n",
+        b"pending  ask      ae-1                         >7d  lead                 worker               the planted question\n",
     );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
@@ -2541,6 +2542,7 @@ fn a_requests_summary_no_utf8_reading_takes_is_clipped_only_past_the_cap() {
             &line,
             ae::requests::Mode::All,
             &ae::requests::Viewer::default(),
+            ae::time::Timestamp::from_epoch(0),
         );
         let row = table
             .strip_suffix(b"\n")

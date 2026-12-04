@@ -179,7 +179,8 @@ fn request_sender(r: &Rig, id: &str, sender: &str) {
             .lines()
             .find(|line| line.split_whitespace().nth(2) == Some(id))
             .expect("target request row");
-        assert_eq!(row.split_whitespace().nth(3), Some(sender), "{row}");
+        // STATUS TYPE ID AGE FROM
+        assert_eq!(row.split_whitespace().nth(4), Some(sender), "{row}");
     }
 }
 

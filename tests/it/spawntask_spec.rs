@@ -407,10 +407,9 @@ fn requests_lists_the_open_assignment_and_the_seat_pack_carries_its_age_and_comm
     let id = single_assign_id(&rig.events());
     let seat = seat_pane(&rig, SLOT, SEAT);
 
-    let expected = format!(
-        "{:<8} {:<8} {:<28} {:<20} {:<20} {TASK}",
-        "pending", "assign", id, "lead", SEAT
-    );
+    // The whole line but its AGE cell, whose value the clock decides.
+    let head = format!("{:<8} {:<8} {:<28} ", "pending", "assign", id);
+    let tail = format!(" {:<20} {:<20} {TASK}", "lead", SEAT);
     for (mode, pane) in [
         ("all", None),
         ("mine", Some(rig.main_pane.as_str())),
@@ -422,7 +421,10 @@ fn requests_lists_the_open_assignment_and_the_seat_pack_carries_its_age_and_comm
         };
         assert_eq!(code, Some(0), "requests {mode}: {stderr}");
         assert!(
-            stdout.lines().any(|line| line == expected),
+            stdout
+                .lines()
+                .filter_map(|line| line.strip_prefix(&head)?.strip_suffix(&tail))
+                .any(|cell| cell.len() == 4 && is_age_cell(cell.trim_end())),
             "requests {mode}:\n{stdout}"
         );
     }
