@@ -443,6 +443,17 @@ pub fn frozen_step(
     (Some(run), decayed)
 }
 
+/// The run [`frozen_step`] may continue this cycle, taken out of the carry:
+/// only one carried for this same seat `identity`, and never while the seat's
+/// death is latched or open (`dead`). Accounting resets or clears that state
+/// only after the cycle's frame was used, so an old run must not decay it.
+fn continued_run(carried: &mut PaneState, identity: u64, dead: bool) -> Option<FrozenRead> {
+    carried
+        .frozen
+        .take()
+        .filter(|_| carried.identity == Some(identity) && !dead)
+}
+
 /// What the cycle knows BESIDE its [`Observation`] (#225, #283): carried as a
 /// separate value so the observation's shape — built literally by many specs
 /// — does not change. [`Activity::default`] is exactly today's accounting.
@@ -3034,10 +3045,8 @@ impl Cycle<'_> {
             // open, is never spent: accounting resets or clears that state
             // only after this frame was used.
             let mut harness = self.harness_observation(&capture, tool, &events, &slot, agent);
-            let frozen_prior = carried
-                .frozen
-                .take()
-                .filter(|_| carried.identity == Some(identity) && !dead_before(carried, &activity));
+            let dead = dead_before(carried, &activity);
+            let frozen_prior = continued_run(carried, identity, dead);
             // Timed by the capture itself, not by the cycle's start.
             let frozen_read = capture_at.map(|at| {
                 let digest = (harness.frame == HarnessState::Busy

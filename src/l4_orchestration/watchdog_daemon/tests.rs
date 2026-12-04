@@ -12817,7 +12817,7 @@ fn a_joined_desk_notice_has_its_own_line_before_the_overview_trailer() {
 /// stalebusy: a frozen codex status row ([`super::frozen_step`]), the cases the
 /// whole-cycle acceptance in `quietwork_spec` does not reach.
 mod frozen_counter {
-    use super::super::{FrozenRead, frozen_step};
+    use super::super::{FrozenRead, PaneState, continued_run, frozen_step};
     use crate::tool::ToolKind;
     use crate::watchdog::Suspensions;
 
@@ -12916,6 +12916,45 @@ mod frozen_counter {
             WORKING,
             ToolKind::Claude
         ));
+    }
+
+    /// A carry of seat `identity` that holds a run.
+    fn carry_with_run(identity: Option<u64>) -> PaneState {
+        PaneState {
+            identity,
+            frozen: Some(run(9, 0, Some("L"))),
+            ..PaneState::default()
+        }
+    }
+
+    #[test]
+    fn only_the_same_living_seat_continues_its_run() {
+        let mut same = carry_with_run(Some(7));
+        assert_eq!(
+            continued_run(&mut same, 7, false),
+            Some(run(9, 0, Some("L")))
+        );
+        assert_eq!(same.frozen, None, "the run leaves the carry");
+        let mut other = carry_with_run(Some(8));
+        assert_eq!(
+            continued_run(&mut other, 7, false),
+            None,
+            "another seat in the pane"
+        );
+        assert_eq!(other.frozen, None);
+        let mut fresh = carry_with_run(None);
+        assert_eq!(
+            continued_run(&mut fresh, 7, false),
+            None,
+            "no seat proven yet"
+        );
+        let mut dead = carry_with_run(Some(7));
+        assert_eq!(
+            continued_run(&mut dead, 7, true),
+            None,
+            "a latched or open death"
+        );
+        assert_eq!(dead.frozen, None);
     }
 
     #[test]
