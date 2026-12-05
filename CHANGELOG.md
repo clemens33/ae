@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.27] - 2026-12-05
+Release proof: hp whole receipt of 95d7e3a2462aedd4a87d00e66b25ff8f9c461c8d
+- Record a spawn before its success line, and keep a refused stdout from ending spawn or retire
+- Keep a spawn or retire status when stdout cannot be flushed, and copy closures first
+
 ## [v2026.12.26] - 2026-12-04
-Release proof: hp merge gate on base ba207f5a6f103b225e1d6987e6eee14af4beae12, whole receipt age 6603s, not selected: 3264 of 5584
 - Freeze the stalebusy acceptance: a frozen codex status row decays to Unknown
 - Decay a codex Busy frozen on its status row to Unknown
 - Keep a fresh frozen-row run through accounting, timed by its capture
