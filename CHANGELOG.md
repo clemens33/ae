@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.30] - 2026-12-05
+Release proof: hp merge gate on base c83a6dee827802d34f95b4eb4a8b3e331d046e8b, whole receipt age 8772s, not selected: 0 of all
+- Read the nextest JUnit report where nextest writes it
+
 ## [v2026.12.29] - 2026-12-05
-Release proof: hp whole receipt of 4da25519445f23795ee326e6ce39f213853f41f8
 - Bind the losing app to a winning launch instead of refusing its namesake
 
 ## [v2026.12.28] - 2026-12-05
