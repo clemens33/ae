@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.29] - 2026-12-05
+Release proof: hp whole receipt of 4da25519445f23795ee326e6ce39f213853f41f8
+- Bind the losing app to a winning launch instead of refusing its namesake
+
 ## [v2026.12.28] - 2026-12-05
-Release proof: hp merge gate on base 52286c3c367ba41b0085f3807b6c997aec174ff4, whole receipt age 2883s, not selected: 2063 of 5589
 - Let reseat --stop-unknown stop a codex seat the watchdog judged frozen
 
 ## [v2026.12.27] - 2026-12-05
