@@ -1123,6 +1123,206 @@ mod start_publication {
         quit(&rig, &pair.second, &pair.rc_second);
     }
 
+    /// A forwarding wrapper for just one app's external tmux commands.
+    fn wrap_tmux(rig: &Rig, tag: &str, body: &str) -> PathBuf {
+        let path = std::env::var_os("PATH").expect("the fixture PATH");
+        let real = std::env::split_paths(&path)
+            .map(|dir| dir.join("tmux"))
+            .find(|candidate| candidate.is_file())
+            .expect("the real external tmux");
+        let bin = rig.scratch.join(tag);
+        std::fs::create_dir(&bin).expect("private tmux wrapper directory");
+        let wrapper = bin.join("tmux");
+        std::fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\nreal={}\nsocket={}\n{body}\nexec \"$real\" \"$@\"\n",
+                quote(&real.display().to_string()),
+                quote(&rig.socket.display().to_string()),
+            ),
+        )
+        .expect("private runtime wrapper");
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
+            .expect("executable private wrapper");
+        bin
+    }
+
+    fn wrapped_app(rig: &Rig, tag: &str, bin: &Path, gates: &Path) -> (String, PathBuf) {
+        let rc = rig.scratch.join(format!("rc-{tag}"));
+        let line = command(&["app", "--new"], &rc, true);
+        let pane = rig.pane(
+            "host",
+            &format!(
+                "PATH={}:\"$PATH\" AE_TEST_APP_READ_GATE={} {line}",
+                quote(&bin.display().to_string()),
+                quote(&gates.display().to_string()),
+            ),
+        );
+        rig.wait(&pane, "the wrapped app shows the ordinary session", |s| {
+            lands(s, "one")
+        });
+        (pane, rc)
+    }
+
+    const WAIT_FOR_RELEASE: &str = r#"wait_for_release() {
+    polls=0
+    while [ -e "$1" ]; do
+        polls=$((polls + 1))
+        [ "$polls" -lt 1200 ] || exit 124
+        sleep 0.05
+    done
+}"#;
+
+    fn observer_tmux(rig: &Rig, gates: &Path) -> PathBuf {
+        wrap_tmux(
+            rig,
+            "observe-tmux",
+            &format!(
+                "gates={}\n{WAIT_FOR_RELEASE}\n{}",
+                quote(&gates.display().to_string()),
+                r#"if [ -e "$gates/armed" ] && [ "$#" -eq 6 ] &&
+    [ "$1" = -u ] && [ "$2" = -S ] && [ "$3" = "$socket" ] &&
+    [ "$4" = list-sessions ] && [ "$5" = -F ] && [ "$6" = '#{session_name}' ]; then
+    if mkdir "$gates/fleet-used" 2>/dev/null; then
+        # The reader is finishing the one fleet job admitted by the test.
+        # Let this query through and hold the next fleet job at its entry.
+        : > "$gates/@world"
+    elif mkdir "$gates/seat-used" 2>/dev/null; then
+        wait_for_release "$gates/hold-scan"
+        "$real" "$@" > "$gates/names" || exit $?
+        mv "$gates/names" "$gates/seat-names" || exit $?
+        cat "$gates/seat-names"
+        exit $?
+    elif [ -f "$AE_HOME/sessions/orchestrator/meta" ]; then
+        : > "$gates/reobserved-publication"
+    fi
+fi"#,
+            ),
+        )
+    }
+
+    fn winner_tmux(rig: &Rig, gates: &Path) -> PathBuf {
+        wrap_tmux(
+            rig,
+            "winner-tmux",
+            &format!(
+                "gates={}\n{WAIT_FOR_RELEASE}\n{}",
+                quote(&gates.display().to_string()),
+                r#"case " $* " in
+    *" new-session "*"-s orchestrator "*)
+        "$real" "$@" || exit $?
+        : > "$gates/tmux-created"
+        wait_for_release "$gates/hold-create"
+        exit 0
+        ;;
+esac"#,
+            ),
+        )
+    }
+
+    /// The role census and its canonical path check run before the observer's
+    /// strict name query. The winner's real tmux create is visible to that
+    /// query while its launch is still blocked before publication.
+    #[test]
+    fn a_name_seen_after_the_absent_census_binds_the_winner_without_reopen() {
+        let rig = configured("o8-stale-census");
+        let gates = rig.scratch.join("observer-gates");
+        std::fs::create_dir(&gates).expect("private observer gates");
+        let scan = Gate(gates.join("hold-scan"));
+        let create = Gate(gates.join("hold-create"));
+        for gate in [&scan, &create] {
+            std::fs::write(&gate.0, "").expect("hold the private tmux leg");
+        }
+        let observer = observer_tmux(&rig, &gates);
+        let winner = winner_tmux(&rig, &gates);
+        let (first, rc_first) = wrapped_app(&rig, "winner", &winner, &gates.join("unused"));
+        let (second, rc_second) = wrapped_app(&rig, "observer", &observer, &gates);
+        let world = world_gate(&rig, &gates);
+        send(&rig, &second, "O");
+        rig.wait(&second, "the observer queues its one seat ask", |s| {
+            panel_text(s).contains("waiting for the orchestrator seat")
+        });
+        std::fs::write(gates.join("armed"), "").expect("arm the private wrapper");
+        world.release();
+        bounded("the observer's seat query reaches the tmux gate", || {
+            gates.join("seat-used").is_dir()
+        });
+        assert!(!rig.dir("orchestrator").exists());
+        assert!(!rig.has_session("orchestrator"));
+
+        send(&rig, &first, "O");
+        bounded("the winner really created its tmux session", || {
+            gates.join("tmux-created").is_file()
+        });
+        let dir = rig.dir("orchestrator");
+        assert!(rig.has_session("orchestrator"));
+        assert!(matches!(
+            ae::store::open(&dir).launch_attempt(),
+            ae::tmux::Evidence::At(_)
+        ));
+        assert!(!dir.join("meta").exists());
+        scan.release();
+        bounded("the real seat query listed the new tmux session", || {
+            std::fs::read_to_string(gates.join("seat-names"))
+                .is_ok_and(|names| names.lines().any(|name| name == "orchestrator"))
+        });
+        assert!(!dir.join("meta").exists());
+
+        create.release();
+        live(&rig, &first);
+        // Keep fleet proof separate until the seat ask has either re-observed
+        // publication or made a final refusal. Otherwise the fleet can bind
+        // a panel before that refusal has reached the UI.
+        rig.wait(
+            &second,
+            "the seat ask re-observes the winner's publication",
+            |s| {
+                let shown = panel_text(s);
+                assert!(
+                    !shown.contains("orchestrator not started"),
+                    "the observer refused its in-flight winner; panel:\n{shown}"
+                );
+                gates.join("reobserved-publication").is_file()
+            },
+        );
+        world.release();
+        no_stopped_panel(&live(&rig, &second));
+        bounded("the winning agent started", || {
+            starts(&rig, "orchestrator") >= 1
+        });
+        assert_eq!(starts(&rig, "orchestrator"), 1);
+        quit(&rig, &first, &rc_first);
+        quit(&rig, &second, &rc_second);
+    }
+
+    #[test]
+    fn a_live_tmux_namesake_with_no_record_still_refuses_read_only() {
+        let rig = configured("o8-raw-namesake");
+        let (ok, output) = rig.tmux(&[
+            "new-session",
+            "-d",
+            "-s",
+            "orchestrator",
+            "exec cat >/dev/null",
+        ]);
+        assert!(ok, "plain private tmux namesake: {output}");
+        let (pane, rc) = open(&rig, "raw-namesake", None);
+        assert!(rig.has_session("orchestrator"));
+        assert!(!rig.dir("orchestrator").exists());
+
+        send(&rig, &pane, "O");
+        rig.wait(&pane, "the plain live namesake still refuses", |s| {
+            let shown = panel_text(s);
+            let words = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+            words.contains("a live canonical namesake exists without proven orchestrator state")
+                && words.contains("read-only")
+        });
+        assert!(rig.has_session("orchestrator"));
+        assert!(!rig.dir("orchestrator").exists());
+        assert_eq!(starts(&rig, "orchestrator"), 0);
+        quit(&rig, &pane, &rc);
+    }
+
     /// The live wait must observe an expired attempt too. Age the persisted
     /// evidence while the real launch remains held, without changing a clock
     /// or waiting the full budget. No metadata is ever published in this leg.

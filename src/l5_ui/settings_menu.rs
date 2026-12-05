@@ -324,11 +324,24 @@ fn target_from(name: String, meta: &[u8]) -> Result<RoleTarget, String> {
 }
 
 /// Classify the current orchestrator role without writing or migrating state.
+/// A refusal is the answer of a second reading, begun after the first refused,
+/// which observes the state as it is by then. A start makes and stamps its
+/// state directory before its first tmux create, so what its start made the
+/// first reading refuse, the second sees as a start, a published record or,
+/// after its rollback, nothing.
 pub(crate) fn discover(
     root: &Path,
     invoking_server: &ServerId,
     launch_server: &ServerId,
 ) -> Control {
+    match read_control(root, invoking_server, launch_server) {
+        Control::Unavailable(_) => read_control(root, invoking_server, launch_server),
+        control => control,
+    }
+}
+
+/// One reading of the role census, the canonical path and tmux, in that order.
+fn read_control(root: &Path, invoking_server: &ServerId, launch_server: &ServerId) -> Control {
     let RoleCensus { records, starting } = match role_census(root) {
         Ok(census) => census,
         Err(why) => return Control::Unavailable(why),

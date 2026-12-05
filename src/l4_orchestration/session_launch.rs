@@ -1742,35 +1742,150 @@ fn claim_state(
         return Ok(ControlFlow::Break(EXIT_FAILED));
     };
 
-    // Ownership as an explicit FACT, decided BEFORE the stamp below needs the
-    // directory to exist — a state dir this attempt found is never a state dir
-    // this attempt may remove.
-    shape.dir_created = !node_exists(dir);
+    // THE LAUNCH-ATTEMPT STAMP, and its position is the whole point: under the
+    // lifecycle lock and BEFORE the first tmux create. A launch that then dies
+    // between the create and the meta publication has still left the moment
+    // behind, which is what lets a later reboot proof say "ae has not touched
+    // this session since the host booted" without trusting facts the
+    // publication may never have reached.
+    //
+    // CHECKED, never best-effort: a stamp that could not be written would make
+    // the next reboot silently unprovable, so the launch is refused instead.
+    //
+    // Ownership as an explicit FACT: a state dir this attempt found is never a
+    // state dir this attempt may remove.
+    let found = node_exists(dir);
+    let claimed = if found {
+        restamp_found_dir(shape, dir, err)?
+    } else {
+        publish_stamped_dir(&shape.name, sessions, dir, err)?
+    };
+    if let ControlFlow::Break(code) = claimed {
+        return Ok(ControlFlow::Break(code));
+    }
+    shape.dir_created = !found;
+    Ok(ControlFlow::Continue((lifecycle, core)))
+}
+
+/// Stamp the state directory `dir` that this launch found.
+fn restamp_found_dir(
+    shape: &Session,
+    dir: &Path,
+    err: &mut impl Write,
+) -> crate::error::Result<ControlFlow<u8>> {
     if let Err(why) = create_private_dir(dir) {
         writeln!(err, "Error: could not create {} ({why})", dir.display())?;
         return Ok(ControlFlow::Break(EXIT_FAILED));
     }
-    // THE LAUNCH-ATTEMPT STAMP, and its position is the whole point: under the
-    // lifecycle lock, AFTER the state directory exists and BEFORE the first
-    // tmux create. A launch that then dies between the create and the meta
-    // publication has still left the moment behind, which is what lets a later
-    // reboot proof say "ae has not touched this session since the host booted"
-    // without trusting facts the publication may never have reached.
-    //
-    // CHECKED, never best-effort: a stamp that could not be written would make
-    // the next reboot silently unprovable, so the launch is refused instead.
     if let Err(why) =
         crate::store::open(dir).stamp_launch_attempt(crate::time::Timestamp::now().epoch())
     {
-        writeln!(
-            err,
-            "Error: could not record the launch attempt for '{}' ({why}). No tmux session was created.",
-            shape.name
-        )?;
+        unstamped(&shape.name, &why, err)?;
         rollback_dir(shape, dir, err)?;
         return Ok(ControlFlow::Break(EXIT_FAILED));
     }
-    Ok(ControlFlow::Continue((lifecycle, core)))
+    Ok(ControlFlow::Continue(()))
+}
+
+/// Make the state directory `dir`, which does not exist, so that it never
+/// shows without its launch-attempt stamp: a role census reads a directory
+/// with neither meta nor stamp as damage. It is made and stamped under a
+/// private sibling name that no session listing reads, then renamed to `dir`.
+/// A claim that stops short of that name gets its cleanup attempt before
+/// anything is said; one that holds more than this attempt wrote stays, and
+/// the line says so.
+fn publish_stamped_dir(
+    name: &str,
+    sessions: &Path,
+    dir: &Path,
+    err: &mut impl Write,
+) -> crate::error::Result<ControlFlow<u8>> {
+    let claim = sessions.join(format!(".claim.{name}.{}", launch::generate_uuid()));
+    if let Err(why) = create_claim_dir(&claim) {
+        writeln!(err, "Error: could not create {} ({why})", dir.display())?;
+        return Ok(ControlFlow::Break(EXIT_FAILED));
+    }
+    // From here the claim is this attempt's own.
+    let Err(stopped) = place_claim(&claim, dir) else {
+        return Ok(ControlFlow::Continue(()));
+    };
+    let removed = discard_claim(&claim, matches!(stopped, Stopped::Unplaced(_)));
+    match &stopped {
+        Stopped::Unstamped(why) => unstamped(name, why, err)?,
+        Stopped::Unprivate(why) | Stopped::Unplaced(why) => {
+            writeln!(err, "Error: could not create {} ({why})", dir.display())?;
+        }
+    }
+    match removed {
+        Ok(()) => writeln!(
+            err,
+            "ae: session state removed — this launch created it; nothing left to reattach to."
+        )?,
+        Err(why) => writeln!(
+            err,
+            "ae: session state KEPT — could not remove '{}' ({why}).",
+            claim.display()
+        )?,
+    }
+    Ok(ControlFlow::Break(EXIT_FAILED))
+}
+
+/// A new directory, never one that is already there.
+fn create_claim_dir(claim: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    std::fs::DirBuilder::new().mode(0o700).create(claim)
+}
+
+/// Where a claim stopped short of its session name.
+enum Stopped {
+    /// It could not be set to 0700, so nothing is in it.
+    Unprivate(io::Error),
+    /// Its launch-attempt stamp could not be written.
+    Unstamped(io::Error),
+    /// It is stamped, and could not be put at its session name.
+    Unplaced(io::Error),
+}
+
+/// Set `claim` to 0700, stamp it and rename it to `dir`, which must still be
+/// free: the stamp's `fsync` can take long, and a node that appeared there
+/// meanwhile is never replaced. One that a writer outside the name's
+/// lifecycle lock puts there between that check and the rename refuses the
+/// rename, except an empty directory, which the rename replaces.
+fn place_claim(claim: &Path, dir: &Path) -> Result<(), Stopped> {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(claim, std::fs::Permissions::from_mode(0o700))
+        .map_err(Stopped::Unprivate)?;
+    crate::store::open(claim)
+        .stamp_launch_attempt(crate::time::Timestamp::now().epoch())
+        .map_err(Stopped::Unstamped)?;
+    if node_exists(dir) {
+        return Err(Stopped::Unplaced(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "something else appeared there while the launch claimed it",
+        )));
+    }
+    std::fs::rename(claim, dir).map_err(Stopped::Unplaced)
+}
+
+/// Remove a claim directory that never became a session directory: the stamp
+/// this attempt wrote, when `stamped`, then the directory only while empty.
+///
+/// # Errors
+///
+/// Why the directory stays.
+fn discard_claim(claim: &Path, stamped: bool) -> io::Result<()> {
+    if stamped {
+        let _ = std::fs::remove_file(crate::store::open(claim).launch_attempt_path());
+    }
+    std::fs::remove_dir(claim)
+}
+
+/// The refusal line of a launch whose attempt could not be stamped.
+fn unstamped(name: &str, why: &io::Error, err: &mut impl Write) -> io::Result<()> {
+    writeln!(
+        err,
+        "Error: could not record the launch attempt for '{name}' ({why}). No tmux session was created."
+    )
 }
 
 /// Every seat's pane: the main pane, then one per worker by layout, the

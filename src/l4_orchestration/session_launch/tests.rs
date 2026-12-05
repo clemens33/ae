@@ -3297,3 +3297,135 @@ fn autostart_counts_a_live_session_only_when_its_stamp_names_the_record() {
     assert!(foreign(doubled.as_bytes(), &OptionReading::Set(SAVED.to_owned())).is_some());
     assert!(foreign(b"name=orchestrator\n", &OptionReading::Vacant).is_some());
 }
+
+/// Every entry of `dir`, dot entries included, in name order.
+fn claim_entries(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .expect("the private sessions directory")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_new_state_directory_is_published_private_and_stamped_with_no_claim_left() {
+    let sessions = scratch("claim-publish");
+    let dir = sessions.join("fresh");
+    let mut said = Vec::new();
+    let claimed =
+        super::publish_stamped_dir("fresh", &sessions, &dir, &mut said).expect("a writable root");
+    assert!(claimed.is_continue(), "{}", String::from_utf8_lossy(&said));
+    assert!(said.is_empty());
+    assert!(matches!(
+        crate::store::open(&dir).launch_attempt(),
+        crate::tmux::Evidence::At(_)
+    ));
+    let mode = std::fs::metadata(&dir)
+        .expect("the published directory")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700);
+    assert_eq!(claim_entries(&sessions), ["fresh"]);
+    let _ = std::fs::remove_dir_all(sessions);
+}
+
+#[test]
+fn a_destination_that_appeared_after_the_absence_proof_refuses_and_is_left_as_it_was() {
+    use std::os::unix::fs::MetadataExt as _;
+    for filled in [false, true] {
+        let sessions = scratch("claim-taken");
+        let dir = sessions.join("taken");
+        std::fs::create_dir(&dir).expect("another writer's directory");
+        let mut theirs = Vec::new();
+        if filled {
+            std::fs::write(dir.join("theirs"), "kept").expect("another writer's file");
+            theirs.push("theirs".to_owned());
+        }
+        let before = std::fs::metadata(&dir).expect("their directory").ino();
+        let mut said = Vec::new();
+        let claimed = super::publish_stamped_dir("taken", &sessions, &dir, &mut said)
+            .expect("a writable root");
+        assert_eq!(
+            claimed,
+            std::ops::ControlFlow::Break(crate::state::EXIT_FAILED),
+            "filled={filled}"
+        );
+        let said = String::from_utf8(said).expect("ae's own lines");
+        assert!(said.contains("Error: could not create"), "{said}");
+        assert!(said.contains("appeared there"), "{said}");
+        assert!(said.contains("session state removed"), "{said}");
+        let after = std::fs::metadata(&dir).expect("still theirs").ino();
+        assert_eq!(after, before, "filled={filled}: never replaced");
+        assert_eq!(claim_entries(&sessions), ["taken"]);
+        assert_eq!(claim_entries(&dir), theirs);
+        let _ = std::fs::remove_dir_all(sessions);
+    }
+}
+
+#[test]
+fn a_refused_claim_is_removed_even_when_nothing_can_be_said() {
+    struct Closed;
+    impl std::io::Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let sessions = scratch("claim-closed");
+    let dir = sessions.join("taken");
+    std::fs::create_dir(&dir).expect("another writer's directory");
+    assert!(super::publish_stamped_dir("taken", &sessions, &dir, &mut Closed).is_err());
+    assert_eq!(claim_entries(&sessions), ["taken"]);
+    let _ = std::fs::remove_dir_all(sessions);
+}
+
+#[test]
+fn an_unpublished_claim_keeps_what_this_launch_did_not_write_and_is_no_session() {
+    let state = scratch("claim-kept");
+    let sessions = crate::lifecycle::sessions_dir(&state);
+    let claim = sessions.join(".claim.kept.0");
+    std::fs::create_dir_all(&sessions).expect("the sessions root");
+    super::create_claim_dir(&claim).expect("a new claim");
+    assert!(
+        super::create_claim_dir(&claim).is_err(),
+        "a claim is exclusive"
+    );
+    for (stamped, left) in [
+        (true, vec!["foreign".to_owned()]),
+        (
+            false,
+            vec![
+                crate::store::LAUNCH_ATTEMPT.to_owned(),
+                "foreign".to_owned(),
+            ],
+        ),
+    ] {
+        crate::store::open(&claim)
+            .stamp_launch_attempt(1)
+            .expect("a stamp");
+        std::fs::write(claim.join("foreign"), "kept").expect("a foreign file");
+        assert!(
+            super::discard_claim(&claim, stamped).is_err(),
+            "stamped={stamped}: a claim with foreign content stays"
+        );
+        assert_eq!(claim_entries(&claim), left, "stamped={stamped}");
+    }
+    assert_eq!(
+        crate::lifecycle::census(&state).expect("a readable root"),
+        Some(Vec::new()),
+        "a claim is never a session"
+    );
+    std::fs::remove_file(claim.join("foreign")).expect("only ae's stamp is left");
+    super::discard_claim(&claim, true).expect("a claim holding only its own stamp goes");
+    assert!(claim_entries(&sessions).is_empty());
+    let _ = std::fs::remove_dir_all(state);
+}
