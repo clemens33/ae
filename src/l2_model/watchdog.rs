@@ -2165,6 +2165,7 @@ pub fn ends_quiet(state: &str, event: &Event, is_own: bool, own_requests: &[&str
     if event.actor == WATCHDOG_ACTOR
         || event.action == crate::session_launch::capture::SESSION_ID_REPLACED_ACTION
         || crate::birth::is_family(&event.action)
+        || crate::tracked::is_paste_diagnostic(&event.action)
     {
         return false;
     }
@@ -2290,7 +2291,8 @@ pub fn latest_relevant_event<'a>(
     let mut looked_past_abandoned = false;
     for event in events.iter().rev() {
         let is_own = event_is_actor(event, session, slot, agent);
-        if !is_own && !event_is_addressed_to(event, session, slot, agent) {
+        let diagnostic = crate::tracked::is_paste_diagnostic(&event.action);
+        if diagnostic || !is_own && !event_is_addressed_to(event, session, slot, agent) {
             continue;
         }
         if event.actor == WATCHDOG_ACTOR {
@@ -2554,7 +2556,9 @@ fn wait_step(
 ) -> Step {
     let watchdog = event.actor == WATCHDOG_ACTOR;
     let names_state = || wait_challenge_names(event.summary.as_deref(), state);
-    if watchdog && event.action == WAIT_CHALLENGE_ACTION {
+    if crate::tracked::is_paste_diagnostic(&event.action) {
+        Step::Skip
+    } else if watchdog && event.action == WAIT_CHALLENGE_ACTION {
         if names_state() {
             challenge_step(event, launch)
         } else {
@@ -4609,6 +4613,9 @@ mod tests {
             ("peer", "send", "", "", false, Step::Info),
             ("peer", "ask", "r1", "", false, Step::News),
             ("telegram:1", "send", "", "", false, Step::Reset),
+            ("peer", "paste-receipt", "", "", false, Step::Skip),
+            ("peer", "resubmit", "", "", false, Step::Skip),
+            ("seat", "resubmit", "", "", true, Step::Skip),
         ];
         for (actor, action, reference, summary, own, want) in rows {
             let record = step_record(actor, action, reference, summary);
@@ -6508,6 +6515,28 @@ credits or try again at Sep 26th, 2026 10:11 AM.";
                     stands_after(state, record, *fold),
                     !ends,
                     "{state} after {record}"
+                );
+            }
+        }
+    }
+
+    /// The two rows about an unsubmitted paste are no news to a seat: they end
+    /// no declaration, move no proof fold, and the walk steps past them.
+    #[test]
+    fn a_paste_diagnostic_is_no_news_to_a_quiet_seat() {
+        for action in [
+            crate::tracked::RECEIPT_ACTION,
+            crate::tracked::RESUBMIT_ACTION,
+        ] {
+            for actor in ["lead", "opus5:builder", super::WATCHDOG_ACTOR] {
+                let record = after_declaration(actor, action, "");
+                for state in ["done", "waiting-user", "waiting-agent", "blocked"] {
+                    assert!(stands_after(state, &record, true), "{state}: {record}");
+                }
+                let alone = log(&[&record]);
+                assert!(
+                    latest_relevant_event(&alone, "aerewrite", "main", "opus5:builder").is_none(),
+                    "{record}"
                 );
             }
         }

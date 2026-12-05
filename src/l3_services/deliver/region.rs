@@ -449,6 +449,52 @@ pub(super) fn box_rows(region: &str, model: InputModel) -> Option<(usize, Vec<St
     Some((column, rows))
 }
 
+/// The hint claude 2.1.332 draws right-aligned on the row above its box while
+/// the box holds a long draft, and not over an empty one (measured, fixtures
+/// `tests/fixtures/paste-proof/claude-*.esc`).
+const CLAUDE_DRAFT_HINT: &str = "ctrl+g to edit in ";
+
+/// The plain screen of `region` as it reads once the LIVE box is empty: the rows
+/// of the box [`box_rows`] reads replaced by `rest`, the one row the harness
+/// draws there at rest, and claude's draft hint above the box left out. What the
+/// rest of the screen says is unchanged. `None` where [`box_rows`] reads none.
+pub(super) fn emptied(region: &str, model: InputModel, rest: &str) -> Option<String> {
+    box_rows(region, model)?;
+    let segments = parse(region);
+    let end = gather(&segments, model)?.end;
+    let live = match model {
+        InputModel::StyleDelimited => prompt(&segments, true, &["›"]),
+        InputModel::BorderDelimited => prompt(&segments, false, &["❯", ">", "▌"]),
+        InputModel::Unmodelled => None,
+    }?;
+    let first = segments.get(live.index)?.line;
+    let printed = plain_rows(&segments);
+    let rows: Vec<&str> = printed.split('\n').collect();
+    // The row above the box's top rule.
+    let hint = (model == InputModel::BorderDelimited)
+        .then(|| first.checked_sub(2))
+        .flatten()
+        .filter(|at| {
+            rows.get(*at).is_some_and(|row| {
+                row.starts_with("  ") && row.trim_start().starts_with(CLAUDE_DRAFT_HINT)
+            })
+        });
+    let above = rows
+        .get(..first)?
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| Some(*at) != hint)
+        .map(|(_, row)| *row);
+    let below = rows.get(end..)?.iter().copied();
+    Some(
+        above
+            .chain(std::iter::once(rest))
+            .chain(below)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
 /// Does the LIVE composer POSITIVELY hold `pasted` — ae's own paste, unsent?
 ///
 /// The row must sit inside a drawn box (see `Gathered::boxed`), so a
@@ -2883,5 +2929,41 @@ mod tests {
         ));
         assert!(!holds_pasted(&codex(""), style, text));
         assert!(!holds_pasted(&boxed(text), InputModel::Unmodelled, text));
+    }
+
+    #[test]
+    fn an_emptied_box_keeps_the_screen_and_drops_the_draft_and_claudes_hint() {
+        let frame = include_str!("../../../tests/fixtures/paste-proof/claude-words.esc");
+        let all = |frame: &str| {
+            let printed = super::plain_text(frame);
+            printed
+                .split('\n')
+                .map(ToOwned::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let printed = all(frame);
+        // The hint, the top rule, six rows of draft, then the bottom rule.
+        assert!(printed[30].trim_start().starts_with("ctrl+g to edit in "));
+        assert!(printed[32].starts_with('❯') && printed[37].contains("end of it"));
+        let emptied = |frame: &str| {
+            let screen = super::emptied(frame, InputModel::BorderDelimited, "❯").expect("a box");
+            screen
+                .split('\n')
+                .map(ToOwned::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let rest = ["❯".to_owned()];
+        let expected = [&printed[..30], &printed[31..32], &rest, &printed[38..]].concat();
+        assert_eq!(emptied(frame), expected);
+        // Another indented row above the box is the screen's own, and stays.
+        let other = frame.replace("ctrl+g to edit in ", "press up to edit in ");
+        let printed = all(&other);
+        let expected = [&printed[..32], &rest, &printed[38..]].concat();
+        assert_eq!(emptied(&other), expected);
+        assert_eq!(super::emptied(frame, InputModel::Unmodelled, "❯"), None);
+        assert_eq!(
+            super::emptied("no box", InputModel::BorderDelimited, "❯"),
+            None
+        );
     }
 }

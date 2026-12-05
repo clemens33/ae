@@ -734,8 +734,16 @@ fn record_send_delivery(
             // the diagnostic, naming which half held.
             return tracked::record_abandoned_delivery(dir, event, held, err);
         }
-        Err(deliver::Failure::Unconfirmed { notice: true, .. }) => {
-            return tracked::record_unproven_notice(dir, event, err);
+        Err(deliver::Failure::Unconfirmed {
+            body_file,
+            notice: true,
+            ..
+        }) => {
+            let named = EventFields {
+                body_file: &body_file,
+                ..*event
+            };
+            return tracked::record_unproven_notice(dir, &named, err);
         }
         Err(failure) => {
             record_refused_challenge(dir, event, &failure, err)?;

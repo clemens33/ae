@@ -46,7 +46,7 @@ pub const GOAL_USAGE: &str = "Usage: goal            # show the session goal\n  
 
 /// THE helper set — the names a session directory holds, and the only names
 /// this dispatch answers to.
-pub const HELPERS: [Helper; 28] = [
+pub const HELPERS: [Helper; 29] = [
     Helper {
         name: "send",
         usage: "Usage: send [--cross-session] <agent-name|pane-id|@session:agent> <message>\nDeliver a message to another agent.\n",
@@ -171,6 +171,12 @@ pub const HELPERS: [Helper; 28] = [
         name: "interrupt",
         usage: "Usage: interrupt [--cross-session] <agent-name|pane-id|@session:agent> [message]\nCancel an agent's current turn.\n",
         entry: crate::cli::INTERRUPT,
+        prefix: &[],
+    },
+    Helper {
+        name: "resubmit",
+        usage: "Usage: resubmit [--cross-session] <agent-name|pane-id|@session:agent>\nPress the submit key once on text ae pasted into that seat and never saw submitted.\nRefuses, and changes nothing, unless the box shows exactly that text and the seat is idle. A paste from before ae kept receipts is refused.\n",
+        entry: crate::cli::RESUBMIT,
         prefix: &[],
     },
     Helper {
@@ -478,7 +484,7 @@ mod tests {
         let helper = lookup("usage").expect("usage is a helper");
         let argv = translate(helper, Path::new("/s/work"), &[]);
         assert_eq!(argv, ["_usage", "/s/work"]);
-        assert_eq!(HELPERS.len(), 28);
+        assert_eq!(HELPERS.len(), 29);
     }
 
     #[test]

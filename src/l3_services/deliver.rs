@@ -6,7 +6,9 @@
 
 pub mod notice;
 mod payload;
+pub(crate) mod receipt;
 pub mod region;
+pub(crate) mod resubmit;
 pub(crate) mod trust;
 
 pub(crate) use trust::{Ask, FRAME_GAP, TrustAnswer, answer_trust};
@@ -554,6 +556,9 @@ pub(crate) fn deliver_checked(
     if let Err(failure) = launch_recheck(request, input, &body_file, err)? {
         return Ok(Err(failure));
     }
+    // The seat as it stands before the paste, for the receipt an unconfirmed
+    // submit leaves.
+    let seen = receipt::before(request, input.model.is_modelled());
     if !address_check(guard, err)? {
         return Ok(Err(refused(&body_file, Stage::BeforeInput)));
     }
@@ -589,6 +594,9 @@ pub(crate) fn deliver_checked(
             // The submit's own line said WHICH step failed; this one names the
             // delivery and where its body is.
             writeln!(err, "{}", unconfirmed_line(request, &body_file))?;
+            if matches!(failure, Failure::Unconfirmed { .. }) {
+                receipt::leave(request, seen.as_ref(), &mode, (&body_file, &framed), err)?;
+            }
             Ok(Err(failure))
         }
     }
@@ -2571,6 +2579,15 @@ fn staged(
     let paste = || Failure::Paste {
         body_file: body_file.to_owned(),
     };
+    // The pane's mark is replaced before the last reads of it, which the paste
+    // follows.
+    if let Err(why) = receipt::mark(request.dir, pane) {
+        writeln!(
+            err,
+            "ae: paste NOT made into pane {pane} ({diagnostic}) — its paste mark cannot be replaced ({why}). Nothing was sent."
+        )?;
+        return Ok(Err(paste()));
+    }
     let held = match stage_into_empty(
         request.server,
         (&buffer, payload.as_bytes()),
@@ -2975,6 +2992,11 @@ fn under_lock(
     (tool, gate): (Option<ToolKind>, VoiceGate),
     guard: &crate::tracked::AddressGuard<'_>,
 ) -> Result<Outcome, EnterFailed> {
+    // The pane's mark is replaced before the last reads of it, which the paste
+    // follows.
+    if receipt::mark(request.dir, request.pane).is_err() {
+        return Ok(Outcome::Skipped(Leg::PasteFailed));
+    }
     // (3) One probe: a shell in the foreground — or no readable probe at all,
     // which fails closed — refuses as Dead. Meta and `ps` are NOT consulted.
     if !observed_alive(request.server, request.pane) {
@@ -3353,15 +3375,11 @@ pub(crate) fn recover_staged(
     if !transport::send_key(request.server, request.pane, Key::Enter) {
         return Ok(Recovery::Pressed(SubmitState::StillStaged));
     }
-    let mut seen = SubmitState::StillStaged;
-    for _ in 0..=VERIFY_RETRIES {
-        std::thread::sleep(VERIFY_POLL);
-        seen = still_staged(request.server, request.pane, input.model);
-        if seen != SubmitState::StillStaged {
-            break;
-        }
-    }
-    Ok(Recovery::Pressed(seen))
+    Ok(Recovery::Pressed(resubmit::settled(
+        request.server,
+        request.pane,
+        input.model,
+    )))
 }
 
 /// Whether a dictation or running turn `frame` shows holds the recovery's key.
@@ -3486,13 +3504,20 @@ fn unique_suffix() -> u64 {
 /// holds the session's lifecycle lock when it asks and must not hold a session
 /// out of its own lifecycle for two minutes to find out a send is in flight.
 pub(crate) fn lock_target(dir: &Path, pane: &str, wait: Duration) -> Option<std::fs::File> {
-    let root = dir.parent()?.join(".locks");
+    let (root, name) = pane_file(dir, "send-lock", pane)?;
     std::fs::create_dir_all(&root).ok()?;
+    crate::store::lock(&root.join(name), wait).ok()
+}
+
+/// The lock directory of the state root holding `dir`, and the name the `kind`
+/// of file has there for `pane`.
+fn pane_file(dir: &Path, kind: &str, pane: &str) -> Option<(PathBuf, String)> {
+    let root = dir.parent()?.join(".locks");
     let sanitized: String = pane
         .chars()
         .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
         .collect();
-    crate::store::lock(&root.join(format!("send-lock-{sanitized}")), wait).ok()
+    Some((root, format!("{kind}-{sanitized}")))
 }
 
 // The write failure a test queued for this thread; production never sets it.

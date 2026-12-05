@@ -4049,3 +4049,42 @@ fn the_per_session_read_still_keeps_a_malformed_line_as_a_blank_pane() {
     assert_eq!(panes[1].slot, None);
     assert_eq!(panes[1].dead, None);
 }
+
+#[test]
+fn a_pane_mode_reading_is_its_one_field_or_nothing() {
+    assert_eq!(
+        super::pane_mode_args(&ServerId::Ambient, "%3"),
+        vec!["display-message", "-p", "-t", "%3", super::PANE_MODE_FORMAT]
+    );
+    assert_eq!(super::interpret_pane_mode(true, "0\n"), Some(false));
+    assert_eq!(super::interpret_pane_mode(true, "1\n"), Some(true));
+    for unread in ["", "2\n", "yes\n"] {
+        assert_eq!(super::interpret_pane_mode(true, unread), None, "{unread:?}");
+    }
+    assert_eq!(super::interpret_pane_mode(false, "0\n"), None);
+}
+
+#[test]
+fn a_whole_client_listing_leaves_no_client_out_of_its_answer() {
+    let whole = "/dev/tty1 | s | %1 | 100\n/dev/tty2 | other | %2 | 90\n\n";
+    assert_eq!(
+        super::interpret_clients_whole(true, whole),
+        interpret_clients(true, whole)
+    );
+    assert_eq!(
+        super::interpret_clients_whole(true, whole).map(|all| all.len()),
+        Some(2)
+    );
+    assert_eq!(super::interpret_clients_whole(true, ""), Some(Vec::new()));
+    for partial in [
+        "/dev/tty1 | s | %1 | 100\nnot a client row\n",
+        "/dev/tty1 | s | %1 | 100\n/dev/tty2 | other | %2 | nope\n",
+    ] {
+        assert_eq!(
+            super::interpret_clients_whole(true, partial),
+            None,
+            "{partial:?}"
+        );
+    }
+    assert_eq!(super::interpret_clients_whole(false, whole), None);
+}

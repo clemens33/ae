@@ -273,6 +273,9 @@ fn turn_under_lock(
     prompt: &str,
 ) -> Result<TurnOutcome, String> {
     let gate = deliver::VoiceGate::of(dir, slot, Some(tool));
+    deliver::receipt::mark(dir, pane).map_err(|why| {
+        format!("the pane's paste mark cannot be replaced ({why}); nothing was pasted")
+    })?;
     if !ready_under_lock(dir, (server, pane), (slot, token), (tool, gate)) {
         return Err(
             "the seat was replaced or left its ready input state before the paste; nothing was pasted"

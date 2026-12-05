@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use crate::attention::Reason;
 use crate::events::{AlertMeaning, Event};
 use crate::inventory::ServerId;
-use crate::procs::{Lineage, Proc};
+use crate::procs::{Proc, outer_tool as tool_pid};
 use crate::store::SourceRead;
 use crate::time::Timestamp;
 use crate::tmux::{ObservedViewer, OptionReading};
@@ -573,30 +573,6 @@ fn place(why: &crate::doors::StrictDirError) -> &'static str {
         crate::doors::StrictDirError::Absent { .. } => "is gone",
         crate::doors::StrictDirError::Unreadable { .. } => "is unreadable",
         crate::doors::StrictDirError::NotDirectory { .. } => "is not a directory",
-    }
-}
-
-/// The ONE live `tool` process under the pane: its outermost row there. None,
-/// two, or one ae cannot place is no episode.
-fn tool_pid(table: &[Proc], pane_pid: u32, tool: &str) -> Result<u32, String> {
-    let kind = crate::tool::ToolKind::from_known_binary_name(tool).ok_or("unknown tool")?;
-    let rows: Vec<(&Proc, Lineage)> = crate::procs::harness_rows(table, pane_pid)
-        .into_iter()
-        .filter(|(found, _, _)| *found == kind)
-        .map(|(_, proc, place)| (proc, place))
-        .collect();
-    if rows.iter().any(|(_, place)| *place != Lineage::Under) {
-        return Err(format!("a {tool} process ae cannot place"));
-    }
-    let outer: Vec<u32> = rows
-        .iter()
-        .filter(|(proc, _)| !rows.iter().any(|(parent, _)| parent.pid == proc.ppid))
-        .map(|(proc, _)| proc.pid)
-        .collect();
-    match outer.as_slice() {
-        [pid] => Ok(*pid),
-        [] => Err(format!("no live {tool} under the pane")),
-        _ => Err(format!("more than one {tool} under the pane")),
     }
 }
 

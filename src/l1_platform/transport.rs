@@ -3176,6 +3176,16 @@ pub fn observe_pane_size(server: &ServerId, pane: &str) -> Option<tmux::PaneSize
     tmux::interpret_pane_size(succeeded, &stdout)
 }
 
+/// Whether `pane` is in a tmux mode, or `None` when tmux did not answer.
+#[must_use]
+pub fn observe_pane_mode(server: &ServerId, pane: &str) -> Option<bool> {
+    if !addressable(server) {
+        return None;
+    }
+    let (succeeded, stdout) = run(PROGRAM, &tmux::pane_mode_args(server, pane));
+    tmux::interpret_pane_mode(succeeded, &stdout)
+}
+
 /// `pane`'s visible screen, or `None` when the capture failed.
 #[must_use]
 pub fn capture_screen(server: &ServerId, pane: &str, styling: tmux::Styling) -> Option<String> {
@@ -3260,6 +3270,17 @@ pub fn observe_clients(server: &ServerId) -> Option<Vec<tmux::ObservedClient>> {
     }
     let (succeeded, stdout) = run(PROGRAM, &tmux::list_clients_args(server));
     tmux::interpret_clients(succeeded, &stdout)
+}
+
+/// [`observe_clients`] that never leaves a client out of its answer
+/// ([`tmux::interpret_clients_whole`]).
+#[must_use]
+pub fn observe_clients_whole(server: &ServerId) -> Option<Vec<tmux::ObservedClient>> {
+    if !addressable(server) {
+        return None;
+    }
+    let (succeeded, stdout) = run(PROGRAM, &tmux::list_clients_args(server));
+    tmux::interpret_clients_whole(succeeded, &stdout)
 }
 
 /// A write whose only answer is its exit status.

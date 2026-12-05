@@ -33,6 +33,14 @@ use super::phase2::{TmuxOutput, capture_tmux, run_tmux};
 use super::support::{PANE_WAIT, SETUP_WAIT, first_pane, is_shell, observe, pane_command};
 
 mod d54_voice;
+mod resubmit_classes;
+#[allow(
+    clippy::expect_used,
+    clippy::format_collect,
+    clippy::similar_names,
+    reason = "the frozen resubmit acceptance spec keeps the bytes its author froze; a lint finding is not a reason to edit them"
+)]
+mod resubmit_spec;
 mod web_fleet_spec;
 #[allow(
     clippy::format_push_string,
@@ -79,6 +87,11 @@ my ($out, $enters, $cols, $kind, $marker_secs, $mode, $control) = @ARGV;
 $cols ||= 400;
 $marker_secs ||= 0;
 $mode ||= '';
+my $resubmit = $mode eq 'resubmit-frame';
+if ($resubmit) {
+    $0 = $kind;  # The host process table names this one measured tool.
+    $mode = 'frame';
+}
 system("stty raw -echo 2>/dev/null");
 # RAW, deliberately: the staged bytes come off STDIN already UTF-8, so an
 # encoding layer would re-encode each byte and the box would show mojibake —
@@ -196,6 +209,16 @@ if ($control) {
 }
 my $ch;
 while (1) {
+    if ($resubmit && open(my $draft, '<:raw', "$control.replace")) {
+        local $/;
+        $buf = <$draft> // '';
+        close $draft;
+        unlink("$control.replace") or die;
+        draw($buf);
+        open(my $done, '>', "$control.replaced") or die;
+        print $done "drawn\n";
+        close $done;
+    }
     if ($mode eq 'frame' && -e "$control.drain") {
         # Drain all bytes already queued by completed tmux sends before the
         # acknowledgement. Unbuffered syswrite makes the receipt observable.

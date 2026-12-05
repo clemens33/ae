@@ -402,6 +402,30 @@ pub(crate) fn tool_in(table: &[(Proc, String)], pane_pid: u32, bin: &str) -> Opt
     found.next().is_none().then_some(pid)
 }
 
+/// The ONE live `tool` process under the pane: its outermost row there. None,
+/// two, or one ae cannot place names no start.
+pub(crate) fn outer_tool(procs: &[Proc], pane_pid: u32, tool: &str) -> Result<u32, String> {
+    let kind = ToolKind::from_known_binary_name(tool).ok_or("unknown tool")?;
+    let rows: Vec<(&Proc, Lineage)> = harness_rows(procs, pane_pid)
+        .into_iter()
+        .filter(|(found, _, _)| *found == kind)
+        .map(|(_, proc, place)| (proc, place))
+        .collect();
+    if rows.iter().any(|(_, place)| *place != Lineage::Under) {
+        return Err(format!("a {tool} process ae cannot place"));
+    }
+    let outer: Vec<u32> = rows
+        .iter()
+        .filter(|(proc, _)| !rows.iter().any(|(parent, _)| parent.pid == proc.ppid))
+        .map(|(proc, _)| proc.pid)
+        .collect();
+    match outer.as_slice() {
+        [pid] => Ok(*pid),
+        [] => Err(format!("no live {tool} under the pane")),
+        _ => Err(format!("more than one {tool} under the pane")),
+    }
+}
+
 /// Basename compare tolerant of a trailing `.exe` on either operand — the ONE
 /// name equality, shared by the descendant walk and by every caller that
 /// compares a foreground command with a recorded binary or its live family.
@@ -830,6 +854,41 @@ mod tests {
             ppid: parent,
             comm: comm.to_owned(),
         }
+    }
+
+    #[test]
+    fn a_pane_names_one_outermost_live_tool_under_it_or_none() {
+        use super::outer_tool;
+        let pane = trow(10, 1, "zsh");
+        let tool = trow(11, 10, "claude");
+        // The claude that claude started is not the seat's.
+        let own = [pane.clone(), tool.clone(), trow(12, 11, "claude")];
+        assert_eq!(outer_tool(&own, 10, "claude"), Ok(11));
+        // The pane itself can be the tool.
+        assert_eq!(outer_tool(&[trow(10, 1, "claude")], 10, "claude"), Ok(10));
+        // Another tool's row that ae cannot place does not count.
+        let other = [pane.clone(), tool.clone(), trow(30, 29, "codex")];
+        assert_eq!(outer_tool(&other, 10, "claude"), Ok(11));
+        for (rows, why) in [
+            (
+                vec![pane.clone(), trow(20, 1, "claude")],
+                "no live claude under the pane",
+            ),
+            (
+                vec![pane.clone(), tool.clone(), trow(12, 10, "claude")],
+                "more than one claude under the pane",
+            ),
+            (
+                vec![pane, tool, trow(30, 29, "claude")],
+                "a claude process ae cannot place",
+            ),
+        ] {
+            assert_eq!(outer_tool(&rows, 10, "claude"), Err(why.to_owned()));
+        }
+        assert_eq!(
+            outer_tool(&own, 10, "no-such-tool"),
+            Err("unknown tool".to_owned())
+        );
     }
 
     #[test]

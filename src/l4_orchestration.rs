@@ -13,6 +13,7 @@ pub mod rename;
 pub mod request_verb;
 pub mod reseat;
 pub mod restore;
+pub mod resubmit;
 pub(crate) mod seat_relaunch;
 pub mod seatcompact;
 pub(crate) mod seatcompact_run;

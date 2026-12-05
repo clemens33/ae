@@ -2482,6 +2482,32 @@ pub fn interpret_pane_dead(succeeded: bool, stdout: &str) -> Option<bool> {
     }
 }
 
+/// Whether a pane is in a tmux mode (copy mode and its kin), where a key goes
+/// to tmux and never reaches the program. One field, so no separator.
+pub const PANE_MODE_FORMAT: &str = "#{pane_in_mode}";
+
+/// The full argument list for one pane's [`PANE_MODE_FORMAT`] reading.
+#[must_use]
+pub fn pane_mode_args(server: &ServerId, pane: &str) -> Vec<String> {
+    let mut args = server_args(server);
+    args.extend(["display-message", "-p", "-t", pane, PANE_MODE_FORMAT].map(ToOwned::to_owned));
+    args
+}
+
+/// What a completed [`pane_mode_args`] run means — `None` when the server did
+/// not answer or the field was not a readable `0`/`1`.
+#[must_use]
+pub fn interpret_pane_mode(succeeded: bool, stdout: &str) -> Option<bool> {
+    if !succeeded {
+        return None;
+    }
+    match stdout.lines().next()?.trim() {
+        "0" => Some(false),
+        "1" => Some(true),
+        _ => None,
+    }
+}
+
 /// Whether a capture keeps the pane's styling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Styling {
@@ -2637,6 +2663,17 @@ pub fn interpret_clients(succeeded: bool, stdout: &str) -> Option<Vec<ObservedCl
             })
             .collect(),
     )
+}
+
+/// [`interpret_clients`] of a listing read WHOLE: `None` as well when a line is
+/// no client row, or a client states no input time, so no client is left out of
+/// the answer.
+#[must_use]
+pub fn interpret_clients_whole(succeeded: bool, stdout: &str) -> Option<Vec<ObservedClient>> {
+    let clients = interpret_clients(succeeded, stdout)?;
+    let lines = stdout.lines().filter(|line| !line.is_empty()).count();
+    (clients.len() == lines && clients.iter().all(|client| client.activity.is_some()))
+        .then_some(clients)
 }
 
 /// The arguments creating a spawned agent's own WINDOW, printing its pane id.

@@ -29,6 +29,15 @@ fuzz_target!(|data: &[u8]| {
         assert!(ae::wait_on::Target::parse(on, "").is_some());
         let _ = std::hint::black_box(ae::wait_on::Target::parse(on, "mac"));
     }
+    // A paste receipt is what `resubmit` acts on: whatever the bytes, one rides
+    // only its own row, names a tool start, and a pointer only with its digest.
+    if let Ok(event) = ae::events::Event::parse_line(&text)
+        && let Some(paste) = &event.paste
+    {
+        assert_eq!(event.action, "paste-receipt");
+        assert!(paste.started().is_some());
+        assert_eq!(paste.pointer.is_some(), paste.pointer_sha256.is_some());
+    }
     if let Ok(value) = ae::json::parse(&text) {
         let _ = std::hint::black_box(ae::events::Event::from_json(&value));
         // `schema_version` is descriptive metadata: reading it is total, and

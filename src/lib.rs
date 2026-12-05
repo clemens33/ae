@@ -130,6 +130,7 @@ pub use l4_orchestration::rename;
 pub use l4_orchestration::request_verb;
 pub use l4_orchestration::reseat;
 pub use l4_orchestration::restore;
+pub use l4_orchestration::resubmit;
 pub(crate) use l4_orchestration::seat_relaunch;
 pub use l4_orchestration::seatcompact;
 pub(crate) use l4_orchestration::seatcompact_run;
@@ -4568,6 +4569,7 @@ fn outbound_of(request: &cli::Request) -> Option<Outbound> {
         cli::Request::Ask { tail, .. } => cross("ask", tail),
         cli::Request::Review { tail, .. } => cross("review", tail),
         cli::Request::Interrupt { tail, .. } => cross("interrupt", tail),
+        cli::Request::Resubmit { tail, .. } => cross("resubmit", tail),
         cli::Request::Launch { .. } => Some(Outbound::Verb("launch", SEAT_LAUNCH_ONLY)),
         cli::Request::Spawn { .. } => Some(Outbound::Verb(
             "spawn",
@@ -5332,6 +5334,48 @@ fn run_send(
     )?)
 }
 
+/// `resubmit`: the presser is the observed viewer, or the proved seat.
+fn run_resubmit(
+    dir: &std::path::Path,
+    tail: &[String],
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<u8> {
+    let own_session = own_session(dir);
+    let (viewer, seat) = match writing_caller(dir, "resubmit", err)? {
+        Ok(found) => found,
+        Err(code) => return Ok(code),
+    };
+    if let Some(seat) = seat {
+        let run = |dispatch: &mut tracked::Dispatch, out: &mut Vec<u8>, err: &mut Vec<u8>| {
+            resubmit::run(
+                dir,
+                tail,
+                tracked::ORCHESTRATOR_DISPLAY,
+                &seat.session,
+                &own_session,
+                time::Timestamp::now(),
+                Some(dispatch),
+                out,
+                err,
+            )
+        };
+        return run_seat_helper(&seat, "resubmit", run, out, err);
+    }
+    let code = resubmit::run(
+        dir,
+        tail,
+        &viewer.display,
+        &viewer.session,
+        &own_session,
+        time::Timestamp::now(),
+        None,
+        out,
+        err,
+    )?;
+    Ok(code)
+}
+
 /// `interrupt`: the sender is the observed viewer, or the proved seat.
 fn run_interrupt(
     dir: &std::path::Path,
@@ -5560,6 +5604,7 @@ pub fn run_with(
         cli::Request::Memo { dir, tail } => run_memo(dir, tail, out, err)?,
         cli::Request::Ask { dir, tail } => run_tracked(tracked::Kind::Ask, dir, tail, out, err)?,
         cli::Request::Interrupt { dir, tail } => run_interrupt(dir, tail, out, err)?,
+        cli::Request::Resubmit { dir, tail } => run_resubmit(dir, tail, out, err)?,
         cli::Request::Send { dir, tail } => run_send(dir, tail, out, err)?,
         cli::Request::Relay { dir, tail } => relay::run(
             dir,
@@ -5961,7 +6006,7 @@ mod tests {
     }
 
     /// What the seat's class rules decide: a helper `--cross-session` send,
-    /// ask, review or interrupt, a non-bound stop with the session it names,
+    /// ask, review, interrupt or resubmit, a non-bound stop with the session it names,
     /// each rename form with its names, and the verbs the seat does not run in
     /// this release.
     #[test]
@@ -5976,6 +6021,7 @@ mod tests {
             ("_ask", "ask"),
             ("_review", "review"),
             ("_interrupt", "interrupt"),
+            ("_resubmit", "resubmit"),
         ] {
             let argv = [verb, "/d", "--cross-session", "t:lead", "x"];
             assert_eq!(of(&argv), Some(Outbound::Cross(word)), "{verb}");

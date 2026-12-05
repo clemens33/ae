@@ -1164,6 +1164,18 @@ fn codex_wrapped_text<'a>(rows: &mut impl Iterator<Item = &'a str>, mut text: &s
 /// The codex composer's placeholder, which it draws only while the box is empty.
 const CODEX_PLACEHOLDER: &str = "› Ask Codex to do anything";
 
+/// The one composer row [`classify`] reads as an empty box of `tool`'s harness:
+/// claude's bare prompt, codex's placeholder. `None` for a tool whose frame has
+/// no grammar here.
+#[must_use]
+pub(crate) fn empty_composer_row(tool: ToolKind) -> Option<&'static str> {
+    match tool.input_model() {
+        InputModel::BorderDelimited => Some("❯"),
+        InputModel::StyleDelimited => Some(CODEX_PLACEHOLDER),
+        InputModel::Unmodelled => None,
+    }
+}
+
 /// The `└ Tip:` row codex 0.159 draws between the Working row and the composer.
 const CODEX_TIP_ROW: &str = "└ Tip:";
 
@@ -2146,6 +2158,20 @@ mod tests {
         ToolKind::OpenCode,
         ToolKind::Unknown,
     ];
+
+    /// A tool without a composer grammar names no empty row.
+    #[test]
+    fn the_empty_composer_row_follows_the_tools_composer_model() {
+        for tool in TOOLS {
+            let want = match tool {
+                // The two tools that draw claude's bordered box.
+                ToolKind::Claude | ToolKind::Muse => Some("❯"),
+                ToolKind::Codex => Some("› Ask Codex to do anything"),
+                _ => None,
+            };
+            assert_eq!(super::empty_composer_row(tool), want, "{tool:?}");
+        }
+    }
 
     /// The measured fresh start of Claude Code 2.1.332 is idle for the
     /// dictation start alone. [`classify`] keeps no verdict for it.

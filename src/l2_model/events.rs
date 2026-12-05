@@ -132,6 +132,151 @@ pub struct Event {
     /// four hours after `ts`, or one on any other record reads as `None` and
     /// never costs the record.
     pub quiet_until: Option<Timestamp>,
+    /// What a [`crate::tracked::RECEIPT_ACTION`] row recorded about one paste
+    /// ae did not see submitted ([`PasteReceipt`]). LENIENT like `wait_on`, so
+    /// outside [`KNOWN_KEYS`]: a missing, repeated, non-string or ungrammatical
+    /// member, or any member on another record, reads as `None` and never costs
+    /// the record.
+    pub paste: Option<PasteReceipt>,
+}
+
+/// The facts of one paste whose submit ae did not see, as its own row records
+/// them: where it went, which tool start took it, and the exact bytes pasted.
+/// Read whole or not at all. It is a fact about the past: whether the pane
+/// still holds those bytes is the reader's question to ask of the live pane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasteReceipt {
+    /// The pane pasted into, `%<n>`.
+    pub pane: String,
+    /// That pane's `#{socket_path}` at the paste.
+    pub server: String,
+    /// That pane's `@ae_session_uuid` at the paste.
+    pub session_uuid: String,
+    /// `<slot>:<launch_id>:<tool pid>`, the seat's `launched.<slot>` row.
+    pub start: String,
+    /// The letters and digits of `ps -o lstart=` for that pid.
+    pub identity: String,
+    /// The file name of the stored body.
+    pub body: String,
+    /// The SHA-256 of the framed body ae held when it pasted.
+    pub sha256: String,
+    /// The delivery's own action.
+    pub action: String,
+    /// The exact pointer pasted in the body's place, for an oversize body.
+    pub pointer: Option<String>,
+    /// The SHA-256 of that pointer as ae held it when it pasted.
+    pub pointer_sha256: Option<String>,
+    /// The mark ae made for this paste into the pane, replaced by its next one.
+    pub mark: String,
+}
+
+/// The longest value any receipt member but the server path may hold.
+const RECEIPT_MEMBER_MAX: usize = 1024;
+
+impl PasteReceipt {
+    /// The slot, launch id and pid [`Self::start`] names.
+    #[must_use]
+    pub fn started(&self) -> Option<(&str, &str, u32)> {
+        let mut parts = self.start.split(':');
+        let (slot, launch, pid) = (parts.next()?, parts.next()?, parts.next()?);
+        let digits = !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit());
+        (parts.next().is_none() && !slot.is_empty() && !launch.is_empty() && digits)
+            .then(|| pid.parse().ok().map(|pid| (slot, launch, pid)))
+            .flatten()
+    }
+
+    /// Whether every member has the shape its writer gives it.
+    #[must_use]
+    pub(crate) fn well_formed(&self) -> bool {
+        let named = |text: &str| {
+            !text.is_empty()
+                && text.len() <= RECEIPT_MEMBER_MAX
+                && text
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        };
+        let pane = self.pane.strip_prefix('%').is_some_and(|number| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        });
+        let digest = |text: &str| {
+            text.len() == 64
+                && text
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        };
+        pane && !self.server.is_empty()
+            && crate::archive::is_canonical_uuid(&self.session_uuid)
+            && self.started().is_some()
+            && (1..=crate::procs::START_IDENTITY_MAX).contains(&self.identity.len())
+            && self
+                .identity
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric())
+            && named(&self.body)
+            && std::path::Path::new(&self.body)
+                .extension()
+                .is_some_and(|ext| ext == "txt")
+            && digest(&self.sha256)
+            && named(&self.action)
+            && named(&self.mark)
+            && self.pointer.is_some() == self.pointer_sha256.is_some()
+            && self.pointer_sha256.as_deref().is_none_or(digest)
+            && self
+                .pointer
+                .as_deref()
+                .is_none_or(|text| !text.is_empty() && text.len() <= RECEIPT_MEMBER_MAX)
+    }
+
+    /// The members a receipt row carries, in the order they are written.
+    #[must_use]
+    pub(crate) fn members(&self) -> Vec<(&'static str, &str)> {
+        let mut members = vec![
+            ("paste_pane", self.pane.as_str()),
+            ("paste_server", self.server.as_str()),
+            ("paste_session_uuid", self.session_uuid.as_str()),
+            ("paste_start", self.start.as_str()),
+            ("paste_identity", self.identity.as_str()),
+            ("paste_body", self.body.as_str()),
+            ("paste_sha256", self.sha256.as_str()),
+            ("paste_action", self.action.as_str()),
+            ("paste_mark", self.mark.as_str()),
+        ];
+        if let Some(pointer) = &self.pointer {
+            members.push(("paste_pointer", pointer.as_str()));
+        }
+        if let Some(digest) = &self.pointer_sha256 {
+            members.push(("paste_pointer_sha256", digest.as_str()));
+        }
+        members
+    }
+}
+
+/// The receipt a record's members spell, when every required one is there
+/// exactly once as a string and all of them are well formed.
+fn paste_of(fields: &[(String, Value)]) -> Option<PasteReceipt> {
+    let sole = |key: &str| {
+        let mut named = fields.iter().filter(|(name, _)| name == key);
+        match (named.next(), named.next()) {
+            (None, _) => Some(None),
+            (Some((_, Value::Str(text))), None) => Some(Some(text.clone())),
+            _ => None,
+        }
+    };
+    let required = |key: &str| sole(key)?;
+    let receipt = PasteReceipt {
+        pane: required("paste_pane")?,
+        server: required("paste_server")?,
+        session_uuid: required("paste_session_uuid")?,
+        start: required("paste_start")?,
+        identity: required("paste_identity")?,
+        body: required("paste_body")?,
+        sha256: required("paste_sha256")?,
+        action: required("paste_action")?,
+        pointer: sole("paste_pointer")?,
+        pointer_sha256: sole("paste_pointer_sha256")?,
+        mark: required("paste_mark")?,
+    };
+    receipt.well_formed().then_some(receipt)
 }
 
 /// One half of a routing key, exactly as the record carries it.
@@ -598,6 +743,7 @@ impl Event {
             overview: None,
             login_source: None,
             quiet_until: None,
+            paste: None,
         };
         if event.action == "state" && event.reference.as_deref() == Some("waiting-agent") {
             event.wait_on = wait_on_of(fields);
@@ -610,6 +756,9 @@ impl Event {
         event.overview = overview_of(fields);
         if event.action == crate::watchdog::login::SUSPECTED_ACTION {
             event.login_source = login_source_of(fields);
+        }
+        if event.action == crate::tracked::RECEIPT_ACTION {
+            event.paste = paste_of(fields);
         }
         Ok(event)
     }
@@ -796,10 +945,16 @@ pub(crate) fn unreachable_word(event: &Event) -> bool {
 }
 
 /// Whether `event` is a pasted turn whose submit was confirmed: the delivery
-/// that ends an unreachable failure. An `interrupt` is one only with its
-/// message body; a bare one sent keys alone.
+/// that ends an unreachable failure.
 pub(crate) fn landed(event: &Event) -> bool {
-    let pasted = match event.action.as_str() {
+    pasted_turn(event) && !crate::tracked::summary_is_unconfirmed(event.summary.as_deref())
+}
+
+/// Whether `event` is the record of a turn pasted into its target, whatever it
+/// says of the submit. An `interrupt` is one only with its message body; a bare
+/// one sent keys alone.
+pub(crate) fn pasted_turn(event: &Event) -> bool {
+    match event.action.as_str() {
         "send" | "ask" | "review" | "reply" | "relay" | "nudge" | "done-challenge"
         | "wait-challenge" | "target-moved" | "limit-wake" => true,
         "interrupt" => event
@@ -807,8 +962,7 @@ pub(crate) fn landed(event: &Event) -> bool {
             .as_deref()
             .is_some_and(|file| !file.is_empty()),
         _ => false,
-    };
-    pasted && !crate::tracked::summary_is_unconfirmed(event.summary.as_deref())
+    }
 }
 
 /// The reason an incumbent alert `summary` names.

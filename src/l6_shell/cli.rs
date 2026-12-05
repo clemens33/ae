@@ -113,6 +113,10 @@ pub const RELAY: &str = "_relay";
 /// `_interrupt <meta-dir> [--cross-session] <target> [message…]`.
 pub const INTERRUPT: &str = "_interrupt";
 
+/// The `resubmit` helper's surface —
+/// `_resubmit <meta-dir> [--cross-session] <target>`.
+pub const RESUBMIT: &str = "_resubmit";
+
 /// The watchdog daemon's surface — `_watchdog-run <meta-dir> [knob flags]`.
 pub const WATCHDOG_RUN: &str = "_watchdog-run";
 
@@ -477,6 +481,14 @@ pub enum Request {
     /// `_interrupt <meta-dir> <target> [message…]` — validated by
     /// [`crate::interrupt::parse`].
     Interrupt {
+        /// The session meta directory.
+        dir: std::path::PathBuf,
+        /// Everything after it, as typed.
+        tail: Vec<String>,
+    },
+    /// `_resubmit <meta-dir> [--cross-session] <target>` — validated by
+    /// [`crate::resubmit::parse`].
+    Resubmit {
         /// The session meta directory.
         dir: std::path::PathBuf,
         /// Everything after it, as typed.
@@ -1019,6 +1031,9 @@ impl Request {
             RELAY => Self::parse_dir_tail(RELAY, tail, |dir, tail| Self::Relay { dir, tail }),
             INTERRUPT => {
                 Self::parse_dir_tail(INTERRUPT, tail, |dir, tail| Self::Interrupt { dir, tail })
+            }
+            RESUBMIT => {
+                Self::parse_dir_tail(RESUBMIT, tail, |dir, tail| Self::Resubmit { dir, tail })
             }
             MEMO => Self::parse_dir_tail(MEMO, tail, |dir, tail| Self::Memo { dir, tail }),
             EVENTS_TAIL => Self::parse_dir(EVENTS_TAIL, tail, |dir| Self::EventsTail { dir }),
@@ -1600,6 +1615,7 @@ impl Request {
             | Self::Send { .. }
             | Self::Relay { .. }
             | Self::Interrupt { .. }
+            | Self::Resubmit { .. }
             | Self::EventsTail { .. }
             | Self::ArchivePreview { .. }
             | Self::ArchivePublish { .. }
@@ -1665,6 +1681,7 @@ impl Request {
             | Self::Send { dir, .. }
             | Self::Relay { dir, .. }
             | Self::Interrupt { dir, .. }
+            | Self::Resubmit { dir, .. }
             | Self::EventsTail { dir, .. }
             | Self::ArchivePreview { dir, .. }
             | Self::ArchivePublish { dir, .. }

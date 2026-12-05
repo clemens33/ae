@@ -3191,7 +3191,7 @@ pub struct Dispatch {
     /// The row pair's `ref`.
     pub(crate) reference: String,
     /// The verb: `stop`, `rename`, `start`, `create`, `resume`, `send`, `ask`,
-    /// `review` or `interrupt`.
+    /// `review`, `interrupt` or `resubmit`.
     pub(crate) verb: &'static str,
     /// The target as typed: a session, `session:agent`, or a rename's
     /// `old new`.
@@ -3698,10 +3698,18 @@ fn record_tracked_delivery_with_launches(
             // the diagnostic, naming which half held.
             return record_abandoned_delivery(dir, fields, held, err);
         }
-        Err(crate::deliver::Failure::Unconfirmed { notice: true, .. }) => {
+        Err(crate::deliver::Failure::Unconfirmed {
+            body_file,
+            notice: true,
+            ..
+        }) => {
             // A pointer ae pasted but could not prove on screen was never
             // submitted: durably NOT delivered, never a pending request.
-            return record_unproven_notice(dir, fields, err);
+            let named = EventFields {
+                body_file: &body_file,
+                ..*fields
+            };
+            return record_refusal(dir, &named, NOTICE_UNPROVEN, (launches, extra), err);
         }
         Err(_) => {
             // Every other refused delivery has already said what happened and
@@ -3754,6 +3762,41 @@ fn record_tracked_delivery_with_launches(
 /// though the record carries the attempt's own reference.
 pub const ABANDONED_ACTION: &str = "delivery-abandoned";
 
+/// The receipt of one paste ae did not see submitted, written to the SEAT's
+/// journal by the delivery itself under its send lock
+/// ([`crate::events::PasteReceipt`]). A diagnostic ([`is_paste_diagnostic`]).
+pub const RECEIPT_ACTION: &str = "paste-receipt";
+
+/// What one `resubmit` writes: the attempt that spends a receipt, then what the
+/// composer read after its Enter. A diagnostic ([`is_paste_diagnostic`]).
+pub const RESUBMIT_ACTION: &str = "resubmit";
+
+/// Whether `action` is one of the two rows about a paste ae did not see
+/// submitted. Neither opens, closes or withdraws a request, ends a quiet state
+/// or counts as news to a seat.
+#[must_use]
+pub fn is_paste_diagnostic(action: &str) -> bool {
+    action == RECEIPT_ACTION || action == RESUBMIT_ACTION
+}
+
+/// The one [`RECEIPT_ACTION`] row of `receipt`; `fields` carries who pasted
+/// into which seat and the stored body.
+#[must_use]
+pub(crate) fn paste_receipt_line(
+    fields: &EventFields<'_>,
+    receipt: &crate::events::PasteReceipt,
+) -> String {
+    event_line_with(fields, "", &receipt.members())
+}
+
+/// One [`RESUBMIT_ACTION`] row: `outcome` of the one attempt on the receipt of
+/// the stored body `paste_body`.
+#[must_use]
+pub(crate) fn resubmit_line(fields: &EventFields<'_>, outcome: &str, paste_body: &str) -> String {
+    let members = [("outcome", outcome), ("paste_body", paste_body)];
+    event_line_with(fields, "", &members)
+}
+
 /// Record the diagnostic refusal for an abandoned delivery: caller ledger
 /// only (like the relay audit), the failed exit preserved, request state
 /// untouched. The ONE writer both record paths share.
@@ -3763,7 +3806,7 @@ pub(crate) fn record_abandoned_delivery(
     held: crate::deliver::DeferHeld,
     err: &mut impl Write,
 ) -> io::Result<u8> {
-    record_refusal(dir, fields, &held.describe(), err)
+    record_refusal(dir, fields, &held.describe(), (None, &[]), err)
 }
 
 /// The clause of a notice whose pointer was pasted but never proven on screen.
@@ -3772,13 +3815,84 @@ const NOTICE_UNPROVEN: &str =
     "notice not proven on screen, nothing submitted (pointer may remain staged in the pane)";
 
 /// Record the diagnostic refusal for a notice that was not proven: the same
-/// writer, the same action, so a read-back sees NOT delivered.
+/// writer, the same action, so a read-back sees NOT delivered. `fields` names
+/// the stored body, as the paste's receipt does.
 pub(crate) fn record_unproven_notice(
     dir: &Path,
     fields: &EventFields<'_>,
     err: &mut impl Write,
 ) -> io::Result<u8> {
-    record_refusal(dir, fields, NOTICE_UNPROVEN, err)
+    record_refusal(dir, fields, NOTICE_UNPROVEN, (None, &[]), err)
+}
+
+/// The members a delivery's row carries beside [`EventFields`]: both launch
+/// ids, and the extra members of an opening.
+type DeliveryMembers<'a> = (Option<(&'a str, &'a str)>, &'a [(&'static str, &'a str)]);
+
+/// Whether `event` is the delivery's own record of one unsubmitted paste of the
+/// stored body `body_file` under `action`: that action's unconfirmed row, or,
+/// where the paste was a `notice`, the refusal of a notice not proven on screen.
+#[must_use]
+pub(crate) fn records_paste(
+    event: &crate::events::Event,
+    body_file: &str,
+    action: &str,
+    notice: bool,
+) -> bool {
+    let summary = event.summary.as_deref();
+    event.body_file.as_deref() == Some(body_file)
+        && ((event.action == action && summary_is_unconfirmed(summary))
+            || (notice
+                && event.action == ABANDONED_ACTION
+                && summary.is_some_and(|text| text.starts_with(&refusal_prefix(NOTICE_UNPROVEN)))))
+}
+
+/// The `action` row an unproven notice's record `row` becomes once its pointer
+/// is submitted at `ts`: every member kept, the refusal taken off the summary,
+/// `cross_session` added when asked. `None` where `row` is not that record.
+#[must_use]
+pub(crate) fn submitted_notice_line(
+    row: &str,
+    action: &str,
+    ts: Timestamp,
+    cross_session: bool,
+) -> Option<String> {
+    let Ok(Value::Obj(mut members)) = crate::json::parse(row) else {
+        return None;
+    };
+    let text = |members: &[(String, Value)], key: &str| {
+        members
+            .iter()
+            .find(|(name, _)| name == key)
+            .and_then(|(_, value)| value.as_str())
+            .map(ToOwned::to_owned)
+    };
+    if text(&members, "action").as_deref() != Some(ABANDONED_ACTION) {
+        return None;
+    }
+    let summary = text(&members, "summary")?
+        .strip_prefix(&refusal_prefix(NOTICE_UNPROVEN))?
+        .to_owned();
+    for (key, value) in &mut members {
+        match key.as_str() {
+            "ts" => *value = Value::Str(ts.to_string()),
+            "action" => *value = Value::str(action),
+            "summary" => *value = Value::Str(summary.clone()),
+            _ => {}
+        }
+    }
+    members.retain(|(key, value)| key != "summary" || value.as_str() != Some(""));
+    if cross_session && !members.iter().any(|(key, _)| key == "cross_session") {
+        members.push(("cross_session".to_owned(), Value::Bool(true)));
+    }
+    let mut line = Value::Obj(members).render();
+    line.push('\n');
+    Some(line)
+}
+
+/// What a refused delivery's row opens its summary with.
+fn refusal_prefix(clause: &str) -> String {
+    format!("refused: {clause}; ")
 }
 
 /// The one body of both refusals: `refused: <clause>; <summary>`, the summary
@@ -3787,14 +3901,21 @@ fn record_refusal(
     dir: &Path,
     fields: &EventFields<'_>,
     clause: &str,
+    (launches, extra): DeliveryMembers<'_>,
     err: &mut impl Write,
 ) -> io::Result<u8> {
-    let summary = format!("refused: {clause}; {}", fields.summary);
-    let line = event_line(&EventFields {
-        action: ABANDONED_ACTION,
-        summary: &summary,
-        ..*fields
-    });
+    let summary = format!("{}{}", refusal_prefix(clause), fields.summary);
+    let line = render_event_line(
+        &EventFields {
+            action: ABANDONED_ACTION,
+            summary: &summary,
+            ..*fields
+        },
+        false,
+        None,
+        launches,
+        extra,
+    );
     if let Err(why) = store::open(dir).append_event(&line) {
         writeln!(
             err,
