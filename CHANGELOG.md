@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.34] - 2026-12-05
+Release proof: hp merge gate on base e83b56c0b9c57808b6105e4faed2ef6c95dea2db, whole receipt age 11366s, not selected: 0 of all
+- Add resubmit: press Enter once on a paste ae proved and never saw submitted
+
 ## [v2026.12.33] - 2026-12-05
-Release proof: hp whole receipt of 7ed66d5915f6b3eedf088c448c32cfe905828cfd
 - Print one receipt line when a plain send exits 0
 
 ## [v2026.12.32] - 2026-12-05
