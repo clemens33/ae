@@ -82,7 +82,7 @@ When another agent hands you an exact `reply` or `send` command, run it
 
 | Helper | Purpose |
 |---|---|
-| `send <agent> <message>` | Deliver a message to another agent's pane (serialized with flock). Refuses a dead pane, waits out a busy or human-occupied input, pastes, and verifies the submit — see [How `send` delivers](#how-send-delivers). |
+| `send <agent> <message>` | Deliver a message to another agent's pane (serialized with flock). Refuses a dead pane, waits out a busy or human-occupied input, pastes, and verifies the submit — see [How `send` delivers](#how-send-delivers). When it exits 0, stdout is one receipt line, `send to <agent> (pane %N): outcome: sent` or `outcome: uncertain`. |
 | `relay <session[:agent]> --task <text> (--owner-input <ask-id> \| --quote <words> [--said <time>] \| --interim-ruling) [--context <text>]` | Orchestrator-only tracked relay into another session's chat. Exactly one owner mode and a required `--task`; the old plain argv form is refused. ae renders every section under `⟦ae:msg from ae/orchestrator⟧` with `REQUEST <id> from ae/orchestrator:`, copies a bound owner's stored words by ask id, and records `relay_mode` beside `relay_origin`. Refuses non-orchestrator callers, a seat file whose prompt lacks the bound owner words (the refusal ends in the repair `ae upgrade` prints), a target below the context stamp (`CONTEXT_VERSION=1`; the refusal names the remedy for the target's tool: stop and resume, a fresh conversation, or none for a tool with no context channel), self/world targets, seats outside the lead pair, a held chat lease or admission, a full relay cap (4) and a framed ask over 8192 bytes. `relay --status <request-id>` reads one back. |
 | `ask <agent> <question>` | Tracked request — embeds your identity and an exact reply command with a request id. Once the request is recorded as pending, an unconfirmed submit included, stdout is that id alone on one line (`id=$(ae @<session> ask <agent> <question>)`, or the full helper path); stderr is unchanged and a refusal prints nothing on stdout. |
 | `review <agent> <request>` | Like `ask`, but with the critical-review prompt template (findings-first, BLOCKER/IMPORTANT/NIT); prints its request id the same way. |
@@ -183,6 +183,14 @@ Only one path touches tmux. Only one path mints request ids. Only one path valid
 3. **Submit verification.** After pasting, `send` confirms the text left the input box, nudging Enter up to twice more. If it still can't confirm, it fails loudly:
    `ae: send to <target> UNCONFIRMED — submit not verified. Re-send.`
 4. **No durable outbox.** ae is not a queue — a loud failure is the signal for the sender to re-send. `ask` / `review` / `reply` / `interrupt` / `relay` all deliver through this same path and inherit every guard.
+
+When `send` exits 0 it prints one line to stdout:
+
+- `send to <agent> (pane %N): outcome: sent`: ae proved the submit.
+- `send to <agent> (pane %N): outcome: uncertain`: ae pressed Enter but could not prove the submit, for example for a tool without a modelled input box. If stderr says `recorded as unconfirmed`, follow its advice and do not resend blindly.
+- `send to <sink>: outcome: recorded`: an event-only target such as `telegram:<id>`; nothing was pasted.
+
+A refusal prints no receipt: it exits non-zero and says why on stderr.
 
 Other tools (gemini, muse, opencode, plain shells) receive without the modelled busy / human-input protection — only claude and codex expose a reliable input-state read.
 

@@ -27,6 +27,10 @@
 //! — flattened and capped at 200, or, under `_AE_EVENT_ACTION=chat`, lines and
 //! tabs kept under the 3500 cap.
 //!
+//! A plain send (the `send` action) that exits 0 prints one receipt line on
+//! stdout ([`receipt_line`]). A caller that names another action in
+//! `_AE_EVENT_ACTION` reads stdout as a protocol and gets no receipt.
+//!
 //! An external sink (`telegram:*`, `discord:*`, `ae:compact:*`) is event-only.
 //! Any other target is resolved and delivered by [`crate::deliver`] —
 //! dead-pane guard, provenance envelope (which takes the same
@@ -57,6 +61,24 @@ pub const USAGE: &str = "Usage: send [--cross-session] <agent-name|pane-id|@sess
 
 /// The default action.
 pub const ACTION: &str = "send";
+
+/// The receipt of a plain send that exits 0: the recipient, its pane when one
+/// was pasted into, and the outcome in the words `relay` prints. A closed
+/// stdout is ignored: the delivery is already recorded, and a failing exit
+/// would invite a second paste.
+fn receipt_line(
+    out: &mut impl Write,
+    action: &str,
+    target: &str,
+    pane: Option<&str>,
+    outcome: &str,
+) {
+    if action != ACTION {
+        return;
+    }
+    let pane = pane.map_or_else(String::new, |pane| format!(" (pane {pane})"));
+    let _ = writeln!(out, "send to {target}{pane}: outcome: {outcome}");
+}
 
 /// Machine-readable stdout written only for a watchdog quota notice — the
 /// advisory or the checkpoint ask — that was proven refused before submission.
@@ -459,6 +481,7 @@ pub(crate) fn run_with_seat(
             writeln!(err, "ae: {action} to {} not recorded: {why}", parsed.target)?;
             return Ok(EXIT_FAILED);
         }
+        receipt_line(out, &action, &parsed.target, None, "recorded");
         return Ok(0);
     }
     let (resolved, server) = match tracked::resolve_on(&parsed.target, own_session, dir) {
@@ -528,7 +551,12 @@ pub(crate) fn run_with_seat(
         caller: caller_session,
         target: &resolved.session,
     });
-    record_send_delivery(dir, &event, delivery, env, cross, err)
+    let outcome = tracked::Receipt::of(&delivery, false).word();
+    let code = record_send_delivery(dir, &event, delivery, env, cross, err)?;
+    if code == 0 {
+        receipt_line(out, &action, &target_name, Some(&resolved.pane), outcome);
+    }
+    Ok(code)
 }
 
 fn retryable_delivery(delivery: &Result<deliver::Delivered, deliver::Failure>) -> bool {

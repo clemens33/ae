@@ -534,6 +534,17 @@ impl Rig {
         tail: &[&str],
         envs: &[(&str, &str)],
     ) -> (Option<i32>, String) {
+        let (code, _, stderr) = self.run_said(sub, tail, envs);
+        (code, stderr)
+    }
+
+    /// [`Rig::run`] with stdout: the exit code, stdout and stderr.
+    fn run_said(
+        &self,
+        sub: &str,
+        tail: &[&str],
+        envs: &[(&str, &str)],
+    ) -> (Option<i32>, String, String) {
         let mut command = ae();
         command
             .env("TMUX", format!("{},0,0", self.sock.display()))
@@ -550,6 +561,7 @@ impl Rig {
             .unwrap_or_else(|why| panic!("the ae binary should run: {why}"));
         (
             out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
             String::from_utf8_lossy(&out.stderr).into_owned(),
         )
     }
@@ -1123,8 +1135,13 @@ fn a_non_orchestrator_relay_is_refused_audited_at_the_caller_and_invisible_to_th
 fn a_multi_line_body_reaches_a_modelled_tui_byte_for_byte() {
     let rig = Rig::new("exact", "claude", 0);
     let body = "first line\nsecond\tline with  spaces\nthird ⟦unicode⟧ line";
-    let (code, stderr) = rig.run(ae::cli::SEND, &["tui", body], &[]);
+    let (code, stdout, stderr) = rig.run_said(ae::cli::SEND, &["tui", body], &[]);
     assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stderr}");
+    assert_eq!(
+        stdout,
+        format!("send to tui (pane {}): outcome: sent\n", rig.pane),
+        "a proved submit says sent"
+    );
     let expected = format!("⟦ae:msg from tui⟧\n{body}");
     assert_eq!(
         rig.submitted(),
@@ -1154,9 +1171,13 @@ fn a_multi_line_body_reaches_a_modelled_tui_byte_for_byte() {
 #[test]
 fn an_unmodelled_unsent_message_is_reported_as_unverifiable_not_delivered() {
     let rig = Rig::with_mode("unmodelled-unsent", "gemini", 0, "swallow");
-    let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "did not submit"], &[]);
+    let (code, stdout, stderr) = rig.run_said(ae::cli::SEND, &["tui", "did not submit"], &[]);
 
     assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    assert_eq!(
+        stdout,
+        format!("send to tui (pane {}): outcome: uncertain\n", rig.pane)
+    );
     assert!(rig.submitted().is_empty(), "the fake TUI swallowed Enter");
     assert_eq!(rig.enter_count(), 1, "unknown never receives retry Enters");
     assert!(
@@ -1164,6 +1185,21 @@ fn an_unmodelled_unsent_message_is_reported_as_unverifiable_not_delivered() {
             .contains("\"unverifiable\":\"unmodelled-input\""),
         "the success caveat is durable: {}",
         rig.events()
+    );
+}
+
+/// A box that keeps the paste leaves the submit unconfirmed: the send records
+/// it, exits 0 and its one stdout line says so.
+#[test]
+fn a_send_whose_submit_stays_unconfirmed_says_uncertain_on_stdout() {
+    let rig = Rig::with_mode("staged-receipt", "claude", 0, "swallow");
+    let (code, stdout, stderr) = rig.run_said(ae::cli::SEND, &["tui", "stays in the box"], &[]);
+
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stderr.contains("recorded as unconfirmed"), "{stderr}");
+    assert_eq!(
+        stdout,
+        format!("send to tui (pane {}): outcome: uncertain\n", rig.pane)
     );
 }
 

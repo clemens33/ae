@@ -2818,14 +2818,9 @@ fn display_target(typed: &str, resolved: &Resolved) -> String {
 }
 
 /// The fallback for a caller with no identity: a plain send, which writes its
-/// own event.
-fn unidentified(
-    dir: &Path,
-    action: &str,
-    parsed: &Parsed,
-    out: &mut impl Write,
-    err: &mut impl Write,
-) -> io::Result<u8> {
+/// own event. The send's receipt is not forwarded: a tracked verb's stdout is
+/// its request id, and this fallback opens no request.
+fn unidentified(dir: &Path, action: &str, parsed: &Parsed, err: &mut impl Write) -> io::Result<u8> {
     if let Ok((target, server)) = resolve_on(&parsed.target, &crate::own_session(dir), dir)
         && let Err(why) = admit_agent_address(dir, &server, &target, AddressMode::Initiate)
     {
@@ -2841,7 +2836,6 @@ fn unidentified(
         parsed.cross_session,
         &[],
     );
-    out.write_all(delivery.stdout.as_bytes())?;
     delivery_code(&delivery, &helper, action, err)
 }
 
@@ -3516,7 +3510,7 @@ pub(crate) fn run_carried(
         return Ok(code);
     }
     let Some(sender) = sender else {
-        return unidentified(dir, action, &parsed, out, err);
+        return unidentified(dir, action, &parsed, err);
     };
     let req_id = request_id(kind.id_prefix(), now, entropy);
     if is_external(&parsed.target) {

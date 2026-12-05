@@ -2790,13 +2790,14 @@ impl Tracked {
             .is_ok(),
             "a meta file"
         );
-        // The public `send` helper, stubbed.
+        // The public `send` helper, stubbed. It prints a receipt as the real one
+        // does: a tracked verb that falls back must not pass it on.
         let stub = r#"#!/bin/bash
 here="$(cd "$(dirname "$0")" && pwd)"
 printf '%s\n' "$1" >"$here/send.target"
 printf '%s' "$2" >"$here/send.message"
 env | grep -E '^(_AE_EVENT_ACTION|_AE_EVENT_REF|AE_SENDER_OVERRIDE)=' | LC_ALL=C sort >"$here/send.env"
-exit 0
+exec printf 'send to %s (pane %%9): outcome: sent\n' "$1"
 "#;
         assert!(
             std::fs::write(fixture.dir.join("send"), stub).is_ok(),
@@ -3086,6 +3087,12 @@ fn boundary_fixture(
     let (remote_dir, remote_pane) = fx.live_session(&remote_session, "outside");
     let remote_received = fx.scratch_dir.join(format!("received.{remote_session}"));
     (fx, remote_session, remote_dir, remote_pane, remote_received)
+}
+
+/// The one stdout line a plain `send` prints for these fake panes: their input
+/// box is unmodelled, so ae cannot prove the submit.
+fn receipt(name: &str, pane: &str) -> String {
+    format!("send to {name} (pane {pane}): outcome: uncertain\n")
 }
 
 /// The framed text a pane received, with the trailing newline the Enter added
@@ -3919,7 +3926,10 @@ fn send_pastes_through_the_entry_and_records_the_one_frozen_event() {
         &["worker", "hello", "there"],
         &[],
     );
-    assert_eq!(sent, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        sent,
+        (Some(0), receipt("worker", &fx.worker), String::new())
+    );
     assert_eq!(
         pasted(&fx, "worker"),
         "⟦ae:msg from lead⟧\nhello there",
@@ -3952,7 +3962,10 @@ fn send_pastes_through_the_entry_and_records_the_one_frozen_event() {
         &["worker", "[ae-1]", "noted"],
         &[],
     );
-    assert_eq!(noted, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        noted,
+        (Some(0), receipt("worker", &fx.worker), String::new())
+    );
     let last = fx.events().pop().unwrap_or_default();
     assert!(
         last.contains("\"action\":\"send\",\"target\":\"worker\",\"ref\":\"ae-1\",\"summary\":\"⟦ae:msg from lead⟧ [ae-1] noted\",\"body_file\":")
@@ -3968,14 +3981,20 @@ fn send_pastes_through_the_entry_and_records_the_one_frozen_event() {
         &[&fx.worker, "by", "id"],
         &[],
     );
-    assert_eq!(by_id, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        by_id,
+        (Some(0), receipt("worker", &fx.worker), String::new())
+    );
     assert_eq!(pasted(&fx, "worker"), "⟦ae:msg from lead⟧\nby id");
     let last = fx.events().pop().unwrap_or_default();
     assert!(last.contains("\"target\":\"worker\""), "{last}");
     // The cross-session spelling of this session resolves to the same pane.
     fx.forget();
     let spelled = fx.run(ae::cli::SEND, Some(&fx.main), &["@trsp:worker", "hi"], &[]);
-    assert_eq!(spelled, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        spelled,
+        (Some(0), receipt("worker", &fx.worker), String::new())
+    );
     assert_eq!(pasted(&fx, "worker"), "⟦ae:msg from lead⟧\nhi");
     let last = fx.events().pop().unwrap_or_default();
     assert!(last.contains("\"target\":\"worker\""), "{last}");
@@ -4042,7 +4061,10 @@ fn send_resolves_a_repeated_pane_id_only_on_the_callers_server() {
     let mut kill = ae::tmux::server_args(&caller_server);
     kill.push("kill-server".to_owned());
     let _ = run_tmux(&kill, &fx.scratch_dir);
-    assert_eq!(sent, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        sent,
+        (Some(0), receipt("worker", &fx.worker), String::new())
+    );
     assert_eq!(
         pasted(&fx, "worker"),
         "⟦ae:msg from @caller-a:caller-a⟧\nfrom server a"
@@ -4194,7 +4216,7 @@ fn a_cross_session_flag_after_the_recipient_is_refused_naming_its_position() {
 
 #[test]
 fn authorized_cross_session_deliveries_are_mirrored_to_both_ledgers() {
-    let (fx, remote_session, remote_dir, _remote_pane, remote_received) =
+    let (fx, remote_session, remote_dir, remote_pane, remote_received) =
         boundary_fixture("boundary_allowed");
     let target = format!("@{remote_session}:outside");
     let sent = fx.run(
@@ -4203,7 +4225,14 @@ fn authorized_cross_session_deliveries_are_mirrored_to_both_ledgers() {
         &["--cross-session", &target, "authorized send"],
         &[],
     );
-    assert_eq!(sent, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        sent,
+        (
+            Some(0),
+            receipt(&format!("@{remote_session}:outside"), &remote_pane),
+            String::new()
+        )
+    );
     assert_eq!(
         std::fs::read_to_string(&remote_received).unwrap_or_default(),
         "⟦ae:msg from lead⟧\nauthorized send\n"
@@ -4284,7 +4313,10 @@ fn same_session_send_is_unchanged() {
         &["worker", "still local"],
         &[],
     );
-    assert_eq!(same, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        same,
+        (Some(0), receipt("worker", &fx.worker), String::new())
+    );
     assert_eq!(pasted(&fx, "worker"), "⟦ae:msg from lead⟧\nstill local");
     assert!(
         !fx.events()
@@ -4429,7 +4461,10 @@ fn send_carries_the_frozen_event_fields_from_the_environment_and_the_override_to
         &["worker", "from", "the", "bridge"],
         &[("AE_SENDER_OVERRIDE", "telegram:42")],
     );
-    assert_eq!(bridged, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        bridged,
+        (Some(0), receipt("worker", &fx.worker), String::new())
+    );
     assert_eq!(
         pasted(&fx, "worker"),
         "⟦ae:msg from telegram:42⟧\nfrom the bridge"
@@ -4443,7 +4478,10 @@ fn send_carries_the_frozen_event_fields_from_the_environment_and_the_override_to
     // ENVELOPE says `unverified`.
     fx.forget();
     let nobody = fx.run(ae::cli::SEND, None, &["worker", "anon"], &[]);
-    assert_eq!(nobody, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        nobody,
+        (Some(0), receipt("worker", &fx.worker), String::new())
+    );
     assert_eq!(pasted(&fx, "worker"), "⟦ae:msg from unverified⟧\nanon");
     let last = fx.events().pop().unwrap_or_default();
     assert!(
@@ -4507,7 +4545,14 @@ fn send_refuses_exactly_records_nothing_on_a_failed_delivery_and_names_the_gap_a
     // An external sink: the event, nothing pasted, no body file.
     fx.forget();
     let sink = fx.run(ae::cli::SEND, Some(&fx.main), &["telegram:42", "hi"], &[]);
-    assert_eq!(sink, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        sink,
+        (
+            Some(0),
+            "send to telegram:42: outcome: recorded\n".to_owned(),
+            String::new()
+        )
+    );
     assert!(fx.received_now("worker").is_empty());
     let last = fx.events().pop().unwrap_or_default();
     assert!(
