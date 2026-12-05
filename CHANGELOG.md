@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.36] - 2026-12-05
+Release proof: hp merge gate on base 0290117da321f0929f7c0daad0e94f8bc18edadb, whole receipt age 6001s, not selected: 0 of all
+- Tell the owner when a phone message stays undelivered, and let their order restart the orchestrator
+
 ## [v2026.12.35] - 2026-12-05
-Release proof: hp whole receipt of 18269e33c6838de642e43359fb79c1bf86ee78d3
 - Read claude's scrolled composer so ae's own paste is not left unsent
 
 ## [v2026.12.34] - 2026-12-05
