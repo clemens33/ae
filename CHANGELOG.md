@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.32] - 2026-12-05
+Release proof: hp merge gate on base 77e1a171985b83732c8fdfff4d8d9ccb3fadea6e, whole receipt age 17781s, not selected: 0 of all
+- Answer claude's wrapped folder-trust dialog only for a proven live folder
+
 ## [v2026.12.31] - 2026-12-05
-Release proof: hp whole receipt of f619f34b3a3fcf010ab2154a417094c79e71ab09
 - Read codex 0.174.0 blank-row Idle only for a proven, opted-in current release
 
 ## [v2026.12.30] - 2026-12-05
