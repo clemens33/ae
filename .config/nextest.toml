@@ -19,6 +19,13 @@ test-threads = 4
 # Finish the run after failures so one red gate reports every failing test.
 fail-fast = false
 
+# nextest's own directory, relative to the workspace root whatever CARGO_TARGET_DIR
+# says. It is nextest's default, spelled here because the justfile reads the report
+# below it (`NEXTEST_JUNIT`). Every profile writes into its own directory there and
+# inherits the report name of `[profile.default.junit]`; no other profile sets one.
+[store]
+dir = "target/nextest"
+
 # The per-test seconds of every default-profile run, written to
 # target/nextest/default/junit.xml. A whole `just test` reads it for the gate ledger
 # (`LEDGER` in the justfile, docs/development.md): test-seconds, thread-seconds, the

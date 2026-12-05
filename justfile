@@ -4052,6 +4052,14 @@ SIZING := '''
     }
 '''
 
+# THE ONE JUNIT REPORT PATH, read by the gate ledger, the timings row and the stress verdict.
+# nextest writes it under its store, which `[store] dir` in `.config/nextest.toml` pins relative
+# to the WORKSPACE ROOT, in a directory named after the selected profile: NEXTEST_PROFILE moves
+# it (`rust-linux` selects `linux`), CARGO_TARGET_DIR moves cargo's build output and never this
+# file. It is shell text, relative to the checkout the lane runs in. `tests/it/gate.rs` refuses a
+# drift between this line and the nextest config.
+NEXTEST_JUNIT := "target/nextest/${NEXTEST_PROFILE:-default}/junit.xml"
+
 # THE GATE LEDGER (P1d): what a whole green gate cost, in test-seconds, so a slice
 # that adds ten minutes of waiting shows in the next report instead of surfacing a
 # month later. After nextest AND the doctests passed, a WHOLE run (no filter) of
@@ -5575,6 +5583,18 @@ _tmux-isolated lane *args: _build-host
             exit 1
         fi
     fi
+    # The selected nextest profile is one directory name in the report path
+    # (`NEXTEST_JUNIT`), and the two lanes that read it (stress and a whole test) remove
+    # the old report before nextest ever judges the name: a name that could leave the
+    # store refuses here, before any scratch or file.
+    if [[ "$lane" == stress ]] || { [[ "$lane" == test ]] && (($# == 0)); }; then
+        case "${NEXTEST_PROFILE:-}" in
+            . | .. | */*)
+                echo "Error: NEXTEST_PROFILE must be one directory name (no '/', not '.' or '..'), got: $NEXTEST_PROFILE" >&2
+                exit 2
+                ;;
+        esac
+    fi
     base="${AE_TEST_TMPDIR:-/tmp}"
     base_real="$(cd -P "$base" 2>/dev/null && pwd || printf '%s' "$base")"
     legacy="${TMPDIR:-/tmp}"
@@ -5993,7 +6013,7 @@ _tmux-isolated lane *args: _build-host
                 echo "note: filtered run, skipping doctests" >&2
             else
                 # The ledger reads the report THIS run writes: remove the last one first.
-                junit="${CARGO_TARGET_DIR:-target}/nextest/default/junit.xml"
+                junit="{{ NEXTEST_JUNIT }}"
                 rm -f "$junit" 2>/dev/null || { echo "note: gate ledger off: the old report $junit cannot be removed" >&2; junit=""; }
                 timings_junit="$junit"
                 detached nice -n 10 cargo nextest run --locked --all-features
@@ -6079,7 +6099,7 @@ _tmux-isolated lane *args: _build-host
                 echo "rust-stress: FAILED: $said (JUnit report: $junit)" >&2
                 return "$code"
             }
-            junit="${CARGO_TARGET_DIR:-target}/nextest/default/junit.xml"
+            junit="{{ NEXTEST_JUNIT }}"
             rm -f "$junit" 2>/dev/null || true
             if [[ -e "$junit" || -L "$junit" ]]; then
                 echo "rust-stress: refused: the old report $junit cannot be removed, and the verdict reads a fresh one" >&2

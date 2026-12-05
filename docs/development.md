@@ -698,7 +698,9 @@ the test count, the wall time, the TEST-SECONDS (the sum of the per-test times),
 the 30 slowest tests and the change against the previous entry. It then appends one tab-separated
 line to `.local/gate-ledger.tsv` in the MAIN checkout (found like the lane lock, so a linked worktree
 writes the one ledger). The numbers come from nextest's own JUnit report, which
-`[profile.default.junit]` in `.config/nextest.toml` writes to `target/nextest/default/junit.xml`; the
+`[profile.default.junit]` in `.config/nextest.toml` writes to `target/nextest/<profile>/junit.xml`
+in the checkout (`[store] dir`; the profile is `NEXTEST_PROFILE` or `default`, `CARGO_TARGET_DIR` does
+not move it, and the justfile names it once, in `NEXTEST_JUNIT`); the
 lane deletes the old file before the run, so a crashed nextest cannot be read as a new one. The ledger
 is a report and never a failure: a missing or unreadable report, no git checkout or an unwritable
 `.local` is one `note:` line and the lane keeps the gate's exit status. A filtered run writes nothing, and

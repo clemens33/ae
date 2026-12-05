@@ -2435,9 +2435,10 @@ fn stress_lane(
 /// pins, with a fake `uptime` saying `load` and the host's real `timeout` (or
 /// GNU `gtimeout`) linked as `timeout`. The fake `cargo` records, for a nextest
 /// run, one argument per line, then the threads it was handed, its own niceness
-/// and the lane's. A `report` is copied by the fake nextest to where the lane
-/// reads its `JUnit` report (a private `CARGO_TARGET_DIR`, so no test touches the
-/// checkout's own report); `None` leaves nothing there. `None` back, after
+/// and the lane's. A `report` is copied by the fake nextest to where real nextest
+/// writes it: `target/nextest` of the workspace root, here a private copy of the
+/// justfile in `base/checkout` (so no test touches the checkout's own report),
+/// while `CARGO_TARGET_DIR` points elsewhere; `None` leaves nothing there. `None` back, after
 /// proving the recipe refuses with status 2 and names `timeout`, where the host
 /// has neither tool.
 fn stress_lane_with(
@@ -2448,7 +2449,25 @@ fn stress_lane_with(
     args: &[&str],
     report: Option<&str>,
 ) -> Option<(ExitOutcome, String)> {
+    let external = base.join("cargo-target");
+    stress_lane_at(base, Some(&external), load, cargo, env, args, report)
+}
+
+/// [`stress_lane_with`] with `CARGO_TARGET_DIR` at `target_dir`, or unset.
+fn stress_lane_at(
+    base: &Path,
+    target_dir: Option<&Path>,
+    load: &str,
+    cargo: &str,
+    env: &[(&str, &str)],
+    args: &[&str],
+    report: Option<&str>,
+) -> Option<(ExitOutcome, String)> {
     use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let checkout = base.join("checkout");
+    std::fs::create_dir_all(&checkout)
+        .and_then(|()| std::fs::copy(root().join("justfile"), checkout.join("justfile")))
+        .unwrap_or_else(|why| panic!("the private checkout: {why}"));
     let report_file = base.join("report.xml");
     let _ = std::fs::remove_file(&report_file);
     if let Some(text) = report {
@@ -2456,11 +2475,13 @@ fn stress_lane_with(
     }
     let cargo = format!(
         "if [ \"$1\" = nextest ] && [ -f \"$AE_TEST_TMPDIR/report.xml\" ]; then \
-         mkdir -p \"$CARGO_TARGET_DIR/nextest/default\" && \
-         cp \"$AE_TEST_TMPDIR/report.xml\" \"$CARGO_TARGET_DIR/nextest/default/junit.xml\"; fi\n{cargo}"
+         out=target/nextest/${{NEXTEST_PROFILE:-default}} && mkdir -p $out && \
+         cp \"$AE_TEST_TMPDIR/report.xml\" $out/junit.xml; fi\n{cargo}"
     );
-    let mut lane =
-        lane_over(base, Some("6"), &cargo).env("CARGO_TARGET_DIR", base.join("cargo-target"));
+    let mut lane = lane_over(base, Some("6"), &cargo);
+    if let Some(dir) = target_dir {
+        lane = lane.env("CARGO_TARGET_DIR", dir);
+    }
     let bin = base.join("bin");
     let uptime = bin.join("uptime");
     std::fs::write(&uptime, format!("#!/bin/sh\necho '{load}'\n"))
@@ -2485,7 +2506,7 @@ fn stress_lane_with(
         lane = lane.env(key, value);
     }
     let _ = std::fs::remove_file(base.join("seen"));
-    let ran = raw::run(&lane, &root(), &base.join("out"), &base.join("err"))
+    let ran = raw::run(&lane, &checkout, &base.join("out"), &base.join("err"))
         .unwrap_or_else(|why| panic!("the stress lane runs: {why}"));
     let stderr = read(&base.join("err"));
     if !linked {
@@ -2855,6 +2876,39 @@ fn a_stress_run_fails_when_the_report_shows_a_failed_or_missing_iteration() {
     }
 }
 
+/// The verdict finds the report with `CARGO_TARGET_DIR` unset and with it outside
+/// the checkout (nextest writes under the workspace root either way), and under the
+/// directory of the profile `NEXTEST_PROFILE` selects.
+#[test]
+fn a_stress_run_reads_the_report_with_and_without_an_external_target_dir() {
+    let base = super::cli::OwnedScratch::root("gate", "stresstarget");
+    let quiet = " 15:25  up 1 day, 6 users, load averages: 0.50 0.50 0.50";
+    let args = ["test(=menu::x)", "2", "30"];
+    let exit0 = "case \"$1\" in nextest) ;; *) exit 0 ;; esac\n";
+    let passing = stress_junit(&[Suite::pass(0), Suite::pass(1)], true);
+    let external = base.join("cargo-target");
+    let linux = [("NEXTEST_PROFILE", "linux")];
+    // A profile key is any string: a dotted name is one directory and is read.
+    let dotted = [("NEXTEST_PROFILE", "ci.local")];
+    for (target, env) in [
+        (None, &[][..]),
+        (Some(external.as_path()), &[][..]),
+        (Some(external.as_path()), &linux[..]),
+        (None, &dotted[..]),
+    ] {
+        let _ = std::fs::remove_dir_all(base.join("checkout/target"));
+        let Some((outcome, stderr)) =
+            stress_lane_at(&base, target, quiet, exit0, env, &args, Some(&passing))
+        else {
+            return;
+        };
+        assert!(
+            matches!(outcome, ExitOutcome::Code(0)) && stderr.contains("2 of 2 iterations passed"),
+            "CARGO_TARGET_DIR {target:?}, {env:?}: {stderr}"
+        );
+    }
+}
+
 /// The verdict reads THIS run's report and nothing else: a report left by an
 /// earlier run, a symlink, an old report that cannot be removed and a nextest
 /// that leaves nothing all fail the lane; a non-zero status from nextest stands
@@ -2866,9 +2920,9 @@ fn a_stress_run_judges_only_a_fresh_report_and_keeps_nextests_own_status() {
     let args = ["test(=menu::x)", "2", "30"];
     let exit0 = "case \"$1\" in nextest) ;; *) exit 0 ;; esac\n";
     let passing = stress_junit(&[Suite::pass(0), Suite::pass(1)], true);
-    let old = base.join("cargo-target/nextest/default/junit.xml");
+    let old = base.join("checkout/target/nextest/default/junit.xml");
     let seed = |text: &str| {
-        let _ = std::fs::remove_dir_all(base.join("cargo-target"));
+        let _ = std::fs::remove_dir_all(base.join("checkout/target"));
         std::fs::create_dir_all(old.parent().expect("the report's dir"))
             .unwrap_or_else(|why| panic!("the report's dir: {why}"));
         std::fs::write(&old, text).unwrap_or_else(|why| panic!("the old report: {why}"));
@@ -2887,8 +2941,8 @@ fn a_stress_run_judges_only_a_fresh_report_and_keeps_nextests_own_status() {
     // A symlink is no report, even to a passing one.
     seed(&passing);
     let linked = "case \"$1\" in nextest) ;; *) exit 0 ;; esac\n\
-         mkdir -p \"$CARGO_TARGET_DIR/nextest/default\" && \
-         ln -s \"$AE_TEST_TMPDIR/linked.xml\" \"$CARGO_TARGET_DIR/nextest/default/junit.xml\"\n";
+         mkdir -p target/nextest/default && \
+         ln -s \"$AE_TEST_TMPDIR/linked.xml\" target/nextest/default/junit.xml\n";
     std::fs::write(base.join("linked.xml"), &passing)
         .unwrap_or_else(|why| panic!("the linked report: {why}"));
     let Some((outcome, stderr)) = stress_lane_with(&base, quiet, linked, &[], &args, None) else {
@@ -2900,7 +2954,7 @@ fn a_stress_run_judges_only_a_fresh_report_and_keeps_nextests_own_status() {
     );
 
     // An old report that cannot be removed refuses before nextest starts.
-    let _ = std::fs::remove_dir_all(base.join("cargo-target"));
+    let _ = std::fs::remove_dir_all(base.join("checkout/target"));
     std::fs::create_dir_all(old.join("kept"))
         .unwrap_or_else(|why| panic!("the unremovable report: {why}"));
     let _ = std::fs::remove_file(base.join("seen"));
@@ -2915,7 +2969,7 @@ fn a_stress_run_judges_only_a_fresh_report_and_keeps_nextests_own_status() {
     assert!(!base.join("seen").exists(), "nextest ran anyway");
 
     // nextest's own non-zero status is the lane's, whatever the report says.
-    let _ = std::fs::remove_dir_all(base.join("cargo-target"));
+    let _ = std::fs::remove_dir_all(base.join("checkout/target"));
     let fails = "case \"$1\" in nextest) ;; *) exit 0 ;; esac\nexit 17\n";
     let Some((outcome, stderr)) = stress_lane_with(&base, quiet, fails, &[], &args, Some(&passing))
     else {
@@ -6381,9 +6435,21 @@ fn ledger_lane(
     fail: bool,
     extra: &[&str],
 ) -> (ExitOutcome, String) {
+    ledger_lane_with(base, cwd, report, fail, extra, &[])
+}
+
+/// [`ledger_lane`] with extra environment for the lane.
+fn ledger_lane_with(
+    base: &Path,
+    cwd: &Path,
+    report: Option<&str>,
+    fail: bool,
+    extra: &[&str],
+    env: &[(&str, &Path)],
+) -> (ExitOutcome, String) {
     let cargo = "case \"$1\" in nextest)\n\
-         mkdir -p target/nextest/default && rm -f target/nextest/default/junit.xml\n\
-         [ ! -f \"$AE_TEST_TMPDIR/report.xml\" ] || cp \"$AE_TEST_TMPDIR/report.xml\" target/nextest/default/junit.xml\n\
+         out=target/nextest/${NEXTEST_PROFILE:-default}; mkdir -p $out && rm -f $out/junit.xml\n\
+         [ ! -f \"$AE_TEST_TMPDIR/report.xml\" ] || cp \"$AE_TEST_TMPDIR/report.xml\" $out/junit.xml\n\
          [ ! -f \"$AE_TEST_TMPDIR/fail\" ] || exit 1 ;; esac\n";
     let _ = std::fs::remove_file(base.join("report.xml"));
     let _ = std::fs::remove_file(base.join("fail"));
@@ -6403,6 +6469,9 @@ fn ledger_lane(
         .arg("test");
     for arg in extra {
         lane = lane.arg(arg);
+    }
+    for (key, value) in env {
+        lane = lane.env(key, value);
     }
     let ran = raw::run(&lane, cwd, &base.join("out"), &base.join("err"))
         .unwrap_or_else(|why| panic!("the lane runs: {why}"));
@@ -6523,12 +6592,19 @@ fn a_whole_green_gate_reports_its_test_seconds_and_appends_one_ledger_line() {
     let done = raw::run(&add, &repo, &base.join("git.out"), &base.join("git.err"))
         .unwrap_or_else(|why| panic!("git runs: {why}"));
     assert!(green(&done.outcome()), "{}", read(&base.join("git.err")));
-    let (outcome, stderr) = ledger_lane(
+    // It also builds into a CARGO_TARGET_DIR outside the checkout, which does not
+    // move nextest's report, and selects another profile, which does.
+    let external = base.join("external-target");
+    let (outcome, stderr) = ledger_lane_with(
         &base,
         &linked,
         Some(&junit_report(42, 0.5, 130.0)),
         false,
         &[],
+        &[
+            ("CARGO_TARGET_DIR", &external),
+            ("NEXTEST_PROFILE", Path::new("linux")),
+        ],
     );
     assert!(green(&outcome), "{stderr}");
     assert!(
@@ -6644,16 +6720,176 @@ fn a_filtered_or_red_gate_and_a_broken_report_never_write_the_ledger_or_fail_the
     );
 }
 
+/// A profile name that would leave the nextest store refuses both reading lanes
+/// before they remove anything: the `junit.xml` it points at stays. A filtered run
+/// reads no report and is not judged.
+#[test]
+fn a_profile_name_that_leaves_the_store_refuses_before_any_report_is_removed() {
+    let base = super::cli::OwnedScratch::root("gate", "profilename");
+    let repo = ledger_checkout(&base);
+    let quiet = " 15:25  up 1 day, 6 users, load averages: 0.50 0.50 0.50";
+    let args = ["test(=menu::x)", "2", "30"];
+    let ran = "case \"$1\" in nextest) echo ran >\"$AE_TEST_TMPDIR/seen\" ;; esac\n";
+    // (the profile, the file `target/nextest/<profile>/junit.xml` would name)
+    for (profile, other) in [
+        ("../kept", "target/kept/junit.xml"),
+        ("..", "target/junit.xml"),
+        (".", "target/nextest/junit.xml"),
+        ("default/deeper", "target/nextest/default/deeper/junit.xml"),
+    ] {
+        let env = [("NEXTEST_PROFILE", profile)];
+        let plant = |checkout: &Path| {
+            let file = checkout.join(other);
+            std::fs::create_dir_all(checkout.join("target/nextest"))
+                .and_then(|()| std::fs::create_dir_all(file.parent().expect("a parent")))
+                .and_then(|()| std::fs::write(&file, "another report"))
+                .unwrap_or_else(|why| panic!("{profile}: the other report: {why}"));
+            file
+        };
+        let kept = plant(&base.join("checkout"));
+        let Some((outcome, stderr)) = stress_lane_with(&base, quiet, ran, &env, &args, None) else {
+            return;
+        };
+        assert!(
+            matches!(outcome, ExitOutcome::Code(2)) && stderr.contains("one directory name"),
+            "stress {profile}: {stderr}"
+        );
+        assert_eq!(read(&kept), "another report", "stress {profile}");
+
+        let kept = plant(&repo);
+        let (outcome, stderr) = ledger_lane_with(
+            &base,
+            &repo,
+            None,
+            false,
+            &[],
+            &[("NEXTEST_PROFILE", Path::new(profile))],
+        );
+        assert!(
+            !matches!(outcome, ExitOutcome::Code(0)) && stderr.contains("one directory name"),
+            "test lane {profile}: {stderr}"
+        );
+        assert_eq!(read(&kept), "another report", "test lane {profile}");
+        assert!(!base.join("seen").exists(), "{profile}: nextest ran anyway");
+
+        let (outcome, stderr) = ledger_lane_with(
+            &base,
+            &repo,
+            None,
+            false,
+            &["-E", "test(=x)"],
+            &[("NEXTEST_PROFILE", Path::new(profile))],
+        );
+        assert!(
+            matches!(outcome, ExitOutcome::Code(0)) && !stderr.contains("one directory name"),
+            "filtered {profile}: {stderr}"
+        );
+    }
+}
+
+/// The writer and the readers of the `JUnit` report agree: the nextest config pins
+/// the store directory and the one report name (the only lines that speak of
+/// `junit`, so no other profile sets one in any spelling), the justfile's
+/// `NEXTEST_JUNIT` is exactly the path they make for the profile `NEXTEST_PROFILE`
+/// selects, no other justfile line spells a report path of its own, and both lanes
+/// that read a report take it from that variable.
+fn junit_path_ok(justfile: &str, nextest: &str) -> bool {
+    let table = |header: &str| -> Vec<&str> {
+        toml_table(nextest, header)
+            .into_iter()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect()
+    };
+    let spelled: Vec<&str> = justfile
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .filter(|line| line.contains("junit.xml") || line.contains("target/nextest/"))
+        .collect();
+    let readers = recipe_text(justfile, "_tmux-isolated lane *args:")
+        .iter()
+        .filter(|line| *line == "junit=\"{{ NEXTEST_JUNIT }}\"")
+        .count();
+    table("[store]") == ["dir = \"target/nextest\""]
+        && table("[profile.default.junit]") == ["path = \"junit.xml\""]
+        && nextest
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.starts_with('#') && line.contains("junit"))
+            .eq(["[profile.default.junit]", "path = \"junit.xml\""])
+        && spelled == ["NEXTEST_JUNIT := \"target/nextest/${NEXTEST_PROFILE:-default}/junit.xml\""]
+        && readers == 2
+}
+
+#[test]
+fn every_justfile_reader_of_the_junit_report_reads_where_nextest_writes_it() {
+    let justfile = read(&root().join("justfile"));
+    let nextest = read(&root().join(".config/nextest.toml"));
+    assert!(
+        junit_path_ok(&justfile, &nextest),
+        "NEXTEST_JUNIT in the justfile must be [store] dir + default + [profile.default.junit] \
+         path of .config/nextest.toml, and the only spelling of that report"
+    );
+    // RED: the store moves, the report is renamed, a second profile renames its
+    // own, the variable follows CARGO_TARGET_DIR or ignores the selected profile,
+    // or a reader spells a path of its own.
+    for (just, config) in [
+        (
+            justfile.clone(),
+            nextest.replace("dir = \"target/nextest\"", "dir = \"elsewhere\""),
+        ),
+        (
+            justfile.clone(),
+            nextest.replace("path = \"junit.xml\"", "path = \"other.xml\""),
+        ),
+        (
+            justfile.clone(),
+            format!("{nextest}\n[profile.linux.junit]\npath = \"linux.xml\"\n"),
+        ),
+        (
+            justfile.clone(),
+            nextest.replace(
+                "[profile.linux]\n",
+                "[profile.linux]\njunit.path = \"linux.xml\"\n",
+            ),
+        ),
+        (
+            justfile.clone(),
+            nextest.replace(
+                "[profile.linux]\n",
+                "[profile.linux]\njunit = { path = \"linux.xml\" }\n",
+            ),
+        ),
+        (
+            justfile.replace("${NEXTEST_PROFILE:-default}/junit.xml", "default/junit.xml"),
+            nextest.clone(),
+        ),
+        (
+            justfile.replace(
+                "NEXTEST_JUNIT := \"target/",
+                "NEXTEST_JUNIT := \"${CARGO_TARGET_DIR:-target}/",
+            ),
+            nextest.clone(),
+        ),
+        (
+            justfile.replacen(
+                "junit=\"{{ NEXTEST_JUNIT }}\"",
+                "junit=\"${CARGO_TARGET_DIR:-target}/nextest/default/junit.xml\"",
+                1,
+            ),
+            nextest.clone(),
+        ),
+    ] {
+        assert!(!junit_path_ok(&just, &config));
+    }
+}
+
 /// The ledger's two ends agree: nextest is told to write a `JUnit` report for the
-/// default profile, and the lane reads `nextest/default/junit.xml`, removing the
+/// default profile, and the lane reads it (`junit_path_ok`), removing the
 /// previous file before the run so a crashed nextest cannot be read as a new one.
 fn ledger_inputs_ok(justfile: &str, nextest: &str) -> bool {
     let lines = recipe_text(justfile, "_tmux-isolated lane *args:");
     let position = |needle: &str| lines.iter().position(|line| line.contains(needle));
-    let table: Vec<&str> = toml_table(nextest, "[profile.default.junit]")
-        .into_iter()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .collect();
     let (Some(remove), Some(run), Some(report)) = (
         position("rm -f \"$junit\""),
         position("detached nice -n 10 cargo nextest run --locked --all-features"),
@@ -6664,9 +6900,8 @@ fn ledger_inputs_ok(justfile: &str, nextest: &str) -> bool {
     let Some(doctest) = position("cargo test --doc --locked --all-features") else {
         return false;
     };
-    table == ["path = \"junit.xml\""]
-        && position("junit=\"${CARGO_TARGET_DIR:-target}/nextest/default/junit.xml\"")
-            .is_some_and(|set| set < remove)
+    junit_path_ok(justfile, nextest)
+        && position("junit=\"{{ NEXTEST_JUNIT }}\"").is_some_and(|set| set < remove)
         && remove < run
         && doctest < report
         && lines.iter().any(|line| line == "{{ LEDGER }}")
