@@ -916,12 +916,14 @@ pub(crate) struct PromptSpec {
     pub(crate) trust: Option<TrustSpec>,
 }
 
-/// A folder-trust modal exactly as one version draws it. Wrapped rows are
-/// joined with one space, so the block reads the same at every width that
-/// keeps its folder on one row.
+/// A folder-trust modal exactly as one version draws it. Wrapped rows of a
+/// paragraph are joined with one space, so the block reads the same at every
+/// width; a wrapped folder is no word wrap and has its own rule
+/// (`watchdog`'s `wrapped_folder`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TrustSpec {
-    /// The row above the ONE folder row, which sits directly above the question.
+    /// The row above the folder's row or rows, which sit directly above the
+    /// question.
     pub(crate) heading: &'static str,
     /// Every paragraph from the question to the options, in order, the
     /// question's own first.
@@ -943,6 +945,9 @@ pub(crate) struct TrustSpec {
     /// the same rows with no blank row between them, one before the options.
     /// Only that whole form counts; a body split in part is no measured block.
     pub(crate) compact: bool,
+    /// The cells short of the frame width at which the tool was measured to
+    /// cut a folder longer than its row; `None` joins no wrapped folder.
+    pub(crate) wrap: Option<usize>,
 }
 
 /// The block a tool draws when the folder is the user's home folder: one
@@ -1012,9 +1017,6 @@ pub(crate) struct TrustWarnings {
     /// frame, whose source row names `.claude/settings.json` alone. A
     /// combination synthesized from separately measured rows is named.
     pub(crate) answers: &'static [SettingsShape],
-    /// The folder wraps measured as (frame width, cells of the first row's
-    /// path fragment): a path wrapped anywhere else is named.
-    pub(crate) wraps: &'static [(usize, usize)],
 }
 
 /// An information panel a harness draws in place of its composer until a key
@@ -1181,8 +1183,6 @@ const CLAUDE_SETTINGS_TRUST: StartupDialog = StartupDialog {
                 loads: "Trusting this folder loads .claude/settings.json (runs commands).",
             },
         ],
-        // -settings-40x12.history.txt and -mcp40-34x12.history.txt.
-        wraps: &[(40, 25), (34, 32)],
     }),
 };
 
@@ -1320,8 +1320,10 @@ const CLAUDE: ToolAdapter = ToolAdapter {
     // whole modal at 30 columns; the old 20 cropped the rule below 45.
     // The trust block is answered only from 34 columns up, where the 33-cell
     // hint row still draws on ONE row. At 30-33 columns the prompt is NAMED
-    // and never answered; so is a folder path longer than the row (Ink wraps
-    // it onto two), while that one extra row still fits the 25-row window.
+    // and never answered. A folder longer than its row is cut two cells short
+    // of the frame onto further rows, and a space at a cut is dropped
+    // (2.1.332, 2.1.330): it is read joined and answered only while claude
+    // provably stands in it, and the further rows must still fit the window.
     // Below 30 columns the modal outgrows the window and is not promised.
     // A pane shorter than the modal scrolls its rule off the visible screen, so
     // the screen capture can miss it where the scrollback capture does not.
@@ -1352,6 +1354,7 @@ const CLAUDE: ToolAdapter = ToolAdapter {
             measured: "claude 2.1.332",
             home: Some(CLAUDE_HOME_TRUST),
             compact: true,
+            wrap: Some(2),
         }),
     }),
     startup: Some(CLAUDE_SETTINGS_TRUST),
@@ -1465,6 +1468,7 @@ const CODEX: ToolAdapter = ToolAdapter {
             measured: "codex 0.167.0",
             home: None,
             compact: false,
+            wrap: None,
         }),
     }),
     // MEASURED on codex 0.163.0 (F2, or a click on its footer warning):
@@ -1647,6 +1651,7 @@ const AGY: ToolAdapter = ToolAdapter {
             measured: "agy 1.2.6",
             home: None,
             compact: false,
+            wrap: None,
         }),
     }),
     startup: Some(AGY_LOGIN),
@@ -2795,6 +2800,7 @@ mod tests {
                                 loads: "Trusting this folder loads .claude/settings.json (runs commands).",
                             }),
                             compact: true,
+                            wrap: Some(2),
                         }),
                     }),
                     startup: Some(CLAUDE_SETTINGS_TRUST),
@@ -2896,6 +2902,7 @@ mod tests {
                             measured: "codex 0.167.0",
                             home: None,
                             compact: false,
+                            wrap: None,
                         }),
                     }),
                     startup: Some(CODEX_LOGIN),
@@ -3059,6 +3066,7 @@ mod tests {
                             measured: "agy 1.2.6",
                             home: None,
                             compact: false,
+                            wrap: None,
                         }),
                     }),
                     startup: Some(AGY_LOGIN),

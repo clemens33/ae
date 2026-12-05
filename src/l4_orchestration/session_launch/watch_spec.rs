@@ -93,6 +93,7 @@ fn only_a_trust_block_reaches_the_in_wait_answer() {
         keys: "enter continue · esc back".to_owned(),
         trust: trust.then(|| crate::watchdog::TrustSighting {
             folder: "/tmp/x".to_owned(),
+            wrapped: None,
             toward_yes: None,
             variant: crate::watchdog::TrustVariant::Plain,
             block: String::new(),

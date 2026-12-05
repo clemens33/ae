@@ -226,6 +226,37 @@ fn run_ps_has_exactly_one_product_caller() {
     );
 }
 
+/// The two reads of a live tool's working directory, each a product read by the
+/// lead ruling of 2026-12-05 with ONE product caller, `autotrust::stands_in`:
+/// tmux's `pane_current_path` and, on Linux, `/proc/<pid>/cwd`. `spawn.rs`
+/// reads the first in its tests alone.
+#[test]
+fn a_live_tools_directory_is_read_for_the_trust_proof_alone() {
+    assert_eq!(
+        sorted(src_holders("proc_cwd(")),
+        sorted(vec![
+            "src/l1_platform/procs.rs".to_owned(),
+            "src/l4_orchestration/autotrust.rs".to_owned(),
+        ]),
+        "the process directory read gained (or lost) a holder"
+    );
+    assert_eq!(
+        sorted(src_holders("observe_pane_current_path(")),
+        sorted(vec![
+            "src/l1_platform/transport.rs".to_owned(),
+            "src/l4_orchestration/autotrust.rs".to_owned(),
+            "src/l4_orchestration/spawn.rs".to_owned(),
+        ]),
+        "the pane directory read gained (or lost) a holder"
+    );
+    let spawn = tree_text("src/l4_orchestration/spawn.rs");
+    let tests = spawn.find("\nmod tests {").expect("spawn's test module");
+    assert!(
+        !spawn[..tests].contains("observe_pane_current_path("),
+        "spawn's product code reads no pane directory"
+    );
+}
+
 /// The board's streaming door lives at exactly ONE product site: the
 /// transcript open in `src/l3_services/board.rs`, reused by every harness reader. A second
 /// opener anywhere else is a review, not a diff.

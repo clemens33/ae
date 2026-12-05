@@ -2,7 +2,7 @@
 ────────────────────────────────────────
  Accessing workspace:
 
- /tmp/ae-dialog-probe/proj
+ /tmp/ae-dialog-probe/scrubbed-dir/proj
  ect
 
  Quick safety check: Is this a project

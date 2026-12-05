@@ -100,8 +100,7 @@ fn opened(seat: &Seat<'_>, ask: Ask) -> Result<(Proof, String, Option<Key>), Tru
     let (proof, drawn, arrow) = match ask {
         Ask::Trust => {
             let first = steady(seat, false).map_err(TrustAnswer::NotYet)?;
-            let proof = autotrust::prove(seat, &first.folder, first.variant, &first.block)
-                .map_err(TrustAnswer::Declined)?;
+            let proof = autotrust::prove(seat, &first).map_err(TrustAnswer::Declined)?;
             (proof, first.folder, first.toward_yes)
         }
         Ask::Panel(_) => {

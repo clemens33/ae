@@ -169,9 +169,14 @@ ae end -f <name>                                    # nuclear option
   `paragraph N reads "…", not "…"` quotes both texts around their first differing character, with that
   character as `\u{…}` when it is not plain ASCII. Claude 2.1.332 draws this block without its
   blank rows when the spaced block does not fit the pane's height, for example 39×23 with hooks. ae answers
-  that compact form too, only whole: one folder row, every paragraph on its own rows, at most 25 rows from
-  the rule to the hint. A wrapped hint (captured at 30 columns) is human-only: ae names it while the
-  prompt's shape is still in view. Claude's home-folder dialog
+  that compact form too, only whole: the folder between heading and question, every paragraph on its own
+  rows, at most 25 rows from the rule to the hint (a compact settings block may add its wrapped folder's
+  further rows). A folder too long for one row of the pane is answered only when ae can prove claude
+  stands in the seat's folder (claude in the pane's foreground, and tmux, on Linux also `/proc`, naming
+  that folder); otherwise it is named as `the folder row is not one row under "Accessing workspace:"` (a
+  settings block: `the folder rows are not one wrapped path`), as is every wrapped folder with a space or
+  a non-ASCII character in it. A wrapped hint (captured at 30 columns) is human-only: ae names it while
+  the prompt's shape is still in view. Claude's home-folder dialog
   ("This is your home folder, so Yes lasts for this session only.") and its settings warnings are
   answered like any measured block. Claude asks again at every start in `HOME`, so every new seat
   there is answered again; on another config home that answer loads `~/.claude/settings.json`

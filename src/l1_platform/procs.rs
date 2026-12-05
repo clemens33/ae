@@ -46,6 +46,19 @@ impl PsArgv {
         ])
     }
 
+    /// The argv reading ONE process's group, its terminal's foreground group
+    /// and that terminal: `ps -o pgid=,tpgid=,tty= -p <pid>`, read by
+    /// [`foreground_tty`].
+    #[must_use]
+    pub fn foreground_of(pid: u32) -> Self {
+        Self(vec![
+            "-o".to_owned(),
+            "pgid=,tpgid=,tty=".to_owned(),
+            "-p".to_owned(),
+            pid.to_string(),
+        ])
+    }
+
     /// The argv reading ONE process's start: `ps -o lstart= -p <pid>`, which
     /// the app record and the lane lock both keep as a start identity.
     #[must_use]
@@ -607,6 +620,36 @@ pub fn own_tty() -> Option<String> {
     }
 }
 
+/// The terminal on which `pid` leads the foreground process group, from what
+/// [`PsArgv::foreground_of`] printed: `None` unless the one row names `pid`
+/// as the process group, as the terminal's foreground group, and a terminal.
+#[must_use]
+pub fn foreground_tty(printed: &str, pid: u32) -> Option<&str> {
+    let mut words = printed.split_whitespace();
+    let (Some(group), Some(front), Some(tty), None) =
+        (words.next(), words.next(), words.next(), words.next())
+    else {
+        return None;
+    };
+    let leads = [group, front].iter().all(|word| word.parse() == Ok(pid));
+    (leads && !matches!(tty, "?" | "??" | "-")).then_some(tty)
+}
+
+/// The directory Linux itself names for `pid`: `/proc/<pid>/cwd`, resolved
+/// through the strict directory door. `None` when the kernel will not say, as
+/// for a process this one may not inspect, or it names no directory.
+///
+/// On Linux tmux names the pane SESSION LEADER's directory as a pane's when it
+/// cannot read the foreground leader's, so its answer alone is not the tool's;
+/// macOS tmux has no such fallback. A product read by the lead ruling of
+/// 2026-12-05 under the owner rule that `auto_trust` answers only for a
+/// directory ae chose; its one product caller is `autotrust::stands_in`.
+#[must_use]
+pub fn proc_cwd(pid: u32) -> Option<std::path::PathBuf> {
+    let link = format!("/proc/{pid}/cwd");
+    crate::doors::canonical_strict_dir(std::path::Path::new(&link)).ok()
+}
+
 #[cfg(test)]
 #[path = "../../tests/it/statrow_verdict_spec.rs"]
 mod statrow_verdict_spec;
@@ -626,6 +669,38 @@ mod tests {
     use super::{
         Descendancy, Proc, PsArgv, command_is_shell, descendancy, has_descendant_named, parse_table,
     };
+
+    /// The cwd proof of a wrapped trust folder rests on it: only a row naming
+    /// the pid as both groups, on a terminal, is a foreground leader.
+    #[test]
+    fn only_a_pid_leading_its_terminals_foreground_group_names_that_terminal() {
+        use super::foreground_tty;
+        assert_eq!(
+            PsArgv::foreground_of(41).as_args(),
+            ["-o", "pgid=,tpgid=,tty=", "-p", "41"]
+        );
+        assert_eq!(
+            foreground_tty("   41    41 ttys012  \n", 41),
+            Some("ttys012")
+        );
+        assert_eq!(foreground_tty("41 41 pts/3\n", 41), Some("pts/3"));
+        for (label, printed) in [
+            ("in another group", "40 40 ttys012\n"),
+            ("its group in the background", "41 40 ttys012\n"),
+            ("another group's member in front", "40 41 ttys012\n"),
+            ("no terminal", "41 0 ??\n"),
+            ("a foreground group but no terminal", "41 41 ??\n"),
+            ("linux without a terminal", "41 41 ?\n"),
+            ("a dash terminal", "41 41 -\n"),
+            ("no terminal column", "41 41\n"),
+            ("two rows", "41 41 ttys012\n41 41 ttys012\n"),
+            ("a negative group", "41 -1 ttys012\n"),
+            ("words", "pid pid ttys012\n"),
+            ("nothing", ""),
+        ] {
+            assert_eq!(foreground_tty(printed, 41), None, "{label}");
+        }
+    }
 
     #[test]
     fn the_shell_set_is_exactly_the_bash_command_is_shell_case() {

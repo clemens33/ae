@@ -843,18 +843,32 @@ row names `.claude/settings.json` alone ("Trusting this folder loads .claude/set
 sighting names its `TrustVariant` (`Plain`, `Home`, `Settings`, `HomeSettings`): `trust_block`
 reads the first two, `startup::read` the settings ones, and `answer_prompt` takes a sighting from
 either. Only the warning and source combinations captured as one frame are answered
-(`TrustWarnings::answers`), the permission list must parse as the measured entry list with its
-count, and a folder wrapped over two rows is joined only at a wrap column measured for that frame
-width (`TrustWarnings::wraps`); anything else is named with its reason (lead ruling 2026-11-24).
+(`TrustWarnings::answers`) and the permission list must parse as the measured entry list with its
+count; anything else is named with its reason (lead ruling 2026-11-24).
+
+**A folder longer than its row** (claude 2.1.332 and 2.1.330, `tests/fixtures/claude-trust/`). claude
+cuts the folder two cells short of the rule, behind a one-cell indent, and drops a space at a cut, so
+the rows of a folder with a space there are byte for byte the rows of the folder without it. Rows
+therefore prove nothing alone. `TrustSpec::wrap` (claude only; codex and agy join no wrapped folder)
+lets the detector join rows of printable ASCII without spaces whose every row but the last fills the
+cut, and the sighting then carries `TrustSighting::wrapped`, the reason it is named with otherwise.
+`autotrust::prove` answers such a sighting only when the join is the canonical seat folder as written
+AND `autotrust::stands_in` holds, before the reservation and again before every key: the proven tool
+pid leads the foreground process group of the pane's own terminal before and after the read, tmux's
+`pane_current_path` is that folder, and on Linux `/proc/<pid>/cwd` is too (Linux tmux answers with the
+session leader's directory when it cannot read the foreground leader's; macOS tmux has no fallback).
+Anything unread, unequal or changed refuses with the row's own reason (lead rulings 2026-12-05). A
+wrapped folder with a space or a non-ASCII character is always named.
 
 **Two layouts, one sighting** (claude 2.1.332, `tests/fixtures/trustcompact/CAPTURES.md`). 2.1.332
 draws the spaced block when it fits the pane's height and otherwise the whole COMPACT block: no blank
 row but one before the options and one before the hint. 2.1.330 draws only the spaced one. Where
 `TrustSpec::compact` is set (claude), both readers take a body drawn as ONE run as the same measured
 paragraphs, each the exact rows joined with one space and starting on its own row, the permission
-line, list, notice and hooks warning included. The compact frame is stricter than the spaced one: one
-folder row, no blank but the ASCII space, the hint exactly, and at most 25 rows from rule to hint. A
-block separated only in part, or whose words run on inside a row, is named.
+line, list, notice and hooks warning included. The compact frame is stricter than the spaced one: the
+folder row or wrapped rows directly between heading and question, no blank but the ASCII space, the
+hint exactly, and at most 25 rows from rule to hint (a settings block may add its wrapped folder's
+further rows). A block separated only in part, or whose words run on inside a row, is named.
 
 The raw warning text rides in `TrustSighting::block`, so both reads and the read after the arrow
 must show the same body. Every proof of `autotrust::due` above still holds; the config home is not consulted. A

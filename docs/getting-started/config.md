@@ -591,7 +591,9 @@ other sessions still restore.
 
 `auto_trust` answers TWO prompts. The first is the measured folder-trust modal of claude or
 agy, drawn whole, naming exactly the folder the seat was started in (symlinks
-resolved). It presses at most one arrow onto "Yes, I trust this folder" and one
+resolved). A claude folder too long for one row of the pane is answered only
+while claude provably stands in that folder, and is named otherwise. It presses
+at most one arrow onto "Yes, I trust this folder" and one
 Enter per tool start, inside a `spawn` brief or launch-turn wait, else through
 the session's watchdog. Every answer is journaled (`auto-trust` and its
 `auto-trust-*` steps) and said once on the chat. Anything else — another prompt,

@@ -97,6 +97,9 @@ binmode STDIN; binmode STDOUT; $| = 1;
 sub get { my ($p) = @_; open(my $f, '<:raw', $p) or return ''; local $/; return <$f> // ''; }
 sub put { my ($p,$s) = @_; open(my $f, '>:raw', $p) or die $p; print $f $s; close $f; }
 sub logline { my ($p,$s) = @_; open(my $f, '>>:raw', $p) or die $p; print $f $s; close $f; }
+# A claude the kernel will not let others look into: PR_SET_DUMPABLE off
+# (x86_64 Linux's prctl).
+if (-e "$root/undumpable") { syscall(157, 4, 0, 0, 0, 0) == 0 or die "prctl: $!"; }
 my $initial = decode_utf8(get("$root/frame"));
 my $frame = $initial;
 my $mode = get("$root/mode");
@@ -238,6 +241,10 @@ if ($owned && $mode eq 'decline' && locked()) {
         paint("$root/frame");
         open(my $log, '>>', "$root/decline-proofs") or die; print $log "proof\n"; close $log;
     }
+}
+if ($owned && (grep { $_ eq 'display-message' } @ARGV) && $ARGV[-1] eq '#{pane_current_path}') {
+    if ($mode eq 'cwd-unknown') { print "\n"; exit 0; }
+    if ($mode eq 'cwd-moves' && get("$root/actions") =~ /Down/) { print "$root/other\n"; exit 0; }
 }
 if ($owned && $mode eq 'count-captures' && grep { $_ eq 'capture-pane' } @ARGV) {
     open(my $log, '>>', "$root/captures") or die; print $log "capture\n"; close $log;
@@ -3006,7 +3013,7 @@ fn trustfix_folder_splits_without_a_measured_wrap_are_named_without_keys() {
         (
             "wrap-wrong-column",
             include_str!("../fixtures/dialogseat/claude-2.1.330-settings-40x12.history.txt"),
-            " /tmp/ae-dialog-probe/proj\n ect",
+            " /tmp/ae-dialog-probe/scrubbed-dir/proj\n ect",
         ),
     ] {
         let mut rig = Rig::new(case, "claude", "normal");
@@ -3634,4 +3641,268 @@ fn heldprompt_a_prompt_without_a_naming_never_writes() {
     rig.wait_five_cycles();
     assert_eq!(rig.count("chat"), 0, "no naming, no five-minute line");
     rig.stop();
+}
+
+// A folder longer than its row. claude 2.1.332 cuts it at the frame width less
+// two cells and drops a space at a wrap point, so a frame alone never names it:
+// a joined folder is answered only while claude provably stands in it (lead
+// ruling 2026-12-05). Frames: the measured captures, redrawn for the rig's own
+// folder at the measured cut.
+
+const WRAP_PLAIN: &str =
+    include_str!("../fixtures/claude-trust/claude-trust-longpath-2.1.332-80x24.txt");
+const WRAP_SETTINGS: &str =
+    include_str!("../fixtures/claude-trust/claude-trust-longpath-settings-2.1.332-80x24.txt");
+const WRAP_PLAIN_REFUSAL: &str = "the folder row is not one row under \"Accessing workspace:\"";
+const WRAP_SETTINGS_REFUSAL: &str = "the folder rows are not one wrapped path";
+/// The cells of a folder row at 80 columns.
+const WRAP_CUT: usize = 78;
+
+/// `captured` with its folder rows replaced by `folder`, cut every
+/// [`WRAP_CUT`] cells behind the one-cell indent.
+fn trustwrap_dialog(captured: &str, folder: &str) -> String {
+    let rows: Vec<&str> = captured.lines().collect();
+    let head = rows
+        .iter()
+        .position(|row| row.trim() == "Accessing workspace:")
+        .expect("setup: heading");
+    let ask = rows
+        .iter()
+        .position(|row| row.trim_start().starts_with("Quick safety check:"))
+        .expect("setup: question");
+    let filled: Vec<usize> = (head + 1..ask)
+        .filter(|&at| !rows[at].trim().is_empty())
+        .collect();
+    let (first, last) = (filled[0], filled[filled.len() - 1]);
+    assert!(filled.len() > 1, "setup: the capture is wrapped");
+    assert!(folder.is_ascii(), "setup: an ASCII folder: {folder}");
+    let cut: Vec<String> = folder
+        .as_bytes()
+        .chunks(WRAP_CUT)
+        .map(|row| format!(" {}", String::from_utf8_lossy(row)))
+        .collect();
+    assert!(cut.len() > 1, "setup: the folder wraps: {folder}");
+    rows[..first]
+        .iter()
+        .map(|row| (*row).to_owned())
+        .chain(cut)
+        .chain(rows[last + 1..].iter().map(|row| (*row).to_owned()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A seat folder under the rig's root that wraps, and a wrap point inside its
+/// last component: the folder, and the same name with a space at that point,
+/// which claude draws as the very same rows.
+fn trustwrap_folders(rig: &Rig) -> (String, String) {
+    let root = fs::canonicalize(&rig.root).unwrap_or_else(|why| panic!("setup: root: {why}"));
+    let root = root.to_str().expect("setup: UTF-8 root");
+    assert!(!root.contains(' '), "setup: a root without spaces: {root}");
+    let point = ((root.len() + 1) / WRAP_CUT + 1) * WRAP_CUT;
+    let folder = format!("{root}/{}", "n".repeat(point + 20 - root.len() - 1));
+    let lookalike = format!("{} {}", &folder[..point], &folder[point..]);
+    for made in [&folder, &lookalike] {
+        fs::create_dir(made).unwrap_or_else(|why| panic!("setup: {made}: {why}"));
+    }
+    (folder, lookalike)
+}
+
+/// Restart the seat's claude standing in `cwd` and drawing `frame`: as the
+/// pane's own process, or `behind` a shell that stays the pane's foreground
+/// process-group leader.
+fn trustwrap_stand(rig: &Rig, cwd: &str, frame: &str, behind: bool) {
+    write(rig.root.join("frame"), frame);
+    fs::remove_file(rig.root.join("ready")).unwrap_or_else(|why| panic!("old start: {why}"));
+    let claude = format!("{0}/bin/claude {0}/vendor.pl {0}", rig.root.display());
+    let command = if behind {
+        format!("sh -c '{claude}; true'")
+    } else {
+        format!("exec {claude}")
+    };
+    rig.tmux(&["respawn-pane", "-k", "-c", cwd, "-t", &rig.pane, &command]);
+    wait_for("claude stands", || rig.root.join("ready").is_file());
+}
+
+/// A rig whose seat records the wrapping folder.
+fn trustwrap_rig(tag: &str) -> (Rig, String, String) {
+    let rig = Rig::new(tag, "claude", "normal");
+    let (folder, lookalike) = trustwrap_folders(&rig);
+    rig.replace_meta("work_dir.main", &folder);
+    (rig, folder, lookalike)
+}
+
+#[test]
+fn trustwrap_a_wrapped_folder_claude_stands_in_is_answered() {
+    for (tag, captured) in [("wrap-plain", WRAP_PLAIN), ("wrap-settings", WRAP_SETTINGS)] {
+        let (mut rig, folder, _) = trustwrap_rig(tag);
+        trustwrap_stand(&rig, &folder, &trustwrap_dialog(captured, &folder), false);
+        rig.start_stepped();
+        rig.trusted(b"\x1b[B\r");
+        assert_eq!(rig.count("auto-trust-reserved"), 1, "{tag}");
+        assert_eq!(
+            rig.count("human-prompt"),
+            0,
+            "{tag}: a landed answer is not named"
+        );
+    }
+}
+
+/// One drawn frame and one seat folder; only where claude stands differs. The
+/// rows are the ones claude also draws in the folder with a space at the cut
+/// (measured: `claude-trust-wordbreak-fullrow-2.1.332-80x24.txt`), so that
+/// start gets no key and the start in the seat folder is answered.
+#[test]
+fn trustwrap_one_frame_and_seat_answer_only_a_claude_standing_in_the_seat_folder() {
+    let (mut rig, folder, lookalike) = trustwrap_rig("wrap-collide");
+    let frame = trustwrap_dialog(WRAP_PLAIN, &folder);
+
+    trustwrap_stand(&rig, &lookalike, &frame, false);
+    trustfix_named_without_keys(
+        &mut rig,
+        "the look-alike start",
+        &["folder trust", WRAP_PLAIN_REFUSAL],
+    );
+    assert_eq!(rig.count("auto-trust-reserved"), 0, "nothing is spent");
+
+    trustwrap_stand(&rig, &folder, &frame, false);
+    rig.until("the seat folder's start answered", || {
+        rig.count("auto-trust") == 1
+    });
+    assert_eq!(rig.wire(), b"\x1b[B\r", "one arrow and one Enter");
+}
+
+/// Linux tmux answers a pane's directory with the session leader's when it
+/// cannot read the foreground leader's. Here a shell in the seat folder leads
+/// the session and a claude the kernel will not show stands in the look-alike:
+/// tmux names the seat folder, and no key is sent.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn trustwrap_a_claude_the_kernel_will_not_show_gets_no_key() {
+    let (mut rig, folder, lookalike) = trustwrap_rig("wrap-undumpable");
+    write(rig.root.join("undumpable"), "yes");
+    write(
+        rig.root.join("frame"),
+        trustwrap_dialog(WRAP_PLAIN, &folder),
+    );
+    fs::remove_file(rig.root.join("ready")).unwrap_or_else(|why| panic!("old start: {why}"));
+    let root = rig.root.display().to_string();
+    let job = format!(
+        "exec bash --norc --noprofile -c 'set -m; (cd \"{lookalike}\" && exec {root}/bin/claude {root}/vendor.pl {root}); true'"
+    );
+    rig.tmux(&["respawn-pane", "-k", "-c", &folder, "-t", &rig.pane, &job]);
+    wait_for("claude stands", || rig.root.join("ready").is_file());
+    let pid = text(rig.root.join("ready"));
+    assert!(
+        fs::read_link(format!("/proc/{pid}/cwd")).is_err(),
+        "setup: the kernel hides claude's directory"
+    );
+    assert_eq!(
+        rig.tmux(&[
+            "display-message",
+            "-p",
+            "-t",
+            &rig.pane,
+            "#{pane_current_path}"
+        ])
+        .trim_end_matches('\n'),
+        folder,
+        "setup: tmux answers with the session leader's directory"
+    );
+    trustfix_named_without_keys(
+        &mut rig,
+        "a hidden claude",
+        &["folder trust", WRAP_PLAIN_REFUSAL],
+    );
+}
+
+#[test]
+fn trustwrap_a_wrapped_folder_claude_does_not_provably_stand_in_is_named() {
+    for (tag, captured, refusal, stand, wrapper) in [
+        (
+            "wrap-set-alike",
+            WRAP_SETTINGS,
+            WRAP_SETTINGS_REFUSAL,
+            "lookalike",
+            "",
+        ),
+        (
+            "wrap-elsewhere",
+            WRAP_PLAIN,
+            WRAP_PLAIN_REFUSAL,
+            "other",
+            "",
+        ),
+        ("wrap-behind", WRAP_PLAIN, WRAP_PLAIN_REFUSAL, "folder", ""),
+        (
+            "wrap-nocwd",
+            WRAP_PLAIN,
+            WRAP_PLAIN_REFUSAL,
+            "folder",
+            "cwd-unknown",
+        ),
+        (
+            "wrap-nops",
+            WRAP_PLAIN,
+            WRAP_PLAIN_REFUSAL,
+            "folder",
+            "ps-silent",
+        ),
+    ] {
+        let (mut rig, folder, lookalike) = trustwrap_rig(tag);
+        let frame = trustwrap_dialog(captured, &folder);
+        let cwd = match stand {
+            "lookalike" => lookalike,
+            "other" => rig.root.join("other").display().to_string(),
+            _ => folder,
+        };
+        trustwrap_stand(&rig, &cwd, &frame, tag == "wrap-behind");
+        if wrapper == "ps-silent" {
+            trustwrap_silent_leader_query(&rig);
+        }
+        write(rig.root.join("wrapper"), wrapper);
+        trustfix_named_without_keys(&mut rig, tag, &["folder trust", refusal]);
+    }
+}
+
+/// A `ps` in front of the real one that fails the one question about a pane's
+/// foreground process group and answers every other.
+fn trustwrap_silent_leader_query(rig: &Rig) {
+    let real = rig
+        .invoke(Invocation::new("which").arg("ps"), "which-ps")
+        .1
+        .trim()
+        .to_owned();
+    assert!(Path::new(&real).is_absolute(), "setup: real ps path");
+    let script = format!(
+        "#!/usr/bin/perl\nexit 1 if grep {{ /tpgid=/ }} @ARGV;\n\
+         exec {{'{real}'}} '{real}', @ARGV; die 'ps exec';\n"
+    );
+    let path = rig.root.join("bin/ps");
+    write(&path, script);
+    assert!(fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).is_ok());
+}
+
+#[test]
+fn trustwrap_claude_leaving_the_folder_between_keys_gets_no_enter() {
+    let (mut rig, folder, _) = trustwrap_rig("wrap-moves");
+    trustwrap_stand(&rig, &folder, &trustwrap_dialog(WRAP_PLAIN, &folder), false);
+    write(rig.root.join("wrapper"), "cwd-moves");
+    rig.start_stepped();
+    rig.until("the stopped answer", || rig.count("auto-trust-failed") == 1);
+    assert_eq!(rig.wire(), b"\x1b[B", "Down only: the Enter is never sent");
+    assert_eq!(rig.count("auto-trust"), 0, "no completion");
+    assert_eq!(rig.count("auto-trust-reserved"), 1, "the start is spent");
+}
+
+/// A one-row folder is proven by its row alone, as before: the proof of where
+/// claude stands is asked only of a joined folder.
+#[test]
+fn trustwrap_a_one_row_folder_is_answered_as_before() {
+    let mut rig = Rig::new("wrap-onerow", "claude", "normal");
+    let root = fs::canonicalize(&rig.root).unwrap_or_else(|why| panic!("setup: root: {why}"));
+    let frame = trustfix_measured_plain_dialog(&root);
+    let other = rig.root.join("other").display().to_string();
+    trustwrap_stand(&rig, &other, &frame, true);
+    rig.start_stepped();
+    rig.trusted(b"\x1b[B\r");
 }

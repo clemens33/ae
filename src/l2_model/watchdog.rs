@@ -372,8 +372,13 @@ pub enum TrustVariant {
 /// What a measured folder-trust block shows. Reading it sends nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustSighting {
-    /// The folder row, trimmed, exactly as drawn: an absolute path.
+    /// The folder the block names, an absolute path: its one row, trimmed,
+    /// exactly as drawn, or the rows claude wrapped it over, joined.
     pub folder: String,
+    /// `None` for a folder drawn on one row. A joined folder proves nothing by
+    /// itself, because claude drops a space at a wrap point: this then holds
+    /// the refusal it is named with unless the tool provably stands in it.
+    pub wrapped: Option<String>,
     /// The arrow that moves the selection onto trust-yes; `None` when trust-yes
     /// is already selected.
     pub toward_yes: Option<crate::tmux::Key>,
@@ -569,10 +574,11 @@ fn fills(body: &str, whole: &str, max: usize) -> bool {
 /// The trust block bound to the ONE match [`human_prompt_class`] chose — its
 /// question row at `question`, its hint row at `hint` — or, in plain words,
 /// why the window does not hold one measured block whole: heading, one
-/// absolute folder row, every paragraph of one measured variant, exactly the
-/// measured options with one selected, the hint, and no more rows below it
-/// than the tool draws. A third option, a reordered pair, an unmeasured row,
-/// or a live prompt drawn under a quoted block is a reason, never a sighting.
+/// absolute folder, on one row or wrapped as measured, every paragraph of one
+/// measured variant, exactly the measured options with one selected, the
+/// hint, and no more rows below it than the tool draws. A third option, a
+/// reordered pair, an unmeasured row, or a live prompt drawn under a quoted
+/// block is a reason, never a sighting.
 fn trust_block(
     window: &[&str],
     question: usize,
@@ -582,19 +588,22 @@ fn trust_block(
 ) -> Result<TrustSighting, String> {
     let filled = |row: &&&str| !row.trim().is_empty();
     let mut above = window[..question].iter().rev().filter(filled);
-    let folder = above
+    let row = above
         .next()
         .ok_or("no folder row above the question")?
         .trim();
-    if above.next().map(|row| row.trim()) != Some(spec.heading) {
-        return Err(format!(
-            "the folder row is not one row under \"{}\"",
-            spec.heading
-        ));
-    }
-    if !folder.starts_with('/') {
-        return Err("the folder row is not an absolute path".to_owned());
-    }
+    let (folder, wrapped) = if above.next().map(|row| row.trim()) == Some(spec.heading) {
+        if !row.starts_with('/') {
+            return Err("the folder row is not an absolute path".to_owned());
+        }
+        (row.to_owned(), None)
+    } else {
+        let split = format!("the folder row is not one row under \"{}\"", spec.heading);
+        let Some(folder) = wrapped_block(window, question, spec) else {
+            return Err(split);
+        };
+        (folder, Some(startup::differs(spec.measured, &split)))
+    };
     if window[hint].trim() != spec.hint {
         return Err(format!("the hint row is not \"{}\"", spec.hint));
     }
@@ -653,7 +662,8 @@ fn trust_block(
         .position(|option| *option == spec.yes)
         .ok_or("the measured options name no trust-yes")?;
     Ok(TrustSighting {
-        folder: folder.to_owned(),
+        folder,
+        wrapped,
         toward_yes: match yes.cmp(&at) {
             std::cmp::Ordering::Equal => None,
             std::cmp::Ordering::Greater => Some(crate::tmux::Key::Down),
@@ -662,6 +672,27 @@ fn trust_block(
         variant,
         block: String::new(),
     })
+}
+
+/// The folder of a block whose rows between its heading and the question at
+/// `question` are one path its tool wrapped, in a block drawn right under its
+/// rule: the rule is as wide as the frame.
+fn wrapped_block(window: &[&str], question: usize, spec: crate::tool::TrustSpec) -> Option<String> {
+    let short = spec.wrap?;
+    let title = window[..question]
+        .iter()
+        .rposition(|row| row.trim() == spec.heading)?;
+    let rule = *window.get(title.checked_sub(1)?)?;
+    if !rule_covers(rule, &window[title..], |row| row.chars().count()) {
+        return None;
+    }
+    let mut runs = window[title + 1..question]
+        .split(|row| row.trim().is_empty())
+        .filter(|run| !run.is_empty());
+    match (runs.next(), runs.next()) {
+        (Some(run), None) => startup::wrapped_folder(run, rule.chars().count().checked_sub(short)?),
+        _ => None,
+    }
 }
 
 /// Which measured variant the drawn runs are, or the first paragraph that
@@ -8557,6 +8588,7 @@ tail line
         let seen = |folder: &str, toward_yes| {
             Some(super::TrustSighting {
                 folder: folder.to_owned(),
+                wrapped: None,
                 toward_yes,
                 variant: super::TrustVariant::Plain,
                 block: String::new(),
@@ -8650,6 +8682,7 @@ tail line
                 found.trust,
                 Some(super::TrustSighting {
                     folder: "/tmp/claude-trust-probe".to_owned(),
+                    wrapped: None,
                     toward_yes: Some(crate::tmux::Key::Down),
                     variant: super::TrustVariant::Plain,
                     block: String::new(),
@@ -8686,6 +8719,7 @@ tail line
                 found.trust,
                 Some(super::TrustSighting {
                     folder: "/tmp/codex-trust-probe".to_owned(),
+                    wrapped: None,
                     toward_yes: None,
                     variant: super::TrustVariant::Plain,
                     block: String::new(),
@@ -8701,6 +8735,7 @@ tail line
             codex(&back).and_then(|found| found.trust),
             Some(super::TrustSighting {
                 folder: "/tmp/codex-trust-probe".to_owned(),
+                wrapped: None,
                 toward_yes: Some(crate::tmux::Key::Up),
                 variant: super::TrustVariant::Plain,
                 block: String::new(),
@@ -9114,12 +9149,12 @@ tail line
                 .trust
                 .as_ref()
                 .map(|sighting| sighting.folder.as_str()),
-            Some("/tmp/ae-dialog-probe/project"),
+            Some("/tmp/ae-dialog-probe/scrubbed-dir/project"),
             "control: the measured wrap joins"
         );
         let spaced = frame.replace(
-            " /tmp/ae-dialog-probe/proj\n",
-            " /tmp/ae-dialog probe/proj\n",
+            " /tmp/ae-dialog-probe/scrubbed-dir/proj\n",
+            " /tmp/ae-dialog-probe/scrubbed dir/proj\n",
         );
         assert_ne!(spaced, frame, "setup: the first fragment changed");
         let found = super::human_prompt_class(&spaced, "claude");

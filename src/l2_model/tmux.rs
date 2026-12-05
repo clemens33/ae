@@ -1715,15 +1715,33 @@ pub fn server_pid_args(server: &ServerId) -> Vec<String> {
     args
 }
 
-/// `display-message -p -t <pane> '#{pane_current_path}'` — TEST ONLY.
-/// No product reader observes pane paths; none may be added unruled.
-#[cfg(test)]
+/// `display-message -p -t <pane> '#{pane_current_path}'`. A product read by
+/// the lead ruling of 2026-12-05 (option P) under the owner rule that
+/// `auto_trust` answers only for a directory ae chose; its one product caller
+/// is `autotrust::stands_in`, and no other may be added unruled.
 #[must_use]
 pub fn pane_current_path_args(server: &ServerId, pane: &str) -> Vec<String> {
     let mut args = server_args(server);
     args.extend(
         ["display-message", "-p", "-t", pane, "#{pane_current_path}"].map(ToOwned::to_owned),
     );
+    args
+}
+
+/// What a completed [`pane_current_path_args`] run means: the one trailing
+/// newline removed and nothing trimmed, because a directory name may end in a
+/// blank. `None` for a failed query, an empty answer or more than one line.
+#[must_use]
+pub fn interpret_pane_path(succeeded: bool, stdout: &str) -> Option<String> {
+    let path = stdout.strip_suffix('\n')?;
+    (succeeded && !path.is_empty() && !path.contains('\n')).then(|| path.to_owned())
+}
+
+/// `display-message -p -t <pane> '#{pane_tty}'`: one pane's terminal.
+#[must_use]
+pub fn pane_tty_args(server: &ServerId, pane: &str) -> Vec<String> {
+    let mut args = server_args(server);
+    args.extend(["display-message", "-p", "-t", pane, PANE_TTY_FORMAT].map(ToOwned::to_owned));
     args
 }
 

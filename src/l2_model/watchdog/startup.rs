@@ -115,11 +115,12 @@ pub(super) fn compact_is(rows: &[&str], paragraphs: &[String]) -> bool {
 }
 
 /// Why the rows of `block`, heading to hint with the question at `question`,
-/// are not the compact layout as captured: the folder directly under the
-/// heading, the question directly under the folder, one blank row before the
-/// options and one before the hint, no other blank row, the hint exactly, one
-/// space after the selection glyph, and no blank but the ASCII space. A block
-/// with only some of its paragraphs separated is no captured layout.
+/// are not the compact layout as captured: the folder row or rows directly
+/// under the heading, the question directly under the folder, one blank row
+/// before the options and one before the hint, no other blank row, the hint
+/// exactly, one space after the selection glyph, and no blank but the ASCII
+/// space. A block with only some of its paragraphs separated is no captured
+/// layout.
 pub(super) fn compact_frame(
     block: &[&str],
     question: usize,
@@ -154,7 +155,7 @@ pub(super) fn compact_frame(
         blanks.as_slice(),
         [first, last] if *first > question && *last + 1 == above.len()
     );
-    (question != 2 || !measured)
+    (question < 2 || !measured)
         .then(|| "the rows are neither the spaced layout nor the compact one".to_owned())
 }
 
@@ -322,10 +323,17 @@ fn trust_warnings(
         .options
         .iter()
         .position(|option| *option == trust.yes)?;
-    // No capture shows a compact block whose folder wraps.
-    let wraps = if compact { &[] } else { warnings.wraps };
+    let width = window[start].trim_end().chars().count();
+    let drawn = match folder_run {
+        [row] => Some(row.trim().to_owned()),
+        rows => trust
+            .wrap
+            .and_then(|short| wrapped_folder(rows, width.checked_sub(short)?)),
+    };
+    let wrapped = (folder_run.len() > 1).then(|| differs(trust.measured, SPLIT_FOLDER));
     let layout = || {
-        if window.len() - start > prompt.window {
+        // A wrapped folder makes the block taller by its further rows.
+        if window.len() - start > prompt.window + folder_run.len() - 1 {
             return Some("the compact block is taller than the measured ones".to_owned());
         }
         if !body
@@ -337,12 +345,13 @@ fn trust_warnings(
         compact_frame(&window[title..], question - title, trust, prompt.selected)
     };
     let (sighting, differs) = match (
-        drawn_folder(folder_run, window[start].trim_end().chars().count(), wraps),
+        drawn,
         refusal(warned, home, warnings, &settings).or_else(|| compact.then(layout).flatten()),
     ) {
         (Some(folder), None) => (
             Some(TrustSighting {
                 folder,
+                wrapped,
                 toward_yes: toward(yes, selected),
                 variant: if home {
                     TrustVariant::HomeSettings
@@ -361,9 +370,7 @@ fn trust_warnings(
         ),
         (folder, why) => {
             let why = why.filter(|_| folder.is_some());
-            let why = why
-                .as_deref()
-                .unwrap_or("the folder rows are not one wrapped path");
+            let why = why.as_deref().unwrap_or(SPLIT_FOLDER);
             (None, Some(differs(trust.measured, why)))
         }
     };
@@ -598,33 +605,28 @@ fn refusal(warned: Warned, home: bool, warnings: TrustWarnings, settings: &str) 
     }
 }
 
-/// The folder a settings block names: one row, or a path claude wrapped over
-/// exactly two rows at a wrap column measured for this frame `width`
-/// (`TrustWarnings::wraps`), both printable-ASCII fragments (lead ruling
-/// 2026-11-24). The result must still equal the seat's folder canonically
-/// before any key; any other join is named.
-fn drawn_folder<'a>(rows: &[&'a str], width: usize, wraps: &[(usize, usize)]) -> Option<String> {
-    match rows {
-        [row] => Some(row.trim().to_owned()),
-        [head, tail] => {
-            // The captured one-space indent, then printable ASCII only:
-            // terminal-safe, and one byte is one cell, so the measured column
-            // is the drawn column. The second row fits within the same column,
-            // or claude would wrap it again.
-            let indented = |row: &'a str| row.trim_end().strip_prefix(' ');
-            let (Some(head), Some(tail)) = (indented(head), indented(tail)) else {
-                return None;
-            };
-            let fragment =
-                |row: &str| !row.is_empty() && row.bytes().all(|byte| byte.is_ascii_graphic());
-            (fragment(head)
-                && fragment(tail)
-                && wraps.contains(&(width, head.len()))
-                && tail.len() <= head.len())
-            .then(|| format!("{head}{tail}"))
-        }
-        _ => None,
-    }
+/// Why a settings block whose folder rows join to no path is named.
+const SPLIT_FOLDER: &str = "the folder rows are not one wrapped path";
+
+/// A path wrapped over `rows` at `cut` cells, joined. claude 2.1.330 and
+/// 2.1.332 cut the folder two cells short of the frame, behind a one-cell
+/// indent (`tests/fixtures/claude-trust/README.md`): every row but the last
+/// holds exactly `cut` cells of printable ASCII without a space and the last
+/// at most that, so one byte is one cell; any other rows are no wrap. The join
+/// is no proof of the folder, because claude drops a space at a wrap point:
+/// see [`TrustSighting::wrapped`].
+pub(super) fn wrapped_folder(rows: &[&str], cut: usize) -> Option<String> {
+    let fragments = rows
+        .iter()
+        .map(|row| {
+            let text = row.trim_end_matches(' ').strip_prefix(' ')?;
+            (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic())).then_some(text)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let (last, full) = fragments.split_last()?;
+    let measured = !full.is_empty() && full.iter().all(|row| row.len() == cut) && last.len() <= cut;
+    let folder = fragments.concat();
+    (measured && folder.starts_with('/')).then_some(folder)
 }
 
 /// Whether `list` is the permission list claude 2.1.330 draws in full for

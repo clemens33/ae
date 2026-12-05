@@ -48,3 +48,33 @@ The probes sent no keys. The folder row alone is scrubbed to
 | `claude-home-trust-2.1.330-default-108x44.txt` | Scratch HOME, `CLAUDE_CONFIG_DIR` unset, a hook in `~/.claude/settings.json`. The home sentence appears with no settings rows. |
 | `claude-home-trust-2.1.330-default-80x24.txt` | The same setup at 80×24. The home sentence wraps after “This is your”. |
 | `claude-home-trust-2.1.330-hooks-108x44.txt` | `CLAUDE_CONFIG_DIR=~/.claude-work`, hooks in `~/.claude/settings.json`. The home sentence, hooks warning and settings source row all appear. |
+
+## Claude 2.1.332 folder rows, short and wrapped
+
+Captured on macOS on 2026-12-05 in private probes: a private tmux server, status
+off, an empty environment with a scratch HOME and `CLAUDE_CONFIG_DIR` that never
+trusted the folder, `capture-pane -p` at the named size (`.history.txt` with
+`-S -`). No key was sent and no model was called. The probe path prefix is
+scrubbed to `/private/tmp/claude-trust-probe/width-faithful-00`, a string of the
+SAME length, so every row keeps its measured cells.
+
+| Fixture | Folder (under the scrubbed prefix) and rows |
+|---|---|
+| `claude-trust-modal-2.1.332-{80x24,108x44,200x50}.txt` | `…/s`, one row |
+| `claude-trust-longpath-2.1.332-80x24.txt` | `…/l/<130 letters and digits>`: rows of 78, 78 and 26 cells |
+| `claude-trust-longpath-2.1.332-108x44.txt` | the same folder: rows of 106 and the rest |
+| `claude-trust-longpath-2.1.332-200x50.txt` | `…/m/…`: rows of 198 and the rest |
+| `claude-trust-longpath-2.1.332-{80x15.history,108x15,39x23}.txt` | the compact layout with a wrapped folder |
+| `claude-trust-longpath-2.1.332-40x30.txt` | five folder rows; rule to hint is exactly 25 rows |
+| `claude-home-trust-longpath-2.1.332-{80x24,80x15.history}.txt` | the same long folder as HOME |
+| `claude-trust-longpath-settings-2.1.332-{80x24,80x50}.txt` | the settings block with one permission, compact and spaced |
+| `claude-trust-wordbreak-2.1.332-80x24.txt` | a space inside the path: claude breaks there and DROPS it, so the row before is short |
+| `claude-trust-wordbreak-twospaces-2.1.332-80x24.txt` | two spaces: one stays, as a deeper indent |
+| `claude-trust-wordbreak-fullword-2.1.332-80x24.txt` | a word of the full cut after a full row and a space: a blank row between them |
+| `claude-trust-wordbreak-fullrow-2.1.332-80x24.txt` | `…/e/ABCDEFGHIJKLMNOPQRSTUVWXYZ tail` with the space at the cut: byte for byte, escapes included, the frame of `…/e/ABCDEFGHIJKLMNOPQRSTUVWXYZtail` |
+
+**Load-bearing:** the folder row has a one-cell indent; a path without spaces is
+cut at the frame width less two (78 at 80, 106 at 108, 198 at 200, 38 at 40, 32
+at 34); `/ - . _` do not break a row; a space at the cut leaves no trace. A
+joined folder therefore proves nothing by itself: `auto_trust` answers it only
+while claude stands in it.

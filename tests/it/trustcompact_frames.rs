@@ -145,6 +145,7 @@ fn a_real_frame_reads_the_same_block_in_both_layouts() {
             sighting(label, frame),
             TrustSighting {
                 folder: folder.to_owned(),
+                wrapped: None,
                 toward_yes: Some(Key::Down),
                 variant,
                 block: block.to_owned(),
@@ -163,8 +164,7 @@ fn a_real_frame_reads_the_same_block_in_both_layouts() {
 }
 
 /// A block of permissions and hooks together, its blank rows dropped, reads
-/// like the spaced frame; the folder wrap measured for spaced frames does not
-/// carry over.
+/// like the spaced frame.
 #[test]
 fn a_compact_block_of_both_warnings_reads_like_the_spaced_one() {
     let compact = compacted(BOTH_SPACED);
@@ -369,15 +369,16 @@ fn changed_separators_in_a_compact_settings_block_are_human_only() {
 }
 
 /// The compact settings block is answered only as tall as the captures show
-/// it, with the folder on one row. The 52-row window still names it.
+/// it, and with a folder cut over rows only where claude cuts one. The 52-row
+/// window still names it.
 #[test]
-fn a_compact_settings_block_is_answered_up_to_25_rows_and_one_folder_row() {
+fn a_compact_settings_block_is_answered_up_to_25_rows_with_no_other_folder_cut() {
     let folder = " /tmp/claude-trust-probe\n";
     let wrapped = changed(SETTINGS, folder, " /tmp/claude-trust-pro\n be\n");
     refused("39 columns, two folder rows", &wrapped);
 
-    // The folder wrap measured for a spaced frame of 40 columns, in a compact
-    // block of 20 rows: the settings row alone, a measured combination.
+    // A 25-cell first row under a 40-column rule, which claude does not cut, in
+    // a compact block of 20 rows: the settings row alone, a measured combination.
     let warning = SETTINGS.find(" ⚠").unwrap_or_else(|| panic!("a warning"));
     let source = SETTINGS
         .find(" Trusting")
@@ -390,7 +391,7 @@ fn a_compact_settings_block_is_answered_up_to_25_rows_and_one_folder_row() {
     );
     let wrapped = changed(&source_only, folder, " /tmp/ae-dialog-probe/proj\n ect\n");
     assert_eq!(wrapped.trim().lines().count(), 20);
-    let why = refused("the spaced wrap", &wrapped);
+    let why = refused("a short first folder row", &wrapped);
     assert!(why.contains("not one wrapped path"), "{why}");
 
     // 25 rows as captured; one more wrapped row keeps every word.

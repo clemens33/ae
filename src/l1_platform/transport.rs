@@ -1451,16 +1451,29 @@ pub fn capture_pane_checked(server: &ServerId, pane: &str) -> Option<(String, bo
     })
 }
 
-/// A live pane's cwd — TEST ONLY for the spawn-seam pins. `None` when the
-/// query failed or answered empty; the CALLER hard-fails on `None`, because
-/// an unobserved pane proves nothing about the seam.
-#[cfg(test)]
+/// A live pane's cwd as tmux reads it: the directory of the leader of the pane
+/// terminal's foreground process group, exactly as printed. `None` when the
+/// query failed or answered no one line; a caller takes `None` as no proof.
+///
+/// A product read by the lead ruling of 2026-12-05 (option P) under the owner
+/// rule that `auto_trust` answers only for a directory ae chose; its one
+/// product caller is `autotrust::stands_in`. The spawn-seam pins read it too.
 #[must_use]
 pub fn observe_pane_current_path(server: &ServerId, pane: &str) -> Option<String> {
     if !addressable(server) {
         return None;
     }
     let (succeeded, stdout) = run(PROGRAM, &tmux::pane_current_path_args(server, pane));
+    tmux::interpret_pane_path(succeeded, &stdout)
+}
+
+/// `pane`'s terminal, or `None` when tmux did not answer.
+#[must_use]
+pub fn observe_pane_tty(server: &ServerId, pane: &str) -> Option<String> {
+    if !addressable(server) {
+        return None;
+    }
+    let (succeeded, stdout) = run(PROGRAM, &tmux::pane_tty_args(server, pane));
     tmux::interpret_display_value(succeeded, &stdout)
 }
 

@@ -15,7 +15,7 @@ the whole frame.
 |---|---|---|
 | `claude-2.1.330-plain-80x24.txt` | claude 2.1.330 | the folder-trust modal, no project settings: the measured shape, still answerable |
 | `claude-2.1.330-settings-80x24.txt` | claude 2.1.330 | `.claude/settings.json` with 1 permission: one `⚠` warning and the "Trusting this folder loads" row |
-| `claude-2.1.330-settings-40x12.history.txt` | claude 2.1.330 | the same at 40x12, history read; title and question above the screen |
+| `claude-2.1.330-settings-40x12.history.txt` | claude 2.1.330 | the same at 40x12, history read; title and question above the screen. Its folder rows were first scrubbed to a shorter path, which left a 25-cell first row claude never draws; repaired 2026-12-05 to a same-width scrub, `…/scrubbed-dir/proj` (38 cells) and `ect` |
 | `claude-2.1.330-settings-only-120x40.txt` | claude 2.1.330 | a settings file with no permission or hook: only the "Trusting this folder loads" row |
 | `claude-2.1.330-hooks-80x24.history.txt` | claude 2.1.330 | 6 permissions and a `PreToolUse` hook at 80x24, history read; rule to hint is 25 rows |
 | `claude-2.1.330-hooks-80x50.txt` | claude 2.1.330 | the same at 80x50, whole on screen |

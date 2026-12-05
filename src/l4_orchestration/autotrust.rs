@@ -60,12 +60,17 @@ pub(crate) struct Seat<'a> {
 pub(crate) struct Proof {
     name: String,
     episode: String,
+    /// The tool process of the proven start.
+    pid: u32,
     folder: PathBuf,
     kind: Kind,
     /// The measured block variant this proof covers.
     variant: TrustVariant,
     /// The raw settings warnings this proof covers (`TrustSighting::block`).
     block: String,
+    /// The refusal of a joined folder this proof lifted by finding the tool
+    /// standing in it (`TrustSighting::wrapped`).
+    wrapped: Option<String>,
 }
 
 impl Proof {
@@ -75,9 +80,12 @@ impl Proof {
     }
 
     /// Whether `sighting` is the block this proof was made for: the same
-    /// variant and, for a settings block, the same raw warning text.
+    /// variant, a folder drawn the same way and, for a settings block, the
+    /// same raw warning text.
     pub(crate) fn covers(&self, sighting: &TrustSighting) -> bool {
-        self.variant == sighting.variant && self.block == sighting.block
+        self.variant == sighting.variant
+            && self.block == sighting.block
+            && self.wrapped == sighting.wrapped
     }
 }
 
@@ -120,7 +128,7 @@ pub enum Due {
 /// Whether `sighting` is this seat's to answer. It reads the pane's identity,
 /// the process table and the journal; it presses nothing and waits for nothing.
 pub(crate) fn due(seat: &Seat<'_>, sighting: &TrustSighting) -> Due {
-    match prove(seat, &sighting.folder, sighting.variant, &sighting.block) {
+    match prove(seat, sighting) {
         Ok(proof) => owed(crate::store::open(seat.dir).events_source(), &proof.episode),
         Err(why) => Due::Declined(why),
     }
@@ -212,16 +220,13 @@ fn try_in_wait(
 }
 
 /// The seat, proven from its records and its pane as [`start`] proves it, and
-/// the seat's folder equal to `drawn`, both canonical. `variant` is which
-/// measured block was drawn; every measured variant is answered alike (owner
-/// ruling 2026-11-23), and the proof keeps it so a key never lands on a block
-/// that changed shape between the reads.
-pub(crate) fn prove(
-    seat: &Seat<'_>,
-    drawn: &str,
-    variant: TrustVariant,
-    block: &str,
-) -> Result<Proof, String> {
+/// the seat's folder equal to the one `sighting` names, both canonical. A
+/// folder joined from wrapped rows is the seat's only while the proven tool
+/// [`stands_in`] it, and is otherwise refused as the rows alone are. Every
+/// measured variant is answered alike (owner ruling 2026-11-23), and the proof
+/// keeps what was drawn so a key never lands on a block that changed shape
+/// between the reads.
+pub(crate) fn prove(seat: &Seat<'_>, sighting: &TrustSighting) -> Result<Proof, String> {
     let (meta, proof) = start(seat)?;
     let recorded = crate::meta::resolve_seat_dir(&meta, seat.slot)?;
     if !Path::new(&recorded).is_absolute() {
@@ -229,17 +234,60 @@ pub(crate) fn prove(
     }
     let folder = crate::doors::canonical_strict_dir(Path::new(&recorded))
         .map_err(|why| format!("the seat's folder {}", place(&why)))?;
-    let shown = crate::doors::canonical_strict_dir(Path::new(drawn))
-        .map_err(|why| format!("the drawn folder {}", place(&why)))?;
-    if folder != shown {
-        return Err(format!("the modal names {drawn}, not the seat's folder"));
+    let drawn = &sighting.folder;
+    match &sighting.wrapped {
+        None => {
+            let shown = crate::doors::canonical_strict_dir(Path::new(drawn))
+                .map_err(|why| format!("the drawn folder {}", place(&why)))?;
+            if folder != shown {
+                return Err(format!("the modal names {drawn}, not the seat's folder"));
+            }
+        }
+        // Rows that are the seat's folder exactly as claude would draw it, and
+        // the tool standing in it: the rows alone cannot tell it from a folder
+        // with a space at a cut.
+        Some(refusal) => {
+            if folder.to_str() != Some(drawn.as_str()) || !stands_in(seat, proof.pid, &folder) {
+                return Err(refusal.clone());
+            }
+        }
     }
     Ok(Proof {
         folder,
-        variant,
-        block: block.to_owned(),
+        variant: sighting.variant,
+        block: sighting.block.clone(),
+        wrapped: sighting.wrapped.clone(),
         ..proof
     })
+}
+
+/// Whether the proven tool `pid` stands in `folder`. tmux names a pane's
+/// working directory from the leader of its terminal's foreground process
+/// group, so the tool must lead that group on this pane's terminal before and
+/// after the read, and the directory named must be `folder`, both canonical.
+/// On Linux the kernel must name `folder` for `pid` as well
+/// ([`crate::procs::proc_cwd`]), because tmux there answers with the session
+/// leader's directory when it cannot read the tool's. Anything unread, unknown
+/// or changed is `false` (lead ruling 2026-12-05, option P, under the owner
+/// rule that `auto_trust` answers only for a directory ae chose).
+fn stands_in(seat: &Seat<'_>, pid: u32, folder: &Path) -> bool {
+    let leads = || {
+        let argv = crate::procs::PsArgv::foreground_of(pid);
+        let Some((true, printed)) = crate::transport::run_ps_observed(&argv) else {
+            return false;
+        };
+        crate::procs::foreground_tty(&printed, pid).is_some_and(|tty| {
+            crate::transport::observe_pane_tty(seat.server, seat.pane)
+                .is_some_and(|pane| crate::tmux::tty_is_a_pane(tty, &[pane]))
+        })
+    };
+    leads()
+        && (!cfg!(target_os = "linux")
+            || crate::procs::proc_cwd(pid).is_some_and(|cwd| cwd == folder))
+        && crate::transport::observe_pane_current_path(seat.server, seat.pane)
+            .and_then(|cwd| crate::doors::canonical_strict_dir(Path::new(&cwd)).ok())
+            .is_some_and(|cwd| cwd == folder)
+        && leads()
 }
 
 /// The seat's tool START, proven from its records and its pane: the recorded
@@ -291,10 +339,12 @@ pub(crate) fn start(seat: &Seat<'_>) -> Result<(crate::meta::Meta, Proof), Strin
     let proof = Proof {
         name: entry.name.clone(),
         episode: format!("{}:{launch}:{pid}", seat.slot),
+        pid,
         folder: PathBuf::new(),
         kind: Kind::Trust,
         variant: TrustVariant::Plain,
         block: String::new(),
+        wrapped: None,
     };
     Ok((meta, proof))
 }
@@ -484,7 +534,16 @@ pub(crate) fn seat_sample<T>(
 /// Prove `proof`'s seat again before a key: `Ok(false)` when it changed.
 pub(crate) fn again(seat: &Seat<'_>, proof: &Proof, drawn: &str) -> Result<bool, String> {
     match proof.kind {
-        Kind::Trust => prove(seat, drawn, proof.variant, &proof.block).map(|again| again == *proof),
+        Kind::Trust => {
+            let sighting = TrustSighting {
+                folder: drawn.to_owned(),
+                wrapped: proof.wrapped.clone(),
+                toward_yes: None,
+                variant: proof.variant,
+                block: proof.block.clone(),
+            };
+            prove(seat, &sighting).map(|again| again == *proof)
+        }
         Kind::Dismiss => start(seat).map(|(_, again)| {
             again.name == proof.name
                 && proof.episode.rsplit_once('@').map(|(start, _)| start)
@@ -921,8 +980,7 @@ mod tests {
                 pane: "%0",
                 tool: "claude",
             };
-            prove(&seat, "/tmp", crate::watchdog::TrustVariant::Plain, "")
-                .expect_err("no live pane to prove")
+            prove(&seat, &sighting(TrustVariant::Plain, "")).expect_err("no live pane to prove")
         };
         let roster = "seat.main=lead\nagent_bin.main=claude\n";
         let named = format!("tmux_server=ae-a\n{roster}");
@@ -991,10 +1049,12 @@ mod tests {
         let proof = Proof {
             name: "lead".to_owned(),
             episode: "main:start:7".to_owned(),
+            pid: 7,
             folder: std::path::PathBuf::from("/tmp"),
             kind: super::Kind::Trust,
             variant: crate::watchdog::TrustVariant::Plain,
             block: String::new(),
+            wrapped: None,
         };
         let refused = reserve(&seat, &proof, true).expect_err("already spent");
         assert_eq!(refused, "main:start:7 is already spent");
@@ -1078,6 +1138,7 @@ mod tests {
     fn sighting(variant: TrustVariant, block: &str) -> TrustSighting {
         TrustSighting {
             folder: "/work/project".to_owned(),
+            wrapped: None,
             toward_yes: None,
             variant,
             block: block.to_owned(),
@@ -1092,15 +1153,25 @@ mod tests {
         let proof = Proof {
             name: "helper".to_owned(),
             episode: "start-one".to_owned(),
+            pid: 7,
             folder: PathBuf::from("/work/project"),
             kind: Kind::Trust,
             variant: TrustVariant::Settings,
             block: "warning".to_owned(),
+            wrapped: None,
         };
         assert!(proof.covers(&sighting(TrustVariant::Settings, "warning")));
         assert!(!proof.covers(&sighting(TrustVariant::Settings, "other warning")));
         assert!(!proof.covers(&sighting(TrustVariant::HomeSettings, "warning")));
         assert!(!proof.covers(&sighting(TrustVariant::Plain, "")));
+        let joined = TrustSighting {
+            wrapped: Some("the folder row is not one row".to_owned()),
+            ..sighting(TrustVariant::Settings, "warning")
+        };
+        assert!(
+            !proof.covers(&joined),
+            "one row never covers a joined folder"
+        );
     }
 
     mod seat_sample {

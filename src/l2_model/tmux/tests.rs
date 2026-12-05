@@ -3838,6 +3838,39 @@ fn pane_current_path_argv_targets_the_pane_and_format() {
             "#{pane_current_path}"
         ]
     );
+    assert_eq!(
+        super::pane_tty_args(&sock, "%3"),
+        vec![
+            "-S",
+            "/tmp/s",
+            "display-message",
+            "-p",
+            "-t",
+            "%3",
+            "#{pane_tty}"
+        ]
+    );
+}
+
+/// The cwd proof of a wrapped trust folder compares this answer: a trailing
+/// blank or newline in a directory name must never read as its trimmed twin.
+#[test]
+fn a_pane_path_is_read_exactly_as_printed() {
+    let read = super::interpret_pane_path;
+    assert_eq!(read(true, "/work/a\n"), Some("/work/a".to_owned()));
+    for exact in ["/work/a ", " /work/a", "/work/a\t", "/work/a\u{a0}"] {
+        assert_eq!(read(true, &format!("{exact}\n")), Some(exact.to_owned()));
+    }
+    for (label, printed) in [
+        ("a directory name ending in a newline", "/work/a\n\n"),
+        ("two lines", "/work/a\n/work/b\n"),
+        ("no newline", "/work/a"),
+        ("an empty answer", "\n"),
+        ("nothing", ""),
+    ] {
+        assert_eq!(read(true, printed), None, "{label}");
+    }
+    assert_eq!(read(false, "/work/a\n"), None, "a failed query");
 }
 
 /// appcue R2 frozen acceptance: the pane-place query prints (never flashes)
