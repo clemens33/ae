@@ -22,7 +22,7 @@ use crate::tmux::{
 
 /// `--help`, verbatim.
 pub const USAGE: &str = "\
-Usage: ae orchestrator [--popup|--settings --client <name> | --quota-dialog --client <name> --client-pid <pid> --server-pid <pid> --server-start <epoch> --session-id <$id> | --attach | --no-attach | --inside-tmux | --no-autostart]
+Usage: ae orchestrator [--popup|--settings --client <name> | --quota-dialog --client <name> --client-pid <pid> --server-pid <pid> --server-start <epoch> --session-id <$id> | --attach | --no-attach | --inside-tmux | --no-autostart | --restart --owner-input <id>]
 
 Bare `ae orchestrator` starts or reattaches the orchestrator seat from its
 dedicated config under ae's state home. With `--popup --client`, pick a live
@@ -54,7 +54,40 @@ Open it with prefix a on an ae-owned server.
 Sessions on another tmux server are absent: tmux cannot switch a client across
 servers, and the picker reads only the calling server.
 
+With `--restart --owner-input <id>`, an agent seat of another session carries
+out the owner's order: it restarts the orchestrator seat, or starts a stopped
+one. The id is a request the seat's session holds that `requests --verify`
+proves as the owner's words, and those whole words are one of: restart
+orchestrator, restart the orchestrator, orchestrator neu starten (restart),
+start orchestrator, start the orchestrator, starte orchestrator (start only a
+stopped seat). One owner input orders once. A restart loses an
+unsent draft in the orchestrator's composer. From the phone, the owner's own
+order is /orchestrator restart.
+
 ";
+
+pub(crate) mod restart;
+
+/// The first word of the seat's restart form, which decides it.
+const RESTART_FLAG: &str = "--restart";
+
+/// What the restart form says to any other tail.
+pub(crate) const RESTART_USAGE: &str = "Usage: ae orchestrator --restart --owner-input <id>";
+
+/// Whether the tail is the seat's restart form, decided by its first word.
+pub(crate) fn is_restart(tail: &[String]) -> bool {
+    tail.first().is_some_and(|word| word == RESTART_FLAG)
+}
+
+/// The owner input of `--restart --owner-input <id>`, the form's one grammar.
+pub(crate) fn restart_input(tail: &[String]) -> Option<&str> {
+    match tail {
+        [flag, key, id] if flag == RESTART_FLAG && key == "--owner-input" && !id.is_empty() => {
+            Some(id)
+        }
+        _ => None,
+    }
+}
 
 /// The canonical orchestrator session name.
 pub const ORCHESTRATOR_SESSION: &str = "orchestrator";
@@ -1695,6 +1728,29 @@ mod tests {
 
     /// The clock every watchdog fact in this module's fixtures is stamped at.
     const NOW: i64 = 2_000;
+
+    #[test]
+    fn the_seat_restart_form_is_decided_by_its_first_word_and_read_whole() {
+        let tail = |words: &[&str]| -> Vec<String> {
+            words.iter().map(|word| (*word).to_owned()).collect()
+        };
+        assert!(super::is_restart(&tail(&["--restart"])));
+        assert!(super::is_restart(&tail(&["--restart", "extra"])));
+        assert!(!super::is_restart(&tail(&["--popup", "--restart"])));
+        assert!(!super::is_restart(&tail(&[])));
+        let whole = tail(&["--restart", "--owner-input", "ae-1"]);
+        assert_eq!(super::restart_input(&whole), Some("ae-1"));
+        for words in [
+            &["--restart"][..],
+            &["--restart", "--owner-input"],
+            &["--restart", "--owner-input", ""],
+            &["--restart", "--other", "ae-1"],
+            &["--other", "--owner-input", "ae-1"],
+            &["--restart", "--owner-input", "ae-1", "more"],
+        ] {
+            assert_eq!(super::restart_input(&tail(words)), None, "{words:?}");
+        }
+    }
 
     fn session(name: &str, id: &str, rank: u8, main_pane: &str) -> PickerSession {
         PickerSession {

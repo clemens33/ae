@@ -78,7 +78,7 @@ Every message is asked in **one session's shared chat** — admitted, capped at 
 1. **Reply-to-routing.** **Reply** (Telegram swipe-reply) to any message the bridge forwarded and your message is asked in the chat of that message's session (of the seat that spoke it, when it is a lead-pair seat). It wins over `@session` and the selection below. A reply the bridge cannot route — one whose quoted message carries no recognizable session label, such as a photo, a sticker or a message from another chat — is answered `Couldn't tell which session that was a reply to` and never becomes a default ask.
 2. **Compact prefix — `@session <msg>` or `@session:seat <msg>`.** Asks that session's chat once, without changing the selection.
 3. **Selection — `/use <session> [seat]`.** Plain messages (no slash, no `@`) then go to that session's chat; `/use` shows the selection; `/use clear` drops it, and plain messages ask the orchestrator again. A selection whose session stopped, or whose seat is no longer in the lead pair, is refused rather than redirected. An unreadable selection is refused too, and the answer names `/use clear`.
-4. **Default — the orchestrator seat.** With nothing selected, a plain message is asked in the orchestrator seat's chat, exactly as a plain message to a selected session: the same admission, the same cap of five open asks and the same reply threading back here. The seat is the session the role census proves, the one the settings menu's orchestrator control uses: `meta_agent=true` together with the seat overlay. It is found by its canonical state directory, never by its name, so a renamed seat works, while a workspace that carries only the role bit and a worktree session that shares the seat's name do not. When the seat cannot take the message, nothing is sent and the chat gets one line that names the cause and the alternatives `@session` and `/use`. The causes are: no seat recorded, a role claim that cannot be proven (damaged, duplicate, or without the seat overlay), the seat not running, and the seat having no lead pair. The daemon never redirects the message to another session.
+4. **Default — the orchestrator seat.** With nothing selected, a plain message is asked in the orchestrator seat's chat, exactly as a plain message to a selected session: the same admission, the same cap of five open asks and the same reply threading back here. The seat is the session the role census proves, the one the settings menu's orchestrator control uses: `meta_agent=true` together with the seat overlay. It is found by its canonical state directory, never by its name, so a renamed seat works, while a workspace that carries only the role bit and a worktree session that shares the seat's name do not. When the seat cannot take the message, nothing is sent and the chat gets one line that names the cause and the alternatives `@session` and `/use`. The causes are: no seat recorded, a role claim that cannot be proven (damaged, duplicate, or without the seat overlay), the seat not running, and the seat having no lead pair. For the last two, the line also names [`/orchestrator restart`](#restarting-the-orchestrator). The daemon never redirects the message to another session.
 
 **Precedence** (per message, after trimming): starts with `/` → **always a command** (even sent as a reply); else a reply → that message's session, or the refusal above; else `@…` → that session; else plain text → the `/use` selection, else the orchestrator seat, else the refusal of rung 4. Who is authorized does not change: the allow-list and the private-chat rule above apply to every rung.
 
@@ -95,21 +95,44 @@ Every message is asked in **one session's shared chat** — admitted, capped at 
 /session <name|id-prefix> ask  <seat> <msg…>    ask that session's chat, for that seat
 /session <name|id-prefix> send <seat> <msg…>    the same ask (the old spelling still works)
 @session[:seat] <msg…>                      ask that session's chat once
+/orchestrator restart                       restart a stuck orchestrator, or start a stopped one
 ```
 
 - `<name|id-prefix>` resolves only against **running** sessions (exact name, or a unique `session_id` prefix). Two matches, none, or a stopped session refuse with nothing sent.
 - `[seat]` must be one of the session's **lead pair** (`lead` or `claude:lead` alike); a worker is refused. With no seat the chat's own router chooses between the lead pair, as it does for a line typed in the chat.
 - An ask is recorded as the chat's own (`human:chat` on screen), so the seat answers it with the reply command it carries, and that answer is forwarded back here.
 
-**Command menu.** When inbound is enabled, the daemon registers the slash commands (`/list`, `/quota`, `/use`, `/session`, `/help`) with Telegram (`setMyCommands`) on startup, so they show up in the chat's `/` menu — no need to memorise the grammar. Best-effort: a registration failure is logged and ignored.
+**Command menu.** When inbound is enabled, the daemon registers the slash commands (`/list`, `/quota`, `/use`, `/session`, `/help`, `/orchestrator`) with Telegram (`setMyCommands`) on startup, so they show up in the chat's `/` menu — no need to memorise the grammar. Best-effort: a registration failure is logged and ignored.
 
 `/quota` answers from locally held evidence, with effective usage, each window's reset and observation age, and stale or limit notes. It never refreshes vendor quota or calls a model. agy says `not checked`: asking it runs the agy CLI, which this view never does. Long replies end with the number of scopes not shown in full.
 
-**Replay safety.** The daemon advances its `getUpdates` offset (persisted in `~/.ae/telegram/tg_offset`) only *after* an update is durably handled. Each ask's request id is derived from its Telegram update, so an update replayed after a crash finds its recorded ask and is not asked again. An authorized target that stays undeliverable gets a bounded give-up: after a bounded number of retries the daemon sends the text back to the chat and, *only once Telegram accepts that notice*, advances — so one dead pane can't stall the queue, and nothing is dropped without a delivered notice. The refusal of an unavailable orchestrator default is held the same way: it is sent confirmed, and the offset advances only once Telegram accepted it. Delivery is at least once, never exactly once; the windows that can repeat one message are listed in [the chat's Telegram section](../chat.md#telegram).
+**Replay safety.** The daemon advances its `getUpdates` offset (persisted in `~/.ae/telegram/tg_offset`) only *after* an update is durably handled. Each ask's request id is derived from its Telegram update, so an update replayed after a crash finds its recorded ask and is not asked again. An authorized target that stays undeliverable gets a bounded give-up: after a bounded number of retries the daemon sends the text back to the chat, names the last refusal the delivery gave and [the recovery command](#restarting-the-orchestrator) and, *only once Telegram accepts that notice*, advances — so one dead pane can't stall the queue, and nothing is dropped without a delivered notice. The refusal of an unavailable orchestrator default is held the same way: it is sent confirmed, and the offset advances only once Telegram accepted it. Delivery is at least once, never exactly once; the windows that can repeat one message are listed in [the chat's Telegram section](../chat.md#telegram).
 
 ## Talking to the orchestrator
 
 The [orchestrator seat](commands.md#ae-orchestrator) is where plain messages go by default: with no `/use` selection, your plain messages are asked in its chat (`objective: …`, `status`, `what next`, … are plain messages). `/use <session>` selects another session, `/use clear` returns to the seat, and `@session <msg>` asks any session once. Its `say` reports reach you as `[orchestrator] …`. When the seat is stopped or cannot be proven, you get the one-line refusal of [rung 4](#inbound-commands-chat--ae), never a redirect.
+
+## When your message is not delivered
+
+An ask whose delivery refuses it, for example because the seat's composer holds an unsent draft, starts a **blocked episode** for its target in `~/.ae/telegram/blocked.json`. When the episode is 3 minutes old, the bridge tells the chat **once**: the target seat, since when (UTC), the last refusal as the delivery gave it, and `/orchestrator restart`. The alarm changes nothing about what is delivered: every guard stays, and the message keeps its ordinary retries and give-up. The one exception: after a successful [restart](#restarting-the-orchestrator), an owed ask of the orchestrator's session starts its retry count again.
+
+A message that never reaches a delivery starts no episode, because it is answered at once. A stopped orchestrator seat, or one that cannot be asked, gets the [rung 4](#inbound-commands-chat--ae) refusal with `/orchestrator restart`. A vacant or unproven seat and an unresolved `@session` get their own refusal. A delivery whose outcome ae cannot tell is reported as `pasted …, submit not confirmed` and starts no episode either.
+
+An episode ends when its target takes an ask, when a restart brings the orchestrator's session back, or **12 hours after its last refusal**. ae sees no other recovery, such as a draft cleared at the keyboard, so without the last bound the next block of that target would never be told.
+
+## Restarting the orchestrator
+
+`/orchestrator restart` (or `/orchestrator@<bot> restart`) from the authorized private chat restarts the orchestrator seat: a running one is stopped and started again from its record, and a stopped one is started. The bridge does it itself, so it works when no seat answers. It restarts nothing else, and any other `/orchestrator …` line gets the usage line.
+
+- **It sends no key and no text into a pane, and clears no draft.** A restart ends the pane, so **an unsent draft in the orchestrator's composer is lost**. The reply says so.
+- The bridge proves the seat first: the role census names one session, its record holds one session uuid and a positive tmux server, and a running seat is proven live. The stop is the bound stop of that incarnation; a seat that declares `working`, `waiting-agent` or `blocked` does not refuse it, since the owner ordered it. The start is the unattended resume the settings menu runs, with the bridge's own state root and config.
+- **Any doubt refuses** with `ae: restart REFUSED — <why>. Nothing was changed.` Refused are also a forwarded message, one sent through a bot, and an order more than 10 minutes old (send it again).
+- If the stop ran and ae cannot prove the seat stopped, nothing is started. If it stopped and the start failed, the reply says `ae: restart FAILED — …`: send the command again, which starts the stopped seat.
+- **One order, one act.** The bridge records the order in `~/.ae/telegram/recovery/` before anything acts. A replayed update gets the first answer again; a record without an answer is never run again.
+- The orchestrator's own journal holds `orchestrator-restart` before the act and `orchestrator-restart-result` after it, each citing the order's id.
+- **A restart order does not wait behind a stuck message.** While an earlier message is retried, the bridge reads ahead and carries out restart orders within the 100 updates from the owed one. An order queued further back waits until that message is delivered or given up.
+
+An agent seat can carry out the same restart on your word: [`ae orchestrator --restart`](commands.md#ae-orchestrator).
 
 ## The board message
 
@@ -166,6 +189,8 @@ There is **one** bridge implementation: the ae core binary, run in the
 |---|---|
 | `~/.ae/telegram/tg_offset` | Durable inbound `getUpdates` cursor. Advances only *after* an update is durably routed — at-least-once (see **Replay safety**, above) |
 | `~/.ae/telegram/current_target` | The `/use` selection: `<session>\t<seat>`, `*` for the chat's own router |
+| `~/.ae/telegram/blocked.json` | The [blocked episodes](#when-your-message-is-not-delivered): target, first and last refusal, the reason and whether the chat was told. A file that does not parse reads as empty |
+| `~/.ae/telegram/recovery/` | One file per restart order, from the phone or a seat, written before it acts and holding what it came to; an order is never run twice (0600) |
 | `~/.ae/telegram/desk-pin` | The board message: `ae-desk-pin 1`, the chat, then the message id and `pinned 0` or `pinned 1` once one was sent. Strict: a file that does not parse holds the board |
 | `~/.ae/telegram/desk-pin.shown` | The text the board message shows, bound to its chat and message id (up to 16 KiB); a cache, a missing or mismatched one costs one edit |
 | `~/.ae/telegram/stale-inbound.jsonl` | Phone messages a start held back as older than its cutoff, one JSON object each with their text (0600, never read back) |

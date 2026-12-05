@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Duration;
 
-use super::inbound::{self, Accepted, Chat, Inbox, Origin, Policy, Refusal, Submit, Submitted};
+use super::inbound::{
+    self, Accepted, Chat, Inbox, Origin, Policy, Recover, Refusal, Submit, Submitted,
+};
 use super::routing::{RunningSession, Seat, Target, World};
 use super::{Api, Echoes, Outbound, Settings, Watch};
 use crate::console::submit::Outcome;
@@ -155,8 +157,9 @@ impl Submit for SharedChat {
             body: text.to_owned(),
             minted: origin.minted(),
         };
-        let Ok(carried) = crate::console::term::submit_external(&self.root, ask) else {
-            return Submitted::No(Refusal::Transient);
+        let carried = match crate::console::term::submit_external(&self.root, ask) {
+            Ok(carried) => carried,
+            Err(why) => return Submitted::No(Refusal::Transient, one_line(&why)),
         };
         let (id, seat) = (carried.id, carried.seat);
         if carried.replayed {
@@ -169,9 +172,30 @@ impl Submit for SharedChat {
                 note: carried.note,
             },
             Outcome::Uncertain(_) | Outcome::Unknown(..) => Submitted::Unconfirmed { id, seat },
-            Outcome::NotDelivered(_) => Submitted::No(Refusal::Transient),
+            Outcome::NotDelivered(_) => Submitted::No(Refusal::Transient, one_line(&carried.wrote)),
         }
     }
+}
+
+/// The most characters of a refusal the phone is told.
+const REASON_MAX: usize = 400;
+
+/// What a delivery said of itself as one line the phone can read: control
+/// characters become spaces, the program's prefix goes, and a long text is cut.
+pub(crate) fn one_line(said: &str) -> String {
+    let flat: String = said
+        .trim()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let line = flat.strip_prefix("ae: ").unwrap_or(&flat);
+    if line.chars().count() <= REASON_MAX {
+        return line.to_owned();
+    }
+    line.chars()
+        .take(REASON_MAX - 1)
+        .chain(std::iter::once('…'))
+        .collect()
 }
 
 /// The orchestrator role census: a state root in, the seat's session name out.
@@ -331,7 +355,23 @@ fn lead_pair(bytes: &[u8], meta: &Meta) -> Vec<String> {
     seats.iter().map(|entry| entry.name.clone()).collect()
 }
 
-/// Run the bridge until the process is stopped.
+/// Run the bridge until the process is stopped, with no restart wired: every
+/// restart order is refused.
+///
+/// # Errors
+///
+/// As [`run_with`].
+pub fn run(
+    paths: &Paths,
+    knobs: Knobs,
+    census: Census,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
+    serve(paths, knobs, census, None, err)
+}
+
+/// Run the bridge until the process is stopped, carrying out the owner's
+/// restart orders through `recovery`.
 ///
 /// # Errors
 ///
@@ -339,10 +379,21 @@ fn lead_pair(bytes: &[u8], meta: &Meta) -> Vec<String> {
 /// failure degrades within its own cycle and is reported rather than fatal —
 /// a bridge that exits because one poll failed is a bridge that stops relaying
 /// the first time a laptop's wifi drops.
-pub fn run(
+pub fn run_with(
     paths: &Paths,
     knobs: Knobs,
     census: Census,
+    recovery: Arc<dyn Recover>,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
+    serve(paths, knobs, census, Some(recovery), err)
+}
+
+fn serve(
+    paths: &Paths,
+    knobs: Knobs,
+    census: Census,
+    recovery: Option<Arc<dyn Recover>>,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
     let settings = match super::load_settings(&paths.config, &paths.home) {
@@ -374,7 +425,10 @@ pub fn run(
     let since = knobs.grace.map_or(i64::MIN, |grace| {
         start.saturating_sub(i64::try_from(grace.as_secs()).unwrap_or(i64::MAX))
     });
-    let relay = Relay::new(since, paths.config.clone(), outbound, census);
+    let relay = Relay {
+        recovery,
+        ..Relay::new(since, paths.config.clone(), outbound, census)
+    };
     let (words, inbox_words) = std::sync::mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
 
@@ -434,6 +488,8 @@ struct Relay {
     config: PathBuf,
     outbound: super::scope::Scope,
     census: Census,
+    /// The lifecycle act of the owner's restart order.
+    recovery: Option<Arc<dyn Recover>>,
 }
 
 impl Relay {
@@ -444,6 +500,7 @@ impl Relay {
             config,
             outbound,
             census,
+            recovery: None,
         }
     }
 }
@@ -467,6 +524,9 @@ fn spawn_inbound(
         paths.config.clone(),
         paths.ae_home.clone(),
     );
+    if let Some(recovery) = &relay.recovery {
+        inbox = inbox.with_recovery(Arc::clone(recovery));
+    }
     let machine = Machine::under(paths.roots()).with_census(relay.census);
     let chat_submit = SharedChat {
         root: paths.ae_home.clone(),
@@ -578,7 +638,7 @@ fn pump(
 
 /// The slash commands the chat's `/` menu offers, and the whole of what
 /// [`register_commands`] publishes.
-const MENU: [(&str, &str); 5] = [
+const MENU: [(&str, &str); 6] = [
     ("list", "Running sessions and their agents"),
     ("quota", "Cached quota by account"),
     (
@@ -590,6 +650,10 @@ const MENU: [(&str, &str); 5] = [
         "Send or ask a specific agent: /session <ref> send|ask <agent> <msg>",
     ),
     ("help", "What ae understands here"),
+    (
+        "orchestrator",
+        "Restart a stuck or stopped orchestrator: /orchestrator restart",
+    ),
 ];
 
 /// Publish [`MENU`], and CARRY ON WHATEVER HAPPENS.
@@ -922,11 +986,119 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_reaches_the_phone_as_one_bounded_line() {
+        assert_eq!(super::one_line(" ae: seat\nbusy\t "), "seat busy");
+        let cut = super::one_line(&"x".repeat(super::REASON_MAX + 100));
+        assert_eq!(cut.chars().count(), super::REASON_MAX);
+        assert!(cut.ends_with('…'), "{cut}");
+    }
+
+    #[derive(Debug)]
+    struct NeverOrdered;
+
+    impl super::Recover for NeverOrdered {
+        fn restart(
+            &self,
+            _order: &crate::telegram::inbound::Restart,
+        ) -> crate::telegram::inbound::Restarted {
+            panic!("a bridge that never started took an order")
+        }
+    }
+
+    #[test]
+    fn a_bridge_with_a_restart_wired_names_why_an_unusable_config_starts_nothing() {
+        let root = std::env::temp_dir().join(format!("ae-tg-wired-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut said = Vec::new();
+        let status = super::run_with(
+            &Paths::under(&root),
+            Knobs::default(),
+            super::unwired,
+            Arc::new(NeverOrdered),
+            &mut said,
+        )
+        .unwrap();
+        assert_eq!(status, 1);
+        let said = String::from_utf8(said).unwrap();
+        assert!(said.starts_with("ae: "), "{said}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_root_ae_home_still_has_a_home_rather_than_none() {
         // `Path::parent` of "/" is None, and a daemon that cannot name a home
         // cannot expand a `~/token` path.
         let paths = Paths::under("/");
         assert_eq!(paths.home, PathBuf::from("/"));
+    }
+
+    #[test]
+    fn a_delivery_an_occupied_composer_held_back_tells_the_phone_what_the_carry_said() {
+        use crate::telegram::inbound::{Origin, Refusal, Submit as _, Submitted};
+        use crate::tracked::{self, IdentityTriple, Resolved};
+        const UUID: &str = "0199c0de-3333-4890-abcd-ef0123456789";
+        const SAID: &str =
+            "ae: ask to lead ABANDONED — composer occupied; nothing was pasted. Re-send.\n";
+        let root = std::env::temp_dir().join(format!("ae-tg-held-{}", std::process::id()));
+        let dir = root.join("sessions/s");
+        std::fs::create_dir_all(dir.join("messages")).unwrap();
+        std::fs::write(
+            dir.join("meta"),
+            format!(
+                "session=s\nsession_id={UUID}\nseat.main=lead\ntmux_server_kind=socket\n\
+                 tmux_server={}\n",
+                root.join("no-socket").display()
+            ),
+        )
+        .unwrap();
+        tracked::clear_test_hooks();
+        let held = IdentityTriple {
+            server: "/tmp/ae".to_owned(),
+            pane: "%9".to_owned(),
+            session_uuid: UUID.to_owned(),
+        };
+        tracked::queue_observe(Ok(held.clone()));
+        tracked::queue_observe(Ok(held));
+        tracked::fixture_address("main", "lead");
+        tracked::set_test_resolve(
+            Resolved {
+                pane: "%9".to_owned(),
+                agent: "lead".to_owned(),
+                slot: "main".to_owned(),
+                session: "s".to_owned(),
+            },
+            crate::inventory::ServerId::Ambient,
+        );
+        tracked::set_test_delivery(Err(crate::deliver::Failure::Abandoned {
+            held: crate::deliver::DeferHeld::ComposerOccupied,
+        }));
+        tracked::set_test_delivery_said(SAID);
+        let chat = super::SharedChat {
+            root: root.clone(),
+            echoes: super::Echoes::default(),
+        };
+        let target = crate::telegram::routing::Target {
+            session: "s".to_owned(),
+            dir,
+            session_id: UUID.to_owned(),
+            pair: vec!["lead".to_owned()],
+            seat: Some("lead".to_owned()),
+        };
+        let origin = Origin {
+            update_id: 7,
+            date: 1_800_000_000,
+            from_id: "42".to_owned(),
+        };
+        let said = chat.submit(&target, "status please", &origin);
+        tracked::clear_test_hooks();
+        let Submitted::No(Refusal::Transient, why) = said else {
+            panic!("a held delivery is owed: {said:?}");
+        };
+        assert_eq!(
+            why,
+            "ask to lead ABANDONED — composer occupied; nothing was pasted. Re-send."
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -955,7 +1127,10 @@ mod tests {
         };
         assert_eq!(
             chat.submit(&target, "hello", &origin),
-            Submitted::No(Refusal::Transient)
+            Submitted::No(
+                Refusal::Transient,
+                "the session records no usable session id".to_owned()
+            )
         );
         assert_eq!(
             crate::telegram::carried_ask(&chat.echoes, &target.session_id, &origin.request_id()),
@@ -1332,16 +1507,16 @@ mod tests {
             "the startup call must be setMyCommands: {:?}",
             seen[0].path
         );
-        // The five commands the router implements, and no sixth: a menu entry
+        // The six commands the router implements, and no seventh: a menu entry
         // the router does not implement is a promise the chat cannot keep.
-        for command in ["list", "use", "session", "quota", "help"] {
+        for command in ["list", "use", "session", "quota", "help", "orchestrator"] {
             assert!(
                 seen[0].body.contains(&format!(r#""command":"{command}""#)),
                 "{command} missing from the registered menu: {}",
                 seen[0].body
             );
         }
-        assert_eq!(super::MENU.len(), 5);
+        assert_eq!(super::MENU.len(), 6);
 
         let logged = String::from_utf8(err).unwrap();
         assert!(

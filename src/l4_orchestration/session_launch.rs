@@ -93,7 +93,8 @@ use plan::{EnvError, read_env};
 pub(crate) use plan::{parse_plan_with_attach, parse_seat_plan};
 
 pub(crate) use caller::{
-    Caller, LaunchCaller, LaunchRoute, is_own, own_uuid, refuse_lifecycle, seat_actor,
+    Caller, LaunchCaller, LaunchRoute, correlated_seat, is_own, own_uuid, refuse_lifecycle,
+    seat_actor,
 };
 #[cfg(test)]
 use preflight::check_resume_target;

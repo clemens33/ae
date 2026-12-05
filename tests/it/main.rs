@@ -209,6 +209,7 @@ mod pairpin_return_spec;
 mod parity;
 mod phase2;
 mod phase3;
+mod phonerecover_seat_spec;
 mod pipequiet_spec;
 mod presetreseat_spec;
 mod presetspawn_pins_spec;

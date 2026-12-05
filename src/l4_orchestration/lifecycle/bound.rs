@@ -210,7 +210,7 @@ pub(super) fn run(
         actor: fleet_actor(seen.provenance.actor, observed),
         reason: request.reason.to_owned(),
     };
-    let code = stopped(
+    let Ran { code, .. } = stopped(
         (root, &dir),
         request,
         (&guards, &who),
@@ -324,6 +324,24 @@ struct Guards {
     approved: bool,
 }
 
+/// How far a bound stop came.
+struct Ran {
+    /// Its exit code.
+    code: u8,
+    /// Whether the kill was sent, whatever it was proven to do.
+    reached: bool,
+}
+
+impl Ran {
+    /// A stop that ended before anything was killed.
+    const fn before(code: u8) -> Self {
+        Self {
+            code,
+            reached: false,
+        }
+    }
+}
+
 /// The bound stop after the proof under the lifecycle lock: the capture, the
 /// events hold, the held writes and the kill, then the buffered publication.
 #[allow(
@@ -338,17 +356,17 @@ fn stopped(
     provenance: Provenance,
     out: &mut impl Write,
     err: &mut impl Write,
-) -> io::Result<u8> {
+) -> io::Result<Ran> {
     let (name, uuid) = (request.name, request.uuid);
     let (server, stamp) = match proof {
         Proof::Proven { server, stamp } => (server, stamp),
         Proof::Absent { .. } => {
             let bound = Bound::new(name, uuid, provenance);
-            return already_stopped(dir, &bound, guards, err);
+            return already_stopped(dir, &bound, guards, err).map(Ran::before);
         }
         Proof::Refused(line) => {
             writeln!(err, "Error: {line}. Nothing was stopped.")?;
-            return Ok(EXIT_FAILED);
+            return Ok(Ran::before(EXIT_FAILED));
         }
     };
     let bound = Bound::new(name, uuid, provenance);
@@ -369,12 +387,12 @@ fn stopped(
         Ok(hold) => hold,
         Err(why) => {
             writeln!(err, "Error: {why}. Nothing was stopped.")?;
-            return Ok(EXIT_FAILED);
+            return Ok(Ran::before(EXIT_FAILED));
         }
     };
     if let Err(line) = seats_idle(dir, name, &hold, guards.approved, STOP.word) {
         writeln!(err, "Error: {line}. Nothing was stopped.")?;
-        return Ok(EXIT_FAILED);
+        return Ok(Ran::before(EXIT_FAILED));
     }
     let requested = super::with_reason(
         &format!(
@@ -388,7 +406,7 @@ fn stopped(
             err,
             "Error: ae could not record the stop request ({why}). Nothing was stopped."
         )?;
-        return Ok(EXIT_FAILED);
+        return Ok(Ran::before(EXIT_FAILED));
     }
     let mut held_out = Vec::new();
     let outcome = kill_under_lock(
@@ -427,7 +445,10 @@ fn stopped(
     let output = crate::error::with_status(code, out.write_all(&held_out));
     err.write_all(&held_err)?;
     output?;
-    Ok(code)
+    Ok(Ran {
+        code,
+        reached: true,
+    })
 }
 
 /// A proven, already stopped target: the same declaration guard as a kill,
@@ -623,6 +644,7 @@ pub(crate) fn caller_session_from(
 }
 
 /// The caller as the bound events record it, under the existing keys.
+#[derive(Clone)]
 pub(crate) struct Provenance {
     /// `actor`: see the module documentation.
     actor: &'static str,
@@ -671,6 +693,90 @@ impl Seen {
     pub(crate) fn actor(&self) -> &'static str {
         self.provenance.actor
     }
+
+    /// One row about the session `name` of `uuid`, naming `reference`, under
+    /// this caller.
+    pub(crate) fn row(
+        &self,
+        (name, uuid): (&str, &str),
+        action: &str,
+        reference: &str,
+        summary: &str,
+    ) -> String {
+        Bound::new(name, uuid, self.provenance.clone()).row(action, reference, summary)
+    }
+}
+
+/// Why [`owner_stop`] did not leave its target proven stopped.
+pub(crate) enum Unstopped {
+    /// Nothing was killed.
+    Refused(String),
+    /// The kill was sent, and ae cannot prove the target stopped.
+    Unproven(String),
+}
+
+/// The stop inside the orchestrator seat's restart. The owner ordered it, so it
+/// waives what a seat's cited owner words waive (G3): a seat that declares
+/// working, waiting-agent or blocked does not refuse. A target that is already
+/// stopped is left as it is.
+///
+/// # Errors
+///
+/// [`Unstopped`], saying whether the kill was sent.
+pub(crate) fn owner_stop(
+    root: &Path,
+    (name, uuid): (&str, &str),
+    asker: &Seen,
+    reason: &str,
+) -> Result<(), Unstopped> {
+    let Ok(_guard) = lock(root, name) else {
+        return Err(Unstopped::Refused(format!(
+            "another lifecycle operation is in progress for '{name}'; retry shortly"
+        )));
+    };
+    let dir = sessions_dir(root).join(name);
+    let proof = match prove(&dir, name, uuid, "restart") {
+        Proof::Refused(line) => return Err(Unstopped::Refused(line)),
+        Proof::Absent { .. } => return Ok(()),
+        proven @ Proof::Proven { .. } => proven,
+    };
+    let request = Request {
+        name,
+        uuid,
+        owner_input: None,
+        reason,
+    };
+    let who = super::Stopper {
+        actor: asker.actor().to_owned(),
+        reason: reason.to_owned(),
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let ran = stopped(
+        (root, &dir),
+        &request,
+        (&Guards { approved: true }, &who),
+        proof,
+        asker.provenance.clone(),
+        &mut out,
+        &mut err,
+    )
+    // Both streams are memory: no write to them fails after a kill.
+    .map_err(|why| Unstopped::Unproven(why.to_string()))?;
+    if ran.code == 0 {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&err)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let said = said.strip_prefix("Error: ").unwrap_or(&said);
+    let said = said.strip_suffix("Nothing was stopped.").unwrap_or(said);
+    let said = said.trim_end_matches([' ', '.']).to_owned();
+    Err(if ran.reached {
+        Unstopped::Unproven(said)
+    } else {
+        Unstopped::Refused(said)
+    })
 }
 
 /// ONE observation of the calling pane, correlated with its session's meta:
@@ -766,6 +872,11 @@ impl<'a> Bound<'a> {
     /// target's uuid in `target_session_id` and `target_session_uuid`, and the
     /// caller's proved facts or its named gap.
     fn event_line(&self, action: &str, summary: &str) -> String {
+        self.row(action, "", summary)
+    }
+
+    /// [`Bound::event_line`] naming `reference`.
+    fn row(&self, action: &str, reference: &str, summary: &str) -> String {
         let fields = EventFields {
             target_session_id: self.uuid,
             target_session_uuid: self.uuid,
@@ -775,7 +886,7 @@ impl<'a> Bound<'a> {
                 self.caller.actor,
                 action,
                 self.name,
-                "",
+                reference,
                 "",
                 &self.caller.session,
                 "",

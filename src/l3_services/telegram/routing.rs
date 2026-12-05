@@ -208,6 +208,8 @@ pub enum Route {
     },
     /// Clear the selection (`/use clear`).
     Unuse,
+    /// The owner's order to restart the orchestrator seat ([`is_restart`]).
+    Restart,
     /// Read the explicitly bound quota stores; the decision itself does no I/O.
     Quota,
     /// Answer the chat and change nothing else.
@@ -265,6 +267,8 @@ pub fn decide(
         "/quota" => Route::Quota,
         "/use" => use_route(rest, sessions, sticky),
         "/session" => session_route(rest, sessions),
+        RESTART_COMMAND if is_restart(text) => Route::Restart,
+        RESTART_COMMAND => Route::Answer(RESTART_USAGE.to_owned()),
         other if other.starts_with('/') => {
             Route::Answer(format!("Unknown command: {other} — try /help"))
         }
@@ -281,7 +285,36 @@ const HELP: &str = "ae telegram — each message is asked in a session's shared 
      • Reply to any forwarded message → asks the chat it came from.\n\
      /list\n\
      /quota — cached quota by account\n\
-     /session <name|id-prefix> ask <seat> <msg>";
+     /session <name|id-prefix> ask <seat> <msg>\n\
+     /orchestrator restart — restart a stuck orchestrator, or start a stopped one; an unsent draft in its composer is lost";
+
+/// The command word of the restart order.
+const RESTART_COMMAND: &str = "/orchestrator";
+
+/// What a `/orchestrator` that is not the order is answered.
+const RESTART_USAGE: &str = "Usage: /orchestrator restart — it restarts a stuck orchestrator or \
+     starts a stopped one. It takes nothing else.";
+
+/// What a notice about a blocked or stopped target adds: the way out that works from the phone.
+pub(super) const RECOVERY_HINT: &str = "/orchestrator restart restarts a stuck orchestrator, or \
+     starts a stopped one. It restarts nothing else, and an unsent draft in its composer is lost.";
+
+/// Whether `text` is exactly the restart order: `/orchestrator restart`, or
+/// `/orchestrator@<bot> restart` with a bot's user name.
+#[must_use]
+pub fn is_restart(text: &str) -> bool {
+    let (word, rest) = split_word(text.trim());
+    let bot = |name: &str| {
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    };
+    rest == "restart"
+        && word
+            .strip_prefix(RESTART_COMMAND)
+            .is_some_and(|tail| tail.is_empty() || tail.strip_prefix('@').is_some_and(bot))
+}
 
 /// How every refusal of the orchestrator default ends: nothing was sent, and the two ways to name
 /// a session instead.
@@ -394,11 +427,19 @@ fn sticky_route(text: &str, sessions: &[RunningSession], sticky: &Sticky, seat: 
 /// sessions by its canonical state directory and never by its name, because a worktree-nested
 /// record can carry the same name. Anything else refuses, naming its cause.
 fn default_route(text: &str, sessions: &[RunningSession], seat: &Seat) -> Route {
-    let cause = match seat {
-        Seat::Vacant => "No orchestrator seat is recorded".to_owned(),
-        Seat::Unproven(why) => format!("The orchestrator seat cannot be proven ({why})"),
+    // What a proven seat that cannot be asked adds: the way out from the phone.
+    let out = format!(" {RECOVERY_HINT}");
+    let (cause, hint) = match seat {
+        Seat::Vacant => ("No orchestrator seat is recorded".to_owned(), ""),
+        Seat::Unproven(why) => (
+            format!("The orchestrator seat cannot be proven ({why})"),
+            "",
+        ),
         Seat::Held { name, dir } => match sessions.iter().find(|session| session.dir == *dir) {
-            None => format!("The orchestrator ({name}) is not running"),
+            None => (
+                format!("The orchestrator ({name}) is not running"),
+                out.as_str(),
+            ),
             Some(session) => match target_for(session, None) {
                 Ok(target) => {
                     return Route::Chat {
@@ -407,12 +448,15 @@ fn default_route(text: &str, sessions: &[RunningSession], seat: &Seat) -> Route 
                         chosen: Chosen::Default,
                     };
                 }
-                Err(why) => format!("The orchestrator cannot be asked: {why}"),
+                Err(why) => (
+                    format!("The orchestrator cannot be asked: {why}"),
+                    out.as_str(),
+                ),
             },
         },
     };
     Route::Refused {
-        notice: format!("{cause} — {INSTEAD}"),
+        notice: format!("{cause} — {INSTEAD}{hint}"),
         text: text.to_owned(),
     }
 }
@@ -663,6 +707,30 @@ mod tests {
     use std::path::PathBuf;
 
     const NOW: i64 = 1_800_000_000;
+
+    #[test]
+    fn only_the_exact_order_restarts_and_a_bot_address_needs_a_name() {
+        for order in [
+            "/orchestrator restart",
+            " /orchestrator  restart ",
+            "/orchestrator@ae_bot restart",
+        ] {
+            assert!(super::is_restart(order), "{order:?}");
+        }
+        for other in [
+            "/orchestrator",
+            "/orchestrator start",
+            "/orchestrator restart now",
+            "/orchestrator@ restart",
+            "/orchestrator@a@b restart",
+            "/orchestrator@a-b restart",
+            "/orchestratorx restart",
+            "orchestrator restart",
+            "please /orchestrator restart",
+        ] {
+            assert!(!super::is_restart(other), "{other:?}");
+        }
+    }
 
     fn session(name: &str, agents: &[&str]) -> RunningSession {
         RunningSession {

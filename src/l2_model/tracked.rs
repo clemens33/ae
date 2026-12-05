@@ -1208,6 +1208,7 @@ thread_local! {
     > = const { std::cell::RefCell::new(None) };
     static DURING_DELIVERY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
+    static TEST_SAID: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
@@ -1230,6 +1231,12 @@ pub(crate) fn fixture_address(slot: &str, agent: &str) {
 #[cfg(test)]
 pub(crate) fn set_during_delivery(act: impl FnOnce() + 'static) {
     DURING_DELIVERY.with(|slot| *slot.borrow_mut() = Some(Box::new(act)));
+}
+
+/// What the injected delivery writes to its error stream, as a real one does.
+#[cfg(test)]
+pub(crate) fn set_test_delivery_said(said: &str) {
+    TEST_SAID.with(|slot| *slot.borrow_mut() = said.as_bytes().to_vec());
 }
 
 #[cfg(test)]
@@ -1294,6 +1301,7 @@ pub(crate) fn clear_test_hooks() {
     TEST_RESOLVE.with(|slot| *slot.borrow_mut() = None);
     TEST_DELIVER.with(|slot| *slot.borrow_mut() = None);
     DURING_DELIVERY.with(|slot| *slot.borrow_mut() = None);
+    TEST_SAID.with(|slot| slot.borrow_mut().clear());
     TEST_ADDRESS.with(|slot| *slot.borrow_mut() = None);
 }
 
@@ -1319,6 +1327,7 @@ fn deliver_request_with(
         if let Some(act) = DURING_DELIVERY.with(|slot| slot.borrow_mut().take()) {
             act();
         }
+        err.write_all(&TEST_SAID.with(std::cell::RefCell::take))?;
         return Ok(hit);
     }
     let target = Resolved {

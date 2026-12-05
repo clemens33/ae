@@ -1008,6 +1008,32 @@ detached Stop owner while preserving state, worktree and conversations. Resume
 the canonical seat with `ae orchestrator --no-attach`; after a rename, use the
 exact recorded name, for example `ae renamed --no-attach`.
 
+### `ae orchestrator --restart --owner-input <id>`
+
+An agent seat of another session carries out the owner's order to restart the
+orchestrator seat, or to start a stopped one. `<id>` is a request the seat's
+session holds that [`requests --verify`](helpers.md) reads as `owner ingress`,
+and its whole words are one order, in any letter case with at most one closing
+`.` or `!`:
+
+| Owner words | Allows |
+|---|---|
+| `restart orchestrator`, `restart the orchestrator`, `orchestrator neu starten` | restart a running seat, or start a stopped one |
+| `start orchestrator`, `start the orchestrator`, `starte orchestrator` | start a stopped seat only |
+
+Words that only mention a restart, such as `do not restart orchestrator`, order
+nothing. One owner ask orders once: the ask itself is spent, so two relays that
+carry it cannot order twice. The spent record is
+`~/.ae/telegram/recovery/`. Every doubt refuses before anything is stopped:
+a caller that is not a correlated agent seat, a pane of the orchestrator's own
+session, an unproven or spent input, or an unproven seat. The orchestrator
+journal holds `orchestrator-restart` and `orchestrator-restart-result` rows that
+cite the owner ask. The restart sends no key or text into a pane and clears no
+draft: **an unsent draft in the orchestrator's composer is lost**. Exit `0`
+once the seat runs again, `1` with `ae: restart REFUSED — …` (nothing changed) or
+`ae: restart FAILED — …`, `2` for any other form. The owner's own order from the
+phone is [`/orchestrator restart`](telegram.md#restarting-the-orchestrator).
+
 ## `ae orchestrator --popup`
 
 The fleet picker is drawn by tmux itself at the left edge above its status button.

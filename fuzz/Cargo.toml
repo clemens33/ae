@@ -636,3 +636,10 @@ path = "fuzz_targets/chat_md.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "telegram_blocked"
+path = "fuzz_targets/telegram_blocked.rs"
+test = false
+doc = false
+bench = false

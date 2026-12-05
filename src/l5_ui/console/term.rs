@@ -523,6 +523,9 @@ pub(crate) struct Carried {
     pub(crate) outcome: submit::Outcome,
     /// The journal already recorded this ask: nothing was carried again.
     pub(crate) replayed: bool,
+    /// What the carry wrote of itself, a failed delivery's own lines first:
+    /// empty for a replay.
+    pub(crate) wrote: String,
 }
 
 /// [`submit_external_with`] on the world as it stands: the fleet's verdicts,
@@ -536,7 +539,17 @@ pub(crate) fn submit_external(
     ask: External<'_>,
 ) -> Result<Carried, String> {
     let (dir, session, pair) = (ask.dir, ask.session, ask.pair);
-    submit_external_with(ask, || read_standing(root, dir, session, pair), Carry::run)
+    let mut wrote = String::new();
+    let carried = submit_external_with(
+        ask,
+        || read_standing(root, dir, session, pair),
+        |carry| {
+            let (said, _, failed) = carry.run_relayed();
+            wrote = failed.map_or_else(|| said.clone(), |failed| failed.said);
+            said
+        },
+    )?;
+    Ok(Carried { wrote, ..carried })
 }
 
 /// The fleet's verdict and the judged quota of each `pair` seat of `session`.
@@ -651,6 +664,7 @@ pub(crate) fn submit_external_with(
         note,
         outcome,
         replayed,
+        wrote: String::new(),
     })
 }
 

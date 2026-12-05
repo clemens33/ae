@@ -23,21 +23,26 @@ use super::lane::Body;
 use crate::events::Event;
 use crate::relay::{ATTEMPT, TASK_HEAD, claimed, logical_lines, opening, source_ask};
 use crate::state::EXIT_FAILED;
+use crate::time::Timestamp;
 use crate::tracked::{self, Kind};
 use crate::{archive, lifecycle, meta, store};
 
 /// What a proven owner ingress says of itself.
-struct Proof {
+pub(crate) struct Proof {
     /// The stored sender of the human's ask.
     origin: String,
     /// The session whose ledger holds the human's ask.
     holding: String,
+    /// That session's id.
+    pub(crate) holding_uuid: String,
+    /// The human's ask there: the proven id itself, or the ask its relay cites.
+    pub(crate) source: String,
     /// When the human said it.
-    time: String,
+    said: Timestamp,
     /// The seat the request is addressed to here.
     target: String,
     /// The words, whole.
-    text: String,
+    pub(crate) text: String,
 }
 
 /// Print the verdict on request `id` held by the session at `dir`: exit 0 for
@@ -52,7 +57,7 @@ pub fn run(dir: &Path, id: &str, out: &mut impl Write) -> io::Result<u8> {
             write!(
                 out,
                 "owner ingress\norigin: {}\nholding session: {}\ntime: {}\ntarget: {}\ntext:\n{}\n",
-                proof.origin, proof.holding, proof.time, proof.target, proof.text
+                proof.origin, proof.holding, proof.said, proof.target, proof.text
             )?;
             Ok(0)
         }
@@ -80,7 +85,12 @@ fn the_opening<'a>(events: &'a [Event], id: &str) -> Result<&'a Event, String> {
     }
 }
 
-fn prove(dir: &Path, id: &str) -> Result<Proof, String> {
+/// The proof of request `id` as the session at `dir` holds it.
+///
+/// # Errors
+///
+/// Why it is not the owner's own words.
+pub(crate) fn prove(dir: &Path, id: &str) -> Result<Proof, String> {
     let own = meta::session_id_in(dir);
     if own.is_empty() {
         return Err("this session records no usable session id".to_owned());
@@ -104,7 +114,9 @@ fn prove(dir: &Path, id: &str) -> Result<Proof, String> {
         return Ok(Proof {
             origin: owner.origin,
             holding: session,
-            time: owner.said.to_string(),
+            holding_uuid: own,
+            source: id.to_owned(),
+            said: owner.said,
             target,
             text: owner.text,
         });
@@ -160,19 +172,20 @@ fn prove(dir: &Path, id: &str) -> Result<Proof, String> {
     }
     let source = source_ask(&holder_dir, &held, cited, origin)
         .map_err(|why| format!("the dispatcher's ledger: {why}"))?;
-    let (words, time, origin) = (source.text, source.said.to_string(), source.origin);
-    if words != copy_words {
+    if source.text != copy_words {
         return Err("the relay's quoted words differ from the stored ask".to_owned());
     }
-    if time != copy_time {
+    if source.said.to_string() != copy_time {
         return Err("the relay's time differs from the stored ask".to_owned());
     }
     Ok(Proof {
-        origin,
+        origin: source.origin,
         holding: holder,
-        time,
+        holding_uuid: archive::canonical_uuid(origin),
+        source: cited.to_owned(),
+        said: source.said,
         target,
-        text: words,
+        text: source.text,
     })
 }
 

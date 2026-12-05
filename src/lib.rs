@@ -2139,10 +2139,177 @@ fn sort_stopped_rows(rows: &mut [orchestrator::PickerStopped]) {
     });
 }
 
-/// The two words of the orchestrator's own session that run before the entry
-/// router: the settings menu's apply, then the resume. Each proves its caller
-/// first, and the orchestrator seat itself is refused. `None` when `argv` is
-/// neither word.
+/// How the orchestrator's restart starts it: the settings menu's unattended
+/// resume of the stopped role, on the owner's order. `pane` is the agent seat
+/// that carries the order out, `None` for the phone.
+struct OwnerResume {
+    pane: Option<relay::PaneIdentity>,
+    /// The state root and config the order stops in, which the start must use
+    /// whatever this process's environment says; `None` reads both from it.
+    paths: Option<(std::path::PathBuf, std::path::PathBuf)>,
+}
+
+impl OwnerResume {
+    /// What a start reads from this process, the dependencies it needs
+    /// included.
+    fn inputs(&self) -> std::result::Result<entry::Preamble, String> {
+        let mut said = Vec::new();
+        let read = resolve_facts(shape::current(), &mut said).map_err(|why| why.to_string())?;
+        let flat = |said: &[u8]| telegram::bridge::one_line(&String::from_utf8_lossy(said));
+        let Some(preamble) = read else {
+            return Err(flat(&said));
+        };
+        if !matches!(doctor::check_deps(&[], &mut said), Ok(0)) {
+            return Err(format!(
+                "launch dependencies are unavailable: {}",
+                flat(&said)
+            ));
+        }
+        Ok(match &self.paths {
+            Some((home, config)) => started_in(preamble, home, config),
+            None => preamble,
+        })
+    }
+}
+
+/// `preamble` bound to the state root `home` and the config `config`. The
+/// project overlay of this process's directory is no part of either, and a
+/// resume reads the session's own.
+fn started_in(
+    preamble: entry::Preamble,
+    home: &std::path::Path,
+    config: &std::path::Path,
+) -> entry::Preamble {
+    entry::Preamble {
+        home: home.to_path_buf(),
+        global: Some(config.to_path_buf()),
+        local: None,
+        ..preamble
+    }
+}
+
+impl orchestrator::restart::Launcher for OwnerResume {
+    fn ready(&self) -> std::result::Result<(), String> {
+        self.inputs().map(drop)
+    }
+
+    fn start(&self, name: &str, uuid: &str, input: &str) -> std::result::Result<(), String> {
+        let mut preamble = self.inputs()?;
+        preamble.attach = false;
+        let expectation = session_launch::ExpectedLaunch::unattended(
+            session_launch::ExpectedState::StoppedRole {
+                uuid: uuid.to_owned(),
+            },
+            time::Timestamp::now().epoch() + session_menu::CONFIRM_WINDOW_SECS,
+        );
+        let who = session_launch::LaunchCaller::OwnerRestart {
+            pane: self.pane.clone(),
+            input: input.to_owned(),
+        };
+        let (mut out, mut said) = (Vec::new(), Vec::new());
+        let code = session_launch::run_expected(
+            &preamble,
+            &[name.to_owned()],
+            &expectation,
+            (&who, session_launch::LaunchRoute::Recovery),
+            &mut out,
+            &mut said,
+        )
+        .map_err(|why| why.to_string())?;
+        if code == 0 {
+            return Ok(());
+        }
+        said.extend_from_slice(&out);
+        Err(telegram::bridge::one_line(&String::from_utf8_lossy(&said)))
+    }
+}
+
+/// `ae orchestrator --restart --owner-input <id>`: an agent seat carries out
+/// the owner's stored order. Every doubt refuses with its reason.
+fn run_owner_restart(tail: &[String], out: &mut impl Write, err: &mut impl Write) -> Result<u8> {
+    let Some(id) = orchestrator::restart_input(tail) else {
+        writeln!(err, "{}", orchestrator::RESTART_USAGE)?;
+        return Ok(entry::EXIT_USAGE);
+    };
+    let restarted = seat_restart(id).unwrap_or_else(|why| orchestrator::restart::refused(&why));
+    if restarted.done {
+        writeln!(out, "{}", restarted.text)?;
+        return Ok(0);
+    }
+    writeln!(err, "{}", restarted.text)?;
+    Ok(entry::EXIT_FAILED)
+}
+
+/// The order one agent seat carries out: the seat proven from ONE reading of
+/// its pane, the words proven as `requests --verify` proves them, and the
+/// owner's ask spent before the first effect.
+fn seat_restart(id: &str) -> std::result::Result<telegram::inbound::Restarted, String> {
+    use lifecycle::bound;
+    const WHO: &str =
+        "only an agent seat of another session runs this form; the owner runs ae orchestrator";
+    let root = state_root().ok_or_else(|| NO_STATE_ROOT.to_owned())?;
+    let reading = observe_calling_pane().require().map_err(str::to_owned)?;
+    let Some((viewer, server)) = &reading else {
+        return Err(WHO.to_owned());
+    };
+    let relay::SeatClass::Ordinary(pane) = seat_class_of(&root, viewer, server) else {
+        return Err(WHO.to_owned());
+    };
+    let session_launch::LaunchCaller::Seat(seat) = session_launch::LaunchCaller::of(pane) else {
+        return Err(WHO.to_owned());
+    };
+    let (record, own) = session_launch::correlated_seat(&lifecycle::sessions_dir(&root), &seat)
+        .map_err(|why| format!("ae cannot prove this seat ({why})"))?;
+    let caller = bound::caller_session_from(&root, &[], bound::Reading::Entry(reading.as_ref()))
+        .map_err(|(_, why)| why.to_owned())?;
+    let asker = bound::observe_as(&root, &caller, Some(bound::Class::Other));
+    let proof = console::relay_verify::prove(&record, id)
+        .map_err(|why| format!("owner input {id} is not proven here: {why}"))?;
+    let order = orchestrator::restart::Order {
+        act: orchestrator::restart::seat_act(id, &proof.text)?,
+        input: &proof.source,
+        request: id,
+        asker: &asker,
+        own: Some(&own),
+    };
+    // One owner ask orders once, however many relays carry it.
+    let key = format!("{}.{}", proof.holding_uuid, proof.source);
+    let state = root.join(telegram::inbound::STATE_DIR);
+    let mut spent = None;
+    let mut restarted = orchestrator::restart::run(
+        &root,
+        settings_menu::role_holder,
+        &OwnerResume {
+            pane: Some(seat),
+            paths: None,
+        },
+        &order,
+        || match telegram::claim::claim(&state, &key) {
+            Ok(telegram::claim::Claim::Fresh(claimed)) => {
+                spent = Some(claimed);
+                Ok(())
+            }
+            Ok(telegram::claim::Claim::Used(_)) => {
+                Err(format!("owner input {} was already used", proof.source))
+            }
+            Err(why) => Err(format!("ae cannot record the owner input as used ({why})")),
+        },
+    );
+    if let Some(claimed) = spent
+        && let Err(why) = claimed.record(&restarted.text)
+    {
+        restarted.text = format!(
+            "{}\nWarning: ae could not record what the order came to ({why}).",
+            restarted.text
+        );
+    }
+    Ok(restarted)
+}
+
+/// The words of the orchestrator's own session that run before the entry
+/// router: the seat's restart on the owner's order, the settings menu's apply
+/// and the picker's resume. Each proves its caller first, and the orchestrator
+/// seat itself is refused. `None` when `argv` is none of them.
 fn run_orchestrator_word(
     preamble: &entry::Preamble,
     argv: &[String],
@@ -2153,6 +2320,9 @@ fn run_orchestrator_word(
         return Ok(None);
     }
     let tail = &argv[1..];
+    if orchestrator::is_restart(tail) {
+        return run_owner_restart(tail, out, err).map(Some);
+    }
     let settings = settings_menu::is_apply(tail);
     if !settings && !orchestrator::is_resume(tail) {
         return Ok(None);
@@ -5876,7 +6046,15 @@ pub fn run_with(
             step: Some(channel),
         } => watchdog_daemon::run_stepped(dir, *knobs, channel, out, err)?,
         cli::Request::TelegramRun { paths, knobs } => {
-            telegram::bridge::run(paths, *knobs, settings_menu::role_holder, err)?
+            let recovery = std::sync::Arc::new(orchestrator::restart::Phone::new(
+                paths.ae_home.clone(),
+                settings_menu::role_holder,
+                std::sync::Arc::new(OwnerResume {
+                    pane: None,
+                    paths: Some((paths.ae_home.clone(), paths.config.clone())),
+                }),
+            ));
+            telegram::bridge::run_with(paths, *knobs, settings_menu::role_holder, recovery, err)?
         }
         cli::Request::NetProbe { host, port } => netprobe::run(host, *port, out, err)?,
         cli::Request::CompactMemoBaseline { dir } => compact::memo_baseline_step(dir, out)?,
@@ -5927,6 +6105,31 @@ pub fn run_with(
 
 #[cfg(test)]
 mod tests {
+    /// The bridge stops the seat under its own state root and config, so the
+    /// start takes both from the bridge and neither from its environment.
+    #[test]
+    fn a_start_for_the_bridge_launches_in_the_bridges_root_and_config() {
+        let ambient = super::entry::Preamble {
+            home: "/ambient".into(),
+            global: Some("/ambient/config".into()),
+            local: Some("/ambient/work/.ae/config".into()),
+            ..super::entry::Preamble::default()
+        };
+        let bound = super::started_in(
+            ambient,
+            std::path::Path::new("/bridge"),
+            std::path::Path::new("/bridge/config"),
+        );
+        let argv = bound.launch_argv(&["orchestrator".to_owned()]);
+        let after = |flag: &str| {
+            let at = argv.iter().position(|word| word == flag)?;
+            argv.get(at + 1).map(String::as_str)
+        };
+        assert_eq!(after("--home"), Some("/bridge"));
+        assert_eq!(after("--global"), Some("/bridge/config"));
+        assert_eq!(after("--local-config"), None);
+    }
+
     /// An end and an rm are outbound with the session they name, the word the
     /// user typed and the bound Keep form; a tail that names the bound words
     /// but is not that form is the end's own usage refusal.

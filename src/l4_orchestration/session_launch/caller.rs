@@ -50,6 +50,15 @@ pub(crate) enum LaunchCaller {
     Seat(PaneIdentity),
     /// The proved orchestrator seat, whose launch its audit records.
     Orchestrator(Dispatcher),
+    /// The orchestrator's restart on the owner's own order, built only once
+    /// that order is proven: `pane` the agent seat that carries it out, `None`
+    /// for the phone, and `input` the owner input that gave it.
+    OwnerRestart {
+        /// The asking seat.
+        pane: Option<PaneIdentity>,
+        /// The owner input id.
+        input: String,
+    },
     /// The child of `ae reboot`: the pane that asked ended with the session
     /// it rebooted. `archive` is the archive the child inherits.
     Reboot {
@@ -99,6 +108,8 @@ pub(crate) enum LaunchRoute {
     Reboot,
     /// The orchestrator seat's own launch (S1).
     Dispatch,
+    /// The orchestrator's restart on the owner's order.
+    Recovery,
 }
 
 impl LaunchRoute {
@@ -114,6 +125,7 @@ impl LaunchRoute {
             Self::Restore => "restore",
             Self::Reboot => "reboot",
             Self::Dispatch => "dispatch",
+            Self::Recovery => "recovery",
         }
     }
 }
@@ -509,6 +521,20 @@ impl<'a> Facts<'a> {
                 }),
                 ..none
             },
+            LaunchCaller::OwnerRestart {
+                pane: Some(seat),
+                input,
+            } => Self {
+                actor: seat_actor(seat),
+                reference: input,
+                ..Self::pane(seat)
+            },
+            LaunchCaller::OwnerRestart { pane: None, input } => Self {
+                actor: "human".to_owned(),
+                gap: "the owner's order from the phone",
+                reference: input,
+                ..none
+            },
             LaunchCaller::Reboot { archive } => Self {
                 actor: "ae:reboot".to_owned(),
                 gap: "caller pane ended with the rebooted session",
@@ -561,6 +587,19 @@ pub(crate) fn seat_actor(seat: &PaneIdentity) -> String {
     }
 }
 
+/// The session record and uuid of the agent seat `seat`, only when the record
+/// positively correlates with the observation ([`correlated_record`]).
+///
+/// # Errors
+///
+/// Why it does not.
+pub(crate) fn correlated_seat(
+    sessions: &Path,
+    seat: &PaneIdentity,
+) -> Result<(PathBuf, String), &'static str> {
+    correlated_record(sessions, caller_session(seat)?, seat)
+}
+
 /// The pane's live session uuid, when it carries a canonical one.
 fn live_uuid(pane: &PaneIdentity) -> Option<&str> {
     pane.session_uuid.as_deref().filter(|uuid| !uuid.is_empty())
@@ -606,6 +645,25 @@ mod tests {
             pane: "%1".to_owned(),
             server: None,
         }
+    }
+
+    #[test]
+    fn a_start_the_owner_ordered_cites_that_input_from_a_seat_and_from_the_phone() {
+        let seat = pane(Some("lead"), Some("main.0"));
+        let from_seat = LaunchCaller::OwnerRestart {
+            pane: Some(seat.clone()),
+            input: "ae-input".to_owned(),
+        };
+        let facts = Facts::of(&from_seat);
+        assert_eq!(facts.actor, seat_actor(&seat));
+        assert_eq!((facts.reference, facts.slot), ("ae-input", "main.0"));
+        let from_phone = LaunchCaller::OwnerRestart {
+            pane: None,
+            input: "tg:7".to_owned(),
+        };
+        let facts = Facts::of(&from_phone);
+        assert_eq!((facts.actor.as_str(), facts.reference), ("human", "tg:7"));
+        assert_eq!(facts.gap, "the owner's order from the phone");
     }
 
     #[test]
@@ -677,6 +735,7 @@ mod tests {
             LaunchRoute::Restore,
             LaunchRoute::Reboot,
             LaunchRoute::Dispatch,
+            LaunchRoute::Recovery,
         ]
         .map(LaunchRoute::word);
         let unique: std::collections::BTreeSet<_> = words.iter().collect();

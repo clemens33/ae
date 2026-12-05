@@ -63,7 +63,10 @@ use std::time::Duration;
 use crate::json::{self, Value};
 
 // The inbound half, in submodules of THIS one rather than beside it.
+mod blocked;
+pub use blocked::{Episode, parse_blocked, render_blocked};
 pub mod bridge;
+pub(crate) mod claim;
 mod desk;
 pub use desk::{Pin, PinStatus, Placed, encode_shown, parse_pin, parse_shown, pin_status};
 pub mod inbound;

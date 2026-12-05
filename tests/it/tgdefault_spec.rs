@@ -553,7 +553,7 @@ mod tests {
                 id.clone(),
             ));
             match self.refuse {
-                Some(refusal) => Submitted::No(refusal),
+                Some(refusal) => Submitted::No(refusal, "the fixture refused".to_owned()),
                 None => Submitted::Sent {
                     id,
                     seat: target.seat.clone().unwrap_or_else(|| "lead".to_owned()),

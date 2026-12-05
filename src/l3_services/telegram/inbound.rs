@@ -1,13 +1,17 @@
 //! The inbound half: one `getUpdates` long poll, routed, then checkpointed.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
+use super::claim::{self, Claim};
 use super::routing::{self, Inbound, Route, RunningSession, Target, World};
 use super::{
-    Api, ApiFailure, NotRegular, append_private, backoff_delay, durable_write, read_regular_file,
+    Api, ApiFailure, NotRegular, append_private, backoff_delay, blocked, durable_write,
+    read_regular_file,
 };
 use crate::json::Value;
 
@@ -22,6 +26,12 @@ pub const STALE_FILE: &str = "stale-inbound.jsonl";
 
 /// How many updates one poll may ask for.
 const UPDATES_LIMIT: u32 = 10;
+
+/// How many updates the look past an owed one may ask for.
+const LOOK_AHEAD_LIMIT: u32 = 100;
+
+/// How old a restart order may be and still act, in seconds.
+const ORDER_MAX_AGE_SECS: i64 = 600;
 
 /// The tunables of one inbound loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,7 +167,19 @@ pub struct Message {
     pub reply_to: Option<String>,
     /// `date`, epoch seconds, or `0` when it is absent or not a number.
     pub date: i64,
+    /// Whether it was forwarded or sent through a bot: not the sender's own
+    /// words, typed here.
+    pub relayed: bool,
 }
+
+/// The members that mark a message as forwarded or sent through a bot.
+const RELAY_MARKS: [&str; 5] = [
+    "forward_origin",
+    "forward_date",
+    "forward_from",
+    "forward_from_chat",
+    "via_bot",
+];
 
 impl Update {
     /// Read one element of `getUpdates`' `result` array.
@@ -202,6 +224,11 @@ impl Message {
                 Some(Value::Num(date)) => *date,
                 _ => 0,
             },
+            relayed: RELAY_MARKS.iter().any(|mark| {
+                value
+                    .get(mark)
+                    .is_some_and(|marked| !matches!(marked, Value::Null))
+            }),
         })
     }
 }
@@ -317,8 +344,32 @@ pub enum Submitted {
     Unconfirmed { id: String, seat: String },
     /// The chat already records this ask: nothing was carried again.
     Replayed { id: String, seat: String },
-    /// It did not land, and this is why.
-    No(Refusal),
+    /// It did not land: which bound applies, and the reason as the delivery
+    /// path said it (empty when it said nothing).
+    No(Refusal, String),
+}
+
+/// The owner's authenticated order to restart the orchestrator seat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restart {
+    /// The request id of the update that gave the order.
+    pub input_id: String,
+}
+
+/// What one restart order came to, as the phone is told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restarted {
+    /// Whether the seat runs again.
+    pub done: bool,
+    /// The one reply.
+    pub text: String,
+}
+
+/// The lifecycle act behind the restart order. The shell hands it in: it lives
+/// above this layer.
+pub trait Recover: fmt::Debug + Send + Sync {
+    /// Restart the orchestrator seat for `order`.
+    fn restart(&self, order: &Restart) -> Restarted;
 }
 
 /// Why a delivery did not land — the two answers that earn different bounds.
@@ -402,8 +453,33 @@ enum Handled {
     Dropped,
     /// Sent before the cutoff: kept, not acted on.
     Stale,
+    /// The owner's restart order, still to be carried out.
+    Order(Order),
     /// The update is still owed.
     Owed(Owing),
+}
+
+/// The restart order an update gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Order {
+    /// The update that gives it.
+    origin: Origin,
+    /// Whether it was forwarded or sent through a bot.
+    relayed: bool,
+}
+
+impl Order {
+    /// The order update `id`'s `message` gives.
+    fn of(id: i64, message: &Message) -> Self {
+        Self {
+            origin: Origin {
+                update_id: id,
+                date: message.date,
+                from_id: message.from_id.clone(),
+            },
+            relayed: message.relayed,
+        }
+    }
 }
 
 /// An update that did not land, and everything a give-up notice would need.
@@ -415,13 +491,19 @@ struct Owing {
     text: String,
     /// Which bound applies.
     refusal: Refusal,
+    /// What the delivery said of its refusal, for an ask a chat did not take.
+    why: Option<String>,
+    /// The session id of that chat, empty when what is owed is no ask.
+    session_id: String,
 }
 
 /// How many times the CURRENTLY owed update has been attempted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Attempts {
     id: i64,
     count: u32,
+    /// The session id of the chat the update asks, empty when it asks none.
+    session_id: String,
 }
 
 /// The inbound loop's state: the paths it works between, and its failure
@@ -435,9 +517,23 @@ pub struct Inbox {
     attempts: Option<Attempts>,
     /// Whether the chat was told that messages before the cutoff are kept.
     stale_told: bool,
+    /// The lifecycle act of the restart order; none wired refuses it.
+    recovery: Option<Arc<dyn Recover>>,
+    /// Restart orders answered while an earlier update was still owed.
+    ahead: BTreeSet<i64>,
+    /// The alarms the chat took, so a record that cannot be written down does
+    /// not alarm twice.
+    alarmed: BTreeSet<(String, String, i64)>,
 }
 
 impl Inbox {
+    /// Bind the lifecycle act behind the owner's restart order.
+    #[must_use]
+    pub fn with_recovery(mut self, recovery: Arc<dyn Recover>) -> Self {
+        self.recovery = Some(recovery);
+        self
+    }
+
     /// Bind the operator home, selected config and state root for stored quota reads.
     #[must_use]
     pub fn with_quota(mut self, home: PathBuf, config: PathBuf, ae_home: PathBuf) -> Self {
@@ -455,6 +551,9 @@ impl Inbox {
             failures: 0,
             attempts: None,
             stale_told: false,
+            recovery: None,
+            ahead: BTreeSet::new(),
+            alarmed: BTreeSet::new(),
         }
     }
 
@@ -486,6 +585,22 @@ impl Inbox {
             self.failures = 0;
             return Self::quiet();
         }
+        let cycle = self.route_updates(api, policy, world, send, chat, now);
+        // Whatever the cycle came to: a block outlives the update that met it.
+        self.raise_alarms(chat, now);
+        cycle
+    }
+
+    /// Fetch the owed updates, route them in order and checkpoint each.
+    fn route_updates(
+        &mut self,
+        api: &Api,
+        policy: &Policy,
+        world: &dyn World,
+        send: &dyn Submit,
+        chat: &dyn Chat,
+        now: i64,
+    ) -> Cycle {
         let stored = match load_offset(&self.offset_path()) {
             Ok(stored) => stored,
             Err(why) => return self.failed(CycleFailure::Offset(why.to_string())),
@@ -516,10 +631,18 @@ impl Inbox {
             if update.id < expected {
                 return self.failed_after(cycle, CycleFailure::Malformed);
             }
-            let handled = self.handle(&update, policy, world, send, chat, now);
+            let handled = if self.ahead.remove(&update.id) {
+                // Answered while an earlier update was still owed.
+                Handled::Routed
+            } else {
+                match self.handle(&update, policy, world, send, chat, now) {
+                    Handled::Order(order) => self.carry_out(&order, world, chat, now),
+                    handled => handled,
+                }
+            };
             let mut gave_up = false;
             if let Handled::Owed(owing) = &handled {
-                let attempts = self.attempt(update.id);
+                let attempts = self.attempt(update.id, &owing.session_id);
                 let bound = match owing.refusal {
                     Refusal::Transient => self.knobs.retry_max,
                     Refusal::Hard => self.knobs.hard_retry_max,
@@ -527,6 +650,7 @@ impl Inbox {
                 if attempts < bound {
                     // INSIDE THE BOUND: hold the offset and retry on the short
                     // cadence.
+                    self.look_ahead(&updates, api, policy, world, chat, (update.id, now));
                     return self
                         .failed_after(cycle, CycleFailure::Undelivered(owing.target.clone()));
                 }
@@ -534,6 +658,7 @@ impl Inbox {
                 if chat.say_confirmed(&give_up_notice(owing, attempts)) == Accepted::No {
                     // Nobody was told, so nothing is handed back and the offset
                     // does not move.
+                    self.look_ahead(&updates, api, policy, world, chat, (update.id, now));
                     return self
                         .failed_after(cycle, CycleFailure::Undelivered(owing.target.clone()));
                 }
@@ -562,6 +687,8 @@ impl Inbox {
                     debug_assert!(gave_up, "an owed update was checkpointed inside its bound");
                     cycle.undelivered += 1;
                 }
+                // Carried out above, into `Routed` or `Owed`.
+                Handled::Order(_) => {}
             }
         }
         self.failures = 0;
@@ -597,6 +724,8 @@ impl Inbox {
                     target: "the stale-message log (it could not be written)".to_owned(),
                     text: message.text.clone(),
                     refusal: Refusal::Transient,
+                    why: None,
+                    session_id: String::new(),
                 }),
             };
         }
@@ -612,12 +741,8 @@ impl Inbox {
             &world.seat(),
             now,
         );
-        let origin = Origin {
-            update_id: update.id,
-            date: message.date,
-            from_id: message.from_id.clone(),
-        };
-        self.execute(route, &origin, send, chat, now)
+        let Order { origin, relayed } = Order::of(update.id, message);
+        self.execute(route, &origin, relayed, send, chat, now)
     }
 
     /// Perform one decided route.
@@ -625,11 +750,16 @@ impl Inbox {
         &self,
         route: Route,
         origin: &Origin,
+        relayed: bool,
         send: &dyn Submit,
         chat: &dyn Chat,
         now: i64,
     ) -> Handled {
         match route {
+            Route::Restart => Handled::Order(Order {
+                origin: origin.clone(),
+                relayed,
+            }),
             Route::Quota => {
                 let text = self.quota.as_ref().map_or_else(
                     || "quota: unavailable".to_owned(),
@@ -662,6 +792,8 @@ impl Inbox {
                         target: "the notice that no orchestrator could take it".to_owned(),
                         text,
                         refusal: Refusal::Transient,
+                        why: None,
+                        session_id: String::new(),
                     })
                 }
             }
@@ -677,6 +809,8 @@ impl Inbox {
                         target: "the /use target (it could not be saved)".to_owned(),
                         text: format!("/use {session} {agent}"),
                         refusal: Refusal::Transient,
+                        why: None,
+                        session_id: String::new(),
                     });
                 }
                 let seat = if agent == routing::ANY_SEAT {
@@ -695,46 +829,228 @@ impl Inbox {
                         target: "the /use target (it could not be cleared)".to_owned(),
                         text: "/use clear".to_owned(),
                         refusal: Refusal::Transient,
+                        why: None,
+                        session_id: String::new(),
                     });
                 }
                 chat.say("Selection cleared — plain messages ask the orchestrator again.");
                 Handled::Routed
             }
-            Route::Chat { target, text, .. } => {
-                let session = target.session.clone();
-                let said = match send.submit(&target, &text, origin) {
-                    Submitted::Sent { id, seat, note } => {
-                        let note = note.map(|note| format!(" — {note}")).unwrap_or_default();
-                        format!("→ asked {seat} in {session} ({id}){note}")
-                    }
-                    Submitted::Unconfirmed { id, seat } => {
-                        format!("→ pasted to {seat} in {session} ({id}), submit not confirmed")
-                    }
-                    Submitted::Replayed { id, seat } => {
-                        format!("→ already asked {seat} in {session} ({id})")
-                    }
-                    // Owed, and retried on the short cadence until the bound.
-                    Submitted::No(refusal) => {
-                        return Handled::Owed(Owing {
-                            target: format!("the chat of {session}"),
-                            text,
-                            refusal,
-                        });
-                    }
-                };
-                chat.say(&said);
-                Handled::Routed
+            Route::Chat { target, text, .. } => self.ask(target, text, origin, (send, chat), now),
+        }
+    }
+
+    /// Ask `target` for `text`, and keep its blocked episode.
+    fn ask(
+        &self,
+        target: Target,
+        text: String,
+        origin: &Origin,
+        (send, chat): (&dyn Submit, &dyn Chat),
+        now: i64,
+    ) -> Handled {
+        let session = target.session.clone();
+        let seat = target.seat.clone().unwrap_or_default();
+        let said = match send.submit(&target, &text, origin) {
+            Submitted::Sent { id, seat, note } => {
+                let note = note.map(|note| format!(" — {note}")).unwrap_or_default();
+                format!("→ asked {seat} in {session} ({id}){note}")
+            }
+            Submitted::Unconfirmed { id, seat } => {
+                format!("→ pasted to {seat} in {session} ({id}), submit not confirmed")
+            }
+            Submitted::Replayed { id, seat } => {
+                format!("→ already asked {seat} in {session} ({id})")
+            }
+            // Owed, and retried on the short cadence until the bound.
+            Submitted::No(refusal, why) => {
+                // A record that cannot be written costs the alarm, never the ask.
+                let _ = blocked::refused(
+                    &self.state,
+                    blocked::Episode {
+                        session: session.clone(),
+                        session_id: target.session_id.clone(),
+                        seat,
+                        since: now,
+                        last: now,
+                        reason: why.clone(),
+                        told: false,
+                    },
+                );
+                return Handled::Owed(Owing {
+                    target: format!("the chat of {session}"),
+                    text,
+                    refusal,
+                    why: Some(why),
+                    session_id: target.session_id,
+                });
+            }
+        };
+        let _ = blocked::took(&self.state, &target.session_id, &seat);
+        chat.say(&said);
+        Handled::Routed
+    }
+
+    /// While `owed` is not delivered, carry out the restart orders queued behind it: a restart
+    /// is what may unblock it. The offset does not move.
+    fn look_ahead(
+        &mut self,
+        fetched: &[Value],
+        api: &Api,
+        policy: &Policy,
+        world: &dyn World,
+        chat: &dyn Chat,
+        (owed, now): (i64, i64),
+    ) {
+        self.answer_orders(fetched, policy, world, chat, (owed, now));
+        // A full batch may have more behind it.
+        let full = u32::try_from(fetched.len()).is_ok_and(|count| count >= self.knobs.limit);
+        if full && let Ok(more) = api.get_updates(owed, LOOK_AHEAD_LIMIT, Duration::ZERO) {
+            self.answer_orders(&more, policy, world, chat, (owed, now));
+        }
+    }
+
+    /// Carry out each of the owner's restart orders in `updates` past `owed`, once.
+    fn answer_orders(
+        &mut self,
+        updates: &[Value],
+        policy: &Policy,
+        world: &dyn World,
+        chat: &dyn Chat,
+        (owed, now): (i64, i64),
+    ) {
+        for update in updates.iter().filter_map(Update::parse) {
+            let Some(message) = update.message.as_ref() else {
+                continue;
+            };
+            let ordered = update.id > owed
+                && !self.ahead.contains(&update.id)
+                && policy.admits(message)
+                && message.date >= self.knobs.stale_before
+                && routing::is_restart(&message.text);
+            if !ordered {
+                continue;
+            }
+            let order = Order::of(update.id, message);
+            if matches!(self.carry_out(&order, world, chat, now), Handled::Routed) {
+                self.ahead.insert(update.id);
             }
         }
     }
 
+    /// Carry out the owner's restart order and answer it. The update stays owed until the chat
+    /// takes the answer.
+    fn carry_out(
+        &mut self,
+        order: &Order,
+        world: &dyn World,
+        chat: &dyn Chat,
+        now: i64,
+    ) -> Handled {
+        let answer = self.answer(order, world, now);
+        if chat.say_confirmed(&answer) == Accepted::Yes {
+            return Handled::Routed;
+        }
+        Handled::Owed(Owing {
+            target: "the answer to your restart order".to_owned(),
+            text: answer,
+            refusal: Refusal::Transient,
+            why: None,
+            session_id: String::new(),
+        })
+    }
+
+    /// What `order` comes to. It is claimed durably before anything acts, so a replay of its
+    /// update says what the first act came to and never acts again.
+    fn answer(&mut self, order: &Order, world: &dyn World, now: i64) -> String {
+        if order.relayed {
+            return restart_refused(
+                "it was forwarded or sent through a bot. Send /orchestrator restart yourself",
+            );
+        }
+        let input_id = order.origin.request_id();
+        let claimed = match claim::claim(&self.state, &input_id) {
+            Ok(Claim::Fresh(claimed)) => claimed,
+            Ok(Claim::Used(Some(answer))) => return answer,
+            Ok(Claim::Used(None)) => {
+                return format!(
+                    "ae cannot say what the restart order {input_id} came to: its claim is \
+                     incomplete or unreadable, so it is not run again. Check the orchestrator, \
+                     and send /orchestrator restart again if it is still stuck."
+                );
+            }
+            Err(why) => {
+                return restart_refused(&format!("the order could not be claimed ({why})"));
+            }
+        };
+        let minutes = now.saturating_sub(order.origin.date) / 60;
+        let answer = if now.saturating_sub(order.origin.date) > ORDER_MAX_AGE_SECS {
+            restart_refused(&format!(
+                "this order is {minutes} min old. Send /orchestrator restart again"
+            ))
+        } else if let Some(recovery) = self.recovery.clone() {
+            let restarted = recovery.restart(&Restart { input_id });
+            if restarted.done {
+                self.recovered(world);
+            }
+            restarted.text
+        } else {
+            restart_refused("this bridge has no restart wired")
+        };
+        // A claim left without its outcome still never acts again.
+        let _ = claimed.record(&answer);
+        answer
+    }
+
+    /// The orchestrator seat runs anew: what its session blocked is no longer blocked, and an
+    /// owed ask of that session starts its bound again. Every other owed update keeps its count.
+    fn recovered(&mut self, world: &dyn World) {
+        let routing::Seat::Held { dir, .. } = world.seat() else {
+            return;
+        };
+        let running = world.running();
+        let Some(seat) = running.iter().find(|session| session.dir == dir) else {
+            return;
+        };
+        if self
+            .attempts
+            .as_ref()
+            .is_some_and(|owed| owed.session_id == seat.session_id)
+        {
+            self.attempts = None;
+        }
+        let _ = blocked::restarted(&self.state, &seat.session_id);
+    }
+
+    /// Tell the owner, once, of each target that has refused a message for too long.
+    fn raise_alarms(&mut self, chat: &dyn Chat, now: i64) {
+        for episode in blocked::due(&self.state, now) {
+            let key = (
+                episode.session_id.clone(),
+                episode.seat.clone(),
+                episode.since,
+            );
+            if !self.alarmed.contains(&key) {
+                if chat.say_confirmed(&blocked::alarm(&episode, now)) == Accepted::No {
+                    continue;
+                }
+                self.alarmed.insert(key);
+            }
+            let _ = blocked::told(&self.state, &episode);
+        }
+    }
+
     /// Count one attempt at `id`, RESETTING when a different update is owed.
-    fn attempt(&mut self, id: i64) -> u32 {
-        let count = match self.attempts {
+    fn attempt(&mut self, id: i64, session_id: &str) -> u32 {
+        let count = match &self.attempts {
             Some(prior) if prior.id == id => prior.count.saturating_add(1),
             _ => 1,
         };
-        self.attempts = Some(Attempts { id, count });
+        self.attempts = Some(Attempts {
+            id,
+            count,
+            session_id: session_id.to_owned(),
+        });
         count
     }
 
@@ -789,15 +1105,28 @@ fn keep_stale(path: &Path, id: i64, message: &Message) -> io::Result<()> {
     append_private(path, &format!("{}\n", kept.render()))
 }
 
+/// The reply to a restart order nothing was done for.
+fn restart_refused(why: &str) -> String {
+    format!("ae: restart REFUSED — {why}. Nothing was changed.")
+}
+
 /// The ONE notice a give-up sends.
 fn give_up_notice(owing: &Owing, attempts: u32) -> String {
     let why = match owing.refusal {
         Refusal::Transient => "it would not accept the message",
         Refusal::Hard => "its pane is gone",
     };
+    let refusal = owing.why.as_deref().map_or_else(String::new, |said| {
+        let said = if said.is_empty() {
+            "no reason was given"
+        } else {
+            said
+        };
+        format!("\nLast refusal: {said}\n{}", routing::RECOVERY_HINT)
+    });
     format!(
-        "Could not deliver to {} after {attempts} attempts ({why}). Giving up on it so later \
-         messages are not blocked — your message is NOT lost, here it is:\n\n{}",
+        "Could not deliver to {} after {attempts} attempts ({why}).{refusal}\nGiving up on it so \
+         later messages are not blocked — your message is NOT lost, here it is:\n\n{}",
         owing.target, owing.text
     )
 }
@@ -832,6 +1161,14 @@ mod tgquota_spec;
 mod tgdefault_spec;
 
 #[cfg(test)]
+#[path = "../../../tests/it/phonerecover_alarm_spec.rs"]
+mod phonerecover_alarm_spec;
+
+#[cfg(test)]
+#[path = "../../../tests/it/phonerecover_inbox_spec.rs"]
+mod phonerecover_inbox_spec;
+
+#[cfg(test)]
 mod tests {
     #![allow(
         clippy::disallowed_methods,
@@ -847,7 +1184,7 @@ mod tests {
     use crate::telegram::routing::{self, RunningSession, Target};
     use crate::telegram::tests::{CHAT, Fake, Reply, with_unwritable_dir};
     use std::path::PathBuf;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     const NOW: i64 = 1_800_000_000;
     /// The fake Telegram's chat, so the policy under test and the updates the
@@ -880,6 +1217,7 @@ mod tests {
             text: text.to_owned(),
             reply_to: None,
             date: NOW,
+            relayed: false,
         }
     }
 
@@ -936,7 +1274,7 @@ mod tests {
                 id.clone(),
             ));
             match self.refuse {
-                Some(refusal) => Submitted::No(refusal),
+                Some(refusal) => Submitted::No(refusal, "the fixture refused".to_owned()),
                 None => Submitted::Sent {
                     id,
                     seat: target.seat.clone().unwrap_or_else(|| "lead".to_owned()),
@@ -1442,13 +1780,196 @@ mod tests {
     }
 
     #[test]
+    fn a_blocked_episode_belongs_to_one_target_and_ends_with_it_or_after_twelve_quiet_hours() {
+        use crate::telegram::blocked;
+
+        let state = temp("blocked-episodes");
+        let refusal = |session_id: &str, seat: &str| blocked::Episode {
+            session: session_id.to_owned(),
+            session_id: session_id.to_owned(),
+            seat: seat.to_owned(),
+            ..blocked::Episode::default()
+        };
+        let pair = |session_id: &str, seat: &str| (session_id.to_owned(), seat.to_owned());
+        let named = |episodes: Vec<blocked::Episode>| -> Vec<(String, String)> {
+            episodes
+                .into_iter()
+                .map(|episode| (episode.session_id, episode.seat))
+                .collect()
+        };
+        let kept = || {
+            let text = std::fs::read_to_string(state.join(blocked::FILE)).unwrap();
+            named(blocked::parse_blocked(&text))
+        };
+
+        // Each session and seat is its own target; a repeat joins its episode.
+        for (session_id, seat) in [("one", "a"), ("one", "b"), ("two", "a"), ("one", "a")] {
+            blocked::refused(&state, refusal(session_id, seat)).unwrap();
+        }
+        assert_eq!(
+            kept(),
+            [pair("one", "a"), pair("one", "b"), pair("two", "a")]
+        );
+        // An alarm the chat accepted is told for that target only.
+        blocked::told(&state, &refusal("one", "a")).unwrap();
+        assert_eq!(
+            named(blocked::due(&state, 180)),
+            [pair("one", "b"), pair("two", "a")]
+        );
+        blocked::took(&state, "one", "b").unwrap();
+        assert_eq!(kept(), [pair("one", "a"), pair("two", "a")]);
+        blocked::restarted(&state, "one").unwrap();
+        assert_eq!(kept(), [pair("two", "a")]);
+        // Twelve hours after its last refusal the episode still runs; a second
+        // later it has ended.
+        assert_eq!(named(blocked::due(&state, 12 * 3600)), [pair("two", "a")]);
+        assert_eq!(named(blocked::due(&state, 12 * 3600 + 1)), []);
+        assert_eq!(kept(), []);
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    /// One owner update dated `date`.
+    fn dated(id: i64, text: &str, date: i64) -> String {
+        format!(
+            r#"{{"update_id":{id},"message":{{"text":{},"date":{date},"from":{{"id":{SENDER}}},
+               "chat":{{"id":{CHAT},"type":"private"}}}}}}"#,
+            Value::str(text).render()
+        )
+    }
+
+    /// A lifecycle that records each order and says the seat runs again.
+    #[derive(Debug, Default)]
+    struct Runs(Mutex<Vec<String>>);
+
+    impl super::Recover for Runs {
+        fn restart(&self, order: &super::Restart) -> super::Restarted {
+            self.0.lock().unwrap().push(order.input_id.clone());
+            super::Restarted {
+                done: true,
+                text: "runs again".to_owned(),
+            }
+        }
+    }
+
+    /// Two running sessions, `work` the proven orchestrator seat and not first.
+    struct Seated;
+
+    impl routing::World for Seated {
+        fn running(&self) -> Vec<RunningSession> {
+            let work = world().remove(0);
+            let other = RunningSession {
+                name: "other".to_owned(),
+                dir: PathBuf::from("/sessions/other"),
+                session_id: "zzz999".to_owned(),
+                ..work.clone()
+            };
+            vec![other, work]
+        }
+
+        fn seat(&self) -> routing::Seat {
+            routing::Seat::Held {
+                name: "work".to_owned(),
+                dir: PathBuf::from("/sessions/work"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_restart_behind_an_owed_ask_of_the_seat_rearms_that_ask_and_ends_its_episodes_alone() {
+        use crate::telegram::blocked;
+
+        let dir = temp("order-rearms");
+        let other = blocked::Episode {
+            session: "other".to_owned(),
+            session_id: "zzz999".to_owned(),
+            since: NOW,
+            last: NOW,
+            ..blocked::Episode::default()
+        };
+        blocked::refused(&dir, other).unwrap();
+        let fake = Fake::start(vec![Reply::json(
+            200,
+            &result(&[
+                dated(7, "do the thing", NOW),
+                dated(8, "/orchestrator restart", NOW),
+            ]),
+        )]);
+        let runs = Arc::new(Runs::default());
+        let mut inbox = Inbox::new(&dir, Knobs::default()).with_recovery(runs.clone());
+        let recorder = Recorder::refusing(Refusal::Transient);
+        inbox.poll(&fake.api(), &policy(), &Seated, &recorder, &recorder, NOW);
+        assert_eq!(runs.0.lock().unwrap().len(), 1);
+        assert!(inbox.attempts.is_none(), "{:?}", inbox.attempts);
+        let text = std::fs::read_to_string(dir.join(blocked::FILE)).unwrap();
+        let kept = blocked::parse_blocked(&text);
+        let ids: Vec<&str> = kept.iter().map(|e| e.session_id.as_str()).collect();
+        assert_eq!(ids, ["zzz999"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_unheard_answer_to_an_order_is_offered_once_a_cycle_and_never_acts_twice() {
+        let dir = temp("order-unheard");
+        let fake = Fake::start(vec![Reply::json(
+            200,
+            &result(&[dated(8, "/orchestrator restart", NOW)]),
+        )]);
+        let runs = Arc::new(Runs::default());
+        let mut inbox = Inbox::new(&dir, Knobs::default()).with_recovery(runs.clone());
+        let recorder = Recorder {
+            confirm: Accepted::No,
+            ..Recorder::default()
+        };
+        cycle(&mut inbox, &fake.api(), &recorder);
+        assert_eq!(*recorder.said.lock().unwrap(), ["runs again"]);
+        assert_eq!(runs.0.lock().unwrap().len(), 1);
+        assert_eq!(load_offset(&inbox.offset_path()).unwrap(), 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_order_acts_up_to_ten_minutes_old_and_past_that_is_refused_with_its_age() {
+        let dir = temp("order-age");
+        let order = |id, age| result(&[dated(id, "/orchestrator restart", NOW - age)]);
+        let fake = Fake::start(vec![
+            Reply::json(200, &order(8, 600)),
+            Reply::json(200, &order(9, 601)),
+            Reply::json(200, &result(&[dated(10, "/orchestrator stop", NOW)])),
+        ]);
+        let runs = Arc::new(Runs::default());
+        let knobs = Knobs {
+            stale_before: NOW - 3600,
+            ..Knobs::default()
+        };
+        let mut inbox = Inbox::new(&dir, knobs).with_recovery(runs.clone());
+        let recorder = Recorder::default();
+        for _ in 0..3 {
+            cycle(&mut inbox, &fake.api(), &recorder);
+        }
+        assert_eq!(runs.0.lock().unwrap().len(), 1);
+        let said = recorder.said.lock().unwrap().clone();
+        assert_eq!(said.len(), 3, "{said:?}");
+        assert_eq!(said[0], "runs again");
+        assert_eq!(
+            said[1],
+            "ae: restart REFUSED — this order is 10 min old. Send /orchestrator restart again. \
+             Nothing was changed."
+        );
+        assert!(
+            said[2].starts_with("Usage: /orchestrator restart"),
+            "{said:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn the_attempt_count_belongs_to_one_update_and_resets_when_another_owes() {
         // The counter is keyed by update id.
         let mut inbox = Inbox::new(temp("attempts"), Knobs::default());
-        assert_eq!(inbox.attempt(7), 1);
-        assert_eq!(inbox.attempt(7), 2);
-        assert_eq!(inbox.attempt(9), 1, "a different update starts over");
-        assert_eq!(inbox.attempt(9), 2);
+        assert_eq!(inbox.attempt(7, "s"), 1);
+        assert_eq!(inbox.attempt(7, "s"), 2);
+        assert_eq!(inbox.attempt(9, "s"), 1, "a different update starts over");
+        assert_eq!(inbox.attempt(9, "s"), 2);
     }
 
     #[test]

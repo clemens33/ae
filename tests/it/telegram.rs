@@ -696,8 +696,17 @@ fn the_shell_hands_the_strict_role_census_to_the_bridge_which_never_names_it() {
     // production call site is what makes the plain-text default work at all.
     let root: String = crate_root_product().split_whitespace().collect();
     assert!(
-        root.contains("telegram::bridge::run(paths,*knobs,settings_menu::role_holder,err)"),
-        "src/lib.rs must hand settings_menu::role_holder to telegram::bridge::run"
+        root.contains(
+            "telegram::bridge::run_with(paths,*knobs,settings_menu::role_holder,recovery,err)"
+        ),
+        "src/lib.rs must hand settings_menu::role_holder to telegram::bridge::run_with"
+    );
+    // A running bridge needs the real Bot API, so only the source can show that
+    // the restart it was handed reaches the relay.
+    let bridge: String = product("telegram/bridge.rs").split_whitespace().collect();
+    assert!(
+        bridge.contains("letrelay=Relay{recovery,..Relay::new("),
+        "the bridge must carry the recovery run_with hands it into its relay"
     );
     for file in [
         "telegram.rs",
