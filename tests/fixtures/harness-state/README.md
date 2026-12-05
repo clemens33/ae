@@ -80,3 +80,23 @@ renderer, which inserts interim text into the composer and places the waveform
 at the cursor after that text. The waveform renderer varies the bar colour
 with audio level and time. The wrapped case and the changed-colour case use
 synthetic rows. The one-row styled frame above is the owner-captured oracle.
+
+## 2.1.336 and 2.1.337 scrolled composer (the orchestrator stuck-draft incident)
+
+Claude Code 2.1.336 and 2.1.337 show a limited number of box rows. A draft that
+wraps past them scrolls inside the box: the upper border reads `─── ↑ N more ───`
+and hides the `❯` row (cursor at the end, as after a paste), or the lower border
+reads `─── ↓ N more ───` (cursor moved up). Captured 2026-12-05 on the Mac:
+the real binaries in a detached tmux 3.7b on a private `-S` socket, a scratch
+`HOME`, a dummy API key, `--permission-mode bypassPermissions` and ae's voice
+`--settings`, no model call. The body is a neutral reply of the incident's shape
+(one envelope row, one ~680-character row), pasted with `paste-buffer -d -p`.
+`capture-pane -e -p`, whole screen, unedited.
+
+| Fixture | Tool/version | Frame | Terminal |
+|---|---|---|---|
+| `claude-scrolled-above-2.1.336-80x24.esc` | Claude Code 2.1.336 | the pasted draft, `─── ↑ 4 more ───` above seven visible rows, no `❯` row; `ctrl+g to edit in VS Code` right-aligned above the box | 80x24 |
+| `claude-scrolled-above-2.1.337-80x24.esc` | Claude Code 2.1.337 | the same frame | 80x24 |
+| `claude-scrolled-below-2.1.337-80x24.esc` | Claude Code 2.1.337 | cursor moved up: `❯` row visible, `─── ↓ 4 more ───` below | 80x24 |
+| `claude-scrolled-both-2.1.337-80x24.esc` | Claude Code 2.1.337 | cursor in the middle: `↑ 2 more` above, `↓ 2 more` below | 80x24 |
+| `claude-tall-draft-2.1.336-110x35.esc` | Claude Code 2.1.336 | the same draft after a resize: eight rows under `❯`, no scroll | 110x35 |

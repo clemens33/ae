@@ -745,7 +745,11 @@ that effect with `Claude dictation on the pane`. On the orchestrator seat that
 a hold-mode launch proved, a frame whose voice footer ae cannot read refuses
 as well. Claude's `paste again to expand` row, drawn in place of the `⏵` mode
 row while a fresh paste chip sits in the box, is a readable footer: without it
-ae's own paste would never get its Enter. A dictation the human starts after that last read and before the key
+ae's own paste would never get its Enter. Claude Code 2.1.336 scrolls a draft
+taller than the composer and draws its borders as `─── ↑ N more ───` (the `❯`
+row hidden above) and `─── ↓ N more ───`. ae reads them as the composer's
+borders, so a long paste on a small pane still gets its Enter, and a label above
+the scrolled border still refuses it. A dictation the human starts after that last read and before the key
 lands is not seen: the read narrows the window, it does not close it.
 
 The panel opens on the orchestrator incarnation the last fleet read proved:

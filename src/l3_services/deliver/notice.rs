@@ -177,6 +177,11 @@ pub fn reconstruct(model: InputModel, capture: &str, intended: &str) -> Option<S
         InputModel::Unmodelled => return None,
     };
     let segments = super::region::parse(capture);
+    // A box scrolled past its first or last row hides rows the pointer
+    // cannot vouch for, however exactly the visible rows match it.
+    if model == InputModel::BorderDelimited && super::region::clipped(&segments) {
+        return None;
+    }
     // Direction is the disambiguator here, so this anchor asks for NO styling
     // filter. The filter can only ever REMOVE candidates: an echo lies above
     // the box, so bottom-most already defeats it, while a live composer that
@@ -670,6 +675,29 @@ mod tests {
             None
         );
         assert!(!prove(InputModel::StyleDelimited, &cleared, intended));
+    }
+
+    /// A pointer whose visible bytes match exactly is still no proof when the
+    /// box is scrolled past its end: the `↓` rule proves rows the capture hides.
+    #[test]
+    fn a_pointer_in_a_box_scrolled_past_its_end_is_not_proven() {
+        let intended = "⟦ae:msg from worker⟧[-] LONG BODY 9000 B in your session dir: messages/new.send.bb.txt — read it first ⟧-⟧";
+        let rule = "─".repeat(60);
+        let footer = "  ⏵⏵ bypass permissions on (shift+tab to cycle)";
+        let closed = format!("transcript\n{rule}\n❯ {intended}\n{rule}\n{footer}\n");
+        assert!(
+            prove(InputModel::BorderDelimited, &closed, intended),
+            "control"
+        );
+        let scrolled = format!(
+            "transcript\n{rule}\n❯ {intended}\n─── ↓ 2 more {}\n{footer}\n",
+            "─".repeat(47)
+        );
+        assert_eq!(
+            reconstruct(InputModel::BorderDelimited, &scrolled, intended),
+            None
+        );
+        assert!(!prove(InputModel::BorderDelimited, &scrolled, intended));
     }
 
     #[test]

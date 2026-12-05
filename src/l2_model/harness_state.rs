@@ -675,13 +675,18 @@ pub fn styled_dictation(capture: &str, tool: ToolKind) -> Dictation {
 /// printed from when the capture had any.
 fn printed_dictation(capture: &str, styled: Option<&[Segment]>) -> Dictation {
     let lines = clean_lines(capture);
-    let Some(prompt) = lines.iter().rposition(|line| line.starts_with('❯')) else {
+    let Some(top) = claude_box_anchor(&lines) else {
         return Dictation::Unread;
     };
-    let Some(bottom) = lines[prompt + 1..]
+    // A scrolled box on the capture's first row leaves no row for a voice
+    // label above it: nothing proves the pane clear.
+    if top == 0 && claude_scroll_border(&lines[top], SCROLL_ABOVE) {
+        return Dictation::Unread;
+    }
+    let Some(bottom) = lines[top + 1..]
         .iter()
-        .position(|line| claude_border(line))
-        .map(|at| prompt + 1 + at)
+        .position(|line| claude_box_bottom(line))
+        .map(|at| top + 1 + at)
     else {
         return Dictation::Unread;
     };
@@ -715,8 +720,10 @@ fn printed_dictation(capture: &str, styled: Option<&[Segment]>) -> Dictation {
 /// `claude-voice-transcribing-*`), read on PHYSICAL rows, because a blank row
 /// between a label and the border breaks the frame and [`clean_lines`] would
 /// drop it. The current box's first row is the last row that starts with `❯`,
-/// and its upper border is the row directly above it. A label stands alone and
-/// right-aligned on the row directly above that border, whatever the box holds:
+/// and its upper border is the row directly above it; a box scrolled past its
+/// `❯` row starts under its scrolled upper border ([`claude_scroll_border`]).
+/// A label stands alone and right-aligned on the row directly above that
+/// border, whatever the box holds:
 ///
 /// * `⏺ REC · tap to send` is a tap recording, [`Dictation::Tapping`];
 /// * `Transcribing…` is the insert on its way, [`Dictation::Transcribing`];
@@ -739,7 +746,7 @@ fn measured_upper(capture: &str, styled: Option<&[Segment]>) -> Option<Dictation
     let (prompt, top) = box_top(&rows)?;
     let bottom = rows[prompt + 1..]
         .iter()
-        .position(|row| claude_border(&normalized_row(row)))
+        .position(|row| claude_box_bottom(&normalized_row(row)))
         .map(|at| prompt + 1 + at);
     let wave = match styled {
         Some(segments) => bottom.is_some_and(|bottom| styled_hold(segments, prompt, bottom)),
@@ -760,11 +767,72 @@ fn measured_upper(capture: &str, styled: Option<&[Segment]>) -> Option<Dictation
 /// with `❯`) and of its upper border directly above it, or `None` when that
 /// row is no Claude border.
 fn box_top(rows: &[&str]) -> Option<(usize, usize)> {
-    let prompt = rows
+    let rows: Vec<Cow<'_, str>> = rows.iter().map(|row| normalized_row(row)).collect();
+    let anchor = claude_box_anchor(&rows)?;
+    if claude_scroll_border(&rows[anchor], SCROLL_ABOVE) {
+        // The box's first visible row sits directly under its scrolled border.
+        return (anchor + 1 < rows.len()).then_some((anchor + 1, anchor));
+    }
+    let top = anchor.checked_sub(1)?;
+    claude_border(&rows[top]).then_some((anchor, top))
+}
+
+/// The arrow Claude Code 2.1.336 draws in the upper border of a box whose
+/// first rows are scrolled out of view, and the one in the lower border of a
+/// box whose last rows are.
+const SCROLL_ABOVE: char = '↑';
+const SCROLL_BELOW: char = '↓';
+
+/// Whether `line` (a normalized row) is the border Claude Code 2.1.336 and
+/// 2.1.337 draw when the box scrolls a draft taller than its visible rows:
+/// `─── ↑ 4 more ───…` above, `─── ↓ 4 more ───…` below (measured 2026-12-05,
+/// fixtures `claude-scrolled-*`).
+pub(crate) fn claude_scroll_border(line: &str, arrow: char) -> bool {
+    let Some(rest) = line
+        .strip_prefix("─── ")
+        .and_then(|rest| rest.strip_prefix(arrow))
+        .and_then(|rest| rest.strip_prefix(' '))
+    else {
+        return false;
+    };
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    digits > 0
+        && rest
+            .get(digits..)
+            .and_then(|tail| tail.strip_prefix(" more "))
+            .is_some_and(claude_border)
+}
+
+/// The row the current Claude box is found by: the last `❯` row, or, when the
+/// box scrolled that row out of view, its scrolled upper border. A scrolled
+/// border below the last `❯` row is the live box's, because a transcript `❯`
+/// row sits above the box. A `❯` row below a scrolled border is the box's own
+/// `❯` row only when a plain rule fences it; otherwise it is a draft row that
+/// starts with `❯`, and the scrolled border stays the anchor.
+fn claude_box_anchor<S: AsRef<str>>(lines: &[S]) -> Option<usize> {
+    let prompt = lines
         .iter()
-        .rposition(|row| normalized_row(row).starts_with('❯'))?;
-    let top = prompt.checked_sub(1)?;
-    claude_border(&normalized_row(rows[top])).then_some((prompt, top))
+        .rposition(|line| line.as_ref().starts_with('❯'));
+    let scrolled = lines
+        .iter()
+        .rposition(|line| claude_scroll_border(line.as_ref(), SCROLL_ABOVE));
+    match (prompt, scrolled) {
+        (Some(prompt), Some(scrolled))
+            if scrolled < prompt
+                && prompt
+                    .checked_sub(1)
+                    .is_some_and(|above| claude_border(lines[above].as_ref())) =>
+        {
+            Some(prompt)
+        }
+        (_, Some(scrolled)) => Some(scrolled),
+        (prompt, None) => prompt,
+    }
+}
+
+/// Whether `line` closes a Claude box: its plain lower border or a scrolled one.
+fn claude_box_bottom(line: &str) -> bool {
+    claude_border(line) || claude_scroll_border(line, SCROLL_BELOW)
 }
 
 /// The text of `row` when it stands alone and right-aligned, as the measured
@@ -2551,6 +2619,165 @@ mod tests {
                 dictation(&two_rows, ToolKind::Claude),
                 Dictation::Transcribing
             );
+        }
+
+        const SCROLLED_ABOVE_336: &str = include_str!(
+            "../../tests/fixtures/harness-state/claude-scrolled-above-2.1.336-80x24.esc"
+        );
+        const SCROLLED_ABOVE_337: &str = include_str!(
+            "../../tests/fixtures/harness-state/claude-scrolled-above-2.1.337-80x24.esc"
+        );
+        const SCROLLED_BELOW_337: &str = include_str!(
+            "../../tests/fixtures/harness-state/claude-scrolled-below-2.1.337-80x24.esc"
+        );
+        const SCROLLED_BOTH_337: &str = include_str!(
+            "../../tests/fixtures/harness-state/claude-scrolled-both-2.1.337-80x24.esc"
+        );
+        const TALL_336: &str =
+            include_str!("../../tests/fixtures/harness-state/claude-tall-draft-2.1.336-110x35.esc");
+        /// The label row the 2.1.336 scrolled frame draws above its border.
+        const EDIT_HINT: &str = "ctrl+g to edit in VS Code";
+
+        /// Claude Code 2.1.336 and 2.1.337 scroll a draft taller than the box
+        /// and draw `─── ↑ N more ───` / `─── ↓ N more ───` as its borders. With
+        /// a readable footer and no voice label, the frame is as clear as the
+        /// same draft unscrolled at 110x35, styled or printed.
+        #[test]
+        fn a_scrolled_box_with_a_readable_footer_reads_clear() {
+            for frame in [
+                SCROLLED_ABOVE_336,
+                SCROLLED_ABOVE_337,
+                SCROLLED_BELOW_337,
+                SCROLLED_BOTH_337,
+                TALL_336,
+            ] {
+                let printed = crate::sgr::plain_text(frame);
+                assert_eq!(dictation(frame, ToolKind::Claude), Dictation::Clear);
+                assert_eq!(dictation(&printed, ToolKind::Claude), Dictation::Clear);
+            }
+        }
+
+        /// The labels above the box still hold a scrolled box: they sit on the
+        /// row directly above its scrolled upper border.
+        #[test]
+        fn a_voice_label_above_a_scrolled_border_still_holds() {
+            assert!(SCROLLED_ABOVE_336.contains(EDIT_HINT));
+            for (label, want) in [
+                ("Transcribing…", Dictation::Transcribing),
+                ("⏺ REC · tap to send", Dictation::Tapping),
+                ("listening…", Dictation::Transcribing),
+            ] {
+                let frame = SCROLLED_ABOVE_336.replacen(EDIT_HINT, label, 1);
+                let printed = crate::sgr::plain_text(&frame);
+                assert_eq!(dictation(&frame, ToolKind::Claude), want, "{label}");
+                assert_eq!(dictation(&printed, ToolKind::Claude), want, "{label}");
+                assert!(want.active());
+            }
+            // A draft row that starts with `❯` under the scrolled border is no
+            // prompt: the label above the border still holds the key.
+            let notice =
+                "tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and re…";
+            let draft_row = "\n  jumps over the lazy dog 03.";
+            let labelled = SCROLLED_BOTH_337.replacen(notice, "Transcribing…", 1);
+            let prompt_like = labelled.replacen(draft_row, "\n  ❯ jumps over the lazy dog 03.", 1);
+            assert_ne!(labelled, SCROLLED_BOTH_337, "the row above the border");
+            assert_ne!(prompt_like, labelled, "a visible draft row");
+            for frame in [labelled.as_str(), prompt_like.as_str()] {
+                let printed = crate::sgr::plain_text(frame);
+                let state = dictation(frame, ToolKind::Claude);
+                assert_eq!(state, Dictation::Transcribing);
+                assert_eq!(dictation(&printed, ToolKind::Claude), state);
+            }
+        }
+
+        /// What still fails closed on a scrolled box: a voice word in the
+        /// footer, a footer row ae cannot classify, a scrolled border with no
+        /// row above it for a label, and a box with no lower border.
+        #[test]
+        fn a_scrolled_box_fails_closed_where_the_plain_box_does() {
+            let printed = crate::sgr::plain_text(SCROLLED_ABOVE_336);
+            let mode = "⏵⏵ bypass permissions on (shift+tab to cycle)";
+            assert!(printed.contains(mode));
+            let warming = printed.replacen(mode, &format!("{mode} · keep holding…"), 1);
+            assert_eq!(dictation(&warming, ToolKind::Claude), Dictation::Warming);
+            let unknown = format!("{}\n  ⧉ In notes.md\n", printed.trim_end());
+            assert_eq!(dictation(&unknown, ToolKind::Claude), Dictation::Unread);
+            let at = printed.find("─── ↑").expect("the scrolled border");
+            let topmost = &printed[at..];
+            assert_eq!(dictation(topmost, ToolKind::Claude), Dictation::Unread);
+            let rows: Vec<&str> = printed.lines().collect();
+            let bottom = rows
+                .iter()
+                .rposition(|row| row.starts_with("────"))
+                .expect("the lower border");
+            let open = rows
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| *index != bottom)
+                .map(|(_, row)| *row)
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert_eq!(dictation(&open, ToolKind::Claude), Dictation::Unread);
+            // A scrolled border on the capture's last row shows no box row.
+            let end = at + printed[at..].find('\n').expect("a row after the border");
+            assert_eq!(
+                dictation(&printed[..end], ToolKind::Claude),
+                Dictation::Unread
+            );
+        }
+
+        /// A scrolled box's first visible row is the row directly under its
+        /// `↑` border, and a capture that ends on that border has no box row.
+        #[test]
+        fn the_scrolled_box_top_is_the_row_under_its_border() {
+            let printed = crate::sgr::plain_text(SCROLLED_ABOVE_336);
+            let rows: Vec<&str> = printed.lines().collect();
+            let border = rows
+                .iter()
+                .position(|row| row.starts_with("─── ↑"))
+                .expect("the scrolled border");
+            assert!(border > 0 && border + 1 < rows.len());
+            assert_eq!(super::super::box_top(&rows), Some((border + 1, border)));
+            assert_eq!(super::super::box_top(&rows[..=border]), None);
+        }
+
+        /// A scrolled border quoted in the transcript sits above the live box,
+        /// and the fenced `❯` row below it stays the anchor: the live box's
+        /// label and footer decide.
+        #[test]
+        fn a_scrolled_border_above_a_fenced_prompt_is_transcript() {
+            const TRANSCRIBING: &str = include_str!(
+                "../../tests/fixtures/harness-state/claude-voice-transcribing-2.1.332-120x41.txt"
+            );
+            let quote = format!("─── ↑ 2 more {}\n", "─".repeat(60));
+            for (frame, want) in [
+                (IDLE, Dictation::Clear),
+                (TRANSCRIBING, Dictation::Transcribing),
+            ] {
+                assert_eq!(dictation(frame, ToolKind::Claude), want, "the control");
+                let quoted = format!("{quote}{frame}");
+                assert_eq!(dictation(&quoted, ToolKind::Claude), want);
+            }
+        }
+
+        /// Only the measured spelling is a scrolled border.
+        #[test]
+        fn the_scroll_border_is_the_measured_spelling_only() {
+            use super::super::claude_scroll_border;
+            let rule = "─".repeat(60);
+            assert!(claude_scroll_border(&format!("─── ↑ 4 more {rule}"), '↑'));
+            assert!(claude_scroll_border(&format!("─── ↓ 12 more {rule}"), '↓'));
+            for row in [
+                format!("─── ↓ 4 more {rule}"),
+                format!("─── ↑ more {rule}"),
+                format!("─── ↑  more {rule}"),
+                format!("─── ↑ 4 lines {rule}"),
+                format!("─── ↑ 4 more {rule} x"),
+                format!("── ↑ 4 more {rule}"),
+                "─── ↑ 4 more ".to_owned(),
+            ] {
+                assert!(!claude_scroll_border(&row, '↑'), "{row}");
+            }
         }
 
         #[test]

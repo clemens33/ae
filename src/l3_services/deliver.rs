@@ -3837,6 +3837,45 @@ mod tests {
         assert!(!recovery_held(claude, gate, Some(voice_idle)));
     }
 
+    /// The orchestrator incident of 2026-12-05: ae's own reply, pasted into the
+    /// voice-proved seat's empty composer at 80x24, scrolls the claude 2.1.336
+    /// box past its `❯` row. The gate `may_press` asks before the first Enter
+    /// reads that frame as clear, so the Enter goes; the same box under a voice
+    /// label still holds it.
+    #[test]
+    fn a_scrolled_draft_on_the_voice_seat_lets_the_enter_go_unless_a_label_shows() {
+        use super::{Dictation, VoiceGate};
+        let gate = VoiceGate {
+            tool: Some(ToolKind::Claude),
+            proved: true,
+        };
+        for frame in [
+            include_str!(
+                "../../tests/fixtures/harness-state/claude-scrolled-above-2.1.336-80x24.esc"
+            ),
+            include_str!(
+                "../../tests/fixtures/harness-state/claude-scrolled-above-2.1.337-80x24.esc"
+            ),
+            include_str!(
+                "../../tests/fixtures/harness-state/claude-scrolled-below-2.1.337-80x24.esc"
+            ),
+            include_str!(
+                "../../tests/fixtures/harness-state/claude-scrolled-both-2.1.337-80x24.esc"
+            ),
+        ] {
+            assert_eq!(gate.held_by(Some(frame)), None);
+        }
+        let above = include_str!(
+            "../../tests/fixtures/harness-state/claude-scrolled-above-2.1.336-80x24.esc"
+        );
+        let labelled = above.replacen("ctrl+g to edit in VS Code", "Transcribing…", 1);
+        assert_ne!(
+            labelled, above,
+            "the row above the scrolled border is a label row"
+        );
+        assert_eq!(gate.held_by(Some(&labelled)), Some(Dictation::Transcribing));
+    }
+
     /// A deferral that is not a whole number of gaps still ends ON its
     /// deadline: the last gap is clamped to the time left, never past it.
     #[test]

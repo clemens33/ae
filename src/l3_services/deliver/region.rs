@@ -147,7 +147,10 @@ fn content_end(segments: &[Segment], prompt_line: usize, stop_at: StopAt) -> usi
         if let Some(flag) = nonblank.get_mut(seg.line) {
             *flag = true;
         }
-        if stop_at == StopAt::Border && is_border(&rows[seg.line], max_width) {
+        if stop_at == StopAt::Border
+            && (is_border(&rows[seg.line], max_width)
+                || crate::harness_state::claude_scroll_border(trim_posix(&rows[seg.line]), '↓'))
+        {
             end = seg.line;
         }
     }
@@ -170,6 +173,10 @@ fn content_end(segments: &[Segment], prompt_line: usize, stop_at: StopAt) -> usi
 }
 
 /// What the live composer holds.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one box read, each set where it is proved: boxed, fenced, queued, clipped"
+)]
 struct Gathered {
     /// The box's content, its placeholder excluded.
     text: String,
@@ -187,6 +194,11 @@ struct Gathered {
     /// The box holds claude's queued-messages hint and nothing else
     /// ([`claude_hint`]): the turn ae sent is in claude's queue, not a draft.
     queued: bool,
+    /// The box is scrolled past its first row ([`scrolled_above`]) or its last
+    /// (a lower [`scroll_row`]): what it shows is a clipped part of a draft, so
+    /// it is occupied whatever shows, and no reader may take its text for the
+    /// whole box.
+    clipped: bool,
 }
 
 impl Gathered {
@@ -222,6 +234,7 @@ fn gather(segments: &[Segment], model: InputModel) -> Option<Gathered> {
                 fenced: true,
                 end,
                 queued: false,
+                clipped: false,
             };
             gathered.push(&after_first(&found.tail, '›'), composer);
             for seg in &segments[found.index + 1..] {
@@ -239,6 +252,9 @@ fn gather(segments: &[Segment], model: InputModel) -> Option<Gathered> {
             // STRUCTURE, because styling cannot identify claude's live prompt:
             // the submitted echo, the idle prompt and the mid-generation prompt
             // differ in colour and NONE of them is SGR-dim.
+            if let Some(clipped) = scrolled_above(segments) {
+                return Some(clipped);
+            }
             let found = prompt(segments, false, &["❯", ">", "▌"])?;
             let composer = segments[found.index].line;
             let end = content_end(segments, composer, StopAt::Border);
@@ -268,6 +284,7 @@ fn gather(segments: &[Segment], model: InputModel) -> Option<Gathered> {
                 fenced,
                 end,
                 queued: false,
+                clipped: scroll_row(segments, end, '↓'),
             };
             gathered.push(
                 found
@@ -304,6 +321,69 @@ fn gather(segments: &[Segment], model: InputModel) -> Option<Gathered> {
         // verdict.
         InputModel::Unmodelled => None,
     }
+}
+
+/// A Claude box scrolled past its first row (Claude Code 2.1.336 and 2.1.337,
+/// measured): the `❯` row is hidden above the `─── ↑ N more ───` border, so the
+/// rows below that border are a clipped draft. They read as content, so the box
+/// is occupied; the box is never `boxed` or `fenced`, so no proof can claim an
+/// exact payload from the rows it shows. `None` when no such border sits below
+/// the last `❯` row.
+fn scrolled_above(segments: &[Segment]) -> Option<Gathered> {
+    let last = segments.last()?.line;
+    let border = (0..=last)
+        .rev()
+        .find(|&line| scroll_row(segments, line, '↑'))?;
+    // Only a `❯` row a plain rule fences is a live prompt below the border: a
+    // draft row that starts with `❯` keeps the box clipped.
+    let fenced = |line: usize| {
+        line.checked_sub(1).is_some_and(|above| {
+            crate::harness_state::claude_border(trim_posix(&row_text(segments, above)))
+        })
+    };
+    if composer_row(segments, false, &["❯"]).is_some_and(|(line, _)| line > border && fenced(line))
+    {
+        return None;
+    }
+    let end = content_end(segments, border, StopAt::Border);
+    let mut gathered = Gathered {
+        text: String::new(),
+        rows: BTreeSet::new(),
+        boxed: false,
+        fenced: false,
+        end,
+        queued: false,
+        clipped: true,
+    };
+    for seg in segments
+        .iter()
+        .filter(|seg| seg.line > border && seg.line < end)
+    {
+        gathered.push(&seg.text, seg.line);
+    }
+    Some(gathered)
+}
+
+/// Whether the live Claude box in `segments` shows only a clipped part of its
+/// draft ([`Gathered::clipped`]): the refusal every exact-payload proof shares,
+/// because the rows a scrolled box hides may hold more than the rows it shows.
+pub(super) fn clipped(segments: &[Segment]) -> bool {
+    gather(segments, InputModel::BorderDelimited).is_some_and(|found| found.clipped)
+}
+
+/// Whether row `line` of `segments` is claude's scrolled box border with
+/// `arrow` ([`crate::harness_state::claude_scroll_border`]).
+fn scroll_row(segments: &[Segment], line: usize, arrow: char) -> bool {
+    crate::harness_state::claude_scroll_border(trim_posix(&row_text(segments, line)), arrow)
+}
+
+/// The text of row `line` of `segments`, its runs joined.
+fn row_text(segments: &[Segment], line: usize) -> String {
+    segments
+        .iter()
+        .filter(|seg| seg.line == line)
+        .map(|seg| seg.text.as_str())
+        .collect()
 }
 
 /// Whether the box holds claude's own placeholder and nothing else: the ONE
@@ -377,7 +457,7 @@ pub fn read(region: &str, model: InputModel) -> Reading {
         Some(found) => {
             let cells = squeezed(&found.text).chars().count();
             Reading {
-                occupancy: if cells == 0 {
+                occupancy: if cells == 0 && !found.clipped {
                     Occupancy::Idle
                 } else {
                     Occupancy::Occupied
@@ -395,14 +475,17 @@ pub fn read(region: &str, model: InputModel) -> Reading {
 }
 
 /// The text `region`'s input box holds, its placeholder excluded, or `None`
-/// when no box can be read: the same box [`read`] judges. Two equal answers in
-/// a row say that the box has stopped changing.
+/// when no box can be read or the box shows only a clipped part of its draft
+/// ([`scrolled_above`]): the same box [`read`] judges. Two equal answers in a
+/// row say that the box has stopped changing.
 #[must_use]
 pub fn content(region: &str, model: InputModel) -> Option<String> {
     if region.is_empty() {
         return None;
     }
-    gather(&parse(region), model).map(|found| found.text)
+    gather(&parse(region), model)
+        .filter(|found| !found.clipped)
+        .map(|found| found.text)
 }
 
 /// The verdict alone of [`read`].
@@ -415,11 +498,12 @@ pub fn occupancy(region: &str, model: InputModel) -> Occupancy {
 /// row before its end: the prompt row without its ornament and the blank beside
 /// it, every later row without the same text indent. Also the column the text
 /// starts at. `None` when no drawn box can be read, when it holds claude's
-/// queued hint, or when a row breaks the indent: such a row is no row of one
-/// draft.
+/// queued hint, when it shows only a clipped part of its draft, or when a row
+/// breaks the indent: such a row is no row of one draft.
 pub(super) fn box_rows(region: &str, model: InputModel) -> Option<(usize, Vec<String>)> {
     let segments = parse(region);
-    let found = gather(&segments, model).filter(|found| found.boxed && !found.queued)?;
+    let found =
+        gather(&segments, model).filter(|found| found.boxed && !found.queued && !found.clipped)?;
     let live = match model {
         InputModel::StyleDelimited => prompt(&segments, true, &["›"]),
         InputModel::BorderDelimited => prompt(&segments, false, &["❯", ">", "▌"]),
@@ -504,7 +588,9 @@ pub(super) fn emptied(region: &str, model: InputModel, rest: &str) -> Option<Str
 #[must_use]
 pub fn holds_pasted(region: &str, model: InputModel, pasted: &str) -> bool {
     gather(&parse(region), model).is_some_and(|found| {
-        found.boxed && (is_staged_chip(&found.text) || squeezed(&found.text) == squeezed(pasted))
+        found.boxed
+            && !found.clipped
+            && (is_staged_chip(&found.text) || squeezed(&found.text) == squeezed(pasted))
     })
 }
 
@@ -518,7 +604,7 @@ pub fn staged_paste(region: &str, model: InputModel) -> bool {
     if region.is_empty() {
         return false;
     }
-    gather(&parse(region), model).is_some_and(|found| is_staged_chip(&found.text))
+    gather(&parse(region), model).is_some_and(|found| !found.clipped && is_staged_chip(&found.text))
 }
 
 /// Whether `text` is exactly one bracketed-paste chip token.
@@ -2965,5 +3051,87 @@ mod tests {
             super::emptied("no box", InputModel::BorderDelimited, "❯"),
             None
         );
+    }
+
+    /// The reply body the `claude-scrolled-*` frames were captured with.
+    fn scrolled_payload() -> String {
+        let words = (1..=13)
+            .map(|n| format!("The quick brown fox jumps over the lazy dog {n:02}. "))
+            .collect::<Vec<_>>()
+            .concat();
+        format!(
+            "⟦ae:msg from @fixture:lead⟧\n[ae-20261205T160044Z-0000feed] {words}End of the fixture reply."
+        )
+    }
+
+    /// A claude 2.1.336 box scrolled past its `❯` row holds a draft: it reads
+    /// Occupied on the rows it shows, never Idle or Unreadable, and never
+    /// proves the paste, which the same draft unscrolled at 110x35 does.
+    #[test]
+    fn a_scrolled_claude_box_is_occupied_and_proves_no_paste() {
+        let border = InputModel::BorderDelimited;
+        let payload = scrolled_payload();
+        for frame in [
+            include_str!(
+                "../../../tests/fixtures/harness-state/claude-scrolled-above-2.1.336-80x24.esc"
+            ),
+            include_str!(
+                "../../../tests/fixtures/harness-state/claude-scrolled-above-2.1.337-80x24.esc"
+            ),
+            include_str!(
+                "../../../tests/fixtures/harness-state/claude-scrolled-both-2.1.337-80x24.esc"
+            ),
+        ] {
+            let reading = read(frame, border);
+            assert_eq!(reading.occupancy, Occupancy::Occupied);
+            assert_eq!(reading.rows, 7, "the seven visible draft rows, no footer");
+            assert!(!holds_pasted(frame, border, &payload));
+            assert!(!staged_paste(frame, border));
+            assert_eq!(super::content(frame, border), None);
+        }
+        let tall = include_str!(
+            "../../../tests/fixtures/harness-state/claude-tall-draft-2.1.336-110x35.esc"
+        );
+        let below = include_str!(
+            "../../../tests/fixtures/harness-state/claude-scrolled-below-2.1.337-80x24.esc"
+        );
+        let reading = read(below, border);
+        assert_eq!(reading.occupancy, Occupancy::Occupied);
+        assert_eq!(reading.rows, 7, "the prompt row and six more, no footer");
+        assert!(!holds_pasted(below, border, &payload));
+        assert_eq!(super::content(below, border), None);
+        assert_eq!(super::box_rows(below, border), None);
+        assert_eq!(occupancy(tall, border), Occupancy::Occupied);
+        assert!(
+            holds_pasted(tall, border, &payload),
+            "the unscrolled control"
+        );
+        // A scrolled border quoted in the transcript above a fenced live box
+        // is no box: the live box still proves its payload.
+        let quoted = format!("─── ↑ 2 more {}\n{tall}", "─".repeat(60));
+        assert!(holds_pasted(&quoted, border, &payload), "a quoted border");
+    }
+
+    /// What a clipped box shows never decides it: blank rows, a lone chip-shaped
+    /// row or a draft row that starts with `❯` under the scrolled border still
+    /// read Occupied, and no chip is recognised, so no wait pastes over or
+    /// flushes the hidden draft.
+    #[test]
+    fn a_clipped_box_showing_blanks_or_a_chip_is_still_occupied() {
+        let border = InputModel::BorderDelimited;
+        let rule = "─".repeat(80);
+        let scrolled = format!("─── ↑ 3 more {}", "─".repeat(67));
+        let footer = "  ⏵⏵ bypass permissions on (shift+tab to cycle)";
+        for shown in [
+            "\n\n",
+            "  [Pasted Content 12 chars]\n",
+            "  ❯ [Pasted Content 12 chars]\n",
+        ] {
+            let frame = format!("transcript\n{scrolled}\n{shown}{rule}\n{footer}\n");
+            assert_eq!(occupancy(&frame, border), Occupancy::Occupied, "{shown:?}");
+            assert!(!staged_paste(&frame, border), "{shown:?}");
+            assert!(!holds_pasted(&frame, border, "[Pasted Content 12 chars]"));
+            assert_eq!(super::content(&frame, border), None, "{shown:?}");
+        }
     }
 }
