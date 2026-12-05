@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.31] - 2026-12-05
+Release proof: hp whole receipt of f619f34b3a3fcf010ab2154a417094c79e71ab09
+- Read codex 0.174.0 blank-row Idle only for a proven, opted-in current release
+
 ## [v2026.12.30] - 2026-12-05
-Release proof: hp merge gate on base c83a6dee827802d34f95b4eb4a8b3e331d046e8b, whole receipt age 8772s, not selected: 0 of all
 - Read the nextest JUnit report where nextest writes it
 
 ## [v2026.12.29] - 2026-12-05
