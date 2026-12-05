@@ -202,7 +202,12 @@ impl Cycle<'_> {
         carry.pending.ops.extend(ops);
         // The windows first: they decide this cycle's verdicts, and the fleet
         // stages a copy of the motion state that must already hold them.
-        self.publish_windows(published, &mut carry.motion, &mut carry.pending.ops);
+        self.publish_windows(
+            published,
+            &carry.frozen,
+            &mut carry.motion,
+            &mut carry.pending.ops,
+        );
         self.publish_fleet(look, carry, table, &session_id, published.attention);
     }
 
@@ -266,6 +271,7 @@ impl Cycle<'_> {
     fn publish_windows(
         &self,
         published: &Published<'_>,
+        frozen: &[(String, String)],
         motion: &mut MotionState,
         ops: &mut Vec<tmux::CycleOp>,
     ) {
@@ -304,6 +310,28 @@ impl Cycle<'_> {
                 Self::pane_state_writes(&pane.pane_id, found, look)
                     .into_iter()
                     .map(tmux::CycleOp::Set),
+            );
+            // The frozen witness, every cycle: set only while this cycle's frame
+            // decayed under a proven start, unset otherwise, so no reader can
+            // take an earlier cycle's witness for the current frame.
+            ops.push(
+                match frozen
+                    .iter()
+                    .find(|(pane_id, _)| *pane_id == pane.pane_id)
+                    .map(|(_, witness)| witness.as_str())
+                {
+                    Some(witness) => tmux::CycleOp::Set(tmux::OptionWrite::new(
+                        OptionScope::Pane,
+                        &pane.pane_id,
+                        theme::FROZEN_OPTION,
+                        witness,
+                    )),
+                    None => tmux::CycleOp::Unset {
+                        scope: OptionScope::Pane,
+                        target: pane.pane_id.clone(),
+                        name: theme::FROZEN_OPTION.to_owned(),
+                    },
+                },
             );
             if let Some(entry) = found {
                 verdicts.push(MotionVerdict {

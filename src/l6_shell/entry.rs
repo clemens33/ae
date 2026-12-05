@@ -365,7 +365,11 @@ Usage:
                          and records. Another account of the same tool keeps the whole
                          conversation; across tools the successor is handed ae's account
                          of the seat. Only a seat whose frame reads idle is stopped;
-                         --stop-unknown also stops one whose frame ae cannot read
+                         --stop-unknown also stops one whose frame ae cannot read, and a
+                         codex seat the watchdog judged frozen (Busy, screen unchanged) on
+                         two identical reads. That witness is a pane option: a forged one can
+                         make this opted-in reseat stop a Busy seat whose two reads match,
+                         and a running turn whose screen stays still can be stopped too
   ae reboot [-f] [--keep-history] [--digest-only] [name]
                          Hand this session over to a fresh one: freeze the roster, archive
                          the memory, end it, and relaunch the same agents against that

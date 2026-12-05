@@ -1743,6 +1743,26 @@ pub fn interpret_pane_console(succeeded: bool, stdout: &str) -> Option<String> {
     succeeded.then(|| stdout.lines().next().unwrap_or_default().trim().to_owned())
 }
 
+/// `show-options -pqv -t <pane> @ae_frozen`: the pane's raw frozen witness,
+/// printed without format expansion; empty when the pane carries none.
+#[must_use]
+pub fn pane_frozen_args(server: &ServerId, pane: &str) -> Vec<String> {
+    let mut args = server_args(server);
+    args.extend(
+        [
+            "show-options",
+            "-p",
+            "-q",
+            "-v",
+            "-t",
+            pane,
+            crate::theme::FROZEN_OPTION,
+        ]
+        .map(ToOwned::to_owned),
+    );
+    args
+}
+
 /// `display-message -p -t <pane>`: its session name and window index, printed.
 #[must_use]
 pub fn pane_place_args(server: &ServerId, pane: &str) -> Vec<String> {

@@ -12833,6 +12833,7 @@ mod frozen_counter {
             digest,
             since,
             launch: launch.map(str::to_owned),
+            start: None,
         }
     }
 
@@ -12845,7 +12846,7 @@ mod frozen_counter {
         interval: u64,
     ) -> (Option<FrozenRead>, bool) {
         let read = read.map(|(counted, digest)| (now, counted.then_some(digest)));
-        frozen_step(prior, read, launch, &Suspensions::default(), interval)
+        frozen_step(prior, read, launch, None, &Suspensions::default(), interval)
     }
 
     #[test]
@@ -12882,6 +12883,72 @@ mod frozen_counter {
         assert_eq!(
             step(held(), Some((true, 7)), None, 500, 60),
             (Some(run(7, 500, None)), false)
+        );
+    }
+
+    #[test]
+    fn another_tool_start_starts_a_new_run_and_none_is_a_start_of_its_own() {
+        let started = |start: Option<&str>| FrozenRead {
+            start: start.map(str::to_owned),
+            ..run(7, 0, Some("L"))
+        };
+        let at = |start: Option<&str>| FrozenRead {
+            since: 500,
+            ..started(start)
+        };
+        let go = |prior: Option<&str>, now: Option<&str>| {
+            frozen_step(
+                Some(started(prior)),
+                Some((500, Some(7))),
+                Some("L"),
+                now,
+                &Suspensions::default(),
+                60,
+            )
+        };
+        assert_eq!(
+            go(Some("s:L:1"), Some("s:L:1")),
+            (Some(started(Some("s:L:1"))), true)
+        );
+        assert_eq!(
+            go(Some("s:L:1"), Some("s:L:2")),
+            (Some(at(Some("s:L:2"))), false)
+        );
+        assert_eq!(go(Some("s:L:1"), None), (Some(at(None)), false));
+        assert_eq!(go(None, Some("s:L:1")), (Some(at(Some("s:L:1"))), false));
+        assert_eq!(
+            go(None, None),
+            (Some(started(None)), true),
+            "two unproven starts keep one run: display only, never a witness"
+        );
+    }
+
+    #[test]
+    fn a_witness_needs_a_decayed_run_a_proven_start_and_a_capture_time() {
+        use super::super::frozen_witness;
+        let decayed = FrozenRead {
+            start: Some("main:L-1:42".to_owned()),
+            ..run(0xff, 0, Some("L-1"))
+        };
+        assert_eq!(
+            frozen_witness("%3", Some(&decayed), Some(1_700_000_000)).as_deref(),
+            Some("frozen1 %3 main:L-1:42 00000000000000ff 1700000000")
+        );
+        assert_eq!(frozen_witness("%3", None, Some(1_700_000_000)), None);
+        assert_eq!(frozen_witness("%3", Some(&decayed), None), None);
+        let unproven = FrozenRead {
+            start: None,
+            ..decayed.clone()
+        };
+        assert_eq!(frozen_witness("%3", Some(&unproven), Some(1)), None);
+        let outside = FrozenRead {
+            start: Some("main:L 1:42".to_owned()),
+            ..decayed
+        };
+        assert_eq!(
+            frozen_witness("%3", Some(&outside), Some(1)),
+            None,
+            "a start outside the grammar publishes nothing"
         );
     }
 
@@ -12973,4 +13040,43 @@ mod frozen_counter {
             crate::watchdog::capture_digest(&after)
         );
     }
+}
+
+/// The retraction takes the frozen witness off every pane with the other
+/// per-pane facts: a witness that outlived its watchdog would keep vouching
+/// for a frame nothing is judging any more.
+#[test]
+fn clear_published_retracts_the_frozen_witness_with_the_other_pane_facts() {
+    let rig = crate::transport::quietwd_spec::Rig::new("frclear");
+    let witness = "frozen1 %0 main:abc-1:4242 00000000000000ff 1700000000";
+    rig.must(&[
+        "set-option",
+        "-p",
+        "-t",
+        &rig.pane,
+        crate::theme::FROZEN_OPTION,
+        witness,
+    ]);
+    rig.must(&[
+        "set-option",
+        "-p",
+        "-t",
+        &rig.pane,
+        crate::theme::OBSERVED_OPTION,
+        "idle",
+    ]);
+    assert_eq!(
+        rig.option("-p", &rig.pane, crate::theme::FROZEN_OPTION),
+        witness
+    );
+
+    assert!(
+        super::clear_published(&rig.server, "current"),
+        "every option came off"
+    );
+    assert_eq!(rig.option("-p", &rig.pane, crate::theme::FROZEN_OPTION), "");
+    assert_eq!(
+        rig.option("-p", &rig.pane, crate::theme::OBSERVED_OPTION),
+        ""
+    );
 }

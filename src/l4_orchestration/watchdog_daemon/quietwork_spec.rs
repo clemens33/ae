@@ -50,6 +50,7 @@ struct Seat {
     session: String,
     meta_agent: bool,
     missing: bool,
+    launch: Option<&'static str>,
 }
 
 impl Seat {
@@ -75,6 +76,7 @@ impl Seat {
             session: "current".to_owned(),
             meta_agent: false,
             missing: false,
+            launch: None,
         };
         seat.set_session_id(SID);
         seat.frame(frame);
@@ -359,6 +361,10 @@ exit {exit}
         if self.missing {
             meta.push_str("seat.worker.0=runner\nagent_bin.worker.0=claude\n");
         }
+        if let Some(launch) = self.launch {
+            use std::fmt::Write as _;
+            writeln!(meta, "launch_id.main={launch}").expect("fixture launch row");
+        }
         let helper = SendHelper::for_session(&self.dir);
         let cycle = Cycle {
             knobs: self.knobs,
@@ -374,7 +380,7 @@ exit {exit}
             auto: crate::autoreseat::settings(None),
             auto_trust: crate::config::AutoTrust::Off,
             meta_agent: self.meta_agent,
-            launch_ids: Vec::new(),
+            launch_ids: super::seat_launches(meta.as_bytes()),
             started: None,
             settled: None,
         };
@@ -1199,4 +1205,110 @@ fn stalebusy_only_codex_counted_row_busy_can_decay() {
             assert_eq!(seat.capture(), original);
         }
     }
+}
+
+// Frozen reseatfrozen acceptance R2. An actual process in a private pane is
+// the independent source of the launch-start observation.
+const FROZEN_RESEAT_LAUNCH: &str = "33333333-3333-4333-8333-333333333333";
+
+fn frozen_reseat_redraw(seat: &Seat) -> String {
+    let codex = seat.rig.path("codex");
+    if !codex.exists() {
+        fs::copy("/usr/bin/perl", &codex).expect("fixture harness");
+    }
+    seat.draw(
+        STALEBUSY_SPEC_BLANK,
+        &format!("'{}' -e 'sleep 600'", codex.display()),
+        "codex",
+    );
+    seat.rig.must(&["clear-history", "-t", &seat.rig.pane]);
+    seat.rig
+        .must(&["display-message", "-p", "-t", &seat.rig.pane, "#{pane_pid}"])
+        .trim()
+        .to_owned()
+}
+
+fn frozen_reseat_seat(tag: &str) -> (Seat, String) {
+    let mut seat = Seat::new(tag, "codex", STALEBUSY_SPEC_BLANK);
+    seat.launch = Some(FROZEN_RESEAT_LAUNCH);
+    let pid = frozen_reseat_redraw(&seat);
+    stalebusy_cycle_is(&seat, &mut Carry::new(), 0, "busy");
+    (seat, pid)
+}
+
+fn frozen_reseat_option(seat: &Seat) -> String {
+    seat.rig.option("-p", &seat.rig.pane, "@ae_frozen")
+}
+
+#[test]
+fn reseatfrozen_watchdog_witness_tracks_only_the_current_decayed_frame() {
+    let (seat, pid) = frozen_reseat_seat("frwitness");
+    let mut carry = Carry::new();
+    let before = seat.capture();
+    for at in [0, STALEBUSY_SPEC_BOUND - 1] {
+        stalebusy_cycle_is(&seat, &mut carry, at, "busy");
+        assert!(frozen_reseat_option(&seat).is_empty());
+    }
+    let digest = before.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    for at in [STALEBUSY_SPEC_BOUND, STALEBUSY_SPEC_BOUND + 60] {
+        stalebusy_cycle_is(&seat, &mut carry, at, "unknown");
+        assert_eq!(seat.capture(), before);
+        assert_eq!(
+            frozen_reseat_option(&seat),
+            format!(
+                "frozen1 {} main:{FROZEN_RESEAT_LAUNCH}:{pid} {digest:016x} {}",
+                seat.rig.pane,
+                origin() + at
+            ),
+            "published witness at +{at}s"
+        );
+    }
+    stalebusy_repaint(&seat, STALEBUSY_SPEC_WORKING, STALEBUSY_SPEC_ADVANCED);
+    stalebusy_cycle_is(&seat, &mut carry, STALEBUSY_SPEC_BOUND + 61, "busy");
+    assert!(
+        frozen_reseat_option(&seat).is_empty(),
+        "a fresh live counter retracts the witness"
+    );
+}
+
+#[test]
+fn reseatfrozen_watchdog_does_not_spend_a_previous_starts_history() {
+    let (seat, old_pid) = frozen_reseat_seat("frrestart");
+    let mut carry = Carry::new();
+    let before = seat.capture();
+    stalebusy_cycle_is(&seat, &mut carry, 0, "busy");
+    stalebusy_cycle_is(&seat, &mut carry, STALEBUSY_SPEC_BOUND, "unknown");
+
+    // There is no intervening watchdog cycle. The pane, launch token and all
+    // captured screen bytes survive; only the live harness start changes.
+    let new_pid = frozen_reseat_redraw(&seat);
+    assert_ne!(old_pid, new_pid);
+    assert_eq!(seat.capture(), before, "identical screen after relaunch");
+    let restarted = STALEBUSY_SPEC_BOUND + 1;
+    stalebusy_cycle_is(&seat, &mut carry, restarted, "busy");
+    assert!(frozen_reseat_option(&seat).is_empty());
+    stalebusy_cycle_is(
+        &seat,
+        &mut carry,
+        restarted + STALEBUSY_SPEC_BOUND - 1,
+        "busy",
+    );
+    stalebusy_cycle_is(
+        &seat,
+        &mut carry,
+        restarted + STALEBUSY_SPEC_BOUND,
+        "unknown",
+    );
+    assert!(frozen_reseat_option(&seat).contains(&format!(":{new_pid} ")));
+}
+
+#[test]
+fn reseatfrozen_watchdog_does_not_publish_a_witness_without_a_live_start() {
+    let seat = stalebusy_settled_seat("frunproven", "codex", STALEBUSY_SPEC_BLANK, "busy");
+    let mut carry = Carry::new();
+    stalebusy_cycle_is(&seat, &mut carry, 0, "busy");
+    stalebusy_cycle_is(&seat, &mut carry, STALEBUSY_SPEC_BOUND, "unknown");
+    assert!(frozen_reseat_option(&seat).is_empty());
 }

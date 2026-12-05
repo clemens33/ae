@@ -1530,14 +1530,19 @@ fn account_unknown(
     }
 }
 
-/// One pane's text and whether the READ succeeded. The main loop tolerates a
-/// failed capture (an unreadable pane hashes as empty), but the text of a
-/// failed read is an absence of evidence, not an absence of the phrase — the
-/// usage-limit latch may not clear on it.
-pub(super) fn capture_pane(server: &crate::inventory::ServerId, pane: &str) -> (String, bool) {
-    match transport::capture_pane(server, pane) {
-        Some(text) => (text, true),
-        None => (String::new(), false),
+/// One pane's text, whether the READ succeeded, and whether tmux printed it as
+/// valid UTF-8. The main loop tolerates a failed capture (an unreadable pane
+/// hashes as empty), but the text of a failed read is an absence of evidence,
+/// not an absence of the phrase — the usage-limit latch may not clear on it.
+/// Only a strict capture may feed a frozen witness: the lossy text folds
+/// distinct invalid bytes into one replacement character.
+pub(super) fn capture_pane(
+    server: &crate::inventory::ServerId,
+    pane: &str,
+) -> (String, bool, bool) {
+    match transport::capture_pane_checked(server, pane) {
+        Some((text, strict)) => (text, true, strict),
+        None => (String::new(), false, false),
     }
 }
 

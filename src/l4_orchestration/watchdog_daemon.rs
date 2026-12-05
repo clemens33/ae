@@ -400,6 +400,11 @@ pub struct FrozenRead {
     pub since: i64,
     /// The seat's launch the run was read under.
     pub launch: Option<String>,
+    /// The live tool start (`autotrust::start_of`) the run was read under.
+    /// `None`, when the table named no one start, is a value of its own: a
+    /// change to or from a proven start begins a new run, and a run without a
+    /// start never publishes a witness ([`frozen_witness`]).
+    pub start: Option<String>,
 }
 
 /// One cycle of a frozen codex status row. Codex counts the elapsed time of a
@@ -412,14 +417,15 @@ pub struct FrozenRead {
 /// `read` is this cycle's read with the epoch of its capture: `None` when the
 /// capture failed, which keeps the run and decays nothing; a `None` digest
 /// when the read is not counted, which ends the run; else the counted
-/// capture's digest. A counted read of another capture or under another launch
-/// starts a new run. `prior` must already be dropped for another seat
-/// identity.
+/// capture's digest. A counted read of another capture, under another launch
+/// or under another tool start (`None` included) starts a new run. `prior`
+/// must already be dropped for another seat identity.
 #[must_use]
 pub fn frozen_step(
     prior: Option<FrozenRead>,
     read: Option<(i64, Option<u64>)>,
     launch: Option<&str>,
+    start: Option<&str>,
     suspended: &crate::watchdog::Suspensions,
     interval_secs: u64,
 ) -> (Option<FrozenRead>, bool) {
@@ -430,17 +436,40 @@ pub fn frozen_step(
         return (None, false);
     };
     let run = prior
-        .filter(|held| held.digest == digest && held.launch.as_deref() == launch)
+        .filter(|held| {
+            held.digest == digest
+                && held.launch.as_deref() == launch
+                && held.start.as_deref() == start
+        })
         .unwrap_or_else(|| FrozenRead {
             digest,
             since: now,
             launch: launch.map(str::to_owned),
+            start: start.map(str::to_owned),
         });
     let bound = FROZEN_COUNTER_CYCLES
         .saturating_mul(interval_secs)
         .max(FROZEN_COUNTER_FLOOR_SECS);
     let decayed = suspended.awake_secs(run.since, now) >= bound;
     (Some(run), decayed)
+}
+
+/// The `@ae_frozen` witness for one pane this cycle: only for a run that
+/// decayed (`decayed`) under a proven tool start, timed by this cycle's
+/// capture. `None` unsets the option, so a reader never sees a witness for a
+/// frame that is not decayed now.
+fn frozen_witness(
+    pane: &str,
+    decayed: Option<&FrozenRead>,
+    captured: Option<i64>,
+) -> Option<String> {
+    let run = decayed?;
+    crate::harness_state::encode_frozen(&crate::harness_state::FrozenWitness {
+        pane: pane.to_owned(),
+        start: run.start.clone()?,
+        digest: run.digest,
+        observed: captured?,
+    })
 }
 
 /// The run [`frozen_step`] may continue this cycle, taken out of the carry:
@@ -2149,6 +2178,9 @@ struct Carry {
     wake: Option<String>,
     /// The publication the running cycle has decided and not yet sent.
     pending: PendingCycle,
+    /// This cycle's `@ae_frozen` witnesses, keyed by pane id: rebuilt by every
+    /// cycle, so a pane not named here has its witness unset by the publish.
+    frozen: Vec<(String, String)>,
     /// The previous verdict cycle's two clock readings, for the suspension
     /// detector ([`crate::watchdog::host_suspended`]). In memory on purpose:
     /// the RECORD it writes is the durable fact; a restart only misses a
@@ -2227,6 +2259,7 @@ impl Carry {
             look: None,
             wake: None,
             pending: PendingCycle::default(),
+            frozen: Vec::new(),
             clock: None,
             settle: 0,
             refresh_owed: false,
@@ -2356,6 +2389,7 @@ pub(crate) fn clear_published(server: &crate::inventory::ServerId, session: &str
             theme::PANE_STATE_OPTION,
             theme::PANE_ACCENT_OPTION,
             theme::OBSERVED_OPTION,
+            theme::FROZEN_OPTION,
         ] {
             ok &= transport::clear_option(server, OptionScope::Pane, &pane.pane_id, name);
         }
@@ -2853,6 +2887,7 @@ impl Cycle<'_> {
         let mut by_slot: Vec<(String, SeatVerdict)> = Vec::new();
         let mut by_agent: Vec<AgentObservation> = Vec::new();
         let mut by_pane: Vec<PaneMark> = Vec::new();
+        let mut witnesses: Vec<(String, String)> = Vec::new();
         // Cycle-wide: any seat leaving the limit this sweep requests ONE pass.
         let mut quota_refresh = false;
         // A block a seat drew THIS cycle is told this cycle: its journal row
@@ -2882,7 +2917,7 @@ impl Cycle<'_> {
             let tool =
                 crate::tool::ToolKind::from_binary_name(agent_bin.as_deref().unwrap_or_default());
 
-            let (capture, capture_ok) = capture_pane(self.server, &pane.pane_id);
+            let (capture, capture_ok, capture_strict) = capture_pane(self.server, &pane.pane_id);
             let capture_at = capture_ok.then(wall);
             let hash = quiet_hash(&capture);
             // Model drift rides the SAME capture, under the seat's launch
@@ -3058,12 +3093,21 @@ impl Cycle<'_> {
                 frozen_prior,
                 frozen_read,
                 launch,
+                // A lossy capture proves no start for the run: its digest may
+                // name other bytes, so it never feeds a witness, and a switch
+                // between lossy and strict reads begins a new run.
+                start.as_deref().filter(|_| capture_strict),
                 &suspended,
                 self.knobs.interval_secs,
             );
             if decayed {
                 harness.frame = HarnessState::Unknown;
             }
+            let witness = frozen_witness(
+                &pane.pane_id,
+                frozen.as_ref().filter(|_| decayed),
+                capture_at,
+            );
             let seen = Observation {
                 now_epoch: now,
                 hash,
@@ -3417,6 +3461,9 @@ impl Cycle<'_> {
                 verdict: shown,
                 observed: observed_option(seen.harness.frame, carried),
             });
+            if let Some(witness) = witness {
+                witnesses.push((pane.pane_id.clone(), witness));
+            }
         }
         let inputs = QuotaInputs {
             panes: &observed,
@@ -3474,6 +3521,7 @@ impl Cycle<'_> {
         if !settling {
             carry.quiet_owed.clear();
         }
+        carry.frozen = witnesses;
         self.close(
             carry,
             &counts,

@@ -301,6 +301,19 @@ pane id does not inherit it. The option also carries the latest applied
 declaration fingerprint: each new declaration resets the idle clock and
 reminder budget once, including across a watchdog restart.
 
+A codex Busy that rests only on its status-row counter and whose capture stays
+byte-identical for max(2 cycles, 60 s) of awake time decays to Unknown. The run
+is keyed by the capture digest, the launch and the live tool start
+(`autotrust::start_of`; an unproven start is a value of its own, and a capture that
+is not valid UTF-8 proves no start), so a relaunch begins a new run. While the
+frame stays decayed under a proven start, each cycle
+writes the witness `@ae_frozen` (`frozen1 <pane> <start> <digest> <observed>`,
+observed = that cycle's capture epoch) and unsets it on every other cycle. Its
+readers are `ae reseat`: the stop under `--stop-unknown`, and the one-line hint of a
+manual Busy refusal without the flag; see the frozen-codex witness in
+[reseat internals](reseat.md). The option is a claim, not proof: anyone on the
+tmux server can write it.
+
 For an orchestrator main, each verdict cycle calls `current_world` once and
 builds the same detail cards as `ae brief --all`. The pure overview renderer
 omits the orchestrator's own session and bounds data lines to 100 characters.

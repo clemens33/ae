@@ -1327,3 +1327,272 @@ fn runparsed_lifecycle_lock_is_free_while_the_successor_waits_for_its_composer()
 
 #[path = "reseat/quarantine2_lock_spec.rs"]
 mod quarantine2_lock_spec;
+
+// Frozen reseatfrozen acceptance R4. The transport fixture varies only the
+// two stop reads of the target's screen. The seat, launch, pane option and reseat are real.
+const FROZEN_RESEAT_FRAME: &str = include_str!("../fixtures/harness-state/codex-busy-280x40.txt");
+const FROZEN_RESEAT_LAUNCH: &str = "33333333-3333-4333-8333-333333333333";
+
+fn frozen_reseat_fixture(tag: &str) -> (Rig, String, u32, std::ffi::OsString) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let rig = Rig::new(tag);
+    rig.seat_rows("worker.1", "w1", "codex", "codex");
+    let meta = format!("{}launch_id.worker.1={FROZEN_RESEAT_LAUNCH}\n", rig.meta());
+    std::fs::write(rig.dir.join("meta"), meta)
+        .unwrap_or_else(|why| panic!("recorded launch: {why}"));
+    let pane = rig.new_pane("worker.1", "w1");
+    rig.start(&pane, "worker.1", "codex");
+    let pid = rig
+        .tool_pid(&pane, "codex")
+        .unwrap_or_else(|| panic!("real running tool"));
+    std::fs::write(rig.scratch.join("frozen-target"), &pane)
+        .unwrap_or_else(|why| panic!("fixture pane: {why}"));
+    std::fs::write(rig.scratch.join("frozen-first"), FROZEN_RESEAT_FRAME)
+        .unwrap_or_else(|why| panic!("first Busy capture: {why}"));
+    let bin = rig.scratch.join("frozen-bin");
+    std::fs::create_dir(&bin).unwrap_or_else(|why| panic!("capture shim directory: {why}"));
+    let shim = bin.join("tmux");
+    std::fs::write(
+        &shim,
+        r#"#!/usr/bin/perl
+use strict;
+use warnings;
+use File::Basename qw(dirname);
+my $root = dirname($0) . '/..';
+open(my $target, '<', "$root/frozen-target") or die $!;
+my $pane = <$target>;
+close($target);
+if (grep { $_ eq 'capture-pane' } @ARGV and $ARGV[-1] eq $pane) {
+    open(my $read, '<', "$root/frozen-reads") or die $!;
+    my @seen = <$read>;
+    close($read);
+    if (@seen < 2) {
+        open(my $log, '>>', "$root/frozen-reads") or die $!;
+        print $log "capture\n";
+        close($log);
+        my $frame = @seen == 1 && -f "$root/frozen-second" ? 'frozen-second' : 'frozen-first';
+        exec '/bin/cat', "$root/$frame" or die $!;
+    }
+}
+$ENV{PATH} =~ s/^[^:]*://;
+exec 'tmux', @ARGV or die $!;
+"#,
+    )
+    .unwrap_or_else(|why| panic!("fixture capture shim: {why}"));
+    std::fs::set_permissions(shim, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|why| panic!("executable capture shim: {why}"));
+    let inherited = std::env::var_os("PATH").unwrap_or_else(|| panic!("test PATH"));
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&inherited)))
+        .unwrap_or_else(|why| panic!("fixture PATH with the real tmux available: {why}"));
+    (rig, pane, pid, path)
+}
+
+fn frozen_reseat_run(
+    rig: &Rig,
+    path: &std::ffi::OsStr,
+    flag: bool,
+) -> (Option<i32>, String, String) {
+    std::fs::write(rig.scratch.join("frozen-reads"), "")
+        .unwrap_or_else(|why| panic!("reset capture log: {why}"));
+    let mut command = super::cli::ae();
+    command
+        .env("TMUX", format!("{},0,0", rig.sock.display()))
+        .env("TMUX_PANE", &rig.main_pane)
+        .env("AE_HOME", &rig.scratch)
+        .env_remove("AE_SENDER_OVERRIDE")
+        .env("PATH", path)
+        .args(["reseat", &rig.session, "w1", "--using", "fake-opencode"]);
+    if flag {
+        command.arg("--stop-unknown");
+    }
+    let out = command
+        .output()
+        .unwrap_or_else(|why| panic!("reseat command: {why}"));
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn frozen_reseat_digest(frame: &str) -> u64 {
+    frame.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+fn frozen_reseat_witness(rig: &Rig, pane: &str, value: &str) {
+    assert!(
+        rig.tmux(&["set-option", "-p", "-t", pane, "@ae_frozen", value])
+            .0,
+        "fixture witness {value:?}"
+    );
+}
+
+fn frozen_reseat_refuses(
+    rig: &Rig,
+    pane: &str,
+    pid: u32,
+    result: (Option<i32>, String, String),
+) -> String {
+    let (code, out, err) = result;
+    assert_eq!(code, Some(1), "out={out} err={err}");
+    assert!(err.contains("is BUSY") && err.contains(pane), "{err}");
+    assert_eq!(rig.tool_pid(pane, "codex"), Some(pid), "predecessor lives");
+    assert_eq!(rig.meta_row("profile.worker.1"), "fake-codex");
+    assert!(!rig.events().contains("stopped"), "no stop receipt");
+    err
+}
+
+#[test]
+fn reseatfrozen_only_an_opted_in_static_counted_busy_seat_moves() {
+    let (rig, pane, pid, path) = frozen_reseat_fixture("fraccept");
+    let start = format!("worker.1:{FROZEN_RESEAT_LAUNCH}:{pid}");
+    let digest = frozen_reseat_digest(FROZEN_RESEAT_FRAME);
+    let at = ae::time::Timestamp::now().epoch();
+    frozen_reseat_witness(
+        &rig,
+        &pane,
+        &format!("frozen1 {pane} {start} {digest:016x} {at}"),
+    );
+
+    let (code, out, err) = frozen_reseat_run(&rig, &path, true);
+    assert_eq!(
+        code,
+        Some(0),
+        "opted-in stop must move: out={out} err={err}"
+    );
+    assert!(out.contains("reseated w1"), "{out}");
+    assert_eq!(rig.meta_row("profile.worker.1"), "fake-opencode");
+    assert!(rig.tool_pid(&pane, "opencode").is_some(), "successor runs");
+    assert!(rig.events().contains("stopped codex"), "stop audit");
+}
+
+#[test]
+fn reseatfrozen_fresh_witness_gives_one_hint_without_opting_in() {
+    let (rig, pane, pid, path) = frozen_reseat_fixture("frhint");
+    let start = format!("worker.1:{FROZEN_RESEAT_LAUNCH}:{pid}");
+    let digest = frozen_reseat_digest(FROZEN_RESEAT_FRAME);
+    let at = ae::time::Timestamp::now().epoch();
+    frozen_reseat_witness(
+        &rig,
+        &pane,
+        &format!("frozen1 {pane} {start} {digest:016x} {at}"),
+    );
+
+    let err = frozen_reseat_refuses(&rig, &pane, pid, frozen_reseat_run(&rig, &path, false));
+    assert_eq!(err.matches("--stop-unknown").count(), 1, "{err}");
+}
+
+#[test]
+fn reseatfrozen_rejects_stale_wrong_frame_wrong_start_and_moving_witnesses() {
+    let (rig, pane, pid, path) = frozen_reseat_fixture("frreject");
+    let start = format!("worker.1:{FROZEN_RESEAT_LAUNCH}:{pid}");
+    let digest = frozen_reseat_digest(FROZEN_RESEAT_FRAME);
+    let at = ae::time::Timestamp::now().epoch();
+    let no_witness = frozen_reseat_refuses(&rig, &pane, pid, frozen_reseat_run(&rig, &path, true));
+    for raw in [
+        "unknown".to_owned(),
+        format!("frozen1 {pane} {start} {digest:016x} {}", at - 600),
+        format!("frozen1 {pane} {start} {digest:016x} {}", at + 600),
+        format!("frozen1 {pane} {start} {:016x} {at}", digest ^ 1),
+        format!("frozen1 %999999999 {start} {digest:016x} {at}"),
+        format!("frozen1 {pane} worker.1:{OLD_ID}:{pid} {digest:016x} {at}"),
+        format!(
+            "frozen1 {pane} worker.1:{FROZEN_RESEAT_LAUNCH}:{} {digest:016x} {at}",
+            pid + 1
+        ),
+        format!("frozen1 {pane} {start} {digest:016x} {at} extra"),
+    ] {
+        frozen_reseat_witness(&rig, &pane, &raw);
+        let err = frozen_reseat_refuses(&rig, &pane, pid, frozen_reseat_run(&rig, &path, true));
+        assert_eq!(err, no_witness, "ordinary Busy refusal for {raw:?}");
+    }
+    let moving = FROZEN_RESEAT_FRAME.replacen("5m 03s", "5m 04s", 1);
+    assert_ne!(moving, FROZEN_RESEAT_FRAME);
+    std::fs::write(rig.scratch.join("frozen-second"), moving)
+        .unwrap_or_else(|why| panic!("changed capture: {why}"));
+    frozen_reseat_witness(
+        &rig,
+        &pane,
+        &format!("frozen1 {pane} {start} {digest:016x} {at}"),
+    );
+    let err = frozen_reseat_refuses(&rig, &pane, pid, frozen_reseat_run(&rig, &path, true));
+    assert_eq!(err, no_witness, "moving Busy keeps today's refusal");
+    let reads = std::fs::read_to_string(rig.scratch.join("frozen-reads"))
+        .unwrap_or_else(|why| panic!("capture log: {why}"));
+    assert_eq!(reads.lines().count(), 2, "moving case exercised both reads");
+
+    let malformed = [b"\xff\n".as_slice(), FROZEN_RESEAT_FRAME.as_bytes()].concat();
+    let digest = frozen_reseat_digest(&String::from_utf8_lossy(&malformed));
+    std::fs::write(rig.scratch.join("frozen-first"), &malformed)
+        .unwrap_or_else(|why| panic!("invalid UTF-8: {why}"));
+    std::fs::write(rig.scratch.join("frozen-second"), &malformed)
+        .unwrap_or_else(|why| panic!("invalid UTF-8: {why}"));
+    frozen_reseat_witness(
+        &rig,
+        &pane,
+        &format!("frozen1 {pane} {start} {digest:016x} {at}"),
+    );
+    let err = frozen_reseat_refuses(&rig, &pane, pid, frozen_reseat_run(&rig, &path, true));
+    assert_eq!(err, no_witness, "lossy capture is no evidence");
+}
+
+#[test]
+fn reseatfrozen_a_turn_that_starts_between_the_two_reads_refuses_under_the_flag() {
+    let (rig, pane, pid, path) = frozen_reseat_fixture("frlate");
+    std::fs::write(
+        rig.scratch.join("frozen-first"),
+        include_str!("../fixtures/harness-state/codex-idle-112x40.txt"),
+    )
+    .unwrap_or_else(|why| panic!("first idle capture: {why}"));
+    std::fs::write(rig.scratch.join("frozen-second"), FROZEN_RESEAT_FRAME)
+        .unwrap_or_else(|why| panic!("second Busy capture: {why}"));
+    let start = format!("worker.1:{FROZEN_RESEAT_LAUNCH}:{pid}");
+    let digest = frozen_reseat_digest(FROZEN_RESEAT_FRAME);
+    let at = ae::time::Timestamp::now().epoch();
+    frozen_reseat_witness(
+        &rig,
+        &pane,
+        &format!("frozen1 {pane} {start} {digest:016x} {at}"),
+    );
+
+    frozen_reseat_refuses(&rig, &pane, pid, frozen_reseat_run(&rig, &path, true));
+    let reads = std::fs::read_to_string(rig.scratch.join("frozen-reads"))
+        .unwrap_or_else(|why| panic!("capture log: {why}"));
+    assert_eq!(reads.lines().count(), 2, "the Busy came on the second read");
+}
+
+#[test]
+fn reseatfrozen_a_busy_frame_the_witness_cannot_serve_refuses_on_the_first_read() {
+    let (rig, pane, pid, path) = frozen_reseat_fixture("frfirst");
+    let streaming =
+        include_str!("../fixtures/harness-state/codex-stream-ruled-0.174.0-80w.txt").as_bytes();
+    let lossy = [b"\xff\n".as_slice(), FROZEN_RESEAT_FRAME.as_bytes()].concat();
+    for (name, frame) in [
+        ("spinner Busy", streaming),
+        ("lossy counted Busy", lossy.as_slice()),
+    ] {
+        std::fs::write(rig.scratch.join("frozen-first"), frame)
+            .unwrap_or_else(|why| panic!("{name} capture: {why}"));
+        let digest = frozen_reseat_digest(&String::from_utf8_lossy(frame));
+        let at = ae::time::Timestamp::now().epoch();
+        frozen_reseat_witness(
+            &rig,
+            &pane,
+            &format!("frozen1 {pane} worker.1:{FROZEN_RESEAT_LAUNCH}:{pid} {digest:016x} {at}"),
+        );
+        for flag in [true, false] {
+            let err = frozen_reseat_refuses(&rig, &pane, pid, frozen_reseat_run(&rig, &path, flag));
+            assert!(!err.contains("--stop-unknown"), "{name}: no hint: {err}");
+            let reads = std::fs::read_to_string(rig.scratch.join("frozen-reads"))
+                .unwrap_or_else(|why| panic!("capture log: {why}"));
+            assert_eq!(
+                reads.lines().count(),
+                1,
+                "{name} (flag {flag}) refuses on the first read"
+            );
+        }
+    }
+}

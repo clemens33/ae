@@ -727,6 +727,11 @@ pub const PANE_ACCENT_OPTION: &str = "@ae_pane_accent";
 /// PANE — the watchdog's positive current harness-frame observation.
 pub const OBSERVED_OPTION: &str = "@ae_observed";
 
+/// PANE — the watchdog's witness that a codex Busy frame decayed to Unknown
+/// (`harness_state::decode_frozen`). A fact for `reseat --stop-unknown`, never
+/// drawn; unset whenever the frame did not decay under a proven tool start.
+pub const FROZEN_OPTION: &str = "@ae_frozen";
+
 /// WINDOW — the stamp saying this window already carries the theme.
 pub const WINDOW_STAMP_OPTION: &str = "@ae_theme";
 

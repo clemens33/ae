@@ -2911,9 +2911,17 @@ through the same classifier the watchdog uses, and only a frame positively prove
 may be stopped:
 
 - a frame that says a turn is running is **refused**, and the refusal names
-  `interrupt <agent>` as the next step. No flag lifts this;
+  `interrupt <agent>` as the next step. No flag lifts this, save the one
+  frozen-codex exception below;
 - a frame ae cannot read is **refused** unless you pass `--stop-unknown`. The flag says
   "stop it anyway"; it does not make an unreadable frame idle;
+- one exception, with `--stop-unknown` only: a codex seat whose Busy rests on its status-row
+  counter alone, which the watchdog judged frozen (`@ae_frozen`, see
+  [watchdog internals](../internals/watchdog.md)), stops as an unreadable frame would when
+  both readings are byte-identical, valid UTF-8 and the very frame that witness names, for
+  this pane and this running tool start, at most 180 s old. Without the flag the Busy
+  refusal names the flag once. The witness is a pane option anyone on the tmux server can
+  set: it proves no hang, and a running turn whose screen stays still can be stopped too;
 - the frame is read **twice**, a second apart, because between a tool receiving Enter and
   drawing its spinner the box is briefly empty and one reading would call that idle.
 

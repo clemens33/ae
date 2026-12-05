@@ -137,6 +137,128 @@ pub(crate) fn encode_carry(frame: HarnessState, carry: IdleCarry) -> String {
     )
 }
 
+/// The watchdog's witness that a codex Busy frame decayed to Unknown: the
+/// pane, the live tool start, the digest of the capture that decayed and the
+/// epoch of that capture. Published in a pane option anyone on the tmux server
+/// can set, so a reader treats it as a claim, never as authentication.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrozenWitness {
+    /// The pane id, `%<digits>`.
+    pub pane: String,
+    /// The tool start, `<slot>:<launch>:<pid>` as `autotrust::start_of` spells it.
+    pub start: String,
+    /// `watchdog::capture_digest` of the decayed capture.
+    pub digest: u64,
+    /// Epoch seconds of that capture.
+    pub observed: i64,
+}
+
+/// The version word that leads a witness.
+const FROZEN_WORD: &str = "frozen1";
+
+/// The longest witness a reader accepts, in bytes.
+const FROZEN_MAX_BYTES: usize = 256;
+
+/// Encode a witness, or `None` when a field falls outside the grammar
+/// [`decode_frozen`] accepts: the publisher then writes no witness at all.
+#[must_use]
+pub fn encode_frozen(witness: &FrozenWitness) -> Option<String> {
+    let text = format!(
+        "{FROZEN_WORD} {} {} {:016x} {}",
+        witness.pane, witness.start, witness.digest, witness.observed
+    );
+    (decode_frozen(&text).as_ref() == Some(witness)).then_some(text)
+}
+
+/// Decode a witness by its exact grammar, at most 256 bytes:
+/// `frozen1 <pane> <start> <digest> <observed>`, single spaces, no trailing
+/// byte. `pane` is `%` and 1–9 digits, `start` is `<slot>:<launch>:<pid>`
+/// (slot 1–64 and launch 1–128 of `[A-Za-z0-9._-]`, pid a nonzero u32),
+/// `digest` exactly 16 lowercase hex digits, `observed` 1–12 digits. Every
+/// number is canonical decimal. Anything else is no witness.
+///
+/// ```
+/// use ae::harness_state::{decode_frozen, encode_frozen};
+/// let raw = "frozen1 %7 main:abc-1:4242 00000000000000ff 1700000000";
+/// let witness = decode_frozen(raw).expect("valid witness");
+/// assert_eq!(witness.digest, 255);
+/// assert_eq!(encode_frozen(&witness).as_deref(), Some(raw));
+/// assert_eq!(decode_frozen("frozen1 %7 main:abc-1:4242 00000000000000FF 1700000000"), None);
+/// assert_eq!(decode_frozen(&format!("{raw} ")), None);
+/// ```
+#[must_use]
+pub fn decode_frozen(value: &str) -> Option<FrozenWitness> {
+    if value.len() > FROZEN_MAX_BYTES || !value.is_ascii() {
+        return None;
+    }
+    let mut fields = value.split(' ');
+    if fields.next()? != FROZEN_WORD {
+        return None;
+    }
+    let (pane, start, digest, observed) = (
+        fields.next()?,
+        fields.next()?,
+        fields.next()?,
+        fields.next()?,
+    );
+    if fields.next().is_some() {
+        return None;
+    }
+    let pane_digits = pane.strip_prefix('%')?;
+    if !(1..=9).contains(&pane_digits.len()) || canonical_decimal(pane_digits).is_none() {
+        return None;
+    }
+    let mut parts = start.split(':');
+    let (slot, launch, pid) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some()
+        || !start_token(slot, 64)
+        || !start_token(launch, 128)
+        || canonical_decimal(pid)
+            .and_then(|pid| u32::try_from(pid).ok())
+            .is_none_or(|pid| pid == 0)
+    {
+        return None;
+    }
+    if digest.len() != 16
+        || !digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return None;
+    }
+    let digest = u64::from_str_radix(digest, 16).ok()?;
+    if observed.len() > 12 {
+        return None;
+    }
+    let observed = i64::try_from(canonical_decimal(observed)?).ok()?;
+    Some(FrozenWitness {
+        pane: pane.to_owned(),
+        start: start.to_owned(),
+        digest,
+        observed,
+    })
+}
+
+/// A run of ASCII digits with no leading zero (bare `0` allowed), as a number.
+fn canonical_decimal(text: &str) -> Option<u64> {
+    let canonical = !text.is_empty()
+        && text.bytes().all(|byte| byte.is_ascii_digit())
+        && (text == "0" || !text.starts_with('0'));
+    if !canonical {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// One slot or launch token of a witness start: 1..=`max` bytes of
+/// `[A-Za-z0-9._-]`.
+fn start_token(text: &str, max: usize) -> bool {
+    (1..=max).contains(&text.len())
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
 /// Recover a well-formed idle episode after a watchdog restart.
 #[must_use]
 pub fn decode_idle(value: &str) -> Option<IdleCarry> {
@@ -4433,5 +4555,163 @@ mod tests {
             "the widest effort word, which is what the fact's cap and the \
              picker's column are sized to"
         );
+    }
+
+    mod frozen_grammar_tests {
+        use super::super::{FROZEN_MAX_BYTES, FrozenWitness, decode_frozen, encode_frozen};
+
+        const DIGEST: &str = "00000000000000ff";
+
+        fn raw(pane: &str, start: &str, digest: &str, observed: &str) -> String {
+            format!("frozen1 {pane} {start} {digest} {observed}")
+        }
+
+        fn start(slot: &str, launch: &str, pid: &str) -> String {
+            format!("{slot}:{launch}:{pid}")
+        }
+
+        fn accepts(text: &str) -> bool {
+            decode_frozen(text).is_some()
+        }
+
+        /// The widest legal witness is 7 + 4 + 10 + 204 + 16 + 12 = 253 bytes, so
+        /// the 256-byte cap only rejects early what the grammar rejects anyway.
+        #[test]
+        fn frozen_grammar_the_widest_witness_is_legal_and_round_trips() {
+            let slot = "s".repeat(64);
+            let launch = "l".repeat(128);
+            let text = raw(
+                "%999999999",
+                &start(&slot, &launch, "4294967295"),
+                "ffffffffffffffff",
+                "999999999999",
+            );
+            assert_eq!(text.len(), 253);
+            assert!(text.len() < FROZEN_MAX_BYTES);
+            let expected = FrozenWitness {
+                pane: "%999999999".to_owned(),
+                start: start(&slot, &launch, "4294967295"),
+                digest: u64::MAX,
+                observed: 999_999_999_999,
+            };
+            assert_eq!(decode_frozen(&text), Some(expected.clone()));
+            assert_eq!(encode_frozen(&expected), Some(text));
+        }
+
+        #[test]
+        fn frozen_grammar_field_bounds_are_exact() {
+            let ok = start("main", "abc-1", "4242");
+            assert!(accepts(&raw("%0", &ok, DIGEST, "0")));
+            assert!(accepts(&raw("%123456789", &ok, DIGEST, "1700000000")));
+            for pane in ["%1234567890", "%", "%01", "7", "%-1", "%1a"] {
+                assert!(!accepts(&raw(pane, &ok, DIGEST, "1700000000")), "{pane}");
+            }
+            assert!(accepts(&raw(
+                "%1",
+                &start(&"s".repeat(64), "l", "1"),
+                DIGEST,
+                "1"
+            )));
+            assert!(!accepts(&raw(
+                "%1",
+                &start(&"s".repeat(65), "l", "1"),
+                DIGEST,
+                "1"
+            )));
+            assert!(accepts(&raw(
+                "%1",
+                &start("s", &"l".repeat(128), "1"),
+                DIGEST,
+                "1"
+            )));
+            assert!(!accepts(&raw(
+                "%1",
+                &start("s", &"l".repeat(129), "1"),
+                DIGEST,
+                "1"
+            )));
+            for pid in ["4294967295", "1"] {
+                assert!(
+                    accepts(&raw("%1", &start("s", "l", pid), DIGEST, "1")),
+                    "{pid}"
+                );
+            }
+            for pid in ["4294967296", "0", "01", "", "-1", "+1"] {
+                assert!(
+                    !accepts(&raw("%1", &start("s", "l", pid), DIGEST, "1")),
+                    "{pid}"
+                );
+            }
+            assert!(accepts(&raw("%1", &ok, DIGEST, "999999999999")));
+            for observed in ["1000000000000", "00", "01", "", "-1", "1e9"] {
+                assert!(!accepts(&raw("%1", &ok, DIGEST, observed)), "{observed}");
+            }
+            for digest in [
+                "00000000000000FF",
+                "00000000000000f",
+                "000000000000000ff",
+                "00000000000000fg",
+            ] {
+                assert!(!accepts(&raw("%1", &ok, digest, "1")), "{digest}");
+            }
+        }
+
+        #[test]
+        fn frozen_grammar_refuses_noncanonical_spacing_and_characters() {
+            let good = raw("%1", &start("main", "abc-1", "4242"), DIGEST, "1700000000");
+            assert!(accepts(&good));
+            let refused = [
+                format!(" {good}"),
+                format!("{good} "),
+                format!("{good}\n"),
+                good.replacen(' ', "  ", 1),
+                good.replacen(' ', "\t", 1),
+                good.replacen("frozen1", "frozen2", 1),
+                good.replacen("main", "ma/in", 1),
+                good.replacen("main", "mäin", 1),
+                good.replacen("main:", "main:x:", 1),
+                good.replacen("main:", "", 1),
+                good.replacen(" 1700000000", "", 1),
+                format!("{good} 1"),
+                format!("{good}{}", "9".repeat(300)),
+            ];
+            for text in refused {
+                assert!(!accepts(&text), "{text:?}");
+            }
+        }
+
+        #[test]
+        fn frozen_grammar_encode_writes_only_what_decode_reads_back() {
+            let witness = FrozenWitness {
+                pane: "%7".to_owned(),
+                start: "main:abc-1:4242".to_owned(),
+                digest: 255,
+                observed: 1_700_000_000,
+            };
+            assert_eq!(
+                encode_frozen(&witness).as_deref(),
+                Some("frozen1 %7 main:abc-1:4242 00000000000000ff 1700000000")
+            );
+            for bad in [
+                FrozenWitness {
+                    pane: "%x".to_owned(),
+                    ..witness.clone()
+                },
+                FrozenWitness {
+                    start: "main:abc 1:4242".to_owned(),
+                    ..witness.clone()
+                },
+                FrozenWitness {
+                    observed: -1,
+                    ..witness.clone()
+                },
+                FrozenWitness {
+                    observed: 1_000_000_000_000,
+                    ..witness.clone()
+                },
+            ] {
+                assert_eq!(encode_frozen(&bad), None, "{bad:?}");
+            }
+        }
     }
 }

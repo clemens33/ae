@@ -1423,11 +1423,32 @@ pub fn rename_window(server: &ServerId, pane: &str, name: &str) -> bool {
 /// failed or the server is non-addressable.
 #[must_use]
 pub fn capture_pane(server: &ServerId, pane: &str) -> Option<String> {
+    capture_pane_checked(server, pane).map(|(text, _)| text)
+}
+
+/// The pane's capture, by the one tmux call [`capture_pane`] also makes, and
+/// whether tmux printed it as valid UTF-8. The lossy text collapses distinct
+/// invalid byte runs into one replacement character, so a caller that compares
+/// two captures as bytes requires `true` on both.
+#[must_use]
+pub fn capture_pane_checked(server: &ServerId, pane: &str) -> Option<(String, bool)> {
     if !addressable(server) {
         return None;
     }
-    let (succeeded, stdout) = run(PROGRAM, &tmux::capture_pane_args(server, pane));
-    succeeded.then_some(stdout)
+    let output = spawn(
+        PROGRAM,
+        &tmux::capture_pane_args(server, pane),
+        &[],
+        Streams::Captured,
+        None,
+    )?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(match String::from_utf8(output.stdout) {
+        Ok(text) => (text, true),
+        Err(bad) => (String::from_utf8_lossy(bad.as_bytes()).into_owned(), false),
+    })
 }
 
 /// A live pane's cwd — TEST ONLY for the spawn-seam pins. `None` when the
@@ -1452,6 +1473,18 @@ pub fn observe_pane_console(server: &ServerId, pane: &str) -> Option<String> {
     }
     let (succeeded, stdout) = run(PROGRAM, &tmux::pane_console_args(server, pane));
     tmux::interpret_pane_console(succeeded, &stdout)
+}
+
+/// `pane`'s raw `@ae_frozen` witness, empty when it carries none, or `None`
+/// when tmux did not answer. Only the one trailing newline tmux prints is
+/// removed: the value is hostile input, and its grammar judges every byte.
+#[must_use]
+pub fn observe_pane_frozen(server: &ServerId, pane: &str) -> Option<String> {
+    if !addressable(server) {
+        return None;
+    }
+    let (succeeded, stdout) = run(PROGRAM, &tmux::pane_frozen_args(server, pane));
+    succeeded.then(|| stdout.strip_suffix('\n').unwrap_or(&stdout).to_owned())
 }
 
 /// The session name and window index of `pane`, raw; `None` if tmux is silent.

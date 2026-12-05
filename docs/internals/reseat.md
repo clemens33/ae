@@ -92,7 +92,8 @@ Then, under `.lifecycle.<session>.lock`:
    already held; then the FRAME.
 
    `harness_state::classify` is the whole frame rule, read TWICE `FRAME_GAP`
-   apart. `Busy` refuses always; anything not `Idle` on both readings refuses
+   apart. `Busy` refuses always, save the frozen-codex witness below; anything
+   not `Idle` on both readings refuses
    unless `--stop-unknown`; a capture ae could not take is `Unknown`, never
    idle. `deliver`'s busy reading is deliberately not used — it answers
    whether the input box holds text, which is FALSE mid-turn. Only claude's
@@ -444,6 +445,35 @@ match the reader; the writer does not.
 The seed file is KEPT after a successful move. It is what a human re-sends by
 hand when a turn did not land — the refusal prints that exact command — and it
 is the record of what the successor was actually told.
+
+## The frozen-codex witness
+
+A codex seat whose Busy rests only on its status-row counter (`harness_state::counted_busy`)
+can be hung with that counter frozen; the watchdog then decays its Busy to Unknown and, only
+while the decayed run was read under a proven tool start, publishes the witness
+`@ae_frozen` = `frozen1 <pane> <slot>:<launch>:<pid> <digest> <observed>` (exact grammar:
+`harness_state::decode_frozen`; unset on every other cycle and retracted with the rest).
+With `--stop-unknown`, and only then, `reseat::frozen_stop` lets two Busy readings stop as
+an Unknown seat when all hold: codex, both readings counted Busy, both captures valid UTF-8
+(`transport::capture_pane_checked`) and byte-identical, their digest the witness's, the
+witness's pane the target, its start the one `autotrust::start_of` proves from the caller
+proof's own probe and snapshot AND again from a fresh probe and snapshot after the second
+capture, and `0 <= now - observed <= 180 s`. Any gap is today's Busy refusal, byte for byte.
+The witness is read only when the first capture is strict and counted codex Busy; every
+other Busy refuses on that first reading, with or without the flag. The start is read through
+`tracked::launch_row` (a legacy, duplicated or damaged launch row proves none), and the clock
+is read after the post-capture re-proof. Without the flag, and only for `ae reseat` typed at
+the command line (`Reported::cli`), a first reading that alone passes every check adds one
+line naming the same move with the flag, `profile@client` kept; the refusal and its class
+stay Busy, and no automatic, requested or restart route asks.
+
+The option is hostile input: anyone on the tmux server can write it. A forged witness can
+only turn a Busy refusal into a stop the caller opted into with the flag, on a screen that
+did not visibly move between two captures `FRAME_GAP` (1 s) apart while codex counts a live
+turn in whole seconds; that actor could kill the pane through tmux anyway. It authenticates
+nothing and proves no hang: a running turn whose screen stays still can be stopped too.
+Residuals: two unproven starts with one digest keep one watchdog run (display only, never a
+witness), and a relaunch whose tool takes the same pid, launch and screen within the bound.
 
 ## What it does not reset, and why
 

@@ -74,6 +74,9 @@ mod agylimit_reason_spec;
 #[path = "reseat/agylimit_spec.rs"]
 mod agylimit_spec;
 #[cfg(test)]
+#[path = "reseat/frozen_stop_tests.rs"]
+mod frozen_stop_tests;
+#[cfg(test)]
 #[path = "reseat/limitmuse_spec.rs"]
 mod limitmuse_spec;
 #[cfg(test)]
@@ -235,6 +238,10 @@ pub(crate) struct Reported {
     pub(crate) minted: Option<String>,
     /// The launch publication gave its continuation to the watchdog.
     pub(crate) orchestrator_continuation: bool,
+    /// An INPUT, not a report: `true` only for the command line's own argv
+    /// ([`parse`]), the one caller a Busy refusal may name `--stop-unknown`
+    /// to. Every other route builds this by default and stays `false`.
+    pub(crate) cli: bool,
 }
 
 /// A limit episode's automatic move, as its stop reads it to end a seat's
@@ -255,7 +262,8 @@ enum StopPolicy {
     /// empty box, on both readings.
     Proven,
     /// `--stop-unknown`: a frame ae cannot read too. It lifts the UNKNOWN
-    /// refusal and nothing else — a frame that reads BUSY is refused with or
+    /// refusal, and a BUSY one only on the watchdog's frozen witness
+    /// ([`frozen_stop`]); every other frame that reads BUSY is refused with or
     /// without it.
     Unknown,
     /// As `Proven`, and [`crate::autoreseat::quiet_pair`] over the two readings
@@ -317,7 +325,10 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
         bound: None,
         long_limit: None,
         expect: None,
-        ended: std::cell::RefCell::default(),
+        ended: std::cell::RefCell::new(Reported {
+            cli: true,
+            ..Reported::default()
+        }),
     })
 }
 
@@ -1222,20 +1233,165 @@ fn long_limit_last_word(
 }
 
 /// The seat's current harness frame, fail-closed, whether that SAME capture
-/// proves the seat sits on its usage limit, and the capture itself.
+/// proves the seat sits on its usage limit, the capture itself, and whether
+/// tmux printed it as valid UTF-8 (only a strict capture compares as bytes).
 ///
 /// A capture ae could not take is [`HarnessState::Unknown`], never idle: the
 /// absence of a reading is not evidence that a turn is not running.
-fn frame(target: &Target, tool: ToolKind, agent_bin: &str) -> (HarnessState, bool, Option<String>) {
-    transport::capture_pane(&target.server, &target.pane).map_or(
-        (HarnessState::Unknown, false, None),
-        |capture| {
+fn frame(
+    target: &Target,
+    tool: ToolKind,
+    agent_bin: &str,
+) -> (HarnessState, bool, Option<String>, bool) {
+    transport::capture_pane_checked(&target.server, &target.pane).map_or(
+        (HarnessState::Unknown, false, None, false),
+        |(capture, strict)| {
             (
                 crate::harness_state::classify(&capture, tool),
                 limit_proven(&capture, agent_bin, tool),
                 Some(capture),
+                strict,
             )
         },
+    )
+}
+
+/// The oldest `@ae_frozen` witness a manual `--stop-unknown` accepts, in
+/// seconds from the capture it was judged on: three default watchdog cycles.
+/// The watchdog rewrites the witness every cycle while the frame stays
+/// decayed, so a live watchdog keeps it far younger; one older than this
+/// refuses, the conservative side (a missed cycle, a stopped watchdog, or a
+/// configured cadence above it).
+const FROZEN_WITNESS_MAX_AGE_SECS: i64 = 180;
+
+/// The seat a frozen witness must name, as reseat proved it under its locks.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FrozenSeat<'a> {
+    /// The target pane.
+    pub(crate) pane: &'a str,
+    /// The live tool start (`autotrust::start_of`), `None` when unproven.
+    pub(crate) start: Option<&'a str>,
+    /// Epoch seconds now.
+    pub(crate) now: i64,
+}
+
+/// Why a frozen witness does not let a Busy seat stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FrozenGap {
+    /// No witness in the grammar, or none at all.
+    NoWitness,
+    /// A reading failed or is not Busy on codex's counted status row.
+    NotCounted,
+    /// A capture was not valid UTF-8, so its bytes cannot be compared.
+    NotStrict,
+    /// The two captures differ: the screen moved between them.
+    Moved,
+    /// The captures are not the frame the witness was judged on.
+    OtherFrame,
+    /// The witness names another pane.
+    OtherPane,
+    /// Reseat could not prove the tool start.
+    NoStart,
+    /// The witness names another tool start.
+    OtherStart,
+    /// The witness is older than [`FROZEN_WITNESS_MAX_AGE_SECS`].
+    Stale,
+    /// The witness claims a capture later than now.
+    Future,
+}
+
+/// Whether a codex seat whose two readings both read Busy may stop as an
+/// Unknown seat under a manual `--stop-unknown`: the watchdog's `@ae_frozen`
+/// witness (`witness`, raw) must name this pane and this live tool start,
+/// fresh, and both captures (`reads`: text and strict UTF-8, `None` when the
+/// capture failed) must be Busy on codex's counted status row, byte-identical
+/// to each other and the frame the witness was judged on.
+///
+/// The witness is a claim anyone on the tmux server can forge. A forged one
+/// can only turn a Busy refusal into the stop a caller opted into with the
+/// flag, and only on a screen that did not visibly move between the two
+/// captures, at least [`FRAME_GAP`] apart, while codex counts a live turn in
+/// whole seconds on that row. It proves no hang: a genuinely busy turn whose
+/// screen stays static can still stop.
+pub(crate) fn frozen_stop(
+    witness: &str,
+    seat: FrozenSeat<'_>,
+    reads: [Option<(&str, bool)>; 2],
+    tool: ToolKind,
+) -> Result<(), FrozenGap> {
+    let claim = crate::harness_state::decode_frozen(witness).ok_or(FrozenGap::NoWitness)?;
+    let [Some((first, first_strict)), Some((second, second_strict))] = reads else {
+        return Err(FrozenGap::NotCounted);
+    };
+    if !crate::harness_state::counted_busy(first, tool)
+        || !crate::harness_state::counted_busy(second, tool)
+    {
+        return Err(FrozenGap::NotCounted);
+    }
+    if !(first_strict && second_strict) {
+        return Err(FrozenGap::NotStrict);
+    }
+    if first.as_bytes() != second.as_bytes() {
+        return Err(FrozenGap::Moved);
+    }
+    if crate::watchdog::capture_digest(first) != claim.digest {
+        return Err(FrozenGap::OtherFrame);
+    }
+    if claim.pane != seat.pane {
+        return Err(FrozenGap::OtherPane);
+    }
+    let start = seat.start.ok_or(FrozenGap::NoStart)?;
+    if claim.start != start {
+        return Err(FrozenGap::OtherStart);
+    }
+    let age = seat.now.saturating_sub(claim.observed);
+    if age < 0 {
+        return Err(FrozenGap::Future);
+    }
+    if age > FROZEN_WITNESS_MAX_AGE_SECS {
+        return Err(FrozenGap::Stale);
+    }
+    Ok(())
+}
+
+/// Whether the tool start proved after the second capture is the one proved
+/// before the first: both proven and equal. An unproven start on either side
+/// holds nothing, so a tool replaced between them never spends a witness.
+fn start_held(before: Option<&str>, after: Option<&str>) -> bool {
+    before.is_some() && after == before
+}
+
+/// The live tool start under `pid`, spelled as `autotrust::start_of` spells
+/// it, for the incarnation the locked meta (`bytes`) proves: `None` when the
+/// pid or the table is missing, the launch row is legacy, duplicated or
+/// damaged (`tracked::launch_row`, the watchdog's own reader), or the table
+/// names no one tool start.
+fn live_start(
+    pid: Option<u32>,
+    table: Option<&[procs::Proc]>,
+    target: &Target,
+    bytes: &[u8],
+    agent_bin: &str,
+) -> Option<String> {
+    let tracked::LaunchRow::Token(launch) = tracked::launch_row(bytes, &target.slot) else {
+        return None;
+    };
+    crate::autotrust::start_of(table?, pid?, (&target.slot, launch), agent_bin)
+}
+
+/// The one line a Busy refusal adds for a hand at the command line, without
+/// the flag, when the watchdog's fresh witness names exactly this frame, pane
+/// and tool start: the same move, `profile@client` kept, with the flag.
+fn frozen_hint(parsed: &Parsed, target: &Target) -> String {
+    let using = parsed.client.as_deref().map_or_else(
+        || parsed.profile.clone(),
+        |client| format!("{}@{client}", parsed.profile),
+    );
+    format!(
+        "The watchdog judged its screen frozen: if no turn really runs in pane {}, \
+         `ae reseat {} {} --using {using} --stop-unknown` stops it. That witness proves no \
+         hang, and a running turn whose screen stays still would stop too.",
+        target.pane, parsed.session, target.agent
     )
 }
 
@@ -1391,16 +1547,73 @@ fn stop_running_tool(
             target.agent
         )
     };
-    let (first, first_limited, first_capture) = frame(target, tool, &agent_bin);
-    if first.is_busy() {
+    let (first, first_limited, first_capture, first_strict) = frame(target, tool, &agent_bin);
+    // THE FROZEN WITNESS is asked of nothing but a strict capture that reads
+    // Busy on codex's counted status row: every other Busy refuses on the
+    // first reading, with or without the flag, as it always has.
+    let counted = first.is_busy()
+        && first_strict
+        && first_capture
+            .as_deref()
+            .is_some_and(|capture| crate::harness_state::counted_busy(capture, tool));
+    if first.is_busy() && !(policy == StopPolicy::Unknown && counted) {
         busy(err)?;
+        // The way out, named once and only for a hand at the command line: a
+        // fresh witness for exactly this frame, pane and tool start. The
+        // refusal stays a refusal, and no automatic route asks.
+        if counted && policy == StopPolicy::Proven && parsed.ended.borrow().cli {
+            let read = first_capture.as_deref().map(|capture| (capture, true));
+            let start = live_start(probe.pid, table.as_deref(), target, bytes, &agent_bin);
+            let witness =
+                transport::observe_pane_frozen(&target.server, &target.pane).unwrap_or_default();
+            let seat = FrozenSeat {
+                pane: &target.pane,
+                start: start.as_deref(),
+                now: Timestamp::now().epoch(),
+            };
+            if frozen_stop(&witness, seat, [read, read], tool).is_ok() {
+                writeln!(err, "{}", frozen_hint(parsed, target))?;
+            }
+        }
         return Ok(Stop::Refused(CauseClass::Busy));
     }
     std::thread::sleep(FRAME_GAP);
-    let (second, second_limited, second_capture) = frame(target, tool, &agent_bin);
-    if second.is_busy() {
-        busy(err)?;
-        return Ok(Stop::Refused(CauseClass::Busy));
+    let (second, second_limited, second_capture, second_strict) = frame(target, tool, &agent_bin);
+    if first.is_busy() || second.is_busy() {
+        // `--stop-unknown` alone reaches here with a Busy reading: it stops
+        // only on the watchdog's frozen witness, and only when the tool start
+        // proved after the second capture is the one proved before the first
+        // from the caller proof's own snapshot — a tool replaced without ae's
+        // locks never spends an old witness. The clock is read after that
+        // last proof, so a slow one cannot spend a witness that went stale.
+        let witnessed = first.is_busy() && second.is_busy() && {
+            let start = live_start(probe.pid, table.as_deref(), target, bytes, &agent_bin);
+            let witness =
+                transport::observe_pane_frozen(&target.server, &target.pane).unwrap_or_default();
+            let again = transport::observe_pane_probe(&target.server, &target.pane)
+                .and_then(|probe| probe.pid);
+            let fresh = procs::snapshot();
+            let after = live_start(again, fresh.as_deref(), target, bytes, &agent_bin);
+            let same = start_held(start.as_deref(), after.as_deref());
+            let reads = [
+                first_capture
+                    .as_deref()
+                    .map(|capture| (capture, first_strict)),
+                second_capture
+                    .as_deref()
+                    .map(|capture| (capture, second_strict)),
+            ];
+            let seat = FrozenSeat {
+                pane: &target.pane,
+                start: start.as_deref(),
+                now: Timestamp::now().epoch(),
+            };
+            same && frozen_stop(&witness, seat, reads, tool).is_ok()
+        };
+        if !witnessed {
+            busy(err)?;
+            return Ok(Stop::Refused(CauseClass::Busy));
+        }
     }
     let quiet = policy == StopPolicy::QuietStart
         && crate::autoreseat::quiet_pair(
