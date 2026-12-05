@@ -37,6 +37,9 @@ fuzz_target!(|data: &[u8]| {
         // The measured release row: absent, one valid, duplicate, bare, damaged.
         let _ = std::hint::black_box(ae::meta::tool_version(data, slot));
         let _ = std::hint::black_box(parsed.tool_version(slot));
+        // The release with its start: both rows, partial, duplicate, bad start.
+        let _ = std::hint::black_box(ae::meta::version_proof(data, slot));
+        let _ = std::hint::black_box(parsed.version_proof(slot));
         let _ = std::hint::black_box(parsed.observed_record(slot));
         let _ = std::hint::black_box(parsed.launch_baseline(slot));
         let _ = std::hint::black_box(parsed.launch_id(slot));

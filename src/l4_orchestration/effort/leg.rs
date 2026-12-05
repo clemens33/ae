@@ -506,6 +506,24 @@ impl Ctx<'_> {
         crate::transport::capture_pane(&self.server, &self.pane).unwrap_or_default()
     }
 
+    /// One release-gated sample of the pane: the capture and the release proof
+    /// for those same bytes (`autotrust::seat_sample`), empty and unproven when
+    /// the capture failed.
+    fn sample(&self, tool: crate::tool::ToolKind) -> (String, crate::harness_state::Release) {
+        let seat = crate::autotrust::SampleSeat {
+            server: &self.server,
+            pane: &self.pane,
+            dir: &self.dir,
+            session: &self.session,
+            slot: &self.slot,
+            tool,
+        };
+        crate::autotrust::seat_sample(&seat, || {
+            crate::transport::capture_pane(&self.server, &self.pane)
+        })
+        .unwrap_or_default()
+    }
+
     /// The ONE decision, the quota read fresh, against the frame now.
     fn decide(&self, seat: &Seat, capture: &str) -> Decision {
         // A role or cadence changed since the daemon started this leg holds (R2, D2.3).
@@ -560,7 +578,7 @@ impl Ctx<'_> {
     }
 
     /// The pane facts now, as the step reads them from a cycle.
-    fn point(&self, seat: &Seat, capture: &str) -> Point {
+    fn point(&self, seat: &Seat, capture: &str, release: &crate::harness_state::Release) -> Point {
         let tool = seat.run.tool;
         let clients = crate::transport::observe_clients(&self.server);
         let input = client_input(clients.as_deref(), &self.pane);
@@ -570,7 +588,7 @@ impl Ctx<'_> {
         let now = Timestamp::now().epoch();
         Point {
             ready: input.is_ok()
-                && crate::harness_state::classify(capture, tool)
+                && crate::harness_state::classify_seat(capture, tool, release)
                     == crate::harness_state::HarnessState::Idle
                 && !crate::harness_state::has_human_draft(capture, tool)
                 && crate::watchdog::human_prompt_class(capture, seat.bin()).is_none(),
@@ -589,11 +607,12 @@ impl Ctx<'_> {
     /// The last word before the respawn: the same move, the pane safe, then the
     /// reservation and the record that authorizes the restart.
     fn reserve(&self, expected: &Decision) -> bool {
-        let (Some(seat), capture) = (self.seat(), self.capture()) else {
+        let Some(seat) = self.seat() else {
             return false;
         };
+        let (capture, release) = self.sample(seat.run.tool);
         let decision = self.decide(&seat, &capture);
-        let point = self.point(&seat, &capture);
+        let point = self.point(&seat, &capture, &release);
         let (Some(episode), Some(pid)) = (
             seat.episode(),
             tool_of(&seat, point.pane_pid).map(|(_, pid)| pid),

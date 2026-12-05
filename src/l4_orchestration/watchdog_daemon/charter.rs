@@ -368,6 +368,7 @@ fn frame_of(
     tool: crate::tool::ToolKind,
     capture: Option<&str>,
     read: &crate::deliver::PromptRead,
+    release: &crate::harness_state::Release,
 ) -> Frame {
     use crate::deliver::region;
     let model = tool.input_model();
@@ -375,7 +376,7 @@ fn frame_of(
         && matches!(read, crate::deliver::PromptRead::NoKnownPrompt)
         && capture.is_some_and(|styled| {
             region::occupancy(styled, model) == region::Occupancy::Idle
-                && crate::harness_state::classify(&region::plain_text(styled), tool)
+                && crate::harness_state::classify_seat(&region::plain_text(styled), tool, release)
                     == crate::harness_state::HarnessState::Idle
         });
     if idle { Frame::Idle } else { Frame::Held }
@@ -402,13 +403,29 @@ impl Sight for Live<'_> {
         if !crate::harness_state::observable(self.tool) {
             return Frame::Unread;
         }
-        let (capture, read) = crate::deliver::prompt_hold(
-            self.server,
-            &self.seat.pane,
-            self.tool.input_model(),
-            Some(self.tool),
-        );
-        frame_of(self.tool, capture.as_deref(), &read)
+        // ONE sample: the capture the prompt read, the box and the grammar take
+        // comes with the release proof for those bytes (`autotrust::seat_sample`).
+        let seat = crate::autotrust::SampleSeat {
+            server: self.server,
+            pane: &self.seat.pane,
+            dir: self.meta_dir,
+            session: self.session,
+            slot: SLOT,
+            tool: self.tool,
+        };
+        let ((capture, read), release) = crate::autotrust::seat_sample(&seat, || {
+            Some(crate::deliver::prompt_hold(
+                self.server,
+                &self.seat.pane,
+                self.tool.input_model(),
+                Some(self.tool),
+            ))
+        })
+        .unwrap_or((
+            (None, crate::deliver::PromptRead::Unreadable),
+            crate::harness_state::Release::Unproven,
+        ));
+        frame_of(self.tool, capture.as_deref(), &read, &release)
     }
 }
 
@@ -566,6 +583,7 @@ mod tests {
             tool,
             Some(capture),
             &crate::deliver::prompt_read(Some(tool), Some(capture)),
+            &crate::harness_state::Release::Unproven,
         )
     }
 
@@ -806,13 +824,23 @@ mod tests {
         );
         for read in [drawn, PromptRead::CodexServiceWait, PromptRead::Unreadable] {
             assert_eq!(
-                frame_of(ToolKind::Codex, Some(CODEX_IDLE), &read),
+                frame_of(
+                    ToolKind::Codex,
+                    Some(CODEX_IDLE),
+                    &read,
+                    &crate::harness_state::Release::Unproven,
+                ),
                 Frame::Held,
                 "{read:?}"
             );
         }
         assert_eq!(
-            frame_of(ToolKind::Codex, None, &PromptRead::NoKnownPrompt),
+            frame_of(
+                ToolKind::Codex,
+                None,
+                &PromptRead::NoKnownPrompt,
+                &crate::harness_state::Release::Unproven,
+            ),
             Frame::Held
         );
     }

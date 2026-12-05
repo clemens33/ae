@@ -124,6 +124,12 @@ pub const LAUNCHED_EFFORT_PREFIX: &str = "launched_effort.";
 /// by `_run` under `[workspace] version_probe = on`, rewritten by every start,
 /// cleared by a reseat, and read by [`tool_version`] alone.
 pub const VERSION_PREFIX: &str = "version.";
+/// The tool start that measured `version.<slot>`, as
+/// `<slot>:<launch_id>:<tool pid>:<start identity>`: written in the SAME guarded
+/// rewrite as the release and cleared with it, and only when the question ran
+/// in the exec's own environment. Read with the release by [`version_proof`]
+/// alone; a start with no such row proves no release.
+pub const VERSION_START_PREFIX: &str = "version_start.";
 /// Both families, the observed pair's own two rows first.
 const OBSERVED_FAMILY: [&str; 7] = [
     OBSERVED_MODEL_PREFIX,
@@ -841,6 +847,26 @@ pub struct Launched {
     pub model: Option<String>,
     /// `launched_effort.<slot>`, `-` for none.
     pub effort: Option<crate::effort::Level>,
+}
+
+/// What one tool start measured of its harness, with the start that measured
+/// it (`version.<slot>` and `version_start.<slot>`, [`version_proof`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionProof {
+    /// The release, or why there is none.
+    pub seen: crate::toolversion::Seen,
+    /// The start that asked: its launch id, tool pid and start identity.
+    pub start: ProvenStart,
+}
+
+/// One tool start, as `version_start.<slot>` names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProvenStart {
+    pub launch_id: String,
+    pub pid: u32,
+    /// The letters and digits of `ps -o lstart=` for that pid
+    /// ([`crate::procs::start_identity`]).
+    pub identity: String,
 }
 
 /// One guarded change to a seat's observed record and launch baseline.

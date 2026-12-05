@@ -2990,7 +2990,23 @@ pub(crate) fn trigger(
     };
     let bin = row.binary.clone().unwrap_or_default();
     let tool = crate::tool::ToolKind::from_binary_name(&bin);
-    let capture = crate::transport::capture_pane(&server, &resolved.pane);
+    // ONE sample: every judgment below reads these bytes, under the release
+    // proof for them (`autotrust::seat_sample`).
+    let sampled = crate::autotrust::SampleSeat {
+        server: &server,
+        pane: &resolved.pane,
+        dir,
+        session: own_session,
+        slot,
+        tool,
+    };
+    let (capture, release) = crate::autotrust::seat_sample(&sampled, || {
+        crate::transport::capture_pane(&server, &resolved.pane)
+    })
+    .map_or(
+        (None, crate::harness_state::Release::Unproven),
+        |(taken, release)| (Some(taken), release),
+    );
     let text = capture.as_deref().unwrap_or_default();
     let clients = crate::transport::observe_clients(&server);
     let input = crate::watchdog_daemon::viewing_input(clients.as_deref(), &resolved.pane);
@@ -3025,7 +3041,7 @@ pub(crate) fn trigger(
         pane: super::Pane {
             frame: super::frame_of(
                 capture.is_some(),
-                crate::harness_state::classify(text, tool),
+                crate::harness_state::classify_seat(text, tool, &release),
                 crate::harness_state::has_human_draft(text, tool),
             ),
             human_prompt: crate::watchdog::human_prompt_class(text, &bin).is_some(),

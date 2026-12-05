@@ -343,7 +343,7 @@ fn run_seat(
             return Err(deliver::Leg::Unreadable);
         };
         judge_viewer(&seen, &resolved.pane, &carried)?;
-        let mut taken = take_baseline(dir, &server, &resolved.pane, &entry.slot, tool);
+        let mut taken = take_baseline(dir, (&server, name), &resolved.pane, &entry.slot, tool);
         let viewer = crate::transport::observe_viewer(&server, &resolved.pane)
             .ok_or(deliver::Leg::Unreadable)
             .and_then(|seen| judge_viewer(&seen, &resolved.pane, &carried));
@@ -421,7 +421,7 @@ struct Watched {
 /// hold, then the one capture they bracket.
 fn take_baseline(
     dir: &Path,
-    server: &crate::inventory::ServerId,
+    (server, session): (&crate::inventory::ServerId, &str),
     pane: &str,
     slot: &str,
     tool: ToolKind,
@@ -430,8 +430,19 @@ fn take_baseline(
     let hold = store::open(dir)
         .stamp_node()
         .and_then(store::StampNode::open);
-    let frame = crate::transport::capture_pane(server, pane)
-        .and_then(|capture| crate::harness_state::read_frame(&capture, tool));
+    let seat = crate::autotrust::SampleSeat {
+        server,
+        pane,
+        dir,
+        session,
+        slot,
+        tool,
+    };
+    let frame =
+        crate::autotrust::seat_sample(&seat, || crate::transport::capture_pane(server, pane))
+            .and_then(|(capture, release)| {
+                crate::harness_state::read_frame_seat(&capture, tool, &release)
+            });
     Baseline { frame, hold, rows }
 }
 
@@ -533,13 +544,27 @@ fn sample(dir: &Path, watched: &Watched, hold: &store::StampHold, rows: &Rows) -
         deliver::PaneLiveness::Unproven => return Sample::Blind,
         deliver::PaneLiveness::Alive => {}
     }
-    let Some(capture) = crate::transport::capture_pane(&watched.server, &watched.pane) else {
+    let seat = crate::autotrust::SampleSeat {
+        server: &watched.server,
+        pane: &watched.pane,
+        dir,
+        session: &watched.carried.session,
+        slot: &watched.pane_slot,
+        tool: watched.tool,
+    };
+    let Some((capture, release)) = crate::autotrust::seat_sample(&seat, || {
+        crate::transport::capture_pane(&watched.server, &watched.pane)
+    }) else {
         return Sample::Blind;
     };
     if let Some(end) = guard(dir, watched, hold, rows) {
         return Sample::Ended(end);
     }
-    Sample::Frame(crate::harness_state::read_frame(&capture, watched.tool))
+    Sample::Frame(crate::harness_state::read_frame_seat(
+        &capture,
+        watched.tool,
+        &release,
+    ))
 }
 
 /// The identity guards after the dispatch: the viewer proof, then the seat's

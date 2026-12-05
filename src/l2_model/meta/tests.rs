@@ -537,14 +537,14 @@ fn set_version_writes_one_row_only_for_the_launch_that_owns_the_seat() {
     let put = |extra: &str| std::fs::write(dir.join("meta"), format!("{base}{extra}")).unwrap();
     let release = Seen::Release("2.1.330".to_owned());
     put("");
-    assert!(set_version(&dir, "main", "L1", Some(&release)).unwrap());
+    assert!(set_version(&dir, "main", "L1", Some(&release), None).unwrap());
     assert_eq!(read(), format!("{base}version.main=2.1.330\n"));
     // The same claim again is no write at all.
     let before = std::fs::metadata(dir.join("meta"))
         .unwrap()
         .modified()
         .unwrap();
-    assert!(set_version(&dir, "main", "L1", Some(&release)).unwrap());
+    assert!(set_version(&dir, "main", "L1", Some(&release), None).unwrap());
     assert_eq!(
         std::fs::metadata(dir.join("meta"))
             .unwrap()
@@ -554,17 +554,17 @@ fn set_version_writes_one_row_only_for_the_launch_that_owns_the_seat() {
     );
     // A later start replaces it, and a repeated claim collapses to one.
     let unknown = Seen::Unknown(Why::Timeout);
-    assert!(set_version(&dir, "main", "L1", Some(&unknown)).unwrap());
+    assert!(set_version(&dir, "main", "L1", Some(&unknown), None).unwrap());
     assert_eq!(read(), format!("{base}version.main=unknown timeout\n"));
     put("version.main=1.0\nversion.main=2.0\nversion.worker.0=9.9\n");
-    assert!(set_version(&dir, "main", "L1", Some(&release)).unwrap());
+    assert!(set_version(&dir, "main", "L1", Some(&release), None).unwrap());
     assert_eq!(
         read(),
         format!("{base}version.worker.0=9.9\nversion.main=2.1.330\n")
     );
     // `None` clears every claim of that seat, and only that seat's.
     put("version.main=1.0\nversion.main=2.0\nversion.worker.0=9.9\n");
-    assert!(set_version(&dir, "main", "L1", None).unwrap());
+    assert!(set_version(&dir, "main", "L1", None, None).unwrap());
     assert_eq!(read(), format!("{base}version.worker.0=9.9\n"));
     // Another launch, no launch id, or a slot nobody sits in: nothing moves.
     for (slot, launch) in [
@@ -575,8 +575,8 @@ fn set_version_writes_one_row_only_for_the_launch_that_owns_the_seat() {
     ] {
         put("version.main=1.0\nversion.ghost=1.0\nversion.worker.0=1.0\n");
         let was = read();
-        let wrote = set_version(&dir, slot, launch, Some(&release)).unwrap();
-        let cleared = set_version(&dir, slot, launch, None).unwrap();
+        let wrote = set_version(&dir, slot, launch, Some(&release), None).unwrap();
+        let cleared = set_version(&dir, slot, launch, None, None).unwrap();
         // `worker.0` sits in the roster but its launch id is not "L1".
         assert!(!wrote && !cleared, "{slot} {launch:?}");
         assert_eq!(read(), was);
@@ -585,8 +585,8 @@ fn set_version_writes_one_row_only_for_the_launch_that_owns_the_seat() {
     // the roster guard stands on its own, never leaning on the launch row.
     put("launch_id.ghost=L1\nversion.ghost=1.0\n");
     let was = read();
-    assert!(!set_version(&dir, "ghost", "L1", Some(&release)).unwrap());
-    assert!(!set_version(&dir, "ghost", "L1", None).unwrap());
+    assert!(!set_version(&dir, "ghost", "L1", Some(&release), None).unwrap());
+    assert!(!set_version(&dir, "ghost", "L1", None, None).unwrap());
     assert_eq!(read(), was);
     // An EMPTY recorded launch id equals an empty claim and still owns nothing.
     std::fs::write(
@@ -595,10 +595,126 @@ fn set_version_writes_one_row_only_for_the_launch_that_owns_the_seat() {
     )
     .unwrap();
     let was = read();
-    assert!(!set_version(&dir, "main", "", Some(&release)).unwrap());
-    assert!(!set_version(&dir, "main", "", None).unwrap());
+    assert!(!set_version(&dir, "main", "", Some(&release), None).unwrap());
+    assert!(!set_version(&dir, "main", "", None, None).unwrap());
     assert_eq!(read(), was);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the fixture builds and inspects a real session directory"
+)]
+fn set_version_writes_the_release_and_its_start_as_one_identity() {
+    use super::{ProvenStart, Rows, VersionProof, set_version, tool_version, version_proof};
+    use crate::toolversion::{Seen, Why};
+    let dir = std::env::temp_dir().join(format!("ae-meta-verstart-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let base = "seat.main=lead\nprofile.main=p\nlaunch_id.main=L1\n";
+    let read = || std::fs::read(dir.join("meta")).unwrap();
+    std::fs::write(dir.join("meta"), base).unwrap();
+    let release = Seen::Release("0.174.0".to_owned());
+    let start = "main:L1:4242:SatDec5064616202";
+    assert!(set_version(&dir, "main", "L1", Some(&release), Some(start)).unwrap());
+    assert_eq!(
+        String::from_utf8(read()).unwrap(),
+        format!("{base}version.main=0.174.0\nversion_start.main={start}\n")
+    );
+    assert_eq!(
+        version_proof(&read(), "main"),
+        Rows::Valid(VersionProof {
+            seen: release.clone(),
+            start: ProvenStart {
+                launch_id: "L1".to_owned(),
+                pid: 4242,
+                identity: "SatDec5064616202".to_owned(),
+            },
+        })
+    );
+    // A later start with no proof replaces BOTH rows: its release stands
+    // alone, and no start of the earlier one survives beside it.
+    let unknown = Seen::Unknown(Why::Timeout);
+    assert!(set_version(&dir, "main", "L1", Some(&unknown), None).unwrap());
+    assert_eq!(
+        String::from_utf8(read()).unwrap(),
+        format!("{base}version.main=unknown timeout\n")
+    );
+    assert_eq!(tool_version(&read(), "main"), Rows::Valid(unknown));
+    assert_eq!(version_proof(&read(), "main"), Rows::Damaged("partial"));
+    // A start that clears takes the start row too, even with no release row.
+    std::fs::write(
+        dir.join("meta"),
+        format!("{base}version_start.main={start}\n"),
+    )
+    .unwrap();
+    assert!(set_version(&dir, "main", "L1", None, Some(start)).unwrap());
+    assert_eq!(String::from_utf8(read()).unwrap(), base);
+    // Another launch moves neither row.
+    let both = format!("{base}version.main=0.174.0\nversion_start.main={start}\n");
+    std::fs::write(dir.join("meta"), &both).unwrap();
+    assert!(!set_version(&dir, "main", "L0", None, None).unwrap());
+    assert_eq!(String::from_utf8(read()).unwrap(), both);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_version_proof_is_both_rows_whole_and_anything_else_proves_nothing() {
+    use super::{Meta, Rows, version_proof};
+    let proof = |rows: &str| version_proof(rows.as_bytes(), "worker.1");
+    let ok = "version.worker.1=0.174.0\nversion_start.worker.1=worker.1:L-1:77:Sat5Dec\n";
+    assert!(matches!(proof(ok), Rows::Valid(p) if p.start.pid == 77 && p.start.launch_id == "L-1"));
+    assert_eq!(
+        Meta::parse(ok).version_proof("worker.1"),
+        proof(ok),
+        "the parsed accessor reads the same rows"
+    );
+    assert!(
+        Meta::parse(ok).anomalies().is_empty(),
+        "the start row is a known key"
+    );
+    assert_eq!(proof(""), Rows::Absent);
+    assert_eq!(
+        proof("version.worker.1=0.174.0\n"),
+        Rows::Damaged("partial")
+    );
+    assert_eq!(
+        proof("version_start.worker.1=worker.1:L:7:A\n"),
+        Rows::Damaged("partial")
+    );
+    assert_eq!(
+        proof(&format!("{ok}version_start.worker.1=worker.1:L:7:A\n")),
+        Rows::Damaged("duplicate")
+    );
+    for start in [
+        "worker.2:L:7:A",
+        "worker.1:L:0:A",
+        "worker.1:L:x7:A",
+        "worker.1:L:4294967296:A",
+        "worker.1:L:12345678901:A",
+        // u32 parses both: only the start reader's own shape refuses them.
+        "worker.1:L:00000000001:A",
+        "worker.1:L:+7:A",
+        "worker.1:L::A",
+        "worker.1::7:A",
+        "worker.1:L:7:",
+        "worker.1:L:7:Sat 5",
+        "worker.1:L:7",
+        "worker.1:7:A",
+    ] {
+        assert_eq!(
+            proof(&format!(
+                "version.worker.1=0.174.0\nversion_start.worker.1={start}\n"
+            )),
+            Rows::Damaged("invalid"),
+            "{start}"
+        );
+    }
+    assert_eq!(
+        proof("version.worker.1=garbage\nversion_start.worker.1=worker.1:L:7:A\n"),
+        Rows::Damaged("invalid")
+    );
 }
 
 #[test]

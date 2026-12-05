@@ -8635,7 +8635,7 @@ fn witness_b_idle_after_new_working_then_memo() -> Observation {
     );
     let capture = include_str!("../../../tests/fixtures/harness-state/codex-idle-112x40.txt");
     let harness = cycle.harness_observation(
-        capture,
+        (capture, &crate::harness_state::Release::Unproven),
         crate::tool::ToolKind::Codex,
         &events,
         "main",

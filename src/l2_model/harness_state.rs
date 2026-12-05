@@ -323,6 +323,203 @@ pub fn read_frame(capture: &str, tool: ToolKind) -> Option<FrameReading> {
     }
 }
 
+/// What the seat's own tool start proves of its harness release, for the one
+/// reading a release gates: codex 0.174.0's blank-row composer at rest.
+///
+/// Only `Current` opens that reading, and only the l4 seat sampler
+/// (`autotrust::seat_sample`) builds it: the release `_run` measured, the start
+/// that measured it, and that start seen live under the pane before and after
+/// the very capture it is judged with. Everything else is `Unproven`, which
+/// reads every frame exactly as [`classify`] does.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Release {
+    /// No proof: an old or damaged record, no record, another start, or a
+    /// reader that did not ask.
+    #[default]
+    Unproven,
+    /// The release the live start measured of itself.
+    Current(String),
+}
+
+/// The first codex release whose blank-row composer at rest reads Idle: the
+/// first to draw `<key> to interrupt` in the hint row while an answer streams
+/// with no status row (rust-v0.174.0 `stream_interrupt_key`), so a hint row
+/// without it, and no status row, is a composer at rest.
+pub const CODEX_BLANK_IDLE_FLOOR: [u64; 3] = [0, 174, 0];
+
+impl Release {
+    /// Whether this is a proven release at or above [`CODEX_BLANK_IDLE_FLOOR`],
+    /// compared on its numeric core. `+build` metadata does not move it; a
+    /// `-pre` release precedes its core, so `0.174.0-rc.1` is below the floor
+    /// and `0.175.0-rc.1` above it.
+    #[must_use]
+    pub fn blank_idle_proven(&self) -> bool {
+        let Self::Current(release) = self else {
+            return false;
+        };
+        if !crate::toolversion::is_release(release) {
+            return false;
+        }
+        let (core, pre) = match release.find(['-', '+']) {
+            Some(at) => (&release[..at], release[at..].starts_with('-')),
+            None => (release.as_str(), false),
+        };
+        let mut parts = [0_u64; 4];
+        for (slot, part) in parts.iter_mut().zip(core.split('.')) {
+            let Ok(value) = part.parse() else {
+                return false;
+            };
+            *slot = value;
+        }
+        let floor = [
+            CODEX_BLANK_IDLE_FLOOR[0],
+            CODEX_BLANK_IDLE_FLOOR[1],
+            CODEX_BLANK_IDLE_FLOOR[2],
+            0,
+        ];
+        if pre { parts > floor } else { parts >= floor }
+    }
+}
+
+/// [`classify`] for a seat whose start proof is `release`.
+#[must_use]
+pub fn classify_seat(capture: &str, tool: ToolKind, release: &Release) -> HarnessState {
+    read_frame_seat(capture, tool, release).map_or(HarnessState::Unknown, |frame| frame.state)
+}
+
+/// [`read_frame`] for a seat whose start proof is `release`: the same reading,
+/// and where that reading recognizes no frame, codex's blank-row composer at
+/// rest reads Idle when the release is proven at or above the floor
+/// ([`Release::blank_idle_proven`]). Every verdict `read_frame` gives stands.
+#[must_use]
+pub fn read_frame_seat(capture: &str, tool: ToolKind, release: &Release) -> Option<FrameReading> {
+    read_frame(capture, tool).or_else(|| {
+        (reads_release(tool) && release.blank_idle_proven() && codex_blank_at_rest(capture))
+            .then_some(FrameReading {
+                state: HarnessState::Idle,
+                current: None,
+            })
+    })
+}
+
+/// Whether a seat of `tool` has a frame reading its release gates (codex's
+/// blank-row composer at rest): a sampler asks no process of any other seat.
+#[must_use]
+pub fn reads_release(tool: ToolKind) -> bool {
+    matches!(tool.input_model(), InputModel::StyleDelimited)
+}
+
+/// The codex setting whose binding a blank-row reading needs: with no key
+/// bound, a streaming answer draws `? for shortcuts` where its interrupt hint
+/// would be, exactly as a composer at rest does (codex 0.174.0, measured).
+const CODEX_INTERRUPT_KEY: &str = "tui.keymap.chat.interrupt_turn";
+
+/// The bindings whose interrupt hint was measured under a blank-row stream.
+const CODEX_MEASURED_INTERRUPT: [&str; 2] = ["esc", "f12"];
+
+/// Whether the argv a codex start executes binds its interrupt key itself:
+/// the LAST command-line override of [`CODEX_INTERRUPT_KEY`] (codex applies
+/// them in order, over every config file) is the literal pair
+/// `-c tui.keymap.chat.interrupt_turn=esc` (or `=f12`), two words. Every doubt
+/// is no: a later override of the key or of a table holding it in any spelling
+/// codex accepts (`-c`, attached `-c<value>` or `-c=<value>`, `--config`,
+/// `--config=`), another value or spelling, a word after `--`, or any other
+/// word that names the key. ae never adds the override: it reads the owner's command.
+#[must_use]
+pub fn codex_interrupt_bound(argv: &[String]) -> bool {
+    let shadows = |key: &str| {
+        let key = key.trim();
+        key == CODEX_INTERRUPT_KEY
+            || CODEX_INTERRUPT_KEY
+                .strip_prefix(key)
+                .is_some_and(|rest| rest.starts_with('.'))
+    };
+    let mut bound = false;
+    let mut words = argv.iter().skip(1);
+    while let Some(word) = words.next() {
+        // The override's value, and whether it is the agreed two-word pair.
+        let (setting, literal) = match word.as_str() {
+            "--" => return bound && words.all(|word| !word.contains("interrupt_turn")),
+            "-c" | "--config" => {
+                let Some(setting) = words.next() else {
+                    return false;
+                };
+                (setting.as_str(), word == "-c")
+            }
+            other => {
+                let Some(setting) = other.strip_prefix("--config=").or_else(|| {
+                    other
+                        .strip_prefix("-c")
+                        .map(|value| value.strip_prefix('=').unwrap_or(value))
+                }) else {
+                    if other.contains("interrupt_turn") {
+                        return false;
+                    }
+                    continue;
+                };
+                (setting, false)
+            }
+        };
+        let key = setting.split_once('=').map_or(setting, |(key, _)| key);
+        if shadows(key) {
+            bound = literal
+                && setting
+                    .strip_prefix(CODEX_INTERRUPT_KEY)
+                    .and_then(|rest| rest.strip_prefix('='))
+                    .is_some_and(|value| CODEX_MEASURED_INTERRUPT.contains(&value));
+        } else if setting.contains("interrupt_turn") {
+            return false;
+        }
+    }
+    bound
+}
+
+/// Whether `capture` is codex's blank-row composer at rest, as 0.174.0 and
+/// later draw it: a frame [`codex_hinted_cut`] cuts, whose hint row is the
+/// agents hint and not an interrupt hint, with no row above the composer that
+/// a running turn draws there: a status row (`codex_status`, the MCP startup
+/// row included) or one the status reader doubts (`codex_status_doubt`: a
+/// spinner, a cut or counted row), or a queued or pending-input header. The
+/// 0.174.0 fixtures measure each of those (`.local/codexblank/evidence.md`). A
+/// user message that only quotes `to interrupt` is no such row; a transcript
+/// row that reads as one fails closed: the frame stays unread.
+fn codex_blank_at_rest(capture: &str) -> bool {
+    const PENDING: [&str; 2] = [
+        "• Queued follow-up inputs",
+        "• Messages to be submitted after next tool call",
+    ];
+    // A lossy capture decodes each invalid byte as U+FFFD, which can erase a
+    // status row's counter or a header's bullet: only bytes that decoded
+    // exactly (no U+FFFD anywhere) may open this reading.
+    if capture.contains(char::REPLACEMENT_CHARACTER) {
+        return false;
+    }
+    let Some((_, hint)) = codex_hinted_cut(capture) else {
+        return false;
+    };
+    // A narrow pane drops the interrupt hint before the agents label: only the
+    // whole `← for agents · ? for shortcuts` row is a composer at rest.
+    if codex_interrupt_hint(&hint)
+        || !codex_agents_hint(&hint)
+        || !hint.starts_with(CODEX_AT_REST_HINT)
+    {
+        return false;
+    }
+    let rows: Vec<String> = capture.lines().map(codex_drawn).collect();
+    let Some(prompt) = rows
+        .iter()
+        .position(|row| codex_placeholder(&normalized_row(row)))
+    else {
+        return false;
+    };
+    !rows[..prompt].iter().any(|row| {
+        let row = normalized_row(row);
+        codex_status(&row)
+            || codex_status_doubt(&row)
+            || PENDING.iter().any(|header| row.starts_with(header))
+    })
+}
+
 /// Whether `capture` reads Busy on codex's status row alone: the verdict rests
 /// on `(<elapsed> • <key> to interrupt)`, whose elapsed counter a live codex
 /// redraws every second. The interrupt hint of a streaming answer, a service
@@ -1547,6 +1744,11 @@ fn codex_frame_identity(capture: &str) -> Option<HarnessIdentity> {
 /// The hint row codex 0.172 draws under its footer, indent included. A narrow pane drops the
 /// shortcuts half, and only a right-aligned warning cell may follow.
 const CODEX_AGENTS_HINT: &str = "  ← for agents";
+
+/// The whole hint row of a composer at rest, which only a pane wide enough for
+/// both halves draws. A streaming answer on an 18-column pane drops its
+/// interrupt hint and draws the agents label alone, as a narrow idle pane does.
+const CODEX_AT_REST_HINT: &str = "  ← for agents · ? for shortcuts";
 
 fn codex_agents_hint(row: &str) -> bool {
     row.strip_prefix(CODEX_AGENTS_HINT).is_some_and(|rest| {
@@ -4536,6 +4738,255 @@ mod tests {
                     state(&capture),
                     Some(HarnessState::Idle),
                     "{why}\n{capture}"
+                );
+            }
+        }
+
+        mod proven_release {
+            use super::super::super::{
+                HarnessState, Release, classify, classify_seat, codex_interrupt_bound, read_frame,
+                read_frame_seat,
+            };
+            use crate::tool::ToolKind;
+
+            fn current(release: &str) -> Release {
+                Release::Current(release.to_owned())
+            }
+
+            #[test]
+            fn the_floor_is_numeric_build_metadata_ignored_and_a_prerelease_below_its_core() {
+                for (release, proven) in [
+                    ("0.174.0", true),
+                    ("0.174.0+build.1", true),
+                    ("0.174.1", true),
+                    ("0.175.0", true),
+                    ("0.175.0-rc.1", true),
+                    ("0.1000.0", true),
+                    ("1.0", true),
+                    ("0.174.0.1", true),
+                    ("0.174", true),
+                    ("0.174.0-rc.1", false),
+                    ("0.174.0-rc.1+build.2", false),
+                    ("0.173.9", false),
+                    ("0.173.99999", false),
+                    ("0.99.9", false),
+                    ("0.17.4", false),
+                    ("0.173", false),
+                    ("unknown timeout", false),
+                    ("0.174.x", false),
+                    ("", false),
+                ] {
+                    assert_eq!(current(release).blank_idle_proven(), proven, "{release}");
+                }
+                assert!(!Release::Unproven.blank_idle_proven());
+                assert_eq!(Release::default(), Release::Unproven);
+            }
+
+            #[test]
+            fn a_proven_current_release_reads_the_blank_row_composer_at_rest_idle() {
+                for (name, capture) in [
+                    ("idle", super::IDLE_BLANK),
+                    (
+                        "idle after an interrupted turn, warning cell",
+                        frame!("codex-idle-blank-warning-0.174.0-80w"),
+                    ),
+                ] {
+                    assert_eq!(
+                        classify(capture, ToolKind::Codex),
+                        HarnessState::Unknown,
+                        "{name}: unproven stays unread"
+                    );
+                    for release in [
+                        Release::Unproven,
+                        current("0.173.0"),
+                        current("0.174.0-rc.1"),
+                    ] {
+                        assert_eq!(
+                            classify_seat(capture, ToolKind::Codex, &release),
+                            HarnessState::Unknown,
+                            "{name}: {release:?}"
+                        );
+                    }
+                    for release in ["0.174.0", "0.174.0+build.1", "0.175.0"] {
+                        let frame = read_frame_seat(capture, ToolKind::Codex, &current(release));
+                        assert_eq!(
+                            frame.as_ref().map(|frame| frame.state),
+                            Some(HarnessState::Idle),
+                            "{name}: {release}"
+                        );
+                        assert_eq!(frame.and_then(|frame| frame.current), None, "{name}");
+                    }
+                }
+            }
+
+            #[test]
+            fn only_the_owners_last_override_to_a_measured_key_binds_the_interrupt() {
+                const KEY: &str = "tui.keymap.chat.interrupt_turn";
+                let argv = |words: &str| -> Vec<String> {
+                    std::iter::once("codex")
+                        .chain(words.split(' ').filter(|word| !word.is_empty()))
+                        .map(str::to_owned)
+                        .collect()
+                };
+                for words in [
+                    format!("-c {KEY}=esc"),
+                    format!("-c {KEY}=f12"),
+                    format!("-c {KEY}=[] -c {KEY}=esc"),
+                    format!("-m gpt -c {KEY}=esc -c model_reasoning_effort=high resume L1"),
+                    format!("-c tui.keymap.chat={{}} -c {KEY}=esc"),
+                    format!("-c {KEY}=esc -c tui.keymap.chatx=1 -- prompt"),
+                ] {
+                    assert!(codex_interrupt_bound(&argv(&words)), "{words}");
+                }
+                for words in [
+                    String::new(),
+                    format!("-c {KEY}=[]"),
+                    format!("-c {KEY}=f11"),
+                    format!("-c {KEY}=Esc"),
+                    // Only the agreed two-word pair proves: other spellings only shadow.
+                    format!("--config {KEY}=esc"),
+                    format!("--config={KEY}=f12"),
+                    format!("-c{KEY}=esc"),
+                    format!("-c={KEY}=esc"),
+                    format!("-c {KEY}=[\"esc\"]"),
+                    format!("-c {KEY}"),
+                    "-c".to_owned(),
+                    format!("-c {KEY}=esc -c"),
+                    // A later override shadows, in every accepted spelling.
+                    format!("-c {KEY}=esc -c {KEY}=[]"),
+                    format!("-c {KEY}=esc -c{KEY}=[]"),
+                    format!("-c {KEY}=esc --config {KEY}=[]"),
+                    format!("-c {KEY}=esc --config={KEY}=[]"),
+                    format!("-c {KEY}=esc -c {KEY}=f11"),
+                    // So does a later override of any table that holds the key.
+                    format!("-c {KEY}=esc -c tui.keymap.chat={{}}"),
+                    format!("-c {KEY}=esc -c tui.keymap={{}}"),
+                    format!("-c {KEY}=esc -c tui={{}}"),
+                    format!("-c {KEY}=esc -c=tui.keymap.chat={{}}"),
+                    format!("-c {KEY}=esc -ctui={{}}"),
+                    format!("-c {KEY}=esc --config=tui.keymap={{}}"),
+                    format!("-c {KEY}=esc -c={KEY}=[]"),
+                    format!("-c {KEY}=esc -c tui.keymap.chat"),
+                    // Any other word naming the key is a doubt.
+                    format!("-c {KEY}=esc -c tui.keymap.chat.interrupt_turn_x=1"),
+                    format!("-c {KEY}=esc -c \"{KEY}\"=[]"),
+                    format!("-c {KEY}=esc prompt-{KEY}"),
+                    format!("-c {KEY}=esc -- {KEY}"),
+                    format!("-- -c {KEY}=esc"),
+                ] {
+                    assert!(!codex_interrupt_bound(&argv(&words)), "{words}");
+                }
+                assert!(
+                    !codex_interrupt_bound(&[
+                        "codex".to_owned(),
+                        "-c".to_owned(),
+                        format!(" {KEY}=esc"),
+                    ]),
+                    "a padded key shadows and binds nothing"
+                );
+                assert!(!codex_interrupt_bound(&[]), "no argv");
+                assert!(
+                    !codex_interrupt_bound(&[format!("-c {KEY}=esc")]),
+                    "the program word is never an option"
+                );
+            }
+
+            #[test]
+            fn a_narrow_pane_without_the_shortcuts_half_is_no_composer_at_rest() {
+                let release = current("0.174.0");
+                // 28 columns at rest: the whole placeholder over the agents label alone.
+                let idle = frame!("codex-idle-blank-0.174.0-28w");
+                assert!(
+                    idle.contains("› Ask Codex to do anything"),
+                    "whole placeholder"
+                );
+                assert_eq!(
+                    classify_seat(idle, ToolKind::Codex, &release),
+                    HarnessState::Unknown,
+                    "narrow idle"
+                );
+                // The same frame with the whole hint row reads Idle: only the
+                // whole-hint guard holds the narrow frame.
+                let whole =
+                    idle.replace("  ← for agents   \n", "  ← for agents · ? for shortcuts\n");
+                assert_ne!(whole, idle, "the hint row was replaced");
+                assert_eq!(
+                    classify_seat(&whole, ToolKind::Codex, &release),
+                    HarnessState::Idle,
+                    "control"
+                );
+                // 18 columns while an answer streams with Esc bound: codex drops
+                // the interrupt hint and draws the agents label alone.
+                assert_eq!(
+                    classify_seat(
+                        frame!("codex-stream-blank-0.174.0-18w"),
+                        ToolKind::Codex,
+                        &release
+                    ),
+                    HarnessState::Unknown,
+                    "narrow stream"
+                );
+            }
+
+            #[test]
+            fn a_proven_release_leaves_every_running_and_unread_frame_as_it_was() {
+                let release = current("0.174.0");
+                for (name, capture) in [
+                    ("working", frame!("codex-working-blank-0.174.0-80w")),
+                    ("reasoning", frame!("codex-reasoning-blank-0.174.0-80w")),
+                    ("queued", frame!("codex-queued-blank-0.174.0-80w")),
+                    ("steer", frame!("codex-steer-pending-blank-0.174.0-80w")),
+                    ("mcp startup", frame!("codex-startup-mcp-blank-0.174.0-80w")),
+                    ("stream 80", super::BLANK_80),
+                    ("stream 28", super::BLANK_28),
+                    ("ruled stream 80", super::RULED_80),
+                    ("ruled stream 28", super::RULED_28),
+                ] {
+                    assert_eq!(
+                        read_frame_seat(capture, ToolKind::Codex, &release),
+                        read_frame(capture, ToolKind::Codex),
+                        "{name}"
+                    );
+                }
+                // The idle frame with a running turn's row added above its
+                // composer is no composer at rest.
+                let idle = super::IDLE_BLANK;
+                let composer = idle.find("› Ask Codex").expect("placeholder row");
+                let control = format!(
+                    "{}  The answer's last line.\n\n{}",
+                    &idle[..composer],
+                    &idle[composer..]
+                );
+                assert_eq!(
+                    classify_seat(&control, ToolKind::Codex, &release),
+                    HarnessState::Idle,
+                    "a transcript row in the same place keeps the composer at rest"
+                );
+                let lossy = control.replace("last line", "last \u{fffd}ine");
+                assert_eq!(
+                    classify_seat(&lossy, ToolKind::Codex, &release),
+                    HarnessState::Unknown,
+                    "a capture that did not decode exactly opens no new reading"
+                );
+                for row in [
+                    "• Working (3s • esc to interrupt)",
+                    "◦ Working (3s • esc to interrupt)",
+                    "• Queued follow-up inputs",
+                    "• Messages to be submitted after next tool call (press esc to interrupt and send",
+                    "◦ Working (12s • esc to…",
+                    "• Starting MCP servers (1/2): slowboot (0s • esc to interrupt)",
+                ] {
+                    let capture = format!("{}{row}\n\n{}", &idle[..composer], &idle[composer..]);
+                    assert_eq!(
+                        classify_seat(&capture, ToolKind::Codex, &release),
+                        HarnessState::Unknown,
+                        "{row}"
+                    );
+                }
+                // Another tool's frame is never read by the codex release.
+                assert_eq!(
+                    classify_seat(idle, ToolKind::Claude, &release),
+                    classify(idle, ToolKind::Claude)
                 );
             }
         }

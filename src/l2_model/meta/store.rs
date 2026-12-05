@@ -14,9 +14,9 @@ use super::{
     OBSERVED_EFFORT_PIN_PREFIX, OBSERVED_EFFORT_PREFIX, OBSERVED_MODEL_PIN_PREFIX,
     OBSERVED_MODEL_PREFIX, ObservedEdit, PROFILE_PREFIX, RESEAT_CONTINUATION, RESEAT_ORIGIN,
     ROSTER_BIN_PREFIX, ReseatContinuation, RewriteError, SEAT_PREFIX, SERVER_KEY, SERVER_KIND_KEY,
-    SeatMove, ServerSelector, VERSION_PREFIX, VOICE_PREFIX, claims_effort, effort_claims,
-    effort_identity, first_value, is_observed_row_value, meta_agent_role, prior_with, raw_key,
-    raw_lines, read_bytes, reseat_continuation, sole_value,
+    SeatMove, ServerSelector, VERSION_PREFIX, VERSION_START_PREFIX, VOICE_PREFIX, claims_effort,
+    effort_claims, effort_identity, first_value, is_observed_row_value, meta_agent_role,
+    prior_with, raw_key, raw_lines, read_bytes, reseat_continuation, sole_value,
 };
 
 fn continuation_value(phase: ContinuationPhase, fate: ContinuationFate, launch: &str) -> String {
@@ -131,6 +131,7 @@ pub(crate) fn reseated_from(
         // The release belongs to the harness that LEFT; the successor's own
         // start measures its own.
         (format!("{VERSION_PREFIX}{slot}"), None),
+        (format!("{VERSION_START_PREFIX}{slot}"), None),
     ];
     if slot == crate::watchdog::MAIN_SLOT {
         let continuation = moved_continuation(text, move_to);
@@ -480,6 +481,12 @@ pub(crate) fn set_context(
 /// `launch_id`, so an old start can neither stamp nor clear the seat a later
 /// launch replaced. A row that already says it is left as it is.
 ///
+/// `start` is `version_start.<slot>`, the start that asked
+/// (`<slot>:<launch_id>:<pid>:<identity>`), written in this SAME rewrite and
+/// only beside a release; `None`, or no `seen`, removes it. The release and
+/// its start are therefore one identity: a failed write leaves the older
+/// start's pair whole, and that pair names a process no later start is.
+///
 /// Returns whether the guard held.
 ///
 /// # Errors
@@ -491,6 +498,7 @@ pub(crate) fn set_version(
     slot: &str,
     launch_id: &str,
     seen: Option<&crate::toolversion::Seen>,
+    start: Option<&str>,
 ) -> Result<bool, RewriteError> {
     let held = std::cell::Cell::new(false);
     rewrite_under_lock(dir, |current| {
@@ -504,9 +512,16 @@ pub(crate) fn set_version(
         }
         held.set(true);
         let key = format!("{VERSION_PREFIX}{slot}");
-        let cleared = rewritten(current, &key, None);
+        let start_key = format!("{VERSION_START_PREFIX}{slot}");
+        let cleared = rewritten(&rewritten(current, &key, None), &start_key, None);
         let next = match seen {
-            Some(seen) => rewritten(&cleared, &key, Some(&seen.row())),
+            Some(seen) => {
+                let next = rewritten(&cleared, &key, Some(&seen.row()));
+                match start {
+                    Some(start) => rewritten(&next, &start_key, Some(start)),
+                    None => next,
+                }
+            }
             None => cleared,
         };
         (next != current).then_some(next)

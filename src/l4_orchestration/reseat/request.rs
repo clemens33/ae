@@ -1094,7 +1094,7 @@ pub(crate) fn trigger(
     {
         return decline(err, &what);
     }
-    if let Some(why) = unsettled(&bytes, (&server, &resolved.pane), now) {
+    if let Some(why) = unsettled(&bytes, (&server, &resolved.pane), (dir, own_session), now) {
         return decline(err, why);
     }
     // THE CLAIM, under both locks: the rename, then the attempt record, the
@@ -1166,19 +1166,33 @@ fn start_leg(
 fn unsettled(
     bytes: &[u8],
     (server, pane): (&crate::inventory::ServerId, &str),
+    (dir, session): (&Path, &str),
     now: Timestamp,
 ) -> Option<&'static str> {
-    let capture = crate::transport::capture_pane(server, pane);
+    // ONE sample: the frame, the draft and the prompt read the same bytes,
+    // under the release proof for those bytes (`autotrust::seat_sample`).
     let bin = crate::lifecycle::meta_value(bytes, &format!("agent_bin.{MAIN_SLOT}"));
     let tool = crate::tool::ToolKind::from_binary_name(&bin);
-    let text = capture.as_deref().unwrap_or_default();
-    if capture.is_none()
-        || crate::harness_state::classify(text, tool) != crate::harness_state::HarnessState::Idle
-        || crate::harness_state::has_human_draft(text, tool)
+    let seat = crate::autotrust::SampleSeat {
+        server,
+        pane,
+        dir,
+        session,
+        slot: MAIN_SLOT,
+        tool,
+    };
+    let sample =
+        crate::autotrust::seat_sample(&seat, || crate::transport::capture_pane(server, pane));
+    let Some((text, release)) = sample else {
+        return Some("the seat is not idle");
+    };
+    if crate::harness_state::classify_seat(&text, tool, &release)
+        != crate::harness_state::HarnessState::Idle
+        || crate::harness_state::has_human_draft(&text, tool)
     {
         return Some("the seat is not idle");
     }
-    if crate::watchdog::human_prompt_class(text, &bin).is_some() {
+    if crate::watchdog::human_prompt_class(&text, &bin).is_some() {
         return Some("a prompt only the human answers is on screen");
     }
     let config = crate::doors::state_root(crate::shape::current())

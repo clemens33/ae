@@ -312,6 +312,175 @@ pub(crate) fn start_of(
     (!launch.is_empty()).then(|| format!("{slot}:{launch}:{pid}"))
 }
 
+/// The seat one release-gated frame reading is for: the pane on its server,
+/// the session directory, the session's name, and the slot.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SampleSeat<'a> {
+    pub server: &'a ServerId,
+    pub pane: &'a str,
+    pub dir: &'a Path,
+    pub session: &'a str,
+    pub slot: &'a str,
+    /// The tool the caller reads the frame as: only a tool whose frame a
+    /// release gates (`harness_state::reads_release`) costs a meta read.
+    pub tool: crate::tool::ToolKind,
+}
+
+/// What one look at the live seat names: the pane's root, the one recorded
+/// tool start under it with its `ps` start identity, and the pane's own seat
+/// stamps. Two looks that agree saw the same process in the same seat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Witness {
+    pane_pid: u32,
+    pid: u32,
+    identity: String,
+    viewer: ObservedViewer,
+}
+
+/// The seat's release proof as its meta records it: the measured release,
+/// the start that measured it, and the seat facts it is checked against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Recorded {
+    release: String,
+    start: crate::meta::ProvenStart,
+    session_id: String,
+    agent_bin: String,
+}
+
+/// The release proof `bytes` records for `slot`, only when a release-gated
+/// reading could use it: a whole `version.<slot>`/`version_start.<slot>` pair
+/// naming a release at or above the floor, of the seat's CURRENT launch, with
+/// a session id and a recorded binary. Pure: no process and no pane is asked,
+/// so an unproved seat costs one meta read.
+fn recorded_proof(bytes: &[u8], slot: &str) -> Option<Recorded> {
+    let crate::meta::Rows::Valid(proof) = crate::meta::version_proof(bytes, slot) else {
+        return None;
+    };
+    let crate::toolversion::Seen::Release(release) = proof.seen else {
+        return None;
+    };
+    if !crate::harness_state::Release::Current(release.clone()).blank_idle_proven() {
+        return None;
+    }
+    let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(bytes));
+    let launch = crate::meta::sole_value(bytes, &format!("launch_id.{slot}"))?;
+    if launch != proof.start.launch_id.as_bytes() {
+        return None;
+    }
+    let agent_bin = meta
+        .roster()
+        .iter()
+        .find(|entry| entry.slot == slot)?
+        .binary
+        .clone()
+        .filter(|bin| {
+            crate::harness_state::reads_release(crate::tool::ToolKind::from_binary_name(bin))
+        })?;
+    let session_id = meta.session_id().filter(|id| !id.is_empty())?.to_owned();
+    Some(Recorded {
+        release,
+        start: proof.start,
+        session_id,
+        agent_bin,
+    })
+}
+
+/// One look at the live seat, or `None` when any part of it cannot be read.
+fn witness(seat: &SampleSeat<'_>, tool: &str) -> Option<Witness> {
+    let viewer = crate::transport::observe_viewer(seat.server, seat.pane)?;
+    let pane_pid = crate::transport::observe_pane_probe(seat.server, seat.pane)?.pid?;
+    let table = crate::procs::snapshot()?;
+    let pid = tool_pid(&table, pane_pid, tool).ok()?;
+    let identity = match crate::transport::run_ps_observed(&crate::procs::PsArgv::lstart_of(pid)) {
+        Some((true, printed)) => crate::procs::start_identity(&printed)?,
+        _ => return None,
+    };
+    Some(Witness {
+        pane_pid,
+        pid,
+        identity,
+        viewer,
+    })
+}
+
+/// Whether the record and the two looks around one capture prove that the
+/// capture came from the start that measured the record's release: both looks
+/// agree, name the recorded pid and start identity, and stamp the pane as this
+/// slot of this session incarnation; and the meta read again after the second
+/// look still records the same proof.
+fn proven(
+    recorded: &Recorded,
+    seat: &SampleSeat<'_>,
+    looks: (Option<&Witness>, Option<&Witness>),
+    again: Option<&Recorded>,
+) -> bool {
+    let (Some(before), Some(after)) = looks else {
+        return false;
+    };
+    before == after
+        && before.pid == recorded.start.pid
+        && before.identity == recorded.start.identity
+        && is_seat(
+            &before.viewer,
+            seat.slot,
+            seat.session,
+            &recorded.session_id,
+        )
+        && again == Some(recorded)
+}
+
+/// ONE release-gated sample of a seat's frame: `capture` runs exactly once,
+/// and its result comes back with the [`crate::harness_state::Release`] that
+/// holds for THOSE bytes, so every judgment a caller makes on the frame reads
+/// one capture under one proof.
+///
+/// A seat whose meta records no usable proof (`recorded_proof`) is captured
+/// with no process read at all and is `Unproven`. Otherwise the live seat is
+/// looked at before and after the capture (`witness`: pane stamps, pane pid,
+/// process table, `ps` start identity) and the meta is read again; the
+/// release is `Current` only when everything agrees (`proven`). A start
+/// replaced between the looks, a reused pid with another start identity, a
+/// pane re-stamped or moved, or a record rewritten under the capture is
+/// `Unproven`. NAMED RESIDUAL: a start identity is `ps` local time to the
+/// second; two starts of one pid in one second under one pane are not told
+/// apart.
+pub(crate) fn seat_sample<T>(
+    seat: &SampleSeat<'_>,
+    capture: impl FnOnce() -> Option<T>,
+) -> Option<(T, crate::harness_state::Release)> {
+    use crate::harness_state::Release;
+    if !crate::harness_state::reads_release(seat.tool) {
+        return capture().map(|taken| (taken, Release::Unproven));
+    }
+    let recorded = crate::meta::read_bytes(seat.dir)
+        .ok()
+        .and_then(|bytes| recorded_proof(&bytes, seat.slot));
+    let Some(recorded) = recorded else {
+        return capture().map(|taken| (taken, Release::Unproven));
+    };
+    let before = witness(seat, &recorded.agent_bin);
+    let taken = capture()?;
+    let after = before
+        .as_ref()
+        .and_then(|_| witness(seat, &recorded.agent_bin));
+    let again = after.as_ref().and_then(|_| {
+        crate::meta::read_bytes(seat.dir)
+            .ok()
+            .and_then(|bytes| recorded_proof(&bytes, seat.slot))
+    });
+    let release = if proven(
+        &recorded,
+        seat,
+        (before.as_ref(), after.as_ref()),
+        again.as_ref(),
+    ) {
+        Release::Current(recorded.release)
+    } else {
+        Release::Unproven
+    };
+    Some((taken, release))
+}
+
 /// Prove `proof`'s seat again before a key: `Ok(false)` when it changed.
 pub(crate) fn again(seat: &Seat<'_>, proof: &Proof, drawn: &str) -> Result<bool, String> {
     match proof.kind {
@@ -932,5 +1101,159 @@ mod tests {
         assert!(!proof.covers(&sighting(TrustVariant::Settings, "other warning")));
         assert!(!proof.covers(&sighting(TrustVariant::HomeSettings, "warning")));
         assert!(!proof.covers(&sighting(TrustVariant::Plain, "")));
+    }
+
+    mod seat_sample {
+        use super::super::{Recorded, SampleSeat, Witness, proven, recorded_proof};
+        use crate::inventory::ServerId;
+        use crate::tmux::{ObservedViewer, OptionReading};
+        use std::path::Path;
+
+        const META: &str = "session=s\nsession_id=11111111-2222-4333-8444-555555555555\nprofile.worker.1=p\nagent_bin.worker.1=codex\nseat.worker.1=w1\nlaunch_id.worker.1=L1\n";
+
+        fn rows(release: &str, start: &str) -> String {
+            format!("{META}version.worker.1={release}\nversion_start.worker.1={start}\n")
+        }
+
+        #[test]
+        fn only_a_whole_current_codex_record_at_the_floor_asks_the_live_seat() {
+            let ok = recorded_proof(
+                rows("0.174.0", "worker.1:L1:77:Sat5").as_bytes(),
+                "worker.1",
+            )
+            .expect("a usable record");
+            assert_eq!(
+                (
+                    ok.release.as_str(),
+                    ok.start.pid,
+                    ok.session_id.as_str(),
+                    ok.agent_bin.as_str()
+                ),
+                (
+                    "0.174.0",
+                    77,
+                    "11111111-2222-4333-8444-555555555555",
+                    "codex"
+                )
+            );
+            for (why, text) in [
+                ("below the floor", rows("0.173.0", "worker.1:L1:77:Sat5")),
+                (
+                    "a prerelease of the floor",
+                    rows("0.174.0-rc.1", "worker.1:L1:77:Sat5"),
+                ),
+                ("no release", rows("unknown timeout", "worker.1:L1:77:Sat5")),
+                ("another launch", rows("0.174.0", "worker.1:L0:77:Sat5")),
+                ("no start row", format!("{META}version.worker.1=0.174.0\n")),
+                (
+                    "a duplicated launch id",
+                    format!(
+                        "{}launch_id.worker.1=L1\n",
+                        rows("0.174.0", "worker.1:L1:77:Sat5")
+                    ),
+                ),
+                (
+                    "a claude seat",
+                    rows("2.1.330", "worker.1:L1:77:Sat5")
+                        .replace("agent_bin.worker.1=codex", "agent_bin.worker.1=claude"),
+                ),
+                (
+                    "no session id",
+                    rows("0.174.0", "worker.1:L1:77:Sat5")
+                        .replace("session_id=11111111-2222-4333-8444-555555555555\n", ""),
+                ),
+                ("no record", META.to_owned()),
+            ] {
+                assert_eq!(recorded_proof(text.as_bytes(), "worker.1"), None, "{why}");
+            }
+        }
+
+        #[test]
+        fn the_capture_is_proven_only_between_two_agreeing_looks_at_the_recorded_start() {
+            type Edit = fn(&mut Witness);
+            let server = ServerId::Ambient;
+            let seat = SampleSeat {
+                server: &server,
+                pane: "%3",
+                dir: Path::new("/nonexistent"),
+                session: "s",
+                slot: "worker.1",
+                tool: crate::tool::ToolKind::Codex,
+            };
+            let recorded = recorded_proof(
+                rows("0.174.0", "worker.1:L1:77:Sat5").as_bytes(),
+                "worker.1",
+            )
+            .expect("a usable record");
+            let look = Witness {
+                pane_pid: 70,
+                pid: 77,
+                identity: "Sat5".to_owned(),
+                viewer: ObservedViewer {
+                    slot: Some("worker.1".to_owned()),
+                    session: Some("s".to_owned()),
+                    session_uuid: OptionReading::Set(
+                        "11111111-2222-4333-8444-555555555555".to_owned(),
+                    ),
+                    ..ObservedViewer::default()
+                },
+            };
+            let same = Some(&recorded);
+            assert!(proven(&recorded, &seat, (Some(&look), Some(&look)), same));
+            let edits: [(&str, Edit); 6] = [
+                ("another pid", |w| {
+                    w.pid = 78;
+                }),
+                ("a reused pid, another start", |w| {
+                    w.identity = "Sat6".to_owned();
+                }),
+                ("a respawned pane", |w| {
+                    w.pane_pid = 71;
+                }),
+                ("another slot", |w| {
+                    w.viewer.slot = Some("worker.2".to_owned());
+                }),
+                ("another session", |w| {
+                    w.viewer.session = Some("t".to_owned());
+                }),
+                ("another incarnation", |w| {
+                    w.viewer.session_uuid = OptionReading::Set("u-2".to_owned());
+                }),
+            ];
+            for (why, edit) in edits {
+                let mut changed = look.clone();
+                edit(&mut changed);
+                assert!(
+                    !proven(&recorded, &seat, (Some(&look), Some(&changed)), same),
+                    "after: {why}"
+                );
+                assert!(
+                    !proven(&recorded, &seat, (Some(&changed), Some(&look)), same),
+                    "before: {why}"
+                );
+                if why != "a respawned pane" {
+                    assert!(
+                        !proven(&recorded, &seat, (Some(&changed), Some(&changed)), same),
+                        "both: {why}"
+                    );
+                }
+            }
+            assert!(!proven(&recorded, &seat, (None, Some(&look)), same));
+            assert!(!proven(&recorded, &seat, (Some(&look), None), same));
+            assert!(!proven(&recorded, &seat, (Some(&look), Some(&look)), None));
+            let rewritten = Recorded {
+                release: "0.175.0".to_owned(),
+                ..recorded.clone()
+            };
+            assert!(
+                !proven(
+                    &recorded,
+                    &seat,
+                    (Some(&look), Some(&look)),
+                    Some(&rewritten)
+                ),
+                "a record rewritten under the capture"
+            );
+        }
     }
 }

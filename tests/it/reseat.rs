@@ -1596,3 +1596,443 @@ fn reseatfrozen_a_busy_frame_the_witness_cannot_serve_refuses_on_the_first_read(
         }
     }
 }
+
+#[allow(
+    clippy::expect_used,
+    reason = "fixture failures name the artifact and abort the test"
+)]
+mod codexver_spec {
+    use super::Rig;
+
+    // Frozen codexver acceptance. The vendor substitute supplies its version
+    // answer and reproduces captured TUI bytes. Tmux, _run and reseat are real.
+    const CODEXVER_SESSION_ID: &str = "11111111-2222-4333-8444-555555555555";
+    const CODEXVER_LAUNCH_ID: &str = "22222222-3333-4444-8555-666666666666";
+    const CODEXVER_IDLE: &str =
+        include_str!("../fixtures/harness-state/codex-idle-blank-0.174.0-80w.txt");
+    const CODEXVER_WARNING: &str =
+        include_str!("../fixtures/harness-state/codex-idle-blank-warning-0.174.0-80w.txt");
+    const CODEXVER_STREAM_OLD: &str =
+        include_str!("../fixtures/harness-state/codex-stream-blank-0.173.0-80w.txt");
+    const CODEXVER_STREAM: &str =
+        include_str!("../fixtures/harness-state/codex-stream-blank-0.174.0-80w.txt");
+    const ESC: &str = " -c tui.keymap.chat.interrupt_turn=esc";
+    const F12: &str = " -c tui.keymap.chat.interrupt_turn=f12";
+
+    struct CodexVersionRig {
+        rig: Rig,
+        pane: String,
+        program: std::path::PathBuf,
+    }
+
+    impl CodexVersionRig {
+        fn new(tag: &str, version: &str, frame: &str, probe: bool) -> Self {
+            Self::with_launch_options(tag, version, frame, probe, ESC)
+        }
+
+        fn with_launch_options(
+            tag: &str,
+            version: &str,
+            frame: &str,
+            probe: bool,
+            launch_options: &str,
+        ) -> Self {
+            use std::fs;
+            use std::os::unix::fs::PermissionsExt as _;
+
+            let rig = Rig::new(tag);
+            rig.seat_rows("worker.1", "w1", "codex", "codex");
+            let config_path = rig.scratch.join("config");
+            let config = fs::read_to_string(&config_path).expect("rig config");
+            let interpreter = rig.scratch.join("tools/codex");
+            let program = rig.scratch.join("codex");
+            let original = format!(
+                "\"{} {}\"",
+                interpreter.display(),
+                rig.scratch.join("codex.pl").display()
+            );
+            assert!(
+                config.contains(&original),
+                "the profile to replace: {config}"
+            );
+            let config = config.replace(
+                &original,
+                &format!("\"{}{launch_options}\"", program.display()),
+            );
+            fs::write(
+                &config_path,
+                format!(
+                    "{config}\nversion_probe = {}\n",
+                    if probe { "on" } else { "off" }
+                ),
+            )
+            .expect("fixture probe setting");
+            fs::write(
+                rig.dir.join("meta"),
+                format!(
+                    "{}session_id={CODEXVER_SESSION_ID}\nlaunch_id.worker.1={CODEXVER_LAUNCH_ID}\n",
+                    rig.meta(),
+                ),
+            )
+            .expect("the real launch and session identity carried by the fixture");
+            assert!(
+                rig.tmux(&[
+                    "set-option",
+                    "-t",
+                    &rig.session,
+                    "@ae_session_uuid",
+                    CODEXVER_SESSION_ID,
+                ])
+                .0,
+                "fixture's session incarnation"
+            );
+            for (key, value) in [
+                ("AE_HOME", rig.scratch.as_path()),
+                ("CONFIG_FILE", &config_path),
+            ] {
+                assert!(
+                    rig.tmux(&[
+                        "set-environment",
+                        "-t",
+                        &rig.session,
+                        key,
+                        value.to_str().expect("scratch path"),
+                    ])
+                    .0,
+                    "fixture pane environment for {key}"
+                );
+            }
+            for key in ["AE_SENDER_OVERRIDE", "CLAUDE_CONFIG_DIR", "CODEX_HOME"] {
+                assert!(
+                    rig.tmux(&["set-environment", "-r", "-t", &rig.session, key])
+                        .0,
+                    "remove inherited pane environment for {key}"
+                );
+            }
+            fs::write(
+                &program,
+                format!("#!{}\n{}", interpreter.display(), CODEXVER_PROGRAM),
+            )
+            .expect("vendor substitute");
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("executable");
+            let pane = rig.new_pane("worker.1", "w1");
+            let fixture = Self { rig, pane, program };
+            fixture.set_screen(version, frame);
+            fixture.rig.start(&fixture.pane, "worker.1", "codex");
+            fixture.clear_history();
+            let recorded = fixture.rig.meta_row("version.worker.1");
+            assert_eq!(
+                recorded,
+                if probe { version } else { "" },
+                "real _run version result"
+            );
+            fixture
+        }
+
+        fn set_screen(&self, version: &str, frame: &str) {
+            std::fs::write(self.rig.scratch.join("codex-version"), version)
+                .expect("vendor version");
+            std::fs::write(self.rig.scratch.join("codex-screen"), frame).expect("vendor screen");
+        }
+
+        fn clear_history(&self) {
+            assert!(self.rig.tmux(&["clear-history", "-t", &self.pane]).0);
+        }
+
+        fn move_to_opencode(&self, allow_unknown: bool) -> (Option<i32>, String, String) {
+            let mut args = vec![
+                "reseat",
+                &self.rig.session,
+                "w1",
+                "--using",
+                "fake-opencode",
+            ];
+            if allow_unknown {
+                args.push("--stop-unknown");
+            }
+            self.rig.run_top(&self.rig.main_pane, &args)
+        }
+
+        fn assert_refused(&self, reason: &str, allow_unknown: bool) {
+            let prior = self
+                .rig
+                .tool_pid(&self.pane, "codex")
+                .expect("live vendor substitute");
+            let (code, out, err) = self.move_to_opencode(allow_unknown);
+            assert_eq!(code, Some(1), "expected hold ({reason}): {out}{err}");
+            assert!(err.contains(reason) && err.contains(&self.pane), "{err}");
+            assert_eq!(
+                self.rig.tool_pid(&self.pane, "codex"),
+                Some(prior),
+                "same running process"
+            );
+            assert_eq!(self.rig.meta_row("profile.worker.1"), "fake-codex");
+            assert!(
+                !self.rig.events().contains("stopped codex"),
+                "no stop receipt"
+            );
+        }
+
+        fn assert_moved(&self) {
+            let (code, out, err) = self.move_to_opencode(false);
+            assert_eq!(
+                code,
+                Some(0),
+                "current release must admit the idle seat: {out}{err}"
+            );
+            assert!(
+                self.rig.tool_pid(&self.pane, "opencode").is_some(),
+                "successor in the same pane"
+            );
+            assert_eq!(self.rig.meta_row("profile.worker.1"), "fake-opencode");
+            assert!(
+                self.rig.events().contains("stopped codex in place"),
+                "stop receipt"
+            );
+        }
+    }
+
+    // The script and its copied interpreter both have the vendor's process name
+    // on Linux and macOS. Match --version before opening or drawing the TUI.
+    const CODEXVER_PROGRAM: &str = r#"
+use strict;
+use warnings;
+use File::Basename qw(dirname);
+my $dir = dirname($0);
+if (@ARGV == 1 && $ARGV[0] eq '--version') {
+    open(my $version, '<', "$dir/codex-version") or die $!;
+    print "codex-cli ", <$version>, "\n";
+    exit 0;
+}
+open(my $screen, '<', "$dir/codex-screen") or die $!;
+$| = 1;
+print "\e[H\e[2J", <$screen>;
+open(my $ready, '>', "$dir/drawn.$$") or die $!;
+print $ready 'Ask Codex to do anything';
+close($ready) or die $!;
+while (-d $dir && !-e "$dir/__EXIT__") { select(undef, undef, undef, 0.05); }
+"#;
+
+    #[test]
+    fn codexver_current_release_at_floor_admits_reseat() {
+        CodexVersionRig::new("cvfloor", "0.174.0", CODEXVER_IDLE, true).assert_moved();
+    }
+
+    #[test]
+    fn codexver_newer_release_admits_the_warning_footer() {
+        CodexVersionRig::with_launch_options("cvwarn", "0.175.0", CODEXVER_WARNING, true, F12)
+            .assert_moved();
+    }
+
+    #[test]
+    fn codexver_build_metadata_does_not_move_the_version_floor() {
+        CodexVersionRig::new("cvbuild", "0.174.0+build.1", CODEXVER_IDLE, true).assert_moved();
+    }
+
+    #[test]
+    fn codexver_release_without_opt_in_keeps_blank_idle_unproved() {
+        for (tag, version, frame) in [
+            ("cvnoesc", "0.174.0", CODEXVER_IDLE),
+            ("cvnowarn", "0.175.0", CODEXVER_WARNING),
+            ("cvnobuild", "0.174.0+build.1", CODEXVER_IDLE),
+        ] {
+            CodexVersionRig::with_launch_options(tag, version, frame, true, "")
+                .assert_refused("cannot read", false);
+        }
+    }
+
+    #[test]
+    fn codexver_only_an_unambiguous_measured_interrupt_binding_opts_in() {
+        for (tag, launch_options) in [
+            ("cvoempty", " -c tui.keymap.chat.interrupt_turn=[]"),
+            ("cvoother", " -c tui.keymap.chat.interrupt_turn=f11"),
+            (
+                "cvoshadow",
+                " -c tui.keymap.chat.interrupt_turn=esc --config=tui.keymap.chat.interrupt_turn=[]",
+            ),
+            ("cvoprompt", " -- '-c tui.keymap.chat.interrupt_turn=esc'"),
+        ] {
+            CodexVersionRig::with_launch_options(
+                tag,
+                "0.174.0",
+                CODEXVER_IDLE,
+                true,
+                launch_options,
+            )
+            .assert_refused("cannot read", false);
+        }
+    }
+
+    #[test]
+    fn codexver_older_release_and_probe_off_keep_blank_idle_unproved() {
+        for (tag, version, probe) in [
+            ("cvold", "0.173.0", true),
+            ("cvnum", "0.99.9", true),
+            ("cvpre", "0.174.0-rc.1", true),
+            ("cvoff", "0.174.0", false),
+        ] {
+            CodexVersionRig::new(tag, version, CODEXVER_IDLE, probe)
+                .assert_refused("cannot read", false);
+        }
+    }
+
+    #[test]
+    fn codexver_a_legacy_version_row_without_its_writer_keeps_the_hold() {
+        let fixture = CodexVersionRig::new("cvlegacy", "0.174.0", CODEXVER_IDLE, false);
+        let meta = format!("{}version.worker.1=0.174.0\n", fixture.rig.meta());
+        std::fs::write(fixture.rig.dir.join("meta"), meta).expect("old diagnostic row");
+        fixture.assert_refused("cannot read", false);
+    }
+
+    #[test]
+    fn codexver_duplicate_release_cannot_authorize_a_stop() {
+        let fixture = CodexVersionRig::new("cvdup", "0.174.0", CODEXVER_IDLE, true);
+        let meta = format!("{}version.worker.1=0.174.0\n", fixture.rig.meta());
+        std::fs::write(fixture.rig.dir.join("meta"), meta).expect("duplicate release row");
+        fixture.assert_refused("cannot read", false);
+    }
+
+    #[test]
+    fn codexver_same_pane_and_launch_do_not_prove_a_replacement_process() {
+        use std::time::{Duration, Instant};
+
+        let fixture = CodexVersionRig::new("cvstale", "0.174.0", CODEXVER_IDLE, true);
+        let orig = fixture
+            .rig
+            .tool_pid(&fixture.pane, "codex")
+            .expect("original start");
+        let meta = fixture.rig.meta();
+        fixture.rig.kill_tools(&fixture.pane);
+        fixture.set_screen("0.173.0", CODEXVER_STREAM_OLD);
+        // The operator launches Codex directly from the same pane. That process
+        // has the same harness name and a different start. It records no version.
+        let line = format!("'{}'", fixture.program.display());
+        assert!(
+            fixture
+                .rig
+                .tmux(&["send-keys", "-t", &fixture.pane, &line, "Enter"])
+                .0
+        );
+        let deadline = Instant::now() + crate::support::PANE_WAIT;
+        loop {
+            if let Some(pid) = fixture.rig.tool_pid(&fixture.pane, "codex")
+                && pid != orig
+                && fixture.rig.scratch.join(format!("drawn.{pid}")).is_file()
+                && fixture
+                    .rig
+                    .capture(&fixture.pane)
+                    .contains("← for agents · ? for shortcuts")
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "replacement frame was not drawn");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        fixture.clear_history();
+        assert_eq!(
+            fixture
+                .rig
+                .capture(&fixture.pane)
+                .matches("Ask Codex to do anything")
+                .count(),
+            1,
+            "the old composer is outside the capture"
+        );
+        assert_eq!(
+            fixture.rig.meta(),
+            meta,
+            "the current pane still has the old record"
+        );
+        fixture.assert_refused("cannot read", false);
+    }
+
+    #[test]
+    fn codexver_current_release_preserves_the_streaming_busy_refusal() {
+        let fixture = CodexVersionRig::new("cvbusy", "0.174.0", CODEXVER_STREAM, true);
+        for allow_unknown in [false, true] {
+            fixture.assert_refused("is BUSY", allow_unknown);
+        }
+    }
+
+    #[test]
+    fn codexver_current_release_does_not_admit_a_working_blank_frame() {
+        let working = include_str!("../fixtures/harness-state/codex-working-blank-0.174.0-80w.txt");
+        let startup =
+            include_str!("../fixtures/harness-state/codex-steer-pending-blank-0.174.0-80w.txt");
+        for (tag, frame) in [("cvwork", working), ("cvstart", startup)] {
+            CodexVersionRig::new(tag, "0.174.0", frame, true).assert_refused("cannot read", false);
+        }
+    }
+
+    #[test]
+    fn codexver_watchdog_publishes_idle_only_for_the_current_opted_in_release() {
+        use ae::harness_state::{HarnessState, observed_from_option};
+        use std::time::{Duration, Instant};
+
+        for (tag, version, launch_options, expected) in [
+            ("cvwdold", "0.173.0", ESC, HarnessState::Unknown),
+            ("cvwdno", "0.174.0", "", HarnessState::Unknown),
+            ("cvwdnow", "0.174.0", ESC, HarnessState::Idle),
+        ] {
+            let fixture = CodexVersionRig::with_launch_options(
+                tag,
+                version,
+                CODEXVER_IDLE,
+                true,
+                launch_options,
+            );
+            let rig = &fixture.rig;
+            let log = std::fs::File::create(rig.scratch.join("watchdog.log")).expect("daemon log");
+            let mut daemon = crate::cli::ae();
+            daemon
+                .arg("_watchdog-run")
+                .arg(&rig.dir)
+                .args([
+                    "--interval",
+                    "1",
+                    "--stale-secs",
+                    "999999",
+                    "--tg-supervise-secs",
+                    "0",
+                ])
+                .env("HOME", &rig.scratch)
+                .env("AE_HOME", &rig.scratch)
+                .env("CONFIG_FILE", rig.scratch.join("config"))
+                .env_remove("TMUX")
+                .env_remove("TMUX_PANE")
+                .env_remove("AE_SENDER_OVERRIDE")
+                .env_remove("CLAUDE_CONFIG_DIR")
+                .env_remove("CODEX_HOME")
+                .stdout(std::process::Stdio::null())
+                .stderr(log);
+            // OwnedChild kills and reaps this daemon on success and unwind.
+            let mut child: crate::cli::OwnedChild = daemon.spawn().expect("real watchdog");
+            let deadline = Instant::now() + crate::support::PANE_WAIT;
+            let observed = loop {
+                let raw = rig.pane_fact(&fixture.pane, "#{@ae_observed}");
+                if !raw.is_empty()
+                    && (expected == HarnessState::Unknown
+                        || observed_from_option(&raw) == expected
+                        || Instant::now() >= deadline)
+                {
+                    break raw;
+                }
+                assert!(
+                    child.try_wait().expect("daemon status").is_none(),
+                    "watchdog exited early"
+                );
+                assert!(
+                    Instant::now() < deadline,
+                    "{tag}: watchdog published no state: {}",
+                    std::fs::read_to_string(rig.scratch.join("watchdog.log")).unwrap_or_default(),
+                );
+                std::thread::sleep(Duration::from_millis(100));
+            };
+            assert_eq!(
+                observed_from_option(&observed),
+                expected,
+                "{tag}: actual watchdog verdict {observed:?}"
+            );
+        }
+    }
+}

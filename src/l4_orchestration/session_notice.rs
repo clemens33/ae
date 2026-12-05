@@ -387,13 +387,29 @@ fn record(
 }
 
 /// Whether the seat's own frame proves an idle box. Only a tool whose frame
-/// the classifier reads is asked; the quiet gate judged the rest.
-fn idle(server: &crate::inventory::ServerId, pane: &str, dir: &Path, slot: &str) -> bool {
-    use crate::harness_state::{HarnessState, classify, observable};
+/// the classifier reads is asked; the quiet gate judged the rest. The frame is
+/// one release-gated sample of the pane (`autotrust::seat_sample`).
+fn idle(
+    server: &crate::inventory::ServerId,
+    pane: &str,
+    (dir, session): (&Path, &str),
+    slot: &str,
+) -> bool {
+    use crate::harness_state::{HarnessState, classify_seat, observable};
     let tool = crate::tool::ToolKind::from_binary_name(&crate::deliver::recorded_binary(dir, slot));
+    let seat = crate::autotrust::SampleSeat {
+        server,
+        pane,
+        dir,
+        session,
+        slot,
+        tool,
+    };
     !observable(tool)
-        || crate::transport::capture_pane(server, pane)
-            .is_some_and(|capture| classify(&capture, tool) == HarnessState::Idle)
+        || crate::autotrust::seat_sample(&seat, || crate::transport::capture_pane(server, pane))
+            .is_some_and(|(capture, release)| {
+                classify_seat(&capture, tool, &release) == HarnessState::Idle
+            })
 }
 
 /// The leg: tell `target` what is due, if anything. `interval` is the
@@ -475,7 +491,7 @@ pub fn run(
     let mut attempted = None;
     let mut fault = None;
     let compose = || {
-        if !idle(&server, &resolved.pane, dir, &resolved.slot) {
+        if !idle(&server, &resolved.pane, (dir, own_session), &resolved.slot) {
             return None;
         }
         let goal = || crate::store::open(dir).goal();

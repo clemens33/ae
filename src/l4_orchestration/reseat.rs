@@ -1242,12 +1242,26 @@ fn frame(
     target: &Target,
     tool: ToolKind,
     agent_bin: &str,
+    (dir, session): (&Path, &str),
 ) -> (HarnessState, bool, Option<String>, bool) {
-    transport::capture_pane_checked(&target.server, &target.pane).map_or(
+    // ONE sample: the capture and the release proof for those bytes, each of
+    // the two readings on its own (`autotrust::seat_sample`).
+    let seat = crate::autotrust::SampleSeat {
+        server: &target.server,
+        pane: &target.pane,
+        dir,
+        session,
+        slot: &target.slot,
+        tool,
+    };
+    crate::autotrust::seat_sample(&seat, || {
+        transport::capture_pane_checked(&target.server, &target.pane)
+    })
+    .map_or(
         (HarnessState::Unknown, false, None, false),
-        |(capture, strict)| {
+        |((capture, strict), release)| {
             (
-                crate::harness_state::classify(&capture, tool),
+                crate::harness_state::classify_seat(&capture, tool, &release),
                 limit_proven(&capture, agent_bin, tool),
                 Some(capture),
                 strict,
@@ -1547,7 +1561,8 @@ fn stop_running_tool(
             target.agent
         )
     };
-    let (first, first_limited, first_capture, first_strict) = frame(target, tool, &agent_bin);
+    let (first, first_limited, first_capture, first_strict) =
+        frame(target, tool, &agent_bin, (dir, &parsed.session));
     // THE FROZEN WITNESS is asked of nothing but a strict capture that reads
     // Busy on codex's counted status row: every other Busy refuses on the
     // first reading, with or without the flag, as it always has.
@@ -1578,7 +1593,8 @@ fn stop_running_tool(
         return Ok(Stop::Refused(CauseClass::Busy));
     }
     std::thread::sleep(FRAME_GAP);
-    let (second, second_limited, second_capture, second_strict) = frame(target, tool, &agent_bin);
+    let (second, second_limited, second_capture, second_strict) =
+        frame(target, tool, &agent_bin, (dir, &parsed.session));
     if first.is_busy() || second.is_busy() {
         // `--stop-unknown` alone reaches here with a Busy reading: it stops
         // only on the watchdog's frozen witness, and only when the tool start

@@ -2917,8 +2917,31 @@ impl Cycle<'_> {
             let tool =
                 crate::tool::ToolKind::from_binary_name(agent_bin.as_deref().unwrap_or_default());
 
-            let (capture, capture_ok, capture_strict) = capture_pane(self.server, &pane.pane_id);
-            let capture_at = capture_ok.then(wall);
+            // ONE sample a cycle: the capture every reading below takes, and
+            // the release proof for those bytes (`autotrust::seat_sample`); a
+            // seat with no usable proof is captured with no process read.
+            let sampled = crate::autotrust::SampleSeat {
+                server: self.server,
+                pane: &pane.pane_id,
+                dir: self.meta_dir,
+                session: self.session,
+                slot: &slot,
+                tool,
+            };
+            // The capture time is read right after the capture itself, before the
+            // sampler's second look, so the frozen-row decay keeps its clock.
+            let (((capture, capture_ok, capture_strict), capture_at), release) =
+                crate::autotrust::seat_sample(&sampled, || {
+                    let taken = capture_pane(self.server, &pane.pane_id);
+                    let at = taken.1.then(wall);
+                    Some((taken, at))
+                })
+                .unwrap_or_else(|| {
+                    (
+                        ((String::new(), false, false), None),
+                        crate::harness_state::Release::Unproven,
+                    )
+                });
             let hash = quiet_hash(&capture);
             // Model drift rides the SAME capture, under the seat's launch
             // guard, and shares this cycle's one reading of the profile pin
@@ -3079,7 +3102,8 @@ impl Cycle<'_> {
             // A run of another seat, or of a seat whose death is latched or
             // open, is never spent: accounting resets or clears that state
             // only after this frame was used.
-            let mut harness = self.harness_observation(&capture, tool, &events, &slot, agent);
+            let mut harness =
+                self.harness_observation((&capture, &release), tool, &events, &slot, agent);
             let dead = dead_before(carried, &activity);
             let frozen_prior = continued_run(carried, identity, dead);
             // Timed by the capture itself, not by the cycle's start.

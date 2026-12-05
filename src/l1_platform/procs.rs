@@ -65,6 +65,26 @@ impl PsArgv {
     }
 }
 
+/// The most bytes a start identity keeps; a longer reading is no identity.
+pub const START_IDENTITY_MAX: usize = 64;
+
+/// The start identity [`PsArgv::lstart_of`] printed, as the version proof
+/// records and compares it: its ASCII letters and digits, one to
+/// [`START_IDENTITY_MAX`] of them, or `None` for a reading that keeps none or
+/// too many. `ps` runs under `LC_ALL=C`, so the words do not move with the
+/// locale; they are local time, so a reader under another `TZ` reads another
+/// identity and proves nothing (fail closed).
+#[must_use]
+pub fn start_identity(printed: &str) -> Option<String> {
+    let identity: String = printed
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    (1..=START_IDENTITY_MAX)
+        .contains(&identity.len())
+        .then_some(identity)
+}
+
 /// One row of the process table: a pid, its parent, and its command name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proc {

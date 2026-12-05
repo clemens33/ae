@@ -484,7 +484,7 @@ impl Cycle<'_> {
 
     pub(super) fn harness_observation(
         &self,
-        capture: &str,
+        (capture, release): (&str, &crate::harness_state::Release),
         tool: crate::tool::ToolKind,
         events: &[Event],
         slot: &str,
@@ -493,7 +493,7 @@ impl Cycle<'_> {
         let declaration = crate::session::latest_declaration_in(events, self.session, slot, agent)
             .map(|event| quiet_hash(&declaration_key(event)));
         HarnessObservation {
-            frame: crate::harness_state::classify(capture, tool),
+            frame: crate::harness_state::classify_seat(capture, tool, release),
             human_draft: crate::harness_state::has_human_draft(capture, tool),
             durable_stale: crate::session::alert_reason_in(events, self.session, slot, agent)
                 == Some(crate::attention::Reason::Stale),

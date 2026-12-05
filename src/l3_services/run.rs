@@ -1869,7 +1869,12 @@ fn record_version(
         }
     }
     let launch_id = &plan.context_stamp.launch_id;
-    if let Err(why) = crate::meta::set_version(dir, slot, launch_id, seen.as_ref()) {
+    let start = seen
+        .as_ref()
+        .and_then(|seen| proof_start(slot, launch_id, plan, seen));
+    if let Err(why) =
+        crate::meta::set_version(dir, slot, launch_id, seen.as_ref(), start.as_deref())
+    {
         writeln!(
             err,
             "ae: seat {slot}: could not record version.{slot} ({}) — launching anyway",
@@ -1878,6 +1883,49 @@ fn record_version(
         err.flush()?;
     }
     Ok(())
+}
+
+/// Whether the version question ran in the exec's own environment: no
+/// `env -i`, no `env -u`, and no `AE_VERSION`, which the question never gets
+/// (`transport::command_for` removes it) while the exec keeps an inherited
+/// (`inherited`, present even when empty or not UTF-8) or a profile-set value.
+fn exact_question(plan: &Plan, inherited: bool) -> bool {
+    !plan.clear
+        && plan.unset.is_empty()
+        && !inherited
+        && !plan.set.iter().any(|(name, _)| name == "AE_VERSION")
+}
+
+/// The start a measured release is proof for, as `version_start.<slot>`
+/// records it: `<slot>:<launch_id>:<pid>:<identity>`, where `_run`'s own pid
+/// and `ps` start identity ARE the tool's, because it execs in place and an
+/// exec keeps both. `None`, so the release proves nothing, for a harness whose
+/// frames no release gates (`harness_state::reads_release`: codex alone, so no
+/// other seat pays a `ps`), when the owner's argv does not bind codex's interrupt
+/// key itself (`harness_state::codex_interrupt_bound`), when nothing was
+/// released, the launch id is empty,
+/// the question did not run in the exec's environment ([`exact_question`]), or
+/// `ps` could not say.
+fn proof_start(
+    slot: &str,
+    launch_id: &str,
+    plan: &Plan,
+    seen: &crate::toolversion::Seen,
+) -> Option<String> {
+    if !crate::harness_state::reads_release(plan.tool)
+        || !crate::harness_state::codex_interrupt_bound(&plan.argv)
+        || !exact_question(plan, env_lookup("AE_VERSION").is_some())
+        || launch_id.is_empty()
+        || !matches!(seen, crate::toolversion::Seen::Release(_))
+    {
+        return None;
+    }
+    let pid = std::process::id();
+    let identity = match crate::transport::run_ps_observed(&crate::procs::PsArgv::lstart_of(pid)) {
+        Some((true, printed)) => crate::procs::start_identity(&printed)?,
+        _ => return None,
+    };
+    Some(format!("{slot}:{launch_id}:{pid}:{identity}"))
 }
 
 struct ConfigHomeIdentity {
@@ -3834,6 +3882,89 @@ mod tests {
             "unreadable state fails closed"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_release_asked_in_the_exec_environment_names_its_start() {
+        use crate::toolversion::{Seen, Why};
+        let plan = |clear: bool, unset: &[&str]| Plan {
+            mode: Mode::Resume,
+            tool: ToolKind::Codex,
+            clear,
+            unset: unset.iter().map(|name| (*name).to_owned()).collect(),
+            set: vec![("CODEX_HOME".to_owned(), "/h".to_owned())],
+            argv: ["codex", "-c", "tui.keymap.chat.interrupt_turn=esc"]
+                .map(str::to_owned)
+                .to_vec(),
+            config_home_row: None,
+            config_home_base_row: None,
+            config_home_notice: None,
+            model_notice: None,
+            resume_notice: None,
+            fresh: None,
+            effort: None,
+            effort_notice: None,
+            variant_notice: None,
+            launch: None,
+            refusal: None,
+            reference: None,
+            birth: None,
+            context_stamp: ContextStart::default(),
+        };
+        let release = Seen::Release("0.174.0".to_owned());
+        // Every refusal is decided before `ps` is asked.
+        for (plan, launch, seen) in [
+            (plan(true, &[]), "L1", &release),
+            (plan(false, &["PATH"]), "L1", &release),
+            (plan(false, &[]), "", &release),
+            (plan(false, &[]), "L1", &Seen::Unknown(Why::Timeout)),
+            (
+                Plan {
+                    tool: ToolKind::Claude,
+                    ..plan(false, &[])
+                },
+                "L1",
+                &release,
+            ),
+            (
+                Plan {
+                    set: vec![("AE_VERSION".to_owned(), "v1".to_owned())],
+                    ..plan(false, &[])
+                },
+                "L1",
+                &release,
+            ),
+            (
+                Plan {
+                    argv: vec!["codex".to_owned()],
+                    ..plan(false, &[])
+                },
+                "L1",
+                &release,
+            ),
+        ] {
+            assert_eq!(
+                proof_start("worker.1", launch, &plan, seen),
+                None,
+                "{plan:?}"
+            );
+        }
+        // An inherited `AE_VERSION` the question never gets is no exact question.
+        assert!(exact_question(&plan(false, &[]), false));
+        assert!(!exact_question(&plan(false, &[]), true));
+        if env_lookup("AE_VERSION").is_some() {
+            return;
+        }
+        // The exact environment names this process: `_run`'s pid is the tool's.
+        let start = proof_start("worker.1", "L1", &plan(false, &[]), &release)
+            .expect("ps names this process");
+        let prefix = format!("worker.1:L1:{}:", std::process::id());
+        let identity = start.strip_prefix(&prefix).unwrap_or_default();
+        assert_eq!(
+            crate::procs::start_identity(identity).as_deref(),
+            Some(identity),
+            "{start}"
+        );
     }
 
     #[test]

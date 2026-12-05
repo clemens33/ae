@@ -18,7 +18,8 @@ use super::{
     Rows, SCHEMA_KEY, SEAT_CONFIG_FILE, SEAT_PREFIX, SEAT_WORK_DIR_CONTROL,
     SEAT_WORK_DIR_DUPLICATED, SEAT_WORK_DIR_EMPTY, SEAT_WORK_DIR_NO_VALUE, SEAT_WORK_DIR_NON_UTF8,
     SEAT_WORK_DIR_PREFIX, SEAT_WORK_DIR_RELATIVE, SERVER_KEY, SERVER_KIND_KEY, STARTED_KEY,
-    SeatProvenance, SeatTarget, Selector, ServerSelector, SlotClaim, VERSION_PREFIX, VOICE_PREFIX,
+    SeatProvenance, SeatTarget, Selector, ServerSelector, SlotClaim, VERSION_PREFIX,
+    VERSION_START_PREFIX, VOICE_PREFIX,
 };
 
 impl RecordedWorkDir {
@@ -132,8 +133,11 @@ impl Meta {
                 meta.observed_raw.push_str(raw);
                 meta.observed_raw.push('\n');
             }
-            // The version row is its reader's, RAW, as the observed family is.
-            if claimed.starts_with(VERSION_PREFIX.as_bytes()) {
+            // The version row and the start that measured it are their reader's,
+            // RAW, as the observed family is.
+            if claimed.starts_with(VERSION_PREFIX.as_bytes())
+                || claimed.starts_with(VERSION_START_PREFIX.as_bytes())
+            {
                 meta.version_raw.push_str(raw);
                 meta.version_raw.push('\n');
             }
@@ -381,8 +385,9 @@ impl Meta {
                     .any(|prefix| key.starts_with(prefix))
                 {
                     // RAW: `observed_pair` and `launched` are their one reader.
-                } else if key.starts_with(VERSION_PREFIX) {
-                    // RAW: `tool_version` is its one reader and judges damage.
+                } else if key.starts_with(VERSION_PREFIX) || key.starts_with(VERSION_START_PREFIX) {
+                    // RAW: `tool_version` and `version_proof` are their readers
+                    // and judge damage.
                 } else if let Some(slot) = key.strip_prefix(ROSTER_PREFIX) {
                     self.note_legacy(slot, line);
                 } else if let Some(slot) = key.strip_prefix(SEAT_PREFIX) {
@@ -840,6 +845,13 @@ impl Meta {
     #[must_use]
     pub fn tool_version(&self, slot: &str) -> Rows<crate::toolversion::Seen> {
         tool_version(self.version_raw.as_bytes(), slot)
+    }
+
+    /// The seat's release with the start that measured it, judged by
+    /// [`version_proof`].
+    #[must_use]
+    pub fn version_proof(&self, slot: &str) -> Rows<super::VersionProof> {
+        version_proof(self.version_raw.as_bytes(), slot)
     }
 
     /// The seat's launch baseline, judged by [`launched`].
@@ -1761,6 +1773,57 @@ pub fn tool_version(text: &[u8], slot: &str) -> Rows<crate::toolversion::Seen> {
                 .map_or(Rows::Damaged("invalid"), Rows::Valid),
         },
     }
+}
+
+/// The ONE reader of a seat's release WITH the start that measured it:
+/// `version.<slot>` and `version_start.<slot>` as one identity. Absent when
+/// neither row stands; `partial` when only one does (a row from a start that
+/// recorded no proof, or a crashed write); `duplicate` or `invalid` as
+/// [`tool_version`] judges, and `invalid` for a start that is not
+/// `<slot>:<launch_id>:<pid>:<identity>` with a non-empty launch id, a pid of
+/// one to ten digits that fits a `u32` and is not 0, and an identity of
+/// letters and digits ([`crate::procs::start_identity`]).
+#[must_use]
+pub fn version_proof(text: &[u8], slot: &str) -> Rows<super::VersionProof> {
+    let keys = [
+        format!("{VERSION_PREFIX}{slot}"),
+        format!("{VERSION_START_PREFIX}{slot}"),
+    ];
+    let rows = match sole_rows(text, &keys) {
+        Ok(rows) => rows,
+        Err(why) => return Rows::Damaged(why),
+    };
+    let [Some(seen), Some(start)] = rows[..] else {
+        return if rows.iter().all(Option::is_none) {
+            Rows::Absent
+        } else {
+            Rows::Damaged("partial")
+        };
+    };
+    match (
+        crate::toolversion::Seen::parse_row(seen),
+        proven_start(start, slot),
+    ) {
+        (Some(seen), Some(start)) => Rows::Valid(super::VersionProof { seen, start }),
+        _ => Rows::Damaged("invalid"),
+    }
+}
+
+/// `<slot>:<launch_id>:<pid>:<identity>` for `slot`, or `None`.
+fn proven_start(value: &str, slot: &str) -> Option<super::ProvenStart> {
+    let rest = value.strip_prefix(slot)?.strip_prefix(':')?;
+    let (rest, identity) = rest.rsplit_once(':')?;
+    let (launch_id, pid) = rest.rsplit_once(':')?;
+    let pid = (!pid.is_empty() && pid.len() <= 10 && pid.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| pid.parse::<u32>().ok())
+        .flatten()
+        .filter(|pid| *pid != 0)?;
+    let identity = crate::procs::start_identity(identity).filter(|id| id == identity)?;
+    (!launch_id.is_empty()).then(|| super::ProvenStart {
+        launch_id: launch_id.to_owned(),
+        pid,
+        identity,
+    })
 }
 
 /// The ONE reader of a seat's three launch-baseline rows.

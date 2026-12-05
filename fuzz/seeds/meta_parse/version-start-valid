@@ -1,0 +1,5 @@
+seat.worker.0=co
+profile.worker.0=p
+launch_id.worker.0=L1
+version.worker.0=0.174.0
+version_start.worker.0=worker.0:L1:4242:SatDec5064616202
