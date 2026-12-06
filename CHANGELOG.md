@@ -2,8 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.40] - 2026-12-06
+Release proof: hp whole receipt of 5a91cd469f4f7999ae8f781e775bb352689c8b36
+- Name the ae web side panel's first row ae orchestrator and put a small chat icon in front
+- Group a topic that only waits for a reply apart from Needs you, and never read digits after # as a topic tag
+- Fix the two pins the new label and the digit rule moved
+- Pin the two side groups on their own lines
+- Repair the side group entries in app.mjs and the browser spec's row, name and group pins
+- Look for the waiting topic's selected row in the reply group in the browser spec
+- Pin the five side groups and the ae orchestrator row text in the browser specs
+
 ## [v2026.12.39] - 2026-12-06
-Release proof: hp whole receipt of 8cfcba9ea78d805877e247e127c00b82a82c9677
 - Show every turn that arrives after a topic was picked under that topic
 
 ## [v2026.12.38] - 2026-12-06
