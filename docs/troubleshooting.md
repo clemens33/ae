@@ -171,7 +171,8 @@ ae end -f <name>                                    # nuclear option
   blank rows when the spaced block does not fit the pane's height, for example 39×23 with hooks. ae answers
   that compact form too, only whole: the folder between heading and question, every paragraph on its own
   rows, at most 25 rows from the rule to the hint (a compact settings block may add its wrapped folder's
-  further rows). A folder too long for one row of the pane is answered only when ae can prove claude
+  further rows, and the home folder's hooks block two rows at 34 to 36 columns and one at 37 and 38, where
+  claude 2.1.337 wraps it taller). A folder too long for one row of the pane is answered only when ae can prove claude
   stands in the seat's folder (claude in the pane's foreground, and tmux, on Linux also `/proc`, naming
   that folder); otherwise it is named as `the folder row is not one row under "Accessing workspace:"` (a
   settings block: `the folder rows are not one wrapped path`), as is every wrapped folder with a space or

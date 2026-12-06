@@ -3,7 +3,7 @@
 //! sighting when its source row names `.claude/settings.json` alone (owner
 //! ruling 2026-11-23), and named with the reason otherwise.
 
-use crate::tool::{StartupEvidence, ToolAdapter, TrustSpec, TrustWarnings};
+use crate::tool::{SettingsShape, StartupEvidence, ToolAdapter, TrustSpec, TrustWarnings};
 
 use super::{
     HumanPrompt, NOTICE_CELLS, TrustSighting, TrustVariant, bottom_window, has_composer,
@@ -332,8 +332,12 @@ fn trust_warnings(
     };
     let wrapped = (folder_run.len() > 1).then(|| differs(trust.measured, SPLIT_FOLDER));
     let layout = || {
-        // A wrapped folder makes the block taller by its further rows.
-        if window.len() - start > prompt.window + folder_run.len() - 1 {
+        // A wrapped folder makes the block taller by its further rows, and a
+        // narrow frame wraps more, in the measured combination only.
+        let narrow = shape(warned, home, warnings, &settings)
+            .and_then(|known| known.narrow.iter().find(|(at, _)| *at == width))
+            .map_or(0, |(_, more)| *more);
+        if window.len() - start > prompt.window + narrow + folder_run.len() - 1 {
             return Some("the compact block is taller than the measured ones".to_owned());
         }
         if !body
@@ -582,6 +586,21 @@ struct Warned {
     hooks: bool,
 }
 
+/// The measured combination a block is, if it is one.
+fn shape(
+    warned: Warned,
+    home: bool,
+    warnings: TrustWarnings,
+    settings: &str,
+) -> Option<&'static SettingsShape> {
+    warnings.answers.iter().find(|known| {
+        known.home == home
+            && known.permissions == warned.permissions
+            && known.hooks == warned.hooks
+            && known.loads == settings
+    })
+}
+
 /// Why `auto_trust` does not answer a measured settings block, if it does
 /// not: a permission list outside the measured grammar, a source row that
 /// loads more than `.claude/settings.json`, or rows never captured together.
@@ -593,12 +612,7 @@ fn refusal(warned: Warned, home: bool, warnings: TrustWarnings, settings: &str) 
         ))
     } else if !warned.plain {
         Some("the permission list is not the measured list".to_owned())
-    } else if !warnings.answers.iter().any(|known| {
-        known.home == home
-            && known.permissions == warned.permissions
-            && known.hooks == warned.hooks
-            && known.loads == settings
-    }) {
+    } else if shape(warned, home, warnings, settings).is_none() {
         Some("these warning and source rows were never measured together".to_owned())
     } else {
         None

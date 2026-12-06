@@ -1002,6 +1002,11 @@ pub(crate) struct SettingsShape {
     pub(crate) hooks: bool,
     /// The source row, exactly.
     pub(crate) loads: &'static str,
+    /// The rows this combination's compact block draws beyond
+    /// [`PromptSpec::window`] in a narrow frame, because its paragraphs wrap
+    /// more, as `(frame width, extra rows)`; empty unless measured. A width not
+    /// listed draws no extra row.
+    pub(crate) narrow: &'static [(usize, usize)],
 }
 
 /// Claude's settings warnings, measured on 2.1.330.
@@ -1163,24 +1168,31 @@ const CLAUDE_SETTINGS_TRUST: StartupDialog = StartupDialog {
                 permissions: false,
                 hooks: false,
                 loads: "Trusting this folder loads .claude/settings.json.",
+                narrow: &[],
             },
             SettingsShape {
                 home: false,
                 permissions: true,
                 hooks: false,
                 loads: "Trusting this folder loads .claude/settings.json.",
+                narrow: &[],
             },
             SettingsShape {
                 home: false,
                 permissions: true,
                 hooks: true,
                 loads: "Trusting this folder loads .claude/settings.json (runs commands).",
+                narrow: &[],
             },
             SettingsShape {
                 home: true,
                 permissions: false,
                 hooks: true,
                 loads: "Trusting this folder loads .claude/settings.json (runs commands).",
+                // The compact block with its folder row, rule to hint: 27 rows at 34 to
+                // 36 columns, 26 at 37 and 38, 25 at 39
+                // (`claude-home-trust-hooks-2.1.337-*.txt`). Below 34 the hint wraps.
+                narrow: &[(34, 2), (35, 2), (36, 2), (37, 1), (38, 1)],
             },
         ],
     }),
@@ -1330,7 +1342,8 @@ const CLAUDE: ToolAdapter = ToolAdapter {
     // 2.1.332 draws the block COMPACT when the spaced one does not fit the
     // pane's height (`tests/fixtures/trustcompact/CAPTURES.md`): rule to hint
     // is at most the same 25 rows at 39 columns, home hooks and one permission
-    // alike. A compact settings block is answered only inside that window too.
+    // alike. A compact settings block is answered only inside that window too,
+    // widened only where a combination lists `SettingsShape::narrow`.
     prompt: Some(PromptSpec {
         question: Question::StartsWith("Quick safety check:"),
         title: Some("Accessing workspace:"),
@@ -2390,6 +2403,22 @@ impl ToolKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A narrow height is measured for the home folder's hooks block alone; any
+    /// other combination keeps the one measured height.
+    #[test]
+    fn only_the_home_hooks_combination_lists_a_narrow_height() {
+        let StartupEvidence::TrustWarnings(warnings) = CLAUDE_SETTINGS_TRUST.evidence else {
+            panic!("claude's settings dialog is a trust-warnings dialog");
+        };
+        let listed: Vec<_> = warnings
+            .answers
+            .iter()
+            .filter(|shape| !shape.narrow.is_empty())
+            .map(|shape| (shape.home, shape.permissions, shape.hooks))
+            .collect();
+        assert_eq!(listed, [(true, false, true)]);
+    }
 
     /// The measured chip forms, each exact: what the count counts, and that
     /// nothing but the one harness's own token matches.

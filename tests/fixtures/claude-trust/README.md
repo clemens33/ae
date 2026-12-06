@@ -78,3 +78,27 @@ cut at the frame width less two (78 at 80, 106 at 108, 198 at 200, 38 at 40, 32
 at 34); `/ - . _` do not break a row; a space at the cut leaves no trace. A
 joined folder therefore proves nothing by itself: `auto_trust` answers it only
 while claude stands in it.
+
+## Claude 2.1.337 home hooks block, narrow panes
+
+Captured on macOS on 2026-12-06 in private probes: a private tmux server (`-S`),
+status off, `env -i` with a scratch HOME and a `CLAUDE_CONFIG_DIR` elsewhere, so
+the home folder's `.claude/settings.json` (one hook) is project settings and the
+block draws the hooks rows. `capture-pane -p -J -S -40 -E -`, ae's own read form,
+at the named size, 30 rows tall (compact: the spaced block does not fit). No key
+was sent and no model was called. The scratch HOME is `/private/tmp/u/ck`, the
+folder row's text.
+
+| Fixture | Rule to hint |
+|---|---|
+| `claude-home-trust-hooks-2.1.337-{34,35,36}x30.txt` | 27 rows (below 34 columns the hint wraps too) |
+| `claude-home-trust-hooks-2.1.337-{37,38}x30.txt` | 26 rows |
+| `claude-home-trust-hooks-2.1.337-39x30.txt` | 25 rows, the 2.1.332 bound |
+
+Every capture draws the folder row directly under `Accessing workspace:`. The
+reader allows the extra rows per width through `SettingsShape::narrow`, for this
+combination alone.
+
+`claude-home-trust-hooks-yes-2.1.337-{34,38}x30.txt` are the same blocks after ONE
+Down key in the private probe: only the two option rows change, `❯` moves to
+`Yes, I trust this folder`. The Enter key was never sent.

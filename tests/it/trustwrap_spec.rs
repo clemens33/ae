@@ -345,3 +345,108 @@ fn trustwrap_only_claude_joins_a_wrapped_folder() {
         "control: claude joins them"
     );
 }
+
+// claude 2.1.337, the home folder's hooks block in a narrow pane. Real frames
+// captured 2026-12-06 in private probes (`tests/fixtures/claude-trust/README.md`):
+// the block wraps to 27 rows at 34 to 36 columns and 26 at 37 and 38, taller
+// than the 25 rows the settings block was measured at (39 columns).
+
+const HOME_HOOKS_FOLDER: &str = "/private/tmp/u/ck";
+
+/// The measured block at each width, and its rows from rule to hint.
+fn home_hooks_frames() -> [(usize, usize, &'static str); 6] {
+    [
+        (34, 27, frame!("home-trust-hooks-2.1.337-34x30")),
+        (35, 27, frame!("home-trust-hooks-2.1.337-35x30")),
+        (36, 27, frame!("home-trust-hooks-2.1.337-36x30")),
+        (37, 26, frame!("home-trust-hooks-2.1.337-37x30")),
+        (38, 26, frame!("home-trust-hooks-2.1.337-38x30")),
+        (39, 25, frame!("home-trust-hooks-2.1.337-39x30")),
+    ]
+}
+
+#[test]
+fn trusthome_a_narrow_home_hooks_block_is_a_sighting_at_its_measured_height() {
+    for (width, rows, frame) in home_hooks_frames() {
+        let rule = frame
+            .lines()
+            .position(|row| row.starts_with('\u{2500}'))
+            .expect("setup: the rule");
+        let hint = frame
+            .lines()
+            .position(|row| row.contains("Enter to confirm"))
+            .expect("setup: the hint");
+        assert_eq!(
+            hint - rule + 1,
+            rows,
+            "setup: {width} columns draw {rows} rows"
+        );
+        assert_eq!(
+            frame.lines().nth(rule).map(|row| row.chars().count()),
+            Some(width),
+            "setup: the rule is the frame width"
+        );
+        let label = format!("{width} columns");
+        let prompt = named(&label, frame);
+        assert_eq!(prompt.differs, None, "{label}");
+        let trust = prompt
+            .trust
+            .unwrap_or_else(|| panic!("{label}: the measured block is a sighting"));
+        assert_eq!(trust.folder, HOME_HOOKS_FOLDER, "{label}");
+        assert_eq!(trust.variant, TrustVariant::HomeSettings, "{label}");
+        assert_eq!(trust.toward_yes, Some(Key::Down), "{label}");
+    }
+}
+
+/// The allowance is the measured height and no more: the same words wrapped
+/// onto one more row are named, at every width.
+#[test]
+fn trusthome_one_row_more_than_the_measured_height_is_named() {
+    for (width, _, frame) in home_hooks_frames() {
+        let row = frame
+            .lines()
+            .find(|row| row.starts_with(" Claude Code'll"))
+            .expect("setup: the access paragraph");
+        let (head, last) = row.rsplit_once(' ').expect("setup: a row of words");
+        let taller = frame.replacen(&format!("{row}\n"), &format!("{head}\n {last}\n"), 1);
+        assert_ne!(taller, frame, "setup: {width}");
+        refused(
+            &format!("{width} columns, one row more"),
+            &taller,
+            "the compact block is taller than the measured ones",
+        );
+    }
+}
+
+/// The read after the arrow: the same block with Yes selected is a sighting
+/// that needs no further arrow (Enter is still owed), with the folder, variant
+/// and warning text of the one before, as `autotrust::Proof::covers` requires.
+#[test]
+fn trusthome_a_narrow_block_with_yes_selected_needs_no_arrow() {
+    for (width, before, after) in [
+        (
+            34,
+            frame!("home-trust-hooks-2.1.337-34x30"),
+            frame!("home-trust-hooks-yes-2.1.337-34x30"),
+        ),
+        (
+            38,
+            frame!("home-trust-hooks-2.1.337-38x30"),
+            frame!("home-trust-hooks-yes-2.1.337-38x30"),
+        ),
+    ] {
+        let label = format!("{width} columns");
+        let (down, yes) = (named(&label, before), named(&label, after));
+        let (down, yes) = (
+            down.trust.expect("the block before the arrow"),
+            yes.trust.expect("the block after the arrow"),
+        );
+        assert_eq!(yes.toward_yes, None, "{label}: Yes is selected");
+        assert!(!down.block.is_empty(), "{label}: the warning text is read");
+        assert_eq!(
+            (&yes.folder, yes.variant, &yes.block),
+            (&down.folder, down.variant, &down.block),
+            "{label}"
+        );
+    }
+}
