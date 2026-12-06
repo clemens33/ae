@@ -2721,11 +2721,14 @@ target uuid. The seat reads a target's uuid from
 
 The seat's ae refuses rm, every other end and rename form, spawn, retire, relaunch,
 compact, every fleet form, every launch without `--no-attach`, every other stop form, `AE_SENDER_OVERRIDE` from its pane,
-every reseat of another seat and every other lifecycle command against its own session.
+every reseat of another seat of its own session, a reseat of another session's seat that is not at a
+proven vendor limit, and every other lifecycle command against its own session.
 Its one own-seat form is `ae reseat <its session> <its agent> --using <profile[@client]>`,
 which queues a move to a profile of the same tool and prints
 `reseat queued: <profile> after this turn`; the watchdog runs it once the turn ends and the
-seat is idle, with the conversation carried, and `--cancel` withdraws it (see `reseat`); the refusal of a stop of its own session
+seat is idle, with the conversation carried, and `--cancel` withdraws it (see `reseat`); its one
+form for a seat of another session is `ae reseat <session> <agent> --using <profile[@client]>`,
+admitted only at that seat's proven vendor usage limit (see `reseat`, "Who may run it"); the refusal of a stop of its own session
 prints the owner's own command `ae stop orchestrator -y`. The served `_launch` entry and the
 seat's own launch, picker and settings routes stay refused. For a refused form the seat gives
 the owner the exact command to run in the owner's own terminal, then declares `done`. To create
@@ -3034,6 +3037,18 @@ an automatic reseat, and journals `self-reseat-done`, `-refused` or `-failed`; a
 failure reaches the seat as its next turn and is never retried. A second request replaces
 the first; `ae reseat <session> <agent> --cancel`, from the seat or a shell outside ae,
 withdraws a request not yet claimed (docs/internals/reseat.md, "A requested move").
+The orchestrator seat may also move a seat of ANOTHER session with the same
+`ae reseat <session> <agent> --using <profile[@client]>`, but only at that seat's proven
+vendor usage limit: the stop requires the vendor's limit line over an empty box on two
+agreeing readings, and two idle readings are not enough. A Busy frame, a draft, an
+unreadable frame, a human prompt, a seat whose tool is not running, a destination its
+conversation cannot travel to, and `--stop-unknown` each refuse before the stop, with
+nothing stopped, and every refusal ends with the command the owner runs instead. A carry that fails after the stop never
+seeds a fresh conversation: the seat goes back on its old profile and the move refuses. Every other gate of a human's
+reseat applies unchanged. The move is recorded in the TARGET session's journal with actor
+`ae/orchestrator` and the seat's pane, and the moved seat's lead pair and spawner are told
+through that session's `send` helper (docs/internals/reseat.md, "The orchestrator's move of
+another session's seat"). Every other seat keeps the own-session rule above.
 
 **Between two accounts of ONE tool, the conversation travels.** When the profile you move
 to runs the SAME binary and differs only in its config home — `opus5x` on `~/.claude` to

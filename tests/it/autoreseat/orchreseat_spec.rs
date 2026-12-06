@@ -1235,3 +1235,6 @@ mod orchself_spec;
 
 #[path = "owner_rules_reseat_spec.rs"]
 mod owner_rules_reseat_spec;
+
+#[path = "limitmove_spec.rs"]
+mod limitmove_spec;

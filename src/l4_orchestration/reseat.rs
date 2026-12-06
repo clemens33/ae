@@ -170,6 +170,10 @@ pub(crate) enum Route {
     /// The orchestrator seat's own queued request, run by the watchdog after
     /// its turn ([`request`]).
     Requested,
+    /// The orchestrator seat's move of a seat of ANOTHER session
+    /// ([`run_as_orchestrator`]): a human's reseat in every gate, stopped
+    /// only on a proven vendor limit, and only where the conversation travels.
+    Dispatched,
 }
 
 impl Route {
@@ -270,6 +274,11 @@ enum StopPolicy {
     /// proves the stop too. The auto reseat leg's own route for a resume's
     /// urgent seat: no flag reaches it.
     QuietStart,
+    /// Only a frame proven on the vendor's usage limit over an empty box, on
+    /// both readings: two idle readings are not enough, and a seat whose tool
+    /// is not running shows no limit at all. The orchestrator seat's move of
+    /// another session's seat ([`Route::Dispatched`]): no flag reaches it.
+    Limit,
 }
 
 /// Parse `<session> <agent> --using <profile>`.
@@ -1185,6 +1194,43 @@ fn frame_gap(reading: Reading<'_>, agent_bin: &str, tool: ToolKind) -> Option<St
     })
 }
 
+/// Why two readings did not prove the vendor limit, for a stop only the
+/// limit may prove ([`StopPolicy::Limit`]): an idle box proves nothing here,
+/// so each reading is judged as if it were unknown.
+fn limit_why(first: Reading<'_>, second: Reading<'_>, agent_bin: &str, tool: ToolKind) -> String {
+    refusal_why(as_unknown(first), as_unknown(second), agent_bin, tool)
+}
+
+/// One reading with its state set aside: what is left of it once an idle box
+/// counts as no proof.
+const fn as_unknown(reading: Reading<'_>) -> Reading<'_> {
+    let (_, limited, capture) = reading;
+    (HarnessState::Unknown, limited, capture)
+}
+
+/// PURE: the refusal of a stop only the vendor limit may prove, its reason
+/// first so the head a journal keeps names it. The caller adds the owner's
+/// command ([`run_as_orchestrator`]).
+fn limit_refusal(why: &str, target: &Target) -> String {
+    format!(
+        "Error: limit not proven ({why}) — the orchestrator seat moves a seat of another \
+         session only when the vendor's usage-limit line over an empty box is proven on two \
+         readings, and '{}' in pane {} shows none. Nothing was stopped or reseated.",
+        target.agent, target.pane
+    )
+}
+
+/// The stop's answer for a seat whose tool is not running: nothing to stop,
+/// except under [`StopPolicy::Limit`], where a tool that is not running shows
+/// no limit to prove and the move is refused.
+fn not_running(policy: StopPolicy, target: &Target, err: &mut impl Write) -> io::Result<Stop> {
+    if policy != StopPolicy::Limit {
+        return Ok(Stop::NotRunning);
+    }
+    writeln!(err, "{}", limit_refusal("no running tool", target))?;
+    Ok(Stop::Refused(CauseClass::UnknownFrame))
+}
+
 /// Whether the reading that decides a refusal — the first that proves nothing,
 /// as [`refusal_why`] reads them — shows nothing but the stop and the seat's
 /// background tasks: the one frame a refusal names `background-task` (#304).
@@ -1397,10 +1443,7 @@ fn live_start(
 /// the flag, when the watchdog's fresh witness names exactly this frame, pane
 /// and tool start: the same move, `profile@client` kept, with the flag.
 fn frozen_hint(parsed: &Parsed, target: &Target) -> String {
-    let using = parsed.client.as_deref().map_or_else(
-        || parsed.profile.clone(),
-        |client| format!("{}@{client}", parsed.profile),
-    );
+    let using = using(parsed);
     format!(
         "The watchdog judged its screen frozen: if no turn really runs in pane {}, \
          `ae reseat {} {} --using {using} --stop-unknown` stops it. That witness proves no \
@@ -1420,7 +1463,8 @@ fn may_stop(
     (second, second_limited): (HarnessState, bool),
     policy: StopPolicy,
 ) -> bool {
-    let proven_idle = first == HarnessState::Idle && second == HarnessState::Idle;
+    let proven_idle =
+        policy != StopPolicy::Limit && first == HarnessState::Idle && second == HarnessState::Idle;
     let proven_limited = first_limited && second_limited;
     proven_idle || proven_limited || policy == StopPolicy::Unknown
 }
@@ -1452,14 +1496,14 @@ fn stop_running_tool(
     // will not answer, is not something this step may kill: the dead proof
     // names both, in its own words, a moment from now.
     let Some(probe) = transport::observe_pane_probe(&target.server, &target.pane) else {
-        return Ok(Stop::NotRunning);
+        return not_running(policy, target, err);
     };
     let table = procs::snapshot();
     let walk = probe.pid.map_or(Descendancy::Unknown, |pid| {
         procs::descendancy(table.as_deref(), pid, &agent_bin)
     });
     if !crate::seat_relaunch::identity_proven(&probe.command, &agent_bin, walk) {
-        return Ok(Stop::NotRunning);
+        return not_running(policy, target, err);
     }
 
     // FROM HERE THE TOOL IS RUNNING, and every arm below refuses before the
@@ -1661,6 +1705,13 @@ fn stop_running_tool(
             .is_some_and(|capture| crate::watchdog::limit_notice(&capture, &agent_bin).is_some());
         let first = (first, first_limited, first_capture.as_deref());
         let second = (second, second_limited, second_capture.as_deref());
+        // The orchestrator's move proves the limit or nothing: an idle box is
+        // no proof for it, and no flag it may pass lifts the refusal.
+        if policy == StopPolicy::Limit {
+            let why = limit_why(first, second, &agent_bin, tool);
+            writeln!(err, "{}", limit_refusal(&why, target))?;
+            return Ok(Stop::Refused(CauseClass::UnknownFrame));
+        }
         // WHY first, so the head a journal keeps names it: the first reading
         // that proves nothing decides; two readings that each prove but not
         // alike (a frame that changed between them) say so.
@@ -2023,6 +2074,175 @@ pub(crate) fn run_requested(
     Ok((ended, reported))
 }
 
+/// The session a reseat from the orchestrator seat names, when it is a move
+/// ([`run_as_orchestrator`] may take it) rather than a withdrawal or an argv
+/// the parse refuses; `None` leaves the argv to the seat's own request path,
+/// which says what is wrong with it.
+#[must_use]
+pub(crate) fn moved_session(tail: &[String]) -> Option<String> {
+    if tail.iter().any(|word| word == request::CANCEL_FLAG) {
+        return None;
+    }
+    parse(tail).ok().map(|parsed| parsed.session)
+}
+
+/// `ae reseat <other session> <agent> --using <profile[@client]>` from the
+/// PROVED orchestrator seat: a seat of ANOTHER session, moved as a human's
+/// reseat moves it — every gate of [`Route::Manual`] — but stopped ONLY on the
+/// vendor's usage limit proven on two readings ([`StopPolicy::Limit`]), and
+/// only where its conversation travels ([`dispatched_gate`]). `--stop-unknown`
+/// is refused before the target's lifecycle lock and any stop. Every refusal
+/// ends with the command the owner runs instead; a move is recorded in the
+/// target's journal as [`tracked::ORCHESTRATOR_DISPLAY`] with the seat's pane,
+/// and told to the target's lead pair through that session's own `send` helper.
+///
+/// # Errors
+///
+/// Only a failure to write `out` or `err`.
+pub(crate) fn run_as_orchestrator(
+    root: &Path,
+    world: Option<&crate::listing::World>,
+    tail: &[String],
+    now: Timestamp,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<u8> {
+    let mut parsed = match parse(tail) {
+        Ok(parsed) => parsed,
+        Err(line) => {
+            writeln!(err, "{line}")?;
+            if line != RESEAT_USAGE {
+                writeln!(err, "{RESEAT_USAGE}")?;
+            }
+            return Ok(EXIT_USAGE);
+        }
+    };
+    let owner = owner_command(&parsed);
+    if parsed.stop != StopPolicy::Proven {
+        writeln!(
+            err,
+            "ae: reseat REFUSED — the orchestrator seat never passes --stop-unknown: it moves a \
+             seat of another session only on the vendor's usage-limit line, proven on two \
+             readings. The owner runs, in the owner's own terminal: {owner} --stop-unknown. \
+             Nothing was changed."
+        )?;
+        return Ok(EXIT_USAGE);
+    }
+    parsed.stop = StopPolicy::Limit;
+    parsed.route = Route::Dispatched;
+    // No hand at the command line: no Busy refusal names a flag to it.
+    parsed.ended = std::cell::RefCell::default();
+    let caller = Caller {
+        pane: crate::doors::calling_pane_id(),
+        display: tracked::ORCHESTRATOR_DISPLAY.to_owned(),
+    };
+    Ok(
+        match run_parsed(
+            root,
+            world,
+            &parsed,
+            Ok(caller),
+            now,
+            &mut || true,
+            out,
+            err,
+        )? {
+            Ended::Moved { .. } => {
+                let dir = crate::inventory::Roots::under(root)
+                    .sessions()
+                    .join(&parsed.session);
+                let text = format!(
+                    "ae/orchestrator reseated {} of {} to {owner_to} at its proven vendor limit; \
+                     the session journal holds the reseat record.",
+                    parsed.agent,
+                    parsed.session,
+                    owner_to = using(&parsed)
+                );
+                tell_lead_pair(&dir, &parsed.session, &parsed.agent, &text);
+                0
+            }
+            Ended::Refused(_) => {
+                writeln!(err, "The owner runs, in the owner's own terminal: {owner}")?;
+                EXIT_FAILED
+            }
+            Ended::Failed => EXIT_FAILED,
+        },
+    )
+}
+
+/// The `--using` value as typed: the profile, with its client when one was.
+fn using(parsed: &Parsed) -> String {
+    parsed.client.as_deref().map_or_else(
+        || parsed.profile.clone(),
+        |client| format!("{}@{client}", parsed.profile),
+    )
+}
+
+/// PURE: the reseat the owner runs instead of a refused orchestrator move,
+/// each argv word kept literally: bare where it is a plain name, else
+/// single-quoted, because the words reach here before any is known to name a
+/// session, a seat or a profile.
+fn owner_command(parsed: &Parsed) -> String {
+    format!(
+        "ae reseat {} {} --using {}",
+        pasteable(&parsed.session),
+        pasteable(&parsed.agent),
+        pasteable(&using(parsed))
+    )
+}
+
+/// PURE: `word` as a shell reads it back byte for byte — bare when it is a
+/// plain name (a letter or digit, then letters, digits, `_`, `-`, `.` or
+/// `@`), else [`crate::words::shell_quote`]d.
+fn pasteable(word: &str) -> String {
+    let plain = word
+        .chars()
+        .next()
+        .is_some_and(|first| first.is_ascii_alphanumeric())
+        && word
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '@'));
+    if plain {
+        word.to_owned()
+    } else {
+        crate::words::shell_quote(word)
+    }
+}
+
+/// Tell the moved seat's lead pair and its spawner `text`, each through the
+/// target session's own `send` helper bound to the incarnation the meta records
+/// now — the recipients and the bound delivery the auto path tells its endings
+/// with ([`crate::autoreseat::recipients`]), sent from this process, so each
+/// message is the orchestrator seat's own and no automatic record is written.
+/// A recipient the helper refuses is the helper's to say; the move is already
+/// durable.
+fn tell_lead_pair(dir: &Path, session: &str, agent: &str, text: &str) {
+    let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
+    let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes));
+    let roster = meta.roster();
+    let slot_of = |name: &str| {
+        roster
+            .iter()
+            .find(|entry| entry.name == name)
+            .map(|entry| entry.slot.clone())
+    };
+    let Some(slot) = slot_of(agent) else {
+        return;
+    };
+    let events = crate::watchdog_daemon::read_events(dir);
+    let lead_pair = crate::lifecycle::meta_value(&bytes, "layout") == "lead-pair";
+    let spawner = crate::autoreseat::spawner(&events, session, &slot, agent);
+    for recipient in crate::autoreseat::recipients(roster, lead_pair, &slot, spawner) {
+        let Some(at) = slot_of(&recipient) else {
+            continue;
+        };
+        let Ok(members) = tracked::expected_members(&at, tracked::launch_row(&bytes, &at)) else {
+            continue;
+        };
+        let _ = transport::deliver(&dir.join("send"), &recipient, text, false, &members);
+    }
+}
+
 /// A profile as a reseat to it would launch it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Resolved {
@@ -2313,7 +2533,22 @@ fn move_seat(
         // audit line.
         carry: Carried::No,
     };
-    let (before, broke) = stop_and_prove_dead(ask, &seat, &locked, &at, hook, err)?;
+    // The orchestrator's move of another session's seat stages its strict
+    // resume record at the stop's LAST WORD — past the frame proof, under every
+    // lock, before the kill — so a refused stop leaves the seat's records as
+    // they were. Its refusal is said once the stop has returned.
+    let mut staging = Vec::new();
+    let stopped = {
+        let mut last_word = || {
+            hook()
+                && prepared.successor.as_deref().is_none_or(|successor| {
+                    stage_guard(&seat, &locked, (&prepared.prior, successor), &mut staging).is_ok()
+                })
+        };
+        stop_and_prove_dead(ask, &seat, &locked, &at, &mut last_word, err)
+    };
+    err.write_all(&staging)?;
+    let (before, broke) = stopped?;
     let travel = conversation(&seat, &locked, &prepared, &before, broke, out, err)?;
     at.carry = travel.carried.clone();
     let seed = build_seed(ask, &seat, &travel, broke, err)?;
@@ -2321,12 +2556,13 @@ fn move_seat(
     let staged = prepared
         .guard
         .as_ref()
-        .map(|guard| guard.successor.as_str());
+        .map(|guard| guard.successor.as_str())
+        .or(prepared.successor.as_deref());
     let after = publish_move(
         ask,
         &seat,
         &travel,
-        (&prepared.prior, staged),
+        (&prepared.prior, staged, prepared.guard.is_some()),
         before,
         broke,
         err,
@@ -2602,6 +2838,59 @@ fn place(
     Ok(target)
 }
 
+/// The orchestrator's move of another session's seat ([`Route::Dispatched`]),
+/// under the target's lifecycle lock and before anything is copied or stopped,
+/// judged on the EXACT destination the move runs (`seat.moving`) and the keep
+/// and carry evidence it consumes: the seat's recorded binary on the same
+/// portable adapter, and a conversation that travels ([`travels`]) the way that
+/// evidence says — a keep the keep rule takes, or a carry whose Check ran.
+/// Admitted, it mints the successor launch and returns it: the move is strict
+/// past the stop ([`Prepared::strict`]), and its strict resume record is
+/// staged at the stop's last word ([`move_seat`]), never before the frame is
+/// proven. Every other route answers `None` untouched.
+fn dispatched_gate(
+    ask: &Ask<'_>,
+    seat: &Admitted<'_>,
+    locked: &[u8],
+    (keeping, checked): (bool, bool),
+    err: &mut impl Write,
+) -> Result<Option<String>, Halt> {
+    if ask.parsed.route != Route::Dispatched {
+        return Ok(None);
+    }
+    let (slot, moving) = (&seat.target.slot, &seat.moving);
+    let recorded = crate::lifecycle::meta_value(locked, &format!("agent_bin.{slot}"));
+    let why = if recorded.is_empty() || moving.binary != recorded {
+        Some(format!(
+            "it runs binary '{}', not the seat's recorded '{recorded}'",
+            moving.binary
+        ))
+    } else if ToolKind::from_binary_name(&recorded) != moving.tool
+        || moving.tool.adapter().carry == crate::tool::CarrySpec::NotPortable
+    {
+        Some(format!(
+            "the adapter of '{recorded}' does not carry a conversation as portable files"
+        ))
+    } else {
+        match travels(&seat.dir, locked, slot, &seat.to) {
+            Ok(Travels::Kept) if keeping => None,
+            Ok(Travels::Carried) if checked => None,
+            Ok(_) => Some("the move it runs does not prove it".to_owned()),
+            Err(why) => Some(why),
+        }
+    };
+    if let Some(why) = why {
+        writeln!(
+            err,
+            "Error: the orchestrator seat moves a seat of another session only where its \
+             conversation travels, and '{}' cannot ({why}). Nothing was stopped or reseated.",
+            seat.to
+        )?;
+        return Err(Halt::End(Ended::Refused(CauseClass::Other)));
+    }
+    Ok(Some(crate::session_launch::launch_token(moving.tool, None)))
+}
+
 /// What the records under the lock answered before anything is stopped.
 struct Prepared {
     /// The conversation id the seat records, `harness_session.<slot>`.
@@ -2609,11 +2898,27 @@ struct Prepared {
     /// An automatic move of an orchestrator's seat: the chat admission it
     /// holds and the travel it proved ([`orchestrator_guard`]).
     guard: Option<OrchestratorGuard>,
+    /// The orchestrator's move of another session's seat: the successor
+    /// launch its gate minted ([`dispatched_gate`]), named in the strict
+    /// resume record staged at the stop's last word; `None` for every other
+    /// move.
+    successor: Option<String>,
     /// Whether the move KEEPS that conversation ([`keeps`]).
     keeping: bool,
     /// What the carry Check proved, kept for the copy: `None` when no carry
     /// was asked of it.
     checked: Option<crate::carry::Crossing>,
+}
+
+impl Prepared {
+    /// The move never lands on a fresh conversation past the stop: an
+    /// orchestrator's guarded move, or the orchestrator's move of another
+    /// session's seat. A failed copy or a lost keep then sends the seat back
+    /// on its old profile ([`hold_back`]), and `_run` resumes exactly or not at
+    /// all under the strict resume record staged before the stop.
+    const fn strict(&self) -> bool {
+        self.guard.is_some() || self.successor.is_some()
+    }
 }
 
 /// A REQUESTED move's own checks, first under the lifecycle lock: its binding
@@ -2854,6 +3159,10 @@ fn prepare(
     // its seat holds the chat's admission until the new tool has started, finds
     // nothing in flight, and goes on only where its conversation travels.
     let guard = orchestrator_gate(ask, seat, locked, (&prior, keeping, checked.is_some()), err)?;
+    // THE ORCHESTRATOR'S MOVE OF ANOTHER SESSION'S SEAT, read under the same
+    // lock: the exact destination this move runs keeps or carries the
+    // conversation, so past the stop it never lands on a fresh one.
+    let successor = dispatched_gate(ask, seat, locked, (keeping, checked.is_some()), err)?;
     // A TOOL CHANGE says what it costs before anything happens, a dead pane
     // included ([`tool_change_note`]).
     let from_binary = crate::lifecycle::meta_value(locked, &format!("agent_bin.{}", target.slot));
@@ -2869,6 +3178,7 @@ fn prepare(
     Ok(Prepared {
         prior,
         guard,
+        successor,
         keeping,
         checked,
     })
@@ -3146,7 +3456,7 @@ fn conversation(
         return Err(Halt::End(broke));
     }
     let planned = plan.is_some() || keep_on;
-    let strict = prepared.guard.is_some();
+    let strict = prepared.strict();
     let carried = match plan {
         None => kept.unwrap_or(Carried::No),
         Some(plan) => copy(
@@ -3196,7 +3506,9 @@ fn conversation(
 /// publishes the successor launch the second line already names, so no row is
 /// ever exposed without its guard. The record is never removed: a launch id is
 /// minted once, so a line naming no current launch binds nothing. A record ae
-/// cannot write refuses the move with nothing stopped.
+/// cannot write refuses the move with nothing stopped. The orchestrator's move
+/// of another session's seat stages the same record at the stop's last word
+/// instead ([`move_seat`]), so a stop its frame refuses binds nothing.
 fn stage_guard(
     seat: &Admitted<'_>,
     locked: &[u8],
@@ -3242,12 +3554,14 @@ fn sync_dir(dir: &Path) -> std::io::Result<()> {
         .and_then(|directory| directory.sync_all())
 }
 
-/// An orchestrator's move that could not prove its conversation past the stop.
-/// Nothing of the seat has moved yet: its meta still names the old profile, its
-/// launch files and start marker are in place, and a carry only ever COPIES, so
-/// the source store is untouched. The OLD profile starts again on the SAME
-/// conversation under the strict resume its gate staged ([`stage_guard`]), and
-/// the move refuses: that start resumes exactly or leaves the pane at its shell.
+/// A strict move ([`Prepared::strict`]) that could not prove its conversation
+/// past the stop. Nothing of the seat has moved yet: its meta still names the
+/// old profile, its launch files and start marker are in place, and a carry
+/// only ever COPIES, so the source store is untouched. The OLD profile starts
+/// again on the SAME conversation and the move refuses. For an orchestrator's
+/// own seat that start runs under the strict resume its gate staged
+/// ([`stage_guard`]), so it resumes exactly or leaves the pane at its shell; a
+/// seat of another session resumes its untouched source as any start does.
 fn hold_back(
     seat: &Admitted<'_>,
     before: &Proven,
@@ -3259,8 +3573,9 @@ fn hold_back(
     let refused = Halt::End(Ended::Refused(CauseClass::Other));
     writeln!(
         err,
-        "Error: '{}' could not keep conversation {prior} on '{}' ({why}) — an orchestrator never \
-         moves on a fresh conversation, so it goes back on {was}, resuming the same one.",
+        "Error: '{}' could not keep conversation {prior} on '{}' ({why}) — a move that must \
+         keep its conversation never lands on a fresh one, so it goes back on {was}, resuming \
+         the same one.",
         target.agent, seat.to
     )?;
     match crate::seat_relaunch::start(
@@ -3478,7 +3793,7 @@ fn publish_move(
     ask: &Ask<'_>,
     seat: &Admitted<'_>,
     travel: &Travel,
-    (prior, staged): (&str, Option<&str>),
+    (prior, staged, guarded): (&str, Option<&str>, bool),
     before: Proven,
     broke: Ended,
     err: &mut impl Write,
@@ -3501,10 +3816,13 @@ fn publish_move(
     } else {
         crate::launch::PENDING.to_owned()
     };
-    let orchestrator_continuation = staged.is_some() && target.slot == crate::watchdog::MAIN_SLOT;
-    // An orchestrator's successor launch was minted and guarded before the
-    // stop ([`stage_guard`]), so the row that names it is never exposed
-    // without its strict resume record.
+    // The watchdog owns the continuation of an orchestrator's own guarded move
+    // only; a strict move of another session's seat stages a successor too.
+    let orchestrator_continuation =
+        guarded && staged.is_some() && target.slot == crate::watchdog::MAIN_SLOT;
+    // A strict move's successor launch was minted and guarded before the stop
+    // ([`stage_guard`]), so the row that names it is never exposed without its
+    // strict resume record.
     let launch_id = crate::session_launch::launch_token(moving.tool, staged.map(ToOwned::to_owned));
     let replaced = recorded_launch(&seat.dir, &target.slot);
     record_seat_launch(ask, seat, (&launch_id, &replaced), &moving.configured, err);
@@ -4743,6 +5061,101 @@ mod tests {
                 "{first:?} then {second:?} under --stop-unknown"
             );
         }
+    }
+
+    /// The orchestrator's move of another session's seat stops only on the
+    /// limit proven on BOTH readings: two idle readings prove nothing for it.
+    #[test]
+    fn limitmove_only_a_limit_both_readings_prove_lets_the_orchestrator_stop() {
+        use super::{HarnessState::Idle, HarnessState::Unknown, StopPolicy};
+        for (first, second, proven) in [
+            ((Idle, false), (Idle, false), false),
+            ((Idle, true), (Idle, true), true),
+            ((Unknown, true), (Unknown, true), true),
+            ((Unknown, true), (Idle, false), false),
+            ((Idle, false), (Unknown, true), false),
+            ((Unknown, false), (Unknown, false), false),
+        ] {
+            assert_eq!(
+                super::may_stop(first, second, StopPolicy::Limit),
+                proven,
+                "{first:?} then {second:?} under the limit policy"
+            );
+        }
+    }
+
+    /// The limit refusal judges an idle box as no proof: it names the missing
+    /// limit row, or the missing frame, never a frame that "changed".
+    #[test]
+    fn limitmove_an_idle_box_is_refused_for_its_missing_limit_row() {
+        use super::{HarnessState::Idle, limit_why};
+        const IDLE: &str =
+            include_str!("../../tests/fixtures/harness-state/claude-idle-167x40.txt");
+        let tool = super::ToolKind::Claude;
+        let idle = (Idle, false, Some(IDLE));
+        assert_eq!(limit_why(idle, idle, "claude", tool), "no limit row");
+        let blind = (Idle, false, None);
+        assert_eq!(limit_why(blind, idle, "claude", tool), "no frame");
+        assert_eq!(limit_why(idle, blind, "claude", tool), "no limit row");
+    }
+
+    /// A seat whose tool is not running shows no limit: the limit policy
+    /// refuses it, and every other policy leaves it to the dead proof.
+    #[test]
+    fn limitmove_a_seat_with_no_running_tool_is_no_limit_proof() {
+        use super::{CauseClass, Stop, StopPolicy, not_running};
+        let target = crate::seat_relaunch::Target {
+            agent: "lead".to_owned(),
+            slot: "main".to_owned(),
+            pane: "%9".to_owned(),
+            server: crate::inventory::ServerId::Ambient,
+        };
+        for policy in [
+            StopPolicy::Proven,
+            StopPolicy::Unknown,
+            StopPolicy::QuietStart,
+        ] {
+            let mut err = Vec::new();
+            assert!(matches!(
+                not_running(policy, &target, &mut err),
+                Ok(Stop::NotRunning)
+            ));
+            assert!(err.is_empty(), "{policy:?} says nothing");
+        }
+        let mut err = Vec::new();
+        assert!(matches!(
+            not_running(StopPolicy::Limit, &target, &mut err),
+            Ok(Stop::Refused(CauseClass::UnknownFrame))
+        ));
+        let said = String::from_utf8_lossy(&err);
+        assert!(
+            said.starts_with("Error: limit not proven (no running tool) — ")
+                && said.contains("'lead' in pane %9 shows none. Nothing was stopped or reseated."),
+            "{said}"
+        );
+    }
+
+    /// The owner's command names the move as typed, a client included.
+    #[test]
+    fn limitmove_the_owner_command_is_the_move_as_typed() {
+        let owned =
+            |words: &[&str]| super::parse(&argv(words)).map(|parsed| super::owner_command(&parsed));
+        assert_eq!(
+            owned(&["work", "lead", "--using", "opus"]).as_deref(),
+            Ok("ae reseat work lead --using opus")
+        );
+        assert_eq!(
+            owned(&["work", "lead", "--using=opus@cc-work"]).as_deref(),
+            Ok("ae reseat work lead --using opus@cc-work")
+        );
+        // A word that is no plain name is pasted back literally, quoted.
+        assert_eq!(
+            owned(&["my work", "lead;rm", "--using", "it's"]).as_deref(),
+            Ok("ae reseat 'my work' 'lead;rm' --using 'it'\\''s'")
+        );
+        assert_eq!(super::pasteable("-x"), "'-x'");
+        assert_eq!(super::pasteable(""), "''");
+        assert_eq!(super::pasteable("opus5.5_x-1"), "opus5.5_x-1");
     }
 
     /// An unknown verdict proves the limit when only blank rows, an echo and the

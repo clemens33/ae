@@ -984,8 +984,9 @@ fn run_dispatch(args: &[String], out: &mut impl Write, err: &mut impl Write) -> 
 
 /// `reseat` from the orchestrator seat's session, from ONE class read of the
 /// calling pane: the PROVED seat queues its own move as a request the watchdog
-/// runs after its turn ([`reseat::request`]), and a pane of its session ae
-/// cannot prove is refused. `None` for every other caller, which goes on to
+/// runs after its turn ([`reseat::request`]), moves a seat of ANOTHER session
+/// only on its proven vendor limit ([`reseat::run_as_orchestrator`]), and a
+/// pane of its session ae cannot prove is refused. `None` for every other caller, which goes on to
 /// `reseat` itself, whose caller rule still refuses a seat's own pane.
 fn run_seat_reseat(
     tail: &[String],
@@ -999,6 +1000,23 @@ fn run_seat_reseat(
         Err(code) => return Ok(Some(code)),
     };
     let code = match (&class, root.as_deref()) {
+        (relay::SeatClass::Dispatcher(seat), Some(root))
+            if reseat::moved_session(tail)
+                .is_some_and(|name| !names_own_session(Some(root), seat, &name)) =>
+        {
+            // A seat of ANOTHER session: moved only on its proven vendor limit
+            // ([`reseat::run_as_orchestrator`]), seeded from the world `ae
+            // brief --seat` reads, as every reseat is.
+            let read = fleet_read::world_read(root, &mut session::RecordSnapshot::read);
+            reseat::run_as_orchestrator(
+                root,
+                Some(&read.world),
+                tail,
+                time::Timestamp::now(),
+                out,
+                err,
+            )?
+        }
         (relay::SeatClass::Dispatcher(seat), Some(root)) => {
             let own = |name: &str| names_own_session(Some(root), seat, name);
             let proved = reseat::request::Seat {

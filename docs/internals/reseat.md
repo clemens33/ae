@@ -1253,6 +1253,59 @@ present, and the new start stamps its charter and relay context as any start doe
 A headroom episode the guards hold is tried at most twice and is not retried; the
 seat then moves on its limit episode, whose rounds are.
 
+#### The orchestrator's move of another session's seat (`reseat::run_as_orchestrator`)
+
+The pain: a lead of another session hits its vendor limit, its own session can run
+nothing, and auto reseat has no row for its profile. Before this, every reseat the
+orchestrator seat ran for another seat refused (`request::only_itself` for the
+proved seat, `caller_of` for any other stamped pane), so the seat sat at its limit
+line until a human came.
+
+From the proved dispatcher seat, `ae reseat <session> <agent> --using
+<profile[@client]>` naming a session that is NOT its own (its name or a rename
+alias, `names_own_session`) and carrying no `--cancel` goes to
+`reseat::run_as_orchestrator` (`src/lib.rs::run_seat_reseat`, the same one class
+read). Its own session and every withdrawal stay the queued request above. The
+move is a human's reseat in every gate — the same `move_seat`, admission,
+lifecycle lock, send-lock, pair gate, vendor block, carry check and dead proof —
+with four differences, and none of them relaxes a gate:
+
+- `--stop-unknown` refuses before the target's lifecycle lock and before any stop, and
+  changes nothing.
+- The stop runs `StopPolicy::Limit`: only the vendor's limit line over an empty box,
+  proven on BOTH readings (`limit_proven`, `may_stop`), lets it stop the tool. Two
+  idle readings are not a proof for this caller, a seat whose tool is not running
+  shows no limit and refuses (`no running tool`), and a Busy frame refuses on its
+  first reading as always. The refusal reads `Error: limit not proven (<why>)`,
+  `<why>` from the same `frame_gap` reasons with an idle reading judged as unknown.
+- Under the target's lifecycle lock, after the keep and carry checks
+  (`dispatched_gate`, `Route::Dispatched`), the EXACT destination the move runs must
+  use the seat's recorded binary on a portable adapter, and `travels` must agree with
+  the evidence the move consumes: a keep the keep rule takes, or a carry whose Check
+  ran. A move that would seed a fresh conversation refuses. Its successor launch is
+  minted here; its strict resume record is staged at the stop's last word, past the
+  frame proof and before the kill, so a refused stop binds nothing.
+- Past the stop the move is strict (`Prepared::strict`), as an orchestrator's own
+  guarded move is: a copy that fails, or a kept conversation no longer in its store,
+  never falls back to a seed pack. The seat goes back on its old profile, resuming
+  its untouched source (`hold_back`), and the move refuses.
+
+No automatic policy (observed choice, pair policy, lead floor, background-task stop)
+binds it, and none of its relaxations reach it.
+
+Every refusal ends with `The owner runs, in the owner's own terminal: ae reseat
+<session> <agent> --using <profile[@client]>`. A refusal before the stop leaves the tool
+running and the records untouched; a refusal after it (the dead proof, or `hold_back`)
+says what it left, as a human's reseat does. A move is recorded
+in the TARGET session's journal exactly as a human's: `reseat` rows with actor
+`ae/orchestrator` (`tracked::ORCHESTRATOR_DISPLAY`) and `caller_pane` the seat's
+pane; the seat's own journal gets no `reseat` row. The moved seat's lead pair and
+spawner (`autoreseat::recipients`) are then told through the target session's own
+`send` helper, bound to the incarnation the meta records, sent from the seat's
+process, so the message is the seat's own and no automatic row is written. The
+owner's standing rule authorizes the move; no `--owner-input` and no
+`--cross-session` apply to it. An ordinary seat keeps the `caller_of` refusal.
+
 ### The pair guard (#305)
 
 A seat with a review-pair partner is never moved onto the partner's provider by
