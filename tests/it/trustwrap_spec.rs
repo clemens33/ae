@@ -588,6 +588,32 @@ fn trusthome2_a_home_hooks_block_that_lost_its_folder_row_is_a_sighting_naming_n
     }
 }
 
+/// The block is read wherever the capture starts: with the rule as the capture's
+/// first row, with the leading blank rows, or with shell rows above. The
+/// position of the heading in the capture is no part of the shape.
+#[test]
+fn trusthome2_a_folderless_block_is_read_wherever_its_capture_starts() {
+    for (size, _, frame) in folderless_frames() {
+        let from_rule = frame.trim_start_matches('\n');
+        assert!(
+            from_rule.starts_with('\u{2500}'),
+            "setup: {size} starts at its rule"
+        );
+        let with_history = format!("$ ls\nREADME\n\n{frame}");
+        for (label, capture) in [
+            ("from its rule", from_rule),
+            ("under history", with_history.as_str()),
+        ] {
+            let prompt = named(&format!("{size} {label}"), capture);
+            let trust = prompt
+                .trust
+                .unwrap_or_else(|| panic!("{size} {label}: the measured block is a sighting"));
+            assert!(trust.folderless(), "{size} {label}");
+            assert_eq!(trust.toward_yes, Some(Key::Down), "{size} {label}");
+        }
+    }
+}
+
 /// The read after the arrow: Yes selected, nothing else changed. It carries
 /// the variant and warning text of the read before, as `Proof::covers` needs.
 #[test]
@@ -672,11 +698,19 @@ fn trusthome2_only_the_compact_home_hooks_block_is_read_without_a_folder_row() {
         " and execute files here. This is your\n",
         " and execute files here.\n",
     );
-    // The spaced layout of the same block with its folder row removed.
-    let spaced = frame!("home-trust-hooks-2.1.337-39x30");
-    let spaced_rows = spaced
+    // A compact block with blank rows where the folder row stood.
+    let compact = frame!("home-trust-hooks-2.1.337-39x30");
+    let compact_rows = compact
         .replacen(" Accessing workspace:\n", " Accessing workspace:\n\n", 1)
         .replacen(" /private/tmp/u/ck\n", "\n", 1);
+    // The measured SPACED layout of the same combination (2.1.330, a tall pane)
+    // with its folder row removed, once with the blank row after it and once
+    // without: no capture draws that, so neither is read.
+    let spaced = frame!("home-trust-2.1.330-hooks-108x44");
+    let spaced_gap = spaced.replacen(" /tmp/claude-home-trust-probe\n", "", 1);
+    let spaced_closed = spaced.replacen(" /tmp/claude-home-trust-probe\n\n", "", 1);
+    assert_ne!(spaced_gap, spaced, "setup: the spaced folder row");
+    assert_ne!(spaced_closed, spaced_gap, "setup: the blank row after it");
     for (label, frame) in [
         ("not the home block", not_home),
         (
@@ -698,7 +732,9 @@ fn trusthome2_only_the_compact_home_hooks_block_is_read_without_a_folder_row() {
                 " Accessing workspace:\n not a path\n",
             ),
         ),
-        ("the spaced layout", spaced_rows),
+        ("blank rows under the heading", compact_rows),
+        ("the spaced layout, a blank row left", spaced_gap),
+        ("the spaced layout, no blank row left", spaced_closed),
         (
             "no hint row",
             swap(" Enter to confirm · Esc to cancel\n", ""),
