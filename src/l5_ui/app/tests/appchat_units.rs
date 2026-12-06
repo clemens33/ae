@@ -457,3 +457,97 @@ fn a_cut_is_built_once_for_a_lane_and_a_topic_and_reserved_is_no_topic() {
     let reserved = shelf.sift(&base, "reserved", &[]);
     assert!(reserved.lane.items.is_empty() && reserved.empty);
 }
+
+/// The owner's 2026-12-06 screen: a topic picked, then his asks and their
+/// answers arrived untagged. A turn newer than the pick shows under the topic;
+/// an untagged turn from before it stays cut, and the rule keeps its words.
+#[test]
+fn a_turn_newer_than_the_topic_pick_shows_under_it_and_older_untagged_ones_stay_cut() {
+    let (_root, mut app) = rig("appchat-live", &["release"], &BODIES);
+    pick_first(&mut app);
+    let under = shown(&mut app);
+    assert!(under.contains("only #release"), "{under}");
+    assert!(!under.contains("Untagged middle"), "{under}");
+
+    let later = Timestamp::now().epoch().saturating_add(60) * 1_000_000;
+    let mut items = turns(&BODIES);
+    items.push(Item {
+        micros: later,
+        ..said("LIVE untagged answer", 0)
+    });
+    let Answer::View(mut read) = view(ORCH, ID, 101, "seed") else {
+        panic!("the fixture answers a lane");
+    };
+    read.lane.items = items;
+    app.answer(Answer::View(read));
+    let grown = shown(&mut app);
+    assert!(grown.contains("LIVE untagged answer"), "{grown}");
+    assert!(!grown.contains("Untagged middle"), "{grown}");
+    assert!(grown.contains("Tagged newer #release"), "{grown}");
+    assert!(grown.contains("only #release"), "{grown}");
+}
+
+#[test]
+fn a_cut_shows_every_turn_from_its_start_on_and_is_built_again_for_another_start() {
+    let base = Rc::new(Lane {
+        items: turns(&[
+            "#release old",
+            "untagged old",
+            "untagged at the start",
+            "untagged after",
+        ]),
+        coverage: Vec::new(),
+    });
+    let bodies =
+        |lane: &Lane| -> Vec<String> { lane.items.iter().map(|item| item.body.clone()).collect() };
+    let mut shelf = Shelf::default();
+    shelf.since = Some(base.items[2].micros);
+    let live = shelf.sift(&base, "release", &[]);
+    assert_eq!(
+        bodies(&live.lane),
+        ["#release old", "untagged at the start", "untagged after"]
+    );
+    assert!(!live.empty, "a tagged turn is held");
+    shelf.since = None;
+    assert_eq!(
+        bodies(&shelf.sift(&base, "release", &[]).lane),
+        ["#release old"],
+        "the same lane under the whole history is cut again"
+    );
+}
+
+/// The moment a topic was picked stays with the pick: a side panel and back
+/// keep the turns that arrived under it, also once the clock has moved on.
+#[test]
+fn a_side_panel_and_back_keeps_the_turns_that_arrived_under_the_topic() {
+    let (_root, mut app) = rig("appchat-since", &["release"], &BODIES);
+    pick_first(&mut app);
+    let picked = app
+        .orch
+        .topics
+        .since
+        .expect("a pick starts the topic's moment");
+    // Two minutes ago, so a moment taken again on the way back is later than
+    // the turn.
+    let picked = picked - 120 * 1_000_000;
+    app.orch.topics.since = Some(picked);
+    let mut items = turns(&BODIES);
+    items.push(Item {
+        micros: picked + 1_000_000,
+        ..said("LIVE untagged answer", 0)
+    });
+    let Answer::View(mut read) = view(ORCH, ID, 101, "seed") else {
+        panic!("the fixture answers a lane");
+    };
+    read.lane.items = items;
+    app.answer(Answer::View(read));
+    assert!(shown(&mut app).contains("LIVE untagged answer"));
+    typed(&mut app, "F");
+    let _ = shown(&mut app);
+    typed(&mut app, "F");
+    let full = shown(&mut app);
+    assert!(full.contains("only #release"), "{full}");
+    assert!(full.contains("LIVE untagged answer"), "{full}");
+    assert!(!full.contains("Untagged middle"), "{full}");
+    assert_eq!(app.orch.topics.since, Some(picked));
+}

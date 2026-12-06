@@ -116,6 +116,9 @@ pub(super) struct Shelf {
     pub(super) told: bool,
     /// The selected topic's slug; `None` selects All.
     pub(super) selected: Option<String>,
+    /// When that topic was selected, epoch microseconds: a turn from then on
+    /// shows under it, tagged or not, also after a side panel came between.
+    pub(super) since: Option<i64>,
     /// The topic column that holds the panel's keys; `None` leaves them with
     /// the chat.
     pub(super) focus: Option<Side>,
@@ -177,13 +180,16 @@ impl Shelf {
     }
 
     /// Select `slug`, `None` for All; a topic the newest read does not list
-    /// selects All. A new selection shows its detail from the first row.
-    /// Whether the selection changed.
+    /// selects All. A new selection shows its detail from the first row
+    /// and every turn from this moment on ([`Shelf::since`]). Whether the
+    /// selection changed.
     pub(super) fn select(&mut self, slug: Option<String>) -> bool {
         let slug = slug.filter(|slug| self.lists(slug));
         if slug == self.selected {
             return false;
         }
+        let now = Timestamp::now().epoch().saturating_mul(1_000_000);
+        self.since = slug.is_some().then_some(now);
         self.selected = slug;
         self.detail_top = 0;
         true
@@ -251,13 +257,16 @@ impl Shelf {
     }
 
     /// The chat `base` as the topic `slug` cuts it: the turns whose own text
-    /// tags it, and ae's own lines `own`, which say what this app just did.
-    /// Built once for a lane and a topic, so a frame that changed neither
-    /// reads no tag again.
+    /// tags it, every turn from [`Shelf::since`] on, so nothing that arrives
+    /// under the topic is hidden, and ae's own lines `own`, which say what this
+    /// app just did. Built once for a lane, a topic and its start, so a frame
+    /// that changed none of them reads no tag again.
     pub(super) fn sift(&mut self, base: &Rc<Lane>, slug: &str, own: &[(String, Item)]) -> Sifted {
+        let since = self.since;
         if let Some(kept) = &self.sifted
             && Rc::ptr_eq(&kept.base, base)
             && kept.slug == slug
+            && kept.since == since
         {
             return kept.clone();
         }
@@ -270,7 +279,10 @@ impl Shelf {
             })
             .collect();
         let shown: Rc<[bool]> = (base.items.iter().zip(&tags))
-            .map(|(item, tag)| *tag || own.iter().any(|(_, line)| line == item))
+            .map(|(item, tag)| {
+                *tag || since.is_some_and(|since| item.micros >= since)
+                    || own.iter().any(|(_, line)| line == item)
+            })
             .collect();
         let items = (base.items.iter().zip(shown.iter()))
             .filter(|(_, shown)| **shown)
@@ -279,6 +291,7 @@ impl Shelf {
         let sifted = Sifted {
             base: Rc::clone(base),
             slug: slug.to_owned(),
+            since,
             lane: Rc::new(Lane {
                 items,
                 coverage: base.coverage.clone(),
@@ -297,6 +310,8 @@ pub(crate) struct Sifted {
     base: Rc<Lane>,
     /// The topic.
     pub(crate) slug: String,
+    /// The [`Shelf::since`] it was cut at.
+    since: Option<i64>,
     /// The turns shown, oldest first, with every coverage line of the whole.
     pub(super) lane: Rc<Lane>,
     /// Which turns of the whole lane are shown.

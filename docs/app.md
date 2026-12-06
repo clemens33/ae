@@ -855,10 +855,14 @@ drew under it.
 
 #### Topic chat
 
-While a topic is selected, the full panel's chat shows only the turns whose own
-text tags it, oldest first, and ae's own lines about what this app did. The tag
-is the one the [web page](web.md) reads for its chat: `#slug` standing as a word
-in the first 512 bytes of the turn's text. The rule under the header says
+While a topic is selected, the full panel's chat shows the turns whose own text
+tags it, every turn from the moment the topic was selected on, tagged or not,
+oldest first, and ae's own lines about what this app did. So an ask, an answer
+or a `say` that arrives while a topic stands is never hidden; the untagged
+history from before the pick stays cut. Each new pick starts that moment again,
+and a side panel and back keeps it. The tag is the one the [web page](web.md)
+reads for its chat: `#slug` standing as a word in the first 512 bytes of the
+turn's text. The rule under the header says
 `only #slug · a shows all`; while a draft is written or the keys are held it
 says `only #slug · Esc, then a shows all`. `a`, a click on the heading
 `Topics N · All` or `k` up to All brings the whole chat back, and so does a
@@ -876,9 +880,9 @@ A change of topic shows the newest turn and drops the turn mark. Until the new
 chat is drawn, a press on a turn, its links or a fold row, and `[` / `]`, read
 after the change do nothing: the old frame's turns moved or went. Writing and
 sending work as under All: the line goes out as typed, with no tag added, and
-the draft stays. The sent ask is a row of the whole chat, and of a topic's chat
-only when its own text tags the topic; its outcome, `sent`, `uncertain: …` or
-`not delivered`, also shows on the hint row. A side panel, its narrow fallback
+the draft stays. The sent ask is a row of the whole chat and of the topic's
+chat, because it is sent after the topic was selected; its outcome, `sent`,
+`uncertain: …` or `not delivered`, also shows on the hint row. A side panel, its narrow fallback
 and the main column always show the whole chat. The selection stays, so the
 full panel cuts the chat again. Under 92 columns, and with both topic columns
 folded, the full panel still cuts it.
