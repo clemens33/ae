@@ -182,7 +182,7 @@ fn the_side_panel_names_the_whole_chat_ae_above_the_topics_heading() {
     let app = compact(&source("app.mjs"));
     let marks = [
         r#"<divclass="side-top">"#,
-        r#"<ul><li><${SideRow}slug=""label="ae orchestrator"title=${WHOLE_CHAT}"#,
+        r#"<ul><li><${SideRow}slug=""label="aeorchestrator"title=${WHOLE_CHAT}"#,
         r#"<h2class="side-head">Topics</h2>"#,
         "${lists.filter(({group})=>!group.hidden)",
     ];

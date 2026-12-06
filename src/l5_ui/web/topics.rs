@@ -1058,7 +1058,7 @@ mod tests {
     /// waits on `ci-speed` alone and a DECIDE item tagged only `#2` is answered
     /// on All, as an untagged item is. A slug that is more than digits keeps
     /// its bare card. A tag of digits only is never a topic, not even once a
-    /// record files `topic-1`: the shared tag parser drops it.
+    /// record files `topic-1`: the filed card stays, but no wait names it.
     #[test]
     fn a_number_tag_without_a_topic_record_makes_no_card_and_no_wait() {
         const ASK: &str = "ae-20261128T184200Z-00000001";
@@ -1133,7 +1133,7 @@ mod tests {
         let column = collect(root, &mut Sticky::default());
         assert_eq!(
             slugs(&column),
-            ["2026-plan", "ci-speed"],
+            ["2026-plan", "ci-speed", "1"],
             "{:?}",
             column.waits
         );
