@@ -132,7 +132,9 @@ main:has(> .resize[data-drag]) { user-select: none; }
 }
 .tab:hover { background: var(--soft); }
 .tab[aria-current="true"] { background: var(--accent-soft); color: var(--strong); }
-.tab[data-role="side-all"] { color: var(--strong); }
+.tab[data-role="side-all"] { color: var(--strong); grid-template-columns: 14px minmax(0, 1fr) auto; }
+.tab .ico { grid-column: 1; width: 14px; height: 14px; margin-top: 2px; }
+.tab[data-role="side-all"] .tl { display: block; white-space: nowrap; text-overflow: ellipsis; }
 .tab .dot { margin: 6.5px 0 0 .5px; }
 .tab .tl {
   grid-column: 2; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;

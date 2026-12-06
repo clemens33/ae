@@ -699,6 +699,7 @@ function SideRow({ slug, label, title, group, pinned, unread, decisions, active,
     onClick=${() => select(slug)}
   >
     ${group ? html`<span class=${"dot " + group}></span>` : null}
+    ${slug ? null : html`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3h11v7.5H8L5 13v-2.5H2.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>`}
     <span class="tl">${label}</span>
     ${unread ? html`<span class="n" data-role="unread">${unread}</span>` : null}
     ${decisions ? html`<span class="dc" data-role="decisions">${decisionWords(decisions)}</span>` : null}
@@ -832,7 +833,7 @@ function SidePanel({ lists, unread, active, select }) {
     onKeyDown=${moveSideFocus}
   >
     <div class="side-top">
-      <ul><li><${SideRow} slug="" label="ae" title=${WHOLE_CHAT} active=${!active} select=${pick} /></li></ul>
+      <ul><li><${SideRow} slug="" label="ae orchestrator" title=${WHOLE_CHAT} active=${!active} select=${pick} /></li></ul>
       <h2 class="side-head">Topics</h2>
     </div>
     ${lists.filter(({ group }) => !group.hidden).map(({ group, topics }) => {

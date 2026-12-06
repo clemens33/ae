@@ -835,7 +835,7 @@ fn tree(tab: &mut Tab, check: &'static str) -> Checked {
         .into_iter()
         .map(|role| count(role, &|_| true))
         .sum::<usize>();
-    let all = count("button", &|name| name == "ae");
+    let all = count("button", &|name| name == "ae orchestrator");
     let lists: Vec<usize> = LABELS
         .into_iter()
         .map(|label| {

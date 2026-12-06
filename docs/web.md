@@ -248,7 +248,7 @@ that swaps the file or a folder between them can still change what the tab shows
 
 ## Topic side panel
 
-A panel on the left lists the topics. Its first row, **ae**, is the whole orchestrator chat without
+A panel on the left lists the topics. Its first row, **ae orchestrator** with a small chat-bubble icon in front, is the whole orchestrator chat without
 a topic and is selected when the page loads. Below it come the heading **Topics** and these groups;
 a topic is in the first one that fits, and an empty group is not shown:
 
