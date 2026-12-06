@@ -81,7 +81,7 @@ return {ok: !!left && !!nav && seen.nav === 'Topics' && heads.length === 1 &&
   first.top >= lr.top - 1 && first.top - lr.top <= 12 &&
   hr.top >= first.bottom - 1 && hr.top - first.bottom <= 8 &&
   !!below && below.top >= hr.bottom - 1 &&
-  seen.row === 'ae' && seen.current === 'true' &&
+  seen.row === 'ae orchestrator' && seen.current === 'true' &&
   groups.some(text => text.startsWith('All topics')), seen};
 ";
 
@@ -313,7 +313,7 @@ const seen = {head: !!head && hr.width > 0 && hr.height > 0 && hr.top >= 0 &&
   above: !!ar && !!hr && ar.height >= 44 && ar.top >= 0 && ar.bottom <= hr.top + 1,
   width: innerWidth, scroll: document.documentElement.scrollWidth,
   foot: !!foot && foot.bottom <= innerHeight + 1, nav: !!nav};
-return {ok: innerWidth === 360 && seen.nav && seen.head && seen.row === 'ae' && seen.above &&
+return {ok: innerWidth === 360 && seen.nav && seen.head && seen.row === 'ae orchestrator' && seen.above &&
   seen.scroll <= innerWidth && seen.foot, seen};
 ",
         "",

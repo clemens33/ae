@@ -611,7 +611,7 @@ const shape = (side, [current, expanded, rest]) => {
   const saw = {
     nav: side.tagName === 'NAV' && !side.hasAttribute('role') && side.getAttribute('aria-label') === 'Topics',
     tabRoles: side.querySelectorAll('[role=tab],[role=tablist],[role=tabpanel],[aria-selected],[aria-orientation]').length,
-    allFirst: rows[0]?.dataset.role === 'side-all' && rows[0].textContent.trim() === 'ae' &&
+    allFirst: rows[0]?.dataset.role === 'side-all' && rows[0].textContent.trim() === 'ae orchestrator' &&
       rows.slice(1).every(row => row.dataset.role === 'side-row'),
     listed: rows.length > 1 && rows.every(listed),
     named: named.length > 0 && named.every(Boolean),
@@ -1092,14 +1092,14 @@ pub(super) fn check_t5(tab: &mut Tab) -> Checked {
             "const saw = document.querySelectorAll('[data-pinned]').length; return {ok: saw === 0, saw};",
             "",
         )?;
-        // The overview and the four groups, read without a T5 locator, so that
+        // The overview and the five groups, read without a T5 locator, so that
         // the product before T5 meets the first T5 check rather than this wait.
         wait(
             tab,
             "t5-start",
             "const saw = {overview: !!document.querySelector('[data-panel=all]'), \
              groups: document.querySelectorAll('[data-group]').length}; \
-             return {ok: saw.overview && saw.groups === 4, saw};",
+             return {ok: saw.overview && saw.groups === 5, saw};",
             "",
         )?;
         structure(tab)?;
