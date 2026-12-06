@@ -118,15 +118,22 @@ pub(crate) const SEAT_CHARTER_5_MARKER: &str =
 pub(crate) const SEAT_CHARTER_6_MARKER: &str =
     "Keep every instruction, answer and report on the owner's essential goal";
 
+/// The sentence a seat prompt carries from charter version 7 on, when the
+/// orchestrator seat keeps `progress:` and `running:` current in the record of
+/// a moving topic and moves a seat of another session at a vendor usage limit.
+pub(crate) const SEAT_CHARTER_7_MARKER: &str =
+    "Keep `progress:` and `running:` current in the record of every `moving` topic";
+
 /// The charter version the seat template teaches. A running seat launched
 /// with an older one gets one charter update turn from its watchdog.
-pub(crate) const SEAT_CHARTER_VERSION: u32 = 6;
+pub(crate) const SEAT_CHARTER_VERSION: u32 = 7;
 
 /// The charter version a seat context or prompt `text` teaches: the count of
 /// the markers it carries in order, [`SEAT_CHARTER_MARKER`] (2),
 /// [`SEAT_CHARTER_3_MARKER`] (3), [`SEAT_CHARTER_4_MARKER`] (4),
-/// [`SEAT_CHARTER_5_MARKER`] (5) and [`SEAT_CHARTER_6_MARKER`] (6), from 1: a
-/// later marker without an earlier one teaches nothing more.
+/// [`SEAT_CHARTER_5_MARKER`] (5), [`SEAT_CHARTER_6_MARKER`] (6) and
+/// [`SEAT_CHARTER_7_MARKER`] (7), from 1: a later marker without an earlier one
+/// teaches nothing more.
 #[must_use]
 pub(crate) fn charter_version(text: &str) -> u32 {
     let markers = [
@@ -135,6 +142,7 @@ pub(crate) fn charter_version(text: &str) -> u32 {
         SEAT_CHARTER_4_MARKER,
         SEAT_CHARTER_5_MARKER,
         SEAT_CHARTER_6_MARKER,
+        SEAT_CHARTER_7_MARKER,
     ];
     let mut version = 1;
     for marker in markers {
@@ -5260,7 +5268,58 @@ pub(crate) mod tests {
         }
         let marker = "Begin every reply about one topic with that topic's `#<slug>`";
         assert!(blocks.lines().any(|line| line.contains(marker)));
-        assert_eq!(charter_version(&prompt), 6);
+        assert_eq!(charter_version(&prompt), 7);
+    }
+
+    /// Charter 7 teaches the orchestrator the two abilities of v2026.12.41: it
+    /// keeps `progress:` and `running:` current in the record of a moving topic,
+    /// and it moves a seat of another session that sits at a vendor usage limit
+    /// with `ae reseat`. The seeded prompt and the handbook carry both, the
+    /// topic sentences stand in the Topics block, the reseat sentences in the
+    /// Boundaries block, and the refusal list no longer claims that ae refuses
+    /// every reseat of another seat.
+    #[test]
+    fn charter_teaches_topic_progress_and_the_limit_reseat_in_the_seat_and_the_handbook() {
+        let prompt = web_charter_prompt();
+        for (source, text) in [
+            ("seeded prompt", prompt.as_str()),
+            (
+                "handbook",
+                include_str!("../../contrib/aeorchestrator/CHARTER.md"),
+            ),
+        ] {
+            let topics = web_charter_blocks(text);
+            for required in [
+                "`progress:`",
+                "`running:`",
+                "Keep `progress:` and `running:` current in the record of every `moving` topic",
+                "never put progress into `last:`",
+            ] {
+                assert!(
+                    topics.contains(required),
+                    "{source}: Topics lack {required:?}"
+                );
+            }
+            let (_, boundaries) = text
+                .split_once("\n## Boundaries\n")
+                .expect("the Boundaries block");
+            let words = boundaries.split_whitespace().collect::<Vec<_>>().join(" ");
+            for required in [
+                "`ae reseat <session> <agent> --using <profile>`",
+                "`[auto_reseat]`",
+                "every reseat of another seat that is not at a proven vendor limit",
+                "give the owner the printed command",
+            ] {
+                assert!(
+                    words.contains(required),
+                    "{source}: Boundaries lack {required:?}"
+                );
+            }
+            assert!(
+                !words.contains("every reseat of another seat and"),
+                "{source}: the refusal list must not refuse every reseat of another seat"
+            );
+        }
     }
 
     #[test]

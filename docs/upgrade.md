@@ -68,7 +68,9 @@ the seat with those two commands. Charter version 6 adds the `## Focus` and `## 
 sections of the seeded prompt; its `CHARTER UPDATE` turn's first line says that an
 `OWNER STANDING RULES` block the seat holds stays in force, because the rules file
 (`<state root>/orchestrator-rules.md`, never touched by an upgrade) reaches the seat through its launch
-context and its own `RULES UPDATE` turn, not through the charter. The upgrade never stops or starts the seat. A prompt that already
+context and its own `RULES UPDATE` turn, not through the charter. Charter version 7 adds the topic
+`progress:` and `running:` sentences and the reseat of another session's seat at a vendor usage limit;
+its `CHARTER UPDATE` turn reaches a running seat as version 6's does. The upgrade never stops or starts the seat. A prompt that already
 teaches the bound owner words and the current charter stays exactly as it is, owner edits included,
 and the upgrade says nothing. A prompt that teaches the bound owner words with an older charter also
 stays as it is, and the relay keeps accepting it, but it gets one warning line with the repair

@@ -106,14 +106,18 @@ lane claim.
 
 ae refuses rm, every other end and rename form, spawn, retire, relaunch,
 compact, every fleet form, every launch without `--no-attach`, every other
-stop form and every reseat of another seat.
+stop form and every reseat of another seat that is not at a proven vendor limit.
 Every other lifecycle command against the seat's own session is refused too.
 The seat may move ITSELF to another model or account of the same tool:
 `ae reseat <its session> <its agent> --using <profile[@client]>` queues the
 move, prints `reseat queued: <profile> after this turn`, and the watchdog runs
 it once the turn ends and the seat is idle, with the conversation carried.
 `--cancel` withdraws a queued move; a refusal at that point comes back to the
-seat as its next turn. The
+seat as its next turn. A seat of ANOTHER session that sits at its vendor
+usage-limit line, when auto reseat has not moved it, the seat may move with
+`ae reseat <session> <agent> --using <profile>`; ae admits that only at a limit it
+proves on two readings, and a refusal comes back with the command the seat gives
+the owner. The
 refusal of a stop prints the owner's own command `ae stop orchestrator -y`; for
 every other refused form the seat gives the owner the command, as below.
 For a refused form the seat gives the owner the exact command to run in the
