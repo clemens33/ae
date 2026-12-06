@@ -2,8 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.41] - 2026-12-06
+Release proof: hp whole receipt of 600c8a95b8dd3827fe300dd0686b96db7eb29075
+- Give the orchestrator focus rules and an owner rules file
+- Route same-session blockers to typed agent waits
+- Show progress and running work of a topic in ae web
+- List the topic progress browser check in the macOS subset
+- Let the orchestrator seat reseat another session's seat at a proven vendor limit
+- Update the CORE prompt hash pin
+
 ## [v2026.12.40] - 2026-12-06
-Release proof: hp whole receipt of 5a91cd469f4f7999ae8f781e775bb352689c8b36
 - Name the ae web side panel's first row ae orchestrator and put a small chat icon in front
 - Group a topic that only waits for a reply apart from Needs you, and never read digits after # as a topic tag
 - Fix the two pins the new label and the digit rule moved
