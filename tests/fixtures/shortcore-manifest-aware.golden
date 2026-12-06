@@ -66,8 +66,8 @@ Declare your current work state. It shows in `ae list` (per agent). Your `waitin
 ```bash
 {{DIR}}/state working "starting on X"
 {{DIR}}/state waiting-user "Which layout should we use? Vertical keeps panes readable; horizontal shows more context. Recommend vertical because readability matters; details: .local/layout.md"
-{{DIR}}/state waiting-agent "Waiting on colead's re-review of .local/slice.md; the gate is the only blocker, chase colead if this ages past 20m; details: .local/waiting.md"
-{{DIR}}/state blocked "Codex review blocks merge; lead unblocks req-Z. I ran local tests and recorded failures in .local/review.md."
+{{DIR}}/state waiting-agent --on colead "Waiting for colead to finish the candidate. I can start the review when the handoff appears in .local/review.md."
+{{DIR}}/state blocked "The artifact registry returns HTTP 503. I retried the upload and recorded the failures in .local/upload.md. The registry must recover before the upload can continue."
 {{DIR}}/state done "shipped X"
 {{DIR}}/state working --until 90m "your hp gate job; log .local/x/gate.log, exit .local/x/gate.exit"
 {{DIR}}/state                                                # print current state

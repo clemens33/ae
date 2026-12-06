@@ -121,8 +121,8 @@ Declare your current work state. It shows in `ae list` (per agent). Your `waitin
 ```bash
 ${sessions_dir}/state working "starting on X"
 ${sessions_dir}/state waiting-user "Which layout should we use? Vertical keeps panes readable; horizontal shows more context. Recommend vertical because readability matters; details: .local/layout.md"
-${sessions_dir}/state waiting-agent "Waiting on colead's re-review of .local/slice.md; the gate is the only blocker, chase colead if this ages past 20m; details: .local/waiting.md"
-${sessions_dir}/state blocked "Codex review blocks merge; lead unblocks req-Z. I ran local tests and recorded failures in .local/review.md."
+${sessions_dir}/state waiting-agent --on colead "Waiting for colead to finish the candidate. I can start the review when the handoff appears in .local/review.md."
+${sessions_dir}/state blocked "The artifact registry returns HTTP 503. I retried the upload and recorded the failures in .local/upload.md. The registry must recover before the upload can continue."
 ${sessions_dir}/state done "shipped X"
 ${sessions_dir}/state working --until 90m "your hp gate job; log .local/x/gate.log, exit .local/x/gate.exit"
 ${sessions_dir}/state                                                # print current state
@@ -2727,6 +2727,17 @@ mod tests {
     }
 
     #[test]
+    fn workspace_state_examples_use_a_typed_agent_wait_and_an_external_blocker() {
+        let dir = scratch("agent-wait-contract");
+        let manifest = manifest_document(&dir, "s", "/w", "/o", "local", "%0", &[]);
+        assert!(
+            manifest.contains("/state waiting-agent --on colead ")
+                && !manifest.contains("/state blocked \"Codex review blocks merge"),
+            "{manifest}"
+        );
+    }
+
+    #[test]
     fn the_folded_brief_clause_is_scoped_to_the_ctx_turn_it_is_rendered_in() {
         // CORE's one sentence: the ctx marker means setup and its attached
         // brief is the assignment — taught to both seat classes.
@@ -3159,7 +3170,7 @@ mod tests {
             );
             for sentence in [
                 "working — you are doing the task; declare it when you start or resume, not after finishing.",
-                "waiting-agent — you need a named agent's answer or result before continuing (an ask you sent, or a worker you spawned). Typed: waiting-agent --on <agent|session:agent|@session> 'reason'.",
+                "waiting-agent — another agent must act before you continue, including your driver or spawner. No ask is required. Typed: waiting-agent --on <agent|session:agent|@session> 'reason'.",
                 "waiting-user — only after you asked the human yourself and cannot continue without the answer; an optional offer is done.",
                 "blocked — an external impediment (service, dependency, broken host), never another agent.",
                 "done — you handed your result back, or your owner paused you for an explained reason; nothing is left for you to do, even if follow-up questions may come.",

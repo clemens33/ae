@@ -612,6 +612,26 @@ impl Failure {
     }
 }
 
+/// Refusal for a `blocked` reason that names a roster agent. Hyphens and
+/// underscores are part of agent names. The owner and orchestrator are external roles.
+pub(crate) fn blocked_on_agent(
+    dir: &Path,
+    reason: &str,
+    meta: &crate::meta::Meta,
+) -> Option<String> {
+    let agent = reason
+        .split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '-'))
+        .find(|word| {
+            !matches!(*word, "owner" | "orchestrator")
+                && meta.roster().iter().any(|seat| seat.name == *word)
+        })?;
+    let helper = crate::words::shell_quote(&dir.join("state").to_string_lossy());
+    let reason = crate::words::shell_quote(&reason.replace(['\r', '\n'], " "));
+    Some(format!(
+        "ae: state not recorded: a same-session wait uses {helper} waiting-agent --on {agent} {reason}"
+    ))
+}
+
 /// Record `declaration` for `viewer` in `dir`'s container, and return the
 /// success line for stdout — only once the bytes are down.
 ///
@@ -666,10 +686,31 @@ mod tests {
     };
     use crate::requests::Viewer;
     use crate::time::Timestamp;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     fn words(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    #[test]
+    fn blocked_reason_ignores_external_roles_and_partial_names() {
+        let dir = Path::new("/sessions/example");
+        let meta = crate::meta::Meta::parse(
+            "schema=2\nseat.main=driver_api\nseat.worker.0=owner\nseat.worker.1=orchestrator\n",
+        );
+        assert_eq!(meta.roster().len(), 3);
+        assert_eq!(
+            super::blocked_on_agent(
+                dir,
+                "owner, orchestrator, Driver_api, and driver_api_v2",
+                &meta
+            ),
+            None
+        );
+        assert_eq!(
+            super::blocked_on_agent(dir, "Waiting for driver_api's upload.", &meta),
+            Some(r"ae: state not recorded: a same-session wait uses '/sessions/example/state' waiting-agent --on driver_api 'Waiting for driver_api'\''s upload.'".to_owned())
+        );
     }
 
     fn scratch(tag: &str) -> PathBuf {

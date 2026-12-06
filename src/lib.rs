@@ -3750,12 +3750,16 @@ fn run_state(
         }
         Ok(state::Command::Declare(declaration)) => declaration,
     };
-    match state::declare(
-        dir,
-        &calling_viewer(dir),
-        &declaration,
-        time::Timestamp::now(),
-    ) {
+    let viewer = calling_viewer(dir);
+    if viewer.is_known()
+        && declaration.value == "blocked"
+        && let Ok(meta) = session::read_meta(dir)
+        && let Some(refusal) = state::blocked_on_agent(dir, &declaration.reason, &meta)
+    {
+        writeln!(err, "{refusal}")?;
+        return Ok(state::EXIT_FAILED);
+    }
+    match state::declare(dir, &viewer, &declaration, time::Timestamp::now()) {
         Ok(line) => {
             out.write_all(line.as_bytes())?;
             // A wait on a seat this session does not hold is a likely typo,

@@ -2453,6 +2453,83 @@ fn a_spawned_pane_cannot_declare_waiting_user_but_can_declare_waiting_agent() {
 }
 
 #[test]
+fn state_blocked_rejects_a_roster_wait_and_the_suggested_state_records_it() {
+    let mut scratch = OwnedScratch::root("cli", "bw");
+    let socket = scratch.join("sock");
+    scratch.add_tmux_server(socket.clone());
+    let server = ae::inventory::ServerId::Selected(ae::meta::Selector::Socket(socket.clone()));
+    let tmux = |tail: &[&str]| {
+        let mut args = ae::tmux::server_args(&server);
+        args.extend(tail.iter().map(|arg| (*arg).to_owned()));
+        run_tmux(&args, &scratch)
+    };
+    assert!(tmux(&["-f", "/dev/null", "new-session", "-d", "-s", "slice"]).0);
+    let (_, pane) = tmux(&["display-message", "-p", "-t", "slice", "#{pane_id}"]);
+    let pane = pane.trim();
+    assert!(tmux(&["set-option", "-p", "-t", pane, "@ae_slot", "spawned.0"]).0);
+    assert!(tmux(&["set-option", "-p", "-t", pane, "@ae_agent", "reviewer"]).0);
+
+    let dir = scratch.join("sessions/slice");
+    std::fs::create_dir_all(&dir).expect("session directory");
+    std::fs::write(
+        dir.join("meta"),
+        concat!(
+            "schema=2\nmode=local\nsession=slice\n",
+            "seat.main=driver\nprofile.main=demo\nagent_bin.main=codex\n",
+            "seat.worker.0=driver-api\nprofile.worker.0=demo\nagent_bin.worker.0=codex\n",
+            "seat.spawned.0=reviewer\nprofile.spawned.0=demo\nagent_bin.spawned.0=codex\n",
+        ),
+    )
+    .expect("session roster");
+    let run = |tail: &[&str]| {
+        ae().env("TMUX", format!("{},0,0", socket.display()))
+            .env("TMUX_PANE", pane)
+            .arg(ae::cli::STATE)
+            .arg(&dir)
+            .args(tail)
+            .output()
+            .expect("the ae binary runs")
+    };
+    let journal = dir.join("events.jsonl");
+    let reason = "Waiting for (driver-api) to finish the driver's candidate. The reviewer can continue after the handoff in .local/review.md.";
+    let refused = run(&["blocked", reason]);
+    let recorded_on_refusal = std::fs::read(&journal);
+    let accepted = run(&["waiting-agent", "--on", "driver-api", reason]);
+    let content = std::fs::read_to_string(&journal).expect("the typed wait records a state");
+
+    assert!(accepted.status.success(), "{accepted:?}");
+    assert!(accepted.stderr.is_empty(), "{accepted:?}");
+    assert!(content.contains("\"ref\":\"waiting-agent\""), "{content}");
+    assert!(content.contains("\"wait_on\":\"driver-api\""), "{content}");
+    assert!(
+        !refused.status.success(),
+        "blocked wrote {recorded_on_refusal:?}: {refused:?}"
+    );
+    assert!(refused.stdout.is_empty(), "{refused:?}");
+    let error = String::from_utf8(refused.stderr).expect("UTF-8 stderr");
+    assert_eq!(error.lines().count(), 1, "{error}");
+    assert!(
+        error.contains(r"waiting-agent --on driver-api 'Waiting for (driver-api) to finish the driver'\''s candidate. The reviewer can continue after the handoff in .local/review.md.'"),
+        "{error}"
+    );
+    assert_eq!(
+        recorded_on_refusal
+            .expect_err("the refusal opens no journal")
+            .kind(),
+        std::io::ErrorKind::NotFound
+    );
+    assert_eq!(content.lines().count(), 1, "{content}");
+
+    let external = "The artifact service driver-api-prod returns HTTP 503. The owner and orchestrator can see the retry evidence in .local/review.md.";
+    let allowed = run(&["blocked", external]);
+    assert!(allowed.status.success(), "{allowed:?}");
+    assert!(allowed.stderr.is_empty(), "{allowed:?}");
+    let content = std::fs::read_to_string(&journal).expect("the external blocker records a state");
+    assert_eq!(content.lines().count(), 2, "{content}");
+    assert!(content.contains("\"ref\":\"blocked\""), "{content}");
+}
+
+#[test]
 fn requests_defaults_to_mine_and_refuses_at_one_with_no_identity() {
     // The default mode is `mine`, and outside a pane `mine` cannot be answered.
     let root = scratch("requests-default");
