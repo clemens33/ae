@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.37] - 2026-12-06
+Release proof: hp whole receipt of 079368c89b2905cdae332867dc87616ff9ca5247
+- Answer claude 2.1.337's home hooks trust block in a narrow pane
+
 ## [v2026.12.36] - 2026-12-05
-Release proof: hp merge gate on base 0290117da321f0929f7c0daad0e94f8bc18edadb, whole receipt age 6001s, not selected: 0 of all
 - Tell the owner when a phone message stays undelivered, and let their order restart the orchestrator
 
 ## [v2026.12.35] - 2026-12-05
