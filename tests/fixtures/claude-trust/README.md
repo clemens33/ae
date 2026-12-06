@@ -102,3 +102,37 @@ combination alone.
 `claude-home-trust-hooks-yes-2.1.337-{34,38}x30.txt` are the same blocks after ONE
 Down key in the private probe: only the two option rows change, `❯` moves to
 `Yes, I trust this folder`. The Enter key was never sent.
+
+## Claude 2.1.337 home hooks block that lost one row in a redraw
+
+The live lead pane of the `workflows` session (39x23, work dir the home folder, a
+`.claude/settings.json` with hooks) drew `Accessing workspace:` directly above
+`Quick safety check`: no folder row. Cause, reproduced on 2026-12-06: ae's tmux
+window is first 24 rows tall, claude draws the block (25 rows from rule to hint, more
+with the leading blank, so taller than the pane), and the status line then makes the
+window 23 rows. claude redraws on that resize and the redraw LOSES ONE ROW at the
+pane's edge. Which row depends on the new height, never on the folder.
+
+Private probes, macOS, `capture-pane -p -J -S -40 -E -`, no model called:
+
+- The shrink recipe: a private tmux server (`-S`), `env -i` with a scratch HOME that
+  is also the cwd (`/private/tmp/qNNNN/ckriech`, so the block is the home one), its
+  `.claude/settings.json` one hook, `CLAUDE_CONFIG_DIR` elsewhere, window `W x (H+1)`,
+  four seconds for the first draw, `resize-window -y H`, three seconds, capture.
+  Scripts: `.local/trusthome2/probe-scripts/p3.sh` and `sweep.sh`.
+- A launch by the released ae 2026.12.37 under a scratch HOME (`aeprobe.sh`): the lead
+  pane is 39x23, lead-pair layout, claude 2.1.337 on `claude-mic`, the frame equals the
+  live pane's from the heading down, byte for byte, four launches of four.
+
+| Fixture | What it is |
+|---|---|
+| `claude-home-trust-hooks-folderless-2.1.337-{34x25,36x25,37x24,38x24,39x23,40x22,45x20}.txt` | the shrink recipe at each size where the FOLDER row is the lost one: rule to hint 26, 26, 25, 25, 24, 23 and 21 rows |
+| `claude-home-trust-hooks-folderless-yes-2.1.337-{34x25,38x24,39x23,45x20}.txt` | the same frames after ONE Down key (private server only): only the two option rows change |
+| `claude-home-trust-hooks-folderless-live-2.1.337-39x23.txt` | the orchestrator's read-only peek of the live pane, unedited, with the shell's rows above the block |
+| `claude-home-trust-hooks-folderless-ae-launch-2.1.337-39x23.txt` | the released ae's own launch under a scratch HOME |
+| `claude-home-trust-hooks-lostrow-{rule-39x25,heading-39x24,quick-39x22}.txt` | the same recipe at 39 columns where ANOTHER row is lost: the rule, the heading, the first row of the question. They stay refused |
+
+At 39 columns the lost row by pane height is: 26 or more none, 25 the rule, 24 the
+heading, 23 the folder row, 22 the first row of the question, 21 and fewer none. The
+default-config home block (no hooks, 20 rows from rule to hint) loses its folder row
+only in a pane 17 or 18 rows tall; it is not read without its folder row.

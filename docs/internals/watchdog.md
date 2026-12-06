@@ -869,7 +869,7 @@ line, list, notice and hooks warning included. The compact frame is stricter tha
 folder row or wrapped rows directly between heading and question, no blank but the ASCII space, the
 hint exactly, and at most 25 rows from rule to hint (a settings block may add its wrapped folder's
 further rows, and the home folder's hooks block two rows at 34 to 36 columns and one at 37 and 38,
-where claude 2.1.337 wraps it taller: `SettingsShape::narrow`). A block separated only in part, or whose words run on inside a row, is named.
+where claude 2.1.337 wraps it taller: `SettingsShape::narrow`; one row less, with the heading directly above the question, for the home folder's hooks block that lost its folder row in a redraw: `SettingsShape::folder_row`, answered by `autotrust::nameless_home`). A block separated only in part, or whose words run on inside a row, is named.
 
 The raw warning text rides in `TrustSighting::block`, so both reads and the read after the arrow
 must show the same body. Every proof of `autotrust::due` above still holds; the config home is not consulted. A

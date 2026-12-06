@@ -373,7 +373,8 @@ pub enum TrustVariant {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustSighting {
     /// The folder the block names, an absolute path: its one row, trimmed,
-    /// exactly as drawn, or the rows claude wrapped it over, joined.
+    /// exactly as drawn, or the rows claude wrapped it over, joined. Empty
+    /// exactly when the block draws no folder row ([`TrustSighting::folderless`]).
     pub folder: String,
     /// `None` for a folder drawn on one row. A joined folder proves nothing by
     /// itself, because claude drops a space at a wrap point: this then holds
@@ -388,6 +389,22 @@ pub struct TrustSighting {
     /// never sanitized; empty for the plain and home blocks. Two reads, and
     /// the read after the arrow, must carry the same text.
     pub block: String,
+}
+
+impl TrustSighting {
+    /// The block draws no folder row: its heading stands directly above its
+    /// question, so the frame names no folder at all. claude 2.1.337 loses one
+    /// row of the home folder's hooks block when its window gets shorter after
+    /// the first draw, and in a 39x23 pane that row is the folder row. Only the
+    /// compact home block with its measured hooks rows is read this way
+    /// ([`TrustSighting::variant`] is then `HomeSettings`), and it proves
+    /// nothing about the folder by itself: `auto_trust` answers it only for a
+    /// seat whose recorded folder is the user's HOME with the tool standing in
+    /// it.
+    #[must_use]
+    pub fn folderless(&self) -> bool {
+        self.folder.is_empty()
+    }
 }
 
 /// Whether `buf` shows a prompt only the HUMAN may answer, for `agent_bin` —
@@ -648,7 +665,7 @@ fn trust_block(
             return Err("the block is not drawn right under its rule".to_owned());
         }
         let block = &window[heading..=hint];
-        if let Some(why) = startup::compact_frame(block, question - heading, spec, glyph) {
+        if let Some(why) = startup::compact_frame(block, question - heading, spec, glyph, false) {
             return Err(why);
         }
     }

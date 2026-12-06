@@ -1007,6 +1007,20 @@ pub(crate) struct SettingsShape {
     /// more, as `(frame width, extra rows)`; empty unless measured. A width not
     /// listed draws no extra row.
     pub(crate) narrow: &'static [(usize, usize)],
+    /// Whether claude is measured to lose the folder row of this combination's
+    /// compact block in a redraw (`tests/fixtures/claude-trust/README.md`).
+    pub(crate) folder_row: FolderRow,
+}
+
+/// What a redraw does to the folder row of a settings block's compact layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FolderRow {
+    /// Never measured without it: a block with no folder row is refused.
+    Drawn,
+    /// Measured without it: the heading stands directly above the question.
+    /// Such a block names no folder, and `auto_trust` answers it only by the
+    /// proof of `TrustSighting::folderless`.
+    MayBeLost,
 }
 
 /// Claude's settings warnings, measured on 2.1.330.
@@ -1169,6 +1183,7 @@ const CLAUDE_SETTINGS_TRUST: StartupDialog = StartupDialog {
                 hooks: false,
                 loads: "Trusting this folder loads .claude/settings.json.",
                 narrow: &[],
+                folder_row: FolderRow::Drawn,
             },
             SettingsShape {
                 home: false,
@@ -1176,6 +1191,7 @@ const CLAUDE_SETTINGS_TRUST: StartupDialog = StartupDialog {
                 hooks: false,
                 loads: "Trusting this folder loads .claude/settings.json.",
                 narrow: &[],
+                folder_row: FolderRow::Drawn,
             },
             SettingsShape {
                 home: false,
@@ -1183,6 +1199,7 @@ const CLAUDE_SETTINGS_TRUST: StartupDialog = StartupDialog {
                 hooks: true,
                 loads: "Trusting this folder loads .claude/settings.json (runs commands).",
                 narrow: &[],
+                folder_row: FolderRow::Drawn,
             },
             SettingsShape {
                 home: true,
@@ -1193,6 +1210,11 @@ const CLAUDE_SETTINGS_TRUST: StartupDialog = StartupDialog {
                 // 36 columns, 26 at 37 and 38, 25 at 39
                 // (`claude-home-trust-hooks-2.1.337-*.txt`). Below 34 the hint wraps.
                 narrow: &[(34, 2), (35, 2), (36, 2), (37, 1), (38, 1)],
+                // A redraw in a window one row shorter than claude drew it in loses ONE
+                // row at the pane's edge; at 39x23 that is the folder row, so the
+                // heading stands directly above the question and the block is one row
+                // shorter (`claude-home-trust-hooks-folderless-*`).
+                folder_row: FolderRow::MayBeLost,
             },
         ],
     }),
@@ -2415,6 +2437,22 @@ mod tests {
             .answers
             .iter()
             .filter(|shape| !shape.narrow.is_empty())
+            .map(|shape| (shape.home, shape.permissions, shape.hooks))
+            .collect();
+        assert_eq!(listed, [(true, false, true)]);
+    }
+
+    /// A block with no folder row is measured for the home folder's hooks block
+    /// alone; every other combination refuses it.
+    #[test]
+    fn only_the_home_hooks_combination_may_lose_its_folder_row() {
+        let StartupEvidence::TrustWarnings(warnings) = CLAUDE_SETTINGS_TRUST.evidence else {
+            panic!("claude's settings dialog is a trust-warnings dialog");
+        };
+        let listed: Vec<_> = warnings
+            .answers
+            .iter()
+            .filter(|shape| shape.folder_row == FolderRow::MayBeLost)
             .map(|shape| (shape.home, shape.permissions, shape.hooks))
             .collect();
         assert_eq!(listed, [(true, false, true)]);

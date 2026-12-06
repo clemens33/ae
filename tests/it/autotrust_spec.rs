@@ -3906,3 +3906,101 @@ fn trustwrap_a_one_row_folder_is_answered_as_before() {
     rig.start_stepped();
     rig.trusted(b"\x1b[B\r");
 }
+
+// claude 2.1.337's home hooks block after it lost its folder row in a redraw
+// (`trustwrap_spec.rs`, real frames). The frame names no folder, so three facts
+// stand in for the row: the block says it is the HOME folder's, the seat's
+// recorded folder is the watchdog's HOME, and the proven claude stands in that
+// folder. The rig's HOME is its root, which is also the seat's recorded folder.
+
+const NAMELESS: &str =
+    include_str!("../fixtures/claude-trust/claude-home-trust-hooks-folderless-2.1.337-39x23.txt");
+const NAMELESS_YES: &str = include_str!(
+    "../fixtures/claude-trust/claude-home-trust-hooks-folderless-yes-2.1.337-39x23.txt"
+);
+const NAMELESS_NOT_HOME: &str = "the seat's folder is not HOME";
+const NAMELESS_NOT_STANDING: &str = "claude is not provably standing in HOME";
+
+/// A folder under the rig's root, canonical.
+fn trusthome2_under_root(rig: &Rig, name: &str) -> String {
+    fs::canonicalize(rig.root.join(name))
+        .unwrap_or_else(|why| panic!("setup: {name}: {why}"))
+        .display()
+        .to_string()
+}
+
+#[test]
+fn trusthome2_a_folderless_home_block_is_answered_for_a_claude_standing_in_the_seat_folder() {
+    for (tag, frame, keys) in [
+        ("nameless-down", NAMELESS, b"\x1b[B\r".as_slice()),
+        ("nameless-yes", NAMELESS_YES, b"\r".as_slice()),
+    ] {
+        let mut rig = Rig::new(tag, "claude", "normal");
+        let home = fs::canonicalize(&rig.root).unwrap_or_else(|why| panic!("setup: HOME: {why}"));
+        trustwrap_stand(&rig, &home.display().to_string(), frame, false);
+        rig.start_stepped();
+        rig.trusted(keys);
+        assert_eq!(rig.count("auto-trust-reserved"), 1, "{tag}");
+        assert_eq!(
+            rig.count("human-prompt"),
+            0,
+            "{tag}: a landed answer is not named"
+        );
+    }
+}
+
+/// The block's own words say home, and the seat's recorded folder is the only
+/// folder ae chose: another recorded folder gets no key, even when claude
+/// stands in it, and even when claude stands in HOME.
+#[test]
+fn trusthome2_a_folderless_block_for_a_seat_folder_that_is_not_home_gets_no_key() {
+    for (tag, stands_in_home) in [("nameless-seat-other", false), ("nameless-seat-away", true)] {
+        let mut rig = Rig::new(tag, "claude", "normal");
+        let other = trusthome2_under_root(&rig, "other");
+        let home = trusthome2_under_root(&rig, ".");
+        rig.replace_meta("work_dir.main", &other);
+        let stand = if stands_in_home { &home } else { &other };
+        trustwrap_stand(&rig, stand, NAMELESS, false);
+        trustfix_named_without_keys(&mut rig, tag, &["folder trust", NAMELESS_NOT_HOME]);
+    }
+}
+
+/// The seat's folder is HOME, and only a claude the process table, tmux and the
+/// kernel all show standing there is answered: anything else, anything unread,
+/// is named with the reason and no key.
+#[test]
+fn trusthome2_a_folderless_block_gets_no_key_unless_claude_provably_stands_in_home() {
+    for (tag, away, behind, wrapper) in [
+        ("nameless-elsewhere", true, false, ""),
+        ("nameless-behind", false, true, ""),
+        ("nameless-nocwd", false, false, "cwd-unknown"),
+        ("nameless-nops", false, false, "ps-silent"),
+    ] {
+        let mut rig = Rig::new(tag, "claude", "normal");
+        let home = trusthome2_under_root(&rig, ".");
+        let stand = if away {
+            trusthome2_under_root(&rig, "other")
+        } else {
+            home
+        };
+        trustwrap_stand(&rig, &stand, NAMELESS, behind);
+        if wrapper == "ps-silent" {
+            trustwrap_silent_leader_query(&rig);
+        }
+        write(rig.root.join("wrapper"), wrapper);
+        trustfix_named_without_keys(&mut rig, tag, &["folder trust", NAMELESS_NOT_STANDING]);
+    }
+}
+
+#[test]
+fn trusthome2_claude_leaving_home_between_keys_gets_no_enter() {
+    let mut rig = Rig::new("nameless-moves", "claude", "normal");
+    let home = trusthome2_under_root(&rig, ".");
+    trustwrap_stand(&rig, &home, NAMELESS, false);
+    write(rig.root.join("wrapper"), "cwd-moves");
+    rig.start_stepped();
+    rig.until("the stopped answer", || rig.count("auto-trust-failed") == 1);
+    assert_eq!(rig.wire(), b"\x1b[B", "Down only: the Enter is never sent");
+    assert_eq!(rig.count("auto-trust"), 0, "no completion");
+    assert_eq!(rig.count("auto-trust-reserved"), 1, "the start is spent");
+}

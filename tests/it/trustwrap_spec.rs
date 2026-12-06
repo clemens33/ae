@@ -9,7 +9,7 @@
 //! stands in a joined folder before any key is pinned in `autotrust_spec.rs`.
 
 use ae::tmux::Key;
-use ae::watchdog::{HumanPrompt, TrustVariant, human_prompt_class};
+use ae::watchdog::{HumanPrompt, TrustSighting, TrustVariant, human_prompt_class};
 
 /// A captured claude frame under `tests/fixtures/claude-trust/`.
 macro_rules! frame {
@@ -447,6 +447,291 @@ fn trusthome_a_narrow_block_with_yes_selected_needs_no_arrow() {
             (&yes.folder, yes.variant, &yes.block),
             (&down.folder, down.variant, &down.block),
             "{label}"
+        );
+    }
+}
+
+// claude 2.1.337 draws the home folder's hooks block 24 to 28 rows tall, and a
+// tmux window that gets one row shorter after claude drew its first frame (the
+// status line of ae's own launch, or a human's terminal) makes claude redraw
+// the block in a pane it does not fit: the redraw LOSES ONE ROW, at the edge of
+// the pane. In a 39x23 pane that row is the folder row, so the heading stands
+// directly above the question. Real frames captured 2026-12-06 in private
+// probes: the shrink recipe at each size, the orchestrator's own capture of
+// the live pane, and a launch by the released ae itself
+// (`tests/fixtures/claude-trust/README.md`). A frame that names no folder
+// proves nothing about the folder: `autotrust_spec.rs` proves the answer to it.
+
+/// The block that lost its folder row, by pane size, and its rows from rule to
+/// hint. The frame is one row shorter than the same block with its folder row.
+fn folderless_frames() -> [(&'static str, usize, &'static str); 7] {
+    [
+        (
+            "34x25",
+            26,
+            frame!("home-trust-hooks-folderless-2.1.337-34x25"),
+        ),
+        (
+            "36x25",
+            26,
+            frame!("home-trust-hooks-folderless-2.1.337-36x25"),
+        ),
+        (
+            "37x24",
+            25,
+            frame!("home-trust-hooks-folderless-2.1.337-37x24"),
+        ),
+        (
+            "38x24",
+            25,
+            frame!("home-trust-hooks-folderless-2.1.337-38x24"),
+        ),
+        (
+            "39x23",
+            24,
+            frame!("home-trust-hooks-folderless-2.1.337-39x23"),
+        ),
+        (
+            "40x22",
+            23,
+            frame!("home-trust-hooks-folderless-2.1.337-40x22"),
+        ),
+        (
+            "45x20",
+            21,
+            frame!("home-trust-hooks-folderless-2.1.337-45x20"),
+        ),
+    ]
+}
+
+/// The same block, both drawn by the live lead pane of the `workflows` session
+/// (39x23) and by a launch of the released ae under a scratch HOME.
+fn folderless_live() -> [(&'static str, &'static str); 2] {
+    [
+        (
+            "live pane",
+            frame!("home-trust-hooks-folderless-live-2.1.337-39x23"),
+        ),
+        (
+            "ae launch",
+            frame!("home-trust-hooks-folderless-ae-launch-2.1.337-39x23"),
+        ),
+    ]
+}
+
+/// The row of the rule up to the hint row, counted.
+fn rule_to_hint(frame: &str) -> usize {
+    let rows: Vec<&str> = frame.lines().collect();
+    let rule = rows
+        .iter()
+        .rposition(|row| row.starts_with('\u{2500}'))
+        .unwrap_or_else(|| panic!("setup: the rule"));
+    let hint = rows
+        .iter()
+        .rposition(|row| row.contains("Enter to confirm"))
+        .unwrap_or_else(|| panic!("setup: the hint"));
+    hint - rule + 1
+}
+
+/// The measured hooks block with its folder row, at 39 columns: the block the
+/// lost row belonged to.
+fn with_its_folder_row() -> TrustSighting {
+    named("39 columns", frame!("home-trust-hooks-2.1.337-39x30"))
+        .trust
+        .unwrap_or_else(|| panic!("setup: the block with its folder row is a sighting"))
+}
+
+#[test]
+fn trusthome2_a_home_hooks_block_that_lost_its_folder_row_is_a_sighting_naming_no_folder() {
+    let control = with_its_folder_row();
+    assert!(!control.folderless(), "control: a folder row names one");
+    let mut seen: Vec<(String, &str)> = folderless_frames()
+        .iter()
+        .map(|(size, rows, frame)| {
+            assert_eq!(
+                rule_to_hint(frame),
+                *rows,
+                "setup: {size} draws {rows} rows"
+            );
+            (format!("{size} shrink"), *frame)
+        })
+        .collect();
+    seen.extend(
+        folderless_live()
+            .iter()
+            .map(|(label, frame)| ((*label).to_owned(), *frame)),
+    );
+    for (label, frame) in seen {
+        let rows: Vec<&str> = frame.lines().collect();
+        let heading = rows
+            .iter()
+            .position(|row| row.contains("Accessing workspace:"))
+            .expect("setup: the heading");
+        assert!(
+            rows[heading + 1].contains("Quick safety check"),
+            "setup: {label} draws no folder row"
+        );
+        let prompt = named(&label, frame);
+        assert_eq!(prompt.differs, None, "{label}");
+        let trust = prompt
+            .trust
+            .unwrap_or_else(|| panic!("{label}: the measured block is a sighting"));
+        assert!(trust.folderless(), "{label}");
+        assert_eq!(trust.folder, "", "{label}: no folder is named");
+        assert_eq!(trust.wrapped, None, "{label}");
+        assert_eq!(trust.variant, TrustVariant::HomeSettings, "{label}");
+        assert_eq!(trust.toward_yes, Some(Key::Down), "{label}");
+        assert_eq!(
+            trust.block, control.block,
+            "{label}: the same warning text as the block with its folder row"
+        );
+    }
+}
+
+/// The read after the arrow: Yes selected, nothing else changed. It carries
+/// the variant and warning text of the read before, as `Proof::covers` needs.
+#[test]
+fn trusthome2_a_folderless_block_with_yes_selected_needs_no_arrow() {
+    for (size, before, after) in [
+        (
+            "34x25",
+            frame!("home-trust-hooks-folderless-2.1.337-34x25"),
+            frame!("home-trust-hooks-folderless-yes-2.1.337-34x25"),
+        ),
+        (
+            "38x24",
+            frame!("home-trust-hooks-folderless-2.1.337-38x24"),
+            frame!("home-trust-hooks-folderless-yes-2.1.337-38x24"),
+        ),
+        (
+            "39x23",
+            frame!("home-trust-hooks-folderless-2.1.337-39x23"),
+            frame!("home-trust-hooks-folderless-yes-2.1.337-39x23"),
+        ),
+        (
+            "45x20",
+            frame!("home-trust-hooks-folderless-2.1.337-45x20"),
+            frame!("home-trust-hooks-folderless-yes-2.1.337-45x20"),
+        ),
+    ] {
+        let (down, yes) = (named(size, before), named(size, after));
+        let (down, yes) = (
+            down.trust.expect("the block before the arrow"),
+            yes.trust.expect("the block after the arrow"),
+        );
+        assert!(yes.folderless() && down.folderless(), "{size}");
+        assert_eq!(yes.toward_yes, None, "{size}: Yes is selected");
+        assert_eq!(
+            (&yes.folder, yes.variant, &yes.block, &yes.wrapped),
+            (&down.folder, down.variant, &down.block, &down.wrapped),
+            "{size}"
+        );
+    }
+}
+
+/// The same pane size loses another row at another height: the rule, the
+/// heading or the question's first row. Those frames are not the measured
+/// folderless shape and stay as they were: never a sighting.
+#[test]
+fn trusthome2_a_block_that_lost_another_row_is_no_sighting() {
+    for (label, frame) in [
+        (
+            "rule lost, 39x25",
+            frame!("home-trust-hooks-lostrow-rule-2.1.337-39x25"),
+        ),
+        (
+            "heading lost, 39x24",
+            frame!("home-trust-hooks-lostrow-heading-2.1.337-39x24"),
+        ),
+        (
+            "question row lost, 39x22",
+            frame!("home-trust-hooks-lostrow-quick-2.1.337-39x22"),
+        ),
+    ] {
+        assert!(
+            human_prompt_class(frame, "claude").is_none_or(|prompt| prompt.trust.is_none()),
+            "{label}: never a sighting"
+        );
+    }
+}
+
+/// No folder row proves nothing, so ONLY the compact home block that draws the
+/// measured hooks rows is read that way. Every other reading keeps the refusal
+/// it had.
+#[test]
+fn trusthome2_only_the_compact_home_hooks_block_is_read_without_a_folder_row() {
+    let measured = frame!("home-trust-hooks-folderless-2.1.337-39x23");
+    let swap = |from: &str, to: &str| {
+        let changed = measured.replacen(from, to, 1);
+        assert_ne!(changed, measured, "setup: {from:?}");
+        changed
+    };
+    // The block of a project folder that is not the user's home draws the same
+    // rows without the home sentence.
+    let not_home = swap(" home folder, so Yes lasts for this\n session only.\n", "").replace(
+        " and execute files here. This is your\n",
+        " and execute files here.\n",
+    );
+    // The spaced layout of the same block with its folder row removed.
+    let spaced = frame!("home-trust-hooks-2.1.337-39x30");
+    let spaced_rows = spaced
+        .replacen(" Accessing workspace:\n", " Accessing workspace:\n\n", 1)
+        .replacen(" /private/tmp/u/ck\n", "\n", 1);
+    for (label, frame) in [
+        ("not the home block", not_home),
+        (
+            "the home sentence changed",
+            swap("so Yes lasts for this", "so Yes lasts for all"),
+        ),
+        (
+            "an unmeasured settings source",
+            swap(" commands).\n", " commands) and .mcp.json.\n"),
+        ),
+        (
+            "a blank row under the heading",
+            swap(" Accessing workspace:\n", " Accessing workspace:\n\n"),
+        ),
+        (
+            "a row that is no path under the heading",
+            swap(
+                " Accessing workspace:\n",
+                " Accessing workspace:\n not a path\n",
+            ),
+        ),
+        ("the spaced layout", spaced_rows),
+        (
+            "no hint row",
+            swap(" Enter to confirm · Esc to cancel\n", ""),
+        ),
+    ] {
+        assert!(
+            human_prompt_class(&frame, "claude").is_none_or(|prompt| prompt.trust.is_none()),
+            "{label}: never a sighting"
+        );
+    }
+}
+
+/// The allowance is the measured height and no more: the same words wrapped
+/// onto one more row are named, at each width up to 39, where the measured
+/// height is the bound (wider panes draw fewer rows).
+#[test]
+fn trusthome2_one_row_more_than_the_measured_folderless_height_is_named() {
+    for (size, _, frame) in folderless_frames().into_iter().take(5) {
+        let row = frame
+            .lines()
+            .find(|row| row.starts_with(" Claude Code'll"))
+            .expect("setup: the access paragraph");
+        let (head, last) = row.rsplit_once(' ').expect("setup: a row of words");
+        let taller = frame.replacen(&format!("{row}\n"), &format!("{head}\n {last}\n"), 1);
+        assert_ne!(taller, frame, "setup: {size}");
+        let prompt = human_prompt_class(&taller, "claude");
+        assert!(
+            prompt.as_ref().is_some_and(|prompt| prompt.trust.is_none()
+                && prompt
+                    .differs
+                    .as_deref()
+                    .is_some_and(|why| why.contains("taller than the measured ones"))),
+            "{size}: one row more is named: {prompt:?}"
         );
     }
 }

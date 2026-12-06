@@ -63,6 +63,9 @@ pub(crate) struct Proof {
     /// The tool process of the proven start.
     pid: u32,
     folder: PathBuf,
+    /// The block drew no folder row, so the proof rests on the seat's folder
+    /// being HOME with the tool standing in it ([`TrustSighting::folderless`]).
+    folderless: bool,
     kind: Kind,
     /// The measured block variant this proof covers.
     variant: TrustVariant,
@@ -80,12 +83,13 @@ impl Proof {
     }
 
     /// Whether `sighting` is the block this proof was made for: the same
-    /// variant, a folder drawn the same way and, for a settings block, the
-    /// same raw warning text.
+    /// variant, a folder drawn the same way (or no folder row, as before) and,
+    /// for a settings block, the same raw warning text.
     pub(crate) fn covers(&self, sighting: &TrustSighting) -> bool {
         self.variant == sighting.variant
             && self.block == sighting.block
             && self.wrapped == sighting.wrapped
+            && self.folderless == sighting.folderless()
     }
 }
 
@@ -235,8 +239,9 @@ pub(crate) fn prove(seat: &Seat<'_>, sighting: &TrustSighting) -> Result<Proof, 
     let folder = crate::doors::canonical_strict_dir(Path::new(&recorded))
         .map_err(|why| format!("the seat's folder {}", place(&why)))?;
     let drawn = &sighting.folder;
-    match &sighting.wrapped {
-        None => {
+    match (sighting.folderless(), &sighting.wrapped) {
+        (true, _) => nameless_home(seat, proof.pid, &folder, sighting.variant)?,
+        (false, None) => {
             let shown = crate::doors::canonical_strict_dir(Path::new(drawn))
                 .map_err(|why| format!("the drawn folder {}", place(&why)))?;
             if folder != shown {
@@ -246,7 +251,7 @@ pub(crate) fn prove(seat: &Seat<'_>, sighting: &TrustSighting) -> Result<Proof, 
         // Rows that are the seat's folder exactly as claude would draw it, and
         // the tool standing in it: the rows alone cannot tell it from a folder
         // with a space at a cut.
-        Some(refusal) => {
+        (false, Some(refusal)) => {
             if folder.to_str() != Some(drawn.as_str()) || !stands_in(seat, proof.pid, &folder) {
                 return Err(refusal.clone());
             }
@@ -254,11 +259,40 @@ pub(crate) fn prove(seat: &Seat<'_>, sighting: &TrustSighting) -> Result<Proof, 
     }
     Ok(Proof {
         folder,
+        folderless: sighting.folderless(),
         variant: sighting.variant,
         block: sighting.block.clone(),
         wrapped: sighting.wrapped.clone(),
         ..proof
     })
+}
+
+/// The proof of a block that draws no folder row: the frame names no folder,
+/// so three facts stand in for the row. The block says it is the HOME folder's,
+/// which only `Home` and `HomeSettings` do. The seat's recorded folder, the one
+/// ae chose for it, is the user's HOME, both canonical. And the proven tool
+/// [`stands_in`] that folder, so the folder the block is about is the tool's own
+/// working directory. Any doubt names its own reason.
+fn nameless_home(
+    seat: &Seat<'_>,
+    pid: u32,
+    folder: &Path,
+    variant: TrustVariant,
+) -> Result<(), String> {
+    if !matches!(variant, TrustVariant::Home | TrustVariant::HomeSettings) {
+        return Err("the dialog draws no folder row and is not the home folder's".to_owned());
+    }
+    let home = crate::doors::home()
+        .and_then(|home| crate::doors::canonical_strict_dir(&home).ok())
+        .ok_or("the dialog draws no folder row and the home folder is unreadable")?;
+    if home != folder {
+        return Err("the dialog draws no folder row and the seat's folder is not HOME".to_owned());
+    }
+    if stands_in(seat, pid, folder) {
+        Ok(())
+    } else {
+        Err("the dialog draws no folder row and claude is not provably standing in HOME".to_owned())
+    }
 }
 
 /// Whether the proven tool `pid` stands in `folder`. tmux names a pane's
@@ -341,6 +375,7 @@ pub(crate) fn start(seat: &Seat<'_>) -> Result<(crate::meta::Meta, Proof), Strin
         episode: format!("{}:{launch}:{pid}", seat.slot),
         pid,
         folder: PathBuf::new(),
+        folderless: false,
         kind: Kind::Trust,
         variant: TrustVariant::Plain,
         block: String::new(),
@@ -1027,6 +1062,7 @@ mod tests {
             episode: "main:start:7".to_owned(),
             pid: 7,
             folder: std::path::PathBuf::from("/tmp"),
+            folderless: false,
             kind: super::Kind::Trust,
             variant: crate::watchdog::TrustVariant::Plain,
             block: String::new(),
@@ -1131,6 +1167,7 @@ mod tests {
             episode: "start-one".to_owned(),
             pid: 7,
             folder: PathBuf::from("/work/project"),
+            folderless: false,
             kind: Kind::Trust,
             variant: TrustVariant::Settings,
             block: "warning".to_owned(),
@@ -1147,6 +1184,26 @@ mod tests {
         assert!(
             !proof.covers(&joined),
             "one row never covers a joined folder"
+        );
+        let nameless = TrustSighting {
+            folder: String::new(),
+            ..sighting(TrustVariant::Settings, "warning")
+        };
+        assert!(
+            !proof.covers(&nameless),
+            "a folder row never covers a block that drew none"
+        );
+        let none_drawn = Proof {
+            folderless: true,
+            ..proof
+        };
+        assert!(
+            none_drawn.covers(&nameless),
+            "a block that drew no folder row is covered by its own proof"
+        );
+        assert!(
+            !none_drawn.covers(&sighting(TrustVariant::Settings, "warning")),
+            "a block that drew no folder row never covers one that drew it"
         );
     }
 

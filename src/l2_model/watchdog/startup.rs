@@ -3,7 +3,9 @@
 //! sighting when its source row names `.claude/settings.json` alone (owner
 //! ruling 2026-11-23), and named with the reason otherwise.
 
-use crate::tool::{SettingsShape, StartupEvidence, ToolAdapter, TrustSpec, TrustWarnings};
+use crate::tool::{
+    FolderRow, SettingsShape, StartupEvidence, ToolAdapter, TrustSpec, TrustWarnings,
+};
 
 use super::{
     HumanPrompt, NOTICE_CELLS, TrustSighting, TrustVariant, bottom_window, has_composer,
@@ -116,7 +118,8 @@ pub(super) fn compact_is(rows: &[&str], paragraphs: &[String]) -> bool {
 
 /// Why the rows of `block`, heading to hint with the question at `question`,
 /// are not the compact layout as captured: the folder row or rows directly
-/// under the heading, the question directly under the folder, one blank row
+/// under the heading, the question directly under the folder (or, with
+/// `folderless`, directly under the heading), one blank row
 /// before the options and one before the hint, no other blank row, the hint
 /// exactly, one space after the selection glyph, and no blank but the ASCII
 /// space. A block with only some of its paragraphs separated is no captured
@@ -126,6 +129,7 @@ pub(super) fn compact_frame(
     question: usize,
     trust: TrustSpec,
     glyph: char,
+    folderless: bool,
 ) -> Option<String> {
     let Some((hint, above)) = block.split_last() else {
         return Some("no block is drawn".to_owned());
@@ -155,7 +159,12 @@ pub(super) fn compact_frame(
         blanks.as_slice(),
         [first, last] if *first > question && *last + 1 == above.len()
     );
-    (question < 2 || !measured)
+    let placed = if folderless {
+        question == 1
+    } else {
+        question >= 2
+    };
+    (!placed || !measured)
         .then(|| "the rows are neither the spaced layout nor the compact one".to_owned())
 }
 
@@ -287,10 +296,14 @@ fn trust_warnings(
     let mut folder = window[title + 1..question]
         .split(|row| row.trim().is_empty())
         .filter(|run| !run.is_empty());
-    let folder_run = folder.next()?;
-    if !folder_run.first()?.trim_start().starts_with('/') || folder.next().is_some() {
-        return None;
-    }
+    // No row at all between the heading and the question: the block lost its
+    // folder row in a redraw. It is read below, in its measured combination only.
+    let folder_run: &[&str] = match folder.next() {
+        None => &[],
+        Some(run) if run.first()?.trim_start().starts_with('/') && folder.next().is_none() => run,
+        Some(_) => return None,
+    };
+    let folderless = folder_run.is_empty();
 
     // The untitled history above the modal does not take part in the match.
     let body = &window[question..window.len() - 1];
@@ -316,6 +329,16 @@ fn trust_warnings(
         },
         Some(group) => permission_warnings(&joined(group), warnings, &mut report)?,
     };
+    // A block with no folder row proves nothing about the folder: it is read only
+    // as the compact block of a combination measured to lose its row. Any other
+    // is the legacy reader's, which names the missing row.
+    if folderless
+        && !(compact
+            && shape(warned, home, warnings, &settings)
+                .is_some_and(|known| known.folder_row == FolderRow::MayBeLost))
+    {
+        return None;
+    }
     // The answer is matched on the RAW joined rows, never on the report text
     // above: every paragraph but the permission list is a measured constant
     // already, and the list must be plain drawn text with one notice after it.
@@ -325,6 +348,7 @@ fn trust_warnings(
         .position(|option| *option == trust.yes)?;
     let width = window[start].trim_end().chars().count();
     let drawn = match folder_run {
+        [] => Some(String::new()),
         [row] => Some(row.trim().to_owned()),
         rows => trust
             .wrap
@@ -332,8 +356,9 @@ fn trust_warnings(
     };
     let wrapped = (folder_run.len() > 1).then(|| differs(trust.measured, SPLIT_FOLDER));
     let layout = || {
-        // A wrapped folder makes the block taller by its further rows, and a
-        // narrow frame wraps more, in the measured combination only.
+        // A wrapped folder makes the block taller by its further rows, no folder
+        // row makes it one shorter, and a narrow frame wraps more, in the
+        // measured combination only.
         let narrow = shape(warned, home, warnings, &settings)
             .and_then(|known| known.narrow.iter().find(|(at, _)| *at == width))
             .map_or(0, |(_, more)| *more);
@@ -346,7 +371,13 @@ fn trust_warnings(
         {
             return Some("the warnings do not start on their own rows".to_owned());
         }
-        compact_frame(&window[title..], question - title, trust, prompt.selected)
+        compact_frame(
+            &window[title..],
+            question - title,
+            trust,
+            prompt.selected,
+            folderless,
+        )
     };
     let (sighting, differs) = match (
         drawn,
