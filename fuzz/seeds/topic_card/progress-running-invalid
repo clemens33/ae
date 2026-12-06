@@ -1,0 +1,7 @@
+2026-12-06T10:00:00Z	lead	topic-bad	state: moving | progress: 101
+2026-12-06T10:01:00Z	lead	topic-bad	progress: -1 | running: ; ;
+2026-12-06T10:02:00Z	lead	topic-bad	progress: +5 | running:
+2026-12-06T10:03:00Z	lead	topic-bad	progress: 42%% | running: ;;;
+2026-12-06T10:04:00Z	lead	topic-bad	progress: 4 2 | progress: halfway | progress: %
+2026-12-06T10:05:00Z	lead	topic-bad	progress: 99999999999999999999999999 | progress: 1.5
+2026-12-06T10:06:00Z	lead	topic-bad	progress: \\| running: \\;

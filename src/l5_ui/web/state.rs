@@ -29,7 +29,7 @@ use crate::events::Held;
 use crate::inventory::ServerId;
 use crate::meta::Selector;
 use crate::session::RecordSnapshot;
-use crate::topic::{Card, Field, Group, State};
+use crate::topic::{Card, Field, Group, Running, State};
 
 /// The most stages one read drives a fresh console through: the journal, the
 /// current conversations, their predecessors and the follow.
@@ -692,9 +692,60 @@ fn row(out: &mut String, card: &Card, joined: &[Wait]) {
     }
     out.push_str(",\"reviewed\":");
     label(out, &card.reviewed);
+    out.push_str(",\"progress\":");
+    percent(out, card.progress.as_ref(), false);
+    out.push_str(",\"running\":");
+    running(out, card.running.as_ref(), false);
     out.push_str(",\"waits\":");
     waits(out, joined);
     out.push('}');
+}
+
+/// A card's progress as `{"value":<0 to 100>,"at":<time>}`, or `null`; `whole`
+/// names the record's session and uuid beside its time, as a field does.
+fn percent(out: &mut String, shown: Option<&Field<u8>>, whole: bool) {
+    use std::fmt::Write as _;
+
+    let Some(shown) = shown else {
+        out.push_str("null");
+        return;
+    };
+    let _ = write!(out, "{{\"value\":{}", shown.value);
+    origin_of(out, &shown.origin, whole);
+    out.push('}');
+}
+
+/// What runs for a card as `{"items":[<labels>],"more":<count>,"at":<time>}`,
+/// or `null`; `whole` is as for [`percent`].
+fn running(out: &mut String, shown: Option<&Field<Running>>, whole: bool) {
+    use std::fmt::Write as _;
+
+    let Some(shown) = shown else {
+        out.push_str("null");
+        return;
+    };
+    out.push_str("{\"items\":[");
+    for (at, item) in shown.value.items.iter().enumerate() {
+        if at > 0 {
+            out.push(',');
+        }
+        label(out, item);
+    }
+    let _ = write!(out, "],\"more\":{}", shown.value.more);
+    origin_of(out, &shown.origin, whole);
+    out.push('}');
+}
+
+/// The record time of a progress or running object, behind a comma: its
+/// `at`, and with `whole` its session and uuid first.
+fn origin_of(out: &mut String, from: &crate::topic::Origin, whole: bool) {
+    out.push(',');
+    if whole {
+        origin(out, from);
+    } else {
+        out.push_str("\"at\":");
+        label(out, &from.at);
+    }
 }
 
 /// The longest title the page composes for a new topic, in Unicode scalar
@@ -910,6 +961,10 @@ pub fn topic(read: &Read, slug: &str) -> Option<(Arc<[u8]>, String)> {
         out.push_str("\":");
         field(&mut out, shown.as_ref(), short);
     }
+    out.push_str(",\"progress\":");
+    percent(&mut out, card.progress.as_ref(), true);
+    out.push_str(",\"running\":");
+    running(&mut out, card.running.as_ref(), true);
     out.push_str("},\"waits\":");
     waits(
         &mut out,
@@ -1602,6 +1657,102 @@ mod tests {
             "the tags of one decision: {out}"
         );
         assert_eq!(array(parsed.get("gaps")).len(), 2, "gaps: {out}");
+    }
+
+    /// A card's progress and running list ride its desk row and its card
+    /// read, each with the time of the record that carried it, so a write of
+    /// either changes the state bytes; a card without them says `null`, an
+    /// item is cut to one line, and the card read names the record's session.
+    #[test]
+    fn progress_and_running_ride_the_row_and_the_card_read() {
+        use crate::topic::{Field, Running};
+        let origin = |at: &str| Origin {
+            session: "orch".to_owned(),
+            uuid: "0b6f6a43-1f4e-4c1e-9a52-3d2b8c1e7f00".to_owned(),
+            at: at.to_owned(),
+        };
+        let mut card = Card::bare("alpha");
+        card.progress = Some(Field {
+            value: 42,
+            origin: origin("2026-12-06T10:00:00Z"),
+        });
+        card.running = Some(Field {
+            value: Running {
+                items: ["build", "a\nb", "c", "d", "e", "f"]
+                    .map(str::to_owned)
+                    .to_vec(),
+                more: 3,
+            },
+            origin: origin("2026-12-06T10:01:00Z"),
+        });
+        let mut read = Read::default();
+        read.desk.groups = vec![(Group::Moving, vec![card, Card::bare("bare")])];
+        let mut out = String::new();
+        desk(&mut out, &read.desk, &[7; 32]);
+        let parsed = json::parse(&out).unwrap_or_else(|error| panic!("{error}: {out}"));
+        let groups = array(parsed.get("groups"));
+        let rows = array(groups.get(1).and_then(|each| each.get("rows")));
+        let number = |value: Option<&Value>, name: &str| match value.and_then(|each| each.get(name))
+        {
+            Some(Value::Num(number)) => Some(*number),
+            _ => None,
+        };
+        let alpha = rows.first();
+        let progress = alpha.and_then(|each| each.get("progress"));
+        assert_eq!(number(progress, "value"), Some(42), "{out}");
+        assert_eq!(
+            progress.and_then(|each| each.get_str("at")),
+            Some("2026-12-06T10:00:00Z"),
+            "{out}"
+        );
+        let running = alpha.and_then(|each| each.get("running"));
+        let items: Vec<&str> = array(running.and_then(|each| each.get("items")))
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(items, ["build", "ab", "c", "d", "e", "f"], "{out}");
+        assert_eq!(number(running, "more"), Some(3), "{out}");
+        assert_eq!(
+            running.and_then(|each| each.get_str("at")),
+            Some("2026-12-06T10:01:00Z"),
+            "{out}"
+        );
+        let bare = rows.get(1);
+        assert!(
+            matches!(
+                bare.and_then(|each| each.get("progress")),
+                Some(Value::Null)
+            ),
+            "{out}"
+        );
+        assert!(
+            matches!(bare.and_then(|each| each.get("running")), Some(Value::Null)),
+            "{out}"
+        );
+
+        let (bytes, _) = topic(&read, "alpha").unwrap_or_else(|| panic!("no topic alpha"));
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let card = json::parse(&text).unwrap_or_else(|error| panic!("{error}: {text}"));
+        let fields = card.get("fields");
+        let progress = fields.and_then(|each| each.get("progress"));
+        assert_eq!(number(progress, "value"), Some(42), "{text}");
+        assert_eq!(
+            progress.and_then(|each| each.get_str("session")),
+            Some("orch"),
+            "{text}"
+        );
+        assert_eq!(
+            progress.and_then(|each| each.get_str("at")),
+            Some("2026-12-06T10:00:00Z"),
+            "{text}"
+        );
+        let running = fields.and_then(|each| each.get("running"));
+        assert_eq!(number(running, "more"), Some(3), "{text}");
+        assert_eq!(
+            running.and_then(|each| each.get_str("uuid")),
+            Some("0b6f6a43-1f4e-4c1e-9a52-3d2b8c1e7f00"),
+            "{text}"
+        );
     }
 
     /// A turn's tags come from its own text: removing a control character for

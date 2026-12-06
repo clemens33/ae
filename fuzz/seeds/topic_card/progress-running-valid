@@ -1,0 +1,5 @@
+2026-12-06T10:00:00Z	lead	topic-release	title: Release | state: moving | progress: 42% | running: webprogress (aedev); release train (aedev)
+2026-12-06T10:05:00Z	lead	topic-release	last: no metrics here
+2026-12-06T10:10:00Z	lead	topic-bounds	state: moving | progress: 0
+2026-12-06T10:11:00Z	lead	topic-bounds	progress: 100%
+2026-12-06T10:12:00Z	lead	topic-edges	state: quiet | progress: 007 | running: a;b;c;d;e;f;g;h

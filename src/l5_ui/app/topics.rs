@@ -745,6 +745,26 @@ fn topic_detail(rows: &mut Rows, column: &Column, (group, card): (Group, &Card),
         rows.wrap((0, 0), &[(Ink::Heading, name)]);
         rows.wrap((0, 0), &[(Ink::Text, field.value.as_str())]);
     }
+    if let Some(shown) = &card.progress {
+        let text = format!("{}% as of {}", shown.value, age(&shown.origin.at, now));
+        rows.gap();
+        rows.wrap((0, 0), &[(Ink::Heading, "Progress")]);
+        rows.wrap((0, 0), &[(Ink::Text, text.as_str())]);
+    }
+    if let Some(shown) = &card.running {
+        let more = match shown.value.more {
+            0 => String::new(),
+            count => format!("; {count} more"),
+        };
+        let text = format!(
+            "{}{more} as of {}",
+            shown.value.items.join("; "),
+            age(&shown.origin.at, now)
+        );
+        rows.gap();
+        rows.wrap((0, 0), &[(Ink::Heading, "Running")]);
+        rows.wrap((0, 0), &[(Ink::Text, text.as_str())]);
+    }
     earlier(rows, &card.history, now);
 }
 

@@ -54,6 +54,8 @@ fn snapshot() -> Read {
         next: Some(with_origin(body("next").0)),
         src: Some(with_origin(body("src").0)),
         close: Some(with_origin(body("close").0)),
+        progress: None,
+        running: None,
         reviewed: label("reviewed").0,
         unreadable: None,
         history: vec![Entry {
@@ -71,6 +73,8 @@ fn snapshot() -> Read {
         next: None,
         src: None,
         close: None,
+        progress: None,
+        running: None,
         reviewed: label("reviewed").0,
         unreadable: Some(body("unreadable").0),
         history: Vec::new(),

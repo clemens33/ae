@@ -187,3 +187,97 @@ fn closed_and_unreadable_checkpoints_have_distinct_projections() {
     );
     assert!(matches!(topic::group(missing, false), Group::Unreadable));
 }
+
+#[test]
+fn topic_progress_parses_both_spellings_and_includes_zero_and_one_hundred() {
+    for (raw, expected) in [("37", 37), ("42%", 42), ("0", 0), ("100%", 100)] {
+        let fields =
+            topic::parse_record(&format!("title: Release | progress: {raw} | next: Check"));
+        assert_eq!(fields.progress, Some(expected), "{raw}");
+        assert_eq!(fields.title.as_deref(), Some("Release"), "{raw}");
+        assert_eq!(fields.next.as_deref(), Some("Check"), "{raw}");
+    }
+}
+
+#[test]
+fn invalid_topic_progress_is_absent_and_preserves_the_other_fields() {
+    for raw in [
+        "-1",
+        "+5",
+        "%",
+        "4 2",
+        "101%",
+        "256",
+        "halfway",
+        "42%%",
+        "1.5",
+        "99999999999999999999",
+    ] {
+        let fields = topic::parse_record(&format!(
+            "title: Release | progress: {raw} | next: Check | running: Pack"
+        ));
+        assert_eq!(fields.progress, None, "{raw}");
+        assert_eq!(fields.title.as_deref(), Some("Release"), "{raw}");
+        assert_eq!(fields.next.as_deref(), Some("Check"), "{raw}");
+        assert!(fields.running.is_some(), "{raw}");
+    }
+    let fields = topic::parse_record("progress: 34 | progress: unknown | progress: 56%");
+    assert_eq!(fields.progress, Some(56));
+    let fields = topic::parse_record("progress: 34 | progress: unknown");
+    assert_eq!(fields.progress, Some(34));
+}
+
+#[test]
+fn topic_running_trims_each_item_and_counts_only_nonempty_omissions() {
+    let fields = topic::parse_record(
+        r"running: ; Pack ; ; Sign ; Upload \| verify ; Deploy ; Smoke ; Tag ;  ; Notify ; Archive ;",
+    );
+    let running = fields.running.unwrap_or_else(|| panic!("running items"));
+    assert_eq!(
+        running.items,
+        ["Pack", "Sign", "Upload | verify", "Deploy", "Smoke", "Tag"]
+    );
+    assert_eq!(running.more, 2);
+
+    let fields = topic::parse_record("running: ; ; ; | state: moving");
+    assert_eq!(fields.running, None);
+    assert_eq!(fields.state.as_deref(), Some("moving"));
+}
+
+#[test]
+fn topic_progress_and_running_keep_their_own_ranked_origins_across_partial_rows() {
+    let previous = source(
+        "older",
+        FIRST_UUID,
+        2,
+        "2026-10-05T10:00:00Z\tlead\ttopic-release\tprogress: 99% | running: Prior run\n",
+    );
+    let current = source(
+        "current",
+        LAST_UUID,
+        3,
+        "2026-10-04T10:00:00Z\tlead\ttopic-release\ttitle: Release | state: moving | progress: 42% | running: Prior job\n\
+         2026-10-04T10:01:00Z\tlead\ttopic-release\trunning: Build ; Verify\n\
+         2026-10-04T10:14:00Z\tlead\ttopic-release\tlast: Reviewed | progress: 101% | running: ; ;\n",
+    );
+    let cards = topic::cards(&[previous, current]);
+    let release = card(&cards, "release");
+    let progress = release
+        .progress
+        .as_ref()
+        .unwrap_or_else(|| panic!("progress"));
+    let running = release
+        .running
+        .as_ref()
+        .unwrap_or_else(|| panic!("running"));
+    assert_eq!(release.reviewed, "2026-10-04T10:14:00Z");
+    assert_eq!(field(release.last.as_ref()).value, "Reviewed");
+    assert_eq!(progress.value, 42);
+    assert_eq!(progress.origin.at, "2026-10-04T10:00:00Z");
+    assert_eq!(progress.origin.uuid, LAST_UUID);
+    assert_eq!(running.value.items, ["Build", "Verify"]);
+    assert_eq!(running.origin.at, "2026-10-04T10:01:00Z");
+    assert_eq!(running.origin.uuid, LAST_UUID);
+    assert_eq!(release.history.len(), 1);
+    assert_eq!(release.history[0].origin.uuid, FIRST_UUID);
+}

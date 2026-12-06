@@ -43,9 +43,23 @@ pub fn slug_of(topic: &str) -> Option<&str> {
     topic.strip_prefix(KEY_PREFIX).filter(|slug| is_slug(slug))
 }
 
-/// The fields one checkpoint record carries, unescaped.
+/// The most items of a `running` list a card keeps; the rest are counted.
+pub const RUNNING_SHOW: usize = 6;
+
+/// What runs for a topic now: the first [`RUNNING_SHOW`] items and the number
+/// of further items the record names.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Running {
+    pub items: Vec<String>,
+    pub more: usize,
+}
+
+/// The fields one checkpoint record carries, unescaped. `progress` and
+/// `running` are read as values: a text that is no value is absent.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Fields {
+    pub progress: Option<u8>,
+    pub running: Option<Running>,
     pub title: Option<String>,
     pub state: Option<String>,
     pub what: Option<String>,
@@ -135,9 +149,47 @@ fn trim(text: &str) -> &str {
     text.trim_matches(|ch: char| ch.is_ascii_whitespace())
 }
 
+/// The percent `value` names: ASCII digits only, one optional trailing `%`,
+/// at most 100. Anything else (a sign, a space, a fraction, a second `%`, a
+/// number above 100) is no progress.
+fn parse_progress(value: &str) -> Option<u8> {
+    let digits = value.strip_suffix('%').unwrap_or(value);
+    if digits.is_empty() || !is_number(digits) {
+        return None;
+    }
+    let significant = digits.trim_start_matches('0');
+    if significant.is_empty() {
+        return Some(0);
+    }
+    significant
+        .parse::<u8>()
+        .ok()
+        .filter(|percent| *percent <= 100)
+}
+
+/// The items of a `running` value: separated by `;`, each trimmed, the empty
+/// ones dropped. `None` when no item is left.
+fn parse_running(value: &str) -> Option<Running> {
+    let mut items = value.split(';').map(trim).filter(|item| !item.is_empty());
+    let shown: Vec<String> = items
+        .by_ref()
+        .take(RUNNING_SHOW)
+        .map(str::to_owned)
+        .collect();
+    if shown.is_empty() {
+        return None;
+    }
+    Some(Running {
+        items: shown,
+        more: items.count(),
+    })
+}
+
 /// The fields of one checkpoint record. Each part `name: value` splits at its
 /// first `:`; an unknown name, a part without `:` and an empty value carry
-/// nothing; a name given twice keeps the later value.
+/// nothing; a name given twice keeps the later value. A `progress` or
+/// `running` value that [`parse_progress`] or [`parse_running`] reads as
+/// nothing is treated as not written: it neither sets nor clears the field.
 #[must_use]
 pub fn parse_record(text: &str) -> Fields {
     let mut fields = Fields::default();
@@ -145,11 +197,26 @@ pub fn parse_record(text: &str) -> Fields {
         let Some((name, value)) = part.split_once(':') else {
             continue;
         };
-        let (Some(name), value) = (Name::parse(trim(name)), trim(value)) else {
+        let (name, value) = (trim(name), trim(value));
+        if value.is_empty() {
             continue;
-        };
-        if !value.is_empty() {
-            *fields.slot(name) = Some(value.to_owned());
+        }
+        match name {
+            "progress" => {
+                if let Some(percent) = parse_progress(value) {
+                    fields.progress = Some(percent);
+                }
+            }
+            "running" => {
+                if let Some(running) = parse_running(value) {
+                    fields.running = Some(running);
+                }
+            }
+            _ => {
+                if let Some(name) = Name::parse(name) {
+                    *fields.slot(name) = Some(value.to_owned());
+                }
+            }
         }
     }
     fields
@@ -252,10 +319,11 @@ pub struct Source {
     pub memo: Vec<u8>,
 }
 
-/// A shown field and the record it came from.
+/// A shown field and the record it came from. Its `origin.at` is the time of
+/// that record: the age of a progress or a running list.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Field {
-    pub value: String,
+pub struct Field<T = String> {
+    pub value: T,
     pub origin: Origin,
 }
 
@@ -271,6 +339,10 @@ pub struct Card {
     pub src: Option<Field>,
     /// Only when the shown state is `closed`.
     pub close: Option<Field>,
+    /// The percent of the highest-ranked record that carries a valid one.
+    pub progress: Option<Field<u8>>,
+    /// What runs now, from the highest-ranked record that names an item.
+    pub running: Option<Field<Running>>,
     /// The highest-ranked record's raw text, when no record carries a state
     /// or the shown one is no state word.
     pub unreadable: Option<String>,
@@ -293,6 +365,8 @@ impl Card {
             next: None,
             src: None,
             close: None,
+            progress: None,
+            running: None,
             unreadable: None,
             reviewed: String::new(),
             history: Vec::new(),
@@ -335,6 +409,25 @@ pub fn cards(sources: &[Source]) -> Vec<Card> {
         .collect()
 }
 
+/// The value `read` takes from the highest-ranked record that has one, with
+/// that record's origin; the record counts as shown.
+fn pick<T>(
+    records: &[Entry],
+    parsed: &[Fields],
+    shown: &mut [bool],
+    read: impl Fn(&Fields) -> Option<T>,
+) -> Option<Field<T>> {
+    let (index, value) = parsed
+        .iter()
+        .enumerate()
+        .find_map(|(index, fields)| read(fields).map(|value| (index, value)))?;
+    let origin = records.get(index)?.origin.clone();
+    if let Some(flag) = shown.get_mut(index) {
+        *flag = true;
+    }
+    Some(Field { value, origin })
+}
+
 /// One slug's card from its records, highest rank first.
 fn fold(slug: String, records: Vec<Entry>) -> Card {
     let parsed: Vec<Fields> = records
@@ -342,29 +435,27 @@ fn fold(slug: String, records: Vec<Entry>) -> Card {
         .map(|entry| parse_record(&entry.text))
         .collect();
     let mut shown = vec![false; records.len()];
-    let mut pick = |name: Name| {
-        let index = parsed
-            .iter()
-            .position(|fields| fields.get(name).is_some())?;
-        let value = parsed.get(index)?.get(name)?.clone();
-        let origin = records.get(index)?.origin.clone();
-        if let Some(flag) = shown.get_mut(index) {
-            *flag = true;
-        }
-        Some(Field { value, origin })
+    let mut text = |name: Name| {
+        pick(&records, &parsed, &mut shown, |fields| {
+            fields.get(name).cloned()
+        })
     };
-    let state = pick(Name::State);
+    let state = text(Name::State);
     let parsed_state = state.as_ref().and_then(|field| State::parse(&field.value));
     let close = if parsed_state == Some(State::Closed) {
-        pick(Name::Close)
+        text(Name::Close)
     } else {
         None
     };
-    let title = pick(Name::Title);
-    let what = pick(Name::What);
-    let last = pick(Name::Last);
-    let next = pick(Name::Next);
-    let src = pick(Name::Src);
+    let title = text(Name::Title);
+    let what = text(Name::What);
+    let last = text(Name::Last);
+    let next = text(Name::Next);
+    let src = text(Name::Src);
+    let progress = pick(&records, &parsed, &mut shown, |fields| fields.progress);
+    let running = pick(&records, &parsed, &mut shown, |fields| {
+        fields.running.clone()
+    });
     let unreadable = match parsed_state {
         Some(_) => None,
         None => records.first().map(|entry| entry.text.clone()),
@@ -387,6 +478,8 @@ fn fold(slug: String, records: Vec<Entry>) -> Card {
         next,
         src,
         close,
+        progress,
+        running,
         unreadable,
         reviewed,
         history,

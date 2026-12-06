@@ -236,6 +236,30 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   font-variant-numeric: tabular-nums;
 }
 .raw { margin: 0; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A topic's progress and running work: a thin bar, its percent, and the age of the record that
+   said it. Older than two hours (STALE_MS in app.mjs) it is muted: the ink and the fill go quiet
+   and the block says "stale". The side panel shows the bar under a Moving topic's row, in line
+   with its title. */
+.meter, .running { color: var(--ink); }
+.meter.stale, .running.stale { color: var(--mute); }
+.meter progress {
+  display: block; width: 100%; height: 4px; border: 0; border-radius: 2px; overflow: hidden;
+  -webkit-appearance: none; appearance: none; background: var(--soft); color: var(--live);
+}
+.meter progress::-webkit-progress-bar { background: var(--soft); border-radius: 2px; }
+.meter progress::-webkit-progress-value { background: var(--live); border-radius: 2px; }
+.meter progress::-moz-progress-bar { background: var(--live); border-radius: 2px; }
+.meter.stale progress { color: var(--edge); }
+.meter.stale progress::-webkit-progress-value { background: var(--edge); }
+.meter.stale progress::-moz-progress-bar { background: var(--edge); }
+.meter .mm, .running .mm { display: flex; gap: 8px; margin: 3px 0 0; font-size: var(--small); line-height: 18px; font-variant-numeric: tabular-nums; }
+.meter .pct { font-weight: 500; }
+.stale-mark { font-style: italic; }
+.running ul { margin: 0; padding-left: 18px; }
+.running li { margin: 3px 0; overflow-wrap: anywhere; }
+.running li.more { list-style: none; margin-left: -18px; color: var(--mute); }
+.running .mm { margin-top: 2px; }
+.side .meter { margin: 0 8px 6px 26px; }
 .hist .src { display: block; text-align: left; font-size: var(--small); }
 /* Earlier records are folded under their heading and count, closed until opened, with the
    group headings' chevron. Open, a thin rule parts one record from the next. */

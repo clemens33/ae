@@ -811,6 +811,15 @@ Write **checkpoints, not turns**: each record supersedes the last one on that to
 that is the only one a brief will show. The same convention is injected into every agent's
 system prompt as rule 6.
 
+A topic checkpoint of the orchestrator (the record under `topic-<slug>` that `ae web` and
+`ae app` show as a topic card, fields in [Web](../web.md#topic-side-panel)) may also carry two
+optional fields: `progress: 42` (a whole number from 0 to 100, one trailing `%` allowed) and
+`running: webprogress (aedev); release train (aedev)` (what runs now, items separated by `;`,
+at most 6 shown and the rest counted). The card keeps each value from the newest record that
+carries it, with that record's own time as its age, so a newer checkpoint without the field
+leaves the older value in place and the age says how old it is. Any other `progress` value is
+not shown, and it never makes the line fail.
+
 ### Flags and exit codes
 
 `--since <dur>` takes `90` (seconds), `45s`, `30m`, `2h`, `3d` or `1w`, and drops topic

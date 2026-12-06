@@ -591,6 +591,84 @@ function when(text) {
   });
 }
 
+// How old a progress or a running list is, from the time of the record that
+// carries it: "as of now" under a minute, then whole minutes, hours and days. An
+// unreadable time shows as written, and its age is unknown. Older than this
+// many ms, a value is stale.
+const STALE_MS = 2 * 60 * 60 * 1000;
+const asOf = (at, now) => {
+  const then = Date.parse(at);
+  if (Number.isNaN(then)) {
+    return "as of " + at;
+  }
+  const minutes = Math.floor((now - then) / 60000);
+  if (minutes < 1) {
+    return "as of now";
+  }
+  if (minutes < 60) {
+    return "as of " + minutes + " min";
+  }
+  return minutes < 1440 ? "as of " + Math.floor(minutes / 60) + " h" : "as of " + Math.floor(minutes / 1440) + " d";
+};
+const staleAt = (at, now) => now - Date.parse(at) > STALE_MS;
+
+// The time of day for ages: a component draws with the clock of its own render
+// and the tick only draws it again, so a changed poll never shows an old clock.
+// One local timer serves every mounted age: it asks the listener for nothing, and
+// it ends when the last component using it goes.
+const AGE_TICK_MS = 30000;
+const clockUsers = new Set();
+let clockTimer = 0;
+function useClock() {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const again = () => tick((count) => count + 1);
+    clockUsers.add(again);
+    if (clockUsers.size === 1) {
+      clockTimer = setInterval(() => clockUsers.forEach((draw) => draw()), AGE_TICK_MS);
+    }
+    return () => {
+      clockUsers.delete(again);
+      if (clockUsers.size === 0) {
+        clearInterval(clockTimer);
+      }
+    };
+  }, []);
+  return Date.now();
+}
+
+// A topic's progress: a thin bar, its percent, and the age of the record that
+// said it. Past STALE_MS the whole block is muted and says "stale".
+function Meter({ progress }) {
+  const now = useClock();
+  const stale = staleAt(progress.at, now);
+  return html`<div class=${"meter" + (stale ? " stale" : "")} data-role="topic-progress">
+    <progress value=${progress.value} max="100" aria-label="Progress"></progress>
+    <div class="mm">
+      <span class="pct">${progress.value}%</span>
+      <span data-role="progress-age" title=${progress.at}>${asOf(progress.at, now)}</span>
+      ${stale ? html`<span class="stale-mark">stale</span>` : null}
+    </div>
+  </div>`;
+}
+
+// What runs for a topic now: each item as text, how many more there are, and
+// the age of the record that said it, muted and marked "stale" like the bar.
+function Running({ running }) {
+  const now = useClock();
+  const stale = staleAt(running.at, now);
+  return html`<div class=${"running" + (stale ? " stale" : "")} data-role="topic-running">
+    <ul>
+      ${running.items.map((item, at) => html`<li key=${at}>${item}</li>`)}
+      ${running.more > 0 ? html`<li class="more">+${running.more} more</li>` : null}
+    </ul>
+    <p class="mm">
+      <span data-role="running-age" title=${running.at}>${asOf(running.at, now)}</span>
+      ${stale ? html`<span class="stale-mark">stale</span>` : null}
+    </p>
+  </div>`;
+}
+
 const GROUPS = {
   needs_you: "Needs you",
   moving: "Moving",
@@ -739,8 +817,9 @@ function offBy(panel, element) {
   return top < 0 ? top : Math.max(0, Math.min(bottom, top));
 }
 
-// How far the panel has to scroll to show its selected row whole.
-const cutOff = (panel) => offBy(panel, panel.querySelector(CURRENT_SIDE_ROW));
+// How far the panel has to scroll to show its selected row whole: the row's own
+// item, so a progress bar under a Moving row shows with it.
+const cutOff = (panel) => offBy(panel, panel.querySelector(CURRENT_SIDE_ROW)?.closest("li"));
 
 // The ae row first, then the "Topics" heading and the groups; `active` is "" for
 // that row, the whole orchestrator chat without a topic. The row and the heading
@@ -803,7 +882,8 @@ function SidePanel({ lists, unread, active, select }) {
     }
     select(slug);
   };
-  const topic = ({ row, server, pinned }) => {
+  // A topic in the Moving group shows its progress under its row.
+  const topic = ({ row, server, pinned }, side) => {
     const title = row.title || row.slug;
     const count = unread.get(row.slug) || 0;
     const open = decides(row);
@@ -825,7 +905,7 @@ function SidePanel({ lists, unread, active, select }) {
       decisions=${open}
       active=${active === row.slug}
       select=${pick}
-    /></li>`;
+    />${side === "moving" && row.progress ? html`<${Meter} progress=${row.progress} />` : null}</li>`;
   };
   return html`<nav
     class="side"
@@ -858,7 +938,7 @@ function SidePanel({ lists, unread, active, select }) {
               }}
             >${label}</button>` : label}
         </h2>
-        <ul id=${list} aria-labelledby=${heading}>${rows.map(topic)}</ul>
+        <ul id=${list} aria-labelledby=${heading}>${rows.map((entry) => topic(entry, group.id))}</ul>
       </div>`;
     })}
   </nav>`;
@@ -1059,6 +1139,8 @@ function Card({ card, closeLine, outcome, lines, route, decide, compose, pinned,
     ${card.unreadable !== null
       ? html`<div class="fld need"><h3>Unreadable checkpoint</h3><p class="raw">${card.unreadable}</p></div>`
       : null}
+    ${fields.progress ? html`<div class="fld"><h3><span>Progress</span></h3><${Meter} progress=${fields.progress} /></div>` : null}
+    ${fields.running ? html`<div class="fld"><h3><span>Running</span></h3><${Running} running=${fields.running} /></div>` : null}
     ${FIELDS.filter(shown).map(
       ([key, name]) => html`<div class="fld" key=${key}>
         <h3><span>${name}</span>${own(fields[key])}</h3>

@@ -42,6 +42,15 @@ fuzz_target!(|data: &[u8]| {
             assert!(!field.value.is_empty(), "a shown field has a value");
         }
         assert!(matches!(topic::group(card, true), Group::NeedsYou));
+        if let Some(progress) = &card.progress {
+            assert!(progress.value <= 100, "a shown progress is a percent");
+        }
+        if let Some(running) = &card.running {
+            assert!(
+                running_holds(&running.value),
+                "a shown running list holds items"
+            );
+        }
     }
 
     let text = String::from_utf8_lossy(data);
@@ -66,4 +75,19 @@ fuzz_target!(|data: &[u8]| {
     {
         assert!(!value.is_empty(), "an empty value carries nothing");
     }
+    assert!(fields.progress.is_none_or(|percent| percent <= 100));
+    assert!(fields.running.as_ref().is_none_or(running_holds));
 });
+
+/// Whether a running list is what the grammar promises: at most
+/// `RUNNING_SHOW` items, at least one, each trimmed, non-empty and free of the
+/// item separator.
+fn running_holds(running: &topic::Running) -> bool {
+    !running.items.is_empty()
+        && running.items.len() <= topic::RUNNING_SHOW
+        && running.items.iter().all(|item| {
+            !item.is_empty()
+                && item.trim_matches(|ch: char| ch.is_ascii_whitespace()) == item
+                && !item.contains(';')
+        })
+}

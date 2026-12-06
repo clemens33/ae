@@ -351,6 +351,23 @@ shows **ae**
   checkpoint line reads `title: Web UI | state: moving | what: … | last: … | next: … | src: … |
   close: …`; `\|` is a literal pipe and `\\` a backslash, other names are ignored. The states are
   `needs`, `moving`, `quiet`, `parked` and `closed`.
+- Two more optional fields show how far a topic is and what runs for it now. `progress: 42` or
+  `progress: 42%` is a whole number from 0 to 100 with at most one `%` after it; any other value
+  (a sign, a space, a fraction, a number above 100, words) is no progress, and it never breaks the
+  rest of the line. `running: webprogress (aedev); release train (aedev)` is a list of items
+  separated by `;`, each trimmed, empty ones dropped. The card keeps the first 6 items and counts
+  the rest. A value that is no value is treated as not written: a newer checkpoint with it leaves
+  the older value in place.
+- Progress and running work are a checkpoint's own: like every field, each shows the newest
+  record that carries it, and a newer checkpoint without the field leaves the older value in
+  place. The age shown is the time of the record that carried the field, not of the topic's newest
+  record: `as of 12 min`, then hours (`as of 3 h`) and days. A Moving topic shows a thin bar with
+  its percent and that age under its row in the side panel; the card of any topic shows the bar,
+  the percent and the age under **Progress**, and the list with its age and `+N more` under
+  **Running**. A value older than 2 hours is muted and marked **stale**. The items are text, never
+  markup. The page draws the age from its own clock and redraws it every 30 s without asking
+  ae web for anything; a new value shows with the next poll, as every other field does, with no
+  reload.
 - The memos come from the orchestrator seat's session and from every kept archive that the seat
   published, renamed or not. Each field shows the newest record that carries it; later
   incarnations rank above earlier ones and, within one memo, later lines above earlier ones. The
