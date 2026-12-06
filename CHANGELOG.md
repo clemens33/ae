@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.38] - 2026-12-06
+Release proof: hp merge gate on base 5b3f77956362faede2e93754e638c9514a84cd90, whole receipt age 10965s, not selected: 3305 of 5661
+- Answer claude 2.1.337's home hooks trust block that lost its folder row in a redraw
+- Pin the folderless home trust gate and its heading index with two more frames
+
 ## [v2026.12.37] - 2026-12-06
-Release proof: hp whole receipt of 079368c89b2905cdae332867dc87616ff9ca5247
 - Answer claude 2.1.337's home hooks trust block in a narrow pane
 
 ## [v2026.12.36] - 2026-12-05
