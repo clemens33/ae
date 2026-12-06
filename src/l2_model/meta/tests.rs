@@ -3299,6 +3299,126 @@ fn set_voice_writes_and_drops_the_row_only_for_the_current_launch() {
 }
 
 #[test]
+fn a_launch_owes_the_rules_update_only_until_its_stamp_or_claim_says_otherwise() {
+    use super::rules_owed;
+    let owed = |meta: &str, wanted: &str| rules_owed(meta.as_bytes(), "main", "tok", wanted);
+    let launch = "launch_id.main=tok\n";
+    // No stamp: the launch holds nothing, so rules are owed and `-` is not.
+    assert!(owed(launch, "abc"));
+    assert!(!owed(launch, "-"));
+    // A stamp of this launch is what the seat holds.
+    let held = format!("{launch}rules.main=abc\nrules_launch.main=tok\n");
+    assert!(!owed(&held, "abc"));
+    assert!(owed(&held, "def"));
+    assert!(owed(&held, "-"));
+    // A stamp of another launch holds nothing for this one.
+    let other = format!("{launch}rules.main=abc\nrules_launch.main=old\n");
+    assert!(owed(&other, "abc"));
+    assert!(!owed(&other, "-"));
+    // A launch stamp without its rules row holds nothing.
+    assert!(!owed(&format!("{launch}rules_launch.main=tok\n"), "-"));
+    // A claim of the same bytes blocks them. A claim of other bytes is what
+    // the seat may hold, so even bytes the stamp already names are owed.
+    let claimed = format!("{launch}rules_pending.main=tok:abc\n");
+    assert!(!owed(&claimed, "abc"));
+    assert!(owed(&claimed, "def"));
+    assert!(owed(
+        &format!("{launch}rules_pending.main=old:abc\n"),
+        "abc"
+    ));
+    let diverged = format!("{held}rules_pending.main=tok:def\n");
+    assert!(
+        owed(&diverged, "abc"),
+        "stamped abc, unconfirmed def, file back to abc"
+    );
+    assert!(!owed(&diverged, "def"));
+    assert!(owed(&diverged, "-"));
+    // A meta of another launch, or an empty launch id, owes nothing.
+    assert!(!rules_owed(launch.as_bytes(), "main", "older", "abc"));
+    assert!(!rules_owed(launch.as_bytes(), "main", "", "abc"));
+    assert!(!rules_owed(
+        b"launch_id.worker.0=tok\n",
+        "main",
+        "tok",
+        "abc"
+    ));
+}
+
+#[test]
+fn the_rules_rows_are_claimed_stamped_and_released_only_for_the_current_launch() {
+    use super::{claim_rules, release_rules, set_rules};
+    let scratch = Scratch::new("rules-rows");
+    let path = scratch.0.join("meta");
+    let read = || std::fs::read_to_string(&path).expect("meta");
+    std::fs::write(&path, "seat.main=lead\nlaunch_id.main=tok\n").expect("fixture meta");
+
+    assert!(claim_rules(&scratch.0, "main", "tok", "abc").expect("claimed"));
+    assert_eq!(
+        read(),
+        "seat.main=lead\nlaunch_id.main=tok\nrules_pending.main=tok:abc\n"
+    );
+    assert!(
+        !claim_rules(&scratch.0, "main", "tok", "abc").expect("refused"),
+        "the same bytes are claimed once"
+    );
+    assert!(
+        !claim_rules(&scratch.0, "main", "older", "abc").expect("refused"),
+        "a launch the seat no longer runs claims nothing"
+    );
+    // A release of other bytes or another launch keeps the claim.
+    assert!(release_rules(&scratch.0, "main", "tok", "def").expect("held"));
+    assert!(read().contains("rules_pending.main=tok:abc\n"));
+    assert!(!release_rules(&scratch.0, "main", "older", "abc").expect("refused"));
+    assert!(read().contains("rules_pending.main=tok:abc\n"));
+    assert!(release_rules(&scratch.0, "main", "tok", "abc").expect("released"));
+    assert_eq!(read(), "seat.main=lead\nlaunch_id.main=tok\n");
+
+    // A claim and a landed stamp: the stamp clears the claim and ends the debt.
+    assert!(claim_rules(&scratch.0, "main", "tok", "abc").expect("claimed"));
+    assert!(set_rules(&scratch.0, "main", "tok", "abc").expect("stamped"));
+    assert_eq!(
+        read(),
+        "seat.main=lead\nlaunch_id.main=tok\nrules.main=abc\nrules_launch.main=tok\n"
+    );
+    assert!(
+        !claim_rules(&scratch.0, "main", "tok", "abc").expect("refused"),
+        "the launch holds these bytes"
+    );
+    assert!(claim_rules(&scratch.0, "main", "tok", "-").expect("claimed"));
+    assert!(
+        !set_rules(&scratch.0, "main", "older", "-").expect("refused"),
+        "a start the seat no longer runs stamps nothing"
+    );
+    assert!(read().contains("rules.main=abc\n"));
+}
+
+#[test]
+fn a_claim_over_an_unsettled_one_keeps_what_that_turn_may_have_put_in_force() {
+    use super::{claim_rules, release_rules, rules_owed, set_rules};
+    let scratch = Scratch::new("rules-unsettled");
+    let path = scratch.0.join("meta");
+    let read = || std::fs::read_to_string(&path).expect("meta");
+    std::fs::write(&path, "launch_id.main=tok\n").expect("fixture meta");
+    assert!(set_rules(&scratch.0, "main", "tok", "abc").expect("stamped"));
+    // def is claimed and its turn never settles: it may be in force.
+    assert!(claim_rules(&scratch.0, "main", "tok", "def").expect("claimed"));
+    // The owner restores abc: one corrective claim is granted over the old one.
+    assert!(claim_rules(&scratch.0, "main", "tok", "abc").expect("claimed"));
+    assert_eq!(
+        read(),
+        "launch_id.main=tok\nrules.main=def\nrules_launch.main=tok\nrules_pending.main=tok:abc\n"
+    );
+    // Refused before submit: the claim goes, the debt stays.
+    assert!(release_rules(&scratch.0, "main", "tok", "abc").expect("released"));
+    assert!(rules_owed(read().as_bytes(), "main", "tok", "abc"));
+    assert!(!rules_owed(read().as_bytes(), "main", "tok", "def"));
+    // The corrective turn lands: nothing is owed.
+    assert!(claim_rules(&scratch.0, "main", "tok", "abc").expect("claimed"));
+    assert!(set_rules(&scratch.0, "main", "tok", "abc").expect("stamped"));
+    assert!(!rules_owed(read().as_bytes(), "main", "tok", "abc"));
+}
+
+#[test]
 fn provenance_follows_the_row_never_the_value() {
     use super::{SeatProvenance, select_seat_target};
     let session = std::path::PathBuf::from("/session");

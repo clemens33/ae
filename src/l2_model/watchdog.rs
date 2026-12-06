@@ -1924,6 +1924,10 @@ pub(crate) const AUTO_RESEAT_RECOVER_ACTION: &str = "auto-reseat-recover";
 /// The action of the one turn that hands a running orchestrator seat the
 /// current charter (D5): its own, so it never reads as a nudge or an overview.
 pub(crate) const CHARTER_UPDATE_ACTION: &str = "charter-update";
+/// The action of the one turn that hands a running orchestrator seat the
+/// owner's changed standing rules: its own, so it never reads as a charter
+/// update, a nudge or an overview.
+pub(crate) const RULES_UPDATE_ACTION: &str = "rules-update";
 /// The action telling a `waiting-agent` seat its `--on` target moved; its `ref`
 /// is the transition's ordinal.
 pub(crate) const TARGET_MOVED_ACTION: &str = "target-moved";

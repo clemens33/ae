@@ -2737,6 +2737,29 @@ the human explicitly says purge or delete history. A running seat whose launch r
 at an idle input box. See
 [`contrib/aeorchestrator`](../../contrib/aeorchestrator/).
 
+**Owner standing rules.** `<state root>/orchestrator-rules.md` (UTF-8, at most 16 KiB, read as
+opaque text) holds the owner's standing rules for the seat. Every launch, exact resume (Muse's
+excepted) and carried reseat of the main slot appends it to the launch context as the block
+`OWNER STANDING RULES (from <path>) — <n> bytes:` … `--- END OWNER STANDING RULES ---` (a missing or
+empty file gives one line naming it; an oversize, non-UTF-8, NUL-bearing or non-regular file, a
+symlink included, is refused whole with one stderr warning and never cut, and the launch goes on), through the same transport as the
+rest of the context (`--append-system-prompt`, Codex `developer_instructions`, the `-i` prompt,
+the first user turn, the `OpenCode` config file) and records `rules.main` (the SHA-256, or `-`) and
+`rules_launch.main` beside the charter stamp. While the seat runs, the watchdog sends one
+`RULES UPDATE (ae <version>)` turn for each change of the file (rules A, B, A send two turns), when the seat
+holds the current charter and its launch holds other rules than the file holds now, under the charter update's
+gates (declared `done` or `waiting-user` at an idle input box, only `done` for a tool whose input box ae cannot read),
+claim and receipt rules (`rules_pending.main`, action `rules-update`). It reads the file again just before the
+paste and pastes nothing for a file that changed or turned refused meanwhile. A removed or emptied file sends a
+turn saying the held rules no longer apply, and a refused file sends nothing. Named gaps: a Muse exact resume and
+a tool with no context channel carry no block at launch and record no stamp, so the watchdog reads the launch as
+holding no rules. It sends the `RULES UPDATE` turn when the file holds rules and sends nothing when the file is
+missing or empty, so a removal does not reach that retained conversation while the launch records no rules and no
+pending update; once a `RULES UPDATE` has landed, a later removal arrives like any other change. `ae stop orchestrator` then
+`ae orchestrator` takes the same Muse exact resume again; only a start that begins a new conversation hands a seat with a
+context channel the file again. The seat may write this one file when the owner states a standing rule
+(see the charter's `## Owner standing rules`); it gets no helper for it.
+
 **Pausing it.** `ae stop orchestrator` pauses the seat and keeps its state;
 `ae orchestrator` resumes or reattaches it. `ae end orchestrator -f
 --keep-history` retires it. The seat never stops or ends itself.

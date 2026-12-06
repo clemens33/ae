@@ -621,6 +621,126 @@ pub(crate) fn release_charter(
     })
 }
 
+/// Record that the seat at `slot`, launch `launch_id`, holds the owner rules
+/// whose fingerprint is `held` (`-` when it holds none): `rules.<slot>` and
+/// `rules_launch.<slot>`, with no pending claim left. Guarded like
+/// [`set_charter`]: nothing is written unless `launch_id.<slot>` is still
+/// `launch_id`, which the return says.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename
+/// failed.
+pub(crate) fn set_rules(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    held: &str,
+) -> Result<bool, RewriteError> {
+    charter_rewrite(dir, slot, launch_id, |current| {
+        let next = rewritten(current, &format!("rules.{slot}"), Some(held));
+        let next = rewritten(&next, &format!("rules_launch.{slot}"), Some(launch_id));
+        rewritten(&next, &format!("rules_pending.{slot}"), None)
+    })
+}
+
+/// The fingerprint of the update launch `launch_id` of `slot` claimed and never
+/// settled: a landed turn clears the claim, a refusal before submit drops it,
+/// so what stays is a turn that may have been pasted. A claim of another launch
+/// is nobody's news here.
+fn unsettled_rules<'a>(meta: &'a [u8], slot: &str, launch_id: &str) -> Option<&'a [u8]> {
+    sole_value(meta, &format!("rules_pending.{slot}"))?
+        .strip_prefix(format!("{launch_id}:").as_bytes())
+}
+
+/// Whether launch `launch_id` of `slot`, whose meta reads `meta`, still owes
+/// the owner-rules update that makes it hold the fingerprint `wanted`. The
+/// meta must still name that launch. What the seat may hold is the launch's
+/// unsettled claim when it has one (that turn may have been pasted) and else
+/// its stamp (`rules.<slot>` beside `rules_launch.<slot>`; none held when the
+/// stamp is another launch's or absent). The update is owed unless that is
+/// `wanted`, so a file restored to the stamped bytes after an unconfirmed turn
+/// of other bytes still gets one corrective turn, and the same bytes are never
+/// sent twice. [`claim_rules`] and the watchdog's lock-free pre-check read it,
+/// so they cannot disagree.
+#[must_use]
+pub(crate) fn rules_owed(meta: &[u8], slot: &str, launch_id: &str, wanted: &str) -> bool {
+    let row = |key: &str| sole_value(meta, &format!("{key}.{slot}"));
+    if launch_id.is_empty() || row("launch_id") != Some(launch_id.as_bytes()) {
+        return false;
+    }
+    let stamped = if row("rules_launch") == Some(launch_id.as_bytes()) {
+        row("rules").unwrap_or(b"-")
+    } else {
+        b"-"
+    };
+    unsettled_rules(meta, slot, launch_id).unwrap_or(stamped) != wanted.as_bytes()
+}
+
+/// Claim the one owner-rules update `wanted` (a fingerprint, or `-` for no
+/// rules) of launch `launch_id` before its first key: `rules_pending.<slot>`
+/// holds `<launch id>:<wanted>`. The claim is granted, under the meta lock,
+/// only while the update is still owed ([`rules_owed`]); the return says
+/// whether this call took it. A claim over an earlier unsettled claim of other
+/// bytes first stamps those bytes as held, because that turn may be in force:
+/// a refusal before submit then drops only the new claim and the debt stays.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename
+/// failed.
+pub(crate) fn claim_rules(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    wanted: &str,
+) -> Result<bool, RewriteError> {
+    let claimed = std::cell::Cell::new(false);
+    rewrite_under_lock(dir, |current| {
+        if !rules_owed(current.as_bytes(), slot, launch_id, wanted) {
+            return None;
+        }
+        claimed.set(true);
+        let mut next = current.to_owned();
+        if let Some(prior) = unsettled_rules(current.as_bytes(), slot, launch_id) {
+            let prior = std::str::from_utf8(prior).unwrap_or("?");
+            next = rewritten(&next, &format!("rules.{slot}"), Some(prior));
+            next = rewritten(&next, &format!("rules_launch.{slot}"), Some(launch_id));
+        }
+        Some(rewritten(
+            &next,
+            &format!("rules_pending.{slot}"),
+            Some(&format!("{launch_id}:{wanted}")),
+        ))
+    })?;
+    Ok(claimed.get())
+}
+
+/// Drop the claim `wanted` of launch `launch_id` after a refusal that provably
+/// came before any submit, so a later cycle may try again. Guarded like
+/// [`set_charter`]; a claim of another launch or of other content stays.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename
+/// failed.
+pub(crate) fn release_rules(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    wanted: &str,
+) -> Result<bool, RewriteError> {
+    let key = format!("rules_pending.{slot}");
+    let claim = format!("{launch_id}:{wanted}");
+    charter_rewrite(dir, slot, launch_id, |current| {
+        if sole_value(current.as_bytes(), &key) == Some(claim.as_bytes()) {
+            rewritten(current, &key, None)
+        } else {
+            current.to_owned()
+        }
+    })
+}
+
 /// Record (`proved`) or drop the voice proof of launch `launch_id` in `slot`.
 /// Guarded like [`set_charter`]: nothing is written unless `launch_id.<slot>`
 /// is still `launch_id`, which the return says; an unchanged row writes

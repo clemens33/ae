@@ -959,6 +959,13 @@ It shows `+M more` when it omits candidates and points the orchestrator to
 the orchestrator to refresh the record. If the fleet count is unavailable,
 the line says `Unboarded: unknown` and still points to `desk check`.
 
+The owner's standing rules for the orchestrator are one file, `orchestrator-rules.md` in ae's state
+root. State a rule in the panel's composer in your own words and the orchestrator writes it into the
+file with the id of your input beside it; or edit the file yourself. A launch hands the orchestrator
+the file's content, and the watchdog sends a running orchestrator one `RULES UPDATE` turn when the file
+changes ([Owner standing rules](../contrib/aeorchestrator/README.md#owner-standing-rules),
+[commands](reference/commands.md#the-orchestrator-seat)).
+
 ## Session menu
 
 While browsing, `m` opens a menu on the selected session's card; a right press

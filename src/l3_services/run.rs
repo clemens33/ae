@@ -202,12 +202,14 @@ struct FreshRecord {
 
 impl Plan {
     /// What a start says before the exec about a recorded model, an effort move
-    /// and a saved `OpenCode` variant, in that order.
+    /// and a saved `OpenCode` variant, then a refused owner rules file, in that
+    /// order.
     fn start_notices(&self) -> impl Iterator<Item = &String> {
         [
             &self.model_notice,
             &self.effort_notice,
             &self.variant_notice,
+            &self.context_stamp.rules_notice,
         ]
         .into_iter()
         .flatten()
@@ -929,18 +931,7 @@ fn build_with_snapshot(
         canonical_base,
     )?;
     prove_implicit_store(slot, seat.tool, &identity)?;
-    let config_home_notice = (mode == Mode::Resume
-        && seat.config_home != crate::meta::RecordedConfigHome::Missing
-        && identity.current != identity.effective)
-        .then(|| {
-            format!(
-                "ae: seat {slot}: config now points {} at {}; the retained conversation lives in {}, resuming there — end the session to adopt {}",
-                seat.tool.as_str(),
-                identity.current.shown(),
-                identity.effective.shown(),
-                identity.current.shown()
-            )
-        });
+    let config_home_notice = config_home_notice(slot, &seat, mode, &identity);
     // ONE probe: the compose, the effort decision and the journaled choice
     // must agree on whether the recorded conversation is the one this launch keeps.
     let probe = (mode == Mode::Resume).then(|| {
@@ -956,6 +947,8 @@ fn build_with_snapshot(
     let variant_notice = variant_notice_for(slot, &seat, exact);
     let (effort, effort_notice) = effort_on_resume(dir, slot, &mut seat, exact)?;
     let launch = launch_baseline(&seat);
+    let proof = context_proof(dir, slot, seat.tool, exact);
+    let (ctx, rules, rules_notice) = owner_rules_context(dir, slot, proof, ctx);
     let ctx = told_context(dir, slot, &seat, probe, ctx);
     let composed = compose(dir, slot, &seat, &ctx, mode, exact)?;
     let choice = choice(&seat, slot, probe, composed.fresh.as_ref());
@@ -991,10 +984,12 @@ fn build_with_snapshot(
         birth: BirthStart::of(&seat, slot, mode, meta_session_id(dir)),
         context_stamp: ContextStart {
             launch_id: seat.launch_id.clone(),
-            proof: context_proof(dir, slot, seat.tool, exact),
+            proof,
             charter,
             voice,
             voice_added,
+            rules,
+            rules_notice,
         },
     };
     Ok((plan, choice))
@@ -1018,6 +1013,13 @@ struct ContextStart {
     /// provenance the proof needs beside the argv check, because a command
     /// that already passes the same bytes made ae add nothing.
     voice_added: bool,
+    /// What the owner rules file held when this start read it, for the
+    /// orchestrator seat's main slot on a start that sends the context turn:
+    /// the fingerprint recorded as `rules.<slot>` ([`crate::owner_rules`]).
+    /// `None` for every other start, which hands no rules and records none.
+    rules: Option<String>,
+    /// The one line this start says when it refused the owner rules file.
+    rules_notice: Option<String>,
 }
 
 /// What a start of one seat proves of the relay context turn.
@@ -1063,10 +1065,46 @@ fn seat_charter(dir: &Path, slot: &str, instructions: Option<&str>) -> Option<u3
 /// Whether `slot` of the session at `dir` is the proved orchestrator seat's
 /// main slot: the session records the role and its state root's seat overlay.
 fn seat_main(dir: &Path, slot: &str) -> bool {
-    slot == "main"
-        && crate::doors::state_root(crate::shape::current()).is_some_and(|root| {
-            crate::meta::read_bytes(dir).is_ok_and(|bytes| crate::meta::is_seat(&bytes, &root))
-        })
+    seat_state_root(dir, slot).is_some()
+}
+
+/// The state root this start runs in when `slot` of the session at `dir` is
+/// the proved orchestrator seat's main slot, else `None`: [`seat_main`]'s
+/// proof, with the root it judged.
+fn seat_state_root(dir: &Path, slot: &str) -> Option<PathBuf> {
+    if slot != "main" {
+        return None;
+    }
+    let root = crate::doors::state_root(crate::shape::current())?;
+    crate::meta::read_bytes(dir)
+        .is_ok_and(|bytes| crate::meta::is_seat(&bytes, &root))
+        .then_some(root)
+}
+
+/// Append the owner's standing rules to the context of the orchestrator seat's
+/// main slot, for a start that sends the context turn: the block when the
+/// file holds rules, else one line that names the file. Returns the context,
+/// the fingerprint the stamp records and the line a refused file is told with.
+/// Every other start, and one that sends no context turn (a Muse exact resume,
+/// a tool with no context channel), reads nothing and changes nothing.
+fn owner_rules_context(
+    dir: &Path,
+    slot: &str,
+    proof: ContextProof,
+    ctx: String,
+) -> (String, Option<String>, Option<String>) {
+    let Some(root) = seat_state_root(dir, slot).filter(|_| matches!(proof, ContextProof::Stamp(_)))
+    else {
+        return (ctx, None, None);
+    };
+    let rules = crate::owner_rules::read(&root);
+    let path = crate::owner_rules::path(&root);
+    let ctx = format!(
+        "{ctx}\n\n{}",
+        crate::owner_rules::context_text(&path, &rules)
+    );
+    let notice = crate::owner_rules::refusal_notice(&path, &rules);
+    (ctx, Some(rules.fingerprint()), notice)
 }
 
 /// The one settings word ae passes the orchestrator seat's main slot on Claude
@@ -1190,6 +1228,18 @@ fn stamp_context(
                 writeln!(
                     err,
                     "ae: could not record charter.{slot} ({}) — launching anyway; the watchdog may send this seat one charter update it already has",
+                    why.cause()
+                )?;
+            }
+            // The owner rules this start handed the seat, so the watchdog
+            // sends an update only when the file changes after this launch.
+            if version.is_some()
+                && let Some(held) = &start.rules
+                && let Err(why) = crate::meta::set_rules(dir, slot, &start.launch_id, held)
+            {
+                writeln!(
+                    err,
+                    "ae: could not record rules.{slot} ({}) — launching anyway; the watchdog may send this seat one rules update it already has",
                     why.cause()
                 )?;
             }
@@ -1936,6 +1986,28 @@ struct ConfigHomeIdentity {
     recorded_base: crate::meta::RecordedConfigHomeBase,
     new_row: Option<String>,
     new_base_row: Option<String>,
+}
+
+/// What a resume says when the config home the profile now names is not the
+/// one its retained conversation lives in.
+fn config_home_notice(
+    slot: &str,
+    seat: &Seat,
+    mode: Mode,
+    identity: &ConfigHomeIdentity,
+) -> Option<String> {
+    (mode == Mode::Resume
+        && seat.config_home != crate::meta::RecordedConfigHome::Missing
+        && identity.current != identity.effective)
+        .then(|| {
+            format!(
+                "ae: seat {slot}: config now points {} at {}; the retained conversation lives in {}, resuming there — end the session to adopt {}",
+                seat.tool.as_str(),
+                identity.current.shown(),
+                identity.effective.shown(),
+                identity.current.shown()
+            )
+        })
 }
 
 fn config_home_identity(
@@ -3764,6 +3836,8 @@ mod tests {
             charter: None,
             voice: false,
             voice_added: false,
+            rules: None,
+            rules_notice: None,
         };
         let go = |start: ContextStart| {
             let mut err = Vec::new();
@@ -3824,6 +3898,8 @@ mod tests {
             charter: None,
             voice: false,
             voice_added: false,
+            rules: None,
+            rules_notice: None,
         };
         // The meta lock is a directory, so opening it fails for any user: the
         // clear cannot happen while the meta stays readable.

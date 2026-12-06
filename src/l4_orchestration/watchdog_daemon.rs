@@ -2811,7 +2811,15 @@ impl Cycle<'_> {
         {
             charter::Charter::Idle
         } else {
-            self.charter_update(&observed, settling, err)?
+            match self.charter_update(&observed, settling, err)? {
+                // The charter step did nothing: the owner's changed rules may
+                // use the cycle. Its turn, like the charter's, keeps the
+                // overview away from the seat this cycle.
+                charter::Charter::Idle if self.rules_update(&observed, settling, err)? => {
+                    charter::Charter::Attempted
+                }
+                charter => charter,
+            }
         };
         let (overview, desk) = if self.meta_agent
             && self.knobs.sweep.enabled()

@@ -64,7 +64,11 @@ stay. Either way the old file is kept first at `orchestrator.config.pre-v<new ve
 When the replacement raises the charter, the line says that a running seat gets the new prompt as
 one `CHARTER UPDATE` turn after it next declares `done` or `waiting-user` at an idle input box, and
 that `ae stop orchestrator` and `ae orchestrator` load the whole file. Otherwise it says to restart
-the seat with those two commands. The upgrade never stops or starts the seat. A prompt that already
+the seat with those two commands. Charter version 6 adds the `## Focus` and `## Owner standing rules`
+sections of the seeded prompt; its `CHARTER UPDATE` turn's first line says that an
+`OWNER STANDING RULES` block the seat holds stays in force, because the rules file
+(`<state root>/orchestrator-rules.md`, never touched by an upgrade) reaches the seat through its launch
+context and its own `RULES UPDATE` turn, not through the charter. The upgrade never stops or starts the seat. A prompt that already
 teaches the bound owner words and the current charter stays exactly as it is, owner edits included,
 and the upgrade says nothing. A prompt that teaches the bound owner words with an older charter also
 stays as it is, and the relay keeps accepting it, but it gets one warning line with the repair

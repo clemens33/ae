@@ -112,15 +112,21 @@ pub(crate) const SEAT_CHARTER_4_MARKER: &str =
 pub(crate) const SEAT_CHARTER_5_MARKER: &str =
     "Begin every reply about one topic with that topic's `#<slug>`";
 
+/// The sentence a seat prompt carries from charter version 6 on, when the
+/// orchestrator seat keeps to the owner's essential goal and reads the owner's
+/// standing rules (`OWNER STANDING RULES`, `RULES UPDATE`).
+pub(crate) const SEAT_CHARTER_6_MARKER: &str =
+    "Keep every instruction, answer and report on the owner's essential goal";
+
 /// The charter version the seat template teaches. A running seat launched
 /// with an older one gets one charter update turn from its watchdog.
-pub(crate) const SEAT_CHARTER_VERSION: u32 = 5;
+pub(crate) const SEAT_CHARTER_VERSION: u32 = 6;
 
 /// The charter version a seat context or prompt `text` teaches: the count of
 /// the markers it carries in order, [`SEAT_CHARTER_MARKER`] (2),
-/// [`SEAT_CHARTER_3_MARKER`] (3), [`SEAT_CHARTER_4_MARKER`] (4) and
-/// [`SEAT_CHARTER_5_MARKER`] (5), from 1: a later marker without an earlier one
-/// teaches nothing more.
+/// [`SEAT_CHARTER_3_MARKER`] (3), [`SEAT_CHARTER_4_MARKER`] (4),
+/// [`SEAT_CHARTER_5_MARKER`] (5) and [`SEAT_CHARTER_6_MARKER`] (6), from 1: a
+/// later marker without an earlier one teaches nothing more.
 #[must_use]
 pub(crate) fn charter_version(text: &str) -> u32 {
     let markers = [
@@ -128,6 +134,7 @@ pub(crate) fn charter_version(text: &str) -> u32 {
         SEAT_CHARTER_3_MARKER,
         SEAT_CHARTER_4_MARKER,
         SEAT_CHARTER_5_MARKER,
+        SEAT_CHARTER_6_MARKER,
     ];
     let mut version = 1;
     for marker in markers {
@@ -5253,7 +5260,7 @@ pub(crate) mod tests {
         }
         let marker = "Begin every reply about one topic with that topic's `#<slug>`";
         assert!(blocks.lines().any(|line| line.contains(marker)));
-        assert_eq!(charter_version(&prompt), 5);
+        assert_eq!(charter_version(&prompt), 6);
     }
 
     #[test]

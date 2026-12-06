@@ -62,7 +62,7 @@ mod desklive_nudge {
                 meta,
                 format!(
                     "{solo}\nmeta_agent=true\nmain_pane={}\nlocal_config={}\nconfig={}\n\
-                     charter.main=5\ncharter_launch.main=tok-rig\nsweep_sec=900\n",
+                     charter.main=6\ncharter_launch.main=tok-rig\nsweep_sec=900\n",
                     rig.tool.pane,
                     overlay.display(),
                     global.display()
@@ -3146,7 +3146,7 @@ fn a_running_dispatcher_gets_one_charter_turn_for_its_current_launch_when_done()
     let delivered = receipt();
     assert_charter_notice(&rig.tool.dir, &delivered);
     let current = fs::read_to_string(&meta).expect("updated live meta");
-    assert!(current.lines().any(|line| line == "charter.main=5"));
+    assert!(current.lines().any(|line| line == "charter.main=6"));
     assert!(
         current
             .lines()
@@ -3222,3 +3222,6 @@ fn orchwake_continuation_gets_its_own_cycle_and_leaves_the_charter_owed() {
             .contains(&format!("charter_launch.main={launch}\n"))
     );
 }
+
+#[path = "owner_rules_watchdog_spec.rs"]
+mod owner_rules_watchdog_spec;

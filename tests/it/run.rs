@@ -3413,6 +3413,9 @@ const MINT_PLACEHOLDER: &str = "00000000-0000-4000-8000-000000000000";
 #[path = "stats3_run_spec.rs"]
 mod stats3_run_spec;
 
+#[path = "owner_rules_run_spec.rs"]
+mod owner_rules_run_spec;
+
 /// The single illustrative mint a fallback plan carries: exactly one
 /// `--session-id` pair, its value a lowercase uuid, and not the recorded id.
 fn illustrative_mint(plan: &str, recorded: &str) -> String {

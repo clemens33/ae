@@ -24,6 +24,7 @@ pub mod launch;
 pub mod listing;
 pub mod muse_usage;
 pub mod opencode_variant;
+pub(crate) mod owner_rules;
 pub mod quota;
 pub mod relay;
 pub mod render;

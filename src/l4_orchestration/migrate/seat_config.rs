@@ -31,10 +31,10 @@
 
 use super::{SEAT_CONFIG_CAP, publish_reseed};
 use crate::config::{
-    SEAT_CHARTER_3_MARKER, SEAT_CHARTER_4_MARKER, SEAT_CHARTER_5_MARKER, SEAT_CHARTER_MARKER,
-    SEAT_CHARTER_VERSION, SEAT_TEMPLATE, seat_backup_path, seat_config_directory_repair,
-    seat_config_repair, seat_prompt_charter, seat_prompt_is_current, seat_prompt_replaced,
-    seat_prompt_stanza,
+    SEAT_CHARTER_3_MARKER, SEAT_CHARTER_4_MARKER, SEAT_CHARTER_5_MARKER, SEAT_CHARTER_6_MARKER,
+    SEAT_CHARTER_MARKER, SEAT_CHARTER_VERSION, SEAT_TEMPLATE, seat_backup_path,
+    seat_config_directory_repair, seat_config_repair, seat_prompt_charter, seat_prompt_is_current,
+    seat_prompt_replaced, seat_prompt_stanza,
 };
 use crate::install::sha256_hex;
 use crate::store::{SourcePresence, SourceRead};
@@ -203,6 +203,11 @@ const LEDGER: &[Released] = &[
         file: "c4e4d49d0d8480af19a1f548f92f43b54310f5da3e8126568092b6309e9791d1",
         stanza: Some("66e1a71f460d568cfaf32d469a48de6153729e47725f842f786e9d8a12035536"),
     },
+    Released {
+        tag: "v2026.12.41",
+        file: "6ef516ffe001649e53a381f76444c9ccd7a9176b07ebf6969a719e0167a9ca33",
+        stanza: Some("06cc08a227118512ccaa7e24eecaed4329ae22921a6e779d372302433b2fce2d"),
+    },
 ];
 
 /// What a publish does with one seat config.
@@ -316,7 +321,8 @@ pub(super) fn reconcile(root: &Path, version: &str) -> Option<String> {
                 0 | 1 => SEAT_CHARTER_MARKER,
                 2 => SEAT_CHARTER_3_MARKER,
                 3 => SEAT_CHARTER_4_MARKER,
-                _ => SEAT_CHARTER_5_MARKER,
+                4 => SEAT_CHARTER_5_MARKER,
+                _ => SEAT_CHARTER_6_MARKER,
             };
             return unchanged(&format!(
                 "its seat prompt keeps the bound owner words but lacks the charter sentence \
@@ -679,6 +685,7 @@ mod tests {
             crate::config::SEAT_CHARTER_3_MARKER,
             crate::config::SEAT_CHARTER_4_MARKER,
             crate::config::SEAT_CHARTER_5_MARKER,
+            crate::config::SEAT_CHARTER_6_MARKER,
         ];
         let mut text = SEAT_TEMPLATE.to_owned();
         for marker in markers.into_iter().skip(version as usize - 1) {
@@ -1215,6 +1222,11 @@ mod tests {
                 "repair-v3",
                 3,
                 "queues a move of this seat to another model or account of the same tool",
+            ),
+            (
+                "repair-v5",
+                5,
+                "Keep every instruction, answer and report on the owner's essential goal",
             ),
         ] {
             let fixture = older_charter(version);

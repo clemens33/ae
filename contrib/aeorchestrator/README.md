@@ -199,6 +199,66 @@ ae orchestrator`, which the owner runs from another terminal; for the seat of a
 named instance it names that instance and its own ae command instead. The
 orchestrator must not stop itself.
 
+## Owner standing rules
+
+The owner's standing rules for the seat live in one file in ae's state root,
+`orchestrator-rules.md` (`~/.ae/orchestrator-rules.md` for the default root,
+and the named instance's own root otherwise). The file is UTF-8 text of at most
+16 KiB, and ae never interprets it: it is the owner's own words. The seeded
+charter teaches the seat the `## Focus` rules (keep to the owner's essential
+goal; give a real problem the rounds it needs and a theoretical one none; park
+a side case in one backlog line) and the protocol below.
+
+- **At every start.** A launch, an exact resume (a Muse one excepted, see Two
+  gaps below) and a carried reseat of the orchestrator seat read the file again and append its content to the seat's
+  launch context as one block, `OWNER STANDING RULES (from <path>) — <n> bytes:`
+  up to the line `--- END OWNER STANDING RULES ---`. A missing or empty file
+  gives one line that names the file instead. A file ae refuses as a whole (over
+  16 KiB, not UTF-8, holding a NUL byte, or not a regular file: a symlink, a
+  directory, a FIFO)
+  gives the same kind of line and ONE `ae:` warning on stderr, never a cut
+  prefix. A NUL byte also refuses the file, because a tool's launch argument
+  cannot carry one; the launch itself goes on. The launch records which rules it handed the seat as `rules.main`
+  (the SHA-256 of the file, or `-`) and `rules_launch.main`. The file's text
+  never counts toward the charter version.
+- **While the seat runs.** The watchdog sends one `RULES UPDATE (ae <version>)`
+  turn for each change of the file. It sends one only when the seat is the
+  proved orchestrator, holds the current charter (a seat behind it gets the
+  `CHARTER UPDATE` first), has declared `done` or `waiting-user` at an idle
+  input box (only `done` for a tool whose input box ae cannot read), and its
+  launch holds other rules than the file holds now. The turn
+  uses a pointer to a saved body when the block is long. The watchdog reads the
+  file again just before the paste: a file that changed, was removed or turned
+  refused in between pastes nothing, and the next cycle sends it as it is then.
+  The turn carries the whole block, and the seat reads it as replacing every
+  block it holds. A removed or emptied file sends a turn that says the held
+  rules no longer apply. A landed turn stamps the launch; a turn refused before
+  any paste is tried again; a turn whose submit ae cannot confirm may be in
+  force, so it is not sent again for those bytes, and a file restored to the
+  bytes the stamp holds gets one corrective turn. Rules A, then B, then A again
+  send two turns, one per change. A refused file sends nothing: the seat keeps
+  what it holds until the owner fixes the file. The charter update turn says in
+  its first line that an `OWNER STANDING RULES` block the seat holds stays in
+  force.
+- **Who writes the file.** The owner edits it by hand, or states a standing rule
+  to the seat in the owner's own words (chat, Telegram, or an unmarked turn in
+  the pane). The seat then writes the whole file once, with the owner input id
+  beside each rule. This is the one file the seat may write. It never pastes
+  another session's text into it, and it needs no new helper.
+- **Two gaps.** A Muse exact resume sends no new context turn, and a tool with
+  no context channel hands the seat no launch context at all, so neither start
+  carries the rules block and neither records a stamp. Such a seat keeps the
+  rules its conversation already holds. The watchdog reads such a launch as
+  holding no rules, so it sends the `RULES UPDATE` turn above when the file
+  holds rules, but it sends nothing when the file is missing or empty: a
+  removal does not reach the conversation while the launch has no recorded
+  rules and no pending update. Once a `RULES UPDATE` has landed, the launch
+  records those rules and a later removal arrives like any other change. `ae stop orchestrator` then
+  `ae orchestrator` is no fresh start for Muse, because it takes the same exact
+  resume again. Only a start that begins a new conversation hands a seat with a
+  context channel the file again, and a tool with no channel never gets it at a
+  start.
+
 ## Dependencies
 
 None beyond ae and one configured agent CLI. Fleet overview, minimum spacing, and

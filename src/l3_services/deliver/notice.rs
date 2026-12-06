@@ -149,6 +149,12 @@ pub fn compose(
             crate::provenance::peer(actor),
             crate::shape::VERSION
         ),
+        // So is the owner rules update: its saved body is the whole new block.
+        crate::watchdog::RULES_UPDATE_ACTION => format!(
+            "{}[-] LONG BODY {bytes} B in your session dir: {path} — RULES UPDATE (ae {}): read it fully; it replaces your OWNER STANDING RULES ⟧-⟧",
+            crate::provenance::peer(actor),
+            crate::shape::VERSION
+        ),
         _ => format!(
             "{}[-] LONG BODY {bytes} B in your session dir: {path} — read it first ⟧-⟧",
             crate::provenance::peer(actor)
@@ -394,6 +400,31 @@ mod tests {
             notice,
             format!(
                 "⟦ae:msg from watchdog⟧[-] LONG BODY 12000 B in your session dir: messages/{name} — CHARTER UPDATE (ae {}): read it fully; it replaces your instructions ⟧-⟧",
+                crate::shape::VERSION
+            )
+        );
+        assert!(notice.len() <= NOTICE_CAP, "{}", notice.len());
+        assert!(head_is_wellformed(&head_of(&notice)), "{notice}");
+    }
+
+    #[test]
+    fn a_rules_update_pointer_names_the_update_in_one_submit_under_the_cap() {
+        let name = "rules-1795167229-a836036f-ec62-4c39-80da-2f5d7037e502.rules-update.344a73.txt";
+        let notice = compose(
+            crate::watchdog::RULES_UPDATE_ACTION,
+            "rules-1795167229-a836036f-ec62-4c39-80da-2f5d7037e502",
+            "watchdog",
+            &body(name),
+            12_000,
+            "orchestrator",
+            "orchestrator",
+            Path::new("/m/sessions/orchestrator"),
+        )
+        .expect("a pointer at a real launch id's length");
+        assert_eq!(
+            notice,
+            format!(
+                "⟦ae:msg from watchdog⟧[-] LONG BODY 12000 B in your session dir: messages/{name} — RULES UPDATE (ae {}): read it fully; it replaces your OWNER STANDING RULES ⟧-⟧",
                 crate::shape::VERSION
             )
         );
