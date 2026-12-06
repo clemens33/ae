@@ -41,7 +41,7 @@ const saw = {
   ])
 };
 const expected = JSON.parse(want);
-return {ok: saw.all === 'ae' && saw.selected === 'true' && saw.vertical &&
+return {ok: saw.all === 'ae orchestrator' && saw.selected === 'true' && saw.vertical &&
   saw.groups.length === expected.length && expected.every(([id, label, slugs], at) => {
     const [actualId, actualLabel, actualSlugs] = saw.groups[at];
     return actualId === id && actualLabel === label &&
@@ -79,7 +79,7 @@ return {ok: saw.join(' ') === want, saw};
 ";
 
 const ROW: &str = r"
-const row = document.querySelector('[data-group=reply] [data-slug=t4-choice]');
+const row = document.querySelector('[data-group=needs] [data-slug=t4-choice]');
 const title = row?.querySelector('.tl');
 const dot = row?.querySelector('.dot')?.getBoundingClientRect();
 const saw = {text: title?.textContent, tooltip: row?.title, clamp: title && getComputedStyle(title).webkitLineClamp,
@@ -750,7 +750,13 @@ return {ok: document.activeElement === box() && saw.value === want, saw};
 /// Groups as the fresh T4 fixture shows them, with each list's name in the
 /// accessibility tree containing the group's label in any case: the headings'
 /// CSS uppercases the label, and Chrome names the list with the shown text.
-const LABELS: [&str; 4] = ["Needs you", "Moving", "Unreadable", "Quiet, parked"];
+const LABELS: [&str; 5] = [
+    "Needs you",
+    "Waiting for a reply",
+    "Moving",
+    "Unreadable",
+    "Quiet, parked",
+];
 
 /// One key, down and up, as a keyboard sends it: `text` makes the key press
 /// that activates a button.

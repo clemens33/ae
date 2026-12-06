@@ -1,7 +1,4 @@
-  // Needs you: the state `needs` or an open DECIDE item. A topic that only owes the
-  // owner a reply to his own open ask waits in the next group, because he has nothing to do.
-  { id: "needs", label: "Needs you", has: (row) => row.state === "needs" || decides(row) > 0 },
-  { id: "reply", label: "Waiting for a reply", has: (row) => row.waits.length > 0 },// ae web: the orchestrator chat in a browser tab. Every server string is
+// ae web: the orchestrator chat in a browser tab. Every server string is
 // rendered as a Preact text child, never as markup. Network calls go through
 // the one wrapper below, to this origin's /api/ routes.
 import { h, render } from "./preact.mjs";
@@ -628,8 +625,10 @@ const decisionWords = (count) => count + (count === 1 ? " decision" : " decision
 // it. The last group is folded: a topic there shows while the fold is open or
 // while it is the selected one.
 const SIDE_GROUPS = [
-  // A wait is an open DECIDE item or the owner's own open ask.
-  { id: "needs", label: "Needs you", has: (row) => row.state === "needs" || row.waits.length > 0 },
+  // Needs you: the state `needs` or an open DECIDE item. A topic that only owes the
+  // owner a reply to his own open ask waits in the next group, because he has nothing to do.
+  { id: "needs", label: "Needs you", has: (row) => row.state === "needs" || decides(row) > 0 },
+  { id: "reply", label: "Waiting for a reply", has: (row) => row.waits.length > 0 },
   { id: "moving", label: "Moving", has: (row) => row.state === "moving" },
   { id: "pinned", label: "Pinned", has: (row, pins) => pins.includes(row.slug) },
   { id: "other", label: "Unreadable", has: (row) => row.state === null && filed(row) },
