@@ -170,6 +170,7 @@ main:has(> .resize[data-drag]) { user-select: none; }
 }
 .sg-fold[aria-expanded="true"]::before, .hist-box[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
 .sgroup[data-group="needs"] .sg { color: var(--need); }
+.sgroup[data-group="reply"] .sg { color: var(--mute); }
 .chat { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--chat-agent-bg); }
 .panel {
   min-width: 0; overflow: auto; scrollbar-gutter: stable; padding: 12px 12px 24px;

@@ -87,6 +87,19 @@ fn tags_obey_both_token_boundaries_and_keep_first_occurrence() {
     assert_eq!(topic::tags(&text), [slug.as_str(), "after"]);
 }
 
+/// A pasted image reads `[Image #1: <path>]`; a run of digits is no topic, so the marker, an
+/// option number and an issue number name nothing, while a slug with a letter or a dash does.
+#[test]
+fn a_tag_of_digits_only_is_never_a_topic() {
+    let owner = "und wenn ich image poste mit raute symbol + 1 - kein neues topic !!! [Image #1: /x/img-1.png]";
+    assert!(topic::tags(owner).is_empty());
+    assert!(topic::tags("[Image #12: /x/a.png] #3, #007)").is_empty());
+    assert_eq!(
+        topic::tags("#1 #2026-plan #1a #ship"),
+        ["2026-plan", "1a", "ship"]
+    );
+}
+
 #[test]
 fn fields_follow_incarnation_and_append_order_and_reviewed_uses_any_latest_record() {
     let last = source(

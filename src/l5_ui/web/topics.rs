@@ -439,19 +439,11 @@ pub fn is_reserved(text: &str) -> bool {
     topic::tags(text).contains(&RESERVED)
 }
 
-/// The topics `text` tags: its `#slug` tags without [`RESERVED`] and without
-/// a number that no record of `filed` names. A tag of digits only, `#1`, is
-/// an option or an issue number in a text, so it names a topic only once a
-/// record files that slug.
-fn topic_tags<'a>(text: &'a str, filed: &BTreeMap<String, topic::Origin>) -> Vec<&'a str> {
+/// The topics `text` tags: its `#slug` tags without [`RESERVED`].
+fn topic_tags(text: &str) -> Vec<&str> {
     let mut tags = topic::tags(text);
-    tags.retain(|tag| *tag != RESERVED && (!is_number(tag) || filed.contains_key(*tag)));
+    tags.retain(|tag| *tag != RESERVED);
     tags
-}
-
-/// Whether `tag` is digits only.
-fn is_number(tag: &str) -> bool {
-    tag.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// Add `wait` to each slug its text tags, or to the untagged list when
@@ -485,7 +477,7 @@ fn decide_waits(seat: &Seat, column: &mut Column) {
         if item.id.section != crate::desk::Section::Decide {
             continue;
         }
-        let tags = topic_tags(&item.text, &column.newest);
+        let tags = topic_tags(&item.text);
         let wait = Wait {
             kind: WaitKind::Decide,
             text: item.text.clone(),
@@ -541,7 +533,7 @@ fn ask_waits(seat: &Seat, column: &mut Column) {
             crate::console::lane::Body::Whole(text) => text,
             _ => opening.summary.clone().unwrap_or_default(),
         };
-        let tags = topic_tags(&text, &column.newest);
+        let tags = topic_tags(&text);
         let wait = Wait {
             kind: WaitKind::Ask,
             text: text.lines().next().unwrap_or_default().to_owned(),
@@ -713,12 +705,11 @@ mod tests {
     /// `#reserved` marks an item and names no topic; only the whole tag does.
     #[test]
     fn the_reserved_tag_marks_and_names_no_topic() {
-        let filed = BTreeMap::new();
         let text = "Go? #reserved #ship #reserved_extra";
         assert!(is_reserved(text));
-        assert_eq!(topic_tags(text, &filed), ["ship"]);
+        assert_eq!(topic_tags(text), ["ship"]);
         assert!(!is_reserved("Go? #reserved_extra #reserved-too #ship"));
-        assert_eq!(topic_tags("#reserved-too", &filed), ["reserved-too"]);
+        assert_eq!(topic_tags("#reserved-too"), ["reserved-too"]);
     }
 
     #[test]
@@ -1066,8 +1057,8 @@ mod tests {
     /// no record files `topic-1`, no card and no wait names it, so the ask
     /// waits on `ci-speed` alone and a DECIDE item tagged only `#2` is answered
     /// on All, as an untagged item is. A slug that is more than digits keeps
-    /// its bare card. Once a record files `topic-1`, the slug is a topic like
-    /// any other, and the open ask keeps it under Needs you, closed or not.
+    /// its bare card. A tag of digits only is never a topic, not even once a
+    /// record files `topic-1`: the shared tag parser drops it.
     #[test]
     fn a_number_tag_without_a_topic_record_makes_no_card_and_no_wait() {
         const ASK: &str = "ae-20261128T184200Z-00000001";
@@ -1142,11 +1133,11 @@ mod tests {
         let column = collect(root, &mut Sticky::default());
         assert_eq!(
             slugs(&column),
-            ["1", "2026-plan", "ci-speed"],
+            ["2026-plan", "ci-speed"],
             "{:?}",
             column.waits
         );
-        assert_eq!(needs(&column), ["1", "2026-plan", "ci-speed"]);
-        assert_eq!(wait_texts(&column, "1"), ["#ci-speed: #1 no go for it"]);
+        assert_eq!(needs(&column), ["2026-plan", "ci-speed"]);
+        assert!(!column.waits.contains_key("1"));
     }
 }

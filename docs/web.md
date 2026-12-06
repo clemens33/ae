@@ -252,14 +252,16 @@ A panel on the left lists the topics. Its first row, **ae orchestrator** with a 
 a topic and is selected when the page loads. Below it come the heading **Topics** and these groups;
 a topic is in the first one that fits, and an empty group is not shown:
 
-1. **Needs you:** the state `needs`, or something waits for you on it: an open DECIDE item or your
-   own open ask tags it. The topic leaves the group when its last wait ends, unless its state is
-   `needs`.
-2. **Moving:** the state `moving`.
-3. **Pinned:** a pinned topic that fits no group above.
-4. **Unreadable:** a filed topic (one with a title, a state or a review) whose state word cannot
+1. **Needs you:** the state `needs`, or an open DECIDE item tags the topic. The topic leaves the
+   group when its last DECIDE item ends, unless its state is `needs`.
+2. **Waiting for a reply:** your own open ask tags the topic and nothing in it needs you. You have
+   nothing to do; the orchestrator owes you the answer. A topic with a DECIDE item stays in
+   **Needs you**.
+3. **Moving:** the state `moving`.
+4. **Pinned:** a pinned topic that fits no group above.
+5. **Unreadable:** a filed topic (one with a title, a state or a review) whose state word cannot
    be read.
-5. **Quiet, parked:** every other topic but a closed one.
+6. **Quiet, parked:** every other topic but a closed one.
 
 A closed topic that is not pinned and that nothing waits on is in no group: the panel leaves it
 out, and **All topics** lists it.
@@ -408,7 +410,7 @@ colour.
 - The walk shows one quiet topic at a time with its what, last and next, and **Keep**, **Ask for a
   next step**, **Close with one line**, **Skip** (only when the topic is no longer quiet) and
   **Stop**. A card has **Close with one line** too, the same dialog for one topic, for every Quiet,
-  Moving or Parked topic. A topic under **Needs you** (a request waits for you or for the
+  Moving or Parked topic. A topic under **Needs you** or **Waiting for a reply** (a request waits for you or for the
   orchestrator, or its state says it needs you), a closed one and an unreadable one cannot be
   closed. `GET /api/topic/<slug>` carries `verdict`: `null` for those, else the lines
   `keep`, `ask` and `close` (the start of the closing line, `#<slug> close `, ending in a space) and
@@ -422,7 +424,7 @@ colour.
 - The orchestrator seat turns a verdict into a topic record and answers the ask: `review: keep` or
   `review: ask` moves the review time and nothing else, and `state: closed` with `close: <reason>`
   (and `review: close`) closes the topic. The record comes first, so the topic moves in one step.
-  Until the ask is answered the topic shows under **Needs you** with an **Owed to you** wait, and
+  Until the ask is answered the topic shows under **Waiting for a reply** with an **Owed to you** wait, and
   it is not offered a second verdict. A reason that tags another topic (`#other`) also makes that
   topic wait until the answer.
 - **This page does nothing visible until the orchestrator's charter teaches the topic records and

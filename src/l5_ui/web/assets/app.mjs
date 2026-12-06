@@ -1,4 +1,7 @@
-// ae web: the orchestrator chat in a browser tab. Every server string is
+  // Needs you: the state `needs` or an open DECIDE item. A topic that only owes the
+  // owner a reply to his own open ask waits in the next group, because he has nothing to do.
+  { id: "needs", label: "Needs you", has: (row) => row.state === "needs" || decides(row) > 0 },
+  { id: "reply", label: "Waiting for a reply", has: (row) => row.waits.length > 0 },// ae web: the orchestrator chat in a browser tab. Every server string is
 // rendered as a Preact text child, never as markup. Network calls go through
 // the one wrapper below, to this origin's /api/ routes.
 import { h, render } from "./preact.mjs";

@@ -53,7 +53,7 @@ return {ok: saw.all === 'ae' && saw.selected === 'true' && saw.vertical &&
 
 const ASK_ONLY: &str = r"
 const rows = ['s2-a', 't4-bare', 't4-waiting'].map(slug => document.querySelector(
-  '[data-group=needs] [data-slug=' + slug + ']'));
+  '[data-group=reply] [data-slug=' + slug + ']'));
 const saw = rows.map(row => ({
   marker: !!row?.querySelector('.dot.needs_you'),
   decisions: !!row?.querySelector('[data-role=decisions]')
@@ -79,7 +79,7 @@ return {ok: saw.join(' ') === want, saw};
 ";
 
 const ROW: &str = r"
-const row = document.querySelector('[data-group=needs] [data-slug=t4-choice]');
+const row = document.querySelector('[data-group=reply] [data-slug=t4-choice]');
 const title = row?.querySelector('.tl');
 const dot = row?.querySelector('.dot')?.getBoundingClientRect();
 const saw = {text: title?.textContent, tooltip: row?.title, clamp: title && getComputedStyle(title).webkitLineClamp,
@@ -339,7 +339,8 @@ fn groups(tab: &mut Tab, rig: &Rig) -> Checked {
         CHECK,
         GROUPS,
         r#"[
-      ["needs","Needs you",["s2-a","smoke","t4-bare","t4-choice","t4-priority","t4-waiting"]],
+      ["needs","Needs you",["smoke","t4-choice","t4-priority"]],
+      ["reply","Waiting for a reply",["s2-a","t4-bare","t4-waiting"]],
       ["moving","Moving",["calm","t4-moving-pin","t4-order-a","t4-order-z"]],
       ["other","Unreadable",["t4-other","t4-pinned-other"]],
       ["rest","Quiet, parked",[]]
@@ -370,7 +371,8 @@ dispatchEvent(new StorageEvent('storage', {key, storageArea: localStorage}));
         CHECK,
         GROUPS,
         r#"[
-      ["needs","Needs you",["s2-a","smoke","t4-bare","t4-choice","t4-priority","t4-waiting"]],
+      ["needs","Needs you",["smoke","t4-choice","t4-priority"]],
+      ["reply","Waiting for a reply",["s2-a","t4-bare","t4-waiting"]],
       ["moving","Moving",["calm","t4-moving-pin","t4-order-a","t4-order-z"]],
       ["pinned","Pinned",["t4-pinned","t4-pinned-other"]],
       ["other","Unreadable",["t4-other"]],
@@ -383,7 +385,8 @@ dispatchEvent(new StorageEvent('storage', {key, storageArea: localStorage}));
         CHECK,
         GROUPS,
         r#"[
-      ["needs","Needs you",["s2-a","smoke","t4-bare","t4-choice","t4-priority","t4-waiting"]],
+      ["needs","Needs you",["smoke","t4-choice","t4-priority"]],
+      ["reply","Waiting for a reply",["s2-a","t4-bare","t4-waiting"]],
       ["moving","Moving",["calm","t4-moving-pin","t4-order-a","t4-order-z","t4-other"]],
       ["pinned","Pinned",["t4-pinned","t4-pinned-other"]],
       ["rest","Quiet, parked",[]]
@@ -497,7 +500,7 @@ fn wait_ends(tab: &mut Tab, rig: &Rig) -> Checked {
     const SETUP: &str = "t4c-waiting";
     const KEEP: &str = "t4c-keep-selection";
     const WAIT: &str = "ae-20261124T100000Z-00000002";
-    const NEEDS_ROW: &str = "[data-group=needs] [data-slug=t4-order-a]";
+    const NEEDS_ROW: &str = "[data-group=reply] [data-slug=t4-order-a]";
     const EXISTS: &str = "const saw = !!document.querySelector(want); return {ok: saw, saw};";
     const ABSENT: &str = "const saw = !!document.querySelector(want); return {ok: !saw, saw};";
 

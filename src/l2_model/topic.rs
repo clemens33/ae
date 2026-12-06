@@ -32,6 +32,11 @@ const fn slug_byte(byte: u8) -> bool {
     matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-')
 }
 
+/// Whether `text` is digits only.
+fn is_number(text: &str) -> bool {
+    text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 /// The slug of memo topic `topic`: `Some` only for `topic-<whole slug>`.
 #[must_use]
 pub fn slug_of(topic: &str) -> Option<&str> {
@@ -191,7 +196,9 @@ impl State {
 /// text start or after a whitespace character, takes the maximal run of
 /// `[a-z0-9-]`, which must be a whole slug, and ends at the text end, a
 /// whitespace character or one closing punctuation mark. An overlong run is
-/// no tag; it is never cut to a shorter one.
+/// no tag; it is never cut to a shorter one. A run of digits only (`#1`, the
+/// `[Image #1: …]` marker of a pasted image, an option or an issue number) is
+/// never a tag.
 #[must_use]
 pub fn tags(text: &str) -> Vec<&str> {
     let mut found: Vec<&str> = Vec::new();
@@ -209,7 +216,7 @@ pub fn tags(text: &str) -> Vec<&str> {
             .chars()
             .next()
             .is_none_or(|next| next.is_whitespace() || CLOSERS.contains(&next));
-        if closes && is_slug(slug) && !found.contains(&slug) {
+        if closes && is_slug(slug) && !is_number(slug) && !found.contains(&slug) {
             found.push(slug);
         }
     }
