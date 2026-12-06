@@ -187,7 +187,7 @@ return {ok: saw.slug === want && saw.height > 0, saw};
 "#;
 
 const WAITING_CARD: &str = r"
-const row = document.querySelector('[data-group=needs] button[data-role=side-row][data-slug=t4-order-a][aria-current=true]');
+const row = document.querySelector('[data-group=reply] button[data-role=side-row][data-slug=t4-order-a][aria-current=true]');
 const card = document.querySelector('[data-panel=topic][data-slug=t4-order-a]');
 const fields = [...(card?.querySelectorAll('.fld p.raw') || [])].map(field => field.textContent);
 const waits = [...(card?.querySelectorAll('.fld.need li') || [])].map(wait => wait.textContent);
