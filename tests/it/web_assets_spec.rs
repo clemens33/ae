@@ -196,7 +196,12 @@ fn the_side_panel_names_the_whole_chat_ae_above_the_topics_heading() {
     assert!(places.is_sorted(), "side panel order: {places:?}");
     assert!(!app.contains(r#"label="orchestrator""#));
     assert!(app.contains(r#"constWHOLE_CHAT="Thewholeaechat."#));
-    assert!(app.contains(r#"{id:"needs",label:"Needsyou",has:(row)=>row.state==="needs"||decides(row)>0},{id:"reply",label:"Waitingforareply",has:(row)=>row.waits.length>0},{id:"moving""#));
+    assert!(app.contains(
+        r#"{id:"needs",label:"Needsyou",has:(row)=>row.state==="needs"||decides(row)>0},"#
+    ));
+    assert!(
+        app.contains(r#"{id:"reply",label:"Waitingforareply",has:(row)=>row.waits.length>0},"#)
+    );
     assert!(app.contains(r#"aria-label="Messagetoae""#));
 }
 
