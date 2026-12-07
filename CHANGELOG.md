@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.44] - 2026-12-07
+Release proof: hp whole receipt of d8bb079fbaa8c6c20e6bcb0c2b3e75be93d30697
+- Put the orchestrator atop the ae app sidebar and open ae web from its panel
+- Let ae web open the browser itself, so no sign-in link leaves the listener
+
 ## [v2026.12.43] - 2026-12-07
-Release proof: hp whole receipt of b5d18894c6f0994c98b2c47502f7491e346e6fc0
 - Deliver owner-configured wake turns to the orchestrator seat from its watchdog
 - Pin the scheduled wake survivors: per-row deferrals, the landed turn owning the sweep, the missing main seat and a refused turn
 - Restore the source text the daemon and charter pins read
