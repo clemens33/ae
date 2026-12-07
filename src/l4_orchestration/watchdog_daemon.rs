@@ -1612,7 +1612,6 @@ fn run_paced(
 fn run_cycle(
     cycle: &Cycle<'_>,
     carry: &mut Carry,
-    global_config: Option<&Path>,
     meta: &Meta,
     deferred: &mut crate::watchdog_glue::Deferred,
     journal: &Journal<'_>,
@@ -1623,7 +1622,7 @@ fn run_cycle(
         cycle.server,
         cycle.session,
     ));
-    let ran = cycle.run_with_global(carry, global_config, err);
+    let ran = cycle.run(carry, err);
     // The pane's own per-cycle duties, in order: the branch pair, which is a
     // git read no cycle owns, then the recovery and the revive.
     let duties = if ran.is_ok() {
@@ -1829,15 +1828,9 @@ fn watch(
                         ),
                         launch_ids: seat_launches(bytes),
                     };
-                    run_cycle(
-                        &cycle,
-                        &mut carry,
-                        global_config.as_deref(),
-                        meta,
-                        deferred,
-                        journal,
-                        err,
-                    )?;
+                    // The scheduled wake turns read the same global config file.
+                    carry.sched.config.clone_from(&global_config);
+                    run_cycle(&cycle, &mut carry, meta, deferred, journal, err)?;
                 }
                 true
             }
@@ -2746,28 +2739,15 @@ impl Cycle<'_> {
         let _ = writeln!(file, "{line}");
     }
 
-    /// One pass over the session's panes, on the real wall and monotonic
-    /// clocks, with no global config for the scheduled wake turns.
-    #[cfg(test)]
+    /// One pass over the session's panes, on the real wall and monotonic clocks.
     fn run(&self, carry: &mut Carry, err: &mut impl Write) -> crate::error::Result<()> {
-        self.run_with_global(carry, None, err)
-    }
-
-    /// One pass over the session's panes, on the real wall and monotonic
-    /// clocks. `global_config` is the daemon's global config file, the one
-    /// the scheduled wake turns read.
-    fn run_with_global(
-        &self,
-        carry: &mut Carry,
-        global_config: Option<&Path>,
-        err: &mut impl Write,
-    ) -> crate::error::Result<()> {
         let clock = crate::watchdog::CycleClock {
             wall: Timestamp::now().epoch(),
             mono: Instant::now(),
         };
+        let config = carry.sched.config.clone();
         let wake = schedwake::Inputs {
-            config: global_config,
+            config: config.as_deref(),
             zone: &|| transport::observe_clock_zone(self.server, self.session),
         };
         self.run_on(

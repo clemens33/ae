@@ -29,7 +29,7 @@
 //!   the one guarded delivery site with a zero defer budget.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::quietwake::Hold;
 use super::{Cycle, Event, Journal};
@@ -59,6 +59,9 @@ struct Deferred {
 /// What the daemon keeps between cycles. Memory only.
 #[derive(Debug, Default)]
 pub(super) struct Carry {
+    /// The global config file the schedule is read from, which the daemon
+    /// sets before each cycle (a server move resets the rest of the carry).
+    pub(super) config: Option<PathBuf>,
     /// The slots a hold deferred, one per row at most.
     deferred: Vec<Deferred>,
     /// The refused-row warnings this daemon already wrote.
