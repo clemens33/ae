@@ -210,8 +210,8 @@ const LEDGER: &[Released] = &[
     },
     Released {
         tag: "v2026.12.42",
-        file: "d22e3b45eb66320a657c34b7129f5ecdf994af1b68ebdb795cefaa517c4dc654",
-        stanza: Some("b33a209fd5f518f4e1c4bb0cfe431398d16b3e3a79fadc576e06f675a1cdb3b3"),
+        file: "5126ad865e2064635fcbc1c1e1a50a9e1570491e83b96927a547f99a44561290",
+        stanza: Some("7bb0d9fa3fca41dd437ae798fa9f8717e5910fb7210646235dbbd1a6bd65cfb9"),
     },
 ];
 

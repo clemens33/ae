@@ -5275,9 +5275,11 @@ pub(crate) mod tests {
     /// keeps `progress:` and `running:` current in the record of a moving topic,
     /// and it moves a seat of another session that sits at a vendor usage limit
     /// with `ae reseat`. The seeded prompt and the handbook carry both, the
-    /// topic sentences stand in the Topics block, the reseat sentences in the
-    /// Boundaries block, and the refusal list no longer claims that ae refuses
-    /// every reseat of another seat.
+    /// topic sentences stand in the Topics block, the reseat bullet in the
+    /// Boundaries block. That bullet needs the owner's authority, names the
+    /// config row it reads the candidate from and says what to do without one,
+    /// and the refusal list no longer claims that ae refuses every reseat of
+    /// another seat.
     #[test]
     fn charter_teaches_topic_progress_and_the_limit_reseat_in_the_seat_and_the_handbook() {
         let prompt = web_charter_prompt();
@@ -5294,6 +5296,7 @@ pub(crate) mod tests {
                 "`running:`",
                 "Keep `progress:` and `running:` current in the record of every `moving` topic",
                 "never put progress into `last:`",
+                "`progress:` is a whole number from 0 to 100",
             ] {
                 assert!(
                     topics.contains(required),
@@ -5303,12 +5306,28 @@ pub(crate) mod tests {
             let (_, boundaries) = text
                 .split_once("\n## Boundaries\n")
                 .expect("the Boundaries block");
+            let bullet = boundaries
+                .lines()
+                .find(|line| line.contains("`ae reseat <session> <agent> --using <profile>`"))
+                .unwrap_or_else(|| panic!("{source}: no limit-reseat bullet"));
+            for required in [
+                "owner standing rule",
+                "input id",
+                "`~/.ae/config`",
+                "`[auto_reseat]`",
+                "read only",
+                "never guess a profile",
+                "target session's journal",
+            ] {
+                assert!(
+                    bullet.contains(required),
+                    "{source}: the limit-reseat bullet lacks {required:?}"
+                );
+            }
             let words = boundaries.split_whitespace().collect::<Vec<_>>().join(" ");
             for required in [
-                "`ae reseat <session> <agent> --using <profile>`",
-                "`[auto_reseat]`",
                 "every reseat of another seat that is not at a proven vendor limit",
-                "give the owner the printed command",
+                "six caller-journaled lifecycle forms",
             ] {
                 assert!(
                     words.contains(required),

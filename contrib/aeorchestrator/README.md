@@ -114,10 +114,13 @@ move, prints `reseat queued: <profile> after this turn`, and the watchdog runs
 it once the turn ends and the seat is idle, with the conversation carried.
 `--cancel` withdraws a queued move; a refusal at that point comes back to the
 seat as its next turn. A seat of ANOTHER session that sits at its vendor
-usage-limit line, when auto reseat has not moved it, the seat may move with
-`ae reseat <session> <agent> --using <profile>`; ae admits that only at a limit it
-proves on two readings, and a refusal comes back with the command the seat gives
-the owner. The
+usage-limit line, when auto reseat has not moved it, the seat moves with
+`ae reseat <session> <agent> --using <profile>` only under an owner standing rule
+or owner words with an input id that authorize it, with the first usable candidate
+of that profile's `[auto_reseat]` row in `~/.ae/config` (read only). Without the
+authority or a usable candidate, the seat gives the owner the command and never
+guesses a profile. ae admits the move only at a limit it proves on two readings,
+and it records the move in the target session's journal. The
 refusal of a stop prints the owner's own command `ae stop orchestrator -y`; for
 every other refused form the seat gives the owner the command, as below.
 For a refused form the seat gives the owner the exact command to run in the
