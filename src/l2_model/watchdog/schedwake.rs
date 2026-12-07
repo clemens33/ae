@@ -516,9 +516,63 @@ mod tests {
         );
     }
 
+    /// The grammar's edges: a name may open with `_` but not a digit or `-`,
+    /// and holds `-` and `_` inside; an interval has at most four digits,
+    /// `1439m` included; a time is exactly `HH:MM`, `23:59` included.
+    #[test]
+    fn the_grammar_holds_at_its_edges() {
+        let schedule = parse(concat!(
+            "[orchestrator_wake]\n",
+            "_private = daily 00:00 | a\n",
+            "a-b_c = daily 07:25 | h\n",
+            "9row = daily 00:00 | b\n",
+            "-dash = daily 00:00 | c\n",
+            "wide = every 1439m 00:00-23:59 | d\n",
+            "padded = every 00001m 00:00-01:00 | e\n",
+            "long = daily 07:200 | f\n",
+            "dash = daily 07-20 | g\n",
+        ));
+        let rows: Vec<(&str, &Cadence)> = schedule
+            .rows
+            .iter()
+            .map(|row| (row.id.as_str(), &row.cadence))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("_private", &Cadence::Daily { at: 0 }),
+                ("a-b_c", &Cadence::Daily { at: 7 * 60 + 25 }),
+                (
+                    "wide",
+                    &Cadence::Every {
+                        interval: 1439,
+                        start: 0,
+                        end: 23 * 60 + 59
+                    }
+                ),
+            ]
+        );
+        let refused: Vec<(&str, &str)> = schedule
+            .refused
+            .iter()
+            .map(|refusal| (refusal.row.as_str(), refusal.reason))
+            .collect();
+        assert_eq!(
+            refused,
+            [
+                ("9row", "the name is not a config key"),
+                ("-dash", "the name is not a config key"),
+                ("padded", "the interval is not <N>m with N from 1 to 1439"),
+                ("long", "a time is not HH:MM"),
+                ("dash", "a time is not HH:MM"),
+            ]
+        );
+    }
+
     #[test]
     fn the_zone_answer_is_strict() {
         assert_eq!(zone_offset(Some("+0530\n")), Ok(19_800));
+        assert_eq!(zone_offset(Some("+0559")), Ok(21_540));
         assert_eq!(zone_offset(Some("-1200")), Ok(-43_200));
         assert_eq!(zone_offset(Some("+1400")), Ok(50_400));
         for bad in ["+1500", "+0560", "UTC", "0530", "+530", "+05:30", ""] {
