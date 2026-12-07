@@ -697,3 +697,151 @@ fn a_quiet_wake_takes_the_cycle_and_the_scheduled_slot_waits_for_the_next() {
         "nothing is pasted after the scheduled turn in its cycle: {calls}"
     );
 }
+
+/// The scheduled records of `seat` with `action`: each one's ref and summary.
+fn slot_records(seat: &Seat, action: &str) -> Vec<(String, String)> {
+    seat.records(action)
+        .into_iter()
+        .map(|event| {
+            (
+                event.reference.unwrap_or_default(),
+                event.summary.unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+/// Three rows due in one orchestrator cycle (zone +0000, origin 12:00Z): the
+/// first is delivered and the other two each keep their OWN deferral, so
+/// when the window row's next slot comes due its deferred slot gets one skip
+/// record. A refused row is written to the log once per daemon. The cycle a
+/// scheduled turn lands in pastes no sweep nudge, which the same first cycle
+/// of an orchestrator without a row does paste.
+#[test]
+fn every_row_keeps_its_own_deferral_and_a_landed_turn_owns_the_sweep() {
+    use crate::watchdog::SWEEP_NUDGE_ACTION;
+    use crate::watchdog::schedwake::{
+        DUE_ACTION as SLOT_CLAIM, SKIP_ACTION as SLOT_SKIP, WAKE_ACTION as SLOT_WAKE,
+    };
+    let control = Seat::new("qwr-sweep", "claude", IDLE);
+    let none = control.rig.path("global-config");
+    fs::write(&none, "[orchestrator_wake]\n").expect("private global config");
+    control.orchestrator_cycle(&mut Carry::new(), 5_400, &none);
+    assert_eq!(
+        control.calls(SWEEP_NUDGE_ACTION),
+        1,
+        "a first orchestrator cycle books its sweep nudge"
+    );
+
+    let seat = Seat::new("qwr-rows", "claude", IDLE);
+    let config = seat.rig.path("global-config");
+    fs::write(
+        &config,
+        "[orchestrator_wake]\nfirst = daily 13:00 | One.\nwindow = every 30m 13:00-15:00 | Two.\nlate = daily 12:00 | Three.\nbad = sometimes | Four.\n",
+    )
+    .expect("private global config");
+    let refused = "row 'bad' (line 5) refused";
+    let mut carry = Carry::new();
+    let err = seat.orchestrator_cycle(&mut carry, 5_400, &config);
+    assert_eq!(err.matches(refused).count(), 1, "{err}");
+    assert!(!err.contains("refused; its claim"), "{err}");
+    assert_eq!(seat.calls(SLOT_WAKE), 1);
+    assert_eq!(seat.calls(SWEEP_NUDGE_ACTION), 0, "the turn owns the sweep");
+    let err = seat.orchestrator_cycle(&mut carry, 7_200, &config);
+    assert!(!err.contains(refused), "warned once per daemon: {err}");
+    assert_eq!(
+        slot_records(&seat, SLOT_CLAIM),
+        [
+            (
+                "first@2026-08-26T13:00".to_owned(),
+                "first slot 2026-08-26T13:00 wake turn".to_owned()
+            ),
+            (
+                "window@2026-08-26T14:00".to_owned(),
+                "window slot 2026-08-26T14:00 wake turn".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(
+        slot_records(&seat, SLOT_SKIP),
+        [(
+            "window@2026-08-26T13:30".to_owned(),
+            "window slot not delivered before the next one: another wake turn took the cycle"
+                .to_owned()
+        )]
+    );
+    assert_eq!(seat.calls(SLOT_WAKE), 2);
+}
+
+/// A main seat with no pane (its agent and slot are elsewhere) holds its
+/// slot as missing: when the row's next slot comes due, one skip record
+/// names it.
+#[test]
+fn a_main_seat_without_a_pane_skips_its_slot_as_missing() {
+    use crate::watchdog::schedwake::{DUE_ACTION as SLOT_CLAIM, SKIP_ACTION as SLOT_SKIP};
+    let seat = Seat::new("qwr-gone", "claude", IDLE);
+    seat.rig.must(&[
+        "set-option",
+        "-p",
+        "-t",
+        &seat.rig.pane,
+        "@ae_agent",
+        "runner",
+    ]);
+    seat.rig.must(&[
+        "set-option",
+        "-p",
+        "-t",
+        &seat.rig.pane,
+        "@ae_slot",
+        "worker.9",
+    ]);
+    let config = seat.rig.path("global-config");
+    fs::write(
+        &config,
+        "[orchestrator_wake]\nmorning = daily 13:00 | Brief.\n",
+    )
+    .expect("private global config");
+    let mut carry = Carry::new();
+    seat.orchestrator_cycle(&mut carry, 5_400, &config);
+    assert!(slot_records(&seat, SLOT_SKIP).is_empty());
+    seat.orchestrator_cycle(&mut carry, 5_400 + 86_400, &config);
+    assert!(slot_records(&seat, SLOT_CLAIM).is_empty());
+    assert_eq!(
+        slot_records(&seat, SLOT_SKIP),
+        [(
+            "morning@2026-08-26T13:00".to_owned(),
+            "morning slot not delivered before the next one: pane missing".to_owned()
+        )]
+    );
+}
+
+/// A helper refusal of a claimed slot is logged once and spends the slot:
+/// nothing retries it.
+#[test]
+fn a_refused_scheduled_turn_is_logged_and_spends_its_slot() {
+    use crate::watchdog::schedwake::{DUE_ACTION as SLOT_CLAIM, WAKE_ACTION as SLOT_WAKE};
+    let seat = Seat::new("qwr-refuse", "claude", IDLE);
+    fs::write(
+        seat.dir.join("send"),
+        "#!/bin/sh\nset -eu\ncd -- \"${0%/*}\"\nprintf '%s|%s\\n' \"$_AE_EVENT_ACTION\" \"$1\" >> calls\nexit 1\n",
+    )
+    .expect("refusing delivery probe");
+    let config = seat.rig.path("global-config");
+    fs::write(
+        &config,
+        "[orchestrator_wake]\nmorning = daily 13:00 | Brief.\n",
+    )
+    .expect("private global config");
+    let mut carry = Carry::new();
+    let err = seat.orchestrator_cycle(&mut carry, 5_400, &config);
+    assert_eq!(
+        err.matches("scheduled wake morning@2026-08-26T13:00 refused; its claim spent the slot")
+            .count(),
+        1,
+        "{err}"
+    );
+    seat.orchestrator_cycle(&mut carry, 5_401, &config);
+    assert_eq!(seat.calls(SLOT_WAKE), 1, "nothing retries the spent slot");
+    assert_eq!(slot_records(&seat, SLOT_CLAIM).len(), 1);
+}
