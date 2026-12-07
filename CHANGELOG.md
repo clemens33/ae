@@ -2,8 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.43] - 2026-12-07
+Release proof: hp whole receipt of b5d18894c6f0994c98b2c47502f7491e346e6fc0
+- Deliver owner-configured wake turns to the orchestrator seat from its watchdog
+- Pin the scheduled wake survivors: per-row deferrals, the landed turn owning the sweep, the missing main seat and a refused turn
+- Restore the source text the daemon and charter pins read
+- Pin the wake row grammar at its edges and the zone offset at a non-hour minute
+
 ## [v2026.12.42] - 2026-12-07
-Release proof: hp whole receipt of 0d6dd179ffd7deee2b5fb51d062c2c8a52fe714d
 - Teach the orchestrator topic progress and the reseat of a seat at its limit
 - Require the owner's authority for the limit reseat and name its candidate source
 - Scope the limit reseat's candidate to the target instance's config and split its hand-offs
