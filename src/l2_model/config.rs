@@ -5277,7 +5277,10 @@ pub(crate) mod tests {
     /// with `ae reseat`. The seeded prompt and the handbook carry both, the
     /// topic sentences stand in the Topics block, the reseat bullet in the
     /// Boundaries block. That bullet needs the owner's authority, names the
-    /// config row it reads the candidate from and says what to do without one,
+    /// config row it reads the candidate from (the target instance's global
+    /// config, not only the default one), tells the seat to hand off with the
+    /// profile left to the owner when it has no candidate or cannot prove that
+    /// config, to give the owner the command ae printed after a refusal,
     /// and the refusal list no longer claims that ae refuses every reseat of
     /// another seat.
     #[test]
@@ -5313,10 +5316,16 @@ pub(crate) mod tests {
             for required in [
                 "owner standing rule",
                 "input id",
-                "`~/.ae/config`",
                 "`[auto_reseat]`",
+                "global config of the target session's ae instance",
+                "`~/.ae/config` by default",
+                "`<root>/config` for a named instance",
+                "`CONFIG_FILE` for a checkout",
                 "read only",
+                "cannot prove which config the target uses",
+                "left for the owner to supply",
                 "never guess a profile",
+                "the exact command ae printed",
                 "target session's journal",
             ] {
                 assert!(

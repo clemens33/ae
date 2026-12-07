@@ -117,10 +117,14 @@ seat as its next turn. A seat of ANOTHER session that sits at its vendor
 usage-limit line, when auto reseat has not moved it, the seat moves with
 `ae reseat <session> <agent> --using <profile>` only under an owner standing rule
 or owner words with an input id that authorize it, with the first usable candidate
-of that profile's `[auto_reseat]` row in `~/.ae/config` (read only). Without the
-authority or a usable candidate, the seat gives the owner the command and never
-guesses a profile. ae admits the move only at a limit it proves on two readings,
-and it records the move in the target session's journal. The
+of that profile's `[auto_reseat]` row in the global config of the target session's
+ae instance (read only: `~/.ae/config` by default, `<root>/config` for a named
+instance, the declared `CONFIG_FILE` for a checkout). Without the authority, a
+usable candidate or proof of which config the target uses, the seat hands off to
+the owner with `<profile>` left for the owner to supply and never guesses a
+profile; after a refusal it gives the owner the exact command ae printed. ae
+admits the move only at a limit it proves on two readings, and it records the
+move in the target session's journal. The
 refusal of a stop prints the owner's own command `ae stop orchestrator -y`; for
 every other refused form the seat gives the owner the command, as below.
 For a refused form the seat gives the owner the exact command to run in the
