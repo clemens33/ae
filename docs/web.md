@@ -462,7 +462,7 @@ colour.
   `keep`, `ask` and `close` (the start of the closing line, `#<slug> close `, ending in a space) and
   `reason_max`. The page reads the card again before each send; a topic that left the quiet group
   shows `no longer quiet` with Skip and Stop only.
-- A verdict is one ordinary owner ask in the composer's own path (cap of five open asks not yet accepted, claim,
+- A verdict is one ordinary owner ask in the composer's own path (cap of ten open asks not yet accepted, claim,
   receipt): `#<slug> keep`, `#<slug> ask` or `#<slug> close <reason>`. The page holds no store
   of its own and the server never validates a verdict. The reason is trimmed and has 1 to
   `reason_max` (200) Unicode scalar values, with no control character and no line break, so a
@@ -486,8 +486,8 @@ colour.
   dialog on a `sent` receipt and leaves the result, `Closing line sent for #<slug>: …`, on that
   card as a status line. When the orchestrator changes while a step is open, the walk sends no new
   line: the open attempt still checks its own receipt with its first body, and every later step
-  waits until the walk is opened again. With five asks open the console refuses with
-  `cap-full: 5/5 …` and the walk waits at that step: answer or withdraw one open ask, then press
+  waits until the walk is opened again. With ten asks open the console refuses with
+  `cap-full: 10/10 …` and the walk waits at that step: answer or withdraw one open ask, then press
   **Try again**.
 - Without any receipt (about two minutes, or ae web not reachable) the step shows **Check again**,
   which posts the same body and draft id once more. Until a receipt arrives, **Stop**, Escape and a
@@ -497,7 +497,7 @@ colour.
 ## Sending
 
 The composer under the chat sends one owner ask to the orchestrator's main seat, the same ask `ae
-chat` opens: it passes the console's own admission, so the cap of five open asks not yet accepted holds and a cap
+chat` opens: it passes the console's own admission, so the cap of ten open asks not yet accepted holds and a cap
 refusal shows verbatim. Its opening also records `origin` as `web:local`, and the actor stays
 `console:local`. The label grants nothing: no authority check reads it, and only
 `requests --verify` prints it, as its `origin:` line
@@ -589,7 +589,7 @@ saved at a time, and **Send** waits for it.
 ## Owner lines from the desk
 
 Two more lines go to the orchestrator's main seat through the same send path, the same draft id and
-the same admission as the composer, so the cap of five open asks not yet accepted holds and a cap refusal shows
+the same admission as the composer, so the cap of ten open asks not yet accepted holds and a cap refusal shows
 verbatim.
 
 - **Answer a decision.** A DECIDE item is answered on the card of each topic it tags, or in the

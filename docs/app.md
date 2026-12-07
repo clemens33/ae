@@ -340,7 +340,7 @@ the Settings overlay swallows a paste silently.
 Writing: the draft is the chat's own input — a plain line asks the session's lead, or its colead when [routing](#routing-a-line) says the lead cannot take it,
 `@<seat> text` either lead-pair seat for that line only, `/close` withdraws your newest open ask,
 `!<command>` runs that line as your own command ([Running a command](#running-a-command)),
-five asks open at most; see [Input](chat.md#input). `Alt+Enter` and `^J` put a line break in the draft, `Enter` sends, and Shift+Enter is `Enter` (tmux hands the app a plain CR for it). A refusal such as the cap keeps the line in the composer. When the app admits your send, the chat returns to the bottom and follows new turns. Writing stays on after a send. `PgUp` and `PgDn` scroll the chat one page while you write. `End` moves the draft cursor. The composer shows the
+ten asks open at most; see [Input](chat.md#input). `Alt+Enter` and `^J` put a line break in the draft, `Enter` sends, and Shift+Enter is `Enter` (tmux hands the app a plain CR for it). A refusal such as the cap keeps the line in the composer. When the app admits your send, the chat returns to the bottom and follows new turns. Writing stays on after a send. `PgUp` and `PgDn` scroll the chat one page while you write. `End` moves the draft cursor. The composer shows the
 whole draft as the chat does — the same wrap, each pasted line break its own
 row, all of it under the address row from the column's left edge, and past its rows the window
 around the cursor with `… +N lines above` and `… +N lines below` among them
@@ -1764,7 +1764,7 @@ keeps its own draft and its own binding to the session. Only a send or
 `/close` takes the session's **writer lease**, the lock file `.console-writer.lock`, and then the
 chat's admission lock, both without waiting; the lease stays with an ask until
 its delivery ends, so one window's ask is admitted and delivered at a time per
-session, in no promised order, and the five-open cap counts every window's
+session, in no promised order, and the ten-open cap counts every window's
 asks. The holding app writes `1 <session> <window index>` into the lease while
 it holds it, which is what a refusal names. No key or
 wheel notch moves the selection while writing; a click on a session row leaves
@@ -1783,7 +1783,7 @@ interrupted: `Esc` returns to the chat and `Enter` writes again to
 continue it. Each ask and `/close` goes through the chat's
 admission, which re-reads the meta's `session_id` and
 lead pair against those this window's entry proved, then asks as `console:local` in that
-session under the same five-open cap; the ask reaches the session's own recorded
+session under the same ten-open cap; the ask reaches the session's own recorded
 tmux server, and one whose recorded server cannot be named is refused in the
 delivery's own words. A session replaced under its name, a changed lead pair, a
 meta that is gone or a server that cannot be named refuses the ask and ends the

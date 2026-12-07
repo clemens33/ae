@@ -1294,6 +1294,11 @@ impl Term {
         if matches!(outcome, submit::Outcome::Unknown(..)) {
             return Effect::Print(line);
         }
+        if matches!(outcome, submit::Outcome::NotDelivered(_)) {
+            // Nothing reached the seat: the line goes back to the prompt for a
+            // resend, as the app's does, with the reason already in the lane.
+            self.input.put_back(raw);
+        }
         match outcome {
             submit::Outcome::Sent(_, kept) => console.printed.sent(&id, kept),
             _ => console.printed.outcome(&id, line),
@@ -1756,7 +1761,7 @@ mod relay_reason_rows {
     #[test]
     fn a27_a_full_relay_cap_is_cap_full_with_its_sentence_whole() {
         let work = Work::new("a27", &meta(&[], ""));
-        let asks = (1..=4)
+        let asks = (1..=9)
             .map(|n| {
                 format!(
                     "{{\"ts\":\"2026-09-30T06:00:00Z\",\"actor\":\"console:local\",\
@@ -1771,12 +1776,12 @@ mod relay_reason_rows {
         starts(
             &reason,
             CapFull,
-            "cap-full: 4/4 console asks open, 0 accepted; open ids: ",
+            "cap-full: 9/9 console asks open, 0 accepted; open ids: ",
         );
         assert!(
             reason
                 .member()
-                .starts_with("cap-full: cap-full: 4/4 console asks open"),
+                .starts_with("cap-full: cap-full: 9/9 console asks open"),
             "{reason:?}"
         );
     }

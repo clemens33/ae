@@ -970,7 +970,7 @@ fn acquisition_restores_each_targets_own_disk_only_into_its_empty_memory() {
 }
 
 #[test]
-fn per_target_five_open_cap_and_both_close_forms_touch_only_that_journal() {
+fn per_target_ten_open_cap_and_both_close_forms_touch_only_that_journal() {
     let rig = Rig::new("bscap", false);
     let (pane, _) = rig.app("cap", true);
     rig.enter(&pane, &rig.s, true);
@@ -979,21 +979,21 @@ fn per_target_five_open_cap_and_both_close_forms_touch_only_that_journal() {
     free(&rig.s.dir);
     rig.enter(&pane, &rig.t, false);
     let mut t_ids = Vec::new();
-    for n in 0..5 {
+    for n in 0..10 {
         t_ids.push(rig.send(&pane, &rig.t, &format!("t-open-{n}"), n + 1));
     }
     rig.typed(&pane, "t-over-cap");
     rig.raw(&rig.s, &pane, "\r");
-    rig.wait(&rig.s, &pane, "B2 T sixth ask refused", |s| {
-        s.contains("refused") && s.contains("cap-full")
+    rig.wait(&rig.s, &pane, "B2 T eleventh ask refused", |s| {
+        s.contains("refused") && s.contains("cap-full: 10/10")
     });
-    assert_eq!(rig.asks(&rig.t).len(), 5, "S count does not enter T cap");
+    assert_eq!(rig.asks(&rig.t).len(), 10, "S count does not enter T cap");
     assert_eq!(rig.asks(&rig.s).len(), 1);
     rig.select(&pane, &rig.s);
     free(&rig.t.dir);
     rig.enter(&pane, &rig.s, true);
     rig.send(&pane, &rig.s, "s-still-admits-while-t-is-full", 2);
-    assert_eq!(rig.asks(&rig.t).len(), 5);
+    assert_eq!(rig.asks(&rig.t).len(), 10);
     rig.select(&pane, &rig.t);
     free(&rig.s.dir);
     rig.enter(&pane, &rig.t, false);
@@ -1033,7 +1033,7 @@ fn per_target_five_open_cap_and_both_close_forms_touch_only_that_journal() {
         "cannot close S id from T"
     );
     assert!(rig.events(&rig.s).iter().all(|e| e.action != "cancel"));
-    assert_eq!(rig.asks(&rig.t).len(), 5);
+    assert_eq!(rig.asks(&rig.t).len(), 10);
 }
 
 #[test]

@@ -934,15 +934,15 @@ fn one_windows_sent_ask_never_clears_another_live_windows_kept_line() {
     let rig = Rig::new("dcsent");
     let a = rig.outside("win-a");
     rig.enter(&a);
-    for at in 1..=5 {
+    for at in 1..=10 {
         let body = format!("dc-open-{at}");
         rig.typed(&a, &body);
         rig.submit(&a, &body, at);
     }
     rig.typed(&a, "dc-cap-kept");
     rig.key(&a, "Enter");
-    rig.wait(&a, "GUARD shared admission enforces five open", |s| {
-        s.contains("cap-full")
+    rig.wait(&a, "GUARD shared admission enforces ten open", |s| {
+        s.contains("cap-full: 10/10")
     });
     assert_kept_drafts(&rig.tool.dir, &[b"dc-cap-kept"]);
     rig.clear(&a, "dc-cap-kept");
@@ -959,14 +959,14 @@ fn one_windows_sent_ask_never_clears_another_live_windows_kept_line() {
     rig.wait(&b, "GUARD B closes one open ask", |s| s.contains("closed "));
     assert_kept_drafts(&rig.tool.dir, &[b"dc-cap-kept"]);
     rig.typed(&b, "dc-b-sent");
-    rig.submit(&b, "dc-b-sent", 6);
+    rig.submit(&b, "dc-b-sent", 11);
     assert_kept_drafts(&rig.tool.dir, &[b"dc-cap-kept"]);
     rig.escape(&b);
     rig.raw(&a, "i");
     rig.wait(&a, "S1 A restores its own cap-kept line", |s| {
         rig.draft_row(s).contains("dc-cap-kept") && s.contains(KEPT_WARN)
     });
-    assert_eq!(rig.asks().len(), 6, "restoring sent nothing new");
+    assert_eq!(rig.asks().len(), 11, "restoring sent nothing new");
 }
 
 /// Invariant 7 (owner chat path): a dead app window's kept line is

@@ -601,7 +601,7 @@ impl Rig {
         std::fs::read_to_string(&self.received).unwrap_or_default()
     }
 
-    fn enter_count(&self) -> usize {
+    pub(super) fn enter_count(&self) -> usize {
         std::fs::read_to_string(&self.enters)
             .unwrap_or_default()
             .lines()
@@ -4149,4 +4149,104 @@ fn a_send_lands_in_an_idle_ruled_codex_box_and_a_draft_in_it_still_holds() {
     );
     assert!(rig.wire().is_empty(), "nothing reaches the draft");
     assert_eq!(rig.enter_count(), 0);
+}
+
+/// Composite of the measured 0.174.0 styled ruled frames and the Voice layout
+/// at upstream tag `rust-v0.174.0` (`composer_layout.rs`, `voice_strip.rs` and the
+/// `voice_composer` snapshot). Voice draws status, optionally its meters, and a
+/// blank before the textarea. The same lower rule and footer follow the input.
+fn codex_voice(frame: &str, status: &str, with_meters: bool) -> String {
+    let prompt = frame
+        .find("\x1b[1m\x1b[39m›")
+        .unwrap_or_else(|| panic!("measured prompt missing from Codex fixture"));
+    let meters = if with_meters {
+        "  \x1b[2mmic \x1b[0;36m▁▂▁▁▃▁\x1b[0;2m  codex \x1b[0;35m▁▁▂▁▁▃\x1b[0m\n"
+    } else {
+        ""
+    };
+    format!(
+        "{}{status}\n{meters}\n{}",
+        &frame[..prompt],
+        &frame[prompt..]
+    )
+}
+
+const VOICE_LISTENING: &str = " \x1b[2mvoice \x1b[0;1;31m●\x1b[0m listening                                     \x1b[2m/voice mute   /voice stop\x1b[0m";
+
+#[test]
+fn a_send_reaches_the_empty_codex_voice_composer_once() {
+    let idle = include_str!("../fixtures/codex-composer/codex-idle-0.174.0-80x30.esc");
+    let working = include_str!("../fixtures/codex-composer/codex-working-0.174.0-80x30.esc");
+    let narrow = include_str!("../fixtures/codex-composer/codex-idle-0.174.0-30x30.esc");
+    let key_hint = " \x1b[2mvoice \x1b[0;1;31m●\x1b[0m listening                                       \x1b[1mf9\x1b[0;2m mute     /voice stop\x1b[0m";
+    let muted = " \x1b[2mvoice \x1b[0;90m◌\x1b[0m muted                                           \x1b[1mf9\x1b[0;2m unmute   /voice stop\x1b[0m";
+    let connecting = " \x1b[2mvoice \x1b[0;36m⠋\x1b[0m connecting                                                 \x1b[2m/voice stop\x1b[0m";
+    let compact = " \x1b[2mvoice            /voice stop\x1b[0m";
+    let body = "send while Voice stays on";
+    for (tag, before, after, status, meters) in [
+        ("cxvoice-meter", idle, working, VOICE_LISTENING, true),
+        ("cxvoice-keyhint", idle, working, key_hint, true),
+        ("cxvoice-muted", idle, working, muted, false),
+        ("cxvoice-connecting", idle, working, connecting, true),
+        ("cxvoice-narrow", narrow, narrow, compact, false),
+    ] {
+        let rig = Rig::with_frame(tag, "codex", &codex_voice(before, status, meters));
+        rig.arm_frame("onenter", &codex_voice(after, status, meters));
+        let (code, stderr) = rig.run(ae::cli::SEND, &["tui", body], &[("AE_SEND_DEFER_SEC", "0")]);
+        assert_eq!(code, Some(0), "{tag}: {stderr}");
+        assert_eq!(rig.transitions(), "onenter\n");
+        assert_eq!(rig.enter_count(), 1);
+        let bytes = rig.wire();
+        let wire = String::from_utf8_lossy(&bytes);
+        assert_eq!(wire.matches(body).count(), 1, "{tag}: {wire:?}");
+        assert!(!wire.contains('\u{15}'), "{tag}: no draft-clearing key");
+    }
+}
+
+#[test]
+fn a_real_draft_in_the_codex_voice_composer_blocks_every_key() {
+    let draft = include_str!("../fixtures/codex-composer/codex-typed-short-0.174.0-80x30.esc");
+    let rig = Rig::with_frame(
+        "cxvoice-draft",
+        "codex",
+        &codex_voice(draft, VOICE_LISTENING, true),
+    );
+    let (code, stderr) = rig.run(
+        ae::cli::SEND,
+        &["tui", "leave the voice draft alone"],
+        &[("AE_SEND_DEFER_SEC", "0")],
+    );
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("composer occupied: 9 content cells on 1 row"),
+        "{stderr}"
+    );
+    assert!(rig.wire().is_empty(), "the target draft receives no input");
+    assert_eq!(rig.enter_count(), 0);
+}
+
+#[test]
+fn a_restored_image_above_the_codex_prompt_blocks_delivery() {
+    let idle = include_str!("../fixtures/codex-composer/codex-idle-0.174.0-80x30.esc");
+    // At `rust-v0.174.0`, `composer_layout.rs` places a restored remote image
+    // and a blank above the textarea. `attachment_state.rs` draws its cyan
+    // label at the two-column textarea inset even when the prompt has no text.
+    let prompt = "\x1b[1m\x1b[39m›";
+    let (above, below) = idle
+        .split_once(prompt)
+        .unwrap_or_else(|| panic!("measured prompt missing from Codex fixture"));
+    let frame = format!("{above}  \x1b[36m[Image #1]\x1b[0m\n\n{prompt}{below}");
+    let rig = Rig::with_frame("cxrestoredimage", "codex", &frame);
+    let (code, stderr) = rig.run(
+        ae::cli::SEND,
+        &["tui", "leave the pending image draft alone"],
+        &[("AE_SEND_DEFER_SEC", "0")],
+    );
+    assert!(
+        rig.wire().is_empty(),
+        "the image draft received input: {stderr}"
+    );
+    assert_eq!(rig.enter_count(), 0);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("composer occupied"), "{stderr}");
 }

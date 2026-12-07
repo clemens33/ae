@@ -431,5 +431,5 @@ fn s3a_docs_name_the_owner_lines_keyboard_charter_and_cap() {
     ] {
         assert!(docs.contains(expected), "web docs missing {expected:?}");
     }
-    assert!(docs.contains("five open asks") || docs.contains("5 open asks"));
+    assert!(docs.contains("ten open asks") || docs.contains("10 open asks"));
 }

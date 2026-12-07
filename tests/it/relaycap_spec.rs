@@ -186,10 +186,10 @@ fn usage_refusal_names_its_class() {
 }
 
 #[test]
-fn five_accepted_asks_do_not_fill_the_owner_cap() {
+fn ten_accepted_asks_do_not_fill_the_owner_cap() {
     let scratch = Scratch::new("all-accepted");
-    fill(scratch.path(), 5);
-    for i in 1..=5 {
+    fill(scratch.path(), 10);
+    for i in 1..=10 {
         append(
             scratch.path(),
             &accept(&id(i), "%1", "2026-09-30T06:02:00Z"),
@@ -197,15 +197,15 @@ fn five_accepted_asks_do_not_fill_the_owner_cap() {
     }
     assert_not_capped(
         &submit_new(scratch.path()),
-        "five accepted asks still count toward the owner cap of 5",
+        "ten accepted asks still count toward the owner cap of 10",
     );
 }
 
 #[test]
-fn four_accepted_plus_one_open_stays_under_the_owner_cap() {
+fn nine_accepted_plus_one_open_stays_under_the_owner_cap() {
     let scratch = Scratch::new("mixed");
-    fill(scratch.path(), 5);
-    for i in 1..=4 {
+    fill(scratch.path(), 10);
+    for i in 1..=9 {
         append(
             scratch.path(),
             &accept(&id(i), "%1", "2026-09-30T06:02:00Z"),
@@ -213,22 +213,22 @@ fn four_accepted_plus_one_open_stays_under_the_owner_cap() {
     }
     assert_not_capped(
         &submit_new(scratch.path()),
-        "accepted asks still count, so 4 accepted + 1 open filled the owner cap",
+        "accepted asks still count, so 9 accepted + 1 open filled the owner cap",
     );
 }
 
 #[test]
 fn a_full_unaccepted_cap_names_open_and_accepted() {
     let scratch = Scratch::new("full");
-    fill(scratch.path(), 5);
+    fill(scratch.path(), 10);
     let Err(why) = submit_new(scratch.path()) else {
-        panic!("five unaccepted asks must still fill the owner cap");
+        panic!("ten unaccepted asks must still fill the owner cap");
     };
     assert!(
-        why.contains("cap-full: 5/5 console asks open, 0 accepted;"),
+        why.contains("cap-full: 10/10 console asks open, 0 accepted;"),
         "the refusal does not give the open count and the accepted count: {why}"
     );
-    for i in 1..=5 {
+    for i in 1..=10 {
         assert!(why.contains(&id(i)), "missing open id {}: {why}", id(i));
     }
     assert!(
@@ -240,14 +240,14 @@ fn a_full_unaccepted_cap_names_open_and_accepted() {
 #[test]
 fn a_repeated_accept_frees_that_one_slot_once() {
     let scratch = Scratch::new("repeat");
-    fill(scratch.path(), 5);
+    fill(scratch.path(), 10);
     append(
         scratch.path(),
-        &accept(&id(5), "%1", "2026-09-30T06:02:00Z"),
+        &accept(&id(10), "%1", "2026-09-30T06:02:00Z"),
     );
     append(
         scratch.path(),
-        &accept(&id(5), "%1", "2026-09-30T06:03:00Z"),
+        &accept(&id(10), "%1", "2026-09-30T06:03:00Z"),
     );
     assert_not_capped(
         &submit_new(scratch.path()),
@@ -258,7 +258,7 @@ fn a_repeated_accept_frees_that_one_slot_once() {
 #[test]
 fn a_bad_accept_and_a_closed_accept_do_not_free_a_slot() {
     let scratch = Scratch::new("bad-accept");
-    fill(scratch.path(), 5);
+    fill(scratch.path(), 10);
     // Foreign pane: the five-tuple does not match the ask, so ask 1 stays open.
     append(
         scratch.path(),
@@ -275,7 +275,7 @@ fn a_bad_accept_and_a_closed_accept_do_not_free_a_slot() {
             id = id(2),
         ),
     );
-    let closed = id(6);
+    let closed = id(11);
     append(scratch.path(), &ask(&closed));
     append(scratch.path(), &cancel(&closed));
     append(
@@ -286,7 +286,7 @@ fn a_bad_accept_and_a_closed_accept_do_not_free_a_slot() {
         panic!("a foreign or bare accept freed a slot, or a closed accept changed the count");
     };
     assert!(
-        why.contains("cap-full: 5/5 console asks open, 0 accepted;"),
+        why.contains("cap-full: 10/10 console asks open, 0 accepted;"),
         "a non-proving accept changed the open or accepted count: {why}"
     );
     assert!(why.contains(&id(1)) && why.contains(&id(2)), "{why}");
@@ -299,7 +299,7 @@ fn a_bad_accept_and_a_closed_accept_do_not_free_a_slot() {
 #[test]
 fn an_accept_that_lands_before_the_snapshot_frees_the_slot() {
     let scratch = Scratch::new("race");
-    fill(scratch.path(), 5);
+    fill(scratch.path(), 10);
     let (started_tx, started_rx) = mpsc::channel();
     let (done_tx, done_rx) = mpsc::channel();
     let dir = scratch.path().to_owned();
@@ -308,7 +308,7 @@ fn an_accept_that_lands_before_the_snapshot_frees_the_slot() {
             Ok(()) => {}
             Err(why) => panic!("the cap did not reach owns ({why})"),
         }
-        append(&dir, &accept(&id(5), "%1", "2026-09-30T06:02:00Z"));
+        append(&dir, &accept(&id(10), "%1", "2026-09-30T06:02:00Z"));
         match done_tx.send(()) {
             Ok(()) => {}
             Err(why) => panic!("the cap waiter was gone ({why})"),
@@ -422,7 +422,7 @@ fn retire(slot: &str) -> String {
 #[test]
 fn an_accept_before_a_newer_ask_of_the_same_id_does_not_free_it() {
     let scratch = Scratch::new("reask");
-    fill(scratch.path(), 5);
+    fill(scratch.path(), 10);
     append(
         scratch.path(),
         &accept(&id(1), "%1", "2026-09-30T06:02:00Z"),
@@ -432,7 +432,7 @@ fn an_accept_before_a_newer_ask_of_the_same_id_does_not_free_it() {
         panic!("the newer ask of an accepted id was dropped from the owner cap");
     };
     assert!(
-        why.contains("cap-full: 5/5 console asks open, 0 accepted;"),
+        why.contains("cap-full: 10/10 console asks open, 0 accepted;"),
         "an accept before the newest ask changed the count: {why}"
     );
     assert!(why.contains(&id(1)), "the newer ask was not listed: {why}");
@@ -441,20 +441,20 @@ fn an_accept_before_a_newer_ask_of_the_same_id_does_not_free_it() {
 #[test]
 fn a_retire_of_the_asked_seat_drops_it_and_another_slot_does_not() {
     let closed = Scratch::new("retire-main");
-    fill(closed.path(), 5);
+    fill(closed.path(), 10);
     append(closed.path(), &retire("main"));
     assert_not_capped(
         &submit_new(closed.path()),
         "retiring main left those asks in the owner cap",
     );
     let open = Scratch::new("retire-other");
-    fill(open.path(), 5);
+    fill(open.path(), 10);
     append(open.path(), &retire("worker.0"));
     let Err(why) = submit_new(open.path()) else {
         panic!("a retire of another slot cleared the owner cap");
     };
     assert!(
-        why.contains("cap-full: 5/5 console asks open, 0 accepted;"),
+        why.contains("cap-full: 10/10 console asks open, 0 accepted;"),
         "a retire of another slot changed the count, or the text has no accepted count: {why}"
     );
 }

@@ -23,9 +23,10 @@ const RETRY: &str = ".walk button.w-retry";
 const CLOSED: &str =
     "const found = !!document.querySelector('.walk'); return {ok: !found, saw: found};";
 const UNKNOWN: &str = "unknown: may have landed, not resent";
-const CAP: &str = "cap-full: 5/5 console asks open; open ids: ae-20261122T200000Z-00000001, \
+const CAP: &str = "cap-full: 10/10 console asks open; open ids: ae-20261122T200000Z-00000001, \
  ae-20261122T200000Z-00000002, ae-20261122T200000Z-00000003, ae-20261122T200000Z-00000004, \
- ae-20261122T200000Z-00000005; owner /close can withdraw an ask";
+ ae-20261122T200000Z-00000005, ae-20261122T200000Z-00000006, ae-20261122T200000Z-00000007, \
+ ae-20261122T200000Z-00000008, ae-20261122T200000Z-00000009, ae-20261122T200000Z-0000000a; owner /close can withdraw an ask";
 
 fn shown(tab: &mut Tab, selector: &str, slug: &str) -> Checked {
     let script = format!(

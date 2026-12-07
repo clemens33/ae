@@ -14,7 +14,7 @@ use crate::tracked;
 use crate::tracked::ReasonClass;
 
 /// The most console asks one session holds open at once.
-pub const OPEN_CAP: usize = 5;
+pub const OPEN_CAP: usize = 10;
 
 /// The most a relay may leave open: it never takes the owner's last slot.
 pub const RELAY_CAP: usize = OPEN_CAP - 1;
@@ -770,13 +770,13 @@ pub(in crate::l5_ui::console) mod tests {
     }
 
     #[test]
-    fn a_sixth_ask_is_refused_naming_the_five_open_and_every_refusal_keeps_the_raw_draft() {
-        let dir = session("sixth", 5);
+    fn an_eleventh_ask_is_refused_naming_the_ten_open_and_every_refusal_keeps_the_raw_draft() {
+        let dir = session("eleventh", 10);
         append(&dir, &stale(&id(1)));
         let (raw, before) = (b"@colead first line\nsecond line".as_slice(), journal(&dir));
         let full = run(&dir, raw, never).expect_err("a stale reply is not the answer");
-        assert!(full.contains("cap-full"), "{full}");
-        for n in 1..=5 {
+        assert!(full.contains("cap-full: 10/10"), "{full}");
+        for n in 1..=10 {
             assert!(full.contains(&id(n)), "missing open id {}: {full}", id(n));
         }
         let kept = (before.clone(), SourceRead::Ready(raw.to_vec()));
@@ -1066,8 +1066,8 @@ pub(in crate::l5_ui::console) mod tests {
     }
 
     #[test]
-    fn two_consoles_racing_for_the_fifth_slot_deliver_exactly_one() {
-        let dir = session("race", 4);
+    fn two_consoles_racing_for_the_tenth_slot_deliver_exactly_one() {
+        let dir = session("race", 9);
         let ((a_in, a_seen), (go, a_go), (b_in, b_seen)) =
             (mpsc::channel(), mpsc::channel(), mpsc::channel());
         let a = racer(&dir, 10, move || {
@@ -1079,7 +1079,7 @@ pub(in crate::l5_ui::console) mod tests {
         let early = b_seen.recv_timeout(Duration::from_millis(500));
         assert!(
             early.is_err(),
-            "the second delivered while the first held the fifth slot"
+            "the second delivered while the first held the tenth slot"
         );
         go.send(()).unwrap();
         assert_eq!(a.join().unwrap(), Ok(Outcome::Sent(id(10), None)));
@@ -1243,20 +1243,19 @@ mod relaycap_cap {
 
     #[test]
     fn relay_limit_ignores_proving_accepts_and_names_both_counts() {
-        let mut open = Vec::new();
-        // 6 asks, 2 of them accepted: 4 open, which is the relay limit.
-        // 4 asks with 2 accepted is only 2 open and must not refuse.
-        for n in 1..=6 {
-            open.push(ask(n));
-        }
-        open.push(accept(1, "%1"));
-        open.push(accept(2, "%1"));
+        let mut open: Vec<_> = (1..=10).map(ask).collect();
+        open.extend([accept(1, "%1"), accept(2, "%1")]);
+        assert!(
+            super::cap(&open, "s", super::RELAY_CAP).is_ok(),
+            "eight unaccepted asks were refused"
+        );
+        open.push(ask(11));
         let why = refuse(&open, super::RELAY_CAP);
         assert!(
-            why.contains("cap-full: 4/4 console asks open, 2 accepted;"),
+            why.contains("cap-full: 9/9 console asks open, 2 accepted;"),
             "relay cap still counts accepted asks or hides the counts: {why}"
         );
-        for n in 3..=6 {
+        for n in 3..=11 {
             assert!(why.contains(&id(n)), "missing open id {n}: {why}");
         }
         assert!(
@@ -1267,36 +1266,27 @@ mod relaycap_cap {
             why.contains("; relay leaves one owner slot;"),
             "the relay clause moved: {why}"
         );
+        let nine_accepted: Vec<_> = (1..=9).flat_map(|n| [ask(n), accept(n, "%1")]).collect();
         assert!(
-            super::cap(
-                &[ask(1), accept(1, "%1"), ask(2), ask(3)],
-                "s",
-                super::RELAY_CAP
-            )
-            .is_ok(),
-            "asks still under the relay limit of 4 were refused"
-        );
-        let four_accepted: Vec<_> = (1..=4).flat_map(|n| [ask(n), accept(n, "%1")]).collect();
-        assert!(
-            super::cap(&four_accepted, "s", super::RELAY_CAP).is_ok(),
-            "four accepted asks filled the relay cap"
+            super::cap(&nine_accepted, "s", super::RELAY_CAP).is_ok(),
+            "nine accepted asks filled the relay cap"
         );
     }
 
     #[test]
     fn owner_limit_uses_the_same_exclusion() {
         let mut rows = Vec::new();
-        for n in 1..=5 {
+        for n in 1..=10 {
             rows.push(ask(n));
         }
-        rows.push(accept(5, "%1"));
+        rows.push(accept(10, "%1"));
         assert!(
             super::cap(&rows, "s", super::OPEN_CAP).is_ok(),
             "the owner cap counted an accepted ask"
         );
-        let why = refuse(&rows[..5], super::OPEN_CAP);
+        let why = refuse(&rows[..10], super::OPEN_CAP);
         assert!(
-            why.contains("cap-full: 5/5 console asks open, 0 accepted;"),
+            why.contains("cap-full: 10/10 console asks open, 0 accepted;"),
             "owner refusal omitted the accepted count: {why}"
         );
         assert!(
@@ -1307,24 +1297,14 @@ mod relaycap_cap {
 
     #[test]
     fn closed_and_non_proving_accepts_do_not_change_the_count() {
-        let rows = [
-            ask(1),
-            cancel(1),
-            ask(2),
-            reply(2),
-            ask(3),
-            accept(3, "%9"),
-            ask(4),
-            ask(5),
-            ask(6),
-            ask(7),
-        ];
+        let mut rows = vec![ask(1), cancel(1), ask(2), reply(2), ask(3), accept(3, "%9")];
+        rows.extend((4..=12).map(ask));
         let why = refuse(&rows, super::RELAY_CAP);
         assert!(
-            why.contains("cap-full: 5/4 console asks open, 0 accepted;"),
+            why.contains("cap-full: 10/9 console asks open, 0 accepted;"),
             "a cancel, an admitted reply, or a foreign accept changed the counts: {why}"
         );
-        for n in 3..=7 {
+        for n in 3..=12 {
             assert!(why.contains(&id(n)), "missing {n}: {why}");
         }
         assert!(!why.contains(&id(1)) && !why.contains(&id(2)), "{why}");
@@ -1343,10 +1323,11 @@ mod relaycap_cap {
     #[test]
     fn an_accept_before_a_newer_ask_of_the_same_id_does_not_free_it() {
         // chatasks.rs:33-36 keeps the newest ask. The accept is before that ask.
-        let rows = [ask(1), accept(1, "%1"), ask(1), ask(2), ask(3), ask(4)];
+        let mut rows = vec![ask(1), accept(1, "%1"), ask(1)];
+        rows.extend((2..=9).map(ask));
         let why = refuse(&rows, super::RELAY_CAP);
         assert!(
-            why.contains("cap-full: 4/4 console asks open, 0 accepted;"),
+            why.contains("cap-full: 9/9 console asks open, 0 accepted;"),
             "an accept before the newest ask of that id changed the count: {why}"
         );
         assert!(why.contains(&id(1)), "the newer ask was dropped: {why}");
@@ -1355,7 +1336,7 @@ mod relaycap_cap {
     #[test]
     fn a_retire_of_the_asked_seat_closes_and_a_foreign_slot_does_not() {
         let mut asked = Vec::new();
-        for n in 1..=5 {
+        for n in 1..=10 {
             asked.push(ask(n));
         }
         asked.push(retire("main"));
@@ -1364,13 +1345,13 @@ mod relaycap_cap {
             "retiring main left those asks in the relay cap"
         );
         let mut foreign = Vec::new();
-        for n in 1..=5 {
+        for n in 1..=10 {
             foreign.push(ask(n));
         }
         foreign.push(retire("worker.0"));
         let why = refuse(&foreign, super::RELAY_CAP);
         assert!(
-            why.contains("cap-full: 5/4 console asks open, 0 accepted;"),
+            why.contains("cap-full: 10/9 console asks open, 0 accepted;"),
             "a retire of another slot changed the count, or the text has no accepted count: {why}"
         );
     }

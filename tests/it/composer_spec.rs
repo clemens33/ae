@@ -233,16 +233,16 @@ impl Rig {
         self.keys(pane, "Enter");
     }
 
-    fn seed_five(&self) -> Vec<String> {
+    fn seed_open(&self, count: u32) -> Vec<String> {
         use std::fmt::Write as _;
-        let ids: Vec<String> = (11..=15)
+        let ids: Vec<String> = (11..11 + count)
             .map(|n| format!("ae-20260930T000000Z-000000{n}"))
             .collect();
         let mut records = String::new();
         for id in &ids {
             writeln!(records, "{{\"ts\":\"2026-09-30T00:00:00Z\",\"actor\":\"console:local\",\"action\":\"ask\",\"target\":\"lead\",\"ref\":\"{id}\",\"target_slot\":\"main\",\"target_session\":\"{}\",\"summary\":\"{WORD}\"}}", self.name).expect("fixture record");
         }
-        fs::write(self.tool.dir.join("events.jsonl"), records).expect("five open asks");
+        fs::write(self.tool.dir.join("events.jsonl"), records).expect("open ask fixtures");
         ids
     }
 
@@ -285,15 +285,21 @@ fn chat_ctrl_j_inserts_and_enter_sends_one_multiline_ask() {
 #[test]
 fn chat_cap_refusal_keeps_the_draft_visible() {
     let rig = Rig::new("composer-r4chat");
-    rig.seed_five();
+    rig.seed_open(9);
     let pane = rig.open(false);
     rig.ready(&pane);
-    rig.type_line(&pane, "sixth stays visible");
+    rig.type_line(&pane, "tenth chat ask");
+    rig.wait(&pane, "tenth chat ask reaches the journal", |_| {
+        rig.asks()
+            .iter()
+            .any(|ask| ask.summary.as_deref() == Some("tenth chat ask"))
+    });
+    rig.type_line(&pane, "eleventh stays visible");
     let screen = rig.wait(&pane, "cap refusal and draft", |s| {
-        s.contains("cap-full") && s.contains("sixth stays visible")
+        s.contains("cap-full: 10/10") && s.contains("eleventh stays visible")
     });
     assert!(
-        screen.contains("sixth stays visible"),
+        screen.contains("eleventh stays visible"),
         "draft kept: {screen}"
     );
 }
@@ -301,7 +307,7 @@ fn chat_cap_refusal_keeps_the_draft_visible() {
 #[test]
 fn close_names_the_ask_it_closed() {
     let rig = Rig::new("composer-close");
-    let ids = rig.seed_five();
+    let ids = rig.seed_open(5);
     let pane = rig.open(false);
     rig.ready(&pane);
     rig.type_line(&pane, "/close");
@@ -335,13 +341,89 @@ fn app_writing_shows_its_keys() {
 #[test]
 fn app_cap_refusal_keeps_the_draft_visible() {
     let rig = Rig::new("composer-r4app");
-    rig.seed_five();
+    rig.seed_open(10);
     let pane = rig.open(true);
     rig.wait(&pane, "lane drawn", |s| s.contains("fixture words"));
     rig.write(&pane);
-    rig.type_line(&pane, "app sixth stays");
+    rig.type_line(&pane, "app eleventh stays");
     let screen = rig.wait(&pane, "cap refusal and draft", |s| {
-        s.contains("cap-full") && s.contains("app sixth stays")
+        s.contains("cap-full: 10/10") && s.contains("app eleventh stays")
     });
-    assert!(screen.contains("app sixth stays"), "draft kept: {screen}");
+    assert!(
+        screen.contains("app eleventh stays"),
+        "draft kept: {screen}"
+    );
+}
+
+fn occupied_target_keeps_the_owner_line_for_resend(app: bool) {
+    let tag = if app {
+        "busycomposer-app"
+    } else {
+        "busycomposer-chat"
+    };
+    let rig = Rig::new(tag);
+    rig.tmux(&["set-environment", "-t", &rig.name, "AE_SEND_DEFER_SEC", "0"]);
+    let pane = rig.open(app);
+    if app {
+        rig.wait(&pane, "app browse is drawn", |s| s.contains("? keys"));
+        rig.write(&pane);
+    } else {
+        rig.ready(&pane);
+    }
+
+    let target_draft = "a separate draft in Codex";
+    let owner_draft = "owner draft survives";
+    rig.literal(&rig.tool.pane, target_draft);
+    rig.wait(&rig.tool.pane, "the separate draft blocks Codex", |s| {
+        s.contains(target_draft)
+    });
+    rig.type_line(&pane, owner_draft);
+    rig.wait(&pane, "the occupied-composer reason is presented", |s| {
+        s.contains("composer occupied")
+    });
+    let app_address = format!("to {}", rig.name);
+    let chat_prompt = format!("to lead> {owner_draft}");
+    rig.wait(&pane, "the editable owner draft is restored", |s| {
+        if app {
+            s.lines()
+                .zip(s.lines().skip(1))
+                .any(|(header, draft)| header.contains(&app_address) && draft.contains(owner_draft))
+        } else {
+            s.lines().any(|line| line.trim() == chat_prompt)
+        }
+    });
+    assert!(
+        rig.asks().is_empty(),
+        "no successful ask while Codex is occupied"
+    );
+    assert_eq!(rig.tool.enter_count(), 0);
+    let target = rig.tmux(&["capture-pane", "-p", "-t", &rig.tool.pane]);
+    assert!(target.contains(target_draft), "{target}");
+    assert!(!target.contains(owner_draft), "{target}");
+
+    rig.keys(&rig.tool.pane, "C-u");
+    rig.wait(
+        &rig.tool.pane,
+        "the human clears only the target draft",
+        |s| !s.contains(target_draft),
+    );
+    rig.keys(&pane, "Enter");
+    rig.wait(&pane, "Enter resends the restored owner text", |_| {
+        !rig.asks().is_empty()
+    });
+    assert_eq!(rig.asks().len(), 1);
+    assert_eq!(rig.tool.enter_count(), 1);
+    let submitted = rig.tool.submitted();
+    assert_eq!(submitted.matches(owner_draft).count(), 1, "{submitted}");
+    assert!(!submitted.contains(target_draft), "{submitted}");
+}
+
+#[test]
+fn chat_explains_the_occupied_composer_and_resends_the_kept_line() {
+    occupied_target_keeps_the_owner_line_for_resend(false);
+}
+
+#[test]
+fn app_explains_the_occupied_composer_and_resends_the_kept_line() {
+    occupied_target_keeps_the_owner_line_for_resend(true);
 }

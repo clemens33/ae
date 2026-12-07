@@ -349,32 +349,32 @@ fn close_in_another_window_closes_the_global_newest_ask_and_both_lanes_name_it()
 }
 
 #[test]
-fn five_open_is_session_wide_across_both_composers_and_close_reopens_capacity() {
+fn ten_open_is_session_wide_across_both_composers_and_close_reopens_capacity() {
     let rig = Rig::new("awcap");
     let (a, _) = rig.outside("a");
     let (b, _) = rig.outside_new("b");
     compose(&rig, &a);
     compose(&rig, &b);
-    for at in 1..=5 {
+    for at in 1..=10 {
         let pane = if at % 2 == 1 { &a } else { &b };
         let body = format!("aw-cap-{at}");
         rig.typed(pane, &body);
         rig.key(pane, "Enter");
         complete(&rig, pane, &body, at);
     }
-    rig.typed(&b, "aw-sixth");
+    rig.typed(&b, "aw-eleventh");
     rig.key(&b, "Enter");
-    rig.wait(&b, "shared five-open cap refuses a sixth ask", |s| {
-        s.contains("cap-full") && rig.draft_row(s).contains("aw-sixth")
+    rig.wait(&b, "shared ten-open cap refuses an eleventh ask", |s| {
+        s.contains("cap-full: 10/10") && rig.draft_row(s).contains("aw-eleventh")
     });
-    assert_eq!(rig.asks().len(), 5);
+    assert_eq!(rig.asks().len(), 10);
     rig.typed(&a, "/close");
     rig.key(&a, "Enter");
     rig.wait(&a, "global close frees one shared place", |_| {
         cancel_events(&rig).len() == 1
     });
     rig.key(&b, "Enter");
-    complete(&rig, &b, "aw-sixth", 6);
+    complete(&rig, &b, "aw-eleventh", 11);
 }
 
 #[test]

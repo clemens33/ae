@@ -794,7 +794,7 @@ fn finish_topic(tab: &mut Tab, rig: &Rig) -> Checked {
 
 fn cap_refusal(tab: &mut Tab, rig: &Rig, cell: Cell) -> Checked {
     const CHECK: &str = "s3a-cap";
-    for number in 1..=3 {
+    for number in 1..=8 {
         let id = format!("ae-20261122T200000Z-{number:08x}");
         let event = Value::obj([
             ("ts", Value::str("2026-11-22T20:00:00Z")),
@@ -824,7 +824,7 @@ fn cap_refusal(tab: &mut Tab, rig: &Rig, cell: Cell) -> Checked {
         tab,
         CHECK,
         "const saw = __s3.status('desk'); const input = __s3.field('desk','answer'); \
-         return {ok: __s3.cap?.startsWith('cap-full: 5/5') && saw.includes(__s3.cap) && \
+         return {ok: __s3.cap?.startsWith('cap-full: 10/10') && saw.includes(__s3.cap) && \
          !!input && !input.matches(':disabled') && !input.readOnly && input.value === want, saw};",
         "keep this answer",
     )?;

@@ -483,23 +483,23 @@ impl Rig {
 }
 
 #[test]
-fn outside_tmux_app_writes_home_as_console_local_and_keeps_the_five_open_cap() {
+fn outside_tmux_app_writes_home_as_console_local_and_keeps_the_ten_open_cap() {
     let rig = Rig::new("wboutside");
     let (pane, _) = rig.outside("plain");
     fs::remove_file(rig.tool.dir.join(WRITER)).expect("fresh app has no lease node");
     rig.enter(&pane);
     rig.regular();
-    for at in 1..=5 {
+    for at in 1..=10 {
         let body = format!("home-lease-{at}");
         rig.typed(&pane, &body);
         rig.submit(&pane, &body, at);
     }
-    rig.typed(&pane, "sixth");
+    rig.typed(&pane, "eleventh");
     rig.key(&pane, "Enter");
-    rig.wait(&pane, "shared admission enforces five open", |s| {
-        s.contains("cap-full")
+    rig.wait(&pane, "shared admission enforces ten open", |s| {
+        s.contains("cap-full: 10/10")
     });
-    assert_eq!(rig.asks().len(), 5);
+    assert_eq!(rig.asks().len(), 10);
     rig.free();
     rig.key(&pane, "C-u");
     rig.typed(&pane, "/close");

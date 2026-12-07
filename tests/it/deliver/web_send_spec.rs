@@ -832,14 +832,9 @@ fn a_same_seat_launch_change_after_admission_refuses_before_any_input() {
     assert_eq!(openings(&rig), [control]);
 }
 
-#[test]
-fn owner_can_use_the_fifth_slot_and_the_sixth_refusal_is_the_console_line() {
-    let rig = role_rig("wccap");
-    let time = TestClock::new();
-    let web = Web::live(&rig, &time, 0);
-    let route = web.route(&rig);
+fn seed_unaccepted_asks(rig: &Rig, count: u32) -> Vec<String> {
     let mut expected_ids = Vec::new();
-    for number in 1..=4 {
+    for number in 1..=count {
         let id = format!("ae-20261122T200000Z-{number:08x}");
         let opening = Value::obj([
             ("ts", Value::str("2026-11-22T20:00:00Z")),
@@ -856,18 +851,78 @@ fn owner_can_use_the_fifth_slot_and_the_sixth_refusal_is_the_console_line() {
             .unwrap_or_else(|error| panic!("seed an open console ask: {error}"));
         expected_ids.push(id);
     }
+    expected_ids
+}
 
-    let fifth = confirmed(&web.send(&web.draft(&route, TEXT)), &rig);
-    expected_ids.push(fifth);
-    let sixth = web.send(&web.draft(&route, "the sixth open owner ask"));
-    sixth.expect(200, "outcome", "refused");
+#[test]
+fn owner_can_use_the_tenth_slot_and_the_eleventh_refusal_is_the_console_line() {
+    let rig = role_rig("wccap");
+    let time = TestClock::new();
+    let web = Web::live(&rig, &time, 0);
+    let route = web.route(&rig);
+    let mut expected_ids = seed_unaccepted_asks(&rig, 9);
+    let tenth = confirmed(&web.send(&web.draft(&route, TEXT)), &rig);
+    expected_ids.push(tenth);
+    let eleventh = web.send(&web.draft(&route, "the eleventh open owner ask"));
+    eleventh.expect(200, "outcome", "refused");
     let line = format!(
-        "cap-full: 5/5 console asks open, 0 accepted; open ids: {}; owner /close can withdraw an ask",
+        "cap-full: 10/10 console asks open, 0 accepted; open ids: {}; owner /close can withdraw an ask",
         expected_ids.join(", "),
     );
-    sixth.expect(200, "words", &line);
+    eleventh.expect(200, "words", &line);
     assert_eq!(rig.enter_count(), 1);
     assert_eq!(openings(&rig), expected_ids);
+}
+
+#[test]
+fn telegram_opens_the_tenth_ask_and_explains_the_eleventh_refusal() {
+    use ae::telegram::Echoes;
+    use ae::telegram::bridge::SharedChat;
+    use ae::telegram::inbound::{Origin, Refusal, Submit as _, Submitted};
+    use ae::telegram::routing::Target;
+
+    let rig = Rig::compact("tgcap");
+    let chat = SharedChat {
+        root: rig.scratch.clone(),
+        echoes: Echoes::default(),
+    };
+    let target = Target {
+        session: rig.session.clone(),
+        dir: rig.dir.clone(),
+        session_id: super::COMPACT_UUID.to_owned(),
+        pair: vec!["tui".to_owned()],
+        seat: Some("tui".to_owned()),
+    };
+    let origin = Origin {
+        update_id: 7,
+        date: 1_800_000_000,
+        from_id: "42".to_owned(),
+    };
+    let mut expected_ids = seed_unaccepted_asks(&rig, 9);
+    expected_ids.push(origin.request_id());
+    assert_eq!(
+        chat.submit(&target, "tenth phone ask", &origin),
+        Submitted::Sent {
+            id: origin.request_id(),
+            seat: "tui".to_owned(),
+            note: None,
+        }
+    );
+
+    let next = Origin {
+        update_id: 8,
+        ..origin
+    };
+    let refusal = chat.submit(&target, "eleventh phone ask", &next);
+    let Submitted::No(Refusal::Transient, words) = refusal else {
+        panic!("eleventh phone ask was not refused: {refusal:?}");
+    };
+    assert!(words.contains("cap-full: 10/10"), "{words}");
+    for id in &expected_ids {
+        assert!(words.contains(id), "missing open id {id}: {words}");
+    }
+    assert_eq!(openings(&rig), expected_ids);
+    assert_eq!(rig.enter_count(), 1);
 }
 
 struct ExecFailure {

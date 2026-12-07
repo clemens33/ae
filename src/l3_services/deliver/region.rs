@@ -156,8 +156,10 @@ fn content_end(segments: &[Segment], prompt_line: usize, stop_at: StopAt) -> usi
     }
     if stop_at == StopAt::Footer {
         // A ruled box has no blank row under it, and a blank row inside it is a
-        // row of the draft.
-        if let Some(lower) = ruled_end(&rows, prompt_line) {
+        // row of the draft. Voice mode moves the upper rule above its strip.
+        if let Some(lower) =
+            ruled_end(&rows, prompt_line).or_else(|| voice_ruled_end(&rows, prompt_line))
+        {
             return lower;
         }
         // The LAST blank row below the prompt — codex's separator above the
@@ -170,6 +172,45 @@ fn content_end(segments: &[Segment], prompt_line: usize, stop_at: StopAt) -> usi
         }
     }
     end
+}
+
+/// The lower rule of a ruled codex box whose VOICE strip sits between its
+/// upper rule and the prompt. While voice is on, codex 0.174.0 draws, inside
+/// the box, the strip's status row, its meter row when animations are on, and
+/// one blank row before the textarea (`tui/src/bottom_pane/voice_strip.rs`,
+/// `chat_composer/composer_layout.rs` at `rust-v0.174.0`), so the upper rule is
+/// no longer the row on the prompt and [`ruled_end`] alone would lose the box,
+/// reading the lower rule and the footer as a draft. The strip rows are read
+/// above the prompt only and are never content; the box ends where
+/// [`ruled_end`] pairs that upper rule. `None` without the whole block.
+fn voice_ruled_end(rows: &[String], prompt_line: usize) -> Option<usize> {
+    let blank = prompt_line.checked_sub(1)?;
+    if !is_furniture(rows.get(blank)?) {
+        return None;
+    }
+    let mut line = blank.checked_sub(1)?;
+    if voice_meter_row(rows.get(line)?) {
+        line = line.checked_sub(1)?;
+    }
+    if !voice_status_row(rows.get(line)?) {
+        return None;
+    }
+    ruled_end(rows, line)
+}
+
+/// The voice strip's status row: the word `voice` at column 1, the strip's
+/// one-column inset, whatever marker, activity and controls follow it or the
+/// width dropped of them. A restored image label starts at column 2.
+fn voice_status_row(row: &str) -> bool {
+    row.strip_prefix(" voice")
+        .is_some_and(|rest| rest.starts_with(is_space))
+}
+
+/// The voice strip's meter row: the word `mic` at column 2, where the
+/// strip's inset and the meter's own leading spaces put it.
+fn voice_meter_row(row: &str) -> bool {
+    row.strip_prefix("  mic")
+        .is_some_and(|rest| rest.starts_with(is_space))
 }
 
 /// What the live composer holds.

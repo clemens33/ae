@@ -557,7 +557,7 @@ fn chat_wrap_outcomes_keep_words_and_cap_refusal_names_open_ids() {
     }
     let scratch = super::cli::OwnedScratch::root("chatwrap", "cap");
     let saved = store::open(scratch.path());
-    for index in 0..5 {
+    for index in 0..10 {
         let id = format!("ae-20261003T070000Z-{index:08x}");
         saved
             .append_event(&receipt("console:local", "ask", &id))
@@ -568,7 +568,7 @@ fn chat_wrap_outcomes_keep_words_and_cap_refusal_names_open_ids() {
     let refused = submit(
         scratch.path(),
         "s",
-        b"sixth",
+        b"eleventh",
         ID,
         || Ok(()),
         || {
@@ -576,10 +576,10 @@ fn chat_wrap_outcomes_keep_words_and_cap_refusal_names_open_ids() {
             String::new()
         },
     )
-    .expect_err("five-open cap");
+    .expect_err("ten-open cap");
     assert!(!delivered.get());
-    assert!(refused.contains("cap-full"), "{refused}");
-    for index in 0..5 {
+    assert!(refused.contains("cap-full: 10/10"), "{refused}");
+    for index in 0..10 {
         assert!(
             refused.contains(&format!("ae-20261003T070000Z-{index:08x}")),
             "{refused}"

@@ -518,7 +518,7 @@ fn r9_r12_concurrent_owner_flight_blocks_relay_and_shared_cap_cannot_overrun() {
     r.owner.raw(&pane, "i");
     r.owner
         .wait(&pane, "owner composing", crate::app_mode::writing);
-    for n in 1..=3 {
+    for n in 1..=8 {
         let body = format!("owner {n}");
         r.owner.typed(&pane, &body);
         r.owner.submit(&pane, &body, n);
@@ -539,16 +539,18 @@ fn r9_r12_concurrent_owner_flight_blocks_relay_and_shared_cap_cannot_overrun() {
         "writer refusal: {}",
         words(&out)
     );
-    no_delivery(&r, &out, &keys, 3);
+    no_delivery(&r, &out, &keys, 8);
     drop(send);
     r.owner.wait(&pane, "app completes original flight", |s| {
-        s.contains("sent") && r.asks().len() == 4
+        s.contains("sent") && r.asks().len() == 9
     });
     r.owner.free();
     let keys = r.keys();
-    no_delivery(&r, &r.relay("four owner asks exhaust relay cap"), &keys, 4);
-    r.owner.typed(&pane, "owner fifth");
-    r.owner.submit(&pane, "owner fifth", 5);
+    let capped = r.relay("nine owner asks exhaust relay cap");
+    no_delivery(&r, &capped, &keys, 9);
+    assert!(words(&capped).contains("cap-full: 9/9"));
+    r.owner.typed(&pane, "owner tenth");
+    r.owner.submit(&pane, "owner tenth", 10);
 }
 
 #[test]
@@ -622,17 +624,17 @@ fn r11_main_is_default_and_worker_refusal_names_pair() {
 }
 
 #[test]
-fn r12_four_relays_leave_owner_fifth_slot_and_refusal_names_open_ids() {
+fn r12_nine_relays_leave_owner_tenth_slot_and_refusal_names_open_ids() {
     let r = Rig::dispatcher("o3caprelay");
-    let ids: Vec<_> = (0..4).map(|_| r.ask("repeat deliberately")).collect();
+    let ids: Vec<_> = (0..9).map(|_| r.ask("repeat deliberately")).collect();
     assert_eq!(
         ids.iter().collect::<std::collections::BTreeSet<_>>().len(),
-        4
+        9
     );
     let keys = r.keys();
-    let out = r.relay("fifth relay refused");
-    no_delivery(&r, &out, &keys, 4);
-    assert!(words(&out).contains("cap-full"), "{}", words(&out));
+    let out = r.relay("tenth relay refused");
+    no_delivery(&r, &out, &keys, 9);
+    assert!(words(&out).contains("cap-full: 9/9"), "{}", words(&out));
     for id in &ids {
         assert!(words(&out).contains(id), "missing open id {id}");
     }
@@ -640,9 +642,9 @@ fn r12_four_relays_leave_owner_fifth_slot_and_refusal_names_open_ids() {
     r.owner.raw(&pane, "i");
     r.owner
         .wait(&pane, "owner composes", crate::app_mode::writing);
-    r.owner.typed(&pane, "reserved owner fifth");
-    r.owner.submit(&pane, "reserved owner fifth", 5);
-    assert_eq!(r.asks().len(), 5, "relay leaves owner fifth slot");
+    r.owner.typed(&pane, "reserved owner tenth");
+    r.owner.submit(&pane, "reserved owner tenth", 10);
+    assert_eq!(r.asks().len(), 10, "relay leaves owner tenth slot");
 }
 
 #[test]
@@ -652,18 +654,18 @@ fn r12_owner_asks_consume_relay_capacity_and_close_frees_shared_count() {
     r.owner.raw(&pane, "i");
     r.owner
         .wait(&pane, "owner composes", crate::app_mode::writing);
-    for n in 1..=4 {
+    for n in 1..=9 {
         let text = format!("owner {n}");
         r.owner.typed(&pane, &text);
         r.owner.submit(&pane, &text, n);
     }
     let keys = r.keys();
-    no_delivery(&r, &r.relay("four owners block relay"), &keys, 4);
-    let last = r.asks().pop().expect("owner fourth").reference.expect("id");
+    no_delivery(&r, &r.relay("nine owners block relay"), &keys, 9);
+    let last = r.asks().pop().expect("owner ninth").reference.expect("id");
     ae::console::submit::close_owned(&r.owner.tool.dir, &r.owner.home, Some(&last), || Ok(()))
-        .expect("close owner fourth");
+        .expect("close owner ninth");
     r.owner.typed(&pane, "owner private draft");
-    let id = r.ask("fourth overall, first relay");
+    let id = r.ask("ninth overall, first relay");
     assert!(
         r.owner
             .draft_row(&r.owner.screen(&pane))
@@ -671,22 +673,22 @@ fn r12_owner_asks_consume_relay_capacity_and_close_frees_shared_count() {
     );
     r.owner.key(&pane, "C-u");
     let keys = r.keys();
-    let out = r.relay("blocked by shared total four");
-    no_delivery(&r, &out, &keys, 5);
-    assert!(words(&out).contains("cap-full"));
+    let out = r.relay("blocked by shared total nine");
+    no_delivery(&r, &out, &keys, 10);
+    assert!(words(&out).contains("cap-full: 9/9"));
     ae::console::submit::close_owned(&r.owner.tool.dir, &r.owner.home, Some(&id), || Ok(()))
         .expect("owner closes local ask");
     let id2 = r.ask("close freed a shared slot");
     assert_eq!(
         ae::console::lane::open_asks(&events(&r.owner.tool.dir), &r.owner.home).len(),
-        4
+        9
     );
     r.reply(&id2, "reply frees same shared count");
     let id3 = r.ask("reply freed a shared slot");
     ae::console::submit::close_owned(&r.owner.tool.dir, &r.owner.home, Some(&id3), || Ok(()))
         .expect("owner closes relay");
-    r.owner.typed(&pane, "fourth owner ask");
-    r.owner.submit(&pane, "fourth owner ask", 8);
+    r.owner.typed(&pane, "ninth owner ask");
+    r.owner.submit(&pane, "ninth owner ask", 13);
     let keys = r.keys();
-    no_delivery(&r, &r.relay("four owner asks block relay"), &keys, 8);
+    no_delivery(&r, &r.relay("nine owner asks block relay"), &keys, 13);
 }

@@ -26,12 +26,17 @@ use ae::events::{Event, RoutingMember};
 
 const UUID: &str = "0199c0de-aaaa-4890-abcd-ef0123456789";
 const LIMIT: Duration = Duration::from_secs(20);
-const OPEN_IDS: [&str; 5] = [
+const OPEN_IDS: [&str; 10] = [
     "ae-20260930T000000Z-00000001",
     "ae-20260930T000000Z-00000002",
     "ae-20260930T000000Z-00000003",
     "ae-20260930T000000Z-00000004",
     "ae-20260930T000000Z-00000005",
+    "ae-20260930T000000Z-00000006",
+    "ae-20260930T000000Z-00000007",
+    "ae-20260930T000000Z-00000008",
+    "ae-20260930T000000Z-00000009",
+    "ae-20260930T000000Z-0000000a",
 ];
 
 // Forward terminal output to an in-process bounded wait, rather than polling
@@ -301,7 +306,7 @@ impl ConsoleRig {
             .expect("observed ask")
     }
 
-    fn seed_five(&self) {
+    fn seed_ten(&self) {
         let mut records = String::new();
         for id in OPEN_IDS {
             writeln!(
@@ -311,7 +316,7 @@ impl ConsoleRig {
             .expect("fixture record");
         }
         fs::write(self.tool.dir.join("events.jsonl"), records)
-            .expect("five independently specified open asks");
+            .expect("ten independently specified open asks");
     }
 
     fn colead(&self) -> PathBuf {
@@ -567,21 +572,21 @@ fn the_external_tool_fixtures_receive_console_marked_tracked_asks() {
 }
 
 #[test]
-fn a_sixth_open_request_refuses_and_names_all_five_without_appending() {
+fn an_eleventh_open_request_refuses_and_names_all_ten_without_appending() {
     let rig = ConsoleRig::new("speccap");
-    rig.seed_five();
+    rig.seed_ten();
     let before = rig.tool.events();
     let pane = rig.toggle();
     let mut output = Output::attach(&rig, &pane, "w1");
     rig.ready(&pane, &mut output);
     output.clear();
-    rig.type_line(&pane, "sixth independent request");
+    rig.type_line(&pane, "eleventh independent request");
     output.wait("cap refusal names all open asks", |text| {
-        text.contains("cap-full") && OPEN_IDS.iter().all(|id| text.contains(id))
+        text.contains("cap-full: 10/10") && OPEN_IDS.iter().all(|id| text.contains(id))
     });
     assert_eq!(rig.tool.events(), before);
     // S1 migration: the cap refusal retains the chat's OWN record (inv. 1, 6).
-    assert_kept_drafts(&rig.tool.dir, &[b"sixth independent request"]);
+    assert_kept_drafts(&rig.tool.dir, &[b"eleventh independent request"]);
 }
 
 #[test]

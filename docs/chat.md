@@ -368,7 +368,7 @@ speaker, `@<seat> text` either lead-pair seat, `/close` withdraws your newest op
 `/close <id>` a named one (ids are not drawn, a script may still name one) and
 prints `closed <id>: <the ask's first words>`, `!<command>` runs that line as your
 own command ([Run a command](#run-a-command)), other `/word`s are refused (the
-refusal names `@<seat> /word`, which sends one, and a `!` line the same way), five asks
+refusal names `@<seat> /word`, which sends one, and a `!` line the same way), ten asks
 open at most. A refused line (a cap, a refused command, a read-only chat) stays in the
 composer, ahead of anything typed since. A lead pair changed since
 opening is refused: `C-c`, then `prefix h`, restarts it. No terminal: `input off`.
@@ -565,7 +565,7 @@ line is visible in `ps` while it runs.
 The Telegram bridge (`ae telegram`) is one more writer of this chat. A phone
 message to a selected session (`/use <session>`, `@session`, or a reply to a
 forwarded line) becomes a chat ask exactly as one typed here: the same
-admission, the same lead-pair router and the same cap of five open asks. A plain
+admission, the same lead-pair router and the same cap of ten open asks. A plain
 message with no selection is asked of the orchestrator seat the same way. It
 never takes an `ae app`'s writer lease. It sends plain text: a seat's `say` and
 reply go without their [Markdown marks](web.md#formatting), and a human's ask, a

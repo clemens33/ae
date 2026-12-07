@@ -1541,13 +1541,14 @@ fn envelope_cap_and_reservation_keep_an_owner_slot() {
     let t = r.owner.home.as_str();
     let too_long = "a".repeat(8192);
     refuse(&r, &[t, "--quote", &too_long, "--task", TASK], "8192");
-    for _ in 0..4 {
+    for _ in 0..9 {
         let _ = deliver(&r, &["--quote", "fixture words", "--task", TASK]);
     }
     let count = r.asks().len();
     let keys = r.keys();
-    let fifth = r.run(&[t, "--quote", "fixture words", "--task", TASK]);
-    assert_ne!(fifth.0, Some(0), "reserved owner slot: {}", words(&fifth));
+    let tenth = r.run(&[t, "--quote", "fixture words", "--task", TASK]);
+    assert_ne!(tenth.0, Some(0), "reserved owner slot: {}", words(&tenth));
+    assert!(words(&tenth).contains("cap-full: 9/9"), "{}", words(&tenth));
     assert_eq!(r.asks().len(), count);
     assert_eq!(r.keys(), keys);
     let _ = telegram(
@@ -1561,7 +1562,7 @@ fn envelope_cap_and_reservation_keep_an_owner_slot() {
     assert_eq!(
         r.asks().len(),
         count + 1,
-        "the owner can still use the fifth slot"
+        "the owner can still use the tenth slot"
     );
 }
 
