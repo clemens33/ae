@@ -2,8 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.42] - 2026-12-07
+Release proof: hp whole receipt of 0d6dd179ffd7deee2b5fb51d062c2c8a52fe714d
+- Teach the orchestrator topic progress and the reseat of a seat at its limit
+- Require the owner's authority for the limit reseat and name its candidate source
+- Scope the limit reseat's candidate to the target instance's config and split its hand-offs
+
 ## [v2026.12.41] - 2026-12-06
-Release proof: hp whole receipt of 600c8a95b8dd3827fe300dd0686b96db7eb29075
 - Give the orchestrator focus rules and an owner rules file
 - Route same-session blockers to typed agent waits
 - Show progress and running work of a topic in ae web
