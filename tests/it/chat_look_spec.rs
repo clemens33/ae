@@ -845,10 +845,14 @@ fn chat_look_cli_typed_ask_keeps_styled_lane_and_red_outcome() {
         text.contains("not delivered"),
         "bounded delivery produced an outcome"
     );
-    // The composer echoes this marker first; its final occurrence is the lane
-    // body. Select the outcome after it, beyond the "not delivered" header.
-    let after_body =
-        &text[text.rfind("fixture-typed-ask").expect("ask body") + "fixture-typed-ask".len()..];
+    // The composer echoes this marker first, and the chat puts the refused line
+    // back in its prompt after the lane. The lane body is the last occurrence
+    // before the final "not delivered" outcome; select the outcome after it,
+    // beyond the "not delivered" header.
+    let ask = "fixture-typed-ask";
+    let outcome = text.rfind("not delivered").expect("outcome");
+    let body = text[..outcome].rfind(ask).expect("ask body");
+    let after_body = &text[body + ask.len()..];
     let palette = ae::theme::Palette::NEUTRAL;
     assert_eq!(
         colour_of(after_body, "not delivered"),
@@ -1114,9 +1118,10 @@ while (time() < $deadline) {
     if (open my $record, '<', $ENV{LOOK_RECORD}) {
         local $/;
         my $bytes = <$record> // '';
-        my $marker = $ENV{LOOK_ASK} eq 'on' ? 'not delivered' : 'refused: the kept draft';
-        my $start = $ENV{LOOK_ASK} eq 'on' ? rindex($bytes, 'fixture-typed-ask') : 0;
-        if (index($bytes, 'to lead>') >= 0 && $start >= 0 && index($bytes, $marker, $start) >= 0) { $ready = 1; last; }
+        my $outcome = $ENV{LOOK_ASK} eq 'on'
+            ? $bytes =~ /not delivered.*?fixture-typed-ask.*?not delivered/s
+            : index($bytes, 'refused: the kept draft') >= 0;
+        if (index($bytes, 'to lead>') >= 0 && $outcome) { $ready = 1; last; }
     }
     if (waitpid($pid, WNOHANG) == $pid) { $alive = 0; last; }
     sleep 0.02;
