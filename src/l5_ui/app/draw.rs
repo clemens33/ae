@@ -170,9 +170,25 @@ pub(crate) struct Wait<'a> {
     /// The panel header's mic, as the last voice read of the bound seat saw
     /// it; with none, no read has answered and no mic is drawn.
     pub(crate) mic: Option<Mic>,
+    /// The sidebar's orchestrator entry above the summary; with none, the
+    /// summary is the sidebar's first row.
+    pub(crate) orchestrator: Option<&'a OrchEntry<'a>>,
     /// The full panel's topic columns; with none, the panel draws no list or
     /// detail and its header no control of them.
     pub(crate) topics: Option<super::topics::TopicFrame<'a>>,
+}
+
+/// What the sidebar's orchestrator entry says and whether the keyboard cursor
+/// stands on it. Its needs-you mark is the frame's own, as the hint row's
+/// button wears it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OrchEntry<'a> {
+    /// The fullest words, drawn when the row holds them.
+    pub(crate) full: &'a str,
+    /// What a narrower row says.
+    pub(crate) short: &'a str,
+    /// The keyboard cursor is on the entry.
+    pub(crate) here: bool,
 }
 
 /// What the panel header's mic says about the orchestrator seat's dictation,

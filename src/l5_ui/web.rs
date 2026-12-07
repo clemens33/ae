@@ -13,6 +13,7 @@ pub mod clock;
 pub mod files;
 pub mod fleet;
 pub mod http;
+pub(crate) mod local_link;
 pub mod nonce;
 pub mod paste;
 mod rich;
@@ -148,6 +149,10 @@ pub fn run(
     let Some((_lock, private)) = take(&root, args.sign_out, err)? else {
         return Ok(crate::state::EXIT_FAILED);
     };
+    // The app's channel serves from the directory proven under that lock, on a
+    // handle of its own held for the whole run. With no such proof there is no
+    // channel: that directory keeps no sign-in either, and is told of below.
+    let channel_dir = private.as_ref().ok().map(PrivateDir::share);
     let (say, said) = mpsc::sync_channel::<Line>(LINES_QUEUED);
     let kept = match kept_sessions(args.sign_out, private, &say, err)? {
         Kept::Serve(kept) => kept,
@@ -191,6 +196,15 @@ pub fn run(
             return Ok(crate::state::EXIT_FAILED);
         }
     };
+    // Served before the startup line, so the line witnesses it, and held until
+    // the process ends.
+    let channel = channel_dir.as_ref().map(|dir| match dir {
+        Ok(dir) => local_link::serve(dir, Arc::clone(&running)),
+        Err(why) => Err(std::io::Error::new(why.kind(), why.to_string())),
+    });
+    if let Some(Err(why)) = &channel {
+        writeln!(err, "ae web: the app cannot ask for a link: {why}")?;
+    }
     // The first look at the command link, taken before the startup line so the
     // line witnesses it: the version the link names now is never followed.
     let first = first_look(shape, linked_version);
@@ -223,6 +237,11 @@ pub fn run(
 /// The held web lock, and the held web directory or why that one is not held.
 type Taken = (File, Result<PrivateDir, Refusal>);
 
+/// The state root's `web` directory, held open and proven, or why it is not.
+fn held(root: &Path) -> Result<PrivateDir, Refusal> {
+    PrivateDir::open(root, "web").and_then(proven)
+}
+
 /// Make the state root's `web` directory and take its lock: the lock and the
 /// directory held open, or why that is not held, or `None` when `ae web` cannot
 /// run here, already told. The directory is opened before the lock and proven
@@ -234,7 +253,7 @@ type Taken = (File, Result<PrivateDir, Refusal>);
 fn take(root: &Path, sign_out: bool, err: &mut impl Write) -> crate::error::Result<Option<Taken>> {
     let dir = root.join("web");
     let made = std::fs::create_dir_all(&dir);
-    let private = PrivateDir::open(root, "web").and_then(proven);
+    let private = held(root);
     if sign_out && let Err(why) = &private {
         let failed = Failed::new("open the directory", &why.path, &why.why);
         writeln!(err, "{CANNOT_FORGET}: {failed}")?;

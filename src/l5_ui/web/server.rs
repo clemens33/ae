@@ -184,6 +184,11 @@ pub enum Followed {
     Failed(String),
 }
 
+/// The sign-in link of the listener on `port` for `code`.
+fn link_of(port: u16, code: &str) -> String {
+    format!("http://127.0.0.1:{port}/#c={code}")
+}
+
 impl Running {
     /// Where it listens.
     #[must_use]
@@ -195,6 +200,14 @@ impl Running {
     #[must_use]
     pub fn link(&self) -> String {
         self.link.clone()
+    }
+
+    /// A link with a code of its own, good for one exchange within the same
+    /// time as the code printed at start, or `None` when the random source
+    /// failed.
+    pub(crate) fn app_link(&self) -> Option<String> {
+        let code = self.shared.mint()?;
+        Some(link_of(self.addr.port(), &code))
     }
 
     /// Replace this process with `argv` once no send is queued or carrying:
@@ -366,7 +379,7 @@ fn start_inner(
         stop: Arc::clone(&stop),
     });
     let code = shared.mint().ok_or(StartError::Random)?;
-    let link = format!("http://127.0.0.1:{}/#c={code}", addr.port());
+    let link = link_of(addr.port(), &code);
     let mut threads = Vec::with_capacity(WORKERS + 2);
     if let Err(why) = start_threads(&shared, listener, jobs, &mut threads) {
         // A partial start: the failed spawn dropped the queue's sender, so

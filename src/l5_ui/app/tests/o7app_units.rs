@@ -680,10 +680,12 @@ fn a_side_panel_frame_shows_one_orchestrator_button() {
     opened(&mut app, false);
     let buf = at(160, 45, &mut app);
     let shown = text(&buf);
-    assert_eq!(shown.matches('\u{25c6}').count(), 1, "{shown}");
+    let footer = buf.area.height - 1;
+    let is_diamond = |&x: &u16| buf[(x, footer)].symbol() == "\u{25c6}";
+    assert_eq!((0..buf.area.width).filter(is_diamond).count(), 1, "{shown}");
     let border = border_of(&buf);
-    let x = (0..160)
-        .find(|&x| (0..45).any(|y| buf[(x, y)].symbol() == "\u{25c6}"))
+    let x = (0..buf.area.width)
+        .find(is_diamond)
         .expect("the orchestrator button");
     assert!(x < border, "the button is the main column's: {x}\n{shown}");
 }

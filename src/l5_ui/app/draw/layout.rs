@@ -52,6 +52,8 @@ pub(crate) enum Hit {
     PanelPane,
     /// The panel header's mic beside `pane`: asks the seat to dictate.
     PanelMic,
+    /// The panel header's `ae web` control: opens the web view, signed in.
+    PanelWeb,
     /// The panel header's mode label: side or full.
     PanelMode,
     /// The main column header's zoom label: zoom the column or leave the zoom.
@@ -163,6 +165,9 @@ pub(crate) struct Layout {
     /// panel's own column records them as it draws, the main column's frame
     /// takes them over.
     pub(crate) panel: Option<Rect>,
+    /// The sidebar's orchestrator entry, `None` while the frame drew no
+    /// sidebar: the keyboard cursor reaches only an entry that is on screen.
+    pub(in crate::l5_ui::app) entry: Option<Rect>,
     /// What the panel's `pane` word opens, as the frame that drew it read it:
     /// the incarnation the panel is bound to and the main seat that
     /// incarnation's roster named then. Set by the app after the draw, only

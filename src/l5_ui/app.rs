@@ -698,6 +698,7 @@ impl App {
                 | Answer::ComposerRole { .. }
                 | Answer::Seat { .. }
                 | Answer::Topics(_)
+                | Answer::Web { .. }
         );
         if paints && (!self.parked.is_empty() || self.holds_lane()) {
             return self.park(answer);
@@ -779,6 +780,7 @@ impl App {
             }
             Answer::Seat { generation, said } => self.seated(generation, said),
             Answer::Topics(read) => self.topics_landed(*read),
+            Answer::Web { line } => self.flash = Some((line, Instant::now())),
         }
     }
 

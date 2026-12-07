@@ -105,6 +105,8 @@ pub(super) enum Request {
     /// The full panel's topic list wants its read (`true`), every refresh,
     /// or no more of it.
     Topics(bool),
+    /// Open this state root's `ae web` in the browser, signed in.
+    OpenWeb,
 }
 
 /// What an open peek panel asks the reader to capture, every refresh: the
@@ -310,6 +312,10 @@ pub(super) enum Answer {
     },
     /// One read of the topic list, sent by its own thread.
     Topics(Box<super::topics::TopicRead>),
+    /// What the web control came to, as the hint row says it.
+    Web {
+        line: String,
+    },
 }
 
 /// Whether the orchestrator a fleet read found is one incarnation, proven by
@@ -600,6 +606,8 @@ pub(super) struct Reader {
     endings: Vec<EndingAsk>,
     /// The panel's seat ask not yet handed to its own thread.
     seat: Option<u64>,
+    /// Whether the web control was used and its thread is not yet started.
+    web: bool,
     /// The session the open overlay's instructions tab is for: the selection
     /// when it opened, never retargeted while it stays open.
     settings_session: Option<String>,
@@ -704,6 +712,7 @@ impl Reader {
             records: None,
             endings: Vec::new(),
             seat: None,
+            web: false,
             settings_session: None,
             agy: crate::quota::AgyCache::default(),
             history: crate::quota::HistoryCache::default(),
@@ -776,6 +785,12 @@ impl Reader {
             }
             if let Some(generation) = self.seat.take()
                 && let Some(answer) = self.ask_seat(generation, wake)
+                && !send(answer)
+            {
+                return;
+            }
+            if std::mem::take(&mut self.web)
+                && let Some(answer) = self.ask_web(wake)
                 && !send(answer)
             {
                 return;
@@ -895,6 +910,7 @@ impl Reader {
             }
             Request::Seat(generation) => self.seat = Some(generation),
             Request::Topics(wanted) => self.topics.want(wanted),
+            Request::OpenWeb => self.web = true,
             // Hidden, the watch goes; shown, a fresh one is due at once and
             // answers whatever it reads. A stale overlay's arm is dropped.
             Request::Stats { generation, shown } => {
@@ -1942,6 +1958,23 @@ impl Reader {
         })
     }
 
+    /// Open this state root's `ae web` in the browser on its own thread,
+    /// detached: the listener and the opener each take their own wait, and the
+    /// reader keeps answering. The thread answers on `wake` itself; the answer
+    /// returned here is the refusal when no thread starts.
+    fn ask_web(&self, wake: &Sender<Wake>) -> Option<Answer> {
+        let (root, wake) = (self.root.clone(), wake.clone());
+        let spawned = std::thread::Builder::new()
+            .name("ae-app-web".to_owned())
+            .spawn(move || {
+                let line = crate::web::local_link::open(&root);
+                let _ = wake.send(Wake::Answer(Box::new(Answer::Web { line })));
+            });
+        spawned.is_err().then(|| Answer::Web {
+            line: crate::web::local_link::Failure::NotOpened.to_string(),
+        })
+    }
+
     /// The instructions tab for the session the overlay opened on: its records
     /// are located the way home's are, so a stopped session renders the same.
     fn instructions(&self) -> super::settings::InstructionsView {
@@ -2125,7 +2158,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
-    use super::{Answer, Binding, Job, KEEP, Reader, Request, Tier, order};
+    use super::{Answer, Binding, Job, KEEP, Reader, Request, Tier, Wake, order};
     use crate::app::fleet::Line2;
     use crate::app::journals::tests::metered;
     use crate::app::tests::{ID, Root, entry, meta, session};
@@ -3905,5 +3938,25 @@ mod tests {
             second.view(&ask),
             "the later publication is drawn"
         );
+    }
+
+    /// The app's `W`: the reader notes it, and the thread it starts answers on
+    /// the wake channel in its own words. This root has no listener.
+    #[test]
+    fn a_web_ask_is_noted_and_answered_by_its_own_thread() {
+        let root = Root::new("web");
+        let mut reader = Reader::new(root.0.clone(), None, None);
+        assert!(!reader.web);
+        reader.take(Request::OpenWeb);
+        assert!(reader.web, "taken for the next turn of the loop");
+        let (wake, woken) = std::sync::mpsc::channel();
+        assert!(reader.ask_web(&wake).is_none(), "the thread answers itself");
+        let Ok(Wake::Answer(answer)) = woken.recv_timeout(Duration::from_secs(10)) else {
+            panic!("no answer from the web thread");
+        };
+        let Answer::Web { line } = *answer else {
+            panic!("another answer");
+        };
+        assert_eq!(line, "ae web is not running · start it with `ae web`");
     }
 }

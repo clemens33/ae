@@ -11,6 +11,9 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
+#[path = "apporch_live_spec.rs"]
+mod apporch_live_spec;
+
 fn configured(tag: &str) -> Rig {
     let rig = Rig::new(tag);
     let fake = rig.scratch.join("fake-claude");
@@ -229,6 +232,24 @@ fn quit(rig: &Rig, pane: &str, rc: &Path) {
     assert_eq!(rig.quit(pane, rc), "0");
 }
 
+fn sidebar_below_orchestrator(screen: &str) -> String {
+    let rule = *bars(screen).first().expect("sidebar rule");
+    let mut lines = screen
+        .lines()
+        .map(|line| line.chars().take(rule).collect::<String>());
+    let entry = lines.next().expect("dedicated orchestrator entry");
+    assert!(
+        entry.split_whitespace().any(|word| word == "orchestrator"),
+        "the dedicated entry is above the summary: {entry}"
+    );
+    let below = lines.collect::<Vec<_>>().join("\n");
+    assert!(
+        !below.contains("orchestrator"),
+        "the orchestrator has no ordinary sidebar row: {below}"
+    );
+    below
+}
+
 /// Replaces `o7app_spec.rs:865`'s superseded never-starts oracle.
 /// The ordinary app itself creates nothing; explicit O starts and pins a seat.
 #[test]
@@ -240,7 +261,7 @@ fn absent_seat_is_started_by_opening_the_panel() {
     let initial = rig.screen(&pane);
     let summary = initial
         .lines()
-        .next()
+        .nth(1)
         .expect("ordinary summary")
         .split('│')
         .next()
@@ -249,19 +270,11 @@ fn absent_seat_is_started_by_opening_the_panel() {
     send(&rig, &pane, "O");
     let screen = live(&rig, &pane);
     no_stopped_panel(&screen);
-    let sidebar = screen
-        .lines()
-        .map(|line| line.split('│').next().unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        !sidebar.contains("orchestrator"),
-        "a live role has no ordinary sidebar row: {sidebar}"
-    );
+    sidebar_below_orchestrator(&screen);
     assert_eq!(
         screen
             .lines()
-            .next()
+            .nth(1)
             .expect("live summary")
             .split('│')
             .next()
@@ -310,12 +323,7 @@ fn stopped_seat_resumes_its_identity_and_is_absent_from_stopped_rows_and_counts(
     send(&rig, &pane, "O");
     send(&rig, &pane, "z");
     let rows = rig.wait(&pane, "ordinary stopped row expands", |s| lands(s, "spare"));
-    let sidebar: String = rows
-        .lines()
-        .map(|line| line.split('│').next().unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(!sidebar.contains("orchestrator"), "{sidebar}");
+    let sidebar = sidebar_below_orchestrator(&rows);
     assert!(sidebar.contains("Stopped (1)"), "{sidebar}");
     assert_eq!(rig.quit(&pane, &rc), "0");
 }
@@ -501,11 +509,7 @@ fn a_renamed_role_is_hidden_and_named_with_a_way_to_reach_it_without_starting_an
         s.contains("Stopped (1)")
     });
     assert!(!before.contains("Stopped (2)"), "{before}");
-    let sidebar: String = before
-        .lines()
-        .map(|line| line.split('│').next().unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let sidebar = sidebar_below_orchestrator(&before);
     assert!(
         !sidebar.contains("router"),
         "the role is no ordinary sidebar row: {before}"

@@ -159,6 +159,22 @@ impl PrivateDir {
         self.path.join(name)
     }
 
+    /// This same held directory for a second owner, on a duplicate of the
+    /// handle: it holds the directory that was proven, whatever the path names
+    /// by now.
+    ///
+    /// # Errors
+    ///
+    /// When the handle cannot be duplicated.
+    pub(crate) fn share(&self) -> io::Result<Self> {
+        Ok(Self {
+            path: self.path.clone(),
+            handle: self.handle.try_clone()?,
+            id: self.id,
+            owner: self.owner,
+        })
+    }
+
     /// The bytes of the private file `name` of at most `cap` bytes, or `None`
     /// when nothing is there. The node is judged by its own status before any
     /// open, and again on the opened handle, which neither follows a link nor

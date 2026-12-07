@@ -369,28 +369,31 @@ fn orchestrator_has_no_sidebar_card_and_row_refusals_never_reach_an_owner() {
         ),
     );
     refold(&mut app, &reader, &root, &[(name, Status::Running)]);
-    // Lead ae-20261114T105439Z-8470dfcb extends the hidden-row decision here.
+    // Owner input ae-20261207T142452Z-440fc744 adds a dedicated entry.
+    // Lead authorized this migration of the superseded absence assertion.
     let screen = shown(&mut app, Instant::now());
     assert!(
         !app.layout.cards.contains_key(name),
-        "the hidden orchestrator has no sidebar card that can open a menu"
+        "the dedicated orchestrator entry has no session card that can open a menu"
     );
+    let sidebar = |line: &str| line.chars().take(30).collect::<String>();
+    let mut lines = screen.lines().map(sidebar);
+    let first = lines.next().expect("sidebar entry");
+    let second = lines.next().expect("fleet counts");
     assert!(
-        !screen.lines().any(|line| line
-            .chars()
-            .take(30)
-            .collect::<String>()
-            .split_whitespace()
-            .any(|word| word == name)),
-        "the orchestrator is absent from the drawn sidebar: {screen}"
+        first.split_whitespace().any(|word| word == name)
+            && ["Agt", "Agents"].iter().any(|word| second.contains(word)),
+        "the dedicated entry stands above the fleet counts: {screen}"
     );
+    right(&mut app, name, Instant::now());
+    let screen = shown(&mut app, Instant::now());
     assert!(
         !menu(&screen),
         "the orchestrator offers no session menu: {screen}"
     );
     assert!(
         app.queued.is_empty() && app.notices.is_empty(),
-        "the absent card reaches no action owner"
+        "right-clicking the dedicated entry reaches no session action owner"
     );
     for (status, fact, reason) in [
         (Status::Unknown, fleet::Facts::NotPublished, "unknown"),

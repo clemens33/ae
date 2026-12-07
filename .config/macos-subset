@@ -24,6 +24,7 @@ module cli  # OsConditional,ProcessTable,TmuxClient
 module compact  # OsConditional
 module deliver  # OsConditional
 module doors  # Fsync,ProcessTable
+module entry_app_spec::o8_panel_spec::apporch_live_spec  # OsConditional
 module gate  # OsConditional,ProcessTable,Recipe
 module install  # ArchiveTool,OsConditional
 module lifecycle::retain_spec  # OsConditional
@@ -325,6 +326,10 @@ helper tests/it/o2guard_p2_spec.rs::World::session = relay_chat_spec::r8_final_e
 helper tests/it/o2guard_p2_spec.rs::World::stamp = relay_chat_spec::r8_final_envelope_cap_refuses_even_when_body_alone_fits
 helper tests/it/o2guard_p2_spec.rs::World::tmux = relay_chat_spec::r8_final_envelope_cap_refuses_even_when_body_alone_fits
 helper tests/it/o2guard_p2_spec.rs::World::tmux_args = relay_chat_spec::r8_final_envelope_cap_refuses_even_when_body_alone_fits
+helper tests/it/o8_panel_spec.rs::configured = entry_app_spec::o8_panel_spec::apporch_live_spec::w_uses_the_running_web_binary_and_never_puts_the_sign_in_code_in_tmux
+helper tests/it/o8_panel_spec.rs::launch_seat = entry_app_spec::o8_panel_spec::apporch_live_spec::w_uses_the_running_web_binary_and_never_puts_the_sign_in_code_in_tmux
+helper tests/it/o8_panel_spec.rs::quit = entry_app_spec::o8_panel_spec::apporch_live_spec::w_uses_the_running_web_binary_and_never_puts_the_sign_in_code_in_tmux
+helper tests/it/o8_panel_spec.rs::send = entry_app_spec::o8_panel_spec::apporch_live_spec::w_uses_the_running_web_binary_and_never_puts_the_sign_in_code_in_tmux
 helper tests/it/orch_s1a_spec.rs::Upgrade::new = orch_s1a_spec::orchcfg_spec::released_whole_overlays_are_replaced_and_backed_up_even_without_a_seat
 helper tests/it/orch_s1a_spec.rs::Upgrade::publish = orch_s1a_spec::orchcfg_spec::released_whole_overlays_are_replaced_and_backed_up_even_without_a_seat
 helper tests/it/orch_s1a_spec.rs::rig = orch_s1a_spec::orchcfg_spec::released_whole_overlays_are_replaced_and_backed_up_even_without_a_seat

@@ -16,9 +16,13 @@ use super::{accounts_summary, stats_body};
 
 /// The browse keys the Keys tab lists, in the order it shows them: the keys
 /// and what they do.
-const BROWSE_KEYS: [(&str, &str); 25] = [
+const BROWSE_KEYS: [(&str, &str); 26] = [
     ("1-9", "select the Nth session"),
-    ("j/k Up/Down", "previous / next session"),
+    (
+        "j/k Up/Down",
+        "previous / next session; top: orchestrator, Enter",
+    ),
+    ("W", "panel open: ae web in the browser, signed in"),
     ("!", "next session needing you"),
     ("oo", "open seat; panel: orchestrator pane; twice in 2 s"),
     (

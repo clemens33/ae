@@ -53,16 +53,20 @@ impl App {
         if mouse.kind != MouseKind::Release {
             self.read_press = None;
         }
+        // A press of either button leaves the sidebar's orchestrator entry,
+        // which owes a redraw.
+        let left = matches!(mouse.kind, MouseKind::Click | MouseKind::Menu)
+            && std::mem::take(&mut self.orch.on_entry);
         if mouse.kind == MouseKind::Menu
             && !self.model.settings_open()
             && !self.model.peek_open()
             && !self.model.reader_open()
         {
-            return self.menu_press(mouse, origin);
+            return self.menu_press(mouse, origin) || left;
         }
         // Every press ends a selection first, a stale or refused one too: no
         // frame is kept to aim a drag at.
-        let cleared = mouse.kind == MouseKind::Click && self.unselect();
+        let cleared = (mouse.kind == MouseKind::Click && self.unselect()) || left;
         // A press made before the surface changed aims at cells that are
         // another column's now, the panel's own frames included.
         if mouse.kind == MouseKind::Click && self.zoom_gone(origin) {
@@ -331,6 +335,7 @@ impl App {
             | draw::Hit::PeekClose
             | draw::Hit::PanelPane
             | draw::Hit::PanelMic
+            | draw::Hit::PanelWeb
             | draw::Hit::TopicsFold
             | draw::Hit::TopicsQuiet
             | draw::Hit::TopicsAll

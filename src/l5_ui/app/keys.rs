@@ -307,6 +307,25 @@ pub(super) fn browse(app: &mut App, key: &Key, origin: Instant) -> Option<bool> 
     {
         return Some(redraw);
     }
+    // On the sidebar's orchestrator entry Enter does what `O` does and the
+    // first Esc only leaves it, whichever column holds the keys; every other key
+    // but a step leaves the entry too and then does what it does.
+    if !app.orch.active && app.entry_cursor() {
+        match key {
+            Key::Enter => {
+                app.toggle_panel();
+                return Some(true);
+            }
+            Key::Escape => {
+                app.orch.on_entry = false;
+                return Some(true);
+            }
+            _ => {}
+        }
+    }
+    let left = !app.orch.active
+        && !matches!(key, Key::Up | Key::Down | Key::Enter)
+        && std::mem::take(&mut app.orch.on_entry);
     // With the panel holding the keys, Esc hides it, the arrows step the
     // list (a full panel turns side first), and the rest is the panel's chat.
     let mut turned = false;
@@ -325,7 +344,8 @@ pub(super) fn browse(app: &mut App, key: &Key, origin: Instant) -> Option<bool> 
             _ => {
                 return app
                     .in_panel(|app| browse(app, key, origin))
-                    .unwrap_or(Some(false));
+                    .unwrap_or(Some(false))
+                    .map(|done| done || left);
             }
         }
     }
@@ -336,8 +356,12 @@ pub(super) fn browse(app: &mut App, key: &Key, origin: Instant) -> Option<bool> 
     if *key == Key::Enter && app.toggle_marked() {
         return Some(true);
     }
-    let mut redraw = turned;
+    let mut redraw = turned || left;
     for key in model::browse_keys(key) {
+        if app.entry_step(key, origin) {
+            redraw = true;
+            continue;
+        }
         let act = app.model.key(key, &app.fleet, app.can_compose());
         redraw |= apply(app, &act, origin)?;
     }
@@ -388,7 +412,10 @@ pub(super) fn browse_byte(app: &mut App, byte: u8, origin: Instant) -> Option<bo
     }
     // A key earlier in this read may have changed the chat's topic.
     app.sync_filter();
-    let disarmed = !matches!(byte, b'q' | b'o') && app.armed.take().is_some();
+    // Every key but a step leaves the sidebar's orchestrator entry, which owes
+    // a redraw as an ended armed press does.
+    let left = !matches!(byte, b'j' | b'k') && std::mem::take(&mut app.orch.on_entry);
+    let disarmed = (!matches!(byte, b'q' | b'o') && app.armed.take().is_some()) || left;
     let mut turned = false;
     if !app.orch.active {
         // The size keys are the frame's, whoever holds the keys.
@@ -403,6 +430,7 @@ pub(super) fn browse_byte(app: &mut App, byte: u8, origin: Instant) -> Option<bo
             b'F' => return Some(app.flip_panel() || disarmed),
             b'X' => return Some(app.flip_zoom() || disarmed),
             b'!' => return Some(app.next_need() || disarmed),
+            b'W' if app.orch.panel.is_some() => return Some(app.open_web() || disarmed),
             // The topic columns' folds, only where they would stand: anywhere
             // else `T` and `D` do what they did before the columns.
             b'T' if app.topics_bound() => return Some(app.fold_topics() || disarmed),
@@ -455,6 +483,10 @@ pub(super) fn browse_byte(app: &mut App, byte: u8, origin: Instant) -> Option<bo
     }
     let mut redraw = disarmed || turned;
     for key in model::browse_keys(&Key::Text(vec![byte])) {
+        if app.entry_step(key, origin) {
+            redraw = true;
+            continue;
+        }
         let act = app.model.key(key, &app.fleet, app.can_compose());
         redraw |= apply(app, &act, origin)?;
     }

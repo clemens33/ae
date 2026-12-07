@@ -687,7 +687,7 @@ fn selecting_a_needy_card_ignores_its_attention_summary() {
     rig.select(&pane, &rig.t);
     fs::write(rig.s.dir.join("events.jsonl"), format!("{{\"ts\":\"{}\",\"actor\":\"lead\",\"action\":\"state\",\"ref\":\"waiting-user\",\"summary\":\"review required\"}}\n", ae::time::Timestamp::now())).expect("fixture attention");
     rig.wait(&rig.s, &pane, "GUARD home attention summary", |s| {
-        s.lines().next().is_some_and(|row| {
+        s.lines().nth(1).is_some_and(|row| {
             row.chars()
                 .take(44)
                 .collect::<String>()

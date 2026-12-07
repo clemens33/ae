@@ -359,6 +359,12 @@ fn cell(buffer: &Buffer, word: &str) -> Option<(u16, u16)> {
     None
 }
 
+fn footer_diamond(buffer: &Buffer) -> Option<(u16, u16)> {
+    let y = buffer.area.height.checked_sub(1)?;
+    let x = (0..buffer.area.width).find(|&x| buffer[(x, y)].symbol() == "◆")?;
+    Some((x, y))
+}
+
 fn body(buffer: &Buffer, x: u16, width: u16) -> String {
     (2..buffer.area.height.saturating_sub(5))
         .map(|y| {
@@ -424,12 +430,12 @@ fn p1_the_orchestrator_is_not_a_session_row_or_a_count_but_remains_live() {
 fn p1_the_needy_ring_reaches_the_closed_panel_and_wraps_without_starving_rows() {
     let mut rig = Rig::new(Some("api"));
     let quiet = rig.frame(160, 45);
-    let quiet_cell = cell(&quiet, "◆").expect("closed orchestrator control");
+    let quiet_cell = footer_diamond(&quiet).expect("closed orchestrator control");
     let quiet_ink = quiet[(quiet_cell.0, quiet_cell.1)].fg;
     rig.refresh(&[ORCH, "b", "c"]);
     rig.lanes();
     let button = rig.frame(160, 45);
-    let (x, y) = cell(&button, "◆").expect("closed orchestrator has its own control");
+    let (x, y) = footer_diamond(&button).expect("closed orchestrator has its own control");
     assert_eq!(y, 44, "the button is on the hint row");
     assert_ne!(
         button[(x, y)].fg,

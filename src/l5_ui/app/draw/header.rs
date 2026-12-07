@@ -219,10 +219,15 @@ const MIC_ICON: &str = "🎤";
 /// The panel header's mic, drawn with icons off.
 const MIC_WORD: &str = "mic";
 
+/// The panel header's web control, the same words whatever the icons.
+const WEB_WORD: &str = "ae web";
+
 /// The panel header's right end: the mode label, `F full` or `F side`, a
 /// click target, before it `pane` while the panel is bound to a running seat,
-/// and before that why a side panel did not fit. The answer is
-/// where the rest of the header ends; the main column's header keeps `end`.
+/// before that why a side panel did not fit, and before that `ae web`, bound or
+/// not, while the column's whole title still fits before it. A part that does not
+/// fit is not drawn. The answer is where the rest of the header ends; the main
+/// column's header keeps `end`.
 fn panel_head(
     ctx: &Ctx<'_, '_>,
     buf: &mut Buffer,
@@ -296,6 +301,17 @@ fn panel_head(
             put(buf, stop - need, 0, &note, need, ctx.paint.fg(|p| p.dim));
             stop = stop.saturating_sub(need + 2);
         }
+    }
+    // The web control yields to the column's title: it stands only where the whole
+    // of `orchestrator` still fits before it. The agent names behind the title are
+    // cut for it, as they are for `pane` and the mic.
+    let title = cells(crate::orchestrator::ORCHESTRATOR_SESSION.chars().count());
+    let web = cells(WEB_WORD.chars().count());
+    if stop >= left + title + 2 + web {
+        let at = stop - web;
+        put(buf, at, 0, WEB_WORD, web, ctx.paint.fg(|p| p.title));
+        layout.record(buf, Rect::new(at, 0, web, 1), Hit::PanelWeb);
+        stop = at.saturating_sub(2);
     }
     stop.max(left)
 }

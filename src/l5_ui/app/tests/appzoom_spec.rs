@@ -59,7 +59,8 @@ fn click(app: &mut App, at: (u16, u16)) {
 fn side(app: &App, cells: &Buffer) {
     let header = row_text(cells, 0);
     assert!(header.contains('│'), "drawn sidebar rule");
-    assert!(fleet_summary(&header), "drawn fleet summary: {header}");
+    let fleet = row_text(cells, 1);
+    assert!(fleet_summary(&fleet), "drawn fleet summary: {fleet}");
     assert!(
         app.layout.sessions().any(|name| name == "api"),
         "drawn sidebar has its home target"
@@ -70,7 +71,7 @@ fn zoom(app: &App, cells: &Buffer) {
     let header = row_text(cells, 0);
     assert!(!header.contains('│'), "the sidebar rule is gone: {header}");
     assert!(
-        !fleet_summary(&header),
+        !fleet_summary(&row_text(cells, 1)),
         "the fleet summary is gone: {header}"
     );
     assert!(

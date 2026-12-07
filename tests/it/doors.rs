@@ -609,6 +609,23 @@ fn the_dictation_sidecar_has_one_starter_and_no_process_per_read_or_key() {
     }
 }
 
+/// `transport::run_browser_opener` is the browser leg of the one process door:
+/// only the app's web link starts an opener, and the program, the arguments and
+/// the input it names are the ones that link's own proof built.
+#[test]
+fn run_browser_opener_has_exactly_one_product_caller() {
+    let holders = src_holders("run_browser_opener(");
+    assert!(!holders.is_empty(), "empty scan did not run");
+    assert_eq!(
+        sorted(holders),
+        sorted([
+            "src/l5_ui/web/local_link.rs",
+            "src/l1_platform/transport.rs"
+        ]),
+        "the browser opener leg gained (or lost) a product holder"
+    );
+}
+
 /// `transport::run_clipboard_image` is the FIXED-PROGRAM clipboard leg of
 /// the one process door: it chooses the binary and every argument.
 #[test]

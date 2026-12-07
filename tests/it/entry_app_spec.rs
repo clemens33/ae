@@ -327,7 +327,7 @@ fn command(args: &[&str], rc: &Path, outside: bool) -> String {
 /// both discriminate the current frame rather than relying on a removed summary
 /// glyph.
 fn app_frame(screen: &str) -> bool {
-    screen.lines().next().is_some_and(|row| {
+    screen.lines().nth(1).is_some_and(|row| {
         let marked = |glyphs: [&str; 2], label: &str| {
             (glyphs.iter()).any(|glyph| row.contains(&format!(" · {glyph} {label} ")))
         };

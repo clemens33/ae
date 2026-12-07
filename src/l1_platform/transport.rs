@@ -628,6 +628,68 @@ fn capture_output(handle: std::fs::File, separate: bool) -> std::process::Stdio 
     }
 }
 
+/// The browser leg of the one process door: start the operating system's URL
+/// opener `program` with `args`, write `feed` to its standard input and wait at
+/// most `wait`. Its output is discarded; it gets a process group of its own and
+/// no tmux markers. One still running after the wait is left running, because
+/// an opener may stay as long as the browser it started, and counts as opened.
+/// Only checkout builds honour the fake-opener door, which replaces the program
+/// and nothing else.
+///
+/// # Errors
+///
+/// When it cannot be started or fed, or ends unsuccessfully within the wait.
+pub(crate) fn run_browser_opener(
+    program: &Path,
+    args: &[std::ffi::OsString],
+    feed: &[u8],
+    wait: Duration,
+) -> std::io::Result<()> {
+    const POLL: Duration = Duration::from_millis(25);
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "checkout-only browser opener seam"
+    )]
+    let fake = crate::shape::current()
+        .honours_environment()
+        .then(|| std::env::var("AE_TEST_WEB_OPENER").ok())
+        .flatten();
+    let program = fake
+        .as_deref()
+        .or_else(|| program.to_str())
+        .ok_or_else(|| std::io::Error::other("the opener path is not UTF-8"))?;
+    let mut command = command_for(program, args, &[], false);
+    command.env_remove("TMUX").env_remove("TMUX_PANE");
+    command.stdin(std::process::Stdio::piped());
+    command.stdout(std::process::Stdio::null());
+    command.stderr(std::process::Stdio::null());
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    note_spawn(command.get_program(), command.get_args());
+    let mut child = command.spawn()?;
+    // Dropped after the write, so the opener sees the end of its input. A feed
+    // this short fits the pipe whole and never blocks.
+    let written = child.stdin.take().map_or(Ok(()), |mut stdin| {
+        std::io::Write::write_all(&mut stdin, feed)
+    });
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return if status.success() {
+                written
+            } else {
+                Err(std::io::Error::other("the opener failed"))
+            };
+        }
+        if started.elapsed() >= wait {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            return written;
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
 /// Fixed clipboard programs; only checkout builds honour the fake-tool door.
 pub(crate) fn run_clipboard_image() -> Result<Vec<u8>, String> {
     #[allow(

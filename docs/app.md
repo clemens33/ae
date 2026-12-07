@@ -47,7 +47,8 @@ recorded config first.
 
 ## Layout
 
-- **Sidebar** (44 cells from 140 wide, 34 from 90x20): a one-line summary
+- **Sidebar** (44 cells from 140 wide, 34 from 90x20): first the
+  orchestrator's [sidebar entry](#sidebar-entry), then a one-line summary
   on the sidebar ground, regular counts with dim labels and separators —
   `Agents 32 · ● ◉ Working 10 · ⚠ Needs you 1`: the live agents of the running
   sessions (a stopped session's saved seats and a dead seat are not among
@@ -55,8 +56,8 @@ recorded config first.
   session's seats are unknown). A line that does not fit gives way in steps:
   `Agt 32 · ● ◉ Wrk 10 · ⚠ Need 1`, then `◈ 32 ● ◉ 10 ⚠ 1`, then the needs-you
   count alone; Working and Needs you wear the marks their rows wear, a count is
-  never cut, and `icons = off` draws `@ * & !`. One blank row
-  separates it from the list: one row per running session, the selected one too, with its mark, its
+  never cut, and `icons = off` draws `@ * & !`. The list follows
+  the summary: one row per running session, the selected one too, with its mark, its
   name, `◂` (`<` with `icons = off`) after the name of the window's own
   session, and at the right end its seat tally (`●3 ◔1 ✓2`; a stopped session
   says `stopped <age>`, a running one with no seats `no agents`, one whose
@@ -76,14 +77,15 @@ recorded config first.
   list keeps the rows the open group needs (up to its share of the pane) while
   the group is closed. What a session or seat waits on is told in the chat
   header, never under a row. A narrow row gives up the glyph first, then the
-  tally down to its most urgent count, then the name's tail. `↑` / `↓` at the band's first row's right end show needy
+  tally down to its most urgent count, then the name's tail. `↑` / `↓` at the summary line's right end show needy
   rows outside the list, and `!` reaches the next one. The `Agents N` heading
   under the list keeps its raised panel band. Running sessions come in
   this order: the sessions your `[workspace]
   fleet_order` names (the pins), then the rest by their newest AI answer to
   you, newest first, and a session with none after them in creation order;
   stopped ones come last. The orchestrator is never a row, running or
-  stopped, and no count, digit, cue or pin reaches it: it has its own panel
+  stopped, and no count, digit, cue or pin reaches it: it has its own
+  [entry](#sidebar-entry) above the summary and its own panel
   ([Orchestrator panel](#orchestrator-panel)). The orchestrator is the session
   whose meta records the role (`meta_agent=true`) and the seat overlay
   `orchestrator.config`; any other session, whatever its name, is an ordinary
@@ -244,9 +246,11 @@ Browsing:
 | Key | Does |
 |---|---|
 | `1`-`9` | select the Nth session of the list, counted by position (no number is drawn) |
-| `j` / `k`, `↓` / `↑` | next / previous session |
+| `j` / `k`, `↓` / `↑` | next / previous session; `k` or `↑` on the first session reaches the orchestrator's [sidebar entry](#sidebar-entry) |
 | `!` | the next session that needs you |
 | `O`, click `◆` | open the orchestrator panel beside the chat, or hide it ([Orchestrator panel](#orchestrator-panel)) |
+| `Enter` on the sidebar entry, click the entry | what `O` does ([Sidebar entry](#sidebar-entry)) |
+| `W`, click `ae web` in the panel header | while the orchestrator panel is open: open the web view in your browser, signed in; text while writing ([Web link](#web-link)) |
 | `F`, click `F full` / `F side` | the open panel over the whole frame, the sidebar hidden, or side by side again ([Zoom](#zoom)) |
 | `X`, click `X zoom` / `X unzoom` | the column that holds the keys over the whole frame, the sidebar hidden, or back; text while writing ([Zoom](#zoom)) |
 | `T`, click `T hide` / `T topics` | with the orchestrator panel over the whole frame: fold the topic list left of its chat, or show it again; text while writing ([Topic list](#topic-list)) |
@@ -512,10 +516,11 @@ its mode. The tmux status line and the tmux options are not touched.
 
 ## Orchestrator panel
 
-The orchestrator is no row of the list. Its control is the `◆` (`O` with
-`icons = off`) at the hint row's left end, in the gutter before the first
-hint, while the version and the gear keep the right end: a click or `O`
-opens the panel and the same click or `O` hides it; the orchestrator keeps
+The orchestrator is no row of the list. It has two controls: the
+[sidebar entry](#sidebar-entry) at the top of the sidebar, and the `◆` (`O`
+with `icons = off`) at the hint row's left end, in the gutter before the first
+hint, while the version and the gear keep the right end. A click on either, or
+`O`, opens the panel and the same click or `O` hides it; the orchestrator keeps
 running either way. The button wears the orchestrator's needs-you mark while
 it waits on you, and `!` reaches it first in its ring of the needy, opening
 the panel when it is hidden.
@@ -568,14 +573,20 @@ steps, the longest that fits: `fleet ● 7 working · ⚠ 2 wait you · ≡ 4 se
 `● 7 · ⚠ 2`. It is never cut, and it disappears when the shortest step no longer
 fits, before the header drops the session and agent names. The activity word
 keeps its place and the segment takes the room it leaves, the branch giving way
-to a longer step first. With short seat names, single-digit counts and the
-44-cell sidebar of a terminal 140 columns wide or more, the side panel shows
-the first step from about 241 columns, the second from about 229 (the
-lower-bound form of the second from about 233), the third from about 177 and
-the fourth from about 165. At the 200 columns of the default layout the side
-panel therefore shows the third step beside the activity word, for example
-`● 7 · ⚠ 2 · ≡ 4  active -`. The zoomed panel shows the first step from
-about 97 columns. `F full` / `F side` and `pane` stay on the right.
+to a longer step first. The right end of the header holds `F full` / `F side`,
+`pane` and `ae web`, two blank cells apart, and then the activity word; a mic or
+the note of a narrow layout takes room of its own and raises every width below.
+With one seat named `lead`, single-digit counts, no mic and the 44-cell sidebar
+of a terminal 140 columns wide or more, the side panel loses its parts in this
+order as the terminal narrows: the `fleet` word below about 257 columns (261 in
+the lower-bound form), the words below 245 (249), the session count below 193
+(197), the whole segment below 181 (185), and the activity word below 157. At
+the 200 columns of the default layout the side panel therefore shows the third
+step beside the activity word, for example `● 7 · ⚠ 2 · ≡ 4  active -`. The
+zoomed panel shows the first step from about 105 columns. The agent name is cut
+next, below about 127 columns. `ae web` goes only where the title would be cut,
+which a layout with the note of a narrow terminal reaches below about 61 cells
+([Web link](#web-link)). `F full` / `F side` and `pane` stay on the right.
 
 The panel's pane. A panel bound to a running orchestrator draws the word
 `pane` in its header, left of `F full` / `F side` and plain with any
@@ -784,6 +795,44 @@ or a seat that waits on a login, shows its one line as a notice, once. An app
 opened by a session, handed over on a restart or started in an agent seat starts
 nothing. `[workspace] orchestrator_autostart = off` and `AE_NO_AUTOSTART=1`
 switch it off.
+
+### Sidebar entry
+
+The sidebar's first row is the orchestrator's entry: `◆ orchestrator`
+(`O orchestrator` with `icons = off`). It is no session row: the summary's
+counts, the digits, the order and the `Stopped (N)` group leave it out. It
+carries the needs-you mark (`⚠`, `!` with `icons = off`) while the
+orchestrator waits on you.
+
+- A click on it does what `O` does, and the same click again hides the
+  panel. A right-click opens no menu.
+- `k` or `↑` on the first session puts the keyboard cursor on it. The row is
+  lifted and the selected session stays selected. `Enter` there does what `O`
+  does, and `Enter` again hides the panel. `j` or `↓` returns to the first
+  session. The first `Esc` only leaves the entry. Every other key, and a press
+  of either button, leaves the entry and then does what it always did. `!`
+  keeps its ring and does not start from the entry.
+- The cursor reaches the entry only while the sidebar is on screen.
+- While no orchestrator runs, the entry says
+  `orchestrator stopped; O starts it`; a narrow sidebar says
+  `orchestrator  O starts it`. While an open panel waits for the seat or
+  cannot prove it, the entry says the panel's words where they fit, else the
+  name alone. Before the first fleet read it says the name alone.
+
+### Web link
+
+Every open panel, bound to a seat or not, draws `ae web` in its header,
+left of the mic, `pane` and the note of a narrow layout. The control yields to
+the panel's title: a header with no room left of it for the whole word
+`orchestrator` draws no control, and `W` still works there. The agent names
+behind the title are cut for the control, as they are for `pane` and the mic.
+A click on the control, or `W` while the panel is open, opens the web view of
+this state root in your default browser, signed in
+([Web](web.md#a-link-from-the-app)). The hint row
+then says `ae web opened in your browser`,
+``ae web is not running · start it with `ae web` ``, `ae web gave no link` or
+`ae web: no browser opened`. The app starts no `ae web`. While writing, `W`
+is text.
 
 ### Topic list
 

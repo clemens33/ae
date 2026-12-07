@@ -18,7 +18,8 @@ pub(super) const MIN: (u16, u16) = (40, 8);
 /// The smallest pane that keeps the sidebar.
 pub(super) const SIDEBAR_MIN: (u16, u16) = (90, 20);
 
-/// The first session row, after the one-row summary and one blank row.
+/// The first session row, after two rows: the summary and one blank row, or
+/// the orchestrator's entry and the summary.
 pub(super) const LIST_TOP: u16 = 2;
 
 /// The rows the frame gave back at the top, the blank rows once left between

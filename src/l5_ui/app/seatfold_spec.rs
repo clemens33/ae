@@ -192,12 +192,12 @@ fn starts_open_with_one_group_after_workspace_and_counts_all_seats() {
 fn key_and_click_toggle_only_the_spawned_rows_and_keep_totals() {
     let mut app = mixed();
     let open = frame(&mut app, 45);
-    let summary = line(&open, 0);
+    let summary = line(&open, 1);
     key(&mut app, b"Z");
     let closed = frame(&mut app, 45);
     assert_eq!(group(&closed).1, "▸ Spawned (2) ●2");
     assert_eq!(app.layout.seats, ["lead", "colead"]);
-    assert_eq!(line(&closed, 0), summary);
+    assert_eq!(line(&closed, 1), summary);
     assert!(lines(&closed).iter().any(|row| row == "Agents 4"));
     assert!(
         !lines(&closed)

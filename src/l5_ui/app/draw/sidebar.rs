@@ -20,7 +20,7 @@ use crate::tmux::PickerAgent;
 use super::geometry::{LIST_TOP, List, dragged, list_rows};
 use super::layout::{Hit, Layout};
 use super::paint::{LEFT, aged_by, cells, drawn_cols, fit, put, put_line};
-use super::{Composer, Ctx, Screen};
+use super::{Composer, Ctx, OrchEntry, Screen};
 
 /// Where a session row's name starts: one blank after its mark.
 pub(super) const NAME: u16 = 4;
@@ -104,7 +104,7 @@ pub(super) fn sidebar(ctx: &Ctx<'_, '_>, buf: &mut Buffer, rule: u16, layout: &m
     let mut arrows = String::new();
     arrows.extend(hides(0..list.visible.start).then_some('↑'));
     arrows.extend(hides(list.visible.end..count).then_some('↓'));
-    summary_head(ctx, buf, rule, &arrows);
+    head_rows(ctx, buf, rule, &arrows, layout);
     if count == 0 {
         let empty = if ctx.wait.fleet {
             "loading"
@@ -116,8 +116,10 @@ pub(super) fn sidebar(ctx: &Ctx<'_, '_>, buf: &mut Buffer, rule: u16, layout: &m
     // The one lifted row is what the chat column shows: the session while its
     // shared chat is, a seat only while that seat's screen is. A session whose
     // seat is shown stays a context, never lifted; so does a session whose
-    // chat a file read stands in for.
-    let viewing = ctx.screen.composer.in_place();
+    // chat a file read stands in for, and one under a keyboard cursor that is
+    // on the orchestrator's entry.
+    let on_entry = ctx.wait.orchestrator.is_some_and(|entry| entry.here);
+    let viewing = ctx.screen.composer.in_place() || on_entry;
     for (step, at) in list.visible.clone().enumerate() {
         let y = LIST_TOP + cells(step);
         let Listed::Session(row) = lines[at] else {
@@ -293,9 +295,55 @@ fn tab_body(
     }
 }
 
-/// Paint the quiet one-line summary on the sidebar ground, leaving a blank row
-/// before the list. Needy arrows sit clear of its counts.
-fn summary_head(ctx: &Ctx<'_, '_>, buf: &mut Buffer, rule: u16, arrows: &str) {
+/// The rows above the list: the orchestrator's entry takes the first and the
+/// summary the second, where the blank row stood, so the list starts where it
+/// did.
+fn head_rows(ctx: &Ctx<'_, '_>, buf: &mut Buffer, rule: u16, arrows: &str, layout: &mut Layout) {
+    let entry = ctx.wait.orchestrator;
+    if let Some(entry) = entry {
+        orchestrator_entry(ctx, buf, rule, *entry, layout);
+    }
+    summary_head(ctx, buf, (u16::from(entry.is_some()), rule), arrows);
+}
+
+/// The orchestrator's own entry, the sidebar's first row: `◆` (`O` with
+/// `icons = off`), what it says in the fullest way the row holds, and the
+/// needs-you mark while the orchestrator waits on the human. It is no session
+/// row, so nothing counts, sorts or folds it. A press opens or hides the panel,
+/// and the whole row lifts under the keyboard cursor.
+fn orchestrator_entry(
+    ctx: &Ctx<'_, '_>,
+    buf: &mut Buffer,
+    rule: u16,
+    entry: OrchEntry<'_>,
+    layout: &mut Layout,
+) {
+    let (paint, end) = (ctx.paint, rule - 2);
+    let glyph = if ctx.icons { "\u{25c6}" } else { "O" };
+    put(buf, LEFT, 0, glyph, 1, paint.fg(|p| p.title));
+    let mark = (ctx.screen.model.columns().needy).then(|| Mark::NeedsYou.glyph(ctx.icons));
+    let marked = mark.map_or(0, |mark| cells(mark.chars().count()) + 1);
+    let at = LEFT + 2;
+    let room = end.saturating_sub(at + marked);
+    let full = cells(entry.full.chars().count()) <= room;
+    let says = if full { entry.full } else { entry.short };
+    put(buf, at, 0, says, room, paint.fg(|p| p.text));
+    if let Some(mark) = mark {
+        let from = at + cells(says.chars().count()).min(room) + 1;
+        let ink = paint.mark(Mark::NeedsYou);
+        put(buf, from, 0, mark, end.saturating_sub(from), ink);
+    }
+    if entry.here {
+        paint.lift(buf, Rect::new(0, 0, end, 1));
+    }
+    let row = Rect::new(0, 0, rule, 1);
+    layout.record(buf, row, Hit::Orchestrator);
+    layout.entry = Some(row);
+}
+
+/// Paint the quiet one-line summary on the sidebar ground at row `y`, the list
+/// below it. Needy arrows sit clear of its counts.
+fn summary_head(ctx: &Ctx<'_, '_>, buf: &mut Buffer, (y, rule): (u16, u16), arrows: &str) {
     let (paint, fleet) = (ctx.paint, ctx.screen.fleet);
     let (end, room) = (rule - 2, rule - 2 - LEFT);
     let wide = cells(arrows.chars().count());
@@ -306,11 +354,11 @@ fn summary_head(ctx: &Ctx<'_, '_>, buf: &mut Buffer, rule: u16, arrows: &str) {
     put_line(
         buf,
         LEFT,
-        0,
+        y,
         &summary_band(ctx, fleet, counts, tone),
         counts,
     );
-    put(buf, end - wide, 0, arrows, wide, paint.fg(|p| p.needs_you));
+    put(buf, end - wide, y, arrows, wide, paint.fg(|p| p.needs_you));
 }
 
 /// The sidebar's top line: the agents of the running sessions, how many work

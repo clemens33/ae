@@ -198,6 +198,12 @@ impl App {
         };
         let dest = name.and_then(|name| self.destination(name));
         let target = name.map(|name| (self.target(name), self.target_look(name, look)));
+        let says = self.entry_says();
+        let entry = draw::OrchEntry {
+            full: &says.0,
+            short: &says.1,
+            here: self.orch.on_entry,
+        };
         let wait = draw::Wait {
             fleet: !self.fleeted,
             lane: self.loading,
@@ -213,6 +219,7 @@ impl App {
             md: Some(&self.md),
             work: None,
             mic: None,
+            orchestrator: Some(&entry),
             topics: None,
         };
         draw::draw_with_layout(&screen, wait, buf)

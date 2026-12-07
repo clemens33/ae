@@ -202,6 +202,10 @@ struct PanelTurns {
 pub(super) struct Orch {
     /// Whether the last fleet read proved one orchestrator incarnation.
     pub(super) proof: loader::Proof,
+    /// Whether any proof has answered: before one, `proof` says nothing.
+    answered: bool,
+    /// The keyboard cursor stands on the sidebar's orchestrator entry.
+    pub(super) on_entry: bool,
     /// The recorded role can also sit under a noncanonical name.
     pub(super) holder: Option<String>,
     /// The running role incarnation a composer may offer for a redirect.
@@ -719,12 +723,71 @@ impl App {
         }
     }
 
+    /// What the sidebar's orchestrator entry says: the fullest words first,
+    /// then what a narrower row says. Why no orchestrator runs is said in the
+    /// words the panel says it in.
+    pub(super) fn entry_says(&self) -> (String, String) {
+        let name = || ORCH.to_owned();
+        let line = match (&self.orch.panel, &self.orch.proof) {
+            _ if !self.orch.answered => None,
+            (Some(_), _) => self.panel_line(),
+            (None, loader::Proof::Proven(_)) => None,
+            (None, loader::Proof::Gap(gap)) => Some(unproven(gap)),
+            (None, loader::Proof::Absent) => Some(LOST.to_owned()),
+        };
+        match line {
+            None => (name(), name()),
+            Some(line) if line == LOST => (line, format!("{ORCH}  O starts it")),
+            Some(line) if line.contains(ORCH) => (line, name()),
+            Some(line) => (format!("{ORCH}  {line}"), name()),
+        }
+    }
+
+    /// Whether the keyboard cursor stands on an entry that is on screen: a
+    /// frame with no sidebar, or one a full panel covers, has none.
+    pub(super) fn entry_cursor(&self) -> bool {
+        self.orch.on_entry && self.entry_shown()
+    }
+
+    /// Whether the last frame drew the entry and nothing of the panel over it.
+    fn entry_shown(&self) -> bool {
+        (self.layout.entry)
+            .is_some_and(|entry| (self.layout.panel).is_none_or(|panel| !panel.intersects(entry)))
+    }
+
+    /// A list step against the entry: `Up` from the first row, or with no row,
+    /// goes onto it, and `Down` from it goes back to the first row. Whether the
+    /// entry took the key.
+    pub(super) fn entry_step(&mut self, key: model::Key, origin: Instant) -> bool {
+        let on = self.entry_cursor();
+        match key {
+            model::Key::Up if on => true,
+            model::Key::Up
+                if self.entry_shown()
+                    && self.model.position(&self.fleet).is_none_or(|at| at == 0) =>
+            {
+                self.orch.on_entry = true;
+                true
+            }
+            model::Key::Down if on => {
+                self.orch.on_entry = false;
+                if !self.fleet.rows.is_empty() {
+                    let act = self.model.select_at(&self.fleet, 0);
+                    let _ = apply(self, &act, origin);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// `!`: the next entry that needs the human after the cursor, in one ring
     /// of the orchestrator first and then the rows, wrapping. The cursor is
     /// the orchestrator while the panel holds the keys, else the selection.
     /// The orchestrator opens or focuses the side panel; a row is selected in
     /// the main column, which takes the keys, a full panel turning side.
     pub(super) fn next_need(&mut self) -> bool {
+        self.orch.on_entry = false;
         let count = self.fleet.rows.len() + 1;
         let cursor = if self.panel_focused() {
             Some(0)
@@ -1119,6 +1182,7 @@ impl App {
     /// handed-over view opens the panel.
     pub(super) fn proved(&mut self, proof: loader::Proof, now: i64) {
         self.orch.proof = proof;
+        self.orch.answered = true;
         if let Some(panel) = self.orch.panel.as_mut()
             && matches!(panel.bind, Bind::Awaiting { .. })
             && let loader::Proof::Proven(uuid) = &self.orch.proof
@@ -1188,6 +1252,15 @@ impl App {
             .is_some_and(|cells| cells.contains(Position::new(mouse.column, mouse.row)))
     }
 
+    /// Ask the reader to open this state root's `ae web` in the browser,
+    /// signed in. Its answer is the hint row's line.
+    pub(super) fn open_web(&self) -> bool {
+        if let Some(ask) = &self.ask {
+            let _ = ask.send(loader::Request::OpenWeb);
+        }
+        true
+    }
+
     /// A mouse event on the open panel: its button, mode label and gear act
     /// on the app; a press gives it the keys, and the rest is its chat's.
     pub(super) fn panel_route(&mut self, mouse: Mouse, fresh: bool) -> bool {
@@ -1206,6 +1279,7 @@ impl App {
             Some(draw::Hit::PanelMode) => return self.flip_panel(),
             Some(draw::Hit::PanelPane) => return self.pane_click(),
             Some(draw::Hit::PanelMic) => return self.mic_click(),
+            Some(draw::Hit::PanelWeb) => return self.open_web(),
             Some(draw::Hit::Settings) => {
                 self.open_settings();
                 return true;
@@ -1696,6 +1770,7 @@ impl App {
                 md: Some(&app.md),
                 work: Some(fleet::Work::of(&app.world)),
                 mic: mic.filter(|_| bound),
+                orchestrator: None,
                 topics: lent.frame().map(|frame| topics::TopicFrame {
                     chat: turns.only.as_ref(),
                     ..frame
@@ -1826,5 +1901,31 @@ mod dictation_lines {
             assert!(!said.contains("nothing was sent"), "{said}");
             assert!(!said.contains("relaunch"), "{said}");
         }
+    }
+}
+
+#[cfg(test)]
+mod entry_words {
+    use super::{App, Bind, LOST, loader};
+
+    /// Brief ruling 3: the entry shows an absent orchestrator and how to start
+    /// it, in the words the panel says it in, and names it once.
+    #[test]
+    fn the_entry_says_why_none_runs_once_and_only_after_a_proof() {
+        let mut app = App::new(Some("api".to_owned()), None, None, None);
+        let name = "orchestrator".to_owned();
+        let bare = (name.clone(), name.clone());
+        assert_eq!(app.entry_says(), bare, "before any proof it says nothing");
+        app.orch.answered = true;
+        let lost = (LOST.to_owned(), "orchestrator  O starts it".to_owned());
+        assert_eq!(app.entry_says(), lost);
+        app.orch.proof = loader::Proof::Gap("no answer".to_owned());
+        let unproven = "orchestrator unproven: no answer".to_owned();
+        assert_eq!(app.entry_says(), (unproven, name.clone()));
+        app.toggle_panel();
+        let panel = app.orch.panel.as_mut().expect("an open panel");
+        panel.bind = Bind::Line("claude not found".to_owned());
+        let named = "orchestrator  claude not found".to_owned();
+        assert_eq!(app.entry_says(), (named, name));
     }
 }

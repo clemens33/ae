@@ -400,6 +400,7 @@ inventoried by the clippy `disallowed-methods` boundary. Never read the world ad
 | `AE_HOME` | relocates ALL ae state | CHECKOUT only |
 | `CONFIG_FILE` | which global config is read | CHECKOUT only |
 | `AE_TEST_CLIPBOARD_TOOL` | fake image tool path, read by the transport clipboard leg | CHECKOUT only |
+| `AE_TEST_WEB_OPENER` | fake browser opener path, read by the transport browser leg; it replaces the program alone, never the arguments or the input | CHECKOUT only |
 | `WAYLAND_DISPLAY` | chooses wl-paste rather than xclip on Linux, read by transport | both shapes |
 | `AE_TMUX_SERVER` + `AE_TMUX_SERVER_KIND` | which tmux server a launch lands on; absent → named server `ae` | CHECKOUT only |
 | `AE_NO_AUTOSTART` | start no companion: neither the watchdog, the Telegram bridge nor the orchestrator autostart | both |

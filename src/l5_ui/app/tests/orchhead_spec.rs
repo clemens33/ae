@@ -39,11 +39,10 @@ pub(super) const MAIN_TURN: &str = "ORCHHEAD_MAIN_SENTINEL";
 const API_ASK: &str = "API_ASK_SENTINEL";
 const ORCH_ASK: &str = "ORCH_ASK_SENTINEL";
 pub(super) const WIDE: u16 = 200;
-/// A frame whose side panel (about 102 cells here, 77 at [`WIDE`]) keeps the whole
-/// work segment beside the names, the activity and the zoom label. A side panel
-/// is half the columns right of the sidebar (44 wide from 140 columns, rule
-/// included).
-const FIT: u16 = 250;
+/// A frame whose side panel keeps the whole work segment beside the names,
+/// activity and controls. The `ae web` control and its gap take eight header
+/// cells, which takes sixteen frame columns in a half-width side panel.
+const FIT: u16 = 266;
 pub(super) const HEIGHT: u16 = 35;
 
 /// What the exact fleet below adds up to: five working seats (the
@@ -402,12 +401,12 @@ pub(super) fn assert_no_board(app: &App, cells: &Buffer, what: &str) {
 
 #[test]
 fn the_orchestrator_header_names_the_work_of_the_whole_fleet() {
-    for full in [false, true] {
+    for (full, width) in [(false, FIT), (true, 250)] {
         let (_root, mut app) = rig("orchhead-work", Mix::Exact);
         if full {
             bytes(&mut app, b"F");
         }
-        let cells = paint(&mut app, FIT, HEIGHT);
+        let cells = paint(&mut app, width, HEIGHT);
         let (main, panel) = headers(&app, &cells);
         assert!(
             panel.contains(WORK),
@@ -483,12 +482,12 @@ fn a_later_fleet_read_replaces_the_counts_without_reopening_the_panel() {
 
 #[test]
 fn the_orchestrator_header_drops_its_ask_and_other_seats_keep_theirs() {
-    for full in [false, true] {
+    for (full, width) in [(false, FIT), (true, 250)] {
         let (_root, mut app) = rig("orchhead-ask", Mix::Exact);
         if full {
             bytes(&mut app, b"F");
         }
-        let cells = paint(&mut app, FIT, HEIGHT);
+        let cells = paint(&mut app, width, HEIGHT);
         let (main, panel) = headers(&app, &cells);
         if !full {
             assert!(
@@ -510,9 +509,9 @@ fn the_orchestrator_header_drops_its_ask_and_other_seats_keep_theirs() {
 #[test]
 fn the_activity_word_keeps_its_place_and_the_segment_takes_the_room_it_leaves() {
     let (_root, mut app) = rig("orchhead-priority", Mix::Exact);
-    // At 232 columns the side panel leaves 41 cells beside the activity: the second step
-    // and no more. The first step needs 47 cells, a frame of about 241 columns.
-    for (width, shown) in [(232, STEP2), (FIT, WORK)] {
+    // At 248 columns the second step fits beside the activity. The first step
+    // needs 47 cells and fits at FIT.
+    for (width, shown) in [(248, STEP2), (FIT, WORK)] {
         let cells = paint(&mut app, width, HEIGHT);
         let (_, panel) = headers(&app, &cells);
         assert_eq!(
@@ -537,17 +536,15 @@ fn segment(header: &str) -> Option<String> {
         .split("  ")
         .map(str::trim)
         .find(|field| !field.is_empty())?;
-    let other = first.starts_with("active") || ["pane", "F full", "F side"].contains(&first);
+    let other =
+        first.starts_with("active") || ["ae web", "pane", "F full", "F side"].contains(&first);
     (!other).then(|| first.to_owned())
 }
 
 #[test]
 fn at_the_owners_200_columns_the_side_panel_shows_the_counts_beside_the_activity() {
-    // The side panel is 77 cells at 200 columns and leaves 26 beside the
-    // names, the activity and the controls: the third step, without the fleet
-    // word or the session count (15 cells). The lower-bound form (two `+` more, 17 cells)
-    // still fits there, and the lower-bound second step (45 cells) needs a frame of
-    // about 233 columns, its first step one of about 245.
+    // At 200 columns, both forms of the third step fit beside the activity
+    // and controls. The lower-bound second step takes 43 cells and fits at 256.
     for (tag, mix, width, counts) in [
         ("orchhead-200", Mix::Exact, WIDE, STEP3),
         (
@@ -563,9 +560,9 @@ fn at_the_owners_200_columns_the_side_panel_shows_the_counts_beside_the_activity
             "● 5+ · ⚠ 2+ · ≡ 5",
         ),
         (
-            "orchhead-240-partial",
+            "orchhead-256-partial",
             Mix::Partial,
-            240,
+            256,
             "● 5+ working · ⚠ 2+ wait you · ≡ 5 sessions",
         ),
     ] {
@@ -598,7 +595,7 @@ fn a_narrower_side_panel_shows_a_shorter_step_never_a_cut_one() {
     // gone at 130 columns, where the side panel is 47 cells wide.
     for (width, step, activity) in [
         (195, Some(STEP3), true),
-        (175, Some(STEP4), true),
+        (191, Some(STEP4), true),
         (160, None, true),
         (130, None, false),
     ] {
@@ -777,7 +774,7 @@ fn the_segment_glyphs_and_counts_wear_the_inks_of_the_sidebar_band() {
         for name in ["api", ORCH] {
             app.looks.insert(name.to_owned(), (Some(look), None));
         }
-        let cells = paint(&mut app, FIT, HEIGHT);
+        let cells = paint(&mut app, 250, HEIGHT);
         let tone = if waiting {
             palette.needs_you
         } else {
