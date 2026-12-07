@@ -124,16 +124,21 @@ pub(crate) const SEAT_CHARTER_6_MARKER: &str =
 pub(crate) const SEAT_CHARTER_7_MARKER: &str =
     "Keep `progress:` and `running:` current in the record of every `moving` topic";
 
+/// The sentence a seat prompt carries from charter version 8 on, when the
+/// orchestrator seat runs the pass an owner-configured wake turn names
+/// (`[orchestrator_wake]`, [`crate::watchdog::schedwake`]).
+pub(crate) const SEAT_CHARTER_8_MARKER: &str = "Run the pass the prompt names, then declare state.";
+
 /// The charter version the seat template teaches. A running seat launched
 /// with an older one gets one charter update turn from its watchdog.
-pub(crate) const SEAT_CHARTER_VERSION: u32 = 7;
+pub(crate) const SEAT_CHARTER_VERSION: u32 = 8;
 
 /// The charter version a seat context or prompt `text` teaches: the count of
 /// the markers it carries in order, [`SEAT_CHARTER_MARKER`] (2),
 /// [`SEAT_CHARTER_3_MARKER`] (3), [`SEAT_CHARTER_4_MARKER`] (4),
-/// [`SEAT_CHARTER_5_MARKER`] (5), [`SEAT_CHARTER_6_MARKER`] (6) and
-/// [`SEAT_CHARTER_7_MARKER`] (7), from 1: a later marker without an earlier one
-/// teaches nothing more.
+/// [`SEAT_CHARTER_5_MARKER`] (5), [`SEAT_CHARTER_6_MARKER`] (6),
+/// [`SEAT_CHARTER_7_MARKER`] (7) and [`SEAT_CHARTER_8_MARKER`] (8), from 1: a later
+/// marker without an earlier one teaches nothing more.
 #[must_use]
 pub(crate) fn charter_version(text: &str) -> u32 {
     let markers = [
@@ -143,6 +148,7 @@ pub(crate) fn charter_version(text: &str) -> u32 {
         SEAT_CHARTER_5_MARKER,
         SEAT_CHARTER_6_MARKER,
         SEAT_CHARTER_7_MARKER,
+        SEAT_CHARTER_8_MARKER,
     ];
     let mut version = 1;
     for marker in markers {
@@ -646,7 +652,11 @@ impl<'a> Iterator for ConfigLines<'a> {
             self.section = name;
             return Some(Ok((ConfigLine::Plain(self.line, raw), start..self.at)));
         }
-        let Some(key) = block_opener(trimmed) else {
+        // A wake row is one line of its own grammar: a row that looks like a
+        // block opener stays a plain line that grammar refuses alone.
+        let Some(key) =
+            block_opener(trimmed).filter(|_| self.section != crate::watchdog::schedwake::SECTION)
+        else {
             return Some(Ok((ConfigLine::Plain(self.line, raw), start..self.at)));
         };
         let finish: fn(String) -> ConfigLine<'a> = match (self.section.as_str(), key) {
@@ -2868,6 +2878,30 @@ pub(crate) fn section_rows<'a>(
         .collect())
 }
 
+/// Every non-blank line of `[section]` that is not a whole-line `#` comment, with its 1-based
+/// number, trimmed: a row grammar that must name a line without `=` reads it here. A block
+/// opener elsewhere in the file still ends the walk with its error.
+pub(crate) fn section_lines<'a>(
+    file: &'a Path,
+    text: &'a str,
+    wanted: &str,
+) -> Result<Vec<(usize, &'a str)>, String> {
+    let mut section = String::new();
+    let mut lines = Vec::new();
+    for item in config_lines(file, text) {
+        let ConfigLine::Plain(line, raw) = item.map_err(|why| why.to_string())? else {
+            continue;
+        };
+        let trimmed = raw.trim();
+        if let Some(name) = section_header(trimmed) {
+            section = name;
+        } else if section == wanted && !trimmed.is_empty() && !trimmed.starts_with('#') {
+            lines.push((line, trimmed));
+        }
+    }
+    Ok(lines)
+}
+
 /// Every key-claiming line of `[section]`: its 1-based number, its key and the trimmed line.
 fn section_claims<'a>(
     file: &'a Path,
@@ -4054,6 +4088,30 @@ pub(crate) mod tests {
                 "the refusal says which keys accept a block: {err}"
             );
         }
+    }
+
+    /// A wake row is one line of its own grammar, so a row that looks like a
+    /// block opener is a plain line the wake parser refuses alone: the global
+    /// config still reads, and so does the rest of the section.
+    #[test]
+    fn a_wake_row_that_looks_like_a_block_opener_is_a_plain_line() {
+        let text = "[orchestrator_wake]\nbad = \"\"\"\nfirst = daily 07:00 | x\n";
+        let lines = config_lines(Path::new("<config>"), text)
+            .collect::<Result<Vec<_>, _>>()
+            .expect("a wake row never opens a block");
+        assert!(
+            matches!(
+                lines.as_slice(),
+                [
+                    ConfigLine::Plain(1, _),
+                    ConfigLine::Plain(2, "bad = \"\"\""),
+                    ConfigLine::Plain(3, _)
+                ]
+            ),
+            "{lines:?}"
+        );
+        let (_f, cfg) = v2(&format!("{text}[profiles]\nidle = \"sleep 600\"\n"));
+        assert_eq!(cfg.profiles.len(), 1);
     }
 
     #[test]
@@ -5268,7 +5326,7 @@ pub(crate) mod tests {
         }
         let marker = "Begin every reply about one topic with that topic's `#<slug>`";
         assert!(blocks.lines().any(|line| line.contains(marker)));
-        assert_eq!(charter_version(&prompt), 7);
+        assert_eq!(charter_version(&prompt), 8);
     }
 
     /// Charter 7 teaches the orchestrator the two abilities of v2026.12.41: it

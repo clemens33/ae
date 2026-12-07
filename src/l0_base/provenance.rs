@@ -54,6 +54,9 @@ pub const BRIEF_PREFIX: &str = "⟦ae:brief from ";
 /// The interrupt marker's opening bytes, through the space before the actor.
 pub const INTERRUPT_PREFIX: &str = "⟦ae:interrupt from ";
 
+/// The scheduled wake's row tag as it begins, through the space before the row.
+pub const WAKE_PREFIX: &str = "⟦ae:wake ";
+
 /// The peer marker as it begins when there is no actor to cut after — the
 /// notice parser's no-anchor fallback.
 pub const PEER_HEAD: &str = "⟦ae:msg from";
@@ -80,6 +83,16 @@ pub fn brief(actor: &str) -> String {
 #[must_use]
 pub fn interrupt(actor: &str) -> String {
     format!("⟦ae:{INTERRUPT} from {actor}⟧")
+}
+
+/// The scheduled wake's row tag: `⟦ae:wake <row>⟧`. NOT a verb and never a first
+/// line: it is a BODY line, the first line of the body of a watchdog peer turn
+/// ([`peer`]), right before the owner's prompt. CORE's first-line rule is untouched:
+/// the turn's provenance is its `msg` envelope, and a nested marker grants nothing;
+/// the orchestrator charter teaches the tag inside a watchdog peer turn only.
+#[must_use]
+pub fn wake(row: &str) -> String {
+    format!("{WAKE_PREFIX}{row}⟧")
 }
 
 /// THE first-line renderer: `marker` on line 1, `body` under it. A marker the
@@ -170,6 +183,16 @@ mod tests {
         assert!(!is_ae_turn(&format!("x {}", peer("lead"))));
         assert!(!is_ae_turn(&format!("{} trailing", ctx())));
         assert!(!is_ae_turn("⟦ae:msg fromlead⟧"));
+    }
+
+    /// The wake row tag is a nested body tag: never a verb, never an ae turn on
+    /// its own, so CORE's first-line authority rule never reads it as provenance.
+    #[test]
+    fn the_wake_tag_is_a_body_tag_and_no_verb() {
+        assert_eq!(super::wake("rounds"), "⟦ae:wake rounds⟧");
+        assert!(super::wake("rounds").starts_with(super::WAKE_PREFIX));
+        assert!(!is_ae_turn(&super::wake("rounds")));
+        assert!(!VERBS.contains(&"wake"));
     }
 
     #[test]

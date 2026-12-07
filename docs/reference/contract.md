@@ -683,6 +683,12 @@ opus55x = good=design,judge avoid=build checked=2026-11-30 note="strong on lifec
 sol61x = sol62x            # same [clients] label, harness and served provider, one hop; a refused row is
                            # ignored with one note on resume and in ae doctor; ae list shows "resumes on"
 
+[orchestrator_wake]        # global only; the orchestrator seat's own watchdog delivers each row as a wake turn
+rounds = every 30m 08:00-18:00 | Run the fleet pass.   # local time, start inclusive, end exclusive, one day
+morning = daily 07:20 | Run the morning brief.          # name: config key shape, at most 64 bytes;
+                           # prompt: after the first |, cut at #, 1-1024 bytes, no NUL; a refused row is
+                           # named once in the watchdog log and in ae doctor, and every other row applies
+
 [effort_floor]             # how far auto_effort may lower a model; absent = one step, never below high
 "gpt-6.1-sol" = "medium"   # key = the profile's model flag value, byte-exact; a second step at 90%;
                            # an unknown level is ignored, and ae doctor names it

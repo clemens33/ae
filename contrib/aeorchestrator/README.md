@@ -40,6 +40,16 @@ the overview turn. Each delivered change costs one minimal model turn; a timer
 alone costs none. Routine overviews do not use Telegram. It stays `done`
 between changes.
 
+The owner may add wake turns on a schedule in the global config's
+`[orchestrator_wake]` section, for example
+`rounds = every 30m 08:00-18:00 | Run the fleet pass.` and
+`morning = daily 07:20 | Run the morning brief.`. The session's own watchdog
+delivers each due slot once, as a watchdog peer turn whose next line is
+`⟦ae:wake <row>⟧` and then the prompt; the seat runs the pass the prompt names,
+then declares state, and the turn carries no owner authority. No harness cron is
+needed, so the seat keeps its passes on any tool
+([commands](../../docs/reference/commands.md#owner-configured-wake-turns)).
+
 The seat is the owner's router. Status answers pull `ae list --json` and
 `ae brief --all`, preserving owner decisions in full. Each answer carries the
 sampling time plus each fact's observed-at or `unknown`; separate reads are
@@ -180,7 +190,7 @@ fixed liveness deadline, and its own heartbeat. A `done` acknowledges the batch
 only after the latest successful delivery; the oldest pending delivery still
 owns the deadline. Elapsed age labels alone never wake the seat, and restarts
 neither resend unchanged text nor reset the deadline. The seat never runs
-`ae brief --all` on a timer; it may read it once for a human fleet question or
+`ae brief --all` on a timer of its own (an owner-configured wake turn runs its pass); it may read it once for a human fleet question or
 routing decision. The seat is started explicitly; it is never an autostart companion.
 `AE_NO_AUTOSTART=1` suppresses the Telegram bridge when launching another session.
 

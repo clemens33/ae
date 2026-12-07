@@ -579,3 +579,50 @@ fn doctor_reports_the_input_map_intact_then_names_an_unbound_key() {
     assert!(broken.contains("missing root MouseDown1Status"), "{broken}");
     assert!(broken.contains("reassert with"), "{broken}");
 }
+
+#[test]
+fn doctor_names_each_refused_orchestrator_wake_row_once() {
+    let rig = Rig::new("wake-rows");
+    let mut config = std::fs::read_to_string(&rig.config).expect("base config");
+    config.push_str(include_str!("../fixtures/orchestrator/wake.config"));
+    std::fs::write(&rig.config, config).expect("scheduled wake config");
+    let (code, stdout, stderr) = rig.run(&[
+        ae::cli::DOCTOR,
+        "--global",
+        &rig.config.display().to_string(),
+    ]);
+    assert_eq!(
+        code,
+        Some(0),
+        "row warnings leave doctor usable: {stdout}{stderr}"
+    );
+    let report = format!("{stdout}\n{stderr}");
+    let warnings: Vec<_> = report
+        .lines()
+        .filter(|line| line.contains("[orchestrator_wake]"))
+        .collect();
+    let expected = [
+        "bad.module",
+        "no-equals-line",
+        "verb",
+        "short-time",
+        "bad-hour",
+        "bad-minute",
+        "bad-number",
+        "zero",
+        "too-long",
+        "same-end",
+        "reverse",
+        "no-pipe",
+        "no-prompt",
+        "first",
+    ];
+    assert_eq!(warnings.len(), expected.len(), "{report}");
+    for row in expected {
+        assert_eq!(
+            warnings.iter().filter(|line| line.contains(row)).count(),
+            1,
+            "one warning for row {row}: {report}"
+        );
+    }
+}

@@ -1,0 +1,4 @@
++0100
+[orchestrator_wake]
+rounds = every 30m 08:00-18:00 | Run the fleet pass.
+morning = daily 07:20 | Run the morning brief.

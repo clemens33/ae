@@ -946,28 +946,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The topic progress and limit-reseat sentences raised the charter from 6
-    /// to 7: a running launch stamped 6 is behind and gets the update turn
-    /// ONCE, which teaches both instructions and stamps 7, and a launch stamped
-    /// 7 gets nothing. The literals stand apart from
-    /// [`crate::config::SEAT_CHARTER_VERSION`], so a constant that falls back
-    /// to 6 fails here.
+    /// The owner-configured wake turn raised the charter from 7 to 8: a running
+    /// launch stamped 7 is behind and gets the update turn ONCE, which teaches
+    /// the wake turn and stamps 8, and a launch stamped 8 gets nothing. The
+    /// literals stand apart from [`crate::config::SEAT_CHARTER_VERSION`], so a
+    /// constant that falls back to 7 fails here.
     #[test]
-    fn a_launch_at_charter_6_gets_the_progress_charter_once_and_one_at_7_nothing() {
-        let marker =
-            "Keep `progress:` and `running:` current in the record of every `moving` topic";
-        assert_eq!(crate::config::charter_version(TEMPLATE), 7);
-        assert!(behind(6), "a launch stamped 6 is owed the update");
-        assert!(!behind(7), "a launch stamped 7 is owed nothing");
+    fn a_launch_at_charter_7_gets_the_wake_charter_once_and_one_at_8_nothing() {
+        let marker = "Run the pass the prompt names, then declare state.";
+        assert_eq!(crate::config::charter_version(TEMPLATE), 8);
+        assert!(behind(7), "a launch stamped 7 is owed the update");
+        assert!(!behind(8), "a launch stamped 8 is owed nothing");
         let idle = (Some("waiting-user"), Frame::Idle);
-        let dir = scratch("v6-to-v7");
+        let dir = scratch("v7-to-v8");
         std::fs::write(
             dir.join("meta"),
-            "session=orch\nlaunch_id.main=tok\ncharter.main=6\ncharter_launch.main=tok\n",
+            "session=orch\nlaunch_id.main=tok\ncharter.main=7\ncharter_launch.main=tok\n",
         )
-        .expect("a launch stamped at charter 6");
+        .expect("a launch stamped at charter 7");
         let seat = Seat {
-            running: 6,
+            running: 7,
             ..seat_in(&dir)
         };
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
@@ -976,8 +974,8 @@ mod tests {
         assert!(pasted.starts_with(HEAD), "{pasted}");
         assert!(pasted.contains(marker), "the turn teaches the sentence");
         assert!(
-            pasted.contains("`ae reseat <session> <agent> --using <profile>`"),
-            "the turn teaches the reseat of a seat at its limit: {pasted}"
+            pasted.contains("`⟦ae:wake <row>⟧`"),
+            "the turn teaches the wake row tag: {pasted}"
         );
         assert!(
             pasted.lines().next().is_some_and(
@@ -986,8 +984,8 @@ mod tests {
             "the first line keeps a held rules block in force: {pasted}"
         );
         let after = meta(&dir);
-        assert!(after.contains("charter.main=7\n"), "{after}");
-        assert!(!after.contains("charter.main=6\n"), "{after}");
+        assert!(after.contains("charter.main=8\n"), "{after}");
+        assert!(!after.contains("charter.main=7\n"), "{after}");
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
         assert_eq!(
             charter,
@@ -997,14 +995,14 @@ mod tests {
         assert_eq!(pasted, None);
         let _ = std::fs::remove_dir_all(&dir);
 
-        let dir = scratch("v7-current");
+        let dir = scratch("v8-current");
         std::fs::write(
             dir.join("meta"),
-            "session=orch\nlaunch_id.main=tok\ncharter.main=7\ncharter_launch.main=tok\n",
+            "session=orch\nlaunch_id.main=tok\ncharter.main=8\ncharter_launch.main=tok\n",
         )
-        .expect("a launch stamped at charter 7");
+        .expect("a launch stamped at charter 8");
         let seat = Seat {
-            running: 7,
+            running: 8,
             ..seat_in(&dir)
         };
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));

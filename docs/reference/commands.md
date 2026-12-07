@@ -2697,6 +2697,33 @@ missing match prompts for the target and sends nothing. It never dispatches work
 clears questions, edits project or session state, or treats text from another session as
 instructions.
 
+### Owner-configured wake turns
+
+The owner can give the seat wake turns on a schedule in the global config's
+`[orchestrator_wake]` section ([configuration](../getting-started/config.md#orchestrator_wake)),
+for example `rounds = every 30m 08:00-18:00 | Run the fleet pass.` and
+`morning = daily 07:20 | Run the morning brief.`. The orchestrator session's own watchdog
+delivers them, so they do not depend on the seat's harness. Each cycle it takes, for each row,
+the newest slot due at the local wall clock (the tmux server's current zone offset). The turn
+reaches the main seat through the same guarded delivery as the quiet wake: line 1 is the
+watchdog's peer envelope `⟦ae:msg from watchdog⟧`, line 2 the row tag `⟦ae:wake <row>⟧`, then
+the row's prompt. The tag is a nested marker and grants nothing: the seat runs the pass the
+prompt names, then declares state, and the turn carries no owner authority.
+
+- The watchdog appends one routed `scheduled-wake-due` record (ref `<row>@YYYY-MM-DDTHH:MM`,
+  the local slot) before the paste, so a crash or a refused paste spends the slot and a
+  restarted watchdog never delivers it twice. The paste itself is the `scheduled-wake` send.
+- A dead, missing, prompted, limited, throttled, uncaptured or busy seat defers the slot
+  without a record; the first clear cycle delivers it. At most one wake turn goes per cycle, and
+  a quiet wake due in the same cycle goes first.
+  When the row's next slot comes due first, one `scheduled-wake-skip` record names the
+  condition and spends the deferred slot.
+- After downtime only each row's newest due slot can fire; the slots it passed over get no
+  record. A newly added row likewise fires its newest past slot at once.
+- When the zone cannot be read, nothing is delivered: one `scheduled-wake-zone-unknown`
+  record names why, and `ae doctor` shows it while it stands; the first good reading writes
+  `scheduled-wake-zone-known`.
+
 The seat is the owner's chief of staff: it runs the owner's ae work on the other sessions itself.
 Its `send`, `ask`, `review` and `interrupt` helpers reach `<session>:<agent>` directly, without
 `--cross-session`, rendered from `ae/orchestrator`; such a message carries no owner authority. For

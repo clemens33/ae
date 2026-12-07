@@ -643,3 +643,10 @@ path = "fuzz_targets/telegram_blocked.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "orchestrator_wake"
+path = "fuzz_targets/orchestrator_wake.rs"
+test = false
+doc = false
+bench = false

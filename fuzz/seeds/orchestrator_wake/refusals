@@ -1,0 +1,20 @@
+[orchestrator_wake]
+# A comment is not a schedule.
+first = daily 08:10 | Run the first pass.
+bad.module = daily 08:10 | invalid key
+no-equals-line
+verb = weekly 08:10 | invalid form
+short-time = daily 8:10 | invalid time shape
+bad-hour = daily 24:00 | invalid hour
+bad-minute = daily 08:60 | invalid minute
+bad-number = every +30m 08:00-18:00 | invalid interval shape
+zero = every 0m 08:00-18:00 | invalid zero interval
+too-long = every 1440m 08:00-18:00 | invalid interval length
+same-end = every 30m 08:10-08:10 | invalid empty window
+reverse = every 30m 18:00-08:00 | invalid reversed window
+no-pipe = daily 08:10 Run the pass.
+no-prompt = daily 08:10 |   # empty
+first = daily 08:10 | invalid duplicate
+last = every 30m 08:10-09:10 | Read α | record it. # remove the comment
+[other]
+foreign = daily 08:10 | This is outside the schedule.

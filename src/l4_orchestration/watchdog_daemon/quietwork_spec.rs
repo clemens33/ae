@@ -1312,3 +1312,6 @@ fn reseatfrozen_watchdog_does_not_publish_a_witness_without_a_live_start() {
     stalebusy_cycle_is(&seat, &mut carry, STALEBUSY_SPEC_BOUND, "unknown");
     assert!(frozen_reseat_option(&seat).is_empty());
 }
+
+#[path = "orchtimer_spec.rs"]
+mod orchtimer_spec;

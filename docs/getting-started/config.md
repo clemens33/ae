@@ -874,6 +874,34 @@ small = haiku, 1
   WARN, and the watchdog journals an unusable floor once per start.
 - The section is global config only, like the floor key.
 
+## `[orchestrator_wake]`
+
+Global config only. Each row gives the orchestrator seat a wake turn on a schedule of
+local wall-clock time, delivered by the orchestrator session's own watchdog, so no
+harness cron is needed:
+
+```ini
+[orchestrator_wake]
+rounds = every 30m 08:00-18:00 | Run the fleet pass.
+morning = daily 07:20 | Run the morning brief.
+```
+
+- `every <N>m HH:MM-HH:MM`: a slot every N minutes (1 to 1439) from the start, start
+  included, end excluded, inside one local day (the end is later than the start).
+- `daily HH:MM`: one slot a day.
+- The name has the config key shape (a letter or `_`, then letters, digits, `_`, `-`) and
+  at most 64 bytes. The prompt is everything after the first `|`, cut at `#` like every
+  config value, 1 to 1024 bytes, no NUL.
+- A refused row is named once in the watchdog log and as a `WARN orchestrator wake` row of
+  `ae doctor`; every other row applies. A later row with the name of an earlier valid row
+  is refused, and the earlier row stays.
+- Times are the machine's local time as the tmux server's clock reads it now. When ae
+  cannot read the zone, it delivers no scheduled wake and says why once (a journal record
+  and `ae doctor`); it never guesses UTC.
+
+[The orchestrator seat](../reference/commands.md#owner-configured-wake-turns) describes the
+delivery.
+
 ## Copy modes
 
 How agents access your code:

@@ -70,7 +70,9 @@ sections of the seeded prompt; its `CHARTER UPDATE` turn's first line says that 
 (`<state root>/orchestrator-rules.md`, never touched by an upgrade) reaches the seat through its launch
 context and its own `RULES UPDATE` turn, not through the charter. Charter version 7 adds the topic
 `progress:` and `running:` sentences and the reseat of another session's seat at a vendor usage limit;
-its `CHARTER UPDATE` turn reaches a running seat as version 6's does. The upgrade never stops or starts the seat. A prompt that already
+its `CHARTER UPDATE` turn reaches a running seat as version 6's does. Charter version 8 teaches the owner-configured
+wake turn (`⟦ae:wake <row>⟧` inside a watchdog peer turn) and retires the sentence that a timer never
+wakes the seat; its update turn reaches a running seat the same way. The upgrade never stops or starts the seat. A prompt that already
 teaches the bound owner words and the current charter stays exactly as it is, owner edits included,
 and the upgrade says nothing. A prompt that teaches the bound owner words with an older charter also
 stays as it is, and the relay keeps accepting it, but it gets one warning line with the repair

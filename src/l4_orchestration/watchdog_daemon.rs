@@ -103,6 +103,7 @@ mod cycle_publish;
 mod login;
 mod quietwake;
 mod reset_expiry;
+mod schedwake;
 mod self_reseat;
 
 /// The panes that are not agents: unstamped, tmux's own null, this daemon, the
@@ -1611,6 +1612,7 @@ fn run_paced(
 fn run_cycle(
     cycle: &Cycle<'_>,
     carry: &mut Carry,
+    global_config: Option<&Path>,
     meta: &Meta,
     deferred: &mut crate::watchdog_glue::Deferred,
     journal: &Journal<'_>,
@@ -1621,7 +1623,7 @@ fn run_cycle(
         cycle.server,
         cycle.session,
     ));
-    let ran = cycle.run(carry, err);
+    let ran = cycle.run_with_global(carry, global_config, err);
     // The pane's own per-cycle duties, in order: the branch pair, which is a
     // git read no cycle owns, then the recovery and the revive.
     let duties = if ran.is_ok() {
@@ -1827,7 +1829,15 @@ fn watch(
                         ),
                         launch_ids: seat_launches(bytes),
                     };
-                    run_cycle(&cycle, &mut carry, meta, deferred, journal, err)?;
+                    run_cycle(
+                        &cycle,
+                        &mut carry,
+                        global_config.as_deref(),
+                        meta,
+                        deferred,
+                        journal,
+                        err,
+                    )?;
                 }
                 true
             }
@@ -2197,6 +2207,9 @@ struct Carry {
     /// receipts ([`quietwake`]). In memory on purpose: a restarted daemon
     /// never pastes a wake another process booked.
     quiet_owed: Vec<quietwake::Owed>,
+    /// The scheduled wake turns this daemon deferred and the refused rows it
+    /// already named ([`schedwake`]). Memory only: the journal spends a slot.
+    sched: schedwake::Carry,
 }
 
 /// One verdict cycle's publication while the cycle is still deciding it: every
@@ -2264,6 +2277,7 @@ impl Carry {
             settle: 0,
             refresh_owed: false,
             quiet_owed: Vec::new(),
+            sched: schedwake::Carry::default(),
         }
     }
 
@@ -2732,13 +2746,38 @@ impl Cycle<'_> {
         let _ = writeln!(file, "{line}");
     }
 
-    /// One pass over the session's panes, on the real wall and monotonic clocks.
+    /// One pass over the session's panes, on the real wall and monotonic
+    /// clocks, with no global config for the scheduled wake turns.
+    #[cfg(test)]
     fn run(&self, carry: &mut Carry, err: &mut impl Write) -> crate::error::Result<()> {
+        self.run_with_global(carry, None, err)
+    }
+
+    /// One pass over the session's panes, on the real wall and monotonic
+    /// clocks. `global_config` is the daemon's global config file, the one
+    /// the scheduled wake turns read.
+    fn run_with_global(
+        &self,
+        carry: &mut Carry,
+        global_config: Option<&Path>,
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
         let clock = crate::watchdog::CycleClock {
             wall: Timestamp::now().epoch(),
             mono: Instant::now(),
         };
-        self.run_on(carry, clock, &|| Timestamp::now().epoch(), || {}, err)
+        let wake = schedwake::Inputs {
+            config: global_config,
+            zone: &|| transport::observe_clock_zone(self.server, self.session),
+        };
+        self.run_on(
+            carry,
+            clock,
+            &|| Timestamp::now().epoch(),
+            || {},
+            &wake,
+            err,
+        )
     }
 
     /// One pass over the session's panes. `clock` is the cycle's start for
@@ -2756,6 +2795,7 @@ impl Cycle<'_> {
         clock: crate::watchdog::CycleClock,
         wall: &dyn Fn() -> i64,
         after_snapshot: impl FnOnce(),
+        wake: &schedwake::Inputs<'_>,
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
         // FIRST, so this cycle's journal read already folds the record (I15).
@@ -2801,6 +2841,8 @@ impl Cycle<'_> {
         after_snapshot();
         let suspended = crate::watchdog::Suspensions::read(&events);
         let now = wall();
+        // The scheduled wake's schedule and zone, read once for the main seat.
+        let plan = self.schedule_plan(wake, &events, &mut carry.sched, err)?;
         let mut continuation = self.read_reseat_obligation();
         let continuation_owed = continuation.is_some();
         // An owed continuation gets the seat's turn. Otherwise, the charter's
@@ -3331,7 +3373,24 @@ impl Cycle<'_> {
                 hold: quietwake::hold_of(&seen, booked.verdict, carried),
             };
             let owed = (settling, &mut carry.quiet_owed);
-            self.quiet_step(&quiet, (&mut booked.effects, &mut *carried), owed, err)?;
+            let quiet_turn =
+                self.quiet_step(&quiet, (&mut booked.effects, &mut *carried), owed, err)?;
+            // The orchestrator's scheduled wake turn: at most one per cycle, on
+            // the main seat, held by the quiet wake's conditions and deferred
+            // when the quiet wake took this cycle.
+            if let Some(plan) = plan.as_ref()
+                && slot == crate::watchdog::MAIN_SLOT
+            {
+                let step = (now, quiet.hold, settling, quiet_turn);
+                if self.schedule_step(plan, (&events, agent), step, &mut carry.sched, err)? {
+                    // The wake turn owns this cycle's nudges, the sweep's too.
+                    quietwake::withhold_nudge(&mut booked.effects);
+                    booked
+                        .effects
+                        .retain(|effect| *effect != Effect::SweepNudge);
+                    quietwake::rearm(carried, now);
+                }
+            }
             self.apply_booked(&booked.effects, &acting, carried, &mut quota_refresh, err)?;
             let reach = reach::Sight {
                 seat: reach::Seat {
@@ -3549,6 +3608,16 @@ impl Cycle<'_> {
         }
         let owed = (settling, &mut carry.quiet_owed);
         self.quiet_missing(&live, (&events, key), now, owed, err)?;
+        if let Some(plan) = plan.as_ref()
+            && let Some(main) = self
+                .roster
+                .iter()
+                .find(|entry| entry.slot == crate::watchdog::MAIN_SLOT)
+            && !live.contains(&main.reference())
+        {
+            let step = (now, Some(quietwake::Hold::Missing), settling, false);
+            self.schedule_step(plan, (&events, &main.name), step, &mut carry.sched, err)?;
+        }
         // A held quiet wake is released on the first free cycle or never.
         if !settling {
             carry.quiet_owed.clear();
@@ -3775,7 +3844,38 @@ impl Cycle<'_> {
         after_snapshot: impl FnOnce(),
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
-        self.run_on(carry, clock, &move || clock.wall, after_snapshot, err)
+        let wake = schedwake::Inputs {
+            config: None,
+            zone: &|| None,
+        };
+        self.run_on(
+            carry,
+            clock,
+            &move || clock.wall,
+            after_snapshot,
+            &wake,
+            err,
+        )
+    }
+
+    /// One pass on a synthetic clock with the scheduled wake's inputs given:
+    /// the global config file and the local zone answer, the one seam the
+    /// scheduled-wake acceptance replaces (orchtimer spec).
+    #[cfg(test)]
+    fn run_with_wake_inputs(
+        &self,
+        carry: &mut Carry,
+        clock: crate::watchdog::CycleClock,
+        config: &Path,
+        zone: Option<&str>,
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
+        let answer = zone.map(ToOwned::to_owned);
+        let wake = schedwake::Inputs {
+            config: Some(config),
+            zone: &move || answer.clone(),
+        };
+        self.run_on(carry, clock, &move || clock.wall, || {}, &wake, err)
     }
 }
 

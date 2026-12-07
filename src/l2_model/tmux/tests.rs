@@ -587,6 +587,27 @@ fn the_zone_question_asks_the_sessions_server_for_its_clock_offset_and_nothing_e
 }
 
 #[test]
+fn the_clock_zone_question_asks_for_the_offset_now_and_nothing_else() {
+    use super::{CLOCK_ZONE_FORMAT, clock_zone_args};
+    use crate::inventory::ServerId;
+    use crate::meta::Selector;
+    let server = ServerId::Selected(Selector::Name("ae".to_owned()));
+    assert_eq!(
+        clock_zone_args(&server, "one"),
+        [
+            "-L",
+            "ae",
+            "display-message",
+            "-p",
+            "-t",
+            "=one:",
+            CLOCK_ZONE_FORMAT
+        ]
+    );
+    assert_eq!(CLOCK_ZONE_FORMAT, "%z");
+}
+
+#[test]
 fn a_zone_answer_is_the_first_line_of_a_completed_run_and_nothing_else() {
     use super::interpret_zone;
     let raw = Some("not a zone\x1b[31m".to_owned());

@@ -63,7 +63,7 @@ pub(super) enum Hold {
 
 impl Hold {
     /// The condition as the records name it.
-    const fn word(self) -> &'static str {
+    pub(super) const fn word(self) -> &'static str {
         match self {
             Self::Dead => "dead pane",
             Self::Missing => "pane missing",
@@ -127,7 +127,7 @@ pub(super) struct Sight<'a> {
 }
 
 /// Remove the routine idle nudge from a seat's booked effects.
-fn withhold_nudge(effects: &mut Vec<Effect>) {
+pub(super) fn withhold_nudge(effects: &mut Vec<Effect>) {
     effects.retain(|effect| !matches!(effect, Effect::Nudge));
 }
 
@@ -145,7 +145,7 @@ fn receipt_words(witness: &Witness, hold: Option<Hold>) -> (String, String) {
 /// restarts now. The legacy path for an unmeasured frame judges pane motion
 /// and the seat's own records, which a wake does not change, so it resumes
 /// on its own clocks (plan r3 disposition, quietwork batch 3).
-fn rearm(state: &mut PaneState, now: i64) {
+pub(super) fn rearm(state: &mut PaneState, now: i64) {
     if state.idle_since_epoch.is_some() {
         state.idle_since_epoch = Some(now);
     }
@@ -158,13 +158,16 @@ impl Cycle<'_> {
     /// application of `effects`: release a paste an earlier settle held,
     /// withhold the routine nudge while a bound stands, and book a due bound.
     /// `state` is the seat's next pane state, which a delivered wake re-arms.
+    /// Whether a wake took this cycle's turn of the seat: a release or a due
+    /// wake was decided, so no other wake turn may follow it this cycle.
     pub(super) fn quiet_step(
         &self,
         sight: &Sight<'_>,
         (effects, state): (&mut Vec<Effect>, &mut PaneState),
         (settling, owed): (bool, &mut Vec<Owed>),
         err: &mut impl Write,
-    ) -> crate::error::Result<()> {
+    ) -> crate::error::Result<bool> {
+        let mut took = false;
         if !settling
             && let Some(at) = owed
                 .iter()
@@ -172,6 +175,7 @@ impl Cycle<'_> {
         {
             let held = owed.swap_remove(at);
             if let Some(delivered) = self.release(&held, (sight.key, sight.hold, sight.now), err)? {
+                took = true;
                 // The released wake owns this cycle's routine nudge slot.
                 withhold_nudge(effects);
                 if delivered {
@@ -180,23 +184,23 @@ impl Cycle<'_> {
             }
         }
         let Some(bound) = quiet_bound(sight.events, sight.key, sight.slot, sight.agent) else {
-            return Ok(());
+            return Ok(took);
         };
         if bound.holds(sight.now) {
             withhold_nudge(effects);
-            return Ok(());
+            return Ok(took);
         }
         if !bound.due(sight.now) {
-            return Ok(());
+            return Ok(took);
         }
         // The expiry owns this cycle's routine nudge slot.
         withhold_nudge(effects);
         let witness = bound.witness();
         let Some(receipt) = self.book_due(sight, &witness, err)? else {
-            return Ok(());
+            return Ok(took);
         };
         if sight.hold.is_some() {
-            return Ok(());
+            return Ok(took);
         }
         let wake = Owed {
             slot: sight.slot.to_owned(),
@@ -206,10 +210,13 @@ impl Cycle<'_> {
         };
         if settling {
             owed.push(wake);
-        } else if self.wake(&wake, err)? {
-            rearm(state, sight.now);
+        } else {
+            took = true;
+            if self.wake(&wake, err)? {
+                rearm(state, sight.now);
+            }
         }
-        Ok(())
+        Ok(took)
     }
 
     /// Book the due receipt of every roster seat with no pane: the wake is
@@ -254,7 +261,7 @@ impl Cycle<'_> {
 
     /// One routed watchdog line addressed to the seat, stamped `now`. The
     /// route is read fresh at write time.
-    fn routed_line(
+    pub(super) fn routed_line(
         &self,
         now: i64,
         action: &str,

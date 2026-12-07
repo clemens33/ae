@@ -2664,6 +2664,18 @@ pub fn observe_zone(server: &ServerId, session: &str) -> Option<String> {
     tmux::interpret_zone(succeeded, &stdout)
 }
 
+/// The zone offset `session`'s server formats its clock in NOW, as it answered,
+/// or `None` when it did not answer: the scheduled wake's local zone. The text is
+/// unvalidated; `watchdog::schedwake::zone_offset` keeps only `[+-]HHMM`.
+#[must_use]
+pub fn observe_clock_zone(server: &ServerId, session: &str) -> Option<String> {
+    if !addressable(server) {
+        return None;
+    }
+    let (succeeded, stdout) = run(PROGRAM, &tmux::clock_zone_args(server, session));
+    tmux::interpret_zone(succeeded, &stdout)
+}
+
 /// The ttys of every pane on `server`, or `None` when it did not answer.
 #[must_use]
 pub fn observe_pane_ttys(server: &ServerId) -> Option<Vec<String>> {
@@ -4577,6 +4589,22 @@ mod tests {
             "relative socket refused"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The scheduled wake's zone question reaches a live private server and
+    /// gets its offset now as `[+-]HHMM`.
+    #[test]
+    fn a_live_server_answers_its_clock_zone_as_a_numeric_offset() {
+        let rig = super::quietwd_spec::Rig::new("clockzone");
+        let zone = super::observe_clock_zone(&rig.server, &rig.session)
+            .expect("a live private server answers");
+        let bytes = zone.as_bytes();
+        assert!(
+            bytes.len() == 5
+                && matches!(bytes[0], b'+' | b'-')
+                && bytes[1..].iter().all(u8::is_ascii_digit),
+            "{zone:?}"
+        );
     }
 
     #[test]

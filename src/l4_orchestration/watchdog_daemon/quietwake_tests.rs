@@ -171,6 +171,53 @@ impl Seat {
         self.cycle_as(carry, offset, "lead", after_snapshot);
     }
 
+    /// One cycle of the ORCHESTRATOR session (`meta_agent`), its schedule read
+    /// from `config` in the zone +0000; its stderr.
+    fn orchestrator_cycle(
+        &self,
+        carry: &mut Carry,
+        offset: i64,
+        config: &std::path::Path,
+    ) -> String {
+        let meta = format!(
+            "schema=2\nsession=current\nseat.main=lead\nagent_bin.main={}\n",
+            self.bin
+        );
+        let helper = SendHelper::for_session(&self.dir);
+        let cycle = Cycle {
+            knobs: self.knobs,
+            meta_dir: &self.dir,
+            helper: &helper,
+            server: &self.rig.server,
+            session: "current",
+            goal: None,
+            roster: Meta::parse(&meta).roster().to_vec(),
+            local_config: None,
+            lead_pair: false,
+            fleet_order: crate::theme::FleetOrder::EMPTY,
+            auto: crate::autoreseat::settings(None),
+            auto_trust: crate::config::AutoTrust::Off,
+            meta_agent: true,
+            launch_ids: Vec::new(),
+            started: None,
+            settled: None,
+        };
+        let clock = CycleClock {
+            wall: origin() + offset,
+            mono: self.mono + Duration::from_secs(u64::try_from(offset).expect("offset")),
+        };
+        carry.pending = PendingCycle::new(crate::transport::observe_session_identity(
+            &self.rig.server,
+            "current",
+        ));
+        let mut err = Vec::new();
+        cycle
+            .run_with_wake_inputs(carry, clock, config, Some("+0000"), &mut err)
+            .expect("real private orchestrator cycle");
+        flush_cycle(&self.rig.server, carry);
+        String::from_utf8_lossy(&err).into_owned()
+    }
+
     /// One cycle whose roster names `agent` at the slot `main`; its stderr.
     fn cycle_as(
         &self,
@@ -611,4 +658,42 @@ fn each_hold_fact_alone_holds_the_wake() {
     ] {
         assert_eq!(hold_of(seen, verdict, next), Some(want), "{want:?}");
     }
+}
+
+/// A quiet wake and a due scheduled slot meet in one orchestrator cycle: the
+/// quiet wake takes the cycle, and the scheduled slot waits unclaimed for the
+/// next cycle instead of being spent on a pane the first paste made busy. In
+/// the cycle a scheduled turn lands, nothing is pasted after it.
+#[test]
+fn a_quiet_wake_takes_the_cycle_and_the_scheduled_slot_waits_for_the_next() {
+    use crate::watchdog::schedwake::{
+        DUE_ACTION as SLOT_CLAIM, SKIP_ACTION as SLOT_SKIP, WAKE_ACTION as SLOT_WAKE,
+    };
+    let seat = Seat::new("qwr-sched", "claude", IDLE);
+    seat.bound();
+    let config = seat.rig.path("global-config");
+    fs::write(
+        &config,
+        "[orchestrator_wake]\nrounds = daily 13:30 | Run the fleet pass.\n",
+    )
+    .expect("private global config");
+    let mut carry = Carry::new();
+    seat.orchestrator_cycle(&mut carry, BOUND, &config);
+    assert_eq!(
+        seat.calls(WAKE_ACTION),
+        1,
+        "the quiet wake is due and clear"
+    );
+    assert_eq!(seat.calls(SLOT_WAKE), 0, "the quiet wake took the cycle");
+    assert!(seat.records(SLOT_CLAIM).is_empty(), "the slot is not spent");
+    seat.orchestrator_cycle(&mut carry, BOUND + 1, &config);
+    assert_eq!(seat.calls(SLOT_WAKE), 1, "the next cycle delivers the slot");
+    assert_eq!(seat.records(SLOT_CLAIM).len(), 1);
+    assert!(seat.records(SLOT_SKIP).is_empty());
+    let calls = fs::read_to_string(seat.dir.join("calls")).unwrap_or_default();
+    assert_eq!(
+        calls.lines().last().and_then(|line| line.split('|').next()),
+        Some(SLOT_WAKE),
+        "nothing is pasted after the scheduled turn in its cycle: {calls}"
+    );
 }

@@ -32,9 +32,9 @@
 use super::{SEAT_CONFIG_CAP, publish_reseed};
 use crate::config::{
     SEAT_CHARTER_3_MARKER, SEAT_CHARTER_4_MARKER, SEAT_CHARTER_5_MARKER, SEAT_CHARTER_6_MARKER,
-    SEAT_CHARTER_7_MARKER, SEAT_CHARTER_MARKER, SEAT_CHARTER_VERSION, SEAT_TEMPLATE,
-    seat_backup_path, seat_config_directory_repair, seat_config_repair, seat_prompt_charter,
-    seat_prompt_is_current, seat_prompt_replaced, seat_prompt_stanza,
+    SEAT_CHARTER_7_MARKER, SEAT_CHARTER_8_MARKER, SEAT_CHARTER_MARKER, SEAT_CHARTER_VERSION,
+    SEAT_TEMPLATE, seat_backup_path, seat_config_directory_repair, seat_config_repair,
+    seat_prompt_charter, seat_prompt_is_current, seat_prompt_replaced, seat_prompt_stanza,
 };
 use crate::install::sha256_hex;
 use crate::store::{SourcePresence, SourceRead};
@@ -213,6 +213,11 @@ const LEDGER: &[Released] = &[
         file: "a04426e0586c57b0218d581db3e19e1782d79c9adaa4128eefd9fcfec668a2e7",
         stanza: Some("91806984081ba194e458902203e5eaf7d994470eab47b95711e4577b33d995a6"),
     },
+    Released {
+        tag: "v2026.12.43",
+        file: "53e0ad47c7a167ae4657005a04bd05996262b90c97f19ea52ca26df47c38684b",
+        stanza: Some("0bbba525af5ba3f4ef40be8da91e2001e4a7b67e6575eedd1a855aafbd8b06d5"),
+    },
 ];
 
 /// What a publish does with one seat config.
@@ -328,7 +333,8 @@ pub(super) fn reconcile(root: &Path, version: &str) -> Option<String> {
                 3 => SEAT_CHARTER_4_MARKER,
                 4 => SEAT_CHARTER_5_MARKER,
                 5 => SEAT_CHARTER_6_MARKER,
-                _ => SEAT_CHARTER_7_MARKER,
+                6 => SEAT_CHARTER_7_MARKER,
+                _ => SEAT_CHARTER_8_MARKER,
             };
             return unchanged(&format!(
                 "its seat prompt keeps the bound owner words but lacks the charter sentence \
@@ -652,6 +658,14 @@ mod tests {
             .expect("fixture directory")
             .map(|entry| entry.expect("entry").path())
             .filter(|path| path.extension().is_some_and(|ext| ext == "config"))
+            // A released template is named by its tag (or is the s1a fixture);
+            // another config fixture beside them, such as the scheduled wake's
+            // grammar fixture `wake.config`, is no template.
+            .filter(|path| {
+                path.file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .is_some_and(|stem| stem.starts_with('v') || stem == "s1a-previous")
+            })
             .map(|path| {
                 let stem = path.file_stem().expect("stem").to_string_lossy();
                 let tag = match stem.as_ref() {
@@ -693,6 +707,7 @@ mod tests {
             crate::config::SEAT_CHARTER_5_MARKER,
             crate::config::SEAT_CHARTER_6_MARKER,
             crate::config::SEAT_CHARTER_7_MARKER,
+            crate::config::SEAT_CHARTER_8_MARKER,
         ];
         let mut text = SEAT_TEMPLATE.to_owned();
         for marker in markers.into_iter().skip(version as usize - 1) {
@@ -1239,6 +1254,11 @@ mod tests {
                 "repair-v6",
                 6,
                 "Keep `progress:` and `running:` current in the record of every `moving` topic",
+            ),
+            (
+                "repair-v7",
+                7,
+                "Run the pass the prompt names, then declare state.",
             ),
         ] {
             let fixture = older_charter(version);

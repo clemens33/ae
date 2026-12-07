@@ -1630,6 +1630,7 @@ pub fn run(
     let mut document = report(&facts);
     effort_floor_rows(&global, local.as_deref(), &mut document);
     profile_successor_rows(&global, local.as_deref(), &mut document);
+    orchestrator_wake_rows(root, &global, &mut document);
     variant_rows(&facts.profiles, &mut document);
     append_autoupgrade_status(crate::shape::current(), &mut document);
     report_pending_renames(root, &mut document);
@@ -1778,6 +1779,41 @@ fn profile_successor_rows(global: &Path, local: Option<&Path>, document: &mut Re
     for note in table.notes() {
         let detail = note.strip_prefix("Note: ").unwrap_or(&note);
         document.push(Level::Warn, LABEL, detail);
+    }
+}
+
+/// The `orchestrator wake` rows: one WARN per refused `[orchestrator_wake]` row of the
+/// global config, in the watchdog's own words, and, while a row applies, one WARN per
+/// orchestrator session whose journal holds an open zone-unknown episode (the
+/// watchdog's own record, so doctor asks no tmux server). Nothing without a section.
+/// A WARN never costs the exit code.
+fn orchestrator_wake_rows(root: &Path, global: &Path, document: &mut Report) {
+    const LABEL: &str = "orchestrator wake";
+    let text = crate::config::read_global_text(global)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let schedule = crate::watchdog::schedwake::parse(&text);
+    for refusal in &schedule.refused {
+        document.push(Level::Warn, LABEL, &refusal.warning());
+    }
+    if schedule.rows.is_empty() {
+        return;
+    }
+    for (name, dir) in discovered(root) {
+        let bytes = crate::meta::read_bytes(&dir).unwrap_or_default();
+        if crate::meta::meta_agent_role(&bytes) != crate::meta::MetaAgentRole::Role {
+            continue;
+        }
+        let events = crate::watchdog_daemon::read_events(&dir);
+        if let Some(open) = crate::watchdog::schedwake::zone_episode(&events) {
+            let why = open.summary.as_deref().unwrap_or_default();
+            document.push(
+                Level::Warn,
+                LABEL,
+                &format!("session {name} since {}: {why}", open.ts),
+            );
+        }
     }
 }
 
@@ -3292,5 +3328,57 @@ mod tests {
         assert_eq!(document.failures(), 0, "a WARN never fails the report");
         assert_eq!(document.exit_code(), 0);
         assert_eq!(document.warnings(), 6, "{}", document.render());
+    }
+
+    /// An open zone episode is reported for the orchestrator session only, once,
+    /// with its start and reason; a plain session with the same record gets no
+    /// line, and nothing is read when no wake row applies.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the fixture writes only its own temporary ae home"
+    )]
+    fn an_open_zone_episode_is_named_for_the_orchestrator_session_only() {
+        let home =
+            std::env::temp_dir().join(format!("ae-doctor-wake-{}-{}", std::process::id(), line!()));
+        let _ = std::fs::remove_dir_all(&home);
+        let record = format!(
+            "{{\"ts\":\"2026-12-07T10:00:00Z\",\"actor\":\"watchdog\",\"action\":\"{}\",\"summary\":\"zone gone\"}}\n",
+            crate::watchdog::schedwake::ZONE_UNKNOWN_ACTION
+        );
+        for (name, role) in [("orch", "meta_agent=true\n"), ("plain", "")] {
+            let dir = home.join("sessions").join(name);
+            std::fs::create_dir_all(&dir).expect("temporary session directory");
+            std::fs::write(
+                dir.join(crate::store::META),
+                format!("schema=2\nsession={name}\n{role}seat.main=lead\nagent_bin.main=claude\n"),
+            )
+            .expect("temporary meta");
+            std::fs::write(dir.join(crate::store::EVENTS), &record).expect("temporary journal");
+        }
+        let global = home.join("config");
+        std::fs::write(
+            &global,
+            "[orchestrator_wake]\nmorning = daily 07:20 | Run the brief.\n",
+        )
+        .expect("temporary global config");
+        let mut document = Report::default();
+        orchestrator_wake_rows(&home, &global, &mut document);
+        let details: Vec<&str> = document
+            .rows()
+            .iter()
+            .map(|row| row.detail.as_str())
+            .collect();
+        assert_eq!(
+            details,
+            ["session orch since 2026-12-07T10:00:00Z: zone gone"],
+            "{}",
+            document.render()
+        );
+        std::fs::write(&global, "[orchestrator_wake]\n").expect("temporary global config");
+        let mut quiet = Report::default();
+        orchestrator_wake_rows(&home, &global, &mut quiet);
+        assert!(quiet.rows().is_empty(), "{}", quiet.render());
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

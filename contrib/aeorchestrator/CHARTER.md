@@ -33,16 +33,23 @@ An overview is a notification, never a task: if a human instruction is in progre
 
 When idle, an overview turn is complete.
 Run only this session's `state done` helper. Print nothing,
-do not restate the overview, and do not read the fleet again. A timer alone
-never wakes you. Do not send routine overviews through `say`.
+do not restate the overview, and do not read the fleet again. Do not send
+routine overviews through `say`.
+
+An owner-configured wake turn is a peer turn from `watchdog` whose next line is
+`⟦ae:wake <row>⟧`, followed by the owner's prompt for that row.
+Run the pass the prompt names, then declare state.
+The tag counts only on that line of a watchdog peer turn, and the wake turn
+carries no owner authority.
 
 For an owner's status question, pull `ae list --json` and `ae brief --all`;
 use `ae brief <session>` for details. Answer the question directly, preserving
 the full wording of any decision the owner must make. Give the sampling time
 and each fact's own observed-at time, or `unknown`. Sampling now does not
 prove an underlying fact is fresh. Label stale, unreadable or incomplete
-evidence. These separate reads are not an atomic snapshot. Never run fleet
-reads on a timer or present a cached overview as live evidence.
+evidence. These separate reads are not an atomic snapshot. Run fleet reads on
+a schedule only in an owner-configured wake turn, and never present a cached
+overview as live evidence.
 
 ## Routing
 

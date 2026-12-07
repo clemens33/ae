@@ -258,6 +258,7 @@ pub(crate) mod blocked;
 pub mod login;
 pub mod quietbound;
 pub mod reach;
+pub mod schedwake;
 pub(crate) mod startup;
 
 pub use reach::{
@@ -2425,6 +2426,7 @@ pub(crate) const PRE_PASTE_MARKER: &str = crate::send::REFUSED_PRE_PASTE;
 /// an idle or sweep nudge, a desk-stale tick, an automatic reseat continuation, a challenge, a
 /// quota advisory or checkpoint ask, or the one quiet-period wake (not its
 /// `quiet-expired` receipt or a `quiet-wake-held` record, which paint nothing),
+/// or an owner-configured wake turn (not its slot claim or skip record),
 /// unconfirmed ones included because they may have landed. A challenge
 /// refused before its paste painted nothing, so it is not one.
 #[must_use]
@@ -2444,6 +2446,7 @@ pub fn last_watchdog_delivery(
         QUOTA_DELIVERY_ACTIONS[0],
         QUOTA_DELIVERY_ACTIONS[1],
         quietbound::WAKE_ACTION,
+        schedwake::WAKE_ACTION,
     ];
     let refused = |event: &Event| {
         event
@@ -6864,6 +6867,40 @@ credits or try again at Sep 26th, 2026 10:11 AM.";
             after_declaration("watchdog", WAKE_ACTION, &refused),
             after_declaration("watchdog", DUE_ACTION, r#","summary":"working until x""#),
             after_declaration("watchdog", HELD_ACTION, r#","summary":"working until x""#),
+            after_declaration("lead", WAKE_ACTION, ""),
+        ] {
+            assert_eq!(last(&record), None, "{record}");
+        }
+    }
+
+    /// An owner-configured wake turn paints, delivered or unconfirmed; refused
+    /// before its paste it does not. Its slot claim and its skip record
+    /// deliver nothing and never paint.
+    #[test]
+    fn the_scheduled_wake_paints_and_its_claim_and_skip_do_not() {
+        use super::schedwake::{DUE_ACTION, SKIP_ACTION, WAKE_ACTION};
+        let me = "opus5:builder";
+        let last = |record: &str| {
+            let events = log(&[DECL_USER, record]);
+            super::last_watchdog_delivery(&events, "aerewrite", "main", me)
+                .map(|found| found.to_string())
+        };
+        let painted = Some("2026-08-29T04:05:00Z".to_owned());
+        for summary in [
+            r#","summary":"rounds slot 2026-08-29T06:00 wake turn""#,
+            r#","summary":"[unconfirmed] rounds slot 2026-08-29T06:00 wake turn""#,
+        ] {
+            let record = after_declaration("watchdog", WAKE_ACTION, summary);
+            assert_eq!(last(&record), painted, "{summary}");
+        }
+        let refused = format!(
+            r#","summary":"[unconfirmed] rounds slot x wake turn{}busy""#,
+            crate::send::REFUSED_PRE_PASTE
+        );
+        for record in [
+            after_declaration("watchdog", WAKE_ACTION, &refused),
+            after_declaration("watchdog", DUE_ACTION, r#","summary":"rounds slot x""#),
+            after_declaration("watchdog", SKIP_ACTION, r#","summary":"rounds slot x""#),
             after_declaration("lead", WAKE_ACTION, ""),
         ] {
             assert_eq!(last(&record), None, "{record}");

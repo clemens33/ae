@@ -1643,6 +1643,23 @@ pub fn zone_args(server: &ServerId, session: &str) -> Vec<String> {
     args
 }
 
+/// The numeric zone the server formats its clock in NOW (`+0530`): `display-message`
+/// expands a bare strftime conversion at the current time, so the answer follows a
+/// daylight-saving change the server lived through, unlike [`ZONE_FORMAT`], which
+/// formats the server's start.
+pub const CLOCK_ZONE_FORMAT: &str = "%z";
+
+/// The arguments asking the server of `session` for its [`CLOCK_ZONE_FORMAT`]: the
+/// scheduled wake reads the machine's local offset through the tmux server.
+#[must_use]
+pub fn clock_zone_args(server: &ServerId, session: &str) -> Vec<String> {
+    let mut args = server_args(server);
+    args.extend(["display-message", "-p", "-t"].map(ToOwned::to_owned));
+    args.push(format!("{}:", session_target(session)));
+    args.push(CLOCK_ZONE_FORMAT.to_owned());
+    args
+}
+
 /// The zone answer of a completed [`zone_args`] run, or `None` when it did not
 /// run or said nothing. The text is unvalidated: a tmux without the `t/f/`
 /// modifier prints something else, and the caller keeps only `[+-]HHMM`.
