@@ -203,7 +203,10 @@ pub fn run(
         Err(why) => Err(std::io::Error::new(why.kind(), why.to_string())),
     });
     if let Some(Err(why)) = &channel {
-        writeln!(err, "ae web: the app cannot ask for a link: {why}")?;
+        writeln!(
+            err,
+            "ae web: the app cannot ask it to open a browser: {why}"
+        )?;
     }
     // The first look at the command link, taken before the startup line so the
     // line witnesses it: the version the link names now is never followed.

@@ -64,6 +64,8 @@ pub struct Auth {
     session_key: hmac::Key,
     codes: Vec<Kept>,
     sessions: Vec<Kept>,
+    /// The tag of the last code minted for a browser the listener opens.
+    opened: Option<Vec<u8>>,
 }
 
 impl Auth {
@@ -75,7 +77,21 @@ impl Auth {
             session_key: hmac::Key::new(hmac::HMAC_SHA256, SESSION_DOMAIN),
             codes: Vec::new(),
             sessions: Vec::new(),
+            opened: None,
         }
+    }
+
+    /// A one-time code made of `random` for a browser the listener opens, good
+    /// until [`CODE_LIFE`] after `now`. It replaces the one minted for that
+    /// before, so such codes hold one place in the kept set however often a
+    /// browser is asked for, and never push the owner's codes out.
+    pub fn mint_app_code(&mut self, random: [u8; 16], now: Instant) -> String {
+        if let Some(before) = self.opened.take() {
+            self.codes.retain(|kept| kept.tag != before);
+        }
+        let code = self.push_code(random, now, false);
+        self.opened = self.codes.last().map(|kept| kept.tag.clone());
+        code
     }
 
     /// A one-time code made of `random`, good until [`CODE_LIFE`] after `now`:

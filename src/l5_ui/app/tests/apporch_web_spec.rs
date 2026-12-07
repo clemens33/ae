@@ -7,11 +7,12 @@
     reason = "this spec inspects its own short-lived private sockets and files"
 )]
 
+use std::ffi::OsString;
 use std::io::{self, Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _, PermissionsExt as _, symlink};
-use std::os::unix::net::UnixListener;
-use std::path::Path;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,7 @@ use crate::web::{
 };
 
 const WAIT: Duration = Duration::from_secs(5);
+type Opener = fn(&Path, &[OsString], &[u8]) -> io::Result<()>;
 
 struct NoChat;
 impl Source for NoChat {
@@ -55,58 +57,57 @@ fn redeem(addr: SocketAddr, code: &str) -> String {
     )
 }
 
-fn code_from(payload: &str, addr: SocketAddr) -> String {
-    let prefix = format!("http://{addr}/#c=");
+fn code_from(payload: &str, prefix: &str, suffix: &str) -> String {
     let code = payload
-        .split_once(&prefix)
-        .and_then(|(_, tail)| tail.get(..32))
-        .expect("opener payload contains a loopback fragment for the running listener");
+        .strip_prefix(prefix)
+        .and_then(|tail| tail.strip_suffix(suffix))
+        .expect("exact credential framing");
     assert!(
-        code.bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')),
+        code.len() == 32
+            && code
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')),
         "the fragment has 32 lowercase hex digits"
     );
     code.to_owned()
 }
 
-/// Record the code seen by the browser boundary without putting any of its
-/// bytes in the fixture's failure messages.
-fn open(root: &Path, addr: SocketAddr) -> String {
-    let mut code = None;
-    local_link::open_with(root, |program, args, stdin| {
+fn record_opener(
+    root: PathBuf,
+    addr: SocketAddr,
+    codes: Arc<Mutex<Vec<String>>>,
+) -> impl Fn(&Path, &[OsString], &[u8]) -> io::Result<()> {
+    move |program, args, stdin| {
         assert!(
-            args.iter()
-                .all(|arg| !arg.to_string_lossy().contains("#c=")),
-            "no fragment in process arguments"
+            program == Path::new("/usr/bin/osascript") && args.len() == 1 && args[0] == "-",
+            "osascript consumes stdin and its only argument is a dash"
         );
-        let payload = if cfg!(target_os = "macos") {
-            assert_eq!(program, Path::new("/usr/bin/osascript"));
-            assert_eq!(args.len(), 1);
-            assert_eq!(args[0], "-");
-            String::from_utf8(stdin.to_vec()).expect("stdin has the AppleScript line")
-        } else {
-            assert_eq!(program, Path::new("/usr/bin/xdg-open"));
-            assert_eq!(args.len(), 1);
-            assert!(stdin.is_empty());
-            let path = Path::new(&args[0]);
-            assert_eq!(path.parent(), Some(root.join("web").as_path()));
-            let metadata = std::fs::symlink_metadata(path).expect("browser redirect file");
-            assert!(metadata.is_file());
-            assert_eq!(metadata.mode() & 0o777, 0o600);
-            std::fs::read_to_string(path).expect("owner-private redirect")
-        };
-        let captured = code_from(&payload, addr);
-        if cfg!(target_os = "macos") {
-            assert!(
-                payload == format!("open location \"http://{addr}/#c={captured}\"\n"),
-                "the opener receives exactly one open location command"
-            );
-        }
-        code = Some(captured);
+        let payload = std::str::from_utf8(stdin).expect("stdin has the AppleScript line");
+        let code = code_from(
+            payload,
+            &format!("open location \"http://{addr}/#c="),
+            "\"\n",
+        );
+        no_published_code(&root, &code);
+        codes.lock().expect("browser boundary").push(code);
         Ok(())
-    })
-    .expect("running ae web opened the browser");
-    code.expect("the opener was called exactly once")
+    }
+}
+
+fn code_at(codes: &Mutex<Vec<String>>, index: usize) -> String {
+    codes.lock().expect("browser boundary")[index].clone()
+}
+
+fn assert_socket_reply(socket: &Path, expected: &[u8]) {
+    let client = UnixStream::connect(socket).expect("the live socket");
+    // macOS may reject a timeout once the peer has closed the stream.
+    drop(client.set_read_timeout(Some(WAIT)));
+    let mut bytes = Vec::new();
+    client
+        .take(64)
+        .read_to_end(&mut bytes)
+        .expect("complete socket reply");
+    assert!(bytes == expected, "the socket returns only its status line");
 }
 
 struct Web {
@@ -146,31 +147,22 @@ fn private_web(root: &Path) -> PrivateDir {
 }
 
 /// Look for a credential in every regular file in this small scratch root.
-/// The Linux redirect may contain it only below the private directory,
-/// never in a journal or anywhere another user could read.
-fn no_published_code(root: &Path, at: &Path, code: &str) {
+fn no_published_code(at: &Path, code: &str) {
     for entry in std::fs::read_dir(at).expect("scratch directory census") {
         let entry = entry.expect("directory entry");
         let path = entry.path();
         let kind = entry.file_type().expect("scratch node type");
         if kind.is_dir() {
-            no_published_code(root, &path, code);
+            no_published_code(&path, code);
         }
         if kind.is_file() {
             let bytes = std::fs::read(&path).expect("scratch file bytes");
-            if bytes
-                .windows(code.len())
-                .any(|part| part == code.as_bytes())
-            {
-                assert!(
-                    cfg!(target_os = "linux")
-                        && path.parent() == Some(root.join("web").as_path())
-                        && path.extension().is_some_and(|ext| ext == "html")
-                        && entry.metadata().expect("redirect metadata").mode() & 0o777 == 0o600,
-                    "code in an unexpected file: {}",
-                    path.display()
-                );
-            }
+            assert!(
+                !bytes
+                    .windows(code.len())
+                    .any(|part| part == code.as_bytes()),
+                "code in a state-root file"
+            );
         }
     }
 }
@@ -186,7 +178,13 @@ fn the_private_listener_hands_the_browser_a_fresh_single_use_sign_in() {
     } = server();
     let addr = running.addr();
     assert_eq!(addr.ip(), Ipv4Addr::LOCALHOST);
-    let serving = local_link::serve(&dir, Arc::clone(&running)).expect("private channel");
+    let codes = Arc::new(Mutex::new(Vec::new()));
+    let serving = local_link::serve_with(
+        &dir,
+        Arc::clone(&running),
+        Some(record_opener(root.0.clone(), addr, Arc::clone(&codes))),
+    )
+    .expect("private channel");
     let socket = root.0.join("web/link.sock");
     let stat = std::fs::symlink_metadata(&socket).expect("private socket");
     assert!(stat.file_type().is_socket());
@@ -195,15 +193,15 @@ fn the_private_listener_hands_the_browser_a_fresh_single_use_sign_in() {
     assert_eq!(parent.mode() & 0o777, 0o700);
     assert_eq!(parent.uid(), stat.uid());
 
-    let first = open(&root.0, addr);
-    let second = open(&root.0, addr);
-    assert!(first != second, "each activation mints a fresh code");
+    assert_socket_reply(&socket, b"opened\n");
+    let first = code_at(&codes, 0);
     assert!(
-        !running.link().contains(&first) && !running.link().contains(&second),
-        "app activations never reuse the printed startup link"
+        !running.link().contains(&first),
+        "the opener gets its own code"
     );
-    no_published_code(&root.0, &root.0, &first);
-    no_published_code(&root.0, &root.0, &second);
+    let startup = code_from(&running.link(), &format!("http://{addr}/#c="), "");
+    no_published_code(&root.0, &startup);
+    no_published_code(&root.0, &first);
 
     clock.advance(Duration::from_secs(599));
     let reply = redeem(addr, &first);
@@ -232,7 +230,14 @@ fn the_private_listener_hands_the_browser_a_fresh_single_use_sign_in() {
         !redeem(addr, &first).starts_with("HTTP/1.1 200 "),
         "the used code is spent"
     );
-    clock.advance(Duration::from_secs(2));
+    assert_eq!(local_link::ask(&root.0), Ok(()));
+    let second = code_at(&codes, 1);
+    assert!(
+        first != second && startup != second,
+        "fresh code for the new open"
+    );
+    no_published_code(&root.0, &second);
+    clock.advance(Duration::from_secs(601));
     assert!(
         !redeem(addr, &second).starts_with("HTTP/1.1 200 "),
         "the unused 601 s code has expired"
@@ -247,10 +252,101 @@ fn the_private_listener_hands_the_browser_a_fresh_single_use_sign_in() {
     );
     drop(serving);
     assert!(!socket.exists(), "stopping the channel removes its socket");
-    assert_eq!(
-        local_link::open_with(&root.0, |_, _, _| panic!("stopped channel must not open")),
-        Err(Failure::NotRunning)
+    assert_eq!(local_link::ask(&root.0), Err(Failure::NotRunning));
+}
+
+fn printed_code(printed: &Mutex<Vec<String>>, addr: SocketAddr) -> String {
+    let lines = printed.lock().expect("fixture terminal");
+    let [line] = lines.as_slice() else {
+        panic!("the terminal gets exactly one fresh link");
+    };
+    code_from(line, &format!("ae web: new link http://{addr}/#c="), "")
+}
+
+#[test]
+fn app_open_requests_have_a_ten_second_gap_and_keep_one_app_code() {
+    let root = Root::new("ao-limited");
+    let dir = private_web(&root.0);
+    let Web {
+        running,
+        clock,
+        printed,
+    } = server();
+    let addr = running.addr();
+    let codes = Arc::new(Mutex::new(Vec::new()));
+    let _serving = local_link::serve_with(
+        &dir,
+        Arc::clone(&running),
+        Some(record_opener(root.0.clone(), addr, Arc::clone(&codes))),
+    )
+    .expect("private channel");
+    let socket = root.0.join("web/link.sock");
+    assert_socket_reply(&socket, b"opened\n");
+    let first = code_at(&codes, 0);
+    clock.advance(Duration::from_secs(9));
+    assert_socket_reply(&socket, b"refused\n");
+    assert_eq!(codes.lock().expect("browser boundary").len(), 1);
+    let terminal = printed_code(&printed, addr);
+    no_published_code(&root.0, &terminal);
+
+    clock.advance(Duration::from_secs(1));
+    assert_socket_reply(&socket, b"opened\n");
+    let second = code_at(&codes, 1);
+    assert!(first != second, "a later open gets a different code");
+    assert!(redeem(addr, &second).starts_with("HTTP/1.1 200 "));
+    assert!(redeem(addr, &terminal).starts_with("HTTP/1.1 200 "));
+    let startup = code_from(&running.link(), &format!("http://{addr}/#c="), "");
+    assert!(redeem(addr, &startup).starts_with("HTTP/1.1 200 "));
+    assert!(
+        !redeem(addr, &first).starts_with("HTTP/1.1 200 "),
+        "the latest app code replaces the earlier app code only"
     );
+}
+
+#[test]
+fn without_an_opener_the_terminal_gets_the_link_and_the_socket_only_refuses() {
+    let root = Root::new("ao-manual");
+    let dir = private_web(&root.0);
+    let Web {
+        running, printed, ..
+    } = server();
+    let addr = running.addr();
+    let _serving = local_link::serve_with(&dir, running, None::<Opener>).expect("private channel");
+    assert_socket_reply(&root.0.join("web/link.sock"), b"refused\n");
+    assert_eq!(
+        local_link::open(&root.0),
+        "open the newest link from the ae web terminal"
+    );
+    let terminal = printed_code(&printed, addr);
+    no_published_code(&root.0, &terminal);
+    assert!(redeem(addr, &terminal).starts_with("HTTP/1.1 200 "));
+}
+
+#[test]
+fn a_failed_opener_refuses_requests_a_terminal_link_and_counts_for_the_gap() {
+    let root = Root::new("ao-failed");
+    let dir = private_web(&root.0);
+    let Web {
+        running,
+        clock,
+        printed,
+    } = server();
+    let addr = running.addr();
+    let codes = Arc::new(Mutex::new(Vec::new()));
+    let record = record_opener(root.0.clone(), addr, Arc::clone(&codes));
+    let fail = move |program: &Path, args: &[OsString], stdin: &[u8]| {
+        record(program, args, stdin)?;
+        Err(io::Error::other("the fixture opener failed"))
+    };
+    let _serving = local_link::serve_with(&dir, running, Some(fail)).expect("private channel");
+    let socket = root.0.join("web/link.sock");
+    assert_socket_reply(&socket, b"refused\n");
+    let terminal = printed_code(&printed, addr);
+    no_published_code(&root.0, &terminal);
+    clock.advance(Duration::from_secs(9));
+    assert_socket_reply(&socket, b"refused\n");
+    assert_eq!(codes.lock().expect("browser boundary").len(), 1);
+    assert!(redeem(addr, &terminal).starts_with("HTTP/1.1 200 "));
 }
 
 #[test]
@@ -258,24 +354,21 @@ fn another_state_roots_live_channel_does_not_count_as_this_roots_listener() {
     let other = Root::new("ao-other");
     let dir = private_web(&other.0);
     let Web { running, .. } = server();
-    let _serving = local_link::serve(&dir, running).expect("other root channel");
+    let codes = Arc::new(Mutex::new(Vec::new()));
+    let opener = record_opener(other.0.clone(), running.addr(), Arc::clone(&codes));
+    let _serving = local_link::serve_with(&dir, running, Some(opener)).expect("other root channel");
     let here = Root::new("ao-here");
-    assert_eq!(
-        local_link::open_with(&here.0, |_, _, _| panic!("no opener for another root")),
-        Err(Failure::NotRunning)
-    );
+    assert_eq!(local_link::ask(&here.0), Err(Failure::NotRunning));
     symlink(other.0.join("web"), here.0.join("web")).expect("linked web directory");
     assert!(
-        local_link::open_with(&here.0, |_, _, _| panic!(
-            "no opener through a linked directory"
-        ))
-        .is_err(),
+        local_link::ask(&here.0).is_err(),
         "a linked directory is not this state's held private directory"
     );
+    assert!(codes.lock().expect("browser boundary").is_empty());
 }
 
 #[test]
-fn malformed_private_replies_cannot_reach_the_opener_or_the_hint() {
+fn malformed_private_replies_only_give_the_fixed_refusal() {
     let root = Root::new("ao-malformed");
     let _dir = private_web(&root.0);
     let at = root.0.join("web/link.sock");
@@ -283,11 +376,10 @@ fn malformed_private_replies_cannot_reach_the_opener_or_the_hint() {
     std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600))
         .expect("private reply socket");
     socket.set_nonblocking(true).expect("bounded accepts");
-    let wire = "http://127.0.0.1:8123/#c=00000000000000000000000000000000";
     let replies = [
-        wire.replace("127.0.0.1", "192.0.2.1") + "\n",
-        format!("{wire}\"\n"),
-        format!("{wire}\nunexpected\n"),
+        b"http://127.0.0.1:8123/#c=00000000000000000000000000000000\n".as_slice(),
+        b"opened\nunexpected\n",
+        b"opened",
     ];
     std::thread::scope(|scope| {
         let server = scope.spawn(|| {
@@ -297,7 +389,7 @@ fn malformed_private_replies_cannot_reach_the_opener_or_the_hint() {
                     match socket.accept() {
                         Ok((mut client, _)) => {
                             client.set_write_timeout(Some(WAIT)).expect("write limit");
-                            client.write_all(reply.as_bytes()).expect("fixture reply");
+                            client.write_all(reply).expect("fixture reply");
                             break;
                         }
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -310,12 +402,12 @@ fn malformed_private_replies_cannot_reach_the_opener_or_the_hint() {
             }
         });
         for _ in 0..3 {
-            let failure = local_link::open_with(&root.0, |_, _, _| {
-                panic!("an invalid private reply cannot call the opener")
-            })
-            .expect_err("the invalid reply is refused");
-            assert_eq!(failure, Failure::NoLink);
-            assert_eq!(failure.to_string(), "ae web gave no link");
+            let failure = local_link::ask(&root.0).expect_err("the invalid reply is refused");
+            assert_eq!(failure, Failure::Refused);
+            assert_eq!(
+                failure.to_string(),
+                "open the newest link from the ae web terminal"
+            );
         }
         server.join().expect("all invalid replies were exercised");
     });

@@ -202,12 +202,19 @@ impl Running {
         self.link.clone()
     }
 
-    /// A link with a code of its own, good for one exchange within the same
-    /// time as the code printed at start, or `None` when the random source
+    /// A link with a code of its own for the browser the listener opens, good
+    /// for one exchange within the same time as the code printed at start.
+    /// `None` within [`LINK_GAP`] of the one before, or when the random source
     /// failed.
     pub(crate) fn app_link(&self) -> Option<String> {
-        let code = self.shared.mint()?;
+        let code = self.shared.mint_app()?;
         Some(link_of(self.addr.port(), &code))
+    }
+
+    /// Print a fresh link in the listener's terminal, under the same limits as
+    /// for a page that has no session.
+    pub(crate) fn print_fresh_link(&self) {
+        self.shared.fresh_link();
     }
 
     /// Replace this process with `argv` once no send is queued or carrying:
@@ -281,6 +288,8 @@ struct Shared {
     /// The paste routes, when this listener sends.
     pastes: Option<Pastes>,
     last_link: Mutex<Option<Instant>>,
+    /// When the code for the browser the listener opens was last minted.
+    last_open: Mutex<Option<Instant>>,
     waiting: AtomicUsize,
     stop: Arc<AtomicBool>,
 }
@@ -375,6 +384,7 @@ fn start_inner(
         sending: sending.clone(),
         pastes,
         last_link: Mutex::new(None),
+        last_open: Mutex::new(None),
         waiting: AtomicUsize::new(0),
         stop: Arc::clone(&stop),
     });
@@ -832,6 +842,23 @@ impl Shared {
         self.random.fill(&mut random).ok()?;
         let now = self.clock.now();
         Some(self.locked().mint_code(random, now))
+    }
+
+    /// The code for the browser the listener opens, at most one per
+    /// [`LINK_GAP`], or `None` within it or when the random source failed.
+    fn mint_app(&self) -> Option<String> {
+        let now = self.clock.now();
+        let mut last = self
+            .last_open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if last.is_some_and(|at| now.saturating_duration_since(at) < LINK_GAP) {
+            return None;
+        }
+        let mut random = [0_u8; 16];
+        self.random.fill(&mut random).ok()?;
+        *last = Some(now);
+        Some(self.locked().mint_app_code(random, now))
     }
 
     /// A fresh one-time code for a page that has no session, or `None` when

@@ -49,29 +49,32 @@ session secret, which it keeps in the tab's `sessionStorage`.
 
 ### A link from the app
 
-`W`, or a click on `ae web` in the orchestrator panel header of `ae app`, opens the web view of the
-app's state root in the default browser, signed in ([App](app.md#orchestrator-panel)). The app
-takes no port, no code and no link from you.
+`W`, or a click on `ae web` in the orchestrator panel header of `ae app`, asks the running `ae web`
+of the app's state root to open the web view in your default browser, signed in
+([App](app.md#orchestrator-panel)). The app only asks: it never holds a link or a code, and it
+takes none from you.
 
 - `ae web` serves a socket at `<state root>/web/link.sock`, mode 0600, in the directory that gives
-  its group and others no access. It answers each connection with one line: a link to this
-  listener with a one-time code of its own. The code has the same life as a printed one: 10
-  minutes and one exchange. `ae web` prints nothing for it.
-- On macOS the app hands the link to `/usr/bin/osascript` on its standard input
-  (`open location "…"`). On Linux `/usr/bin/xdg-open` takes only an argument, so the app writes a
-  page of mode 0600 beside the socket that sends the browser on, and gives `xdg-open` the page's
-  path. Each opening creates a page of its own (`open-0.html` to `open-63.html`) and the app
-  removes that page after 60 seconds. A page left by an app that ended sooner goes once it is 2
-  minutes old, at the next opening or the next start of `ae web`. The code is in no argument list,
-  journal, log or terminal.
-- A browser that may not read a hidden directory of your home, as some sandboxed Linux browsers
-  may not, cannot open that page. Use the link `ae web` printed.
+  its group and others no access. One connection is one ask, and the asker sends nothing. The
+  answer is one line, `opened` or `refused`. No link, no code and no port leave on that socket.
+- On macOS `ae web` itself makes a one-time code and hands the link to `/usr/bin/osascript` on its
+  standard input (`open location "…"`). The code has the same life as a printed one: 10 minutes
+  and one exchange. It is in no argument list, file, journal, log or terminal. `ae web` opens at
+  most once per 10 s, a failed opening included. A new code replaces an earlier one that nobody
+  used, so asks never push out the code of a printed link. An opener that is still running after
+  5 s counts as opened.
+- On other systems `ae web` opens nothing: the opener there takes the link only as an argument,
+  and other processes can read an argument list.
+- `ae web` answers `refused` there, within 10 s of its last opening, and when the opener fails.
+  With a refusal it prints a fresh link (`ae web: new link …`) in its own terminal, under the
+  rule of [The link and the session](#the-link-and-the-session): at most one per 10 s, and none
+  while the code of an earlier fresh link is unredeemed and unexpired.
 - The app says on its hint row what happened: `ae web opened in your browser`,
-  ``ae web is not running · start it with `ae web` ``, `ae web gave no link` or
-  `ae web: no browser opened`. It starts no `ae web`.
+  ``ae web is not running · start it with `ae web` `` or
+  `open the newest link from the ae web terminal`. It starts no `ae web`.
 - A state root whose `web` directory is a link gets no socket, as it keeps no sign-in. A state
   root whose path is too long for a socket address gets none either, and `ae web` says
-  `ae web: the app cannot ask for a link: …` once.
+  `ae web: the app cannot ask it to open a browser: …` once.
 
 ### Kept sign-ins
 
@@ -656,10 +659,12 @@ outcome, and does not resend automatically. An older charter may still read the 
   `Origin` (`403`). Every `/api/` route but the code exchange needs the session secret as a bearer
   header (`401`); no cookie exists, so another site's page cannot ride on a session. The file route
   `GET /file/<path>` needs no session; [Links](#links) says what it serves.
-- The app's socket ([A link from the app](#a-link-from-the-app)) gives a sign-in link to whoever
-  may connect to it: your user and the superuser. It does not guard against other processes of your
-  user: any of them can ask for a link and read and send as you do. The redirect page on Linux
-  holds a code until the page is removed, in a file only your user reads.
+- The app's socket ([A link from the app](#a-link-from-the-app)) takes an ask from whoever may
+  connect to it: your user and the superuser. Any such process can make `ae web` open a signed-in
+  tab in your browser on macOS, or print a fresh link in its own terminal, which is the fallback
+  on Linux. The answer is `opened` or `refused` and nothing else, so the socket gives the asker
+  nothing to sign in with. A printed link is only as private as the terminal that runs `ae web`:
+  a process that can read that terminal, as a tmux client can read a pane, reads the link.
 - The page keeps three things in the browser. The session secret is in the tab's `sessionStorage`,
   as above. The column widths you set ([Column widths](#column-widths)) are in `localStorage` under
   `ae-web-left-width` and `ae-web-right-width`, whole pixels in decimal digits and nothing else.

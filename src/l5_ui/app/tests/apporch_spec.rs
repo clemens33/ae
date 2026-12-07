@@ -373,8 +373,7 @@ fn no_web_listener_names_the_start_command_without_opening_or_starting_anything(
             .iter()
             .any(|r| matches!(r, loader::Request::Seat(_)))
     );
-    let failure = local_link::open_with(&root.0, |_, _, _| panic!("no opener without a listener"))
-        .expect_err("a scratch root with no listener");
+    let failure = local_link::ask(&root.0).expect_err("a scratch root with no listener");
     assert_eq!(failure, Failure::NotRunning);
     assert!(
         !root.0.join("web").exists(),

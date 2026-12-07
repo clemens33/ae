@@ -826,13 +826,15 @@ left of the mic, `pane` and the note of a narrow layout. The control yields to
 the panel's title: a header with no room left of it for the whole word
 `orchestrator` draws no control, and `W` still works there. The agent names
 behind the title are cut for the control, as they are for `pane` and the mic.
-A click on the control, or `W` while the panel is open, opens the web view of
-this state root in your default browser, signed in
+A click on the control, or `W` while the panel is open, asks the `ae web` of
+this state root to open the web view in your default browser, signed in
 ([Web](web.md#a-link-from-the-app)). The hint row
 then says `ae web opened in your browser`,
-``ae web is not running · start it with `ae web` ``, `ae web gave no link` or
-`ae web: no browser opened`. The app starts no `ae web`. While writing, `W`
-is text.
+``ae web is not running · start it with `ae web` `` or
+`open the newest link from the ae web terminal`. The last one is what Linux
+shows, where `ae web` opens nothing and prints the link in its own terminal.
+macOS shows it when the opener fails and within 10 s of the last opening. The
+app starts no `ae web`. While writing, `W` is text.
 
 ### Topic list
 

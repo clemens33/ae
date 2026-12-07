@@ -1958,9 +1958,9 @@ impl Reader {
         })
     }
 
-    /// Open this state root's `ae web` in the browser on its own thread,
-    /// detached: the listener and the opener each take their own wait, and the
-    /// reader keeps answering. The thread answers on `wake` itself; the answer
+    /// Ask this state root's `ae web` to open a browser, on its own thread,
+    /// detached: the answer waits for the listener's opener, and the reader
+    /// keeps answering. The thread answers on `wake` itself; the answer
     /// returned here is the refusal when no thread starts.
     fn ask_web(&self, wake: &Sender<Wake>) -> Option<Answer> {
         let (root, wake) = (self.root.clone(), wake.clone());
@@ -1971,7 +1971,7 @@ impl Reader {
                 let _ = wake.send(Wake::Answer(Box::new(Answer::Web { line })));
             });
         spawned.is_err().then(|| Answer::Web {
-            line: crate::web::local_link::Failure::NotOpened.to_string(),
+            line: crate::web::local_link::Failure::Refused.to_string(),
         })
     }
 
