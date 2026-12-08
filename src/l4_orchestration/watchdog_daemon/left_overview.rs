@@ -251,4 +251,47 @@ mod tests {
     fn chatlag_a_minted_key_reads_back_as_its_overview() {
         assert_eq!(overview_hash(&mint(&reading(HASH, None))), Some(HASH));
     }
+
+    #[test]
+    fn orchpulse_a_left_change_turn_is_known_by_the_hash_it_was_pasted_under() {
+        use crate::pulse::{SeatKind, Sighting};
+        use std::collections::BTreeSet;
+
+        let item =
+            crate::pulse::seat("alpha", "lead", SeatKind::Blocked, "why").expect("a seat item");
+        let first: BTreeSet<String> = [item].into_iter().collect();
+        let pasted = crate::pulse::turn_hash(HASH, &first);
+        assert_ne!(pasted, HASH);
+        let rest = format!(
+            r#","target":"orchestrator","summary":"[unconfirmed] [unproved] fleet overview changed","overview":"{pasted}:ov-1""#
+        );
+        let events = [row(10, "sweep-nudge", &rest)];
+        let plain = reading(HASH, None);
+
+        // The set it told is read again: the paste is the change turn's form.
+        let settled = Sighting {
+            told: Some(first.clone()),
+            now: first.clone(),
+            retired: BTreeSet::new(),
+        };
+        let left = plain
+            .left_form(&events, Some(&settled))
+            .expect("left under its turn hash");
+        assert_eq!(left.hash, pasted);
+
+        // A newer set is pending: the plain form still reflects the set told.
+        let newer = Sighting {
+            told: Some(first),
+            now: BTreeSet::new(),
+            retired: BTreeSet::new(),
+        };
+        assert!(newer.pending());
+        let left = plain
+            .left_form(&events, Some(&newer))
+            .expect("left under the plain form");
+        assert_eq!(left.hash, pasted);
+
+        // Without a pulse the bare fleet hash is not that paste.
+        assert!(plain.left_form(&events, None).is_none());
+    }
 }

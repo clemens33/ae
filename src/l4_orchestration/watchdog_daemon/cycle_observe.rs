@@ -1272,3 +1272,64 @@ fn positioned_world(root: &Path) -> (crate::fleet_read::WorldRead, crate::deskti
     });
     (read, positions)
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::fleet_read::{SocketPaths, WorldRead};
+    use crate::inventory::FailedSource;
+    use crate::listing::World;
+    use crate::liveness::Snapshot;
+    use crate::pulse::SeatKind;
+    use crate::time::Timestamp;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::path::PathBuf;
+
+    /// A read that lists no session, paired on both sides, whose enumeration
+    /// failed in each of `failed`.
+    fn read(failed: Vec<FailedSource>) -> WorldRead {
+        let world =
+            World::new(Timestamp::from_epoch(1_795_164_000), Vec::new()).with_losses(&failed);
+        WorldRead {
+            snapshot: Snapshot {
+                sessions: Vec::new(),
+                incomplete: failed,
+            },
+            world,
+            panes: BTreeMap::new(),
+            pids: BTreeMap::new(),
+            sockets: SocketPaths::live(),
+        }
+    }
+
+    #[test]
+    fn orchpulse_an_unlisted_session_keeps_its_told_items_while_the_inventory_is_partial() {
+        let item =
+            crate::pulse::seat("beta", "lead", SeatKind::Blocked, "why").expect("a seat item");
+        let told: BTreeSet<String> = [item].into_iter().collect();
+        let sessions = PathBuf::from("/desk-home/sessions");
+
+        let partial = read(vec![FailedSource::CanonicalRoot(sessions)]);
+        assert!(!partial.world.inventory_complete());
+        let sighting =
+            super::pulse_now(&partial, &BTreeMap::new(), &[], "orch", Some(told.clone()));
+        assert_eq!(
+            sighting.now, told,
+            "a partial read keeps what it did not list"
+        );
+        assert!(
+            sighting.retired.is_empty(),
+            "nothing retires on a partial read"
+        );
+        assert!(!sighting.pending(), "and no turn is due");
+
+        let complete = read(Vec::new());
+        let sighting =
+            super::pulse_now(&complete, &BTreeMap::new(), &[], "orch", Some(told.clone()));
+        assert!(
+            sighting.now.is_empty(),
+            "a complete read drops the unlisted session"
+        );
+        assert_eq!(sighting.retired, told, "its told items retire");
+        assert!(sighting.pending());
+    }
+}

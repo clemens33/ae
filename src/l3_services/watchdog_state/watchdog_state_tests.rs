@@ -2,10 +2,11 @@
 //! claim's compare-and-swap against the stored claim and overview delivery.
 
 use super::{
-    DeskTick, Stamps, claim_desk_tick, desk_tick, record_overview_delivery, restore_desk_tick,
-    stamps,
+    DeskTick, Stamps, claim_desk_tick, claim_pulse, desk_tick, pulse_told,
+    record_overview_delivery, restore_desk_tick, restore_pulse, stamps,
 };
 use crate::events::Cursor;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 struct Scratch(PathBuf);
@@ -95,4 +96,51 @@ fn a_restore_puts_the_previous_claim_back_only_over_its_own_claim() {
     assert_eq!(desk_tick(&scratch.0), claim(200, 64));
     assert!(restore_desk_tick(&scratch.0, &claim(200, 64), &previous).expect("its own claim"));
     assert_eq!(desk_tick(&scratch.0), previous);
+}
+
+/// One change-pulse set: a single blocked seat whose reason is `reason`.
+fn told(reason: &str) -> BTreeSet<String> {
+    crate::pulse::seat("alpha", "lead", crate::pulse::SeatKind::Blocked, reason)
+        .into_iter()
+        .collect()
+}
+
+#[test]
+fn orchpulse_a_pulse_claim_stands_down_when_the_overview_or_the_told_set_moved() {
+    let scratch = Scratch::new("pulse-claim");
+    let (first, second) = (told("first"), told("second"));
+    assert_eq!(pulse_told(&scratch.0), None);
+    record_overview_delivery(&scratch.0, "0123456789abcdef", 90, 100).expect("overview");
+    assert!(claim_pulse(&scratch.0, None, Some(100), &first).expect("both as read"));
+    assert_eq!(pulse_told(&scratch.0).as_ref(), Some(&first));
+    assert!(
+        !claim_pulse(&scratch.0, Some(&first), Some(99), &second)
+            .expect("an overview delivered since the observation")
+    );
+    assert!(
+        !claim_pulse(&scratch.0, Some(&second), Some(100), &second)
+            .expect("a told set other than the one read")
+    );
+    assert!(!claim_pulse(&scratch.0, None, Some(100), &second).expect("a told set read as absent"));
+    assert_eq!(pulse_told(&scratch.0).as_ref(), Some(&first));
+    assert!(claim_pulse(&scratch.0, Some(&first), Some(100), &second).expect("both as read"));
+    assert_eq!(pulse_told(&scratch.0).as_ref(), Some(&second));
+    assert_eq!(
+        stamps(&scratch.0).overview_last,
+        Some(100),
+        "no other field moves"
+    );
+}
+
+#[test]
+fn orchpulse_a_pulse_restore_puts_back_only_over_its_own_claim() {
+    let scratch = Scratch::new("pulse-restore");
+    let (first, second) = (told("first"), told("second"));
+    assert!(claim_pulse(&scratch.0, None, None, &first).expect("claim"));
+    assert!(!restore_pulse(&scratch.0, &second, None).expect("a newer claim is kept"));
+    assert_eq!(pulse_told(&scratch.0).as_ref(), Some(&first));
+    assert!(restore_pulse(&scratch.0, &first, Some(&second)).expect("its own claim"));
+    assert_eq!(pulse_told(&scratch.0).as_ref(), Some(&second));
+    assert!(restore_pulse(&scratch.0, &second, None).expect("back to none told"));
+    assert_eq!(pulse_told(&scratch.0), None);
 }
