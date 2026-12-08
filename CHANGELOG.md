@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.46] - 2026-12-08
+Release proof: hp merge gate on base ee6c8ba03fa6f4e4c1edf18b4a50c22617eeb60d, whole receipt age 8630s, not selected: 0 of all
+- Run a fresh fake once before a test starts a deadline
+- Close the cold fixture paths and keep warm-ups out of timed spans
+
 ## [v2026.12.45] - 2026-12-08
-Release proof: hp whole receipt of 9ac4d3f0d5df7975d7029a395c9f007664d2843f
 - Deliver to the codex composer while Voice is on, and keep ten asks open
 - Anchor the typed-ask look check on the refusal lane, not the restored prompt
 
