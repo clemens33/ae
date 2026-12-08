@@ -990,7 +990,7 @@ mod tests {
         std::fs::write(
             &program,
             format!(
-                "#!/bin/sh\ntest \"$1\" = \"{}\" || exit 9\nprintf %s \"$$\" > '{}'\nsleep 1\nprintf done > '{marker}.tmp' && mv '{marker}.tmp' '{marker}'\n",
+                "#!/bin/sh\ncase \"${{1-}}\" in --ae-first-exec) exit 0 ;; esac\ntest \"$1\" = \"{}\" || exit 9\nprintf %s \"$$\" > '{}'\nsleep 1\nprintf done > '{marker}.tmp' && mv '{marker}.tmp' '{marker}'\n",
                 crate::cli::AUTOUPGRADE,
                 pid_file.display(),
                 marker = marker.display()
@@ -999,6 +999,7 @@ mod tests {
         .expect("program");
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
             .expect("executable");
+        crate::transport::first_exec(&program);
         let argv = detached_argv(&ae_home).expect("sealed argv");
 
         let started = std::time::Instant::now();

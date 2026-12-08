@@ -345,6 +345,7 @@ fn fixed_seats_restart_reseat_and_session_resume_do_not_create_new_births() {
     std::fs::copy("/usr/bin/perl", &binary).expect("named interpreter");
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))
         .expect("executable named fake");
+    crate::warm::perl(&binary);
     let path = rig.scratch.join("config");
     let home = rig.scratch.join("home").display().to_string();
     std::fs::write(

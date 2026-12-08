@@ -131,6 +131,7 @@ fn list_uses_child_tool_pid_one_snapshot_and_unknown_for_failed_external_proof()
     ] {
         fs::write(bin.join(name), body).expect("passthrough observer");
         fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).expect("executable");
+        crate::warm::script(&bin.join(name));
     }
     let log = root.join("ps.log");
     let run = |json: bool, fail: &str| {

@@ -63,6 +63,7 @@ impl Rig {
             self.root.join("clip-mode").display()
         )).expect("fake clipboard tool");
         fs::set_permissions(&clip, fs::Permissions::from_mode(0o755)).expect("clip executable");
+        crate::warm::script(&clip);
     }
     fn tmux(&self, tail: &[&str]) -> String {
         let mut args = vec![

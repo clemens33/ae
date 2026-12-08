@@ -1724,6 +1724,7 @@ exec {$tmux} $tmux, @ARGV;
     std::fs::write(&shim, SHIM).expect("tmux fault shim");
     std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
         .expect("executable shim");
+    crate::warm::script(&shim);
     let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&inherited)))
         .expect("shim PATH");
     let trace_file = rig.scratch.join("chip-trace");
@@ -3338,6 +3339,7 @@ impl Rig {
                 .is_ok(),
             "setup: executable shim"
         );
+        crate::warm::script(&bin.join("tmux"));
         let lock = self.send_lock_path();
         let Some(parent) = lock.parent() else {
             panic!("setup: target lock parent");

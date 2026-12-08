@@ -57,8 +57,9 @@ impl Rig {
         );
         let path = root.join("bin/agy");
         std::fs::write(&path, shim).expect("agy shim");
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
             .expect("executable shim");
+        crate::warm::script(&path);
         Self { root }
     }
 

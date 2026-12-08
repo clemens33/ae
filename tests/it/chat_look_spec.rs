@@ -193,6 +193,7 @@ else { exit 1; }
         .expect("fake tmux");
         fs::set_permissions(bin.join("tmux"), fs::Permissions::from_mode(0o755))
             .expect("fake executable");
+        crate::warm::script(&bin.join("tmux"));
         fs::write(
             root.join("look"),
             format!(

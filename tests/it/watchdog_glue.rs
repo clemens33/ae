@@ -146,6 +146,7 @@ fn plant(root: &Path, session: &str, socket: &Path, work_dir: Option<&Path>) -> 
             fs::set_permissions(&send, fs::Permissions::from_mode(0o755)).is_ok(),
             "the send helper must be executable"
         );
+        crate::warm::script(&send);
     }
     meta_dir
 }
@@ -440,6 +441,7 @@ fn send_helper_refusing_the_first_ask(meta_dir: &Path) {
             fs::set_permissions(&send, fs::Permissions::from_mode(0o755)).is_ok(),
             "the send helper must be executable"
         );
+        crate::warm::script(&send);
     }
 }
 
@@ -1149,6 +1151,7 @@ fn an_idle_frame_is_observed_without_overwriting_the_declared_list_state() {
             fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).is_ok(),
             "the fixture harness is executable"
         );
+        crate::warm::script(&fake);
     }
     assert!(
         tmux(

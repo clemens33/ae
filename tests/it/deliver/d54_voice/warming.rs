@@ -286,6 +286,7 @@ fn before_paste_env(scratch: &Path, socket: &Path) -> Vec<(&'static str, String)
     let wrapper = bin.join("tmux");
     fs::write(&wrapper, PRE_PASTE).expect("before-paste wrapper");
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("wrapper executable");
+    crate::warm::script(&wrapper);
     let next = scratch.join("next-voice-frame");
     fs::write(&next, with_footer(WARMUP)).expect("next frame");
     vec![

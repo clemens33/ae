@@ -142,6 +142,7 @@ fn list_marks_a_seat_whose_pane_runs_another_harness_and_never_guesses() {
     ] {
         fs::write(bin.join(name), body).expect("passthrough observer");
         fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).expect("executable");
+        crate::warm::script(&bin.join(name));
     }
     let log = root.join("ps.log");
     let run = |fail: &str| {

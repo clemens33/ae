@@ -811,6 +811,7 @@ fn a_pane_running_another_harness_than_its_records_is_refused_by_name_and_doctor
     assert!(std::fs::create_dir_all(native.join("bin")).is_ok());
     assert!(std::fs::create_dir_all(native.join("versions")).is_ok());
     assert!(std::fs::copy(rig.scratch.join("tools/claude"), &version).is_ok());
+    crate::warm::perl(&version);
     assert!(std::os::unix::fs::symlink(&version, native.join("bin/claude")).is_ok());
     let hand = format!(
         "{} {}",
@@ -1380,8 +1381,9 @@ exec 'tmux', @ARGV or die $!;
 "#,
     )
     .unwrap_or_else(|why| panic!("fixture capture shim: {why}"));
-    std::fs::set_permissions(shim, std::fs::Permissions::from_mode(0o755))
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
         .unwrap_or_else(|why| panic!("executable capture shim: {why}"));
+    crate::warm::script(&shim);
     let inherited = std::env::var_os("PATH").unwrap_or_else(|| panic!("test PATH"));
     let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&inherited)))
         .unwrap_or_else(|why| panic!("fixture PATH with the real tmux available: {why}"));
@@ -1715,6 +1717,7 @@ mod codexver_spec {
             )
             .expect("vendor substitute");
             fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("executable");
+            crate::warm::script(&program);
             let pane = rig.new_pane("worker.1", "w1");
             let fixture = Self { rig, pane, program };
             fixture.set_screen(version, frame);

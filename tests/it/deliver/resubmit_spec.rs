@@ -129,6 +129,7 @@ impl Seat {
         fs::write(&wrapper, TMUX_FAULT).expect("SETUP: transport fault fixture");
         fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))
             .expect("SETUP: executable transport fixture");
+        crate::warm::script(&wrapper);
         let path = format!("{}:{path}", rig.scratch.display());
         let trace = rig.scratch.join("native-input");
         Self {

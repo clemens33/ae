@@ -51,6 +51,7 @@ impl Rig {
         )
         .expect("fixture tool");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("executable");
+        crate::warm::script(&path);
         path
     }
 

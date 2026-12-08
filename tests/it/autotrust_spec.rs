@@ -314,6 +314,7 @@ fn install_tmux_wrapper(root: &Path, session_dir: &Path, real_tmux: &str) {
         .replace("__DIR__", &session_dir.display().to_string());
     write(root.join("bin/tmux"), wrapper);
     assert!(fs::set_permissions(root.join("bin/tmux"), fs::Permissions::from_mode(0o755)).is_ok());
+    crate::warm::script(&root.join("bin/tmux"));
 }
 
 /// The pane reads the wrapper counted in mode `count-captures`. A bound on
@@ -353,6 +354,7 @@ impl Rig {
             fs::copy("/usr/bin/perl", root.join("bin").join(tool)).is_ok(),
             "setup: native fake vendor"
         );
+        crate::warm::perl(&root.join("bin").join(tool));
         write(root.join("vendor.pl"), VENDOR);
         let folder = fs::canonicalize(&root).unwrap_or_else(|why| panic!("fixture folder: {why}"));
         let frame = if tool == "codex" {
@@ -940,6 +942,7 @@ fn a_fresh_launch_answers_its_turnless_claude_seat_with_no_watchdog() {
         fs::copy("/usr/bin/perl", root.join("bin/claude")).is_ok(),
         "setup: native fake vendor named claude"
     );
+    crate::warm::perl(&root.join("bin/claude"));
     write(root.join("vendor.pl"), VENDOR);
     write(root.join("frame"), "");
     write(root.join("idle"), CLAUDE_IDLE);
@@ -3464,6 +3467,7 @@ fn heldprompt_install_wrapper(rig: &Rig) {
     let node = rig.root.join("bin/tmux");
     write(&node, script);
     fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).expect("wrapper mode");
+    crate::warm::script(&node);
 }
 
 /// One named prompt, 301 s old, on a live seat: exactly one target-less
@@ -3880,6 +3884,7 @@ fn trustwrap_silent_leader_query(rig: &Rig) {
     let path = rig.root.join("bin/ps");
     write(&path, script);
     assert!(fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).is_ok());
+    crate::warm::script(&path);
 }
 
 #[test]

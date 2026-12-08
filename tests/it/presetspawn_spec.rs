@@ -128,6 +128,7 @@ fn install_fakes(scratch: &Path, launched: &Path, received: &Path) {
             std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).is_ok(),
             "an executable fake {side}"
         );
+        crate::warm::script(&bin);
     }
     let misc = scratch.join("bin");
     assert!(std::fs::create_dir_all(&misc).is_ok(), "a misc bin dir");

@@ -363,8 +363,9 @@ fn note_spawn<'a>(_: &std::ffi::OsStr, _: impl Iterator<Item = &'a std::ffi::OsS
 
 #[cfg(test)]
 pub(crate) use tests::{
-    WaitChildEvent, hold_release_grace, note_child_reaped, note_child_spawned, note_spawn,
-    note_waiter_exit, release_grace, spawns_during, wait_children_during, waiter_exits_during,
+    WaitChildEvent, first_exec, hold_release_grace, note_child_reaped, note_child_spawned,
+    note_spawn, note_waiter_exit, release_grace, spawns_during, wait_children_during,
+    waiter_exits_during,
 };
 
 /// How each waiter [`run_tmux_wait`] started ended is observed by tests alone.
@@ -3737,6 +3738,26 @@ mod tests {
         (out, seen)
     }
 
+    /// Run a fake script a test has just written once, with the argument its
+    /// second line exits on, so no deadline that follows pays the check macOS
+    /// makes at the first exec of a new executable. No test judges this wait.
+    pub(crate) fn first_exec(fake: &std::path::Path) {
+        let ran = super::spawn_until(
+            &fake.display().to_string(),
+            &["--ae-first-exec"],
+            &[],
+            0,
+            std::time::Duration::from_mins(1),
+            super::Out::Tagged("first-exec"),
+            None,
+        );
+        assert!(
+            matches!(ran, super::Ran::Exited(exit, _) if exit.success()),
+            "the first exec of {}",
+            fake.display()
+        );
+    }
+
     /// What a finished wait left behind, judged by the children it started:
     /// a start no reap closed, and a started pid still in `table`. A row the
     /// wait never started is not its own, such as a child that was already
@@ -3913,13 +3934,15 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).expect("the scratch dir");
             let script = format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"${{0%/*}}/argv\"\n\
+                "#!/bin/sh\ncase \"${{1-}}\" in --ae-first-exec) exit 0 ;; esac\n\
+                 printf '%s\\n' \"$*\" >> \"${{0%/*}}/argv\"\n\
                  if [ \"$1\" = --version ]; then {version}; exit 0; fi\n{quota}\n"
             );
             let fake = dir.join("agy");
             std::fs::write(&fake, script).expect("the fake agy");
             std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
                 .expect("the fake agy is executable");
+            first_exec(&fake);
             Self { dir }
         }
 
@@ -4482,9 +4505,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("the scratch dir");
         let fake = dir.join("muse");
-        std::fs::write(&fake, format!("#!/bin/sh\n{body}\n")).expect("the fake muse");
+        let script =
+            format!("#!/bin/sh\ncase \"${{1-}}\" in --ae-first-exec) exit 0 ;; esac\n{body}\n");
+        std::fs::write(&fake, script).expect("the fake muse");
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
             .expect("the fake muse is executable");
+        first_exec(&fake);
         let path = dir.display().to_string();
         let ran = super::muse_quota_with(&dir, &[("PATH", path.as_str())], deadline);
         let _ = std::fs::remove_dir_all(&dir);

@@ -27,6 +27,7 @@ fn setup(tag: &str, frame: &str, age: i64) -> (Rig, String, String, i64) {
         )
         .is_ok()
     );
+    crate::warm::perl(&rig.scratch.join("tools/muse"));
     let home = rig.scratch.join("home");
     assert!(std::fs::create_dir_all(home.join(".config/muse")).is_ok());
     assert!(

@@ -1678,6 +1678,7 @@ fn write_watchdog_picker_config_with(
         fs::set_permissions(&codex, fs::Permissions::from_mode(0o755)).is_ok(),
         "an executable fake codex"
     );
+    crate::warm::script(&codex);
     assert!(
         fs::write(
             config,
@@ -7808,6 +7809,7 @@ fn write_tmux_shim(dir: &Path) {
         fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).is_ok(),
         "the tmux shim is executable"
     );
+    crate::warm::script(&shim);
 }
 
 /// The ordering contract the reviewer asked to pin: the source reads finish

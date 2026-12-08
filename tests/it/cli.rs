@@ -5054,6 +5054,7 @@ fn attach_reports_being_already_there_rather_than_jumping_to_it() {
         std::os::unix::fs::PermissionsExt::from_mode(0o755),
     )
     .expect("the shim is executable");
+    crate::warm::script(&bin.join("ps"));
     let path = format!(
         "{}:{}",
         bin.display(),

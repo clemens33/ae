@@ -217,6 +217,7 @@ fn write_executable(path: &Path, body: &str) {
         "setup: chmod {}",
         path.display()
     );
+    crate::warm::script(path);
 }
 
 /// PATH tmux shim: log argv, then exec real tmux.

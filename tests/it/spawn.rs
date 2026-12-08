@@ -288,6 +288,7 @@ impl Rig {
             std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).is_ok(),
             "an executable fake agent"
         );
+        crate::warm::script(&bin);
         let config = scratch.join("config");
         assert!(
             std::fs::write(
@@ -417,6 +418,7 @@ impl Rig {
             .unwrap_or_else(|why| panic!("tmux journal-loss shim: {why}"));
         std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
             .unwrap_or_else(|why| panic!("executable shim: {why}"));
+        crate::warm::script(&shim);
         let path =
             std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&inherited)))
                 .unwrap_or_else(|why| panic!("shim PATH: {why}"));
@@ -554,6 +556,7 @@ impl Rig {
             std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).is_ok(),
             "an executable codex fake"
         );
+        crate::warm::script(&codex);
         let config = self.scratch.join("config");
         let mut body = std::fs::read_to_string(&config).unwrap_or_default();
         assert!(
@@ -621,6 +624,7 @@ impl Rig {
             std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).is_ok(),
             "an executable fake opencode"
         );
+        crate::warm::script(&bin);
         let config = self.scratch.join("config");
         let mut text = std::fs::read_to_string(&config).unwrap_or_default();
         assert!(
@@ -695,6 +699,7 @@ impl Rig {
             std::fs::set_permissions(&muse, std::fs::Permissions::from_mode(0o755)).is_ok(),
             "an executable muse fake"
         );
+        crate::warm::script(&muse);
         let config = self.scratch.join("config");
         let mut body = std::fs::read_to_string(&config).unwrap_or_default();
         assert!(

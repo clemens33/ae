@@ -47,6 +47,7 @@ fn program(rig: &Rig, parent: &str) -> PathBuf {
     std::fs::write(&path, script).expect("private browser stub");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
         .expect("executable browser stub");
+    crate::warm::script(&path);
     path
 }
 

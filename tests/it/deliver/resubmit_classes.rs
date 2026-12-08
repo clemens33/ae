@@ -147,6 +147,7 @@ impl Seat {
         let wrapper = rig.scratch.join("tmux");
         fs::write(&wrapper, FAULT).expect("SETUP: wrapper");
         fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("SETUP: mode");
+        crate::warm::script(&wrapper);
         let path = format!("{}:{path}", rig.scratch.display());
         let trace = rig.scratch.join("native-input");
         Self {

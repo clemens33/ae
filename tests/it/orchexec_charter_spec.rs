@@ -580,6 +580,7 @@ die "forward real tmux: $!";
         fs::write(&wrapper, JOINED_LOAD_TMUX).expect("joined load wrapper");
         fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))
             .expect("wrapper executable");
+        crate::warm::script(&wrapper);
         [
             (
                 "PATH",

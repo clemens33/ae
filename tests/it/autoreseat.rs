@@ -1628,6 +1628,7 @@ fn limitstop_no_candidate(tag: &str) -> (Rig, String) {
         )
         .is_ok()
     );
+    crate::warm::perl(&rig.scratch.join("tools/muse"));
     let config = rig.scratch.join("config");
     let text =
         std::fs::read_to_string(&config).unwrap_or_else(|why| panic!("fixture config: {why}"));

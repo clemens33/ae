@@ -891,6 +891,7 @@ die "forward tmux: $!";
     let wrapper = bin.join("tmux");
     fs::write(&wrapper, WRAPPER).expect("policy wrapper");
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("wrapper executable");
+    crate::warm::script(&wrapper);
     let node = root.join("managed-settings.json");
     let socket = rig.sock.canonicalize().expect("private socket");
     for (name, value) in [
@@ -1052,6 +1053,7 @@ die "forward tmux: $!";
     let wrapper = bin.join("tmux");
     fs::write(&wrapper, WRAPPER).expect("hook wrapper");
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("wrapper executable");
+    crate::warm::script(&wrapper);
     let receipt = rig.scratch.join("hook-read");
     let attach = rig.scratch.join("hook-attach");
     let socket = rig.sock.canonicalize().expect("private socket");

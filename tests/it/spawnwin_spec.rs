@@ -288,7 +288,8 @@ fn shim_path(rig: &Rig) -> (String, String) {
     fs::create_dir(&bin).expect("shim directory");
     let shim = bin.join("tmux");
     fs::write(&shim, FAULT_TMUX).expect("tmux fault shim");
-    fs::set_permissions(shim, fs::Permissions::from_mode(0o755)).expect("executable shim");
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).expect("executable shim");
+    crate::warm::script(&shim);
     let path = env::join_paths(std::iter::once(bin).chain(env::split_paths(&inherited)))
         .expect("shim PATH");
     (

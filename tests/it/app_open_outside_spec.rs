@@ -70,6 +70,7 @@ impl Outside {
         )
         .expect("only the owned attach is faked");
         fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("executable shim");
+        crate::warm::script(&wrapper);
         // The holder supplies a pty. Empty markers classify the app as outside
         // and let the attach receipt distinguish removal from inheritance.
         let app = rig

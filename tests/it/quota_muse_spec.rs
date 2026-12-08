@@ -349,8 +349,9 @@ esac
         );
         let path = self.root.join("bin/muse");
         std::fs::write(&path, script).expect("owned fake, never a helper symlink");
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
             .expect("fake executable");
+        crate::warm::script(&path);
     }
 
     fn run(&self) -> String {
