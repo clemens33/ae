@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.47] - 2026-12-08
+Release proof: hp whole receipt of a15970ec5478d5909b59de10fc3827d022d6cfc9
+- Add Codex Fast mode as a per-seat service tier
+
 ## [v2026.12.46] - 2026-12-08
-Release proof: hp merge gate on base ee6c8ba03fa6f4e4c1edf18b4a50c22617eeb60d, whole receipt age 8630s, not selected: 0 of all
 - Run a fresh fake once before a test starts a deadline
 - Close the cold fixture paths and keep warm-ups out of timed spans
 
