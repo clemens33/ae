@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.48] - 2026-12-08
+Release proof: hp whole receipt of 5fcf22a64610daae61353f24b49d3491cb0c41ef
+- Give the orchestrator one maintenance turn per fleet change
+- Pin the change pulse on a partial read, a left turn and its stored claim
+
 ## [v2026.12.47] - 2026-12-08
-Release proof: hp whole receipt of a15970ec5478d5909b59de10fc3827d022d6cfc9
 - Add Codex Fast mode as a per-seat service tier
 
 ## [v2026.12.46] - 2026-12-08
