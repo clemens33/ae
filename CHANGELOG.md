@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.45] - 2026-12-08
+Release proof: hp whole receipt of 9ac4d3f0d5df7975d7029a395c9f007664d2843f
+- Deliver to the codex composer while Voice is on, and keep ten asks open
+- Anchor the typed-ask look check on the refusal lane, not the restored prompt
+
 ## [v2026.12.44] - 2026-12-07
-Release proof: hp whole receipt of d8bb079fbaa8c6c20e6bcb0c2b3e75be93d30697
 - Put the orchestrator atop the ae app sidebar and open ae web from its panel
 - Let ae web open the browser itself, so no sign-in link leaves the listener
 
