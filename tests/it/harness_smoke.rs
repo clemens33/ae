@@ -1546,6 +1546,7 @@ fn run_tool(
             std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).is_ok(),
             "an executable hang shim"
         );
+        crate::warm::script(&shim);
         format!("{}:{real_path}", rig.root.join("bin").display())
     } else {
         real_path

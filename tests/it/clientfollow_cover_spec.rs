@@ -195,6 +195,7 @@ fn watchdog_rig(tag: &str) -> Rig {
         format!("{config}\n[workspace]\nauto_reseat_at = 95\nauto_reseat_grace_secs = 0\n"),
     )
     .expect("headroom automatic move enabled");
+    crate::warm::perl(&rig.binary("c", "claude"));
     rig
 }
 

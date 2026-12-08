@@ -410,6 +410,7 @@ impl Rig {
         fs::write(next.join("ae-core"), script).expect("test-only bridge");
         fs::set_permissions(next.join("ae-core"), fs::Permissions::from_mode(0o755))
             .expect("bridge executable");
+        crate::warm::script(&next.join("ae-core"));
         fs::remove_file(&self.link).expect("remove owned link");
         symlink(next.join("ae-core"), &self.link).expect("repoint owned link");
     }

@@ -95,6 +95,8 @@ impl Rig {
                     .expect("tool-named interpreter for real ps identity");
             }
         }
+        crate::warm::perl(&scratch.join("a/claude"));
+        crate::warm::perl(&scratch.join("b/claude"));
         let sock = scratch.join("sock");
         scratch.add_tmux_server(sock.clone());
         let rig = Self {
@@ -566,6 +568,7 @@ fn updated_global_binary(shape: Shape) {
         .expect("config")
         .replace("p = carry\n", "");
     std::fs::write(&rig.config, config).expect("retired admission");
+    crate::warm::perl(&rig.binary("c", "claude"));
     success(&rig.resume());
     rig.wait_exec("c", "store-b");
     assert!(

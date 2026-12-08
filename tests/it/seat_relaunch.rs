@@ -430,6 +430,7 @@ impl Rig {
     /// holds the foreground for a moment. A fixture that started measuring
     /// there would hand the product a pane whose agent has not been exec'd yet.
     pub fn start(&self, pane: &str, slot: &str, tool: &str) {
+        crate::warm::perl(&self.scratch.join("tools").join(tool));
         let line = format!(
             "{} _run {} {slot}",
             env!("CARGO_BIN_EXE_ae"),

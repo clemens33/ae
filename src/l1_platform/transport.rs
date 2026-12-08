@@ -3740,19 +3740,17 @@ mod tests {
 
     /// Run a fake script a test has just written once, with the argument its
     /// second line exits on, so no deadline that follows pays the check macOS
-    /// makes at the first exec of a new executable. No test judges this wait.
+    /// makes at the first exec of a new executable. The wait has no deadline.
     pub(crate) fn first_exec(fake: &std::path::Path) {
-        let ran = super::spawn_until(
+        let ran = super::spawn(
             &fake.display().to_string(),
             &["--ae-first-exec"],
             &[],
-            0,
-            std::time::Duration::from_mins(1),
-            super::Out::Tagged("first-exec"),
+            super::Streams::Captured,
             None,
         );
         assert!(
-            matches!(ran, super::Ran::Exited(exit, _) if exit.success()),
+            ran.is_some_and(|out| out.status.success()),
             "the first exec of {}",
             fake.display()
         );
@@ -4495,11 +4493,16 @@ mod tests {
     }
 
     /// One fake `muse` ALONE on the child's `PATH`, run through the Muse leg.
+    /// The instant is taken when the call starts, after the fake is planted.
     #[allow(
         clippy::disallowed_methods,
         reason = "a test: plants its own fake muse in its own scratch dir"
     )]
-    fn through_muse_leg(tag: &str, body: &str, deadline: Duration) -> (super::MuseRun, String) {
+    fn through_muse_leg(
+        tag: &str,
+        body: &str,
+        deadline: Duration,
+    ) -> (super::MuseRun, String, std::time::Instant) {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir().join(format!("ae-muse-leg-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -4512,9 +4515,10 @@ mod tests {
             .expect("the fake muse is executable");
         first_exec(&fake);
         let path = dir.display().to_string();
+        let started = std::time::Instant::now();
         let ran = super::muse_quota_with(&dir, &[("PATH", path.as_str())], deadline);
         let _ = std::fs::remove_dir_all(&dir);
-        (ran, path)
+        (ran, path, started)
     }
 
     #[test]
@@ -4559,8 +4563,8 @@ mod tests {
         // Exactly the output ceiling is still an answer.
         let full = through_muse_leg("full", "exec /usr/bin/head -c 262144 /dev/zero", ROOMY).0;
         assert!(matches!(full, MuseRun::Done { text } if text.len() == 262_144));
-        let started = std::time::Instant::now();
-        let hung = through_muse_leg("hang", "exec /bin/sleep 30", Duration::from_secs(1)).0;
+        let (hung, _, started) =
+            through_muse_leg("hang", "exec /bin/sleep 30", Duration::from_secs(1));
         assert_eq!(hung, MuseRun::TimedOut);
         assert!(
             started.elapsed() < Duration::from_secs(10),
@@ -4571,7 +4575,7 @@ mod tests {
     #[test]
     fn the_muse_leg_asks_the_home_it_was_handed_and_finds_no_muse_without_one() {
         use super::MuseRun;
-        let (ran, home) =
+        let (ran, home, _) =
             through_muse_leg("home", "printf '%s' \"$HOME\"", Duration::from_secs(20));
         assert_eq!(ran, MuseRun::Done { text: home });
         // A HOME muse cannot be handed starts nothing.
@@ -4596,7 +4600,7 @@ mod tests {
         use crate::store::{SourcePresence, source_presence};
         // The fake's `PATH` holds only itself: absolute programs, or builtins.
         let body = "printf '%s\\n' \"$(pwd -P)\"; /bin/ls -A . | /usr/bin/wc -l";
-        let (ran, _) = through_muse_leg("cwd", body, Duration::from_secs(20));
+        let (ran, ..) = through_muse_leg("cwd", body, Duration::from_secs(20));
         let MuseRun::Done { text } = ran else {
             panic!("the call answered: {ran:?}");
         };

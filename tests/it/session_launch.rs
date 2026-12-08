@@ -143,6 +143,7 @@ impl Rig {
                 std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).is_ok(),
                 "an executable fake {tool}"
             );
+            crate::warm::script(&bin);
             let _ = writeln!(profiles, "{tool} = \"{}\"", bin.display());
         }
         let config = scratch.join("config");
@@ -2022,6 +2023,7 @@ fn split_binary_rig(tag: &str) -> Rig {
             std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).is_ok(),
             "an executable {side} claude"
         );
+        crate::warm::script(&bin);
     }
     let bin = rig.bin.display().to_string();
     let config = format!(

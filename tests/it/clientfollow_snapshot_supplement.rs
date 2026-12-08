@@ -91,6 +91,9 @@ fn exec_boundary_update(labeled: bool) {
     );
     let next = rig.scratch.join("next-config");
     std::fs::write(&next, &new_config).expect("future external config edit");
+    if !labeled {
+        crate::warm::perl(&rig.binary("c", "claude"));
+    }
     let path = std::env::var_os("PATH").expect("test PATH");
     let real_tmux = std::env::split_paths(&path)
         .map(|dir| dir.join("tmux"))

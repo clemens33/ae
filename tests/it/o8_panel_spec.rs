@@ -29,6 +29,7 @@ fn configured(tag: &str) -> Rig {
     .expect("harmless external agent");
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
         .expect("executable fixture agent");
+    crate::warm::script(&fake);
     std::fs::write(
         rig.home.join("config"),
         format!(
@@ -696,6 +697,7 @@ fn cold_configured(tag: &str) -> Rig {
     .expect("harmless external agent reads its own inherited tmux server");
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
         .expect("executable fixture agent");
+    crate::warm::script(&fake);
     std::fs::write(
         rig.home.join("config"),
         format!(
@@ -993,6 +995,7 @@ mod start_publication {
             .expect("an external dependency wrapper, not a fake launch");
             std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
                 .expect("executable private wrapper");
+            crate::warm::script(&wrapper);
             Self { gate, trace, wrap }
         }
 
@@ -1148,6 +1151,7 @@ mod start_publication {
         .expect("private runtime wrapper");
         std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
             .expect("executable private wrapper");
+        crate::warm::script(&wrapper);
         bin
     }
 

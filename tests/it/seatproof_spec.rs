@@ -325,6 +325,7 @@ impl World {
         let bin = self.rig.scratch.join("barrier");
         fs::create_dir_all(&bin).expect("barrier directory");
         executable(&bin.join("tmux"), TMUX_BARRIER);
+        crate::warm::script(&bin.join("tmux"));
         let mut paths = vec![bin.clone()];
         paths.extend(std::env::split_paths(&path));
         cmd.env("PATH", std::env::join_paths(paths).expect("barrier PATH"))

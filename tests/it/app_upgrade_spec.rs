@@ -314,6 +314,7 @@ impl InstalledRig {
         )
         .unwrap();
         fs::set_permissions(&next_core, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::warm::script(&next_core);
         fs::write(next_dir.join("install"), "not executed").unwrap();
         let s = "0".repeat(64);
         fs::write(

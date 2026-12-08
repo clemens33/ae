@@ -48,6 +48,7 @@ fn ask(rig: &Rig, tag: &str) -> PathBuf {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
             .expect("an executable runner");
     }
+    crate::warm::script(&script);
     let session = format!("runner-{tag}");
     assert!(
         rig.tmux(&[

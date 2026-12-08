@@ -152,6 +152,7 @@ impl Rig {
     /// Repoint the command link at version `to`, whose core is `script`.
     fn next(&self, to: &str, script: &str) {
         let core = version(&self.ae_home.join("versions").join(to), Some(script));
+        crate::warm::script(&core);
         fs::remove_file(&self.link).unwrap();
         symlink(core, &self.link).unwrap();
     }
