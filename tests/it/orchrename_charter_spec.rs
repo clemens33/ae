@@ -22,14 +22,15 @@ const HEAD: &str = "CHARTER UPDATE (ae ";
 const MARKER: &str = "You are the owner's chief of staff across the ae fleet";
 const OVERLAY_LINE: &str = "The waiting-user fixture sentence comes from the running seat overlay.";
 const TEMPLATE: &str = include_str!("../../contrib/aeorchestrator/orchestrator.config");
-/// The charter sentences of versions 3, 4, 5, 6, 7 and 8, which an older prompt lacks.
-const LATER_MARKERS: [&str; 6] = [
+/// The charter sentences of versions 3, 4, 5, 6, 7, 8 and 9, which an older prompt lacks.
+const LATER_MARKERS: [&str; 7] = [
     "never end a session whose seats hold or wait for a build or test lane claim",
     "queues a move of this seat to another model or account of the same tool",
     "Begin every reply about one topic with that topic's `#<slug>`",
     "Keep every instruction, answer and report on the owner's essential goal",
     "Keep `progress:` and `running:` current in the record of every `moving` topic",
     "Run the pass the prompt names, then declare state.",
+    "A maintenance turn carries no owner authority.",
 ];
 const BUSY: &str = "• Working (3s · esc to interrupt)";
 const IDLE: &str = "• Fixture finished";
@@ -210,7 +211,7 @@ fn assert_delivery(rig: &Rig) {
         .lines()
         .find_map(|line| line.strip_prefix("charter.main="))
         .expect("charter version stamp");
-    assert_eq!(stamp, "8", "{meta}");
+    assert_eq!(stamp, "9", "{meta}");
     assert!(
         meta.lines()
             .any(|line| line == "charter_launch.main=tok-rig")

@@ -946,26 +946,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The owner-configured wake turn raised the charter from 7 to 8: a running
-    /// launch stamped 7 is behind and gets the update turn ONCE, which teaches
-    /// the wake turn and stamps 8, and a launch stamped 8 gets nothing. The
+    /// The change pulse raised the charter from 8 to 9: a running launch
+    /// stamped 8 is behind and gets the update turn ONCE, which teaches the
+    /// maintenance turn and stamps 9, and a launch stamped 9 gets nothing. The
     /// literals stand apart from [`crate::config::SEAT_CHARTER_VERSION`], so a
-    /// constant that falls back to 7 fails here.
+    /// constant that falls back to 8 fails here.
     #[test]
-    fn a_launch_at_charter_7_gets_the_wake_charter_once_and_one_at_8_nothing() {
-        let marker = "Run the pass the prompt names, then declare state.";
-        assert_eq!(crate::config::charter_version(TEMPLATE), 8);
-        assert!(behind(7), "a launch stamped 7 is owed the update");
-        assert!(!behind(8), "a launch stamped 8 is owed nothing");
+    fn a_launch_at_charter_8_gets_the_maintenance_charter_once_and_one_at_9_nothing() {
+        let marker = "A maintenance turn carries no owner authority.";
+        assert_eq!(crate::config::charter_version(TEMPLATE), 9);
+        assert!(behind(8), "a launch stamped 8 is owed the update");
+        assert!(!behind(9), "a launch stamped 9 is owed nothing");
         let idle = (Some("waiting-user"), Frame::Idle);
-        let dir = scratch("v7-to-v8");
+        let dir = scratch("v8-to-v9");
         std::fs::write(
             dir.join("meta"),
-            "session=orch\nlaunch_id.main=tok\ncharter.main=7\ncharter_launch.main=tok\n",
+            "session=orch\nlaunch_id.main=tok\ncharter.main=8\ncharter_launch.main=tok\n",
         )
-        .expect("a launch stamped at charter 7");
+        .expect("a launch stamped at charter 8");
         let seat = Seat {
-            running: 7,
+            running: 8,
             ..seat_in(&dir)
         };
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
@@ -974,8 +974,8 @@ mod tests {
         assert!(pasted.starts_with(HEAD), "{pasted}");
         assert!(pasted.contains(marker), "the turn teaches the sentence");
         assert!(
-            pasted.contains("`⟦ae:wake <row>⟧`"),
-            "the turn teaches the wake row tag: {pasted}"
+            pasted.contains("`⟦ae:changes <n>⟧`"),
+            "the turn teaches the change tag: {pasted}"
         );
         assert!(
             pasted.lines().next().is_some_and(
@@ -984,8 +984,8 @@ mod tests {
             "the first line keeps a held rules block in force: {pasted}"
         );
         let after = meta(&dir);
-        assert!(after.contains("charter.main=8\n"), "{after}");
-        assert!(!after.contains("charter.main=7\n"), "{after}");
+        assert!(after.contains("charter.main=9\n"), "{after}");
+        assert!(!after.contains("charter.main=8\n"), "{after}");
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
         assert_eq!(
             charter,
@@ -995,14 +995,14 @@ mod tests {
         assert_eq!(pasted, None);
         let _ = std::fs::remove_dir_all(&dir);
 
-        let dir = scratch("v8-current");
+        let dir = scratch("v9-current");
         std::fs::write(
             dir.join("meta"),
-            "session=orch\nlaunch_id.main=tok\ncharter.main=8\ncharter_launch.main=tok\n",
+            "session=orch\nlaunch_id.main=tok\ncharter.main=9\ncharter_launch.main=tok\n",
         )
-        .expect("a launch stamped at charter 8");
+        .expect("a launch stamped at charter 9");
         let seat = Seat {
-            running: 8,
+            running: 9,
             ..seat_in(&dir)
         };
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));

@@ -382,8 +382,8 @@ fn charter_eight_teaches_the_wake_turn_and_preserves_the_previous_release() {
             assert!(!words.contains(retired), "{name} still says {retired:?}");
         }
     }
-    assert_eq!(crate::config::SEAT_CHARTER_VERSION, 8);
-    assert_eq!(crate::config::seat_prompt_charter(template), 8);
+    assert_eq!(crate::config::SEAT_CHARTER_VERSION, 9);
+    assert_eq!(crate::config::seat_prompt_charter(template), 9);
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/orchestrator/v2026.12.42.config");
     let old = fs::read_to_string(path).expect("byte-exact previous charter fixture");

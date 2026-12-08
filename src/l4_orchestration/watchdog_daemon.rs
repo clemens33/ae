@@ -374,6 +374,10 @@ pub struct PaneState {
     /// orchestrator main's delivery, taken by the turn that carries it and
     /// cleared after the pane's effects. Never carried into a next cycle.
     pub desk: Option<crate::desktick::Booking>,
+    /// The change pulse this cycle's observation read for the orchestrator
+    /// main's overview turn, cleared with the desk booking. Never carried into
+    /// a next cycle: the checkpoint holds the set told.
+    pub pulse: Option<crate::pulse::Sighting>,
     /// The seat-level unreachable witness (F9): the counted refusals of the
     /// current run as the PREVIOUS cycle's journal snapshot showed them,
     /// under the start key they were read against. Memory only: a restart
@@ -2595,6 +2599,58 @@ impl OverviewReading {
         !crate::watchdog::same_overview(self.checkpoint.hash.as_deref(), &self.hash)
     }
 
+    /// Whether a turn is due by content: [`Self::changed`] of the hash a turn
+    /// would be booked under, which with a `pulse` folds in the set read now,
+    /// or a pending pulse on its own. The stored set, not the delivered hash,
+    /// says what was told: a claimed turn left unconfirmed keeps the hash, and
+    /// a fleet that then returns to it still owes the change back.
+    fn changed_under(&self, pulse: Option<&crate::pulse::Sighting>) -> bool {
+        pulse.map_or_else(
+            || self.changed(),
+            |pulse| pulse.pending() || self.rehashed(pulse.pulse_hash(&self.hash)).changed(),
+        )
+    }
+
+    /// This reading booked as a turn without the change block: under the set
+    /// `pulse` says was already told, or as it is without a pulse.
+    fn plain_under(&self, pulse: Option<&crate::pulse::Sighting>) -> Self {
+        pulse.map_or_else(
+            || self.clone(),
+            |pulse| self.rehashed(pulse.plain_hash(&self.hash)),
+        )
+    }
+
+    /// The form of this reading that a turn pasted before and left to the
+    /// human was booked under: with the change block (the set `pulse` read
+    /// now) or without it (the set already told). Either form holds the
+    /// overview, so neither is pasted again while the other waits.
+    fn left_form(&self, events: &[Event], pulse: Option<&crate::pulse::Sighting>) -> Option<Self> {
+        let pulsed = pulse.map(|pulse| self.rehashed(pulse.pulse_hash(&self.hash)));
+        [pulsed, Some(self.plain_under(pulse))]
+            .into_iter()
+            .flatten()
+            .find(|form| left_overview::left_to_human(events, form))
+    }
+
+    /// The form a continuation joins: `Ok` without the change block, or `Err`
+    /// with the form left to the human, which is booked and never joined.
+    fn joinable(
+        &self,
+        events: &[Event],
+        pulse: Option<&crate::pulse::Sighting>,
+    ) -> Result<Self, Self> {
+        self.left_form(events, pulse)
+            .map_or_else(|| Ok(self.plain_under(pulse)), Err)
+    }
+
+    /// This reading booked under `hash` instead of its own.
+    fn rehashed(&self, hash: String) -> Self {
+        Self {
+            hash,
+            ..self.clone()
+        }
+    }
+
     /// Whether the `NEEDS YOU` set differs from the last delivered overview's.
     fn needs_changed(&self) -> bool {
         crate::watchdog::needs_changed(self.checkpoint.hash.as_deref(), &self.hash)
@@ -3335,6 +3391,11 @@ impl Cycle<'_> {
                 .as_ref()
                 .and(desk.as_ref())
                 .and_then(|sight| sight.booking.clone());
+            carried.pulse = seen
+                .sweep
+                .as_ref()
+                .and(desk.as_ref())
+                .and_then(|sight| sight.pulse.clone());
             drawn_block |= booked
                 .effects
                 .iter()
@@ -3389,6 +3450,7 @@ impl Cycle<'_> {
             self.reach_step(&reach, carried, err)?;
             self.tell_long_held(&acting, err)?;
             carried.desk = None;
+            carried.pulse = None;
             let standing = entry_mut(&mut carry.notices, &slot);
             self.notice_step(&acting, &reading, (settling, standing), err)?;
             if crate::effort::leg::eligible(&slot) && !self.meta_agent {

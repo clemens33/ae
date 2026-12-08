@@ -222,3 +222,22 @@ fn a_higher_observed_reason_keeps_its_own_over_the_reach_row() {
     assert_eq!(observed.reason, Reason::Dead);
     assert_eq!(observed.record, None, "a runtime death names no record");
 }
+
+#[test]
+fn a_reach_row_over_a_fresh_wait_is_blocked_but_never_past_its_ceiling() {
+    let mut lines = journal(true);
+    lines.push(format!(
+        r#"{{"ts":"{}","actor":"lead","actor_slot":"main","actor_session":"current","actor_session_id":"{SID}","action":"state","ref":"waiting-agent","summary":"on colead"}}"#,
+        at(-10)
+    ));
+    let scratch = Scratch::new("reach-fresh-wait", &lines);
+    let entry = scratch.entry(&running());
+    let seat = &entry.agents[0];
+    assert_eq!(seat.state.as_deref(), Some("waiting-agent"));
+    assert_eq!(
+        seat.reason,
+        Some(Reason::Blocked),
+        "the reach row reads blocked"
+    );
+    assert!(!seat.ceiling, "a fresh wait is not past its ceiling");
+}

@@ -4,7 +4,7 @@
 //! writers, so the overview gate and the desk-stale tick reach it without a
 //! reference into the UI layer; [`crate::monitor`] re-exports what it shows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -76,6 +76,10 @@ pub struct State {
     /// Per session (its canonical uuid, else `path<US><durable dir>`), the journal position the
     /// latest claimed desk-stale tick consumed.
     pub desk_tick_cursor: BTreeMap<String, Cursor>,
+    /// The change-pulse set last told to the orchestrator ([`crate::pulse`]),
+    /// `None` when none was ever told or the stored one is damaged: the next
+    /// turn then tells the whole set it reads.
+    pub pulse_surfaced: Option<BTreeSet<String>>,
 }
 
 impl State {
@@ -151,6 +155,10 @@ impl State {
         if let Some(at) = self.desk_tick_last_at {
             fields.push(("desk_tick_last_at", Value::Num(at)));
         }
+        if let Some(set) = &self.pulse_surfaced {
+            let items = set.iter().map(|item| Value::str(item.clone())).collect();
+            fields.push(("pulse_surfaced", Value::Arr(items)));
+        }
         fields.extend([
             ("schema_version", Value::Num(SCHEMA)),
             ("sessions", Value::obj(sessions)),
@@ -181,6 +189,7 @@ impl State {
             overview_delivered_at: num(&doc, "overview_delivered_at"),
             overview_last_delivered_at: num(&doc, "overview_last_delivered_at"),
             desk_tick_last_at: num(&doc, "desk_tick_last_at"),
+            pulse_surfaced: doc.get("pulse_surfaced").and_then(pulse_set),
             ..Self::default()
         };
         if let Some(Value::Obj(fields)) = doc.get("desk_tick_cursor") {
@@ -238,6 +247,25 @@ fn num(value: &Value, key: &str) -> Option<i64> {
         Some(&Value::Num(n)) => Some(n),
         _ => None,
     }
+}
+
+/// A stored change-pulse set, only when it is whole: an array of distinct
+/// items that each parse. Anything else is damaged and reads as none told, so
+/// the next turn tells the whole set.
+fn pulse_set(value: &Value) -> Option<BTreeSet<String>> {
+    let Value::Arr(items) = value else {
+        return None;
+    };
+    let mut set = BTreeSet::new();
+    for item in items {
+        let Value::Str(key) = item else {
+            return None;
+        };
+        if crate::pulse::parse_item(key).is_none() || !set.insert(key.clone()) {
+            return None;
+        }
+    }
+    Some(set)
 }
 
 /// A field's boolean value; anything that is not `true` is `false`.
@@ -412,6 +440,61 @@ fn swap_desk_tick(
     }
     state.desk_tick_last_at = desk.last_at;
     state.desk_tick_cursor.clone_from(&desk.cursor);
+    publish(&state_path, &state.render())?;
+    Ok(true)
+}
+
+/// The change-pulse set last told as stored now; `None` when none was told or
+/// the document is absent, untrusted or holds a damaged set.
+pub(crate) fn pulse_told(dir: &Path) -> Option<BTreeSet<String>> {
+    read(&dir.join(STATE_NAME)).and_then(|state| state.pulse_surfaced)
+}
+
+/// Claim one change-pulse turn before its submit: store `claim` as the set
+/// told only while the stored set is still `expected` and the latest overview
+/// delivery is still `overview_last`, both as the cycle's observation read
+/// them. Another writer's turn since makes this one stand down. Returns
+/// whether the claim is stored. No other field moves.
+pub(crate) fn claim_pulse(
+    dir: &Path,
+    expected: Option<&BTreeSet<String>>,
+    overview_last: Option<i64>,
+    claim: &BTreeSet<String>,
+) -> std::io::Result<bool> {
+    swap_pulse(dir, expected, Spacing::Unmoved(overview_last), Some(claim))
+}
+
+/// Put `previous` back after a proven pre-paste refusal, only while the stored
+/// set is still exactly `claim`: a newer claim is never overwritten.
+pub(crate) fn restore_pulse(
+    dir: &Path,
+    claim: &BTreeSet<String>,
+    previous: Option<&BTreeSet<String>>,
+) -> std::io::Result<bool> {
+    swap_pulse(dir, Some(claim), Spacing::Any, previous)
+}
+
+/// One locked compare-and-swap of the change-pulse set.
+fn swap_pulse(
+    dir: &Path,
+    expected: Option<&BTreeSet<String>>,
+    spacing: Spacing,
+    next: Option<&BTreeSet<String>>,
+) -> std::io::Result<bool> {
+    let state_path = dir.join(STATE_NAME);
+    let _lock = crate::store::lock(
+        &dir.join(format!("{STATE_NAME}.lock")),
+        crate::store::LOCK_WAIT,
+    )?;
+    let mut state = read(&state_path).unwrap_or_default();
+    let moved = match spacing {
+        Spacing::Unmoved(last) => state.overview_last_delivered_at != last,
+        Spacing::Any => false,
+    };
+    if moved || state.pulse_surfaced.as_ref() != expected {
+        return Ok(false);
+    }
+    state.pulse_surfaced = next.cloned();
     publish(&state_path, &state.render())?;
     Ok(true)
 }

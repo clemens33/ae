@@ -209,7 +209,7 @@ mod tests {
             agent: "lead".to_owned(),
             pane: "%1".to_owned(),
             launch: "tok".to_owned(),
-            running: 8,
+            running: 9,
             claimed: false,
             overlay: PathBuf::from("/unused"),
             session_id: String::new(),

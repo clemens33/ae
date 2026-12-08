@@ -264,7 +264,7 @@ fn the_shipped_charter_teaches_focus_and_the_owner_rules_protocol() {
         "the shipped charter names the file"
     );
     let meta = fs::read_to_string(rig.dir.join("meta")).expect("the executed charter's metadata");
-    assert!(meta.lines().any(|line| line == "charter.main=8"), "{meta}");
+    assert!(meta.lines().any(|line| line == "charter.main=9"), "{meta}");
 }
 
 #[test]

@@ -100,6 +100,7 @@ pub use l3_services::listing;
 pub use l3_services::muse_usage;
 pub use l3_services::opencode_variant;
 pub(crate) use l3_services::owner_rules;
+pub(crate) use l3_services::pulse;
 pub use l3_services::quota;
 pub use l3_services::relay;
 pub use l3_services::render;

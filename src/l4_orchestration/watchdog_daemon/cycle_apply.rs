@@ -583,16 +583,24 @@ impl Cycle<'_> {
             return Ok(());
         };
         let booking = state.desk.take();
+        let pulse = state.pulse.take();
         if !observed.overview_changed {
             // Unreachable by construction: only a changed overview is due. A
             // desk edge alone waits for one, unclaimed.
             return Ok(());
         }
-        // Pasted before and left to the human, and the booking did not follow:
-        // it is booked now, never resent.
-        if left_overview::left_to_human(on.events, overview) {
-            return self.record_overview(on, state, overview, true, err);
+        // The turn is booked under the hash of what its body reflects: with
+        // the pulse read, the set read now, which a told set equals.
+        let turn = pulse
+            .as_ref()
+            .map(|pulse| overview.rehashed(pulse.pulse_hash(&overview.hash)));
+        // Pasted before and left to the human, with or without the change
+        // block, and the booking did not follow: it is booked now, never
+        // resent, and a pending pulse waits for the human's composer.
+        if let Some(left) = overview.left_form(on.events, pulse.as_ref()) {
+            return self.record_overview(on, state, &left, true, err);
         }
+        let overview = turn.as_ref().unwrap_or(overview);
         // A stale desk is told only under a stored claim: the observation's
         // booking, claimed over exactly what that observation read. A tick or
         // overview delivered since then holds this turn whole.
@@ -609,14 +617,44 @@ impl Cycle<'_> {
         if desk.is_none() && !self.spacing_unmoved(on, err)? {
             return Ok(());
         }
+        // A changed pulse is told only under its stored claim, taken over
+        // exactly the set and delivery stamp the observation read. A claim
+        // that cannot be stored holds the whole turn, desk line included.
+        let told = match pulse.filter(crate::pulse::Sighting::pending) {
+            Some(pulse) => match self.claim_pulse(pulse, overview, on.slot, err)? {
+                PulseClaim::Claimed(pulse) => Some(pulse),
+                PulseClaim::Unproven => None,
+                PulseClaim::Held => {
+                    if let Some((previous, claim, _)) = &desk {
+                        self.unclaim_desk(previous, claim, err)?;
+                    }
+                    return Ok(());
+                }
+            },
+            None => None,
+        };
         // Delivery is CHECKED.
         let body = if let Some((_, _, line)) = &desk {
             overview.body_with(line)
         } else {
             overview.body()
         };
+        // The change block leads the turn, its marker directly after the
+        // envelope line, so no fleet text can stand in its place.
+        let body = match told.as_ref().and_then(crate::pulse::Sighting::block) {
+            Some(block) => format!("{block}\n\n{body}"),
+            None => body,
+        };
         let key = left_overview::mint(overview);
-        let delivery = self.deliver_keyed(
+        // A pulse turn never waits for a busy composer: a refusal comes back
+        // at once, the claim is restored and the next cycle reads the fleet
+        // again, so a body never lands after the change it names is gone.
+        let defer: &[(&'static str, &str)] = if told.is_some() {
+            &[("AE_SEND_DEFER_SEC", "0")]
+        } else {
+            &[]
+        };
+        let delivery = self.deliver_with(
             on.agent,
             &body,
             (
@@ -625,9 +663,13 @@ impl Cycle<'_> {
             ),
             (None, Some(&key)),
             Some(on.slot),
+            defer,
         );
         if let Some((previous, claim, _)) = desk {
             self.settle_desk(&previous, &claim, &delivery, err)?;
+        }
+        if let Some(pulse) = &told {
+            self.settle_pulse(pulse, &delivery, err)?;
         }
         let staged = |line: &str| line == crate::send::STAGED_MARKER;
         if delivery.stdout.lines().any(staged) {
@@ -716,6 +758,93 @@ impl Cycle<'_> {
                 )?;
                 Ok(DeskClaim::Skipped)
             }
+        }
+    }
+
+    /// Store the pulse read now as told before the submit, over exactly the
+    /// set and the overview delivery stamp the observation read. It claims
+    /// nothing and is [`PulseClaim::Unproven`] when the seat's incarnation is
+    /// unproven: the send then refuses before running anything. Any other
+    /// claim that cannot be stored is [`PulseClaim::Held`]: the turn waits for
+    /// a later cycle, so a pulse is never pasted without its claim.
+    pub(super) fn claim_pulse(
+        &self,
+        pulse: crate::pulse::Sighting,
+        overview: &super::OverviewReading,
+        slot: &str,
+        err: &mut impl Write,
+    ) -> crate::error::Result<PulseClaim> {
+        if tracked::expected_members(slot, self.launch_row(slot)).is_err() {
+            return Ok(PulseClaim::Unproven);
+        }
+        match crate::watchdog_state::claim_pulse(
+            self.meta_dir,
+            pulse.told.as_ref(),
+            overview.checkpoint.last_delivered_at,
+            &pulse.now,
+        ) {
+            Ok(true) => Ok(PulseClaim::Claimed(pulse)),
+            Ok(false) => {
+                writeln!(
+                    err,
+                    "ae: watchdog: a pulse or overview landed since this cycle's reading — turn held"
+                )?;
+                Ok(PulseClaim::Held)
+            }
+            Err(why) => {
+                writeln!(
+                    err,
+                    "ae: watchdog: change-pulse claim failed — turn held: {why}"
+                )?;
+                Ok(PulseClaim::Held)
+            }
+        }
+    }
+
+    /// Fold the send helper's answer into the pulse claim: only a proven
+    /// pre-paste refusal puts the set told before back, and only over this
+    /// claim itself. Any other outcome keeps it: a turn that may have landed
+    /// is never told twice.
+    pub(super) fn settle_pulse(
+        &self,
+        pulse: &crate::pulse::Sighting,
+        delivery: &transport::Delivery,
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
+        if crate::desktick::settle(delivery.code, &delivery.stdout) == crate::desktick::Settle::Keep
+        {
+            return Ok(());
+        }
+        match crate::watchdog_state::restore_pulse(self.meta_dir, &pulse.now, pulse.told.as_ref()) {
+            Ok(true) => Ok(()),
+            Ok(false) => Ok(writeln!(
+                err,
+                "ae: watchdog: change pulse refused; a newer claim stays"
+            )?),
+            Err(why) => Ok(writeln!(
+                err,
+                "ae: watchdog: change pulse refused but its claim stayed: {why}"
+            )?),
+        }
+    }
+
+    /// Put a desk claim back whose turn a held pulse stopped before any send.
+    pub(super) fn unclaim_desk(
+        &self,
+        previous: &crate::watchdog_state::DeskTick,
+        claim: &crate::watchdog_state::DeskTick,
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
+        match crate::watchdog_state::restore_desk_tick(self.meta_dir, claim, previous) {
+            Ok(true) => Ok(()),
+            Ok(false) => Ok(writeln!(
+                err,
+                "ae: watchdog: desk-stale claim kept; a newer claim stays"
+            )?),
+            Err(why) => Ok(writeln!(
+                err,
+                "ae: watchdog: desk-stale claim could not be put back: {why}"
+            )?),
         }
     }
 
@@ -1606,6 +1735,17 @@ pub(super) enum DeskClaim {
     Skipped,
     /// A tick or overview landed since the observation: its spacing holds
     /// the overview and the line alike.
+    Held,
+}
+
+/// What storing a change-pulse claim before a submit came to.
+#[derive(Debug)]
+pub(super) enum PulseClaim {
+    /// Stored: the pulse the turn tells.
+    Claimed(crate::pulse::Sighting),
+    /// The seat is unproven, so the send refuses before running anything.
+    Unproven,
+    /// Not stored: the turn waits for a later cycle.
     Held,
 }
 

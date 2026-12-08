@@ -136,6 +136,11 @@ pub struct AgentEntry {
     /// The seat's suspected expired login stands
     /// ([`crate::watchdog::login::standing`]). TABLE only.
     pub login: bool,
+    /// The seat's own `waiting-agent` declaration is past its ceiling: the
+    /// declared half of [`Self::reason`] before any alert joins it, so a login
+    /// or reach failure that also reads `blocked` never claims it. Never
+    /// published: the JSON key set is a published contract.
+    pub ceiling: bool,
     /// The seat's `effort.<slot>` record. TABLE only, same rule as `own_work`.
     pub effort: Option<crate::effort::Stored>,
     /// The seat's `tier.<slot>` row, judged against the tool it records;

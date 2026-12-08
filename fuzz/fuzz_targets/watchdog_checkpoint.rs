@@ -7,8 +7,8 @@ use libfuzzer_sys::fuzz_target;
 // watchdog reads on every orchestrator cycle and the manual `_monitor sweep`
 // rewrites. A reader that trusts a document keeps every field it understood,
 // so the document it renders from that reading reads back to the same state:
-// no field, the desk-stale tick's stamp and per-session positions included,
-// is gained, lost or changed by one more write.
+// no field, the desk-stale tick's stamp, per-session positions and the change
+// pulse's told set included, is gained, lost or changed by one more write.
 fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(data) else {
         return;

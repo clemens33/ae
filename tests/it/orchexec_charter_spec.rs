@@ -62,7 +62,7 @@ mod desklive_nudge {
                 meta,
                 format!(
                     "{solo}\nmeta_agent=true\nmain_pane={}\nlocal_config={}\nconfig={}\n\
-                     charter.main=8\ncharter_launch.main=tok-rig\nsweep_sec=900\n",
+                     charter.main=9\ncharter_launch.main=tok-rig\nsweep_sec=900\n",
                     rig.tool.pane,
                     overlay.display(),
                     global.display()
@@ -1330,6 +1330,392 @@ die "forward real tmux: $!";
         assert_eq!(enters().lines().count(), 1);
         steps.step();
         assert_eq!(fixture.receipt(), after);
+    }
+
+    const PULSE_TAG: &str = "⟦ae:changes ";
+    const WATCHDOG_PEER: &str = "⟦ae:msg from watchdog⟧";
+    const FAST_PULSE: &[(&str, &str)] = &[("AE_SEND_DEFER_SEC", "0")];
+
+    fn pulse_header(turn: &str) -> &str {
+        let mut lines = turn.lines();
+        let envelope = lines.next().expect("a submitted watchdog envelope");
+        assert!(envelope.starts_with(WATCHDOG_PEER), "{turn:?}");
+        let tag = lines.next().expect("a line directly after the envelope");
+        assert!(tag.starts_with(PULSE_TAG), "{turn:?}");
+        assert_eq!(turn.matches(PULSE_TAG).count(), 1, "{turn:?}");
+        assert_eq!(turn.matches(OVERVIEW_TRAILER).count(), 1, "{turn:?}");
+        tag
+    }
+
+    fn added_turn<'a>(before: &str, after: &'a str) -> &'a str {
+        // The fake appends each submission to one receipt. A separator is
+        // delivery-fixture syntax, so the protocol's envelope starts the check.
+        let added = after.strip_prefix(before).expect("append-only receipt");
+        added.trim_start()
+    }
+
+    fn pulse_line(turn: &str, items: &[&str]) {
+        let block = turn.split_once("\n\n").map_or(turn, |(block, _)| block);
+        assert!(
+            block
+                .lines()
+                .any(|line| items.iter().all(|word| line.contains(word))),
+            "missing {items:?} in the change block: {turn:?}"
+        );
+    }
+
+    #[test]
+    fn orchpulse_first_observation_surfaces_pending_owner_work_without_a_desk() {
+        let fixture = Fixture::new("pulse-initial");
+        assert!(!fixture.rig.tool.dir.join("desk-record").exists());
+        assert!(!fixture.rig.tool.dir.join(ae::monitor::STATE_NAME).exists());
+        for n in 1..=9 {
+            let id = format!("ae-20261121T084012Z-{n:08}");
+            fixture.event(
+                -90 + n,
+                "ask",
+                &format!(r#","ref":"{id}","target":"telegram:42""#),
+            );
+        }
+        fixture.event(
+            -70,
+            "state",
+            r#","ref":"waiting-user","summary":"Review the reserved release decision""#,
+        );
+        let (watchdog, steps) = fixture.start("pulse-initial");
+        let posted = fixture.receipt();
+        let turn = added_turn("", &posted);
+        assert_eq!(pulse_header(turn), "⟦ae:changes 10⟧");
+        pulse_line(turn, &["desk-peer:worker", "waiting-user"]);
+        pulse_line(turn, &[REF, "opened"]);
+        pulse_line(turn, &["+2 more", "desk-peer", "ae brief"]);
+        assert!(!fixture.rig.tool.dir.join("desk-record").exists());
+
+        let journal = fixture.rig.tool.events();
+        let mut delivered = journal.lines().filter_map(|line| {
+            let event = ae::events::Event::parse_line(line).ok()?;
+            (event.action == "sweep-nudge").then_some(event)
+        });
+        let event = delivered.next().expect("one persisted overview delivery");
+        assert_eq!(event.actor, "watchdog");
+        assert!(
+            event.owner_input.is_none(),
+            "a pulse carries no owner words"
+        );
+        assert!(delivered.next().is_none());
+
+        drop(watchdog);
+        drop(steps);
+        fixture.age_overview_spacing();
+        let (_watchdog, mut steps) = fixture.start("pulse-initial-restart");
+        steps.step();
+        assert_eq!(
+            fixture.receipt(),
+            posted,
+            "an unchanged fleet is silent after restart and spacing"
+        );
+    }
+
+    #[test]
+    fn orchpulse_a_held_composer_surfaces_only_the_change_still_pending() {
+        let fixture = Fixture::new("pulse-held");
+        fixture.event(-120, "state", r#","ref":"done""#);
+        let (watchdog, steps) = fixture.start("pulse-held-baseline");
+        let before = fixture.receipt();
+        assert_eq!(before.matches(OVERVIEW_TRAILER).count(), 1, "{before:?}");
+        drop(watchdog);
+        drop(steps);
+        fixture.age_overview_spacing();
+
+        let rig = &fixture.rig;
+        let hold = || {
+            rig.raw(&rig.tool.pane, "owner draft stays");
+            rig.wait(&rig.tool.pane, "owner draft in the composer", |screen| {
+                screen.contains("owner draft stays")
+            });
+        };
+        let release = || {
+            rig.key(&rig.tool.pane, "C-u");
+            chatlag_wait_idle(rig);
+        };
+        let enters = chatlag_enters(rig);
+        hold();
+        fixture.event(
+            -85,
+            "ask",
+            &format!(r#","ref":"{REF}","target":"telegram:42""#),
+        );
+        let (_watchdog, mut steps) = fixture.start_with_env("pulse-held", FAST_PULSE);
+        assert_eq!(
+            fixture.receipt(),
+            before,
+            "no turn while the draft occupies the composer"
+        );
+        assert_eq!(
+            chatlag_enters(rig),
+            enters,
+            "the owner's draft stays unsubmitted"
+        );
+
+        fixture.event(-80, "cancel", &format!(r#","ref":"{REF}""#));
+        steps.step();
+        release();
+        steps.step();
+        assert_eq!(
+            fixture.receipt(),
+            before,
+            "a settled open and close has no net change"
+        );
+
+        hold();
+        fixture.event(
+            -50,
+            "state",
+            r#","ref":"waiting-user","summary":"Select the release window""#,
+        );
+        steps.step();
+        assert_eq!(fixture.receipt(), before);
+        assert_eq!(chatlag_enters(rig), enters);
+        release();
+        steps.step();
+        let posted = fixture.receipt();
+        let turn = added_turn(&before, &posted);
+        pulse_header(turn);
+        pulse_line(turn, &["desk-peer:worker", "entered", "waiting-user"]);
+        pulse_line(turn, &["desk-peer:worker", "left", "done"]);
+        assert!(
+            !turn.contains(REF),
+            "the reverted fact stays absent: {turn:?}"
+        );
+        steps.step();
+        assert_eq!(fixture.receipt(), posted);
+    }
+
+    #[test]
+    fn orchpulse_names_owner_requests_opening_and_closing_in_both_directions() {
+        const OWNER_ASK: &str = "ae-20261121T084012Z-00000041";
+        const SEAT_ASK: &str = "ae-20261121T084012Z-00000042";
+        const INTERNAL_ASK: &str = "ae-20261121T084012Z-00000043";
+        let fixture = Fixture::new("pulse-requests");
+        fixture.event(-125, "state", r#","ref":"done""#);
+        let (watchdog, steps) = fixture.start("pulse-requests-baseline");
+        let before = fixture.receipt();
+        assert_eq!(before.matches(OVERVIEW_TRAILER).count(), 1, "{before:?}");
+        drop(watchdog);
+        drop(steps);
+        fixture.age_overview_spacing();
+
+        fixture.owner_ask(-105, OWNER_ASK);
+        fixture.event(
+            -100,
+            "ask",
+            &format!(r#","ref":"{SEAT_ASK}","target":"telegram:42""#),
+        );
+        let target = &fixture.rig.home;
+        let target_id = uuid_of(target);
+        fixture.event(
+            -95,
+            "ask",
+            &format!(r#","ref":"{INTERNAL_ASK}","target":"lead","target_slot":"main","target_session":"{target}","target_session_id":"{target_id}","target_launch_id":"tok-rig""#),
+        );
+        let (watchdog, mut steps) = fixture.start("pulse-requests-open");
+        let opened = fixture.receipt();
+        let turn = added_turn(&before, &opened);
+        assert_eq!(pulse_header(turn), "⟦ae:changes 2⟧");
+        pulse_line(turn, &[OWNER_ASK, "opened", PEER]);
+        pulse_line(turn, &[SEAT_ASK, "opened", PEER]);
+        assert!(!turn.contains(INTERNAL_ASK), "{turn:?}");
+        steps.step();
+        assert_eq!(fixture.receipt(), opened);
+        drop(watchdog);
+        drop(steps);
+        fixture.age_overview_spacing();
+
+        fixture.event(
+            -75,
+            "reply",
+            &format!(r#","ref":"{OWNER_ASK}","target":"console:local""#),
+        );
+        fixture.event(-70, "cancel", &format!(r#","ref":"{SEAT_ASK}""#));
+        let (_watchdog, mut steps) = fixture.start("pulse-requests-close");
+        let closed = fixture.receipt();
+        let turn = added_turn(&opened, &closed);
+        assert_eq!(pulse_header(turn), "⟦ae:changes 2⟧");
+        pulse_line(turn, &[OWNER_ASK, "closed", PEER]);
+        pulse_line(turn, &[SEAT_ASK, "closed", PEER]);
+        steps.step();
+        assert_eq!(fixture.receipt(), closed);
+    }
+
+    #[test]
+    fn orchpulse_retries_after_the_helper_proves_nothing_was_pasted() {
+        let fixture = Fixture::new("pulse-refusal");
+        let (watchdog, steps) = fixture.start("pulse-refusal-baseline");
+        let before = fixture.receipt();
+        assert_eq!(before.matches(OVERVIEW_TRAILER).count(), 1, "{before:?}");
+        drop(watchdog);
+        drop(steps);
+        fixture.age_overview_spacing();
+        fixture.event(
+            -60,
+            "state",
+            r#","ref":"blocked","summary":"A dependency is down""#,
+        );
+
+        let messages = fixture.rig.tool.dir.join("messages");
+        let saved = messages.with_extension("baseline");
+        fs::rename(&messages, &saved).expect("keep prior delivery bodies");
+        fs::write(&messages, "obstruct the real message store").expect("force a pre-paste refusal");
+        let (watchdog, steps) = fixture.start("pulse-prepaste");
+        assert_eq!(
+            fixture.receipt(),
+            before,
+            "a storage refusal delivers nothing"
+        );
+        let diagnostics = fs::read_to_string(fixture.rig.root.join("pulse-prepaste.err"))
+            .expect("watchdog diagnostics");
+        assert!(
+            diagnostics.contains("message body storage failed"),
+            "{diagnostics}"
+        );
+        drop(watchdog);
+        drop(steps);
+        fs::remove_file(&messages).expect("remove the message store obstruction");
+        fs::rename(&saved, &messages).expect("restore prior delivery bodies");
+
+        let (_watchdog, mut steps) = fixture.start("pulse-prepaste-retry");
+        let posted = fixture.receipt();
+        let turn = added_turn(&before, &posted);
+        assert_eq!(pulse_header(turn), "⟦ae:changes 1⟧");
+        pulse_line(turn, &["desk-peer:worker", "entered", "blocked"]);
+        steps.step();
+        assert_eq!(fixture.receipt(), posted);
+    }
+
+    #[test]
+    fn orchpulse_a_scheduled_wake_defers_a_wait_ceiling_change_to_its_own_turn() {
+        let fixture = Fixture::new("pulse-ceiling");
+        fixture.event(
+            -600,
+            "state",
+            r#","ref":"waiting-agent","summary":"Wait for an internal result""#,
+        );
+        let (watchdog, steps) = fixture.start("pulse-ceiling-before");
+        let before = fixture.receipt();
+        assert_eq!(before.matches(OVERVIEW_TRAILER).count(), 1, "{before:?}");
+        assert!(
+            !before.contains(PULSE_TAG),
+            "a fresh wait needs no owner: {before:?}"
+        );
+        drop(watchdog);
+        drop(steps);
+        fixture.age_overview_spacing();
+
+        // Lower the peer's ceiling across the same elapsed wait. The
+        // declaration and the whole peer journal are byte-identical.
+        let leaf_meta = fixture.leaf.dir.join("meta");
+        let old_meta = fs::read_to_string(&leaf_meta).expect("peer metadata");
+        fs::write(&leaf_meta, format!("{old_meta}idle_nudge_secs=60\n"))
+            .expect("shorten the peer's configured ceiling");
+        let journal = fs::read(fixture.leaf.dir.join("events.jsonl")).expect("peer journal");
+        let config = fixture.rig.root.join("config");
+        let normal = fs::read_to_string(&config).expect("private global config");
+        fs::write(
+            &config,
+            format!(
+                "{normal}\n[orchestrator_wake]\nrounds = daily 00:00 | Run the scheduled pass.\n"
+            ),
+        )
+        .expect("one owner-configured wake");
+        let (_watchdog, mut steps) = fixture.start("pulse-ceiling-and-wake");
+        let wake_receipt = fixture.receipt();
+        let wake = added_turn(&before, &wake_receipt);
+        assert!(
+            wake.contains("⟦ae:wake rounds⟧\nRun the scheduled pass."),
+            "{wake:?}"
+        );
+        assert!(
+            !wake.contains(PULSE_TAG) && !wake.contains(OVERVIEW_TRAILER),
+            "{wake:?}"
+        );
+        fs::write(config, normal).expect("no further scheduled slots in this fixture");
+
+        steps.step();
+        let posted = fixture.receipt();
+        let turn = added_turn(&wake_receipt, &posted);
+        assert_eq!(pulse_header(turn), "⟦ae:changes 1⟧");
+        pulse_line(turn, &["desk-peer:worker", "waiting-agent", "ceiling"]);
+        assert_eq!(
+            fs::read(fixture.leaf.dir.join("events.jsonl")).expect("peer journal"),
+            journal
+        );
+        steps.step();
+        assert_eq!(fixture.receipt(), posted);
+    }
+
+    #[test]
+    fn orchpulse_missing_journal_evidence_does_not_close_or_reopen_a_request() {
+        let fixture = Fixture::new("pulse-partial");
+        fixture.event(-120, "state", r#","ref":"done""#);
+        fixture.owner_ask(-105, REF);
+        let (watchdog, steps) = fixture.start("pulse-partial-baseline");
+        let before = fixture.receipt();
+        let turn = added_turn("", &before);
+        pulse_header(turn);
+        pulse_line(turn, &[REF, "opened"]);
+        drop(watchdog);
+        drop(steps);
+        fixture.age_overview_spacing();
+
+        let journal = fixture.leaf.dir.join("events.jsonl");
+        let saved = journal.with_extension("baseline");
+        fs::rename(&journal, &saved).expect("keep the complete journal");
+        fs::create_dir(&journal).expect("the real read now loses the journal");
+        let (watchdog, steps) = fixture.start("pulse-partial-loss");
+        let held = fixture.receipt();
+        assert!(
+            !added_turn(&before, &held).contains(PULSE_TAG),
+            "uncertainty is not closure: {held:?}"
+        );
+        drop(watchdog);
+        drop(steps);
+        fs::remove_dir(&journal).expect("remove the unreadable journal placeholder");
+        fs::rename(&saved, &journal).expect("restore exactly the previous journal");
+        fixture.age_overview_spacing();
+
+        let (_watchdog, mut steps) = fixture.start("pulse-partial-restored");
+        steps.step();
+        let recovered = fixture.receipt();
+        assert!(
+            !added_turn(&held, &recovered).contains(PULSE_TAG),
+            "recovering evidence is not a new request: {recovered:?}"
+        );
+    }
+
+    #[test]
+    fn orchpulse_both_shipped_charters_teach_guarded_maintenance() {
+        const CHARTER: &str = include_str!("../../contrib/aeorchestrator/CHARTER.md");
+        for (source, text) in [("documentation", CHARTER), ("seat prompt", CURRENT_OVERLAY)] {
+            let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let maintenance = normalized
+                .split_once("⟦ae:changes <n>⟧")
+                .unwrap_or_else(|| panic!("the {source} teaches the watchdog change tag"))
+                .1;
+            let paragraphs = maintenance.split_once("For an owner's status question");
+            let guidance = paragraphs.map_or(maintenance, |(guidance, _)| guidance);
+            for instruction in [
+                "desk",
+                "topic",
+                "DECIDE",
+                "A maintenance turn carries no owner authority.",
+                "#reserved",
+            ] {
+                assert!(
+                    guidance.contains(instruction),
+                    "{source} lacks {instruction:?} in its maintenance instructions"
+                );
+            }
+        }
     }
 
     #[test]
@@ -3147,7 +3533,7 @@ fn a_running_dispatcher_gets_one_charter_turn_for_its_current_launch_when_done()
     let delivered = receipt();
     assert_charter_notice(&rig.tool.dir, &delivered);
     let current = fs::read_to_string(&meta).expect("updated live meta");
-    assert!(current.lines().any(|line| line == "charter.main=8"));
+    assert!(current.lines().any(|line| line == "charter.main=9"));
     assert!(
         current
             .lines()

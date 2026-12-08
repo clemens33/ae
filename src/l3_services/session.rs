@@ -1317,7 +1317,25 @@ fn agent_entries(
                 })
                 .filter(|found| found.current)
                 .map(|found| found.class);
+            // The seat's own declared contribution, before any alert joins it.
+            let alert_reasons = [runtime_alert, alert_record.map(|(_, reason)| reason)];
+            let own = declared_state
+                .zip(declared_age_secs)
+                .filter(|_| !alert_reasons.contains(&Some(Reason::Limit)))
+                .and_then(|(state, age_secs)| {
+                    declared_reason(
+                        state,
+                        age_secs,
+                        idle_nudge_secs,
+                        (
+                            wait_rung,
+                            crate::wait_on::on_current_working(&links, &wait_facts, &slot.name),
+                        ),
+                        declared_current && !elsewhere,
+                    )
+                });
             let mut entry = AgentEntry {
+                ceiling: declared_state == Some("waiting-agent") && own == Some(Reason::Blocked),
                 conversation: None,
                 background_task: false,
                 harness_clash: None,
@@ -1366,27 +1384,7 @@ fn agent_entries(
                 // over a declaration only when it is — so it REPLACES the
                 // declared half rather than losing the tie to `blocked`.
                 reason: {
-                    let alerts = [runtime_alert, alert_record.map(|(_, reason)| reason)];
-                    let declared = declared_state
-                        .zip(declared_age_secs)
-                        .filter(|_| !alerts.contains(&Some(Reason::Limit)))
-                        .and_then(|(state, age_secs)| {
-                            declared_reason(
-                                state,
-                                age_secs,
-                                idle_nudge_secs,
-                                (
-                                    wait_rung,
-                                    crate::wait_on::on_current_working(
-                                        &links,
-                                        &wait_facts,
-                                        &slot.name,
-                                    ),
-                                ),
-                                declared_current && !elsewhere,
-                            )
-                        });
-                    let reason = Reason::rollup(alerts.into_iter().flatten().chain(declared));
+                    let reason = Reason::rollup(alert_reasons.into_iter().flatten().chain(own));
                     // The human projection of a standing seat-level
                     // unreachable row (F9): a stale or quiet seat reads
                     // `blocked`, and a rank above it keeps its own reason.
@@ -3406,6 +3404,7 @@ mod tests {
         assert_eq!(fresh.agents[0].state.as_deref(), Some("waiting-agent"));
         assert!(fresh.agents[0].wait_progress.is_some());
         assert_eq!(fresh.agents[0].reason, None, "fresh claims nobody");
+        assert!(!fresh.agents[0].ceiling, "fresh is not past its ceiling");
         assert_eq!(fresh.attention, None, "and adds no session marker");
 
         let escalated = declaration(&Scratch::new("waiting-agent-escalated"), 1_200);
@@ -3415,6 +3414,10 @@ mod tests {
             "the declaration itself stays visible"
         );
         assert_eq!(escalated.agents[0].reason, Some(Reason::Blocked));
+        assert!(
+            escalated.agents[0].ceiling,
+            "the declared half is past its ceiling"
+        );
         assert_eq!(escalated.attention, Some(Reason::Blocked));
 
         // The ceiling follows the session's PINNED cadence, the same row the

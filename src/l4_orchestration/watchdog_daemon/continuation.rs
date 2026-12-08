@@ -110,11 +110,18 @@ impl Cycle<'_> {
         if owed.phase == ContinuationPhase::Claimed {
             return self.settle_claimed(owed, &summary, on, err);
         }
-        let mut overview = on.overview.filter(|_| overview);
-        // Pasted before and left to the human: booked, and never joined.
-        if let Some(left) = overview.filter(|it| left_overview::left_to_human(on.events, it)) {
-            self.record_overview(on, state, left, true, err)?;
-            overview = None;
+        // A joined overview never carries the change pulse: it is booked under
+        // the set already told, so a pending pulse stays due for its own turn.
+        // One pasted before and left to the human is booked, and never joined.
+        let joined = on
+            .overview
+            .filter(|_| overview)
+            .map(|it| it.joinable(on.events, state.pulse.as_ref()));
+        let mut overview = None;
+        match &joined {
+            Some(Ok(plain)) => overview = Some(plain),
+            Some(Err(left)) => self.record_overview(on, state, left, true, err)?,
+            None => {}
         }
         if !self.advance_continuation(owed, ContinuationStep::Claim, err)? {
             return Ok(());

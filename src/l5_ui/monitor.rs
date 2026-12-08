@@ -441,6 +441,7 @@ pub fn sweep(prior: Option<&State>, cur: &[Observed], args: &Args) -> Outcome {
             overview_last_delivered_at: prior.overview_last_delivered_at,
             desk_tick_last_at: prior.desk_tick_last_at,
             desk_tick_cursor: prior.desk_tick_cursor.clone(),
+            pulse_surfaced: prior.pulse_surfaced.clone(),
             ..State::default()
         },
         reported_attn: BTreeSet::new(),
@@ -515,6 +516,10 @@ fn sweep_from_state(prior: Option<&State>, cur: &[Observed], args: &Args) -> Out
             .next
             .desk_tick_cursor
             .clone_from(&state.desk_tick_cursor);
+        outcome
+            .next
+            .pulse_surfaced
+            .clone_from(&state.pulse_surfaced);
     }
     outcome
 }
@@ -1149,6 +1154,11 @@ mod tests {
             ]
             .into_iter()
             .collect(),
+            pulse_surfaced: Some(
+                crate::pulse::seat("alpha", "lead", crate::pulse::SeatKind::Blocked, "why")
+                    .into_iter()
+                    .collect(),
+            ),
         };
         let text = state.render();
         assert_eq!(State::parse(&text), Some(state), "parse(render(x)) == x");

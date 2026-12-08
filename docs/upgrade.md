@@ -72,7 +72,9 @@ context and its own `RULES UPDATE` turn, not through the charter. Charter versio
 `progress:` and `running:` sentences and the reseat of another session's seat at a vendor usage limit;
 its `CHARTER UPDATE` turn reaches a running seat as version 6's does. Charter version 8 teaches the owner-configured
 wake turn (`⟦ae:wake <row>⟧` inside a watchdog peer turn) and retires the sentence that a timer never
-wakes the seat; its update turn reaches a running seat the same way. The upgrade never stops or starts the seat. A prompt that already
+wakes the seat; its update turn reaches a running seat the same way. Charter version 9 teaches the maintenance turn: an
+overview turn that opens with `⟦ae:changes <n>⟧` names the fleet changes since the last one, and the seat
+updates its topics and desk with no owner authority; its update turn reaches a running seat the same way. The upgrade never stops or starts the seat. A prompt that already
 teaches the bound owner words and the current charter stays exactly as it is, owner edits included,
 and the upgrade says nothing. A prompt that teaches the bound owner words with an older charter also
 stays as it is, and the relay keeps accepting it, but it gets one warning line with the repair

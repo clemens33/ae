@@ -589,7 +589,7 @@ fn owner_asks<'a>(journal: &'a Journal, name: &str, uuid: &str) -> Vec<&'a Event
 /// Whether `event` is an ask the owner opened in the chat of the session whose
 /// `session_id` is `uuid`: console-opened, produced by no relay, addressed to
 /// that one id.
-fn is_owner_opening(event: &Event, uuid: &str) -> bool {
+pub(crate) fn is_owner_opening(event: &Event, uuid: &str) -> bool {
     let pane = event
         .target_session_uuid
         .as_deref()

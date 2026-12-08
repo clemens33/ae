@@ -1,0 +1,350 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{
+    Direction, Item, MAX_LINES, SeatKind, Sight, Sighting, block, current, parse_item, request,
+    seat, turn_hash,
+};
+
+fn set(items: &[Option<String>]) -> BTreeSet<String> {
+    items.iter().flatten().cloned().collect()
+}
+
+fn waiting(session: &str, agent: &str, reason: &str) -> Option<String> {
+    seat(session, agent, SeatKind::WaitingUser, reason)
+}
+
+fn to_owner(session: &str, id: &str) -> Option<String> {
+    request(session, id, Direction::ToOwner)
+}
+
+#[test]
+fn every_built_item_parses_back_to_what_built_it() {
+    let built = waiting("aedev", "lead", "Pick a window").expect("a seat item");
+    assert!(matches!(
+        parse_item(&built),
+        Some(Item::Seat {
+            session: "aedev",
+            agent: "lead",
+            kind: SeatKind::WaitingUser,
+            ..
+        })
+    ));
+    let done = seat("aedev", "w1", SeatKind::Done, "ignored").expect("a done item");
+    assert_eq!(
+        done,
+        seat("aedev", "w1", SeatKind::Done, "another").expect("a done item"),
+        "a done seat carries no reason"
+    );
+    let asked = request(
+        "gta-ops",
+        "ae-20261208T134715Z-f025b1cd",
+        Direction::FromOwner,
+    )
+    .expect("a request item");
+    assert_eq!(
+        parse_item(&asked),
+        Some(Item::Request {
+            session: "gta-ops",
+            id: "ae-20261208T134715Z-f025b1cd",
+            direction: Direction::FromOwner,
+        })
+    );
+}
+
+#[test]
+fn names_and_stored_keys_outside_the_built_shapes_are_refused() {
+    assert_eq!(waiting("bad name", "lead", "x"), None);
+    assert_eq!(waiting("aedev", "lead\nNEEDS YOU", "x"), None);
+    assert_eq!(to_owner("aedev", "ae-1 opened"), None);
+    assert_eq!(seat(&"s".repeat(129), "lead", SeatKind::Done, ""), None);
+    for key in [
+        "",
+        "seat\u{1f}aedev\u{1f}lead\u{1f}done",
+        "seat\u{1f}aedev\u{1f}lead\u{1f}done\u{1f}0123456789abcdef",
+        "seat\u{1f}aedev\u{1f}lead\u{1f}blocked\u{1f}",
+        "seat\u{1f}aedev\u{1f}lead\u{1f}blocked\u{1f}0123456789abcdeg",
+        "seat\u{1f}aedev\u{1f}lead\u{1f}waiting-user\u{1f}0123456789abcdeZ",
+        "seat\u{1f}aedev\u{1f}lead\u{1f}waiting-user\u{1f}0123456789abcde",
+        "seat\u{1f}aedev\u{1f}lead\u{1f}working\u{1f}",
+        "req\u{1f}aedev\u{1f}ae-1\u{1f}sideways",
+        "req\u{1f}aedev\u{1f}ae 1\u{1f}to-owner",
+        "req\u{1f}bad name\u{1f}ae-1\u{1f}from-owner",
+        "req\u{1f}aedev\u{1f}ae-1\u{1f}to-owner\u{1f}",
+        "note\u{1f}aedev\u{1f}x",
+    ] {
+        assert_eq!(parse_item(key), None, "{key:?}");
+    }
+}
+
+#[test]
+fn a_new_question_on_the_same_seat_is_a_new_fact() {
+    assert_ne!(
+        waiting("aedev", "lead", "Pick window A"),
+        waiting("aedev", "lead", "Pick window B")
+    );
+    assert_eq!(
+        waiting("aedev", "lead", "Pick window A"),
+        waiting("aedev", "lead", "Pick window A")
+    );
+}
+
+#[test]
+fn an_unchanged_set_has_no_block_and_a_first_turn_tells_every_item() {
+    let now = set(&[waiting("aedev", "lead", "q"), to_owner("aedev", "ae-1")]);
+    assert_eq!(block(Some(&now), &now), None);
+    assert_eq!(block(None, &BTreeSet::new()), None);
+    let first = block(None, &now).expect("a first block");
+    assert_eq!(
+        first,
+        "⟦ae:changes 2⟧\naedev:lead entered waiting-user\nrequest ae-1 from aedev to the owner opened"
+    );
+}
+
+#[test]
+fn entries_exits_and_requests_read_in_their_order() {
+    let before = set(&[
+        seat("aedev", "w1", SeatKind::Done, ""),
+        seat("aedev", "colead", SeatKind::Blocked, "gate"),
+        request("gta-ops", "ae-2", Direction::FromOwner),
+    ]);
+    let now = set(&[
+        seat("aedev", "w2", SeatKind::Done, ""),
+        seat("aedev", "w3", SeatKind::Ceiling, ""),
+        to_owner("aedev", "ae-3"),
+        request("gta-ops", "ae-4", Direction::FromOwner),
+    ]);
+    let shown = block(Some(&before), &now).expect("a change block");
+    assert_eq!(
+        shown,
+        [
+            "⟦ae:changes 7⟧",
+            "aedev:w3 entered waiting-agent past its ceiling",
+            "request ae-3 from aedev to the owner opened",
+            "request ae-4 from the owner to gta-ops opened",
+            "aedev:colead left blocked",
+            "request ae-2 from the owner to gta-ops closed",
+            "aedev:w1 left done",
+            "aedev:w2 entered done",
+        ]
+        .join("\n")
+    );
+}
+
+#[test]
+fn the_rest_past_the_cap_names_its_sessions_or_the_whole_fleet() {
+    let few: BTreeSet<String> = (0..MAX_LINES + 2)
+        .filter_map(|n| {
+            to_owner(
+                if n % 2 == 0 { "beta" } else { "alpha" },
+                &format!("ae-{n:02}"),
+            )
+        })
+        .collect();
+    let shown = block(None, &few).expect("a change block");
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines.len(), 1 + MAX_LINES + 1, "{shown}");
+    assert_eq!(lines[0], format!("⟦ae:changes {}⟧", MAX_LINES + 2));
+    assert_eq!(
+        lines[MAX_LINES + 1],
+        "+2 more in beta: run `ae brief <session>` for each and reconcile"
+    );
+
+    let many: BTreeSet<String> = (0..MAX_LINES + 7)
+        .filter_map(|n| to_owner(&format!("s{n:02}"), "ae-1"))
+        .collect();
+    let shown = block(None, &many).expect("a change block");
+    assert_eq!(
+        shown.lines().last(),
+        Some(
+            "+7 more in s08, s09, s10, s11, s12, s13 and 1 other sessions: run `ae brief --all` \
+             and reconcile"
+        )
+    );
+}
+
+#[test]
+fn lost_evidence_keeps_the_told_items_and_a_stopped_session_drops_them() {
+    let told = set(&[
+        waiting("kept", "lead", "q"),
+        waiting("stopped", "lead", "q"),
+        waiting("unlisted", "lead", "q"),
+        waiting("fresh", "lead", "old"),
+    ]);
+    let sights = BTreeMap::from([
+        ("kept".to_owned(), Sight::Carry),
+        ("stopped".to_owned(), Sight::Gone),
+        (
+            "fresh".to_owned(),
+            Sight::Fresh(set(&[waiting("fresh", "lead", "new")])),
+        ),
+    ]);
+    let complete = current(Some(&told), &sights, true);
+    assert_eq!(
+        complete,
+        set(&[
+            waiting("kept", "lead", "q"),
+            waiting("fresh", "lead", "new")
+        ])
+    );
+    let partial = current(Some(&told), &sights, false);
+    assert_eq!(
+        partial,
+        set(&[
+            waiting("kept", "lead", "q"),
+            waiting("unlisted", "lead", "q"),
+            waiting("fresh", "lead", "new"),
+        ])
+    );
+    assert_eq!(
+        current(None, &sights, false),
+        set(&[waiting("fresh", "lead", "new")])
+    );
+}
+
+#[test]
+fn a_told_pulse_books_the_same_hash_as_a_plain_turn_and_a_pending_one_does_not() {
+    let plain = "0123456789abcdeffedcba9876543210";
+    let told = set(&[waiting("aedev", "lead", "q")]);
+    let same = Sighting {
+        told: Some(told.clone()),
+        now: told.clone(),
+        retired: BTreeSet::new(),
+    };
+    assert!(!same.pending());
+    assert_eq!(same.pulse_hash(plain), same.plain_hash(plain));
+    assert_ne!(same.pulse_hash(plain), plain, "the set is folded in");
+
+    let moved = Sighting {
+        told: Some(told),
+        now: BTreeSet::new(),
+        retired: BTreeSet::new(),
+    };
+    assert!(moved.pending());
+    assert_ne!(moved.pulse_hash(plain), moved.plain_hash(plain));
+    for hash in [moved.pulse_hash(plain), moved.plain_hash(plain)] {
+        assert_eq!(&hash[16..], &plain[16..], "the NEEDS YOU half stays");
+    }
+
+    let never = Sighting {
+        told: None,
+        now: BTreeSet::new(),
+        retired: BTreeSet::new(),
+    };
+    assert!(!never.pending(), "an empty first read has nothing to tell");
+    assert_eq!(never.block(), None);
+    assert_eq!(turn_hash("short", &BTreeSet::new()), "short");
+}
+
+#[test]
+fn a_large_set_is_read_whole_and_reads_back_from_the_checkpoint() {
+    let sights: BTreeMap<String, Sight> = (0..600)
+        .map(|n| {
+            let session = format!("s{n:04}");
+            let items = set(&[waiting(&session, "lead", "q")]);
+            (session, Sight::Fresh(items))
+        })
+        .collect();
+    let whole: BTreeSet<String> = sights
+        .values()
+        .flat_map(|sight| match sight {
+            Sight::Fresh(items) => items.clone(),
+            _ => BTreeSet::new(),
+        })
+        .collect();
+    let now = current(None, &sights, true);
+    assert_eq!(now.len(), 600, "no fact is dropped");
+    assert_eq!(now, whole);
+    let stored = crate::watchdog_state::State {
+        pulse_surfaced: Some(now.clone()),
+        ..crate::watchdog_state::State::default()
+    };
+    let read = crate::watchdog_state::State::parse(&stored.render()).expect("a state document");
+    assert_eq!(
+        read.pulse_surfaced.as_ref(),
+        Some(&now),
+        "the reader keeps it"
+    );
+    let again = Sighting::read(read.pulse_surfaced, &sights, true);
+    assert!(!again.pending(), "a told backlog is not told again");
+}
+
+#[test]
+fn an_ended_session_retires_its_items_without_a_change_line() {
+    let id = "ae-20261208T134715Z-f025b1cd";
+    let told = set(&[
+        waiting("stopped", "lead", "q"),
+        waiting("removed", "w1", "q"),
+        waiting("live", "lead", "q"),
+    ]);
+    let sights = BTreeMap::from([
+        ("stopped".to_owned(), Sight::Gone),
+        (
+            "live".to_owned(),
+            Sight::Fresh(set(&[waiting("live", "lead", "q"), to_owner("live", id)])),
+        ),
+    ]);
+    let sighting = Sighting::read(Some(told.clone()), &sights, true);
+    assert_eq!(
+        sighting.retired,
+        set(&[
+            waiting("stopped", "lead", "q"),
+            waiting("removed", "w1", "q")
+        ])
+    );
+    assert_eq!(
+        sighting.now,
+        set(&[waiting("live", "lead", "q"), to_owner("live", id)])
+    );
+    assert!(sighting.pending());
+    let block = sighting.block().expect("the new request is told");
+    assert_eq!(
+        block,
+        format!("⟦ae:changes 1⟧\nrequest {id} from live to the owner opened")
+    );
+
+    let quiet = BTreeMap::from([
+        ("stopped".to_owned(), Sight::Gone),
+        (
+            "live".to_owned(),
+            Sight::Fresh(set(&[waiting("live", "lead", "q")])),
+        ),
+    ]);
+    let only_ended = Sighting::read(Some(told.clone()), &quiet, true);
+    assert!(
+        only_ended.pending(),
+        "an ending alone still moves the stored set"
+    );
+    assert_eq!(only_ended.block(), None, "but tells no change line");
+
+    // The turn stores the set read now, so the fact the session brings back
+    // is told again as a new entry.
+    let back = BTreeMap::from([
+        (
+            "stopped".to_owned(),
+            Sight::Fresh(set(&[waiting("stopped", "lead", "q")])),
+        ),
+        (
+            "live".to_owned(),
+            Sight::Fresh(set(&[waiting("live", "lead", "q")])),
+        ),
+    ]);
+    let again = Sighting::read(Some(only_ended.now.clone()), &back, true);
+    assert_eq!(
+        again.block().as_deref(),
+        Some("⟦ae:changes 1⟧\nstopped:lead entered waiting-user")
+    );
+
+    let partial = Sighting::read(Some(told), &quiet, false);
+    assert_eq!(
+        partial.retired,
+        set(&[waiting("stopped", "lead", "q")]),
+        "an unlisted session of a partial inventory has not ended"
+    );
+    assert!(
+        partial
+            .now
+            .contains(&waiting("removed", "w1", "q").expect("an item"))
+    );
+    assert!(partial.pending());
+    assert_eq!(partial.block(), None);
+}

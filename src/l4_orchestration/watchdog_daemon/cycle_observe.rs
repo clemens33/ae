@@ -424,7 +424,18 @@ impl Cycle<'_> {
                     crate::desktick::LINE.to_owned()
                 },
             });
-        let sight = DeskSight { booking, last_at };
+        // An unresolved charter keeps the plain overview with its remedy: a
+        // seat still on the done-only rule must not acknowledge the changes,
+        // so the pulse stays pending until the charter version stands.
+        let pulse = (!charter_unresolved).then(|| {
+            let told = crate::watchdog_state::pulse_told(self.meta_dir);
+            pulse_now(&read, &positions, &cards, self.session, told)
+        });
+        let sight = DeskSight {
+            booking,
+            last_at,
+            pulse,
+        };
         Some((reading, sight))
     }
 
@@ -445,7 +456,9 @@ impl Cycle<'_> {
             )
             .with_working_since(last_working_declaration_at(events, self.session, agent))
             .with_overview(
-                overview.is_some_and(OverviewReading::changed),
+                overview.is_some_and(|reading| {
+                    reading.changed_under(desk.and_then(|sight| sight.pulse.as_ref()))
+                }),
                 overview.and_then(OverviewReading::persisted_outstanding_since),
                 overview.and_then(OverviewReading::persisted_last_delivery),
             )
@@ -1127,6 +1140,123 @@ pub(super) fn with_unproven(said: String, unproven: Option<&str>, pinned: Option
 pub(super) struct DeskSight {
     pub(super) booking: Option<crate::desktick::Booking>,
     last_at: Option<i64>,
+    /// The change pulse the same fleet read saw ([`crate::pulse`]).
+    pub(super) pulse: Option<crate::pulse::Sighting>,
+}
+
+/// The change-pulse set read now from the one classified fleet read and the
+/// cards the overview renders. A running session read whole contributes its
+/// items; one whose record, journal, positions or card is missing, partial or
+/// degraded keeps the items last told, and so does an unknown session or, when
+/// the inventory is partial, one it did not list. A stopped session has none,
+/// and its told items retire without a change line ([`crate::pulse::retired`]).
+/// `own` is the orchestrator's own session, which never contributes.
+fn pulse_now(
+    read: &crate::fleet_read::WorldRead,
+    positions: &crate::desktick::Positions,
+    cards: &[crate::brief::Card],
+    own: &str,
+    told: Option<std::collections::BTreeSet<String>>,
+) -> crate::pulse::Sighting {
+    use crate::pulse::Sight;
+    let entries = &read.world.sessions;
+    let classified = &read.snapshot.sessions;
+    let paired = entries.len() == classified.len();
+    let mut sights = std::collections::BTreeMap::new();
+    for (at, entry) in entries.iter().enumerate() {
+        if entry.name == own {
+            continue;
+        }
+        let sight = match entry.status {
+            Status::Stopped => Sight::Gone,
+            Status::Unknown => Sight::Carry,
+            Status::Running => {
+                let card = cards
+                    .iter()
+                    .find(|card| card.name == entry.name)
+                    .filter(|card| !card.degraded);
+                let journal = classified
+                    .get(at)
+                    .filter(|_| paired)
+                    .and_then(|classified| classified.candidate.durable.as_ref())
+                    .and_then(|record| {
+                        let journal = record.snapshot.events.as_ref()?;
+                        let ends = positions.get(&record.path)?;
+                        (ends.len() == journal.events.len()).then_some(journal)
+                    });
+                match (card, journal) {
+                    (Some(card), Some(journal)) => Sight::Fresh(pulse_items(
+                        card,
+                        entry,
+                        &journal.events,
+                        entry.session_uuid.as_deref().unwrap_or_default(),
+                    )),
+                    _ => Sight::Carry,
+                }
+            }
+        };
+        sights.insert(entry.name.clone(), sight);
+    }
+    crate::pulse::Sighting::read(told, &sights, paired && read.world.inventory_complete())
+}
+
+/// One running session's items: each seat that declares a tracked state or
+/// waits past its ceiling, each open request a seat made to the owner and each
+/// open request the owner made in its chat.
+fn pulse_items(
+    card: &crate::brief::Card,
+    entry: &crate::digest::SessionEntry,
+    events: &[Event],
+    uuid: &str,
+) -> std::collections::BTreeSet<String> {
+    use crate::pulse::{Direction, SeatKind};
+    let mut items = std::collections::BTreeSet::new();
+    // A wait past its ceiling is the seat's own declared fact, never a
+    // `blocked` that a login, reach or other alert joined to it.
+    let past_ceiling = |name: &str| {
+        entry.attention_is_exact()
+            && entry
+                .agents
+                .iter()
+                .any(|agent| agent.name == name && agent.ceiling)
+    };
+    for agent in &card.agents {
+        if let Some(kind) = SeatKind::of_state(&agent.state) {
+            items.extend(crate::pulse::seat(
+                &card.name,
+                &agent.name,
+                kind,
+                &agent.reason,
+            ));
+        } else if agent.state == "waiting-agent" && past_ceiling(&agent.name) {
+            items.extend(crate::pulse::seat(
+                &card.name,
+                &agent.name,
+                SeatKind::Ceiling,
+                "",
+            ));
+        }
+    }
+    let key = crate::events::SessionKey::new(&card.name, uuid);
+    for request in crate::session::open_requests(events, key) {
+        let Some(id) = request.reference.as_deref() else {
+            continue;
+        };
+        let to_owner = matches!(request.action.as_str(), "ask" | "review")
+            && request
+                .target
+                .as_deref()
+                .is_some_and(crate::tracked::is_human_sink);
+        let direction = if to_owner {
+            Direction::ToOwner
+        } else if !uuid.is_empty() && crate::deskcheck::is_owner_opening(request, uuid) {
+            Direction::FromOwner
+        } else {
+            continue;
+        };
+        items.extend(crate::pulse::request(&card.name, id, direction));
+    }
+    items
 }
 
 /// One classified fleet read whose reader records each journal's source

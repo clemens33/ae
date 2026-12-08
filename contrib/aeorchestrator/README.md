@@ -36,7 +36,10 @@ when the rendered content changed. Empty sections are omitted and quiet
 sessions collapse to one line. An overview is a notification, never a task: a
 human instruction already in progress finishes before the seat acknowledges
 the overview with `state done`. An idle seat runs only that acknowledgement on
-the overview turn. Each delivered change costs one minimal model turn; a timer
+an overview turn without a change block. A turn that opens with `⟦ae:changes <n>⟧`
+names the seat states and owner requests that changed since the last one, each
+once, and is a maintenance turn: the seat checks those seats and updates its
+topics and desk, with no owner authority. Each delivered change costs one minimal model turn; a timer
 alone costs none. Routine overviews do not use Telegram. It stays `done`
 between changes.
 
