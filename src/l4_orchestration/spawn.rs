@@ -43,7 +43,7 @@ use crate::transport;
 use crate::watchdog_glue;
 
 /// The usage line.
-pub const SPAWN_USAGE: &str = "Usage: spawn <name> --using <profile[@client]> [--dir <absolute path>] [--role <role>] [--size <S|M|L>] [--] [prompt]";
+pub const SPAWN_USAGE: &str = "Usage: spawn <name> --using <profile[@client]> [--dir <absolute path>] [--role <role>] [--size <S|M|L>] [--fast|--no-fast] [--] [prompt]";
 
 /// The `retire` usage.
 pub const RETIRE_USAGE: &str =
@@ -95,6 +95,9 @@ pub struct Parsed {
     /// it.
     pub role: Role,
     pub size: Size,
+    /// The codex service tier `--fast` or `--no-fast` chose, with the flag as
+    /// typed for the refusal; `None` when neither was given.
+    pub tier: Option<(crate::meta::Tier, &'static str)>,
     /// The task, as typed.
     pub prompt: String,
 }
@@ -148,6 +151,7 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
     let mut dir: Option<String> = None;
     let mut role = Role::Unclassified;
     let mut size = Size::Unclassified;
+    let mut tier = None;
     let mut rest = rest;
     loop {
         if let Some((value, tail)) = class_flag(rest, "--role") {
@@ -183,6 +187,10 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
                 dir = Some(flag["--dir=".len()..].to_owned());
                 rest = tail;
             }
+            [flag, tail @ ..] if flag == TIER_FAST || flag == TIER_STANDARD => {
+                tier = set_tier(tier, flag)?;
+                rest = tail;
+            }
             [flag, tail @ ..] if flag == "--" => {
                 rest = tail;
                 break;
@@ -215,7 +223,49 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
         dir,
         role,
         size,
+        tier,
         prompt: rest.join(" "),
+    })
+}
+
+/// The flag that runs a codex seat in Fast mode (`tier.<slot>=fast`).
+pub(crate) const TIER_FAST: &str = "--fast";
+/// The flag that pins a codex seat to the standard tier (`tier.<slot>=standard`).
+pub(crate) const TIER_STANDARD: &str = "--no-fast";
+
+/// Take `flag` as the tier choice; the two flags together, in any order or
+/// repeated contrary, refuse, because the last one winning would hide a typo
+/// that changes what the seat spends.
+///
+/// # Errors
+///
+/// The refusal when `--fast` and `--no-fast` were both given.
+pub(crate) fn set_tier(
+    current: Option<(crate::meta::Tier, &'static str)>,
+    flag: &str,
+) -> Result<Option<(crate::meta::Tier, &'static str)>, String> {
+    let next = if flag == TIER_FAST {
+        (crate::meta::Tier::Fast, TIER_FAST)
+    } else {
+        (crate::meta::Tier::Standard, TIER_STANDARD)
+    };
+    match current {
+        Some((tier, _)) if tier != next.0 => Err(format!(
+            "Error: {TIER_FAST} and {TIER_STANDARD} contradict each other — give one."
+        )),
+        _ => Ok(Some(next)),
+    }
+}
+
+/// The refusal a tier flag earns on a seat whose tool has no service-tier
+/// switch in [`ToolKind::tier_argv`]: ae never drops the flag or passes it on.
+pub(crate) fn tier_tool_refusal(flag: &str, profile: &str, tool: ToolKind) -> Option<String> {
+    tool.tier_argv(crate::meta::Tier::Fast).is_none().then(|| {
+        format!(
+            "Error: {flag} sets a service tier, and profile '{profile}' runs {}, which has no tier switch ae knows (it has one for: {}) — choose such a profile or drop {flag}.",
+            tool.as_str(),
+            ToolKind::tier_clients()
+        )
     })
 }
 
@@ -1199,6 +1249,14 @@ fn record_spawned_seat_opening(
     };
     // Tool and binary come from the one validated parse.
     let tool = lexed.tool();
+    // Before any seat exists: a tier on another client is refused, never
+    // dropped and never passed on.
+    if let Some(why) = parsed
+        .tier
+        .and_then(|(_, flag)| tier_tool_refusal(flag, &parsed.profile, tool))
+    {
+        return Err(why);
+    }
     let binary = lexed.binary.clone();
     let session_id = if launch::takes_launch_session_id(tool) {
         launch::generate_uuid()
@@ -1231,6 +1289,7 @@ fn record_spawned_seat_opening(
         binary: &binary,
         sid,
         launch_id: Some(&launch_id),
+        tier: parsed.tier.map(|(tier, _)| tier),
     };
     // The assignment's opening is journaled inside the seat write, before the
     // roster row is published: nothing that reads the roster can see this seat
@@ -3186,6 +3245,39 @@ mod tests {
     use super::{BriefRecovery, Undelivered, drop_launch_artifacts, record_for_retry};
     use crate::time::Timestamp;
     use std::os::unix::fs::PermissionsExt as _;
+
+    /// `--fast` and `--no-fast` set the tier, a repeat of the same flag is no
+    /// contradiction, and the two together refuse.
+    #[test]
+    fn the_tier_flags_set_one_tier_and_refuse_a_contradiction() {
+        use super::{TIER_FAST, TIER_STANDARD, set_tier};
+        use crate::meta::Tier;
+        let fast = set_tier(None, TIER_FAST).unwrap();
+        assert_eq!(fast, Some((Tier::Fast, TIER_FAST)));
+        assert_eq!(set_tier(fast, TIER_FAST).unwrap(), fast);
+        assert_eq!(
+            set_tier(None, TIER_STANDARD).unwrap(),
+            Some((Tier::Standard, TIER_STANDARD))
+        );
+        let both = set_tier(fast, TIER_STANDARD).unwrap_err();
+        assert!(
+            both.contains("--fast") && both.contains("--no-fast"),
+            "{both}"
+        );
+    }
+
+    /// A tier flag on a client without a tier switch refuses by flag, profile
+    /// and tool, naming where the tier works; codex refuses nothing.
+    #[test]
+    fn a_tier_flag_refuses_a_client_without_a_switch() {
+        use super::tier_tool_refusal;
+        use crate::tool::ToolKind;
+        assert_eq!(tier_tool_refusal("--fast", "sol", ToolKind::Codex), None);
+        let why = tier_tool_refusal("--no-fast", "opus", ToolKind::Claude).unwrap();
+        for word in ["--no-fast", "'opus'", "claude", "codex"] {
+            assert!(why.contains(word), "{word}: {why}");
+        }
+    }
 
     /// The linger Enter at the boundary where Claude's frame turns from idle to
     /// warming: the same staged brief head presses Enter on the idle frame and

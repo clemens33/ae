@@ -360,7 +360,8 @@ Usage:
                          admits no seat says 'no seat admitted' and exits 0.
                          A seat running it is skipped as 'initiating seat': it cannot
                          answer its own checkpoint, so run it from a shell outside every seat.
-  ae reseat <session> <agent> --using <profile[@client]> [--stop-unknown]
+  ae reseat <session> <agent> --using <profile[@client]> [--fast|--no-fast] [--stop-unknown]
+  ae reseat <session> <agent> --fast|--no-fast [--stop-unknown]
                          Move ONE seat to another profile in place: same slot, pane, name
                          and records. Another account of the same tool keeps the whole
                          conversation; across tools the successor is handed ae's account
@@ -370,6 +371,9 @@ Usage:
                          two identical reads. That witness is a pane option: a forged one can
                          make this opted-in reseat stop a Busy seat whose two reads match,
                          and a running turn whose screen stays still can be stopped too
+                         --fast / --no-fast run the seat at its client's Fast mode or
+                         standard tier from its next start on (today codex only); without
+                         --using the seat keeps its profile and account.
   ae reboot [-f] [--keep-history] [--digest-only] [name]
                          Hand this session over to a fresh one: freeze the roster, archive
                          the memory, end it, and relaunch the same agents against that

@@ -40,6 +40,10 @@ fuzz_target!(|data: &[u8]| {
         // The release with its start: both rows, partial, duplicate, bad start.
         let _ = std::hint::black_box(ae::meta::version_proof(data, slot));
         let _ = std::hint::black_box(parsed.version_proof(slot));
+        // The service tier row: absent, fast, standard, duplicate, bare, damaged.
+        let _ = std::hint::black_box(ae::meta::raw_seat_tier(data, slot));
+        let _ = std::hint::black_box(parsed.tier(slot));
+        let _ = std::hint::black_box(ae::meta::tier_claims(data, slot));
         let _ = std::hint::black_box(parsed.observed_record(slot));
         let _ = std::hint::black_box(parsed.launch_baseline(slot));
         let _ = std::hint::black_box(parsed.launch_id(slot));

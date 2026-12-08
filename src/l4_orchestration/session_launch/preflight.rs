@@ -1217,6 +1217,44 @@ pub(super) fn restore_roster(
     Ok(ControlFlow::Continue(()))
 }
 
+/// A fresh launch's `[fast]` rows, judged on the seats as they will start
+/// (the `--seat` overrides applied): a seat whose client has no service-tier
+/// switch (`ToolKind::tier_argv`) refuses before anything is created, never
+/// dropped and never passed on. A resume never calls this: an existing session
+/// keeps its recorded `tier.<slot>` rows, dormant on a tool without a switch.
+pub(super) fn check_fast_rows(
+    seats: &[Seat],
+    seat_overrides: Option<&SeatOverrideSnapshot>,
+    err: &mut impl Write,
+) -> crate::error::Result<ControlFlow<u8>> {
+    let mut starting = seats.to_vec();
+    if let Some(snapshot) = seat_overrides
+        && apply_seat_overrides(snapshot, &mut starting).is_err()
+    {
+        // `restore_roster` refuses that override with its own words.
+        return Ok(ControlFlow::Continue(()));
+    }
+    let violations = starting
+        .iter()
+        .filter_map(|seat| {
+            let tier = seat.tier?;
+            seat.tool
+                .tier_argv(tier)
+                .is_none()
+                .then(|| config::Violation::FastUnsupported {
+                    name: seat.name.clone(),
+                    profile: seat.profile.clone(),
+                    tool: seat.tool,
+                })
+        })
+        .collect::<Vec<_>>();
+    if violations.is_empty() {
+        return Ok(ControlFlow::Continue(()));
+    }
+    write!(err, "{}", config::render_violations(&violations))?;
+    Ok(ControlFlow::Break(EXIT_FAILED))
+}
+
 /// Lex every restored spawned seat's command before anything is created.
 ///
 /// A spawned seat records a PROFILE NAME, and the resume looks that name up

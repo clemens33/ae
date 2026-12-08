@@ -1969,6 +1969,7 @@ fn a_resume_document_carries_the_observed_model_pair_forward() {
         pane: "%0".to_owned(),
         command_snapshot: None,
         successor_of: None,
+        tier: None,
     }];
     let watchdog = super::WatchdogFacts {
         meta_agent: false,
@@ -2093,6 +2094,7 @@ fn resume_parts(
         pane: "%0".to_owned(),
         command_snapshot: None,
         successor_of: None,
+        tier: None,
     }];
     let watchdog = super::WatchdogFacts {
         meta_agent: false,

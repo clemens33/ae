@@ -47,6 +47,7 @@ fn paired<'a>(
     base: Option<&'a str>,
 ) -> SeatMove<'a> {
     SeatMove {
+        tier: None,
         profile: "preset",
         binary: "claude",
         launch_id: "new-token",
@@ -181,6 +182,7 @@ fn presetreseat_bare_replacements_keep_the_existing_exact_document_for_all_three
             &current,
             "main",
             &SeatMove {
+                tier: None,
                 profile: "preset",
                 binary: "claude",
                 launch_id: "new-token",
@@ -209,6 +211,7 @@ fn presetreseat_pair_collapses_duplicate_invalid_client_rows_while_bare_removes_
         &current,
         "main",
         &SeatMove {
+            tier: None,
             profile: "preset",
             binary: "claude",
             launch_id: "new-token",

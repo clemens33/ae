@@ -766,23 +766,40 @@ fn observe_codex(
             coverage_row(entry, tool, Coverage::Truncated, retired)
         };
     }
-    match parsed.last_model {
-        Some(model) => priced_row(
-            entry,
-            model,
-            parsed.tokens,
-            RowFacts {
-                tool,
-                observed_at,
-                retired,
-                approximate: parsed.approximate || parsed.model_changed,
-            },
-            inputs.prices,
-            unpriced,
-        ),
-        None => unreadable(entry, tool, "rollout has no model", retired),
+    let Some(model) = parsed.last_model else {
+        return unreadable(entry, tool, "rollout has no model", retired);
+    };
+    let facts = RowFacts {
+        tool,
+        observed_at,
+        retired,
+        approximate: parsed.approximate || parsed.model_changed,
+    };
+    if !parsed.priority {
+        return priced_row(entry, model, parsed.tokens, facts, inputs.prices, unpriced);
     }
+    // Priority-tier turns bill above the book's standard rate, and the
+    // rollout does not say which turns ran at it: keep every token, claim no
+    // spend, and so leave the total partial.
+    let mut row = priced_row(
+        entry,
+        model,
+        parsed.tokens,
+        facts,
+        inputs.prices,
+        &mut Vec::new(),
+    );
+    row.usd_micro = None;
+    let named = format!("{}{PRIORITY_UNPRICED}", row.model);
+    if !unpriced.contains(&named) {
+        unpriced.push(named);
+    }
+    row
 }
+
+/// The `unpriced` suffix of a model whose rollout ran priority-tier (codex
+/// Fast mode) turns: the book has no priority rate, so the seat has no spend.
+const PRIORITY_UNPRICED: &str = " (priority tier)";
 
 type ClaudeFiles = Option<(claude::Parsed, Vec<claude::Parsed>, Option<i64>, bool)>;
 
@@ -1859,6 +1876,15 @@ fn render_table(observation: &Observation) -> String {
             total
         });
     lines.push(TableLine::Cells(total_cells("fleet", &fleet)));
+    for model in observation
+        .unpriced
+        .iter()
+        .filter_map(|named| named.strip_suffix(PRIORITY_UNPRICED))
+    {
+        lines.push(TableLine::Note(format!(
+            "{model}: priority tier (codex Fast mode) has no price; usd excludes it, totals partial"
+        )));
+    }
     aligned_table(lines)
 }
 

@@ -199,6 +199,44 @@ pub struct RosterEntry {
     pub work_dir: RecordedWorkDir,
 }
 
+/// A codex seat's service tier (`tier.<slot>`): the owner's per-seat choice
+/// between codex Fast mode and the standard tier. ONE row, written by a roster
+/// launch, a spawn or a reseat that named it, kept by every other move, and
+/// read by [`raw_seat_tier`] alone. Absence is no choice at all: the launch
+/// adds no tier word and codex keeps its own configured tier.
+pub const TIER_PREFIX: &str = "tier.";
+
+/// The two values a `tier.<slot>` row may hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tier {
+    /// Codex Fast mode: `-c service_tier=priority`.
+    Fast,
+    /// An explicit standard tier: `-c service_tier=default`, which overrides a
+    /// Fast tier that codex's own config would otherwise select.
+    Standard,
+}
+
+impl Tier {
+    /// The row value and the word `ae list` shows.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Fast => "fast",
+            Self::Standard => "standard",
+        }
+    }
+
+    /// The row value as written, exactly.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "fast" => Some(Self::Fast),
+            "standard" => Some(Self::Standard),
+            _ => None,
+        }
+    }
+}
+
 /// What a seat's optional `work_dir.<slot>` row says.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum RecordedWorkDir {
@@ -438,6 +476,8 @@ pub struct Meta {
     observed_raw: String,
     /// Every `version.<slot>` row, duplicates included, for [`tool_version`].
     version_raw: String,
+    /// Every `tier.<slot>` row, duplicates included, for [`raw_seat_tier`].
+    tier_raw: String,
     /// `harness_session_prior.<slot>` rows, kept RAW until the accessor splits
     /// them; the family is this parser's own, so it never doubts the roster.
     harness_session_priors: Vec<(String, String)>,
@@ -593,6 +633,10 @@ pub(crate) struct SeatMove<'a> {
     /// The approved `profile@client` pair this move lands on, with the account
     /// its gate-judged command selects; `None` is a bare move.
     pub pair: Option<PairIdentity<'a>>,
+    /// The `tier.<slot>` the move's `--fast` or `--no-fast` chose. `None`
+    /// leaves the row as it is: every other move, automatic ones included,
+    /// keeps the owner's tier choice.
+    pub tier: Option<Tier>,
 }
 
 /// The identity a `profile@client` move publishes beside the bare profile:

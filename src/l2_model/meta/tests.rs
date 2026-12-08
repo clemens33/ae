@@ -341,6 +341,7 @@ mod effort_resume_spec {
                 &original(),
                 "main",
                 &SeatMove {
+                    tier: None,
                     profile: "custom",
                     binary: "claude",
                     launch_id: "tok-2",
@@ -1094,6 +1095,7 @@ fn seated() -> String {
 
 fn moving_to<'a>(profile: &'a str, binary: &'a str, id: &'a str) -> super::SeatMove<'a> {
     super::SeatMove {
+        tier: None,
         profile,
         binary,
         launch_id: "L-NEW",
@@ -1110,6 +1112,7 @@ fn moving_to<'a>(profile: &'a str, binary: &'a str, id: &'a str) -> super::SeatM
 /// same tool, reached by copying its files.
 fn carrying<'a>(profile: &'a str, binary: &'a str, home: &'a str) -> super::SeatMove<'a> {
     super::SeatMove {
+        tier: None,
         profile,
         binary,
         launch_id: "L-NEW",
@@ -1210,6 +1213,7 @@ fn a_carried_conversation_keeps_its_id_its_floor_and_leaves_no_predecessor() {
     // An IMPLICIT target is one identity with the HOME that selected it,
     // and both of its rows are published in this same document.
     let implicit = super::SeatMove {
+        tier: None,
         profile: "cc-work",
         binary: "claude",
         launch_id: "L-NEW",
@@ -4015,6 +4019,7 @@ mod keepconv_spec {
             text,
             "main",
             &super::super::SeatMove {
+                tier: None,
                 profile: "new",
                 binary: "claude",
                 launch_id: "new-launch",
@@ -4051,4 +4056,59 @@ mod keepconv_spec {
             );
         }
     }
+}
+
+/// The `tier.<slot>` row: absent, one valid row, and every damage shape the
+/// seat's start refuses (another value, a bare row, a duplicate), read from
+/// the raw bytes and through the parse alike; another slot's row and a longer
+/// key are not this seat's.
+#[test]
+fn the_tier_row_reads_one_valid_row_and_names_every_damage() {
+    use super::{Meta, Tier, raw_seat_tier, tier_claims};
+    let read = |text: &str| {
+        let raw = raw_seat_tier(text.as_bytes(), "main");
+        assert_eq!(Meta::parse(text).tier("main"), raw, "{text:?}");
+        raw
+    };
+    assert_eq!(read("seat.main=lead\n"), Ok(None));
+    assert_eq!(read("tier.main=fast\n"), Ok(Some(Tier::Fast)));
+    assert_eq!(read("tier.main=standard\n"), Ok(Some(Tier::Standard)));
+    assert_eq!(read("tier.worker.0=fast\ntier.mainx=fast\n"), Ok(None));
+    for (text, why) in [
+        ("tier.main=sprint\n", "not fast or standard"),
+        ("tier.main=FAST\n", "not fast or standard"),
+        ("tier.main\n", "no value"),
+        ("tier.main=fast\ntier.main=fast\n", "more than once"),
+        ("tier.main=fast\ntier.main=standard\n", "more than once"),
+    ] {
+        let refused = read(text).unwrap_err();
+        assert!(
+            refused.contains("tier.main") && refused.contains(why),
+            "{text:?}: {refused}"
+        );
+    }
+    assert_eq!(
+        tier_claims(
+            b"tier.main=fast\ntier.mainx=x\ntier.main\nseat.main=a\n",
+            "main"
+        ),
+        [&b"tier.main=fast"[..], &b"tier.main"[..]]
+    );
+}
+
+/// A move with a tier writes exactly that one row; a move without one keeps
+/// whatever row the seat recorded.
+#[test]
+fn a_reseat_writes_its_tier_row_and_keeps_the_row_otherwise() {
+    use super::Tier;
+    const NEW: &str = "22222222-2222-4222-8222-222222222222";
+    let recorded = format!("{}tier.main=fast\n", seated());
+    let kept = super::reseated(&recorded, "main", &moving_to("lunam", "codex", NEW));
+    assert_eq!(kept.matches("tier.main=").count(), 1, "{kept}");
+    assert!(kept.contains("tier.main=fast\n"), "{kept}");
+    let mut to_standard = moving_to("lunam", "codex", NEW);
+    to_standard.tier = Some(Tier::Standard);
+    let moved = super::reseated(&recorded, "main", &to_standard);
+    assert_eq!(moved.matches("tier.main=").count(), 1, "{moved}");
+    assert!(moved.contains("tier.main=standard\n"), "{moved}");
 }

@@ -1744,3 +1744,76 @@ fn only_the_named_fable_release_alias_keeps_native_rates() {
     assert_eq!(book.price("claude-fable-5-1-20260902"), None);
     assert_eq!(book.price("fable"), None);
 }
+
+#[test]
+fn codex_priority_history_preserves_tokens_and_excludes_base_price() {
+    let root = super::cli::OwnedScratch::root("usage", "cf-price");
+    let store = root.join("codex");
+    let day = store.join("sessions/2026/09/08");
+    let session = root.join("sessions/live");
+    std::fs::create_dir_all(&day).expect("Codex day");
+    std::fs::create_dir_all(&session).expect("session");
+    std::fs::write(
+        session.join("meta"),
+        format!(
+            "schema=2\nseat.main=lead\nharness_session.main={CODEX_ID}\nagent_bin.main=codex\nconfig_home.main={}\n",
+            store.display()
+        ),
+    )
+    .expect("meta");
+    let sessions = [SessionInput {
+        name: "live".to_owned(),
+        path: session,
+    }];
+    let rollout = day.join(format!("rollout-2026-09-08T09-00-00-{CODEX_ID}.jsonl"));
+    for tier in ["default", "priority"] {
+        // Both histories end on default with the same model and counter.
+        // An earlier Fast turn still contributes to the cumulative count.
+        std::fs::write(
+            &rollout,
+            format!(
+                r#"{{"type":"event_msg","payload":{{"type":"thread_settings_applied","thread_settings":{{"service_tier":"{tier}"}}}}}}
+{{"type":"turn_context","payload":{{"model":"gpt-5.6-sol"}}}}
+{{"type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":100,"output_tokens":10}}}}}}}}
+{{"type":"event_msg","payload":{{"type":"thread_settings_applied","thread_settings":{{"service_tier":"default"}}}}}}
+{{"type":"turn_context","payload":{{"model":"gpt-5.6-sol"}}}}
+{{"type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":200,"output_tokens":20}}}}}}}}
+"#
+            ),
+        )
+        .expect("synthetic two-turn Codex rollout");
+        let observation = ae::usage::observe(&Inputs {
+            home: Some(&root),
+            sessions: &sessions,
+            prices: &prices::Book::default(),
+            now: 1_788_858_600,
+        });
+        let result = &observation.sessions[0];
+        let seat = &result.seats[0];
+        assert_eq!((seat.tokens.input, seat.tokens.output), (200, 20));
+        if tier == "priority" {
+            assert_eq!(seat.usd_micro, None, "no base price on priority usage");
+            assert_eq!(
+                result.total.usd_micro, 0,
+                "USD aggregate excludes the rollout"
+            );
+            assert!(
+                result.total.partial,
+                "tokens are present but spend is partial"
+            );
+            let rendered = ae::usage::render(&observation, false).to_ascii_lowercase();
+            assert!(
+                rendered.contains("priority") && rendered.contains("partial"),
+                "{rendered}"
+            );
+            let json = ae::usage::render(&observation, true);
+            assert!(
+                json.contains("\"usd_micro\":null") && json.contains("\"partial\":true"),
+                "{json}"
+            );
+        } else {
+            assert!(seat.usd_micro.is_some_and(|cost| cost > 0));
+            assert!(!result.total.partial);
+        }
+    }
+}

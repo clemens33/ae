@@ -17,6 +17,9 @@ pub struct Parsed {
     pub last_model: Option<String>,
     /// At least two observed turn contexts named different models.
     pub model_changed: bool,
+    /// A read part of the rollout applied the priority service tier (codex
+    /// Fast mode): its turns bill at a rate the price book does not carry.
+    pub priority: bool,
     counter_state: CounterState,
 }
 
@@ -73,6 +76,7 @@ pub fn parse_with_head(head: &[u8], tail: &[u8], tail_starts_at_boundary: bool) 
         .zip(tail_first_model.as_ref())
         .is_some_and(|(left, right)| left != right);
     parsed.model_changed |= head.model_changed || boundary_changed;
+    parsed.priority |= head.priority;
     if parsed.last_model.is_none() {
         parsed.last_model = head.last_model;
     }
@@ -110,6 +114,13 @@ fn parse_tail(bytes: &[u8], starts_at_boundary: bool) -> Parsed {
                 let Some(payload) = value.get("payload") else {
                     continue;
                 };
+                if payload.get_str("type") == Some("thread_settings_applied") {
+                    parsed.priority |= payload
+                        .get("thread_settings")
+                        .and_then(|settings| settings.get_str("service_tier"))
+                        .is_some_and(|tier| matches!(tier, "priority" | "fast"));
+                    continue;
+                }
                 if payload.get_str("type") != Some("token_count") {
                     continue;
                 }
@@ -159,5 +170,45 @@ fn valid_count(value: Option<&json::Value>) -> Option<u64> {
         json::Value::Num(number) => u64::try_from(*number).ok(),
         json::Value::Raw(raw) => raw.parse().ok(),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse, parse_with_head};
+
+    fn settings(tier: &str) -> String {
+        format!(
+            "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"thread_settings_applied\",\"thread_settings\":{{\"service_tier\":\"{tier}\"}}}}}}\n"
+        )
+    }
+
+    const COUNT: &str = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":100,\"output_tokens\":10}}}}\n";
+
+    /// A priority (or `fast`) tier applied anywhere in the read bytes marks
+    /// the rollout, head or tail, and the token count still reads; the
+    /// default tier, a settings event without a tier and a skipped first
+    /// line do not.
+    #[test]
+    fn a_priority_tier_event_marks_the_rollout_and_keeps_the_count() {
+        for (tier, priority) in [
+            ("priority", true),
+            ("fast", true),
+            ("default", false),
+            ("flex", false),
+        ] {
+            let parsed = parse(format!("{}{COUNT}", settings(tier)).as_bytes(), true);
+            assert_eq!(parsed.priority, priority, "{tier}");
+            assert!(parsed.has_token_count(), "{tier}");
+            assert_eq!(parsed.tokens.input, 100, "{tier}");
+        }
+        let untiered = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"thread_settings_applied\",\"thread_settings\":{}}}\n";
+        assert!(!parse(format!("{untiered}{COUNT}").as_bytes(), true).priority);
+        let cut = parse(format!("{}{COUNT}", settings("priority")).as_bytes(), false);
+        assert!(!cut.priority, "a tail's partial first line is never read");
+        let headed = parse_with_head(settings("priority").as_bytes(), COUNT.as_bytes(), true);
+        assert!(headed.priority, "the head's tier reaches the merged parse");
+        let plain = parse_with_head(COUNT.as_bytes(), COUNT.as_bytes(), true);
+        assert!(!plain.priority);
     }
 }

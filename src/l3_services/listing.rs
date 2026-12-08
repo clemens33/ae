@@ -434,6 +434,7 @@ fn push_agent_line(out: &mut String, session: &SessionEntry, agent: &AgentEntry,
         out.push_str(cell);
     }
     effort_cell(agent.effort.as_ref(), out);
+    tier_cell(agent.tier, out);
     if let Some(cell) = agent
         .conversation
         .as_ref()
@@ -570,6 +571,21 @@ fn effort_cell(effort: Option<&crate::effort::Stored>, out: &mut String) {
         State::PendingUp => write!(out, " · effort:pending {low}->{base}"),
         State::RestartDown => write!(out, " · effort:restarting {base}->{low}"),
         State::RestartUp => write!(out, " · effort:restarting {low}->{base}"),
+    };
+}
+
+/// The tier cell: the codex service tier the seat records, said where it
+/// spends (` · fast`), where it waits for the seat to run codex again, or where
+/// the next start refuses. No row draws nothing.
+fn tier_cell(tier: Option<crate::digest::TierCell>, out: &mut String) {
+    use crate::digest::TierCell;
+    let _ = match tier {
+        None => return,
+        Some(TierCell::Active(tier)) => write!(out, " · {}", tier.word()),
+        Some(TierCell::Inactive(tier, tool)) => {
+            write!(out, " · {} (inactive: {})", tier.word(), tool.as_str())
+        }
+        Some(TierCell::Damaged) => write!(out, " · tier:damaged"),
     };
 }
 

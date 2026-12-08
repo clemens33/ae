@@ -550,6 +550,7 @@ fn effort_reseat_permission_fault_keeps_the_claim_and_retry_does_not_append_twic
 
 fn destination(conversation: Conversation<'_>) -> SeatMove<'_> {
     SeatMove {
+        tier: None,
         profile: "new-profile",
         binary: "claude",
         launch_id: "new-token",

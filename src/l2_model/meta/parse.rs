@@ -18,8 +18,8 @@ use super::{
     Rows, SCHEMA_KEY, SEAT_CONFIG_FILE, SEAT_PREFIX, SEAT_WORK_DIR_CONTROL,
     SEAT_WORK_DIR_DUPLICATED, SEAT_WORK_DIR_EMPTY, SEAT_WORK_DIR_NO_VALUE, SEAT_WORK_DIR_NON_UTF8,
     SEAT_WORK_DIR_PREFIX, SEAT_WORK_DIR_RELATIVE, SERVER_KEY, SERVER_KIND_KEY, STARTED_KEY,
-    SeatProvenance, SeatTarget, Selector, ServerSelector, SlotClaim, VERSION_PREFIX,
-    VERSION_START_PREFIX, VOICE_PREFIX,
+    SeatProvenance, SeatTarget, Selector, ServerSelector, SlotClaim, TIER_PREFIX, Tier,
+    VERSION_PREFIX, VERSION_START_PREFIX, VOICE_PREFIX,
 };
 
 impl RecordedWorkDir {
@@ -140,6 +140,12 @@ impl Meta {
             {
                 meta.version_raw.push_str(raw);
                 meta.version_raw.push('\n');
+            }
+            // The tier row is its reader's, RAW: a duplicate or a bad value is
+            // that reader's refusal, never a silent pick.
+            if claimed.starts_with(TIER_PREFIX.as_bytes()) {
+                meta.tier_raw.push_str(raw);
+                meta.tier_raw.push('\n');
             }
             // One trailing carriage return is line ENDING, not value: a CRLF
             // meta would otherwise put an invisible byte on the end of a path.
@@ -388,6 +394,8 @@ impl Meta {
                 } else if key.starts_with(VERSION_PREFIX) || key.starts_with(VERSION_START_PREFIX) {
                     // RAW: `tool_version` and `version_proof` are their readers
                     // and judge damage.
+                } else if key.starts_with(TIER_PREFIX) {
+                    // RAW: `raw_seat_tier` is its reader and judges damage.
                 } else if let Some(slot) = key.strip_prefix(ROSTER_PREFIX) {
                     self.note_legacy(slot, line);
                 } else if let Some(slot) = key.strip_prefix(SEAT_PREFIX) {
@@ -847,6 +855,15 @@ impl Meta {
         tool_version(self.version_raw.as_bytes(), slot)
     }
 
+    /// The seat's service tier, judged by [`raw_seat_tier`].
+    ///
+    /// # Errors
+    ///
+    /// The refusal for a present row that is not one sole `fast` or `standard`.
+    pub fn tier(&self, slot: &str) -> Result<Option<Tier>, String> {
+        raw_seat_tier(self.tier_raw.as_bytes(), slot)
+    }
+
     /// The seat's release with the start that measured it, judged by
     /// [`version_proof`].
     #[must_use]
@@ -1180,6 +1197,61 @@ pub fn raw_seat_work_dir(bytes: &[u8], slot: &str) -> Result<Option<String>, Str
         // `parse` judges a PRESENT value; only absence is Missing.
         RecordedWorkDir::Missing => Err(seat_work_dir_refusal(slot, SEAT_WORK_DIR_EMPTY)),
     }
+}
+
+/// The `tier.<slot>` row in raw meta bytes. No row is `Ok(None)`: the launch
+/// adds no tier word. One `fast` or `standard` row is carried. Anything else —
+/// a duplicate, a bare row, a value outside the two, CR included — refuses,
+/// because a guessed tier either spends credits faster than the owner chose or
+/// silently drops the Fast mode the owner asked for.
+///
+/// ```
+/// use ae::meta::{Tier, raw_seat_tier};
+///
+/// assert_eq!(raw_seat_tier(b"tier.main=fast\n", "main"), Ok(Some(Tier::Fast)));
+/// assert_eq!(raw_seat_tier(b"tier.spawned.0=fast\n", "main"), Ok(None));
+/// assert!(raw_seat_tier(b"tier.main=sprint\n", "main").is_err());
+/// assert!(raw_seat_tier(b"tier.main=fast\ntier.main=fast\n", "main").is_err());
+/// ```
+///
+/// # Errors
+///
+/// The refusal naming the row, for a present row that is not one sole valid
+/// value.
+pub fn raw_seat_tier(bytes: &[u8], slot: &str) -> Result<Option<Tier>, String> {
+    let lines = tier_claims(bytes, slot);
+    let key = format!("{TIER_PREFIX}{slot}");
+    let refusal = |why: &str| {
+        format!(
+            "{key} is damaged ({why}): expected one row `{key}=fast` or `{key}=standard`; fix or remove it in the session meta — refusing to guess the seat's service tier."
+        )
+    };
+    match lines.as_slice() {
+        [] => Ok(None),
+        [line] => match line.strip_prefix(key.as_bytes()) {
+            Some([b'=', value @ ..]) => std::str::from_utf8(value)
+                .ok()
+                .and_then(Tier::parse)
+                .map(Some)
+                .ok_or_else(|| refusal("not fast or standard")),
+            _ => Err(refusal("no value")),
+        },
+        _ => Err(refusal("named more than once")),
+    }
+}
+
+/// Every raw `tier.<slot>` line, bare and valued, CR kept, in order: what a
+/// resume carries forward verbatim and what [`raw_seat_tier`] judges.
+#[must_use]
+pub fn tier_claims<'a>(bytes: &'a [u8], slot: &str) -> Vec<&'a [u8]> {
+    let key = format!("{TIER_PREFIX}{slot}");
+    bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|line| {
+            line.strip_prefix(key.as_bytes())
+                .is_some_and(|rest| rest.is_empty() || rest.first() == Some(&b'=') || rest == b"\r")
+        })
+        .collect()
 }
 
 /// Every conversation a session meta NAMES, as `(slot, id)` with the id

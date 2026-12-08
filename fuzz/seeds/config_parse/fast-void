@@ -1,0 +1,9 @@
+[roster]
+lead = codex
+
+[fast]
+lead = yes
+bad name = on
+lead = off
+[fast]
+lead

@@ -1,0 +1,6 @@
+seat.main=lead
+profile.main=p
+agent_bin.main=codex
+tier.main=fast
+seat.worker.0=colead
+tier.worker.0=standard

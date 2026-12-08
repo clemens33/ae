@@ -24,6 +24,7 @@ fn seat(command: &str, rows: &str) -> Seat {
         identity_global: None,
         identity_local: None,
         recorded_tool: ToolKind::Codex,
+        tier: None,
     }
 }
 

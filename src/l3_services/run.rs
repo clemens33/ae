@@ -950,6 +950,7 @@ fn build_with_snapshot(
     let proof = context_proof(dir, slot, seat.tool, exact);
     let (ctx, rules, rules_notice) = owner_rules_context(dir, slot, proof, ctx);
     let ctx = told_context(dir, slot, &seat, probe, ctx);
+    apply_tier(&mut seat);
     let composed = compose(dir, slot, &seat, &ctx, mode, exact)?;
     let choice = choice(&seat, slot, probe, composed.fresh.as_ref());
     let resume_notice = crate::conversation::notice(slot, &choice.0, seat.tool.as_str());
@@ -993,6 +994,22 @@ fn build_with_snapshot(
         },
     };
     Ok((plan, choice))
+}
+
+/// Put the seat's recorded tier on its command as the tool's
+/// [`ToolKind::tier_argv`] words, LAST: for codex the `-c service_tier=` pair
+/// then beats both codex's own config and a pair the profile carries (codex
+/// takes the last `-c` of a key). The words join the command before
+/// [`compose`], whose codex resume form moves every `-c` pair behind
+/// `resume <id>`, the one position a resumed codex honors. A tool without a
+/// row gets nothing: the tier row stays dormant until the seat runs a tool
+/// that has one.
+fn apply_tier(seat: &mut Seat) {
+    let Some(words) = seat.tier.and_then(|tier| seat.tool.tier_argv(tier)) else {
+        return;
+    };
+    let text = format!("{} {words}", seat.command.as_str());
+    seat.command = seat.command.with_text(text);
 }
 
 /// What one start of a seat did about the relay context turn, and which launch
@@ -2799,6 +2816,9 @@ pub(crate) struct Seat {
     /// only provenance, because a recorded model says what ran and never which
     /// harness ran it.
     pub(crate) recorded_tool: ToolKind,
+    /// The `tier.<slot>` row, read from the same byte snapshot as the rest of
+    /// the seat; a damaged row refused the read.
+    pub(crate) tier: Option<crate::meta::Tier>,
 }
 
 /// Read the seat `slot` names, refusing anything that is not launchable.
@@ -2905,6 +2925,10 @@ pub(crate) fn read_seat(
     if name.is_empty() {
         return Err(format!("no seat '{slot}' in {}", dir.display()));
     }
+    // Judged before anything of the start is decided: a damaged row refuses
+    // the start by name.
+    let tier =
+        crate::meta::raw_seat_tier(&bytes, slot).map_err(|why| format!("seat {slot}: {why}"))?;
     let roster_entry = parsed_meta.roster().iter().find(|entry| entry.slot == slot);
     let (config_home, config_home_base, recorded_client) = roster_entry
         .map(|entry| {
@@ -2995,6 +3019,7 @@ pub(crate) fn read_seat(
         identity_global,
         identity_local,
         recorded_tool,
+        tier,
     })
 }
 
@@ -4414,6 +4439,7 @@ mod tests {
             harness_session: "sid".to_owned(),
             launch_id: "L1".to_owned(),
             config_home: crate::meta::RecordedConfigHome::Missing,
+            tier: None,
             config_home_base: crate::meta::RecordedConfigHomeBase::Missing,
             agent: "lead".to_owned(),
             observed: observed.map_or(crate::meta::Rows::Absent, |model| {

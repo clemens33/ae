@@ -9713,3 +9713,6 @@ fn from_into_a_new_name_takes_the_archives_goal_and_says_so() {
         "the seed journals no goal event:\n{events}"
     );
 }
+
+#[path = "codexfast_spec.rs"]
+mod codexfast_spec;

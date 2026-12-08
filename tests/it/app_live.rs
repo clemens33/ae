@@ -615,3 +615,45 @@ fn appload_a_meta_lost_during_the_predecessor_stage_loses_no_predecessor() {
 
 #[path = "appzoom_live_spec.rs"]
 mod appzoom_live_spec;
+
+#[test]
+fn the_live_sidebar_identifies_the_fast_seat() {
+    let rig = Rig::new("cf-app", false);
+    let meta = rig.tool.dir.join("meta");
+    let base = fs::read_to_string(&meta).expect("fixture roster");
+    // The same row the roster launch or spawn publishes for this seat.
+    fs::write(&meta, format!("{base}tier.main=fast\n")).expect("fast Codex seat");
+    let epoch = ae::time::Timestamp::now().epoch();
+    let facts = format!(
+        "v2;{epoch};300;lead:codex:working:{}:codex:sol:medium:;colead:codex:working::codex:sol:medium:",
+        rig.tool.pane,
+    );
+    rig.tmux(&["set-option", "-t", &rig.name, "@ae_attn_rank", "0"]);
+    rig.tmux(&["set-option", "-t", &rig.name, "@ae_agents", &facts]);
+    let pane = rig.open_app();
+    rig.wait(&pane, WAIT, "both agent rows render", |screen| {
+        ["lead", "colead"].into_iter().all(|name| {
+            screen.lines().any(|row| {
+                row.split_once('│')
+                    .is_some_and(|(sidebar, _)| sidebar.split_whitespace().any(|word| word == name))
+            })
+        })
+    });
+    rig.wait(
+        &pane,
+        WAIT,
+        "the lead's sidebar row identifies Fast mode",
+        |screen| {
+            let sidebar = screen
+                .lines()
+                .filter_map(|row| row.split_once('│').map(|(left, _)| left))
+                .collect::<Vec<_>>();
+            sidebar.windows(2).any(|lines| {
+                lines[0].split_whitespace().any(|word| word == "lead")
+                    && (lines[0].split_whitespace().any(|word| word == "fast")
+                        || (!lines[1].split_whitespace().any(|word| word == "colead")
+                            && lines[1].split_whitespace().any(|word| word == "fast")))
+            })
+        },
+    );
+}

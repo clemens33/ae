@@ -601,6 +601,10 @@ fn resolve_seat(
         }
     })?;
     let tool = parsed.tool();
+    // The `[fast]` row rides along unjudged: a resume validates its saved
+    // roster through here and never reads `[fast]`, so only a fresh launch
+    // judges it (`preflight::check_fast_rows`).
+    let tier = cfg.fast(name);
     Ok(Some(Seat {
         slot,
         name: name.to_owned(),
@@ -612,6 +616,7 @@ fn resolve_seat(
         argv_span: parsed.argv_span,
         binary: parsed.binary,
         tool,
+        tier,
     }))
 }
 

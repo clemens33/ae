@@ -422,6 +422,17 @@ fn checked(
         )?;
         return Ok(Err(EXIT_USAGE));
     }
+    // The queued request names a profile and nothing else: a tier it would
+    // drop is refused here, with the command that carries it as typed.
+    if let Some((_, flag)) = parsed.tier {
+        writeln!(
+            err,
+            "Error: a queued reseat does not carry {flag} — the owner runs, from a shell outside \
+             ae: {}. Nothing was queued.",
+            super::owner_command(&parsed)
+        )?;
+        return Ok(Err(EXIT_USAGE));
+    }
     if let Some(line) = not_own(seat, &parsed.session, &parsed.agent) {
         writeln!(err, "{line}")?;
         return Ok(Err(EXIT_FAILED));
@@ -1835,6 +1846,59 @@ mod tests {
             (
                 Some(EXIT_USAGE),
                 format!("Error: reseat needs --using <profile>.\n{usage}\n")
+            )
+        );
+    }
+
+    /// A queued reseat carries no tier: it refuses one with the owner's
+    /// command for the move exactly as typed, `--using` kept when given and
+    /// absent for a tier-only move, every name pasteable.
+    #[test]
+    fn a_queued_tier_refuses_with_the_command_as_typed() {
+        let own = |_: &str| true;
+        let seat = Seat {
+            session: "work",
+            dir: Path::new("/nonexistent/orchself"),
+            uuid: UUID,
+            slot: MAIN_SLOT,
+            own: &own,
+        };
+        let run = |words: &[&str]| {
+            let tail: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+            let mut err = Vec::new();
+            let verdict = checked(&seat, &tail, Timestamp::from_epoch(1_800_000_000), &mut err)
+                .ok()
+                .and_then(Result::err);
+            (verdict, String::from_utf8_lossy(&err).into_owned())
+        };
+        let refusal = |flag: &str, command: &str| {
+            format!(
+                "Error: a queued reseat does not carry {flag} — the owner runs, from a shell \
+                 outside ae: {command}. Nothing was queued.\n"
+            )
+        };
+        assert_eq!(
+            run(&["work", "orchestrator", "--using", "sol@alt", "--fast"]),
+            (
+                Some(EXIT_USAGE),
+                refusal(
+                    "--fast",
+                    "ae reseat work orchestrator --using sol@alt --fast"
+                )
+            )
+        );
+        assert_eq!(
+            run(&["work", "orchestrator", "--no-fast"]),
+            (
+                Some(EXIT_USAGE),
+                refusal("--no-fast", "ae reseat work orchestrator --no-fast")
+            )
+        );
+        assert_eq!(
+            run(&["my work", "orchestrator", "--fast"]),
+            (
+                Some(EXIT_USAGE),
+                refusal("--fast", "ae reseat 'my work' orchestrator --fast")
             )
         );
     }

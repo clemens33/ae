@@ -430,6 +430,11 @@ prove for that tool, or `(measured: none)` where there is none. A start that cou
 why instead, `version:codex-work unknown (unclassified) (measured: none)`. No row, no cell; `ae doctor`
 repeats it as a `seat-version` row and names a damaged row under `seat-records`. Table only, and
 diagnosis only: no release is judged old or new.
+A seat that records a service tier adds ` · fast` or ` · standard` after its effort, ` · fast
+(inactive: <tool>)` when its client has no tier switch, and ` · tier:damaged` for a row its next
+start refuses. JSON adds `"tier"` (`fast`, `standard` or `damaged`) as the last member of that
+agent, and only when the row exists. The `ae app` sidebar adds the same word after a seat's effort:
+`fast`, `standard`, `fast inactive` or `tier:damaged`.
 Each session's indented detail line ends with three lifecycle ages:
 `created` is the first launch, `started` is the latest launch or resume, and
 `active` is the newest ae event. Legacy sessions derive creation from the
@@ -2235,7 +2240,12 @@ remain an unmeasured limit. These are recorded-token observations, not quota cap
 The table has one row per seat and model, session totals, then a fleet total. JSON carries the
 same raw token counters, micro-USD cost, coverage, observation time, retirement and approximation
 facts. Supported unreadable, unlocated or truncated sources show `?` and make known token and cost
-totals `(partial)`; unsupported harnesses show `n/a`. A truncated event scan says exactly
+totals `(partial)`; unsupported harnesses show `n/a`. A Codex rollout whose read head or tail
+applied the priority service tier (codex Fast mode, `ae reseat … --fast`) keeps every token but
+shows `?` for its cost: the price book has no priority rate, and the rollout does not say which
+turns ran at it. Its cost stays out of the USD total, the total reads `(partial)`, a note names
+the model, and JSON lists it in `unpriced` as `<model> (priority tier)`. A priority segment in the
+unread middle of a rollout larger than the head plus the tail is not seen (named limit). A truncated event scan says exactly
 `retired seats: unread (events scan truncated)` rather than treating missing history as zero.
 Failed session-meta or non-truncated event reads are named in the table, exposed as
 `meta_scan_failure` / `retired_scan_failure` in JSON, and make totals partial. A missing optional
@@ -2697,6 +2707,30 @@ missing match prompts for the target and sends nothing. It never dispatches work
 clears questions, edits project or session state, or treats text from another session as
 instructions.
 
+### Fast mode for the orchestrator seat
+
+The orchestrator seat runs at codex Fast mode when its profile is a codex profile and the seat
+records `tier.main=fast`. From a plain shell outside every seat, switch the running seat:
+
+```bash
+ae reseat orchestrator orchestrator --fast       # --no-fast switches it back
+```
+
+For every new orchestrator session, bind the seat to a codex profile and turn Fast on in the
+global config:
+
+```toml
+[roster]
+orchestrator = astra62md   # a codex profile; [fast] refuses a client without a tier switch
+
+[fast]
+orchestrator = on          # off = the explicit standard tier
+```
+
+`[fast]` applies only when a session is created; a resume keeps the seat's recorded row. Codex's
+own `/fast` command also works, but codex then stores the tier in `~/.codex/config.toml` for
+every codex session.
+
 ### Owner-configured wake turns
 
 The owner can give the seat wake turns on a schedule in the global config's
@@ -2985,6 +3019,26 @@ that record.
 A bare `--using <profile>` on a seat that records a client for that same profile moves it
 back to the profile's own account; with no client recorded it is still "already runs".
 Automatic reseats always choose bare profiles and clear the client.
+
+**Fast mode.** `--fast` runs the seat at its client's Fast mode from its next start on, and
+`--no-fast` at the explicit standard tier. Today only codex has a switch: ae appends
+`-c service_tier=priority` or `-c service_tier=default` as the last `-c` pair of the launch argv,
+behind `resume <id>` on a resume. Without `--using` the move keeps the seat's recorded profile,
+account and conversation and changes only the tier:
+
+```bash
+ae reseat orchestrator orchestrator --fast      # run from a plain shell, outside every seat
+ae reseat my-feature colead --no-fast
+ae reseat my-feature colead --using sol6x --fast
+```
+
+The seat records one `tier.<slot>=fast|standard` row. It survives a resume, a restart, an
+upgrade relink and an automatic reseat until a `--no-fast` or `--fast` move changes it; a reseat
+without a tier flag keeps it. A tier flag for a client without a switch refuses before anything
+is stopped. A row on a seat that an automatic move took to another client stays dormant: it adds
+no argv, and `ae list` shows ` · fast (inactive: <tool>)`. A duplicate or unreadable row refuses
+the seat's start by name until it is fixed or removed in the session meta. The orchestrator's
+queued self-reseat refuses a tier flag and names the owner's command instead.
 
 **It does the full round.** A seat whose tool is still running is stopped where it
 stands and then moved: same pane id, same pane stamps, same scrollback, the shell left

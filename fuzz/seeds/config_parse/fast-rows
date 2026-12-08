@@ -1,0 +1,15 @@
+[profiles]
+codex = "codex --model gpt-5.6"
+claude = "claude --model fable"
+
+[roster]
+lead = codex
+worker = claude
+
+[fast]
+lead = on
+worker = off
+
+[workspace]
+main = lead
+workers = worker

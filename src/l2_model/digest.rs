@@ -46,6 +46,45 @@ impl Status {
     }
 }
 
+/// What a seat's `tier.<slot>` row means for the seat as it stands now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TierCell {
+    /// A codex seat: the tier reaches its next start.
+    Active(crate::meta::Tier),
+    /// The row sits on a seat that runs another tool (an automatic move took
+    /// it off codex): kept for the seat's return, and reaching no argv.
+    Inactive(crate::meta::Tier, crate::tool::ToolKind),
+    /// The row is duplicated or holds another value: the next start refuses.
+    Damaged,
+}
+
+impl TierCell {
+    /// The cell for a seat recording `tier` and running `binary`; `None` when
+    /// it records no row.
+    #[must_use]
+    pub fn of(
+        tier: &Result<Option<crate::meta::Tier>, String>,
+        binary: Option<&str>,
+    ) -> Option<Self> {
+        let tool = crate::tool::ToolKind::from_binary_name(binary.unwrap_or_default());
+        match tier {
+            Ok(None) => None,
+            Ok(Some(tier)) if tool.tier_argv(*tier).is_some() => Some(Self::Active(*tier)),
+            Ok(Some(tier)) => Some(Self::Inactive(*tier, tool)),
+            Err(_) => Some(Self::Damaged),
+        }
+    }
+
+    /// The JSON word: the recorded tier, or `damaged`.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Active(tier) | Self::Inactive(tier, _) => tier.word(),
+            Self::Damaged => "damaged",
+        }
+    }
+}
+
 /// One entry of a session's `agents[]`.
 #[allow(
     clippy::struct_excessive_bools,
@@ -99,6 +138,11 @@ pub struct AgentEntry {
     pub login: bool,
     /// The seat's `effort.<slot>` record. TABLE only, same rule as `own_work`.
     pub effort: Option<crate::effort::Stored>,
+    /// The seat's `tier.<slot>` row, judged against the tool it records;
+    /// `None` when the seat records no row. The table shows it beside the
+    /// effort, and the JSON adds a `tier` member only when it is `Some`, so a
+    /// seat without a tier keeps the published key set.
+    pub tier: Option<TierCell>,
     /// What the seat's newest declaration says in its own words, for the human
     /// surfaces. TABLE only, same rule as `own_work`: the JSON key set is a
     /// published contract. `None` means nobody asked, which only a hand-built
@@ -410,6 +454,11 @@ impl AgentEntry {
             "background_task".to_owned(),
             Value::Bool(self.background_task),
         ));
+        // Additive, LAST, and present only for a seat that records a tier: the
+        // key set of every other seat stays the published one.
+        if let Some(cell) = self.tier {
+            fields.push(("tier".to_owned(), Value::str(cell.word())));
+        }
         Value::Obj(fields)
     }
 }
@@ -937,6 +986,54 @@ fn push_num_or_null(fields: &mut Vec<(String, Value)>, key: &str, value: Option<
 #[cfg(test)]
 mod tests {
     use super::{ABSENT_SESSION_ID, AgentEntry, Digest, SCHEMA_VERSION, SessionEntry, Status};
+
+    /// A tier row is active on a client with a switch, inactive (naming the
+    /// tool) on one without, damaged when unreadable, and absent without a row.
+    #[test]
+    fn a_tier_cell_judges_the_row_against_the_tool_it_records() {
+        use super::TierCell;
+        use crate::meta::Tier;
+        use crate::tool::ToolKind;
+        assert_eq!(TierCell::of(&Ok(None), Some("codex")), None);
+        assert_eq!(
+            TierCell::of(&Ok(Some(Tier::Fast)), Some("codex")),
+            Some(TierCell::Active(Tier::Fast))
+        );
+        assert_eq!(
+            TierCell::of(&Ok(Some(Tier::Standard)), Some("claude")),
+            Some(TierCell::Inactive(Tier::Standard, ToolKind::Claude))
+        );
+        assert_eq!(
+            TierCell::of(&Err("twice".to_owned()), Some("codex")),
+            Some(TierCell::Damaged)
+        );
+        assert_eq!(
+            TierCell::of(&Ok(Some(Tier::Fast)), None),
+            Some(TierCell::Inactive(Tier::Fast, ToolKind::Unknown))
+        );
+        assert_eq!(TierCell::Active(Tier::Fast).word(), "fast");
+        assert_eq!(
+            TierCell::Inactive(Tier::Standard, ToolKind::Claude).word(),
+            "standard"
+        );
+        assert_eq!(TierCell::Damaged.word(), "damaged");
+    }
+
+    /// The JSON adds `tier` as the LAST member, and only for a seat with a row.
+    #[test]
+    fn the_agent_json_adds_tier_last_and_only_when_recorded() {
+        use super::TierCell;
+        use crate::meta::Tier;
+        let plain = AgentEntry::default().to_json().render();
+        assert!(!plain.contains("\"tier\""), "{plain}");
+        let fast = AgentEntry {
+            tier: Some(TierCell::Active(Tier::Fast)),
+            ..AgentEntry::default()
+        }
+        .to_json()
+        .render();
+        assert!(fast.ends_with(",\"tier\":\"fast\"}"), "{fast}");
+    }
     /// Frozen normalised the agent session id at PARSE time and both of its
     /// surfaces rendered the normalised value: an eight-character prefix, or a
     /// dash for absent and `pending`.

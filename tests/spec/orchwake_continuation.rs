@@ -94,6 +94,7 @@ printf '{{"ts":"2026-11-23T06:00:00Z","actor":"watchdog","action":"%s","target":
                 conversation,
                 orchestrator_continuation: self.orchestrator,
                 pair: None,
+                tier: None,
             },
         )
         .expect("publish through the reseat's guarded writer");

@@ -980,6 +980,9 @@ pub struct IdentityConfig {
     /// `[effort_floor] "<model flag value>" = "<level>"`, both raw: the key
     /// without its quotes, the value as written. Only `effort` reads a level.
     pub effort_floor: Vec<(String, String)>,
+    /// `[fast] <name> = on|off`: the codex service tier a roster launch
+    /// records for the seat of that name (`tier.<slot>`), validated at read.
+    pub fast: Vec<(String, crate::meta::Tier)>,
     /// `[workspace] main`, raw.
     pub main: Option<String>,
     /// `[workspace] workers`, raw (comma-separated).
@@ -1174,6 +1177,15 @@ impl IdentityConfig {
         }
     }
 
+    /// The tier `[fast]` records for the seat named `name`, if any.
+    #[must_use]
+    pub fn fast(&self, name: &str) -> Option<crate::meta::Tier> {
+        self.fast
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, tier)| *tier)
+    }
+
     /// The profile `name` is bound to in `[roster]`, if any.
     #[must_use]
     pub fn roster_profile(&self, name: &str) -> Option<&str> {
@@ -1212,6 +1224,16 @@ pub enum ConfigError {
     },
     /// A `[roster]` key that is not an agent name.
     RosterKey {
+        /// The file.
+        file: PathBuf,
+        /// The key as written.
+        key: String,
+        /// 1-based line.
+        line: usize,
+    },
+    /// A `[fast]` row whose key is not an agent name or whose value is not
+    /// `on` or `off`.
+    FastEntry {
         /// The file.
         file: PathBuf,
         /// The key as written.
@@ -1300,6 +1322,11 @@ impl fmt::Display for ConfigError {
             Self::RosterKey { file, key, line } => write!(
                 f,
                 "Error: {}:{line}: invalid agent name '{key}' in [roster]. Names must match {AGENT_NAME_GRAMMAR}.",
+                file.display()
+            ),
+            Self::FastEntry { file, key, line } => write!(
+                f,
+                "Error: {}:{line}: invalid [fast] row '{key}' — write <agent name> = on or <agent name> = off (names must match {AGENT_NAME_GRAMMAR}).",
                 file.display()
             ),
             Self::ClientKey { file, key, line } => write!(
@@ -1448,8 +1475,15 @@ pub fn read_identity_with_global_default(
     Ok(cfg)
 }
 
-/// The five identity sections.
-const IDENTITY_SECTIONS: [&str; 5] = ["clients", "profiles", "roster", "effort_floor", "workspace"];
+/// The six identity sections.
+const IDENTITY_SECTIONS: [&str; 6] = [
+    "clients",
+    "profiles",
+    "roster",
+    "effort_floor",
+    "fast",
+    "workspace",
+];
 
 fn overlay_identity(file: &Path, cfg: &mut IdentityConfig) -> Result<(), ConfigError> {
     let text = read_selected(file)?;
@@ -1530,6 +1564,20 @@ fn apply_identity_value(
         "profiles" => upsert(&mut cfg.profiles, key, value),
         "roster" => upsert(&mut cfg.roster, key, value),
         "effort_floor" => upsert(&mut cfg.effort_floor, key, value),
+        "fast" => {
+            let tier = match value.as_str() {
+                "on" => crate::meta::Tier::Fast,
+                "off" => crate::meta::Tier::Standard,
+                _ => {
+                    return Err(ConfigError::FastEntry {
+                        file: file.to_owned(),
+                        key: key.to_owned(),
+                        line,
+                    });
+                }
+            };
+            upsert(&mut cfg.fast, key, tier);
+        }
         _ => {
             if key == "main" {
                 cfg.main = Some(value);
@@ -1583,6 +1631,16 @@ fn identity_key_claim<'a>(
         "roster" | "clients" => {
             if let Some(refusal) = label_refusal(file, section, line, key) {
                 return Err(refusal);
+            }
+            true
+        }
+        "fast" => {
+            if !is_agent_name(key) {
+                return Err(ConfigError::FastEntry {
+                    file: file.to_owned(),
+                    key: key.to_owned(),
+                    line,
+                });
             }
             true
         }
@@ -2054,7 +2112,7 @@ fn expand_client_home(
 }
 
 /// Replace `key`'s value in place (keeping its position), else append.
-fn upsert(rows: &mut Vec<(String, String)>, key: &str, value: String) {
+fn upsert<T>(rows: &mut Vec<(String, T)>, key: &str, value: T) {
     match rows.iter_mut().find(|(k, _)| k == key) {
         Some((_, existing)) => *existing = value,
         None => rows.push((key.to_owned(), value)),
@@ -2098,6 +2156,9 @@ pub struct Seat {
     pub binary: String,
     /// Which harness that is.
     pub tool: crate::tool::ToolKind,
+    /// The codex service tier `[fast]` records for this seat at its
+    /// creation; `None` when no row names it.
+    pub tier: Option<crate::meta::Tier>,
 }
 
 /// One way the workspace roster is not launchable.
@@ -2159,6 +2220,16 @@ pub enum Violation {
         /// Why resolution failed.
         why: String,
     },
+    /// A `[fast]` row for a seat whose client has no service-tier switch in
+    /// [`crate::tool::ToolKind::tier_argv`]: ae never drops it or passes it on.
+    FastUnsupported {
+        /// The seat name.
+        name: String,
+        /// The profile it runs.
+        profile: String,
+        /// The tool that profile runs.
+        tool: crate::tool::ToolKind,
+    },
 }
 
 impl fmt::Display for Violation {
@@ -2198,6 +2269,16 @@ impl fmt::Display for Violation {
             Self::CommandResolution { name, profile, why } => write!(
                 f,
                 "[profiles] {profile} (seat '{name}'): the client command could not be resolved — {why}."
+            ),
+            Self::FastUnsupported {
+                name,
+                profile,
+                tool,
+            } => write!(
+                f,
+                "[fast] {name}: seat '{name}' runs profile '{profile}' on {}, which has no service-tier switch ae knows (it has one for: {}) — remove the [fast] {name} row or bind '{name}' to such a profile.",
+                tool.as_str(),
+                crate::tool::ToolKind::tier_clients()
             ),
         }
     }
@@ -3023,6 +3104,31 @@ mod overlay_spec;
 pub(crate) mod tests {
     use super::*;
     use std::io::Write as _;
+
+    /// `[fast]`: `on` is Fast, `off` the explicit standard tier, a later row
+    /// of the same name wins, a name with no row has no tier, and any other
+    /// value or a key that is no agent name refuses by name and line.
+    #[test]
+    fn the_fast_section_reads_on_and_off_and_refuses_the_rest() {
+        use crate::meta::Tier;
+        let cfg = parse_identity("[fast]\nlead = on\ncolead = off\nworker = on\n")
+            .expect("valid [fast] rows");
+        assert_eq!(cfg.fast("lead"), Some(Tier::Fast));
+        assert_eq!(cfg.fast("colead"), Some(Tier::Standard));
+        assert_eq!(cfg.fast("worker"), Some(Tier::Fast));
+        assert_eq!(cfg.fast("nobody"), None);
+        for (text, key) in [
+            ("[fast]\nlead = yes\n", "lead"),
+            ("[fast]\nlead = ON\n", "lead"),
+            ("[fast]\n-lead = on\n", "-lead"),
+        ] {
+            let refused = parse_identity(text).expect_err(text).to_string();
+            assert!(
+                refused.contains("[fast]") && refused.contains(key) && refused.contains(":2:"),
+                "{text:?}: {refused}"
+            );
+        }
+    }
 
     /// Write `text` to a fresh temp file and return its path (kept alive by the
     /// returned `NamedTemp`).

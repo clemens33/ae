@@ -669,6 +669,9 @@ pub(crate) struct NewSeat<'a> {
     pub(crate) sid: Option<&'a str>,
     /// The launch id the seat is born with.
     pub(crate) launch_id: Option<&'a str>,
+    /// The codex service tier a `--fast` / `--no-fast` spawn chose
+    /// (`tier.<slot>`); `None` writes no row.
+    pub(crate) tier: Option<crate::meta::Tier>,
 }
 
 /// Take the lowest free `spawned.<n>` for `name` and publish the seat, under
@@ -752,6 +755,7 @@ pub(crate) fn add_seat_slot_core(
         binary,
         sid,
         launch_id,
+        tier,
     } = *seat;
     let _held = meta::lock(dir).map_err(|why| format!("cannot take the meta lock: {why}"))?;
     let text = text_of(dir)?;
@@ -843,6 +847,9 @@ pub(crate) fn add_seat_slot_core(
     if let Some(id) = launch_id {
         next.push_str(&["launch_id.", &slot, "=", id, "\n"].concat());
     }
+    if let Some(tier) = tier {
+        next.push_str(&[crate::meta::TIER_PREFIX, &slot, "=", tier.word(), "\n"].concat());
+    }
     meta::publish_locked(dir, &next).map_err(|why| SeatWriteError {
         row_may_exist: matches!(why, meta::RewriteError::Unknown(_)),
         why: publish_words(why),
@@ -878,6 +885,7 @@ pub fn add_seat_slot(
             binary,
             sid,
             launch_id: None,
+            tier: None,
         },
         target,
     )
@@ -2438,6 +2446,7 @@ mod tests {
                 binary: "claude",
                 sid: None,
                 launch_id: None,
+                tier: None,
             },
             super::TargetSpec::Explicit {
                 target,
@@ -2598,6 +2607,7 @@ mod tests {
                 binary: "claude",
                 sid: None,
                 launch_id: id,
+                tier: None,
             };
             super::add_seat_slot_plain(scratch.dir(), &seat, none)
         };
@@ -2628,6 +2638,7 @@ mod tests {
                 binary: "claude",
                 sid: None,
                 launch_id: None,
+                tier: None,
             };
             super::add_seat_slot_plain(scratch.dir(), &seat, super::TargetSpec::None)
         };
@@ -2668,6 +2679,7 @@ mod tests {
                 binary: "claude",
                 sid: None,
                 launch_id: None,
+                tier: None,
             },
             super::TargetSpec::None,
         )

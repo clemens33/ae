@@ -2949,3 +2949,103 @@ mod orchreseat_spec;
 
 #[path = "autoreseat/quarantine2_spec.rs"]
 mod quarantine2_spec;
+
+#[test]
+#[allow(
+    clippy::expect_used,
+    reason = "private fixture setup names its failure"
+)]
+fn an_automatic_move_keeps_the_codex_tier_and_routes_it_only_to_codex() {
+    for (tag, destination, tool) in [
+        ("cfother", "fake-opencode", "opencode"),
+        ("cfcodex", "codex-next", "codex"),
+    ] {
+        let rig = Rig::new(tag);
+        configure_from(&rig, "on", "fake-codex", destination);
+        let source = rig.scratch.join("codex.pl");
+        let account = rig.scratch.join("next-account");
+        std::fs::create_dir(&account).expect("distinct successor account");
+        let fake = std::fs::read_to_string(&source).expect("Codex fake");
+        // The source is on its usage limit. The Codex successor stops at
+        // the login prompt so the pin can check the exec before a first turn.
+        let fake = fake.replacen(
+            "    if ($frame) {",
+            r#"    if (!$frame) {
+        if (grep { $_ eq "gpt-5.6-sol" } @ARGV) {
+            print "  Welcome to Codex, OpenAI's command-line coding agent\r\n\r\n";
+            print "  Choose how you want to use Codex.\r\n\r\n";
+            print "> 1. Sign in with ChatGPT\r\n\r\n  2. Sign in with Device Code\r\n\r\n";
+            print "  3. Sign in another way\r\n\r\n  Press enter to continue\r\n";
+            drawn("Sign in with ChatGPT");
+        } else {
+            print "\xE2\x96\xA0 You\xE2\x80\x99ve hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more\r\ncredits or try again at Sep 26th, 2026 10:11 AM.\r\n";
+            print "\r\n\r\n\e[1m\xE2\x80\xBA\e[0m\xC2\xA0Ask Codex to do anything\r\n\r\n  gpt-5.6-sol medium \xC2\xB7 ~/work \xC2\xB7 Context 51% used\r\n";
+            drawn("Ask Codex to do anything");
+        }
+    } elsif ($frame) {"#,
+            1,
+        );
+        std::fs::write(&source, fake).expect("Codex limit and successor fixture");
+        let path = rig.scratch.join("config");
+        let cfg = std::fs::read_to_string(&path).expect("config with the auto move");
+        std::fs::write(
+            path,
+            format!(
+                "{cfg}\n[profiles]\ncodex-next = \"CODEX_HOME={} {} {} --model gpt-5.6-sol\"\n",
+                account.display(),
+                rig.scratch.join("tools/codex").display(),
+                source.display(),
+            ),
+        )
+        .expect("successor Codex profile");
+        rig.seat_rows("spawned.0", "scout", "codex", "codex");
+        std::fs::write(
+            rig.dir.join("meta"),
+            format!("{}tier.spawned.0=fast\n", rig.meta()),
+        )
+        .expect("tier first recorded at spawn");
+        let pane = rig.new_pane("spawned.0", "scout");
+        rig.start(&pane, "spawned.0", "codex");
+        assert!(
+            rig.capture(&pane).contains("hit your usage limit"),
+            "source Codex drew its limit"
+        );
+        std::fs::write(rig.scratch.join("launched"), "").expect("empty successor argv log");
+        journal(&rig, "limit", None);
+        journal(&rig, ATTEMPT_ACTION, Some(KEY));
+
+        let (code, out, err) = leg(&rig, "spawned.0", KEY);
+        if tool == "codex" {
+            assert_eq!(code, Some(1), "out={out} err={err}\n{}", rig.events());
+            assert!(err.contains("a prompt only the human may answer"), "{err}");
+        } else {
+            assert_eq!(code, Some(0), "out={out} err={err}\n{}", rig.events());
+        }
+        assert_eq!(
+            rig.meta_row("profile.spawned.0"),
+            destination,
+            "actual auto move"
+        );
+        assert!(rig.tool_pid(&pane, tool).is_some(), "successor started");
+        assert_eq!(
+            with_action(&records(&rig), "reseat").len(),
+            2,
+            "{}",
+            rig.events()
+        );
+        assert_eq!(
+            rig.meta_row("tier.spawned.0"),
+            "fast",
+            "preference survives"
+        );
+        let argv = rig.launched();
+        assert_eq!(
+            argv.contains("-c service_tier=priority"),
+            tool == "codex",
+            "successor argv: {argv}"
+        );
+        if tool != "codex" {
+            assert!(!argv.contains("service_tier="), "successor argv: {argv}");
+        }
+    }
+}

@@ -2216,6 +2216,35 @@ impl ToolKind {
         })
     }
 
+    /// The one per-client service-tier table: the launch argv words that run
+    /// this harness at `tier`, or `None` when ae knows no native switch for
+    /// it. A tool that gains a row here gains `--fast`, `--no-fast`, the
+    /// `[fast]` section and the `tier.<slot>` row at once; every caller
+    /// refuses or leaves dormant a tool without one. For codex 0.174.0 ae
+    /// writes the canonical `priority` id (codex also reads `fast` as
+    /// priority) or `default`, and codex takes the last `-c` pair of a key.
+    #[must_use]
+    pub const fn tier_argv(self, tier: crate::meta::Tier) -> Option<&'static str> {
+        match (self, tier) {
+            (Self::Codex, crate::meta::Tier::Fast) => Some("-c service_tier=priority"),
+            (Self::Codex, crate::meta::Tier::Standard) => Some("-c service_tier=default"),
+            _ => None,
+        }
+    }
+
+    /// The tools [`Self::tier_argv`] has a row for, comma-separated, for a
+    /// refusal that names where the tier works.
+    #[must_use]
+    pub fn tier_clients() -> String {
+        KNOWN
+            .iter()
+            .map(|adapter| adapter.kind)
+            .filter(|kind| kind.tier_argv(crate::meta::Tier::Fast).is_some())
+            .map(Self::as_str)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// Whether this tool's quota is asked of the tool itself, not read from a file.
     #[must_use]
     pub const fn quota_is_asked(self) -> bool {
@@ -2425,6 +2454,35 @@ impl ToolKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The one per-client tier table: codex alone has a switch, with the
+    /// canonical ids, and every other client refuses both tiers.
+    #[test]
+    fn only_codex_has_a_service_tier_switch() {
+        use crate::meta::Tier;
+        assert_eq!(
+            ToolKind::Codex.tier_argv(Tier::Fast),
+            Some("-c service_tier=priority")
+        );
+        assert_eq!(
+            ToolKind::Codex.tier_argv(Tier::Standard),
+            Some("-c service_tier=default")
+        );
+        for adapter in KNOWN
+            .iter()
+            .filter(|adapter| adapter.kind != ToolKind::Codex)
+        {
+            assert_eq!(adapter.kind.tier_argv(Tier::Fast), None, "{}", adapter.name);
+            assert_eq!(
+                adapter.kind.tier_argv(Tier::Standard),
+                None,
+                "{}",
+                adapter.name
+            );
+        }
+        assert_eq!(ToolKind::Unknown.tier_argv(Tier::Fast), None);
+        assert_eq!(ToolKind::tier_clients(), "codex");
+    }
 
     /// A narrow height is measured for the home folder's hooks block alone; any
     /// other combination keeps the one measured height.

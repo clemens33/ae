@@ -89,8 +89,7 @@ mod muse_gap_tests;
 pub mod request;
 
 /// The usage line.
-pub const RESEAT_USAGE: &str =
-    "Usage: ae reseat <session> <agent> --using <profile[@client]> [--stop-unknown]";
+pub const RESEAT_USAGE: &str = "Usage: ae reseat <session> <agent> --using <profile[@client]> [--fast|--no-fast] [--stop-unknown]\n  ae reseat <session> <agent> --fast|--no-fast [--stop-unknown]";
 
 /// The event action a reseat records, whatever its outcome.
 pub(crate) const RESEAT_ACTION: &str = "reseat";
@@ -140,6 +139,12 @@ struct Parsed {
     /// the profile runs on instead of its own. `None` is a bare move, which
     /// leaves the seat on the profile's own account.
     client: Option<String>,
+    /// The codex service tier `--fast` or `--no-fast` chose, with the flag as
+    /// typed for its refusal; `None` keeps whatever the seat records.
+    tier: Option<(crate::meta::Tier, &'static str)>,
+    /// The profile and client were not typed: [`recorded_profile`] filled in
+    /// the pair the seat records, so the admission read must still show it.
+    implicit: bool,
     stop: StopPolicy,
     /// Who asked for the move, which decides the gates it takes ([`Route`]).
     route: Route,
@@ -290,11 +295,15 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
     let mut names: Vec<&str> = Vec::new();
     let mut profile = String::new();
     let mut stop = StopPolicy::Proven;
+    let mut tier = None;
     let mut words = tail.iter();
     while let Some(word) = words.next() {
         match word.as_str() {
             // Anywhere, like `--using`, because that is where a hand puts it.
             "--stop-unknown" => stop = StopPolicy::Unknown,
+            flag if flag == crate::spawn::TIER_FAST || flag == crate::spawn::TIER_STANDARD => {
+                tier = crate::spawn::set_tier(tier, flag)?;
+            }
             "--using" => {
                 let Some(value) = words.next() else {
                     return Err("Error: --using needs a profile name.".to_owned());
@@ -313,8 +322,29 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
     let [session, agent] = names.as_slice() else {
         return Err(RESEAT_USAGE.to_owned());
     };
-    if profile.is_empty() {
+    if profile.is_empty() && tier.is_none() {
         return Err("Error: reseat needs --using <profile>.".to_owned());
+    }
+    // A tier-only move names no profile: [`recorded_profile`] fills in the one
+    // the seat records, with its client, before anything is admitted.
+    if profile.is_empty() {
+        return Ok(Parsed {
+            session: (*session).to_owned(),
+            agent: (*agent).to_owned(),
+            profile,
+            client: None,
+            tier,
+            implicit: true,
+            stop,
+            route: Route::Manual,
+            bound: None,
+            long_limit: None,
+            expect: None,
+            ended: std::cell::RefCell::new(Reported {
+                cli: true,
+                ..Reported::default()
+            }),
+        });
     }
     // The one grammar a launch `--seat` selection and a spawn use: one `@`
     // splits the profile from its client, so every later row carries the bare
@@ -329,6 +359,8 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
         agent: (*agent).to_owned(),
         profile,
         client,
+        tier,
+        implicit: false,
         stop,
         route: Route::Manual,
         bound: None,
@@ -472,32 +504,40 @@ struct Keep<'a> {
     to_home: Option<(&'a str, Option<&'a str>)>,
     from_command: Option<&'a str>,
     to_command: &'a str,
+    /// A tier move onto the profile and client the seat already runs: its
+    /// commands keep when they are byte-equal, a model flag or not.
+    same_seat_tier: bool,
 }
 
 /// Does this move KEEP the seat's conversation? PURE. The same binary and
 /// recorded account (path, mode and implicit base), an id the tool's resume
 /// takes, and commands equal under [`crate::launch_cmd::keep_commands`].
 fn keeps(keep: &Keep<'_>) -> bool {
-    use crate::meta::RecordedConfigHome;
-    let Some((to_home, to_base)) = keep.to_home else {
-        return false;
-    };
-    let recorded = RecordedConfigHome::parse(keep.from_home);
-    let base_matches = match recorded {
-        RecordedConfigHome::Path(_) => keep.from_base.is_empty() && to_base.is_none(),
-        RecordedConfigHome::Implicit(_) => {
-            !keep.from_base.is_empty() && to_base == Some(keep.from_base)
-        }
-        _ => false,
-    };
     !keep.from_binary.is_empty()
         && keep.from_binary == keep.to_binary
         && crate::launch::id_probeable(keep.id)
-        && base_matches
-        && recorded.record_value().as_deref() == Some(to_home)
-        && keep
-            .from_command
-            .is_some_and(|from| crate::launch_cmd::keep_commands(from, keep.to_command, keep.tool))
+        && same_account(keep.from_home, keep.from_base, keep.to_home)
+        && keep.from_command.is_some_and(|from| {
+            crate::launch_cmd::keep_commands(from, keep.to_command, keep.tool)
+                || (keep.same_seat_tier && from == keep.to_command)
+        })
+}
+
+/// PURE: is the account a move resolves (`to`: its `config_home` row and
+/// base) the one the seat records (`from_home`, `from_base`) — path, mode and
+/// implicit base alike?
+fn same_account(from_home: &str, from_base: &str, to: Option<(&str, Option<&str>)>) -> bool {
+    use crate::meta::RecordedConfigHome;
+    let Some((to_home, to_base)) = to else {
+        return false;
+    };
+    let recorded = RecordedConfigHome::parse(from_home);
+    let base_matches = match recorded {
+        RecordedConfigHome::Path(_) => from_base.is_empty() && to_base.is_none(),
+        RecordedConfigHome::Implicit(_) => !from_base.is_empty() && to_base == Some(from_base),
+        _ => false,
+    };
+    base_matches && recorded.record_value().as_deref() == Some(to_home)
 }
 
 /// PURE: does a move to the seat's OWN profile ask for the client the seat
@@ -1857,6 +1897,8 @@ pub(crate) fn restart_in_place(
         agent: agent.to_owned(),
         profile: crate::lifecycle::meta_value(&locked, &format!("profile.{}", target.slot)),
         client: None,
+        tier: None,
+        implicit: false,
         stop: StopPolicy::Proven,
         route: Route::Manual,
         bound: None,
@@ -1903,6 +1945,8 @@ pub(crate) fn run(
             return Ok(EXIT_USAGE);
         }
     };
+    let mut parsed = parsed;
+    recorded_profile(root, &mut parsed);
     let caller = caller_of(&parsed.session);
     Ok(
         match run_parsed(root, world, &parsed, caller, now, &mut || true, out, err)? {
@@ -1910,6 +1954,31 @@ pub(crate) fn run(
             Ended::Refused(_) | Ended::Failed => EXIT_FAILED,
         },
     )
+}
+
+/// A tier-only move (`--fast` or `--no-fast` without `--using`) stays on the
+/// profile AND the client the seat records: re-resolving the bare profile
+/// could select its default account and lose the conversation the move keeps.
+/// A seat the roster does not name leaves the profile empty, and the
+/// admission refuses it by name as it refuses any unknown seat.
+fn recorded_profile(root: &Path, parsed: &mut Parsed) {
+    if !parsed.profile.is_empty() || !crate::session_launch::name::is_session_name(&parsed.session)
+    {
+        return;
+    }
+    let dir = crate::inventory::Roots::under(root)
+        .sessions()
+        .join(&parsed.session);
+    let bytes = crate::meta::read_bytes(&dir).unwrap_or_default();
+    let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes));
+    let Some(seated) = meta.roster().iter().find(|row| row.name == parsed.agent) else {
+        return;
+    };
+    parsed.profile = seated.profile.clone().unwrap_or_default();
+    parsed.client = match &seated.client {
+        crate::meta::RecordedClient::Label(label) => Some(label.clone()),
+        _ => None,
+    };
 }
 
 /// Who may withdraw the orchestrator's queued request from outside its seat:
@@ -2008,6 +2077,8 @@ pub(crate) fn run_as_watchdog(
         agent: agent.to_owned(),
         profile,
         client,
+        tier: None,
+        implicit: false,
         stop,
         route: Route::Automatic,
         bound: None,
@@ -2049,6 +2120,8 @@ pub(crate) fn run_requested(
         agent: agent.to_owned(),
         profile,
         client,
+        tier: None,
+        implicit: false,
         stop: StopPolicy::Proven,
         route: Route::Requested,
         bound: Some(bound),
@@ -2117,7 +2190,9 @@ pub(crate) fn run_as_orchestrator(
             return Ok(EXIT_USAGE);
         }
     };
+    // The owner replays the command as typed: a tier-only move stays one.
     let owner = owner_command(&parsed);
+    recorded_profile(root, &mut parsed);
     if parsed.stop != StopPolicy::Proven {
         writeln!(
             err,
@@ -2181,14 +2256,23 @@ fn using(parsed: &Parsed) -> String {
 /// PURE: the reseat the owner runs instead of a refused orchestrator move,
 /// each argv word kept literally: bare where it is a plain name, else
 /// single-quoted, because the words reach here before any is known to name a
-/// session, a seat or a profile.
+/// session, a seat or a profile. A tier flag rides along, and a tier-only
+/// command (no `--using`) stays one: a bare replay would change no tier.
 fn owner_command(parsed: &Parsed) -> String {
-    format!(
-        "ae reseat {} {} --using {}",
+    let mut line = format!(
+        "ae reseat {} {}",
         pasteable(&parsed.session),
-        pasteable(&parsed.agent),
-        pasteable(&using(parsed))
-    )
+        pasteable(&parsed.agent)
+    );
+    if !parsed.profile.is_empty() {
+        line.push_str(" --using ");
+        line.push_str(&pasteable(&using(parsed)));
+    }
+    if let Some((_, flag)) = parsed.tier {
+        line.push(' ');
+        line.push_str(flag);
+    }
+    line
 }
 
 /// PURE: `word` as a shell reads it back byte for byte — bare when it is a
@@ -2423,6 +2507,7 @@ pub(crate) fn travels(dir: &Path, bytes: &[u8], slot: &str, name: &str) -> Resul
             .map(|account| (account.row.as_str(), account.base.as_deref())),
         from_command: from_command.as_deref(),
         to_command: &moving.command,
+        same_seat_tier: false,
     });
     if keeping {
         return match moving.account.as_ref() {
@@ -2762,7 +2847,48 @@ fn destination(
     seated: &crate::meta::RosterEntry,
     recorded: &str,
 ) -> Result<Moving, String> {
-    if recorded == parsed.profile && same_client(parsed.client.as_deref(), &seated.client) {
+    // A tier-only move took its pair from an earlier read: a move that landed
+    // since refuses, so this one never moves the seat back onto it.
+    if parsed.implicit
+        && (recorded != parsed.profile || !same_client(parsed.client.as_deref(), &seated.client))
+    {
+        return Err(format!(
+            "Error: '{}' moved while this reseat read it — nothing was stopped or reseated. Run \
+             the command again.",
+            parsed.agent
+        ));
+    }
+    // A damaged tier row refuses before anything is stopped: the seat's own
+    // start, and the dead proof after a stop, would refuse it later.
+    let recorded_tier = crate::meta::raw_seat_tier(bytes, &seated.slot)
+        .map_err(|why| format!("Error: seat {}: {why} Nothing was reseated.", seated.slot))?;
+    // A tier the seat does not already record is a move of its own: the same
+    // profile on the same account, restarted with the new tier.
+    let tier_moves = parsed
+        .tier
+        .is_some_and(|(tier, _)| recorded_tier != Some(tier));
+    let resolve = || match parsed.client.as_deref() {
+        None => resolve_profile(dir, bytes, &parsed.profile, &parsed.agent)
+            .map_err(|why| format!("Error: {why}. Nothing was reseated.")),
+        Some(label) => resolve_pair(bytes, &parsed.profile, label, &parsed.agent),
+    };
+    // Before anything is stopped, and before "already runs": a tier on a
+    // client without a tier switch is refused, never dropped and never passed
+    // on, even when the seat already records that tier dormant.
+    let tiered = match parsed.tier {
+        Some((_, flag)) => {
+            let moving = resolve()?;
+            if let Some(why) = crate::spawn::tier_tool_refusal(flag, &parsed.profile, moving.tool) {
+                return Err(format!("{why} Nothing was reseated."));
+            }
+            Some(moving)
+        }
+        None => None,
+    };
+    if recorded == parsed.profile
+        && same_client(parsed.client.as_deref(), &seated.client)
+        && !tier_moves
+    {
         return Err(match parsed.client.as_deref() {
             None => format!(
                 "Error: '{}' already runs profile '{}' — there is nothing to move. `relaunch {}` \
@@ -2776,10 +2902,9 @@ fn destination(
             ),
         });
     }
-    let moving = match parsed.client.as_deref() {
-        None => resolve_profile(dir, bytes, &parsed.profile, &parsed.agent)
-            .map_err(|why| format!("Error: {why}. Nothing was reseated."))?,
-        Some(label) => resolve_pair(bytes, &parsed.profile, label, &parsed.agent)?,
+    let moving = match tiered {
+        Some(moving) => moving,
+        None => resolve()?,
     };
     // A move onto a seat whose client row ae cannot read is refused HERE,
     // before anything is stopped, with the words the seat's own read uses: a
@@ -2926,6 +3051,98 @@ impl Prepared {
 /// minted another launch, and the request has no authority over that
 /// incarnation), then its adapter rule against the profile as it resolves now
 /// and the binary the seat records now. Any other move passes.
+/// The tier move's two checks under the lock, before a running tool is ended.
+/// A tier move read its source, and a tier-only move its whole destination,
+/// from the record before the lock: a move that landed since refuses, so this
+/// one never moves the seat back onto a stale profile or account. And a
+/// TIER-ONLY MOVE never changes accounts: a config edit that makes the
+/// recorded profile or client select another store refuses instead of
+/// carrying or seeding the seat away ([`same_account`] over `locked`).
+fn tier_guard(
+    ask: &Ask<'_>,
+    seat: &Admitted<'_>,
+    locked: &[u8],
+    err: &mut impl Write,
+) -> Result<(), Halt> {
+    if ask.parsed.tier.is_some() && locked_source(locked, &seat.target.slot) != seat.from {
+        writeln!(
+            err,
+            "Error: '{}' moved while this reseat waited for the lock (it no longer runs {}) — \
+             nothing was stopped or reseated. Run the command again.",
+            ask.parsed.agent, seat.from
+        )?;
+        return Err(Halt::End(Ended::Refused(CauseClass::Other)));
+    }
+    if let Some((tier, _)) = ask.parsed.tier
+        && let Some(why) = locked_tier_refusal(
+            locked,
+            &seat.target.slot,
+            tier,
+            seat.from == seat.to,
+            &ask.parsed.agent,
+        )
+    {
+        writeln!(err, "{why}")?;
+        return Err(Halt::End(Ended::Refused(CauseClass::Other)));
+    }
+    let row =
+        |key: &str| crate::lifecycle::meta_value(locked, &format!("{key}.{}", seat.target.slot));
+    let to = (seat.moving.account.as_ref())
+        .map(|account| (account.row.as_str(), account.base.as_deref()));
+    if !ask.parsed.implicit || same_account(&row("config_home"), &row("config_home_base"), to) {
+        return Ok(());
+    }
+    writeln!(
+        err,
+        "Error: '{}' would run '{}' on another account than the one it records — a tier-only \
+         reseat keeps the account, so nothing was stopped or reseated. Name the destination with \
+         --using to move accounts.",
+        seat.target.agent, seat.from
+    )?;
+    Err(Halt::End(Ended::Refused(CauseClass::Other)))
+}
+
+/// PURE: the lock-time answer to a tier move, from the `locked` record, which
+/// replaces the admission-time read: a damaged row refuses, and a same-pair
+/// move onto the tier the seat already records refuses, because a reseat that
+/// landed while this one waited already did the move. A move to another
+/// tier, or onto another pair, runs in lock order.
+fn locked_tier_refusal(
+    locked: &[u8],
+    slot: &str,
+    requested: crate::meta::Tier,
+    same_pair: bool,
+    agent: &str,
+) -> Option<String> {
+    match crate::meta::raw_seat_tier(locked, slot) {
+        Err(why) => Some(format!("Error: seat {slot}: {why} Nothing was reseated.")),
+        Ok(Some(recorded)) if same_pair && recorded == requested => Some(format!(
+            "Error: '{agent}' already runs at the {} tier — a reseat landed while this one \
+             waited for the lock, so nothing was stopped or reseated.",
+            requested.word()
+        )),
+        Ok(_) => None,
+    }
+}
+
+/// PURE: the profile, `@client` when the seat records a usable label, that
+/// the seat in `slot` runs per the `locked` record: the spelling
+/// [`Admitted::from`] uses, so the two compare.
+fn locked_source(locked: &[u8], slot: &str) -> String {
+    let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(locked));
+    meta.roster()
+        .iter()
+        .find(|row| row.slot == slot)
+        .map(|row| {
+            let profile = row.profile.clone().unwrap_or_default();
+            match &row.client {
+                crate::meta::RecordedClient::Label(label) => format!("{profile}@{label}"),
+                _ => profile,
+            }
+        })
+        .unwrap_or_default()
+}
+
 fn requested_guard(
     ask: &Ask<'_>,
     seat: &Admitted<'_>,
@@ -2944,6 +3161,7 @@ fn requested_guard(
         )?;
         return Err(Halt::End(Ended::Refused(CauseClass::Other)));
     }
+    tier_guard(ask, seat, locked, err)?;
     if ask.parsed.route == Route::Requested {
         let to = ask.parsed.client.as_deref().map_or_else(
             || ask.parsed.profile.clone(),
@@ -3133,21 +3351,8 @@ fn prepare(
         login_gate(ask, seat, target, locked, err)?;
     }
     let prior = crate::lifecycle::meta_value(locked, &format!("harness_session.{}", target.slot));
-    // DOES THE SEAT KEEP ITS CONVERSATION? From the records under the lock. A
-    // kept move stays in its account, which a carry never does.
-    let row = |key: &str| crate::lifecycle::meta_value(locked, &format!("{key}.{}", target.slot));
-    let keeping = keeps(&Keep {
-        from_binary: &row("agent_bin"),
-        to_binary: &moving.binary,
-        tool: moving.tool,
-        id: &prior,
-        from_home: &row("config_home"),
-        from_base: &row("config_home_base"),
-        to_home: (moving.account.as_ref())
-            .map(|account| (account.row.as_str(), account.base.as_deref())),
-        from_command: seat.from_command.as_deref(),
-        to_command: &moving.command,
-    });
+    // DOES THE SEAT KEEP ITS CONVERSATION? From the records under the lock.
+    let keeping = locked_keeps(ask, seat, locked, &prior);
     // A CARRY THAT WOULD FAIL refuses HERE, before a running tool is ended: the
     // whole copy set is proven by the copy's own walk, writing nothing. A
     // working copy ae cannot use is left to the stop and the dead proof, which
@@ -3181,6 +3386,28 @@ fn prepare(
         successor,
         keeping,
         checked,
+    })
+}
+
+/// DOES THE SEAT KEEP ITS CONVERSATION? [`keeps`] over the records read
+/// under the lock (`locked`), for [`prepare`]. A kept move stays in its
+/// account, which a carry never does.
+fn locked_keeps(ask: &Ask<'_>, seat: &Admitted<'_>, locked: &[u8], prior: &str) -> bool {
+    let moving = &seat.moving;
+    let row =
+        |key: &str| crate::lifecycle::meta_value(locked, &format!("{key}.{}", seat.target.slot));
+    keeps(&Keep {
+        from_binary: &row("agent_bin"),
+        to_binary: &moving.binary,
+        tool: moving.tool,
+        id: prior,
+        from_home: &row("config_home"),
+        from_base: &row("config_home_base"),
+        to_home: (moving.account.as_ref())
+            .map(|account| (account.row.as_str(), account.base.as_deref())),
+        from_command: seat.from_command.as_deref(),
+        to_command: &moving.command,
+        same_seat_tier: ask.parsed.tier.is_some() && seat.from == seat.to,
     })
 }
 
@@ -3842,6 +4069,7 @@ fn publish_move(
             ),
             orchestrator_continuation,
             pair,
+            tier: ask.parsed.tier.map(|(tier, _)| tier),
         },
         orchestrator_continuation && ask.parsed.route == Route::Requested,
     );
@@ -4354,6 +4582,10 @@ mod leadfloor2_locked_source_spec;
 #[cfg(test)]
 #[path = "reseat/requested_guard_spec.rs"]
 mod requested_guard_spec;
+
+#[cfg(test)]
+#[path = "reseat/tier_guard_tests.rs"]
+mod tier_guard_tests;
 
 #[cfg(test)]
 mod tests {
@@ -5156,6 +5388,64 @@ mod tests {
         assert_eq!(super::pasteable("-x"), "'-x'");
         assert_eq!(super::pasteable(""), "''");
         assert_eq!(super::pasteable("opus5.5_x-1"), "opus5.5_x-1");
+        // A tier flag rides along, and a tier-only move stays one.
+        assert_eq!(
+            owned(&["work", "lead", "--fast"]).as_deref(),
+            Ok("ae reseat work lead --fast")
+        );
+        assert_eq!(
+            owned(&["work", "lead", "--using", "sol", "--no-fast"]).as_deref(),
+            Ok("ae reseat work lead --using sol --no-fast")
+        );
+    }
+
+    /// The source a tier move compares under the lock: the profile, with the
+    /// client when the seat records a usable label, spelled as
+    /// `Admitted::from`; a slot the record lacks reads empty.
+    #[test]
+    fn the_locked_source_spells_the_recorded_profile_and_client() {
+        let text = "seat.main=lead\nprofile.main=sol\nclient.main=alt\n\
+                    seat.worker.0=colead\nprofile.worker.0=opus\n";
+        assert_eq!(super::locked_source(text.as_bytes(), "main"), "sol@alt");
+        assert_eq!(super::locked_source(text.as_bytes(), "worker.0"), "opus");
+        assert_eq!(super::locked_source(text.as_bytes(), "spawned.9"), "");
+    }
+
+    /// Under the lock, a same-pair tier move onto the tier the seat already
+    /// records refuses (a concurrent reseat did it), a damaged row refuses,
+    /// and another tier or another pair runs.
+    #[test]
+    fn the_locked_tier_refuses_a_landed_same_pair_move_and_damage() {
+        use crate::meta::Tier;
+        let fast = b"seat.main=lead\ntier.main=fast\n";
+        let refused = super::locked_tier_refusal(fast, "main", Tier::Fast, true, "lead");
+        assert!(
+            refused.as_deref().is_some_and(|why| why.contains("'lead'")
+                && why.contains("fast tier")
+                && why.contains("nothing was stopped")),
+            "{refused:?}"
+        );
+        assert_eq!(
+            super::locked_tier_refusal(fast, "main", Tier::Standard, true, "lead"),
+            None
+        );
+        assert_eq!(
+            super::locked_tier_refusal(fast, "main", Tier::Fast, false, "lead"),
+            None
+        );
+        assert_eq!(
+            super::locked_tier_refusal(b"seat.main=lead\n", "main", Tier::Fast, true, "lead"),
+            None
+        );
+        let damaged = b"seat.main=lead\ntier.main=fast\ntier.main=fast\n";
+        let refused = super::locked_tier_refusal(damaged, "main", Tier::Standard, false, "lead");
+        assert!(
+            refused
+                .as_deref()
+                .is_some_and(|why| why.starts_with("Error: seat main:")
+                    && why.ends_with("Nothing was reseated.")),
+            "{refused:?}"
+        );
     }
 
     /// An unknown verdict proves the limit when only blank rows, an echo and the
@@ -5585,6 +5875,7 @@ mod tests {
                 to_home: Some(("/account", None)),
                 from_command: Some(FROM),
                 to_command: TO,
+                same_seat_tier: false,
             }
         }
 
@@ -5691,6 +5982,25 @@ mod tests {
                 id: "ses_alpha_123",
                 ..baseline()
             }));
+        }
+
+        /// A bare codex profile names no model, so `keep_commands` never
+        /// keeps it: only a tier move onto the seat's own profile and client
+        /// keeps on byte-equal commands, and only on byte-equal ones.
+        #[test]
+        fn a_same_seat_tier_move_keeps_on_byte_equal_model_less_commands() {
+            let bare = |same_seat_tier, to_command| Keep {
+                from_binary: "codex",
+                to_binary: "codex",
+                tool: ToolKind::Codex,
+                from_command: Some("CODEX_HOME=/account codex"),
+                to_command,
+                same_seat_tier,
+                ..baseline()
+            };
+            assert!(keeps(&bare(true, "CODEX_HOME=/account codex")));
+            assert!(!keeps(&bare(false, "CODEX_HOME=/account codex")));
+            assert!(!keeps(&bare(true, "CODEX_HOME=/account codex --yolo")));
         }
 
         #[test]

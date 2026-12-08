@@ -1422,6 +1422,7 @@ fn agent_entries(
                 login: login.is_some(),
                 unreachable: alerts.unreachable(),
                 effort: Some(meta.effort(&slot.slot)),
+                tier: crate::digest::TierCell::of(&meta.tier(&slot.slot), slot.binary.as_deref()),
                 client: None,
                 account: None,
                 runtime: crate::harness_state::HarnessIdentity::default(),

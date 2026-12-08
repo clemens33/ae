@@ -222,6 +222,21 @@ pub(super) fn meta_document(
             Ok(None) => {}
             Err(why) => return Err(why),
         }
+        // The tier is the owner's choice for the seat, made once: a resume
+        // carries the recorded row RAW (damage stays damage, for `_run` to
+        // refuse by name) and never re-reads `[fast]`; a fresh launch records
+        // the `[fast]` row the plan resolved.
+        if shape.resuming {
+            for line in crate::meta::tier_claims(&prior_meta, &agent.slot) {
+                effort.push_str(&String::from_utf8_lossy(line));
+                effort.push('\n');
+            }
+        } else if let Some(tier) = agent.tier {
+            row(
+                &format!("{}{}", crate::meta::TIER_PREFIX, agent.slot),
+                tier.word(),
+            );
+        }
     }
     body.push_str(&effort);
 

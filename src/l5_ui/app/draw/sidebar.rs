@@ -783,13 +783,32 @@ fn agent_block(
         .find(|seat| seat.name == agent.name && agent.state == "waiting-agent")
         .and_then(|seat| seat.typed_wait(ctx.screen.now))
         .map(|(on, _, _, moved)| on.words(false, moved));
+    // A seat that records a service tier says so beside its effort, in the
+    // words `ae list` uses: the tier, `inactive` when its client has no
+    // switch, or `tier:damaged`. No row, no word.
+    let tier = entry
+        .agents
+        .iter()
+        .find(|seat| seat.name == agent.name)
+        .and_then(|seat| seat.tier)
+        .map(|cell| match cell {
+            crate::digest::TierCell::Inactive(tier, _) => format!("{} inactive", tier.word()),
+            crate::digest::TierCell::Damaged => "tier:damaged".to_owned(),
+            crate::digest::TierCell::Active(tier) => tier.word().to_owned(),
+        });
+    let effort = [Some(agent.effort.as_str()), tier.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     let seat = Seat {
         name: &agent.name,
         mark: agent.mark(),
         state: typed
             .as_deref()
             .unwrap_or_else(|| crate::theme::seat_word(&agent.state)),
-        meta: [label.as_str(), agent.effort.as_str()],
+        meta: [label.as_str(), effort.as_str()],
     };
     let mut rows = seat_rows(ctx, &seat, column, room);
     rows.extend(declaration_row(ctx, entry, &agent.name, room));

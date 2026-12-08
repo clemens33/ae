@@ -99,11 +99,12 @@ pub(crate) use caller::{
 #[cfg(test)]
 use preflight::check_resume_target;
 use preflight::{
-    adopt_recorded_config, carries_own_proof, check_bound_resume, check_launch_kind, check_name,
-    check_resumed_roster, check_seat_overrides, check_spawned_labels, check_stopped_near_miss,
-    lex_spawned_seats, lifecycle_busy, preflight_server, prepare_working_copy, prove_lineage,
-    read_workspace_values, resolve_seats, resolve_server, resolve_watchdog_cadences,
-    restamp_running, restore_roster, seed_orchestrator_seat,
+    adopt_recorded_config, carries_own_proof, check_bound_resume, check_fast_rows,
+    check_launch_kind, check_name, check_resumed_roster, check_seat_overrides,
+    check_spawned_labels, check_stopped_near_miss, lex_spawned_seats, lifecycle_busy,
+    preflight_server, prepare_working_copy, prove_lineage, read_workspace_values, resolve_seats,
+    resolve_server, resolve_watchdog_cadences, restamp_running, restore_roster,
+    seed_orchestrator_seat,
 };
 pub(crate) use ready::{
     OnHumanPrompt, TurnOutcome, deliver_launch_turn, launch_token, launch_turn_is_pasted,
@@ -1283,6 +1284,8 @@ fn launch(
     let resuming = meta_present;
     if resuming {
         step!(check_resumed_roster(&dir, &session, &cfg, err));
+    } else {
+        step!(check_fast_rows(&seats, seat_overrides.as_ref(), err));
     }
     let copy = step!(prepare_working_copy(
         &env.cwd,
@@ -1449,6 +1452,9 @@ struct Launching {
     /// The recorded profile this seat leaves for its `[profile_successors]`
     /// successor on this resume, `None` when its profile is kept or chosen.
     successor_of: Option<String>,
+    /// The `[fast]` tier a fresh launch records for this seat; a resume carries
+    /// the recorded row instead and ignores this.
+    tier: Option<crate::meta::Tier>,
 }
 
 /// Watchdog launch facts published atomically with the rest of session meta.
@@ -1994,6 +2000,7 @@ fn seat_roster(
                     .find(|replacement| replacement.agent == seat.name)
                     .and_then(|replacement| replacement.successor_of.clone())
             }),
+            tier: seat.tier,
         });
     }
     Ok(launching)
@@ -2060,6 +2067,7 @@ fn restore_spawned(
             pane,
             command_snapshot: command_snapshot.then_some(command),
             successor_of: entry.successor_of,
+            tier: None,
         });
     }
     if let Some(layout) = respawn_layout(&shape.layout) {

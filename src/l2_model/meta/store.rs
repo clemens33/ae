@@ -14,9 +14,9 @@ use super::{
     OBSERVED_EFFORT_PIN_PREFIX, OBSERVED_EFFORT_PREFIX, OBSERVED_MODEL_PIN_PREFIX,
     OBSERVED_MODEL_PREFIX, ObservedEdit, PROFILE_PREFIX, RESEAT_CONTINUATION, RESEAT_ORIGIN,
     ROSTER_BIN_PREFIX, ReseatContinuation, RewriteError, SEAT_PREFIX, SERVER_KEY, SERVER_KIND_KEY,
-    SeatMove, ServerSelector, VERSION_PREFIX, VERSION_START_PREFIX, VOICE_PREFIX, claims_effort,
-    effort_claims, effort_identity, first_value, is_observed_row_value, meta_agent_role,
-    prior_with, raw_key, raw_lines, read_bytes, reseat_continuation, sole_value,
+    SeatMove, ServerSelector, TIER_PREFIX, VERSION_PREFIX, VERSION_START_PREFIX, VOICE_PREFIX,
+    claims_effort, effort_claims, effort_identity, first_value, is_observed_row_value,
+    meta_agent_role, prior_with, raw_key, raw_lines, read_bytes, reseat_continuation, sole_value,
 };
 
 fn continuation_value(phase: ContinuationPhase, fate: ContinuationFate, launch: &str) -> String {
@@ -211,6 +211,11 @@ pub(crate) fn reseated_from(
             format!("{CLIENT_PREFIX}{slot}"),
             Some(pair.client.to_owned()),
         ));
+    }
+    // The tier is the owner's, not the setup's: written only when this move
+    // chose one, and otherwise kept exactly as it was.
+    if let Some(tier) = move_to.tier {
+        rows.push((format!("{TIER_PREFIX}{slot}"), Some(tier.word().to_owned())));
     }
     let next = rows.iter().fold(text.to_owned(), |document, (key, value)| {
         rewritten(&document, key, value.as_deref())

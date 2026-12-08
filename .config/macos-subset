@@ -416,6 +416,7 @@ helper tests/it/session_launch.rs::Rig::launch_command_with_server = session_lau
 helper tests/it/session_launch.rs::Rig::launch_command_with_server_options = session_launch::seat_profile_flags_refuse_unknown_words_before_session_state_is_written
 helper tests/it/session_launch.rs::Rig::new = session_launch::seat_profile_flags_refuse_unknown_words_before_session_state_is_written
 helper tests/it/session_launch.rs::Rig::panes = session_launch::a_helper_link_is_the_core_with_its_own_session
+helper tests/it/session_launch.rs::Rig::plan = session_launch::codexfast_spec::roster_fast_applies_to_one_seat_and_survives_a_stopped_resume
 helper tests/it/session_launch.rs::Rig::sessions = session_launch::launchx_unreadable_meta_refuses_before_lock_or_seed
 helper tests/it/session_launch.rs::Rig::tmux = session_launch::a_keeper_started_pane_never_sees_the_runners_home
 helper tests/it/session_launch.rs::Rig::tmux_named = session_launch::a_keeper_started_pane_never_sees_the_runners_home
