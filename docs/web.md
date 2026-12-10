@@ -51,12 +51,13 @@ session secret, which it keeps in the tab's `sessionStorage`.
 
 `W`, or a click on `ae web` in the orchestrator panel header of `ae app`, asks the running `ae web`
 of the app's state root to open the web view in your default browser, signed in
-([App](app.md#orchestrator-panel)). The app only asks: it never holds a link or a code, and it
-takes none from you.
+([App](app.md#orchestrator-panel)). The app never holds a link or a code, and it takes none from
+you. On macOS it starts `ae web` first when none runs ([Started by the app](#started-by-the-app)).
 
 - `ae web` serves a socket at `<state root>/web/link.sock`, mode 0600, in the directory that gives
   its group and others no access. One connection is one ask, and the asker sends nothing. The
-  answer is one line, `opened` or `refused`. No link, no code and no port leave on that socket.
+  answer is one line: `opened`, `refused` or, from an `ae web` the app started, `quiet`. No link,
+  no code and no port leave on that socket.
 - On macOS `ae web` itself makes a one-time code and hands the link to `/usr/bin/osascript` on its
   standard input (`open location "…"`). The code has the same life as a printed one: 10 minutes
   and one exchange. It is in no argument list, file, journal, log or terminal. `ae web` opens at
@@ -66,15 +67,51 @@ takes none from you.
 - On other systems `ae web` opens nothing: the opener there takes the link only as an argument,
   and other processes can read an argument list.
 - `ae web` answers `refused` there, within 10 s of its last opening, and when the opener fails.
-  With a refusal it prints a fresh link (`ae web: new link …`) in its own terminal, under the
-  rule of [The link and the session](#the-link-and-the-session): at most one per 10 s, and none
-  while the code of an earlier fresh link is unredeemed and unexpired.
+  An `ae web` that you started then prints a fresh link (`ae web: new link …`) in its own
+  terminal, under the rule of [The link and the session](#the-link-and-the-session): at most one
+  per 10 s, and none while the code of an earlier fresh link is unredeemed and unexpired. An
+  `ae web` that the app started answers `quiet` instead and prints nothing.
 - The app says on its hint row what happened: `ae web opened in your browser`,
-  ``ae web is not running · start it with `ae web` `` or
-  `open the newest link from the ae web terminal`. It starts no `ae web`.
+  ``ae web is not running · start it with `ae web` ``,
+  `open the newest link from the ae web terminal` or, from an `ae web` the app started,
+  `ae web opened no browser · press W again in 10 s`. On macOS, with no `ae web` running, the app
+  starts one first ([Started by the app](#started-by-the-app)).
 - A state root whose `web` directory is a link gets no socket, as it keeps no sign-in. A state
   root whose path is too long for a socket address gets none either, and `ae web` says
-  `ae web: the app cannot ask it to open a browser: …` once.
+  `ae web: the app cannot ask it to open a browser: …` once. An `ae web` that the app started
+  stops there instead, as the app reaches it only through the socket.
+
+### Started by the app
+
+On macOS, `W` or a click on `ae web` in the app starts `ae web` when none runs for the app's state
+root, and then asks it as above. A running `ae web` is reused: the app never starts a second one,
+restarts it or changes its port.
+
+- The app runs `ae web --from-app <attempt> --port 7480` in its own detached tmux session `ae-web`
+  on the app's tmux server, through `/usr/bin/env` with the app's `HOME`. A checkout core also gets
+  the app's `AE_HOME`, `CONFIG_FILE`, `AE_TMUX_SERVER` and `AE_TMUX_SERVER_KIND`, so it serves the
+  same state root, and any of them the app does not have is unset. `<attempt>` is 16 random hex
+  digits for this one start. The argument list holds paths, names and the port, never a link or a
+  code.
+- An `ae web --from-app` prints no link and no code anywhere: its startup line is
+  `ae web: serving for ae app on 127.0.0.1:<port>; Ctrl-C stops it`, a page without a session
+  prints no fresh link, and an ask it cannot open answers `quiet` instead of printing one. A tab
+  without a session shows its no-session line: press `W` in the app again. It keeps
+  `--from-app <attempt>` when it follows an upgrade. Everything else is `ae web` as usual: the lock,
+  the port, the kept sign-ins and the socket.
+- Before it starts anything, the app checks the state root's lock and the port. It then waits at
+  most 10 s for a new socket at `<state root>/web/link.sock`, without connecting to it, because a
+  connection is an ask. A start that ends before it serves writes its last line, without a link,
+  to `<state root>/web/app-start-<attempt>` (mode 0600). The app reads only the file of its own
+  attempt and removes it. The hint row then shows `ae web did not start: <that line>`.
+- The started `ae web` outlives the app. It runs until it is stopped: attach to its session
+  (`tmux -L ae attach -t '=ae-web'`) and press Ctrl-C, or end the session
+  (`tmux -L ae kill-session -t '=ae-web'`). One `ae web` per state root still holds: a start by
+  hand while it runs refuses as usual.
+- A checkout core honours `AE_TEST_WEB_PORT` (a port in 1..=65535) for the port the app starts on,
+  as a test seam. A published core always uses 7480.
+- Linux starts nothing: its `ae web` could only print the link in its terminal, where other
+  processes can read it.
 
 ### Kept sign-ins
 
@@ -662,9 +699,10 @@ outcome, and does not resend automatically. An older charter may still read the 
 - The app's socket ([A link from the app](#a-link-from-the-app)) takes an ask from whoever may
   connect to it: your user and the superuser. Any such process can make `ae web` open a signed-in
   tab in your browser on macOS, or print a fresh link in its own terminal, which is the fallback
-  on Linux. The answer is `opened` or `refused` and nothing else, so the socket gives the asker
-  nothing to sign in with. A printed link is only as private as the terminal that runs `ae web`:
-  a process that can read that terminal, as a tmux client can read a pane, reads the link.
+  on Linux. The answer is `opened`, `refused` or `quiet` and nothing else, so the socket gives the
+  asker nothing to sign in with. A printed link is only as private as the terminal that runs
+  `ae web`: a process that can read that terminal, as a tmux client can read a pane, reads the
+  link. An `ae web` that the app started prints no link, so its tmux pane holds none.
 - The page keeps three things in the browser. The session secret is in the tab's `sessionStorage`,
   as above. The column widths you set ([Column widths](#column-widths)) are in `localStorage` under
   `ae-web-left-width` and `ae-web-right-width`, whole pixels in decimal digits and nothing else.

@@ -9,6 +9,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -534,6 +536,13 @@ struct ToolsWatch {
     sent: Option<crate::tool_stats::View>,
 }
 
+/// What the hint row says to a web control used while its last use still runs.
+const WEB_BUSY: &str = "ae web is starting…";
+/// The web thread's phases: none runs, it asks a listener, it starts one.
+const WEB_IDLE: u8 = 0;
+const WEB_ASKING: u8 = 1;
+const WEB_STARTING: u8 = 2;
+
 /// How often the shown tool-statistics page reads its small documents again;
 /// an always-due background sweep cannot hold it off longer.
 const TOOLS_REFRESH: Duration = Duration::from_secs(1);
@@ -608,6 +617,9 @@ pub(super) struct Reader {
     seat: Option<u64>,
     /// Whether the web control was used and its thread is not yet started.
     web: bool,
+    /// The web thread's phase: idle, asking, or starting `ae web` and waiting
+    /// for it. A use while it is not idle starts nothing more.
+    web_phase: Arc<AtomicU8>,
     /// The session the open overlay's instructions tab is for: the selection
     /// when it opened, never retargeted while it stays open.
     settings_session: Option<String>,
@@ -713,6 +725,7 @@ impl Reader {
             endings: Vec::new(),
             seat: None,
             web: false,
+            web_phase: Arc::new(AtomicU8::new(WEB_IDLE)),
             settings_session: None,
             agy: crate::quota::AgyCache::default(),
             history: crate::quota::HistoryCache::default(),
@@ -1960,18 +1973,64 @@ impl Reader {
 
     /// Ask this state root's `ae web` to open a browser, on its own thread,
     /// detached: the answer waits for the listener's opener, and the reader
-    /// keeps answering. The thread answers on `wake` itself; the answer
-    /// returned here is the refusal when no thread starts.
+    /// keeps answering. With no `ae web` running, on macOS, the thread first
+    /// starts one in its own tmux session on the app's server and says so.
+    /// The thread answers on `wake` itself. A use while the thread runs starts
+    /// nothing: during a start it is told so, during an ask the hint row keeps
+    /// what it shows. The answer returned here is that word, or the refusal
+    /// when no thread starts.
     fn ask_web(&self, wake: &Sender<Wake>) -> Option<Answer> {
+        use crate::web::local_link;
+        let taken = self.web_phase.compare_exchange(
+            WEB_IDLE,
+            WEB_ASKING,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
+        match taken {
+            Ok(_) => {}
+            Err(WEB_STARTING) => {
+                return Some(Answer::Web {
+                    line: WEB_BUSY.to_owned(),
+                });
+            }
+            Err(_) => return None,
+        }
         let (root, wake) = (self.root.clone(), wake.clone());
+        let (server, phase) = (self.server.clone(), Arc::clone(&self.web_phase));
         let spawned = std::thread::Builder::new()
             .name("ae-app-web".to_owned())
             .spawn(move || {
-                let line = crate::web::local_link::open(&root);
-                let _ = wake.send(Wake::Answer(Box::new(Answer::Web { line })));
+                let tell = |line: &str| {
+                    let answer = Answer::Web {
+                        line: line.to_owned(),
+                    };
+                    let _ = wake.send(Wake::Answer(Box::new(answer)));
+                };
+                // Heard only when a start begins: from then on a repeat use is
+                // told that `ae web` is starting.
+                let progress = |line: &str| {
+                    phase.store(WEB_STARTING, Ordering::SeqCst);
+                    tell(line);
+                };
+                let line = match server {
+                    Some(server) => {
+                        let port = local_link::app_port();
+                        let starter = local_link::TmuxStarter::new(server, &root);
+                        let wait = local_link::READY_WAIT;
+                        local_link::open_or_start(&root, port, wait, &starter, &progress)
+                    }
+                    None => local_link::open(&root),
+                };
+                phase.store(WEB_IDLE, Ordering::SeqCst);
+                tell(&line);
             });
-        spawned.is_err().then(|| Answer::Web {
-            line: crate::web::local_link::Failure::Refused.to_string(),
+        if spawned.is_ok() {
+            return None;
+        }
+        self.web_phase.store(WEB_IDLE, Ordering::SeqCst);
+        Some(Answer::Web {
+            line: local_link::Failure::Refused.to_string(),
         })
     }
 
@@ -3937,6 +3996,47 @@ mod tests {
             answer(&mut loader, &ask),
             second.view(&ask),
             "the later publication is drawn"
+        );
+    }
+
+    /// A `W` while the web thread starts `ae web` starts nothing and says so;
+    /// one while it only asks starts nothing and says nothing new. The phase
+    /// is idle again once that thread answers.
+    #[test]
+    fn a_web_ask_while_one_runs_starts_nothing_and_the_phase_ends_with_its_thread() {
+        use super::{WEB_ASKING, WEB_IDLE, WEB_STARTING};
+        use std::sync::atomic::Ordering;
+        let root = Root::new("webbusy");
+        let reader = Reader::new(root.0.clone(), None, None);
+        let (wake, woken) = std::sync::mpsc::channel();
+        reader.web_phase.store(WEB_STARTING, Ordering::SeqCst);
+        let Some(Answer::Web { line }) = reader.ask_web(&wake) else {
+            panic!("a starting web control answers at once");
+        };
+        assert_eq!(line, "ae web is starting…");
+        reader.web_phase.store(WEB_ASKING, Ordering::SeqCst);
+        assert!(
+            reader.ask_web(&wake).is_none(),
+            "an asking one says nothing new"
+        );
+        assert!(
+            woken.recv_timeout(Duration::from_millis(300)).is_err(),
+            "no second thread asks or starts"
+        );
+        assert_eq!(reader.web_phase.load(Ordering::SeqCst), WEB_ASKING, "kept");
+        reader.web_phase.store(WEB_IDLE, Ordering::SeqCst);
+        assert!(
+            reader.ask_web(&wake).is_none(),
+            "a free control starts its thread"
+        );
+        let Ok(Wake::Answer(answer)) = woken.recv_timeout(Duration::from_secs(10)) else {
+            panic!("no answer from the web thread");
+        };
+        assert!(matches!(*answer, Answer::Web { .. }));
+        assert_eq!(
+            reader.web_phase.load(Ordering::SeqCst),
+            WEB_IDLE,
+            "the phase ends with the thread"
         );
     }
 

@@ -304,6 +304,7 @@ fn the_listener_door_has_exactly_one_product_site() {
             "src/l3_services/evidence/fetch/driver_tests.rs".to_owned(),
             "src/l3_services/go_usage.rs".to_owned(),
             "src/l3_services/telegram.rs".to_owned(),
+            "src/l5_ui/app/tests/apporch_web_spec.rs".to_owned(),
             "src/l5_ui/web/server.rs".to_owned(),
         ]),
         "the listener door gained (or lost) a site"

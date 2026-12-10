@@ -28,6 +28,84 @@ use crate::web::{
 const WAIT: Duration = Duration::from_secs(5);
 type Opener = fn(&Path, &[OsString], &[u8]) -> io::Result<()>;
 
+#[cfg(target_os = "macos")]
+struct StubStart {
+    ports: std::cell::RefCell<Vec<u16>>,
+    error: Option<&'static str>,
+}
+
+#[cfg(target_os = "macos")]
+impl local_link::Starter for StubStart {
+    fn start(&self, port: u16) -> Result<(), String> {
+        self.ports.borrow_mut().push(port);
+        self.error.map_or(Ok(()), |text| Err(text.to_owned()))
+    }
+
+    fn alive(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn owned_port() -> std::net::TcpListener {
+    std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("owned loopback port")
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_app_reports_a_held_state_root_and_an_occupied_port_without_launching() {
+    let root = Root::new("awbusy");
+    let web = root.0.join("web");
+    std::fs::create_dir(&web).expect("owned web directory");
+    let lock = crate::store::lock(&web.join("lock"), Duration::ZERO).expect("owned lock");
+    let listener = owned_port();
+    let port = listener.local_addr().expect("owned address").port();
+    let starter = StubStart {
+        ports: std::cell::RefCell::new(Vec::new()),
+        error: None,
+    };
+    let open = || local_link::open_or_start(&root.0, port, WAIT, &starter, &|_| {});
+    let held = open();
+    assert!(held.contains("another ae web runs for this state root"));
+    assert!(starter.ports.borrow().is_empty());
+
+    drop(lock);
+    let busy = open();
+    assert!(busy.contains(&format!("port {port} in use")));
+    assert!(starter.ports.borrow().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_app_reports_command_error_text_and_bounds_the_readiness_wait() {
+    let root = Root::new("awwait");
+    let listener = owned_port();
+    let port = listener.local_addr().expect("owned address").port();
+    drop(listener);
+    let failure = StubStart {
+        ports: std::cell::RefCell::new(Vec::new()),
+        error: Some("fixture tmux cannot create the session"),
+    };
+    let line = local_link::open_or_start(&root.0, port, WAIT, &failure, &|_| {});
+    assert!(line.contains("fixture tmux cannot create the session"));
+    assert_eq!(line.lines().count(), 1);
+    assert_eq!(*failure.ports.borrow(), [port]);
+
+    let silent = StubStart {
+        ports: std::cell::RefCell::new(Vec::new()),
+        error: None,
+    };
+    let before = Instant::now();
+    let line =
+        local_link::open_or_start(&root.0, port, Duration::from_millis(100), &silent, &|_| {});
+    assert!(line.contains("did not become ready"));
+    assert!(
+        before.elapsed() < WAIT,
+        "the supplied readiness bound applies"
+    );
+    assert_eq!(*silent.ports.borrow(), [port]);
+}
+
 struct NoChat;
 impl Source for NoChat {
     fn read(&self) -> Read {

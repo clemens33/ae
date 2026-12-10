@@ -196,6 +196,13 @@ browser session is kept in `<state root>/web/sessions` and works again after a r
 `--sign-out` forgets every kept session before the listener starts; each flag counts once, in either
 order. See [Web](../web.md) for what the page shows, what is kept and how it is secured.
 
+On macOS, `W` in `ae app` starts `ae web --from-app <attempt> --port 7480` when none runs for the
+app's state root, in the detached tmux session `ae-web` on the app's tmux server. That listener
+prints no link or code anywhere, and it outlives the app. Stop it with Ctrl-C after
+`tmux -L ae attach -t '=ae-web'`, or with `tmux -L ae kill-session -t '=ae-web'`
+([Started by the app](../web.md#started-by-the-app)). `--from-app` takes 16 lowercase hex digits
+and is the app's flag, not one to type.
+
 `web` is a routed word ([Retired words](#retired-words) explains why a routed word matters): a
 session can no longer be named `web`, so a launch or rename to `web` is refused, a launch that
 derives its name from a directory called `web` names the session `web-1`, and the app's Start of

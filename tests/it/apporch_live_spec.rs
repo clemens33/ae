@@ -161,12 +161,14 @@ fn w_uses_the_running_web_binary_and_never_puts_the_sign_in_code_in_tmux() {
     rig.wait(&pane, "ordinary session is loaded", |s| lands(s, "one"));
     send(&rig, &pane, "O");
     rig.wait(&pane, "the live panel has a web control", web_control);
-    send(&rig, &pane, "W");
-    rig.wait(&pane, "the stale socket is no listener", |s| {
-        s.contains("ae web is not running") && s.contains("start it with `ae web`")
-    });
-    assert!(!rig.scratch.join("app-argv").exists(), "no browser was run");
-    assert!(!web.join("lock").exists(), "the app never starts ae web");
+    if !cfg!(target_os = "macos") {
+        send(&rig, &pane, "W");
+        rig.wait(&pane, "the stale socket is no listener", |s| {
+            s.contains("ae web is not running") && s.contains("start it with `ae web`")
+        });
+        assert!(!rig.scratch.join("app-argv").exists(), "no browser was run");
+        assert!(!web.join("lock").exists(), "Linux never starts ae web");
+    }
 
     let port = web_run::free_port();
     let mut served = cli::ae()
@@ -231,5 +233,224 @@ fn w_uses_the_running_web_binary_and_never_puts_the_sign_in_code_in_tmux() {
     assert!(start_code != code, "W provides a different code");
     assert!(redeem(port, &code), "the new link signs in");
     assert_no_credential_leak(&rig, &pane, &socket, &code, start_code);
+    quit(&rig, &pane, &rc);
+}
+
+/// A tmux shim delays the external start command without delaying the app's other tmux reads.
+/// Its count includes failed spawn attempts. Every other command goes to the same real server.
+#[cfg(target_os = "macos")]
+fn delayed_web_start(rig: &Rig) -> PathBuf {
+    let bin = rig.scratch.join("web-bin");
+    std::fs::create_dir(&bin).expect("owned external command directory");
+    let path = bin.join("tmux");
+    let starts = quote(&rig.scratch.join("web-starts").display().to_string());
+    let release = quote(&rig.scratch.join("web-release").display().to_string());
+    std::fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\nset -eu\n\
+             case \" $* \" in\n\
+                *\" new-session \"*\" web --from-app \"*)\n\
+                     printf '%s\\n' start >> {starts}\n\
+                     n=0\n\
+                     while [ ! -e {release} ]; do\n\
+                         n=$((n + 1))\n\
+                         [ \"$n\" -lt 300 ] || exit 1\n\
+                         sleep 0.05\n\
+                     done ;;\n\
+             esac\n\
+             export PATH=\"${{PATH#*:}}\"\n\
+             exec tmux \"$@\"\n"
+        ),
+    )
+    .expect("owned tmux shim");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+        .expect("executable tmux shim");
+    crate::warm::script(&path);
+    bin
+}
+
+#[cfg(target_os = "macos")]
+fn web_app(rig: &Rig, port: u16) -> (String, PathBuf) {
+    let bin = quote(&delayed_web_start(rig).display().to_string());
+    let opener = quote(&program(rig, "from-app").display().to_string());
+    let fallback = program(rig, "fallback");
+    for (name, value) in [
+        ("AE_TEST_WEB_OPENER", fallback.as_path()),
+        ("AE_HOME", rig.home.as_path()),
+        ("HOME", rig.scratch.path()),
+    ] {
+        assert!(
+            rig.pane_tmux(&[
+                "set-environment",
+                "-g",
+                name,
+                value.to_str().expect("fixture path")
+            ])
+            .0,
+            "keep even an incorrectly inherited child on the fixture"
+        );
+    }
+    let rc = rig.scratch.join("rc-web-app");
+    let line = format!(
+        "PATH={bin}:\"$PATH\" AE_TEST_WEB_OPENER={opener} AE_TEST_WEB_PORT={port} {}",
+        command(&[], &rc, true)
+    );
+    let pane = rig.pane("host", &line);
+    rig.wait(&pane, "ordinary session is loaded", |s| lands(s, "one"));
+    send(rig, &pane, "O");
+    rig.wait(&pane, "the live panel has a web control", web_control);
+    (pane, rc)
+}
+
+#[cfg(target_os = "macos")]
+fn wait_for_web_start(rig: &Rig, pane: &str) {
+    send(rig, pane, "W");
+    rig.wait(
+        pane,
+        "the app shows progress before the child starts",
+        |s| s.contains("starting ae web"),
+    );
+    bounded("the external start command ran", || {
+        rig.scratch.join("web-starts").exists()
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn release_web_start(rig: &Rig) {
+    std::fs::write(rig.scratch.join("web-release"), b"").expect("release owned tmux shim");
+}
+
+#[cfg(target_os = "macos")]
+fn unauthenticated_poll(port: u16) {
+    let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("daemon listens");
+    client.set_read_timeout(Some(WAIT)).expect("read limit");
+    client.set_write_timeout(Some(WAIT)).expect("write limit");
+    write!(
+        client,
+        "GET /api/state HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"
+    )
+    .expect("send poll without a bearer");
+    let mut reply = String::new();
+    client
+        .read_to_string(&mut reply)
+        .expect("read 401 response");
+    assert!(reply.starts_with("HTTP/1.1 401 "));
+    assert!(reply.contains("no session: open the newest link from ae web"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn w_starts_one_quiet_daemon_then_reuses_it_and_leaves_it_running() {
+    let rig = configured("aowebstart");
+    launch_seat(&rig);
+    let port = web_run::free_port();
+    let (pane, rc) = web_app(&rig, port);
+    wait_for_web_start(&rig, &pane);
+
+    send(&rig, &pane, "W");
+    rig.wait(&pane, "the repeat W is handled during startup", |s| {
+        s.contains("ae web is starting")
+    });
+    release_web_start(&rig);
+    rig.wait(&pane, "the daemon opened a signed-in browser", |s| {
+        s.contains("ae web opened in your browser")
+    });
+    bounded("the listener's fake opener ran", || {
+        rig.scratch.join("from-app-done").exists()
+    });
+    let argv = std::fs::read_to_string(rig.scratch.join("from-app-argv")).expect("opener argv");
+    assert!(
+        argv.as_bytes() == b"1\n-\n",
+        "the opener gets its input on stdin"
+    );
+    let payload = std::fs::read_to_string(rig.scratch.join("from-app-payload"))
+        .expect("listener opener input");
+    let prefix = format!("open location \"http://127.0.0.1:{port}/#c=");
+    let code = code_at(&payload, &prefix, "\"\n");
+    assert!(redeem(port, code), "the opener received a usable code");
+
+    unauthenticated_poll(port);
+    let (ok, identity) = rig.tmux(&[
+        "display-message",
+        "-p",
+        "-t",
+        "=ae-web:",
+        "#{pane_id} #{pane_pid}",
+    ]);
+    assert!(ok, "the daemon has its own visible pane");
+    let (daemon_pane, _) = identity.trim().split_once(' ').expect("pane and PID");
+
+    rig.wait(&pane, "the first open hint expires", |s| {
+        !s.contains("ae web opened in your browser")
+    });
+    send(&rig, &pane, "W");
+    rig.wait(
+        &pane,
+        "reuse opens the browser or offers a retry during cooldown",
+        |s| s.contains("ae web opened in your browser") || s.contains("press W again"),
+    );
+    let (ok, same) = rig.tmux(&[
+        "display-message",
+        "-p",
+        "-t",
+        daemon_pane,
+        "#{pane_id} #{pane_pid}",
+    ]);
+    assert!(ok, "the same pane survives reuse");
+    assert_eq!(identity, same, "reuse keeps the same process");
+    let starts = std::fs::read_to_string(rig.scratch.join("web-starts")).expect("start attempts");
+    assert_eq!(starts, "start\n", "repeat W and reuse both keep one start");
+    for target in [&pane, daemon_pane] {
+        let (ok, history) = rig.pane_tmux(&["capture-pane", "-p", "-S", "-", "-t", target]);
+        assert!(ok, "capture owned terminal history");
+        assert!(
+            !history.contains("#c="),
+            "no startup or fresh link in a terminal"
+        );
+        assert!(!history.contains(code), "no opener code in a terminal");
+        assert!(
+            !history.contains("apporch-opener-std"),
+            "opener streams stay private"
+        );
+    }
+    assert_no_code(&rig.home, code);
+    assert_no_code(&rig.home, "#c=");
+    assert!(
+        !rig.scratch.join("fallback-done").exists(),
+        "the child got the app's opener"
+    );
+
+    quit(&rig, &pane, &rc);
+    unauthenticated_poll(port);
+    assert!(
+        rig.tmux(&["display-message", "-p", "-t", daemon_pane, "#{pane_pid}"])
+            .0
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_port_taken_after_the_start_began_is_reported_by_the_app() {
+    let rig = configured("aowebrace");
+    launch_seat(&rig);
+    let port = web_run::free_port();
+    let (pane, rc) = web_app(&rig, port);
+    wait_for_web_start(&rig, &pane);
+    let busy = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+        .expect("the fixture takes the port after app preflight");
+    release_web_start(&rig);
+    rig.wait(&pane, "the hint reports the actual child bind error", |s| {
+        s.contains(&format!("port {port} in use"))
+    });
+    assert!(
+        !rig.scratch.join("from-app-done").exists(),
+        "no browser was opened"
+    );
+    assert!(
+        !rig.scratch.join("fallback-done").exists(),
+        "no fallback opener was run"
+    );
+    drop(busy);
     quit(&rig, &pane, &rc);
 }

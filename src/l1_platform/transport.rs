@@ -629,6 +629,35 @@ fn capture_output(handle: std::fs::File, separate: bool) -> std::process::Stdio 
     }
 }
 
+/// The fake browser opener a checkout build was told to run instead of the
+/// system's, or `None`: a published core reads no such variable.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "checkout-only browser opener seam"
+)]
+pub(crate) fn test_web_opener() -> Option<String> {
+    crate::shape::current()
+        .honours_environment()
+        .then(|| std::env::var("AE_TEST_WEB_OPENER").ok())
+        .flatten()
+}
+
+/// The port a checkout build's `ae app` starts `ae web` on instead of the
+/// default, or `None`: a published core reads no such variable, and a value
+/// that is not a port in 1..=65535 is no port.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "checkout-only ae web start port seam"
+)]
+pub(crate) fn test_web_port() -> Option<u16> {
+    crate::shape::current()
+        .honours_environment()
+        .then(|| std::env::var("AE_TEST_WEB_PORT").ok())
+        .flatten()
+        .and_then(|value| value.parse::<u16>().ok())
+        .filter(|port| *port != 0)
+}
+
 /// The browser leg of the one process door: start the operating system's URL
 /// opener `program` with `args`, write `feed` to its standard input and wait at
 /// most `wait`. Its output is discarded; it gets a process group of its own and
@@ -647,14 +676,7 @@ pub(crate) fn run_browser_opener(
     wait: Duration,
 ) -> std::io::Result<()> {
     const POLL: Duration = Duration::from_millis(25);
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "checkout-only browser opener seam"
-    )]
-    let fake = crate::shape::current()
-        .honours_environment()
-        .then(|| std::env::var("AE_TEST_WEB_OPENER").ok())
-        .flatten();
+    let fake = test_web_opener();
     let program = fake
         .as_deref()
         .or_else(|| program.to_str())

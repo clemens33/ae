@@ -833,8 +833,21 @@ then says `ae web opened in your browser`,
 ``ae web is not running · start it with `ae web` `` or
 `open the newest link from the ae web terminal`. The last one is what Linux
 shows, where `ae web` opens nothing and prints the link in its own terminal.
-macOS shows it when the opener fails and within 10 s of the last opening. The
-app starts no `ae web`. While writing, `W` is text.
+macOS shows it when the opener fails and within 10 s of the last opening. While
+writing, `W` is text.
+
+On macOS, with no `ae web` running for this state root, the app starts one and
+then asks it as above ([Web](web.md#started-by-the-app)). The hint row says
+`starting ae web…` and then `ae web opened in your browser`. A second `W` while
+the start runs says `ae web is starting…` and starts nothing more. A start that
+fails says why on one line: `ae web did not start: …` with the cause (another
+`ae web` holds the state root, the port is in use, or the start command's own
+error), `ae web stopped during its start`, or
+`ae web did not become ready in 10 s`. Within 10 s of its last opening, an
+`ae web` that the app started answers
+`ae web opened no browser · press W again in 10 s`. A running `ae web` is
+always reused: the app never starts a second one or restarts it. Linux starts
+nothing and keeps the text above.
 
 ### Topic list
 
