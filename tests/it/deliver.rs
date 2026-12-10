@@ -4252,3 +4252,112 @@ fn a_restored_image_above_the_codex_prompt_blocks_delivery() {
     assert_eq!(code, Some(1), "{stderr}");
     assert!(stderr.contains("composer occupied"), "{stderr}");
 }
+
+/// The animated strip in the upstream `voice_controls_follow_configured_mute_binding_and_unbinding`
+/// snapshot has three spaces before `mic` at both v0.174.0 and v0.175.0. The
+/// renderer's one-column inset adds to the two spaces in the meter label.
+/// Keep the old frames above as controls and pair this strip with measured boxes.
+const ANIMATED_VOICE_METER: &str =
+    "   \x1b[2mmic \x1b[0;36m▆▅▄▃▂▁\x1b[0;2m  codex \x1b[0;35m▁▃▄▅▆█\x1b[0m";
+
+fn codex_animated_voice(frame: &str, meter: &str, restored_images: &str) -> String {
+    let prompt = "\x1b[1m\x1b[39m›";
+    let (above, textarea) = frame
+        .split_once(prompt)
+        .unwrap_or_else(|| panic!("measured prompt missing from Codex fixture"));
+    format!("{above}{VOICE_LISTENING}\n{meter}\n\n{restored_images}{prompt}{textarea}")
+}
+
+#[test]
+fn animated_voice_delivers_to_an_empty_codex_box_once() {
+    let idle = include_str!("../fixtures/codex-composer/codex-idle-0.174.0-80x30.esc");
+    let working = include_str!("../fixtures/codex-composer/codex-working-0.174.0-80x30.esc");
+    let body = "send into the animated voice composer";
+    for (tag, meter) in [
+        ("cx175-voice", ANIMATED_VOICE_METER),
+        // A vendor label change within the same chrome row leaves the textarea idle.
+        (
+            "cx175-relabeled",
+            "   \x1b[2minput \x1b[0;36m▆▅▄▃▂▁\x1b[0;2m  output \x1b[0;35m▁▃▄▅▆█\x1b[0m",
+        ),
+    ] {
+        let rig = Rig::with_frame(tag, "codex", &codex_animated_voice(idle, meter, ""));
+        rig.arm_frame("onenter", &codex_animated_voice(working, meter, ""));
+        let (code, stdout, stderr) =
+            rig.run_said(ae::cli::SEND, &["tui", body], &[("AE_SEND_DEFER_SEC", "0")]);
+        assert_eq!(code, Some(0), "{tag}: {stderr}");
+        assert!(stdout.contains("outcome: sent"), "{tag}: {stdout}");
+        let bytes = rig.wire();
+        let wire = String::from_utf8_lossy(&bytes);
+        assert_eq!(wire.matches(body).count(), 1, "{tag}: {wire:?}");
+        assert!(!wire.contains('\u{15}'), "{tag}: no draft-clearing key");
+        assert_eq!(rig.enter_count(), 1, "{tag}");
+        assert_eq!(rig.transitions(), "onenter\n", "{tag}");
+    }
+}
+
+#[test]
+fn animated_voice_preserves_a_typed_or_wrapped_codex_draft() {
+    let short = include_str!("../fixtures/codex-composer/codex-typed-short-0.174.0-80x30.esc");
+    let wrapped = include_str!("../fixtures/codex-composer/codex-typed-wrapped-0.174.0-80x30.esc");
+    // A leading newline puts the whole measured wrap below an empty prompt row:
+    // the first line of the textarea can be empty while subsequent lines hold a draft.
+    let wrapped = wrapped.replacen("\x1b[1m\x1b[39m›", "\x1b[1m\x1b[39m›\x1b[0m\n ", 1);
+    let wrapped_text = "please review the composer detector in the delivery path and report every \
+                        row it counts as content, including the footer rows below the box, before \
+                        you change anything in the parser or its fixtures so that the cause is shown \
+                        on a recorded frame first";
+    let rejected = "leave the voice draft alone";
+    for (tag, frame, draft, rows) in [
+        ("cx175-typed", short, "fix the bug", "1 row"),
+        ("cx175-wrapped", wrapped.as_str(), wrapped_text, "4 rows"),
+    ] {
+        let rig = Rig::with_frame(
+            tag,
+            "codex",
+            &codex_animated_voice(frame, ANIMATED_VOICE_METER, ""),
+        );
+        let before = rig.events();
+        let (code, stderr) = rig.run(
+            ae::cli::SEND,
+            &["tui", rejected],
+            &[("AE_SEND_DEFER_SEC", "0")],
+        );
+        let cells = draft.chars().filter(|ch| !ch.is_whitespace()).count();
+        let precise = format!("composer occupied: {cells} content cells on {rows}");
+        assert_eq!(code, Some(1), "{tag}: {stderr}");
+        assert!(stderr.contains(&precise), "{tag}: {stderr}");
+        assert!(!stderr.contains(draft), "{tag}: {stderr}");
+        let events = rig.events();
+        let delta = events.strip_prefix(&before).expect("append-only ledger");
+        assert!(
+            delta.contains("\"action\":\"delivery-abandoned\"") && delta.contains(rejected),
+            "{tag}: {delta}"
+        );
+        assert!(!delta.contains("\"action\":\"send\""), "{tag}: {delta}");
+        assert!(rig.wire().is_empty(), "{tag}: the draft received input");
+        assert_eq!(rig.enter_count(), 0, "{tag}");
+    }
+}
+
+#[test]
+fn animated_voice_does_not_hide_a_restored_image_above_the_codex_prompt() {
+    let idle = include_str!("../fixtures/codex-composer/codex-idle-0.174.0-80x30.esc");
+    // The upstream layout places restored remote image labels after the
+    // voice separator and before a second blank above the textarea.
+    let frame = codex_animated_voice(
+        idle,
+        ANIMATED_VOICE_METER,
+        "  \x1b[36m[Image #1]\x1b[0m\n\n",
+    );
+    let rig = Rig::with_frame("cx175-image", "codex", &frame);
+    let (code, stderr) = rig.run(
+        ae::cli::SEND,
+        &["tui", "leave the restored voice image alone"],
+        &[("AE_SEND_DEFER_SEC", "0")],
+    );
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("composer occupied"), "{stderr}");
+    assert!(rig.wire().is_empty(), "the attachment draft received input");
+    assert_eq!(rig.enter_count(), 0);
+}
