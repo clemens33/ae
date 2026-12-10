@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.50] - 2026-12-10
+Release proof: hp whole receipt of 0a6dccfebd105a7414c3877d3968fd7bb4f0eb02
+- Deliver to the codex composer while animated Voice is on
+
 ## [v2026.12.49] - 2026-12-10
-Release proof: hp whole receipt of 49b0c480da3a6cc928b4a09149ee2590f644e229
 - Start ae web from the app on macOS when none runs
 
 ## [v2026.12.48] - 2026-12-08
