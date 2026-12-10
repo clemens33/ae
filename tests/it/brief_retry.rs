@@ -461,28 +461,46 @@ fn every_prestage_refusal_is_decided_before_the_first_key_reaches_the_pane() {
             .map_or(rest.len(), |at| at + "\n}\n".len());
         &rest[..end]
     };
-    // The public `deliver` hands every delivery to `deliver_checked`, whose
-    // body holds the ordering; a key or read of its own there would come
-    // before every refusal below, so it may touch no transport at all.
+    // The public `deliver` hands every delivery to `deliver_checked`, which
+    // hands it to `deliver_with` under the policy its guard names; `deliver_with`'s
+    // body holds the ordering. A key or read of either entry's own would come
+    // before every refusal below, so neither may touch the transport at all.
     let entry = body_of("\npub fn deliver(");
     assert!(
         entry.contains("deliver_checked(request, None, false, err)")
             && !entry.contains("transport::"),
         "deliver must only delegate to deliver_checked; the pin is stale"
     );
-    let body = body_of("\npub(crate) fn deliver_checked(");
+    let checked = body_of("\npub(crate) fn deliver_checked(");
+    assert!(
+        checked.contains("deliver_with(request, guard, locked, policy, err)")
+            && !checked.contains("transport::"),
+        "deliver_checked must only delegate to deliver_with; the pin is stale"
+    );
+    // The dead-pane and the lock refusals are decided in their own helpers,
+    // which press no key either.
+    for (helper, refusal) in [
+        ("\nfn unstored_refusal(", "Failure::DeadPane"),
+        ("\nfn store_and_lock(", "Failure::Lock"),
+    ] {
+        let decided = body_of(helper);
+        assert!(
+            decided.contains(refusal) && !decided.contains("transport::send_key("),
+            "{helper} must decide {refusal} without a key; the pin is stale"
+        );
+    }
+    let body = body_of("\nfn deliver_with(");
 
     let at = |needle: &str| {
-        body.find(needle).unwrap_or_else(|| {
-            panic!("deliver_checked must still contain {needle}; the pin is stale")
-        })
+        body.find(needle)
+            .unwrap_or_else(|| panic!("deliver_with must still contain {needle}; the pin is stale"))
     };
     // The FIRST key that reaches the pane. Everything a retry may re-arm on
     // has to be decided above this line.
     let first_key = at("transport::send_key(");
     for (refusal, what) in [
-        ("Failure::DeadPane", "the dead-pane refusal"),
-        ("Failure::Lock", "the lock refusal"),
+        ("unstored_refusal(", "the dead-pane refusal"),
+        ("store_and_lock(", "the lock refusal"),
         ("quiet_or_abandoned(", "the abandoned decision"),
         (
             "launch_recheck(",
@@ -498,7 +516,7 @@ fn every_prestage_refusal_is_decided_before_the_first_key_reaches_the_pane() {
     // And the submit is later still, so an unconfirmed submit is never in the
     // re-armable set.
     assert!(
-        first_key < at("submit(request,"),
+        first_key < at("match submit("),
         "the submit must follow the first key"
     );
 }

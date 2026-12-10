@@ -195,6 +195,7 @@ fn carried_reason(receipt: Receipt, failed: Option<&Failed>, said: &str) -> Opti
         Some(Failed {
             fault: Fault::Class(class),
             said,
+            ..
         }) => Some(Reason::new(*class, said_sentence(said))),
     }
 }

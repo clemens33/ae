@@ -126,6 +126,65 @@ const INTERRUPT_SETTLE: Duration = Duration::from_millis(500);
 /// How long the per-target lock is waited for.
 const LOCK_WAIT: Duration = Duration::from_mins(2);
 
+/// How a delivery may treat its target. [`Policy::DIRECT`] is every attended
+/// path. [`Policy::QUEUED`] is an unattended queued attempt: it pastes only
+/// into a modelled composer read empty, never flushes a chip, presses Enter
+/// once, and waits [`QUEUED_LOCK_WAIT`] for the target lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Policy {
+    /// Whether this is an unattended queued attempt.
+    pub queued: bool,
+}
+
+impl Policy {
+    /// Every attended path.
+    pub const DIRECT: Self = Self { queued: false };
+    /// An unattended queued attempt.
+    pub const QUEUED: Self = Self { queued: true };
+
+    /// How long this policy waits for the target lock.
+    const fn lock_wait(self) -> Duration {
+        if self.queued {
+            QUEUED_LOCK_WAIT
+        } else {
+            LOCK_WAIT
+        }
+    }
+}
+
+/// The quiet deferral a queued attempt asks for: the queue waits between
+/// attempts, so one attempt waits briefly.
+pub const QUEUED_DEFER: Duration = Duration::from_secs(5);
+
+/// How long a queued attempt waits for the target lock.
+pub const QUEUED_LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// The most a submit sleeps under [`Policy::QUEUED`]: the longest settle, then
+/// one [`VERIFY_POLL`] before each of its three composer reads.
+pub const SUBMIT_SLEEP: Duration = SETTLE_CONSERVATIVE
+    .saturating_add(VERIFY_POLL)
+    .saturating_add(VERIFY_POLL)
+    .saturating_add(VERIFY_POLL);
+const _: () = assert!(VERIFY_RETRIES == 2, "SUBMIT_SLEEP counts three reads");
+
+/// The stated margin of [`QUEUED_ATTEMPT_BOUND`] over the waits it sums.
+pub const QUEUED_MARGIN: Duration = Duration::from_millis(3800);
+
+/// The time a quit allows one queued attempt: the target lock, the quiet
+/// deferral, the notice proof (its budget is the deferral), the submit's
+/// sleeps and two journal appends, plus [`QUEUED_MARGIN`]. ae's own waits
+/// only: a tmux or filesystem call has no deadline here.
+pub const QUEUED_ATTEMPT_BOUND: Duration = QUEUED_LOCK_WAIT
+    .saturating_add(QUEUED_DEFER)
+    .saturating_add(QUEUED_DEFER)
+    .saturating_add(SUBMIT_SLEEP)
+    .saturating_add(crate::store::LOCK_WAIT.saturating_mul(2))
+    .saturating_add(QUEUED_MARGIN);
+const _: () = assert!(
+    QUEUED_DEFER.as_millis() >= NOTICE_FLOOR.as_millis(),
+    "the notice proof waits QUEUED_DEFER"
+);
+
 /// Which entry point is delivering, and therefore what its refusals say and
 /// what it does to the pane before pasting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -464,6 +523,33 @@ impl crate::tracked::FailedFault for Failure {
         };
         Fault::Class(class)
     }
+
+    /// Only an outcome that typed nothing and names a state that can pass
+    /// waits: a hold, a stopped agent, the target lock or a dialog.
+    fn waitable(&self) -> Option<crate::tracked::WaitClass> {
+        use crate::tracked::WaitClass;
+        match self {
+            Self::Abandoned { held } => held.waitable(),
+            Self::DeadPane => Some(WaitClass::NotRunning),
+            Self::Lock => Some(WaitClass::Lock),
+            Self::NotComposed { .. } => Some(WaitClass::Dialog),
+            Self::Unproven { .. }
+            | Self::Storage
+            | Self::NoticeRefused { .. }
+            | Self::Paste { .. }
+            | Self::Unconfirmed { .. }
+            | Self::Unproved { .. }
+            | Self::Refused { .. }
+            | Self::Gone { .. } => None,
+        }
+    }
+
+    fn refused_at(&self) -> Option<Stage> {
+        match self {
+            Self::Refused { stage, .. } => Some(*stage),
+            _ => None,
+        }
+    }
 }
 
 /// Deliver `request` to its pane.
@@ -479,44 +565,121 @@ pub fn deliver(
     deliver_checked(request, None, false, err)
 }
 
+/// Deliver `request` as an unattended queued attempt ([`Policy::QUEUED`]),
+/// with no address guard.
+///
+/// # Errors
+///
+/// Only a failure to write `err`, as [`deliver`].
+pub fn deliver_queued(
+    request: &Request<'_>,
+    err: &mut impl Write,
+) -> io::Result<Result<Delivered, Failure>> {
+    deliver_with(request, None, false, Policy::QUEUED, err)
+}
+
 /// Admitted helper delivery; `locked` means reply owns the lock through its
 /// journal close. Ordinary product/owner delivery retains the original entry.
+/// A guard that proves a queued ask's bound seat runs the delivery under
+/// [`Policy::QUEUED`].
 pub(crate) fn deliver_checked(
     request: &Request<'_>,
     guard: Option<&crate::tracked::AddressGuard<'_>>,
     locked: bool,
     err: &mut impl Write,
 ) -> io::Result<Result<Delivered, Failure>> {
-    let probe = transport::observe_pane_probe(request.server, request.pane).unwrap_or_default();
-    let (input, tool) = target_input(request, &probe.command);
-    // Interpreted-sink guard: refuse to paste into a pane whose agent has DIED
-    // and dropped to a shell — a stray Enter would EXECUTE the message as a
-    // shell command.
+    let policy = if guard.is_some_and(crate::tracked::AddressGuard::queued) {
+        Policy::QUEUED
+    } else {
+        Policy::DIRECT
+    };
+    deliver_with(request, guard, locked, policy, err)
+}
+
+/// The refusals before anything is stored, locked or typed. A pane whose agent
+/// has DIED and dropped to a shell always refuses: a stray Enter would EXECUTE
+/// the message as a shell command. Under [`Policy::QUEUED`], so does every
+/// shape but a message, since only a message passes both composer gates, and
+/// a tool whose composer ae cannot read empty.
+fn unstored_refusal(
+    request: &Request<'_>,
+    (probe, input): (&crate::tmux::ObservedPaneProbe, &TargetInput),
+    policy: Policy,
+    err: &mut impl Write,
+) -> io::Result<Option<Failure>> {
+    if policy.queued && request.shape != Shape::Send {
+        writeln!(
+            err,
+            "ae: {} to {} REFUSED — a queued delivery carries only a message; nothing was pasted.",
+            request.action, request.logged_target
+        )?;
+        return Ok(Some(refused("", Stage::BeforeInput)));
+    }
     if refuses_as_dead(pane_liveness_at(
         &target_meta_dir(request),
         request.pane_slot,
-        &probe,
+        probe,
     )) {
         writeln!(err, "{}", dead_pane_line(request))?;
-        return Ok(Err(Failure::DeadPane));
+        return Ok(Some(Failure::DeadPane));
     }
-    let framed = frame(request);
-    // Publish the exact recoverable pane text BEFORE locking or submitting it.
-    let body_file = match store_body(request.dir, request.reference, request.action, &framed) {
+    if policy.queued && !input.model.is_modelled() {
+        writeln!(
+            err,
+            "ae: {} to {} ABANDONED — the target ({}) has no readable input box; a queued message is pasted only into a composer read empty.",
+            request.action, request.logged_target, input.diagnostic
+        )?;
+        return Ok(Some(Failure::Abandoned {
+            held: DeferHeld::Unmodelled,
+        }));
+    }
+    Ok(None)
+}
+
+/// Publish the exact recoverable pane text BEFORE locking or submitting it,
+/// then take the target lock for `policy`'s wait unless the caller holds it
+/// (`locked`). Answers the body file and the lock taken here.
+fn store_and_lock(
+    request: &Request<'_>,
+    framed: &str,
+    locked: bool,
+    policy: Policy,
+    err: &mut impl Write,
+) -> io::Result<Result<(String, Option<std::fs::File>), Failure>> {
+    let body_file = match store_body(request.dir, request.reference, request.action, framed) {
         Ok(path) => path.display().to_string(),
         Err(why) => {
             writeln!(err, "ae: message body storage failed: {why}")?;
             return Ok(Err(Failure::Storage));
         }
     };
-    let held_lock = if locked {
-        None
-    } else {
-        target_lock(request, err)?
-    };
-    if !locked && held_lock.is_none() {
-        return Ok(Err(Failure::Lock));
+    if locked {
+        return Ok(Ok((body_file, None)));
     }
+    Ok(target_lock_within(request, policy.lock_wait(), err)?
+        .map(|held| (body_file, Some(held)))
+        .ok_or(Failure::Lock))
+}
+
+/// [`deliver_checked`] under `policy`.
+fn deliver_with(
+    request: &Request<'_>,
+    guard: Option<&crate::tracked::AddressGuard<'_>>,
+    locked: bool,
+    policy: Policy,
+    err: &mut impl Write,
+) -> io::Result<Result<Delivered, Failure>> {
+    let probe = transport::observe_pane_probe(request.server, request.pane).unwrap_or_default();
+    let (input, tool) = target_input(request, &probe.command);
+    if let Some(failure) = unstored_refusal(request, (&probe, &input), policy, err)? {
+        return Ok(Err(failure));
+    }
+    let framed = frame(request);
+    // The target lock, when taken here, is held until the delivery ends.
+    let (body_file, _held_lock) = match store_and_lock(request, &framed, locked, policy, err)? {
+        Ok(stored) => stored,
+        Err(failure) => return Ok(Err(failure)),
+    };
     if !address_check(guard, err)? {
         return Ok(Err(refused(&body_file, Stage::BeforeInput)));
     }
@@ -543,7 +706,13 @@ pub(crate) fn deliver_checked(
         )?;
         return Ok(Err(Failure::NoticeRefused { body_file }));
     };
-    if let Err(failure) = quiet_or_abandoned(request, input.model, tool, guard, &body_file, err)? {
+    if let Err(failure) = quiet_or_abandoned(
+        request,
+        (input.model, tool),
+        (guard, policy),
+        &body_file,
+        err,
+    )? {
         return Ok(Err(failure));
     }
     // Every other shape reads for a human-only prompt BEFORE its first key.
@@ -572,7 +741,16 @@ pub(crate) fn deliver_checked(
     if !address_check(guard, err)? {
         return Ok(Err(refused(&body_file, Stage::BeforeInput)));
     }
-    match submit(request, input, &mode, &body_file, &framed, guard, gate, err)? {
+    match submit(
+        request,
+        input,
+        &mode,
+        &body_file,
+        &framed,
+        guard,
+        (gate, policy),
+        err,
+    )? {
         Ok(verification) => {
             if let Some(failure) = launch_result(request, guard, &body_file, err)? {
                 return Ok(Err(failure));
@@ -676,7 +854,15 @@ pub(crate) fn deliver_composed_checked(
     };
     // Read under the lock, as `deliver_checked` reads it.
     let gate = VoiceGate::of(&target_meta_dir(request), request.pane_slot, tool);
-    if quiet_or_abandoned(request, input.model, tool, guard, "", err)?.is_err() {
+    if quiet_or_abandoned(
+        request,
+        (input.model, tool),
+        (guard, Policy::DIRECT),
+        "",
+        err,
+    )?
+    .is_err()
+    {
         return Ok(None);
     }
     let Some(body) = compose() else {
@@ -712,7 +898,14 @@ pub(crate) fn deliver_composed_checked(
     }
     let _ = transport::send_key(request.server, request.pane, Key::CancelCopyMode);
     let submitted = submit(
-        &request, input, &mode, &body_file, &framed, guard, gate, err,
+        &request,
+        input,
+        &mode,
+        &body_file,
+        &framed,
+        guard,
+        (gate, Policy::DIRECT),
+        err,
     )?;
     Ok(Some(submitted.map(|verification| Delivered {
         body_file,
@@ -1207,6 +1400,10 @@ pub enum DeferHeld {
     /// The harness reads a running turn: a fleet overview waits for its
     /// boundary instead of joining the harness's own input queue.
     TurnRunning,
+    /// A queued attempt found a tool whose input box ae cannot read: an
+    /// unattended paste needs a modelled composer read empty, so nothing was
+    /// stored, locked or pasted.
+    Unmodelled,
 }
 
 impl DeferHeld {
@@ -1240,7 +1437,8 @@ impl DeferHeld {
             | Self::EscapedUnreadable
             | Self::Dictating
             | Self::VoiceUnreadable
-            | Self::TurnRunning => false,
+            | Self::TurnRunning
+            | Self::Unmodelled => false,
         }
     }
 
@@ -1258,12 +1456,13 @@ impl DeferHeld {
             | Self::EscapedUnreadable
             | Self::Dictating
             | Self::VoiceUnreadable
-            | Self::TurnRunning => false,
+            | Self::TurnRunning
+            | Self::Unmodelled => false,
         }
     }
 
     /// The relay reason an abandon for this hold names: a prompt only a
-    /// person may answer, or a busy pane.
+    /// person may answer, a busy pane, or a box ae cannot read.
     pub(crate) const fn class(self) -> crate::tracked::ReasonClass {
         use crate::tracked::ReasonClass;
         match self {
@@ -1279,6 +1478,26 @@ impl DeferHeld {
             | Self::Dictating
             | Self::VoiceUnreadable
             | Self::TurnRunning => ReasonClass::PaneBusy,
+            Self::Unmodelled => ReasonClass::Other,
+        }
+    }
+
+    /// What a queued attempt that this hold abandoned waits for before it
+    /// tries again. An interrupt's Escape already acted, and ae never reads an
+    /// unmodelled tool's box, so those holds wait for nothing.
+    pub(crate) const fn waitable(self) -> Option<crate::tracked::WaitClass> {
+        use crate::tracked::WaitClass;
+        match self {
+            Self::ComposerOccupied | Self::OccupiedAndViewed => Some(WaitClass::Draft),
+            Self::ComposerUnreadable | Self::UnreadableAndViewed => Some(WaitClass::Unreadable),
+            Self::Viewed => Some(WaitClass::Attention),
+            Self::HumanPrompt => Some(WaitClass::Prompt),
+            Self::CodexServiceWait | Self::TurnRunning => Some(WaitClass::Busy),
+            Self::Dictating | Self::VoiceUnreadable => Some(WaitClass::Voice),
+            Self::EscapedPrompt
+            | Self::EscapedServiceWait
+            | Self::EscapedUnreadable
+            | Self::Unmodelled => None,
         }
     }
 
@@ -1298,6 +1517,7 @@ impl DeferHeld {
             Self::Dictating => "Claude dictation on the pane",
             Self::VoiceUnreadable => "dictation seat's voice footer unreadable",
             Self::TurnRunning => "a model turn is running",
+            Self::Unmodelled => "no readable input box",
         }
     }
 
@@ -1315,13 +1535,15 @@ impl DeferHeld {
     }
 
     /// What the delivery had done when it stopped: nothing (`target stayed
-    /// busy`), or a message interrupt's Escape already sent.
+    /// busy`, or `nothing pasted` for a box ae cannot read), or a message
+    /// interrupt's Escape already sent.
     #[must_use]
     pub const fn head(self) -> &'static str {
         match self {
             Self::EscapedPrompt | Self::EscapedServiceWait | Self::EscapedUnreadable => {
                 "Escape sent, message withheld"
             }
+            Self::Unmodelled => "nothing pasted",
             _ => "target stayed busy",
         }
     }
@@ -1441,6 +1663,19 @@ fn wait_for_quiet_paced(
     pace: &mut impl Pace,
     err: &mut impl Write,
 ) -> io::Result<Option<Snapshot>> {
+    wait_for_quiet_paced_with(request, (model, tool), guard, Policy::DIRECT, pace, err)
+}
+
+/// [`wait_for_quiet_paced`] under `policy`: [`Policy::QUEUED`] only reads,
+/// and never flushes a staged chip.
+fn wait_for_quiet_paced_with(
+    request: &Request<'_>,
+    (model, tool): (InputModel, Option<ToolKind>),
+    guard: Option<&crate::tracked::AddressGuard<'_>>,
+    policy: Policy,
+    pace: &mut impl Pace,
+    err: &mut impl Write,
+) -> io::Result<Option<Snapshot>> {
     let mut flushed = false;
     let mut reads: u32 = 0;
     let gate = VoiceGate::of(&target_meta_dir(request), request.pane_slot, tool);
@@ -1459,7 +1694,11 @@ fn wait_for_quiet_paced(
         // an unreadable one holds none it can prove, and its settle wait would
         // poll the pane for the whole deferral for nothing. A later read that
         // finds the chip still flushes, because `flushed` stays false here.
-        if held == DeferHeld::ComposerOccupied && !flushed && !proves_payload(request) {
+        if held == DeferHeld::ComposerOccupied
+            && !flushed
+            && !policy.queued
+            && !proves_payload(request)
+        {
             flushed = true;
             let budget = request.defer.saturating_sub(pace.waited());
             let chip = (model, budget, Stage::BeforeInput);
@@ -1691,14 +1930,23 @@ pub(crate) fn target_lock(
     request: &Request<'_>,
     err: &mut impl Write,
 ) -> io::Result<Option<std::fs::File>> {
-    let held = lock_target(request.dir, request.pane, LOCK_WAIT);
+    target_lock_within(request, LOCK_WAIT, err)
+}
+
+/// [`target_lock`], waiting at most `wait`.
+fn target_lock_within(
+    request: &Request<'_>,
+    wait: Duration,
+    err: &mut impl Write,
+) -> io::Result<Option<std::fs::File>> {
+    let held = lock_target(request.dir, request.pane, wait);
     if held.is_none() {
         writeln!(
             err,
             "ae: {} to {} ABANDONED — another delivery held the target lock for {}s. Re-send.",
             request.action,
             request.logged_target,
-            LOCK_WAIT.as_secs()
+            wait.as_secs()
         )?;
     }
     Ok(held)
@@ -2018,16 +2266,18 @@ pub fn input_blocker(server: &ServerId, pane: &str, composed: Composed) -> Optio
 /// its grace window.
 fn quiet_or_abandoned(
     request: &Request<'_>,
-    model: InputModel,
-    tool: Option<ToolKind>,
-    guard: Option<&crate::tracked::AddressGuard<'_>>,
+    (model, tool): (InputModel, Option<ToolKind>),
+    (guard, policy): (Option<&crate::tracked::AddressGuard<'_>>, Policy),
     body_file: &str,
     err: &mut impl Write,
 ) -> io::Result<Result<(), Failure>> {
     if !matches!(request.shape, Shape::Send | Shape::Context) {
         return Ok(Ok(()));
     }
-    if let Some(snapshot) = wait_for_quiet(request, model, tool, guard, err)? {
+    let clock = &mut WallClock(Instant::now());
+    if let Some(snapshot) =
+        wait_for_quiet_paced_with(request, (model, tool), guard, policy, clock, err)?
+    {
         // Re-prove first: a retired pane is refused, never abandoned.
         if !address_check(guard, err)? {
             return Ok(Err(refused(body_file, Stage::BeforeInput)));
@@ -2373,7 +2623,7 @@ fn submit(
     body_file: &str,
     framed: &str,
     guard: Option<&crate::tracked::AddressGuard<'_>>,
-    gate: VoiceGate,
+    (gate, policy): (VoiceGate, Policy),
     err: &mut impl Write,
 ) -> io::Result<Result<DeliveryVerification, Failure>> {
     let payload = match mode {
@@ -2388,6 +2638,7 @@ fn submit(
         request,
         (payload, diagnostic),
         (gate, late_draft_composer(request.shape, model), input.turn),
+        (guard, policy),
         body_file,
         err,
     )? {
@@ -2420,6 +2671,7 @@ fn submit(
         proves.then_some(payload),
         (body_file, framed),
         (guard, gate),
+        policy,
         err,
     )? {
         Ok(SubmitState::Submitted) => return Ok(Ok(DeliveryVerification::Verified)),
@@ -2432,8 +2684,8 @@ fn submit(
     // The box took the paste. If it still holds exactly an ae-staged chip, the
     // harness refused the TURN (Muse's "turn-submit backlog full"): the same
     // bounded retry the quiet gate uses, so a spawn's brief lands without an
-    // interrupt.
-    if !proves && staged_chip_present(server, pane, model) {
+    // interrupt. A queued attempt presses no second Enter.
+    if !policy.queued && !proves && staged_chip_present(server, pane, model) {
         let chip = (model, request.defer, Stage::Entered);
         let clock = &mut WallClock(Instant::now());
         let dead = std::cell::Cell::new(None);
@@ -2482,6 +2734,7 @@ fn press_staged(
     expected: Option<&str>,
     (body_file, framed): (&str, &str),
     (guard, gate): (Option<&crate::tracked::AddressGuard<'_>>, VoiceGate),
+    policy: Policy,
     err: &mut impl Write,
 ) -> io::Result<Result<SubmitState, Failure>> {
     let (server, pane, model) = (request.server, request.pane, input.model);
@@ -2531,7 +2784,17 @@ fn press_staged(
         dead.set(late_gone(request));
         dead.get().is_none()
     };
-    let stage = match submit_staged_with(server, pane, (model, gate), may_press) {
+    let stage = match submit_staged_with(server, pane, (model, gate), policy, may_press) {
+        // A submit read empty counts as verified only once its guard lets it
+        // stand: a queued ask's guard re-proves the seat after the Enter.
+        Ok(SubmitState::Submitted) => {
+            if let Some(guard) = guard
+                && !guard.entered(err)?
+            {
+                return Ok(Err(refused(body_file, Stage::Entered)));
+            }
+            return Ok(Ok(SubmitState::Submitted));
+        }
         Ok(state) => return Ok(Ok(state)),
         Err(stage) => stage,
     };
@@ -2566,11 +2829,25 @@ fn press_staged(
     }))
 }
 
-/// [`submit`]'s paste: `Err` is the failure its line was written for.
+/// What the last read before a paste refused it with.
+enum LastRead {
+    /// The pane's liveness.
+    Gone(LivenessRefusal),
+    /// A queued delivery's address re-proof.
+    Refused,
+    /// The re-proof's refusal could not be written.
+    Unwritten(io::Error),
+}
+
+/// [`submit`]'s paste: `Err` is the failure its line was written for. Under
+/// [`Policy::QUEUED`] the last read before the paste, after the liveness one,
+/// re-proves the address: a seat replaced after the earlier checks gets
+/// nothing.
 fn staged(
     request: &Request<'_>,
     (payload, diagnostic): (&str, &str),
     (gate, model, turn): (VoiceGate, InputModel, Option<ToolKind>),
+    (guard, policy): (Option<&crate::tracked::AddressGuard<'_>>, Policy),
     body_file: &str,
     err: &mut impl Write,
 ) -> io::Result<Result<(), Failure>> {
@@ -2593,19 +2870,35 @@ fn staged(
         (&buffer, payload.as_bytes()),
         pane,
         (gate, model, turn),
-        || late_gone(request),
+        || {
+            if let Some(refusal) = late_gone(request) {
+                return Some(LastRead::Gone(refusal));
+            }
+            match guard
+                .filter(|_| policy.queued)?
+                .check_at(Stage::BeforeInput, err)
+            {
+                Ok(true) => None,
+                Ok(false) => Some(LastRead::Refused),
+                Err(why) => Some(LastRead::Unwritten(why)),
+            }
+        },
     ) {
         Ok(()) => return Ok(Ok(())),
         // Nothing of this body reached the pane, so it is the dead-pane or the
         // unproven refusal, as at the earlier checks.
-        Err(NotStaged::Gone(LivenessRefusal::Dead)) => {
+        Err(NotStaged::Gone(LastRead::Gone(LivenessRefusal::Dead))) => {
             writeln!(err, "{}", dead_pane_line(request))?;
             writeln!(err, "ae: the recovery body is preserved at {body_file}.")?;
             return Ok(Err(Failure::DeadPane));
         }
-        Err(NotStaged::Gone(LivenessRefusal::Unproven)) => {
+        Err(NotStaged::Gone(LastRead::Gone(LivenessRefusal::Unproven))) => {
             return Ok(Err(unproven_refusal(request, body_file, err)?));
         }
+        Err(NotStaged::Gone(LastRead::Refused)) => {
+            return Ok(Err(refused(body_file, Stage::BeforeInput)));
+        }
+        Err(NotStaged::Gone(LastRead::Unwritten(why))) => return Err(why),
         Err(NotStaged::Failure(StageFailure::Held(voice))) => DeferHeld::of_voice(voice),
         Err(NotStaged::Failure(StageFailure::Occupied(held))) => held,
         Err(NotStaged::Failure(StageFailure::Load)) => {
@@ -2664,7 +2957,7 @@ pub fn submit_staged_gated(
     model: InputModel,
     gate: VoiceGate,
 ) -> SubmitState {
-    submit_staged_with(server, pane, (model, gate), |_, capture| {
+    submit_staged_with(server, pane, (model, gate), Policy::DIRECT, |_, capture| {
         gate.held_by(capture).is_none()
     })
     .unwrap_or(SubmitState::StillStaged)
@@ -2678,11 +2971,13 @@ pub fn submit_staged_gated(
 ///
 /// A refused FIRST Enter ends the submit as [`SubmitState::StillStaged`]: with
 /// no Enter delivered, a box that reads empty may only not have drawn the
-/// paste yet, so no read may call the turn submitted.
+/// paste yet, so no read may call the turn submitted. Under
+/// [`Policy::QUEUED`] the reads after the one Enter press nothing.
 fn submit_staged_with(
     server: &ServerId,
     pane: &str,
     (model, gate): (InputModel, VoiceGate),
+    policy: Policy,
     mut may_press: impl FnMut(Stage, Option<&str>) -> bool,
 ) -> Result<SubmitState, Stage> {
     std::thread::sleep(settle_for(model));
@@ -2698,8 +2993,9 @@ fn submit_staged_with(
     for retry in 0..=VERIFY_RETRIES {
         std::thread::sleep(VERIFY_POLL);
         let (state, capture) = staged_read(server, pane, model);
-        match verified(state, retry) {
+        match verified_under(state, retry, policy) {
             Verified::Done(state) => return Ok(state),
+            Verified::ReadAgain => {}
             Verified::PressAgain if may_press(Stage::Entered, capture.as_deref()) => {
                 let _ = transport::send_key(server, pane, Key::Enter);
             }
@@ -2709,12 +3005,13 @@ fn submit_staged_with(
     Ok(SubmitState::StillStaged)
 }
 
-/// What the verification does after one read: settle on a verdict, or press
-/// Enter again.
+/// What the verification does after one read: settle on a verdict, press
+/// Enter again, or only read again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verified {
     Done(SubmitState),
     PressAgain,
+    ReadAgain,
 }
 
 /// Only a box still holding the turn is pressed again, and the last retry
@@ -2722,7 +3019,14 @@ enum Verified {
 /// so a turn the tool took — a held one included
 /// ([`region::queued_submission`]) — never sees a second Enter.
 const fn verified(observed: SubmitState, retry: usize) -> Verified {
+    verified_under(observed, retry, Policy::DIRECT)
+}
+
+/// [`verified`] under `policy`: [`Policy::QUEUED`] reads a box still holding
+/// the turn again instead of pressing it.
+const fn verified_under(observed: SubmitState, retry: usize, policy: Policy) -> Verified {
     match observed {
+        SubmitState::StillStaged if retry < VERIFY_RETRIES && policy.queued => Verified::ReadAgain,
         SubmitState::StillStaged if retry < VERIFY_RETRIES => Verified::PressAgain,
         done => Verified::Done(done),
     }
@@ -3083,6 +3387,7 @@ pub fn submit_bounded(
         let (state, capture) = staged_read(server, pane, model);
         match verified(state, retry) {
             Verified::Done(state) => return Ok(state),
+            Verified::ReadAgain => {}
             Verified::PressAgain if gate.held_by(capture.as_deref()).is_some() => {
                 return Ok(SubmitState::StillStaged);
             }
@@ -3537,6 +3842,10 @@ pub(crate) fn fail_next_body_write(why: io::Error) {
 fn fail_next_write() -> Option<io::Error> {
     WRITE_FAILURE.with(|slot| slot.borrow_mut().take())
 }
+
+#[cfg(test)]
+#[path = "deliver_chatq1_spec.rs"]
+mod chatq1_spec;
 
 #[cfg(test)]
 mod tests {
@@ -4477,6 +4786,14 @@ mod tests {
             DeferHeld::UnreadableAndViewed.halves(),
             "composer unreadable and human input or attention on the pane"
         );
+    }
+
+    #[test]
+    fn a_queued_message_to_a_box_ae_cannot_read_says_nothing_was_pasted() {
+        // A queued message is pasted only into a composer read empty: for a
+        // box ae cannot read nothing is stored, locked or pasted, so its head
+        // never says the target stayed busy.
+        assert_eq!(DeferHeld::Unmodelled.head(), "nothing pasted");
     }
 
     #[test]

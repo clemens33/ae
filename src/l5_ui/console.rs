@@ -34,6 +34,7 @@ pub mod target;
 pub(crate) mod term;
 pub mod toggle;
 pub mod view;
+mod waiting;
 pub(crate) mod wrap;
 
 /// The usage text.
@@ -1324,6 +1325,14 @@ fn pump(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "console/waiting_spec.rs"]
+#[allow(
+    clippy::unchecked_time_subtraction,
+    reason = "the frozen chatq1 acceptance reads the instant one millisecond before a limit it built forward from its own clock"
+)]
+mod waiting_spec;
 
 #[cfg(test)]
 #[path = "console/applink_chat_spec.rs"]

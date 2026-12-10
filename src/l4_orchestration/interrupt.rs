@@ -179,7 +179,7 @@ pub fn run(
         return bare_cancel(&request, &guard, &target_name, now, cross, err);
     }
     let delivered =
-        match tracked::deliver_expected(&request, &resolved, Ok(None), seat, None, err)?.0 {
+        match tracked::deliver_expected(&request, &resolved, Ok(None), seat, None, None, err)?.0 {
             Ok(delivered) => delivered,
             // Refused before its paste on a human-only prompt: the shared
             // diagnostic, never an `interrupt` record.

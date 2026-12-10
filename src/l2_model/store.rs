@@ -26,6 +26,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 pub(crate) mod private;
@@ -826,12 +827,43 @@ pub fn open(dir: &Path) -> SessionStore {
 
 /// One writing process's recovery record in a session. The lifetime hold is
 /// opened before any publication and outlives browse mode and delivery threads.
-/// Lock files stay in place: unlinking one would split a lifetime into two locks.
+/// A lock file is unlinked only under the draft mutation guard, by the holder
+/// of that lock: by [`DraftRecord::retire`] for its own, and by
+/// [`DraftRecord::claim_next`] for the orphan it renamed away. Every taker of a
+/// draft lock holds that guard first, so none can open the old inode and a new
+/// one at the same time.
 #[derive(Debug)]
 pub struct DraftRecord {
     path: PathBuf,
     incarnation: DraftIncarnation,
     _lifetime: File,
+    /// The generation the latest [`Claim`] carries; 0 when none is open.
+    claimed: AtomicU64,
+}
+
+/// The last claim generation handed out in this process: unique across every
+/// [`DraftRecord`], so a claim from an earlier record at the same path never
+/// matches a later one.
+static CLAIM_GENERATIONS: AtomicU64 = AtomicU64::new(0);
+
+/// An orphan's bytes, renamed onto the claiming writer's own record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Claim {
+    /// The claiming writer's own record, where the bytes now are.
+    pub(crate) record: PathBuf,
+    /// Which claim of that writer this is: two claims of equal bytes differ.
+    pub(crate) generation: u64,
+    /// The bytes as claimed.
+    pub(crate) bytes: Vec<u8>,
+}
+
+/// What [`DraftRecord::consume`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Consumed {
+    /// The claimed bytes were still the record's; the record is removed.
+    Done,
+    /// Another writer, a later claim or an edit owns the record; nothing removed.
+    Stale,
 }
 
 /// Directory identity plus the session UUID, when this is a real session.
@@ -909,6 +941,7 @@ impl DraftRecord {
             path,
             incarnation,
             _lifetime: lifetime,
+            claimed: AtomicU64::new(0),
         })
     }
 
@@ -973,20 +1006,9 @@ impl DraftRecord {
         let Some(dir) = self.path.parent() else {
             return (own, false);
         };
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "a door: discovers recovery records by non-lossy file name, before bounded reads and lifetime proof"
-        )]
-        let entries = std::fs::read_dir(dir);
-        let Ok(entries) = entries else {
+        let Ok(names) = draft_names(dir) else {
             return (own, false);
         };
-        let mut names: Vec<_> = entries
-            .filter_map(Result::ok)
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| name == CONSOLE_DRAFT || console_draft_instance(name).is_some())
-            .collect();
-        names.sort();
         for name in names {
             let source = dir.join(&name);
             if source == self.path {
@@ -1025,6 +1047,113 @@ impl DraftRecord {
         (own, false)
     }
 
+    /// Claim the oldest orphan for a new send: [`Self::recover`]'s choice, the
+    /// unlink of that orphan's lock file while its hold is still taken, then
+    /// the rename. A failed unlink leaves the orphan where it was. While this
+    /// record holds bytes of its own, nothing is claimed, so one offer stands
+    /// at a time.
+    ///
+    /// # Errors
+    ///
+    /// A busy guard, a stale incarnation, an own or legacy record that cannot
+    /// be read, or a failed listing, rename or unlink.
+    pub fn claim_next(&self) -> io::Result<Option<Claim>> {
+        let _mutation = self.mutation()?;
+        match read_capped(&self.path, CONSOLE_DRAFT_CAP) {
+            Ok(SourceRead::Absent) => {}
+            Ok(SourceRead::Ready(bytes)) if bytes.is_empty() => {}
+            Ok(SourceRead::Ready(_)) => return Ok(None),
+            Ok(SourceRead::Invalid(why) | SourceRead::Unreadable(why)) => {
+                return Err(io::Error::other(why));
+            }
+            Err(Oversized) => return Err(io::Error::other("own draft over the cap")),
+        }
+        let dir = self.path.parent().unwrap_or(Path::new("."));
+        for name in draft_names(dir)? {
+            let source = dir.join(&name);
+            if source == self.path {
+                continue;
+            }
+            let legacy = name == CONSOLE_DRAFT;
+            // As in `recover`: a foreign instance only under a positive,
+            // zero-wait hold, and its bytes read after that hold is taken.
+            let source_hold = if legacy {
+                None
+            } else {
+                match lock(&lock_path(&source), Duration::ZERO) {
+                    Ok(held) => Some(held),
+                    Err(_) => continue,
+                }
+            };
+            let bytes = match read_capped(&source, CONSOLE_DRAFT_CAP) {
+                Ok(SourceRead::Ready(bytes)) if !bytes.is_empty() => bytes,
+                Ok(SourceRead::Invalid(why) | SourceRead::Unreadable(why)) if legacy => {
+                    return Err(io::Error::other(why));
+                }
+                Err(Oversized) if legacy => {
+                    return Err(io::Error::other("legacy draft over the cap"));
+                }
+                // An absent or empty record, or an instance's unreadable one.
+                _ => continue,
+            };
+            // Every taker of a lifetime lock takes it under the mutation
+            // guard held here, so nobody locks a new file at this path before
+            // the rename.
+            if source_hold.is_some() {
+                remove_if_present(&lock_path(&source))?;
+            }
+            match std::fs::rename(&source, &self.path) {
+                Ok(()) => {}
+                // The other legacy claimant won: this acquisition is done.
+                Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(why) => return Err(why),
+            }
+            drop(source_hold);
+            let generation = CLAIM_GENERATIONS.fetch_add(1, Ordering::SeqCst) + 1;
+            self.claimed.store(generation, Ordering::SeqCst);
+            return Ok(Some(Claim {
+                record: self.path.clone(),
+                generation,
+                bytes,
+            }));
+        }
+        Ok(None)
+    }
+
+    /// Remove the claimed bytes after their send was verified: only this
+    /// writer's latest claim, and only while the record still holds exactly
+    /// those bytes.
+    ///
+    /// # Errors
+    ///
+    /// A busy guard, a stale incarnation, or the removal's failure.
+    pub fn consume(&self, claim: &Claim) -> io::Result<Consumed> {
+        let _mutation = self.mutation()?;
+        if claim.record != self.path || claim.generation != self.claimed.load(Ordering::SeqCst) {
+            return Ok(Consumed::Stale);
+        }
+        match read_capped(&self.path, CONSOLE_DRAFT_CAP) {
+            Ok(SourceRead::Ready(bytes)) if bytes == claim.bytes => {}
+            _ => return Ok(Consumed::Stale),
+        }
+        std::fs::remove_file(&self.path)?;
+        self.claimed.store(0, Ordering::SeqCst);
+        Ok(Consumed::Done)
+    }
+
+    /// End this instance: remove its record, then its lock file while the
+    /// lifetime lock is still held, so a delivered or discarded draft leaves
+    /// no file behind.
+    ///
+    /// # Errors
+    ///
+    /// A busy guard, a stale incarnation, or either removal's failure.
+    pub fn retire(self) -> io::Result<()> {
+        let _mutation = self.mutation()?;
+        remove_if_present(&self.path)?;
+        remove_if_present(&lock_path(&self.path))
+    }
+
     fn mutation(&self) -> io::Result<File> {
         let dir = self.path.parent().unwrap_or(Path::new("."));
         let held = open(dir).draft_mutation(LOCK_WAIT)?;
@@ -1035,6 +1164,38 @@ impl DraftRecord {
             )));
         }
         Ok(held)
+    }
+}
+
+/// The recovery records in `dir`, legacy and instance names only, sorted.
+///
+/// # Errors
+///
+/// The directory's listing failure.
+fn draft_names(dir: &Path) -> io::Result<Vec<String>> {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a door: discovers recovery records by non-lossy file name, before bounded reads and lifetime proof"
+    )]
+    let entries = std::fs::read_dir(dir)?;
+    let mut names: Vec<_> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name == CONSOLE_DRAFT || console_draft_instance(name).is_some())
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+/// Remove `path`; none there is no failure.
+///
+/// # Errors
+///
+/// The removal's failure.
+fn remove_if_present(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(()),
+        done => done,
     }
 }
 
@@ -2238,6 +2399,8 @@ fn commit(sink: &mut impl Sink, bytes: &[u8]) -> io::Result<()> {
     reason = "tests read back what the door wrote; the boundary is on product code — see clippy.toml"
 )]
 mod tests {
+    mod chatq1_spec;
+
     use super::{
         EVENTS, LOCK_WAIT, MEMO, META, Sink, SourcePresence, StampGap, commit, lock, lock_path,
         open, source_presence,
@@ -3578,5 +3741,120 @@ mod tests {
             "{seen:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `claim_next`'s custody: what an own record, an orphan and the legacy
+    /// record allow it to claim, and that a consumed claim stays spent.
+    mod claim_custody {
+        use std::os::unix::fs::PermissionsExt;
+
+        use super::super::{
+            CONSOLE_DRAFT, CONSOLE_DRAFT_CAP, Consumed, DraftRecord, SourceRead, remove_if_present,
+        };
+        use super::scratch;
+
+        const FIRST: &str = "00000000-0064-7000-8000-000000000001";
+        const SECOND: &str = "00000000-0064-7001-8000-000000000001";
+        const WRITER: &str = "00000000-0065-7000-8000-000000000001";
+
+        fn orphan(dir: &std::path::Path, id: &str, bytes: &[u8]) {
+            DraftRecord::open(dir, id).unwrap().publish(bytes).unwrap();
+        }
+
+        fn oversized() -> Vec<u8> {
+            vec![b'x'; usize::try_from(CONSOLE_DRAFT_CAP).unwrap() + 1]
+        }
+
+        /// A consumed claim stays spent: the same bytes published again are
+        /// not the claim's, so the old claim is stale and the bytes stay.
+        #[test]
+        fn a_consumed_claim_stays_spent_when_the_same_bytes_return() {
+            let dir = scratch("claim-spent");
+            orphan(&dir, FIRST, b"@lead words");
+            let writer = DraftRecord::open(&dir, WRITER).unwrap();
+            let claim = writer.claim_next().unwrap().unwrap();
+            assert_eq!(writer.consume(&claim).unwrap(), Consumed::Done);
+            writer.publish(b"@lead words").unwrap();
+            assert_eq!(writer.consume(&claim).unwrap(), Consumed::Stale);
+            assert!(
+                matches!(writer.recover(), (Ok(SourceRead::Ready(bytes)), false) if bytes == b"@lead words"),
+                "the published bytes stay"
+            );
+            writer.retire().unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+
+        /// An empty own record offers nothing, so it does not block a claim;
+        /// an empty orphan is never claimed.
+        #[test]
+        fn only_bytes_block_a_claim_and_only_bytes_are_claimed() {
+            let dir = scratch("claim-empty");
+            orphan(&dir, FIRST, b"");
+            let writer = DraftRecord::open(&dir, WRITER).unwrap();
+            assert!(writer.claim_next().unwrap().is_none(), "an empty orphan");
+            orphan(&dir, SECOND, b"@lead orphan");
+            writer.publish(b"").unwrap();
+            let claim = writer.claim_next().unwrap().unwrap();
+            assert_eq!(claim.bytes, b"@lead orphan");
+            writer.retire().unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+
+        /// An instance's record that is no regular file, or over the cap, is
+        /// skipped for the next orphan; the legacy record's refuses the claim.
+        #[test]
+        fn a_bad_instance_record_is_skipped_but_a_bad_legacy_record_refuses() {
+            let dir = scratch("claim-bad-instance");
+            std::fs::create_dir(dir.join(format!("{CONSOLE_DRAFT}.{FIRST}"))).unwrap();
+            orphan(&dir, SECOND, b"@lead after a directory");
+            let writer = DraftRecord::open(&dir, WRITER).unwrap();
+            let claim = writer.claim_next().unwrap().unwrap();
+            assert_eq!(claim.bytes, b"@lead after a directory");
+            assert_eq!(writer.consume(&claim).unwrap(), Consumed::Done);
+            std::fs::remove_dir(dir.join(format!("{CONSOLE_DRAFT}.{FIRST}"))).unwrap();
+            std::fs::write(dir.join(format!("{CONSOLE_DRAFT}.{FIRST}")), oversized()).unwrap();
+            orphan(&dir, SECOND, b"@lead after an oversized one");
+            let claim = writer.claim_next().unwrap().unwrap();
+            assert_eq!(claim.bytes, b"@lead after an oversized one");
+            assert_eq!(writer.consume(&claim).unwrap(), Consumed::Done);
+            std::fs::create_dir(dir.join(CONSOLE_DRAFT)).unwrap();
+            orphan(&dir, SECOND, b"@lead behind a legacy directory");
+            assert!(writer.claim_next().is_err(), "a legacy directory");
+            std::fs::remove_dir(dir.join(CONSOLE_DRAFT)).unwrap();
+            std::fs::write(dir.join(CONSOLE_DRAFT), oversized()).unwrap();
+            assert!(writer.claim_next().is_err(), "an oversized legacy record");
+            writer.retire().unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+
+        /// A rename that fails for any reason but a vanished source is an
+        /// error, never an empty answer.
+        #[test]
+        fn a_failed_rename_of_the_legacy_record_is_an_error() {
+            let dir = scratch("claim-rename");
+            let writer = DraftRecord::open(&dir, WRITER).unwrap();
+            writer.clear().unwrap();
+            std::fs::write(dir.join(CONSOLE_DRAFT), b"@lead legacy").unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            // A user who may still write here (root) cannot see the refusal.
+            let writable = std::fs::write(dir.join("probe"), b"").is_ok();
+            let claimed = writer.claim_next();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            if !writable {
+                assert!(claimed.is_err(), "{claimed:?}");
+            }
+            writer.retire().unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+
+        /// Removing an absent path is no failure; any other failure is one.
+        #[test]
+        fn removing_is_quiet_only_about_an_absent_path() {
+            let dir = scratch("remove-if-present");
+            assert!(remove_if_present(&dir.join("absent")).is_ok());
+            std::fs::create_dir(dir.join("node")).unwrap();
+            assert!(remove_if_present(&dir.join("node")).is_err());
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 }

@@ -1310,25 +1310,30 @@ pub(crate) fn deliver_request(
     request: &crate::deliver::Request<'_>,
     err: &mut impl Write,
 ) -> io::Result<Result<crate::deliver::Delivered, crate::deliver::Failure>> {
-    deliver_request_with(request, None, None, Ok(None), err)
+    deliver_request_with(request, None, None, Ok(None), None, err).map(|(delivery, _)| delivery)
 }
 
 /// [`deliver_request`], audited for the proved orchestrator seat when `seat`
-/// is given, and narrowed to the seat `expect` names ([`deliver_expected`]).
+/// is given, and narrowed to the seat `expect` names, or to the seat `queued`
+/// bound ([`deliver_expected`]). The flag says that seat itself refused.
 fn deliver_request_with(
     request: &crate::deliver::Request<'_>,
     seat: Option<&mut Dispatch>,
     role: Option<RolePin<'_>>,
     expect: Expectation<'_>,
+    queued: Option<&Bound>,
     err: &mut impl Write,
-) -> io::Result<Result<crate::deliver::Delivered, crate::deliver::Failure>> {
+) -> io::Result<(
+    Result<crate::deliver::Delivered, crate::deliver::Failure>,
+    bool,
+)> {
     #[cfg(test)]
     if let Some(hit) = take_test_delivery() {
         if let Some(act) = DURING_DELIVERY.with(|slot| slot.borrow_mut().take()) {
             act();
         }
         err.write_all(&TEST_SAID.with(std::cell::RefCell::take))?;
-        return Ok(hit);
+        return Ok((hit, false));
     }
     let target = Resolved {
         pane: request.pane.to_owned(),
@@ -1336,7 +1341,7 @@ fn deliver_request_with(
         slot: request.pane_slot.to_owned(),
         session: request.target_session.to_owned(),
     };
-    deliver_expected(request, &target, expect, seat, role, err).map(|(delivery, _)| delivery)
+    deliver_expected(request, &target, expect, seat, role, queued, err)
 }
 
 /// A helper's private expected seat (#218 P1): its slot and exact launch token, `""`
@@ -1375,13 +1380,16 @@ impl RolePin<'_> {
 /// re-proof), so the refusal is no attempt of the action it carried. For
 /// the proved orchestrator seat, once the guard admitted the target and
 /// before any input, `seat` writes its request row naming the uuid the guard
-/// proved. A row that cannot be written refuses before input.
+/// proved. A row that cannot be written refuses before input. With `queued`,
+/// the bound seat replaces `expect` and its physical tmux session is pinned in
+/// the guard, which makes the delivery a queued one ([`AddressGuard::queued`]).
 pub(crate) fn deliver_expected(
     request: &crate::deliver::Request<'_>,
     target: &Resolved,
     expect: Expectation<'_>,
     seat: Option<&mut Dispatch>,
     role: Option<RolePin<'_>>,
+    queued: Option<&Bound>,
     err: &mut impl Write,
 ) -> io::Result<(
     Result<crate::deliver::Delivered, crate::deliver::Failure>,
@@ -1391,6 +1399,7 @@ pub(crate) fn deliver_expected(
     // The expectation only narrows admission: it never selects the mode, so Role,
     // cross-session and caller proof are exactly those of the same request without it.
     let want = match expect {
+        _ if queued.is_some() => queued.map(Bound::seat),
         Ok(None) => None,
         Ok(Some((slot, launch))) if is_slot(slot) => Some(Seat {
             slot: slot.to_owned(),
@@ -1410,13 +1419,14 @@ pub(crate) fn deliver_expected(
     // A refused admission, and an admitted one whose audit request row the
     // seat cannot write, end in the same before-input refusal; `lost` says
     // whether the expected seat is gone.
-    let lost = match admit(
+    let lost = match admit_pinned(
         request.dir,
         request.server,
         target,
         mode,
         None,
         (want.as_ref(), role),
+        queued.map(|bound| &bound.session),
     ) {
         Ok(guard) => {
             let guard = guard.acting(request.actor);
@@ -1545,6 +1555,16 @@ impl<T: AsRef<str> + ?Sized> From<&T> for Refusal {
 impl From<&Refusal> for Refusal {
     fn from(reason: &Refusal) -> Self {
         reason.clone()
+    }
+}
+
+impl Refusal {
+    /// The refusal's own words, an expected seat's as shown.
+    fn reason(&self) -> &str {
+        match self {
+            Self::Role(reason) | Self::Seat(reason) => reason,
+            Self::Expected(shown) => shown.reason(),
+        }
     }
 }
 
@@ -1712,6 +1732,9 @@ pub(crate) struct AddressGuard<'a> {
     ),
     /// A helper's expected seat, re-proven at every check; never a mode or privilege.
     expected: Option<Seat>,
+    /// A queued ask's bound tmux session, re-proven at every check with
+    /// [`Self::expected`]'s name.
+    expected_physical: Option<crate::tmux::SessionIdentity>,
     role: Option<RolePin<'a>>,
     /// Whether a check refused because that expected seat itself no longer held.
     expected_lost: std::cell::Cell<bool>,
@@ -1746,8 +1769,32 @@ fn admit<'a>(
     bound: Option<&Seat>,
     wants: (Option<&Seat>, Option<RolePin<'a>>),
 ) -> Result<AddressGuard<'a>, Refusal> {
+    admit_pinned(dir, server, target, mode, bound, wants, None)
+}
+
+/// [`admit`] for a queued ask: `physical` is the tmux session its Send bound
+/// the pane to, and the expected seat's name must still match too. Every
+/// re-proof of the guard compares both again.
+fn admit_pinned<'a>(
+    dir: &'a Path,
+    server: &'a ServerId,
+    target: &Resolved,
+    mode: AddressMode<'a>,
+    bound: Option<&Seat>,
+    wants: (Option<&Seat>, Option<RolePin<'a>>),
+    physical: Option<&crate::tmux::SessionIdentity>,
+) -> Result<AddressGuard<'a>, Refusal> {
     let mut induced = false;
-    let admitted = admit_proving(dir, server, target, mode, bound, wants, &mut induced);
+    let admitted = admit_proving(
+        dir,
+        server,
+        target,
+        mode,
+        bound,
+        wants,
+        physical,
+        &mut induced,
+    );
     // Once the snapshot shows the expected seat itself refused, every later exit keeps
     // that origin, the Role checks' included, in their own order and words (#218 F3).
     admitted.map_err(|refusal| {
@@ -1759,8 +1806,51 @@ fn admit<'a>(
     })
 }
 
+/// The expected seat's refusal, from ONE snapshot's proven `seat`: another
+/// slot or launch. A queued ask's seat (`bound` given in `pinned`) is also
+/// lost to another name, or to another tmux session than the one observed.
+fn expected_lost(
+    seat: &Result<Option<Seat>, Refusal>,
+    expected: Option<&Seat>,
+    (observed, bound): (
+        Option<&crate::tmux::SessionIdentity>,
+        Option<&crate::tmux::SessionIdentity>,
+    ),
+    target: &Resolved,
+) -> Option<Refusal> {
+    match (seat, expected) {
+        (Ok(Some(now)), Some(want)) if (&want.slot, &want.launch) != (&now.slot, &now.launch) => {
+            return Some(want.replaced());
+        }
+        (Ok(Some(now)), Some(want)) if bound.is_some() && want.name != now.name => {
+            return Some(Refusal::Seat(format!(
+                "seat {} ({}) could not be proven: its name changed to {} since the message was queued",
+                want.name, want.slot, now.name
+            )));
+        }
+        _ => {}
+    }
+    // Only a seat this snapshot proved is compared: an unproven one keeps its
+    // own refusal.
+    bound
+        .filter(|bound| seat.is_ok() && observed != Some(*bound))
+        .map(|_| {
+            let who = expected.map_or_else(
+                || format!("target pane {}", target.pane),
+                |want| format!("seat {} ({})", want.name, want.slot),
+            );
+            Refusal::Seat(format!(
+                "{who} could not be proven: its tmux session changed since the message was queued"
+            ))
+        })
+}
+
 /// [`admit`]'s proof from ONE snapshot; it sets `induced` once that snapshot shows a
 /// helper's expected seat refusing what the same facts admit without it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one snapshot's target, its expectations and the induced flag, spelled out"
+)]
 fn admit_proving<'a>(
     dir: &'a Path,
     server: &'a ServerId,
@@ -1768,6 +1858,7 @@ fn admit_proving<'a>(
     mode: AddressMode<'a>,
     bound: Option<&Seat>,
     (want, role_pin): (Option<&Seat>, Option<RolePin<'a>>),
+    physical_want: Option<&crate::tmux::SessionIdentity>,
     induced: &mut bool,
 ) -> Result<AddressGuard<'a>, Refusal> {
     let (_, bytes) = address_meta(dir, &target.session).map_err(Refusal::Role)?;
@@ -1789,12 +1880,8 @@ fn admit_proving<'a>(
     };
     let seat = current_seat(&bytes, target, observed, expected.as_ref(), named);
     // The expected seat's own comparison, last as it always was; a leg's stays ordinary.
-    let lost = match (&seat, expected.as_ref()) {
-        (Ok(Some(now)), Some(want)) if (&want.slot, &want.launch) != (&now.slot, &now.launch) => {
-            Some(want.replaced())
-        }
-        _ => None,
-    };
+    let pinned = (physical.as_ref(), physical_want);
+    let lost = expected_lost(&seat, expected.as_ref(), pinned, target);
     let compared = lost.map_or(seat, Err);
     // A helper's expectation refused what the same facts admit without it (a mismatch,
     // or a positively observed raw pane); `admit` carries that origin past this point.
@@ -1865,6 +1952,7 @@ fn admit_proving<'a>(
         actor: "",
         stamp: (physical, sid, seat?, role),
         expected: want.cloned(),
+        expected_physical: physical_want.cloned(),
         role: role_pin,
         expected_lost: std::cell::Cell::new(false),
         aborted: std::cell::Cell::new(false),
@@ -1874,6 +1962,12 @@ fn admit_proving<'a>(
 }
 
 impl<'a> AddressGuard<'a> {
+    /// Whether this guard proves a queued ask's bound seat: only a bound seat
+    /// pins its tmux session, and only its delivery runs unattended.
+    pub(crate) const fn queued(&self) -> bool {
+        self.expected_physical.is_some()
+    }
+
     /// Bind an audited delivery to the uuid the pane's live session and its
     /// record agreed on in this guard's snapshot; every later check of this
     /// guard then requires that agreement again.
@@ -1900,19 +1994,30 @@ impl<'a> AddressGuard<'a> {
         self.check_at(Stage::BeforeInput, err)
     }
 
+    /// Whether a submit read empty after Enter stands. A queued ask's seat is
+    /// re-proven first, since a replacement seat shows an empty box of its own;
+    /// any other guard's submit stands as read.
+    pub(crate) fn entered(&self, err: &mut impl Write) -> io::Result<bool> {
+        if !self.queued() {
+            return Ok(true);
+        }
+        self.check_at(Stage::Entered, err)
+    }
+
     /// [`Self::check`] before a key that follows typed input: `stage` says how far it got.
     pub(crate) fn check_at(&self, stage: Stage, err: &mut impl Write) -> io::Result<bool> {
         if self.aborted.get() {
             return Ok(false);
         }
         let bound = self.stamp.2.as_ref();
-        let fresh = admit(
+        let fresh = admit_pinned(
             self.dir,
             self.server,
             &self.target,
             self.mode.clone(),
             bound,
             (self.expected.as_ref(), self.role),
+            self.expected_physical.as_ref(),
         );
         let who = bound.map_or_else(|| format!("target pane {}", self.target.pane), Seat::label);
         let reason = match fresh {
@@ -3094,6 +3199,89 @@ pub(crate) struct Failed {
     pub(crate) fault: Fault,
     /// Every byte the delivery wrote to its error stream, as written.
     pub(crate) said: String,
+    /// What a queued attempt may wait for before it tries again; `None` waits
+    /// for nothing ([`FailedFault::waitable`]).
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "the console's waiting model reads it in the next slice"
+        )
+    )]
+    pub(crate) wait: Option<WaitClass>,
+    /// An address refusal: how far the delivery got, and whether the bound
+    /// seat itself was proven changed.
+    pub(crate) refused: Option<Refused>,
+}
+
+/// What a queued attempt that typed nothing waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "the console's waiting model uses every class in the next slice"
+    )
+)]
+pub(crate) enum WaitClass {
+    /// A draft in the composer.
+    Draft,
+    /// A person at the pane.
+    Attention,
+    /// A composer that could not be read.
+    Unreadable,
+    /// A prompt only a person may answer.
+    Prompt,
+    /// A running turn or a service wait.
+    Busy,
+    /// A dictation, or a voice footer that could not be read.
+    Voice,
+    /// Another delivery's target lock.
+    Lock,
+    /// A dialog the input box sits behind.
+    Dialog,
+    /// The agent is not running.
+    NotRunning,
+    /// The console admission is held.
+    Held,
+    /// The relay cap is full.
+    CapFull,
+}
+
+impl WaitClass {
+    /// The word a queued row shows for this wait.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "the console's waiting rows read it in the next slice"
+        )
+    )]
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Self::Draft => "draft",
+            Self::Attention => "attention",
+            Self::Unreadable => "unreadable",
+            Self::Prompt => "prompt",
+            Self::Busy => "busy",
+            Self::Voice => "voice",
+            Self::Lock => "lock",
+            Self::Dialog => "dialog",
+            Self::NotRunning => "not-running",
+            Self::Held => "held",
+            Self::CapFull => "cap-full",
+        }
+    }
+}
+
+/// An address refusal of one delivery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Refused {
+    /// How far the delivery got before the refusal.
+    pub(crate) stage: Stage,
+    /// Whether the refusal proved the bound or expected seat changed, rather
+    /// than only that it could not be read.
+    pub(crate) changed: bool,
 }
 
 /// An error stream that keeps a copy of what it forwards.
@@ -3131,6 +3319,11 @@ pub(crate) fn keep_failed<T, F: FailedFault, W: Write>(
         *slot = Some(Failed {
             fault: failure.fault(),
             said: String::from_utf8_lossy(&kept.kept).into_owned(),
+            wait: failure.waitable(),
+            refused: failure.refused_at().map(|stage| Refused {
+                stage,
+                changed: false,
+            }),
         });
     }
     Ok(delivery)
@@ -3140,6 +3333,18 @@ pub(crate) fn keep_failed<T, F: FailedFault, W: Write>(
 pub(crate) trait FailedFault {
     /// What this failure tells a relay's reason.
     fn fault(&self) -> Fault;
+
+    /// What a queued attempt may wait for after this failure; `None`, the
+    /// default, waits for nothing.
+    fn waitable(&self) -> Option<WaitClass> {
+        None
+    }
+
+    /// How far a delivery refused by an address re-proof got; `None`, the
+    /// default, is no such refusal.
+    fn refused_at(&self) -> Option<Stage> {
+        None
+    }
 }
 
 /// What marks an opening as a dispatcher's relay: the keys it records beside
@@ -3411,6 +3616,10 @@ pub(crate) struct Extra<'a> {
     pub(crate) role: Option<RolePin<'a>>,
     /// The ingress label the opening records as `origin` ([`WEB_ORIGIN`]).
     pub(crate) origin: Option<&'static str>,
+    /// Set to what the carry wrote when it returned before any delivery
+    /// began: a usage, a refusal of the words or of the route, or a queued
+    /// seat the route no longer names. Left `None` otherwise.
+    pub(crate) before: Option<&'a mut Option<String>>,
 }
 
 /// The extra keys an opening records: the relay's, then the `origin` label.
@@ -3434,6 +3643,10 @@ pub(crate) struct Carried<'a> {
     pub(crate) expect: Expectation<'a>,
     /// Run once the delivery returned, before its opening is recorded.
     pub(crate) after_carry: Option<&'a mut dyn FnMut() -> io::Result<()>>,
+    /// A queued attempt's seat as its Send bound it: the route must still
+    /// name it before any lock, every admission and re-proof must still
+    /// prove it, and the delivery runs under [`crate::deliver::Policy::QUEUED`].
+    pub(crate) queued: Option<&'a Bound>,
 }
 
 impl Default for Carried<'_> {
@@ -3441,8 +3654,132 @@ impl Default for Carried<'_> {
         Self {
             expect: Ok(None),
             after_carry: None,
+            queued: None,
         }
     }
+}
+
+/// The seat a queued ask was sent to, proven when the human sent it. Every
+/// later attempt goes to this seat or to none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Bound {
+    /// The tmux server the pane is on.
+    pub(crate) server: ServerId,
+    /// The pane's physical tmux session.
+    pub(crate) session: crate::tmux::SessionIdentity,
+    /// The pane.
+    pub(crate) pane: String,
+    /// The seat's slot.
+    pub(crate) slot: String,
+    /// The seat's agent name.
+    pub(crate) name: String,
+    /// The seat's launch token; empty for a legacy seat with none.
+    pub(crate) launch: String,
+}
+
+impl Bound {
+    /// The field of a fresh route that no longer names this seat, as
+    /// `(field, now)`; `None` while the route still names it.
+    fn moved(&self, resolved: &Resolved, server: &ServerId) -> Option<(&'static str, String)> {
+        if *server != self.server {
+            return Some(("server", "another tmux server".to_owned()));
+        }
+        [
+            ("pane", &self.pane, &resolved.pane),
+            ("slot", &self.slot, &resolved.slot),
+            ("name", &self.name, &resolved.agent),
+        ]
+        .into_iter()
+        .find(|(_, bound, now)| bound != now)
+        .map(|(field, _, now)| (field, now.clone()))
+    }
+
+    /// The seat the guard must still admit.
+    fn seat(&self) -> Seat {
+        Seat {
+            slot: self.slot.clone(),
+            name: self.name.clone(),
+            launch: self.launch.clone(),
+        }
+    }
+}
+
+/// Bind an ask's target seat as a carry would prove it now: the carry's
+/// word, target and route refusals, then one guard admission whose seat must
+/// be the one the route named.
+///
+/// # Errors
+///
+/// The usage, the words, a target that is no pane, the route's refusal (its
+/// cross-session boundary included), the admission's refusal, or a pane whose
+/// seat, name or tmux session cannot be bound.
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "the console's Send binds with it in the next slice"
+    )
+)]
+pub(crate) fn bind_ask(
+    dir: &Path,
+    own_session: &str,
+    sender: &Sender,
+    tail: &[String],
+) -> Result<Bound, String> {
+    let parsed = parse(tail).map_err(|_| Kind::Ask.usage().trim_end().to_owned())?;
+    let mut said = Vec::new();
+    let said_text = |said: &[u8]| String::from_utf8_lossy(said).trim_end().to_owned();
+    if refused_words(Kind::Ask.action(), &parsed, &mut said)
+        .map_err(|why| why.to_string())?
+        .is_some()
+    {
+        return Err(said_text(&said));
+    }
+    if is_external(&parsed.target) {
+        return Err(format!(
+            "{} cannot be queued: it names no agent pane",
+            parsed.target
+        ));
+    }
+    let route = admitted_route(
+        Kind::Ask,
+        dir,
+        &parsed,
+        sender,
+        own_session,
+        Timestamp::now(),
+        None,
+        &mut said,
+    )
+    .map_err(|why| why.to_string())?;
+    let Ok((resolved, server, _)) = route else {
+        return Err(said_text(&said));
+    };
+    let stamp = admit_agent_address(dir, &server, &resolved, address_mode(&sender.display))
+        .map(|guard| (guard.stamp.0.clone(), guard.stamp.2.clone()))
+        .map_err(|why| why.reason().to_owned())?;
+    let (Some(session), Some(seat)) = stamp else {
+        return Err(format!(
+            "target pane {} could not be bound: it carries no seat or no readable tmux session",
+            resolved.pane
+        ));
+    };
+    // The proof must name the seat the route named, as every later attempt's
+    // route check requires.
+    if (&seat.slot, &seat.name) != (&resolved.slot, &resolved.agent) {
+        return Err(format!(
+            "seat {} ({}) could not be bound: pane {} holds {} ({})",
+            resolved.agent, resolved.slot, resolved.pane, seat.name, seat.slot
+        ));
+    }
+    Ok(Bound {
+        server: server.clone(),
+        session,
+        pane: resolved.pane,
+        slot: seat.slot,
+        name: seat.name,
+        launch: seat.launch,
+    })
 }
 
 /// [`run`] with a relay's [`Extra`].
@@ -3491,7 +3828,8 @@ pub(crate) fn run_with(
 /// A failure to write `out` or `err`, or the error `after_carry` returned.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the frozen helper's inputs, spelled out rather than bundled"
+    clippy::too_many_lines,
+    reason = "the frozen helper's inputs, spelled out rather than bundled; one carry's ordered gates, each return where its gate is"
 )]
 pub(crate) fn run_carried(
     kind: Kind,
@@ -3506,25 +3844,42 @@ pub(crate) fn run_carried(
     Carried {
         expect,
         after_carry,
+        queued,
     }: Carried<'_>,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<u8> {
     let action = kind.action();
-    let Ok(parsed) = parse(tail) else {
-        write!(err, "{}", kind.usage())?;
-        return Ok(EXIT_USAGE);
+    // What the carry says before any delivery begins is kept: an explicit
+    // return there leaves it in `extra.before`.
+    let mut early = Kept {
+        err: &mut *err,
+        kept: Vec::new(),
     };
-    if let Some(code) = refused_words(action, &parsed, err)? {
-        return Ok(code);
+    let Ok(parsed) = parse(tail) else {
+        write!(early, "{}", kind.usage())?;
+        return Ok(returned_before(extra.before, &early, EXIT_USAGE));
+    };
+    if let Some(code) = refused_words(action, &parsed, &mut early)? {
+        return Ok(returned_before(extra.before, &early, code));
     }
+    // The fallback is a plain send, and an external target an opening: no
+    // return before delivery.
     let Some(sender) = sender else {
-        return unidentified(dir, action, &parsed, err);
+        return unidentified(dir, action, &parsed, &mut early);
     };
     let req_id = request_id(kind.id_prefix(), now, entropy);
     if is_external(&parsed.target) {
-        let code =
-            record_external_opening(kind, dir, sender, &parsed, own_session, now, &req_id, err)?;
+        let code = record_external_opening(
+            kind,
+            dir,
+            sender,
+            &parsed,
+            own_session,
+            now,
+            &req_id,
+            &mut early,
+        )?;
         return opened(out, &req_id, code);
     }
     let caller_session = sender_session(sender, own_session);
@@ -3540,11 +3895,28 @@ pub(crate) fn run_carried(
         own_session,
         now,
         seat.as_deref_mut(),
-        err,
+        &mut early,
     )? {
         Ok(route) => route,
-        Err(code) => return Ok(code),
+        Err(code) => return Ok(returned_before(extra.before, &early, code)),
     };
+    // A queued ask goes to the seat its Send bound or to none: a route that
+    // names anything else refuses here, before any lock or input.
+    if let Some(bound) = queued
+        && let Some(moved) = route_moved(
+            dir,
+            &sender.display,
+            bound,
+            (&resolved, &server),
+            &mut early,
+        )?
+    {
+        if let Some(slot) = failed {
+            *slot = Some(moved);
+        }
+        return Ok(returned_before(extra.before, &early, EXIT_FAILED));
+    }
+    let Kept { err, .. } = early;
     let target_name = display_target(&parsed.target, &resolved);
     let reply_cmd =
         reply_footer_command(dir, own_session, &target_name, &req_id, kind.reply_label());
@@ -3578,7 +3950,14 @@ pub(crate) fn run_carried(
     let meta_dir = target_meta_dir(dir, &resolved.session, own_session);
     let mut target_launch = launch_id_at(&meta_dir, &resolved.slot, &target_id);
     let (delivery, outcome) = across_cut(&server, &resolved.pane, &meta_dir, || {
-        deliver_receipted(&request, receipt, failed, seat, role, expect, err)
+        deliver_receipted_with(
+            &request,
+            (receipt, failed),
+            seat,
+            role,
+            (expect, queued),
+            err,
+        )
     });
     let delivery = carry_on(delivery, after_carry)?;
     keep_launch(&mut actor_launch, &caller_dir, &sender.slot, &caller_id);
@@ -3620,9 +3999,8 @@ pub(crate) fn run_carried(
     opened(out, &req_id, code)
 }
 
-/// [`deliver_request`], leaving in `receipt` what became of the input:
-/// uncertain once delivery begins, then what the typed result says. A failed
-/// delivery leaves in `failed` what it names and exactly what it wrote.
+/// [`deliver_receipted_with`] for no queued seat.
+#[cfg(test)]
 fn deliver_receipted(
     request: &crate::deliver::Request<'_>,
     receipt: Option<&mut Option<Receipt>>,
@@ -3632,15 +4010,89 @@ fn deliver_receipted(
     expect: Expectation<'_>,
     err: &mut impl Write,
 ) -> io::Result<Result<crate::deliver::Delivered, crate::deliver::Failure>> {
-    keep_failed(failed, err, |err| {
+    deliver_receipted_with(request, (receipt, failed), seat, role, (expect, None), err)
+}
+
+/// [`deliver_request`], leaving in `receipt` what became of the input:
+/// uncertain once delivery begins, then what the typed result says. A failed
+/// delivery leaves in `failed` what it names and exactly what it wrote; for
+/// an address refusal, [`Refused::changed`] says whether the seat `queued`
+/// bound, or the expected one, itself refused.
+fn deliver_receipted_with(
+    request: &crate::deliver::Request<'_>,
+    (receipt, mut failed): (Option<&mut Option<Receipt>>, Option<&mut Option<Failed>>),
+    seat: Option<&mut Dispatch>,
+    role: Option<RolePin<'_>>,
+    (expect, queued): (Expectation<'_>, Option<&Bound>),
+    err: &mut impl Write,
+) -> io::Result<Result<crate::deliver::Delivered, crate::deliver::Failure>> {
+    let mut lost = false;
+    let delivery = keep_failed(failed.as_deref_mut(), err, |err| {
         let Some(slot) = receipt else {
-            return deliver_request_with(request, seat, role, expect, err);
+            let (delivery, refused) =
+                deliver_request_with(request, seat, role, expect, queued, err)?;
+            lost = refused;
+            return Ok(delivery);
         };
         *slot = Some(Receipt::Uncertain);
-        let delivery = deliver_request_with(request, seat, role, expect, err)?;
+        let (delivery, refused) = deliver_request_with(request, seat, role, expect, queued, err)?;
+        lost = refused;
         *slot = Some(Receipt::of(&delivery, role.is_some()));
         Ok(delivery)
-    })
+    })?;
+    if let Some(Some(Failed {
+        refused: Some(refusal),
+        ..
+    })) = failed
+    {
+        refusal.changed = lost;
+    }
+    Ok(delivery)
+}
+
+/// The refusal of a queued ask whose fresh route no longer names the seat
+/// its Send bound: one `refused` row before any lock or input, and the failure
+/// as a proven change, saying the field that moved. `None` while the route
+/// still names that seat.
+fn route_moved<W: Write>(
+    dir: &Path,
+    actor: &str,
+    bound: &Bound,
+    (resolved, server): (&Resolved, &ServerId),
+    early: &mut Kept<'_, W>,
+) -> io::Result<Option<Failed>> {
+    let Some((field, value)) = bound.moved(resolved, server) else {
+        return Ok(None);
+    };
+    let words = Refusal::Seat(format!(
+        "seat {} ({}) changed since the message was queued: its {field} is now {value}",
+        bound.name, bound.slot
+    ));
+    let start = early.kept.len();
+    refuse_as(dir, actor, &words, Stage::BeforeInput, early)?;
+    let said = early.kept.get(start..).unwrap_or_default();
+    Ok(Some(Failed {
+        fault: Fault::Class(ReasonClass::TargetMissing),
+        said: String::from_utf8_lossy(said).into_owned(),
+        wait: None,
+        refused: Some(Refused {
+            stage: Stage::BeforeInput,
+            changed: true,
+        }),
+    }))
+}
+
+/// `code`, for a carry that returned before any delivery began, leaving in
+/// `before` what it had written by then.
+fn returned_before<W: Write>(
+    before: Option<&mut Option<String>>,
+    early: &Kept<'_, W>,
+    code: u8,
+) -> u8 {
+    if let Some(slot) = before {
+        *slot = Some(String::from_utf8_lossy(&early.kept).into_owned());
+    }
+    code
 }
 
 /// `delivery`, once `after_carry`, when given, has run: its error wins.
@@ -3992,6 +4444,8 @@ mod failed_carry {
             Some(Failed {
                 fault: Fault::Class(ReasonClass::PaneBusy),
                 said: said.to_owned(),
+                wait: None,
+                refused: None,
             })
         );
         assert_eq!(
@@ -4044,6 +4498,8 @@ mod failed_carry {
 
 #[cfg(test)]
 mod tests {
+    mod chatq1_spec;
+
     use super::{
         CorrelationGap, CorrelationOutcome, CrossSession, EventFields, IdentityTriple, Kind,
         Lookup, Parsed, ResolveError, Resolved, Sender, Usage, across_cut_with,
@@ -6397,5 +6853,143 @@ mod tests {
             assert_eq!(row.owner_input.as_deref(), Some("ae-owner-1"));
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The queued seat's own seams: which guard runs the queued policy, the
+    /// words a refused bind returns, and the word each wait class shows.
+    mod queued_seat {
+        use std::path::Path;
+
+        use super::super::{
+            AddressGuard, AddressMode, Refusal, Resolved, WaitClass, admit_pinned,
+            clear_test_hooks, set_test_address_observation,
+        };
+        use super::{sessions_root, viewer_at};
+        use crate::inventory::ServerId;
+        use crate::meta::Selector;
+        use crate::tmux::SessionIdentity;
+
+        const SOCKET: &str = "/tmp/chatq1-queued-seat-unconnected.sock";
+        const UUID: &str = "331f506c-eff2-4239-81fd-c4e3f7f6bf8e";
+        const META: &str = "session=s\nsession_id=331f506c-eff2-4239-81fd-c4e3f7f6bf8e\nseat.main=lead\nlaunch_id.main=launch-1\n";
+
+        fn server() -> ServerId {
+            ServerId::Selected(Selector::Socket(SOCKET.into()))
+        }
+
+        fn target() -> Resolved {
+            Resolved {
+                pane: "%7".into(),
+                agent: "lead".into(),
+                slot: "main".into(),
+                session: "s".into(),
+            }
+        }
+
+        fn physical() -> SessionIdentity {
+            SessionIdentity {
+                id: "$7".into(),
+                created: "123".into(),
+            }
+        }
+
+        /// The guard a delivery to the fixture's seat gets, pinned to `bound`
+        /// when a queued ask's tmux session is given.
+        fn guard<'a>(
+            dir: &'a Path,
+            server: &'a ServerId,
+            bound: Option<&SessionIdentity>,
+        ) -> AddressGuard<'a> {
+            admit_pinned(
+                dir,
+                server,
+                &target(),
+                AddressMode::Owner,
+                None,
+                (None, None),
+                bound,
+            )
+            .expect("the fixture's seat admits")
+            .acting("console:local")
+        }
+
+        /// Only a guard that pins a bound tmux session belongs to a queued
+        /// ask, so only its delivery runs under the queued policy.
+        #[test]
+        fn only_a_guard_pinned_to_a_bound_session_is_queued() {
+            let sessions = sessions_root("chatq1-queued-guard", &[("s", META)]);
+            let dir = sessions.join("s");
+            let server = server();
+            set_test_address_observation(viewer_at(SOCKET, UUID), physical());
+            let queued = (
+                guard(&dir, &server, Some(&physical())).queued(),
+                guard(&dir, &server, None).queued(),
+            );
+            clear_test_hooks();
+            let _ = std::fs::remove_dir_all(&sessions);
+            assert_eq!(queued, (true, false));
+        }
+
+        /// After the Enter, a queued ask's submit stands only while its bound
+        /// seat is still proven; any other guard's submit stands as read.
+        #[test]
+        fn a_queued_submit_stands_only_while_its_seat_is_proven() {
+            let sessions = sessions_root("chatq1-queued-entered", &[("s", META)]);
+            let dir = sessions.join("s");
+            let server = server();
+            set_test_address_observation(viewer_at(SOCKET, UUID), physical());
+            let (queued, plain) = (
+                guard(&dir, &server, Some(&physical())),
+                guard(&dir, &server, None),
+            );
+            let held = crate::deliver::lock_target(&dir, "%7", std::time::Duration::ZERO);
+            let mut err = Vec::new();
+            let unchanged = queued.entered(&mut err).ok();
+            let replacement = SessionIdentity {
+                id: "$7".into(),
+                created: "456".into(),
+            };
+            set_test_address_observation(viewer_at(SOCKET, UUID), replacement);
+            let replaced = (queued.entered(&mut err).ok(), plain.entered(&mut err).ok());
+            drop(held);
+            clear_test_hooks();
+            let _ = std::fs::remove_dir_all(&sessions);
+            assert_eq!(unchanged, Some(true), "an unchanged seat stands");
+            assert_eq!(replaced, (Some(false), Some(true)));
+        }
+
+        /// A Send that cannot be bound is refused with the admission's own
+        /// words, an expected seat's inner refusal as shown.
+        #[test]
+        fn a_refused_bind_says_the_refusals_own_words() {
+            let words = "seat lead (main) could not be proven: its pane stamp names another slot";
+            for refusal in [
+                Refusal::Seat(words.into()),
+                Refusal::Role(words.into()),
+                Refusal::Expected(Box::new(Refusal::Seat(words.into()))),
+            ] {
+                assert_eq!(refusal.reason(), words);
+            }
+        }
+
+        /// The queued rows and the expiry name each wait by the plan's word.
+        #[test]
+        fn every_wait_class_shows_its_word() {
+            for (class, word) in [
+                (WaitClass::Draft, "draft"),
+                (WaitClass::Attention, "attention"),
+                (WaitClass::Unreadable, "unreadable"),
+                (WaitClass::Prompt, "prompt"),
+                (WaitClass::Busy, "busy"),
+                (WaitClass::Voice, "voice"),
+                (WaitClass::Lock, "lock"),
+                (WaitClass::Dialog, "dialog"),
+                (WaitClass::NotRunning, "not-running"),
+                (WaitClass::Held, "held"),
+                (WaitClass::CapFull, "cap-full"),
+            ] {
+                assert_eq!(class.word(), word);
+            }
+        }
     }
 }
