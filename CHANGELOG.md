@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.49] - 2026-12-10
+Release proof: hp whole receipt of 49b0c480da3a6cc928b4a09149ee2590f644e229
+- Start ae web from the app on macOS when none runs
+
 ## [v2026.12.48] - 2026-12-08
-Release proof: hp whole receipt of 5fcf22a64610daae61353f24b49d3491cb0c41ef
 - Give the orchestrator one maintenance turn per fleet change
 - Pin the change pulse on a partial read, a left turn and its stored claim
 
