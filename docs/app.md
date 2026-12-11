@@ -364,13 +364,17 @@ chat; the app quits with `^C` over an empty composer. While lines wait or are
 being saved or sent, a first quit stops every new line and waits up to 30
 seconds; the hint row says `quitting: waiting for <n> messages`. The app
 leaves by itself once the records are saved and the running attempt ends, or at
-the deadline when every remaining line has a record; those lines stay kept. A
-second quit leaves, and the waiting lines stay kept for the next start, unless
-a line's record is not saved yet: then the app stays and says why, as
-[the chat's quit](chat.md#waiting-lines) does. After the terminal is restored,
-the exit waits at most 35 seconds more for an attempt that is still running:
-`ae app: finishing the delivery to <seat> (^C stops it)`, then `ae app: the
-delivery to <seat> was not over in 35s` when it was not. While a line is being
+the deadline when every record is saved; the waiting lines stay kept for the
+next start. A second quit before the deadline does not shorten the wait. A
+record still unsaved at the deadline holds the app as it holds
+[the chat](chat.md#waiting-lines); the draft fallback needs every composer of
+the app free. After the terminal is restored, an app that ends with a delivery
+running says `ae app: finishing the delivery to <seat> (^C stops it)`. That
+wait ends with the attempt or at the quit's 30-second deadline, so a quit that
+already reached the deadline does not wait again. Only an exit that unsaved
+records hold past the deadline can reach the 35-second cap; it then says `ae
+app: the delivery to <seat> was not over in 35s` if the delivery still runs.
+While a line is being
 delivered and none waits, a bare `/close` refuses: `the ask to <seat> is still
 being delivered; /close waits for it`. Each outcome shows once, as an `ae` line
 in the lane of the session it is about; a line about a session no longer

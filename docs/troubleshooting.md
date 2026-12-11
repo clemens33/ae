@@ -218,7 +218,7 @@ The owner chat, `ae app` and `ae web` keep each sent line until its seat takes i
 - **`<seat> changed while waiting (<what>)`** — the seat the line was sent to was replaced, retired or relaunched before it got the line. The line is back in the composer; send it again to the seat that runs now.
 - **ae web: a send keeps answering `busy, retry`** — 50 drafts or 1 MiB already wait in the listener, or the listener is switching to a new core and waits until no draft is queued, paused or being delivered. Withdraw or retry a paused draft; the page retries the send by itself.
 - **ae web: `expired draft id: send it as a new message` after a restart** — the listener that held the waiting draft stopped, and ae sends none of its drafts later. The page still shows the text; send it again.
-- **`not quitting: <n> sent lines are not saved yet`** — the window could not write their records yet (it retries). Quit again once they are saved, or, after 30 seconds, with an empty composer, so the second quit keeps the line as the composer's draft.
+- **`not quitting: <n> sent lines are not saved yet`** — the window had not written their records when the 30-second quit deadline passed, and after a quit it retries no failed write. Quit again: if exactly one record failed and the composer is free, that quit tries to keep the line as the composer's draft ([the conditions](chat.md#waiting-lines)).
 
 ## `reply` rejected: `request … is assigned to slot …`
 

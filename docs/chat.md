@@ -538,21 +538,34 @@ kept-line warning, ahead of any orphan offer.
   An uncertain line has an ask row already, so it is refused: `an ask row for <id> exists; if it did not arrive, send it again as a new message`.
 - `/quit` (the chat; the app quits with `^C` over an empty composer). The first
   quit stops every new line and waits up to 30 seconds for the lines being saved
-  or sent: `quitting: waiting for <n> messages`. A second quit leaves:
-  `<n> waiting messages not sent; kept for the next start`, with `; <r> may already have been sent`
-  when an attempt was running, and the chat closes its window. A line whose
-  record is not saved yet holds the quit (`not quitting: <n> sent lines are not saved yet; quit again to exit once they are saved`).
-  After the deadline a second quit keeps one such line as the composer's own
-  draft, but only while the composer is empty and carries no recovered line;
-  otherwise it stays: `not quitting: <n> lines cannot be saved: <why>`.
+  or sent: `quitting: waiting for <n> messages`. A second quit before that
+  deadline does not shorten the wait. The chat leaves by itself once the records
+  are saved and the running attempt ends, or at the deadline when every record
+  is saved, and closes its window. When lines remain it says
+  `<n> waiting messages not sent; kept for the next start`, with
+  `; <r> may already have been sent` when an attempt was running.
+
+  When a record is still unsaved at the deadline and you pressed only one quit,
+  the chat stays: `not quitting: <n> sent lines are not saved yet; quit again to exit once they are saved`.
+  It then leaves only after another quit, also when the save succeeds. A second
+  quit, pressed before or after the deadline, keeps an unsaved line as the
+  composer's own draft once the deadline has passed. It does so only for exactly
+  one line whose save failed, while the composer is free (empty, with no
+  recovered line offered or carried), and when the composer write succeeds.
+  Otherwise the chat stays:
+  `not quitting: <n> lines cannot be saved: <why>`.
 
 A record that cannot be saved says `the message could not be saved: <why>` once
-and is written again after 1, 2, 4, 8 and then every 16 seconds while the
-window stays open. A seat with no modelled input box (Gemini, Antigravity, Grok,
+and is written again after 1, 2, 4, 8 and then every 16 seconds until a quit
+starts. A seat with no modelled input box (Gemini, Antigravity, Grok,
 OpenCode, unknown tools) gets a direct line: one attended attempt under the same
 binding, never a wait. A direct line is refused while earlier lines to that seat
 wait: `not sent: earlier messages to <seat> wait; /close them first`. The next
 start offers the records of a window that is gone as kept lines, oldest first.
+
+The queue leaves the [Telegram bridge](#telegram) unchanged: a phone message is
+never a waiting line, and it keeps the bridge's at-least-once delivery with the
+replay cases named there.
 
 ## Open
 
