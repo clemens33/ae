@@ -27,6 +27,10 @@ const PROOF_BODY: &str = "a waiting line";
 pub(crate) struct Live {
     records: Mutex<HashMap<(PathBuf, String), DraftRecord>>,
     composers: Mutex<HashMap<PathBuf, Arc<DraftRecord>>>,
+    /// The line whose attempt the writer lease refused last, and the place its
+    /// refusal named: taken once by [`Io::held_at`], so a lease record that
+    /// no refusal read is never named.
+    refused: Mutex<Option<(String, String)>>,
     #[cfg(test)]
     carry: Mutex<Option<super::TestCarry>>,
 }
@@ -372,6 +376,10 @@ impl Io for Live {
         }
     }
 
+    fn held_at(&self, item: &Carrying) -> Option<String> {
+        take_place(&mut locked(&self.refused), &item.id)
+    }
+
     fn fallback(&self, dest: &Dest, line: &str) -> Result<(), String> {
         let composer = locked(&self.composers).get(&dest.dir).cloned();
         let composer = composer.ok_or("this session has no composer record")?;
@@ -403,12 +411,16 @@ impl Io for Live {
             }
         }
         // The console's writer lease and admission, without waiting.
-        let (lease, lock) = match term::send_locks_classed(&console) {
-            Ok(locks) => locks,
-            Err(why) if why.class == ReasonClass::Held => {
+        let (lease, lock) = match term::send_locks_placed(&console) {
+            Ok(locks) => {
+                *locked(&self.refused) = None;
+                locks
+            }
+            Err((why, place)) if why.class == ReasonClass::Held => {
+                *locked(&self.refused) = place.map(|place| (item.id.clone(), place));
                 return hold(item.direct, WaitClass::Held, begin);
             }
-            Err(why) => return failed(begin, why.text),
+            Err((why, _)) => return failed(begin, why.text),
         };
         let _holder = Holder::note(&lease, &item.owner);
         let mut held = crate::events::Held::default();
@@ -486,6 +498,18 @@ impl Io for Live {
     }
 }
 
+/// The place a refusal named for the line `id`, taken once; the place named
+/// for another line stays where it is.
+fn take_place(refused: &mut Option<(String, String)>, id: &str) -> Option<String> {
+    match refused.take() {
+        Some((of, place)) if of == id => Some(place),
+        other => {
+            *refused = other;
+            None
+        }
+    }
+}
+
 /// A seat, lock or cap that is not free before the attempt began: a queued
 /// line waits for `class`; a direct line gets its one attempt and never waits.
 fn hold(direct: bool, class: WaitClass, begin: &mut dyn FnMut() -> Result<(), String>) -> Step {
@@ -495,5 +519,25 @@ fn hold(direct: bool, class: WaitClass, begin: &mut dyn FnMut() -> Result<(), St
     match begin() {
         Ok(()) => Step::Settled(Settled::Rearm(class)),
         Err(_) => Step::Stopped,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::take_place;
+
+    /// A refusal's place goes to the line it was read for, and once.
+    #[test]
+    fn a_refused_place_is_taken_once_by_its_own_line_only() {
+        let mut refused = Some(("a1".to_owned(), "work:0".to_owned()));
+        assert_eq!(take_place(&mut refused, "a2"), None);
+        assert_eq!(
+            refused,
+            Some(("a1".to_owned(), "work:0".to_owned())),
+            "the place of another line stays"
+        );
+        assert_eq!(take_place(&mut refused, "a1").as_deref(), Some("work:0"));
+        assert_eq!(refused, None);
+        assert_eq!(take_place(&mut refused, "a1"), None);
     }
 }

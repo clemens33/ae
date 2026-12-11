@@ -21,7 +21,7 @@ use super::queue::{
     Answer, Back, Bind, Carrying, Dest, Done, Hand, Io, Leave, Line, Owner, Provenance, Queue,
     Step, gathered,
 };
-use super::waiting::{Close, Key, RecordProof, Settled};
+use super::waiting::{Close, EXPIRY, Key, RecordProof, Settled};
 use crate::inventory::ServerId;
 use crate::store::Claim;
 use crate::tmux::SessionIdentity;
@@ -90,6 +90,10 @@ struct FixtureIo {
     attempt: Sender<Attempt>,
     written: Mutex<HashMap<String, Vec<u8>>>,
     deleted: Mutex<Vec<String>>,
+    /// Where the writer lease's record says its holder sits, if it says.
+    holder: Mutex<Option<String>>,
+    /// How many times the queue asked where the holder sits.
+    holder_reads: Mutex<u32>,
     /// Each quit fallback: the composer's session directory and the line.
     fell: Mutex<Vec<(PathBuf, String)>>,
 }
@@ -177,6 +181,11 @@ impl Io for FixtureIo {
     fn kept(&self, _: &Dest, record: &str) -> Option<Vec<u8>> {
         self.written.lock().unwrap().get(record).cloned()
     }
+
+    fn held_at(&self, _: &Carrying) -> Option<String> {
+        *self.holder_reads.lock().unwrap() += 1;
+        self.holder.lock().unwrap().clone()
+    }
 }
 
 struct Rig {
@@ -195,6 +204,8 @@ impl Rig {
             attempt,
             written: Mutex::new(HashMap::new()),
             deleted: Mutex::new(Vec::new()),
+            holder: Mutex::new(None),
+            holder_reads: Mutex::new(0),
             fell: Mutex::new(Vec::new()),
         });
         Self {
@@ -425,6 +436,77 @@ fn a_window_leaves_once_a_sent_line_record_is_removed() {
     assert!(took < Duration::from_millis(1500), "left after {took:?}");
 }
 
+/// "The queue ends: the carrier starts nothing, the saver finishes the
+/// removals already asked for" (`State::closing`'s doc). A line that is ready
+/// while the queue is closing but not closed is not attempted: the window is
+/// leaving, and an attempt there would be one no one answers. The queue ends
+/// through the test's seam, not `Drop`, so no deadline runs: the carrier is
+/// inside one attempt with a ready line behind it, the queue ends, the attempt
+/// is answered, and the test waits for the carrier's own exit or its attempt
+/// of the ready line. (`Drop`'s removals are covered by the test above.)
+#[test]
+fn a_queue_that_ends_starts_no_attempt_for_a_ready_line() {
+    let rig = Rig::new();
+    // The carrier is inside this line's attempt until the test answers it.
+    let (_, first) = rig.handoff(Rig::line_in("home", "held"));
+    first.saved();
+    let busy = rig.attempted("held");
+    // Another seat's line is ready: only the carrier is not free for it.
+    let (_, ready) = rig.handoff(Rig::line_in("away", "ready"));
+    ready.saved();
+    let watch = rig.queue.watch();
+    watch.end();
+    // The carrier's attempt ends now and it looks at the closing queue with a
+    // ready line in it.
+    busy.hold(WaitClass::Busy);
+    let until = Instant::now() + TIMEOUT;
+    loop {
+        if let Ok(started) = rig.attempts.try_recv() {
+            panic!(
+                "an attempt of {:?} started while the queue was closing",
+                started.item.body
+            );
+        }
+        if watch.carrier_left() {
+            break;
+        }
+        assert!(Instant::now() < until, "the carrier never left");
+        thread::yield_now();
+    }
+    assert!(rig.attempts.try_recv().is_err());
+}
+
+/// "A line that waits 30 minutes fails" (docs/chat.md): the queue answers the
+/// window that sent it with the line gone and its words back, with the model's
+/// reason for it. The instant the line was sent at is the test's clock.
+#[test]
+fn a_line_past_its_limit_answers_failed_with_its_words_back() {
+    let rig = Rig::new();
+    let sent_at = Instant::now()
+        .checked_sub(EXPIRY + Duration::from_secs(1))
+        .unwrap();
+    let hand = rig
+        .queue
+        .send(Rig::line_in("home", "too late"), sent_at)
+        .unwrap();
+    rig.publishes.recv_timeout(TIMEOUT).unwrap().saved();
+    let done = rig.settled();
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert_eq!((done[0].hand, done[0].sent), (hand, false));
+    assert_eq!(
+        done[0].words,
+        "failed: expired after 30 min — lead stayed ready"
+    );
+    let back = done[0].back.as_ref().unwrap();
+    assert_eq!(back.raw, b"@lead too late");
+    assert!(back.keep.is_some(), "its record stays with the words back");
+    assert!(
+        rig.attempts.try_recv().is_err(),
+        "an expired line is never attempted"
+    );
+    assert!(rig.queue.rows().is_empty());
+}
+
 /// "How long a record write that failed `tries` times before waits: one
 /// second, doubling" (`backoff`'s doc): a failed line is written again, so a
 /// disk that recovers lets it go on.
@@ -652,6 +734,71 @@ fn a_rearmed_abandonment_marks_neither_a_later_close_nor_a_later_failure() {
     again.settle(Settled::Failed("no row".to_owned()));
     let done = rig.settled();
     assert_eq!((done.len(), done[0].abandoned), (1, false), "{done:?}");
+}
+
+/// "`queued (<n> ahead, waiting: held)` names the place of the lease's holder
+/// when its record says: `queued (0 ahead, waiting: held) · held at work:0`"
+/// (docs/chat.md). Only a hold for the lease reads the record, and each
+/// attempt reads it again: a record that no longer says leaves the bare row.
+#[test]
+fn a_hold_for_the_writer_lease_names_its_holder_while_the_record_says() {
+    let rig = Rig::new();
+    *rig.io.holder.lock().unwrap() = Some("work:0".to_owned());
+    let (hand, write) = rig.handoff(Rig::line_in("home", "waits"));
+    write.saved();
+    let id = rig.queued_id(hand);
+    let row = |id: &str| {
+        let rows = rig.queue.rows();
+        rows.iter()
+            .find(|row| row.id == id)
+            .map(|row| row.words.clone())
+            .unwrap_or_default()
+    };
+    let says = |expected: &str| {
+        let deadline = Instant::now() + TIMEOUT;
+        while row(&id) != expected {
+            assert!(
+                Instant::now() < deadline,
+                "{expected:?}, not {:?}",
+                row(&id)
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    // Another wait names no place and reads no record.
+    rig.attempted("waits").hold(WaitClass::Busy);
+    says("queued (0 ahead, waiting: busy)");
+    assert_eq!(*rig.io.holder_reads.lock().unwrap(), 0);
+    rig.attempted("waits").hold(WaitClass::Held);
+    says("queued (0 ahead, waiting: held) · held at work:0");
+    assert_eq!(*rig.io.holder_reads.lock().unwrap(), 1);
+    *rig.io.holder.lock().unwrap() = None;
+    rig.attempted("waits").hold(WaitClass::Held);
+    says("queued (0 ahead, waiting: held)");
+}
+
+/// An attempt that began and found the lease held, which re-arms the line,
+/// names the holder as a hold before the attempt does.
+#[test]
+fn a_rearm_for_the_writer_lease_names_its_holder_too() {
+    let rig = Rig::new();
+    *rig.io.holder.lock().unwrap() = Some("work:0".to_owned());
+    let (hand, write) = rig.handoff(Rig::line_in("home", "waits"));
+    write.saved();
+    let id = rig.queued_id(hand);
+    let attempt = rig.attempted("waits");
+    attempt.begin().unwrap();
+    attempt.settle(Settled::Rearm(WaitClass::Held));
+    let deadline = Instant::now() + TIMEOUT;
+    let row = || {
+        let rows = rig.queue.rows();
+        let found = rows.iter().find(|row| row.id == id);
+        found.map(|row| row.words.clone()).unwrap_or_default()
+    };
+    while row() != "queued (0 ahead, waiting: held) · held at work:0" {
+        assert!(Instant::now() < deadline, "{:?}", row());
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// "`queued (<n> ahead, waiting: <why>)`: `<why>` is the first thing that

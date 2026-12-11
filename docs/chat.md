@@ -510,7 +510,12 @@ the line's id, because only a paused line needs one:
 - `queued (<n> ahead, waiting: <why>)`: it waits. `<why>` is the first thing
   that holds it, for example `held` (another window holds the writer lease or
   the admission), `cap-full` (ten asks are open), `busy`, `draft`, `prompt` or
-  `not-running`. Nothing is typed while it waits.
+  `not-running`. A `held` row that waits for an `ae app`'s writer lease adds
+  ` · held at <session>:<window>` when that app left a record that reads, as in
+  `queued (0 ahead, waiting: held) · held at work:0`. Only the writer lease's own
+  refusal names it: a held admission alone, or a record that does not read, leaves
+  the row as it was. Nothing is typed while it
+  waits.
 - `sending…`: its attempt runs.
 - `paused: the message before may have landed (uncertain|unknown) — check <seat>; /close <id> or /retry <id>`:
   an earlier line's outcome is not proven, so the lines behind it wait for you.
@@ -547,14 +552,16 @@ kept-line warning, ahead of any orphan offer.
   quit messages counts one in the singular.
 
   When a record is still unsaved at the deadline and you pressed only one quit,
-  the chat stays: `not quitting: <n> sent lines are not saved yet; quit again to exit once they are saved`.
+  the chat stays: `not quitting: <n> sent lines are not saved yet; quit again to exit once they are saved`
+  (`1 sent line is not saved yet; quit again to exit once it is saved` for one).
   It then leaves only after another quit, also when the save succeeds. A second
   quit, pressed before or after the deadline, keeps an unsaved line as the
   composer's own draft once the deadline has passed. It does so only for exactly
   one line whose save failed, while the composer is free (empty, with no
   recovered line offered or carried), and when the composer write succeeds.
   Otherwise the chat stays:
-  `not quitting: <n> lines cannot be saved: <why>`.
+  `not quitting: <n> lines cannot be saved: <why>` (`1 line cannot be saved: <why>`
+  for one).
 
 A record that cannot be saved says `the message could not be saved: <why>` once
 and is written again after 1, 2, 4, 8 and then every 16 seconds until a quit

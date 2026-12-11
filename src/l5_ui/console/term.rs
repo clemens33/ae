@@ -303,15 +303,26 @@ pub(crate) fn lease_usable(console: &Console) -> Result<(), String> {
     }
 }
 
-/// Where `console`'s writer lease record says its holder is: `held at
+/// Where `console`'s writer lease record says its holder is: `<session>:<window>`,
+/// or `None` for a record that does not parse.
+pub(crate) fn holder_at(console: &Console) -> Option<String> {
+    let record = crate::store::open(&console.dir).console_writer_holder()?;
+    let (session, window) = holder::parse(&record)?;
+    Some(format!("{session}:{window}"))
+}
+
+/// Where a writer lease's holder sits in a refusal's words: `held at
 /// <session>:<window>`, or `holder unknown` for a record that does not parse.
-fn holder_place(console: &Console) -> String {
-    let record = crate::store::open(&console.dir).console_writer_holder();
-    let held = record.and_then(|body| holder::parse(&body));
-    held.map_or_else(
+fn held_words(place: Option<&str>) -> String {
+    place.map_or_else(
         || "holder unknown".to_owned(),
-        |(session, window)| format!("held at {session}:{window}"),
+        |place| format!("held at {place}"),
     )
+}
+
+/// [`held_words`] of the record `console`'s writer lease keeps now.
+fn holder_place(console: &Console) -> String {
+    held_words(holder_at(console).as_deref())
 }
 
 /// Why the writer lease could not be taken, for any kind but another holder.
@@ -340,6 +351,16 @@ pub(crate) fn send_locks(console: &Console) -> Result<(std::fs::File, std::fs::F
 pub(crate) fn send_locks_classed(
     console: &Console,
 ) -> Result<(std::fs::File, std::fs::File), Reason> {
+    send_locks_placed(console).map_err(|(why, _)| why)
+}
+
+/// [`send_locks_classed`], and with a refusal the place of the lease's holder,
+/// `<session>:<window>`. Only a refusal by the writer lease itself names one,
+/// from the one read its own words use: a refused admission names none,
+/// whatever record the free lease keeps from a holder that is gone.
+pub(crate) fn send_locks_placed(
+    console: &Console,
+) -> Result<(std::fs::File, std::fs::File), (Reason, Option<String>)> {
     let store = crate::store::open(&console.dir);
     let busy = |at: String| {
         Reason::new(
@@ -351,16 +372,22 @@ pub(crate) fn send_locks_classed(
         )
     };
     let lease = store.console_writer().map_err(|why| match why.kind() {
-        std::io::ErrorKind::WouldBlock => busy(format!(" ({})", holder_place(console))),
-        kind => Reason::new(ReasonClass::Other, lease_unusable(kind)),
+        std::io::ErrorKind::WouldBlock => {
+            let place = holder_at(console);
+            (busy(format!(" ({})", held_words(place.as_deref()))), place)
+        }
+        kind => (Reason::new(ReasonClass::Other, lease_unusable(kind)), None),
     })?;
     let admission = store
         .console_admission_now()
         .map_err(|why| match why.kind() {
-            std::io::ErrorKind::WouldBlock => busy(String::new()),
-            _ => Reason::new(
-                ReasonClass::Other,
-                format!("the chat admission lock is not free ({why})"),
+            std::io::ErrorKind::WouldBlock => (busy(String::new()), None),
+            _ => (
+                Reason::new(
+                    ReasonClass::Other,
+                    format!("the chat admission lock is not free ({why})"),
+                ),
+                None,
             ),
         })?;
     Ok((lease, admission))
@@ -1603,7 +1630,7 @@ mod relay_reason_rows {
     use std::fs;
     use std::path::PathBuf;
 
-    use super::{admit_relay_with, resolve_refusal};
+    use super::{admit_relay_with, holder_at, resolve_refusal, send_locks_placed};
     use crate::console::Console;
     use crate::console::lane::Seat;
     use crate::inventory::ServerId;
@@ -2072,6 +2099,30 @@ mod relay_reason_rows {
         );
     }
 
+    /// The place the lease's record names is read for a waiting line's row: a
+    /// record that reads gives `<session>:<window>`, and an absent, empty or
+    /// unreadable one gives none.
+    #[test]
+    fn h0_the_holder_place_is_read_only_from_a_record_that_parses() {
+        let work = Work::new("h0", &meta(&[], ""));
+        let console = work.console();
+        // A holder that notes its place writes it once into its own lease.
+        let read = |body: &[u8]| {
+            let lease = crate::store::open(&work.dir())
+                .console_writer()
+                .expect("the lease");
+            SessionStore::console_writer_note(&lease, body).expect("a holder record");
+            holder_at(&console)
+        };
+        for (body, place) in [(&b"1 work 2\n"[..], "work:2"), (b"1 api 12\n", "api:12")] {
+            assert_eq!(read(body).as_deref(), Some(place));
+        }
+        let unreadable: [&[u8]; 5] = [b"", b"2 work 2\n", b"1 work\n", b"1 work 2", b"1 wo rk 2\n"];
+        for body in unreadable {
+            assert_eq!(read(body), None, "{body:?}");
+        }
+    }
+
     #[test]
     fn h1_a_holder_named_like_a_class_stays_held() {
         let work = Work::new("h1", &meta(&[], ""));
@@ -2091,6 +2142,38 @@ mod relay_reason_rows {
                 .starts_with("held: another window is sending to work (held at cap-full:3)"),
             "{reason:?}"
         );
+    }
+
+    /// A refusal names a place only when the writer lease itself refused, from
+    /// the read its own words use. An admission that alone refuses names none,
+    /// whatever record the free lease keeps from a holder that is gone.
+    #[test]
+    fn h2_only_the_lease_refusal_names_the_holders_place() {
+        let work = Work::new("h2", &meta(&[], ""));
+        let console = work.console();
+        let store = crate::store::open(&work.dir());
+        let lease = store.console_writer().expect("the lease");
+        SessionStore::console_writer_note(&lease, b"1 work 2\n").expect("a holder record");
+        let (why, place) = send_locks_placed(&console).expect_err("the lease is held");
+        is(
+            &why,
+            Held,
+            "another window is sending to work (held at work:2) — Enter retries",
+        );
+        assert_eq!(place.as_deref(), Some("work:2"));
+        // The holder is gone and its record stays: only the admission refuses.
+        drop(lease);
+        let admission = store.console_admission_now().expect("the admission");
+        let (why, place) = send_locks_placed(&console).expect_err("the admission is held");
+        is(
+            &why,
+            Held,
+            "another window is sending to work — Enter retries",
+        );
+        assert_eq!(place, None);
+        drop(admission);
+        let (lease, admission) = send_locks_placed(&console).expect("both are free");
+        drop((lease, admission));
     }
 }
 

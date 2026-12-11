@@ -198,6 +198,12 @@ pub(crate) trait Io: Send + Sync {
     fn kept(&self, _dest: &Dest, _record: &str) -> Option<Vec<u8>> {
         None
     }
+    /// Where the holder of the writer lease sits, `<session>:<window>`, when the
+    /// lease's own refusal of `item`'s last attempt read a record that says;
+    /// never a record read apart from that refusal.
+    fn held_at(&self, _item: &Carrying) -> Option<String> {
+        None
+    }
 }
 
 /// What the queue tells the window that sent a line.
@@ -367,6 +373,9 @@ struct Shared {
     state: Mutex<State>,
     wake: Condvar,
     io: Arc<dyn Io>,
+    /// The carrier saw the queue end and returned.
+    #[cfg(test)]
+    carrier_left: std::sync::atomic::AtomicBool,
 }
 
 impl Shared {
@@ -388,6 +397,30 @@ impl Shared {
 /// The waiting messages of one process.
 pub(crate) struct Queue {
     shared: Arc<Shared>,
+}
+
+/// What a test sees of a queue, and how it ends one.
+#[cfg(test)]
+pub(crate) struct Watch {
+    shared: Arc<Shared>,
+}
+
+#[cfg(test)]
+impl Watch {
+    /// The queue ends as `Drop` begins it, without `Drop`: closing, not closed,
+    /// with no removal to wait for and no deadline running.
+    pub(crate) fn end(&self) {
+        self.shared.lock().closing = true;
+        self.shared.wake.notify_all();
+    }
+
+    /// The carrier thread saw the queue end and returned: it says so itself
+    /// as it leaves.
+    pub(crate) fn carrier_left(&self) -> bool {
+        self.shared
+            .carrier_left
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 impl Drop for Queue {
@@ -413,12 +446,22 @@ impl Drop for Queue {
 }
 
 impl Queue {
+    /// A watch on this queue, before its threads have ended.
+    #[cfg(test)]
+    pub(crate) fn watch(&self) -> Watch {
+        Watch {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+
     /// The queue and its two threads over `io`.
     pub(crate) fn start(io: Arc<dyn Io>) -> Self {
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
             wake: Condvar::new(),
             io,
+            #[cfg(test)]
+            carrier_left: std::sync::atomic::AtomicBool::new(false),
         });
         for (name, run) in [
             ("ae-queue-save", save as fn(&Shared)),
@@ -1119,6 +1162,12 @@ fn carry(shared: &Shared) {
             let mut state = shared.lock();
             loop {
                 if state.closed || state.closing {
+                    #[cfg(test)]
+                    {
+                        shared
+                            .carrier_left
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
                     return;
                 }
                 let now = Instant::now();
@@ -1145,7 +1194,22 @@ fn carry(shared: &Shared) {
         // its record, and the carrier goes on with the next seat.
         let attempt = std::panic::AssertUnwindSafe(|| shared.io.attempt(&item, &mut begin));
         let step = std::panic::catch_unwind(attempt).unwrap_or(Step::Stopped);
-        shared.lock().after(&item, step, Instant::now());
+        // A line that waits for the writer lease names its holder's place.
+        let held = matches!(
+            step,
+            Step::Hold(WaitClass::Held) | Step::Settled(Settled::Rearm(WaitClass::Held))
+        );
+        let place = if held && !item.direct {
+            shared.io.held_at(&item)
+        } else {
+            None
+        };
+        let mut state = shared.lock();
+        state.after(&item, step, Instant::now());
+        if let Some(place) = place {
+            state.model.held_by(&item.record, place);
+        }
+        drop(state);
         shared.wake.notify_all();
     }
 }

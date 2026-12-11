@@ -1020,6 +1020,152 @@ fn p3_a_busy_submit_lease_queues_the_panel_line_until_release() {
     assert!(rig.app.flight.is_none());
 }
 
+/// "A held row names its holder": a lease whose record says where its app sits
+/// shows `queued (0 ahead, waiting: held) · held at <session>:<window>`, the
+/// bare `waiting: held` of the test above being the row when none reads.
+#[test]
+fn p3_a_busy_submit_lease_names_its_recorded_holder_in_the_waiting_row() {
+    let mut rig = Rig::new(Some("api"));
+    rig.open();
+    let (dispatch, received) = mpsc::channel();
+    rig.app.carry = Arc::new(move |ask| {
+        dispatch.send(ask.seat().to_owned()).unwrap();
+        "notice UNCONFIRMED: fixture external delivery sink".to_owned()
+    });
+    let lease = crate::store::open(&rig.root.0.join("sessions").join(ORCH))
+        .console_writer()
+        .unwrap();
+    crate::store::SessionStore::console_writer_note(&lease, b"1 work 2\n").unwrap();
+    rig.key(Key::Enter);
+    rig.text(b"retry me");
+    rig.key(Key::Enter);
+    let _ = rig.app.deliver();
+    let until = Instant::now() + Duration::from_secs(3);
+    let named = |app: &App| {
+        app.rows
+            .iter()
+            .any(|row| row.words == "queued (0 ahead, waiting: held) · held at work:2")
+    };
+    while !named(&rig.app) && Instant::now() < until {
+        let _ = rig.app.land();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        named(&rig.app),
+        "the waiting row names the lease's recorded holder: {:?}",
+        rig.app.rows
+    );
+    assert!(received.try_recv().is_err());
+    drop(lease);
+    assert_eq!(
+        received.recv_timeout(Duration::from_secs(3)).unwrap(),
+        "olead"
+    );
+    let until = Instant::now() + Duration::from_secs(3);
+    while rig.app.flight.is_some() && Instant::now() < until {
+        let _ = rig.app.land();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(rig.app.flight.is_none());
+}
+
+/// Only the writer lease's own refusal names a holder: while the admission
+/// alone is held, the lease is free and its file keeps the record of a holder
+/// that is gone, which the row does not name.
+#[test]
+fn p3_a_busy_admission_alone_names_no_holder_from_a_leftover_lease_record() {
+    let mut rig = Rig::new(Some("api"));
+    rig.open();
+    let (dispatch, received) = mpsc::channel();
+    rig.app.carry = Arc::new(move |ask| {
+        dispatch.send(ask.seat().to_owned()).unwrap();
+        "notice UNCONFIRMED: fixture external delivery sink".to_owned()
+    });
+    let store = crate::store::open(&rig.root.0.join("sessions").join(ORCH));
+    let lease = store.console_writer().unwrap();
+    crate::store::SessionStore::console_writer_note(&lease, b"1 work 2\n").unwrap();
+    drop(lease);
+    let admission = store.console_admission_now().unwrap();
+    rig.key(Key::Enter);
+    rig.text(b"retry me");
+    rig.key(Key::Enter);
+    let _ = rig.app.deliver();
+    let until = Instant::now() + Duration::from_secs(3);
+    let waiting = |app: &App| {
+        app.rows
+            .iter()
+            .any(|row| row.words.starts_with("queued (0 ahead, waiting: held)"))
+    };
+    while !waiting(&rig.app) && Instant::now() < until {
+        let _ = rig.app.land();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let words: Vec<_> = rig.app.rows.iter().map(|row| row.words.as_str()).collect();
+    assert!(
+        words.contains(&"queued (0 ahead, waiting: held)"),
+        "the row waits bare: {words:?}"
+    );
+    assert!(received.try_recv().is_err());
+    drop(admission);
+    assert_eq!(
+        received.recv_timeout(Duration::from_secs(3)).unwrap(),
+        "olead"
+    );
+    let until = Instant::now() + Duration::from_secs(3);
+    while rig.app.flight.is_some() && Instant::now() < until {
+        let _ = rig.app.land();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(rig.app.flight.is_none());
+}
+
+/// Only another holder keeps a line waiting: a writer lease that turns into no
+/// regular file under a waiting line fails it with the reason.
+#[test]
+fn p3_a_waiting_line_fails_when_its_writer_lease_is_no_regular_file() {
+    let mut rig = Rig::new(Some("api"));
+    rig.open();
+    rig.app.carry = Arc::new(|_| "notice UNCONFIRMED: fixture external delivery sink".to_owned());
+    let dir = rig.root.0.join("sessions").join(ORCH);
+    let lease = crate::store::open(&dir).console_writer().unwrap();
+    rig.key(Key::Enter);
+    rig.text(b"retry me");
+    rig.key(Key::Enter);
+    let _ = rig.app.deliver();
+    let until = Instant::now() + Duration::from_secs(3);
+    let waiting = |app: &App| {
+        app.rows
+            .iter()
+            .any(|row| row.words.starts_with("queued (0 ahead, waiting: held)"))
+    };
+    while !waiting(&rig.app) && Instant::now() < until {
+        let _ = rig.app.land();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(waiting(&rig.app), "the line waits: {:?}", rig.app.rows);
+    // The lock node becomes a directory while the line waits for its next try.
+    let node = dir.join(".console-writer.lock");
+    std::fs::rename(&node, dir.join(".console-writer.moved")).unwrap();
+    std::fs::create_dir(&node).unwrap();
+    let said = |app: &App| {
+        app.notices
+            .iter()
+            .any(|(_, item)| item.body.contains("the writer lease is not a regular file"))
+    };
+    let until = Instant::now() + Duration::from_secs(6);
+    while !said(&rig.app) && Instant::now() < until {
+        let _ = rig.app.land();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        said(&rig.app),
+        "the line fails with the lease's reason: {:?}",
+        rig.app.notices
+    );
+    assert!(!waiting(&rig.app), "{:?}", rig.app.rows);
+    drop(lease);
+}
+
 #[test]
 fn p2_the_button_remains_mouse_accessible_with_icons_off() {
     let mut rig = Rig::new(Some("api"));

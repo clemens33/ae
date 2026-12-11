@@ -392,8 +392,11 @@ this app exits. Each window's own kept lines stay private while it lives.
 Keys read before writing starts — the rest of the read that started writing included — are
 dropped, and one `ae` line says `dropped the keys typed before writing
 started`; `Esc` and `^C` are never dropped. A send while another window is
-sending to the same session waits: its row says `queued (0 ahead, waiting: held)`
-and it goes once that window lets go. A `/close` of an open ask then is refused
+sending to the same session waits: its row says `queued (0 ahead, waiting: held)`,
+followed by ` · held at <holder session>:<window>` when the writer lease itself is the
+lock held and its holder left a record that reads (nothing more when it left none,
+or when only the admission is held), and it goes once that window lets go.
+A `/close` of an open ask then is refused
 at once, never waited for: one `ae` line in the lane says `refused: another window is sending to <session>
 (held at <holder session>:<window>) — Enter retries`, `(holder unknown)` in place
 of the place when the holder left no record that reads, or without the place

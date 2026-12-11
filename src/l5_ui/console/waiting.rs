@@ -254,6 +254,9 @@ struct Item {
     bytes: usize,
     attempts: u32,
     wait: Option<WaitClass>,
+    /// Where the holder of the writer lease sits, `<session>:<window>`, when
+    /// the last attempt found the lease held and its record said so.
+    place: Option<String>,
     ready_at: Option<Instant>,
     state: State,
     unsaved: bool,
@@ -297,6 +300,14 @@ impl Lane {
             Some((State::Queued | State::InFlight, Some(class))) => class.word(),
             _ => "ready",
         }
+    }
+
+    /// Where the holder of the lease the lane waits for sits, when its record
+    /// said: the row's second clause. Only a queued head that waits for the
+    /// lease holds one (`Waiting::held_by`), and every later hold, attempt or
+    /// re-arm of the head clears it.
+    fn place(&self) -> Option<&str> {
+        self.items.front()?.place.as_deref()
     }
 }
 
@@ -415,6 +426,7 @@ impl Waiting {
             seq: self.seq,
             attempts: 0,
             wait: None,
+            place: None,
             ready_at: None,
             state: State::Handoff,
             unsaved: false,
@@ -559,6 +571,7 @@ impl Waiting {
             Some(head) if head.state == State::Queued => {
                 head.state = State::InFlight;
                 head.attempts = head.attempts.saturating_add(1);
+                head.place = None;
                 head.confirmed = false;
                 Ok(())
             }
@@ -584,6 +597,7 @@ impl Waiting {
                     let state = match other {
                         Settled::Rearm(class) => {
                             head.wait = Some(class);
+                            head.place = None;
                             head.ready_at = now.checked_add(backoff(head.attempts));
                             State::Queued
                         }
@@ -813,7 +827,24 @@ impl Waiting {
             .find(|head| head.record == record && head.state == State::Queued);
         if let Some(head) = head {
             head.wait = Some(class);
+            head.place = None;
             head.ready_at = now.checked_add(HOLD);
+        }
+    }
+
+    /// The queued head `record` waits for the writer lease, and the lease's
+    /// record says its holder sits at `place`: its rows name the place. Only a
+    /// wait for the lease takes one, and the next attempt's outcome replaces it.
+    pub(crate) fn held_by(&mut self, record: &str, place: String) {
+        let head = self
+            .lanes
+            .iter_mut()
+            .filter_map(|lane| lane.items.front_mut())
+            .find(|head| head.record == record && head.state == State::Queued);
+        if let Some(head) = head
+            && head.wait == Some(WaitClass::Held)
+        {
+            head.place = Some(place);
         }
     }
 
@@ -880,10 +911,14 @@ impl Waiting {
             .iter()
             .flat_map(|lane| {
                 let waiting = lane.waiting();
+                let place = lane.place().map(|place| format!(" · held at {place}"));
                 lane.items.iter().enumerate().map(move |(ahead, item)| {
                     let words = match item.state {
                         State::Handoff => "queuing…".to_owned(),
-                        State::Queued => format!("queued ({ahead} ahead, waiting: {waiting})"),
+                        State::Queued => {
+                            let place = place.as_deref().unwrap_or_default();
+                            format!("queued ({ahead} ahead, waiting: {waiting}){place}")
+                        }
                         State::Kept => "kept for the next start".to_owned(),
                         State::InFlight => "sending…".to_owned(),
                         State::Paused(doubt) => paused(item, doubt),
@@ -1327,6 +1362,74 @@ mod tests {
         assert_eq!(waiting.quit(true, true), Quit::Wait(1));
         assert_eq!(publish(&mut waiting, &behind), Commit::Kept);
         assert_eq!(waiting.quit(false, true), Quit::Exit);
+    }
+
+    /// A wait for the writer lease names where its holder sits once the
+    /// lease's record said, in every row of the lane. Without a place the row
+    /// is the bare `waiting: held`, and any later wait, attempt or other class
+    /// leaves no place behind.
+    #[test]
+    fn a_wait_for_the_lease_names_its_holder_only_while_its_record_said() {
+        let now = Instant::now();
+        let mut waiting = Waiting::new();
+        let first = queue(&mut waiting, send("h1", "lead"), now);
+        queue(&mut waiting, send("h2", "lead"), now);
+        let words = |waiting: &Waiting| -> Vec<String> {
+            waiting.rows().into_iter().map(|row| row.words).collect()
+        };
+        waiting.hold(&first, WaitClass::Held, now);
+        assert_eq!(
+            words(&waiting),
+            [
+                "queued (0 ahead, waiting: held)",
+                "queued (1 ahead, waiting: held)"
+            ],
+        );
+        waiting.held_by(&first, "work:0".into());
+        assert_eq!(
+            words(&waiting),
+            [
+                "queued (0 ahead, waiting: held) · held at work:0",
+                "queued (1 ahead, waiting: held) · held at work:0"
+            ],
+        );
+        // The next hold of the head forgets the place until it is told again.
+        waiting.hold(&first, WaitClass::Held, now);
+        assert_eq!(words(&waiting)[0], "queued (0 ahead, waiting: held)");
+        // Only a wait for the lease takes a place.
+        waiting.hold(&first, WaitClass::Busy, now);
+        waiting.held_by(&first, "work:0".into());
+        assert_eq!(words(&waiting)[0], "queued (0 ahead, waiting: busy)");
+        // An attempt that re-arms the lease wait starts without one.
+        waiting.hold(&first, WaitClass::Held, now);
+        waiting.held_by(&first, "work:0".into());
+        let later = now + Duration::from_secs(2);
+        attempt(&mut waiting, &first, Settled::Rearm(WaitClass::Held), later);
+        assert_eq!(words(&waiting)[0], "queued (0 ahead, waiting: held)");
+    }
+
+    /// The place goes to the head it is told for: the rows of another seat's
+    /// lane keep their own wait.
+    #[test]
+    fn a_place_goes_only_to_the_lane_it_is_told_for() {
+        let now = Instant::now();
+        let mut waiting = Waiting::new();
+        let lead = queue(&mut waiting, send("p1", "lead"), now);
+        let other = queue(&mut waiting, send("p2", "other"), now);
+        waiting.hold(&other, WaitClass::Held, now);
+        waiting.held_by(&other, "work:0".into());
+        let words: Vec<String> = waiting.rows().into_iter().map(|row| row.words).collect();
+        assert_eq!(
+            words,
+            [
+                "queued (0 ahead, waiting: ready)",
+                "queued (0 ahead, waiting: held) · held at work:0"
+            ],
+        );
+        // A head that waits for something else takes no place, whoever is told.
+        waiting.held_by(&lead, "work:0".into());
+        let words: Vec<String> = waiting.rows().into_iter().map(|row| row.words).collect();
+        assert_eq!(words[0], "queued (0 ahead, waiting: ready)");
     }
 
     /// Only a `/retry` that waits for its confirmation takes one, and a

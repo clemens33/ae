@@ -16,7 +16,7 @@ use super::waiting::{Key, RecordProof, Settled};
 use crate::inventory::ServerId;
 use crate::store::Claim;
 use crate::tmux::SessionIdentity;
-use crate::tracked::Bound;
+use crate::tracked::{Bound, WaitClass};
 
 const TIMEOUT: Duration = Duration::from_secs(8);
 const UUID: &str = "ebc4eb6e-098e-409b-bcf4-ef965a58c531";
@@ -608,5 +608,27 @@ fn retry_confirms_the_same_unknown_id_and_refuses_an_uncertain_id() {
             repeated.begin().unwrap();
             repeated.settle(Settled::Sent);
         }
+    }
+}
+
+/// An `Io` that reads no lease record leaves the held row bare: the default
+/// `Io::held_at` names no place.
+#[test]
+fn a_held_line_names_no_place_when_its_io_reads_no_record() {
+    let rig = Rig::new();
+    let (_, write) = rig.handoff("waits");
+    write.saved();
+    let active = rig.attempted("waits");
+    active.begin().unwrap();
+    active.settle(Settled::Rearm(WaitClass::Held));
+    let until = Instant::now() + TIMEOUT;
+    loop {
+        let words: Vec<String> = rig.queue.rows().into_iter().map(|row| row.words).collect();
+        if words != ["sending…"] {
+            assert_eq!(words, ["queued (0 ahead, waiting: held)"]);
+            break;
+        }
+        assert!(Instant::now() < until, "the re-arm was never applied");
+        thread::yield_now();
     }
 }
