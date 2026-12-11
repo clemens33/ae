@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.51] - 2026-12-11
+Release proof: hp whole receipt of 71cdfa8d7841e8657755dd0684aab2afb9d42c19
+- Model the chat's waiting queue and the queued ask, still inert
+
 ## [v2026.12.50] - 2026-12-10
-Release proof: hp whole receipt of 0a6dccfebd105a7414c3877d3968fd7bb4f0eb02
 - Deliver to the codex composer while animated Voice is on
 
 ## [v2026.12.49] - 2026-12-10
