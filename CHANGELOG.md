@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.54] - 2026-12-11
+Release proof: hp merge gate on base 28d967d72b24e45fe5921017501dd827c092bf2f, whole receipt age 7032s, not selected: 5049 of 5741
+- Describe the owner-ask queue as the code runs it: writers, waits, pauses, quit and stored text
+
 ## [v2026.12.53] - 2026-12-11
-Release proof: hp whole receipt of 7754d1d6b1c49e31c99b05afa7c6e659870b60fc
 - Queue the web page's sends per seat, with withdraw and retry
 
 ## [v2026.12.52] - 2026-12-11
