@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.52] - 2026-12-11
+Release proof: hp whole receipt of 3f386d8f0439353d2d495bc896df105808e1781b
+- Deliver the chat's and the app's waiting lines through a per-process queue
+
 ## [v2026.12.51] - 2026-12-11
-Release proof: hp whole receipt of 71cdfa8d7841e8657755dd0684aab2afb9d42c19
 - Model the chat's waiting queue and the queued ask, still inert
 
 ## [v2026.12.50] - 2026-12-10
