@@ -369,12 +369,14 @@ speaker, `@<seat> text` either lead-pair seat, `/close` withdraws your newest op
 prints `closed <id>: <the ask's first words>`, `!<command>` runs that line as your
 own command ([Run a command](#run-a-command)), other `/word`s are refused (the
 refusal names `@<seat> /word`, which sends one, and a `!` line the same way), ten asks
-open at most. A refused line (a cap, a refused command, a read-only chat) stays in the
+open at most (an eleventh waits, `waiting: cap-full`). A refused line (a refused command, a read-only chat) stays in the
 composer, ahead of anything typed since. A lead pair changed since
 opening is refused: `C-c`, then `prefix h`, restarts it. No terminal: `input off`.
-While an [`ae app`](app.md#ownership) is sending to the session (or an older
-core's app writes to it), a send or `/close`
-is refused at once with `an ae app is writing to <session> (held at <session>:<window>)`, or `(holder unknown)` when the app left no record that reads, nothing kept or sent:
+A line never waits in the composer for its seat: Enter hands it to this chat's
+[waiting lines](#waiting-lines), also while an [`ae app`](app.md#ownership) is
+sending to the session. A `/close` of an open ask while an app is sending (or an
+older core's app writes to it)
+is refused at once with `an ae app is writing to <session> (held at <session>:<window>)`, or `(holder unknown)` when the app left no record that reads:
 the owner chat tries the app's writer lease inside its admission and drops it.
 `/open <seat>` selects any roster seat's pane, see [Open](#open).
 Recorded asks show their header (`· sent` once it went through) and body before
@@ -487,6 +489,70 @@ Residual: the draft keeps only the bytes you typed, not who they were for, so a
 restored line without an `@<seat>` prefix goes to the speaker at that Enter — the
 main seat after a restart — even if it was first asked of the other seat; the
 banner names every lead-pair seat for that reason.
+
+## Waiting lines
+
+The owner chat and an `ae app` keep each line you send until its seat takes
+it. Enter binds the line to the seat the address names now (server, tmux
+session, pane, slot, name and launch) and empties the composer. The window's
+queue saves the line in a record of its own, `@<seat> <text>`, in the session's
+directory, and then delivers it through the helpers' tracked path off the
+window's own thread. Lines to one seat go one at a time, in Send order. A line
+goes to the seat its Send bound or to none: a seat that was replaced, retired
+or relaunched before the paste gets nothing, and the line comes back. A change
+after the paste and before Enter presses no Enter: the outcome is unknown and
+the lines to that seat pause (`paused: … (unknown)`).
+
+Each waiting line shows one row, `@<seat>: <state>`. Only a paused row names
+the line's id, because only a paused line needs one:
+
+- `queuing…`: its record is being saved.
+- `queued (<n> ahead, waiting: <why>)`: it waits. `<why>` is the first thing
+  that holds it, for example `held` (another window holds the writer lease or
+  the admission), `cap-full` (ten asks are open), `busy`, `draft`, `prompt` or
+  `not-running`. Nothing is typed while it waits.
+- `sending…`: its attempt runs.
+- `paused: the message before may have landed (uncertain|unknown) — check <seat>; /close <id> or /retry <id>`:
+  an earlier line's outcome is not proven, so the lines behind it wait for you.
+- `kept for the next start`: a quit stopped it.
+
+A line that cannot be delivered comes back into the composer, ahead of anything
+typed since, with one `<seat>: <why>` line. When a direct line (below) is
+refused and its delivery recorded the refusal, the red `not delivered` stands
+under that ask in the lane instead. A line sent with `Alt+o` names the
+orchestrator in its outcome, `<orchestrator> · <outcome>`, or, when it is
+refused on its way, `refused: orchestrator target <orchestrator> · <why>`.
+Lines that come back together are one restore, in Send order, with one blank
+line between them. Its record stays until your next Send replaces it: cleared
+from the composer, the line comes back at the next empty entry with the
+kept-line warning, ahead of any orphan offer.
+
+- `/close <id>` withdraws a waiting line (ids are not drawn outside a paused row;
+  a script may still name one): its record goes and the row says
+  `withdrawn`. A bare `/close` withdraws the paused line first, else the newest
+  waiting line, else your newest open ask. While a line is being delivered and
+  none waits, a bare `/close` refuses: `the ask to <seat> is still being
+  delivered; /close waits for it`.
+- `/retry <id>` resumes a paused line whose outcome is unknown. It asks first:
+  `/retry may paste a second copy if the first landed — Enter confirms, Esc keeps it paused`.
+  An uncertain line has an ask row already, so it is refused: `an ask row for <id> exists; if it did not arrive, send it again as a new message`.
+- `/quit` (the chat; the app quits with `^C` over an empty composer). The first
+  quit stops every new line and waits up to 30 seconds for the lines being saved
+  or sent: `quitting: waiting for <n> messages`. A second quit leaves:
+  `<n> waiting messages not sent; kept for the next start`, with `; <r> may already have been sent`
+  when an attempt was running, and the chat closes its window. A line whose
+  record is not saved yet holds the quit (`not quitting: <n> sent lines are not saved yet; quit again to exit once they are saved`).
+  After the deadline a second quit keeps one such line as the composer's own
+  draft, but only while the composer is empty and carries no recovered line;
+  otherwise it stays: `not quitting: <n> lines cannot be saved: <why>`.
+
+A record that cannot be saved says `the message could not be saved: <why>` once
+and is written again after 1, 2, 4, 8 and then every 16 seconds while the
+window stays open. A seat with no modelled input box (Gemini, Antigravity, Grok,
+OpenCode, unknown tools) gets a direct line: one attended attempt under the same
+binding, never a wait. A direct line is refused while earlier lines to that seat
+wait: `not sent: earlier messages to <seat> wait; /close them first`. The next
+start offers the records of a window that is gone as kept lines, oldest first.
 
 ## Open
 

@@ -572,7 +572,7 @@ fn the_external_tool_fixtures_receive_console_marked_tracked_asks() {
 }
 
 #[test]
-fn an_eleventh_open_request_refuses_and_names_all_ten_without_appending() {
+fn an_eleventh_request_waits_for_capacity_without_appending() {
     let rig = ConsoleRig::new("speccap");
     rig.seed_ten();
     let before = rig.tool.events();
@@ -581,12 +581,11 @@ fn an_eleventh_open_request_refuses_and_names_all_ten_without_appending() {
     rig.ready(&pane, &mut output);
     output.clear();
     rig.type_line(&pane, "eleventh independent request");
-    output.wait("cap refusal names all open asks", |text| {
-        text.contains("cap-full: 10/10") && OPEN_IDS.iter().all(|id| text.contains(id))
+    output.wait("the eleventh Send waits on all ten open asks", |text| {
+        text.contains("queued (0 ahead, waiting: cap-full)")
     });
     assert_eq!(rig.tool.events(), before);
-    // S1 migration: the cap refusal retains the chat's OWN record (inv. 1, 6).
-    assert_kept_drafts(&rig.tool.dir, &[b"eleventh independent request"]);
+    assert_kept_drafts(&rig.tool.dir, &[b"@lead eleventh independent request"]);
 }
 
 #[test]

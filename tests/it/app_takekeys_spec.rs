@@ -102,6 +102,7 @@ fn queued() -> Queued {
         key: ("api".to_owned(), "id".to_owned()),
         entry: 0,
         raw: Vec::new(),
+        provenance: crate::console::queue::Provenance::default(),
         seat: "lead".to_owned(),
         body: "x".to_owned(),
         about: String::new(),

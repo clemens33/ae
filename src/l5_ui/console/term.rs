@@ -12,8 +12,10 @@ use super::input::{self, Effect, Input, Reading, Screen, Seen, Size};
 use super::lane::Seat;
 use super::needs::SeatRef;
 use super::open::{self, Refusal};
+use super::queue::{Answer, Dest, Leave, Line, Owner};
 use super::shell::{Place, ShellArgv, popup_args, popup_client, refused, said};
 use super::target::{self, RoleRoute, Target};
+use super::waiting::Close;
 use super::{Console, holder, submit};
 use crate::inventory::ServerId;
 use crate::relay::Reason;
@@ -291,6 +293,16 @@ pub(crate) fn lease(console: &Console) -> Result<std::fs::File, String> {
     })
 }
 
+/// Whether `console`'s writer lease can be taken at all: another holder only
+/// makes a waiting line wait, any other fault refuses its Send.
+pub(crate) fn lease_usable(console: &Console) -> Result<(), String> {
+    match crate::store::open(&console.dir).console_writer() {
+        Ok(_) => Ok(()),
+        Err(why) if why.kind() == std::io::ErrorKind::WouldBlock => Ok(()),
+        Err(why) => Err(lease_unusable(why.kind())),
+    }
+}
+
 /// Where `console`'s writer lease record says its holder is: `held at
 /// <session>:<window>`, or `holder unknown` for a record that does not parse.
 fn holder_place(console: &Console) -> String {
@@ -325,7 +337,9 @@ pub(crate) fn send_locks(console: &Console) -> Result<(std::fs::File, std::fs::F
 
 /// [`send_locks`], its refusal classed by the arm that failed: another holder
 /// of either lock is `held`, a lock ae cannot take for another cause `other`.
-fn send_locks_classed(console: &Console) -> Result<(std::fs::File, std::fs::File), Reason> {
+pub(crate) fn send_locks_classed(
+    console: &Console,
+) -> Result<(std::fs::File, std::fs::File), Reason> {
     let store = crate::store::open(&console.dir);
     let busy = |at: String| {
         Reason::new(
@@ -424,73 +438,6 @@ pub(crate) fn prove_open(
         panes: panes.as_deref(),
         members: members.as_deref(),
     })
-}
-
-/// Carry one ask of `seat` through the helpers' own tracked path, as the
-/// console, under the admission `owns` re-proves: the request id and what
-/// became of it, or why it was refused before anything was sent.
-pub(crate) fn submit_ask(
-    console: &Console,
-    record: Arc<crate::store::DraftRecord>,
-    owns: impl FnOnce() -> Result<(), String>,
-    raw: &[u8],
-    seat: &str,
-    body: String,
-) -> Result<(String, submit::Outcome), String> {
-    let (ask, admitted) = admit_ask(console, record, owns, raw, seat, body)?;
-    let id = ask.id().to_owned();
-    let outcome = admitted.finish(&mut console.held.borrow_mut(), &id, || ask.run());
-    Ok((id, outcome))
-}
-
-/// The admission of one ask of `seat`: the console admission lock, `owns`,
-/// the kept draft and the open-ask cap, all proven now, and the ask ready to
-/// carry. The lock is held for as long as the [`submit::Admitted`] lives.
-///
-/// # Errors
-///
-/// Why nothing may be delivered.
-pub(crate) fn admit_ask(
-    console: &Console,
-    record: Arc<crate::store::DraftRecord>,
-    owns: impl FnOnce() -> Result<(), String>,
-    raw: &[u8],
-    seat: &str,
-    body: String,
-) -> Result<(Carry, submit::Admitted), String> {
-    let admitted = submit::admit_record(
-        &mut console.held.borrow_mut(),
-        &console.dir,
-        &console.name,
-        raw,
-        owns,
-        record,
-    )?;
-    Ok((Carry::of(console, seat, body), admitted))
-}
-
-/// [`admit_ask`] under the admission lock `lock` the caller already holds.
-///
-/// # Errors
-///
-/// Why nothing may be delivered.
-pub(crate) fn admit_ask_locked(
-    console: &Console,
-    record: Arc<crate::store::DraftRecord>,
-    lock: std::fs::File,
-    owns: impl FnOnce() -> Result<(), String>,
-    raw: &[u8],
-    ask: &Carry,
-) -> Result<submit::Admitted, String> {
-    submit::admit_record_locked(
-        &mut console.held.borrow_mut(),
-        &console.dir,
-        &console.name,
-        raw,
-        owns,
-        (record, ask.redirect.is_some()),
-        lock,
-    )
 }
 
 /// One ask a writer with no composer of its own carries into the shared chat
@@ -685,6 +632,7 @@ pub(crate) struct Carry {
 
 impl Carry {
     /// The ask of `seat` from `console`, under a request id minted now.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the relay tests carry one ask"))]
     pub(crate) fn of(console: &Console, seat: &str, body: String) -> Self {
         Self::minted(
             console,
@@ -730,6 +678,101 @@ impl Carry {
         }
     }
 
+    /// A waiting line's ask of `seat` from `console`, under the request id
+    /// its Send minted from `minted`, so every attempt carries the same id.
+    pub(crate) fn waiting(
+        console: &Console,
+        seat: &str,
+        body: String,
+        minted: (time::Timestamp, u64),
+    ) -> Self {
+        Self::minted(console, seat, body, minted)
+    }
+
+    /// Carry a waiting line's ask to the seat `bound` names, as its Send
+    /// bound it: unattended under [`crate::deliver::Policy::QUEUED`], or,
+    /// `attended`, a direct line's one carry. Also what the carry said when it
+    /// returned before any delivery began.
+    pub(crate) fn run_waiting(
+        self,
+        bound: &tracked::Bound,
+        attended: bool,
+    ) -> (
+        String,
+        Option<tracked::Receipt>,
+        Option<tracked::Failed>,
+        Option<String>,
+    ) {
+        let sender = tracked::Sender {
+            display: tracked::CONSOLE_SINK.to_owned(),
+            slot: String::new(),
+            session: self.session,
+        };
+        let (tail, mut said) = ([self.seat, self.body], Vec::new());
+        let mut receipt = self
+            .redirect
+            .as_ref()
+            .map(|_| tracked::Receipt::NotDelivered);
+        let (mut failed, mut before) = (None, None);
+        let extra = tracked::Extra {
+            relay: None,
+            receipt: Some(&mut receipt),
+            failed: Some(&mut failed),
+            seat: None,
+            role: self.redirect.as_ref().map(RoleRoute::pin),
+            origin: None,
+            before: Some(&mut before),
+        };
+        let carried = tracked::Carried {
+            queued: Some(bound),
+            ..tracked::Carried::default()
+        };
+        let (kind, own) = (tracked::Kind::Ask, own_session(&self.dir));
+        let (dir, sink) = (&self.dir, &mut std::io::sink());
+        let run = if attended {
+            let defer = send_defer();
+            tracked::run_attended(
+                kind,
+                dir,
+                &tail,
+                Some(&sender),
+                &own,
+                self.now,
+                self.entropy,
+                defer,
+                extra,
+                carried,
+                sink,
+                &mut said,
+            )
+        } else {
+            let defer = crate::deliver::QUEUED_DEFER;
+            tracked::run_carried(
+                kind,
+                dir,
+                &tail,
+                Some(&sender),
+                &own,
+                self.now,
+                self.entropy,
+                defer,
+                extra,
+                carried,
+                sink,
+                &mut said,
+            )
+        };
+        if let Err(why) = run {
+            said.extend(why.to_string().bytes());
+        }
+        (
+            String::from_utf8_lossy(&said).into_owned(),
+            receipt,
+            failed,
+            before,
+        )
+    }
+
     pub(crate) fn bind_role(mut self, route: Option<RoleRoute>) -> Self {
         self.redirect = route;
         self
@@ -754,12 +797,17 @@ impl Carry {
 
     /// Carry the ask through the helpers' own tracked path, as the console,
     /// and say what the path wrote to its error stream.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the app tests' stock carry"))]
     pub(crate) fn run(self) -> String {
         self.run_typed().0
     }
 
     /// [`Carry::run`], and what the delivery did to the seat's input: `None`
     /// when it never began.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the ingress tests read its receipt")
+    )]
     pub(crate) fn run_typed(self) -> (String, Option<tracked::Receipt>) {
         let (said, receipt, _) = self.run_relayed();
         (said, receipt)
@@ -793,10 +841,10 @@ impl Carry {
             &self.dir,
             &tail,
             Some(&sender),
-            &crate::own_session(&self.dir),
+            &own_session(&self.dir),
             self.now,
             self.entropy,
-            crate::send_defer(),
+            send_defer(),
             extra,
             &mut std::io::sink(),
             &mut said,
@@ -1029,14 +1077,20 @@ impl Term {
             if self.input.offering() {
                 effects.extend(self.input.reoffer());
             } else if self.input.draft().is_empty() {
-                let draft = self
-                    .recovery
-                    .record(&console.dir)
-                    .map_or_else(submit::Draft::Refused, |record| submit::recover(&record));
-                effects.extend(self.input.restore(draft));
+                effects.extend(self.recover(console));
             }
         }
         effects
+    }
+
+    /// This process's own kept line, else the oldest orphan's claim offered.
+    fn recover(&mut self, console: &Console) -> Vec<Effect> {
+        let record = match self.recovery.record(&console.dir) {
+            Ok(record) => record,
+            Err(why) => return self.input.restore(submit::Draft::Refused(why)),
+        };
+        let found = self.recovery.find(&record);
+        self.input.restore_found(found, "(prefix H)")
     }
 
     /// Wait for the terminal until `deadline`; what its input did, every ask
@@ -1065,16 +1119,15 @@ impl Term {
         } else {
             deadline
         };
+        let deadline = if self.queue_busy() {
+            deadline.min(Instant::now() + QUEUE_TICK)
+        } else {
+            deadline
+        };
         let effects = match self.reads.wait(deadline) {
             Got::Read(stamp, bytes) => self.input.chunk(&bytes, stamp),
             Got::Ended => self.input.closed(),
-            Got::Due => {
-                let effects = self.input.idle(Instant::now());
-                if effects.is_empty() {
-                    return None;
-                }
-                effects
-            }
+            Got::Due => self.input.idle(Instant::now()),
         };
         crate::clipboard::sweep(&mut self.input);
         let act = |effect| match effect {
@@ -1103,24 +1156,10 @@ impl Term {
             }
             Effect::Ask { raw, seat, body } => self.ask(console, &raw, &seat, body),
             Effect::Redirect { raw, body } => self.redirect(console, &raw, body),
-            Effect::Close(id) => {
-                // An app sending holds the admission through its delivery:
-                // its lease refuses at once rather than after that wait.
-                let owns = || self.owned(console);
-                let closed = self.owned(console).and_then(|()| {
-                    submit::close_owned_held(
-                        &mut console.held.borrow_mut(),
-                        &console.dir,
-                        &console.name,
-                        id.as_deref(),
-                        owns,
-                    )
-                });
-                Effect::Print(match closed {
-                    Ok(closed) => closed.line(),
-                    Err(why) => format!("refused: {why}"),
-                })
-            }
+            effect @ (Effect::Quit
+            | Effect::Retry(_)
+            | Effect::Confirm { .. }
+            | Effect::Close(_)) => self.waiting_effect(console, effect),
             Effect::Copy(text) => {
                 Effect::Print(self.copy_draft(&text, super::stdout_is_terminal()))
             }
@@ -1140,7 +1179,9 @@ impl Term {
             }
             effect => effect,
         };
-        Some(effects.into_iter().map(act).collect())
+        let mut effects: Vec<Effect> = effects.into_iter().map(act).collect();
+        effects.extend(self.waiting(console));
+        (!effects.is_empty()).then_some(effects)
     }
 
     /// Copy the local draft to the buffer of this tmux server, or to the
@@ -1270,97 +1311,284 @@ impl Term {
         lease(console).map(drop)
     }
 
-    /// Carry one ask through the helpers' own tracked path, as the console.
-    fn ask(&mut self, console: &mut Console, raw: &[u8], seat: &str, body: String) -> Effect {
-        // Refuse ownership before opening even this process's lifetime record.
-        let record = still(&self.pair, console.seats())
-            .and_then(|()| self.owned(console))
-            .and_then(|()| self.recovery.record(&console.dir));
-        let record = match record {
-            Ok(record) => record,
-            Err(why) => {
-                self.input.put_back(raw);
-                return Effect::Print(format!("refused: {why}"));
-            }
-        };
-        let owns = || still(&self.pair, console.seats()).and_then(|()| self.owned(console));
-        let (id, outcome) = match submit_ask(console, record, owns, raw, seat, body) {
-            Ok(submitted) => submitted,
-            Err(why) => {
-                self.input.put_back(raw);
-                return Effect::Print(format!("refused: {why}"));
-            }
-        };
-        let line = input::outcome_line(&outcome, seat);
-        if matches!(outcome, submit::Outcome::Unknown(..)) {
-            return Effect::Print(line);
-        }
-        if matches!(outcome, submit::Outcome::NotDelivered(_)) {
-            // Nothing reached the seat: the line goes back to the prompt for a
-            // resend, as the app's does, with the reason already in the lane.
-            self.input.put_back(raw);
-        }
-        match outcome {
-            submit::Outcome::Sent(_, kept) => console.printed.sent(&id, kept),
-            _ => console.printed.outcome(&id, line),
-        }
-        match console.pass() {
-            Ok(text) => console.printed.lane(text),
-            Err(why) => {
-                let gap = console
-                    .printed
-                    .style()
-                    .dim(&format!("coverage incomplete: {why}\n"));
-                let held = console.printed.flush_outcomes();
-                console.printed.lane(format!("{gap}{held}"))
-            }
+    /// What a waiting line re-proves about this chat at every attempt.
+    fn owner(&self, console: &Console) -> Owner {
+        Owner::Chat {
+            pair: self.pair.clone(),
+            source: Self::dest(console, None),
+            server: self.server.clone(),
+            me: self.me.clone(),
         }
     }
 
+    /// `console`'s session as a line's destination.
+    fn dest(console: &Console, redirect: Option<RoleRoute>) -> Dest {
+        Dest {
+            dir: console.dir().to_path_buf(),
+            session: console.name().to_owned(),
+            uuid: console.uuid().to_owned(),
+            redirect,
+        }
+    }
+
+    /// `/quit`, `/retry`, its confirmation and `/close`: the waiting queue's
+    /// first, then, for a close the queue does not hold, the open asks'.
+    fn waiting_effect(&mut self, console: &mut Console, effect: Effect) -> Effect {
+        match effect {
+            Effect::Quit => {
+                self.recovery.queue().quit_pressed(Instant::now());
+                Effect::Lane(String::new())
+            }
+            Effect::Retry(id) => match self.recovery.queue().retry(&id) {
+                Ok(words) => {
+                    self.input.arm_retry(id);
+                    Effect::Print(words)
+                }
+                Err(why) => Effect::Print(format!("refused: {why}")),
+            },
+            Effect::Confirm { id, yes } => match self.recovery.queue().confirm(&id, yes) {
+                Ok(()) if yes => Effect::Print(format!("retrying {id}")),
+                Ok(()) => Effect::Print(format!("{id} stays paused")),
+                Err(why) => Effect::Print(format!("refused: {why}")),
+            },
+            Effect::Close(id) => {
+                match self
+                    .recovery
+                    .queued()
+                    .map(|queue| queue.close(id.as_deref()))
+                {
+                    Some(Close::Withdrawn(_)) => return Effect::Lane(String::new()),
+                    Some(Close::Refused(why)) => return Effect::Print(format!("refused: {why}")),
+                    Some(Close::NotMine) | None => {}
+                }
+                let waits = id.is_none().then(|| self.recovery.queued()?.close_waits());
+                if let Some(refused) = waits.flatten() {
+                    return Effect::Print(refused);
+                }
+                // An app sending holds the admission through its delivery:
+                // its lease refuses at once rather than after that wait.
+                let owns = || self.owned(console);
+                let closed = self.owned(console).and_then(|()| {
+                    submit::close_owned_held(
+                        &mut console.held.borrow_mut(),
+                        &console.dir,
+                        &console.name,
+                        id.as_deref(),
+                        owns,
+                    )
+                });
+                Effect::Print(match closed {
+                    Ok(closed) => closed.line(),
+                    Err(why) => format!("refused: {why}"),
+                })
+            }
+            effect => effect,
+        }
+    }
+
+    /// Hand one line to this process's queue: its seat is bound now, and what
+    /// becomes of it is printed as its row changes.
+    fn queue(
+        &mut self,
+        source: &Console,
+        raw: &[u8],
+        (seat, body): (&str, String),
+        dest: Dest,
+    ) -> Result<(), String> {
+        let carried = self.input.take_entered();
+        // Another window holding the lease only makes the line wait.
+        let unread = || Err("tmux did not answer who owns the input".to_owned());
+        let ready = still(&self.pair, source.seats())
+            .and_then(|()| self.owns(source).unwrap_or_else(unread))
+            .and_then(|()| lease_usable(source))
+            .and_then(|()| self.recovery.record(source.dir()).map(drop));
+        if let Err(why) = ready {
+            self.input.give_back(raw, carried);
+            return Err(format!("refused: {why}"));
+        }
+        let line = Line {
+            raw: raw.to_vec(),
+            seat: seat.to_owned(),
+            body,
+            dest,
+            owner: self.owner(source),
+            provenance: carried.clone(),
+        };
+        let handed = self.recovery.queue().send(line, Instant::now());
+        handed
+            .map(drop)
+            .inspect_err(|_| self.input.give_back(raw, carried))
+    }
+
+    /// Send one ask to a seat of this chat's own pair.
+    fn ask(&mut self, console: &mut Console, raw: &[u8], seat: &str, body: String) -> Effect {
+        let dest = Self::dest(console, None);
+        match self.queue(console, raw, (seat, body), dest) {
+            Ok(()) => Effect::Lane(String::new()),
+            Err(why) => Effect::Print(why),
+        }
+    }
+
+    /// Send a draft to the orchestrator its confirmation proved.
     fn redirect(&mut self, source: &Console, raw: &[u8], body: String) -> Effect {
         let route = self.input.take_redirect();
         let name = route
             .as_ref()
-            .map_or("orchestrator", |route| route.name.as_str());
-        let sent = route
-            .as_ref()
-            .ok_or_else(|| "the orchestrator target is unproven".to_owned())
-            .and_then(|route| {
-                still(&self.pair, source.seats())?;
-                self.owned(source)?;
-                let console = route.console();
-                let (_lease, lock) = send_locks(&console)?;
-                let record = self.recovery.record(console.dir())?;
-                let seat = route.seat();
-                let kept = format!("@{seat} {body}");
-                let owns = || {
-                    still(&self.pair, source.seats())?;
-                    self.owned(source)?;
-                    route.verify(&console)
-                };
-                let ask = Carry::of(&console, seat, body).bind_role(Some(route.clone()));
-                let admitted =
-                    admit_ask_locked(&console, record, lock, owns, kept.as_bytes(), &ask)?;
-                let id = ask.id().to_owned();
-                let finished =
-                    admitted.finish_with_receipt(&mut console.held.borrow_mut(), &id, || {
-                        ask.run_typed()
-                    });
-                if let Some(why) = finished.refusal {
-                    return Err(why);
-                }
-                Ok(input::outcome_line(&finished.outcome, seat))
-            });
-        let line = match sent {
-            Ok(outcome) => format!("{name} · {outcome}"),
-            Err(why) => {
-                self.input.put_back(raw);
-                format!("refused: orchestrator target {name} · {why}")
-            }
+            .map_or("orchestrator", |route| route.name.as_str())
+            .to_owned();
+        let Some(route) = route else {
+            let carried = self.input.take_entered();
+            self.input.give_back(raw, carried);
+            return Effect::Print(format!(
+                "refused: orchestrator target {name} · the orchestrator target is unproven"
+            ));
         };
-        Effect::Print(line)
+        let console = route.console();
+        let seat = route.seat().to_owned();
+        let dest = Self::dest(&console, Some(route));
+        match self.queue(source, raw, (&seat, body), dest) {
+            // The row says `queued` once the record is committed.
+            Ok(()) => Effect::Print(format!("{name} · queuing…")),
+            Err(why) => Effect::Print(format!("refused: orchestrator target {name} · {why}")),
+        }
+    }
+
+    /// What this process's queue says now: each answer, each changed row, the
+    /// quit, and the next recovered draft after a verified Send.
+    fn waiting(&mut self, console: &mut Console) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        let Some(queue) = self.recovery.queued() else {
+            return effects;
+        };
+        let now = Instant::now();
+        let answers = queue.answers();
+        let rows = queue.rows();
+        for answer in answers {
+            match answer {
+                Answer::Queued { .. } | Answer::Kept { .. } => {}
+                Answer::Unsaved { why, .. } => effects.push(Effect::Print(why)),
+                Answer::Paused { seat, why, .. } => {
+                    let check = format!("check {seat} pane (prefix H)");
+                    let line = super::input::unrecorded_line(&why, &check);
+                    effects.push(Effect::Print(format!("{seat}: {line}")));
+                }
+                Answer::Consumed { dir } => {
+                    if dir == console.dir() {
+                        self.input.look_for_offer(now + REOFFER);
+                    }
+                }
+                Answer::Settled(mut done) => {
+                    // A line that came back with its record kept was refused on its
+                    // way; a withdrawn one keeps no record.
+                    let refused: Vec<bool> = done
+                        .iter()
+                        .map(|done| done.back.as_ref().is_some_and(|back| back.keep.is_some()))
+                        .collect();
+                    // Every line that came back, as one restore in Send order.
+                    let backs = done.iter_mut().filter_map(|done| done.back.take());
+                    if let Some((raw, carried)) = super::queue::gathered(backs) {
+                        self.input.give_back(&raw, carried);
+                    }
+                    for (done, refused) in done.into_iter().zip(refused) {
+                        if done.sent {
+                            self.input.look_for_offer(now + REOFFER);
+                        }
+                        match (&done.via, done.sent, done.abandoned) {
+                            // Its row is in the orchestrator's session, not this lane.
+                            (Some(via), ..) if refused => effects.push(Effect::Print(format!(
+                                "refused: orchestrator target {via} · {}",
+                                done.words
+                            ))),
+                            (Some(via), ..) => {
+                                effects.push(Effect::Print(format!("{via} · {}", done.words)));
+                            }
+                            (None, true, _) => console.printed.sent(&done.id, None),
+                            // Its own abandonment row prints; the outcome stands beside it.
+                            (None, false, true) => {
+                                console
+                                    .printed
+                                    .outcome(&done.id, "not delivered".to_owned());
+                            }
+                            (None, false, false) => {
+                                effects
+                                    .push(Effect::Print(format!("{}: {}", done.seat, done.words)));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for row in self.input.rows_changed(rows) {
+            effects.push(Effect::Print(format!("@{}: {}", row.seat, row.words)));
+        }
+        let leaving = queue.leaving(now, self.input.composer_free());
+        match leaving {
+            Some(Leave::Stay(words)) => effects.extend(self.input.stay(words).map(Effect::Print)),
+            Some(Leave::Exit(words)) => {
+                if !words.is_empty() {
+                    effects.push(Effect::Print(words));
+                }
+                self.input.leave();
+            }
+            None => {}
+        }
+        if self.input.offer_due(now) {
+            let claimed = self
+                .recovery
+                .record(console.dir())
+                .and_then(|record| record.claim_next().map_err(|why| why.to_string()));
+            if let Ok(Some(claim)) = claimed {
+                self.input.offer_found();
+                effects.extend(self.input.offer_claim(claim, "(prefix H)"));
+            }
+        }
+        effects
+    }
+
+    /// Whether a quit lets this chat leave.
+    pub(super) fn leaving(&self) -> bool {
+        self.input.leaving()
+    }
+
+    /// A quit that leaves takes the chat's window with it: the window's
+    /// `remain-on-exit` would otherwise keep the ended chat on screen.
+    pub(super) fn close_window(&self) {
+        if let (Some(server), Some(pane)) = (&self.server, &self.me) {
+            let op = crate::session_tmux::Op::SetWindowOption {
+                target: pane,
+                name: "remain-on-exit",
+                value: "off",
+            };
+            let _ = transport::run_tmux_op(&crate::session_tmux::argv(server, &op));
+        }
+    }
+
+    /// Whether this chat waits for its queue, so its input wait stays short.
+    fn queue_busy(&self) -> bool {
+        self.recovery
+            .queued()
+            .is_some_and(super::queue::Queue::busy)
+            || self.input.looking_for_offer()
     }
 }
+
+/// The session the helpers of the console in `dir` serve: the console's one
+/// reading of it, for every carry.
+pub(crate) fn own_session(dir: &std::path::Path) -> String {
+    crate::own_session(dir)
+}
+
+/// How long an attended carry waits for a busy seat: the console's one
+/// reading of the send helpers' defer.
+fn send_defer() -> Duration {
+    crate::send_defer()
+}
+
+/// How long a verified Send looks for the next recovered draft to offer.
+const REOFFER: Duration = Duration::from_secs(5);
+
+/// How long the input wait lasts while the queue has news to show.
+const QUEUE_TICK: Duration = Duration::from_millis(100);
 
 /// The A rows of the relay's reason cases that [`admit_relay`] owns, and H1:
 /// each runs the admission whole on a target whose state reaches the arm, and

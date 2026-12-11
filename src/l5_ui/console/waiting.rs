@@ -2,13 +2,6 @@
 //! Send order, their budget, the one decision an attempt's evidence settles
 //! on, and the quit rules. It reads no clock and does no I/O; the caller
 //! passes the time and carries out every [`Effect`].
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the inert model: the console wires it in the next slice"
-    )
-)]
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -30,6 +23,17 @@ pub(crate) const MAX_ATTEMPTS: u32 = 20;
 pub(crate) const BACKOFF_FIRST: Duration = Duration::from_secs(2);
 /// The longest wait between two attempts.
 pub(crate) const BACKOFF_CAP: Duration = Duration::from_secs(8);
+/// The wait after a head found its seat not ready before its attempt began.
+pub(crate) const HOLD: Duration = Duration::from_secs(1);
+
+/// A queued head as its attempt carries it.
+#[derive(Debug, Clone)]
+pub(crate) struct Head {
+    pub(crate) id: String,
+    pub(crate) seat: String,
+    pub(crate) text: String,
+    pub(crate) bound: Bound,
+}
 
 /// One seat's queue: the session it belongs to, its slot and its agent name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -283,11 +287,16 @@ impl Lane {
 }
 
 /// A message whose words went back to the human before its record was saved:
-/// it counts until the save answers, and its record is never attempted.
+/// it counts until the save succeeds or the quit fallback keeps its line, and
+/// its record is never attempted.
 #[derive(Debug)]
 struct Pending {
     record: String,
     bytes: usize,
+    /// The record's line, for the quit fallback.
+    line: String,
+    /// Its save failed: only the fallback can keep it now.
+    unsaved: bool,
 }
 
 /// The waiting messages of one console.
@@ -303,6 +312,13 @@ pub(crate) struct Waiting {
 }
 
 impl Waiting {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the model's tests build one; the queue starts from Default"
+        )
+    )]
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -435,14 +451,21 @@ impl Waiting {
                 item.unsaved = true;
                 Commit::Unsaved(format!("the message could not be saved: {why}"))
             }
-            (None, published) => {
+            (None, Ok(())) => {
                 // A record whose words were already given back is kept,
                 // never acked and never attempted.
                 self.pending.retain(|pending| pending.record != record);
-                match published {
-                    Ok(()) => Commit::Kept,
-                    Err(why) => Commit::Unsaved(format!("the message could not be saved: {why}")),
+                Commit::Kept
+            }
+            (None, Err(why)) => {
+                // Not saved: it keeps counting until the quit fallback keeps
+                // its line or the window stays open for it.
+                for pending in &mut self.pending {
+                    if pending.record == record {
+                        pending.unsaved = true;
+                    }
                 }
+                Commit::Unsaved(format!("the message could not be saved: {why}"))
             }
         }
     }
@@ -701,19 +724,128 @@ impl Waiting {
         }
     }
 
-    /// The last way out for unsaved messages: one into a free composer.
+    /// The last way out for unsaved messages: one into a free composer. A
+    /// message given back before its save answered counts as well.
     pub(crate) fn fallback(&self, composer_free: bool) -> Fallback {
         let unsaved = self
             .items()
             .filter(|item| item.state == State::Handoff)
+            .map(|item| {
+                (
+                    item.record.as_str(),
+                    record_text(&item.seat, &item.text),
+                    item.unsaved,
+                )
+            })
+            .chain(self.pending.iter().map(|pending| {
+                (
+                    pending.record.as_str(),
+                    pending.line.clone(),
+                    pending.unsaved,
+                )
+            }))
             .collect::<Vec<_>>();
         match unsaved.as_slice() {
-            [only] if composer_free && only.unsaved => Fallback::One {
-                record: only.record.clone(),
-                line: record_text(&only.seat, &only.text),
+            [(record, line, true)] if composer_free => Fallback::One {
+                record: (*record).to_owned(),
+                line: line.clone(),
             },
             _ => Fallback::StayOpen(unsaved.len()),
         }
+    }
+
+    /// Whether `record` is a line still being handed off: accepted, its
+    /// record not saved yet, its words not given back.
+    pub(crate) fn handing(&self, record: &str) -> bool {
+        self.items()
+            .any(|item| item.record == record && item.state == State::Handoff)
+    }
+
+    /// Whether `record`'s words went back before its save answered.
+    pub(crate) fn pending(&self, record: &str) -> bool {
+        self.pending.iter().any(|pending| pending.record == record)
+    }
+
+    /// Whether `record`'s line still counts as not saved: the one a quit
+    /// fallback may keep.
+    pub(crate) fn unsaved(&self, record: &str) -> bool {
+        self.items()
+            .any(|item| item.record == record && item.state == State::Handoff && item.unsaved)
+            || self
+                .pending
+                .iter()
+                .any(|pending| pending.record == record && pending.unsaved)
+    }
+
+    /// The fallback kept `record`'s line in the composer record: the message
+    /// no longer waits or counts.
+    pub(crate) fn fell_back(&mut self, record: &str) {
+        for lane in &mut self.lanes {
+            lane.items
+                .retain(|item| !(item.record == record && item.state == State::Handoff));
+        }
+        self.lanes.retain(|lane| !lane.items.is_empty());
+        self.pending.retain(|pending| pending.record != record);
+    }
+
+    /// The queued head `record` found its seat not ready, or a lock or the
+    /// cap taken, before its attempt began: it waits for `class` and is tried
+    /// again later. No attempt is counted.
+    pub(crate) fn hold(&mut self, record: &str, class: WaitClass, now: Instant) {
+        let head = self
+            .lanes
+            .iter_mut()
+            .filter_map(|lane| lane.items.front_mut())
+            .find(|head| head.record == record && head.state == State::Queued);
+        if let Some(head) = head {
+            head.wait = Some(class);
+            head.ready_at = now.checked_add(HOLD);
+        }
+    }
+
+    /// The queued head `record` as its attempt carries it.
+    pub(crate) fn head(&self, record: &str) -> Option<Head> {
+        self.lanes
+            .iter()
+            .filter_map(|lane| lane.items.front())
+            .find(|head| head.record == record)
+            .map(|head| Head {
+                id: head.id.clone(),
+                seat: head.seat.clone(),
+                text: head.text.clone(),
+                bound: head.bound.clone(),
+            })
+    }
+
+    /// Whether any message waits, is being queued, or is unsaved.
+    pub(crate) fn busy(&self) -> bool {
+        self.count() > 0
+    }
+
+    /// The seat a message is being delivered to now, if one is.
+    pub(crate) fn sending(&self) -> Option<String> {
+        self.items()
+            .find(|item| item.state == State::InFlight)
+            .map(|item| item.seat.clone())
+    }
+
+    /// How many messages are being delivered now.
+    pub(crate) fn running(&self) -> usize {
+        self.items()
+            .filter(|item| item.state == State::InFlight)
+            .count()
+    }
+
+    /// How many messages wait for their seat, and so leave with the window.
+    pub(crate) fn waiting(&self) -> usize {
+        self.items()
+            .filter(|item| {
+                matches!(
+                    item.state,
+                    State::Queued | State::Kept | State::Paused(_) | State::ConfirmRetry
+                )
+            })
+            .count()
     }
 
     /// Every waiting message's row, seat by seat in Send order.
@@ -783,6 +915,8 @@ fn fail_lane(lane: &mut Lane, why: &str, pending: &mut Vec<Pending>) -> Vec<Effe
             pending.push(Pending {
                 record: item.record.clone(),
                 bytes: item.bytes,
+                line: record_text(&item.seat, &item.text),
+                unsaved: item.unsaved,
             });
         }
         let why = if at == 0 {
@@ -797,6 +931,13 @@ fn fail_lane(lane: &mut Lane, why: &str, pending: &mut Vec<Pending>) -> Vec<Effe
 
 /// Whether the admission of an attempt let it deliver.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a taken lock or a full cap holds the attempt before its admission; the model's tests decide them as admissions"
+    )
+)]
 pub(crate) enum Admission {
     Admitted,
     /// Another writer holds the console admission.

@@ -578,6 +578,59 @@ pub fn deliver_queued(
     deliver_with(request, None, false, Policy::QUEUED, err)
 }
 
+/// What one read of a queued attempt's seat saw before anything is stored,
+/// locked or typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Readiness {
+    /// The quiet gate passes now.
+    Ready,
+    /// The quiet gate holds.
+    Held(DeferHeld),
+    /// The agent is gone from its pane.
+    Dead,
+    /// ae cannot read this tool's input box: the delivery decides.
+    Unmodelled,
+}
+
+/// Whether ae can read `request`'s target input box: a recorded or running
+/// tool with a modelled composer.
+pub(crate) fn modelled(request: &Request<'_>) -> bool {
+    let probe = transport::observe_pane_probe(request.server, request.pane).unwrap_or_default();
+    target_input(request, &probe.command).0.model.is_modelled()
+}
+
+/// One read of `request`'s pane as the quiet gate takes it: the pane's
+/// liveness, then the human-only prompt, the voice and the composer halves.
+pub(crate) fn ready_now(request: &Request<'_>) -> Readiness {
+    let probe = transport::observe_pane_probe(request.server, request.pane).unwrap_or_default();
+    let (input, tool) = target_input(request, &probe.command);
+    if refuses_as_dead(pane_liveness_at(
+        &target_meta_dir(request),
+        request.pane_slot,
+        &probe,
+    )) {
+        return Readiness::Dead;
+    }
+    if !input.model.is_modelled() {
+        return Readiness::Unmodelled;
+    }
+    let gate = VoiceGate::of(&target_meta_dir(request), request.pane_slot, tool);
+    if let Some(snapshot) = quiet_held(request.server, request.pane, (input.model, tool), gate) {
+        return Readiness::Held(snapshot.held);
+    }
+    // A running turn holds a waiting line too: a queued attempt never pastes
+    // into one.
+    let frame = transport::capture_screen(request.server, request.pane, Styling::Escapes);
+    let running = tool.zip(frame).is_some_and(|(tool, frame)| {
+        crate::harness_state::classify(&printed_rows(&frame), tool).is_busy()
+    });
+    if running {
+        Readiness::Held(DeferHeld::TurnRunning)
+    } else {
+        Readiness::Ready
+    }
+}
+
 /// Admitted helper delivery; `locked` means reply owns the lock through its
 /// journal close. Ordinary product/owner delivery retains the original entry.
 /// A guard that proves a queued ask's bound seat runs the delivery under
@@ -670,7 +723,7 @@ fn deliver_with(
     err: &mut impl Write,
 ) -> io::Result<Result<Delivered, Failure>> {
     let probe = transport::observe_pane_probe(request.server, request.pane).unwrap_or_default();
-    let (input, tool) = target_input(request, &probe.command);
+    let (input, tool) = policy_input(request, &probe.command, policy);
     if let Some(failure) = unstored_refusal(request, (&probe, &input), policy, err)? {
         return Ok(Err(failure));
     }
@@ -1017,10 +1070,26 @@ struct TargetInput {
     model: InputModel,
     diagnostic: &'static str,
     /// The tool whose running turn refuses this delivery at the last read
-    /// before the paste: set for a fleet overview only.
+    /// before the paste: set for a fleet overview and a queued attempt.
     turn: Option<ToolKind>,
     /// The chip the target folds a long paste into.
     chip: PasteChip,
+}
+
+/// [`target_input`] under `policy`: a queued attempt also reads for a
+/// running turn at the last read before its paste.
+fn policy_input(
+    request: &Request<'_>,
+    command: &str,
+    policy: Policy,
+) -> (TargetInput, Option<ToolKind>) {
+    let (mut input, tool) = target_input(request, command);
+    // A queued attempt never pastes into a running turn: its line waits for
+    // the turn to end, read once more right before the paste.
+    if policy.queued {
+        input.turn = input.turn.or(tool);
+    }
+    (input, tool)
 }
 
 /// The input-box grammar this pane draws — `ae_target_tool` — and the tool

@@ -7,15 +7,11 @@ use crate::draftclaim_spec::{assert_no_kept_draft, draft_bodies, offer_shown};
 use std::fs;
 use std::time::{Duration, Instant};
 
-use super::{FRAME, Rig, WAIT};
+use super::{FRAME, Rig, WAIT, quote};
 
 const FINISH: Duration = Duration::from_secs(40);
 
-/// The send defer, in seconds, of the two rigs whose target never clears: they wait the whole
-/// defer out before the outcome they assert appears, and the 30 s default
-/// (`deliver::DEFAULT_DEFER`) is only a wait, never an assertion. Eight seconds still holds the
-/// in-flight line on screen well past `FRAME`. It is the existing `AE_SEND_DEFER_SEC` door, set
-/// in the private session environment of the rig.
+/// The existing direct-send defer door, set in the private session environment.
 const SHORT_DEFER: &str = "8";
 
 fn open(tag: &str) -> (Rig, String) {
@@ -36,7 +32,47 @@ fn open_short_defer(tag: &str) -> (Rig, String) {
     ]);
     let (pane, _) = rig.direct(300, 60, &rig.root.join("config"));
     rig.ready(&pane);
+
+    // Keep the settings transcript at startup. At Send the same seat is an
+    // unmodelled AGY pane with a measured human-only prompt, which gives one
+    // real direct refusal instead of waiting on an unreadable modelled box.
+    let control = rig.root.join("control");
+    fs::write(
+        &control,
+        include_bytes!("../fixtures/agy-composer/agy-trust-modal-frame.txt"),
+    )
+    .expect("recorded human-only prompt");
+    let command = format!(
+        "exec perl {} {} {} 400 agy 0 frame {}",
+        quote(&rig.root.join("faketui.pl").to_string_lossy()),
+        quote(&rig.root.join("received").to_string_lossy()),
+        quote(&rig.root.join("enters").to_string_lossy()),
+        quote(&control.to_string_lossy()),
+    );
+    rig.tmux(&["respawn-pane", "-k", "-t", &rig.tool.pane, &command]);
+    rig.wait(&rig.tool.pane, WAIT, "AGY fixture drew its prompt", |s| {
+        s.contains("Do you trust the contents of this project?")
+    });
+    let meta = rig.tool.dir.join("meta");
+    let recorded = fs::read_to_string(&meta).expect("fixture meta");
+    let direct = recorded.replace("agent_bin.main=claude", "agent_bin.main=agy");
+    assert_ne!(recorded, direct);
+    ae::store::publish_private(&meta, direct.as_bytes()).expect("fixture tool selection");
     (rig, pane)
+}
+
+fn target_lock(rig: &Rig) -> fs::File {
+    let locks = rig.root.join("sessions/.locks");
+    fs::create_dir_all(&locks).expect("fixture target locks");
+    let pane = rig.tool.pane.replace('%', "_");
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(locks.join(format!("send-lock-{pane}")))
+        .expect("fixture target lock");
+    lock.try_lock().expect("hold the real delivery attempt");
+    lock
 }
 
 fn journal(rig: &Rig) -> Vec<u8> {
@@ -107,7 +143,7 @@ fn a_split_paste_preserves_every_fragment_and_the_submitted_literal_bytes() {
     rig.keys(&pane, "Enter");
     // S1 migration: admission persists into the writer's OWN record,
     // discovered beside any legacy name (invariants 1, 6).
-    let want = b"PASTE-FIRST\nPASTE-MIDDLE\nPASTE-LAST";
+    let want = b"@lead PASTE-FIRST\nPASTE-MIDDLE\nPASTE-LAST";
     let until = Instant::now() + FRAME;
     while !draft_bodies(&rig.tool.dir).iter().any(|body| body == want) {
         assert!(
@@ -138,7 +174,7 @@ fn read_only_paste_names_the_refusal_and_never_writes() {
 }
 
 #[test]
-fn paste_composes_under_a_live_writer_lease_and_only_submit_is_refused() {
+fn paste_composes_under_a_live_writer_lease_and_send_waits() {
     let (rig, pane) = open("typepastebusy");
     let witness = fs::OpenOptions::new()
         .create(true)
@@ -157,20 +193,30 @@ fn paste_composes_under_a_live_writer_lease_and_only_submit_is_refused() {
     assert!(journal(&rig).is_empty(), "paste alone never submits");
     let began = Instant::now();
     rig.keys(&pane, "Enter");
-    let shown = rig.wait(&pane, FRAME, "S2 only submit refuses the held lease", |s| {
+    let queued = "queued (0 ahead, waiting: held)";
+    let shown = rig.wait(&pane, FRAME, "P2 Send waits on the held lease", |s| {
         writing(s)
-            && s.contains("BUSY-PASTE")
-            && s.contains("another window is sending to")
-            && s.contains("Enter retries")
+            && s.contains(queued)
+            && s.lines()
+                .rev()
+                .nth(1)
+                .and_then(|row| row.split_once('│'))
+                .is_some_and(|(_, draft)| draft.trim().is_empty())
     });
     assert!(began.elapsed() < FRAME, "submit never waits LOCK_WAIT");
-    assert_eq!(shown.matches("another window is sending to").count(), 1);
+    assert_eq!(shown.matches(queued).count(), 1);
     assert!(journal(&rig).is_empty());
+    assert_eq!(draft_bodies(&rig.tool.dir), [b"@lead BUSY-PASTE".to_vec()]);
+    rig.literal(&pane, "/close");
+    rig.keys(&pane, "Enter");
+    rig.wait(&pane, FRAME, "withdrawal returns the pasted draft", |s| {
+        writing(s) && s.contains("withdrawn")
+    });
     rig.literal(&pane, "-KEPT");
     rig.wait(
         &pane,
         FRAME,
-        "contention keeps the pasted composer editable",
+        "the withdrawn draft remains editable during contention",
         |s| writing(s) && s.contains("BUSY-PASTE-KEPT"),
     );
     alive(&rig, &pane);
@@ -554,14 +600,22 @@ fn ask_in_flight_names_target_then_outcome_is_visible_exactly_once() {
     rig.wait(&pane, FRAME, "GUARD whole body drawn", |s| {
         s.contains("FLIGHT-BODY")
     });
+    let held = target_lock(&rig);
     rig.keys(&pane, "Enter");
+    let admission = rig.tool.dir.join(".console-admission.lock");
     let shown = rig.wait(
         &pane,
         FRAME,
         "R4(f) in-flight line before blocking delivery",
-        |s| s.contains("sending to lead"),
+        |s| {
+            s.contains("sending to lead")
+                && fs::File::open(&admission).is_ok_and(|lease| {
+                    matches!(lease.try_lock(), Err(fs::TryLockError::WouldBlock))
+                })
+        },
     );
     assert_eq!(shown.matches("sending to lead").count(), 1);
+    drop(held);
     let done = rig.wait(&pane, FINISH, "R4(f) eventual delivery outcome", |s| {
         s.contains("not delivered") && !s.contains("sending to lead")
     });

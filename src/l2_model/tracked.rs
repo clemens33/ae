@@ -1321,7 +1321,7 @@ fn deliver_request_with(
     seat: Option<&mut Dispatch>,
     role: Option<RolePin<'_>>,
     expect: Expectation<'_>,
-    queued: Option<&Bound>,
+    queued: Option<Pinned<'_>>,
     err: &mut impl Write,
 ) -> io::Result<(
     Result<crate::deliver::Delivered, crate::deliver::Failure>,
@@ -1389,7 +1389,7 @@ pub(crate) fn deliver_expected(
     expect: Expectation<'_>,
     seat: Option<&mut Dispatch>,
     role: Option<RolePin<'_>>,
-    queued: Option<&Bound>,
+    queued: Option<Pinned<'_>>,
     err: &mut impl Write,
 ) -> io::Result<(
     Result<crate::deliver::Delivered, crate::deliver::Failure>,
@@ -1399,7 +1399,7 @@ pub(crate) fn deliver_expected(
     // The expectation only narrows admission: it never selects the mode, so Role,
     // cross-session and caller proof are exactly those of the same request without it.
     let want = match expect {
-        _ if queued.is_some() => queued.map(Bound::seat),
+        _ if queued.is_some() => queued.map(|pinned| pinned.bound.seat()),
         Ok(None) => None,
         Ok(Some((slot, launch))) if is_slot(slot) => Some(Seat {
             slot: slot.to_owned(),
@@ -1426,10 +1426,11 @@ pub(crate) fn deliver_expected(
         mode,
         None,
         (want.as_ref(), role),
-        queued.map(|bound| &bound.session),
+        queued.map(|pinned| &pinned.bound.session),
     ) {
         Ok(guard) => {
-            let guard = guard.acting(request.actor);
+            let attended = queued.is_some_and(|pinned| pinned.attended);
+            let guard = guard.acting(request.actor).attended(attended);
             if let Some(seat) = seat
                 && let Err(why) = seat.request_admitted(&guard)
             {
@@ -1735,6 +1736,8 @@ pub(crate) struct AddressGuard<'a> {
     /// A queued ask's bound tmux session, re-proven at every check with
     /// [`Self::expected`]'s name.
     expected_physical: Option<crate::tmux::SessionIdentity>,
+    /// The bound seat is a direct line's: proven as pinned, delivered attended.
+    attended: bool,
     role: Option<RolePin<'a>>,
     /// Whether a check refused because that expected seat itself no longer held.
     expected_lost: std::cell::Cell<bool>,
@@ -1953,6 +1956,7 @@ fn admit_proving<'a>(
         stamp: (physical, sid, seat?, role),
         expected: want.cloned(),
         expected_physical: physical_want.cloned(),
+        attended: false,
         role: role_pin,
         expected_lost: std::cell::Cell::new(false),
         aborted: std::cell::Cell::new(false),
@@ -1965,7 +1969,15 @@ impl<'a> AddressGuard<'a> {
     /// Whether this guard proves a queued ask's bound seat: only a bound seat
     /// pins its tmux session, and only its delivery runs unattended.
     pub(crate) const fn queued(&self) -> bool {
-        self.expected_physical.is_some()
+        self.expected_physical.is_some() && !self.attended
+    }
+
+    /// Deliver a pinned seat attended: a direct line's one carry keeps every
+    /// proof of its bound seat, under [`crate::deliver::Policy::DIRECT`].
+    #[must_use]
+    pub(crate) const fn attended(mut self, attended: bool) -> Self {
+        self.attended = attended;
+        self
     }
 
     /// Bind an audited delivery to the uuid the pane's live session and its
@@ -3643,10 +3655,21 @@ pub(crate) struct Carried<'a> {
     pub(crate) expect: Expectation<'a>,
     /// Run once the delivery returned, before its opening is recorded.
     pub(crate) after_carry: Option<&'a mut dyn FnMut() -> io::Result<()>>,
-    /// A queued attempt's seat as its Send bound it: the route must still
-    /// name it before any lock, every admission and re-proof must still
-    /// prove it, and the delivery runs under [`crate::deliver::Policy::QUEUED`].
+    /// A waiting line's seat as its Send bound it: the route must still name
+    /// it before any lock, and every admission and re-proof must still prove
+    /// it. [`run_carried`] delivers it under
+    /// [`crate::deliver::Policy::QUEUED`], [`run_attended`] attended.
     pub(crate) queued: Option<&'a Bound>,
+}
+
+/// A waiting line's bound seat, and how its delivery runs: unattended under
+/// [`crate::deliver::Policy::QUEUED`], or, for a direct line's one carry,
+/// attended under [`crate::deliver::Policy::DIRECT`]. Either goes to the
+/// bound seat or to none.
+#[derive(Clone, Copy)]
+pub(crate) struct Pinned<'a> {
+    bound: &'a Bound,
+    attended: bool,
 }
 
 impl Default for Carried<'_> {
@@ -3821,15 +3844,15 @@ pub(crate) fn run_with(
 }
 
 /// [`run_with`], its delivery narrowed by [`Carried::expect`] and its opening
-/// preceded by [`Carried::after_carry`].
+/// preceded by [`Carried::after_carry`]; a [`Carried::queued`] seat is
+/// delivered unattended.
 ///
 /// # Errors
 ///
 /// A failure to write `out` or `err`, or the error `after_carry` returned.
 #[allow(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "the frozen helper's inputs, spelled out rather than bundled; one carry's ordered gates, each return where its gate is"
+    reason = "the frozen helper's inputs, spelled out rather than bundled"
 )]
 pub(crate) fn run_carried(
     kind: Kind,
@@ -3841,14 +3864,95 @@ pub(crate) fn run_carried(
     entropy: u64,
     defer: std::time::Duration,
     extra: Extra<'_>,
-    Carried {
-        expect,
-        after_carry,
-        queued,
-    }: Carried<'_>,
+    carried: Carried<'_>,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<u8> {
+    let (stamp, carried) = ((now, entropy), (carried, false));
+    run_pinned(
+        kind,
+        dir,
+        tail,
+        sender,
+        own_session,
+        stamp,
+        defer,
+        extra,
+        carried,
+        out,
+        err,
+    )
+}
+
+/// [`run_carried`] for a direct line's one carry: the [`Carried::queued`]
+/// seat its Send bound is proven exactly as for a queued ask, and the
+/// delivery runs attended, under [`crate::deliver::Policy::DIRECT`].
+///
+/// # Errors
+///
+/// A failure to write `out` or `err`, or the error `after_carry` returned.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the frozen helper's inputs, spelled out rather than bundled"
+)]
+pub(crate) fn run_attended(
+    kind: Kind,
+    dir: &Path,
+    tail: &[String],
+    sender: Option<&Sender>,
+    own_session: &str,
+    now: Timestamp,
+    entropy: u64,
+    defer: std::time::Duration,
+    extra: Extra<'_>,
+    carried: Carried<'_>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<u8> {
+    let (stamp, carried) = ((now, entropy), (carried, true));
+    run_pinned(
+        kind,
+        dir,
+        tail,
+        sender,
+        own_session,
+        stamp,
+        defer,
+        extra,
+        carried,
+        out,
+        err,
+    )
+}
+
+/// [`run_carried`] and [`run_attended`]: `attended` says how a
+/// [`Carried::queued`] seat is delivered.
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "the frozen helper's inputs, spelled out rather than bundled; one carry's ordered gates, each return where its gate is"
+)]
+fn run_pinned(
+    kind: Kind,
+    dir: &Path,
+    tail: &[String],
+    sender: Option<&Sender>,
+    own_session: &str,
+    (now, entropy): (Timestamp, u64),
+    defer: std::time::Duration,
+    extra: Extra<'_>,
+    (
+        Carried {
+            expect,
+            after_carry,
+            queued,
+        },
+        attended,
+    ): (Carried<'_>, bool),
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<u8> {
+    let queued = queued.map(|bound| Pinned { bound, attended });
     let action = kind.action();
     // What the carry says before any delivery begins is kept: an explicit
     // return there leaves it in `extra.before`.
@@ -3900,13 +4004,13 @@ pub(crate) fn run_carried(
         Ok(route) => route,
         Err(code) => return Ok(returned_before(extra.before, &early, code)),
     };
-    // A queued ask goes to the seat its Send bound or to none: a route that
+    // A waiting line goes to the seat its Send bound or to none: a route that
     // names anything else refuses here, before any lock or input.
-    if let Some(bound) = queued
+    if let Some(pinned) = queued
         && let Some(moved) = route_moved(
             dir,
             &sender.display,
-            bound,
+            pinned.bound,
             (&resolved, &server),
             &mut early,
         )?
@@ -4023,7 +4127,7 @@ fn deliver_receipted_with(
     (receipt, mut failed): (Option<&mut Option<Receipt>>, Option<&mut Option<Failed>>),
     seat: Option<&mut Dispatch>,
     role: Option<RolePin<'_>>,
-    (expect, queued): (Expectation<'_>, Option<&Bound>),
+    (expect, queued): (Expectation<'_>, Option<Pinned<'_>>),
     err: &mut impl Write,
 ) -> io::Result<Result<crate::deliver::Delivered, crate::deliver::Failure>> {
     let mut lost = false;

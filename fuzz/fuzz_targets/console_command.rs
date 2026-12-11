@@ -434,6 +434,8 @@ fn refused_line(line: &[u8]) -> bool {
         let words: Vec<_> = text.split_whitespace().collect();
         return match words.as_slice() {
             ["/close"] | ["/close", _] => false,
+            // A bare `/quit` and a `/retry` of one id leave the composer clean.
+            ["/quit"] | ["/retry", _] => false,
             ["/open", name] => !ae::config::is_agent_name(name),
             ["/more", n] => n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()),
             // `/board` takes no word but `backlog`: any other operand is told off in a printed
@@ -540,6 +542,16 @@ fuzz_target!(|data: &[u8]| {
                     .is_none_or(|id| !id.is_empty() && !id.contains(char::is_whitespace)),
                 "a named close is one word"
             ),
+            Effect::Retry(id) => assert!(
+                !id.is_empty() && !id.contains(char::is_whitespace),
+                "a retried id is one word"
+            ),
+            // The harness never answers a `/retry` with `arm_retry`, so no key
+            // can be its confirmation.
+            Effect::Confirm { id, yes } => {
+                panic!("no retry was armed, so nothing confirms: {id:?} {yes}")
+            }
+            Effect::Quit => {}
             Effect::Open(seat) => panic!("no roster was set, so nothing opens: {seat:?}"),
             Effect::More(number) => assert!(
                 !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()),
@@ -591,6 +603,15 @@ fuzz_target!(|data: &[u8]| {
         for (effect, line) in after.into_iter().zip(&lines) {
             if let Effect::Ask { raw, .. } | Effect::Shell { raw, .. } = effect {
                 assert_eq!(raw, line);
+            }
+            let words = || {
+                let text = std::str::from_utf8(line).expect("a command line is UTF-8");
+                text.split_whitespace().collect::<Vec<_>>()
+            };
+            match effect {
+                Effect::Quit => assert_eq!(words(), ["/quit"]),
+                Effect::Retry(id) => assert_eq!(words(), ["/retry", id.as_str()]),
+                _ => {}
             }
         }
     }

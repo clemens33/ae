@@ -1,9 +1,9 @@
 //! The chat input: entering the write mode, the lane shown, the route of a typed line, the draft and the guard on quitting.
 
 use super::{
-    App, Arm, Armed, Binding, Console, Effect, Entry, Input, Instant, Key, Lane, PathBuf,
-    QUIT_WINDOW, Rc, Reading, Request, SessionEntry, Status, Target, Timestamp, doors, guarded_at,
-    model, names, overview, route, submit, term,
+    App, Arm, Armed, Binding, Console, Effect, Entry, Input, Instant, Item, Key, Kind, Lane,
+    PathBuf, QUIT_WINDOW, Rc, Reading, Request, SessionEntry, Status, Target, Timestamp, doors,
+    guarded_at, model, names, overview, route, term,
 };
 
 #[cfg(doc)]
@@ -78,7 +78,7 @@ impl App {
         let restored = if input.offering() {
             input.reoffer()
         } else if input.draft().is_empty() {
-            input.restore_for(submit::recover(&record), how)
+            input.restore_found(self.recovery.find(&record), how)
         } else {
             Vec::new()
         };
@@ -275,12 +275,32 @@ impl App {
             .filter(|(of, _)| of == name || !dirs.contains_key(of))
             .map(|(_, item)| item.clone())
             .peekable();
-        if notices.peek().is_none() {
+        // A waiting row shows in the lane of the session that sent it, or in
+        // the selected one when that session is no longer recorded.
+        let sessions = &self.row_sessions;
+        let rows: Vec<_> = (self.rows.iter())
+            .filter(|row| {
+                sessions
+                    .get(&row.id)
+                    .is_none_or(|of| of == name || !dirs.contains_key(of))
+            })
+            .collect();
+        if notices.peek().is_none() && rows.is_empty() {
             return base.unwrap_or_default();
         }
         let mut lane = base.as_deref().cloned().unwrap_or_default();
         lane.items.extend(notices);
         lane.items.sort_by_key(|item| item.micros);
+        // The waiting rows stay last, below everything read.
+        let micros = Timestamp::now().epoch().saturating_mul(1_000_000);
+        lane.items.extend(rows.into_iter().map(|row| Item {
+            micros,
+            kind: Kind::Said {
+                who: "ae".to_owned(),
+            },
+            body: format!("@{}: {}", row.seat, row.words),
+            record: None,
+        }));
         let lane = Rc::new(lane);
         self.merged = Some(Merged {
             name: name.to_owned(),

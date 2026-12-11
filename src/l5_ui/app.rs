@@ -6,11 +6,11 @@
 //! cells. Each reads only what the existing owners already computed. The
 //! world is read on the [`loader`]'s one background thread, through those
 //! owners; this file draws what it last answered, so no key waits on a read.
-//! The ONE write is the composer's ask or close into the selected session,
-//! through the chat's own admission path (`term::submit_ask`,
-//! `submit::close_owned`), under that session's writer lease, taken by the
-//! submit and held through its delivery; composing holds none, so every window
-//! writes at once. Clipboard workers publish inert images for the draft. Opening a
+//! The ONE write is the composer's ask or close into the selected session.
+//! An ask goes to this process's waiting queue (`console::queue`), whose
+//! carrier takes that session's writer lease and the chat's admission for
+//! each attempt; a close goes through `submit::close_owned` under the same
+//! lease. Composing holds none, so every window writes at once. Clipboard workers publish inert images for the draft. Opening a
 //! seat writes nothing either: it hands one tmux client to the seat's pane,
 //! through the chat's own proof (`term::prove_open`).
 
@@ -20,6 +20,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+#[cfg(test)]
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -384,7 +385,6 @@ struct App {
     /// speaker outlive a writer, until a fleet read proves it gone.
     inputs: BTreeMap<(String, String), Input>,
     recovery: submit::Recovery,
-    redirect_recovery: submit::Recovery,
     /// The lead pair each incarnation was first written with: a changed pair
     /// refuses rather than sending elsewhere.
     bound: BTreeMap<(String, String), Vec<Seat>>,
@@ -484,8 +484,23 @@ struct App {
     admitted: Option<Instant>,
     /// Asks waiting for the loop to deliver them.
     queued: Vec<Queued>,
-    /// The ask being carried to its seat, until its outcome lands.
-    flight: Option<Flight>,
+    /// The newest line handed to this process's queue, until it leaves it
+    /// or pauses its seat.
+    flight: Option<console::queue::Hand>,
+    /// That line until the queue first answers about it: the hint row says
+    /// it is on its way before its row can.
+    unanswered: Option<console::queue::Hand>,
+    /// Every line this app handed to its queue, until it leaves the queue.
+    sends: BTreeMap<console::queue::Hand, Flight>,
+    /// The waiting rows as last drawn.
+    rows: Vec<console::waiting::RowView>,
+    /// The session whose composer sent each waiting row, by row id: a row
+    /// shows in that session's lane.
+    row_sessions: BTreeMap<String, String>,
+    /// What the next [`App::begin`] carries: the words' claim and kept records.
+    handing: console::queue::Provenance,
+    /// A quit waits for the waiting messages.
+    quitting: bool,
     /// The panel mic's dictation, from the click that started it until its
     /// last note lands. Dropping it reaps its control client.
     dictating: Option<panel::Dictating>,
@@ -548,6 +563,10 @@ struct App {
     /// How an admitted ask is carried to its seat: the helpers' tracked path.
     #[cfg(test)]
     carry: Carry,
+    /// The carry the app was built with: only a test's own carry replaces the
+    /// queue's tracked path.
+    #[cfg(test)]
+    stock: Carry,
     /// The orchestrator, which has its own panel instead of a row.
     orch: Orch,
     /// How a process that must outlive this app is started: Stop's supervisor
@@ -558,6 +577,14 @@ struct App {
 /// The delivery of one admitted ask, which says what the path wrote.
 #[cfg(test)]
 type Carry = Arc<dyn Fn(term::Carry) -> String + Send + Sync>;
+
+/// The carry every app is built with, one for the process: a test's own
+/// carry is told from it by identity.
+#[cfg(test)]
+fn stock_carry() -> Carry {
+    static STOCK: std::sync::OnceLock<Carry> = std::sync::OnceLock::new();
+    Arc::clone(STOCK.get_or_init(|| Arc::new(term::Carry::run)))
+}
 
 /// Whether a detached argv started.
 type Detach = Box<dyn Fn(&crate::lifecycle::DetachedArgv) -> bool>;
@@ -606,7 +633,6 @@ impl App {
             pair: Vec::new(),
             inputs: BTreeMap::new(),
             recovery: submit::Recovery::default(),
-            redirect_recovery: submit::Recovery::default(),
             bound: BTreeMap::new(),
             read_only: "the fleet is not read yet".to_owned(),
             entered: None,
@@ -653,6 +679,12 @@ impl App {
             admitted: None,
             queued: Vec::new(),
             flight: None,
+            unanswered: None,
+            sends: BTreeMap::new(),
+            rows: Vec::new(),
+            row_sessions: BTreeMap::new(),
+            handing: console::queue::Provenance::default(),
+            quitting: false,
             dictating: None,
             settling: None,
             expanded: BTreeSet::new(),
@@ -681,7 +713,9 @@ impl App {
             root: None,
             cue: cue::Cue::default(),
             #[cfg(test)]
-            carry: Arc::new(term::Carry::run),
+            carry: stock_carry(),
+            #[cfg(test)]
+            stock: stock_carry(),
             detach: Box::new(transport::run_detached),
             orch,
         }

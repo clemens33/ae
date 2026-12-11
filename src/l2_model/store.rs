@@ -846,6 +846,46 @@ pub struct DraftRecord {
 /// matches a later one.
 static CLAIM_GENERATIONS: AtomicU64 = AtomicU64::new(0);
 
+/// The step a test runs inside [`DraftRecord::claim_next`] between the
+/// unlink of the source's lock file and the rename: test builds only.
+#[cfg(test)]
+type BeforeRename = Box<dyn FnMut(&Path, &Path)>;
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_RENAME: std::cell::RefCell<Option<BeforeRename>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `run` with `hook` called by every [`DraftRecord::claim_next`] on this
+/// thread just before its rename, with the source and the destination; the
+/// hook is gone again when `run` returns.
+#[cfg(test)]
+pub(crate) fn with_before_rename<R>(
+    hook: impl FnMut(&Path, &Path) + 'static,
+    run: impl FnOnce() -> R,
+) -> R {
+    BEFORE_RENAME.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    let result = run();
+    BEFORE_RENAME.with(|slot| *slot.borrow_mut() = None);
+    result
+}
+
+/// The test step [`with_before_rename`] installed, if any.
+#[cfg(test)]
+fn before_rename(source: &Path, destination: &Path) {
+    let hook = BEFORE_RENAME.with(|slot| slot.borrow_mut().take());
+    if let Some(mut hook) = hook {
+        hook(source, destination);
+        BEFORE_RENAME.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(hook);
+            }
+        });
+    }
+}
+
 /// An orphan's bytes, renamed onto the claiming writer's own record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claim {
@@ -975,6 +1015,39 @@ impl DraftRecord {
         publish_private(&self.path, bytes)
     }
 
+    /// The session directory this record lives in.
+    #[must_use]
+    pub fn dir(&self) -> Option<PathBuf> {
+        self.path.parent().map(Path::to_path_buf)
+    }
+
+    /// Publish `bytes` only while this instance's own record is absent or
+    /// empty, under one guard; whether they were published.
+    ///
+    /// # Errors
+    ///
+    /// A draft over the cap, a busy guard, a stale incarnation, an own record
+    /// that cannot be read, or publication failure.
+    pub fn publish_if_empty(&self, bytes: &[u8]) -> io::Result<bool> {
+        if bytes.len() as u64 > CONSOLE_DRAFT_CAP {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("a draft over {CONSOLE_DRAFT_CAP} bytes"),
+            ));
+        }
+        let _mutation = self.mutation()?;
+        match read_capped(&self.path, CONSOLE_DRAFT_CAP) {
+            Ok(SourceRead::Absent) => {}
+            Ok(SourceRead::Ready(own)) if own.is_empty() => {}
+            Ok(SourceRead::Ready(_)) => return Ok(false),
+            Ok(SourceRead::Invalid(why) | SourceRead::Unreadable(why)) => {
+                return Err(io::Error::other(why));
+            }
+            Err(Oversized) => return Err(io::Error::other("own draft over the cap")),
+        }
+        publish_private(&self.path, bytes).map(|()| true)
+    }
+
     /// Drop this instance's draft; none there is no failure.
     ///
     /// # Errors
@@ -986,6 +1059,45 @@ impl DraftRecord {
             Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(()),
             done => done,
         }
+    }
+
+    /// This record's own line as a claim of its own: the Send that carries
+    /// the restored line removes it once verified. Its latest claim is kept;
+    /// a record with none gets a fresh one. `None` while it holds no line.
+    ///
+    /// # Errors
+    ///
+    /// A busy guard or a stale incarnation.
+    pub fn claim_own(&self) -> io::Result<Option<Claim>> {
+        let _mutation = self.mutation()?;
+        let bytes = match read_capped(&self.path, CONSOLE_DRAFT_CAP) {
+            Ok(SourceRead::Ready(bytes)) if !bytes.is_empty() => bytes,
+            _ => return Ok(None),
+        };
+        let mut generation = self.claimed.load(Ordering::SeqCst);
+        if generation == 0 {
+            generation = CLAIM_GENERATIONS.fetch_add(1, Ordering::SeqCst) + 1;
+            self.claimed.store(generation, Ordering::SeqCst);
+        }
+        Ok(Some(Claim {
+            record: self.path.clone(),
+            generation,
+            bytes,
+        }))
+    }
+
+    /// This record's own bytes, read under the mutation guard; no orphan is
+    /// ever claimed.
+    ///
+    /// # Errors
+    ///
+    /// [`Oversized`] for a record over the cap.
+    pub fn own(&self) -> Result<SourceRead, Oversized> {
+        let _mutation = match self.mutation() {
+            Ok(held) => held,
+            Err(why) => return Ok(SourceRead::Unreadable(why.to_string())),
+        };
+        read_capped(&self.path, CONSOLE_DRAFT_CAP)
     }
 
     /// Own bytes take precedence. Otherwise claim at most one orphan by
@@ -1101,6 +1213,10 @@ impl DraftRecord {
             // the rename.
             if source_hold.is_some() {
                 remove_if_present(&lock_path(&source))?;
+            }
+            #[cfg(test)]
+            {
+                before_rename(&source, &self.path);
             }
             match std::fs::rename(&source, &self.path) {
                 Ok(()) => {}
@@ -2394,12 +2510,17 @@ fn commit(sink: &mut impl Sink, bytes: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "store/tests/custody_spec.rs"]
+mod custody_spec;
+
+#[cfg(test)]
 #[allow(
     clippy::disallowed_methods,
     reason = "tests read back what the door wrote; the boundary is on product code — see clippy.toml"
 )]
 mod tests {
     mod chatq1_spec;
+    mod chatq2_spec;
 
     use super::{
         EVENTS, LOCK_WAIT, MEMO, META, Sink, SourcePresence, StampGap, commit, lock, lock_path,

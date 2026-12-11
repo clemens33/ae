@@ -2,10 +2,9 @@
 //! and DESIGN-r3 S2. Real app processes, kernel locks, admission, delivery
 //! and journal-derived lanes on a private tmux server. No submit-path mock.
 //!
-//! S1 recovery stays pinned by `draftclaim_spec` (only the obsolete
-//! composing-held witnesses migrate). Existing flight bound and restart
-//! tests remain behavioral gates; the production quit constant is pinned
-//! here too, so changing the default cannot silently weaken that gate.
+//! S1 recovery stays pinned by `draftclaim_spec`. The P2 wait states and
+//! the app's quit bound follow the chatqueue plan. The flight and restart
+//! tests keep the real delivery and kernel lock witnesses.
 
 #![allow(
     clippy::disallowed_methods,
@@ -15,7 +14,7 @@
 
 use super::app_mode::writing;
 use super::app_writer_spec::{Hold, Rig};
-use super::draftclaim_spec::assert_no_kept_draft;
+use super::draftclaim_spec::{assert_kept_drafts, assert_no_kept_draft, draft_bodies};
 use ae::events::Event;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::Path;
@@ -87,6 +86,32 @@ fn refused(rig: &Rig, pane: &str, draft: &str) {
         },
     );
     assert!(writing(&screen), "contention keeps the composer usable");
+}
+
+fn send_waits(rig: &Rig, pane: &str, class: &str) {
+    let message = format!("queued (0 ahead, waiting: {class})");
+    let began = Instant::now();
+    rig.key(pane, "Enter");
+    let screen = prompt(rig, pane, began, "P2 Send waits without LOCK_WAIT", |s| {
+        s.contains(&message) && writing(s) && rig.draft_row(s).trim().is_empty()
+    });
+    assert!(writing(&screen), "contention keeps the composer usable");
+}
+
+fn withdraw(rig: &Rig, pane: &str, draft: &str) {
+    rig.typed(pane, "/close");
+    rig.key(pane, "Enter");
+    rig.wait(
+        pane,
+        "P2 withdrawal returns the waiting text for editing",
+        |s| {
+            s.contains("withdrawn")
+                && rig.draft_row(s).contains(draft)
+                && !draft_bodies(&rig.tool.dir)
+                    .iter()
+                    .any(|body| body == format!("@lead {draft}").as_bytes())
+        },
+    );
 }
 
 /// A target lock stalls the real delivery AFTER admission. A live app's
@@ -202,7 +227,7 @@ fn two_windows_compose_without_a_lease_and_b_sends_while_a_keeps_typing() {
 }
 
 #[test]
-fn b_composes_during_a_flight_refuses_at_once_keeps_text_and_enter_retries() {
+fn b_composes_during_a_flight_queues_at_once_and_can_withdraw_to_edit() {
     let rig = Rig::new("awflight");
     let (a, _) = rig.outside("a");
     let (b, _) = rig.outside_new("b");
@@ -210,9 +235,11 @@ fn b_composes_during_a_flight_refuses_at_once_keeps_text_and_enter_retries() {
     let held = flight(&rig, &a, "aw-flight-A");
     compose(&rig, &b);
     rig.typed(&b, "aw-flight-B");
-    refused(&rig, &b, "aw-flight-B");
-    assert!(rig.asks().is_empty(), "contended Enter was not admitted");
-    // Contention never enters the old HELD mode that swallowed later keys.
+    send_waits(&rig, &b, "held");
+    assert!(rig.asks().is_empty(), "contended Send has no admission yet");
+    assert_kept_drafts(&rig.tool.dir, &[b"@lead aw-flight-A", b"@lead aw-flight-B"]);
+    withdraw(&rig, &b, "aw-flight-B");
+    // Withdrawal returns the line for editing without waiting on flight A.
     rig.typed(&b, "-edited");
     drop(held);
     complete(&rig, &a, "aw-flight-A", 1);
@@ -230,7 +257,7 @@ fn b_composes_during_a_flight_refuses_at_once_keeps_text_and_enter_retries() {
 }
 
 #[test]
-fn send_and_close_never_wait_for_either_lock_and_keep_the_refused_command() {
+fn send_queues_and_open_ask_close_refuses_without_waiting_for_either_lock() {
     for (tag, name) in [("awadmit", ADMISSION), ("awold", WRITER)] {
         let rig = Rig::new(tag);
         let (b, _) = rig.outside("b");
@@ -240,13 +267,10 @@ fn send_and_close_never_wait_for_either_lock_and_keep_the_refused_command() {
         }
         compose(&rig, &b);
         rig.typed(&b, "aw-busy-send");
-        refused(&rig, &b, "aw-busy-send");
-        if name == WRITER {
-            assert!(
-                rig.screen(&b).contains("held at work:0"),
-                "mixed-core holder named"
-            );
-        } else {
+        send_waits(&rig, &b, "held");
+        assert_kept_drafts(&rig.tool.dir, &[b"@lead aw-busy-send"]);
+        withdraw(&rig, &b, "aw-busy-send");
+        if name == ADMISSION {
             assert!(
                 is_free(&rig, WRITER),
                 "failed admission releases acquired writer lease"
@@ -256,6 +280,12 @@ fn send_and_close_never_wait_for_either_lock_and_keep_the_refused_command() {
         rig.key(&b, "C-u");
         rig.typed(&b, "/close");
         refused(&rig, &b, "/close");
+        if name == WRITER {
+            assert!(
+                rig.screen(&b).contains("held at work:0"),
+                "mixed-core holder named"
+            );
+        }
         assert!(cancel_events(&rig).is_empty());
         assert!(rig.asks().is_empty() && rig.tool.submitted().is_empty());
         assert_no_kept_draft(&rig.tool.dir);
@@ -274,9 +304,8 @@ fn send_and_close_never_wait_for_either_lock_and_keep_the_refused_command() {
 }
 
 #[test]
-fn owner_chat_refuses_send_and_close_during_an_app_flight_then_sends() {
-    // Separate terminals cannot mistake a previous identical refusal for
-    // the current one in the chat's current view.
+fn owner_chat_queues_send_and_refuses_open_ask_close_during_an_app_flight() {
+    // Each command has a fresh terminal and an independent flight.
     for (tag, command) in [("awchatsend", "aw-chat-busy"), ("awchatclose", "/close")] {
         let rig = Rig::new(tag);
         let chat = rig.console(true);
@@ -289,13 +318,42 @@ fn owner_chat_refuses_send_and_close_during_an_app_flight_then_sends() {
         });
         let began = Instant::now();
         rig.key(&chat, "Enter");
-        prompt(
-            &rig,
-            &chat,
-            began,
-            "owner chat probes lease before admission",
-            |s| s.contains("an ae app is writing to"),
-        );
+        if command == "/close" {
+            prompt(
+                &rig,
+                &chat,
+                began,
+                "owner chat probes lease before admission",
+                |s| s.contains("an ae app is writing to"),
+            );
+        } else {
+            prompt(
+                &rig,
+                &chat,
+                began,
+                "owner chat queues without waiting",
+                |s| {
+                    s.contains("queued (0 ahead, waiting: held)")
+                        && s.lines().any(|row| row.trim_end() == "to lead>")
+                },
+            );
+            assert_kept_drafts(
+                &rig.tool.dir,
+                &[b"@lead aw-chat-app", b"@lead aw-chat-busy"],
+            );
+            rig.raw(&chat, "/close");
+            rig.key(&chat, "Enter");
+            rig.wait(
+                &chat,
+                "waiting chat line withdraws without admission",
+                |s| {
+                    s.contains("withdrawn")
+                        && s.lines()
+                            .any(|row| row.trim_end() == "to lead> aw-chat-busy")
+                        && draft_bodies(&rig.tool.dir) == [b"@lead aw-chat-app".to_vec()]
+                },
+            );
+        }
         assert!(cancel_events(&rig).is_empty() && rig.asks().is_empty());
         drop(held);
         complete(&rig, &a, "aw-chat-app", 1);
@@ -364,16 +422,16 @@ fn ten_open_is_session_wide_across_both_composers_and_close_reopens_capacity() {
     }
     rig.typed(&b, "aw-eleventh");
     rig.key(&b, "Enter");
-    rig.wait(&b, "shared ten-open cap refuses an eleventh ask", |s| {
-        s.contains("cap-full: 10/10") && rig.draft_row(s).contains("aw-eleventh")
+    rig.wait(&b, "shared ten-open cap queues an eleventh ask", |s| {
+        s.contains("queued (0 ahead, waiting: cap-full)") && rig.draft_row(s).trim().is_empty()
     });
+    assert_kept_drafts(&rig.tool.dir, &[b"@lead aw-eleventh"]);
     assert_eq!(rig.asks().len(), 10);
     rig.typed(&a, "/close");
     rig.key(&a, "Enter");
     rig.wait(&a, "global close frees one shared place", |_| {
         cancel_events(&rig).len() == 1
     });
-    rig.key(&b, "Enter");
     complete(&rig, &b, "aw-eleventh", 11);
 }
 
@@ -430,11 +488,11 @@ fn every_window_reproves_its_original_incarnation_pair_and_recorded_server_at_su
 }
 
 #[test]
-fn controls_quit_waits_for_the_actual_flight_and_the_default_bound_stays_four_minutes() {
+fn controls_first_quit_waits_for_the_actual_flight_and_keeps_the_exit_bound() {
     assert!(
         include_str!("../../src/l5_ui/app/flight.rs")
-            .contains("const FLIGHT_QUIT_BOUND: Duration = Duration::from_mins(4);"),
-        "default quit bound remains unchanged; behavioral timeout test is app::tests::flight"
+            .contains("const FLIGHT_QUIT_BOUND: Duration = Duration::from_secs(35);"),
+        "the app's post-terminal bound is 35 s; behavioral timeout test is app::tests::flight"
     );
     let rig = Rig::new("awquit");
     let (a, _) = rig.outside("a");
@@ -443,12 +501,16 @@ fn controls_quit_waits_for_the_actual_flight_and_the_default_bound_stays_four_mi
     let held = flight(&rig, &a, "aw-quit-delivery");
     rig.key(&a, "Escape");
     rig.wait(&a, "browsing keeps the Flight lease", |s| {
-        !writing(s) && s.contains("? keys")
+        !writing(s)
+            && s.contains("? keys")
+            && s.lines().any(|row| {
+                row.rsplit_once('│').map_or(row, |(_, body)| body).trim() == "@lead: sending…"
+            })
     });
     assert!(!is_free(&rig, WRITER));
     rig.raw(&a, "qq");
-    rig.wait(&a, "quit names the delivery it waits for", |s| {
-        s.contains("finishing the delivery to lead")
+    rig.wait(&a, "first quit counts the delivery it waits for", |s| {
+        s.contains("quitting: waiting for 1 messages")
     });
     assert_eq!(
         rig.tmux(&["display-message", "-p", "-t", &a, "#{pane_dead}"])

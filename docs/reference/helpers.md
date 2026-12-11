@@ -183,6 +183,7 @@ Only one path touches tmux. Only one path mints request ids. Only one path valid
 3. **Submit verification.** After pasting, `send` confirms the text left the input box, nudging Enter up to twice more. If it still can't confirm, it fails loudly:
    `ae: send to <target> UNCONFIRMED — submit not verified. Re-send.`
 4. **No durable outbox.** ae is not a queue — a loud failure is the signal for the sender to re-send. `ask` / `review` / `reply` / `interrupt` / `relay` all deliver through this same path and inherit every guard.
+   Owner chat writers (`ae chat` and `ae app`) are the one exception: their process keeps each human line in a record of its own until its seat takes it, then carries it through this same path ([waiting lines](../chat.md#waiting-lines)).
 
 When `send` exits 0 it prints one line to stdout:
 

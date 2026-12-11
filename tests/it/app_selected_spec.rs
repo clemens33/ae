@@ -9,7 +9,9 @@
 )]
 
 use crate::app_mode::writing;
-use crate::draftclaim_spec::{assert_kept_drafts, assert_no_kept_draft, offer_shown};
+use crate::draftclaim_spec::{
+    assert_kept_drafts, assert_no_kept_draft, draft_bodies, offer_line_count, offer_shown,
+};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -913,6 +915,8 @@ fn acquisition_restores_each_targets_own_disk_only_into_its_empty_memory() {
     };
     rig.select(&pane, &rig.t);
     let frame = offer_enter(&pane, &rig.t, false);
+    let first_t_offers = offer_line_count(&frame);
+    assert_eq!(first_t_offers, 1, "the first T entry shows one offer");
     assert!(!composer_has(&frame, "t-on-disk") && !frame.contains("s-on-disk"));
     rig.raw(&rig.s, &pane, "\r");
     let frame = rig.wait(&rig.s, &pane, "S1 T offer fills behind the banner", |s| {
@@ -951,21 +955,18 @@ fn acquisition_restores_each_targets_own_disk_only_into_its_empty_memory() {
     rig.raw(&rig.s, &pane, "\r");
     rig.finished(&pane, &rig.t, "t-on-disk", 1);
     assert_kept_drafts(&rig.t.dir, &[b"new-t-disk"]);
-    rig.escape(&pane, &rig.t);
-    // The newer orphan's turn: this process already carries offer
-    // notices, so the fill (not the fragments) is the proof.
-    rig.raw(&rig.s, &pane, "i");
     rig.wait(
         &rig.s,
         &pane,
-        "S1 newer orphan is offered in a fresh entry",
-        |s| writing(s) && offer_shown(s) && !composer_has(s, "t-on-disk"),
+        "P2 newer orphan is offered in the same entry",
+        |s| writing(s) && offer_line_count(s) > first_t_offers && !composer_has(s, "t-on-disk"),
     );
     free(&rig.t.dir);
     rig.raw(&rig.s, &pane, "\r");
     rig.wait(&rig.s, &pane, "S1 newer orphan fills on its Enter", |s| {
         composer_has(s, "new-t-disk")
     });
+    assert_kept_drafts(&rig.t.dir, &[b"new-t-disk"]);
     assert!(rig.asks(&rig.s).is_empty() && rig.asks(&rig.t).len() == 1);
 }
 
@@ -984,9 +985,12 @@ fn per_target_ten_open_cap_and_both_close_forms_touch_only_that_journal() {
     }
     rig.typed(&pane, "t-over-cap");
     rig.raw(&rig.s, &pane, "\r");
-    rig.wait(&rig.s, &pane, "B2 T eleventh ask refused", |s| {
-        s.contains("refused") && s.contains("cap-full: 10/10")
+    rig.wait(&rig.s, &pane, "P2 T eleventh ask waits for the cap", |s| {
+        writing(s)
+            && s.contains("queued (0 ahead, waiting: cap-full)")
+            && !composer_has(s, "t-over-cap")
     });
+    assert_kept_drafts(&rig.t.dir, &[b"@lead t-over-cap"]);
     assert_eq!(rig.asks(&rig.t).len(), 10, "S count does not enter T cap");
     assert_eq!(rig.asks(&rig.s).len(), 1);
     rig.select(&pane, &rig.s);
@@ -997,6 +1001,21 @@ fn per_target_ten_open_cap_and_both_close_forms_touch_only_that_journal() {
     rig.select(&pane, &rig.t);
     free(&rig.s.dir);
     rig.enter(&pane, &rig.t, false);
+    rig.raw(&rig.s, &pane, "/close\r");
+    rig.wait(
+        &rig.s,
+        &pane,
+        "P2 first close withdraws the waiting line",
+        |s| {
+            s.contains("withdrawn")
+                && composer_has(s, "t-over-cap")
+                && draft_bodies(&rig.t.dir).is_empty()
+        },
+    );
+    assert!(
+        cancelled(&rig, &rig.t).is_empty(),
+        "withdrawal closes no open ask"
+    );
     rig.command(&pane, "/close", "closed ", |_| {
         Rig::event_count(&rig.t, "cancel") == 1
     });
@@ -1037,7 +1056,7 @@ fn per_target_ten_open_cap_and_both_close_forms_touch_only_that_journal() {
 }
 
 #[test]
-fn apps_on_distinct_targets_compose_freely_and_only_sending_target_chat_is_excluded() {
+fn apps_on_distinct_targets_compose_freely_and_only_sending_target_chat_waits() {
     let rig = Rig::new("bsparallel", false);
     let s_chat = rig.chat(&rig.s);
     let t_chat = rig.chat(&rig.t);
@@ -1053,12 +1072,14 @@ fn apps_on_distinct_targets_compose_freely_and_only_sending_target_chat_is_exclu
     rig.wait(
         &rig.t,
         &t_chat,
-        "B2 T owner chat refused without waiting",
-        |s| s.contains("an ae app is writing to"),
+        "P2 T owner chat waits with an empty composer",
+        |s| {
+            s.contains("queued (0 ahead, waiting: held)")
+                && s.trim_end().lines().last() == Some("to lead>")
+        },
     );
     assert!(rig.asks(&rig.t).is_empty());
-    // Only the sending app's record exists; refused chat publishes none.
-    assert_kept_drafts(&rig.t.dir, &[b"t-app"]);
+    assert_kept_drafts(&rig.t.dir, &[b"@lead t-app", b"@lead t-chat-busy"]);
     rig.raw(&rig.s, &s_chat, "s-chat-free\r");
     rig.wait(&rig.s, &s_chat, "B2 unrelated S chat still submits", |_| {
         Rig::event_count(&rig.s, "ask") == 1
@@ -1066,6 +1087,18 @@ fn apps_on_distinct_targets_compose_freely_and_only_sending_target_chat_is_exclu
             && unlocked(&rig.s.dir, ".console-admission.lock")
     });
     assert!(rig.s.tool.submitted().contains("s-chat-free"));
+    rig.raw(&rig.t, &t_chat, "/close\r");
+    rig.wait(
+        &rig.t,
+        &t_chat,
+        "P2 T withdrawal returns only T chat's words",
+        |s| {
+            s.contains("withdrawn")
+                && s.trim_end().lines().last() == Some("to lead> t-chat-busy")
+                && draft_bodies(&rig.t.dir) == [b"@lead t-app".to_vec()]
+        },
+    );
+    assert!(cancelled(&rig, &rig.t).is_empty());
     drop(t_flight);
     rig.finished(&q, &rig.t, "t-app", 1);
     assert_eq!(rig.asks(&rig.t)[0].summary.as_deref(), Some("t-app"));
@@ -1075,11 +1108,14 @@ fn apps_on_distinct_targets_compose_freely_and_only_sending_target_chat_is_exclu
     rig.wait(
         &rig.s,
         &s_chat,
-        "B2 S owner chat refuses while T is free",
-        |s| s.contains("an ae app is writing to"),
+        "P2 S owner chat waits while T is free",
+        |s| {
+            s.contains("queued (0 ahead, waiting: held)")
+                && s.trim_end().lines().last() == Some("to lead>")
+        },
     );
     assert_eq!(rig.asks(&rig.s).len(), 1, "busy S chat adds no ask");
-    assert_kept_drafts(&rig.s.dir, &[b"s-app"]);
+    assert_kept_drafts(&rig.s.dir, &[b"@lead s-app", b"@lead s-chat-busy"]);
     rig.raw(&rig.t, &t_chat, "\x15/close\r");
     rig.wait(
         &rig.t,
@@ -1088,6 +1124,17 @@ fn apps_on_distinct_targets_compose_freely_and_only_sending_target_chat_is_exclu
         |s| s.contains("closed ") && Rig::event_count(&rig.t, "cancel") == 1,
     );
     assert!(rig.events(&rig.s).iter().all(|e| e.action != "cancel"));
+    rig.raw(&rig.s, &s_chat, "/close\r");
+    rig.wait(
+        &rig.s,
+        &s_chat,
+        "P2 S withdrawal returns only S chat's words",
+        |s| {
+            s.contains("withdrawn")
+                && s.trim_end().lines().last() == Some("to lead> s-chat-busy")
+                && draft_bodies(&rig.s.dir) == [b"@lead s-app".to_vec()]
+        },
+    );
     drop(s_flight);
     rig.finished(&p, &rig.s, "s-app", 2);
     assert_eq!(

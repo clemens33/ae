@@ -27,6 +27,7 @@ pub mod lane;
 pub mod link;
 pub mod needs;
 pub mod open;
+pub(crate) mod queue;
 pub mod relay_verify;
 pub mod shell;
 pub mod submit;
@@ -34,7 +35,7 @@ pub mod target;
 pub(crate) mod term;
 pub mod toggle;
 pub mod view;
-mod waiting;
+pub(crate) mod waiting;
 pub(crate) mod wrap;
 
 /// The usage text.
@@ -1320,6 +1321,10 @@ fn pump(
                     out.flush()?;
                     term.warning_painted();
                 }
+                if term.leaving() {
+                    term.close_window();
+                    return Ok(0);
+                }
             }
             None => std::thread::sleep(next.saturating_duration_since(std::time::Instant::now())),
         }
@@ -1333,6 +1338,18 @@ fn pump(
     reason = "the frozen chatq1 acceptance reads the instant one millisecond before a limit it built forward from its own clock"
 )]
 mod waiting_spec;
+
+#[cfg(test)]
+#[path = "console/queue_spec.rs"]
+mod queue_spec;
+
+#[cfg(test)]
+#[path = "console/recovery_spec.rs"]
+mod recovery_spec;
+
+#[cfg(test)]
+#[path = "console/queue_driver_spec.rs"]
+mod queue_driver_spec;
 
 #[cfg(test)]
 #[path = "console/applink_chat_spec.rs"]

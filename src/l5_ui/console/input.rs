@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use super::needs::SeatRef;
+use super::queue::Provenance;
 use super::submit::{Draft, Outcome};
 use super::target::{self, RoleRoute, Target};
 use super::view::{Style, Styled};
@@ -1449,6 +1450,10 @@ pub enum Command {
     BoardOperand,
     /// Run this line, the human's own command, outside the session.
     Shell(String),
+    /// `/quit`: leave, once the waiting messages allow it.
+    Quit,
+    /// `/retry <id>`: try a paused waiting message again.
+    Retry(String),
     Refused(String),
 }
 
@@ -1493,6 +1498,10 @@ pub fn command_to(raw: &[u8], pair: &[String], speaker: &str) -> Command {
             ("/close", []) => Command::Close(None),
             ("/close", [id]) => Command::Close(Some((*id).to_owned())),
             ("/close", _) => Command::Refused("/close takes at most one request id".to_owned()),
+            ("/quit", []) => Command::Quit,
+            ("/quit", _) => Command::Refused("/quit takes no argument".to_owned()),
+            ("/retry", [id]) => Command::Retry((*id).to_owned()),
+            ("/retry", _) => Command::Refused("/retry takes one message id".to_owned()),
             ("/open", [name]) if name.contains(':') => Command::Refused(format!(
                 "/open {name} names another session; this chat opens its own seats"
             )),
@@ -1589,6 +1598,15 @@ pub enum Effect {
         raw: Vec<u8>,
         line: String,
     },
+    /// `/quit`: leave once the waiting messages allow it.
+    Quit,
+    /// `/retry <id>` of a paused waiting message.
+    Retry(String),
+    /// The human's answer to a `/retry` confirmation of message `id`.
+    Confirm {
+        id: String,
+        yes: bool,
+    },
 }
 
 /// The console's input as a step machine. It composes asks only while it owns
@@ -1623,6 +1641,21 @@ pub struct Input {
     route: Option<RoleRoute>,
     confirmation: Option<Confirmation>,
     redirect: Option<RoleRoute>,
+    /// The recovered draft and kept records the composer's words carry.
+    provenance: Provenance,
+    /// What each line entered as a Send carried, in Enter order, until its
+    /// Send takes it: one token per Ask or Redirect, none for a command.
+    entered: std::collections::VecDeque<Provenance>,
+    /// The paused message whose `/retry` waits for Enter or Esc, armed when.
+    retrying: Option<(String, Instant)>,
+    /// The waiting rows as this console last printed them.
+    shown: Vec<super::waiting::RowView>,
+    /// What a quit said last while this console stays.
+    staying: Option<String>,
+    /// A quit lets this console leave.
+    leaving: bool,
+    /// Until when a verified Send looks for the next recovered draft to offer.
+    reoffer: Option<Instant>,
 }
 
 #[derive(Debug)]
@@ -1638,6 +1671,8 @@ struct Offer {
     bytes: Vec<u8>,
     how: String,
     at: Instant,
+    /// The claim of the orphan offered, consumed by its verified Send.
+    claim: Option<crate::store::Claim>,
 }
 
 const OFFER: &str =
@@ -1709,7 +1744,7 @@ impl Input {
 
     /// An armed choice takes Esc before either surface's normal Esc action.
     pub(crate) fn takes_escape(&self) -> bool {
-        self.offering() || self.confirmation.is_some()
+        self.offering() || self.confirmation.is_some() || self.retrying.is_some()
     }
 
     /// The human's ask text, with opaque attachment atoms left out. After
@@ -1758,6 +1793,8 @@ impl Input {
             self.composer.put_back(&raw);
             return None;
         };
+        let carried = std::mem::take(&mut self.provenance);
+        self.entered.push_back(carried);
         self.redirect = guard.route;
         Some(Effect::Redirect { raw, body })
     }
@@ -1779,6 +1816,7 @@ impl Input {
                 self.cancel_confirmation();
                 (self.since, self.reading) = (Some(now), None);
                 self.composer = self.composer.vacated();
+                self.provenance = Provenance::default();
                 let mut effects = vec![Effect::Paste(true)];
                 if self.read_only.take().is_some() {
                     effects.push(Effect::Print("accepting input".to_owned()));
@@ -1789,6 +1827,7 @@ impl Input {
                 self.cancel_confirmation();
                 (self.since, self.reading) = (None, Some(now));
                 self.composer = self.composer.vacated();
+                self.provenance = Provenance::default();
                 let line = format!("read-only: {why} - prefix h opens it");
                 self.read_only = Some(why);
                 vec![Effect::Paste(false), Effect::Print(line)]
@@ -1817,6 +1856,7 @@ impl Input {
                     bytes,
                     how: how.to_owned(),
                     at: Instant::now(),
+                    claim: None,
                 });
                 OFFER.to_owned()
             }
@@ -1828,6 +1868,140 @@ impl Input {
             Draft::Refused(why) => format!("refused: {why}"),
         };
         vec![Effect::Print(said)]
+    }
+
+    /// An orphan's `claim`, offered: Enter fills the composer with its bytes
+    /// and its claim, Esc discards it.
+    pub(crate) fn offer_claim(&mut self, claim: crate::store::Claim, how: &str) -> Vec<Effect> {
+        if self.since.is_none() {
+            return Vec::new();
+        }
+        self.offer = Some(Offer {
+            bytes: claim.bytes.clone(),
+            how: how.to_owned(),
+            at: Instant::now(),
+            claim: Some(claim),
+        });
+        vec![Effect::Print(OFFER.to_owned())]
+    }
+
+    /// What a taken input found: a claim is offered, a kept line restored.
+    pub(crate) fn restore_found(&mut self, found: super::submit::Found, how: &str) -> Vec<Effect> {
+        match found {
+            super::submit::Found::Claimed(claim) => self.offer_claim(claim, how),
+            super::submit::Found::Draft(draft) => self.restore_for(draft, how),
+            super::submit::Found::Restored(claim) => {
+                if self.since.is_none() {
+                    return Vec::new();
+                }
+                let line = claim.bytes.clone();
+                self.provenance.claim = Some(claim);
+                self.restore_for(super::submit::Draft::Kept(line), how)
+            }
+            super::submit::Found::Own(record, line) => {
+                if self.since.is_none() {
+                    return Vec::new();
+                }
+                if !self.provenance.supersedes.contains(&record) {
+                    self.provenance.supersedes.push(record);
+                }
+                self.restore_for(super::submit::Draft::Kept(line), how)
+            }
+        }
+    }
+
+    /// What the line just entered carried: empty when it carried nothing.
+    pub(crate) fn take_entered(&mut self) -> Provenance {
+        self.entered.pop_front().unwrap_or_default()
+    }
+
+    /// A Send's words back in the composer, ahead of anything typed since,
+    /// with the records and the claim they carry.
+    pub(crate) fn give_back(&mut self, raw: &[u8], carried: Provenance) {
+        self.put_back(raw);
+        self.provenance.supersedes.extend(carried.supersedes);
+        if carried.claim.is_some() {
+            self.provenance.claim = carried.claim;
+        }
+    }
+
+    /// Whether the composer is empty, offers nothing and carries nothing: only
+    /// then may a quit keep an unsaved line in its record.
+    pub(crate) fn composer_free(&self) -> bool {
+        self.draft().is_empty()
+            && !self.offering()
+            && self.provenance.claim.is_none()
+            && self.provenance.supersedes.is_empty()
+            && self.entered.is_empty()
+    }
+
+    /// Arm the `/retry` confirmation of `id`: the next Enter confirms it, any
+    /// other key keeps the message paused.
+    pub(crate) fn arm_retry(&mut self, id: String) {
+        self.retrying = Some((id, Instant::now()));
+    }
+
+    /// The rows of `rows` that differ from those last shown; `rows` are shown now.
+    pub(crate) fn rows_changed(
+        &mut self,
+        rows: Vec<super::waiting::RowView>,
+    ) -> Vec<super::waiting::RowView> {
+        let changed = rows
+            .iter()
+            .filter(|row| !self.shown.contains(row))
+            .cloned()
+            .collect();
+        self.shown = rows;
+        changed
+    }
+
+    /// `words` when a quit says something new while this console stays.
+    pub(crate) fn stay(&mut self, words: String) -> Option<String> {
+        if self.staying.as_ref() == Some(&words) {
+            return None;
+        }
+        self.staying = Some(words.clone());
+        Some(words)
+    }
+
+    /// The quit lets this console leave.
+    pub(crate) fn leave(&mut self) {
+        self.leaving = true;
+    }
+
+    /// Whether a quit lets this console leave.
+    pub(crate) fn leaving(&self) -> bool {
+        self.leaving
+    }
+
+    /// Look for the next recovered draft to offer until `until`.
+    pub(crate) fn look_for_offer(&mut self, until: Instant) {
+        self.reoffer = Some(until);
+    }
+
+    /// Whether to look for the next recovered draft at `now`: while looking,
+    /// on an owner's empty composer with nothing offered.
+    pub(crate) fn offer_due(&mut self, now: Instant) -> bool {
+        match self.reoffer {
+            Some(until) if now > until => {
+                self.reoffer = None;
+                false
+            }
+            Some(_) => {
+                self.since.is_some() && self.offer.is_none() && self.composer.bytes.is_empty()
+            }
+            None => false,
+        }
+    }
+
+    /// Whether a verified Send still looks for the next recovered draft.
+    pub(crate) fn looking_for_offer(&self) -> bool {
+        self.reoffer.is_some()
+    }
+
+    /// The next recovered draft was found, or none is left.
+    pub(crate) fn offer_found(&mut self) {
+        self.reoffer = None;
     }
 
     /// Re-entry presents the same claim, never discovering a second orphan.
@@ -1882,6 +2056,7 @@ impl Input {
                     Key::Enter => {
                         if let Some(offer) = self.offer.take() {
                             effects.extend(self.restore_for(Draft::Kept(offer.bytes), &offer.how));
+                            self.provenance.claim = offer.claim;
                         }
                         self.spent = Some(origin);
                     }
@@ -1892,6 +2067,18 @@ impl Input {
                     _ => {}
                 }
                 continue;
+            }
+            if let Some((id, at)) = self.retrying.take() {
+                if origin <= at {
+                    self.retrying = Some((id, at));
+                } else {
+                    let yes = key == Key::Enter;
+                    effects.push(Effect::Confirm { id, yes });
+                    if matches!(key, Key::Enter | Key::Escape) {
+                        self.spent = Some(origin);
+                        continue;
+                    }
+                }
             }
             if key == Key::CopyDraft {
                 effects.push(Effect::Copy(self.composer.draft_text(false)));
@@ -1935,34 +2122,63 @@ impl Input {
                 }
                 key => self.composer.key(key),
             };
-            let effect = match entered {
-                None | Some(Entered::Empty) => continue,
-                Some(Entered::Over) => Effect::Print(format!(
-                    "refused: the draft is over {CAP} bytes - ^U clears it"
-                )),
-                Some(Entered::Line(raw)) if self.since.is_none() => self.read_only_line(&raw),
-                Some(Entered::Line(raw)) => match command_to(&raw, &self.pair, self.speaker()) {
-                    Command::Ask { seat, body } => {
-                        let at = self.pair.iter().position(|name| *name == seat);
-                        self.speaker = at.filter(|_| raw.starts_with(b"@")).unwrap_or(self.speaker);
-                        Effect::Ask { raw, seat, body }
-                    }
-                    Command::Close(id) => Effect::Close(id),
-                    Command::Open(name) => self.open(&name),
-                    Command::More(number) => Effect::More(number),
-                    Command::Board => Effect::Board,
-                    Command::BoardBacklog => Effect::BoardBacklog,
-                    Command::BoardOperand => Effect::Print(BOARD_OPERAND.to_owned()),
-                    Command::Shell(line) => Effect::Shell { raw, line },
-                    Command::Refused(why) => {
-                        self.composer.put_back(&raw);
-                        Effect::Print(format!("refused: {why}"))
-                    }
-                },
-            };
-            effects.push(effect);
+            effects.extend(self.entered_line(entered));
         }
         effects
+    }
+
+    /// What one Enter produced, its provenance token bound to it: a Send
+    /// queues the token, words a command put back keep it, anything else
+    /// drops it.
+    fn entered_line(&mut self, entered: Option<Entered>) -> Option<Effect> {
+        let carried = if matches!(entered, Some(Entered::Line(_))) {
+            Some(std::mem::take(&mut self.provenance))
+        } else {
+            if self.composer.bytes.is_empty() {
+                self.provenance = Provenance::default();
+            }
+            None
+        };
+        let effect = match entered {
+            None | Some(Entered::Empty) => return None,
+            Some(Entered::Over) => Effect::Print(format!(
+                "refused: the draft is over {CAP} bytes - ^U clears it"
+            )),
+            Some(Entered::Line(raw)) if self.since.is_none() => self.read_only_line(&raw),
+            Some(Entered::Line(raw)) => self.written(raw),
+        };
+        if let Some(carried) = carried {
+            if matches!(effect, Effect::Ask { .. } | Effect::Redirect { .. }) {
+                self.entered.push_back(carried);
+            } else if !self.composer.bytes.is_empty() {
+                self.provenance = carried;
+            }
+        }
+        Some(effect)
+    }
+
+    /// What a line entered while this input writes asks for.
+    fn written(&mut self, raw: Vec<u8>) -> Effect {
+        match command_to(&raw, &self.pair, self.speaker()) {
+            Command::Ask { seat, body } => {
+                let at = self.pair.iter().position(|name| *name == seat);
+                self.speaker = at.filter(|_| raw.starts_with(b"@")).unwrap_or(self.speaker);
+                Effect::Ask { raw, seat, body }
+            }
+            Command::Close(id) => Effect::Close(id),
+            Command::Open(name) => self.open(&name),
+            Command::More(number) => Effect::More(number),
+            Command::Board => Effect::Board,
+            Command::BoardBacklog => Effect::BoardBacklog,
+            Command::BoardOperand => Effect::Print(BOARD_OPERAND.to_owned()),
+            Command::Shell(line) => Effect::Shell { raw, line },
+            Command::Quit => Effect::Quit,
+            Command::Retry(id) => Effect::Retry(id),
+            Command::Refused(why) => {
+                self.composer.put_back(&raw);
+                Effect::Print(format!("refused: {why}"))
+            }
+        }
     }
 
     fn read_only_line(&mut self, raw: &[u8]) -> Effect {
@@ -2002,6 +2218,7 @@ impl Input {
         self.cancel_confirmation();
         let had = !self.draft().is_empty();
         let _ = self.composer.key(Key::ClearLine);
+        self.provenance = Provenance::default();
         had
     }
 
@@ -2010,6 +2227,7 @@ impl Input {
     pub fn vacate(&mut self) {
         self.cancel_confirmation();
         self.composer = self.composer.vacated();
+        self.provenance = Provenance::default();
     }
 
     /// `/open name`: the seat of that name in the last settled roster, or why not.
@@ -2336,6 +2554,9 @@ pub(super) fn paint_target(
             | Effect::BoardBacklog
             | Effect::Copy(_)
             | Effect::Shell { .. }
+            | Effect::Quit
+            | Effect::Retry(_)
+            | Effect::Confirm { .. }
             | Effect::ImagePaste => {}
         }
     }

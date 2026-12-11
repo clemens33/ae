@@ -121,6 +121,40 @@ pub(crate) fn recover(record: &store::DraftRecord) -> Draft {
     restored(read, offered)
 }
 
+/// What a composer finds when it takes the input: this process's own kept
+/// line, else the oldest orphan, claimed for an offer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Found {
+    Claimed(store::Claim),
+    Draft(Draft),
+    /// A line this process returned whose own record stays: the record it
+    /// is kept in, and the line.
+    Own(String, Vec<u8>),
+    /// This record's own line, restored with a claim of its own, so the
+    /// verified Send that carries it removes it.
+    Restored(store::Claim),
+}
+
+/// [`Found`] in `record`'s session: a claim only while `record` holds no
+/// line of its own, so one offer stands at a time.
+pub(crate) fn find(record: &store::DraftRecord) -> Found {
+    match record.claim_next() {
+        Ok(Some(claim)) => Found::Claimed(claim),
+        Ok(None) => match record.claim_own() {
+            Ok(Some(own)) => Found::Restored(own),
+            _ => Found::Draft(recover(record)),
+        },
+        // A kept draft that cannot be claimed names its own fault when the
+        // recovery read sees one (over the cap, not a regular file).
+        Err(why) => match recover(record) {
+            refused @ Draft::Refused(_) => Found::Draft(refused),
+            _ => Found::Draft(Draft::Refused(format!(
+                "the kept draft could not be claimed ({why}) and was not restored"
+            ))),
+        },
+    }
+}
+
 fn restored(read: Result<SourceRead, Oversized>, offered: bool) -> Draft {
     let no = |what: String| Draft::Refused(format!("the kept draft {what} and was not restored"));
     match read {
@@ -137,10 +171,14 @@ fn restored(read: Result<SourceRead, Oversized>, offered: bool) -> Draft {
 /// One process identity, with one lifetime hold per touched session incarnation.
 /// Browsing keeps these holds until a replacement is positively proven. An
 /// exec/restart mints a new identity, so the old process's durable records become
-/// orphans subject to the normal offer.
+/// orphans subject to the normal offer. The process's waiting messages live
+/// here too: one queue per process, started at its first Send.
 pub(crate) struct Recovery {
     instance: String,
     records: std::collections::BTreeMap<std::path::PathBuf, Arc<store::DraftRecord>>,
+    /// The waiting messages' records and this process's composer records.
+    live: Arc<super::queue::Live>,
+    queue: Option<super::queue::Queue>,
 }
 
 impl Default for Recovery {
@@ -148,20 +186,60 @@ impl Default for Recovery {
         Self {
             instance: crate::launch::generate_uuid(),
             records: std::collections::BTreeMap::default(),
+            live: super::queue::Live::new(),
+            queue: None,
         }
     }
 }
 
 impl Recovery {
+    /// This process's waiting messages, started now if they were not yet.
+    pub(crate) fn queue(&mut self) -> &super::queue::Queue {
+        let live = &self.live;
+        self.queue
+            .get_or_insert_with(|| super::queue::Queue::start(Arc::clone(live) as _))
+    }
+
+    /// What an empty composer of session `record` takes: a line this process
+    /// returned there first, else [`find`]'s choice.
+    pub(crate) fn find(&self, record: &store::DraftRecord) -> Found {
+        let dir = record.dir();
+        let own = self
+            .queue
+            .as_ref()
+            .zip(dir)
+            .and_then(|(queue, dir)| queue.kept(&dir));
+        match own {
+            Some((kept, line)) => Found::Own(kept, line),
+            None => find(record),
+        }
+    }
+
+    /// Carry every waiting line's ask through `carry` instead of the tracked
+    /// path: the app's test seam.
+    #[cfg(test)]
+    pub(crate) fn carry_with(&self, carry: super::queue::TestCarry) {
+        self.live.carry_with(carry);
+    }
+
+    /// This process's waiting messages, once a Send started them.
+    pub(crate) fn queued(&self) -> Option<&super::queue::Queue> {
+        self.queue.as_ref()
+    }
+
     pub(crate) fn record(&mut self, dir: &Path) -> Result<Arc<store::DraftRecord>, String> {
-        if self
+        let stale = self
             .records
             .get(dir)
-            .is_some_and(|record| record.is_current() == Some(false))
-        {
-            // Drop our stale Arc before reopening the same instance. Unknown
-            // identity keeps its cached hold and fails the mutation-time proof.
+            .filter(|record| record.is_current() == Some(false))
+            .cloned();
+        if let Some(stale) = stale {
+            // Drop every Arc this process keeps of the stale record before
+            // reopening the same instance: the last one holds its lifetime
+            // lock. Unknown identity keeps its cached hold and fails the
+            // mutation-time proof.
             self.records.remove(dir);
+            self.live.evict(&stale);
         }
         if let Some(record) = self.records.get(dir) {
             return Ok(Arc::clone(record));
@@ -169,6 +247,7 @@ impl Recovery {
         let record =
             store::DraftRecord::open(dir, &self.instance).map_err(|why| why.to_string())?;
         let record = Arc::new(record);
+        self.live.adopt(&record);
         self.records.insert(dir.to_owned(), Arc::clone(&record));
         Ok(record)
     }
@@ -222,6 +301,13 @@ pub(crate) struct Admitted {
     _lock: std::fs::File,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the waiting queue keeps each line in a record of its own; the admission tests still keep drafts in one"
+    )
+)]
 enum Kept {
     Legacy(store::SessionStore),
     Instance(Arc<store::DraftRecord>),
@@ -269,20 +355,10 @@ pub(crate) fn admit(
     )
 }
 
-pub(crate) fn admit_record(
-    held: &mut crate::events::Held,
-    dir: &Path,
-    session: &str,
-    raw: &[u8],
-    owns: impl FnOnce() -> Result<(), String>,
-    record: Arc<store::DraftRecord>,
-) -> Result<Admitted, String> {
-    let lock = admission(dir)?;
-    admit_kept(held, dir, session, raw, owns, Kept::Instance(record), lock)
-}
-
-/// [`admit_record`] under an admission lock the caller already holds: an
-/// `ae app` takes it without waiting before it proves anything here.
+/// A submit kept in `record` under an admission lock the caller already
+/// holds. The waiting queue keeps each line in a record of its own, so only
+/// the admission's own tests still keep a draft this way.
+#[cfg(test)]
 pub(crate) fn admit_record_locked(
     held: &mut crate::events::Held,
     dir: &Path,
@@ -409,6 +485,23 @@ pub(crate) fn admit_external(
     owns: impl FnOnce() -> Result<(), String>,
 ) -> Result<Admission, String> {
     let lock = admission(dir)?;
+    admit_external_locked(held, dir, session, id, owns, lock)
+}
+
+/// [`admit_external`] under the admission lock `lock` the caller already
+/// holds: a queued attempt takes it without waiting.
+///
+/// # Errors
+///
+/// Why nothing may be delivered; a full cap says `cap-full:` first.
+pub(crate) fn admit_external_locked(
+    held: &mut crate::events::Held,
+    dir: &Path,
+    session: &str,
+    id: &str,
+    owns: impl FnOnce() -> Result<(), String>,
+    lock: std::fs::File,
+) -> Result<Admission, String> {
     owns()?;
     let events = super::snapshot_in(held, dir)?;
     let recorded = events.iter().any(|event| {
@@ -505,6 +598,14 @@ impl Admitted {
 
 pub(crate) struct Finished {
     pub(crate) outcome: Outcome,
+    /// A redirect's definite refusal, given back to its origin.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "only a kept redirect draft refuses; the admission tests still keep one"
+        )
+    )]
     pub(crate) refusal: Option<String>,
 }
 

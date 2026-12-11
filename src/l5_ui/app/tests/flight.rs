@@ -3,6 +3,7 @@
 //! and the kept draft is cleared only by a sent ask.
 
 use super::*;
+use std::path::Path;
 use std::sync::{Mutex, mpsc};
 
 use std::sync::Arc;
@@ -90,10 +91,40 @@ fn said(app: &App, word: &str) -> bool {
     app.notices.iter().any(|(_, item)| item.body.contains(word))
 }
 
+/// The published item record carrying these exact addressed words.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the fixture reads its private draft directory and checks exact record bytes"
+)]
+fn kept_item(dir: &Path, words: &[u8]) -> PathBuf {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| crate::store::console_draft_instance(name.to_str()?))
+                .is_some()
+                && std::fs::read(path).is_ok_and(|bytes| bytes == words)
+        })
+        .expect("addressed item record exists")
+}
+
+fn paused_unknown(row: &crate::console::waiting::RowView) -> bool {
+    let id = &row.id;
+    row.words
+        == format!(
+            "paused: the message before may have landed (unknown) — check lead; /close {id} or /retry {id}"
+        )
+}
+
 /// The loop hands an ask to its delivery and is itself again at once: the
 /// hint row says the ask is on its way, a key is taken meanwhile, and the
 /// outcome lands, with the kept draft cleared, only when the delivery ends.
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the fixture waits for removal of its exact private draft record"
+)]
 fn an_ask_in_flight_does_not_stop_the_loop_and_its_outcome_lands_when_it_ends() {
     let root = Root::new("flight-loop");
     let dir = root.0.join("sessions").join("api");
@@ -113,20 +144,15 @@ fn an_ask_in_flight_does_not_stop_the_loop_and_its_outcome_lands_when_it_ends() 
         .expect("the delivery began");
     assert_eq!(app.note().as_deref(), Some("sending to lead…"));
     assert!(!sent(&app), "nothing is said before the delivery ends");
-    assert_eq!(
-        crate::console::submit::recover(&app.recovery.record(&dir).unwrap()),
-        crate::console::submit::Draft::Kept(b"hello".to_vec()),
-        "the line is kept while it is in flight"
-    );
+    let record = kept_item(&dir, b"@lead hello");
     // The loop still takes keys and draws.
     assert_eq!(app.compose(Key::Text(b"next".to_vec()), at), Some(()));
     assert_eq!(drafted(&app), "next");
     assert!(framed(&mut app).contains("next"));
     gate.release.send(()).unwrap();
     assert!(pump(&mut app, sent), "the outcome landed: {id}");
-    assert_eq!(
-        crate::console::submit::recover(&app.recovery.record(&dir).unwrap()),
-        crate::console::submit::Draft::Nothing,
+    assert!(
+        pump(&mut app, |_| !record.exists()),
         "a sent ask clears the kept draft"
     );
     assert_eq!(
@@ -137,10 +163,9 @@ fn an_ask_in_flight_does_not_stop_the_loop_and_its_outcome_lands_when_it_ends() 
     assert_eq!(app.note().as_deref(), Some("sent"));
 }
 
-/// A second Enter while one ask is in flight is refused where the human
-/// sees it, its line is back in the draft, and the seat is asked once.
+/// A second Enter queues behind the first flight and both asks land once.
 #[test]
-fn a_second_ask_while_one_is_in_flight_is_refused_and_never_delivered_twice() {
+fn a_second_ask_while_one_is_in_flight_waits_and_neither_is_delivered_twice() {
     let root = Root::new("flight-twice");
     let dir = root.0.join("sessions").join("api");
     let (mut app, _reader) = housed(&root);
@@ -149,24 +174,38 @@ fn a_second_ask_while_one_is_in_flight_is_refused_and_never_delivered_twice() {
     let gate = hold(&mut app, Some(dir.clone()), "");
     entered(&mut app, "one", at);
     assert!(app.deliver());
-    gate.entered.recv_timeout(PROMPT).expect("the first began");
+    let first = gate.entered.recv_timeout(PROMPT).expect("the first began");
     entered(&mut app, "two", at);
     let begun = Instant::now();
     assert!(app.deliver());
-    assert!(begun.elapsed() < PROMPT, "the refusal was not prompt");
-    assert!(said(&app, "still being delivered"), "{:?}", app.notices);
-    assert_eq!(
-        drafted(&app),
-        "two",
-        "the refused line is back in the draft"
-    );
+    assert!(begun.elapsed() < PROMPT, "the handoff was not prompt");
+    assert!(pump(&mut app, |app| app.rows.iter().any(|row| {
+        row.id != first && row.seat == "lead" && row.words == "queued (1 ahead, waiting: ready)"
+    })));
+    assert!(drafted(&app).is_empty(), "the second Send is accepted");
     assert!(
         gate.entered.try_recv().is_err(),
         "a second delivery began beside the first"
     );
     gate.release.send(()).unwrap();
+    let second = gate.entered.recv_timeout(PROMPT).expect("the second began");
     assert!(pump(&mut app, sent), "the first ask still lands");
-    assert_eq!(drafted(&app), "two");
+    assert_eq!(app.settling.as_ref().unwrap().id, first);
+    assert_ne!(second, first);
+    gate.release.send(()).unwrap();
+    assert!(pump(&mut app, |app| {
+        app.settling
+            .as_ref()
+            .is_some_and(|s| s.word == "sent" && s.id == second)
+    }));
+    let journal = crate::store::open(&dir).complete_records();
+    let asks: Vec<_> = String::from_utf8_lossy(&journal)
+        .lines()
+        .filter_map(|line| crate::events::Event::parse_line(line).ok())
+        .filter(|event| event.action == "ask")
+        .filter_map(|event| event.reference)
+        .collect();
+    assert_eq!(asks, [first, second]);
 }
 
 /// An ask whose delivery leaves no record keeps its draft and is told in
@@ -183,21 +222,22 @@ fn an_unrecorded_delivery_keeps_the_draft_and_says_so_when_it_ends() {
     let begun = Instant::now();
     assert!(app.deliver());
     assert!(begun.elapsed() < PROMPT, "the loop was held");
-    gate.entered
+    let id = gate
+        .entered
         .recv_timeout(PROMPT)
         .expect("the delivery began");
     gate.release.send(()).unwrap();
     assert!(pump(&mut app, |app| said(app, "no record of it")));
+    assert!(pump(&mut app, |app| app
+        .rows
+        .iter()
+        .any(|row| row.id == id && paused_unknown(row))));
     assert!(
         said(&app, SAYS),
         "the delivery's own words are shown: {:?}",
         app.notices
     );
-    assert_eq!(
-        crate::console::submit::recover(&app.recovery.record(&dir).unwrap()),
-        crate::console::submit::Draft::Kept(b"lost".to_vec()),
-        "an ask nothing recorded keeps its draft"
-    );
+    let _record = kept_item(&dir, b"@lead lost");
     assert!(!sent(&app));
 }
 
@@ -264,8 +304,8 @@ fn a_released_lease_stays_held_by_the_flight_and_both_locks_are_held_until_it_la
 
 /// The lease a flight keeps is its own incarnation's. A session replaced under
 /// the same name while the ask is in flight has a lease of its own, and the
-/// new window may compose despite its held lease; submissions use that new
-/// lease after the old Flight ends, never its old unlinked file.
+/// new window may compose and queue despite its held lease. Its attempt waits
+/// for the replacement's own lease after the old attempt ends.
 #[test]
 fn a_replaced_session_is_never_entered_through_the_old_flights_lease() {
     let root = Root::new("flight-replaced");
@@ -276,8 +316,8 @@ fn a_replaced_session_is_never_entered_through_the_old_flights_lease() {
     let gate = hold(&mut app, None, "");
     entered(&mut app, "one", at);
     assert!(app.deliver());
-    gate.entered.recv_timeout(PROMPT).expect("the first began");
-    let old_lease = Arc::clone(&app.flight.as_ref().unwrap().lease);
+    let first_id = gate.entered.recv_timeout(PROMPT).expect("the first began");
+    assert!(!lease_free(&root), "the first attempt holds its old lease");
     app.write(false);
     // Another incarnation under the same name: a new directory, a new id.
     let new_id = ID.replace("1234", "bbbb");
@@ -295,34 +335,30 @@ fn a_replaced_session_is_never_entered_through_the_old_flights_lease() {
     assert!(app.held.is_none());
     entered(&mut app, "two", Instant::now());
     assert!(app.deliver());
-    assert!(said(&app, "still being delivered"), "one Flight per app");
-    assert_eq!(drafted(&app), "two");
+    assert!(drafted(&app).is_empty(), "the second Send is accepted");
     gate.release.send(()).unwrap();
     assert!(
-        pump(&mut app, |app| app.flight.is_none()),
-        "the flight ended"
+        pump(&mut app, |app| app.rows.iter().any(|row| {
+            row.id != first_id && row.words == "queued (0 ahead, waiting: held)"
+        })),
+        "the second Send waits for the replacement's held lease"
     );
-    assert_eq!(app.compose(Key::Enter, Instant::now()), Some(()));
-    assert!(app.deliver());
-    assert!(said(&app, "another window is sending to api"));
-    assert_eq!(drafted(&app), "two", "new lease contention keeps the draft");
     assert!(gate.entered.try_recv().is_err());
     drop(rival);
-    assert_eq!(app.compose(Key::Enter, Instant::now()), Some(()));
-    assert!(app.deliver());
-    gate.entered
+    let second_id = gate
+        .entered
         .recv_timeout(PROMPT)
         .expect("replacement delivery began");
-    assert!(
-        !Arc::ptr_eq(&old_lease, &app.flight.as_ref().unwrap().lease),
-        "the replacement submits under its own lease"
-    );
+    assert_ne!(first_id, second_id, "the replacement attempts its own Send");
     assert!(
         !lease_free(&root),
         "new Flight holds the replacement's lease"
     );
     gate.release.send(()).unwrap();
-    assert!(pump(&mut app, |app| app.flight.is_none()));
+    assert!(
+        pump(&mut app, |_| lease_free(&root)),
+        "the replacement attempt releases its own lease"
+    );
 }
 
 /// `/close` needs the admission an ask in flight holds: refused by name, then
@@ -419,6 +455,7 @@ fn a_delivery_that_dies_lands_as_unrecorded_and_frees_the_lock() {
     entered(&mut app, "doomed", at);
     assert!(app.deliver());
     assert!(pump(&mut app, |app| said(app, "no record of it")));
+    assert!(pump(&mut app, |app| app.rows.iter().any(paused_unknown)));
     assert!(
         said(&app, "the delivery ended without an answer"),
         "{:?}",
@@ -426,9 +463,5 @@ fn a_delivery_that_dies_lands_as_unrecorded_and_frees_the_lock() {
     );
     assert!(!sent(&app));
     assert!(admission_free(&root), "a dead thread let the lock go");
-    assert_eq!(
-        crate::console::submit::recover(&app.recovery.record(&dir).unwrap()),
-        crate::console::submit::Draft::Kept(b"doomed".to_vec()),
-        "an ask nothing recorded keeps its draft"
-    );
+    let _record = kept_item(&dir, b"@lead doomed");
 }

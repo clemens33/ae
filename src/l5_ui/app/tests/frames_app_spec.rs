@@ -183,6 +183,7 @@ fn three(asked: bool) -> (App, [Instant; 3]) {
             key: ("web".to_owned(), ID.to_owned()),
             entry: 0,
             raw: b"hi".to_vec(),
+            provenance: crate::console::queue::Provenance::default(),
             seat: "lead".to_owned(),
             body: "hi".to_owned(),
             about: "web".to_owned(),

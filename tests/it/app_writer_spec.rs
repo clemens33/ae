@@ -11,9 +11,11 @@
 )]
 
 use crate::app_mode::writing;
-use crate::draftclaim_spec::{assert_kept_drafts, assert_no_kept_draft, draft_bodies, offer_shown};
+use crate::draftclaim_spec::{
+    assert_kept_drafts, assert_no_kept_draft, draft_bodies, offer_line_count, offer_shown,
+};
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -100,7 +102,10 @@ pub(crate) struct Rig {
 
 impl Rig {
     pub(crate) fn new(tag: &str) -> Self {
-        let tool = super::deliver::Rig::new(tag, "codex", 0);
+        Self::with_tool(super::deliver::Rig::new(tag, "codex", 0))
+    }
+
+    pub(crate) fn with_tool(tool: super::deliver::Rig) -> Self {
         let root = tool
             .dir
             .parent()
@@ -167,6 +172,14 @@ impl Rig {
     }
 
     pub(crate) fn console(&self, chat: bool) -> String {
+        self.console_with_tmux_wrapper(chat, None)
+    }
+
+    pub(crate) fn console_with_tmux_wrapper(
+        &self,
+        chat: bool,
+        tmux_wrapper: Option<(&Path, &Path)>,
+    ) -> String {
         let gates = self.root.join("gates-owner");
         fs::create_dir(&gates).expect("owner read gates");
         for (key, value) in [
@@ -187,7 +200,24 @@ impl Rig {
             },
         )
         .expect("console choice");
-        let out = super::cli::ae()
+        let mut launch = super::cli::ae();
+        if let Some((bin, real_tmux)) = tmux_wrapper {
+            // tmux gives a new pane the unattached launch client's PATH.
+            // Keep the harness shadow already present in the runner's PATH.
+            let inherited = launch
+                .get_envs()
+                .find(|(name, _)| *name == "PATH")
+                .and_then(|(_, value)| value)
+                .expect("isolated runner PATH");
+            let path = std::env::join_paths(
+                std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(inherited)),
+            )
+            .expect("tmux fixture PATH");
+            launch
+                .env("PATH", path)
+                .env("CHATQ2_FIXTURE_TMUX", real_tmux);
+        }
+        let out = launch
             .env("AE_HOME", &self.root)
             .env("HOME", &self.root)
             .env("CONFIG_FILE", self.root.join("config"))
@@ -497,10 +527,20 @@ fn outside_tmux_app_writes_home_as_console_local_and_keeps_the_ten_open_cap() {
     rig.typed(&pane, "eleventh");
     rig.key(&pane, "Enter");
     rig.wait(&pane, "shared admission enforces ten open", |s| {
-        s.contains("cap-full: 10/10")
+        s.contains("queued (0 ahead, waiting: cap-full)")
     });
     assert_eq!(rig.asks().len(), 10);
+    assert_kept_drafts(&rig.tool.dir, &[b"@lead eleventh"]);
+    let journal = rig.tool.events();
     rig.free();
+    rig.typed(&pane, "/close");
+    rig.key(&pane, "Enter");
+    rig.wait(
+        &pane,
+        "withdraw the queued ask before closing an open ask",
+        |s| s.contains("withdrawn") && rig.draft_row(s).contains("eleventh"),
+    );
+    assert_eq!(rig.tool.events(), journal);
     rig.key(&pane, "C-u");
     rig.typed(&pane, "/close");
     rig.key(&pane, "Enter");
@@ -671,14 +711,18 @@ fn a_busy_writer_lease_does_not_hold_entry_or_swallow_composer_keys() {
     rig.typed(&pane, "fresh-with-held-lease");
     rig.key(&pane, "Enter");
     let started = Instant::now();
-    rig.wait(&pane, "S2 busy submit refuses and keeps writing", |s| {
-        writing(s) && s.contains("another window is sending to") && s.contains("Enter retries")
+    rig.wait(&pane, "P2 busy submit queues and keeps writing", |s| {
+        writing(s)
+            && s.contains("queued (0 ahead, waiting: held)")
+            && rig.draft_row(s).trim().is_empty()
     });
     assert!(started.elapsed() < Duration::from_secs(3));
-    assert!(
-        rig.draft_row(&rig.screen(&pane))
-            .contains("fresh-with-held-lease")
-    );
+    assert_kept_drafts(&rig.tool.dir, &[b"@lead fresh-with-held-lease"]);
+    rig.typed(&pane, "/close");
+    rig.key(&pane, "Enter");
+    rig.wait(&pane, "withdrawal returns the exact draft", |s| {
+        s.contains("withdrawn") && rig.draft_row(s).contains("fresh-with-held-lease")
+    });
     rig.typed(&pane, "-edited");
     assert!(rig.asks().is_empty());
     drop(witness);
@@ -902,6 +946,8 @@ fn acquisition_offers_the_legacy_line_once_then_restores_it_as_its_own() {
         "S1 acquisition offers the legacy orphan",
         offer_shown,
     );
+    let first_offers = offer_line_count(&offered);
+    assert_eq!(first_offers, 1, "the fresh window shows one offer");
     assert!(
         !rig.draft_row(&offered).contains("disk-first"),
         "S1 the offer fills nothing"
@@ -935,14 +981,11 @@ fn acquisition_offers_the_legacy_line_once_then_restores_it_as_its_own() {
     });
     rig.submit(&pane, "disk-first", 1);
     assert_kept_drafts(&rig.tool.dir, &[b"disk-latest"]);
-    rig.escape(&pane);
-    rig.raw(&pane, "i");
-    // S2: composing holds no lease. Wait for actual writing after Esc,
-    // not the previous offer's lane prose, before accepting the next offer.
+    // P2 offers the next orphan in the current writing entry.
     rig.wait(
         &pane,
-        "S1 next orphan is offered in the new writing entry",
-        |s| writing(s) && offer_shown(s) && rig.draft_row(s).trim().is_empty(),
+        "S1 next orphan is offered in the current writing entry",
+        |s| writing(s) && offer_line_count(s) > first_offers && rig.draft_row(s).trim().is_empty(),
     );
     rig.key(&pane, "Enter");
     rig.wait(&pane, "S1 the next orphan fills on its Enter", |s| {
@@ -973,6 +1016,18 @@ fn failed_send_keeps_disk_and_empty_reacquisition_restores_with_the_banner() {
         rig.key(&pane, "C-u");
         rig.escape(&pane);
         rig.enter(&pane);
+        if uncertain {
+            rig.wait(
+                &pane,
+                "R-B6 uncertain item stays paused on empty acquisition",
+                |s| {
+                    rig.draft_row(s).trim().is_empty()
+                        && s.contains("paused: the message before may have landed (uncertain)")
+                },
+            );
+            assert_kept_drafts(&rig.tool.dir, &[b"@lead failed-kept"]);
+            continue;
+        }
         rig.wait(
             &pane,
             "R-B6 failed-send line restored on later empty acquisition",
@@ -985,7 +1040,7 @@ fn failed_send_keeps_disk_and_empty_reacquisition_restores_with_the_banner() {
 }
 
 #[test]
-fn owner_chat_submit_and_close_refuse_busy_without_waiting_or_writing_disk() {
+fn owner_chat_queues_while_the_writer_is_held_and_only_open_ask_close_refuses() {
     let rig = Rig::new("wbchat");
     let chat = rig.console(true);
     fs::remove_file(rig.tool.dir.join(WRITER)).expect("fresh chat has no lease node");
@@ -1004,16 +1059,30 @@ fn owner_chat_submit_and_close_refuse_busy_without_waiting_or_writing_disk() {
     });
     let began = Instant::now();
     rig.key(&chat, "Enter");
-    rig.wait(&chat, "R-B1 owner chat nonblocking refusal", |s| {
-        s.contains("an ae app is writing to")
-    });
+    rig.wait(
+        &chat,
+        "P2 owner chat waits without blocking the composer",
+        |s| s.contains("queued (0 ahead, waiting: held)"),
+    );
     assert!(
         began.elapsed() < Duration::from_secs(3),
-        "chat never waits for writer lease"
+        "chat reports held without blocking input"
     );
     assert_eq!(rig.asks().len(), 1, "busy chat records no second ask");
-    // S1 migration: busy chat kept no record of any instance (inv. 1).
-    assert_no_kept_draft(&rig.tool.dir);
+    assert_kept_drafts(&rig.tool.dir, &[b"@lead chat-while-app-writes"]);
+    rig.raw(&chat, "/close");
+    rig.key(&chat, "Enter");
+    rig.wait(
+        &chat,
+        "P2 bare close withdraws waiting text and retires its record",
+        |s| {
+            s.contains("withdrawn")
+                && s.lines()
+                    .any(|row| row.trim_end() == "to lead> chat-while-app-writes")
+                && draft_bodies(&rig.tool.dir).is_empty()
+        },
+    );
+    assert_eq!(rig.asks().len(), 1, "withdrawal never submits");
     rig.key(&chat, "C-u");
     rig.raw(&chat, "/close");
     let previous = rig.screen(&chat).matches("an ae app is writing to").count();
@@ -1068,8 +1137,17 @@ fn failed_send(rig: &Rig, pane: &str, uncertain: bool) {
     rig.typed(pane, "failed-kept");
     if uncertain {
         rig.swallow_submit();
+        rig.key(pane, "Enter");
     } else {
-        // A real tracked-path refusal with no ask record gives Unknown.
+        // Change the seat only after the accepted line is durable, before input.
+        let held = rig.lease();
+        rig.key(pane, "Enter");
+        rig.wait(
+            pane,
+            "GUARD accepted line waits behind the held lease",
+            |s| s.contains("queued (0 ahead, waiting: held)"),
+        );
+        assert_kept_drafts(&rig.tool.dir, &[b"@lead failed-kept"]);
         rig.tmux(&[
             "set-option",
             "-p",
@@ -1078,28 +1156,27 @@ fn failed_send(rig: &Rig, pane: &str, uncertain: bool) {
             "@ae_agent",
             "missing-target",
         ]);
+        drop(held);
     }
-    rig.key(pane, "Enter");
     rig.wait(pane, "GUARD real failed outcome", |s| {
         s.contains(if uncertain {
-            "uncertain: check the lead pane"
+            "paused: the message before may have landed (uncertain)"
         } else {
-            "no record of it"
+            "changed while waiting"
         })
     });
-    // S1 migration: the failed line is kept in the WRITER's own record
-    // (invariants 1, 6), whichever instance file that is.
+    // The failed line stays in its own record.
     assert!(
         draft_bodies(&rig.tool.dir)
             .iter()
-            .any(|body| body == b"failed-kept"),
+            .any(|body| body == b"@lead failed-kept"),
         "kept failed draft: {:?}",
         draft_bodies(&rig.tool.dir)
     );
     assert_eq!(
         rig.asks().len(),
         usize::from(uncertain),
-        "Unknown has no ask; Uncertain has a durable unconfirmed ask"
+        "Pre-input failure has no ask; Uncertain has a durable unconfirmed ask"
     );
     if uncertain {
         assert!(
@@ -1179,37 +1256,26 @@ fn refresh_releases_an_identity_pair_or_home_that_is_no_longer_proven() {
     }
 }
 
-/// appcue R2 writer half: the owner's entry records its pane's place, so a
-/// second attempt names it; after release, a non-recording holder reads
-/// unknown. Both refusals keep `Esc browses` on the row (I2 clip check).
+/// Both a legacy holder record and an empty lease record yield a queued wait.
 #[test]
-fn submit_names_an_older_cores_recorded_holder_then_unknown() {
-    let rig = Rig::new("wbcue");
-    let (second, _) = rig.outside("second");
-    let witness = rig.lease();
-    fs::write(rig.tool.dir.join(WRITER), "1 work 0\n").expect("older core holder record");
-    rig.raw(&second, "i");
-    rig.wait(&second, "S2 entry ignores another core's lease", writing);
-    rig.typed(&second, "mixed-core-draft");
-    rig.key(&second, "Enter");
-    rig.wait(
-        &second,
-        "submit names the older core's recorded place",
-        |s| {
-            s.contains("another window is sending to")
-                && s.contains("held at work:0")
-                && s.contains("Enter retries")
-        },
-    );
-    assert!(
-        rig.draft_row(&rig.screen(&second))
-            .contains("mixed-core-draft")
-    );
-    fs::write(rig.tool.dir.join(WRITER), "").expect("non-recording holder");
-    rig.key(&second, "Enter");
-    rig.wait(&second, "non-recording holder reads unknown", |s| {
-        s.contains("holder unknown") && s.contains("Enter retries")
-    });
-    assert!(rig.asks().is_empty());
-    drop(witness);
+fn submit_waits_for_a_legacy_or_unrecorded_lease_holder() {
+    for (tag, record) in [("wbcue", "1 work 0\n"), ("wbcueempty", "")] {
+        let rig = Rig::new(tag);
+        let (second, _) = rig.outside("second");
+        let witness = rig.lease();
+        fs::write(rig.tool.dir.join(WRITER), record).expect("fixture holder record");
+        rig.raw(&second, "i");
+        rig.wait(&second, "S2 entry ignores another core's lease", writing);
+        rig.typed(&second, "mixed-core-draft");
+        rig.key(&second, "Enter");
+        rig.wait(
+            &second,
+            "P2 accepted Send waits for either lease holder",
+            |s| s.contains("queued (0 ahead, waiting: held)") && rig.draft_row(s).trim().is_empty(),
+        );
+        assert_kept_drafts(&rig.tool.dir, &[b"@lead mixed-core-draft"]);
+        assert!(rig.asks().is_empty());
+        rig.held();
+        drop(witness);
+    }
 }

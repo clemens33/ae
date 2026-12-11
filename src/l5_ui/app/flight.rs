@@ -1,10 +1,9 @@
 //! The flight: the staged copy shipped, the asks queued and in flight, their outcome words and the settle at quit.
 
 use super::{
-    App, Arc, Binding, Cell, Duration, Effect, FLASH_WINDOW, File, Instant, Item, Key, Kind,
-    LeaseFile, MouseKind, NOTICES, ORCH, QUIT_WINDOW, Reading, Receiver, RecvTimeoutError,
-    RoleRoute, Stage, Timestamp, Write, console, lines_word, mpsc, select, shell, submit, term,
-    terminal_text, transport, upgrade,
+    App, Binding, Cell, Duration, Effect, FLASH_WINDOW, File, Instant, Item, Key, Kind, LeaseFile,
+    MouseKind, NOTICES, ORCH, QUIT_WINDOW, Reading, RoleRoute, Stage, Timestamp, Write, console,
+    lines_word, select, shell, submit, term, terminal_text, transport, upgrade,
 };
 use crate::clipboard;
 
@@ -20,41 +19,26 @@ pub(super) struct Queued {
     /// The quiet lane note for a line routed away from the lead.
     pub(super) note: Option<String>,
     pub(super) redirect: Option<RoleRoute>,
+    /// The recovered draft and kept records the entered words carried.
+    pub(super) provenance: console::queue::Provenance,
 }
 
-/// The one ask on its way to its seat, carried off the loop's thread.
+/// A line this app handed to its queue, until it leaves the queue.
 pub(super) struct Flight {
-    id: String,
     seat: String,
-    /// The session the ask went to.
+    /// The session the line went to.
     about: String,
-    /// The origin to tell about a redirected ask.
-    source: Option<OriginDraft>,
-    /// The line as the human wrote it, back in its composer when ae gave up
-    /// delivering a plain ask.
-    own: OriginDraft,
+    /// The composer that sent it: its words come back there.
+    key: (String, String),
+    /// It went to the orchestrator: what became of it is said at its origin.
+    redirected: bool,
     /// The quiet lane note for a line routed away from the lead.
     note: Option<String>,
-    /// Its outcome, once the delivery has ended.
-    done: Receiver<submit::Finished>,
-    /// The writer lease its submit took on that very incarnation: held until
-    /// the delivery ends, whatever happens to the writing, so no other window
-    /// is admitted beside it.
-    pub(super) lease: Arc<LeaseFile>,
 }
 
-struct OriginDraft {
-    key: (String, String),
-    raw: Vec<u8>,
-}
-
-type Started = (String, Receiver<submit::Finished>, Arc<LeaseFile>);
-
-/// How long a quit waits for an ask in flight before it leaves it: the helpers'
-/// own delivery gives up by itself well inside it (the send lock waits two
-/// minutes, the quiet gate [`crate::deliver::DEFAULT_DEFER`], the submit
-/// proof seconds more).
-pub(super) const FLIGHT_QUIT_BOUND: Duration = Duration::from_mins(4);
+/// How long the end of the app waits for its waiting messages: the queue's
+/// own quit deadline, and the moment its fallback takes.
+pub(super) const FLIGHT_QUIT_BOUND: Duration = Duration::from_secs(35);
 
 /// An ask's outcome word, shown until the lane holds the ask itself.
 pub(super) struct Settling {
@@ -67,16 +51,18 @@ pub(super) struct Settling {
 }
 
 impl App {
-    /// Record where this app's pane sits in the lease a submit just took;
-    /// outside tmux, or when tmux or the grammar refuses, the record stays empty.
-    fn note_holder(&self, lease: &File) {
+    /// Where this app's pane sits, as a writer lease's holder record;
+    /// outside tmux, or when tmux or the grammar refuses, the record is empty.
+    fn holder_record(&self) -> Vec<u8> {
         let place = (self.server.as_ref().zip(self.pane.as_deref()))
             .and_then(|(server, pane)| transport::observe_pane_place(server, pane));
         let record = place.and_then(|(session, window)| console::holder::encode(&session, &window));
-        let _ = crate::store::SessionStore::console_writer_note(
-            lease,
-            record.as_deref().unwrap_or_default(),
-        );
+        record.unwrap_or_default()
+    }
+
+    /// Record where this app's pane sits in the lease a submit just took.
+    fn note_holder(&self, lease: &File) {
+        let _ = crate::store::SessionStore::console_writer_note(lease, &self.holder_record());
     }
 
     /// Send `text` to the tmux buffer and to the terminal clipboard of the
@@ -99,13 +85,26 @@ impl App {
         self.flash = Some((line, Instant::now()));
     }
 
-    /// The hint-row line now, loudest first: an ask on its way, an armed
-    /// key, a refused paste, an outcome the lane has not caught up with or a
-    /// topic's chat may not draw, another installed core.
+    /// The hint-row line now, loudest first: a quit that waits, an ask on
+    /// its way, an armed key, a refused paste, an outcome the lane has not
+    /// caught up with or a topic's chat may not draw, another installed core.
     pub(super) fn note(&self) -> Option<String> {
-        let queued = self.queued.first().map(|ask| ask.seat.as_str());
-        let flying = self.flight.as_ref().map(|flight| flight.seat.as_str());
-        let sending = queued.or(flying).map(|seat| format!("sending to {seat}…"));
+        // `quit_done` keeps a waiting quit's words in the flash.
+        if self.quitting
+            && let Some((line, _)) = &self.flash
+        {
+            return Some(line.clone());
+        }
+        let queued = self.queued.first().map(|ask| ask.seat.clone());
+        let handed = || {
+            let hand = self.unanswered?;
+            self.sends.get(&hand).map(|flight| flight.seat.clone())
+        };
+        let flying = || self.recovery.queued()?.sending();
+        let sending = queued
+            .or_else(handed)
+            .or_else(flying)
+            .map(|seat| format!("sending to {seat}…"));
         sending
             .or_else(|| self.armed.as_ref().map(|armed| armed.what.line()))
             .or_else(|| self.flash.as_ref().map(|(line, _)| line.clone()))
@@ -132,7 +131,11 @@ impl App {
     pub(super) fn blocker(&self, now: Instant) -> Option<upgrade::Blocker> {
         upgrade::restart_blocker(
             self.inputs.values().any(|input| !input.draft().is_empty()),
-            !self.queued.is_empty() || self.flight.is_some(),
+            !self.queued.is_empty()
+                || self
+                    .recovery
+                    .queued()
+                    .is_some_and(console::queue::Queue::busy),
             !self.deferred.is_empty(),
             self.composing(),
             self.held.is_some(),
@@ -303,23 +306,10 @@ impl App {
                     continue;
                 }
                 Effect::Ask { raw, seat, body } => {
-                    let Some((key, entry)) = (self.writer.as_ref()).map(|w| (w.key(), w.entry))
-                    else {
-                        self.notice(&about, "refused: not writing".to_owned());
+                    if self.queue_ask(&about, raw, seat, body) {
                         continue;
-                    };
-                    let (seat, body, note) = self.routed(&about, &raw, seat, body);
-                    self.queued.push(Queued {
-                        key,
-                        entry,
-                        raw,
-                        seat,
-                        body,
-                        about,
-                        note,
-                        redirect: None,
-                    });
-                    continue;
+                    }
+                    "refused: not writing".to_owned()
                 }
                 Effect::Redirect { raw, body } => {
                     if self.queue_redirect(&about, raw, body) {
@@ -327,7 +317,13 @@ impl App {
                     }
                     "refused: the orchestrator target is unproven".to_owned()
                 }
-                Effect::Close(id) => self.close(id.as_deref()),
+                effect @ (Effect::Close(_)
+                | Effect::Quit
+                | Effect::Retry(_)
+                | Effect::Confirm { .. }) => match self.waiting_effect(effect) {
+                    Some(line) => line,
+                    None => continue,
+                },
                 Effect::Open(seat) => match self.open_written(&seat) {
                     Some(line) => line,
                     None => continue,
@@ -355,6 +351,102 @@ impl App {
         self.show();
     }
 
+    /// `/close`, `/quit`, `/retry` and its confirmation: the waiting queue's
+    /// first, then, for a close the queue does not hold, the open asks'. The
+    /// line to notice, if any.
+    fn waiting_effect(&mut self, effect: Effect) -> Option<String> {
+        match effect {
+            Effect::Close(id) => {
+                let closed = self
+                    .recovery
+                    .queued()
+                    .map(|queue| queue.close(id.as_deref()));
+                match closed {
+                    Some(console::waiting::Close::Withdrawn(_)) => None,
+                    Some(console::waiting::Close::Refused(why)) => Some(format!("refused: {why}")),
+                    Some(console::waiting::Close::NotMine) | None => {
+                        Some(self.close(id.as_deref()))
+                    }
+                }
+            }
+            Effect::Quit => Some(
+                "refused: /quit is the tmux chat's; ^C over an empty composer quits".to_owned(),
+            ),
+            Effect::Retry(id) => match self.recovery.queue().retry(&id) {
+                Ok(words) => {
+                    if let Some(input) = self.writer_input_mut() {
+                        input.arm_retry(id);
+                    }
+                    self.flash = Some((words, Instant::now()));
+                    None
+                }
+                Err(why) => Some(format!("refused: {why}")),
+            },
+            Effect::Confirm { id, yes } => {
+                self.flash = None;
+                Some(match self.recovery.queue().confirm(&id, yes) {
+                    Ok(()) if yes => format!("retrying {id}"),
+                    Ok(()) => format!("{id} stays paused"),
+                    Err(why) => format!("refused: {why}"),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// An ask the writer entered, held until the frame that names its target
+    /// is drawn, with what its words carried. Whether a writer took it.
+    fn queue_ask(&mut self, about: &str, raw: Vec<u8>, seat: String, body: String) -> bool {
+        let Some((key, entry)) = (self.writer.as_ref()).map(|w| (w.key(), w.entry)) else {
+            return false;
+        };
+        let provenance = self
+            .writer_input_mut()
+            .map(console::input::Input::take_entered)
+            .unwrap_or_default();
+        let (seat, body, note) = self.routed(about, &raw, seat, body);
+        let mut provenance = provenance;
+        provenance.cut = self.cut(&seat, None);
+        self.queued.push(Queued {
+            key,
+            entry,
+            raw,
+            seat,
+            body,
+            about: about.to_owned(),
+            note,
+            redirect: None,
+            provenance,
+        });
+        true
+    }
+
+    /// The Send cut: the seat bound as the Enter is taken, before the frame
+    /// that releases the line to the queue. `None` while nothing writes.
+    fn cut(
+        &mut self,
+        seat: &str,
+        redirect: Option<&RoleRoute>,
+    ) -> Option<Result<console::queue::Bind, String>> {
+        let writer = self.writer.as_ref()?;
+        let recipient = redirect.map(RoleRoute::console);
+        let console = recipient.as_ref().unwrap_or(&writer.console);
+        let dest = Self::dest(console, redirect.cloned());
+        #[cfg(test)]
+        {
+            self.test_carry();
+        }
+        Some(self.recovery.queue().bind(&dest, seat))
+    }
+
+    /// The test's carry, when it set one, carries every line from now on.
+    #[cfg(test)]
+    fn test_carry(&self) {
+        if !std::sync::Arc::ptr_eq(&self.carry, &self.stock) {
+            self.recovery.carry_with(std::sync::Arc::clone(&self.carry));
+        }
+    }
+
     fn queue_redirect(&mut self, about: &str, raw: Vec<u8>, body: String) -> bool {
         let Some((key, entry)) = self.writer.as_ref().map(|w| (w.key(), w.entry)) else {
             return false;
@@ -362,10 +454,13 @@ impl App {
         let Some(input) = self.writer_input_mut() else {
             return false;
         };
+        let provenance = input.take_entered();
         let Some(route) = input.take_redirect() else {
-            input.put_back(&raw);
+            input.give_back(&raw, provenance);
             return false;
         };
+        let mut provenance = provenance;
+        provenance.cut = self.cut(route.seat(), Some(&route));
         self.queued.push(Queued {
             key,
             entry,
@@ -375,6 +470,7 @@ impl App {
             about: about.to_owned(),
             note: None,
             redirect: Some(route),
+            provenance,
         });
         true
     }
@@ -445,20 +541,20 @@ impl App {
         }
     }
 
-    /// One ask of `seat`, admitted here through the chat's own admission and
-    /// carried on a thread of its own through the tracked path: its request id,
-    /// the channel its outcome arrives on and the writer lease it holds. The
-    /// lease and the admission lock are taken without waiting, so a session
-    /// another window is sending to refuses at once. A session whose recorded
-    /// server that path cannot name is no longer proven: refused in its words
-    /// before anything is written.
+    /// Hand one line to this process's queue: the Send's own proof first —
+    /// this window writes, its session and lead pair are the ones its entry
+    /// proved, and the destination is still the session named — then the seat
+    /// is bound and the line is accepted while its record is saved. A
+    /// session no longer proven ends the writing, refused in its words before
+    /// anything is written. The words the composer carried go with the line.
     pub(super) fn begin(
         &mut self,
         raw: &[u8],
         seat: &str,
         body: String,
         redirect: Option<&RoleRoute>,
-    ) -> Result<Started, String> {
+    ) -> Result<console::queue::Hand, String> {
+        let carried = std::mem::take(&mut self.handing);
         let Some(writer) = &self.writer else {
             return Err("refused: not writing".to_owned());
         };
@@ -467,17 +563,7 @@ impl App {
             recipient.as_ref().unwrap_or(&writer.console),
             Cell::default(),
         );
-        let recovery = if redirect.is_some() {
-            &mut self.redirect_recovery
-        } else {
-            &mut self.recovery
-        };
-        let record = recovery.record(console.dir())?;
-        let (lease, lock) = term::send_locks(console).map_err(|why| format!("refused: {why}"))?;
-        let held = Arc::new(LeaseFile { file: lease });
-        self.note_holder(&held.file);
-        let owns = || {
-            self.owns(&lost)?;
+        let proven = self.owns(&lost).and_then(|()| {
             if let Some(route) = redirect {
                 return route.verify(console);
             }
@@ -485,179 +571,346 @@ impl App {
             let routed = crate::tracked::named_server(console.dir(), name, name);
             let routed = routed.map(drop).map_err(|why| why.message());
             routed.inspect_err(|why| lost.set(Some(why.clone())))
+        });
+        // Another window holding the lease only makes the line wait.
+        let proven = proven.and_then(|()| term::lease_usable(console));
+        let dest = Self::dest(console, redirect.cloned());
+        let owner = console::queue::Owner::App {
+            pair: writer.seats.clone(),
+            source: Self::dest(&writer.console, None),
+            holder: self.holder_record(),
         };
-        let kept = redirect.map(|_| format!("@{seat} {body}"));
-        let kept_raw = kept.as_ref().map_or(raw, |line| line.as_bytes());
-        let ask = term::Carry::of(console, seat, body).bind_role(redirect.cloned());
-        let admitted = term::admit_ask_locked(console, record, lock, owns, kept_raw, &ask);
-        self.unproven(lost, raw);
-        let admitted = admitted.map_err(|why| format!("refused: {why}"))?;
-        let id = ask.id().to_owned();
-        let (send, done) = mpsc::channel();
-        let named = id.clone();
-        let carry = Self::carry_delivery(self);
-        let thread = std::thread::Builder::new().name("ae-app-ask".to_owned());
-        // The admission lock goes with the ask: it is held until the delivery
-        // ends, and a thread that dies lets it go.
-        thread
-            .spawn(move || {
-                let outcome = admitted.finish_with_receipt(
-                    &mut crate::events::Held::default(),
-                    &named,
-                    || carry(ask),
-                );
-                let _ = send.send(outcome);
-            })
-            .map_err(|why| format!("refused: could not start the delivery ({why})"))?;
-        Ok((id, done, held))
+        let source = writer.console.dir().to_path_buf();
+        if let Err(why) = proven {
+            self.handing = carried;
+            self.unproven(lost, raw);
+            return Err(format!("refused: {why}"));
+        }
+        // The composer record takes this process's claims and a quit's
+        // unsaved line.
+        if let Err(why) = self.recovery.record(&source) {
+            self.handing = carried;
+            return Err(format!("refused: {why}"));
+        }
+        #[cfg(test)]
+        {
+            self.test_carry();
+        }
+        let line = console::queue::Line {
+            raw: raw.to_vec(),
+            seat: seat.to_owned(),
+            body,
+            dest,
+            owner,
+            provenance: carried.clone(),
+        };
+        let handed = self.recovery.queue().send(line, Instant::now());
+        handed.inspect_err(|_| self.handing = carried)
     }
 
-    #[cfg(not(test))]
-    fn carry_delivery(
-        _: &Self,
-    ) -> impl FnOnce(term::Carry) -> (String, Option<crate::tracked::Receipt>) + Send + use<> {
-        term::Carry::run_typed
+    /// `console`'s session as a line's destination.
+    fn dest(console: &console::Console, redirect: Option<RoleRoute>) -> console::queue::Dest {
+        console::queue::Dest {
+            dir: console.dir().to_path_buf(),
+            session: console.name().to_owned(),
+            uuid: console.uuid().to_owned(),
+            redirect,
+        }
     }
 
-    #[cfg(test)]
-    fn carry_delivery(
-        app: &Self,
-    ) -> impl FnOnce(term::Carry) -> (String, Option<crate::tracked::Receipt>) + Send + use<> {
-        let sink = Arc::clone(&app.carry);
-        move |ask| (sink(ask), None)
-    }
-
-    /// An ask whose delivery ended: its outcome, said as an ask's outcome is.
-    /// Whether one landed.
+    /// What this process's queue said since: each line that left it lands
+    /// here — its words, and a line given back into the composer that sent
+    /// it — and the waiting rows are redrawn when they changed. Whether
+    /// anything did.
     pub(super) fn land(&mut self) -> bool {
-        let Some(flight) = &self.flight else {
+        let Some(queue) = self.recovery.queued() else {
             return false;
         };
-        let submit::Finished { outcome, refusal } = match flight.done.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return false,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                let why = "the delivery ended without an answer";
-                submit::Finished {
-                    outcome: submit::Outcome::Unknown(flight.id.clone(), why.to_owned()),
-                    refusal: None,
+        let answers = queue.answers();
+        let rows = queue.rows();
+        let mut landed = false;
+        if rows != self.rows {
+            self.rows = rows;
+            self.row_sessions = queue.row_sessions();
+            self.noticed = self.noticed.wrapping_add(1);
+            landed = true;
+        }
+        for answer in answers {
+            landed = true;
+            let about = match &answer {
+                console::queue::Answer::Queued { hand, .. }
+                | console::queue::Answer::Kept { hand, .. }
+                | console::queue::Answer::Unsaved { hand, .. }
+                | console::queue::Answer::Paused { hand, .. } => Some(*hand),
+                console::queue::Answer::Consumed { .. } | console::queue::Answer::Settled(_) => {
+                    None
+                }
+            };
+            if about.is_some() && about == self.unanswered {
+                self.unanswered = None;
+            }
+            match answer {
+                console::queue::Answer::Queued { .. } | console::queue::Answer::Kept { .. } => {}
+                console::queue::Answer::Unsaved { hand, why, .. } => {
+                    let about = self.sends.get(&hand).map(|flight| flight.about.clone());
+                    self.notice(&about.unwrap_or_default(), why);
+                }
+                console::queue::Answer::Paused { hand, seat, why } => {
+                    // Its attempt ended: a paused line keeps its row and its
+                    // send, for /close or /retry.
+                    if self.flight == Some(hand) {
+                        self.flight = None;
+                    }
+                    let about = self.sends.get(&hand).map(|flight| flight.about.clone());
+                    let check = format!("check {seat} pane (Agents: n/p, oo opens a seat)");
+                    let line = console::input::unrecorded_line(&why, &check);
+                    self.notice(&about.unwrap_or_default(), line);
+                }
+                console::queue::Answer::Consumed { dir } => {
+                    let key = (self.writer.as_ref())
+                        .filter(|writer| writer.console.dir() == dir)
+                        .map(Binding::key);
+                    if let Some(key) = key {
+                        self.offer_next(&key);
+                    }
+                }
+                console::queue::Answer::Settled(done) => self.returned(done),
+            }
+        }
+        if landed {
+            self.show();
+        }
+        landed
+    }
+
+    /// The lines that left the queue together, in Send order: each composer
+    /// gets its returned lines back as one restore, then each line's words.
+    fn returned(&mut self, mut done: Vec<console::queue::Done>) {
+        let mut backs: Vec<((String, String), Vec<console::queue::Back>)> = Vec::new();
+        for done in &mut done {
+            let key = self.sends.get(&done.hand).map(|flight| flight.key.clone());
+            if let (Some(key), Some(back)) = (key, done.back.take()) {
+                match backs.iter_mut().find(|(at, _)| *at == key) {
+                    Some((_, lines)) => lines.push(back),
+                    None => backs.push((key, vec![back])),
                 }
             }
-        };
-        let Some(flight) = self.flight.take() else {
-            return false;
-        };
-        // The delivery is over: its lease goes, so another window may send.
-        drop(flight.lease);
-        if let Some(OriginDraft { key, raw }) = &flight.source {
-            let said = if let Some(why) = refusal {
-                if let Some(input) = self.inputs.get_mut(key) {
-                    input.put_back(raw);
-                }
-                format!("refused: orchestrator target {} · {why}", flight.about)
-            } else {
-                let said = console::input::outcome_line(&outcome, &flight.seat);
-                format!("{} · {said}", flight.about)
-            };
-            self.notice(&key.0, said);
-        } else if matches!(outcome, submit::Outcome::NotDelivered(_))
-            && let Some(input) = self.inputs.get_mut(&flight.own.key)
-        {
-            // Nothing reached the seat: the line goes back ahead of anything
-            // typed since, as a refused redirect's does.
-            input.put_back(&flight.own.raw);
         }
-        let mut lines = self.settle(flight.id, &flight.seat, &flight.about, outcome);
+        for (key, lines) in backs {
+            if let Some((raw, carried)) = console::queue::gathered(lines)
+                && let Some(input) = self.inputs.get_mut(&key)
+            {
+                input.give_back(&raw, carried);
+            }
+        }
+        for done in done {
+            self.landed(done);
+        }
+    }
+
+    /// One line that left the queue.
+    fn landed(&mut self, done: console::queue::Done) {
+        let Some(flight) = self.sends.remove(&done.hand) else {
+            return;
+        };
+        if self.flight == Some(done.hand) {
+            self.flight = None;
+        }
+        if self.unanswered == Some(done.hand) {
+            self.unanswered = None;
+        }
+        if !done.sent {
+            let (origin, said) = if flight.redirected {
+                (flight.key.0, format!("{} · {}", flight.about, done.words))
+            } else {
+                (flight.about, done.words)
+            };
+            self.notice(&origin, said);
+            return;
+        }
+        if flight.redirected {
+            self.notice(&flight.key.0, format!("{} · sent", flight.about));
+        }
+        let outcome = submit::Outcome::Sent(done.id.clone(), None);
+        let mut lines = self.settle(done.id, &flight.seat, &flight.about, outcome);
         lines.splice(0..0, flight.note);
         for line in lines {
             self.notice(&flight.about, line);
         }
         self.reread_target(&flight.about);
-        self.show();
-        true
+        self.offer_next(&flight.key);
     }
 
-    /// End the loop's wait on an ask in flight, so a quit never cuts a
-    /// delivery off half way: the terminal is already back, the human is told
-    /// what is awaited, and the wait is [`FLIGHT_QUIT_BOUND`] at most.
+    /// After a verified Send, the next recovered draft of the composer that
+    /// sent it, offered when that composer is empty and offers nothing.
+    fn offer_next(&mut self, key: &(String, String)) {
+        let writes = self.writer.as_ref().is_some_and(|w| w.key() == *key);
+        let dir = self.writer.as_ref().map(|w| w.console.dir().to_path_buf());
+        let Some(dir) = dir.filter(|_| writes) else {
+            return;
+        };
+        let idle = self
+            .inputs
+            .get(key)
+            .is_some_and(|input| !input.offering() && input.draft().is_empty());
+        if !idle {
+            return;
+        }
+        let Ok(record) = self.recovery.record(&dir) else {
+            return;
+        };
+        if let submit::Found::Claimed(claim) = submit::find(&record)
+            && let Some(input) = self.inputs.get_mut(key)
+        {
+            let shown = input.offer_claim(claim, "(Agents: n/p, oo opens a seat)");
+            self.effects(shown);
+        }
+    }
+
+    /// The end of the app: its waiting messages stop, and it waits for those
+    /// being saved or delivered at most `bound`, telling the human what is
+    /// awaited and what stays for the next start.
     pub(super) fn finish_flight(
         &mut self,
         err: &mut impl Write,
         bound: Duration,
     ) -> std::io::Result<()> {
-        let Some(flight) = self.flight.take() else {
+        let Some(queue) = self.recovery.queued() else {
             return Ok(());
         };
-        let seat = terminal_text(&flight.seat);
-        writeln!(
-            err,
-            "ae app: finishing the delivery to {seat} (^C stops it)"
-        )?;
-        if matches!(
-            flight.done.recv_timeout(bound),
-            Err(RecvTimeoutError::Timeout)
-        ) {
-            let secs = bound.as_secs_f32();
+        if !queue.busy() && !self.quitting {
+            return Ok(());
+        }
+        let start = Instant::now();
+        queue.quit_pressed(start);
+        let flying = queue.sending().map(|seat| terminal_text(&seat));
+        if let Some(seat) = &flying {
             writeln!(
                 err,
-                "ae app: the delivery to {seat} was not over in {secs}s"
+                "ae app: finishing the delivery to {seat} (^C stops it)"
             )?;
         }
-        Ok(())
+        let mut said: Option<String> = None;
+        loop {
+            let now = Instant::now();
+            let words = match queue.leaving(now, self.composers_free()) {
+                Some(console::queue::Leave::Exit(words)) => {
+                    if !words.is_empty() {
+                        writeln!(err, "ae app: {}", terminal_text(&words))?;
+                    }
+                    return Ok(());
+                }
+                Some(console::queue::Leave::Stay(words)) => words,
+                None => return Ok(()),
+            };
+            if now.saturating_duration_since(start) >= bound {
+                if let Some(seat) = flying.as_ref().filter(|_| queue.sending().is_some()) {
+                    let secs = bound.as_secs_f32();
+                    writeln!(
+                        err,
+                        "ae app: the delivery to {seat} was not over in {secs}s"
+                    )?;
+                }
+                writeln!(err, "ae app: {}", terminal_text(&words))?;
+                return Ok(());
+            }
+            if words.starts_with("not quitting") {
+                // The end cannot stay: the second quit keeps what it can.
+                queue.quit_pressed(now);
+            }
+            if said.as_ref() != Some(&words) {
+                writeln!(err, "ae app: {}", terminal_text(&words))?;
+                said = Some(words);
+            }
+            // Whatever the queue says next is a reason to look again.
+            let _ = queue.wait_answer(now + Duration::from_millis(100));
+        }
+    }
+
+    /// A quit asked while messages wait: the first stops every new Send and
+    /// waits, a later one is the second quit. Whether the app stays for now.
+    pub(super) fn quit_waits(&mut self, now: Instant) -> bool {
+        let Some(queue) = self.recovery.queued() else {
+            return false;
+        };
+        if !queue.busy() && !self.quitting {
+            return false;
+        }
+        queue.quit_pressed(now);
+        self.quitting = true;
+        !self.quit_done(now)
+    }
+
+    /// Whether every composer of this app is empty and carries nothing: only
+    /// then may a quit keep an unsaved line in a composer record.
+    fn composers_free(&self) -> bool {
+        self.inputs
+            .values()
+            .all(console::input::Input::composer_free)
+    }
+
+    /// Whether a quit that waited may leave now; its words while it stays.
+    pub(super) fn quit_done(&mut self, now: Instant) -> bool {
+        if !self.quitting {
+            return false;
+        }
+        let Some(queue) = self.recovery.queued() else {
+            return true;
+        };
+        match queue.leaving(now, self.composers_free()) {
+            Some(console::queue::Leave::Stay(words)) => {
+                // Changed words need a frame: no queue answer may come to draw them.
+                if self.flash.as_ref().is_none_or(|(line, _)| *line != words) {
+                    self.again = true;
+                }
+                self.flash = Some((words, now));
+                false
+            }
+            Some(console::queue::Leave::Exit(_)) | None => true,
+        }
     }
 
     /// Deliver the queued asks, after the frame that named their target. Each
     /// is re-proven first: a writer that ended since asks nothing and its
-    /// line goes back to the draft in memory. An admitted ask is carried on a
-    /// thread of its own and lands in [`App::land`]; one at a time, so an ask
-    /// behind it is refused where the human sees it. Whether any ran.
+    /// line goes back to the draft in memory. A proven line is handed to the
+    /// queue, which carries it off the loop's thread; what becomes of it
+    /// lands in [`App::land`]. Whether any ran.
     pub(super) fn deliver(&mut self) -> bool {
         let queued = std::mem::take(&mut self.queued);
         let ran = !queued.is_empty();
         for q in queued {
             let destination = q.redirect.as_ref().map_or(&q.about, |route| &route.name);
+            let destination = destination.clone();
             let live = (self.writer.as_ref()).is_some_and(|writer| writer.entry == q.entry);
             let told = if live {
-                let begun = match &self.flight {
-                    Some(flight) => Err(format!(
-                        "not sent to {}: an ask to {} is still being delivered; the line is back in the draft",
-                        q.seat, flight.seat
-                    )),
-                    None => self.begin(&q.raw, &q.seat, q.body, q.redirect.as_ref()),
-                };
-                match begun {
-                    Ok((id, done, lease)) => {
+                self.handing = q.provenance;
+                match self.begin(&q.raw, &q.seat, q.body, q.redirect.as_ref()) {
+                    Ok(hand) => {
                         if self.panel_entry(&q.key) {
                             self.in_panel(|app| app.model.newest());
                         } else if self.model.selected() == Some(q.key.0.as_str()) {
                             let _ = self.model.newest();
                         }
-                        let own = OriginDraft {
-                            key: q.key.clone(),
-                            raw: q.raw.clone(),
-                        };
-                        self.flight = Some(Flight {
-                            id,
-                            seat: q.seat,
-                            about: destination.clone(),
-                            own,
-                            source: q.redirect.as_ref().map(|_| OriginDraft {
+                        (self.flight, self.unanswered) = (Some(hand), Some(hand));
+                        self.sends.insert(
+                            hand,
+                            Flight {
+                                seat: q.seat,
+                                about: destination,
                                 key: q.key,
-                                raw: q.raw,
-                            }),
-                            note: q.note,
-                            done,
-                            lease,
-                        });
+                                redirected: q.redirect.is_some(),
+                                note: q.note,
+                            },
+                        );
                         Vec::new()
                     }
                     Err(refused) => {
                         // A writer the refusal ended got its line back from `unproven`; the
-                        // one still writing gets it here. A newer writer is not touched: the
-                        // line then stays only in the kept-draft file.
+                        // one still writing gets it here. A newer writer is not touched.
+                        let carried = std::mem::take(&mut self.handing);
                         let live = (self.writer.as_ref()).is_some_and(|w| w.entry == q.entry);
                         if let Some(input) = self.inputs.get_mut(&q.key).filter(|_| live) {
-                            input.put_back(&q.raw);
+                            input.give_back(&q.raw, carried);
                         }
                         let said = q.redirect.as_ref().map_or(refused.clone(), |route| {
                             format!("refused: orchestrator target {} · {refused}", route.name)
@@ -738,12 +991,9 @@ impl App {
         let Some(writer) = &self.writer else {
             return "refused: not writing".to_owned();
         };
-        // The ask in flight holds the admission lock a close needs.
-        if let Some(flight) = &self.flight {
-            return format!(
-                "refused: the ask to {} is still being delivered; /close waits for it",
-                flight.seat
-            );
+        let waits = id.is_none().then(|| self.recovery.queued()?.close_waits());
+        if let Some(refused) = waits.flatten() {
+            return refused;
         }
         let entry = id.map_or_else(|| "/close".to_owned(), |id| format!("/close {id}"));
         let (console, lost) = (&writer.console, Cell::default());

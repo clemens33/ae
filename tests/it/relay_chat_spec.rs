@@ -692,3 +692,76 @@ fn r12_owner_asks_consume_relay_capacity_and_close_frees_shared_count() {
     let keys = r.keys();
     no_delivery(&r, &r.relay("nine owner asks block relay"), &keys, 13);
 }
+
+#[test]
+fn queued_carrier_and_relay_share_admission_at_their_respective_caps() {
+    let r = Rig::dispatcher("chatq2-cap");
+    let pane = r.owner.console(false);
+    r.owner.raw(&pane, "i");
+    r.owner
+        .wait(&pane, "owner composer ready", crate::app_mode::writing);
+    for n in 1..=8 {
+        let body = format!("existing owner ask {n}");
+        r.owner.typed(&pane, &body);
+        r.owner.submit(&pane, &body, n);
+    }
+    let first = r.asks()[0].reference.clone().expect("owner open ask");
+
+    let occupied = r.owner.lease();
+    r.owner.typed(&pane, "queued for the ninth slot");
+    r.owner.key(&pane, "Enter");
+    r.owner.wait(
+        &pane,
+        "ninth ask is accepted while admission is held",
+        |s| s.contains("queued (0 ahead, waiting: held)"),
+    );
+    let target = hold_send(&r);
+    drop(occupied);
+    r.owner
+        .wait(&pane, "queued carrier holds admission before input", |s| {
+            s.contains("sending…") && flight_holds_writer(&r)
+        });
+    let before = r.keys();
+    let relay = r.relay("relay racing the ninth slot");
+    no_delivery(&r, &relay, &before, 8);
+    assert!(
+        words(&relay).contains("another window is sending") || words(&relay).contains("held at"),
+        "{}",
+        words(&relay)
+    );
+
+    drop(target);
+    r.owner.wait(&pane, "carrier wins the ninth slot", |_| {
+        r.asks().len() == 9
+    });
+    r.owner.free();
+    let before = r.keys();
+    let relay = r.relay("relay retries at nine");
+    no_delivery(&r, &relay, &before, 9);
+    assert!(words(&relay).contains("cap-full: 9/9"));
+    assert_eq!(
+        r.asks()[8].summary.as_deref(),
+        Some("queued for the ninth slot")
+    );
+
+    r.owner.typed(&pane, "owner can fill tenth slot");
+    r.owner.submit(&pane, "owner can fill tenth slot", 10);
+    let before = r.keys();
+    r.owner.typed(&pane, "owner waits at ten");
+    r.owner.key(&pane, "Enter");
+    r.owner
+        .wait(&pane, "ten open asks make the next owner item wait", |s| {
+            s.contains("queued (0 ahead, waiting: cap-full)")
+        });
+    assert_eq!(r.keys(), before);
+    assert_eq!(r.asks().len(), 10);
+    r.owner.typed(&pane, &format!("/close {first}"));
+    r.owner.key(&pane, "Enter");
+    r.owner.wait(
+        &pane,
+        "closing a known open ask allows the queued head to send",
+        |s| s.contains("closed ") && r.asks().len() == 11,
+    );
+    assert_eq!(r.asks()[10].summary.as_deref(), Some("owner waits at ten"));
+    assert_eq!(r.keys().len(), before.len() + b"enter\n".len());
+}

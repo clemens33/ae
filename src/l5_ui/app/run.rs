@@ -199,9 +199,19 @@ pub fn run(
             };
         }
         let Some(redraw) = drain(&mut app, &mut keys, &wakes, &mut first) else {
+            // A quit while messages wait stays until the queue lets it go.
+            if app.quit_waits(Instant::now()) {
+                dirty = true;
+                continue;
+            }
             break clipped(&mut app, terminal.backend_mut()).map(|()| 0)?;
         };
         dirty |= redraw | app.lapse(Instant::now());
+        if app.quit_done(Instant::now()) {
+            break clipped(&mut app, terminal.backend_mut()).map(|()| 0)?;
+        }
+        // A waiting quit whose words changed owes a frame.
+        dirty |= app.again;
         app.persist_view(Instant::now());
         app.focus();
         // A request that names this app ends it like a quit; `end` hands over.

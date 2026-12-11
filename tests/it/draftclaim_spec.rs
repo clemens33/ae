@@ -63,6 +63,11 @@ pub(crate) fn offer_shown(screen: &str) -> bool {
         && screen.contains(OFFER_WARN)
 }
 
+/// Count full offer lines when a pane can still show an earlier offer.
+pub(crate) fn offer_line_count(screen: &str) -> usize {
+    screen.lines().filter(|line| offer_shown(line)).count()
+}
+
 /// The kept draft bodies in session directory `dir`, sorted: every
 /// nonempty regular file named `console.draft` or `console.draft.*`
 /// except a `.lock` sibling. Symlinks are never followed, so a planted
@@ -568,15 +573,29 @@ impl Rig {
         );
     }
 
-    /// One real failed send of `text`: Unknown (no ask record) or
-    /// Uncertain (pasted, submit swallowed). The writer's own kept
-    /// record must hold `text` afterwards, and only that.
+    /// One accepted Send whose item remains recoverable: a pre-input seat
+    /// change or a modelled composer that swallowed Enter.
     fn failed_send(&self, pane: &str, text: &str, uncertain: bool) {
+        let submitted_before = self.tool.submitted();
         self.typed(pane, text);
+        let expected = format!("@lead {text}");
         if uncertain {
             self.swallow_submit();
+            self.key(pane, "Enter");
         } else {
-            // A real tracked-path refusal with no ask record gives Unknown.
+            let witness = self.lease();
+            self.key(pane, "Enter");
+            self.wait(
+                pane,
+                "P2 accepted record is durable before dispatch",
+                |screen| {
+                    screen.contains("queued (0 ahead, waiting: held)")
+                        && draft_bodies(&self.tool.dir)
+                            .iter()
+                            .any(|body| body == expected.as_bytes())
+                },
+            );
+            // Change the already-bound target while nothing has reached it.
             self.tmux(&[
                 "set-option",
                 "-p",
@@ -585,25 +604,26 @@ impl Rig {
                 "@ae_agent",
                 "missing-target",
             ]);
+            drop(witness);
         }
-        self.key(pane, "Enter");
         self.wait(pane, "GUARD real failed outcome", |s| {
             s.contains(if uncertain {
-                "uncertain: check the lead pane"
+                "may have landed (uncertain)"
             } else {
-                "no record of it"
+                "changed while waiting"
             })
         });
         assert!(
             draft_bodies(&self.tool.dir)
                 .iter()
-                .any(|body| body == text.as_bytes()),
-            "the writer's own record holds the failed line: {:?}",
+                .any(|body| body == expected.as_bytes()),
+            "the item record holds the failed line: {:?}",
             draft_bodies(&self.tool.dir)
         );
-        assert!(
-            self.tool.submitted().is_empty(),
-            "fake harness confirms no submit"
+        assert_eq!(
+            self.tool.submitted(),
+            submitted_before,
+            "fake harness confirms no new submit"
         );
     }
 
@@ -636,11 +656,13 @@ fn controls_plain_and_failed_sends_behave_as_today() {
         "missing-target",
     ]);
     rig.key(&pane, "Enter");
-    rig.wait(&pane, "GUARD control failed outcome", |s| {
-        s.contains("no record of it")
-    });
+    rig.wait(
+        &pane,
+        "GUARD Send-time refusal leaves the composer intact",
+        |s| s.contains("refused") && rig.draft_row(s).contains("dc-control-failed"),
+    );
     assert_eq!(rig.asks().len(), 1, "the failure recorded no ask");
-    assert_kept_drafts(&rig.tool.dir, &[b"dc-control-failed"]);
+    assert_no_kept_draft(&rig.tool.dir);
 }
 
 /// Invariants 1, 2, 6: window A's uncertain line stays A's while A lives
@@ -807,8 +829,7 @@ fn a_claimant_that_crashes_offered_or_filled_leaves_the_line_offerable() {
 }
 
 /// Invariants 2, 4 (several orphans): two dead instances leave two
-/// lines. They are offered one per acquisition — never both inside one
-/// writing — in any order, until each is resolved exactly once.
+/// lines. Each is offered one at a time until both are resolved exactly once.
 #[test]
 fn several_orphans_are_offered_one_per_acquisition_until_all_are_resolved() {
     let rig = Rig::new("dcmany");
@@ -824,18 +845,21 @@ fn several_orphans_are_offered_one_per_acquisition_until_all_are_resolved() {
         !offer_shown(&screen) && !rig.draft_row(&screen).contains("dc-orphan-one"),
         "S1 the second live window starts clean: {screen}"
     );
+    rig.fix_target();
     rig.failed_send(&a2, "dc-orphan-two", false);
     rig.clear(&a2, "dc-orphan-two");
     rig.escape(&a2);
     // The own-record assertion inside `failed_send` judged each window's
     // send in isolation; together both records now sit on disk.
-    rig.wait_bodies(&[b"dc-orphan-one", b"dc-orphan-two"]);
+    rig.wait_bodies(&[b"@lead dc-orphan-one", b"@lead dc-orphan-two"]);
     rig.kill(&a1);
     rig.kill(&a2);
     rig.fix_target();
     let b = rig.outside("win-b");
     rig.raw(&b, "i");
     let screen = rig.wait(&b, "S1 first orphan is offered", offer_shown);
+    let first_offers = offer_line_count(&screen);
+    assert_eq!(first_offers, 1, "the fresh window shows one offer");
     assert!(
         !rig.draft_row(&screen).contains("dc-orphan-one")
             && !rig.draft_row(&screen).contains("dc-orphan-two"),
@@ -864,15 +888,14 @@ fn several_orphans_are_offered_one_per_acquisition_until_all_are_resolved() {
         !rig.draft_row(&screen).contains(other),
         "S1 no second orphan is filled inside the same writing"
     );
-    rig.wait_bodies(&[other.as_bytes()]);
-    rig.escape(&b);
-    rig.raw(&b, "i");
-    rig.wait(&b, "S1 next acquisition offers without filling", |s| {
-        writing(s) && offer_shown(s) && rig.draft_row(s).trim().is_empty()
-    });
+    let next_record = format!("@lead {other}");
+    rig.wait_bodies(&[next_record.as_bytes()]);
+    rig.wait(
+        &b,
+        "P2 next offer appears without changing writing mode",
+        |s| writing(s) && offer_line_count(s) > first_offers && rig.draft_row(s).trim().is_empty(),
+    );
     rig.free();
-    // This process already carries the first offer's notice, so the
-    // second offer is proven by what Enter does, not by the fragments.
     rig.accept_offer(&b, other);
     rig.submit(&b, other, 2);
     rig.wait_bodies(&[]);
@@ -919,16 +942,22 @@ fn an_own_kept_line_restores_with_the_warning_and_precedes_any_orphan() {
     assert!(rig.asks().is_empty(), "a restore never submits");
     rig.submit(&pane, "dc-own-line", 1);
     rig.wait_bodies(&[b"dc-orphan-legacy"]);
-    rig.escape(&pane);
-    rig.enter_offering(&pane, "dc-orphan-legacy");
+    let screen = rig.wait(
+        &pane,
+        "S1 next orphan is offered in this entry",
+        offer_shown,
+    );
+    assert!(
+        !rig.draft_row(&screen).contains("dc-orphan-legacy"),
+        "S1 offer fills nothing before Enter"
+    );
+    rig.free();
     rig.accept_offer(&pane, "dc-orphan-legacy");
     assert_eq!(rig.asks().len(), 1, "the fill sent nothing");
 }
 
-/// Invariants 1, 6 (durability + Sent clears only its own): A's
-/// cap-refused line is kept in A's record; B then closes one ask and
-/// sends its own line successfully — and A's kept line still restores
-/// for A afterwards, byte for byte.
+/// A pre-input failure leaves A's record live with ten asks open. B closes
+/// one ask, then its successful Send leaves A's bytes and ownership intact.
 #[test]
 fn one_windows_sent_ask_never_clears_another_live_windows_kept_line() {
     let rig = Rig::new("dcsent");
@@ -939,14 +968,11 @@ fn one_windows_sent_ask_never_clears_another_live_windows_kept_line() {
         rig.typed(&a, &body);
         rig.submit(&a, &body, at);
     }
-    rig.typed(&a, "dc-cap-kept");
-    rig.key(&a, "Enter");
-    rig.wait(&a, "GUARD shared admission enforces ten open", |s| {
-        s.contains("cap-full: 10/10")
-    });
-    assert_kept_drafts(&rig.tool.dir, &[b"dc-cap-kept"]);
+    rig.failed_send(&a, "dc-cap-kept", false);
+    rig.wait_bodies(&[b"@lead dc-cap-kept"]);
     rig.clear(&a, "dc-cap-kept");
     rig.escape(&a);
+    rig.fix_target();
     let b = rig.outside("win-b");
     rig.enter(&b);
     let screen = rig.screen(&b);
@@ -957,10 +983,10 @@ fn one_windows_sent_ask_never_clears_another_live_windows_kept_line() {
     rig.typed(&b, "/close");
     rig.key(&b, "Enter");
     rig.wait(&b, "GUARD B closes one open ask", |s| s.contains("closed "));
-    assert_kept_drafts(&rig.tool.dir, &[b"dc-cap-kept"]);
+    assert_kept_drafts(&rig.tool.dir, &[b"@lead dc-cap-kept"]);
     rig.typed(&b, "dc-b-sent");
     rig.submit(&b, "dc-b-sent", 11);
-    assert_kept_drafts(&rig.tool.dir, &[b"dc-cap-kept"]);
+    rig.wait_bodies(&[b"@lead dc-cap-kept"]);
     rig.escape(&b);
     rig.raw(&a, "i");
     rig.wait(&a, "S1 A restores its own cap-kept line", |s| {
@@ -985,13 +1011,13 @@ fn owner_chat_offers_a_dead_windows_line_and_enter_fills_without_sending() {
     let chat = rig.console(true);
     let screen = rig.wait(&chat, "S1 owner chat offers the orphan", offer_shown);
     assert!(
-        !screen.contains("to lead> dc-chat-offered"),
+        !screen.contains("to lead> @lead dc-chat-offered"),
         "S1 the offer never fills the chat prompt: {screen}"
     );
     assert!(rig.asks().is_empty());
     rig.key(&chat, "Enter");
     rig.wait(&chat, "S1 chat Enter fills only", |s| {
-        s.contains("to lead> dc-chat-offered")
+        s.contains("to lead> @lead dc-chat-offered")
     });
     assert!(
         rig.asks().is_empty() && rig.tool.submitted().is_empty(),
@@ -1065,7 +1091,7 @@ fn owner_chat_never_offers_a_live_apps_kept_line() {
     rig.wait(&chat, "GUARD owner chat still submits", |s| {
         s.contains("sent") && rig.asks().len() == 1
     });
-    assert_kept_drafts(&rig.tool.dir, &[b"dc-chat-live-kept"]);
+    assert_kept_drafts(&rig.tool.dir, &[b"@lead dc-chat-live-kept"]);
 }
 
 /// Hostile session directory: names that merely look draft-like — an
@@ -1158,7 +1184,7 @@ fn an_orphan_whose_liveness_cannot_be_proven_is_not_offered_and_not_touched() {
             continue;
         }
         let path = rig.tool.dir.join(name);
-        if fs::read(&path).is_ok_and(|body| body == b"dc-unknown-line") {
+        if fs::read(&path).is_ok_and(|body| body == b"@lead dc-unknown-line") {
             records.push(name.clone());
         } else {
             locks.push(name.clone());
@@ -1189,7 +1215,7 @@ fn an_orphan_whose_liveness_cannot_be_proven_is_not_offered_and_not_touched() {
         !rig.draft_row(&screen).contains("dc-unknown-line"),
         "S1 unknown liveness fills nothing"
     );
-    assert_kept_drafts(&rig.tool.dir, &[b"dc-unknown-line"]);
+    assert_kept_drafts(&rig.tool.dir, &[b"@lead dc-unknown-line"]);
     rig.escape(&b);
     for lock in &locks {
         let path = rig.tool.dir.join(lock);

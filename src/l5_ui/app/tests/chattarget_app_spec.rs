@@ -24,7 +24,35 @@
 
 use super::{ID, Instant, Key, MAIN, ORCH, PANEL, Rig, cell, take_keys, text};
 use crate::console::target::{Target, label};
+use std::sync::Arc;
 use std::time::Duration;
+
+/// A routing fixture that delivers several asks to the same seat needs a
+/// verified journal row after each delivery, so the first does not pause it.
+fn verified_sink(rig: &mut Rig) {
+    let sessions = rig.root.0.join("sessions");
+    let deliveries = Arc::clone(&rig.deliveries);
+    rig.app.carry = Arc::new(move |ask| {
+        let (name, uuid, seat) = match ask.seat() {
+            "lead" => ("api", ID, "lead"),
+            "olead" => (ORCH, super::OID, "olead"),
+            seat => panic!("the fixture has no delivery sink for {seat}"),
+        };
+        deliveries
+            .lock()
+            .unwrap()
+            .push((ask.seat().to_owned(), ask.body().to_owned()));
+        let id = ask.id();
+        let event = format!(
+            r#"{{"ts":"2026-10-15T06:00:00Z","actor":"console:local","action":"ask","target":"{seat}","ref":"{id}","target_slot":"main","target_session":"{name}","target_session_uuid":"{uuid}"}}
+"#
+        );
+        crate::store::open(&sessions.join(name))
+            .append_event(&event)
+            .unwrap();
+        String::new()
+    });
+}
 
 /// Deliver whatever the composers queued, reap each flight, and return
 /// every `(seat, body)` the sink saw once `want` arrived or 3 s passed.
@@ -125,6 +153,7 @@ fn esc_on_a_warning_keeps_writing_and_the_draft() {
 #[test]
 fn alt_o_reroutes_the_warned_draft_to_the_orchestrator_lead_and_never_to_the_target() {
     let mut rig = Rig::new(Some("api"));
+    verified_sink(&mut rig);
     // The orchestrator is another running session: a whole-word name match.
     write(&mut rig, b"ask orchestrator about it");
     rig.key(Key::Enter);
@@ -179,6 +208,7 @@ fn a_replaced_orchestrator_refuses_the_reroute_and_gives_the_draft_back() {
 #[test]
 fn the_orchestrator_target_the_own_name_and_a_short_name_never_warn() {
     let mut rig = Rig::new(Some("api"));
+    verified_sink(&mut rig);
     write(&mut rig, b"api is this session");
     rig.key(Key::Enter);
     assert_eq!(
@@ -217,6 +247,7 @@ fn the_orchestrator_target_the_own_name_and_a_short_name_never_warn() {
 #[test]
 fn without_an_orchestrator_only_the_second_enter_is_offered() {
     let mut rig = Rig::new(Some("api"));
+    verified_sink(&mut rig);
     // The same name, live: it warns, and the second Enter sends it.
     write(&mut rig, b"ask orchestrator now");
     rig.key(Key::Enter);

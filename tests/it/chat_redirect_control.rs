@@ -141,3 +141,72 @@ fn running_role(rig: &Rig) -> Seat {
     ]);
     role
 }
+
+#[test]
+fn queued_redirect_recovery_stays_in_its_destination_after_source_quit() {
+    use crate::draftclaim_spec::{assert_kept_drafts, draft_bodies};
+    use std::time::Duration;
+
+    let rig = Rig::new("chatq2-redirect", 160, 45);
+    let role = running_role(&rig);
+    let meta = role.dir.join("meta");
+    let bytes = fs::read_to_string(&meta).expect("role meta");
+    fs::write(
+        &meta,
+        bytes.replace("agent_bin.main=gemini", "agent_bin.main=claude"),
+    )
+    .expect("modelled role slot");
+    rig.lane_reply("role is available");
+    rig.wait("role reached the owner chat", |screen| {
+        screen.contains("role is available")
+    });
+    rig.paste("already delivered here");
+    rig.submit("already delivered here");
+
+    let role_hold = ae::store::lock(&role.dir.join(".console-writer.lock"), Duration::ZERO)
+        .expect("role admission held");
+    let home_hold = ae::store::lock(&rig.tool.dir.join(".console-writer.lock"), Duration::ZERO)
+        .expect("source admission held");
+    rig.paste("@colead move D44 to the role");
+    rig.key("Enter");
+    rig.wait("role confirmation before redirect", |screen| {
+        screen
+            .lines()
+            .any(|row| row.contains("D44") && row.contains("Alt+o"))
+    });
+    rig.key("M-o");
+    rig.wait("redirect waits on role admission", |screen| {
+        screen
+            .lines()
+            .any(|row| row.contains("boss") && row.contains("queued"))
+            && draft_bodies(&role.dir) == [b"@boss move D44 to the role".to_vec()]
+    });
+    rig.paste("@lead local line still waiting");
+    rig.key("Enter");
+    rig.wait("local record has persisted before quit", |_| {
+        draft_bodies(&rig.tool.dir) == [b"@lead local line still waiting".to_vec()]
+    });
+    rig.paste("/quit");
+    rig.key("Enter");
+    let until = std::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let panes = rig.tmux(&["list-panes", "-s", "-t", &rig.name, "-F", "#{pane_id}"]);
+        if !panes.lines().any(|pane| pane == rig.pane) {
+            break;
+        }
+        assert!(std::time::Instant::now() < until, "chat did not quit");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert_kept_drafts(&rig.tool.dir, &[b"@lead local line still waiting"]);
+    assert_kept_drafts(&role.dir, &[b"@boss move D44 to the role"]);
+    assert!(ledger(&role.dir).is_empty());
+    assert!(fs::read(&role.receipt).expect("role receipt").is_empty());
+    drop(role_hold);
+    drop(home_hold);
+    let composer = ae::store::DraftRecord::open(&role.dir, "0a9c0000-0000-4000-8000-000000000022")
+        .expect("next role composer");
+    assert!(composer.claim_next().expect("role recovery").is_some());
+    assert!(matches!(composer.recover(),
+        (Ok(ae::store::SourceRead::Ready(bytes)), false) if bytes == b"@boss move D44 to the role"
+    ));
+}

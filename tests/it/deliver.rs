@@ -33,6 +33,7 @@ use super::phase2::{TmuxOutput, capture_tmux, run_tmux};
 use super::support::{PANE_WAIT, SETUP_WAIT, first_pane, is_shell, observe, pane_command};
 
 mod chatq1_spec;
+mod chatq2_spec;
 mod d54_voice;
 mod resubmit_classes;
 #[allow(

@@ -5,8 +5,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use super::{
-    IDLE, PANE_WAIT, Rig, WARMUP, app, await_evidence, checked, input, orchestrator,
-    record_hold_launch, rig_world, until_screen, untouched, with_footer,
+    IDLE, Rig, WARMUP, app, checked, input, orchestrator, record_hold_launch, rig_world,
+    until_screen, untouched, with_footer,
 };
 
 const INBOUND: &str = "Owner request must wait for dictation.";
@@ -37,30 +37,27 @@ fn an_admitted_owner_ask_to_the_warming_orchestrator_keeps_the_draft_and_sends_n
         s.contains(INBOUND)
     });
     enter(&rig, &pane);
-    let journal = await_evidence(PANE_WAIT, || {
-        let events = rig.events();
-        (events.contains("\"action\":\"delivery-abandoned\"")
-            || events.contains("\"action\":\"ask\""))
-        .then_some(events)
-    })
-    .expect("the owner request reaches actual dispatch and gets a delivery outcome");
+    until_screen(&rig, &pane, "the owner request waits for voice", |s| {
+        s.contains("@tui: queued (0 ahead, waiting: voice)")
+    });
+    let kept = format!("@tui {INBOUND}");
+    crate::draftclaim_spec::assert_kept_drafts(&rig.dir, &[kept.as_bytes()]);
+    let journal = rig.events();
     assert!(
-        journal.contains("\"action\":\"delivery-abandoned\""),
+        !journal.contains("\"action\":\"delivery-abandoned\""),
         "{journal}"
-    );
-    assert!(
-        journal.to_lowercase().contains("dictat"),
-        "dictation-specific hold: {journal}"
     );
     assert!(!journal.contains("\"action\":\"ask\""), "{journal}");
     assert!(
         rig.wire().is_empty(),
         "the orchestrator receives no paste or Enter"
     );
+    input(&rig, &pane, "/close");
+    enter(&rig, &pane);
     until_screen(
         &rig,
         &pane,
-        "the input stays as a draft after refusal",
+        "the exact kept words are editable again after explicit withdrawal",
         |s| s.lines().rev().take(5).any(|row| row.contains(INBOUND)),
     );
     untouched(&rig, &api);

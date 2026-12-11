@@ -340,7 +340,7 @@ the Settings overlay swallows a paste silently.
 Writing: the draft is the chat's own input — a plain line asks the session's lead, or its colead when [routing](#routing-a-line) says the lead cannot take it,
 `@<seat> text` either lead-pair seat for that line only, `/close` withdraws your newest open ask,
 `!<command>` runs that line as your own command ([Running a command](#running-a-command)),
-ten asks open at most; see [Input](chat.md#input). `Alt+Enter` and `^J` put a line break in the draft, `Enter` sends, and Shift+Enter is `Enter` (tmux hands the app a plain CR for it). A refusal such as the cap keeps the line in the composer. When the app admits your send, the chat returns to the bottom and follows new turns. Writing stays on after a send. `PgUp` and `PgDn` scroll the chat one page while you write. `End` moves the draft cursor. The composer shows the
+ten asks open at most (an eleventh waits, `waiting: cap-full`); see [Input](chat.md#input). `Alt+Enter` and `^J` put a line break in the draft, `Enter` sends, and Shift+Enter is `Enter` (tmux hands the app a plain CR for it). A refusal keeps the line in the composer. When the app takes your send, the chat returns to the bottom and follows new turns. Writing stays on after a send. `PgUp` and `PgDn` scroll the chat one page while you write. `End` moves the draft cursor. The composer shows the
 whole draft as the chat does — the same wrap, each pasted line break its own
 row, all of it under the address row from the column's left edge, and past its rows the window
 around the cursor with `… +N lines above` and `… +N lines below` among them
@@ -350,17 +350,31 @@ browsing, a held composer and Settings hide it. The address row, every draft row
 and the note row under them are one click target. While writing, drag over draft
 text to copy the drawn rows, or press `Alt+y` to copy the whole draft. See
 [Selecting text](#selecting-text). `Enter` sends, `Esc` goes back to browsing
-and keeps the draft. `^C` over any text in the composer — typed, or kept by `Esc`, also under an open Settings or peek — clears it whole and never quits (`draft cleared · ^Y brings it back` on the hint row); over an empty composer it quits at once — except within 2 seconds of a clear (by `^C` or `^U`), where the first `^C` only arms (`^C again to quit · ^Y brings draft back`) and a further one quits, so a `^C` meant for the text never ends the app; any other key disarms. `^U` clears the whole draft the same way, every line. `^W` erases the word before the cursor (back to whitespace), `Opt+Backspace` (`ESC DEL`; the terminal must send Option as Meta) the one before it up to a non-letter, non-digit, and `^K` the rest of the cursor's line, or its line break when nothing is left on it. `^Y` puts the last cleared draft or erased text back at the cursor, once: a send ends it, a newer clear or erase replaces it (an erase of nothing does not), and a draft with no room for it keeps it waiting; an erase that empties the draft guards the quit like `^U`. While there is text the hint row also reads `^C clears`. `/open <seat>` opens that seat of the selected session
-([Opening a seat](#opening-a-seat)). While an ask is being delivered the hint row reads `sending to <seat>…`;
-delivery waits on a busy seat, so it runs off the app's loop, which keeps
-drawing and taking keys. One ask flies at a time: a second `Enter` meanwhile is
-refused (`not sent to <seat>: an ask to <seat> is still being delivered; the line
-is back in the draft`), `/close` waits (`refused: the ask to <seat> is still being
-delivered; /close waits for it`), and a quit waits for the delivery, at most four
-minutes, saying `finishing the delivery to <seat> (^C stops it)`. Each outcome shows once, as an `ae`
-line in the lane of the session it is about (an unconfirmed or undelivered ask
-as its own lane line, with the hint row saying the same until the lane has it); a line about a session no longer recorded shows in
-whichever lane is selected.
+and keeps the draft. `^C` over any text in the composer — typed, or kept by `Esc`, also under an open Settings or peek — clears it whole and never quits (`draft cleared · ^Y brings it back` on the hint row); over an empty composer it quits at once when no line waits (a quit while lines wait is below) — except within 2 seconds of a clear (by `^C` or `^U`), where the first `^C` only arms (`^C again to quit · ^Y brings draft back`) and a further one quits, so a `^C` meant for the text never ends the app; any other key disarms. `^U` clears the whole draft the same way, every line. `^W` erases the word before the cursor (back to whitespace), `Opt+Backspace` (`ESC DEL`; the terminal must send Option as Meta) the one before it up to a non-letter, non-digit, and `^K` the rest of the cursor's line, or its line break when nothing is left on it. `^Y` puts the last cleared draft or erased text back at the cursor, once: a send ends it, a newer clear or erase replaces it (an erase of nothing does not), and a draft with no room for it keeps it waiting; an erase that empties the draft guards the quit like `^U`. While there is text the hint row also reads `^C clears`. `/open <seat>` opens that seat of the selected session
+([Opening a seat](#opening-a-seat)). `Enter` hands the line to the app's
+[waiting lines](chat.md#waiting-lines) once the frame that names its target is
+drawn; the hint row reads `sending to <seat>…` until then, until the line's row
+shows, and while its delivery runs. Delivery runs off
+the app's loop, which keeps drawing and taking keys. Up to 50 lines and 1 MiB
+may wait in one app (`not queued: 50 messages wait`, `not queued: 1 MiB of
+messages wait`). Each line shows its row at the bottom of the lane of the session
+that sent it, or of the selected lane when that session is no longer recorded,
+and `/close <id>` and `/retry <id>` act on them. `/quit` belongs to the tmux
+chat; the app quits with `^C` over an empty composer. While lines wait or are
+being saved or sent, a first quit stops every new line and waits up to 30
+seconds; the hint row says `quitting: waiting for <n> messages`. The app
+leaves by itself once the records are saved and the running attempt ends, or at
+the deadline when every remaining line has a record; those lines stay kept. A
+second quit leaves, and the waiting lines stay kept for the next start, unless
+a line's record is not saved yet: then the app stays and says why, as
+[the chat's quit](chat.md#waiting-lines) does. After the terminal is restored,
+the exit waits at most 35 seconds more for an attempt that is still running:
+`ae app: finishing the delivery to <seat> (^C stops it)`, then `ae app: the
+delivery to <seat> was not over in 35s` when it was not. While a line is being
+delivered and none waits, a bare `/close` refuses: `the ask to <seat> is still
+being delivered; /close waits for it`. Each outcome shows once, as an `ae` line
+in the lane of the session it is about; a line about a session no longer
+recorded shows in whichever lane is selected.
 
 Writing starts the moment `Enter`, `i` or a paste enters the composer; it takes
 no writer or admission lock, so any number of `ae app` windows write the same
@@ -372,16 +386,16 @@ this app exits. Each window's own kept lines stay private while it lives.
 
 Keys read before writing starts — the rest of the read that started writing included — are
 dropped, and one `ae` line says `dropped the keys typed before writing
-started`; `Esc` and `^C` are never dropped. A send or `/close` while another
-window is sending to the same session is refused at once, never waited for:
-one `ae` line in the lane says `refused: another window is sending to <session>
+started`; `Esc` and `^C` are never dropped. A send while another window is
+sending to the same session waits: its row says `queued (0 ahead, waiting: held)`
+and it goes once that window lets go. A `/close` of an open ask then is refused
+at once, never waited for: one `ae` line in the lane says `refused: another window is sending to <session>
 (held at <holder session>:<window>) — Enter retries`, `(holder unknown)` in place
 of the place when the holder left no record that reads, or without the place
 while only the chat's admission is busy (the owner `ae chat` or a chat bridge
-delivering). The line or the `/close` stays in the composer, writing stays on,
-and the next `Enter` tries again; nothing retries by itself. A lease lock file
-that is not a regular file refuses the same way, `refused: the writer lease is
-not a regular file`. A start the session's own facts refuse holds the composer
+delivering). The `/close` stays in the composer, writing stays on, and the next
+`Enter` tries again. A lease lock file that is not a regular file refuses the
+same way, `refused: the writer lease is not a regular file`. A start the session's own facts refuse holds the composer
 as `not writing: <why> · Esc browses`: every key is swallowed until `Esc`
 browses, `^C` quits, a click acts or `Enter` tries again; while the session is
 not proven, `Enter` stays held.

@@ -7,6 +7,7 @@
     reason = "acceptance fixtures"
 )]
 
+use crate::draftclaim_spec::assert_kept_drafts;
 use ae::console::input::{self, Effect, Input, Reading, Size};
 use ae::events::Event;
 use std::fs;
@@ -283,7 +284,7 @@ fn chat_ctrl_j_inserts_and_enter_sends_one_multiline_ask() {
 }
 
 #[test]
-fn chat_cap_refusal_keeps_the_draft_visible() {
+fn chat_cap_wait_keeps_the_line_and_withdraw_restores_it() {
     let rig = Rig::new("composer-r4chat");
     rig.seed_open(9);
     let pane = rig.open(false);
@@ -294,14 +295,7 @@ fn chat_cap_refusal_keeps_the_draft_visible() {
             .iter()
             .any(|ask| ask.summary.as_deref() == Some("tenth chat ask"))
     });
-    rig.type_line(&pane, "eleventh stays visible");
-    let screen = rig.wait(&pane, "cap refusal and draft", |s| {
-        s.contains("cap-full: 10/10") && s.contains("eleventh stays visible")
-    });
-    assert!(
-        screen.contains("eleventh stays visible"),
-        "draft kept: {screen}"
-    );
+    cap_wait_then_withdraw(&rig, &pane, false, "eleventh stays visible");
 }
 
 #[test]
@@ -339,23 +333,64 @@ fn app_writing_shows_its_keys() {
 }
 
 #[test]
-fn app_cap_refusal_keeps_the_draft_visible() {
+fn app_cap_wait_keeps_the_line_and_withdraw_restores_it() {
     let rig = Rig::new("composer-r4app");
     rig.seed_open(10);
     let pane = rig.open(true);
     rig.wait(&pane, "lane drawn", |s| s.contains("fixture words"));
     rig.write(&pane);
-    rig.type_line(&pane, "app eleventh stays");
-    let screen = rig.wait(&pane, "cap refusal and draft", |s| {
-        s.contains("cap-full: 10/10") && s.contains("app eleventh stays")
-    });
-    assert!(
-        screen.contains("app eleventh stays"),
-        "draft kept: {screen}"
-    );
+    cap_wait_then_withdraw(&rig, &pane, true, "app eleventh stays");
 }
 
-fn occupied_target_keeps_the_owner_line_for_resend(app: bool) {
+fn composer_is(rig: &Rig, screen: &str, app: bool, words: &str) -> bool {
+    if app {
+        let address = format!("to {} · lead", rig.name);
+        let mut lane = screen
+            .lines()
+            .map(|row| row.rsplit_once('│').map_or(row, |(_, right)| right).trim());
+        lane.any(|row| row.starts_with(&address)) && lane.next() == Some(words)
+    } else {
+        let prompt = format!("to lead> {words}");
+        screen
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|row| !row.is_empty())
+            == Some(prompt.trim_end())
+    }
+}
+
+fn cap_wait_then_withdraw(rig: &Rig, pane: &str, app: bool, words: &str) {
+    assert_eq!(rig.asks().len(), 10);
+    let journal = rig.tool.events();
+    let enters = rig.tool.enter_count();
+    rig.type_line(pane, words);
+    rig.wait(pane, "the capped Send waits with an empty composer", |s| {
+        s.contains("@lead: queued (0 ahead, waiting: cap-full)") && composer_is(rig, s, app, "")
+    });
+    let kept = format!("@lead {words}");
+    assert_kept_drafts(&rig.tool.dir, &[kept.as_bytes()]);
+    assert_eq!(rig.tool.events(), journal);
+    assert_eq!(rig.tool.enter_count(), enters);
+    let target = rig.tmux(&["capture-pane", "-p", "-t", &rig.tool.pane]);
+    assert!(!target.contains(words), "{target}");
+
+    rig.type_line(pane, "/close");
+    rig.wait(
+        pane,
+        "withdrawing the queued line restores its words",
+        |s| s.contains("withdrawn") && composer_is(rig, s, app, words),
+    );
+    rig.wait(pane, "withdrawal retires this item", |_| {
+        crate::draftclaim_spec::draft_bodies(&rig.tool.dir).is_empty()
+    });
+    assert_eq!(rig.tool.events(), journal);
+    assert_eq!(rig.tool.enter_count(), enters);
+    let target = rig.tmux(&["capture-pane", "-p", "-t", &rig.tool.pane]);
+    assert!(!target.contains(words), "{target}");
+}
+
+fn occupied_target_keeps_the_owner_line_until_it_can_send(app: bool) {
     let tag = if app {
         "busycomposer-app"
     } else {
@@ -378,20 +413,11 @@ fn occupied_target_keeps_the_owner_line_for_resend(app: bool) {
         s.contains(target_draft)
     });
     rig.type_line(&pane, owner_draft);
-    rig.wait(&pane, "the occupied-composer reason is presented", |s| {
-        s.contains("composer occupied")
+    rig.wait(&pane, "the owner Send waits behind the target draft", |s| {
+        s.contains("@lead: queued (0 ahead, waiting: draft)") && composer_is(&rig, s, app, "")
     });
-    let app_address = format!("to {}", rig.name);
-    let chat_prompt = format!("to lead> {owner_draft}");
-    rig.wait(&pane, "the editable owner draft is restored", |s| {
-        if app {
-            s.lines()
-                .zip(s.lines().skip(1))
-                .any(|(header, draft)| header.contains(&app_address) && draft.contains(owner_draft))
-        } else {
-            s.lines().any(|line| line.trim() == chat_prompt)
-        }
-    });
+    let kept = format!("@lead {owner_draft}");
+    assert_kept_drafts(&rig.tool.dir, &[kept.as_bytes()]);
     assert!(
         rig.asks().is_empty(),
         "no successful ask while Codex is occupied"
@@ -407,10 +433,11 @@ fn occupied_target_keeps_the_owner_line_for_resend(app: bool) {
         "the human clears only the target draft",
         |s| !s.contains(target_draft),
     );
-    rig.keys(&pane, "Enter");
-    rig.wait(&pane, "Enter resends the restored owner text", |_| {
-        !rig.asks().is_empty()
-    });
+    rig.wait(
+        &pane,
+        "clearing the target releases the queued Send",
+        |_| !rig.asks().is_empty(),
+    );
     assert_eq!(rig.asks().len(), 1);
     assert_eq!(rig.tool.enter_count(), 1);
     let submitted = rig.tool.submitted();
@@ -419,11 +446,11 @@ fn occupied_target_keeps_the_owner_line_for_resend(app: bool) {
 }
 
 #[test]
-fn chat_explains_the_occupied_composer_and_resends_the_kept_line() {
-    occupied_target_keeps_the_owner_line_for_resend(false);
+fn chat_queues_behind_the_occupied_composer_and_sends_when_it_clears() {
+    occupied_target_keeps_the_owner_line_until_it_can_send(false);
 }
 
 #[test]
-fn app_explains_the_occupied_composer_and_resends_the_kept_line() {
-    occupied_target_keeps_the_owner_line_for_resend(true);
+fn app_queues_behind_the_occupied_composer_and_sends_when_it_clears() {
+    occupied_target_keeps_the_owner_line_until_it_can_send(true);
 }

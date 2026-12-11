@@ -230,6 +230,7 @@ else { exit 1; }
     ) -> std::thread::JoinHandle<std::process::ChildStdin> {
         let mut stdin = child.stdin.take().expect("PTY input pipe");
         let record = self.scratch.path().join("record");
+        let meta = self.scratch.path().join("sessions/one/meta");
         std::thread::spawn(move || {
             let deadline = std::time::Instant::now() + Duration::from_secs(8);
             loop {
@@ -237,6 +238,14 @@ else { exit 1; }
                     .unwrap_or_default()
                     .contains("to lead>")
                 {
+                    // The initial lane reads the fixture's Claude transcript.
+                    // Send itself addresses a direct AGY seat with a real
+                    // human-only refusal, not an unreadable modelled box.
+                    let recorded = fs::read_to_string(&meta).expect("fixture meta");
+                    let direct = recorded.replace("agent_bin.main=claude", "agent_bin.main=agy");
+                    assert_ne!(recorded, direct);
+                    ae::store::publish_private(&meta, direct.as_bytes())
+                        .expect("fixture tool selection");
                     std::io::Write::write_all(&mut stdin, b"fixture-typed-ask\r")
                         .expect("type after ownership prompt");
                     // The join packet keeps the pipe open until bounded() ends.
@@ -1082,7 +1091,13 @@ impl Rig {
 
     fn prepare_follow(&self, asking: bool) {
         let root = self.scratch.path();
-        if !asking {
+        if asking {
+            fs::write(
+                root.join("record.trust"),
+                include_bytes!("../fixtures/agy-composer/agy-trust-modal-frame.txt"),
+            )
+            .expect("recorded human-only prompt");
+        } else {
             fs::create_dir(root.join("sessions/one/console.draft")).expect("refused kept draft");
         }
         fs::write(self.bin.join("tmux"), r#"#!/usr/bin/perl
@@ -1100,7 +1115,13 @@ elsif ($format eq '#{session_name}') { print "one\n"; }
 elsif ($format =~ /t\/f\//) { print $ENV{LOOK_ZONE}, "\n"; }
 elsif ($format =~ /ae_palette|ae_theme|ae_icons/) { print $ENV{LOOK_ANSWER}, "\n"; }
 elsif ($format =~ /pane_width/) { print "80 | 24 | 0\n"; }
-elsif (grep { $_ eq 'capture-pane' } @ARGV) { exit 0; }
+elsif ($format eq '#{pane_pid} | #{pane_current_command}') { print "$$ | agy\n"; }
+elsif (grep { $_ eq 'capture-pane' } @ARGV) {
+    exit 0 unless $ENV{LOOK_ASK} eq 'on';
+    open my $frame, '<', "$ENV{LOOK_RECORD}.trust" or die $!;
+    local $/;
+    print <$frame>;
+}
 else { exit 1; }
 "#).expect("owned-input tmux fixture");
         fs::write(

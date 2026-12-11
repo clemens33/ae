@@ -961,7 +961,7 @@ fn p3_submit_uses_the_panel_pair_and_keeps_the_main_draft() {
 }
 
 #[test]
-fn p3_a_busy_submit_lease_keeps_the_panel_draft_and_retries_after_release() {
+fn p3_a_busy_submit_lease_queues_the_panel_line_until_release() {
     let mut rig = Rig::new(Some("api"));
     rig.open();
     let (dispatch, received) = mpsc::channel();
@@ -980,17 +980,34 @@ fn p3_a_busy_submit_lease_keeps_the_panel_draft_and_retries_after_release() {
     rig.text(b"retry me");
     rig.key(Key::Enter);
     let _ = rig.app.deliver();
-    assert!(received.try_recv().is_err());
-    assert_eq!(rig.draft(ORCH, OID), "retry me");
-    assert!(
-        rig.app
-            .notices
+    let until = Instant::now() + Duration::from_secs(3);
+    let held = |app: &App| {
+        app.rows
             .iter()
-            .any(|(name, item)| name == ORCH && item.body.contains("refused:"))
+            .any(|row| row.words == "queued (0 ahead, waiting: held)")
+    };
+    while !held(&rig.app) && Instant::now() < until {
+        let _ = rig.app.land();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(received.try_recv().is_err());
+    assert_eq!(rig.draft(ORCH, OID), "");
+    assert!(
+        held(&rig.app),
+        "the panel line waits while the lease is held"
+    );
+    assert!(
+        std::fs::read_dir(rig.root.0.join("sessions").join(ORCH))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .any(|path| path
+                .file_name()
+                .and_then(|name| crate::store::console_draft_instance(name.to_str()?))
+                .is_some()
+                && std::fs::read(path).is_ok_and(|bytes| bytes == b"@olead retry me")),
+        "the accepted line has a durable record in the panel's session"
     );
     drop(lease);
-    rig.key(Key::Enter);
-    let _ = rig.app.deliver();
     assert_eq!(
         received.recv_timeout(Duration::from_secs(3)).unwrap(),
         "olead"
