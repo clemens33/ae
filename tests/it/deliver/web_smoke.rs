@@ -1756,3 +1756,6 @@ mod web_restart_browser_spec;
 
 #[path = "web_topic_progress_browser_spec.rs"]
 mod web_topic_progress_browser_spec;
+
+#[path = "web_queue_browser_spec.rs"]
+mod web_queue_browser_spec;

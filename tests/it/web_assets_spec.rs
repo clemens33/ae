@@ -325,7 +325,14 @@ fn application_network_calls_use_the_api_prefix_and_literal_endpoint_names() {
         assert!(
             (matches!(
                 path,
-                "session" | "state" | "nonce" | "send" | "paste" | "paste/drop"
+                "session"
+                    | "state"
+                    | "nonce"
+                    | "send"
+                    | "paste"
+                    | "paste/drop"
+                    | "withdraw"
+                    | "retry"
             ) && rest.starts_with([',', ')']))
                 || (path == "topic/" && rest.starts_with('+')),
             "unexpected API path: {path}"

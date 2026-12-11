@@ -210,12 +210,14 @@ ae end -f <name>                                    # nuclear option
 
 ## A chat line stays `queued` or `paused`
 
-The owner chat and `ae app` keep each sent line until its seat takes it ([waiting lines](chat.md#waiting-lines)).
+The owner chat, `ae app` and `ae web` keep each sent line until its seat takes it ([waiting lines](chat.md#waiting-lines), [ae web](web.md#sending)). In ae web, **Withdraw** and **Retry** beside the line's status stand in for `/close <id>` and `/retry <id>`.
 
-- **`queued (<n> ahead, waiting: <why>)`** — nothing was typed yet. `held`: another window holds the session's writer lease or the chat admission; it goes once that window lets go. `cap-full`: ten asks are open; it goes once one is accepted or closed. `busy`, `draft`, `prompt` or `not-running`: the seat's pane is not ready. Look at the pane, or `/close <id>` to take the line back.
+- **`queued (<n> ahead, waiting: <why>)`** — nothing was typed for this attempt yet; after a confirmed retry, the earlier paste may still have landed. `held`: another window holds the session's writer lease or the chat admission; it goes once that window lets go. `cap-full`: ten asks are open; it goes once one is accepted or closed. `busy`, `draft`, `prompt` or `not-running`: the seat's pane is not ready. Look at the pane, or `/close <id>` to take the line back.
 - **`paused: the message before may have landed (uncertain|unknown) — check <seat>`** — an earlier line's outcome is not proven, so the lines behind it wait. Check the seat's pane. If the earlier line arrived, `/close <id>` it. If it did not, `/retry <id>` for `unknown`, or send it again as a new message for `uncertain`.
 - **`not sent: earlier messages to <seat> wait; /close them first`** — the seat has no modelled input box, so its lines are never queued; close the waiting lines to that seat first.
 - **`<seat> changed while waiting (<what>)`** — the seat the line was sent to was replaced, retired or relaunched before it got the line. The line is back in the composer; send it again to the seat that runs now.
+- **ae web: a send keeps answering `busy, retry`** — 50 drafts or 1 MiB already wait in the listener, or the listener is switching to a new core and waits until no draft is queued, paused or being delivered. Withdraw or retry a paused draft; the page retries the send by itself.
+- **ae web: `expired draft id: send it as a new message` after a restart** — the listener that held the waiting draft stopped, and ae sends none of its drafts later. The page still shows the text; send it again.
 - **`not quitting: <n> sent lines are not saved yet`** — the window could not write their records yet (it retries). Quit again once they are saved, or, after 30 seconds, with an empty composer, so the second quit keeps the line as the composer's draft.
 
 ## `reply` rejected: `request … is assigned to slot …`

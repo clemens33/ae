@@ -1,20 +1,23 @@
-//! `POST /api/send`: one owner ask per draft id, carried by one send worker
-//! through the console's own owner admission and the helpers' tracked path.
+//! `POST /api/send`: one owner ask per draft id, waiting in this listener's
+//! memory in post order per seat until its seat is ready, and carried by one
+//! send worker through the console's own owner admission and the helpers'
+//! tracked path. The owner chat's waiting model decides each attempt.
 //!
-//! A read worker never waits for a carry. It answers a draft id from its
-//! durable claim when one exists, from the queue when the id is waiting, and
-//! otherwise checks the nonce and the displayed route and queues the draft:
-//! one carrying and [`QUEUE`] waiting, the next answered 503. The send worker
-//! claims the draft durably BEFORE any input, carries it, and settles the
-//! claim with what became of it; a claim without an outcome is never carried
-//! again, so a lost listener answers its retry "unknown", never a second ask.
+//! A read worker never waits for a carry. It answers a draft id from the
+//! waiting queue or the kept answers when it is there, from its durable claim
+//! when one exists, and otherwise checks the nonce and the displayed route,
+//! binds the seat and queues the draft. The send worker claims a draft
+//! durably right before its first input, carries it, and settles the claim
+//! with what became of it; a claim without an outcome is never carried again
+//! by another listener, so a lost listener answers its retry "unknown", never
+//! a second ask. A waiting draft lives only in this listener's memory: one
+//! that stopped sends it never.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -24,14 +27,16 @@ use super::clock::Clock;
 use super::http::{self, Response};
 use super::nonce;
 use super::state::{self, RouteFacts};
+use crate::console::queue::{moved, seat_modelled, seat_not_ready};
 use crate::console::submit::{self, Admission};
 use crate::console::target::RoleRoute;
+use crate::console::waiting::{
+    self, Attempt, Close, Effect, Key, Next, RecordProof, Row, Settled, Standing, Waiting,
+};
 use crate::json::Value;
 use crate::time::Timestamp;
-use crate::tracked::{self, Kind, Receipt};
+use crate::tracked::{self, Bound, Kind, ReasonClass, Receipt, WaitClass};
 
-/// The drafts that may wait while one is carried.
-pub const QUEUE: usize = 2;
 /// The answer to a draft that may have landed and is never sent again.
 pub const UNKNOWN: &str = "unknown: may have landed, not resent";
 /// The answer to a nonce that is forged, expired or pruned.
@@ -47,11 +52,24 @@ pub const DECISION_CHANGED: &str = "the decision changed, reload";
 pub const BUSY: &str = "busy, retry";
 /// The most Unicode scalar values of an answer to a decision.
 pub const ANSWER_MAX: usize = 120;
+/// The most drafts one listener holds at once: those that wait and those
+/// whose answer it keeps after they left the queue without a claim. A draft
+/// past it answers [`BUSY`].
+pub const RETIRED_MAX: usize = 512;
 /// The words of a pasted ask whose submit was not confirmed.
 const UNCERTAIN: &str = "uncertain: pasted, its submit not confirmed; not resent";
+/// The receipt words of a withdrawn draft.
+const WITHDRAWN: &str = "withdrawn";
+/// The refusal of a control for a draft id that does not wait here.
+const NOT_WAITING: &str = "this draft id is not waiting";
+/// What a retry of a paused draft asks before it may paste again.
+const RETRY_ASK: &str = "retry may paste a second copy if the first landed — Confirm sends it again with the same id, Keep leaves it paused";
+/// The body a seat proof is made with: the words are proven by every attempt.
+const PROOF_BODY: &str = "a waiting web draft";
 /// The most bytes of refusal words a claim keeps.
 const WORDS_MAX: usize = 1024;
-/// The longest wait of the send worker between two looks at the stop flag.
+/// The longest wait of the send worker between two looks at the queue and
+/// the stop flag.
 const POLL: Duration = Duration::from_secs(1);
 /// The listener seconds between two prunes of the claim store.
 const PRUNE_EVERY: u64 = 60 * 60;
@@ -90,7 +108,8 @@ pub enum Point {
 pub enum Flow {
     /// Go on.
     Go,
-    /// End the job here and write nothing more, as a lost listener would.
+    /// End the attempt here and write nothing more, as a lost listener would:
+    /// the draft pauses in memory, never read as sent.
     Halt,
 }
 
@@ -109,7 +128,8 @@ pub trait Hooks: Send + Sync {
         io::Error::other("no exec in this listener")
     }
 
-    /// How long a carry may wait for a busy seat before it defers.
+    /// How long a carry to a seat whose input box ae cannot read may wait
+    /// for it before it defers.
     fn defer(&self) -> Duration {
         crate::deliver::DEFAULT_DEFER
     }
@@ -183,27 +203,90 @@ impl Epoch {
     }
 }
 
-/// One queued draft.
-pub(crate) struct Job {
+/// One accepted draft, by its waiting record.
+#[derive(Debug, Clone)]
+struct Entry {
+    /// The claim name of its draft id.
     name: String,
     payload: String,
     route: String,
-    text: String,
+    /// The listener second its nonce was issued: its answer is kept until
+    /// the nonce expires.
+    issued_at: u64,
+    /// The main seat's name, as receipts name it.
     seat: String,
+    /// The orchestrator session's name.
     to: String,
-    /// The decision this draft answers, proved again at carry time.
+    text: String,
+    /// The decision this draft answers, proved again at every attempt.
     decide: Option<Decide>,
+    /// The ask id every attempt carries, and the time and entropy it was
+    /// minted from.
+    id: String,
+    minted: (Timestamp, u64),
+    /// The seat as the post bound it: every attempt goes to it or to none.
+    bound: Bound,
+    /// The queue it waits in.
+    key: Key,
+    /// ae cannot read the seat's input box: one attended attempt, no wait.
+    direct: bool,
+    /// Its claim, once the first attempt wrote it: no later attempt writes
+    /// another.
+    claim: Option<Claim>,
+    /// An earlier attempt may have landed: every later receipt but `sent`
+    /// says so.
+    doubt: bool,
 }
 
-/// Admission and the drafts in flight: queued or carrying, by claim name,
-/// each with its payload hash and route.
+/// The answer kept for a draft that left the queue without a claim, until
+/// its nonce expires.
+struct Retired {
+    receipt: Claim,
+    until: u64,
+}
+
+/// Admission, the waiting drafts and the answers kept for those that left,
+/// under the one lock every post, control and attempt step takes.
 struct Gate {
     open: bool,
-    pending: BTreeMap<String, (String, String)>,
+    waiting: Waiting,
+    /// Every accepted draft by its waiting record.
+    entries: HashMap<String, Entry>,
+    /// Each accepted draft's waiting record by its claim name.
+    names: HashMap<String, String>,
+    /// The kept answers by claim name.
+    retired: HashMap<String, Retired>,
     /// The drafts whose claim the worker could not write, oldest first, at
     /// most [`FAILED_KEPT`]: each is told to its next retry once, and its
     /// name is fresh again after that.
     failed: VecDeque<Failed>,
+}
+
+impl Gate {
+    fn new() -> Self {
+        Self {
+            open: true,
+            waiting: Waiting::default(),
+            entries: HashMap::new(),
+            names: HashMap::new(),
+            retired: HashMap::new(),
+            failed: VecDeque::new(),
+        }
+    }
+
+    /// Drop every kept answer whose nonce expired before listener second
+    /// `now`.
+    fn prune(&mut self, now: u64) {
+        self.retired.retain(|_, retired| retired.until >= now);
+    }
+
+    /// The record of the accepted draft whose ask id is `id`.
+    fn record_of(&self, id: &str) -> Option<String> {
+        self.entries
+            .iter()
+            .find(|(_, entry)| entry.id == id)
+            .map(|(record, _)| record.clone())
+    }
 }
 
 /// A draft whose claim could not be written, so nothing was carried.
@@ -223,8 +306,10 @@ pub(crate) struct Sending {
     key: [u8; 32],
     epoch: Epoch,
     gate: Mutex<Gate>,
+    /// Tells a drain that the queue emptied.
     idle: Condvar,
-    jobs: SyncSender<Job>,
+    /// Tells the send worker that a draft may go.
+    wake: Condvar,
 }
 
 /// The decision a draft answers: a DECIDE item of the board and the bind the
@@ -349,30 +434,67 @@ impl Draft {
     }
 }
 
+/// What a control names: exactly a nonce of the draft id's format, and a
+/// step when `steps` lists the ones it takes.
+fn control(body: &[u8], steps: &[&'static str]) -> Option<(String, Option<&'static str>)> {
+    let Ok(Value::Obj(fields)) = http::parse_json_body(body) else {
+        return None;
+    };
+    let (mut nonce, mut step) = (None, None);
+    for (key, value) in fields {
+        let Value::Str(text) = value else { return None };
+        let slot = match key.as_str() {
+            "nonce" => &mut nonce,
+            "step" if !steps.is_empty() => &mut step,
+            _ => return None,
+        };
+        if slot.replace(text).is_some() {
+            return None;
+        }
+    }
+    let nonce = nonce.filter(|nonce| auth::is_hex(nonce, nonce::LEN))?;
+    let step = match step {
+        Some(step) => Some(*steps.iter().find(|known| **known == step)?),
+        None if steps.is_empty() => None,
+        None => return None,
+    };
+    Some((nonce, step))
+}
+
+/// How one attempt ended for the queue.
+enum Step {
+    /// Nothing was begun: the seat, a lock or the cap is not free; the draft
+    /// waits for `class`.
+    Hold(WaitClass),
+    /// The draft was withdrawn before its attempt began, or the listener is
+    /// stopping: nothing more.
+    Gone,
+    /// The attempt began and ended in this decision. A failed one carries
+    /// its own receipt.
+    Settled(Settled, Option<(Word, String)>),
+    /// The attempt began and its claim could not be written: told once.
+    Unrecorded(String),
+}
+
 impl Sending {
-    /// The send half of a listener keyed `key` at `epoch`, and the receiving
-    /// end its send worker takes.
-    pub(crate) fn new(sends: Sends, key: [u8; 32], epoch: Epoch) -> (Arc<Self>, Receiver<Job>) {
-        let (jobs, taken) = std::sync::mpsc::sync_channel(QUEUE);
-        let sending = Arc::new(Self {
+    /// The send half of a listener keyed `key` at `epoch`.
+    pub(crate) fn new(sends: Sends, key: [u8; 32], epoch: Epoch) -> Arc<Self> {
+        Arc::new(Self {
             claims: Claims::open(&sends.root),
             root: sends.root,
             hooks: sends.hooks,
             key,
             epoch,
-            gate: Mutex::new(Gate {
-                open: true,
-                pending: BTreeMap::new(),
-                failed: VecDeque::new(),
-            }),
+            gate: Mutex::new(Gate::new()),
             idle: Condvar::new(),
-            jobs,
-        });
-        (sending, taken)
+            wake: Condvar::new(),
+        })
     }
 
     fn gate(&self) -> MutexGuard<'_, Gate> {
-        self.gate.lock().unwrap_or_else(PoisonError::into_inner)
+        let mut gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        gate.prune(self.epoch.now());
+        gate
     }
 
     /// `GET /api/nonce`: a fresh draft id, or 503 when no random bytes came.
@@ -384,8 +506,9 @@ impl Sending {
         Response::json(200, &Value::obj([("nonce", Value::str(minted))]))
     }
 
-    /// `POST /api/send`: answer a known draft id from its claim or the queue,
-    /// else check its nonce and route and queue it.
+    /// `POST /api/send`: answer a known draft id from the queue, the kept
+    /// answers or its claim, else check its nonce and route, bind its seat
+    /// and queue it.
     pub(crate) fn post(&self, body: &[u8]) -> Response {
         let Some(draft) = Draft::parse(body) else {
             return Response::refusal(400, http::reason(400));
@@ -395,27 +518,31 @@ impl Sending {
         }
         let name = nonce::claim_name(&draft.nonce);
         let payload = crate::install::sha256_hex(draft.text.as_bytes());
+        if let Some(answer) = held(&self.gate(), &name, &payload, &draft.route) {
+            return answer;
+        }
         if let Some(answer) = self.known(&name, &payload, &draft.route) {
             return answer;
         }
-        if let Some(answer) = waiting(&self.gate(), &name, &payload, &draft.route) {
-            return answer;
-        }
-        if nonce::verify(&self.key, &draft.nonce, self.epoch.now()).is_err() {
+        let Ok(issued_at) = nonce::verify(&self.key, &draft.nonce, self.epoch.now()) else {
             return Response::refusal(410, EXPIRED);
-        }
-        let Some(facts) = state::current_route(&self.root)
-            .filter(|facts| state::route_id(&self.key, facts) == draft.route)
-        else {
+        };
+        let Some(facts) = self.proved(&draft.route) else {
             return Response::refusal(409, CHANGED);
         };
+        // The seat as it stands now, read before the lock: tmux answers
+        // slowly, and a post never waits for another.
+        let bound = bind(&facts);
+        let direct = bound
+            .as_ref()
+            .is_ok_and(|bound| !seat_modelled(&facts.dir, &facts.to, &facts.to, bound));
         let mut gate = self.gate();
-        if let Some(answer) = waiting(&gate, &name, &payload, &draft.route) {
+        if let Some(answer) = held(&gate, &name, &payload, &draft.route) {
             return answer;
         }
-        // Under the queue lock: the worker drops a name only after its claim
-        // settled, so a name neither pending nor claimed now is truly fresh. A
-        // claim on disk wins over any failure kept for its name.
+        // Under the queue lock: a name leaves the queue only after its claim
+        // settled, so a name neither queued, kept nor claimed now is truly
+        // fresh. A claim on disk wins over any failure kept for its name.
         if !matches!(self.claims.lookup(&name), Lookup::Absent) {
             drop(gate);
             return self
@@ -429,31 +556,55 @@ impl Sending {
             return Response::refusal(503, BUSY);
         }
         // A point-in-time proof, as the route's is: the board still holds the
-        // item with the text the page showed. A refusal here made no claim and
-        // spent no draft id.
+        // item with the text the page showed. A refusal here spent no draft id.
         if let Some(decide) = &draft.decide
             && !self.decision_stands(&facts.dir, decide)
         {
             return Response::refusal(409, DECISION_CHANGED);
         }
-        gate.pending
-            .insert(name.clone(), (payload.clone(), draft.route.clone()));
-        let job = Job {
-            name: name.clone(),
+        // The seat cannot be named now: refused before it was accepted, with
+        // nothing queued or kept; a retry of the same draft is checked afresh.
+        let bound = match bound {
+            Ok(bound) => bound,
+            Err(why) => return refused_now(&why),
+        };
+        let minted = (Timestamp::now(), entropy());
+        let id = tracked::request_id(Kind::Ask.id_prefix(), minted.0, minted.1);
+        let entry = Entry {
+            name,
             payload,
             route: draft.route,
-            text: draft.text,
+            issued_at,
+            key: Key {
+                session: facts.uuid.clone(),
+                slot: bound.slot.clone(),
+                name: bound.name.clone(),
+            },
             seat: facts.seat,
             to: facts.to,
+            text: draft.text,
             decide: draft.decide,
+            id,
+            minted,
+            bound,
+            direct,
+            claim: None,
+            doubt: false,
         };
-        match self.jobs.try_send(job) {
-            Ok(()) => queued(),
-            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
-                gate.pending.remove(&name);
-                Response::refusal(503, BUSY)
+        match admit(&mut gate, entry, Instant::now()) {
+            Ok(record) => {
+                let answer = waiting_answer(&gate, &record);
+                drop(gate);
+                self.wake.notify_all();
+                answer
             }
+            Err(refused) => refused,
         }
+    }
+
+    /// The route the page showed as it stands now, `None` once it moved.
+    fn proved(&self, route: &str) -> Option<RouteFacts> {
+        state::current_route(&self.root).filter(|facts| state::route_id(&self.key, facts) == route)
     }
 
     /// Whether the board of the seat at `dir` holds `decide`'s item with the
@@ -472,9 +623,10 @@ impl Sending {
     }
 
     /// The answer a claim already gives `name`: `None` when there is none.
-    /// An unsettled claim whose name is no longer pending is read once more:
-    /// the worker drops the name only after it settled, so a settlement that
-    /// raced the first read is answered with its receipt, never "unknown".
+    /// An unsettled claim of a draft that still waits here answers from the
+    /// queue; one whose name no longer waits is read once more: a name leaves
+    /// the queue only after its claim settled, so a settlement that raced the
+    /// first read is answered with its receipt, never "unknown".
     fn known(&self, name: &str, payload: &str, route: &str) -> Option<Response> {
         let claim = match self.claims.lookup(name) {
             Lookup::Absent => return None,
@@ -487,22 +639,109 @@ impl Sending {
         if claim.outcome.is_some() {
             return Some(answer(&claim));
         }
-        if self.gate().pending.contains_key(name) {
-            return Some(queued());
+        if let Some(answer) = held(&self.gate(), name, payload, route) {
+            return Some(answer);
         }
         Some(reread(&claim, self.claims.lookup(name)))
     }
 
-    /// Close admission, then wait up to `wait` for nothing to be queued or
-    /// carrying: whether that came. Admission stays closed either way.
+    /// `POST /api/withdraw`: take back a queued or paused draft. Its receipt
+    /// is kept for every later post of its id.
+    pub(crate) fn withdraw(&self, body: &[u8]) -> Response {
+        let Some((nonce, _)) = control(body, &[]) else {
+            return Response::refusal(400, http::reason(400));
+        };
+        let name = nonce::claim_name(&nonce);
+        let mut gate = self.gate();
+        if let Some(record) = gate.names.get(&name).cloned() {
+            let id = gate
+                .entries
+                .get(&record)
+                .map(|entry| entry.id.clone())
+                .unwrap_or_default();
+            match gate.waiting.close(Some(&id)) {
+                Close::Withdrawn(_) => {
+                    // A draft an earlier attempt may have typed leaves unknown.
+                    let receipt =
+                        self.leave(&mut gate, &record, (Word::Refused, WITHDRAWN.to_owned()));
+                    drop(gate);
+                    self.idle.notify_all();
+                    self.wake.notify_all();
+                    return receipt.map_or_else(|| unknown(Some(&id)), |claim| answer(&claim));
+                }
+                Close::Refused(why) => return Response::refusal(409, &why),
+                Close::NotMine => {}
+            }
+        }
+        self.left(gate, &name)
+    }
+
+    /// The answer to a control for `name`, which no longer waits here: the
+    /// receipt kept for it or its claim's, the same one its posts get.
+    fn left(&self, gate: MutexGuard<'_, Gate>, name: &str) -> Response {
+        if let Some(retired) = gate.retired.get(name) {
+            return answer(&retired.receipt);
+        }
+        drop(gate);
+        match self.claims.lookup(name) {
+            Lookup::Known(claim) => answer(&claim),
+            Lookup::Unreadable => unknown(None),
+            Lookup::Absent => Response::refusal(409, NOT_WAITING),
+        }
+    }
+
+    /// `POST /api/retry`: `ask` warns before a paused draft is pasted again,
+    /// `confirm` queues it at its seat's head with the same id, `keep` leaves
+    /// it paused. A draft that no longer waits answers its receipt, as a
+    /// withdrawal does.
+    pub(crate) fn retry(&self, body: &[u8]) -> Response {
+        let Some((nonce, Some(step))) = control(body, &["ask", "confirm", "keep"]) else {
+            return Response::refusal(400, http::reason(400));
+        };
+        let name = nonce::claim_name(&nonce);
+        let mut gate = self.gate();
+        let Some(record) = gate.names.get(&name).cloned() else {
+            return self.left(gate, &name);
+        };
+        let id = gate
+            .entries
+            .get(&record)
+            .map(|entry| entry.id.clone())
+            .unwrap_or_default();
+        let done = match step {
+            "ask" if gate.waiting.standing(&id) == Some(Standing::Confirming) => Ok(()),
+            "ask" => gate.waiting.retry(&id).map(drop),
+            yes => gate.waiting.confirm(&id, yes == "confirm"),
+        };
+        if let Err(why) = done {
+            return Response::refusal(409, &why);
+        }
+        if step == "ask" {
+            return Response::json(
+                200,
+                &Value::obj([
+                    ("state", Value::str("confirm")),
+                    ("id", Value::str(id)),
+                    ("words", Value::str(RETRY_ASK)),
+                ]),
+            );
+        }
+        let answer = waiting_answer(&gate, &record);
+        drop(gate);
+        self.wake.notify_all();
+        answer
+    }
+
+    /// Close admission, then wait up to `wait` for nothing to wait, be paused
+    /// or be carried: whether that came. Admission stays closed either way.
     pub(crate) fn drain(&self, wait: Duration) -> bool {
         let mut gate = self.gate();
         gate.open = false;
         let (gate, _) = self
             .idle
-            .wait_timeout_while(gate, wait, |gate| !gate.pending.is_empty())
+            .wait_timeout_while(gate, wait, |gate| gate.waiting.busy())
             .unwrap_or_else(PoisonError::into_inner);
-        gate.pending.is_empty()
+        !gate.waiting.busy()
     }
 
     /// Admit sends again.
@@ -515,9 +754,10 @@ impl Sending {
         self.hooks.exec(argv)
     }
 
-    /// The send worker: one job at a time until `stop`, the claim store
-    /// pruned at start and once per [`PRUNE_EVERY`].
-    pub(crate) fn work(&self, taken: &Receiver<Job>, stop: &AtomicBool) {
+    /// The send worker: one attempt at a time until `stop`, the claim store
+    /// pruned at start and once per [`PRUNE_EVERY`]. Once stopped it begins
+    /// nothing: the drafts that wait leave with the listener.
+    pub(crate) fn work(&self, stop: &AtomicBool) {
         let mut pruned: Option<u64> = None;
         loop {
             let now = self.epoch.now();
@@ -525,208 +765,653 @@ impl Sending {
                 self.claims.prune(now);
                 pruned = Some(now);
             }
-            match taken.recv_timeout(POLL) {
-                Ok(job) => {
-                    let name = job.name.clone();
-                    self.carry(job);
-                    self.gate().pending.remove(&name);
+            let mut gate = self.gate();
+            if stop.load(Ordering::SeqCst) {
+                gate.waiting.stop();
+                return;
+            }
+            match gate.waiting.next(Instant::now()) {
+                Next::Attempt(record) => {
+                    drop(gate);
+                    self.attempt(&record, stop);
+                }
+                Next::Expired(effects) => {
+                    self.returned(&mut gate, effects, None);
+                    drop(gate);
                     self.idle.notify_all();
                 }
-                Err(RecvTimeoutError::Timeout) if !stop.load(Ordering::SeqCst) => {}
-                Err(_) => return,
+                Next::Idle => {
+                    drop(self.wake.wait_timeout(gate, POLL));
+                }
             }
         }
     }
 
-    /// Claim `job` durably, carry it, settle the claim; a halt at any point
-    /// ends the job with nothing more written.
-    fn carry(&self, job: Job) {
-        let (now, entropy) = (Timestamp::now(), entropy());
-        let id = tracked::request_id(Kind::Ask.id_prefix(), now, entropy);
-        let mut claim = Claim {
-            payload: job.payload.clone(),
-            route: job.route.clone(),
-            id: id.clone(),
-            created: self.epoch.now(),
-            outcome: None,
-        };
-        // No durable claim, no carry: the next retry is told why, once, and
-        // after that it is checked and queued afresh, nonce and route included.
-        if let Err(why) = self.claims.create(&job.name, &claim) {
-            self.unrecorded(&job, &why);
-            return;
-        }
-        if self.hooks.at(Point::Claimed { id: id.clone() }) == Flow::Halt {
-            return;
-        }
-        let Some((word, words)) = self.deliver(&job, &id, (now, entropy)) else {
+    /// One attempt of the queued head `record`, and what it means for the
+    /// queue.
+    fn attempt(&self, record: &str, stop: &AtomicBool) {
+        let Some(entry) = self.gate().entries.get(record).cloned() else {
             return;
         };
-        claim.outcome = Some(claim::Outcome {
-            word,
-            seat: job.seat,
-            to: job.to,
-            words,
+        let begin = || {
+            let mut gate = self.gate();
+            if stop.load(Ordering::SeqCst) {
+                gate.waiting.stop();
+                return false;
+            }
+            gate.waiting.begin(record).is_ok()
+        };
+        let ended = if entry.direct {
+            self.direct(record, &entry, &begin)
+        } else {
+            self.queued(record, &entry, &begin)
+        };
+        self.conclude(record, &entry, ended);
+    }
+
+    /// What the attempt of `record`, whose draft is `entry`, means for the
+    /// queue once it ended in `step`.
+    fn conclude(&self, record: &str, entry: &Entry, step: Step) {
+        let mut gate = self.gate();
+        let now = Instant::now();
+        match step {
+            Step::Hold(class) => gate.waiting.hold(record, class, now),
+            Step::Gone => {}
+            Step::Unrecorded(words) => {
+                keep(
+                    &mut gate,
+                    Failed {
+                        name: entry.name.clone(),
+                        payload: entry.payload.clone(),
+                        route: entry.route.clone(),
+                        words: words.clone(),
+                    },
+                );
+                let effects = gate.waiting.settle(record, Settled::Failed(words), now);
+                self.returned(&mut gate, effects, Some((&entry.id, None)));
+            }
+            Step::Settled(Settled::Sent, _) => {
+                gate.waiting.settle(record, Settled::Sent, now);
+                drop(self.leave(&mut gate, record, (Word::Sent, String::new())));
+            }
+            Step::Settled(Settled::Failed(why), receipt) => {
+                let receipt = receipt.unwrap_or_else(|| (Word::Refused, words_of(&why)));
+                let effects = gate.waiting.settle(record, Settled::Failed(why), now);
+                self.returned(&mut gate, effects, Some((&entry.id, Some(receipt))));
+            }
+            Step::Settled(other, _) => {
+                if matches!(other, Settled::Unknown(_) | Settled::Uncertain)
+                    && let Some(entry) = gate.entries.get_mut(record)
+                {
+                    entry.doubt = true;
+                }
+                drop(gate.waiting.settle(record, other, now));
+            }
+        }
+        drop(gate);
+        self.idle.notify_all();
+    }
+
+    /// End the attempt before any input with `receipt`, the queue behind it
+    /// failing with it.
+    fn failed(begin: &dyn Fn() -> bool, receipt: (Word, String)) -> Step {
+        if !begin() {
+            return Step::Gone;
+        }
+        let why = if receipt.1.is_empty() {
+            CHANGED.to_owned()
+        } else {
+            receipt.1.clone()
+        };
+        Step::Settled(Settled::Failed(why), Some(receipt))
+    }
+
+    /// The route and the seat the post bound, proved again before any lock.
+    fn reproved(&self, entry: &Entry) -> Result<RouteFacts, (Word, String)> {
+        let Some(facts) = self.proved(&entry.route) else {
+            return Err((Word::Changed, String::new()));
+        };
+        still_bound(entry, bind(&facts)).map(|()| facts)
+    }
+
+    /// The owner admission's own check, under its lock: the displayed route
+    /// proved afresh, then its very pair bound as the app binds a confirmed
+    /// redirect, whose pin the delivery checks; the decision proved again
+    /// beside it. One roster read serves both.
+    fn owns(
+        &self,
+        entry: &Entry,
+        turned: &Cell<Turned>,
+        admitted: &mut Option<(RouteFacts, RoleRoute)>,
+    ) -> Result<(), String> {
+        let bound = state::current_route_pair(&self.root)
+            .filter(|(now, _)| state::route_id(&self.key, now) == entry.route)
+            .and_then(|(now, pair)| {
+                let proof = (now.uuid.clone(), now.server.clone());
+                let role = RoleRoute::bind(&self.root, &now.to, &now.dir, proof, pair)?;
+                Some((now, role))
+            });
+        let Some((now, role)) = bound else {
+            turned.set(Turned::Route);
+            return Err(CHANGED.to_owned());
+        };
+        if let Some(decide) = &entry.decide
+            && !self.decision_stands(&now.dir, decide)
+        {
+            turned.set(Turned::Decision);
+            return Err(DECISION_CHANGED.to_owned());
+        }
+        *admitted = Some((now, role));
+        Ok(())
+    }
+
+    /// A seat ae can read: the locks and the admission taken without
+    /// waiting, one read of the seat, then the carry. Anything not free
+    /// before the attempt began leaves the draft waiting.
+    fn queued(&self, record: &str, entry: &Entry, begin: &dyn Fn() -> bool) -> Step {
+        let facts = match self.reproved(entry) {
+            Ok(facts) => facts,
+            Err(receipt) => return Self::failed(begin, receipt),
+        };
+        let console =
+            crate::console::Console::bound(facts.to.clone(), facts.dir.clone(), facts.uuid.clone());
+        let (_lease, lock) = match crate::console::term::send_locks_classed(&console) {
+            Ok(locks) => locks,
+            Err(why) => {
+                return match lock_refused(&why) {
+                    Ok(class) => Step::Hold(class),
+                    Err(receipt) => Self::failed(begin, receipt),
+                };
+            }
+        };
+        let mut held = crate::events::Held::default();
+        let turned = Cell::new(Turned::Nothing);
+        let mut admitted_route = None;
+        let owns = || self.owns(entry, &turned, &mut admitted_route);
+        let admitted = match submit::admit_external_locked(
+            &mut held, &facts.dir, &facts.to, &entry.id, owns, lock,
+        ) {
+            Ok(Admission::Fresh(admitted)) => admitted,
+            Ok(Admission::Recorded(outcome)) => return recorded(begin, &outcome, &entry.seat),
+            Err(why) if why.starts_with("cap-full:") => return Step::Hold(WaitClass::CapFull),
+            Err(why) => return Self::failed(begin, admission_refusal(turned.get(), &why)),
+        };
+        let Some((facts, role)) = admitted_route else {
+            return Self::failed(begin, (Word::Changed, String::new()));
+        };
+        // One read of the seat before anything is typed.
+        if let Some(class) = seat_not_ready(&facts.dir, &facts.to, &facts.to, &entry.bound) {
+            return Step::Hold(class);
+        }
+        if !begin() {
+            return Step::Gone;
+        }
+        if let Some(step) = self.claimed(record, entry) {
+            return step;
+        }
+        let launch = main_launch(&facts);
+        if self.hooks.at(Point::BeforeInput {
+            id: entry.id.clone(),
+        }) == Flow::Halt
+        {
+            return halted("before its input");
+        }
+        let halt = Cell::new(false);
+        let (mut failure, mut before) = (None, None);
+        let finished = admitted.finish_with_receipt(&mut held, &entry.id, || {
+            self.run(
+                entry,
+                (&facts, &role),
+                &launch,
+                &halt,
+                (&mut failure, &mut before),
+            )
         });
-        // A settle that fails leaves the claim without an outcome: its retry
-        // is answered "unknown", never carried.
-        drop(self.claims.settle(&job.name, &claim));
+        if halt.get() {
+            return halted("after its input");
+        }
+        if self.hooks.at(Point::Opened {
+            id: entry.id.clone(),
+        }) == Flow::Halt
+        {
+            return halted("after its opening");
+        }
+        let attempt = Attempt {
+            admission: waiting::Admission::Admitted,
+            row: Row::of(&finished.outcome),
+            before: before.as_deref(),
+            failed: failure.as_ref(),
+        };
+        // An unknown outcome names what its delivery said, when it said any.
+        let settled = match (waiting::settle(&attempt, &entry.seat), &finished.outcome) {
+            (Settled::Unknown(_), submit::Outcome::Unknown(_, said)) if !said.trim().is_empty() => {
+                Settled::Unknown(said.clone())
+            }
+            (settled, _) => settled,
+        };
+        Step::Settled(settled, None)
     }
 
-    /// Keep why `job`'s claim could not be written for its next retry.
-    fn unrecorded(&self, job: &Job, why: &io::Error) {
-        let failed = Failed {
-            name: job.name.clone(),
-            payload: job.payload.clone(),
-            route: job.route.clone(),
-            words: words_of(&format!("not sent: its claim could not be written: {why}")),
-        };
-        keep(&mut self.gate(), failed);
-    }
-
-    /// Carry `job` as ask `id` minted at `minted`: the route re-proved, the
-    /// writer lease, the owner admission with the route proved again inside
-    /// it, then the tracked delivery narrowed to the main seat's launch. What
-    /// became of it, or `None` after a halt.
-    fn deliver(&self, job: &Job, id: &str, minted: (Timestamp, u64)) -> Option<(Word, String)> {
-        let proved = || {
-            state::current_route(&self.root)
-                .filter(|facts| state::route_id(&self.key, facts) == job.route)
-        };
-        let Some(facts) = proved() else {
-            return Some((Word::Changed, String::new()));
+    /// A seat ae cannot read: one attended attempt, as every web send was
+    /// before drafts waited, settled as a receipt.
+    fn direct(&self, record: &str, entry: &Entry, begin: &dyn Fn() -> bool) -> Step {
+        let facts = match self.reproved(entry) {
+            Ok(facts) => facts,
+            Err(receipt) => return Self::failed(begin, receipt),
         };
         let console =
             crate::console::Console::bound(facts.to.clone(), facts.dir.clone(), facts.uuid.clone());
         let _lease = match crate::console::term::lease(&console) {
             Ok(lease) => lease,
-            Err(why) => return Some((Word::Refused, words_of(&why))),
+            Err(why) => return Self::failed(begin, (Word::Refused, words_of(&why))),
         };
         let mut held = crate::events::Held::default();
         let turned = Cell::new(Turned::Nothing);
-        let mut admitted_route: Option<(RouteFacts, RoleRoute)> = None;
-        // Under the admission lock: the displayed route proved afresh, then its
-        // very pair bound as the app binds a confirmed redirect, whose pin the
-        // delivery checks. One roster read serves both.
-        let owns = || {
-            let bound = state::current_route_pair(&self.root)
-                .filter(|(now, _)| state::route_id(&self.key, now) == job.route)
-                .and_then(|(now, pair)| {
-                    let proof = (now.uuid.clone(), now.server.clone());
-                    let role = RoleRoute::bind(&self.root, &now.to, &now.dir, proof, pair)?;
-                    Some((now, role))
-                });
-            let Some((now, role)) = bound else {
-                turned.set(Turned::Route);
-                return Err(CHANGED.to_owned());
+        let mut admitted_route = None;
+        let owns = || self.owns(entry, &turned, &mut admitted_route);
+        let admitted =
+            match submit::admit_external(&mut held, &facts.dir, &facts.to, &entry.id, owns) {
+                Ok(Admission::Fresh(admitted)) => admitted,
+                Ok(Admission::Recorded(outcome)) => {
+                    if !begin() {
+                        return Step::Gone;
+                    }
+                    return receipt_step(settled(outcome, None, ""));
+                }
+                Err(why) => return Self::failed(begin, admission_refusal(turned.get(), &why)),
             };
-            // The decision proved again beside the route, under the same
-            // lock: a board replaced since the queue check settles the draft
-            // as changed before any input.
-            if let Some(decide) = &job.decide
-                && !self.decision_stands(&now.dir, decide)
-            {
-                turned.set(Turned::Decision);
-                return Err(DECISION_CHANGED.to_owned());
-            }
-            admitted_route = Some((now, role));
-            Ok(())
-        };
-        let admitted = match submit::admit_external(&mut held, &facts.dir, &facts.to, id, owns) {
-            Ok(Admission::Fresh(admitted)) => admitted,
-            Ok(Admission::Recorded(outcome)) => return Some(settled(outcome, None, "")),
-            Err(why) => return Some(admission_refusal(turned.get(), &why)),
-        };
         let Some((facts, role)) = admitted_route else {
-            return Some((Word::Changed, String::new()));
+            return Self::failed(begin, (Word::Changed, String::new()));
         };
-        let launch = facts
-            .seats
-            .first()
-            .map(|(_, _, launch)| launch.clone())
-            .unwrap_or_default();
-        if self.hooks.at(Point::BeforeInput { id: id.to_owned() }) == Flow::Halt {
-            return None;
+        if !begin() {
+            return Step::Gone;
         }
-        let halted = Cell::new(false);
+        if let Some(step) = self.claimed(record, entry) {
+            return step;
+        }
+        let launch = main_launch(&facts);
+        if self.hooks.at(Point::BeforeInput {
+            id: entry.id.clone(),
+        }) == Flow::Halt
+        {
+            return halted("before its input");
+        }
+        let halt = Cell::new(false);
         let mut kept: (String, Option<Receipt>) = (String::new(), None);
-        let finished = admitted.finish_with_receipt(&mut held, id, || {
-            kept = self.run(job, (&facts, &role), &launch, id, minted, &halted);
+        let finished = admitted.finish_with_receipt(&mut held, &entry.id, || {
+            let (mut failure, mut before) = (None, None);
+            kept = self.run(
+                entry,
+                (&facts, &role),
+                &launch,
+                &halt,
+                (&mut failure, &mut before),
+            );
             kept.clone()
         });
-        if halted.get() || self.hooks.at(Point::Opened { id: id.to_owned() }) == Flow::Halt {
-            return None;
+        if halt.get() {
+            return halted("after its input");
         }
-        Some(settled(finished.outcome, kept.1, &kept.0))
+        if self.hooks.at(Point::Opened {
+            id: entry.id.clone(),
+        }) == Flow::Halt
+        {
+            return halted("after its opening");
+        }
+        receipt_step(settled(finished.outcome, kept.1, &kept.0))
     }
 
-    /// The tracked delivery of `job` to the proved main seat: what it said
-    /// and what it did to the input.
+    /// Write the draft's claim at its first attempt, which has begun: `None`
+    /// to go on, or the step that ends the attempt.
+    fn claimed(&self, record: &str, entry: &Entry) -> Option<Step> {
+        if entry.claim.is_some() {
+            return None;
+        }
+        let claim = Claim {
+            payload: entry.payload.clone(),
+            route: entry.route.clone(),
+            id: entry.id.clone(),
+            created: self.epoch.now(),
+            outcome: None,
+        };
+        // No durable claim, no carry: the next retry is told why, once, and
+        // after that it is checked and queued afresh, nonce and route included.
+        if let Err(why) = self.claims.create(&entry.name, &claim) {
+            return Some(Step::Unrecorded(words_of(&format!(
+                "not sent: its claim could not be written: {why}"
+            ))));
+        }
+        if let Some(held) = self.gate().entries.get_mut(record) {
+            held.claim = Some(claim);
+        }
+        (self.hooks.at(Point::Claimed {
+            id: entry.id.clone(),
+        }) == Flow::Halt)
+            .then(|| halted("after its claim"))
+    }
+
+    /// The tracked delivery of `entry` to the proved main seat, pinned to the
+    /// seat the post bound: what it said and what it did to the input. A seat
+    /// ae can read is carried as a waiting ask, one it cannot read attended.
     fn run(
         &self,
-        job: &Job,
+        entry: &Entry,
         (facts, role): (&RouteFacts, &RoleRoute),
         launch: &str,
-        id: &str,
-        (now, entropy): (Timestamp, u64),
         halted: &Cell<bool>,
+        (failed, before): (&mut Option<tracked::Failed>, &mut Option<String>),
     ) -> (String, Option<Receipt>) {
         let sender = tracked::Sender {
             display: tracked::CONSOLE_SINK.to_owned(),
             slot: String::new(),
             session: facts.to.clone(),
         };
-        let tail = [role.seat().to_owned(), job.text.clone()];
+        let tail = [role.seat().to_owned(), entry.text.clone()];
         let mut receipt = Some(Receipt::NotDelivered);
         let mut said = Vec::new();
         let mut step = || {
-            if self.hooks.at(Point::Carried { id: id.to_owned() }) == Flow::Halt {
+            if self.hooks.at(Point::Carried {
+                id: entry.id.clone(),
+            }) == Flow::Halt
+            {
                 halted.set(true);
                 return Err(io::Error::other("the listener stopped after the carry"));
             }
             Ok(())
         };
-        let run = tracked::run_carried(
-            Kind::Ask,
-            &facts.dir,
-            &tail,
-            Some(&sender),
-            &facts.to,
-            now,
-            entropy,
-            self.hooks.defer(),
-            tracked::Extra {
-                relay: None,
-                receipt: Some(&mut receipt),
-                failed: None,
-                seat: None,
-                role: Some(role.pin()),
-                origin: Some(tracked::WEB_ORIGIN),
-                before: None,
-            },
-            tracked::Carried {
-                expect: Ok(Some(("main", launch))),
-                after_carry: Some(&mut step),
-                queued: None,
-            },
-            &mut io::sink(),
-            &mut said,
-        );
+        let extra = tracked::Extra {
+            relay: None,
+            receipt: Some(&mut receipt),
+            failed: Some(failed),
+            seat: None,
+            role: Some(role.pin()),
+            origin: Some(tracked::WEB_ORIGIN),
+            before: Some(before),
+        };
+        let carried = tracked::Carried {
+            expect: Ok(Some(("main", launch))),
+            after_carry: Some(&mut step),
+            queued: Some(&entry.bound),
+        };
+        let (now, entropy) = entry.minted;
+        let run = if entry.direct {
+            tracked::run_attended(
+                Kind::Ask,
+                &facts.dir,
+                &tail,
+                Some(&sender),
+                &facts.to,
+                now,
+                entropy,
+                self.hooks.defer(),
+                extra,
+                carried,
+                &mut io::sink(),
+                &mut said,
+            )
+        } else {
+            tracked::run_carried(
+                Kind::Ask,
+                &facts.dir,
+                &tail,
+                Some(&sender),
+                &facts.to,
+                now,
+                entropy,
+                crate::deliver::QUEUED_DEFER,
+                extra,
+                carried,
+                &mut io::sink(),
+                &mut said,
+            )
+        };
         if let Err(why) = run {
             said.extend(why.to_string().bytes());
         }
         (String::from_utf8_lossy(&said).into_owned(), receipt)
     }
+
+    /// The draft of `record` left the queue with `receipt`: its claim
+    /// settles with it, or, with no claim, the answer is kept until its
+    /// nonce expires. Called under the lock, so the name leaves the queue
+    /// only after its claim settled. The receipt as a claim, `None` when the
+    /// draft was not here.
+    fn leave(&self, gate: &mut Gate, record: &str, (word, words): (Word, String)) -> Option<Claim> {
+        let entry = gate.entries.remove(record)?;
+        gate.names.remove(&entry.name);
+        let (word, words) = if entry.doubt {
+            landed(word, words)
+        } else {
+            (word, words)
+        };
+        let outcome = Some(claim::Outcome {
+            word,
+            seat: entry.seat,
+            to: entry.to,
+            words,
+        });
+        if let Some(mut claim) = entry.claim {
+            claim.outcome = outcome;
+            // A settle that fails leaves the claim without an outcome: its
+            // retry is answered "unknown", never carried.
+            drop(self.claims.settle(&entry.name, &claim));
+            return Some(claim);
+        }
+        let receipt = Claim {
+            payload: entry.payload,
+            route: entry.route,
+            id: entry.id,
+            created: self.epoch.now(),
+            outcome,
+        };
+        let until = entry.issued_at.saturating_add(nonce::LIFE);
+        gate.retired.insert(
+            entry.name,
+            Retired {
+                receipt: receipt.clone(),
+                until,
+            },
+        );
+        Some(receipt)
+    }
+
+    /// The drafts a failed head or an expiry gave back: each leaves the
+    /// queue refused with its words. `head` names the head whose own receipt
+    /// is given, or that is told once and keeps none.
+    fn returned(
+        &self,
+        gate: &mut Gate,
+        effects: Vec<Effect>,
+        head: Option<(&str, Option<(Word, String)>)>,
+    ) {
+        let mut head = head;
+        for effect in effects {
+            let Effect::Return { id, why, .. } = effect else {
+                continue;
+            };
+            let Some(record) = gate.record_of(&id) else {
+                continue;
+            };
+            let own = head.take_if(|(head, _)| *head == id);
+            match own {
+                Some((_, Some(receipt))) => drop(self.leave(gate, &record, receipt)),
+                Some((_, None)) => {
+                    if let Some(entry) = gate.entries.remove(&record) {
+                        gate.names.remove(&entry.name);
+                    }
+                }
+                None => drop(self.leave(gate, &record, (Word::Refused, words_of(&why)))),
+            }
+        }
+    }
 }
 
-/// The queue's answer to `name`: `None` when it is not waiting.
-fn waiting(gate: &Gate, name: &str, payload: &str, route: &str) -> Option<Response> {
-    let (was_payload, was_route) = gate.pending.get(name)?;
-    Some(if was_payload == payload && was_route == route {
-        queued()
-    } else {
-        Response::refusal(409, MISMATCH)
-    })
+/// Accept `entry` at the tail of its seat's queue: its record, or the
+/// answer that refused it. A seat ae cannot read never waits behind another
+/// draft, and every accepted draft holds a place of [`RETIRED_MAX`].
+fn admit(gate: &mut Gate, entry: Entry, now: Instant) -> Result<String, Response> {
+    let busy = || Response::refusal(503, BUSY);
+    if gate.entries.len() + gate.retired.len() >= RETIRED_MAX {
+        return Err(busy());
+    }
+    if entry.direct && gate.waiting.direct_allowed(&entry.key).is_err() {
+        return Err(busy());
+    }
+    let bytes = waiting::record_text(&entry.seat, &entry.text).len();
+    let ticket = gate.waiting.reserve(bytes).map_err(|_| busy())?;
+    let record = gate.waiting.accept(
+        ticket,
+        waiting::Send {
+            id: entry.id.clone(),
+            key: entry.key.clone(),
+            seat: entry.seat.clone(),
+            text: entry.text.clone(),
+            bound: entry.bound.clone(),
+            claim: None,
+            supersedes: Vec::new(),
+        },
+        now,
+        wall_ms(),
+        entropy(),
+    );
+    // A web draft has no record to save: the page holds its text.
+    gate.waiting.commit(
+        &record,
+        Ok(RecordProof {
+            record: record.clone(),
+        }),
+    );
+    gate.names.insert(entry.name.clone(), record.clone());
+    gate.entries.insert(record.clone(), entry);
+    Ok(record)
+}
+
+/// The answer the queue or the kept answers give `name`: `None` when it is
+/// in neither. Other text or another route is 409.
+fn held(gate: &Gate, name: &str, payload: &str, route: &str) -> Option<Response> {
+    if let Some(record) = gate.names.get(name) {
+        let entry = gate.entries.get(record)?;
+        if entry.payload != payload || entry.route != route {
+            return Some(Response::refusal(409, MISMATCH));
+        }
+        return Some(waiting_answer(gate, record));
+    }
+    let retired = gate.retired.get(name)?;
+    if retired.receipt.payload != payload || retired.receipt.route != route {
+        return Some(Response::refusal(409, MISMATCH));
+    }
+    Some(answer(&retired.receipt))
+}
+
+/// How the waiting draft of `record` stands: 202 with its state, its id and
+/// the words its row shows.
+fn waiting_answer(gate: &Gate, record: &str) -> Response {
+    let Some(entry) = gate.entries.get(record) else {
+        return Response::json(202, &Value::obj([("state", Value::str("queued"))]));
+    };
+    let (state, words) = match gate.waiting.standing(&entry.id) {
+        Some(Standing::Sending) => ("sending", "sending…".to_owned()),
+        Some(Standing::Paused(doubt)) => (
+            "paused",
+            format!(
+                "paused: the message before may have landed ({doubt}) — check {}; Withdraw or Retry",
+                entry.seat
+            ),
+        ),
+        Some(Standing::Confirming) => (
+            "paused",
+            format!(
+                "paused: the message before may have landed (unknown) — check {}; Withdraw or Retry",
+                entry.seat
+            ),
+        ),
+        _ => (
+            "queued",
+            gate.waiting
+                .rows()
+                .into_iter()
+                .find(|row| row.id == entry.id)
+                .map_or_else(|| "queued".to_owned(), |row| row.words),
+        ),
+    };
+    Response::json(
+        202,
+        &Value::obj([
+            ("state", Value::str(state)),
+            ("id", Value::str(entry.id.as_str())),
+            ("words", Value::str(words)),
+        ]),
+    )
+}
+
+/// The seat the route names, bound as the helpers bind an ask to it.
+fn bind(facts: &RouteFacts) -> Result<Bound, String> {
+    let sender = tracked::Sender {
+        display: tracked::CONSOLE_SINK.to_owned(),
+        slot: String::new(),
+        session: facts.to.clone(),
+    };
+    let tail = [facts.seat.clone(), PROOF_BODY.to_owned()];
+    tracked::bind_ask(&facts.dir, &facts.to, &sender, &tail)
+}
+
+/// The main seat's launch id in `facts`: empty when it records none.
+fn main_launch(facts: &RouteFacts) -> String {
+    facts
+        .seats
+        .first()
+        .map(|(_, _, launch)| launch.clone())
+        .unwrap_or_default()
+}
+
+/// The listener stopped the attempt at `point`: nothing more is written, and
+/// the draft pauses, never read as sent.
+fn halted(point: &str) -> Step {
+    Step::Settled(
+        Settled::Unknown(format!("the listener stopped {point}")),
+        None,
+    )
+}
+
+/// An attempt whose ask row already exists: that row decides, nothing is
+/// typed.
+fn recorded(begin: &dyn Fn() -> bool, outcome: &submit::Outcome, seat: &str) -> Step {
+    if !begin() {
+        return Step::Gone;
+    }
+    let attempt = Attempt {
+        admission: waiting::Admission::Admitted,
+        row: Row::of(outcome),
+        before: None,
+        failed: None,
+    };
+    Step::Settled(waiting::settle(&attempt, seat), None)
+}
+
+/// A direct attempt's receipt as the queue takes it: a sent draft leaves
+/// it, any other receipt fails it with its own words.
+fn receipt_step((word, words): (Word, String)) -> Step {
+    if word == Word::Sent {
+        return Step::Settled(Settled::Sent, None);
+    }
+    Step::Settled(Settled::Failed(words.clone()), Some((word, words)))
+}
+
+/// The milliseconds of the wall clock, for the queue's record ids.
+fn wall_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+/// The first line of `said` that holds text.
+fn first_line(said: &str) -> &str {
+    said.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("it can no longer be proven")
 }
 
 /// The random part of a request id, as the other request minters take it.
@@ -743,6 +1428,76 @@ fn keep(gate: &mut Gate, failed: Failed) {
         gate.failed.pop_front();
     }
     gate.failed.push_back(failed);
+}
+
+/// The receipt of a draft an earlier attempt may have typed: anything but
+/// `sent` is `unknown`, and says it was not sent again.
+fn landed(word: Word, words: String) -> (Word, String) {
+    match word {
+        Word::Sent | Word::Unknown => (word, words),
+        Word::Refused | Word::Changed => {
+            let what = if words.is_empty() {
+                CHANGED.to_owned()
+            } else {
+                words
+            };
+            (
+                Word::Unknown,
+                format!("{what}: it may have landed, not resent"),
+            )
+        }
+    }
+}
+
+/// What a refused send lock means for a waiting draft: another holder has
+/// it, so the draft waits `held`; any other refusal ends the attempt before
+/// any input, with its words.
+fn lock_refused(why: &crate::relay::Reason) -> Result<WaitClass, (Word, String)> {
+    if why.class == ReasonClass::Held {
+        Ok(WaitClass::Held)
+    } else {
+        Err((Word::Refused, words_of(&why.text)))
+    }
+}
+
+/// Whether `now`, the seat as it stands, is still the one `entry`'s post
+/// bound: the same server, tmux session, pane, slot, name and launch. A
+/// route that proves the same role facts on another pane is not.
+fn still_bound(entry: &Entry, now: Result<Bound, String>) -> Result<(), (Word, String)> {
+    match now {
+        Ok(now) if now == entry.bound => Ok(()),
+        Ok(now) => Err((
+            Word::Refused,
+            format!(
+                "{} changed while waiting ({})",
+                entry.seat,
+                moved(&entry.bound, &now)
+            ),
+        )),
+        Err(why) => Err((
+            Word::Refused,
+            words_of(&format!(
+                "{} changed while waiting ({})",
+                entry.seat,
+                first_line(&why)
+            )),
+        )),
+    }
+}
+
+/// A draft refused before it was accepted: nothing was queued, kept or
+/// carried, so it names no ask, seat or session.
+fn refused_now(why: &str) -> Response {
+    Response::json(
+        200,
+        &Value::obj([
+            ("id", Value::Null),
+            ("seat", Value::Null),
+            ("to", Value::Null),
+            ("outcome", Value::str(Word::Refused.word())),
+            ("words", Value::str(words_of(why))),
+        ]),
+    )
 }
 
 /// The failure kept for `name`, told once: a definite refusal, since nothing
@@ -764,10 +1519,6 @@ fn told(gate: &mut Gate, name: &str, payload: &str, route: &str) -> Option<Respo
             ("words", Value::str(failed.words)),
         ]),
     ))
-}
-
-fn queued() -> Response {
-    Response::json(202, &Value::obj([("state", Value::str("queued"))]))
 }
 
 /// The answer to a claim with no outcome, or to a file that is no claim.
@@ -811,7 +1562,7 @@ fn answer(claim: &Claim) -> Response {
 }
 
 /// The answer of `again`, the second read of `claim`, which was unsettled at
-/// the first read and is no longer pending: the receipt once that same claim
+/// the first read and no longer waits here: the receipt once that same claim
 /// settled, unknown with the first read's id otherwise, so a receipt never
 /// answers for another claim.
 fn reread(claim: &Claim, again: Lookup) -> Response {
@@ -896,26 +1647,413 @@ fn words_of(text: &str) -> String {
 /// The send worker's thread body, for the server to spawn.
 pub(crate) fn worker(
     sending: Arc<Sending>,
-    taken: Receiver<Job>,
     stop: Arc<AtomicBool>,
 ) -> impl FnOnce() + Send + 'static {
-    move || sending.work(&taken, &stop)
+    move || sending.work(&stop)
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use super::super::claim::{Claim, Outcome, Word};
+    use super::super::clock::ManualClock;
+    use super::super::nonce;
+    use super::{
+        BUSY, Entry, Epoch, Gate, MISMATCH, RETIRED_MAX, Retired, Sending, Sends, Step, admit,
+        held, landed, lock_refused, receipt_step, recorded, still_bound,
+    };
+    use crate::console::submit;
+    use crate::console::waiting::{Key, Settled};
+    use crate::inventory::ServerId;
+    use crate::relay::Reason;
+    use crate::time::Timestamp;
+    use crate::tmux::SessionIdentity;
+    use crate::tracked::{Bound, ReasonClass, WaitClass};
+
+    /// A draft for the main seat `tui` named `name`, accepted against a seat
+    /// ae can read or, `direct`, one it cannot.
+    pub(super) fn entry(name: &str, direct: bool) -> Entry {
+        Entry {
+            name: name.to_owned(),
+            payload: "a".repeat(64),
+            route: "b".repeat(64),
+            issued_at: 1_700_000_000,
+            seat: "tui".to_owned(),
+            to: "sample".to_owned(),
+            text: format!("words of {}", &name[..8]),
+            decide: None,
+            id: format!("ae-20261211T090000Z-{}", &name[..8]),
+            minted: (Timestamp::now(), 1),
+            bound: Bound {
+                server: ServerId::Ambient,
+                session: SessionIdentity {
+                    id: "$1".to_owned(),
+                    created: "1".to_owned(),
+                },
+                pane: "%1".to_owned(),
+                slot: "main".to_owned(),
+                name: "tui".to_owned(),
+                launch: String::new(),
+            },
+            key: Key {
+                session: "a2395b14-00f0-4776-943d-f641757fc51f".to_owned(),
+                slot: "main".to_owned(),
+                name: "tui".to_owned(),
+            },
+            direct,
+            claim: None,
+            doubt: false,
+        }
+    }
+
+    fn name(n: usize) -> String {
+        format!("{n:064x}")
+    }
+
+    /// What `admit` answered: the record, or the refusal's status and body.
+    fn admitted(gate: &mut Gate, entry: Entry) -> Result<String, (u16, String)> {
+        admit(gate, entry, Instant::now()).map_err(|refused| {
+            (
+                refused.status,
+                String::from_utf8_lossy(&refused.body).into_owned(),
+            )
+        })
+    }
+
+    fn busy() -> (u16, String) {
+        (503, format!(r#"{{"error":"{BUSY}"}}"#))
+    }
+
+    /// After an attempt that may have typed the draft, no later receipt says
+    /// it was not sent: a withdrawal, a failure or a change before a retried
+    /// input all leave it `unknown`, and only `sent` stays.
+    #[test]
+    fn a_draft_an_earlier_attempt_may_have_typed_never_leaves_refused() {
+        let landed = |word, words: &str| landed(word, words.to_owned());
+        assert_eq!(
+            landed(Word::Refused, "withdrawn"),
+            (
+                Word::Unknown,
+                "withdrawn: it may have landed, not resent".to_owned()
+            )
+        );
+        assert_eq!(
+            landed(Word::Refused, "tui changed while waiting (relaunched)"),
+            (
+                Word::Unknown,
+                "tui changed while waiting (relaunched): it may have landed, not resent".to_owned()
+            )
+        );
+        assert_eq!(
+            landed(Word::Changed, ""),
+            (
+                Word::Unknown,
+                "the orchestrator changed, reload: it may have landed, not resent".to_owned()
+            )
+        );
+        assert_eq!(landed(Word::Sent, ""), (Word::Sent, String::new()));
+        assert_eq!(
+            landed(Word::Unknown, "the listener stopped"),
+            (Word::Unknown, "the listener stopped".to_owned())
+        );
+    }
+
+    /// A draft id posted again with other text or another route is refused,
+    /// whether its draft still waits or only its answer is kept; the same
+    /// post gets its own answer, and an unknown id is left to the store.
+    #[test]
+    fn a_repost_with_other_text_or_another_route_is_a_mismatch() {
+        let mut gate = Gate::new();
+        let waiting = entry(&name(1), false);
+        let (payload, route) = (waiting.payload.clone(), waiting.route.clone());
+        assert!(admitted(&mut gate, waiting).is_ok());
+        let receipt = Claim {
+            payload: payload.clone(),
+            route: route.clone(),
+            id: "ae-20261211T090000Z-00000002".to_owned(),
+            created: 1,
+            outcome: Some(Outcome {
+                word: Word::Refused,
+                seat: "tui".to_owned(),
+                to: "sample".to_owned(),
+                words: "withdrawn".to_owned(),
+            }),
+        };
+        gate.retired.insert(
+            name(2),
+            Retired {
+                receipt,
+                until: u64::MAX,
+            },
+        );
+        let mismatch = (409, format!(r#"{{"error":"{MISMATCH}"}}"#));
+        for n in [name(1), name(2)] {
+            let answer = |payload: &str, route: &str| {
+                held(&gate, &n, payload, route).map(|answer| {
+                    (
+                        answer.status,
+                        String::from_utf8_lossy(&answer.body).into_owned(),
+                    )
+                })
+            };
+            assert_eq!(answer(&"c".repeat(64), &route), Some(mismatch.clone()));
+            assert_eq!(answer(&payload, &"d".repeat(64)), Some(mismatch.clone()));
+            let same = answer(&payload, &route);
+            assert!(
+                same.as_ref()
+                    .is_some_and(|same| same.0 == 200 || same.0 == 202),
+                "{same:?}"
+            );
+        }
+        assert!(held(&gate, &name(3), &payload, &route).is_none());
+    }
+
+    /// An attempt that finds its ask row already written begins and lets that
+    /// row decide, typing nothing: a verified row is sent, an unconfirmed one
+    /// uncertain. A draft withdrawn or stopping before it began gets nothing.
+    #[test]
+    fn an_ask_row_that_already_exists_decides_a_begun_attempt() {
+        let sent = submit::Outcome::Sent("ae-20261211T090000Z-00000001".to_owned(), None);
+        let pasted = submit::Outcome::Uncertain("ae-20261211T090000Z-00000001".to_owned());
+        assert!(matches!(
+            recorded(&|| true, &sent, "tui"),
+            Step::Settled(Settled::Sent, None)
+        ));
+        assert!(matches!(
+            recorded(&|| true, &pasted, "tui"),
+            Step::Settled(Settled::Uncertain, None)
+        ));
+        assert!(matches!(recorded(&|| false, &sent, "tui"), Step::Gone));
+    }
+
+    /// A direct attempt's receipt decides its draft: `sent` leaves the queue
+    /// as sent; any other word fails the draft with its own receipt.
+    #[test]
+    fn a_direct_receipt_leaves_the_queue_as_its_word_says() {
+        assert!(matches!(
+            receipt_step((Word::Sent, String::new())),
+            Step::Settled(Settled::Sent, None)
+        ));
+        for word in [Word::Refused, Word::Unknown, Word::Changed] {
+            let Step::Settled(Settled::Failed(why), Some(receipt)) =
+                receipt_step((word, "not delivered: the pane is busy".to_owned()))
+            else {
+                panic!("a {word:?} receipt fails the draft with itself");
+            };
+            assert_eq!(why, "not delivered: the pane is busy");
+            assert_eq!(receipt, (word, why.clone()));
+        }
+    }
+
+    /// A send lock another holder has keeps the draft waiting `held`; any
+    /// other lock refusal, such as a lock file that cannot be opened, ends
+    /// the attempt before any input with its words.
+    #[test]
+    fn only_a_held_send_lock_keeps_the_draft_waiting() {
+        assert_eq!(
+            lock_refused(&Reason::new(ReasonClass::Held, "the writer lease is held")),
+            Ok(WaitClass::Held)
+        );
+        for class in [
+            ReasonClass::Other,
+            ReasonClass::TargetMissing,
+            ReasonClass::CapFull,
+        ] {
+            assert_eq!(
+                lock_refused(&Reason::new(
+                    class,
+                    "cannot open the writer lock: Is a directory"
+                )),
+                Err((
+                    Word::Refused,
+                    "cannot open the writer lock: Is a directory".to_owned()
+                )),
+                "{class:?}"
+            );
+        }
+    }
+
+    /// Every attempt goes to the very seat the post bound: the same role
+    /// facts on another pane, tmux session or launch refuse the draft before
+    /// any lock, naming what moved, and an unreadable seat refuses with its
+    /// first line.
+    #[test]
+    fn a_seat_moved_to_another_pane_refuses_the_waiting_draft() {
+        let draft = entry(&"d".repeat(64), false);
+        assert_eq!(still_bound(&draft, Ok(draft.bound.clone())), Ok(()));
+        let mut pane = draft.bound.clone();
+        pane.pane = "%2".to_owned();
+        assert_eq!(
+            still_bound(&draft, Ok(pane)),
+            Err((Word::Refused, "tui changed while waiting (pane)".to_owned()))
+        );
+        let mut session = draft.bound.clone();
+        session.session.created = "2".to_owned();
+        assert_eq!(
+            still_bound(&draft, Ok(session)),
+            Err((
+                Word::Refused,
+                "tui changed while waiting (tmux session)".to_owned()
+            ))
+        );
+        let mut launch = draft.bound.clone();
+        launch.launch = "relaunched".to_owned();
+        assert_eq!(
+            still_bound(&draft, Ok(launch)),
+            Err((
+                Word::Refused,
+                "tui changed while waiting (launch)".to_owned()
+            ))
+        );
+        assert_eq!(
+            still_bound(&draft, Err("no pane %1\nmore".to_owned())),
+            Err((
+                Word::Refused,
+                "tui changed while waiting (no pane %1)".to_owned()
+            ))
+        );
+    }
+
+    /// While a retry waits for its confirmation, asking again repeats the same
+    /// warning; Confirm then queues the draft again with its id, once.
+    #[test]
+    fn asking_again_while_a_retry_waits_for_confirmation_repeats_the_warning() {
+        let root = std::env::temp_dir().join(format!("ae-web-retry-ask-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&root));
+        std::fs::create_dir_all(&root).unwrap_or_else(|error| panic!("scratch: {error}"));
+        let epoch = Epoch::new(Arc::new(ManualClock::new(1_700_000_000)));
+        let sending = Sending::new(Sends::live(root.clone()), [7; 32], epoch);
+        let nonce = "a".repeat(nonce::LEN);
+        let draft = entry(&nonce::claim_name(&nonce), false);
+        let id = draft.id.clone();
+        {
+            let mut gate = sending.gate();
+            let record = admit(&mut gate, draft, Instant::now())
+                .unwrap_or_else(|refused| panic!("admit returned {}", refused.status));
+            gate.waiting
+                .begin(&record)
+                .unwrap_or_else(|why| panic!("begin: {why}"));
+            drop(gate.waiting.settle(
+                &record,
+                Settled::Unknown("no answer".to_owned()),
+                Instant::now(),
+            ));
+        }
+        let step = |step: &str| {
+            let body = format!(r#"{{"nonce":"{nonce}","step":"{step}"}}"#);
+            let answer = sending.retry(body.as_bytes());
+            (
+                answer.status,
+                String::from_utf8_lossy(&answer.body).into_owned(),
+            )
+        };
+        let first = step("ask");
+        assert_eq!(first.0, 200, "{first:?}");
+        assert!(
+            first.1.contains(r#""state":"confirm""#) && first.1.contains(&id),
+            "{first:?}"
+        );
+        assert_eq!(step("ask"), first, "a second ask repeats the warning");
+        let confirmed = step("confirm");
+        assert_eq!(confirmed.0, 202, "{confirmed:?}");
+        assert!(confirmed.1.contains(&id), "{confirmed:?}");
+        assert_eq!(step("confirm").0, 409, "a confirmation is answered once");
+        drop(std::fs::remove_dir_all(&root));
+    }
+
+    /// A seat ae cannot read gets one attempt and never waits, so a draft to
+    /// it never passes or joins a draft that waits for the same seat: it is
+    /// busy until that queue is empty, as a direct line in the chat is.
+    #[test]
+    fn a_seat_ae_cannot_read_never_waits_behind_a_draft() {
+        let mut gate = Gate::new();
+        assert!(admitted(&mut gate, entry(&name(1), false)).is_ok());
+        assert_eq!(admitted(&mut gate, entry(&name(2), true)), Err(busy()));
+        assert!(
+            !gate.names.contains_key(&name(2)),
+            "a refused draft holds no place"
+        );
+        // A draft to a seat ae can read still waits behind it.
+        assert!(admitted(&mut gate, entry(&name(3), false)).is_ok());
+
+        let mut empty = Gate::new();
+        assert!(
+            admitted(&mut empty, entry(&name(4), true)).is_ok(),
+            "an empty queue takes a draft to a seat ae cannot read"
+        );
+        assert_eq!(
+            admitted(&mut empty, entry(&name(5), true)),
+            Err(busy()),
+            "and it is the only one"
+        );
+    }
+
+    /// Every waiting draft and every answer kept for one that left holds a
+    /// place of [`RETIRED_MAX`]: the draft past it is busy, nothing kept is
+    /// dropped to make room, and a kept answer leaves only once its nonce
+    /// expired.
+    #[test]
+    fn waiting_and_kept_drafts_together_stay_within_the_bound() {
+        let mut gate = Gate::new();
+        let kept = |until| Retired {
+            receipt: Claim {
+                payload: "a".repeat(64),
+                route: "b".repeat(64),
+                id: "ae-20261211T090000Z-00000000".to_owned(),
+                created: 1,
+                outcome: Some(Outcome {
+                    word: Word::Refused,
+                    seat: "tui".to_owned(),
+                    to: "sample".to_owned(),
+                    words: "withdrawn".to_owned(),
+                }),
+            },
+            until,
+        };
+        for n in 0..RETIRED_MAX - 2 {
+            gate.retired.insert(name(1000 + n), kept(u64::MAX));
+        }
+        gate.retired.insert(name(1), kept(100));
+        assert!(admitted(&mut gate, entry(&name(2), false)).is_ok());
+        assert_eq!(gate.entries.len() + gate.retired.len(), RETIRED_MAX);
+        assert_eq!(admitted(&mut gate, entry(&name(3), false)), Err(busy()));
+        assert_eq!(
+            gate.retired.len(),
+            RETIRED_MAX - 1,
+            "nothing kept was dropped"
+        );
+
+        gate.prune(100);
+        assert!(
+            gate.retired.contains_key(&name(1)),
+            "kept through the last second of its nonce"
+        );
+        assert_eq!(admitted(&mut gate, entry(&name(3), false)), Err(busy()));
+        gate.prune(101);
+        assert!(!gate.retired.contains_key(&name(1)));
+        assert!(
+            admitted(&mut gate, entry(&name(3), false)).is_ok(),
+            "an expired answer makes room"
+        );
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, VecDeque};
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::mpsc::{Receiver, Sender};
+    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::sync::{Arc, PoisonError};
     use std::time::{Duration, Instant};
 
     use super::super::claim::{KEEP, Outcome, Word};
     use super::super::clock::{Clock, ManualClock};
+    use super::queue_tests::entry;
     use super::{
-        Claim, Draft, Epoch, FAILED_KEPT, Failed, Flow, Gate, Hooks, Job, Lookup, POLL, Point,
-        Receipt, Sending, Sends, Turned, admission_refusal, draft_shape, keep, reread, settled,
-        told, words_of, worker,
+        Claim, Draft, Epoch, FAILED_KEPT, Failed, Gate, Hooks, Lookup, POLL, Receipt, Sending,
+        Sends, Turned, admission_refusal, admit, draft_shape, keep, reread, settled, told,
+        words_of, worker,
     };
 
     #[test]
@@ -1092,23 +2230,33 @@ mod tests {
             hooks: Arc::new(NoCut),
         };
         let epoch = Epoch::new(Arc::new(ManualClock::new(1_700_000_000)));
-        let (sending, _taken) = Sending::new(sends, [7; 32], epoch);
-        let (name, payload, route) = ("c".repeat(64), "a".repeat(64), "b".repeat(64));
-        sending.carry(Job {
-            name: name.clone(),
-            payload: payload.clone(),
-            route: route.clone(),
-            text: "hi".to_owned(),
-            seat: "tui".to_owned(),
-            to: "sample".to_owned(),
-            decide: None,
-        });
+        let sending = Sending::new(sends, [7; 32], epoch);
+        let draft = entry(&"c".repeat(64), false);
+        let record = {
+            let mut gate = sending.gate();
+            let record = admit(&mut gate, draft.clone(), Instant::now())
+                .unwrap_or_else(|refused| panic!("admit returned {}", refused.status));
+            gate.waiting
+                .begin(&record)
+                .unwrap_or_else(|why| panic!("begin: {why}"));
+            record
+        };
+        let step = sending
+            .claimed(&record, &draft)
+            .unwrap_or_else(|| panic!("writing a claim into a file succeeded"));
+        sending.conclude(&record, &draft, step);
         // The store is readable again and holds no claim under the name.
         std::fs::remove_file(root.join("web")).unwrap_or_else(|error| panic!("web: {error}"));
         let stored = sending
-            .known(&name, &payload, &route)
+            .known(&draft.name, &draft.payload, &draft.route)
             .map(|answer| answer.status);
-        let answer = told(&mut sending.gate(), &name, &payload, &route).map(|answer| {
+        let answer = told(
+            &mut sending.gate(),
+            &draft.name,
+            &draft.payload,
+            &draft.route,
+        )
+        .map(|answer| {
             (
                 answer.status,
                 String::from_utf8_lossy(&answer.body).into_owned(),
@@ -1137,11 +2285,7 @@ mod tests {
 
     #[test]
     fn an_unwritten_claim_is_told_once_and_the_kept_failures_are_bounded() {
-        let mut gate = Gate {
-            open: true,
-            pending: BTreeMap::new(),
-            failed: VecDeque::new(),
-        };
+        let mut gate = Gate::new();
         for at in 0..=FAILED_KEPT {
             keep(&mut gate, failed(&at.to_string()));
         }
@@ -1164,33 +2308,6 @@ mod tests {
         assert_eq!(gate.failed.len(), FAILED_KEPT - 1);
     }
 
-    /// Hooks that end every job once its claim is durable and say so: the
-    /// worker has then passed the prune check that comes before that job.
-    struct Beat(Sender<()>);
-
-    impl Hooks for Beat {
-        fn at(&self, point: Point) -> Flow {
-            if matches!(point, Point::Claimed { .. }) {
-                let _ = self.0.send(());
-            }
-            Flow::Halt
-        }
-    }
-
-    /// Hand the worker job `n` and wait until its claim is durable.
-    fn pulse(sending: &Sending, beat: &Receiver<()>, n: u8) -> bool {
-        let job = Job {
-            name: format!("{n:064x}"),
-            payload: "a".repeat(64),
-            route: "b".repeat(64),
-            text: "hi".to_owned(),
-            seat: "tui".to_owned(),
-            to: "sample".to_owned(),
-            decide: None,
-        };
-        sending.jobs.send(job).is_ok() && beat.recv_timeout(Duration::from_secs(30)).is_ok()
-    }
-
     /// The worker prunes the claim store when it starts and then once an hour
     /// of listener time, never sooner: a claim that expires one second after
     /// the first prune is kept at 59:59 and gone at 60:00.
@@ -1198,44 +2315,54 @@ mod tests {
     fn the_worker_prunes_the_claim_store_once_an_hour_of_listener_time() {
         const START: u64 = 1_700_000_000;
         let root = scratch("prune");
-        let (beats, beat) = std::sync::mpsc::channel();
-        let clock = Arc::new(ManualClock::new(1_700_000_000));
+        let (read, reads) = mpsc::channel();
+        let clock = Arc::new(Reads {
+            clock: ManualClock::new(1_700_000_000),
+            read,
+        });
         let sends = Sends {
             root: root.clone(),
-            hooks: Arc::new(Beat(beats)),
+            hooks: Arc::new(NoCut),
         };
-        let (sending, taken) = Sending::new(sends, [7; 32], Epoch::new(clock.clone()));
+        let sending = Sending::new(sends, [7; 32], Epoch::new(clock.clone()));
         // Its age at START is exactly KEEP, so only a later prune removes it.
         let expiring = "e".repeat(64);
-        let made = sending.claims.create(
-            &expiring,
-            &Claim {
-                payload: "a".repeat(64),
-                route: "b".repeat(64),
-                id: "ae-20261122T200000Z-0000000a".to_owned(),
-                created: START - KEEP,
-                outcome: None,
-            },
-        );
+        let expired = "d".repeat(64);
+        let create = |name, created| {
+            sending.claims.create(
+                name,
+                &Claim {
+                    payload: "a".repeat(64),
+                    route: "b".repeat(64),
+                    id: "ae-20261122T200000Z-0000000a".to_owned(),
+                    created,
+                    outcome: None,
+                },
+            )
+        };
+        let made = create(&expiring, START - KEEP);
+        let older = create(&expired, START - KEEP - 1);
+        let _ = reads.try_iter().count();
         let stop = Arc::new(AtomicBool::new(false));
-        let thread = std::thread::spawn(worker(Arc::clone(&sending), taken, Arc::clone(&stop)));
-        // Each advance is followed by two jobs: the check before the second
-        // one reads the advanced clock.
-        let started = pulse(&sending, &beat, 1);
-        clock.advance(Duration::from_secs(3599));
-        let early = pulse(&sending, &beat, 2) && pulse(&sending, &beat, 3);
+        let thread = std::thread::spawn(worker(Arc::clone(&sending), Arc::clone(&stop)));
+        let started = read_poll(&reads, clock.clock.now());
+        let at_start = sending.claims.lookup(&expired);
+        clock.clock.advance(Duration::from_secs(3599));
+        let early = read_poll(&reads, clock.clock.now());
         let at_hour_less_a_second = sending.claims.lookup(&expiring);
-        clock.advance(Duration::from_secs(1));
-        let late = pulse(&sending, &beat, 4) && pulse(&sending, &beat, 5);
+        clock.clock.advance(Duration::from_secs(1));
+        let late = read_poll(&reads, clock.clock.now());
         let at_hour = sending.claims.lookup(&expiring);
         stop.store(true, Ordering::SeqCst);
         let joined = thread.join().is_ok();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(made.map_err(|error| error.kind()), Ok(()));
+        assert_eq!(older.map_err(|error| error.kind()), Ok(()));
         assert!(
             started && early && late && joined,
-            "the worker took every job"
+            "the worker polled at each fixture time and stopped"
         );
+        assert_eq!(at_start, Lookup::Absent, "the worker prunes at startup");
         assert!(
             matches!(at_hour_less_a_second, Lookup::Known(_)),
             "no prune before the hour: {at_hour_less_a_second:?}"
@@ -1246,13 +2373,14 @@ mod tests {
     /// A manual clock that says so each time its monotonic now is read.
     struct Reads {
         clock: ManualClock,
-        read: Sender<()>,
+        read: Sender<Instant>,
     }
 
     impl Clock for Reads {
         fn now(&self) -> Instant {
-            let _ = self.read.send(());
-            self.clock.now()
+            let now = self.clock.now();
+            let _ = self.read.send(now);
+            now
         }
 
         fn epoch(&self) -> i64 {
@@ -1260,37 +2388,70 @@ mod tests {
         }
     }
 
+    /// Two reads per idle turn bracket the prune check. Three readings at
+    /// the new time prove a full unblocked check at that time even when the
+    /// advance falls between the two reads of an older turn.
+    fn read_poll(reads: &Receiver<Instant>, at: Instant) -> bool {
+        let deadline = Instant::now() + POLL * 20;
+        let mut seen = 0;
+        while let Ok(now) = reads.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            if now >= at {
+                seen += 1;
+                if seen == 3 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// The worker waits for jobs until it is stopped: a job handed to it after
     /// a poll that timed out with no job is still carried.
     #[test]
     fn the_worker_takes_a_job_after_an_idle_poll() {
         let root = scratch("idle");
-        let (beats, beat) = std::sync::mpsc::channel();
         let sends = Sends {
             root: root.clone(),
-            hooks: Arc::new(Beat(beats)),
+            hooks: Arc::new(NoCut),
         };
-        let (read, reads) = std::sync::mpsc::channel();
+        let (read, reads) = mpsc::channel();
         let clock = Arc::new(Reads {
             clock: ManualClock::new(1_700_000_000),
             read,
         });
-        let (sending, taken) = Sending::new(sends, [7; 32], Epoch::new(clock));
-        // The worker reads the clock once at the top of each turn of its loop,
-        // and nothing else reads it before a job: the second read after the
-        // spawn witnesses one poll that timed out with no job and went on.
+        let sending = Sending::new(sends, [7; 32], Epoch::new(clock.clone()));
+        // Discard the epoch setup read. Three reads from the idle worker
+        // witness a poll that timed out before we submit the draft.
         let _ = reads.try_iter().count();
         let stop = Arc::new(AtomicBool::new(false));
-        let thread = std::thread::spawn(worker(Arc::clone(&sending), taken, Arc::clone(&stop)));
-        let idled = (0..2).all(|_| reads.recv_timeout(POLL * 10).is_ok());
-        let taken_after_idle = idled && pulse(&sending, &beat, 1);
+        let thread = std::thread::spawn(worker(Arc::clone(&sending), Arc::clone(&stop)));
+        let idled = read_poll(&reads, clock.clock.now());
+        let draft = entry(&"c".repeat(64), false);
+        let accepted = admit(&mut sending.gate(), draft.clone(), Instant::now()).is_ok();
+        sending.wake.notify_all();
+        // The scratch has no route. Attempting the draft retires it as
+        // changed with its own id, without needing a tmux pane for this test.
+        let taken_after_idle = std::iter::from_fn(|| reads.recv_timeout(POLL * 10).ok())
+            .take(20)
+            .any(|_| {
+                let gate = sending.gate.lock().unwrap_or_else(PoisonError::into_inner);
+                gate.retired.get(&draft.name).is_some_and(|retired| {
+                    retired.receipt.id == draft.id
+                        && retired
+                            .receipt
+                            .outcome
+                            .as_ref()
+                            .is_some_and(|outcome| outcome.word == Word::Changed)
+                })
+            });
         stop.store(true, Ordering::SeqCst);
         let joined = thread.join().is_ok();
         let _ = std::fs::remove_dir_all(&root);
         assert!(idled, "the worker polled once with no job and went on");
+        assert!(accepted, "the test draft was accepted after the idle poll");
         assert!(
             taken_after_idle,
-            "a job handed after an idle poll is carried"
+            "the worker attempted the draft handed after an idle poll"
         );
         assert!(joined, "the worker ends once it is stopped");
     }

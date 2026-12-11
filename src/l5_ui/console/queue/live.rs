@@ -90,12 +90,7 @@ impl Live {
             return None;
         }
         let own = term::own_session(console.dir());
-        let seat = request(&item.dest, &item.bound, &item.bound.server, &own);
-        match deliver::ready_now(&seat) {
-            Readiness::Ready | Readiness::Unmodelled => None,
-            Readiness::Dead => Some(WaitClass::NotRunning),
-            Readiness::Held(gate) => gate.waitable(),
-        }
+        seat_not_ready(&item.dest.dir, &item.dest.session, &own, &item.bound)
     }
 
     /// One ask carried: through the test's carry when one is set.
@@ -150,19 +145,46 @@ type Carried = (
     Option<String>,
 );
 
-/// The session `dest` names, as a delivery request for `bound`'s pane.
+/// What holds the seat `bound` names in session `session` (state directory
+/// `dir`, sent from `own`) now, from one read before anything is typed;
+/// `None` when it is ready or ae cannot read its input box.
+pub(crate) fn seat_not_ready(
+    dir: &std::path::Path,
+    session: &str,
+    own: &str,
+    bound: &tracked::Bound,
+) -> Option<WaitClass> {
+    match deliver::ready_now(&request((dir, session), bound, own)) {
+        Readiness::Ready | Readiness::Unmodelled => None,
+        Readiness::Dead => Some(WaitClass::NotRunning),
+        Readiness::Held(gate) => gate.waitable(),
+    }
+}
+
+/// Whether ae can read the input box of the seat `bound` names in session
+/// `session` (state directory `dir`, sent from `own`).
+pub(crate) fn seat_modelled(
+    dir: &std::path::Path,
+    session: &str,
+    own: &str,
+    bound: &tracked::Bound,
+) -> bool {
+    deliver::modelled(&request((dir, session), bound, own))
+}
+
+/// The session `dir` and `session` name, as a delivery request for
+/// `bound`'s pane.
 fn request<'a>(
-    dest: &'a Dest,
+    (dir, session): (&'a std::path::Path, &'a str),
     bound: &'a tracked::Bound,
-    server: &'a crate::inventory::ServerId,
     own: &'a str,
 ) -> deliver::Request<'a> {
     deliver::Request {
-        dir: &dest.dir,
-        server,
+        dir,
+        server: &bound.server,
         pane: &bound.pane,
         logged_target: &bound.name,
-        target_session: &dest.session,
+        target_session: session,
         pane_slot: &bound.slot,
         own_session: own,
         action: tracked::Kind::Ask.action(),
@@ -235,7 +257,7 @@ fn first_line(said: &str) -> &str {
 }
 
 /// Which field of the seat moved between two proofs.
-fn moved(then: &tracked::Bound, now: &tracked::Bound) -> &'static str {
+pub(crate) fn moved(then: &tracked::Bound, now: &tracked::Bound) -> &'static str {
     if then.server != now.server {
         "server"
     } else if then.session != now.session {
@@ -283,7 +305,7 @@ impl Io for Live {
         }
         let tail = [seat.to_owned(), PROOF_BODY.to_owned()];
         let bound = tracked::bind_ask(console.dir(), &own, &sender, &tail)?;
-        let direct = !deliver::modelled(&request(dest, &bound, &bound.server, &own));
+        let direct = !seat_modelled(&dest.dir, &dest.session, &own, &bound);
         Ok(Bind {
             key: Key {
                 session: dest.uuid.clone(),

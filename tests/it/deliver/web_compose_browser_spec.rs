@@ -792,7 +792,7 @@ fn finish_topic(tab: &mut Tab, rig: &Rig) -> Checked {
     )
 }
 
-fn cap_refusal(tab: &mut Tab, rig: &Rig, cell: Cell) -> Checked {
+fn cap_wait(tab: &mut Tab, rig: &Rig, cell: Cell) -> Checked {
     const CHECK: &str = "s3a-cap";
     for number in 1..=8 {
         let id = format!("ae-20261122T200000Z-{number:08x}");
@@ -824,11 +824,15 @@ fn cap_refusal(tab: &mut Tab, rig: &Rig, cell: Cell) -> Checked {
         tab,
         CHECK,
         "const saw = __s3.status('desk'); const input = __s3.field('desk','answer'); \
-         return {ok: __s3.cap?.startsWith('cap-full: 10/10') && saw.includes(__s3.cap) && \
-         !!input && !input.matches(':disabled') && !input.readOnly && input.value === want, saw};",
+         return {ok: saw.includes('queued (0 ahead, waiting: cap-full)') && \
+         !!input && (input.matches(':disabled') || input.readOnly) && input.value === want, saw};",
         "keep this answer",
     )?;
-    assert_eq!(rig.enter_count(), 2, "a cap refusal carried input");
+    assert_eq!(
+        rig.enter_count(),
+        2,
+        "a draft waiting at the cap carried input"
+    );
     ok(CHECK, cell);
     Ok(())
 }
@@ -888,7 +892,7 @@ pub(super) fn check_s3a(tab: &mut Tab) -> Checked {
         check_again(tab, &rig, wide, true)?;
         check_again(tab, &rig, wide, false)?;
         finish_topic(tab, &rig)?;
-        cap_refusal(tab, &rig, wide)
+        cap_wait(tab, &rig, wide)
     })();
     let result = super::stage_end(tab, "s3a-census", listener.addr(), result);
     listener.shutdown();

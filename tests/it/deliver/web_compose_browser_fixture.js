@@ -8,7 +8,7 @@
   });
   const s = window.__s3 = {
     nonce: 0, posts: [], topics: 0, state: null, loss: false,
-    skew: null, holdState: false, cap: null, realReceipt: null, firstClick: null,
+    skew: null, holdState: false, realReceipt: null, firstClick: null,
     parser: false, parserRefusal: "fixture captured the parser case", postGate: null
   };
   s.reset = () => {
@@ -92,10 +92,6 @@
     if (response.status === 409) s.error = (await response.clone().json()).error;
     post.status = response.status;
     s.lastStatus = response.status;
-    if (response.status === 200) {
-      const receipt = await response.clone().json();
-      if (receipt.outcome === "refused") s.cap = receipt.words;
-    }
     return response;
   };
 

@@ -534,8 +534,8 @@ colour.
 ## Sending
 
 The composer under the chat sends one owner ask to the orchestrator's main seat, the same ask `ae
-chat` opens: it passes the console's own admission, so the cap of ten open asks not yet accepted holds and a cap
-refusal shows verbatim. Its opening also records `origin` as `web:local`, and the actor stays
+chat` opens: it passes the console's own admission, so the cap of ten open asks not yet accepted holds, and a draft past it
+waits `cap-full` until one is accepted or closed. Its opening also records `origin` as `web:local`, and the actor stays
 `console:local`. The label grants nothing: no authority check reads it, and only
 `requests --verify` prints it, as its `origin:` line
 ([origin on an event](internals/events.md)).
@@ -593,9 +593,10 @@ saved at a time, and **Send** waits for it.
 
 - Every draft gets one draft id from `GET /api/nonce`. The page posts the text, the draft id and
   the route it shows (`POST /api/send`) and repeats that same post until it gets a receipt, so a
-  lost answer or a restarted listener never sends the draft twice. When no receipt comes in about
-  two minutes, or ae web is not reachable, **Check again** posts the same body once more; the
-  draft cannot change until an answer settles it.
+  lost answer or a restarted listener never sends the draft twice. While the server answers that
+  the draft waits, the page keeps asking. When no answer at all comes in about two minutes, or ae
+  web is not reachable, **Check again** posts the same body once more; the draft cannot change
+  until an answer settles it.
 - The receipt names the request id and one outcome: `sent`, `refused` with the console's words,
   or `unknown: may have landed, not resent` when input may have reached the seat. A sent or
   unknown draft leaves the composer; a refused one stays to be edited and sent as a new draft.
@@ -606,16 +607,54 @@ saved at a time, and **Send** waits for it.
   the pair changed, the answer is `the orchestrator changed, reload` and nothing is sent.
 - A draft id is good for 24 hours. An older one, or one from a stopped listener that never sent it,
   answers `expired draft id: send it as a new message`.
-- One draft is carried at a time and two more wait; the next one answers `busy, retry`, and the
-  page retries it.
-- Before any input, the send worker writes a claim for the draft id under
+- A draft whose seat is not ready waits in the listener's memory, in post order per seat, as the
+  owner chat's lines do ([waiting lines](chat.md#waiting-lines)). The answer while it waits is
+  `202` with `state`, `id` (its request id) and `words`, and the page shows the words:
+  - `queued (<n> ahead, waiting: <why>)`: nothing was typed for this attempt yet; after a
+    confirmed Retry, the earlier paste may still have landed. `<why>` is what holds the seat
+    (`busy`, `draft`, `prompt`, `held`, `cap-full` and the other words of
+    [A chat line stays queued or paused](troubleshooting.md#a-chat-line-stays-queued-or-paused)),
+    `ready` before the first look, or `paused` behind a paused draft.
+  - `sending…`: this draft is being delivered now.
+  - `paused: the message before may have landed (unknown|uncertain) — check <seat>; Withdraw or
+    Retry`: its outcome is not proven, so it and every draft behind it wait for you.
+
+  A waiting draft is tried again each time its seat reads ready: one empty, idle input box, never
+  a press of Enter on text the box already holds. At most 50 drafts or 1 MiB wait in one listener,
+  and with the answers it keeps for drafts that left without a claim at most 512; past that a
+  send answers `busy, retry`, and the page retries it. A draft that waits 30 minutes,
+  or whose seat changed state under delivery 20 times, is refused with those words, and so is
+  every draft behind it (`not sent: an earlier message to <seat> failed`). A seat replaced,
+  retired or relaunched before the draft reached it refuses it with
+  `<seat> changed while waiting (<what>)`. A seat whose input box ae cannot read gets one attempt
+  per draft, as before, and never waits: while a draft to it waits, a send to it answers
+  `busy, retry`. A seat that cannot be found at the post refuses the draft at once, with no id.
+- **Withdraw** (`POST /api/withdraw` with `{"nonce":"<draft id>"}`) takes back a queued or paused
+  draft. The receipt is `refused` `withdrawn` when no attempt typed it, or `unknown`
+  `withdrawn: it may have landed, not resent` when an earlier attempt may have typed it. A
+  draft being delivered answers `being delivered now`. Every later post of that draft id
+  answers the same receipt, and so does a later Withdraw or Retry of a draft that no longer
+  waits.
+- **Retry** (`POST /api/retry` with `{"nonce":"<draft id>","step":"ask"}`) asks first:
+  `retry may paste a second copy if the first landed`. **Confirm** (`"step":"confirm"`) queues the
+  draft again at its seat's head with the same request id; **Keep** (`"step":"keep"`) leaves it
+  paused. A draft whose ask row exists but whose submit is not confirmed (`uncertain`) refuses a
+  retry: if it did not arrive, send it again as a new message. Only a retry you confirm can paste
+  twice; ae never does on its own. A retried draft that ends without `sent` is `unknown` and
+  says `<what happened>: it may have landed, not resent`.
+- Right before the first input, the send worker writes a claim for the draft id under
   `<state root>/web/claims/` (mode 0600, synced to disk) and settles it with the outcome
-  afterwards. A claim without an outcome is never carried again: its retry answers unknown. When
-  no claim can be written, nothing is sent and the next retry answers `refused` with the reason.
-  Claims older than 7 days are removed.
+  afterwards. A draft that only waited has no claim. A claim without an outcome is never carried
+  again by another listener: its retry answers unknown. When no claim can be written, nothing is
+  sent and the next retry answers `refused` with the reason. Claims older than 7 days are
+  removed.
+- A listener that stops keeps nothing: ae sends no waiting draft later. The page keeps the text,
+  and the next listener answers `expired draft id: send it as a new message`, or `unknown` for a
+  draft that had a claim.
 - An installed `ae web` follows a change of the command link. When the link changes to another
   core and automatic upgrades are on, it replaces itself with that core on the same port once no
-  draft is queued or carrying; meanwhile a send answers `busy, retry`. A different version that
+  draft is queued, paused or carrying; meanwhile a send answers `busy, retry`, so withdraw or
+  retry a paused draft to let it go on. A different version that
   the link already named when the listener started is never followed. The new core has a new
   key, so it prints a new link, and a draft that was sent is answered from its claim. An open tab
   stays signed in ([Kept sign-ins](#kept-sign-ins)); an open walk says
@@ -626,8 +665,8 @@ saved at a time, and **Send** waits for it.
 ## Owner lines from the desk
 
 Two more lines go to the orchestrator's main seat through the same send path, the same draft id and
-the same admission as the composer, so the cap of ten open asks not yet accepted holds and a cap refusal shows
-verbatim.
+the same admission as the composer, so the cap of ten open asks not yet accepted holds and a line past
+it waits `cap-full`.
 
 - **Answer a decision.** A DECIDE item is answered on the card of each topic it tags, or in the
   **ae** row's panel when it tags none. The page sends one chat line, `D<n> <answer>`: for
@@ -664,8 +703,9 @@ verbatim.
   the option offered, a route, a new topic's slug that has no row) and keeps the route it was made
   against; it never retargets. From the press until a receipt or a refusal the line's controls are
   off and a second press does nothing, so one press is one draft. The line's status shows
-  `sending`, then the server's `queued` or `busy, retrying`, then the receipt or the refusal
-  verbatim.
+  `sending`, then the server's waiting words (`queued (<n> ahead, waiting: <why>)`, `sending…` or
+  `paused: …`) or `busy, retrying`, then the receipt or the refusal verbatim. A queued or paused
+  line shows **Withdraw**, and a paused one also **Retry**, as for the composer.
 - **Keys in a line.** In the answer, talk, new-topic and closing-reason lines Enter sends. These
   lines hold one line only, so Alt+Enter and Shift+Enter do nothing there, and the browser never
   submits a line on its own.

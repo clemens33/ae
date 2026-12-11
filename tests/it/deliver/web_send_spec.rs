@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use ae::json::{self, Value};
-use ae::web::claim::{Claims, Lookup, Word};
+use ae::web::claim::{Claims, Lookup};
 use ae::web::clock::Clock;
 use ae::web::send::{Flow, Hooks, Point, Sends};
 use ae::web::server::{self, Followed, NoProbe, Options, Running};
@@ -33,6 +33,31 @@ const CHANGED: &str = "the orchestrator changed, reload";
 
 fn role_rig(tag: &str) -> Rig {
     let rig = Rig::compact(tag);
+    configure_role(&rig);
+    rig
+}
+
+pub(super) fn framed_role_rig(tag: &str, frame: &str) -> Rig {
+    let rig = Rig::with_frame(tag, "claude", frame);
+    let uuid = super::COMPACT_UUID;
+    assert!(
+        rig.tmux(&["set-option", "-t", &rig.session, "@ae_session_uuid", uuid,])
+            .0,
+        "publish the session identity"
+    );
+    let path = rig.dir.join("meta");
+    let meta = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read framed role meta: {error}"));
+    std::fs::write(path, format!("{meta}session_id={uuid}\n"))
+        .unwrap_or_else(|error| panic!("write framed role identity: {error}"));
+    rig.restamp("1789000000");
+    std::fs::write(rig.scratch.join("control.show-overview-paste"), [])
+        .unwrap_or_else(|error| panic!("show the actual pasted bytes: {error}"));
+    configure_role(&rig);
+    rig
+}
+
+fn configure_role(rig: &Rig) {
     let overlay = rig.scratch.join("orchestrator.config");
     std::fs::write(&overlay, "[workspace]\norchestrator = true\n")
         .unwrap_or_else(|error| panic!("write role overlay: {error}"));
@@ -51,7 +76,6 @@ fn role_rig(tag: &str) -> Rig {
     .unwrap_or_else(|error| panic!("write role meta: {error}"));
     std::fs::write(rig.scratch.join("config"), "[workspace]\n")
         .unwrap_or_else(|error| panic!("write global fixture config: {error}"));
-    rig
 }
 
 fn change_meta(rig: &Rig, before: &str, after: &str) {
@@ -145,6 +169,10 @@ fn send_wire(host: SocketAddr, wire: &str) -> Reply {
 }
 
 fn post(host: SocketAddr, path: &str, value: &Value, bearer: &str) -> Reply {
+    send_wire(host, &post_wire(host, path, value, bearer))
+}
+
+fn post_wire(host: SocketAddr, path: &str, value: &Value, bearer: &str) -> String {
     let token = if bearer.is_empty() {
         String::new()
     } else {
@@ -152,12 +180,9 @@ fn post(host: SocketAddr, path: &str, value: &Value, bearer: &str) -> Reply {
     };
     let body = value.render();
     let len = body.len();
-    send_wire(
-        host,
-        &format!(
-            "POST {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n{token}\
+    format!(
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n{token}\
          Content-Type: application/json\r\nContent-Length: {len}\r\n\r\n{body}",
-        ),
     )
 }
 
@@ -285,7 +310,10 @@ impl Web {
         await_evidence(CARRY_WAIT, || {
             let reply = self.submit(draft);
             if reply.status == 202 {
-                reply.expect(202, "state", "queued");
+                assert!(matches!(
+                    reply.value.get_str("state"),
+                    Some("queued" | "sending")
+                ));
                 None
             } else {
                 Some(reply)
@@ -582,7 +610,9 @@ fn loss_at(tag: &str, point: Cut, inputs: usize, recorded: bool) {
     }
     let expected_openings: Vec<String> = recorded.then(|| id.clone()).into_iter().collect();
     assert_eq!(openings(&rig), expected_openings, "journal at {point:?}");
-    first.submit(&draft).expect(202, "state", "queued");
+    let active = first.submit(&draft);
+    active.expect(202, "state", "sending");
+    active.expect(202, "id", &id);
 
     child
         .kill()
@@ -756,12 +786,12 @@ fn an_unreadable_existing_claim_blocks_fresh_input_even_for_a_valid_nonce() {
 }
 
 #[test]
-fn a_same_uuid_pair_change_refuses_the_route_both_before_queue_and_inside_admission() {
-    let rig = role_rig("wcpair");
+fn a_same_uuid_pair_change_refuses_the_route_both_before_queue_and_before_claim() {
+    const BUSY: &str = include_str!("../../fixtures/harness-state/claude-busy-167x40.txt");
+    const IDLE: &str = include_str!("../../fixtures/harness-state/claude-idle-167x40.txt");
+    let rig = framed_role_rig("wcpair", BUSY);
     let time = TestClock::new();
-    let (hooks, pause) = Pause::at(Cut::Claimed);
-    let web = Web::with_hook(&rig, &time, hooks);
-    let cut = pause;
+    let web = Web::live(&rig, &time, 0);
     let shown = web.route(&rig);
     let stale = web.draft(&shown, TEXT);
     change_meta(&rig, "seat.worker.0=side-old", "seat.worker.0=side-new");
@@ -771,22 +801,18 @@ fn a_same_uuid_pair_change_refuses_the_route_both_before_queue_and_inside_admiss
     time.advance(1);
     let current = web.route(&rig);
     assert_ne!(current, shown);
-    let admitted = web.draft(&current, "pair changes between enqueue and admission");
-    web.submit(&admitted).expect(202, "state", "queued");
-    let claimed_id = cut.reached();
+    let waiting = web.draft(&current, "pair changes between enqueue and admission");
+    web.submit(&waiting).expect(202, "state", "queued");
+    assert!(matches!(lookup(&rig, &waiting), Lookup::Absent));
     change_meta(&rig, "seat.worker.0=side-new", "seat.worker.0=side-again");
-    cut.finish(Flow::Go);
-    web.wait_outcome(&admitted).expect(409, "error", CHANGED);
-    match lookup(&rig, &admitted) {
-        Lookup::Known(claim) => {
-            assert_eq!(claim.id, claimed_id);
-            assert!(
-                matches!(claim.outcome, Some(outcome) if matches!(outcome.word, Word::Changed))
-            );
-        }
-        _ => panic!("changed route claim must stand"),
-    }
+    std::fs::write(rig.scratch.join("control"), IDLE)
+        .unwrap_or_else(|error| panic!("draw idle after changing the pair: {error}"));
+    rig.frame_barrier();
+    time.advance(10);
+    web.wait_outcome(&waiting).expect(409, "error", CHANGED);
+    assert!(matches!(lookup(&rig, &waiting), Lookup::Absent));
     assert_eq!(rig.enter_count(), 0);
+    assert!(rig.wire().is_empty());
     assert!(openings(&rig).is_empty());
 
     time.advance(1);
@@ -795,7 +821,7 @@ fn a_same_uuid_pair_change_refuses_the_route_both_before_queue_and_inside_admiss
     let control = confirmed(&web.send(&web.draft(&fresh, TEXT)), &rig);
     assert_eq!(rig.enter_count(), 1);
     assert_eq!(openings(&rig), [control]);
-    web.submit(&admitted).expect(409, "error", CHANGED);
+    web.submit(&waiting).expect(409, "error", CHANGED);
 }
 
 #[test]
@@ -855,7 +881,7 @@ fn seed_unaccepted_asks(rig: &Rig, count: u32) -> Vec<String> {
 }
 
 #[test]
-fn owner_can_use_the_tenth_slot_and_the_eleventh_refusal_is_the_console_line() {
+fn owner_can_use_the_tenth_slot_and_the_eleventh_waits_at_the_cap() {
     let rig = role_rig("wccap");
     let time = TestClock::new();
     let web = Web::live(&rig, &time, 0);
@@ -863,13 +889,17 @@ fn owner_can_use_the_tenth_slot_and_the_eleventh_refusal_is_the_console_line() {
     let mut expected_ids = seed_unaccepted_asks(&rig, 9);
     let tenth = confirmed(&web.send(&web.draft(&route, TEXT)), &rig);
     expected_ids.push(tenth);
-    let eleventh = web.send(&web.draft(&route, "the eleventh open owner ask"));
-    eleventh.expect(200, "outcome", "refused");
-    let line = format!(
-        "cap-full: 10/10 console asks open, 0 accepted; open ids: {}; owner /close can withdraw an ask",
-        expected_ids.join(", "),
-    );
-    eleventh.expect(200, "words", &line);
+    let draft = web.draft(&route, "the eleventh open owner ask");
+    web.submit(&draft).expect(202, "state", "queued");
+    let held = await_evidence(CARRY_WAIT, || {
+        let reply = web.submit(&draft);
+        assert_eq!(reply.status, 202, "{}", reply.value.render());
+        (reply.value.get_str("words") == Some("queued (0 ahead, waiting: cap-full)"))
+            .then_some(reply)
+    })
+    .unwrap_or_else(|| panic!("the draft did not wait for space under the cap"));
+    held.expect(202, "state", "queued");
+    assert!(matches!(lookup(&rig, &draft), Lookup::Absent));
     assert_eq!(rig.enter_count(), 1);
     assert_eq!(openings(&rig), expected_ids);
 }
@@ -965,7 +995,8 @@ fn reads_and_duplicate_retries_continue_during_a_send_and_follow_reopens_after_f
     let first = web.draft(&route, "carrying one");
     let second = web.draft(&route, "queued two");
     let third = web.draft(&route, "queued three");
-    let fourth = web.draft(&route, "cannot enter the closed gate");
+    let fourth = web.draft(&route, "queued four");
+    let fifth = web.draft(&route, "cannot enter the closed gate");
     web.submit(&first).expect(202, "state", "queued");
     let first_id = cut.reached();
 
@@ -983,7 +1014,8 @@ fn reads_and_duplicate_retries_continue_during_a_send_and_follow_reopens_after_f
     };
     web.submit(&conflict).expect(409, "error", MISMATCH);
     web.submit(&third).expect(202, "state", "queued");
-    web.submit(&fourth).expect(503, "error", "busy, retry");
+    web.submit(&fourth).expect(202, "state", "queued");
+    assert!(matches!(lookup(&rig, &fourth), Lookup::Absent));
     time.advance(1);
     assert_eq!(web.get("/api/state").status, 200);
     assert_eq!(web.get("/api/nonce").status, 200);
@@ -998,16 +1030,16 @@ fn reads_and_duplicate_retries_continue_during_a_send_and_follow_reopens_after_f
             .recv_timeout(CARRY_WAIT)
             .unwrap_or_else(|error| panic!("quiescent exec: {error}"));
         assert_eq!(actual_argv, argv);
-        assert_eq!(rig.enter_count(), 3);
+        assert_eq!(rig.enter_count(), 4);
         let ids = openings(&rig);
-        assert_eq!(ids.len(), 3);
+        assert_eq!(ids.len(), 4);
         assert_eq!(ids[0], first_id);
-        for expected in ["carrying one", "queued two", "queued three"] {
+        for expected in ["carrying one", "queued two", "queued three", "queued four"] {
             assert_eq!(rig.submitted().matches(expected).count(), 1);
         }
         assert_eq!(web.get("/api/state").status, 200);
-        web.submit(&fourth).expect(503, "error", "busy, retry");
-        assert!(matches!(lookup(&rig, &fourth), Lookup::Absent));
+        web.submit(&fifth).expect(503, "error", "busy, retry");
+        assert!(matches!(lookup(&rig, &fifth), Lookup::Absent));
         unblock
             .send(())
             .unwrap_or_else(|_| panic!("exec fixture was still blocked"));
@@ -1017,8 +1049,8 @@ fn reads_and_duplicate_retries_continue_during_a_send_and_follow_reopens_after_f
         assert!(matches!(result, Followed::Failed(why) if why == "exec fixture refusal"));
     });
 
-    let fresh = confirmed(&web.send(&fourth), &rig);
-    assert_eq!(rig.enter_count(), 4);
+    let fresh = confirmed(&web.send(&fifth), &rig);
+    assert_eq!(rig.enter_count(), 5);
     assert_eq!(openings(&rig).last(), Some(&fresh));
 }
 
@@ -1036,3 +1068,6 @@ mod web_verdict_spec;
 )]
 #[path = "web_decide_spec.rs"]
 mod web_decide_spec;
+
+#[path = "web_queue_spec.rs"]
+mod web_queue_spec;

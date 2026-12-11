@@ -152,6 +152,20 @@ pub(crate) struct RowView {
     pub(crate) words: String,
 }
 
+/// How one waiting message stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// It waits for its seat, or behind an earlier message.
+    Queued,
+    /// It is being delivered now.
+    Sending,
+    /// Its outcome is not proven (`unknown` or `uncertain`): its seat's
+    /// queue waits for the human.
+    Paused(&'static str),
+    /// A retry of its unknown outcome waits for the human's confirmation.
+    Confirming,
+}
+
 /// Item ids in the canonical lowercase layout of a version-7 UUID that sort
 /// in mint order.
 #[derive(Debug, Default)]
@@ -846,6 +860,18 @@ impl Waiting {
                 )
             })
             .count()
+    }
+
+    /// How the waiting message `id` stands, for a surface that words its own
+    /// controls: `None` when no message has that id.
+    pub(crate) fn standing(&self, id: &str) -> Option<Standing> {
+        let item = self.items().find(|item| item.id == id)?;
+        Some(match item.state {
+            State::InFlight => Standing::Sending,
+            State::Paused(doubt) => Standing::Paused(doubt.word()),
+            State::ConfirmRetry => Standing::Confirming,
+            State::Handoff | State::Queued | State::Kept => Standing::Queued,
+        })
     }
 
     /// Every waiting message's row, seat by seat in Send order.

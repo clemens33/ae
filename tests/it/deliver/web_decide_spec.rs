@@ -8,7 +8,7 @@ use ae::web::topics::{self, Sticky};
 
 use super::{
     CARRY_WAIT, Cut, DAY, Draft, EPOCH, EXPIRED, Flow, Lookup, Pause, Reply, Rig, TestClock, Web,
-    Word, await_evidence, confirmed, is_hex, keep_bearer_through, lookup, openings, post, role_rig,
+    await_evidence, confirmed, is_hex, keep_bearer_through, lookup, openings, post, role_rig,
     send_wire, text,
 };
 
@@ -353,46 +353,49 @@ fn s3a_queue_refuses_missing_replaced_and_unreadable_boards_without_spending() {
 }
 
 #[test]
-fn s3a_changed_board_does_not_displace_pending_drafts_and_settles_carry_as_changed() {
+fn s3a_changed_board_fails_the_waiting_head_before_claim_and_returns_the_next() {
     let rig = role_rig("ws3carry");
     board(&rig, OLD);
     let time = TestClock::new();
-    let (hooks, pause) = Pause::at(Cut::Claimed);
+    let (hooks, pause) = Pause::at(Cut::BeforeInput);
     let web = Web::with_hook(&rig, &time, hooks);
     let pause = pause;
     let route = web.route(&rig);
     let binding = bind(&web);
+    let control = web.draft(&route, "unrelated owner ask occupies the worker");
+    web.submit(&control).expect(202, "state", "queued");
+    let control_id = pause.reached();
     let first = web.draft(&route, "D67 1");
     let body = payload(&first, ITEM, &binding);
     submit(&web, &body).expect(202, "state", "queued");
-    let claimed_id = pause.reached();
+    assert!(matches!(lookup(&rig, &first), Lookup::Absent));
 
     let next = web.draft(&route, "D67 2");
     let pending = payload(&next, ITEM, &binding);
-    submit(&web, &pending).expect(202, "state", "queued");
+    let queued = submit(&web, &pending);
+    queued.expect(202, "state", "queued");
+    let next_id = text(&queued.value, "id").to_owned();
     assert!(matches!(lookup(&rig, &next), Lookup::Absent));
     board(&rig, NEW);
     submit(&web, &body).expect(202, "state", "queued");
     submit(&web, &pending).expect(202, "state", "queued");
     assert!(matches!(lookup(&rig, &next), Lookup::Absent));
     pause.finish(Flow::Go);
+    assert_eq!(confirmed(&web.wait_outcome(&control), &rig), control_id);
 
-    for (draft, payload) in [(&first, &body), (&next, &pending)] {
-        settled(&web, payload).expect(409, "error", CHANGED);
-        let Lookup::Known(claim) = lookup(&rig, draft) else {
-            panic!("a carry-time refusal must leave a claim");
-        };
-        if draft.nonce == first.nonce {
-            assert_eq!(claim.id, claimed_id);
-        }
-        let outcome = claim.outcome.expect("claim settled");
-        assert!(matches!(outcome.word, Word::Changed));
-        assert_eq!(outcome.words, CHANGED);
+    settled(&web, &body).expect(409, "error", CHANGED);
+    let returned = settled(&web, &pending);
+    returned.expect(200, "outcome", "refused");
+    returned.expect(200, "words", "not sent: an earlier message to tui failed");
+    returned.expect(200, "id", &next_id);
+    for draft in [&first, &next] {
+        assert!(matches!(lookup(&rig, draft), Lookup::Absent));
     }
     board(&rig, OLD);
     submit(&web, &body).expect(409, "error", CHANGED);
-    assert_eq!(rig.enter_count(), 0);
-    assert!(openings(&rig).is_empty());
+    assert_eq!(submit(&web, &pending).value, returned.value);
+    assert_eq!(rig.enter_count(), 1);
+    assert_eq!(openings(&rig), [control_id]);
 }
 
 #[test]

@@ -20,7 +20,7 @@ use crate::time::Timestamp;
 use crate::tracked::{self, Bound, WaitClass};
 
 mod live;
-pub(crate) use live::Live;
+pub(crate) use live::{Live, moved, seat_modelled, seat_not_ready};
 
 /// An ask carried by a test instead of the tracked path: what it said.
 #[cfg(test)]

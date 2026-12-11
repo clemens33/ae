@@ -177,8 +177,8 @@ pub struct Running {
 /// What a [`Running::follow`] that returned did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Followed {
-    /// A send was still queued or carrying when the wait ran out: nothing was
-    /// replaced and sends are admitted again.
+    /// A send was still queued, paused or carrying when the wait ran out:
+    /// nothing was replaced and sends are admitted again.
     Busy,
     /// The exec failed, and why: sends are admitted again.
     Failed(String),
@@ -217,9 +217,9 @@ impl Running {
         self.shared.fresh_link();
     }
 
-    /// Replace this process with `argv` once no send is queued or carrying:
-    /// close send admission (a send while closed is 503), then wait at most
-    /// `wait` for the queue and the carry to empty. Returns only when it did
+    /// Replace this process with `argv` once no send is queued, paused or
+    /// carrying: close send admission (a send while closed is 503), then wait
+    /// at most `wait` for the queue and the carry to empty. Returns only when it did
     /// not: the sends still in flight, or the exec's error; admission is open
     /// again either way.
     #[must_use]
@@ -361,13 +361,7 @@ fn start_inner(
     });
     let epoch = Epoch::new(Arc::clone(&options.clock));
     let pastes = sends.as_ref().map(|sends| Pastes::new(sends.root.clone()));
-    let (sending, jobs) = match sends {
-        Some(sends) => {
-            let (sending, jobs) = Sending::new(sends, key, epoch);
-            (Some(Arc::clone(&sending)), Some((sending, jobs)))
-        }
-        None => (None, None),
-    };
+    let sending = sends.map(|sends| Sending::new(sends, key, epoch));
     let shared = Arc::new(Shared {
         port: addr.port(),
         clock: options.clock,
@@ -391,7 +385,7 @@ fn start_inner(
     let code = shared.mint().ok_or(StartError::Random)?;
     let link = link_of(addr.port(), &code);
     let mut threads = Vec::with_capacity(WORKERS + 2);
-    if let Err(why) = start_threads(&shared, listener, jobs, &mut threads) {
+    if let Err(why) = start_threads(&shared, listener, sending.clone(), &mut threads) {
         // A partial start: the failed spawn dropped the queue's sender, so
         // the read workers end on their next take, and the send worker ends
         // on `stop` within its poll. Nothing outlives this error.
@@ -411,14 +405,14 @@ fn start_inner(
     })
 }
 
-/// Start the read workers, the send worker when `jobs` is given, and the
+/// Start the read workers, the send worker when `sending` is given, and the
 /// acceptor last, pushing each handle onto `threads` as it starts. The queue's
 /// sender lives only in this call or the acceptor, so a failed spawn leaves it
 /// dropped by the time this returns.
 fn start_threads(
     shared: &Arc<Shared>,
     listener: TcpListener,
-    jobs: Option<(Arc<Sending>, Receiver<send::Job>)>,
+    sending: Option<Arc<Sending>>,
     threads: &mut Vec<JoinHandle<()>>,
 ) -> Result<(), StartError> {
     let (queue, taken) = std::sync::mpsc::sync_channel::<TcpStream>(QUEUE);
@@ -429,8 +423,8 @@ fn start_threads(
             work(worker, &shared, &taken);
         })?);
     }
-    if let Some((sending, jobs)) = jobs {
-        let body = send::worker(sending, jobs, Arc::clone(&shared.stop));
+    if let Some(sending) = sending {
+        let body = send::worker(sending, Arc::clone(&shared.stop));
         threads.push(spawn("ae-web-send", body)?);
     }
     let accepting = Arc::clone(shared);
@@ -763,7 +757,10 @@ fn route(shared: &Shared, head: &Head, path: &str, body: &[u8]) -> Response {
             (Method::Get, "/api/state", _) => shared.state(head),
             (Method::Get, "/api/nonce", Some(sending)) => sending.nonce(shared.random16()),
             (Method::Post, "/api/send", Some(sending)) => sending.post(body),
-            (_, "/api/state" | "/api/session", _) | (_, "/api/nonce" | "/api/send", Some(_)) => {
+            (Method::Post, "/api/withdraw", Some(sending)) => sending.withdraw(body),
+            (Method::Post, "/api/retry", Some(sending)) => sending.retry(body),
+            (_, "/api/state" | "/api/session", _)
+            | (_, "/api/nonce" | "/api/send" | "/api/withdraw" | "/api/retry", Some(_)) => {
                 Response::refusal(405, http::reason(405))
             }
             _ => Response::refusal(404, http::reason(404)),

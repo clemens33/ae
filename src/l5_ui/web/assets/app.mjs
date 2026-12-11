@@ -1470,18 +1470,51 @@ async function draft(route, text, decide) {
   return { body: JSON.stringify(body) };
 }
 
-// One carry: posts the exact body again and again until the server answers
-// with a receipt, at most SEND_TRIES times, SEND_AGAIN_MS apart, and shows each
-// wait through `show`. It resolves to { receipt }, the server's receipt (200)
-// whatever its outcome; to { spent, note }, a refusal of this very body (400,
-// 409, 410, 413 and the other 4xx but 401 and 408), when nothing was sent and
-// the next send is a new draft id; or to { open, note }, no receipt: a lost
-// session (401), a request cut by its deadline (408), any other answer, the end
-// of the tries or an unreachable listener. The body may have carried, so the
-// caller keeps it and asks again with the same body and id.
-async function carry(body, show) {
+// The draft id a body carries, for the controls of a draft that waits.
+function draftNonce(body) {
   try {
-    for (let tries = 0; tries < SEND_TRIES; tries += 1) {
+    const parsed = JSON.parse(body);
+    return parsed && typeof parsed.nonce === "string" ? parsed.nonce : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+// A draft that waits, as the server words it (202), with what its controls
+// need, or null for a 202 that names no draft id and no words: that one is
+// only "queued", as before, and gets no controls.
+async function waitNote(answer, nonce) {
+  let row = null;
+  try {
+    row = await answer.json();
+  } catch (_) {
+    row = null;
+  }
+  const named = row && typeof row.id === "string" && row.id && typeof row.words === "string" && row.words;
+  if (!named) {
+    return null;
+  }
+  const state = typeof row.state === "string" ? row.state : "queued";
+  return { kind: "wait", label: "", words: row.words, id: "", state, nonce };
+}
+
+// One carry: posts the exact body again and again until the server answers
+// with a receipt, SEND_AGAIN_MS apart, and shows each wait through `show`. A
+// draft the server keeps waiting for its seat (a 202 with its id and words) is
+// asked about for as long as it waits; any other 202 and a busy listener (503)
+// count against SEND_TRIES. It resolves to
+// { receipt }, the server's receipt (200) whatever its outcome; to { spent,
+// note }, a refusal of this very body (400, 409, 410, 413 and the other 4xx but
+// 401 and 408), when nothing was sent and the next send is a new draft id; or to
+// { open, note }, no receipt: a lost session (401), a request cut by its
+// deadline (408), any other answer, the end of the tries or an unreachable
+// listener. The body may have carried, so the caller keeps it and asks again
+// with the same body and id.
+async function carry(body, show) {
+  const nonce = draftNonce(body);
+  try {
+    let tries = 0;
+    while (tries < SEND_TRIES) {
       const answer = await api("send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1490,8 +1523,18 @@ async function carry(body, show) {
       if (answer.status === 200) {
         return { receipt: await answer.json() };
       }
-      if (answer.status === 202 || answer.status === 503) {
-        show(line("wait", answer.status === 202 ? "queued" : "busy, retrying"));
+      if (answer.status === 202) {
+        const waiting = await waitNote(answer, nonce);
+        if (!waiting) {
+          tries += 1;
+        }
+        show(waiting || line("wait", "queued"));
+        await pause(SEND_AGAIN_MS);
+        continue;
+      }
+      if (answer.status === 503) {
+        tries += 1;
+        show(line("wait", "busy, retrying"));
         await pause(SEND_AGAIN_MS);
         continue;
       }
@@ -1941,10 +1984,67 @@ function lineNote(r, pasted, said) {
 function Note({ note }) {
   return note
     ? html`<p class=${"receipt k-" + note.kind} data-role="status" role="status" title=${idTip(note)}>
-        ${note.label ? html`<b>${note.label}</b>${note.words ? " " : ""}` : null}${note.words}
-        ${idShown(note) ? html` <span class="mute sm">${note.id}</span>` : null}
-      </p>`
+          ${note.label ? html`<b>${note.label}</b>${note.words ? " " : ""}` : null}${note.words}
+          ${idShown(note) ? html` <span class="mute sm">${note.id}</span>` : null}
+        </p>
+        ${note.nonce ? html`<${WaitControls} note=${note} />` : null}`
     : null;
+}
+
+// The controls of a draft that waits: Withdraw takes a queued or paused one
+// back, and Retry asks before a paused one is pasted again, then Confirm or
+// Keep. The next ask about the draft shows what became of it.
+function WaitControls({ note }) {
+  const [asked, setAsked] = useState("");
+  const [said, setSaid] = useState("");
+  if (note.state !== "queued" && note.state !== "paused") {
+    return null;
+  }
+  const posted = (body) => ({
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  // The answer of one control: its JSON, or null with the refusal shown.
+  const settle = async (sent) => {
+    try {
+      const answer = await sent;
+      if (answer.status >= 400) {
+        setSaid(answer.status === 401 ? NO_SESSION : await refusal(answer));
+        return null;
+      }
+      setSaid("");
+      return await answer.json();
+    } catch (_) {
+      setSaid(UNREACHABLE);
+      return null;
+    }
+  };
+  const withdraw = () => {
+    setAsked("");
+    settle(api("withdraw", posted({ nonce: note.nonce })));
+  };
+  const retry = async () => {
+    const reply = await settle(api("retry", posted({ nonce: note.nonce, step: "ask" })));
+    if (reply && reply.state === "confirm") {
+      setAsked(typeof reply.words === "string" ? reply.words : "retry may paste a second copy");
+    }
+  };
+  const decide = (step) => {
+    setAsked("");
+    settle(api("retry", posted({ nonce: note.nonce, step })));
+  };
+  return html`<p class="wait-controls">
+    ${asked
+      ? html`<span>${asked}</span>
+          <button type="button" class="dq-btn" data-action="confirm" onClick=${() => decide("confirm")}>Confirm</button>
+          <button type="button" class="dq-btn" data-action="keep" onClick=${() => decide("keep")}>Keep</button>`
+      : html`<button type="button" class="dq-btn" data-action="withdraw" onClick=${withdraw}>Withdraw</button>
+          ${note.state === "paused"
+            ? html`<button type="button" class="dq-btn" data-action="retry" onClick=${retry}>Retry</button>`
+            : null}`}
+    ${said ? html` <span class="mute sm">${said}</span>` : null}
+  </p>`;
 }
 
 // A paste that holds a line break or a control character is refused whole,
@@ -2772,7 +2872,8 @@ function Composer({ route, slug, untagged, setUntagged, news }) {
       ? html`<p class=${"receipt k-" + note.kind} role="status" title=${idTip(note)}>
           ${note.label ? html`<b>${note.label}</b>${note.words ? " " : ""}` : null}${note.words}
           ${idShown(note) ? html` <span class="mute sm">${note.id}</span>` : null}
-        </p>`
+        </p>
+        ${note.nonce ? html`<${WaitControls} note=${note} />` : null}`
       : null}
     <div class="bar" data-role="composer-bar">
       ${chip
