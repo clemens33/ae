@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.53] - 2026-12-11
+Release proof: hp whole receipt of 7754d1d6b1c49e31c99b05afa7c6e659870b60fc
+- Queue the web page's sends per seat, with withdraw and retry
+
 ## [v2026.12.52] - 2026-12-11
-Release proof: hp whole receipt of 3f386d8f0439353d2d495bc896df105808e1781b
 - Deliver the chat's and the app's waiting lines through a per-process queue
 
 ## [v2026.12.51] - 2026-12-11
