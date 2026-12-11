@@ -65,7 +65,29 @@ fn owner_gone(rig: &Rig) {
     });
 }
 
+/// The client `name` and facts of the process `pid`, whatever tmux named it.
+///
+/// tmux names a client once, after `ttyname(3)`. On macOS that call can fail with
+/// `ENOENT` for about a millisecond after the terminal is created, and the
+/// attached client is then `client-<pid>` for its whole life. The pane's process
+/// is the client, so its pid finds it under either name.
+fn client_of(clients: &str, pid: &str) -> Option<(String, ae::tmux::MenuClient)> {
+    clients.lines().find_map(|row| {
+        let (name, _) = row.split_once(" | ")?;
+        let client = ae::tmux::interpret_menu_client(true, clients, name)?;
+        (client.pid == pid).then(|| (name.to_owned(), client))
+    })
+}
+
+/// The client that the viewer's pane runs on the app's server.
+fn viewer_client(rig: &Rig, host: &Path) -> Option<(String, ae::tmux::MenuClient)> {
+    let pid = rig.at(host, &["display-message", "-p", "-t", "v", "#{pane_pid}"]);
+    let clients = rig.tmux(&["list-clients", "-F", ae::tmux::MENU_CLIENT_FORMAT]);
+    client_of(&clients, pid.trim())
+}
+
 /// A started terminal on a second private server, outside the app's fleet.
+/// Returns that server and the client's name.
 fn tty_viewer(rig: &Rig) -> (PathBuf, String) {
     let host = rig.scratch.join("hv");
     rig.at(
@@ -96,17 +118,14 @@ fn tty_viewer(rig: &Rig) -> (PathBuf, String) {
             HOME,
         ],
     );
-    let tty = rig
-        .at(&host, &["display-message", "-p", "-t", "v", "#{pane_tty}"])
-        .trim()
-        .to_owned();
+    let mut name = String::new();
     Rig::wait("started tty viewer attached at full size", || {
-        let clients = rig.tmux(&["list-clients", "-F", ae::tmux::MENU_CLIENT_FORMAT]);
-        ae::tmux::interpret_menu_client(true, &clients, &tty).is_some_and(|client| {
+        viewer_client(rig, &host).is_some_and(|(found, client)| {
+            name = found;
             client.session_name == HOME && client.width == 160 && client.height >= 40
         })
     });
-    (host, tty)
+    (host, name)
 }
 
 fn right_card(rig: &Rig, app: &str, name: &str) {
@@ -125,6 +144,16 @@ fn right_card(rig: &Rig, app: &str, name: &str) {
     rig.wait_screen(app, "right menu for painted card", |s| {
         s.contains(name) && s.contains("Stop")
     });
+}
+
+#[test]
+fn a_client_without_a_terminal_name_is_found_by_its_process() {
+    let clients =
+        "/dev/ttys011 | 41 | $0 | openhome | 45 | 160\nclient-42 | 42 | $0 | openhome | 45 | 160\n";
+    let (name, client) = client_of(clients, "42").expect("the unnamed client");
+    assert_eq!((name.as_str(), client.pid.as_str()), ("client-42", "42"));
+    assert_eq!(client_of(clients, "41").expect("named").0, "/dev/ttys011");
+    assert!(client_of(clients, "4").is_none());
 }
 
 #[test]
@@ -180,25 +209,19 @@ fn replacement_client_cannot_answer_old_question() {
             HOME,
         ],
     );
-    let replacement = rig
-        .at(&host, &["display-message", "-p", "-t", "v", "#{pane_tty}"])
-        .trim()
-        .to_owned();
     Rig::wait("replacement tty, new pid and same geometry", || {
-        let clients = rig.tmux(&["list-clients", "-F", ae::tmux::MENU_CLIENT_FORMAT]);
         let location = rig.tmux(&[
             "list-clients",
             "-F",
             "#{client_name}|#{session_name}|#{pane_id}",
         ]);
-        location.trim() == format!("{replacement}|{HOME}|{app}")
-            && clients.lines().count() == 1
-            && ae::tmux::interpret_menu_client(true, &clients, &replacement).is_some_and(|client| {
-                client.pid != first.pid
-                    && client.session_name == HOME
-                    && client.width == first.width
-                    && client.height == first.height
-            })
+        viewer_client(&rig, &host).is_some_and(|(replacement, client)| {
+            location.trim() == format!("{replacement}|{HOME}|{app}")
+                && client.pid != first.pid
+                && client.session_name == HOME
+                && client.width == first.width
+                && client.height == first.height
+        })
     });
     rig.raw(&app, "y");
     rig.wait_screen(&app, "replacement client refuses frozen question", |s| {
