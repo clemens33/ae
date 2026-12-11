@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.55] - 2026-12-11
+Release proof: hp whole receipt of ca88d7f43903a7cb12559085d4963c0653339f16
+- Print a reply's outcome line and count one quit message in the singular
+
 ## [v2026.12.54] - 2026-12-11
-Release proof: hp merge gate on base 28d967d72b24e45fe5921017501dd827c092bf2f, whole receipt age 7032s, not selected: 5049 of 5741
 - Describe the owner-ask queue as the code runs it: writers, waits, pauses, quit and stored text
 
 ## [v2026.12.53] - 2026-12-11
