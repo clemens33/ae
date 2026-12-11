@@ -510,7 +510,7 @@ fn controls_first_quit_waits_for_the_actual_flight_and_keeps_the_exit_bound() {
     assert!(!is_free(&rig, WRITER));
     rig.raw(&a, "qq");
     rig.wait(&a, "first quit counts the delivery it waits for", |s| {
-        s.contains("quitting: waiting for 1 messages")
+        s.contains("quitting: waiting for 1 message") && !s.contains("1 messages")
     });
     assert_eq!(
         rig.tmux(&["display-message", "-p", "-t", &a, "#{pane_dead}"])

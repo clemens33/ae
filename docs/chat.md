@@ -538,12 +538,13 @@ kept-line warning, ahead of any orphan offer.
   An uncertain line has an ask row already, so it is refused: `an ask row for <id> exists; if it did not arrive, send it again as a new message`.
 - `/quit` (the chat; the app quits with `^C` over an empty composer). The first
   quit stops every new line and waits up to 30 seconds for the lines being saved
-  or sent: `quitting: waiting for <n> messages`. A second quit before that
-  deadline does not shorten the wait. The chat leaves by itself once the records
-  are saved and the running attempt ends, or at the deadline when every record
-  is saved, and closes its window. When lines remain it says
+  or sent: `quitting: waiting for <n> messages` (`1 message` for one). A second
+  quit before that deadline does not shorten the wait. The chat leaves by itself
+  once the records are saved and the running attempt ends, or at the deadline
+  when every record is saved, and closes its window. When lines remain it says
   `<n> waiting messages not sent; kept for the next start`, with
-  `; <r> may already have been sent` when an attempt was running.
+  `; <r> may already have been sent` when an attempt was running. Each of these
+  quit messages counts one in the singular.
 
   When a record is still unsaved at the deadline and you pressed only one quit,
   the chat stays: `not quitting: <n> sent lines are not saved yet; quit again to exit once they are saved`.

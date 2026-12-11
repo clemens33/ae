@@ -16,7 +16,8 @@
 //! when no stamped pane holds that slot. Then `[<id>] <message>` is pasted
 //! and the `reply` event records the replier (`--as`, else the pane), the
 //! routed target, the ref, the replier's slot and tmux session, the asker's
-//! slot and session, and the message.
+//! slot and session, and the message. A reply that exits 0 prints one receipt
+//! line on stdout, in `send`'s words.
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -561,10 +562,14 @@ pub fn delivery_env<'a>(sender: &'a str, id: &'a str) -> [(&'a str, &'a str); 3]
 ///
 /// # Errors
 ///
-/// Only a failure to write `err`.
+/// Only a failure to write `err`; a closed `out` is ignored.
 #[allow(
     clippy::too_many_lines,
     reason = "keep the role reply's target lock visibly alive through its durable closing record"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the frozen helper's inputs, spelled out rather than bundled"
 )]
 pub fn run(
     dir: &Path,
@@ -573,6 +578,7 @@ pub fn run(
     own_session: &str,
     now: Timestamp,
     defer: std::time::Duration,
+    out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<u8> {
     let mut me = Replier::from_observed(observed, own_session);
@@ -626,7 +632,11 @@ pub fn run(
         )
     };
     if tracked::is_external(&reply_target) {
-        return record_for_sink(dir, &fields, &reply_target, &parsed, err);
+        let code = record_for_sink(dir, &fields, &reply_target, &parsed, err)?;
+        if code == 0 {
+            crate::send::outcome_line(out, ACTION, &reply_target, None, "recorded");
+        }
+        return Ok(code);
     }
     let (resolved, server) = match tracked::resolve_on(&reply_target, own_session, dir) {
         Ok(resolved) => resolved,
@@ -706,7 +716,12 @@ pub fn run(
         caller: &me.session,
         target: &resolved.session,
     });
-    tracked::record_tracked_delivery(dir, &fields, delivery, cross_session, err)
+    let outcome = tracked::Receipt::of(&delivery, false).word();
+    let code = tracked::record_tracked_delivery(dir, &fields, delivery, cross_session, err)?;
+    if code == 0 {
+        crate::send::outcome_line(out, ACTION, &target_name, Some(&resolved.pane), outcome);
+    }
+    Ok(code)
 }
 
 /// A reply to an event-only sink: record, paste nothing. The console reads
@@ -1176,6 +1191,10 @@ mod tests {
         clippy::disallowed_methods,
         reason = "the test reads back the event ledger the production reply wrote"
     )]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one production path end to end: the ask, then its stamped reply and receipt"
+    )]
     fn reply_run_stamps_caller_on_the_production_writer() {
         use crate::inventory::ServerId;
         use crate::time::Timestamp;
@@ -1257,6 +1276,7 @@ mod tests {
             agent: Some("w".into()),
             ..ObservedViewer::default()
         };
+        let mut said = Vec::new();
         let mut err = Vec::new();
         let code = super::run(
             &dir,
@@ -1265,10 +1285,15 @@ mod tests {
             "s",
             ts,
             crate::deliver::DEFAULT_DEFER,
+            &mut said,
             &mut err,
         )
         .expect("reply run");
         assert_eq!(code, 0, "reply {}", String::from_utf8_lossy(&err));
+        assert_eq!(
+            String::from_utf8_lossy(&said),
+            "reply to lead (pane %3): outcome: sent\n"
+        );
         let events = std::fs::read_to_string(dir.join("events.jsonl")).expect("events");
         assert!(events.contains(r#""action":"reply""#), "{events}");
         assert!(
@@ -1306,8 +1331,8 @@ mod tests {
     }
 
     /// `lead` in `main` replies `body` to `id`, its caller triple observed
-    /// once, as the event-only arm consumes it.
-    fn lead_replies(dir: &std::path::Path, id: &str, body: &str) -> (u8, String) {
+    /// once, as the event-only arm consumes it: the exit, stdout and stderr.
+    fn lead_replies(dir: &std::path::Path, id: &str, body: &str) -> (u8, String, String) {
         crate::tracked::clear_test_hooks();
         crate::tracked::queue_observe(Ok(crate::tracked::IdentityTriple {
             server: "/tmp/ae".to_owned(),
@@ -1320,6 +1345,7 @@ mod tests {
             agent: Some("lead".into()),
             ..ObservedViewer::default()
         };
+        let mut out = Vec::new();
         let mut err = Vec::new();
         let code = super::run(
             dir,
@@ -1328,11 +1354,13 @@ mod tests {
             "s",
             Timestamp::parse("2026-09-30T12:01:00Z").unwrap(),
             crate::deliver::DEFAULT_DEFER,
+            &mut out,
             &mut err,
         )
         .expect("reply run");
         crate::tracked::clear_test_hooks();
-        (code, String::from_utf8_lossy(&err).into_owned())
+        let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (code, said(&out), said(&err))
     }
 
     #[allow(
@@ -1371,7 +1399,8 @@ mod tests {
             "first line é 中文 🎉\n    indented code\n\ttabbed\n\n{}",
             "ü".repeat(700)
         );
-        assert_eq!(lead_replies(&dir, &id, &body), (0, String::new()));
+        let recorded = "reply to console:local: outcome: recorded\n".to_owned();
+        assert_eq!(lead_replies(&dir, &id, &body), (0, recorded, String::new()));
         let events = journal(&dir);
         assert_eq!(events.len(), 2, "{events:?}");
         assert!(events[1].contains("\"action\":\"reply\""), "{}", events[1]);
@@ -1396,8 +1425,8 @@ mod tests {
         assert_eq!(body_of(&journal(&dir)[1]), Some(exact.into_bytes()));
         let (dir, id) = one_ask_from("console:local", "console-cap");
         let before = journal(&dir);
-        let (code, err) = lead_replies(&dir, &id, &"a".repeat(65_537));
-        assert_eq!(code, 1, "{err}");
+        let (code, said, err) = lead_replies(&dir, &id, &"a".repeat(65_537));
+        assert_eq!((code, said.as_str()), (1, ""), "{err}");
         assert!(err.contains("65536"), "{err}");
         assert_eq!(journal(&dir), before);
         assert_eq!(stored(&dir), 0);
@@ -1413,8 +1442,8 @@ mod tests {
         let (dir, id) = one_ask_from("console:local", "console-store");
         std::fs::write(dir.join("messages"), "not a directory").unwrap();
         let before = journal(&dir);
-        let (code, err) = lead_replies(&dir, &id, "the answer");
-        assert_eq!(code, 1, "{err}");
+        let (code, said, err) = lead_replies(&dir, &id, "the answer");
+        assert_eq!((code, said.as_str()), (1, ""), "{err}");
         assert!(err.contains(&id), "{err}");
         assert_eq!(journal(&dir), before);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1424,7 +1453,11 @@ mod tests {
     fn chat_bridge_replies_stay_event_only_records() {
         for (sink, tag) in [("telegram:42", "bridge-tg"), ("discord:7", "bridge-dc")] {
             let (dir, id) = one_ask_from(sink, tag);
-            assert_eq!(lead_replies(&dir, &id, "the answer"), (0, String::new()));
+            let recorded = format!("reply to {sink}: outcome: recorded\n");
+            assert_eq!(
+                lead_replies(&dir, &id, "the answer"),
+                (0, recorded, String::new())
+            );
             let events = journal(&dir);
             assert_eq!(
                 events[1],

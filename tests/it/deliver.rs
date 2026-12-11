@@ -1213,6 +1213,37 @@ fn an_unmodelled_unsent_message_is_reported_as_unverifiable_not_delivered() {
     );
 }
 
+/// A reply whose submit ae proves says so, in the words a `send` uses.
+#[test]
+fn a_reply_whose_submit_is_proved_says_sent_on_stdout() {
+    let rig = Rig::new("reply-sent", "claude", 0);
+    rig.seed_human_request();
+    let (code, stdout, stderr) = rig.run_said(ae::cli::REPLY, &[HUMAN_REQUEST, "the answer"], &[]);
+
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stderr}");
+    assert_eq!(
+        stdout,
+        format!("reply to tui (pane {}): outcome: sent\n", rig.pane)
+    );
+}
+
+/// A box that keeps the paste leaves a reply's submit unconfirmed: it is
+/// recorded, exits 0 and its one stdout line says so.
+#[test]
+fn a_reply_whose_submit_stays_unconfirmed_says_uncertain_on_stdout() {
+    let rig = Rig::with_mode("reply-staged", "claude", 0, "swallow");
+    rig.seed_human_request();
+    let (code, stdout, stderr) =
+        rig.run_said(ae::cli::REPLY, &[HUMAN_REQUEST, "stays in the box"], &[]);
+
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stderr.contains("recorded as pending"), "{stderr}");
+    assert_eq!(
+        stdout,
+        format!("reply to tui (pane {}): outcome: uncertain\n", rig.pane)
+    );
+}
+
 /// A box that keeps the paste leaves the submit unconfirmed: the send records
 /// it, exits 0 and its one stdout line says so.
 #[test]

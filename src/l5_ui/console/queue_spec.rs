@@ -321,9 +321,12 @@ fn a_failed_late_publish_after_cascade_remains_in_quit_accounting() {
     let quit = Instant::now();
     let deadline = quit + Duration::from_secs(31);
     rig.queue.quit_pressed(quit);
-    assert!(
-        matches!(rig.queue.leaving(deadline, false), Some(Leave::Stay(words))
-            if words.contains("1 sent lines are not saved yet")),
+    assert_eq!(
+        rig.queue.leaving(deadline, false),
+        Some(Leave::Stay(
+            "not quitting: 1 sent line is not saved yet; quit again to exit once it is saved"
+                .into()
+        )),
         "the failed late publish still owns one unsaved line",
     );
     rig.queue.quit_pressed(deadline);
@@ -409,9 +412,12 @@ fn second_quit_with_two_unsaved_lines_and_an_occupied_composer_keeps_every_line(
     let quit = Instant::now();
     let deadline = quit + Duration::from_secs(31);
     rig.queue.quit_pressed(quit);
-    assert!(
-        matches!(rig.queue.leaving(deadline, false), Some(Leave::Stay(words))
-        if words.contains("2 sent lines are not saved yet"))
+    assert_eq!(
+        rig.queue.leaving(deadline, false),
+        Some(Leave::Stay(
+            "not quitting: 2 sent lines are not saved yet; quit again to exit once they are saved"
+                .into()
+        ))
     );
     rig.queue.quit_pressed(deadline);
     assert!(
@@ -438,11 +444,74 @@ fn a_committed_in_flight_attempt_does_not_hold_the_window_past_quit_deadline() {
         rig.queue.leaving(quit, true),
         Some(Leave::Stay(_))
     ));
-    assert!(matches!(
+    assert_eq!(
         rig.queue.leaving(quit + Duration::from_secs(31), true),
-        Some(Leave::Exit(words)) if words.contains("may already have been sent")
-    ));
+        Some(Leave::Exit(
+            "1 waiting message not sent; kept for the next start; 1 may already have been sent"
+                .into()
+        ))
+    );
     active.settle(Settled::Sent);
+}
+
+/// One line that cannot be saved is counted in the singular, whichever of the
+/// two reasons the quit gives.
+#[test]
+fn one_line_that_cannot_be_saved_is_counted_in_the_singular() {
+    let rig = Rig::new();
+    let (_, save) = rig.handoff("still saving");
+    let quit = Instant::now();
+    let deadline = quit + Duration::from_secs(31);
+    rig.queue.quit_pressed(quit);
+    rig.queue.quit_pressed(deadline);
+    for (composer_free, why) in [
+        (false, "the composer holds a line"),
+        (true, "its record could not be written"),
+    ] {
+        assert_eq!(
+            rig.queue.leaving(deadline, composer_free),
+            Some(Leave::Stay(format!(
+                "not quitting: 1 line cannot be saved: {why}"
+            )))
+        );
+    }
+    save.saved();
+}
+
+/// The same count when the draft write itself fails.
+#[test]
+fn one_line_whose_draft_write_fails_is_counted_in_the_singular() {
+    let rig = Rig::new();
+    let (hand, save) = rig.handoff("unsaved");
+    save.fail();
+    rig.answers_until(|a| matches!(a, Answer::Unsaved { hand: h, .. } if *h == hand));
+    let quit = Instant::now();
+    let deadline = quit + Duration::from_secs(31);
+    rig.queue.quit_pressed(quit);
+    rig.queue.quit_pressed(deadline);
+    let keeping = Some(Leave::Stay(
+        "quitting: keeping the unsaved line as the draft".into(),
+    ));
+    assert_eq!(rig.queue.leaving(deadline, true), keeping);
+    let fallback = rig.fallbacks.recv_timeout(TIMEOUT).unwrap();
+    fallback.finish.send(Err("disk full".into())).unwrap();
+
+    let until = Instant::now() + TIMEOUT;
+    let mut leave = rig.queue.leaving(deadline, true);
+    while leave == keeping {
+        assert!(
+            Instant::now() < until,
+            "the failed draft write never landed"
+        );
+        thread::yield_now();
+        leave = rig.queue.leaving(deadline, true);
+    }
+    assert_eq!(
+        leave,
+        Some(Leave::Stay(
+            "not quitting: 1 line cannot be saved: disk full".into()
+        ))
+    );
 }
 
 #[test]

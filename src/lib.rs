@@ -5816,6 +5816,7 @@ pub fn run_with(
             &own_session(dir),
             time::Timestamp::now(),
             send_defer(),
+            out,
             err,
         )?,
         cli::Request::Withdraw { dir, tail } => request_verb::run(

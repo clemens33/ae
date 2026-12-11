@@ -667,16 +667,22 @@ impl Queue {
             Quit::Exit => Leave::Exit(exit_words(state.model.waiting(), state.model.running())),
             Quit::NotQuitting(n) => {
                 quitting.latched = true;
+                let lines = counted(n, "sent line");
+                let (are, they_are) = if n == 1 {
+                    ("is", "it is")
+                } else {
+                    ("are", "they are")
+                };
                 Leave::Stay(format!(
-                    "not quitting: {n} sent lines are not saved yet; quit again to exit once they are saved"
+                    "not quitting: {lines} {are} not saved yet; quit again to exit once {they_are} saved"
                 ))
             }
             Quit::Wait(n) if !(passed && quitting.second) => {
-                Leave::Stay(format!("quitting: waiting for {n} messages"))
+                Leave::Stay(format!("quitting: waiting for {}", counted(n, "message")))
             }
             Quit::Wait(n) => {
                 if let Some(why) = &quitting.fell {
-                    Leave::Stay(format!("not quitting: {n} lines cannot be saved: {why}"))
+                    Leave::Stay(cannot_save(n, why))
                 } else if quitting.falling.is_some() {
                     Leave::Stay("quitting: keeping the unsaved line as the draft".to_owned())
                 } else {
@@ -690,12 +696,14 @@ impl Queue {
                             )
                         }
                         Fallback::StayOpen(n) => {
-                            let why = if composer_free {
-                                "their records could not be written"
-                            } else {
+                            let why = if !composer_free {
                                 "the composer holds a line"
+                            } else if n == 1 {
+                                "its record could not be written"
+                            } else {
+                                "their records could not be written"
                             };
-                            Leave::Stay(format!("not quitting: {n} lines cannot be saved: {why}"))
+                            Leave::Stay(cannot_save(n, why))
                         }
                     }
                 }
@@ -705,15 +713,31 @@ impl Queue {
     }
 }
 
+/// `n` and what it counts, `noun` naming one of them: `1 message`,
+/// `2 messages`.
+fn counted(n: usize, noun: &str) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    format!("{n} {noun}{s}")
+}
+
+/// What a window that stays says about `n` lines it cannot keep.
+fn cannot_save(n: usize, why: &str) -> String {
+    let lines = counted(n, "line");
+    format!("not quitting: {lines} cannot be saved: {why}")
+}
+
 /// What a window that leaves says about its waiting lines.
 fn exit_words(waiting: usize, running: usize) -> String {
     let left = waiting + running;
-    match (left, running) {
-        (0, _) => String::new(),
-        (_, 0) => format!("{left} waiting messages not sent; kept for the next start"),
-        _ => format!(
-            "{left} waiting messages not sent; kept for the next start; {running} may already have been sent"
-        ),
+    if left == 0 {
+        return String::new();
+    }
+    let messages = counted(left, "waiting message");
+    let words = format!("{messages} not sent; kept for the next start");
+    if running == 0 {
+        words
+    } else {
+        format!("{words}; {running} may already have been sent")
     }
 }
 

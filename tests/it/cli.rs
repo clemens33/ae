@@ -3172,6 +3172,11 @@ fn receipt(name: &str, pane: &str) -> String {
     format!("send to {name} (pane {pane}): outcome: uncertain\n")
 }
 
+/// [`receipt`] for the one stdout line a successful `reply` prints.
+fn reply_receipt(name: &str, pane: &str) -> String {
+    format!("reply to {name} (pane {pane}): outcome: uncertain\n")
+}
+
 /// The framed text a pane received, with the trailing newline the Enter added
 /// stripped — what the core pasted, byte for byte.
 fn pasted(fx: &Tracked, which: &str) -> String {
@@ -3635,7 +3640,10 @@ fn reply_routes_to_the_asker_by_stored_slot_records_the_frozen_event_and_closes_
         &[&id, "the", "answer"],
         &[],
     );
-    assert_eq!(replied, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        replied,
+        (Some(0), reply_receipt("renamed", &fx.main), String::new())
+    );
     let message = format!("[{id}] the answer");
     // Routed by SLOT to the pane's CURRENT name, and framed with the VERIFIED
     // sender — the slot check decided who this reply is from, so the envelope
@@ -3688,7 +3696,7 @@ fn reply_routes_to_the_asker_by_stored_slot_records_the_frozen_event_and_closes_
         as_reply,
         (
             Some(0),
-            String::new(),
+            reply_receipt("renamed", &fx.main),
             "Warning: --as 'stale' != stored target name 'worker' (name is advisory; slot verified)\n".to_owned()
         )
     );
@@ -3718,7 +3726,10 @@ fn the_verified_sender_overwrites_an_override_inherited_from_the_caller() {
         &[&id, "clean"],
         &[("AE_SENDER_OVERRIDE", "spoof")],
     );
-    assert_eq!(poisoned, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        poisoned,
+        (Some(0), reply_receipt("lead", &fx.main), String::new())
+    );
     assert_eq!(
         pasted(&fx, "main"),
         format!("⟦ae:msg from worker⟧\n[{id}] clean"),
@@ -3739,7 +3750,10 @@ fn the_verified_sender_overwrites_an_override_inherited_from_the_caller() {
         &["--as", "worker", &id2, "ok"],
         &[("AE_SENDER_OVERRIDE", "spoof")],
     );
-    assert_eq!(as_reply, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        as_reply,
+        (Some(0), reply_receipt("lead", &fx.main), String::new())
+    );
     assert_eq!(
         pasted(&fx, "main"),
         format!("⟦ae:msg from worker⟧\n[{id2}] ok"),
@@ -3875,7 +3889,10 @@ fn a_pre_migration_row_name_matches_with_the_frozen_errors_and_is_answered_at_th
     }
     fx.forget();
     let old = fx.run(ae::cli::REPLY, Some(&fx.worker), &["ae-old-1", "seen"], &[]);
-    assert_eq!(old, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        old,
+        (Some(0), reply_receipt("lead", &fx.main), String::new())
+    );
     assert_eq!(
         pasted(&fx, "main"),
         "⟦ae:msg from worker⟧\n[ae-old-1] seen",
@@ -3903,7 +3920,10 @@ fn a_bash_shaped_request_is_consumed_a_pane_less_asker_is_answered_event_only_an
         ),
     );
     let replied = fx.run(ae::cli::REPLY, Some(&fx.worker), &[id, "done"], &[]);
-    assert_eq!(replied, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        replied,
+        (Some(0), reply_receipt("lead", &fx.main), String::new())
+    );
     assert_eq!(
         pasted(&fx, "main"),
         format!("⟦ae:msg from worker⟧\n[{id}] done"),
@@ -3924,7 +3944,7 @@ fn a_bash_shaped_request_is_consumed_a_pane_less_asker_is_answered_event_only_an
         again,
         (
             Some(0),
-            String::new(),
+            reply_receipt("lead", &fx.main),
             format!(
                 "Note: request '{id}' already has a reply on file; delivering this one as a follow-up\n"
             )
@@ -3947,7 +3967,14 @@ fn a_bash_shaped_request_is_consumed_a_pane_less_asker_is_answered_event_only_an
     );
     fx.forget();
     let to_bridge = fx.run(ae::cli::REPLY, Some(&fx.worker), &[bridged, "hello"], &[]);
-    assert_eq!(to_bridge, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        to_bridge,
+        (
+            Some(0),
+            "reply to telegram:42: outcome: recorded\n".to_owned(),
+            String::new()
+        )
+    );
     assert!(
         fx.received_now("main").is_empty() && fx.received_now("worker").is_empty(),
         "nothing is pasted to a sink"
@@ -3979,7 +4006,8 @@ fn a_reply_to_each_ae_handover_asker_is_recorded_and_pastes_nothing() {
         );
         fx.forget();
         let replied = fx.run(ae::cli::REPLY, Some(&fx.worker), &[&id, "done"], &[]);
-        assert_eq!(replied, (Some(0), String::new(), String::new()), "{asker}");
+        let said = format!("reply to {asker}: outcome: recorded\n");
+        assert_eq!(replied, (Some(0), said, String::new()), "{asker}");
         assert!(
             fx.received_now("main").is_empty() && fx.received_now("worker").is_empty(),
             "nothing is pasted to {asker}"
@@ -4433,7 +4461,10 @@ fn cross_session_request_can_be_replied_to_without_a_flag() {
         &[&id, "cross-session answer"],
         &[],
     );
-    assert_eq!(replied, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        replied,
+        (Some(0), reply_receipt("lead", &fx.main), String::new())
+    );
     assert_eq!(
         pasted(&fx, "main"),
         format!("⟦ae:msg from @{remote_session}:outside⟧\n[{id}] cross-session answer")
@@ -5092,7 +5123,10 @@ fn tornfix_requests_keeps_the_latest_complete_reply() {
         &[&id, "complete answer"],
         &[],
     );
-    assert_eq!(replied, (Some(0), String::new(), String::new()));
+    assert_eq!(
+        replied,
+        (Some(0), reply_receipt("lead", &fx.main), String::new())
+    );
     let journal = fx.dir.join("events.jsonl");
     let complete = std::fs::read(&journal).expect("the real ask and reply");
     assert!(complete.ends_with(b"\n"));

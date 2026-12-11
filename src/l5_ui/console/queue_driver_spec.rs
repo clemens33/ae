@@ -367,9 +367,9 @@ fn a_closed_waiting_line_gives_its_words_back() {
 
 /// "The first quit stops every new line and waits up to 30 seconds for the
 /// lines being saved or sent: `quitting: waiting for <n> messages`"
-/// (docs/chat.md); the fallback into the composer comes only after that
-/// deadline (`second_quit_…` in `queue_spec`), so a second quit before it
-/// still waits.
+/// (docs/chat.md), `1 message` for one; the fallback into the composer comes
+/// only after that deadline (`second_quit_…` in `queue_spec`), so a second quit
+/// before it still waits.
 #[test]
 fn a_quit_before_the_deadline_waits_for_a_line_being_saved() {
     let rig = Rig::new();
@@ -379,7 +379,7 @@ fn a_quit_before_the_deadline_waits_for_a_line_being_saved() {
         let leave = rig.queue.leaving(at, true);
         assert_eq!(
             leave,
-            Some(Leave::Stay("quitting: waiting for 1 messages".into()))
+            Some(Leave::Stay("quitting: waiting for 1 message".into()))
         );
     };
     rig.queue.quit_pressed(quit);
@@ -387,6 +387,23 @@ fn a_quit_before_the_deadline_waits_for_a_line_being_saved() {
     rig.queue.quit_pressed(quit + Duration::from_secs(1));
     waits(quit + Duration::from_secs(1));
     write.saved();
+}
+
+/// More than one line being saved or sent is counted in the plural.
+#[test]
+fn a_quit_counts_two_lines_being_saved_in_the_plural() {
+    let rig = Rig::new();
+    let (_, first) = rig.handoff(Rig::line_in("home", "one"));
+    let second = Rig::line_to("home", "colead", "two");
+    rig.queue.send(second, Instant::now()).unwrap();
+    let quit = Instant::now();
+    rig.queue.quit_pressed(quit);
+    assert_eq!(
+        rig.queue.leaving(quit, true),
+        Some(Leave::Stay("quitting: waiting for 2 messages".into()))
+    );
+    first.saved();
+    rig.publishes.recv_timeout(TIMEOUT).unwrap().saved();
 }
 
 /// "A sent or withdrawn line's record is removed before the window leaves,
@@ -521,9 +538,9 @@ fn a_failed_line_is_taken_back_only_by_its_own_session() {
     );
 }
 
-/// A quit with nothing waiting leaves without words; "A second quit leaves:
-/// `<n> waiting messages not sent; kept for the next start`, with `; <r> may
-/// already have been sent` when an attempt was running" (docs/chat.md).
+/// A quit with nothing waiting leaves without words. A quit that wins before
+/// an attempt's first input leaves at once and counts that line as not sent,
+/// with no word of a line that may already have been sent.
 #[test]
 fn a_quit_names_only_the_lines_it_leaves_behind() {
     let idle = Rig::new();
@@ -542,7 +559,7 @@ fn a_quit_names_only_the_lines_it_leaves_behind() {
         selected.begin().is_err(),
         "quit must win before first input"
     );
-    let words = "1 waiting messages not sent; kept for the next start";
+    let words = "1 waiting message not sent; kept for the next start";
     assert_eq!(
         rig.queue.leaving(quit, true),
         Some(Leave::Exit(words.into()))
@@ -702,10 +719,7 @@ fn a_line_whose_record_cannot_be_written_is_kept_as_the_draft_after_the_deadline
     rig.queue.quit_pressed(quit);
     rig.queue.quit_pressed(quit);
     let words = left(&rig, quit + Duration::from_secs(31));
-    assert_eq!(
-        words,
-        "1 waiting messages not sent; kept for the next start"
-    );
+    assert_eq!(words, "1 waiting message not sent; kept for the next start");
     let fell = rig.io.fell.lock().unwrap().clone();
     assert_eq!(fell, [(PathBuf::from("home"), "@lead unsaved".to_owned())]);
 }
@@ -732,10 +746,7 @@ fn a_line_saved_after_the_fallback_was_chosen_is_kept_by_its_record() {
     );
     rewrite.saved();
     let words = left(&rig, after);
-    assert_eq!(
-        words,
-        "1 waiting messages not sent; kept for the next start"
-    );
+    assert_eq!(words, "1 waiting message not sent; kept for the next start");
     assert!(rig.io.fell.lock().unwrap().is_empty());
 }
 

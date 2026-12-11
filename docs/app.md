@@ -362,7 +362,8 @@ that sent it, or of the selected lane when that session is no longer recorded,
 and `/close <id>` and `/retry <id>` act on them. `/quit` belongs to the tmux
 chat; the app quits with `^C` over an empty composer. While lines wait or are
 being saved or sent, a first quit stops every new line and waits up to 30
-seconds; the hint row says `quitting: waiting for <n> messages`. The app
+seconds; the hint row says `quitting: waiting for <n> messages` (`1 message` for
+one). The app
 leaves by itself once the records are saved and the running attempt ends, or at
 the deadline when every record is saved; the waiting lines stay kept for the
 next start. A second quit before the deadline does not shorten the wait. A

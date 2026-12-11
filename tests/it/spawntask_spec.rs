@@ -368,7 +368,11 @@ fn a_plain_send_does_not_close_the_assignment_and_the_first_reply_does() {
         &seat,
     );
     assert_eq!(code, Some(0), "reply: {stdout}{stderr}");
-    assert!(stdout.trim().is_empty(), "a reply prints nothing: {stdout}");
+    assert_eq!(
+        stdout,
+        format!("reply to lead (pane {}): outcome: sent\n", rig.main_pane),
+        "a reply prints its one receipt line"
+    );
     let (_, table, _) = rig.run(ae::cli::REQUESTS, &["all"]);
     assert!(
         row(&table, "replied", "assign", &id),

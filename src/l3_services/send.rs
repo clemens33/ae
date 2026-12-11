@@ -62,10 +62,8 @@ pub const USAGE: &str = "Usage: send [--cross-session] <agent-name|pane-id|@sess
 /// The default action.
 pub const ACTION: &str = "send";
 
-/// The receipt of a plain send that exits 0: the recipient, its pane when one
-/// was pasted into, and the outcome in the words `relay` prints. A closed
-/// stdout is ignored: the delivery is already recorded, and a failing exit
-/// would invite a second paste.
+/// The receipt of a plain send that exits 0; another action's caller reads
+/// stdout as a protocol.
 fn receipt_line(
     out: &mut impl Write,
     action: &str,
@@ -73,11 +71,24 @@ fn receipt_line(
     pane: Option<&str>,
     outcome: &str,
 ) {
-    if action != ACTION {
-        return;
+    if action == ACTION {
+        outcome_line(out, ACTION, target, pane, outcome);
     }
+}
+
+/// The one stdout line of a delivering helper that exits 0: its verb, the
+/// recipient, its pane when one was pasted into, and the outcome in the words
+/// `relay` prints. A closed stdout is ignored: the delivery is already
+/// recorded, and a failing exit would invite a second paste.
+pub(crate) fn outcome_line(
+    out: &mut impl Write,
+    verb: &str,
+    target: &str,
+    pane: Option<&str>,
+    outcome: &str,
+) {
     let pane = pane.map_or_else(String::new, |pane| format!(" (pane {pane})"));
-    let _ = writeln!(out, "send to {target}{pane}: outcome: {outcome}");
+    let _ = writeln!(out, "{verb} to {target}{pane}: outcome: {outcome}");
 }
 
 /// Machine-readable stdout written only for a watchdog quota notice — the
