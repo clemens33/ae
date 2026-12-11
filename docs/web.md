@@ -614,7 +614,13 @@ saved at a time, and **Send** waits for it.
     confirmed Retry, the earlier paste may still have landed. `<why>` is what holds the seat
     (`busy`, `draft`, `prompt`, `held`, `cap-full` and the other words of
     [A chat line stays queued or paused](troubleshooting.md#a-chat-line-stays-queued-or-paused)),
-    `ready` before the first look, or `paused` behind a paused draft.
+    `ready` before the first look, or `paused` behind a paused draft. A `held` row adds
+    ` · held at <session>:<window>` (`queued (0 ahead, waiting: held) · held at work:0`) when the
+    session's writer lease is the lock held and its holder left a record that reads: a session
+    name and a window number of at most 5 digits, never any other text. Only the
+    writer lease's own refusal names it. A held admission alone, a record that does not read and
+    the record that a free lease keeps from a holder that is gone leave the row bare, and the
+    next attempt's outcome replaces any name.
   - `sending…`: this draft is being delivered now.
   - `paused: the message before may have landed (unknown|uncertain) — check <seat>; Withdraw or
     Retry`: its outcome is not proven, so it and every draft behind it wait for you.

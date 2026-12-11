@@ -399,3 +399,124 @@ fn uncertain_ask_refuses_retry_and_withdrawal_releases_the_next_draft() {
     assert_eq!(rig.enter_count(), 2);
     assert_eq!(openings(&rig), [id, later_id]);
 }
+
+/// Another window's writer lease, held with `record` as the note its holder
+/// left. An attempt of the listener that has the lease for an instant is
+/// waited out.
+fn lease_noted(rig: &Rig, record: &[u8]) -> fs::File {
+    let lease = await_evidence(CARRY_WAIT, || {
+        ae::store::open(&rig.dir).console_writer().ok()
+    })
+    .unwrap_or_else(|| panic!("the writer lease never came free"));
+    ae::store::SessionStore::console_writer_note(&lease, record)
+        .unwrap_or_else(|error| panic!("note the lease holder: {error}"));
+    lease
+}
+
+/// The chat admission, for the fixture that stands in for another window that
+/// holds it alone once the lease is let go. A caller that must keep the pair
+/// from ever being free takes it before it drops the lease.
+fn admission_held(rig: &Rig) -> fs::File {
+    await_evidence(CARRY_WAIT, || {
+        ae::store::open(&rig.dir).console_admission_now().ok()
+    })
+    .unwrap_or_else(|| panic!("the chat admission never came free"))
+}
+
+fn bare_held(ahead: usize) -> String {
+    format!("queued ({ahead} ahead, waiting: held)")
+}
+
+/// The row of a draft that waits `held`, once it says so, checked whole: the
+/// bare words, and ` · held at <place>` after them only when `place` is given.
+/// Returns the draft's id.
+fn held_row(web: &Web, draft: &Draft, ahead: usize, place: Option<&str>) -> String {
+    let bare = bare_held(ahead);
+    let reply = wait_row(web, draft, "queued", &bare);
+    let words = place.map_or_else(|| bare.clone(), |place| format!("{bare} · held at {place}"));
+    reply.expect(202, "words", &words);
+    text(&reply.value, "id").to_owned()
+}
+
+#[test]
+fn a_draft_held_by_a_writer_lease_names_where_its_holder_sits() {
+    let rig = framed_role_rig("wqheldat", IDLE);
+    let clock = TestClock::new();
+    let web = Web::live(&rig, &clock, 0);
+    let route = web.route(&rig);
+    // The longest place a record may name: a 128-byte session, a 5-digit window.
+    let place = format!("{}:12345", "s".repeat(128));
+    let lease = lease_noted(&rig, format!("1 {} 12345\n", "s".repeat(128)).as_bytes());
+    let draft = web.draft(&route, "wait for the window that writes");
+    let after = web.draft(&route, "behind the draft that waits for it");
+    stage(&web, &draft);
+    let id = held_row(&web, &draft, 0, Some(&place));
+    stage(&web, &after);
+    let later = held_row(&web, &after, 1, Some(&place));
+    assert!(matches!(lookup(&rig, &draft), Lookup::Absent));
+    assert!(rig.wire().is_empty(), "a held lease received input");
+
+    drop(lease);
+    clock.advance(10);
+    assert_eq!(confirmed(&outcome(&web, &draft), &rig), id);
+    assert_eq!(confirmed(&outcome(&web, &after), &rig), later);
+    assert_eq!(openings(&rig), [id, later]);
+}
+
+#[test]
+fn a_holder_that_let_go_leaves_no_name_on_the_row() {
+    let rig = framed_role_rig("wqheldgone", IDLE);
+    let web = Web::live(&rig, &TestClock::new(), 0);
+    let draft = web.draft(&web.route(&rig), "the holder's record outlives it");
+    let lease = lease_noted(&rig, b"1 work 2\n");
+    stage(&web, &draft);
+    let id = held_row(&web, &draft, 0, Some("work:2"));
+
+    // The holder is gone and its record stays in the free lease: the admission
+    // alone refuses now, and the next attempt's row names nobody. The admission
+    // is taken while the lease is still held, so the listener never finds both
+    // locks free between the two steps.
+    let admission = admission_held(&rig);
+    drop(lease);
+    let bare = bare_held(0);
+    let row = await_evidence(CARRY_WAIT, || {
+        let reply = web.submit(&draft);
+        assert_eq!(reply.status, 202, "{}", reply.value.render());
+        (reply.value.get_str("words") == Some(bare.as_str())).then_some(reply)
+    });
+    row.unwrap_or_else(|| panic!("the row kept the name of a holder that is gone"))
+        .expect(202, "id", &id);
+    assert!(rig.wire().is_empty());
+    drop(admission);
+    assert_eq!(confirmed(&outcome(&web, &draft), &rig), id);
+}
+
+#[test]
+fn a_record_that_does_not_read_names_nobody_on_the_row() {
+    let rig = framed_role_rig("wqheldbad", IDLE);
+    let web = Web::live(&rig, &TestClock::new(), 0);
+    let route = web.route(&rig);
+    let long = format!("1 {} 2\n", "a".repeat(129));
+    let records: [&[u8]; 10] = [
+        b"",
+        b"2 work 2\n",
+        b"1 work 2",
+        b"1 work 123456\n",
+        b"1 work 2 3\n",
+        b"1 <script>alert(1)</script> 2\n",
+        b"1 wo\x1b[31mrk 2\n",
+        b"\xff\xfe",
+        long.as_bytes(),
+        &[b'x'; 161],
+    ];
+    for (number, record) in records.into_iter().enumerate() {
+        let lease = lease_noted(&rig, record);
+        let draft = web.draft(&route, &format!("unreadable holder record {number}"));
+        stage(&web, &draft);
+        held_row(&web, &draft, 0, None);
+        withdraw(&web, &draft).expect(200, "words", "withdrawn");
+        drop(lease);
+    }
+    assert!(rig.wire().is_empty());
+    assert!(openings(&rig).is_empty());
+}

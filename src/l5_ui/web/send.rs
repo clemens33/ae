@@ -466,6 +466,10 @@ enum Step {
     /// Nothing was begun: the seat, a lock or the cap is not free; the draft
     /// waits for `class`.
     Hold(WaitClass),
+    /// Nothing was begun: the writer lease is held, and its own refusal read a
+    /// record that says its holder sits at this `<session>:<window>`. The
+    /// draft waits `held`, and its rows name the place.
+    Held(String),
     /// The draft was withdrawn before its attempt began, or the listener is
     /// stopping: nothing more.
     Gone,
@@ -816,6 +820,10 @@ impl Sending {
         let now = Instant::now();
         match step {
             Step::Hold(class) => gate.waiting.hold(record, class, now),
+            Step::Held(place) => {
+                gate.waiting.hold(record, WaitClass::Held, now);
+                gate.waiting.held_by(record, place);
+            }
             Step::Gone => {}
             Step::Unrecorded(words) => {
                 keep(
@@ -915,11 +923,14 @@ impl Sending {
         };
         let console =
             crate::console::Console::bound(facts.to.clone(), facts.dir.clone(), facts.uuid.clone());
-        let (_lease, lock) = match crate::console::term::send_locks_classed(&console) {
+        // Only a refusal by the writer lease itself names a holder, from the
+        // one read its own words use: a refused admission and a record the
+        // free lease keeps from a holder that is gone name nobody.
+        let (_lease, lock) = match crate::console::term::send_locks_placed(&console) {
             Ok(locks) => locks,
-            Err(why) => {
+            Err((why, place)) => {
                 return match lock_refused(&why) {
-                    Ok(class) => Step::Hold(class),
+                    Ok(class) => place.map_or(Step::Hold(class), Step::Held),
                     Err(receipt) => Self::failed(begin, receipt),
                 };
             }

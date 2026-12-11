@@ -452,8 +452,11 @@ fn a_queue_that_ends_starts_no_attempt_for_a_ready_line() {
     first.saved();
     let busy = rig.attempted("held");
     // Another seat's line is ready: only the carrier is not free for it.
-    let (_, ready) = rig.handoff(Rig::line_in("away", "ready"));
+    let (ready_hand, ready) = rig.handoff(Rig::line_in("away", "ready"));
     ready.saved();
+    // Its line is queued, so ready, before the queue ends: the carrier's first
+    // look at the closing queue finds it there.
+    rig.queued_id(ready_hand);
     let watch = rig.queue.watch();
     watch.end();
     // The carrier's attempt ends now and it looks at the closing queue with a
