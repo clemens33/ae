@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.56] - 2026-12-11
+Release proof: hp whole receipt of 4b11c1659878330b6a42bfda77ac60885d261ec5
+- Name the lease holder in a held waiting row and test the queue's closing window and expiry answer
+
 ## [v2026.12.55] - 2026-12-11
-Release proof: hp whole receipt of ca88d7f43903a7cb12559085d4963c0653339f16
 - Print a reply's outcome line and count one quit message in the singular
 
 ## [v2026.12.54] - 2026-12-11
