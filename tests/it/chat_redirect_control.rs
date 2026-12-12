@@ -92,10 +92,14 @@ fn alt_o_delivers_only_to_the_proven_orchestrator_and_restores_a_refused_draft()
     });
     assert_eq!(rig.tool.events(), source);
     assert_eq!(ledger(&role.dir), delivered);
+    // The D44 ask's reply command spells the scratch path, whose start stamp can
+    // read "C3" (day 12, hour 03), so a short negative literal could match it.
+    let received = fs::read_to_string(&role.receipt)
+        .expect("role receipt")
+        .replace(&rig.root.display().to_string(), "<scratch>");
     assert!(
-        !fs::read_to_string(&role.receipt)
-            .expect("role receipt")
-            .contains("C3")
+        !received.contains("C3"),
+        "the refused draft reached the role: {received:?}"
     );
 
     rig.tmux(&["kill-session", "-t", "orchestrator"]);
