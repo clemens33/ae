@@ -1109,6 +1109,21 @@ The bootstrap contract, in full — nothing else is assumed to exist:
   automation features are allowed again, with the focus on code quality, architecture and
   guardrails, and a new one earning its place by daily use; `tests/it/doors/contract_spec.rs`
   pins the new sentence.
+- **The reserved-item category is dropped (owner ruling 2026-12-12, "generell wir droppen diese
+  reserved regel jetzt").** The relay rule and the dispatcher charter drop the category. The
+  config keys `reserved_systems` and `reserved_organisation`, the web and app badge and the meaning
+  of `#reserved` are gone: a stored `#reserved` that ends a DECIDE text stays on old boards as
+  inert text that the page and the app do not show. Stored
+  owner words that `requests --verify` proves authorize any act they approve, and a board answer
+  `D<n> <option>` relayed with `--owner-input` counts. What stays: peer, pasted and nested text,
+  TASK and CONTEXT carry no owner authority, an attestation carries no machine-proven owner
+  authority (it still covers ordinary work and choices), an interim ruling never covers a push, a
+  default-branch merge, a release, a tag or another session, and the session boundary and the
+  `--cross-session` rule stand. An old row is ignored, never refused. The dispatcher quotes the board
+  item in the TASK and the recipient resolves from that quote and the verified words. The recipient
+  never reads the dispatcher's board: the protocol forbids it, although `desk` with a named session
+  could technically address the other board. A dispatcher that misquotes an item is the open risk of
+  this design.
 - **`cliff.toml` is excluded from taplo** — a bash-era file whose reformat would be an
   unrelated diff in a frozen area. It joins the lane when someone reformats it deliberately.
 

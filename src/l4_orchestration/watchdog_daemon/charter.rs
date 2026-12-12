@@ -946,26 +946,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The change pulse raised the charter from 8 to 9: a running launch
-    /// stamped 8 is behind and gets the update turn ONCE, which teaches the
-    /// maintenance turn and stamps 9, and a launch stamped 9 gets nothing. The
-    /// literals stand apart from [`crate::config::SEAT_CHARTER_VERSION`], so a
-    /// constant that falls back to 8 fails here.
+    /// Dropping the reserved-item category raised the charter from 9 to 10: a
+    /// running launch stamped 9 is behind and gets the update turn ONCE, which
+    /// teaches the board answer rule and stamps 10, and a launch stamped 10 gets
+    /// nothing. The literals stand apart from [`crate::config::SEAT_CHARTER_VERSION`],
+    /// so a constant that falls back to 9 fails here.
     #[test]
-    fn a_launch_at_charter_8_gets_the_maintenance_charter_once_and_one_at_9_nothing() {
-        let marker = "A maintenance turn carries no owner authority.";
-        assert_eq!(crate::config::charter_version(TEMPLATE), 9);
-        assert!(behind(8), "a launch stamped 8 is owed the update");
-        assert!(!behind(9), "a launch stamped 9 is owed nothing");
+    fn a_launch_at_charter_9_gets_the_board_answer_charter_once_and_one_at_10_nothing() {
+        let marker = "The target resolves the answer from this quote and the stored owner words and does not read your board.";
+        assert_eq!(crate::config::charter_version(TEMPLATE), 10);
+        assert!(behind(9), "a launch stamped 9 is owed the update");
+        assert!(!behind(10), "a launch stamped 10 is owed nothing");
         let idle = (Some("waiting-user"), Frame::Idle);
-        let dir = scratch("v8-to-v9");
+        let dir = scratch("v9-to-v10");
         std::fs::write(
             dir.join("meta"),
-            "session=orch\nlaunch_id.main=tok\ncharter.main=8\ncharter_launch.main=tok\n",
+            "session=orch\nlaunch_id.main=tok\ncharter.main=9\ncharter_launch.main=tok\n",
         )
-        .expect("a launch stamped at charter 8");
+        .expect("a launch stamped at charter 9");
         let seat = Seat {
-            running: 8,
+            running: 9,
             ..seat_in(&dir)
         };
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
@@ -984,8 +984,8 @@ mod tests {
             "the first line keeps a held rules block in force: {pasted}"
         );
         let after = meta(&dir);
-        assert!(after.contains("charter.main=9\n"), "{after}");
-        assert!(!after.contains("charter.main=8\n"), "{after}");
+        assert!(after.contains("charter.main=10\n"), "{after}");
+        assert!(!after.contains("charter.main=9\n"), "{after}");
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
         assert_eq!(
             charter,
@@ -995,14 +995,14 @@ mod tests {
         assert_eq!(pasted, None);
         let _ = std::fs::remove_dir_all(&dir);
 
-        let dir = scratch("v9-current");
+        let dir = scratch("v10-current");
         std::fs::write(
             dir.join("meta"),
-            "session=orch\nlaunch_id.main=tok\ncharter.main=9\ncharter_launch.main=tok\n",
+            "session=orch\nlaunch_id.main=tok\ncharter.main=10\ncharter_launch.main=tok\n",
         )
-        .expect("a launch stamped at charter 9");
+        .expect("a launch stamped at charter 10");
         let seat = Seat {
-            running: 9,
+            running: 10,
             ..seat_in(&dir)
         };
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));

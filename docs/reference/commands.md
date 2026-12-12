@@ -2695,7 +2695,7 @@ instruction is already in progress, the overview is only a notification: the
 seat finishes the instruction first, then declares `state done`. Each delivered
 change therefore costs one minimal seat turn; a timer-only cycle costs none. For a human fleet
 question it may run `ae brief --all` once. It relays only explicit human
-instructions through its `relay <session[:agent]> --task <text>` helper, with one owner mode: `--owner-input <ask-id>` (the owner's stored chat or Telegram words, copied by ae and provable with `requests --verify`), `--quote <words>` (words typed in this pane, an attestation) or `--interim-ruling` (a local, non-reserved ruling the seat makes itself). Owner words authorize ordinary work in the target. A reserved item needs bound owner words that approve the exact act for the target session.
+instructions through its `relay <session[:agent]> --task <text>` helper, with one owner mode: `--owner-input <ask-id>` (the owner's stored chat or Telegram words, copied by ae and provable with `requests --verify`), `--quote <words>` (words typed in this pane, an attestation) or `--interim-ruling` (a ruling for an act that stays inside the recipient's own session, never a push, a merge to a default branch, a release, a tag or an act in another session). Owner words that `requests --verify` proves authorize any act they approve in the target session; a board answer `D<n> <option>` relayed with `--owner-input` counts, and the TASK quotes the board item verbatim.
 When the human asks about one session, it runs `ae brief <session>` and presents
 the card verbatim — including the full `needs you:` reasons — then relays the
 human's answer to that session's lead. When the human needs a goal, a reason or a memo line

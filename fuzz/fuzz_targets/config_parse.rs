@@ -11,9 +11,8 @@ use libfuzzer_sys::fuzz_target;
 // text read through `section_entries`, so their pure entries take the same
 // bytes. The admission policy reads it the same way, and a project text may only
 // narrow it. Telegram also reads the global text before opening its token file.
-// The reserved-guard keys write into every lead seat's instructions, so the
-// target also puts the input after each key and judges what the parser
-// accepts.
+// The retired `reserved_systems` and `reserved_organisation` rows have no reader
+// and stay as seeds: an old row is ordinary text to every reader above.
 fuzz_target!(|data: &[u8]| {
     let text = String::from_utf8_lossy(data);
     let _ = std::hint::black_box(ae::config::parse_identity(&text));
@@ -65,26 +64,6 @@ fuzz_target!(|data: &[u8]| {
         std::path::Path::new("config"),
         &text,
     ));
-    for global in [
-        text.to_string(),
-        format!("[workspace]\nreserved_systems = {text}\n"),
-        format!("[workspace]\nreserved_organisation = {text}\n"),
-    ] {
-        let reserved = ae::config::reserved_in(std::path::Path::new("config"), &global);
-        assert!(reserved.systems.len() <= ae::config::RESERVED_SYSTEMS_MAX);
-        for name in reserved.systems.iter().chain(&reserved.organisation) {
-            assert!(!name.is_empty());
-            assert!(name.chars().count() <= ae::config::RESERVED_NAME_MAX_CHARS);
-            assert!(
-                name.chars()
-                    .all(|ch| ch.is_alphanumeric() || " -._&+/'".contains(ch)),
-                "{name:?}"
-            );
-        }
-        for (_, why) in &reserved.refused {
-            assert!(!why.chars().any(char::is_control), "{why:?}");
-        }
-    }
     let pairs = ae::pairs::parse_in(std::path::Path::new("config"), &text);
     let _ = std::hint::black_box(pairs.judge("opus55x", "cc-work"));
     // The profile successor table is hand-edited global text too: its shape

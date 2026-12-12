@@ -32,10 +32,10 @@
 use super::{SEAT_CONFIG_CAP, publish_reseed};
 use crate::config::{
     SEAT_CHARTER_3_MARKER, SEAT_CHARTER_4_MARKER, SEAT_CHARTER_5_MARKER, SEAT_CHARTER_6_MARKER,
-    SEAT_CHARTER_7_MARKER, SEAT_CHARTER_8_MARKER, SEAT_CHARTER_9_MARKER, SEAT_CHARTER_MARKER,
-    SEAT_CHARTER_VERSION, SEAT_TEMPLATE, seat_backup_path, seat_config_directory_repair,
-    seat_config_repair, seat_prompt_charter, seat_prompt_is_current, seat_prompt_replaced,
-    seat_prompt_stanza,
+    SEAT_CHARTER_7_MARKER, SEAT_CHARTER_8_MARKER, SEAT_CHARTER_9_MARKER, SEAT_CHARTER_10_MARKER,
+    SEAT_CHARTER_MARKER, SEAT_CHARTER_VERSION, SEAT_TEMPLATE, seat_backup_path,
+    seat_config_directory_repair, seat_config_repair, seat_prompt_charter, seat_prompt_is_current,
+    seat_prompt_replaced, seat_prompt_stanza,
 };
 use crate::install::sha256_hex;
 use crate::store::{SourcePresence, SourceRead};
@@ -224,6 +224,11 @@ const LEDGER: &[Released] = &[
         file: "b59f0b930f7691c2ff4fd413b4c5f61ac3633344a862230c674677b5a1cf25e0",
         stanza: Some("3c70c700f7b3e3eea7af4d83881b5790504bca7c08dd2f5de20ea76f3bb07fee"),
     },
+    Released {
+        tag: "v2026.12.58",
+        file: "be4a634dd6748e53eb896c3b1e9099b91383ffe273ec2a86f5a126470af30aec",
+        stanza: Some("fa7c90ea9a8c2d87dd15fe9ea5966b3ec351b19dcfe01e97c9c5d31262ed4b30"),
+    },
 ];
 
 /// What a publish does with one seat config.
@@ -341,7 +346,8 @@ pub(super) fn reconcile(root: &Path, version: &str) -> Option<String> {
                 5 => SEAT_CHARTER_6_MARKER,
                 6 => SEAT_CHARTER_7_MARKER,
                 7 => SEAT_CHARTER_8_MARKER,
-                _ => SEAT_CHARTER_9_MARKER,
+                8 => SEAT_CHARTER_9_MARKER,
+                _ => SEAT_CHARTER_10_MARKER,
             };
             return unchanged(&format!(
                 "its seat prompt keeps the bound owner words but lacks the charter sentence \
@@ -715,6 +721,8 @@ mod tests {
             crate::config::SEAT_CHARTER_6_MARKER,
             crate::config::SEAT_CHARTER_7_MARKER,
             crate::config::SEAT_CHARTER_8_MARKER,
+            crate::config::SEAT_CHARTER_9_MARKER,
+            crate::config::SEAT_CHARTER_10_MARKER,
         ];
         let mut text = SEAT_TEMPLATE.to_owned();
         for marker in markers.into_iter().skip(version as usize - 1) {
@@ -1267,6 +1275,16 @@ mod tests {
                 7,
                 "Run the pass the prompt names, then declare state.",
             ),
+            (
+                "repair-v8",
+                8,
+                "A maintenance turn carries no owner authority.",
+            ),
+            (
+                "repair-v9",
+                9,
+                "The target resolves the answer from this quote and the stored owner words and does not read your board.",
+            ),
         ] {
             let fixture = older_charter(version);
             let (body, tail) = fixture
@@ -1280,6 +1298,30 @@ mod tests {
                 "{tag}: {line}"
             );
         }
+    }
+
+    #[test]
+    fn a_prompt_with_only_the_retired_owner_words_sentence_stays_current_and_reads_charter_9() {
+        let text = SEAT_TEMPLATE
+            .replace(
+                crate::config::SEAT_PROMPT_MARKER,
+                crate::config::SEAT_PROMPT_MARKER_RETIRED,
+            )
+            .replace(crate::config::SEAT_CHARTER_10_MARKER, "an older sentence");
+        assert!(!text.contains(crate::config::SEAT_PROMPT_MARKER));
+        assert!(
+            seat_prompt_is_current(&text),
+            "the relay keeps accepting it"
+        );
+        assert_eq!(seat_prompt_charter(&text), 9);
+        assert!(LEDGER.iter().all(|row| row.file != digest(&text)));
+        assert_eq!(classify(&text), Verdict::Charterless);
+        let neither = text.replace(
+            crate::config::SEAT_PROMPT_MARKER_RETIRED,
+            "an older sentence",
+        );
+        assert!(!seat_prompt_is_current(&neither));
+        assert_eq!(classify(&neither), Verdict::Stale);
     }
 
     #[test]

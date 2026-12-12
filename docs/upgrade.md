@@ -74,11 +74,11 @@ its `CHARTER UPDATE` turn reaches a running seat as version 6's does. Charter ve
 wake turn (`⟦ae:wake <row>⟧` inside a watchdog peer turn) and retires the sentence that a timer never
 wakes the seat; its update turn reaches a running seat the same way. Charter version 9 teaches the maintenance turn: an
 overview turn that opens with `⟦ae:changes <n>⟧` names the fleet changes since the last one, and the seat
-updates its topics and desk with no owner authority; its update turn reaches a running seat the same way. The upgrade never stops or starts the seat. A prompt that already
+updates its topics and desk with no owner authority; its update turn reaches a running seat the same way. Charter version 10 drops the reserved-item category: the prompt says that stored owner words which `requests --verify` proves authorize any act they approve, and a board answer `D<n> <option>` arrives with the item quoted in the relay TASK; its update turn reaches a running seat the same way. The upgrade never stops or starts the seat. A prompt that already
 teaches the bound owner words and the current charter stays exactly as it is, owner edits included,
 and the upgrade says nothing. A prompt that teaches the bound owner words with an older charter also
 stays as it is, and the relay keeps accepting it, but it gets one warning line with the repair
-below, because its watchdog sends no `CHARTER UPDATE` turn. Any other file, and a file that is not a
+below, because its watchdog sends no `CHARTER UPDATE` turn. A custom prompt that still carries the earlier owner-words sentence (it begins "A reserved item requires bound owner words") counts as teaching the bound owner words, so the relay keeps accepting it and it is not a stale prompt. Its charter version still comes from the ordered charter markers it carries and can be below 9; the retired sentence only keeps it out of the stale class. Any other file, and a file that is not a
 regular file, is over 1 MiB or is not UTF-8, changes nothing and gets one warning line with the
 repair: one `sh -c` command that refuses an occupied backup name, moves the file aside and runs
 `ae stop orchestrator` and `ae orchestrator`, so the launch seeds the current template. A directory
