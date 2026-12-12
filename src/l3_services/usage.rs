@@ -2454,20 +2454,10 @@ fn render_table(observation: &Observation) -> String {
             ));
         }
         if !session.unmatched_births.is_empty() {
-            lines.push(TableLine::Note(format!(
-                "{}  retired: no retire row for {} worker births",
-                session.name,
-                session.unmatched_births.len()
+            lines.push(TableLine::Note(births_note(
+                &session.name,
+                &session.unmatched_births,
             )));
-            let names = session
-                .unmatched_births
-                .iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>();
-            lines.extend(wrapped_names(
-                &format!("{}  worker births without a retire row: ", session.name),
-                &names,
-            ));
         }
         lines.extend(seat_notes(&session.name, &session.seats));
     }
@@ -2491,6 +2481,29 @@ fn render_table(observation: &Observation) -> String {
         )));
     }
     aligned_table(lines)
+}
+
+/// How many unretired workers the table names; the JSON lists every one.
+const BIRTH_NAMES_SHOWN: usize = 3;
+
+/// The one table line for the workers a journal certifies and never retires:
+/// their count, the first [`BIRTH_NAMES_SHOWN`] in journal order, and, when
+/// more exist, how many are left out and where the full list is.
+fn births_note(session: &str, births: &[String]) -> String {
+    let shown = births
+        .iter()
+        .take(BIRTH_NAMES_SHOWN)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let note = format!(
+        "{session}  retired: no retire row for {} worker births: {shown}",
+        births.len()
+    );
+    match births.len().saturating_sub(BIRTH_NAMES_SHOWN) {
+        0 => note,
+        more => format!("{note}, +{more} more; full list: --json"),
+    }
 }
 
 /// The width a seat note wraps at.

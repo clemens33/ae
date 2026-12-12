@@ -2507,16 +2507,60 @@ mod usage_scan_driver {
         );
         let table = ae::usage::render(&observed, false);
         assert!(
-            table.contains("live  retired: no retire row for 2 worker births\n"),
+            table
+                .contains("live  retired: no retire row for 2 worker births: lost-one, lost-two\n"),
             "{table}"
         );
-        assert!(
-            table.contains("live  worker births without a retire row: lost-one, lost-two\n"),
-            "{table}"
-        );
+        assert!(!table.contains("full list"), "{table}");
         let json = ae::usage::render(&observed, true);
         assert!(
             json.contains("\"unmatched_births\":[\"lost-one\",\"lost-two\"]"),
+            "{json}"
+        );
+    }
+
+    /// The table names three unretired workers and counts the rest; only the
+    /// JSON carries the fourth and fifth.
+    #[test]
+    fn many_unretired_workers_are_counted_in_the_table_and_listed_in_the_json() {
+        let scratch = scratch("scan-births-many");
+        let root = scratch.path();
+        let id = "0199c0de-1234-4890-abcd-ef0200000000";
+        let meta = format!(
+            "{LEAD}seat.spawned.0=still-here\nagent_bin.spawned.0=claude\nharness_session.spawned.0={id}\n"
+        );
+        std::fs::write(root.join("sessions/live/meta"), meta).expect("meta");
+        let mut journal = String::new();
+        journal.push_str(&birth_row("still-here", "spawned.0", 0));
+        let lost = [
+            "lost-one",
+            "lost-two",
+            "lost-three",
+            "lost-four",
+            "lost-five",
+        ];
+        for (n, name) in (1_u32..).zip(lost) {
+            journal.push_str(&birth_row(name, &format!("spawned.{n}"), n));
+        }
+        std::fs::write(root.join("sessions/live/events.jsonl"), journal).expect("journal");
+        let observed = observe(root);
+        let live = session(&observed);
+        assert_eq!(live.unmatched_births.len(), 5);
+        assert!(live.total.partial);
+        let table = ae::usage::render(&observed, false);
+        assert!(
+            table.contains(
+                "live  retired: no retire row for 5 worker births: lost-one, lost-two, lost-three, +2 more; full list: --json\n"
+            ),
+            "{table}"
+        );
+        assert!(!table.contains("lost-four"), "{table}");
+        assert!(!table.contains("lost-five"), "{table}");
+        let json = ae::usage::render(&observed, true);
+        assert!(
+            json.contains(
+                "\"unmatched_births\":[\"lost-one\",\"lost-two\",\"lost-three\",\"lost-four\",\"lost-five\"]"
+            ),
             "{json}"
         );
     }

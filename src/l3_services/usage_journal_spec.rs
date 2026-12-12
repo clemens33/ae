@@ -7,7 +7,7 @@
 
 use super::{
     Born, EVENTS_ROW_MAX_BYTES, JournalScan, RETIRED_LOCATE_MAX, RetiredSeat, Retirement,
-    scan_journal, stream_refusal, unmatched_births,
+    births_note, scan_journal, stream_refusal, unmatched_births,
 };
 use std::io::{BufReader, Cursor};
 
@@ -417,4 +417,29 @@ fn births_are_kept_whatever_the_count_and_the_chunk_width() {
         let reader = BufReader::with_capacity(width, Cursor::new(rows.as_bytes()));
         assert_eq!(scan_journal(reader).expect("reads"), one);
     }
+}
+
+fn owned(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+#[test]
+fn the_births_note_names_up_to_three_workers_and_counts_the_rest() {
+    assert_eq!(
+        births_note("s", &owned(&["a"])),
+        "s  retired: no retire row for 1 worker births: a"
+    );
+    assert_eq!(
+        births_note("s", &owned(&["a", "b", "c"])),
+        "s  retired: no retire row for 3 worker births: a, b, c"
+    );
+    assert_eq!(
+        births_note("s", &owned(&["a", "b", "c", "d"])),
+        "s  retired: no retire row for 4 worker births: a, b, c, +1 more; full list: --json"
+    );
+    let many: Vec<String> = (0..793).map(|n| format!("w{n}")).collect();
+    assert_eq!(
+        births_note("s", &many),
+        "s  retired: no retire row for 793 worker births: w0, w1, w2, +790 more; full list: --json"
+    );
 }

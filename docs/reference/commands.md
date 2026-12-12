@@ -2310,8 +2310,9 @@ Retire events without typed conversation identity collapse into one
 do not make those totals partial: their usage is unknowable. Retired events that do carry typed
 identity keep their own rows and make totals partial when that source cannot be read. JSON lists
 the legacy names as `legacy_retired_names`. A `worker-birth` certificate that no live seat and no LATER retire row
-(or legacy retire row) accounts for names its worker in a
-`<session>  retired: no retire row for N worker births` note and in JSON `unmatched_births`, and makes
+(or legacy retire row) accounts for is counted in one
+`<session>  retired: no retire row for N worker births: a, b, c, +M more; full list: --json` note, which
+names the first three in journal order, lists every one in JSON `unmatched_births`, and makes
 the total `(partial)`: the journal cannot say whether the worker was retired, lost to a trimmed
 journal or never started. A retire row accounts for one earlier certificate, and a live seat for
 one, whatever its number of usage rows. When the session meta cannot be read no worker is judged:
