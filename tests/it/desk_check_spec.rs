@@ -21,11 +21,14 @@ use super::cli::{Runner, ae, bounded, byte_tree, helper};
 use super::o2guard_p2_spec::uuid_of;
 use super::relay_chat_spec::{Out, Rig, echo_count, receipt, words};
 
-const SECTIONS: [&str; 4] = [
+const ANSWERED: &str = "answered on the board";
+
+const SECTIONS: [&str; 5] = [
     "unboarded",
     "boarded (hint)",
     "known closed",
     "unresolved coverage",
+    ANSWERED,
 ];
 
 fn rig(tag: &str) -> Rig {
@@ -114,11 +117,12 @@ fn excludes(out: &Out, name: &str, id: &str) {
 }
 
 fn board(rig: &Rig, item: &str) {
-    fs::write(
-        rig.world.root.join("board.txt"),
-        format!("RUNNING\n{item}\n"),
-    )
-    .expect("provide board in its ordinary input grammar");
+    set_board(rig, &format!("RUNNING\n{item}\n"));
+}
+
+fn set_board(rig: &Rig, text: &str) {
+    fs::write(rig.world.root.join("board.txt"), text)
+        .expect("provide board in its ordinary input grammar");
     let out = run(
         rig,
         ae(),
@@ -145,6 +149,10 @@ fn waiting(rig: &Rig) {
 }
 
 fn owner_input(rig: &Rig, update_id: i64) -> String {
+    submit_owner_words(rig, update_id, "Please verify the fixture.")
+}
+
+fn submit_owner_words(rig: &Rig, update_id: i64, text: &str) -> String {
     let chat = SharedChat {
         root: rig.world.root.clone(),
         echoes: Echoes::default(),
@@ -161,7 +169,7 @@ fn owner_input(rig: &Rig, update_id: i64) -> String {
         date: ae::time::Timestamp::now().epoch(),
         from_id: "42".to_owned(),
     };
-    let result = chat.submit(&target, "Please verify the fixture.", &origin);
+    let result = chat.submit(&target, text, &origin);
     assert!(
         matches!(
             result,
@@ -473,4 +481,141 @@ fn default_known_closed_output_is_bounded_and_all_lists_every_id() {
         row(&all, "known closed", id);
     }
     assert!(!all.1.contains("older omitted"), "{all:?}");
+}
+
+const DECISIONS: &str = "DECIDE\nD1 | Publish the report? 1) Publish 2) Wait #report\n\
+    D2 | Run the audit? 1) Run 2) Wait #audit\n";
+
+fn decision_relay(rig: &Rig, input: &str, choice: u8) -> String {
+    let task = format!(
+        "The owner answered decision D1 (Publish the report? 1) Publish 2) Wait #report) with {choice}."
+    );
+    let out = rig.run(&[&rig.owner.home, "--owner-input", input, "--task", &task]);
+    success(&out, 0);
+    let id = out.1.lines().next().expect("relay id");
+    receipt(&out, id, "sent", "pending");
+    id.to_owned()
+}
+
+fn expect_advisory(out: &Out) {
+    for line in section(out, ANSWERED) {
+        assert!(!line.contains("desk close"), "{line}");
+        assert!(!line.contains("--owner-input"), "{line}");
+    }
+}
+
+#[test]
+fn a_held_choice_is_reported_without_changing_the_board_or_journal() {
+    let rig = rig("dckhold");
+    set_board(&rig, DECISIONS);
+    let input = submit_owner_words(&rig, 51, "D1 1");
+    owner_reply(&rig, &input);
+    let non_selection = submit_owner_words(&rig, 52, "#audit: D2 1");
+    owner_reply(&rig, &non_selection);
+    let before = same_bytes_and_mtimes(&rig.world.root.join("sessions"));
+    let out = report(&rig, false);
+    success(&out, 0);
+    let held = row(&out, ANSWERED, "D1");
+    assert!(held.contains("held") && held.contains(&input), "{held}");
+    excludes(&out, ANSWERED, "D2");
+    expect_advisory(&out);
+    assert_eq!(
+        same_bytes_and_mtimes(&rig.world.root.join("sessions")),
+        before
+    );
+
+    ae::meta::rewrite(&rig.caller.dir, "launch_id.main", Some("new-launch"))
+        .expect("record a replacement orchestrator launch");
+    let reseated = report(&rig, false);
+    assert_eq!(row(&reseated, ANSWERED, "D1"), held);
+}
+
+#[test]
+fn decision_advisory_does_not_apply_an_old_relay_to_a_reopened_identical_item() {
+    let rig = rig("dckreopen");
+    set_board(&rig, DECISIONS);
+    let input = submit_owner_words(&rig, 53, "D1 1");
+    let old_relay = decision_relay(&rig, &input, 1);
+    let before = report(&rig, false);
+    let sent = row(&before, ANSWERED, "D1");
+    assert!(
+        sent.contains("sent to") && sent.contains(&old_relay),
+        "{sent}"
+    );
+    expect_advisory(&before);
+
+    set_board(&rig, "DECIDE\nD2 | Run the audit? 1) Run 2) Wait #audit\n");
+    set_board(&rig, DECISIONS);
+    let reopened = report(&rig, false);
+    assert!(!reopened.1.contains(ANSWERED), "{}", words(&reopened));
+
+    let input = submit_owner_words(&rig, 54, "D1 2");
+    let new_relay = decision_relay(&rig, &input, 2);
+    let after = report(&rig, false);
+    let sent = row(&after, ANSWERED, "D1");
+    assert!(
+        sent.contains("sent to") && sent.contains(&new_relay),
+        "{sent}"
+    );
+    assert!(!sent.contains(&old_relay), "{sent}");
+}
+
+#[test]
+fn earlier_uncertain_attempt_outweighs_a_later_sent_receipt_for_the_same_decision() {
+    let rig = rig("dckstop");
+    set_board(&rig, DECISIONS);
+    let input = submit_owner_words(&rig, 55, "D1 1");
+    let first = decision_relay(&rig, &input, 1);
+    let journal = rig.caller.dir.join("events.jsonl");
+    let recorded = fs::read_to_string(&journal).expect("dispatcher journal");
+    let prefix = recorded
+        .split_inclusive('\n')
+        .take_while(|line| {
+            let event = ae::events::Event::parse_line(line).expect("valid journal event");
+            event.action != "relay-result" || event.reference.as_deref() != Some(first.as_str())
+        })
+        .collect::<String>();
+    assert_ne!(prefix, recorded, "interrupted before the result and echo");
+    fs::write(&journal, prefix).expect("a crash preserved the claim and lost the receipt");
+
+    let new_input = submit_owner_words(&rig, 56, "D1 1");
+    decision_relay(&rig, &new_input, 1);
+    let out = report(&rig, false);
+    let stop = row(&out, ANSWERED, "D1");
+    assert!(
+        stop.contains("stop") && stop.contains("do not send again"),
+        "{stop}"
+    );
+    assert!(stop.contains(&first), "{stop}");
+    expect_advisory(&out);
+}
+
+#[test]
+fn an_edit_or_a_partial_journal_keeps_a_possible_board_answer_unknown() {
+    let rig = rig("dckunclear");
+    set_board(&rig, DECISIONS);
+    let input = submit_owner_words(&rig, 57, "D1 1");
+    decision_relay(&rig, &input, 1);
+    set_board(
+        &rig,
+        &DECISIONS.replace("Publish the report", "Publish the revised report"),
+    );
+    let out = report(&rig, false);
+    let unknown = row(&out, ANSWERED, "D1");
+    assert!(
+        unknown.contains("unknown") && !unknown.contains("sent to"),
+        "{unknown}"
+    );
+    expect_advisory(&out);
+
+    let journal = rig.caller.dir.join("events.jsonl");
+    let recorded = fs::read_to_string(&journal).expect("dispatcher journal");
+    fs::write(&journal, format!("{recorded}{{")).expect("torn journal tail");
+    let out = report(&rig, false);
+    let unknown = row(&out, ANSWERED, "D1");
+    assert!(
+        unknown.contains("unknown") && unknown.contains("journal"),
+        "{unknown}"
+    );
+    expect_advisory(&out);
 }

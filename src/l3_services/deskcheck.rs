@@ -40,6 +40,13 @@
 //! status: 0 when it is empty, 1 when it lists something, 2 when the check
 //! itself failed. An unboarded line is a candidate: the board may name the
 //! obligation in other words, so the orchestrator adjudicates each one.
+//!
+//! One more section, `answered on the board`, is printed only when it has a
+//! line. It is the report's one read of the board's own session journal for a
+//! DECIDE item that still stands although the owner chose an option of it
+//! (`desk/answered.rs`). It is advice: no line changes the exit status,
+//! closes an item or sends a word, and a line says `held`, `sent`, `stop` or
+//! `unknown` and nothing it cannot prove.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -55,9 +62,12 @@ use crate::meta::Anomaly;
 use crate::relay::{self, Claim};
 use crate::requests::{self, Request};
 use crate::session::{self, RecordSnapshot};
+use crate::store::{self, SourceRead};
 use crate::time::Timestamp;
 use crate::tracked;
 
+#[path = "desk/answered.rs"]
+mod answered;
 #[cfg(test)]
 #[path = "desk/check_tests.rs"]
 mod check_tests;
@@ -304,6 +314,9 @@ pub(crate) struct Report {
     hinted: Vec<(Row, Hint)>,
     closed: Vec<Row>,
     unresolved: Vec<Gap>,
+    /// The board decisions the owner chose an option of that still stand,
+    /// read from the board session's own journal by [`run`] alone.
+    answered: Vec<answered::Answered>,
 }
 
 impl Report {
@@ -949,6 +962,7 @@ pub(crate) fn evaluate(
         hinted,
         closed,
         unresolved,
+        answered: Vec::new(),
     }
 }
 
@@ -1024,6 +1038,18 @@ pub(crate) fn render(report: &Report, all: bool) -> String {
     let _ = writeln!(out, "unresolved coverage ({})", report.unresolved.len());
     for gap in &report.unresolved {
         let _ = writeln!(out, "  {}  {}", clean(&gap.subject), clean(&gap.reason));
+    }
+    if !report.answered.is_empty() {
+        let _ = writeln!(out, "answered on the board ({})", report.answered.len());
+        for line in &report.answered {
+            let _ = writeln!(
+                out,
+                "  {}  {}  {}",
+                clean(&line.item),
+                line.word,
+                clean(&line.detail)
+            );
+        }
     }
     out
 }
@@ -1458,7 +1484,43 @@ pub(crate) fn run(
         return Ok(EXIT_CHECK_FAILED);
     };
     let read = crate::fleet_read::world_read(root, &mut session::RecordSnapshot::read);
-    let report = report_from(board.as_ref(), &read);
+    let mut report = report_from(board.as_ref(), &read);
+    report.answered = board
+        .as_ref()
+        .map(|board| answered_rows(dir, board))
+        .unwrap_or_default();
     out.write_all(render(&report, all).as_bytes())?;
     Ok(report.code())
+}
+
+/// The decisions of `board` that the journal of the session at `dir` ties to
+/// an owner choice or to a relay of one. The journal is read strictly; a
+/// journal that fails that read still gives its complete records, and the
+/// loss is named on every line.
+fn answered_rows(dir: &Path, board: &Desk) -> Vec<answered::Answered> {
+    let (events, lost) = match relay::strict_journal(dir) {
+        Ok((_, events)) => (events, None),
+        Err(why) => {
+            let events = if let SourceRead::Ready(bytes) =
+                store::read_source(&store::open(dir).events_path())
+            {
+                String::from_utf8_lossy(&bytes)
+                    .lines()
+                    .filter_map(|line| Event::parse_line(line).ok())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (events, Some(why))
+        }
+    };
+    let uuid = crate::meta::session_id_in(dir);
+    let picks = answered::picks(dir, &events, &uuid);
+    answered::fold(&answered::Facts {
+        board,
+        events: &events,
+        lost: lost.as_deref(),
+        uuid: &uuid,
+        picks: &picks,
+    })
 }

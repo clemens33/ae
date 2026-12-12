@@ -4,6 +4,7 @@ pub mod admission;
 pub mod archive;
 pub mod birth;
 pub mod catalog;
+pub mod choice;
 pub mod config;
 pub mod conversation;
 pub mod desk;

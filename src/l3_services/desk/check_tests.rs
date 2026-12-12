@@ -540,6 +540,7 @@ fn report_with(closed: Vec<Row>) -> Report {
         hinted: Vec::new(),
         closed,
         unresolved: Vec::new(),
+        answered: Vec::new(),
     }
 }
 

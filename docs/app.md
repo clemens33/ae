@@ -1045,6 +1045,17 @@ It shows `+M more` when it omits candidates and points the orchestrator to
 the orchestrator to refresh the record. If the fleet count is unavailable,
 the line says `Unboarded: unknown` and still points to `desk check`.
 
+When the board session's journal ties a DECIDE item that still stands to a choice of the
+owner, `desk check` ends with `answered on the board (N)`, one line for each such item, and
+prints no such section otherwise. The owner's choice is the bare line `D<n> <k>` with `<k>` an
+option the item's text offers. Each line says `held` when nothing relayed the choice, `sent`
+when a relay bound to it, quoting the item as it stands, has a receipt, `stop` when a relay of the
+same item has no known receipt, was not delivered or sent another answer, and `unknown` when the
+evidence cannot be tied to the item as it stands: a reused id is a new item, a choice made before
+the item last changed was made on other words, and a journal that is not whole proves nothing. A
+line is advice. It never closes the item, replays a choice or changes the exit status, and `sent`
+claims delivery to the target only. The orchestrator decides what to do with the item.
+
 The owner's standing rules for the orchestrator are one file, `orchestrator-rules.md` in ae's state
 root. State a rule in the panel's composer in your own words and the orchestrator writes it into the
 file with the id of your input beside it; or edit the file yourself. A launch hands the orchestrator
