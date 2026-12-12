@@ -267,6 +267,82 @@ fn two_sent_relays_with_different_answers_conflict() {
 }
 
 #[test]
+fn a_relay_written_twice_to_the_journal_is_one_relay() {
+    let mut case = Case::new();
+    case.relayed("ask-1", "relay-1", 1, TEXT, "sent");
+    case.events.pop();
+    case.push(attempt(
+        BOARD_AT + 1,
+        "relay-1",
+        Some("ask-1"),
+        &task(TEXT, "1"),
+    ));
+    let stop = case.only();
+    assert_eq!(stop.word, "stop");
+    assert!(
+        stop.detail.starts_with("relay relay-1 uncertain,"),
+        "{stop:?}"
+    );
+}
+
+#[test]
+fn a_held_item_names_the_newest_choice_and_counts_the_earlier_ones_that_differ() {
+    let mut case = Case::new();
+    for (pos, ask, choice) in [(1, "ask-1", 1), (2, "ask-2", 2), (3, "ask-3", 2)] {
+        case.picks.push(pick(pos, ask, choice));
+    }
+    let held = case.only();
+    assert_eq!(held.word, "held", "{held:?}");
+    assert!(held.detail.contains("chose 2"), "{held:?}");
+    assert!(held.detail.contains("ask-3"), "{held:?}");
+    assert!(
+        held.detail.ends_with("; 1 earlier choice(s) differ"),
+        "{held:?}"
+    );
+
+    let mut same = Case::new();
+    same.picks.push(pick(1, "ask-1", 2));
+    same.picks.push(pick(2, "ask-2", 2));
+    let held = same.only();
+    assert_eq!(held.word, "held", "{held:?}");
+    assert!(!held.detail.contains("earlier"), "{held:?}");
+}
+
+#[test]
+fn a_later_change_of_another_item_leaves_this_choice_current() {
+    let mut case = Case::new();
+    let pos = case.push(ask_event("ask-1"));
+    case.picks.push(pick(pos, "ask-1", 2));
+    case.push(audit(BOARD_AT + 5, "+D2 (2 items)"));
+    case.board = Desk {
+        updated: at(BOARD_AT + 5),
+        items: parse_input(
+            format!("DECIDE\nD1 | {TEXT}\nD2 | Which day? 1) Mon 2) Tue #day\n").as_bytes(),
+        )
+        .expect("a board"),
+    };
+    let held = case.only();
+    assert_eq!(held.word, "held", "{held:?}");
+    assert!(held.detail.contains("ask-1"), "{held:?}");
+}
+
+#[test]
+fn a_record_that_is_no_relay_attempt_is_no_relay_whatever_its_words() {
+    let mut case = Case::new();
+    let pos = case.push(ask_event("ask-1"));
+    case.picks.push(pick(pos, "ask-1", 2));
+    case.push(line(&[
+        ("ts", &at(BOARD_AT + 1).to_string()),
+        ("actor", "boss"),
+        ("action", "note"),
+        ("ref", "relay-1"),
+        ("summary", &task(TEXT, "2")),
+    ]));
+    let held = case.only();
+    assert_eq!(held.word, "held", "{held:?}");
+}
+
+#[test]
 fn a_relay_proves_nothing_unless_every_binding_holds() {
     let wrong_quote = {
         let mut case = Case::new();
