@@ -2,8 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.57] - 2026-12-12
+Release proof: hp whole receipt of 2f196ae660182b14f5c771b01d0c1ff4d8dcfdbd
+- Name the lease holder in an ae web held row and make the closing-window test wait for its ready line
+- Find the app menu tests' viewer by its process, because macOS can leave a tmux client without a terminal name
+- Find the menu tests' clients by their process too, since a pane's terminal name may never match
+- Mask the scratch path in the refused Alt+o redirect's receipt check
+- Clarify leadership prompts, show assignment labels and document wait backoff
+
 ## [v2026.12.56] - 2026-12-11
-Release proof: hp whole receipt of 4b11c1659878330b6a42bfda77ac60885d261ec5
 - Name the lease holder in a held waiting row and test the queue's closing window and expiry answer
 
 ## [v2026.12.55] - 2026-12-11
