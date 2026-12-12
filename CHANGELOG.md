@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.58] - 2026-12-12
+Release proof: hp whole receipt of 1349d56c92ba3fabf7ce3206874916b331f7c532
+- Drop the reserved-item category from the relay prompt, charter and config
+- Drop the reserved badge and notice from the web page and the app
+
 ## [v2026.12.57] - 2026-12-12
-Release proof: hp whole receipt of 2f196ae660182b14f5c771b01d0c1ff4d8dcfdbd
 - Name the lease holder in an ae web held row and make the closing-window test wait for its ready line
 - Find the app menu tests' viewer by its process, because macOS can leave a tmux client without a terminal name
 - Find the menu tests' clients by their process too, since a pane's terminal name may never match
