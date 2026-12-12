@@ -49,6 +49,10 @@ fn older_charter(version: usize) -> String {
 }
 
 pub(super) fn turn_fixture(rig: &Rig) {
+    turn_fixture_with_footer(rig, FOOTER, HarnessState::Idle);
+}
+
+fn turn_fixture_with_footer(rig: &Rig, footer: &str, state: HarnessState) {
     // Use the delivery fixture's submit recorder and style-delimited composer.
     // Give it the measured Codex chrome so a normal running turn can have
     // exactly the same empty box as an idle turn. No fake ae verdict is set.
@@ -63,7 +67,7 @@ pub(super) fn turn_fixture(rig: &Rig) {
     assert!(stock.contains("fake-model  ~/x"));
     let measured = stock
         .replacen(banner, &draw_turn, 1)
-        .replace("  fake-model  ~/x", FOOTER);
+        .replace("  fake-model  ~/x", footer);
     fs::write(&script, measured).expect("draw measured frames in the private fake TUI");
     let command = format!(
         "exec perl {} {} {} 600 codex 0 '' {}",
@@ -82,9 +86,11 @@ pub(super) fn turn_fixture(rig: &Rig) {
         "40",
     ]);
     rig.tmux(&["respawn-pane", "-k", "-t", &rig.tool.pane, &command]);
-    rig.wait(&rig.tool.pane, "real idle frame", |screen| {
-        screen.contains(IDLE) && classify(screen, ToolKind::Codex) == HarnessState::Idle
-    });
+    rig.wait(
+        &rig.tool.pane,
+        "idle-shaped frame with the configured footer",
+        |screen| screen.contains(IDLE) && classify(screen, ToolKind::Codex) == state,
+    );
 }
 
 fn prepare_launch(rig: &Rig, global: &Path, meta: &Path) {
@@ -337,4 +343,89 @@ fn an_unconfirmed_charter_claim_stays_bound_to_the_running_launch() {
     );
     assert!(!read(&rig.root.join("received")).contains(HEAD));
     assert_eq!(delivery_rows(&rig), 0);
+}
+
+#[test]
+fn an_unclassified_busy_charter_seat_stays_untouched_and_has_a_recovery_fact() {
+    let mut rig = Rig::new("charterlagbusy");
+    let old_name = rig.home.clone();
+    rig.tmux(&["rename-session", "-t", &old_name, "orchestrator"]);
+    let canonical = rig.tool.dir.with_file_name("orchestrator");
+    fs::rename(&rig.tool.dir, &canonical).expect("name the private orchestrator");
+    rig.tool.dir = canonical;
+    rig.home = "orchestrator".to_owned();
+    turn_fixture_with_footer(
+        &rig,
+        "  gpt-6-sol high experimental · ~/x",
+        HarnessState::Unknown,
+    );
+    let global = rig.root.join("config");
+    let meta = rig.tool.dir.join("meta");
+    fs::write(
+        &meta,
+        read(&meta).replace(&format!("session={old_name}\n"), "session=orchestrator\n"),
+    )
+    .expect("record the canonical orchestrator name");
+    prepare_launch(&rig, &global, &meta);
+    fs::write(
+        &global,
+        format!("[profiles]\nfixture = \"codex\"\n{}", read(&global)),
+    )
+    .expect("recorded fake harness profile");
+    fs::write(
+        &meta,
+        format!(
+            "{}profile.main=fixture\nwork_dir={}\n",
+            read(&meta),
+            rig.root.display()
+        ),
+    )
+    .expect("launch inputs for the private fixture");
+    rig.tmux(&["set-environment", "-t", &rig.home, "AE_SESSION", &rig.home]);
+
+    // Begin a later turn without changing the existing declaration. The same
+    // unfamiliar footer hides the Working state from the frame grammar.
+    declare(&rig, "done");
+    fs::write(rig.root.join("control.busy"), []).expect("run the fixture turn");
+    rig.key(&rig.tool.pane, "C-u");
+    rig.wait(&rig.tool.pane, "unclassified working turn", |screen| {
+        screen.contains(BUSY)
+            && screen.contains(PLACEHOLDER)
+            && classify(screen, ToolKind::Codex) == HarnessState::Unknown
+    });
+    let (_watchdog, mut stepper) = start_watchdog(&rig, &global);
+    stepper.ready();
+    stepper.step();
+    assert_held(&rig);
+    let screen = rig.screen(&rig.tool.pane);
+    assert!(
+        screen.contains(PLACEHOLDER) && !screen.contains(HEAD),
+        "{screen}"
+    );
+
+    let stale = format!("instructions stale since ae {}", env!("CARGO_PKG_VERSION"));
+    for argv in [vec!["list"], vec!["brief", &rig.home]] {
+        let out = ae()
+            .env("HOME", &rig.root)
+            .env("AE_HOME", &rig.root)
+            .env("CONFIG_FILE", &global)
+            .env("TMUX_TMPDIR", &rig.root)
+            .env("AE_TMUX_SERVER_KIND", "socket")
+            .env("AE_TMUX_SERVER", &rig.socket)
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .args(&argv)
+            .output()
+            .expect("read the private live orchestrator");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{argv:?}: {out:?}");
+        assert!(
+            text.lines().any(|line| line.contains(&stale)
+                && line.contains("lead")
+                && line.contains("ae stop orchestrator; ae orchestrator")),
+            "the owed charter must be visible while its pane cannot admit it: {text}"
+        );
+    }
+    stepper.step();
+    assert_held(&rig);
 }

@@ -523,3 +523,153 @@ fn named_instance_context_notice_routes_resume_to_that_instance() {
         );
     }
 }
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the fixture keeps the same panes across a real publish"
+)]
+fn publish_exposes_stale_instructions_for_each_running_seat() {
+    const SESSION: &str = "stale-instructions";
+    const BEFORE: &str = "The running fixture holds instruction A.";
+    const AFTER: &str = "The current fixture uses instruction B.";
+    let r = rig("ocinstructions");
+    let u = Upgrade::new(&r);
+    let root = u.state();
+    let config = root.join("config");
+    let seats = ["lead", "colead", "worker"];
+    let bins = seats
+        .map(|seat| context_recording_tool(&r.world.root.join(format!("stale-{seat}")), "claude"));
+    let config_text = format!(
+        "[profiles]\ninstruction-lead = \"{}\"\ninstruction-colead = \"{}\"\n\
+         instruction-worker = \"{}\"\n\n[roster]\nlead = instruction-lead\n\
+         colead = instruction-colead\nworker = instruction-worker\n\n\
+         [workspace]\nmain = lead\nworkers = colead, worker\nlayout = lead-pair\n\
+         watchdog = false\nchat = off\nauto_upgrade = off\nauto_trust = off\nquota = off\n\n\
+         [prompt]\ninstructions = \"{BEFORE}\"\n",
+        bins[0].display(),
+        bins[1].display(),
+        bins[2].display()
+    );
+    fs::write(&config, &config_text).expect("old rendered inputs in the private home");
+    let dir = launch_pair(&r, &u, &root, SESSION);
+    let context_files = bins.map(|bin| bin.with_file_name("received-context"));
+    for path in &context_files {
+        assert!(recorded_context(path).contains(BEFORE), "{path:?}");
+    }
+    let panes = || {
+        let (ok, text) = r.world.tmux(
+            "list-panes -s -t",
+            &[SESSION, "-F", "#{@ae_agent} #{pane_id} #{pane_pid}"],
+        );
+        assert!(ok, "read the live seats: {text}");
+        text
+    };
+    let before_panes = panes();
+    let view = |argv: &[&str]| {
+        let out = crate::cli::ae()
+            .env("HOME", &u.home)
+            .env("AE_HOME", &root)
+            .env("CONFIG_FILE", &config)
+            .env("TMUX_TMPDIR", &r.world.root)
+            .env("AE_TMUX_SERVER_KIND", "socket")
+            .env("AE_TMUX_SERVER", &r.world.sock)
+            .env("AE_NO_AUTOSTART", "1")
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .current_dir(&u.home)
+            .args(argv)
+            .output()
+            .expect("read the private live session");
+        assert!(out.status.success(), "{argv:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let views = || [view(&["list"]), view(&["brief", SESSION])];
+    let assert_clear = || {
+        for text in views() {
+            assert!(text.contains(SESSION), "the session is visible: {text}");
+            assert!(
+                !text.contains("instructions stale") && !text.contains("instructions unverified"),
+                "current launch: {text}"
+            );
+        }
+    };
+    assert_clear();
+    let installed_before = fs::read_link(u.link()).expect("previous command link");
+    let _ = published(&u, "2026.10.59");
+    assert_ne!(
+        fs::read_link(u.link()).expect("updated command link"),
+        installed_before,
+        "the control must publish a different bundle"
+    );
+    assert_clear();
+    assert_eq!(
+        panes(),
+        before_panes,
+        "an unchanged render must keep its original seats"
+    );
+
+    // Change the shared render input while the original processes keep their old arguments.
+    fs::write(&config, config_text.replace(BEFORE, AFTER)).expect("change the resident render");
+    let _ = published(&u, VERSION);
+    assert_eq!(
+        panes(),
+        before_panes,
+        "publish must keep every original seat"
+    );
+    for path in &context_files {
+        assert!(read(path).contains(BEFORE), "{path:?}: original launch");
+    }
+    let stale = format!("instructions stale since ae {VERSION}");
+    let recovery = format!("ae stop {SESSION}; ae {SESSION} --resume");
+    let unverified = format!("instructions unverified (no launch fingerprint for ae {VERSION})");
+    let assert_facts = |fact: &str, expected: &[&str]| {
+        for text in views() {
+            let lines: Vec<_> = text.lines().filter(|line| line.contains(fact)).collect();
+            for seat in expected {
+                assert!(
+                    lines.iter().any(|line| line.contains(&recovery)
+                        && line
+                            .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                            .any(|word| word == *seat)),
+                    "{seat} needs its own stale fact and recovery: {text}"
+                );
+            }
+            assert_eq!(lines.len(), expected.len(), "stale facts: {text}");
+        }
+    };
+    assert_facts(&stale, &seats);
+    assert_facts(&unverified, &[]);
+    assert_eq!(
+        panes(),
+        before_panes,
+        "both readers must leave the seats alone"
+    );
+
+    // Execute the local-mode recovery printed by both views, with attachment suppressed.
+    let _ = view(&["stop", SESSION]);
+    for path in &context_files {
+        fs::remove_file(path).expect("clear the original context receipt");
+    }
+    let _ = view(&[SESSION, "--resume", "--no-attach"]);
+    for path in &context_files {
+        assert!(recorded_context(path).contains(AFTER), "{path:?}");
+    }
+    assert_clear();
+
+    // One older launch with no fingerprint must not mark the other seats stale.
+    let meta = dir.join("meta");
+    let current = read(&meta);
+    let legacy: String = current
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("instructions.worker.1="))
+        .collect();
+    assert_ne!(
+        legacy, current,
+        "the current worker launch recorded its fingerprint"
+    );
+    fs::write(&meta, legacy).expect("simulate a worker launched by a previous version");
+    assert_facts(&stale, &[]);
+    assert_facts(&unverified, &["worker"]);
+}
