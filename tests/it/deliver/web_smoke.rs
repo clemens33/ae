@@ -710,7 +710,7 @@ const REFUSED: &str =
 
 /// Every forced line, under the census of the stage that forces it. The stage
 /// pins each refusal itself; its census only forgives the console line.
-const FORCED: [Forced; 6] = [
+const FORCED: [Forced; 7] = [
     // signed-out: the dead secret's and the bare load's state reads.
     Forced {
         census: "signed-out-quiet",
@@ -739,6 +739,14 @@ const FORCED: [Forced; 6] = [
     // t1: the stale choice, on the decision listener only.
     Forced {
         census: "t1-census",
+        status: 409,
+        reason: "Conflict",
+        path: "/api/send",
+        most: 1,
+    },
+    // t1 drafts: the stale composer selection.
+    Forced {
+        census: "t1-drafts-census",
         status: 409,
         reason: "Conflict",
         path: "/api/send",

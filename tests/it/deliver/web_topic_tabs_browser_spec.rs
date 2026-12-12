@@ -533,12 +533,18 @@ fn decision(tab: &mut Tab, rig: &Rig) -> Checked {
 fn send_drafts(tab: &mut Tab, rig: &Rig) -> Checked {
     const CHECK: &str = "t1-draft-prefix";
     choose(tab, CHECK, "smoke")?;
+    script(tab, CHECK, RECORD)?;
     for (at, (text, expected)) in [
         ("close the loop", "#smoke: close the loop"),
         ("keep the note", "keep the note"),
         ("keep the context", "#smoke: keep the context"),
         ("ask Anna to review", "#smoke: ask Anna to review"),
         ("new idea", "#smoke: new idea"),
+        ("D61: 2", "#smoke: D61: 2"),
+        ("D61 2?", "#smoke: D61 2?"),
+        ("D61 3", "#smoke: D61 3"),
+        ("D62 1", "#smoke: D62 1"),
+        ("D61 2", "D61 2"),
     ]
     .into_iter()
     .enumerate()
@@ -572,6 +578,13 @@ fn send_drafts(tab: &mut Tab, rig: &Rig) -> Checked {
             "",
             SEND_WAIT,
         )?;
+        tab.holds(
+            CHECK,
+            "const saw = __t1.posts.at(-1)?.body; \
+             const bound = saw?.decide?.item === 'D61' && Boolean(saw.decide.bind); \
+             return {ok: saw?.text === want && (want === 'D61 2' ? bound : !Object.hasOwn(saw, 'decide')), saw};",
+            expected,
+        )?;
         assert_eq!(rig.enter_count(), at + 1, "one more send reaches the seat");
         let line = format!(" from human:chat: {expected}\n");
         assert_eq!(
@@ -580,7 +593,61 @@ fn send_drafts(tab: &mut Tab, rig: &Rig) -> Checked {
             "carried {expected:?}"
         );
     }
+    let opening = rig
+        .events()
+        .lines()
+        .map(|line| ae::events::Event::parse_line(line).expect("valid journal event"))
+        .rfind(|event| event.action == "ask")
+        .expect("one owner ask for the last composer submission");
+    let id = opening.reference.expect("the ask has a request id");
+    let (code, proof, err) = rig.run_said(ae::cli::REQUESTS, &["--verify", &id], &[]);
+    assert_eq!(code, Some(0), "{proof} {err}");
+    assert!(
+        proof.starts_with("owner ingress\norigin: web:local\n"),
+        "{proof}"
+    );
+    assert_eq!(
+        proof.split_once("\ntext:\n").map(|(_, words)| words),
+        Some("D61 2\n")
+    );
+    stale_composer_selection(tab, rig)?;
     ok(CHECK, CELL);
+    Ok(())
+}
+
+fn stale_composer_selection(tab: &mut Tab, rig: &Rig) -> Checked {
+    const CHECK: &str = "t1-stale-composer-selection";
+    let before = rig.enter_count();
+    script(tab, CHECK, "__t1.posts.length = 0; __t1.hold()")?;
+    tab.click(CHECK, "box")?;
+    tab.call(
+        "Input.insertText",
+        Value::obj([("text", Value::str("D61 1"))]),
+    );
+    tab.click(CHECK, "send")?;
+    wait(
+        tab,
+        CHECK,
+        "const saw = __t1.posts[0]; \
+         return {ok: saw?.body.text === want && saw.body.decide?.item === 'D61', saw};",
+        "D61 1",
+    )?;
+    aboard(rig, "Go after review");
+    has_first_choice(tab, CHECK, "1) Go after review")?;
+    script(tab, CHECK, "__t1.release()")?;
+    wait(
+        tab,
+        CHECK,
+        "const post = __t1.posts[0]; const box = document.querySelector('.composer textarea'); \
+         const saw = {status: post?.status, text: box?.value, editable: box?.matches(':enabled:not([readonly])')}; \
+         return {ok: saw.status === 409 && saw.text === want && saw.editable, saw};",
+        "D61 1",
+    )?;
+    assert_eq!(
+        rig.enter_count(),
+        before,
+        "the stale choice added no seat input"
+    );
     Ok(())
 }
 
@@ -738,6 +805,11 @@ pub(super) fn check_t1(tab: &mut Tab) -> Checked {
         tabs_and_filter(tab, rig)?;
         decision(tab, rig)
     })?;
-    run(tab, |_| {}, "t1-drafts-census", send_drafts)?;
+    run(
+        tab,
+        |rig| aboard(rig, "Go"),
+        "t1-drafts-census",
+        send_drafts,
+    )?;
     run(tab, seed_history, "t1-history-census", older_topic_turns)
 }

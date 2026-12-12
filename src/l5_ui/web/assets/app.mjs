@@ -2475,6 +2475,23 @@ function addressee(route) {
   return route.to === route.seat ? "Message ae" : "Message " + route.seat + " in " + route.to;
 }
 
+// The board row a composer draft selects, or null. A draft is a selection only
+// when a topic tag is in force, it holds no image, its whole text is `D<n>`, one
+// space and the number `<k>` of an option, and the current board has the decision
+// `D<n>` with numbered choices that offer `<k>` and name this topic among its
+// tags. Every other draft, a near miss included, is no selection.
+function selectionRow(sent, held, tag, decide) {
+  const found = /^(D[1-9][0-9]*) ([1-9][0-9]*)$/.exec(sent);
+  if (!tag || held.length > 0 || !found || !Array.isArray(decide)) {
+    return null;
+  }
+  const row = decide.find((one) => one.item === found[1]);
+  if (!row || !row.choices || !Array.isArray(row.tags) || !row.tags.includes(tag)) {
+    return null;
+  }
+  return row.choices.options.some((one) => String(one.n) === found[2]) ? row : null;
+}
+
 // ---------------------------------------------------------------------------
 // The owner's composer. One draft id (nonce) per draft, and one attempt per
 // draft id: the exact body first posted (text, route and id) is posted again
@@ -2484,8 +2501,12 @@ function addressee(route) {
 //
 // With the topic `slug` selected, a draft is sent as `#<slug>: <text>` and the chip
 // shows the tag. Removing it sends this one draft untagged. While an attempt is
-// made or open, the chip shows the tag that attempt carries.
-function Composer({ route, slug, untagged, setUntagged, news }) {
+// made or open, the chip shows the tag that attempt carries. One draft is the
+// exception: an exact selection of an option of a decision of this topic (see
+// `selectionRow`) is sent as the bare line `D<n> <k>` with the decision's bind,
+// the same line the answer controls send, because a tagged line is ordinary
+// conversation and no target can prove it as a board answer.
+function Composer({ route, slug, untagged, setUntagged, news, decide }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [attempt, setAttempt] = useState("");
@@ -2562,7 +2583,10 @@ function Composer({ route, slug, untagged, setUntagged, news }) {
       return "";
     }
     const sent = wired(text, held.current);
-    const made = await draft(route, tag ? "#" + tag + ": " + sent : sent);
+    const pick = selectionRow(sent, held.current, tag, decide);
+    const made = pick
+      ? await draft(route, sent, { item: pick.item, bind: pick.bind })
+      : await draft(route, tag ? "#" + tag + ": " + sent : sent);
     if (!made.body) {
       setNote(made.note);
       return "";
@@ -3788,6 +3812,7 @@ function App() {
           untagged=${untagged}
           setUntagged=${setUntagged}
           news=${news}
+          decide=${desk ? desk.decide : []}
         />
       </section>
       <${Handle} column=${RIGHT} />

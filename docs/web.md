@@ -542,7 +542,10 @@ waits `cap-full` until one is accepted or closed. Its opening also records `orig
 
 With a topic selected, a chip names the tag, and the draft is sent as `#<slug>: <draft>`; the
 chip's **×** sends that one draft without it. While an attempt is open the chip shows the tag that
-attempt carries. The chip, the draft, **Attach image** and **Send** sit in one bar. The bar shows a
+attempt carries. One draft is the exception: an exact selection of an offered option of a
+board decision of this topic, such as `D12 1`, is sent bare with the decision's bind, as the answer
+controls send it, because a tagged line is conversation and no seat can prove it as a board
+answer. Any other draft, a near miss such as `D12 1 please`, keeps its tag. The chip, the draft, **Attach image** and **Send** sit in one bar. The bar shows a
 1 px focus ring while any of them has focus, and a halo only while the draft has it. Under keyboard
 focus, the chip's **×** and **Send** also show their own 2 px ring. Tab from the draft reaches
 **Send**, then **Attach image**. The draft grows with its lines up to 40%
