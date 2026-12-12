@@ -95,9 +95,13 @@ fn row<'a>(meta: &'a [u8], key: &str, slot: &str) -> Option<&'a str> {
 /// step: only one `charter` row bound by one `charter_launch` row to this
 /// launch counts as evidence.
 fn charter_behind(dir: &Path, meta: &[u8], slot: &str, launch: &str, prompt: Option<&str>) -> bool {
-    let Some(current) = super::seat_charter(dir, slot, prompt) else {
-        return false;
-    };
+    super::seat_charter(dir, slot, prompt)
+        .is_some_and(|current| held_charter_below(meta, slot, launch, current))
+}
+
+/// Whether `meta` binds one `charter` row of `slot` by one `charter_launch`
+/// row to the launch `launch`, and that charter is older than `current`.
+fn held_charter_below(meta: &[u8], slot: &str, launch: &str, current: u32) -> bool {
     row(meta, "charter_launch", slot) == Some(launch)
         && row(meta, "charter", slot)
             .and_then(|held| held.parse::<u32>().ok())
@@ -251,5 +255,171 @@ mod tests {
             fresh("worker.0"),
             "start a fresh conversation for peer: reseat it to another profile"
         );
+    }
+
+    /// A scratch root holding one local session `sess` whose project config
+    /// is `config`, removed on drop.
+    struct Local(std::path::PathBuf);
+    impl Local {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the fixture builds a real session directory"
+        )]
+        fn new(tag: &str, config: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("ae-instructions-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("sess")).expect("scratch");
+            std::fs::write(root.join("config"), config).expect("config");
+            let uuid = "11111111-1111-1111-1111-111111111111";
+            let meta = format!(
+                "session_id={uuid}\nmode=local\norigin={root}\nseat.main=lead\nprofile.main=cl\nharness_session.main={uuid}\nseat.worker.0=peer\nconfig={root}/config\n",
+                root = root.display()
+            );
+            std::fs::write(root.join("sess").join("meta"), meta).expect("meta");
+            Self(root)
+        }
+        fn dir(&self) -> std::path::PathBuf {
+            self.0.join("sess")
+        }
+    }
+    impl Drop for Local {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the fixture removes its own scratch root"
+        )]
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_reboot_is_named_only_for_an_ordinary_seat_of_the_default_root_that_it_starts_again() {
+        let plain = Local::new("reboot", "[workspace]\nmain = lead\nworkers = peer\n");
+        let dir = plain.dir();
+        let meta = crate::meta::read_bytes(&dir).expect("meta");
+        let reboot = "ae reboot sess · fresh conversations for every seat of the session";
+        let reseat = "start a fresh conversation for lead: reseat it to another profile";
+        assert_eq!(
+            fresh(&dir, &meta, "main", name("sess"), false, true),
+            reboot
+        );
+        assert_eq!(
+            fresh(&dir, &meta, "worker.0", name("sess"), false, true),
+            reboot,
+            "the roster starts peer as worker 0 again"
+        );
+        assert_eq!(
+            fresh(&dir, &meta, "main", name("sess"), true, true),
+            reseat,
+            "a reboot loses the orchestrator role"
+        );
+        let verb = Name {
+            orchestrator_verb: true,
+            ..name("sess")
+        };
+        assert_eq!(
+            fresh(&dir, &meta, "main", verb, false, true),
+            reseat,
+            "ae reboot cannot name the orchestrator session"
+        );
+        assert_eq!(
+            fresh(&dir, &meta, "main", name("sess"), false, false),
+            reseat,
+            "a named instance's reboot is not the ae on the path"
+        );
+        let purge = Local::new(
+            "purge",
+            "[workspace]\nmain = lead\nworkers = peer\npurge_agent_history = true\n",
+        );
+        let dir = purge.dir();
+        let meta = crate::meta::read_bytes(&dir).expect("meta");
+        assert_eq!(
+            fresh(&dir, &meta, "main", name("sess"), false, true),
+            "ae reboot --keep-history sess · fresh conversations for every seat of the session"
+        );
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the fixture rewrites a real session meta"
+    )]
+    fn a_fact_stands_only_while_the_session_the_agent_and_the_launch_it_read_stay() {
+        let local = Local::new("unchanged", "[workspace]\nmain = lead\n");
+        let dir = local.dir();
+        let read = "session_id=S1\nseat.main=lead\nlaunch_id.main=L1\nother=1\n";
+        std::fs::remove_file(dir.join("meta")).expect("no meta");
+        assert!(!unchanged(&dir, read.as_bytes(), "main"), "no meta to read");
+        for (now, stands, why) in [
+            (read, true, "the same rows"),
+            (
+                "session_id=S1\nseat.main=lead\nlaunch_id.main=L1\nother=2\n",
+                true,
+                "an unrelated row changed",
+            ),
+            (
+                "session_id=S2\nseat.main=lead\nlaunch_id.main=L1\n",
+                false,
+                "another session",
+            ),
+            (
+                "session_id=S1\nseat.main=peer\nlaunch_id.main=L1\n",
+                false,
+                "another agent",
+            ),
+            (
+                "session_id=S1\nseat.main=lead\nlaunch_id.main=L2\n",
+                false,
+                "another launch",
+            ),
+        ] {
+            std::fs::write(dir.join("meta"), now).expect("meta");
+            assert_eq!(unchanged(&dir, read.as_bytes(), "main"), stands, "{why}");
+        }
+    }
+
+    #[test]
+    fn only_a_charter_bound_to_this_launch_and_older_than_the_current_one_is_behind() {
+        for (meta, behind, why) in [
+            (
+                "charter_launch.main=L1\ncharter.main=9\n",
+                true,
+                "one older",
+            ),
+            (
+                "charter_launch.main=L1\ncharter.main=10\n",
+                false,
+                "the current one",
+            ),
+            (
+                "charter_launch.main=L1\ncharter.main=11\n",
+                false,
+                "a newer one",
+            ),
+            (
+                "charter_launch.main=L0\ncharter.main=9\n",
+                false,
+                "another launch",
+            ),
+            ("charter.main=9\n", false, "no launch binding"),
+            ("charter_launch.main=L1\n", false, "no charter row"),
+            (
+                "charter_launch.main=L1\ncharter.main=x\n",
+                false,
+                "not a number",
+            ),
+            (
+                "charter_launch.main=L1\ncharter.main=9\ncharter.main=9\n",
+                false,
+                "a repeated row",
+            ),
+        ] {
+            assert_eq!(
+                held_charter_below(meta.as_bytes(), "main", "L1", 10),
+                behind,
+                "{why}"
+            );
+        }
     }
 }
