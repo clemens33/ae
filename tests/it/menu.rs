@@ -358,7 +358,6 @@ struct Staged {
     home_pane: String,
 }
 
-#[allow(clippy::too_many_lines, reason = "one real two-client fixture")]
 fn stage(socket: &Path, main: &Path) -> Staged {
     // The session the picker jumps INTO, and the one the client starts in, so
     // "it switched" is observable rather than assumed.
@@ -371,7 +370,10 @@ fn stage(socket: &Path, main: &Path) -> Staged {
     }
     // A real CLIENT, whose terminal is another pane on the same server: a menu
     // is drawn on a client, and there is no client without a terminal.
-    let attach = format!("env -u TMUX tmux -u -S {} attach -t home", socket.display());
+    let attach = format!(
+        "exec env -u TMUX tmux -u -S {} attach -t home",
+        socket.display()
+    );
     for viewer in ["viewer", "other-viewer"] {
         assert!(
             tmux(
@@ -393,20 +395,9 @@ fn stage(socket: &Path, main: &Path) -> Staged {
             "the nested client in {viewer}"
         );
     }
-    let client_for = |viewer: &str| {
-        tmux(
-            socket,
-            main,
-            &["display-message", "-p", "-t", viewer, "#{pane_tty}"],
-        )
-        .1
-        .trim()
-        .to_owned()
-    };
-    let client = client_for("viewer");
-    let other_client = client_for("other-viewer");
-    // BY NAME: tmux lists a client as `client-<pid>` until it has named its
-    // terminal, so two `|home|` rows can still be one client short.
+    let client = client_in(socket, main, "viewer");
+    let other_client = client_in(socket, main, "other-viewer");
+    // BY NAME: two `|home|` rows alone do not say whose they are.
     let clients = wait_for(
         "two clients on one pane",
         || {
@@ -5258,7 +5249,7 @@ fn nested_client(socket: &Path, scratch: &Path, session: &str, viewer: &str) -> 
     // client draws, which presupposes a UTF-8 terminal. With `$TMUX` unset,
     // tmux otherwise takes that from the locale, and a POSIX one draws `_`.
     let attach = format!(
-        "env -u TMUX tmux -u -S {} attach -t {session}",
+        "exec env -u TMUX tmux -u -S {} attach -t {session}",
         socket.display()
     );
     assert!(
@@ -5280,20 +5271,42 @@ fn nested_client(socket: &Path, scratch: &Path, session: &str, viewer: &str) -> 
         .0,
         "the nested client in {viewer}"
     );
-    let tty = tmux(
+    client_in(socket, scratch, viewer)
+}
+
+/// The name of the client that `viewer`'s pane runs, once it is attached.
+///
+/// Found by process, never by `#{pane_tty}`: tmux names a client once, after
+/// `ttyname(3)`. On macOS that call can fail just after the terminal is created,
+/// and the client is then `client-<pid>` for its whole life. The pane's shell
+/// must `exec` the client, so that both pids are one.
+fn client_in(socket: &Path, dir: &Path, viewer: &str) -> String {
+    let pid = tmux(
         socket,
-        scratch,
-        &["display-message", "-p", "-t", viewer, "#{pane_tty}"],
+        dir,
+        &["display-message", "-p", "-t", viewer, "#{pane_pid}"],
     )
     .1
     .trim()
     .to_owned();
-    wait_for(
-        &format!("client {tty}"),
-        || tmux(socket, scratch, &["list-clients", "-F", "#{client_name}"]).1,
-        |seen| seen.lines().any(|line| line == tty),
+    let row = format!("{pid}|");
+    let listed = wait_for(
+        &format!("the client in {viewer}, pid {pid}"),
+        || {
+            tmux(
+                socket,
+                dir,
+                &["list-clients", "-F", "#{client_pid}|#{client_name}"],
+            )
+            .1
+        },
+        |seen| seen.lines().any(|line| line.starts_with(&row)),
     );
-    tty
+    listed
+        .lines()
+        .find_map(|line| line.strip_prefix(&row))
+        .unwrap_or_else(|| panic!("the client in {viewer}: {listed}"))
+        .to_owned()
 }
 
 /// Record, from now on, every byte tmux draws on the nested client in

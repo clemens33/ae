@@ -68,9 +68,9 @@ fn owner_gone(rig: &Rig) {
 /// The client `name` and facts of the process `pid`, whatever tmux named it.
 ///
 /// tmux names a client once, after `ttyname(3)`. On macOS that call can fail with
-/// `ENOENT` for about a millisecond after the terminal is created, and the
-/// attached client is then `client-<pid>` for its whole life. The pane's process
-/// is the client, so its pid finds it under either name.
+/// `ENOENT` just after the terminal is created, and the attached client is then
+/// `client-<pid>` for its whole life. The pane's process is the client, so its
+/// pid finds it under either name.
 fn client_of(clients: &str, pid: &str) -> Option<(String, ae::tmux::MenuClient)> {
     clients.lines().find_map(|row| {
         let (name, _) = row.split_once(" | ")?;
