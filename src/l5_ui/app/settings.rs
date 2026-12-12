@@ -109,7 +109,7 @@ pub(crate) struct Protocol {
     pub(crate) files: Vec<String>,
     pub(crate) custom: Option<CustomInstructions>,
     /// The `[prompt] spawn_instructions` in force: whole in the lead pair, a
-    /// pointer in a worker.
+    /// pointer in a worker, none in the orchestrator.
     pub(crate) spawn: Option<CustomInstructions>,
     /// The rule text each audience gets, once, with its seat facts as markers.
     pub(crate) rules: Vec<GenericRule>,
@@ -873,9 +873,11 @@ pub(crate) fn resolve_instructions(meta_dir: Option<&Path>, name: &str) -> Instr
             Err(why) => return gap(why),
         }
     }
-    let mut view = plan.view(name, &bytes, &texts);
+    // ONE meta snapshot decides both what each seat is and which rules the
+    // tab lists, so a ready tab names no audience its rules lack.
+    let mut view = plan.view(name, Some(dir), &bytes, &texts);
     if let InstructionsView::Ready(protocol) = &mut view {
-        protocol.rules = crate::render::generic_rules(dir, plan.files());
+        protocol.rules = crate::render::generic_rules_from(dir, &bytes, plan.files());
     }
     view
 }
@@ -914,10 +916,14 @@ impl InstructionsPlan {
     /// The tab for session `name` from `meta` and `texts`, one per
     /// [`Self::files`] entry as [`prompt_text`] passed it (`None`: no file).
     /// The winners are render's own rule over those texts. The generic rules
-    /// are left empty: the caller reads them for a `Ready` tab alone.
+    /// are left empty: the caller reads them for a `Ready` tab alone. `dir` is
+    /// where the records sit: with it each seat is classified as a launch
+    /// renders it ([`crate::render::seat_role_of`], so the proved orchestrator
+    /// reads as such); without it the delivery classification stands.
     pub(crate) fn view(
         &self,
         name: &str,
+        dir: Option<&Path>,
         meta: &[u8],
         texts: &[Option<String>],
     ) -> InstructionsView {
@@ -958,7 +964,10 @@ impl InstructionsPlan {
             .roster()
             .iter()
             .map(|entry| {
-                let role = crate::render::seat_role(meta, &entry.slot);
+                let role = dir.map_or_else(
+                    || crate::render::seat_role(meta, &entry.slot),
+                    |dir| crate::render::seat_role_of(dir, meta, &entry.slot),
+                );
                 SeatLine {
                     name: entry.name.clone(),
                     slot: entry.slot.clone(),

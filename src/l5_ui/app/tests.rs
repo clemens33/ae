@@ -6727,3 +6727,42 @@ fn bang_app_outside_tmux_runs_in_work_dir_records_nothing_and_unproven_restores_
         "unproven restores raw once without a second put_back"
     );
 }
+
+#[test]
+fn resolve_instructions_shows_the_rules_the_proved_dispatcher_receives() {
+    let root = Root::new("instr-dispatch");
+    let overlay = root.0.join("orchestrator.config");
+    std::fs::write(&overlay, "[workspace]\norchestrator = true\n")
+        .expect("the dedicated seat overlay");
+    let dir = root.0.join("sessions/dispatch");
+    std::fs::create_dir(&dir).expect("record directory");
+    std::fs::write(
+        dir.join("meta"),
+        format!(
+            "schema=2\nsession=dispatch\nsession_id={ID}\nmode=local\nlayout=vertical\n\
+             seat.main=router\nmeta_agent=true\nlocal_config={}\n",
+            overlay.display()
+        ),
+    )
+    .expect("the renamed dedicated seat's record");
+    let protocol = ready(&dir, "dispatch");
+    let [seat] = protocol.seats.as_slice() else {
+        panic!("one seat: {:?}", protocol.seats);
+    };
+    assert_eq!(seat.role, "orchestrator");
+    let audiences: Vec<_> = seat
+        .receives
+        .as_ref()
+        .expect("the dispatcher receives a known role card")
+        .iter()
+        .map(|audience| audience.word())
+        .collect();
+    assert_eq!(audiences, ["every seat", "orchestrator"]);
+    let card = protocol
+        .rules
+        .iter()
+        .find(|rule| rule.audience.word() == "orchestrator")
+        .expect("the view includes the audience's rule text");
+    assert!(card.text.contains("ORCHESTRATOR ROLE:"));
+    assert!(!card.text.contains("(9) Delegation:"));
+}

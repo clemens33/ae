@@ -391,7 +391,7 @@ fn instructions(meta: &str, local: Option<&str>, files: &[(&str, &str)]) -> Inst
         .iter()
         .map(|file| prompt_text(file, Ok(text_of(files, file))).expect("config text"))
         .collect();
-    plan.view("api", meta.as_bytes(), &texts)
+    plan.view("api", None, meta.as_bytes(), &texts)
 }
 
 /// The `instructions` and the `spawn_instructions` in force.

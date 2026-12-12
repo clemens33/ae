@@ -293,3 +293,66 @@ fn assert_refused(rig: &Rig, path: &Path, argv: &[String], said: &str, marker: &
     );
     assert_stamp(rig, LAUNCH, "-");
 }
+
+#[test]
+fn the_orchestrator_launch_keeps_its_context_proof_and_omits_lead_only_instructions() {
+    let rig = orchestrator_rig("orch-role");
+    let rules = seat(&rig, "claude", true, false);
+    fs::write(&rules, RULE).expect("the owner writes the state-root file");
+    let global = fs::read_to_string(&rig.config).expect("the global fixture");
+    let spend = "Fixture policy for selecting spawned profiles.";
+    fs::write(
+        &rig.config,
+        format!("{global}\n[prompt]\nspawn_instructions = {spend}\n"),
+    )
+    .expect("a nonempty global spend policy");
+    let overlay = rules.with_file_name("orchestrator.config");
+    let template = include_str!("../../contrib/aeorchestrator/orchestrator.config");
+    fs::write(&overlay, template).expect("the shipped seat overlay");
+    let charter = template
+        .split_once("\ninstructions = \"\"\"\n")
+        .and_then(|(_, text)| text.split_once("\n\"\"\""))
+        .expect("the fixture supplies a charter")
+        .0;
+
+    let (argv, _) = exec(&rig);
+    let ctx = context("claude", &argv);
+    assert_block(&ctx, &rules, RULE);
+    assert_stamp(&rig, LAUNCH, RULE_HASH);
+    let meta = fs::read_to_string(rig.dir.join("meta")).expect("the actual launch metadata");
+    let stamps: Vec<_> = meta
+        .lines()
+        .filter_map(|line| line.strip_prefix("context.main="))
+        .collect();
+    assert_eq!(
+        stamps,
+        ["1"],
+        "the slim card still earns the current relay context stamp"
+    );
+
+    let (generic, supplied) = ctx
+        .split_once(" --- Workspace instructions: ")
+        .expect("the launch carries the owner's charter");
+    assert!(
+        supplied.starts_with(charter),
+        "the role change must carry the complete charter as supplied"
+    );
+    let lead_only = [
+        "LEAD ROLE:",
+        "LEADERSHIP PEER:",
+        "(9) Delegation:",
+        "Worker briefs:",
+        "Evidence: when a judgment seat",
+        "(11) Cross-provider review:",
+        "A lead must never write product code",
+    ];
+    let leaked: Vec<_> = lead_only
+        .into_iter()
+        .filter(|&text| generic.contains(text))
+        .collect();
+    assert!(
+        leaked.is_empty(),
+        "lead-only instructions reached the orchestrator: {leaked:?}"
+    );
+    assert!(!ctx.contains(spend) && !ctx.contains(" --- Spawn instructions:"));
+}

@@ -571,7 +571,7 @@ pub(super) fn instructions_body(
             dim,
         ));
         out.extend(rows(
-            "The lead pair and a seat ae cannot classify get this text whole; every other seat gets one line pointing at the same section of workspace.md.",
+            "The lead pair and a seat ae cannot classify get this text whole; the orchestrator gets none; every other seat gets one line pointing at the same section of workspace.md.",
             dim,
         ));
         out.extend(rows(&spawn.text, text));
