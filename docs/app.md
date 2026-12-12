@@ -905,7 +905,7 @@ while the heading row `Topics N · All` is selected, which it is at first.
 All is headed `Decisions N` and lists every DECIDE item of the board once, in
 board order, also those that tag no topic: its id (`D4`), its question, its
 numbered options with `recommended` beside the recommended one, the topics it
-tags and `reserved` for a reserved item; with none it says `No decisions`. A
+tags (a legacy `#reserved` that is the last word is not shown); with none it says `No decisions`. A
 topic shows its title, `#slug · group` and `reviewed <age>`, then its
 Decisions and its open Asks with their request ids, an unreadable
 checkpoint's raw text, its fields (State, What, Last, Next, Sources, Closed

@@ -100,7 +100,7 @@ fn all_and_topic_detail_render_the_shared_board_and_checkpoint_fields() {
     );
     board(
         &rig,
-        b"DECIDE\nD82 | Confirm again #release\nD4 | Ship canary? 1) Yes 2) Wait (recommend 2) #release\nD10 | Untagged question\nD11 | Review only #review\nD19 | Hold choice #reserved\n",
+        b"DECIDE\nD82 | Confirm again #release\nD4 | Ship canary? 1) Yes 2) Wait (recommend 2) #release\nD10 | Untagged question #reserved\nD11 | Review only #review\nD19 | Hold choice? 1) Go 2) Hold #reserved\n",
     );
     let shared = topics::collect(&rig.root.0, &mut topics::Sticky::default());
     let collector_ids: Vec<_> = shared
@@ -123,10 +123,15 @@ fn all_and_topic_detail_render_the_shared_board_and_checkpoint_fields() {
     assert_eq!(decision_ids(&all), ["D4", "D10", "D11", "D19", "D82"]);
     assert_eq!(decision_ids(&all), collector_ids);
     assert_eq!(decision_ids(&all), wire_ids);
-    assert!(
-        all.split_whitespace().any(|word| word == "reserved"),
-        "{all}"
-    );
+    for token in [
+        "D10 Untagged question",
+        "D19 Hold choice?",
+        "1) Go",
+        "2) Hold",
+    ] {
+        assert!(all.contains(token), "missing {token:?}:\n{all}");
+    }
+    assert!(!all.contains("reserved"), "{all}");
     assert!(!all.contains("DECIDE"), "{all}");
 
     rig.click(cell(&frame, "Release controls"));

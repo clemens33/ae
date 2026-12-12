@@ -32,7 +32,7 @@ fn snapshot_carries_only_distinct_known_tags_in_text_order() {
     let cases = [
         (
             "#calm #smoke. #smoke #unknown #done #broken #reserved".to_owned(),
-            &["calm", "smoke", "done", "broken"][..],
+            &["calm", "smoke", "done", "broken", "reserved"][..],
         ),
         (
             "a#smoke (#calm) #done_more #smoke-test #unknown".to_owned(),

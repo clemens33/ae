@@ -23,7 +23,7 @@ use crate::console::lane::{Item, Lane};
 use crate::time::Timestamp;
 use crate::topic::{Card, Entry, Group};
 use crate::web::chat::row_tags;
-use crate::web::topics::{Column, RESERVED, Sticky, Wait, WaitKind};
+use crate::web::topics::{Column, Sticky, Wait, WaitKind, decide_tags, without_legacy_marker};
 
 use super::REFRESH;
 use super::model::Side;
@@ -270,13 +270,10 @@ impl Shelf {
         {
             return kept.clone();
         }
-        // The web page's rule over the same bytes, [`row_tags`], with the
-        // reserved word no topic there either.
-        let known = (slug != RESERVED).then(|| BTreeSet::from([slug]));
+        // The web page's rule over the same bytes, [`row_tags`].
+        let known = BTreeSet::from([slug]);
         let tags: Vec<bool> = (base.items.iter())
-            .map(|item| {
-                (known.as_ref()).is_some_and(|known| !row_tags(&item.body, known).is_empty())
-            })
+            .map(|item| !row_tags(&item.body, &known).is_empty())
             .collect();
         let shown: Rc<[bool]> = (base.items.iter().zip(&tags))
             .map(|(item, tag)| {
@@ -657,8 +654,10 @@ fn all(rows: &mut Rows, column: &Column) {
 }
 
 /// One DECIDE item: its id and question, its numbered options with the
-/// recommended one marked, then the topics it tags and its reserved mark.
-fn decision(rows: &mut Rows, id: Option<&str>, whole: &str) {
+/// recommended one marked, then the topics it tags. A legacy terminal
+/// `#reserved` marker is inert and not shown.
+fn decision(rows: &mut Rows, id: Option<&str>, board: &str) {
+    let whole = without_legacy_marker(board);
     let text = head(whole, BODY_BYTES);
     let choices = crate::web::choice::parse(text);
     let question = choices
@@ -681,15 +680,9 @@ fn decision(rows: &mut Rows, id: Option<&str>, whole: &str) {
             }
             rows.wrap((indent, indent), &parts);
         }
-        // The parse cut the trailing tags off the last option.
-        let tags = crate::topic::tags(text).into_iter();
-        marks.extend(
-            tags.filter(|tag| *tag != RESERVED)
-                .map(|tag| format!("#{tag}")),
-        );
-    }
-    if crate::web::topics::is_reserved(text) {
-        marks.push(RESERVED.to_owned());
+        // The parse cut the trailing tags off the last option. The board's own
+        // text names them, so the stripped marker is never stripped twice.
+        marks.extend(decide_tags(board).into_iter().map(|tag| format!("#{tag}")));
     }
     if !marks.is_empty() {
         let parts: Vec<(Ink, &str)> = (marks.iter())
@@ -1246,6 +1239,46 @@ mod tests {
         let checkpoint = (text.iter().position(|row| row == "Unreadable checkpoint"))
             .expect("the checkpoint heading");
         assert_eq!(text.get(checkpoint + 2).map(String::as_str), Some(MORE));
+    }
+
+    /// The retired `#reserved` marker is hidden in the app when it is the last
+    /// word of a DECIDE text, and an earlier `#reserved` stays an ordinary tag
+    /// the same way the board routes it: the tags come from the board's own
+    /// text, so a stripped marker is never stripped twice.
+    #[test]
+    fn a_terminal_legacy_marker_is_hidden_and_an_earlier_reserved_tag_stays() {
+        let rendered = |board: &str| {
+            let mut rows = Rows {
+                room: 60,
+                out: Vec::new(),
+            };
+            decision(&mut rows, Some("D7"), board);
+            text(&rows.out)
+        };
+        let walls = rendered("Deploy canary? 1) Go 2) Hold (recommend 2) #smoke #reserved");
+        assert_eq!(walls.first().map(String::as_str), Some("D7 Deploy canary?"));
+        assert!(walls.iter().any(|row| row.trim() == "#smoke"), "{walls:?}");
+        assert!(
+            !walls.iter().any(|row| row.contains("reserved")),
+            "{walls:?}"
+        );
+        let twice = rendered("Ship? 1) Go 2) Wait #reserved #reserved");
+        assert_eq!(
+            twice
+                .iter()
+                .filter(|row| row.contains("#reserved"))
+                .map(|row| row.trim())
+                .collect::<Vec<_>>(),
+            ["#reserved"],
+            "{twice:?}"
+        );
+        assert_eq!(rendered("Confirm it #reserved"), ["D7 Confirm it"]);
+        assert_eq!(rendered("#reserved"), ["D7"]);
+        assert_eq!(
+            rendered("#reserved first"),
+            ["D7 #reserved first"],
+            "only the last word is the marker"
+        );
     }
 
     #[test]

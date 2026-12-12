@@ -430,7 +430,7 @@ fn aes_own_lines_stay_and_the_outcome_of_the_panels_ask_is_said() {
 }
 
 #[test]
-fn a_cut_is_built_once_for_a_lane_and_a_topic_and_reserved_is_no_topic() {
+fn a_cut_is_built_once_for_a_lane_and_a_topic_and_reserved_is_an_ordinary_topic() {
     let lane = |bodies: &[&str]| {
         Rc::new(Lane {
             items: turns(bodies),
@@ -455,7 +455,8 @@ fn a_cut_is_built_once_for_a_lane_and_a_topic_and_reserved_is_no_topic() {
     let grown = shelf.sift(&longer, "review", &[]);
     assert_eq!(bodies(&grown.lane), ["#review two", "#review four"]);
     let reserved = shelf.sift(&base, "reserved", &[]);
-    assert!(reserved.lane.items.is_empty() && reserved.empty);
+    assert_eq!(bodies(&reserved.lane), ["#reserved three"]);
+    assert!(!reserved.empty);
 }
 
 /// The owner's 2026-12-06 screen: a topic picked, then his asks and their

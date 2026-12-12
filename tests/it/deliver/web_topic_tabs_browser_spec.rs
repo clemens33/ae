@@ -76,8 +76,8 @@ fn aboard(rig: &Rig, first: &str) {
         "DECIDE\n\
          D61 | {QUESTION} 1) {first} 2) {OPTION} (recommend 2) #smoke\n\
          D62 | Wohin? 1) Hier 2) Dort (Empfehlung 1) #calm\n\
-         D63 | Reserved? #reserved 1) Go 2) Hold (recommend 2) #smoke\n\
-         D64 | Reserved without topic? 1) Go 2) Hold (recommend 2) #reserved\n\
+         D63 | Deploy canary? 1) Go 2) Hold (recommend 2) #smoke #reserved\n\
+         D64 | Confirm the rollout target #reserved\n\
          D65 | Decide while quiet? 1) Go 2) Hold (recommend 2) #s2-m\n\
          D66 | Legacy prose #smoke\n\
          D67 | No topic legacy prose\n\
@@ -168,16 +168,24 @@ fn state_check(tab: &mut Tab) -> Checked {
     )?;
     wait(
         tab,
-        "t1-reserved-routing",
+        "t1-legacy-marker-routing",
         "const desk = __t1.state?.desk; const a = desk?.decide.find(d => d.item === 'D63'); \
          const b = desk?.decide.find(d => d.item === 'D64'); \
          const memo = desk?.groups.flatMap(g => g.rows).find(r => r.slug === 'reserved'); \
-         const saw = {a, b, memo}; return {ok: a?.reserved === true && a.tags.join(',') === 'smoke' && \
-         b?.reserved === true && b.tags.length === 0 && a.text.includes('#reserved') && \
+         const saw = {a, b, memo}; return {ok: a?.tags.join(',') === 'smoke' && b?.tags.length === 0 && \
+         !Object.hasOwn(a, 'reserved') && !Object.hasOwn(b, 'reserved') && \
          memo?.state === 'quiet' && !memo.waits.some(w => w.kind === 'decide'), saw};",
         "",
     )?;
-    reserved(tab, "D64")?;
+    wait(
+        tab,
+        "t1-legacy-marker-prose",
+        "const form = document.querySelector('form[data-item=D64]'); const saw = form?.textContent; \
+         const answer = form?.querySelector('input[data-field=answer]'); \
+         return {ok: saw?.includes('Confirm the rollout target') && !/reserved/i.test(saw) && \
+         !form.hasAttribute('data-reserved') && !!answer?.matches(':enabled'), saw};",
+        "",
+    )?;
     ok(CHECK, CELL);
     Ok(())
 }
@@ -297,18 +305,6 @@ fn tabs_and_filter(tab: &mut Tab, rig: &Rig) -> Checked {
     )?;
     ok(CHECK, CELL);
     Ok(())
-}
-
-fn reserved(tab: &mut Tab, item: &str) -> Checked {
-    wait(
-        tab,
-        "t1-reserved-display",
-        "const row = document.querySelector('form[data-item=' + want + '][data-reserved]'); \
-         const note = row?.querySelector('[data-role=reserved]')?.textContent; \
-         const controls = row?.querySelector('input,button,select,textarea'); \
-         return {ok: !!row && /pane/i.test(note) && /telegram/i.test(note) && !controls, saw: row?.textContent};",
-        item,
-    )
 }
 
 fn picked(tab: &mut Tab, check: &'static str, expected: &str) -> Checked {
@@ -449,8 +445,8 @@ fn changed_choice(tab: &mut Tab, rig: &Rig) -> Checked {
 
 fn decision(tab: &mut Tab, rig: &Rig) -> Checked {
     const CHECK: &str = "t1-choice-send";
+    const LEGACY: &str = "t1-legacy-marker-answer";
     choose(tab, CHECK, "smoke")?;
-    reserved(tab, "D63")?;
     wait(
         tab,
         "t1-legacy-answer",
@@ -508,6 +504,28 @@ fn decision(tab: &mut Tab, rig: &Rig) -> Checked {
          return {ok: __t1.nonces === 1 && notes.length === 1 && /sent|answered/i.test(saw[0]), saw};",
         "",
     )?;
+    wait(
+        tab,
+        LEGACY,
+        "const form = document.querySelector('form[data-item=D63]'); const saw = form?.textContent; \
+         const choices = [...(form?.querySelectorAll('button[data-choice]:enabled') || [])]; \
+         return {ok: saw?.includes('Deploy canary?') && !/reserved/i.test(saw) && \
+         !form.hasAttribute('data-reserved') && choices.map(b => b.dataset.choice).join(',') === '1,2', saw};",
+        "",
+    )?;
+    tab.click_selector(LEGACY, r#"form[data-item=D63] button[data-choice="1"]"#)?;
+    sent(tab, LEGACY, "D63 1")?;
+    assert_eq!(
+        rig.enter_count(),
+        4,
+        "the legacy decision added one owner turn"
+    );
+    assert_eq!(
+        rig.submitted().matches(" from human:chat: D63 1\n").count(),
+        1,
+        "the selected option reaches the seat as owner words"
+    );
+    ok(LEGACY, CELL);
     ok(CHECK, CELL);
     Ok(())
 }

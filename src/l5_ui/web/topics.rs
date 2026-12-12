@@ -18,9 +18,9 @@ use crate::topic::{self, Card, Group};
 /// source contributes nothing.
 pub const MEMO_MAX: u64 = 8 * 1024 * 1024;
 
-/// The tag that marks a DECIDE item the page may only show. It names no
-/// topic: no wait joins it and no chat row carries it.
-pub const RESERVED: &str = "reserved";
+/// The marker the retired reserved category wrote after a DECIDE item. It is
+/// inert text now: a terminal one names no topic and is not shown.
+const LEGACY_MARKER: &str = "#reserved";
 
 /// What kind of owner action a wait is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -433,16 +433,37 @@ fn memo(
     }
 }
 
-/// Whether `text` marks its item [`RESERVED`].
-#[must_use]
-pub fn is_reserved(text: &str) -> bool {
-    topic::tags(text).contains(&RESERVED)
+/// The text before `text`'s last word when that word is exactly the legacy
+/// marker, trailing white space dropped. `None` for any other last word,
+/// including a longer one such as `#reserved-too` and a marker followed by
+/// another tag.
+fn before_legacy_marker(text: &str) -> Option<&str> {
+    let trimmed = text.trim_end();
+    let (head, last) = trimmed
+        .rsplit_once(char::is_whitespace)
+        .unwrap_or(("", trimmed));
+    (last == LEGACY_MARKER).then(|| head.trim_end())
 }
 
-/// The topics `text` tags: its `#slug` tags without [`RESERVED`].
-fn topic_tags(text: &str) -> Vec<&str> {
+/// `text` without a legacy `#reserved` that is its last word, which is how the
+/// page and the app show a DECIDE row. Only that terminal marker is inert:
+/// `#reserved` anywhere else is an ordinary tag. A text that is only the
+/// marker shows as empty.
+#[must_use]
+pub fn without_legacy_marker(text: &str) -> &str {
+    before_legacy_marker(text).unwrap_or(text)
+}
+
+/// The topics a DECIDE `text` tags: its `#slug` tags, a legacy terminal
+/// `#reserved` marker aside.
+#[must_use]
+pub fn decide_tags(text: &str) -> Vec<&str> {
     let mut tags = topic::tags(text);
-    tags.retain(|tag| *tag != RESERVED);
+    if let Some(head) = before_legacy_marker(text)
+        && !topic::tags(head).contains(&"reserved")
+    {
+        tags.retain(|tag| *tag != "reserved");
+    }
     tags
 }
 
@@ -477,7 +498,7 @@ fn decide_waits(seat: &Seat, column: &mut Column) {
         if item.id.section != crate::desk::Section::Decide {
             continue;
         }
-        let tags = topic_tags(&item.text);
+        let tags = decide_tags(&item.text);
         let wait = Wait {
             kind: WaitKind::Decide,
             text: item.text.clone(),
@@ -533,7 +554,7 @@ fn ask_waits(seat: &Seat, column: &mut Column) {
             crate::console::lane::Body::Whole(text) => text,
             _ => opening.summary.clone().unwrap_or_default(),
         };
-        let tags = topic_tags(&text);
+        let tags = topic::tags(&text);
         let wait = Wait {
             kind: WaitKind::Ask,
             text: text.lines().next().unwrap_or_default().to_owned(),
@@ -554,7 +575,9 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{Column, Sticky, Wait, WaitKind, arrange, collect, is_reserved, topic_tags};
+    use super::{
+        Column, Sticky, Wait, WaitKind, arrange, collect, decide_tags, without_legacy_marker,
+    };
     use crate::json::Value;
     use crate::topic::{self, Group};
 
@@ -702,14 +725,65 @@ mod tests {
         assert_eq!(seated_over(&scratch.0, [None, Some(("A", &dir))]).1, None);
     }
 
-    /// `#reserved` marks an item and names no topic; only the whole tag does.
+    /// Only a `#reserved` that is the LAST word of a DECIDE text is the retired
+    /// marker: it names no topic and is not shown. Anywhere else it is an
+    /// ordinary tag, and a longer word is its own tag.
     #[test]
-    fn the_reserved_tag_marks_and_names_no_topic() {
-        let text = "Go? #reserved #ship #reserved_extra";
-        assert!(is_reserved(text));
-        assert_eq!(topic_tags(text), ["ship"]);
-        assert!(!is_reserved("Go? #reserved_extra #reserved-too #ship"));
-        assert_eq!(topic_tags("#reserved-too"), ["reserved-too"]);
+    fn only_a_terminal_reserved_word_is_the_inert_legacy_marker() {
+        assert_eq!(decide_tags("Go? #ship #reserved"), ["ship"]);
+        assert_eq!(decide_tags("Confirm it #reserved"), Vec::<&str>::new());
+        assert_eq!(decide_tags("Go? #reserved #ship"), ["reserved", "ship"]);
+        assert_eq!(
+            decide_tags("#reserved talk. Later #ship #reserved"),
+            ["reserved", "ship"]
+        );
+        assert_eq!(decide_tags("#reserved first, then prose"), ["reserved"]);
+        assert_eq!(
+            decide_tags("Go? #reserved-too #ship"),
+            ["reserved-too", "ship"]
+        );
+        assert_eq!(decide_tags("Go? #reserved-too"), ["reserved-too"]);
+        assert_eq!(decide_tags("Go? #reserved_extra #ship"), ["ship"]);
+        assert_eq!(decide_tags("Go? #a- #a--b #reserved"), ["a-", "a--b"]);
+        assert_eq!(without_legacy_marker("Go? #ship #reserved"), "Go? #ship");
+        assert_eq!(without_legacy_marker("Confirm it #reserved"), "Confirm it");
+        assert_eq!(
+            without_legacy_marker("Spaced   question   #reserved  "),
+            "Spaced   question"
+        );
+        assert_eq!(
+            without_legacy_marker("Go? #reserved #ship"),
+            "Go? #reserved #ship"
+        );
+        assert_eq!(without_legacy_marker("#reserved first"), "#reserved first");
+        assert_eq!(
+            without_legacy_marker("Go? #reserved-too"),
+            "Go? #reserved-too"
+        );
+        assert_eq!(without_legacy_marker("Go?#reserved"), "Go?#reserved");
+        // White space is Rust's: U+FEFF is none, U+0085 is one.
+        assert_eq!(
+            without_legacy_marker("Go?\u{feff}#reserved"),
+            "Go?\u{feff}#reserved"
+        );
+        assert_eq!(
+            without_legacy_marker("Go? #reserved\u{feff}"),
+            "Go? #reserved\u{feff}"
+        );
+        assert_eq!(without_legacy_marker("Go?\u{85}#reserved"), "Go?");
+        assert_eq!(without_legacy_marker("#reserved"), "");
+        assert_eq!(without_legacy_marker("  #reserved  "), "");
+        assert_eq!(decide_tags("#reserved"), Vec::<&str>::new());
+        assert_eq!(
+            without_legacy_marker("Wait #reserved #reserved"),
+            "Wait #reserved"
+        );
+        assert_eq!(
+            decide_tags("Wait #reserved #reserved"),
+            ["reserved"],
+            "the first one is an ordinary tag"
+        );
+        assert_eq!(without_legacy_marker("Plain question"), "Plain question");
     }
 
     #[test]

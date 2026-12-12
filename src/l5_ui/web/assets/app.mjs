@@ -944,20 +944,46 @@ function SidePanel({ lists, unread, active, select }) {
   </nav>`;
 }
 
+// A decision text as the page shows it: without a `#reserved` that is its last
+// word. That marker of the retired reserved category is inert text now, so
+// nothing shows or acts on it; `#reserved` anywhere else is an ordinary tag. A
+// text that is only the marker shows as empty. White space is Rust's, as the
+// board and the app split words: U+FEFF is none, U+0085 is one.
+function withoutLegacyMarker(text) {
+  const chars = Array.from(text);
+  const space = (at) => isRustSpace(chars[at].codePointAt(0));
+  let end = chars.length;
+  while (end > 0 && space(end - 1)) {
+    end -= 1;
+  }
+  let start = end;
+  while (start > 0 && !space(start - 1)) {
+    start -= 1;
+  }
+  if (chars.slice(start, end).join("") !== "#reserved") {
+    return text;
+  }
+  let head = start;
+  while (head > 0 && space(head - 1)) {
+    head -= 1;
+  }
+  return chars.slice(0, head).join("");
+}
+
 // A tagged decision's text as All shows it: without its trailing words that are
-// one of its tags, or `#reserved` on a reserved one, because its links and its
-// "reserved" mark say them. A text that is only such words stays whole.
+// one of its tags, because its links say them. A text that is only such words
+// stays whole.
 function decisionLine(row) {
+  const shown = withoutLegacyMarker(row.text);
   // Words at even places, the white space between them at odd ones.
-  const words = row.text.trimEnd().split(/(\s+)/);
-  const said = (word) =>
-    word.startsWith("#") && (row.tags.includes(word.slice(1)) || (row.reserved && word === "#reserved"));
+  const words = shown.trimEnd().split(/(\s+)/);
+  const said = (word) => word.startsWith("#") && row.tags.includes(word.slice(1));
   let end = words.length;
   while (end > 0 && said(words[end - 1])) {
     end -= 2;
   }
   const kept = end > 0 ? words.slice(0, end).join("") : "";
-  return kept.trim() ? kept : row.text;
+  return kept.trim() ? kept : shown;
 }
 
 // The All row's panel. The new-topic line comes first, so it never moves. Then
@@ -1009,7 +1035,6 @@ function AllPanel({ desk, lists, open, revisit, lines, route }) {
             (row) => html`<div class="dline" key=${row.item} data-item=${row.item}>
               <p class="dq-text"><span class="mute sm">${row.item}</span> ${row.choices ? row.choices.question : decisionLine(row)}</p>
               <p class="dlinks">
-                ${row.reserved ? html`<span class="mute sm">reserved</span>` : null}
                 ${row.tags.map(
                   (tag) => html`<button
                     type="button"
@@ -1776,8 +1801,8 @@ function makeLines(live, redraw) {
       redraw();
     },
     // One press sends the line. A decision is sent only while the board's own
-    // row still holds its bind, is not reserved and offers `choice`, "" for a
-    // typed answer; a new topic only while its slug has no row. The record
+    // row still holds its bind and offers `choice`, "" for a typed answer; a
+    // new topic only while its slug has no row. The record
     // leaves idle before the first await, so a second press finds it busy.
     async press(key, text, decide, slug, choice) {
       const r = rec(key, decide ? decide.item : "", decide ? decide.bind : "");
@@ -1789,7 +1814,6 @@ function makeLines(live, redraw) {
         !decide ||
         (Boolean(row) &&
           row.bind === decide.bind &&
-          !row.reserved &&
           (choice ? Boolean(row.choices) && row.choices.options.some((one) => String(one.n) === choice) : !row.choices));
       if (!offered) {
         r.note = line("error", "Not sent: the decision changed, reload.");
@@ -2072,15 +2096,13 @@ function LineActions({ lines, id, r, pasted, said }) {
 
 // One decision of the board with its answer. `decision` is the board's own row
 // for it, and the controls are live only when its text is the text shown here: a
-// card that is behind the board shows its text with every control off. A
-// reserved decision is shown and never answered here. A text that reads as
-// numbered options is answered by one of them, as `D67 2`: one click on an
+// card that is behind the board shows its text with every control off. A text
+// that reads as numbered options is answered by one of them, as `D67 2`: one click on an
 // option sends it, and the recommended one is filled. Any other text takes one
 // typed line, sent by Enter or Answer. `tag` is the topic whose card shows it, for
 // talk about it.
 function DecisionAnswer({ lines, route, item, text, decision, compose, mark, tag }) {
   const aligned = Boolean(decision) && decision.text === text;
-  const reserved = aligned && decision.reserved;
   const choices = aligned ? decision.choices : null;
   const key = aligned ? lines.key(item, decision.bind) : "";
   const r = aligned ? lines.get(key) : BLANK;
@@ -2089,7 +2111,7 @@ function DecisionAnswer({ lines, route, item, text, decision, compose, mark, tag
   const checked = lineText(raw, compose.answer_max);
   const typed = checked.problem ? "" : checked.text;
   const idle = r.phase === "idle";
-  const live = aligned && idle && Boolean(route) && !reserved;
+  const live = aligned && idle && Boolean(route);
   // The one press that sends `<item> <reply>`; `choice` is the option's number, "" for a typed line.
   const answer = (choice) => {
     const reply = choice ? String(choice) : typed;
@@ -2105,15 +2127,8 @@ function DecisionAnswer({ lines, route, item, text, decision, compose, mark, tag
   };
   const heading = (words) =>
     html`<p class="dq-text"><span class="mute sm">${item}</span> ${words}${mark ? html` <span class="mute sm">${mark}</span>` : null}</p>`;
-  if (reserved) {
-    return html`<form class="decision-answer dq" data-item=${item} data-reserved="" onSubmit=${submit}>
-      ${heading(text)}
-      <p class="dq-reserved" data-role="reserved">Reserved: confirm in the orchestrator pane or on Telegram.</p>
-      <${Note} note=${lines.said(item)} />
-    </form>`;
-  }
   return html`<form class="decision-answer dq" data-item=${item} tabIndex="-1" onSubmit=${submit}>
-    ${heading(choices ? choices.question : text)}
+    ${heading(choices ? choices.question : withoutLegacyMarker(text))}
     ${choices
       ? html`<fieldset class="dq-choices" data-role="choices" disabled=${!live} aria-label=${"Options for " + item}>
             ${choices.options.map(

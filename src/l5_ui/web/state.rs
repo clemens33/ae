@@ -403,7 +403,6 @@ fn known(desk: &topics::Column) -> BTreeSet<&str> {
         .iter()
         .flat_map(|(_, cards)| cards)
         .map(|card| card.slug.as_str())
-        .filter(|slug| *slug != topics::RESERVED)
         .collect()
 }
 
@@ -788,11 +787,9 @@ fn decide_message(item: &str, text: &str) -> Vec<u8> {
 }
 
 /// The DECIDE items as a JSON array in board order: the id, the text, the
-/// topics it tags, whether it is reserved, the choices its text offers and the
-/// bind the page sends back with its answer.
+/// topics it tags, the choices its text offers and the bind the page sends back
+/// with its answer.
 fn decisions(out: &mut String, items: &[topics::DecideItem], key: &[u8; 32]) {
-    use std::fmt::Write as _;
-
     out.push('[');
     for (at, each) in items.iter().enumerate() {
         if at > 0 {
@@ -805,11 +802,7 @@ fn decisions(out: &mut String, items: &[topics::DecideItem], key: &[u8; 32]) {
         body(out, &each.text);
         out.push_str(",\"tags\":");
         slugs(out, each.tags.iter().map(String::as_str));
-        let _ = write!(
-            out,
-            ",\"reserved\":{},\"choices\":",
-            topics::is_reserved(&each.text)
-        );
+        out.push_str(",\"choices\":");
         choices(out, choice::parse(&each.text).as_ref());
         out.push_str(",\"bind\":");
         string(out, &decide_bind(key, &id, &each.text));
@@ -1856,10 +1849,11 @@ mod tests {
         assert_eq!(files, ["/a/b.md", "/w/src/x.rs"]);
     }
 
-    /// T1 wire: a DECIDE item says whether it is reserved and offers the
-    /// choices its text reads as, `null` when it reads as none.
+    /// T1 wire: a DECIDE item offers the choices its text reads as, `null`
+    /// when it reads as none, and carries no `reserved` field: the retired
+    /// marker is inert text and the row keeps the board's own bytes.
     #[test]
-    fn a_decision_carries_its_reserved_mark_and_choices() {
+    fn a_decision_carries_its_choices_and_no_reserved_field() {
         let item = |number, text: &str| topics::DecideItem {
             item: crate::desk::Id {
                 section: crate::desk::Section::Decide,
@@ -1874,30 +1868,40 @@ mod tests {
             &[
                 item(1, "Ship? 1) Yes 2) No (recommend 2) #reserved"),
                 item(2, "Wait? 1) Now 2) Later #reserved_x"),
-                item(3, "Prose only"),
+                item(3, "Prose only #reserved"),
             ],
             &[7; 32],
         );
         let parsed = json::parse(&out).unwrap_or_else(|error| panic!("{error}: {out}"));
-        let seen: Vec<(String, String)> = array(Some(&parsed))
+        let seen: Vec<(bool, String, String)> = array(Some(&parsed))
             .iter()
             .map(|each| {
                 let field = |key| each.get(key).map(Value::render).unwrap_or_default();
-                (field("reserved"), field("choices"))
+                (
+                    each.get("reserved").is_some(),
+                    field("text"),
+                    field("choices"),
+                )
             })
             .collect();
         assert_eq!(
             seen,
             [
                 (
-                    "true".to_owned(),
+                    false,
+                    r#""Ship? 1) Yes 2) No (recommend 2) #reserved""#.to_owned(),
                     r#"{"question":"Ship?","options":[{"n":1,"label":"Yes"},{"n":2,"label":"No"}],"recommend":2}"#.to_owned(),
                 ),
                 (
-                    "false".to_owned(),
+                    false,
+                    r#""Wait? 1) Now 2) Later #reserved_x""#.to_owned(),
                     r#"{"question":"Wait?","options":[{"n":1,"label":"Now"},{"n":2,"label":"Later #reserved_x"}],"recommend":null}"#.to_owned(),
                 ),
-                ("false".to_owned(), "null".to_owned()),
+                (
+                    false,
+                    r#""Prose only #reserved""#.to_owned(),
+                    "null".to_owned(),
+                ),
             ],
             "{out}"
         );

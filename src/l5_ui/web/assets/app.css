@@ -514,7 +514,6 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .dq-rec { flex: none; font-size: var(--small); color: var(--mute); }
 .dq-choice[data-recommended] .dq-rec { color: inherit; }
 .dq-row .dq-btn, .cact .cl-line { margin-top: 0; }
-.dq-reserved { margin: 0; font-size: var(--small); color: var(--need); }
 /* Talk it over is a plain link under the options; Close with one line is a button of its own size. */
 .dq-talk { margin-top: 2px; }
 .dq-talk > .dq-btn { margin-top: 0; min-width: 0; padding: 0; border: 0; background: none; color: var(--link); font-weight: 400; }

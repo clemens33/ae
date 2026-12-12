@@ -409,7 +409,7 @@ shows **ae**
   dim on an agent's turn. A turn's label leaves out the words its kind already says ("answers",
   "said", "to orchestrator") and keeps what follows them, and its time is on a 24-hour clock. While
   the card loads, the panel shows the topic's title and `#<slug> · <group>`.
-- `#reserved` marks a DECIDE item and names no topic.
+- A legacy `#reserved` word at the end of a DECIDE item's text is inert: it names no topic and the page does not show it. `#reserved` anywhere else is an ordinary tag, and `reserved` is an ordinary topic slug.
 - A tag of digits only, such as `#1` or `#42`, names a topic only when a memo record files that
   slug.
 
@@ -686,12 +686,10 @@ it waits `cap-full`.
     character, line break or paragraph break, and no space at either end (the page trims it as
     Rust's `str::trim` does). Enter or **Answer** sends it; **Answer** stays off while nothing
     valid is typed.
-  - `GET /api/state` names each item's `choices` (`null` for a typed answer) and `reserved`.
+  - `GET /api/state` names each item's `choices` (`null` for a typed answer); it carries no reserved field.
   - **Talk it over** sends a question or objection instead, as the ordinary chat line
     `#<slug> D<n>: <text>` (without `#<slug> ` there), with no decision proof.
     It does not answer the item.
-- **Reserved items.** An item tagged `#reserved` is shown and cannot be answered here: confirm it
-  in the orchestrator pane or on Telegram. This is the page's rule, not a server one.
 - **No orchestrator to send to.** Without a route to a proven orchestrator, the options, **Talk it
   over**, the talk line's **Send** and a card's **Close with one line** are off, and they say the
   composer's words, `No orchestrator to send to`. An open attempt keeps **Check again**.
@@ -870,8 +868,8 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   new topic waits, the rows its open ask adds appear without moving its form or **Check again**.
 - After the compose cell, the topic selection cases run on listeners of their own in 1440x900
   dark (`t1-*` and `tab-focus-kept`): which topics have a row, the chat each one shows, a row
-  press that keeps the draft and its focus, choices with and without a recommendation, reserved
-  items, an answer by one click on the recommended option beside a discussion, a
+  press that keeps the draft and its focus, choices with and without a recommendation, a legacy `#reserved`
+  marker hidden from the text with live controls, an answer by one click on the recommended option beside a discussion, a
   board that changes under a choice,
   and tagged, untagged and verdict-like drafts as the fake TUI receives them.
 - After the selection cases, the lifecycle cases run on a listener of their own, in 1440x900 dark
