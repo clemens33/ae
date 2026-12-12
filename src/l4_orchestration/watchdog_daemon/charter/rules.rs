@@ -5,7 +5,7 @@
 //! (`rules.<slot>`, `rules_launch.<slot>` and `rules_pending.<slot>`).
 
 use super::{
-    Cycle, Journal, Receipt, SLOT, Seat, Sight, Write, admits, behind, late_compose, tmux,
+    Cycle, Journal, Receipt, SLOT, Seat, Sight, Turn, Write, admits, behind, late_compose, tmux,
 };
 use crate::owner_rules::{self, Rules};
 use std::path::Path;
@@ -137,7 +137,7 @@ fn attempt<W: Write>(
     let Some(text) = owner_rules::update_turn(crate::shape::VERSION, path, &rules) else {
         return Ok(false);
     };
-    if !admits(sight) {
+    if !admits(sight, Turn::Rules) {
         return Ok(false);
     }
     let wanted = rules.fingerprint();
@@ -160,7 +160,7 @@ fn attempt<W: Write>(
     );
     let compose = || {
         if read() == rules {
-            late_compose(sight, &text)
+            late_compose(sight, Turn::Rules, &text)
         } else {
             None
         }

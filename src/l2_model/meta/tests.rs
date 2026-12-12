@@ -4112,3 +4112,131 @@ fn a_reseat_writes_its_tier_row_and_keeps_the_row_otherwise() {
     assert_eq!(moved.matches("tier.main=").count(), 1, "{moved}");
     assert!(moved.contains("tier.main=standard\n"), "{moved}");
 }
+
+#[test]
+fn set_instructions_writes_and_drops_the_row_only_for_the_current_launch() {
+    use super::set_instructions;
+    let scratch = Scratch::new("instructions-row");
+    let path = scratch.0.join("meta");
+    let read = || std::fs::read_to_string(&path).expect("meta");
+    let held = "a".repeat(64);
+    std::fs::write(
+        &path,
+        "seat.main=lead\nlaunch_id.main=tok\ninstructions.main=old:x\n",
+    )
+    .expect("fixture meta");
+    assert!(set_instructions(&scratch.0, "main", "tok", Some(&held)).expect("written"));
+    assert_eq!(
+        read(),
+        format!("seat.main=lead\nlaunch_id.main=tok\ninstructions.main=tok:{held}\n")
+    );
+    assert!(
+        !set_instructions(&scratch.0, "main", "older", None).expect("refused"),
+        "a start the seat no longer runs writes nothing"
+    );
+    assert!(read().contains(&format!("instructions.main=tok:{held}\n")));
+    assert!(set_instructions(&scratch.0, "main", "tok", None).expect("dropped"));
+    assert_eq!(read(), "seat.main=lead\nlaunch_id.main=tok\n");
+    // A damaged row: a repeat, a bare and a CR-ended bare claim. One start
+    // leaves exactly its own row, which the reader then holds.
+    std::fs::write(
+        &path,
+        format!(
+            "seat.main=lead\ninstructions.main=tok:{held}\nlaunch_id.main=tok\ninstructions.main=tok:{held}\ninstructions.main\ninstructions.main\r\n"
+        ),
+    )
+    .expect("damaged meta");
+    assert_eq!(
+        super::instructions_held(read().as_bytes(), "main", "tok"),
+        None
+    );
+    assert!(set_instructions(&scratch.0, "main", "tok", Some(&held)).expect("repaired"));
+    assert_eq!(
+        read(),
+        format!("seat.main=lead\nlaunch_id.main=tok\ninstructions.main=tok:{held}\n")
+    );
+    assert_eq!(
+        super::instructions_held(read().as_bytes(), "main", "tok"),
+        Some(held.as_str())
+    );
+}
+
+#[test]
+fn only_one_launch_bound_sha256_row_holds_instructions() {
+    use super::instructions_held;
+    let sum = "0123456789abcdef".repeat(4);
+    let held =
+        |meta: &str| instructions_held(meta.as_bytes(), "worker.1", "tok").map(str::to_owned);
+    let launch = "launch_id.worker.1=tok\n";
+    assert_eq!(
+        held(&format!("{launch}instructions.worker.1=tok:{sum}\n")),
+        Some(sum.clone())
+    );
+    for (meta, why) in [
+        (String::new(), "no rows"),
+        (launch.to_owned(), "no fingerprint row"),
+        (
+            format!("{launch}instructions.worker.1=old:{sum}\n"),
+            "another launch",
+        ),
+        (
+            format!("instructions.worker.1=tok:{sum}\n"),
+            "no launch row",
+        ),
+        (
+            format!("{launch}launch_id.worker.1=tok\ninstructions.worker.1=tok:{sum}\n"),
+            "a repeated launch row",
+        ),
+        (
+            format!("{launch}instructions.worker.1=tok:{sum}\ninstructions.worker.1=tok:{sum}\n"),
+            "a repeated fingerprint row",
+        ),
+        (
+            format!("{launch}instructions.worker.1=tok:{}\n", sum.to_uppercase()),
+            "uppercase hex",
+        ),
+        (
+            format!("{launch}instructions.worker.1=tok:{}\n", &sum[1..]),
+            "63 digits",
+        ),
+        (
+            format!("{launch}instructions.worker.1=tok:{sum}0\n"),
+            "65 digits",
+        ),
+        (
+            format!("{launch}instructions.worker.1=tok:{}g\n", &sum[1..]),
+            "a non-hex digit",
+        ),
+        (
+            format!("{launch}instructions.worker.1=tok\n"),
+            "no separator",
+        ),
+        (
+            format!("{launch}instructions.worker.1=tok:{sum}\ninstructions.worker.1\n"),
+            "a valid row beside a bare claim",
+        ),
+        (
+            format!("{launch}instructions.worker.1\r\ninstructions.worker.1=tok:{sum}\n"),
+            "a CR-ended bare claim beside a valid row",
+        ),
+        (
+            format!("{launch}launch_id.worker.1\ninstructions.worker.1=tok:{sum}\n"),
+            "a bare launch claim beside the launch row",
+        ),
+        (
+            format!("{launch}instructions.worker.1=tok:{sum}\r\n"),
+            "a CR-ended fingerprint",
+        ),
+    ] {
+        assert_eq!(held(&meta), None, "{why}");
+    }
+    assert_eq!(
+        instructions_held(
+            format!("launch_id.worker.1=\ninstructions.worker.1=:{sum}\n").as_bytes(),
+            "worker.1",
+            ""
+        ),
+        None,
+        "an empty launch id holds nothing"
+    );
+}

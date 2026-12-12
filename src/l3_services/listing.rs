@@ -459,6 +459,15 @@ fn push_agent_line(out: &mut String, session: &SessionEntry, agent: &AgentEntry,
         out.push_str(" · resumes on ");
         out.push_str(target);
     }
+    // A running seat whose instructions are not shown current, with the
+    // command that hands it the current ones.
+    if let Some((_, fact)) = session
+        .instructions
+        .iter()
+        .find(|(name, _)| *name == agent.name)
+    {
+        out.push_str(&fact.atom());
+    }
     out.push('\n');
 }
 

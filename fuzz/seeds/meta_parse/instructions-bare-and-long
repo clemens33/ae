@@ -1,0 +1,9 @@
+seat.main=lead
+launch_id.main=
+instructions.main=:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+instructions.main
+launch_id.worker.0=w
+instructions.worker.0=w:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0
+launch_id.spawned.1=sp
+instructions.spawned.1=sp:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+instructions.spawned.1

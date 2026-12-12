@@ -214,7 +214,9 @@ A RUNNING orchestrator picks the new charter up without a restart. When its
 launch recorded an older charter and the seat file's prompt carries the
 current one, the watchdog sends the seat one `CHARTER UPDATE (ae <version>)`
 turn once the seat declares `done` or `waiting-user` at an idle input box: a
-pointer to the saved body, which holds the seat file's prompt. A landed turn
+pointer to the saved body, which holds the seat file's prompt. A seat whose input box ae
+cannot read or classify as idle gets no such turn: `ae list` and `ae brief`
+show its instructions as stale with the recovery command. A landed turn
 stamps the launch, so the turn is sent once per launch. A turn refused before
 any paste is tried again on a later cycle. A turn whose submit ae cannot
 confirm is never sent again; the overview

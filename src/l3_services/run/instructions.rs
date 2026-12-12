@@ -1,0 +1,255 @@
+//! Whether a running seat holds the instructions this core renders for it now:
+//! the read side of the `instructions.<slot>` row a start records
+//! ([`super::stamp_context`]). `ae list` and `ae brief` show every seat that
+//! fails the check with the exact command that hands it the current ones.
+//!
+//! The row is the fingerprint of the context the start rendered and handed the
+//! seat, before the owner rules and conversation notices. A fingerprint other
+//! than the current render's proves the seat stale, and so does, for the
+//! orchestrator seat, a launch-bound charter older than the one its current
+//! prompt teaches. No fingerprint for the running launch proves nothing either
+//! way: the seat's instructions are unverified.
+
+use super::ContextRoute;
+use crate::digest::StaleInstructions;
+use crate::tool::ToolKind;
+use std::path::Path;
+
+/// The session as the shell layer can address it: the caller owns the verb
+/// list, which this layer may not read.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Name<'a> {
+    /// The session's proved inventory name, never a meta row.
+    pub(crate) word: &'a str,
+    /// Whether `ae <word>` reaches a command instead of the session.
+    pub(crate) routed: bool,
+    /// Whether `ae <word>` is the orchestrator verb, which reaches the role
+    /// and not an ordinary session of that name.
+    pub(crate) orchestrator_verb: bool,
+    /// Whether a start takes `word` as a session name: the session grammar,
+    /// which no quoting gets around.
+    pub(crate) grammar: bool,
+}
+
+/// The fact to show for `slot` of the session `name` at `dir`, whose meta
+/// reads `meta`, or `None` when there is nothing to show: the seat holds the
+/// current render, records no single launch, or runs a tool without a context
+/// channel. The caller asks only of a running seat. Reads, never writes.
+#[must_use]
+pub(crate) fn judge(
+    dir: &Path,
+    meta: &[u8],
+    slot: &str,
+    name: Name<'_>,
+) -> Option<StaleInstructions> {
+    let launch = row(meta, "launch_id", slot).filter(|launch| !launch.is_empty())?;
+    let tool = row(meta, "agent_bin", slot).unwrap_or_default();
+    let route = super::context_route(ToolKind::from_binary_name(tool));
+    if route == ContextRoute::NoChannel {
+        return None;
+    }
+    let recover = recovery(dir, meta, slot, route, name);
+    let fact = match super::current_context(dir, slot) {
+        Err(why) => {
+            let why = crate::evidence::inert(why.lines().next().unwrap_or_default());
+            StaleInstructions::Unavailable { why, recover }
+        }
+        Ok((context, prompt)) => {
+            let wanted = super::instructions_fingerprint(&context);
+            match crate::meta::instructions_held(meta, slot, launch) {
+                Some(held) if held == wanted => return None,
+                Some(_) => StaleInstructions::Stale { recover },
+                None if charter_behind(dir, meta, slot, launch, prompt.as_deref()) => {
+                    StaleInstructions::Stale { recover }
+                }
+                None => StaleInstructions::Unrecorded { recover },
+            }
+        }
+    };
+    // The seat read, the render and the charter proof read the meta again: a
+    // launch that replaced this one in between, a reseat included, would pair
+    // this launch's fact and recovery with another seat. No fact is shown then.
+    unchanged(dir, meta, slot).then_some(fact)
+}
+
+/// Whether the meta at `dir` still records the session, the agent and the
+/// launch of `slot` that `meta` recorded: a launch id names one start.
+fn unchanged(dir: &Path, meta: &[u8], slot: &str) -> bool {
+    let Ok(now) = crate::meta::read_bytes(dir) else {
+        return false;
+    };
+    let same = |key: &str| crate::meta::sole_value(&now, key) == crate::meta::sole_value(meta, key);
+    same("session_id") && same(&format!("seat.{slot}")) && same(&format!("launch_id.{slot}"))
+}
+
+/// The one `<key>.<slot>` row of `meta` as text: `None` for no row, a repeated
+/// row or one that is not UTF-8.
+fn row<'a>(meta: &'a [u8], key: &str, slot: &str) -> Option<&'a str> {
+    crate::meta::sole_value(meta, &format!("{key}.{slot}"))
+        .and_then(|value| std::str::from_utf8(value).ok())
+}
+
+/// Whether `slot` is the orchestrator seat's main slot and its launch
+/// `launch` recorded a charter older than the one `prompt`, its current
+/// `[prompt] instructions`, teaches. The row rule of the watchdog's charter
+/// step: only one `charter` row bound by one `charter_launch` row to this
+/// launch counts as evidence.
+fn charter_behind(dir: &Path, meta: &[u8], slot: &str, launch: &str, prompt: Option<&str>) -> bool {
+    let Some(current) = super::seat_charter(dir, slot, prompt) else {
+        return false;
+    };
+    row(meta, "charter_launch", slot) == Some(launch)
+        && row(meta, "charter", slot)
+            .and_then(|held| held.parse::<u32>().ok())
+            .is_some_and(|held| held < current)
+}
+
+/// The exact command that hands `slot` its current instructions, when one
+/// exists, else the honest way there. The tool's context route decides first:
+/// a tool whose exact resume hands no context (`FreshOnly`) needs a fresh
+/// conversation in every role. A resuming tool gets a stop and a resume of the
+/// session, which adopts a renamed orchestrator's saved seat overlay, and the
+/// proved orchestrator under its canonical name gets a stop and `ae
+/// orchestrator`. A named instance's sessions name that instance, because the
+/// `ae` on the path starts the default root.
+fn recovery(dir: &Path, meta: &[u8], slot: &str, route: ContextRoute, name: Name<'_>) -> String {
+    let root = crate::doors::state_root(crate::shape::current());
+    let orchestrator = root
+        .as_deref()
+        .is_some_and(|root| crate::meta::is_seat(meta, root));
+    let instance = root
+        .as_deref()
+        .and_then(crate::instance::instance_of)
+        .map(str::to_owned);
+    if route == ContextRoute::FreshOnly {
+        return fresh(dir, meta, slot, name, orchestrator, instance.is_none());
+    }
+    if let Some(instance) = instance {
+        return format!("stop and resume the session with instance {instance}'s own ae command");
+    }
+    let Some(word) = command_word(name) else {
+        return RENAME.to_owned();
+    };
+    match (name.orchestrator_verb, orchestrator) {
+        (true, true) => format!("ae stop {word}; ae orchestrator"),
+        (true, false) => RENAME.to_owned(),
+        (false, _) => format!("ae stop {word}; ae {word} --resume"),
+    }
+}
+
+/// What a session gets that no ae command can name.
+const RENAME: &str = "rename the session first (no ae command can name it)";
+
+/// The way to a fresh conversation for `slot`, whose tool's exact resume hands
+/// no context. Only a spawned seat can be retired. A reboot starts fresh
+/// conversations for the whole session from its `[workspace]` roster and the
+/// plain project config, so it is offered only in the default root, outside
+/// the orchestrator session, when the reboot's own gates pass and its roster
+/// puts this agent in this slot again ([`crate::compact::reboot_keeps`]).
+fn fresh(
+    dir: &Path,
+    meta: &[u8],
+    slot: &str,
+    name: Name<'_>,
+    orchestrator: bool,
+    default_root: bool,
+) -> String {
+    let seated = row(meta, "seat", slot).unwrap_or_default();
+    let agent = crate::evidence::inert(seated);
+    if slot.starts_with("spawned.") {
+        return format!(
+            "start a fresh conversation for {agent}: reseat it to another profile, or retire and respawn it (that loses its conversation)"
+        );
+    }
+    if default_root
+        && !orchestrator
+        && !name.orchestrator_verb
+        && let Some(word) = command_word(name)
+        && let Some(keep) = crate::compact::reboot_keeps(dir, meta, slot, seated)
+    {
+        let flag = if keep { " --keep-history" } else { "" };
+        return format!(
+            "ae reboot{flag} {word} · fresh conversations for every seat of the session"
+        );
+    }
+    format!("start a fresh conversation for {agent}: reseat it to another profile")
+}
+
+/// The session name as one shell word for an ae command, or `None` when no
+/// command can name it: a routed verb reaches its command, `all` makes `ae
+/// stop` stop the whole fleet, and a start refuses any name outside the
+/// session grammar, even quoted.
+fn command_word(name: Name<'_>) -> Option<String> {
+    let word = name.word;
+    (name.grammar && !name.routed && word != "all").then(|| word.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn name(word: &str) -> Name<'_> {
+        Name {
+            word,
+            routed: false,
+            orchestrator_verb: false,
+            grammar: true,
+        }
+    }
+
+    #[test]
+    fn a_command_names_a_session_only_when_every_ae_word_reaches_it() {
+        assert_eq!(command_word(name("my-app")).as_deref(), Some("my-app"));
+        assert_eq!(command_word(name("all")), None, "all stops the whole fleet");
+        let outside = Name {
+            grammar: false,
+            ..name("my app")
+        };
+        assert_eq!(command_word(outside), None, "a name a start refuses");
+        let routed = Name {
+            routed: true,
+            ..name("list")
+        };
+        assert_eq!(command_word(routed), None, "a routed verb");
+    }
+
+    #[test]
+    fn the_route_decides_the_recovery_before_the_role() {
+        let dir = Path::new("/nonexistent/ae-instructions/sess");
+        let meta = b"mode=git\nseat.main=lead\nseat.worker.0=peer\nseat.spawned.0=scout\n";
+        let resume =
+            |slot: &str, word: &str| recovery(dir, meta, slot, ContextRoute::Resume, name(word));
+        assert_eq!(
+            resume("main", "my-app"),
+            "ae stop my-app; ae my-app --resume"
+        );
+        assert_eq!(
+            resume("spawned.0", "my-app"),
+            "ae stop my-app; ae my-app --resume"
+        );
+        assert_eq!(resume("main", "all"), RENAME);
+        let unproved = Name {
+            orchestrator_verb: true,
+            ..name("orchestrator")
+        };
+        assert_eq!(
+            recovery(dir, meta, "main", ContextRoute::Resume, unproved),
+            RENAME,
+            "ae orchestrator reaches the role, not an ordinary session of that name"
+        );
+        let fresh = |slot: &str| recovery(dir, meta, slot, ContextRoute::FreshOnly, name("my-app"));
+        assert_eq!(
+            fresh("spawned.0"),
+            "start a fresh conversation for scout: reseat it to another profile, or retire and respawn it (that loses its conversation)"
+        );
+        assert_eq!(
+            fresh("main"),
+            "start a fresh conversation for lead: reseat it to another profile",
+            "a git-mode session has no reboot"
+        );
+        assert_eq!(
+            fresh("worker.0"),
+            "start a fresh conversation for peer: reseat it to another profile"
+        );
+    }
+}

@@ -1,0 +1,8 @@
+seat.main=lead
+launch_id.main=tok
+launch_id.main=tok
+instructions.main=tok:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+launch_id.worker.0=w
+instructions.worker.0=w:ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef012345678
+launch_id.spawned.1=sp
+instructions.spawned.1=sp

@@ -626,6 +626,72 @@ pub struct SessionEntry {
     /// TABLE only, like [`AgentEntry::own_work`]: the JSON key set is a
     /// published contract.
     pub(crate) wait_end: Option<crate::wait_on::End>,
+    /// Each running seat whose instructions are not shown to be the render
+    /// this core would hand it now, by agent name, in roster order. TABLE and
+    /// brief only, like [`Self::wait_end`]: `ae list` and `ae brief` fill it,
+    /// and the JSON key set is a published contract.
+    pub(crate) instructions: Vec<(String, StaleInstructions)>,
+}
+
+/// A running seat whose instructions ae cannot show to be the ones this core
+/// renders for it now, with the exact command that hands it the current ones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StaleInstructions {
+    /// The launch fingerprint, or a launch-bound charter older than the one
+    /// the seat's current prompt teaches, proves other instructions.
+    Stale {
+        /// What the owner types.
+        recover: String,
+    },
+    /// No launch fingerprint for the running launch: what the seat holds is
+    /// unknown.
+    Unrecorded {
+        /// What the owner types.
+        recover: String,
+    },
+    /// The render a start would hand the seat cannot be produced.
+    Unavailable {
+        /// The seat read's refusal, which the recovery start meets too.
+        why: String,
+        /// What the owner types once that is fixed.
+        recover: String,
+    },
+}
+
+impl StaleInstructions {
+    /// The `ae list` atom for an agent line, with its leading separator.
+    #[must_use]
+    pub(crate) fn atom(&self) -> String {
+        let version = crate::shape::VERSION;
+        match self {
+            Self::Stale { recover } => {
+                format!(" · instructions stale since ae {version} · recover: {recover}")
+            }
+            Self::Unrecorded { recover } => format!(
+                " · instructions unverified (no launch fingerprint for ae {version}) · recover: {recover}"
+            ),
+            Self::Unavailable { why, recover } => {
+                format!(" · instructions unverified: {why} · fix that first, then: {recover}")
+            }
+        }
+    }
+
+    /// The `ae brief` line for the seat `agent`, indented, without a newline.
+    #[must_use]
+    pub(crate) fn brief_line(&self, agent: &str) -> String {
+        let version = crate::shape::VERSION;
+        match self {
+            Self::Stale { recover } => {
+                format!("  instructions stale since ae {version}: {agent} · recover: {recover}")
+            }
+            Self::Unrecorded { recover } => format!(
+                "  instructions unverified (no launch fingerprint for ae {version}): {agent} · recover: {recover}"
+            ),
+            Self::Unavailable { why, recover } => format!(
+                "  instructions unverified: {agent}: {why} · fix that first, then: {recover}"
+            ),
+        }
+    }
 }
 
 impl SessionEntry {
@@ -657,6 +723,7 @@ impl SessionEntry {
             knowledge: RenderKnowledge::complete(),
             established_runtime_dead_agents: Vec::new(),
             wait_end: None,
+            instructions: Vec::new(),
         }
     }
 
@@ -990,7 +1057,10 @@ fn push_num_or_null(fields: &mut Vec<(String, Value)>, key: &str, value: Option<
 
 #[cfg(test)]
 mod tests {
-    use super::{ABSENT_SESSION_ID, AgentEntry, Digest, SCHEMA_VERSION, SessionEntry, Status};
+    use super::{
+        ABSENT_SESSION_ID, AgentEntry, Digest, SCHEMA_VERSION, SessionEntry, StaleInstructions,
+        Status,
+    };
 
     /// A tier row is active on a client with a switch, inactive (naming the
     /// tool) on one without, damaged when unreadable, and absent without a row.
@@ -1597,5 +1667,45 @@ mod tests {
         for key in ["alive", "state", "reason"] {
             assert_eq!(value.get(key), Some(&json::Value::Null), "{key} is null");
         }
+    }
+
+    #[test]
+    fn each_instructions_fact_names_the_running_version_and_its_recovery() {
+        let v = crate::shape::VERSION;
+        let recover = || "ae stop s; ae s --resume".to_owned();
+        let stale = StaleInstructions::Stale { recover: recover() };
+        assert_eq!(
+            stale.atom(),
+            format!(" · instructions stale since ae {v} · recover: ae stop s; ae s --resume")
+        );
+        assert_eq!(
+            stale.brief_line("lead"),
+            format!("  instructions stale since ae {v}: lead · recover: ae stop s; ae s --resume")
+        );
+        let unrecorded = StaleInstructions::Unrecorded { recover: recover() };
+        assert_eq!(
+            unrecorded.atom(),
+            format!(
+                " · instructions unverified (no launch fingerprint for ae {v}) · recover: ae stop s; ae s --resume"
+            )
+        );
+        assert_eq!(
+            unrecorded.brief_line("lead"),
+            format!(
+                "  instructions unverified (no launch fingerprint for ae {v}): lead · recover: ae stop s; ae s --resume"
+            )
+        );
+        let unavailable = StaleInstructions::Unavailable {
+            why: "no seat".to_owned(),
+            recover: recover(),
+        };
+        assert_eq!(
+            unavailable.atom(),
+            " · instructions unverified: no seat · fix that first, then: ae stop s; ae s --resume"
+        );
+        assert_eq!(
+            unavailable.brief_line("lead"),
+            "  instructions unverified: lead: no seat · fix that first, then: ae stop s; ae s --resume"
+        );
     }
 }

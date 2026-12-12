@@ -746,6 +746,77 @@ pub(crate) fn release_rules(
     })
 }
 
+/// The per-slot row that records what a launch handed its seat at start.
+const INSTRUCTIONS_PREFIX: &str = "instructions.";
+
+/// Record what launch `launch_id` of `slot` handed its seat at start:
+/// `instructions.<slot>` holds `<launch id>:<fingerprint>` of the rendered
+/// context, and goes when `held` is `None`, a start that handed the seat none.
+/// Every earlier claim on the key, a repeat or a bare or CR-ended one
+/// included, is removed first, so one start repairs a damaged row. Guarded
+/// like [`set_charter`]: nothing is written unless `launch_id.<slot>` is still
+/// `launch_id`, which the return says.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename
+/// failed.
+pub(crate) fn set_instructions(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    held: Option<&str>,
+) -> Result<bool, RewriteError> {
+    let key = format!("{INSTRUCTIONS_PREFIX}{slot}");
+    let value = held.map(|held| format!("{launch_id}:{held}"));
+    charter_rewrite(dir, slot, launch_id, |current| {
+        let cleared: String = current
+            .split_inclusive('\n')
+            .filter(|line| raw_key(line.trim_end_matches('\n').as_bytes()) != key.as_bytes())
+            .collect();
+        match &value {
+            Some(value) => rewritten(&cleared, &key, Some(value)),
+            None => cleared,
+        }
+    })
+}
+
+/// The fingerprint `meta` records as handed to launch `launch_id` of `slot`:
+/// the one `instructions.<slot>` claim, when the one `launch_id.<slot>` claim
+/// is `launch_id` and the row names that launch and a SHA-256 in lowercase
+/// hex. Claims are counted by key, bare and CR-ended ones included. Another
+/// launch's row, a repeated, bare, damaged or malformed claim and no claim all
+/// hold nothing.
+#[must_use]
+pub fn instructions_held<'a>(meta: &'a [u8], slot: &str, launch_id: &str) -> Option<&'a str> {
+    if launch_id.is_empty()
+        || sole_claim(meta, &format!("{LAUNCH_ID_PREFIX}{slot}")) != Some(launch_id.as_bytes())
+    {
+        return None;
+    }
+    let held = sole_claim(meta, &format!("{INSTRUCTIONS_PREFIX}{slot}"))?
+        .strip_prefix(format!("{launch_id}:").as_bytes())?;
+    let fingerprint = held.len() == 64
+        && held
+            .iter()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte));
+    if !fingerprint {
+        return None;
+    }
+    std::str::from_utf8(held).ok()
+}
+
+/// The value of the one raw line that claims `key`, bare and CR-ended claims
+/// counted: `None` for no claim, more than one, or a bare one.
+fn sole_claim<'a>(meta: &'a [u8], key: &str) -> Option<&'a [u8]> {
+    let mut claims = raw_lines(meta).filter(|line| raw_key(line) == key.as_bytes());
+    let line = claims.next()?;
+    if claims.next().is_some() {
+        return None;
+    }
+    line.strip_prefix(key.as_bytes())?.strip_prefix(b"=")
+}
+
 /// Record (`proved`) or drop the voice proof of launch `launch_id` in `slot`.
 /// Guarded like [`set_charter`]: nothing is written unless `launch_id.<slot>`
 /// is still `launch_id`, which the return says; an unchanged row writes

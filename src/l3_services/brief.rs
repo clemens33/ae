@@ -384,6 +384,10 @@ pub struct Card {
     /// `degraded`: the memo is not part of the record the world reads, and a
     /// session can lose it while everything else is intact.
     pub memo_unreadable: bool,
+    /// One line per running seat whose instructions are not shown current
+    /// ([`crate::digest::StaleInstructions::brief_line`]), printed after the
+    /// agents.
+    pub instructions: Vec<String>,
 }
 
 impl Card {
@@ -491,6 +495,7 @@ fn push_card(out: &mut String, card: &Card) {
         out.push('\n');
     }
 
+    push_instructions(out, &card.instructions, str::to_owned);
     out.push_str("  needs you:");
     if card.human_needs().next().is_none() {
         out.push_str(card.empty_section());
@@ -498,6 +503,15 @@ fn push_card(out: &mut String, card: &Card) {
     out.push('\n');
     for need in card.human_needs() {
         push_need(out, need);
+        out.push('\n');
+    }
+}
+
+/// One line per running seat whose instructions are not shown current, right
+/// after the agents, each with the command that hands it the current ones.
+fn push_instructions(out: &mut String, lines: &[String], tidy: fn(&str) -> String) {
+    for line in lines {
+        out.push_str(&tidy(line));
         out.push('\n');
     }
 }
@@ -794,6 +808,11 @@ fn build_card(
         needs: sources.needs,
         agents: sources.agents,
         degraded: entry.degraded,
+        instructions: entry
+            .instructions
+            .iter()
+            .map(|(agent, fact)| fact.brief_line(agent))
+            .collect(),
     }
 }
 
@@ -1470,6 +1489,7 @@ fn push_full_card(out: &mut String, full: &FullCard) {
         out.push('\n');
     }
 
+    push_instructions(out, &card.instructions, clean_text);
     out.push_str("  needs you:");
     if card.human_needs().next().is_none() {
         out.push_str(card.empty_section());
@@ -1543,6 +1563,7 @@ mod tests {
             needs: Vec::new(),
             degraded: false,
             memo_unreadable: false,
+            instructions: Vec::new(),
         }
     }
 

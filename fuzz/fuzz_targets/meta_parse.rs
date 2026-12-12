@@ -50,6 +50,15 @@ fuzz_target!(|data: &[u8]| {
         // The relay's compatibility gate reads this one row per roster slot:
         // repeated, empty, zero, signed, overflowing and unknown-slot rows.
         let _ = std::hint::black_box(parsed.context_stamp(slot));
+        // The launch fingerprint row `ae list` judges a seat's instructions by:
+        // another launch, repeated, bare and malformed rows, against a fixed
+        // launch and the one the document itself records.
+        let _ = std::hint::black_box(ae::meta::instructions_held(data, slot, "tok"));
+        if let Some(launch) = ae::meta::sole_value(data, &format!("launch_id.{slot}"))
+            .and_then(|launch| std::str::from_utf8(launch).ok())
+        {
+            let _ = std::hint::black_box(ae::meta::instructions_held(data, slot, launch));
+        }
         let _ = std::hint::black_box(parsed.effort(slot));
         let _ = std::hint::black_box(parsed.done_confirmations_pin());
         let raw = parsed.harness_session_prior(slot);

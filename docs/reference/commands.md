@@ -492,6 +492,43 @@ A seat on its usage limit whose auto reseat episode has an attempt open reads
 `limit · auto-reseat in flight` on its agent line; a terminal outcome — or none —
 reads plain `limit`. A headroom move is no limit and adds nothing to the line.
 
+Each start records `instructions.<slot>`: the SHA-256 of the context it rendered and handed
+the seat, before the owner rules and conversation notices, bound to that launch. The hashed
+render holds no core version, no version directory and no clock. The human table compares the
+fingerprint of each running seat with the render the running core would hand it now, and adds one
+atom to the agent line when they differ. `<V>` is the running core's version:
+
+- ` · instructions stale since ae <V> · recover: <command>`: the fingerprint differs. The
+  orchestrator seat also reads stale without a fingerprint when its launch-bound charter is
+  older than the one its current prompt teaches.
+- ` · instructions unverified (no launch fingerprint for ae <V>) · recover: <command>`: the
+  running launch recorded no fingerprint, for example a seat started by an older core.
+- ` · instructions unverified: <reason> · fix that first, then: <command>`: the current
+  render cannot be produced, for the same reason a start of the seat refuses.
+
+`<command>` depends on how the seat's tool takes its context and on the session's name:
+
+- A tool that takes the context again on a resume gets `ae stop <session>; ae <session> --resume`.
+  The proved orchestrator session under its canonical name `orchestrator` gets
+  `ae stop orchestrator; ae orchestrator` instead. A renamed orchestrator session keeps the
+  ordinary form, because its resume adopts the saved seat overlay.
+- A tool whose exact resume hands no context needs a fresh conversation. A spawned seat gets a
+  line that names a reseat to another profile, or a retire and respawn, which loses its
+  conversation. Another seat in the default root gets
+  `ae reboot <session> · fresh conversations for every seat of the session` only when the
+  session is not the orchestrator session, the reboot's own checks pass, and its `[workspace]`
+  roster starts the same agent in the same slot again. A session whose config sets
+  `purge_agent_history` gets `ae reboot --keep-history <session>` in that line. Every other seat
+  gets the reseat line.
+- A session in a named instance with a resuming tool gets a line that names that instance's own
+  `ae` command, because the `ae` on the path starts the default root.
+- A session whose name no command can take gets `rename the session first (no ae command can name
+  it)`: a name that is an ae command, `all`, a name outside the session-name grammar (a start
+  refuses it even quoted), and `orchestrator` for a session that is not the proved orchestrator.
+
+The check only reads: it never restarts a pane and never types into one. `ae list --json`
+carries no such atom.
+
 By default it shows **running sessions only** — stopped sessions are usually the
 bulk of the list and just noise for monitoring. Flags:
 
@@ -657,7 +694,7 @@ my-app · running · attn:waiting-user · ae 2026.9.5 · created 2d ago · start
 | header | name, liveness, the `attn:` rollup [`ae list`](#ae-list) shows, the session's ae version, its created/started/active ages, its branch (`*` when the work tree has tracked changes) and its work dir |
 | `goal:` | the session's [`goal`](helpers.md), in full, or `none` |
 | `topics:` | the **latest** record per `memo` topic, newest topic first — see the topic convention below |
-| `agents:` | one line per roster agent: its declared state, how long ago it declared, and the reason it gave |
+| `agents:` | one line per roster agent: its declared state, how long ago it declared, and the reason it gave. After them, one `  instructions stale since ae <V>: <agent> · recover: <command>` (or `instructions unverified …`) line per running seat whose instructions [`ae list`](#ae-list) marks |
 | `needs you:` | one row per roster agent — main, colead, workers and spawned seats alike — whose attention reason needs you (`waiting-user`, `blocked` with an escalated `waiting-agent`, `limit`, `throttled`, `dead`): the agent, the reason, its age and the declared reason (or `no reason given`), each full reason wrapped across as many bounded lines as needed. `stale` and unanswered asks/reviews stay out; the header carries the `unanswered:<n>` count. An empty section reads `none recorded` |
 
 ### `--full` — nothing clipped, and the declaration view tokens
@@ -2814,7 +2851,8 @@ to run `ae stop <name> -y`; if a bound end refuses and the human still wants the
 owner to run `ae end <name> -f --keep-history`, and `ae end <name> -f --purge-history` only when
 the human explicitly says purge or delete history. A running seat whose launch recorded an older charter gets one
 `CHARTER UPDATE (ae <version>)` turn from its watchdog once it declares `done` or `waiting-user`
-at an idle input box. See
+at an idle input box. A seat whose frame ae cannot read or classify as idle gets no turn. `ae list` and
+`ae brief` show its instructions as stale with the recovery command. See
 [`contrib/aeorchestrator`](../../contrib/aeorchestrator/).
 
 **Owner standing rules.** `<state root>/orchestrator-rules.md` (UTF-8, at most 16 KiB, read as

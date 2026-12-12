@@ -12,6 +12,7 @@ use crate::conversation::{Probe, Start};
 use crate::launch;
 use crate::tool::{ContextChannel, ResumeForm, StoreProbe, ToolKind};
 
+pub(crate) mod instructions;
 pub(crate) mod pair_judge;
 
 /// Which form of the tool command a run builds.
@@ -667,6 +668,7 @@ fn exec_between_facts(
     let why = if let Some(refusal) = stamp_context(dir, slot, &plan.context_stamp, err)? {
         std::io::Error::other(refusal)
     } else {
+        stamp_instructions(dir, slot, &plan.context_stamp, err)?;
         stamp_voice(dir, slot, plan, err)?;
         exec(plan)
     };
@@ -675,6 +677,7 @@ fn exec_between_facts(
     }
     // The exec returned: this launch handed no context to anyone.
     let _ = crate::meta::set_context(dir, slot, &plan.context_stamp.launch_id, None);
+    let _ = crate::meta::set_instructions(dir, slot, &plan.context_stamp.launch_id, None);
     if plan.context_stamp.voice {
         let _ = crate::meta::set_voice(dir, slot, &plan.context_stamp.launch_id, false);
     }
@@ -918,6 +921,7 @@ fn build_with_snapshot(
         seat.dir_source,
     );
     let charter = seat_charter(dir, slot, instructions.as_deref());
+    let rendered = instructions_fingerprint(&ctx);
     let reference = spawn_reference(dir, slot, &seat);
     let current = crate::launch_cmd::config_home_resolution(&seat.command, seat.tool, &env_lookup);
     let canonical_current = canonical_config_home(&current.home);
@@ -948,6 +952,7 @@ fn build_with_snapshot(
     let (effort, effort_notice) = effort_on_resume(dir, slot, &mut seat, exact)?;
     let launch = launch_baseline(&seat);
     let proof = context_proof(dir, slot, seat.tool, exact);
+    let handed = hands_context(seat.tool, exact).then_some(rendered);
     let (ctx, rules, rules_notice) = owner_rules_context(dir, slot, proof, ctx);
     let ctx = told_context(dir, slot, &seat, probe, ctx);
     apply_tier(&mut seat);
@@ -991,6 +996,7 @@ fn build_with_snapshot(
             voice_added,
             rules,
             rules_notice,
+            instructions: handed,
         },
     };
     Ok((plan, choice))
@@ -1037,6 +1043,13 @@ struct ContextStart {
     rules: Option<String>,
     /// The one line this start says when it refused the owner rules file.
     rules_notice: Option<String>,
+    /// The fingerprint of the context this start renders for its seat
+    /// ([`instructions_fingerprint`] of [`crate::render::seat_context_parts`],
+    /// before owner rules and conversation notices), when the start hands that
+    /// context to the seat ([`hands_context`]): recorded as
+    /// `instructions.<slot>`. `None` for a start that hands none, which drops
+    /// the row.
+    instructions: Option<String>,
 }
 
 /// What a start of one seat proves of the relay context turn.
@@ -1067,6 +1080,42 @@ fn context_proof(dir: &Path, slot: &str, tool: ToolKind, exact: bool) -> Context
     } else {
         ContextProof::Withheld
     }
+}
+
+/// Whether a start of a seat on `tool` hands the seat its rendered context:
+/// the tool has a context channel and the start sends the turn (a fresh
+/// conversation, or a resume that keeps it, [`resume_keeps_context`]). The
+/// role-free half of [`context_proof`]: every seat's start answers it.
+fn hands_context(tool: ToolKind, exact: bool) -> bool {
+    !matches!(tool.adapter().launch.context, ContextChannel::None)
+        && resume_keeps_context(tool, exact)
+}
+
+/// The fingerprint of one rendered seat context: the SHA-256 of its bytes, in
+/// lowercase hex.
+#[must_use]
+pub(crate) fn instructions_fingerprint(context: &str) -> String {
+    crate::install::sha256_hex(context.as_bytes())
+}
+
+/// The context a start of `slot` of the session at `dir` would render now, and
+/// the winning `[prompt] instructions` text in it, from the same seat read and
+/// render inputs a start takes: what [`ContextStart::instructions`]
+/// fingerprints.
+///
+/// # Errors
+///
+/// The seat read's refusal, which a start of that seat refuses with too.
+pub(crate) fn current_context(dir: &Path, slot: &str) -> Result<(String, Option<String>), String> {
+    let seat = read_seat(dir, slot, None)?;
+    Ok(crate::render::seat_context_parts(
+        dir,
+        &seat.session,
+        &seat.work_dir,
+        slot,
+        &seat.config_files,
+        seat.dir_source,
+    ))
 }
 
 /// The charter version the winning `[prompt] instructions` text
@@ -1209,6 +1258,32 @@ fn withheld_notice(slot: &str, plan: &Plan, err: &mut impl Write) -> std::io::Re
             "ae: seat {slot}: this resume carries no new context turn, so no relay stamp is recorded; relaunch the seat with a fresh conversation to accept orchestrator relays"
         )?;
         err.flush()?;
+    }
+    Ok(())
+}
+
+/// What this start hands the seat, for every role, once the relay stamp let
+/// the start go on: `ae list` and `ae brief` judge the seat's instructions by
+/// `instructions.<slot>`. Guarded by the launch id like the stamp. A miss is
+/// said and the start goes on: the seat then reads as unverified until a later
+/// start records it.
+fn stamp_instructions(
+    dir: &Path,
+    slot: &str,
+    start: &ContextStart,
+    err: &mut impl Write,
+) -> std::io::Result<()> {
+    if start.launch_id.is_empty() {
+        return Ok(());
+    }
+    if let Err(why) =
+        crate::meta::set_instructions(dir, slot, &start.launch_id, start.instructions.as_deref())
+    {
+        writeln!(
+            err,
+            "ae: could not record instructions.{slot} ({}) — launching anyway; ae list shows this seat's instructions as unverified until a later start records them",
+            why.cause()
+        )?;
     }
     Ok(())
 }
@@ -3863,6 +3938,7 @@ mod tests {
             voice_added: false,
             rules: None,
             rules_notice: None,
+            instructions: None,
         };
         let go = |start: ContextStart| {
             let mut err = Vec::new();
@@ -3925,6 +4001,7 @@ mod tests {
             voice_added: false,
             rules: None,
             rules_notice: None,
+            instructions: None,
         };
         // The meta lock is a directory, so opening it fails for any user: the
         // clear cannot happen while the meta stays readable.
@@ -3981,6 +4058,63 @@ mod tests {
         assert!(
             refusal.expect("io").is_some(),
             "unreadable state fails closed"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the fixture builds and inspects a real session directory"
+    )]
+    fn a_start_records_its_instructions_for_its_launch_and_a_miss_never_stops_it() {
+        let dir = std::env::temp_dir().join(format!("ae-run-instructions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let base = "schema=2\nsession_id=11111111-1111-4111-8111-111111111111\nseat.main=lead\nlaunch_id.main=L1\n";
+        let wanted = instructions_fingerprint("the rendered instructions");
+        let start = |launch: &str| ContextStart {
+            launch_id: launch.to_owned(),
+            proof: ContextProof::Unstamped,
+            charter: None,
+            voice: false,
+            voice_added: false,
+            rules: None,
+            rules_notice: None,
+            instructions: Some(wanted.clone()),
+        };
+        std::fs::write(dir.join("meta"), base).expect("meta");
+        let mut err = Vec::new();
+        stamp_instructions(&dir, "main", &start("L1"), &mut err).expect("io");
+        assert_eq!(String::from_utf8_lossy(&err), "");
+        let meta = std::fs::read(dir.join("meta")).expect("meta");
+        assert_eq!(
+            crate::meta::instructions_held(&meta, "main", "L1"),
+            Some(wanted.as_str())
+        );
+        // A start without a launch id records nothing.
+        std::fs::write(dir.join("meta"), base).expect("meta");
+        stamp_instructions(&dir, "main", &start(""), &mut err).expect("io");
+        assert_eq!(String::from_utf8_lossy(&err), "");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("meta")).expect("meta"),
+            base
+        );
+        // A meta lock that cannot be opened: said, and the start goes on. The
+        // first write left the lock file, so a directory takes its place.
+        let lock = crate::store::open(&dir).meta_lock();
+        let _ = std::fs::remove_file(&lock);
+        std::fs::create_dir(&lock).expect("a lock that cannot be opened");
+        stamp_instructions(&dir, "main", &start("L1"), &mut err).expect("io");
+        let said = String::from_utf8(err).expect("utf-8");
+        assert!(
+            said.contains("could not record instructions.main"),
+            "{said}"
+        );
+        assert!(said.contains("launching anyway"), "{said}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("meta")).expect("meta"),
+            base
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

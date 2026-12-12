@@ -272,7 +272,7 @@ fn attempt<W: Write>(
     deliver: impl FnOnce(&str, &dyn Fn() -> Option<String>, &mut W) -> crate::error::Result<Receipt>,
     err: &mut W,
 ) -> crate::error::Result<Charter> {
-    if !admits(sight) {
+    if !admits(sight, Turn::Charter) {
         return Ok(Charter::Idle);
     }
     let Some(prompt) = charter_prompt(&seat.overlay) else {
@@ -300,7 +300,7 @@ fn attempt<W: Write>(
         "{HEAD}{}): your instructions changed. These replace your earlier instructions; an OWNER STANDING RULES block you hold stays in force:\n\n{prompt}",
         crate::shape::VERSION
     );
-    let compose = || late_compose(sight, &text);
+    let compose = || late_compose(sight, Turn::Charter, &text);
     let receipt = deliver(&reference, &compose, err)?;
     if let Err(why) = settle(journal.meta_dir, &seat.launch, receipt) {
         writeln!(
@@ -343,28 +343,41 @@ enum Frame {
     Unread,
 }
 
-/// The late gate: `text` when the seat still [`admits`] the turn at this read,
-/// just before the paste, else nothing, so nothing is pasted.
-fn late_compose(sight: &impl Sight, text: &str) -> Option<String> {
-    admits(sight).then(|| text.to_owned())
+/// Which turn a seat is asked to take. Both wait for a positively idle frame;
+/// for a tool whose frame ae cannot read they differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    /// The charter update: never on a frame ae cannot read, because `ae list`
+    /// and `ae brief` show the owed charter as stale instructions with the
+    /// recovery command instead.
+    Charter,
+    /// The owner rules update: after `done` on a frame ae cannot read, as
+    /// documented, because its checked delivery still refuses a draft or a
+    /// busy composer before any paste and no list fact covers the owner rules.
+    Rules,
 }
 
-/// Whether the seat takes the turn now, from one fresh declaration read and,
+/// The late gate: `text` when the seat still [`admits`] `turn` at this read,
+/// just before the paste, else nothing, so nothing is pasted.
+fn late_compose(sight: &impl Sight, turn: Turn, text: &str) -> Option<String> {
+    admits(sight, turn).then(|| text.to_owned())
+}
+
+/// Whether the seat takes `turn` now, from one fresh declaration read and,
 /// when the declaration allows a turn at all, one fresh frame read.
-fn admits(sight: &impl Sight) -> bool {
+fn admits(sight: &impl Sight, turn: Turn) -> bool {
     let declared = sight.declared();
     matches!(declared.as_deref(), Some("done" | "waiting-user"))
-        && eligible(declared.as_deref(), sight.frame())
+        && eligible(declared.as_deref(), sight.frame(), turn)
 }
 
-/// Whether a seat that declared `declared` and shows `frame` may get the turn:
-/// `done` or `waiting-user` on an idle frame. For a tool whose frame ae cannot
-/// read, only `done`, as before: its checked delivery still refuses a draft or
-/// a busy composer before any paste.
-fn eligible(declared: Option<&str>, frame: Frame) -> bool {
+/// Whether a seat that declared `declared` and shows `frame` may get `turn`:
+/// `done` or `waiting-user` on a positively idle frame, and for the rules turn
+/// also `done` on a frame ae cannot read.
+fn eligible(declared: Option<&str>, frame: Frame, turn: Turn) -> bool {
     match frame {
         Frame::Idle => matches!(declared, Some("done" | "waiting-user")),
-        Frame::Unread => declared == Some("done"),
+        Frame::Unread => turn == Turn::Rules && declared == Some("done"),
         Frame::Held => false,
     }
 }
@@ -743,6 +756,7 @@ mod tests {
             (Some("waiting-user"), Frame::Held),
             (Some("done"), Frame::Held),
             (Some("waiting-user"), Frame::Unread),
+            (Some("done"), Frame::Unread),
             (Some("working"), Frame::Idle),
             (None, Frame::Idle),
         ] {
@@ -772,28 +786,35 @@ mod tests {
     }
 
     #[test]
-    fn done_or_waiting_user_needs_an_idle_frame_and_an_unread_tool_keeps_done_only() {
-        for (declared, frame, admitted) in [
-            (Some("done"), Frame::Idle, true),
-            (Some("waiting-user"), Frame::Idle, true),
-            (Some("done"), Frame::Held, false),
-            (Some("waiting-user"), Frame::Held, false),
-            (Some("done"), Frame::Unread, true),
-            (Some("waiting-user"), Frame::Unread, false),
-            (Some("working"), Frame::Idle, false),
-            (Some("waiting-agent"), Frame::Idle, false),
-            (Some("blocked"), Frame::Idle, false),
-            (Some("working"), Frame::Unread, false),
-            (None, Frame::Idle, false),
-            (None, Frame::Unread, false),
+    fn an_idle_frame_admits_both_turns_and_an_unread_tool_admits_only_the_rules_after_done() {
+        // (declared, frame, charter admitted, rules admitted)
+        for (declared, frame, charter, rules) in [
+            (Some("done"), Frame::Idle, true, true),
+            (Some("waiting-user"), Frame::Idle, true, true),
+            (Some("done"), Frame::Held, false, false),
+            (Some("waiting-user"), Frame::Held, false, false),
+            (Some("done"), Frame::Unread, false, true),
+            (Some("waiting-user"), Frame::Unread, false, false),
+            (Some("working"), Frame::Idle, false, false),
+            (Some("waiting-agent"), Frame::Idle, false, false),
+            (Some("blocked"), Frame::Idle, false, false),
+            (Some("working"), Frame::Unread, false, false),
+            (None, Frame::Idle, false, false),
+            (None, Frame::Unread, false, false),
         ] {
-            assert_eq!(
-                eligible(declared, frame),
-                admitted,
-                "{declared:?} {frame:?}"
-            );
-            let sight = Scripted::new((declared, frame), (declared, frame));
-            assert_eq!(admits(&sight), admitted, "{declared:?} {frame:?}");
+            for (turn, admitted) in [(Turn::Charter, charter), (Turn::Rules, rules)] {
+                assert_eq!(
+                    eligible(declared, frame, turn),
+                    admitted,
+                    "{declared:?} {frame:?} {turn:?}"
+                );
+                let sight = Scripted::new((declared, frame), (declared, frame));
+                assert_eq!(
+                    admits(&sight, turn),
+                    admitted,
+                    "{declared:?} {frame:?} {turn:?}"
+                );
+            }
         }
     }
 

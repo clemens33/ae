@@ -202,6 +202,41 @@ pub(crate) fn freeze(
     Ok(0)
 }
 
+/// How `ae reboot` would bring `agent` back in `slot` of the session at `dir`,
+/// whose meta reads `bytes`: `Some(false)` for a plain reboot, `Some(true)`
+/// when the session's purge config makes it need `--keep-history`, and `None`
+/// when the reboot refuses or its `[workspace]` roster does not start that
+/// agent in that slot (`main` as the resolved main, `worker.<n>` as its
+/// `n`-th worker). It runs the reboot's own read-only [`freeze`] gates and
+/// writes nothing.
+pub(crate) fn reboot_keeps(dir: &Path, bytes: &[u8], slot: &str, agent: &str) -> Option<bool> {
+    let passes = |keep_history: bool| {
+        freeze(dir, keep_history, &mut io::sink(), &mut io::sink()).is_ok_and(|code| code == 0)
+    };
+    let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let origin = meta_str(bytes, "origin").unwrap_or_default();
+    if agent.is_empty()
+        || meta_str(bytes, "mode").as_deref() != Some("local")
+        || origin.is_empty()
+        || !passes(true)
+    {
+        return None;
+    }
+    let config = meta_str(bytes, "config").unwrap_or_default();
+    let workspace = resolve_workspace(name, &config, &origin).ok()?;
+    let seated = if slot == "main" {
+        workspace.main.as_deref().map(str::trim) == Some(agent)
+    } else {
+        let index = slot.strip_prefix("worker.")?.parse::<usize>().ok()?;
+        workspace
+            .workers
+            .as_deref()
+            .and_then(|workers| workers.split(',').map(str::trim).nth(index))
+            == Some(agent)
+    };
+    seated.then(|| !passes(false))
+}
+
 /// A meta value as an owned lossy string, or `None` when the key is absent.
 fn meta_str(bytes: &[u8], key: &str) -> Option<String> {
     meta::first_value(bytes, key).map(|value| String::from_utf8_lossy(value).into_owned())
@@ -2039,5 +2074,73 @@ mod tests {
         let mut out = Vec::new();
         find_outstanding_step(&dir, &mut out, &mut Vec::new()).unwrap();
         assert!(out.is_empty(), "only a handover-actor request counts");
+    }
+
+    #[test]
+    fn a_reboot_keeps_a_seat_only_when_its_roster_starts_the_same_agent_in_the_same_slot() {
+        let s = Scratch::new("keeps");
+        let dir = session(
+            &s,
+            "",
+            Some("[workspace]\nmain = lead\nworkers = colead, worker\n"),
+        );
+        let bytes = crate::meta::read_bytes(&dir).expect("meta");
+        assert_eq!(reboot_keeps(&dir, &bytes, "main", "lead"), Some(false));
+        assert_eq!(
+            reboot_keeps(&dir, &bytes, "worker.0", "colead"),
+            Some(false)
+        );
+        assert_eq!(
+            reboot_keeps(&dir, &bytes, "worker.1", "worker"),
+            Some(false)
+        );
+        for (slot, agent, why) in [
+            ("main", "colead", "another main"),
+            ("worker.1", "colead", "another worker in that slot"),
+            ("worker.2", "worker", "a slot past the roster"),
+            ("worker.x", "worker", "a slot without an index"),
+            ("spawned.0", "worker", "a spawned slot"),
+            ("main", "", "no agent"),
+        ] {
+            assert_eq!(reboot_keeps(&dir, &bytes, slot, agent), None, "{why}");
+        }
+        let git = String::from_utf8_lossy(&bytes).replace("mode=local", "mode=git");
+        assert_eq!(
+            reboot_keeps(&dir, git.as_bytes(), "main", "lead"),
+            None,
+            "git mode"
+        );
+        // The reboot's own gates: a session id it cannot use refuses it.
+        let meta = dir.join("meta");
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        std::fs::write(&meta, text.replace(UUID, "not-a-uuid")).expect("damaged id");
+        assert_eq!(
+            reboot_keeps(&dir, &bytes, "main", "lead"),
+            None,
+            "no session id"
+        );
+        std::fs::write(&meta, &text).expect("restored meta");
+        // A purge config needs the history kept.
+        let purge = session(
+            &s,
+            "",
+            Some("[workspace]\nmain = lead\nworkers = colead\npurge_agent_history = true\n"),
+        );
+        let purge_bytes = crate::meta::read_bytes(&purge).expect("meta");
+        assert_eq!(
+            reboot_keeps(&purge, &purge_bytes, "main", "lead"),
+            Some(true)
+        );
+        let bad = session(
+            &s,
+            "",
+            Some("[workspace]\nmain = lead\nworkers = colead, colead\n"),
+        );
+        let bad = crate::meta::read_bytes(&bad).expect("meta");
+        assert_eq!(
+            reboot_keeps(&dir, &bad, "main", "lead"),
+            None,
+            "a roster a launch refuses"
+        );
     }
 }

@@ -497,6 +497,7 @@ mod tests {
             topics: Vec::new(),
             agents,
             needs: Vec::new(),
+            instructions: Vec::new(),
             degraded: false,
             memo_unreadable: false,
         }

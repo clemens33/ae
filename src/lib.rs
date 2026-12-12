@@ -1195,6 +1195,11 @@ fn run_admitted(
             enrich_list_facts(&read.snapshot, &mut read.world, &read.panes);
             enrich_list_seats(&read.snapshot, &mut read.world, &read.pids);
         }
+        if matches!(request, cli::Request::List(args) if !args.json)
+            || matches!(request, cli::Request::Brief { .. })
+        {
+            enrich_instructions(&read.snapshot, &mut read.world);
+        }
         return run_with(args, Some(&read.world), out, err);
     }
     run_with(args, None, out, err)
@@ -1316,6 +1321,52 @@ fn enrich_list_seats(
                         &table,
                     )
                 });
+        }
+    }
+}
+
+/// Each running seat's instructions against the render this core would hand it
+/// now, for the `ae list` table and `ae brief` alone, nothing written
+/// ([`run::instructions::judge`]): one meta read per running session, then per
+/// running seat one seat read with its config files and one render. The
+/// session is named by its proved inventory name, and the verb list decides
+/// whether a command can name it.
+fn enrich_instructions(snapshot: &liveness::Snapshot, world: &mut listing::World) {
+    for (classified, entry) in snapshot.sessions.iter().zip(&mut world.sessions) {
+        if classified.candidate.name != entry.name || entry.status != digest::Status::Running {
+            continue;
+        }
+        let Some(record) = classified.candidate.durable.as_ref() else {
+            continue;
+        };
+        let (Some(meta), Ok(bytes)) = (
+            record.snapshot.meta.as_ref(),
+            meta::read_bytes(&record.path),
+        ) else {
+            continue;
+        };
+        let name = run::instructions::Name {
+            word: &entry.name,
+            routed: entry::name_is_routed_verb(&entry.name),
+            orchestrator_verb: entry.name == orchestrator::ORCHESTRATOR_SESSION,
+            grammar: lifecycle::name_is_valid(&entry.name),
+        };
+        for agent in &entry.agents {
+            if agent.alive == Some(false) {
+                continue;
+            }
+            let Some(seat) = meta.roster().iter().find(|seat| seat.name == agent.name) else {
+                continue;
+            };
+            // The meta read again must still seat this agent in this slot.
+            let seated = meta::sole_value(&bytes, &format!("seat.{}", seat.slot))
+                == Some(agent.name.as_bytes());
+            if !seated {
+                continue;
+            }
+            if let Some(fact) = run::instructions::judge(&record.path, &bytes, &seat.slot, name) {
+                entry.instructions.push((agent.name.clone(), fact));
+            }
         }
     }
 }

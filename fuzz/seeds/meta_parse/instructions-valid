@@ -1,0 +1,6 @@
+seat.main=lead
+launch_id.main=tok
+instructions.main=tok:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+seat.spawned.1=scout
+launch_id.spawned.1=sp
+instructions.spawned.1=sp:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

@@ -1,0 +1,6 @@
+seat.main=lead
+launch_id.main=tok
+instructions.main=old:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+launch_id.worker.0=w
+instructions.worker.0=w:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+instructions.worker.0=w:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
