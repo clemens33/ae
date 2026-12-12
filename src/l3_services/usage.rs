@@ -10,8 +10,9 @@ pub mod lines;
 pub mod prices;
 pub(crate) mod receipt;
 
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read as _};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -21,8 +22,18 @@ use crate::meta::{
 use crate::quota::{Bounded, Budget};
 use crate::tool::{ToolKind, UsageSource};
 
+/// The journal bytes the hourly view reads whole.
 const EVENTS_MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// The longest journal row the observer holds; a longer row is skipped unread.
+const EVENTS_ROW_MAX_BYTES: usize = 64 * 1024;
+/// Retired seats whose transcript one session reads; the rest are named rows
+/// that keep only the identity the journal row gave them.
+const RETIRED_LOCATE_MAX: usize = 2048;
+/// What the quota audit reads of one seat's transcripts, whole.
 const CLAUDE_SEAT_MAX_BYTES: u64 = 512 * 1024 * 1024;
+/// What the observer streams of one seat's transcripts: a time policy (about
+/// 16 s at 1 GB/s); the memory a stream holds is bounded elsewhere.
+const CLAUDE_STREAM_MAX_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const CLAUDE_LINE_MAX_BYTES: usize = 1024 * 1024;
 const SESSION_META_MAX_BYTES: u64 = 1024 * 1024;
 const CODEX_HEAD_BYTES: u64 = 256 * 1024;
@@ -149,6 +160,9 @@ pub struct SeatUsage {
     pub retired: bool,
     pub coverage: Coverage,
     pub approximate: bool,
+    /// Why the coverage is not a clean read, from the code that decided it.
+    /// `None` for a clean read and for an unsupported tool.
+    pub reason: Option<String>,
 }
 
 /// Aggregated rows, with missing supported coverage made explicit.
@@ -167,6 +181,11 @@ pub struct SessionUsage {
     pub total: UsageTotal,
     pub retired_scan_truncated: bool,
     pub legacy_retired_unlocated: usize,
+    /// The names of the legacy retire rows: all a pre-summary row records.
+    pub legacy_retired_names: Vec<String>,
+    /// The workers a birth certificate names that no retire row and no live
+    /// seat accounts for: their usage is unread, and the journal cannot say why.
+    pub unmatched_births: Vec<String>,
     pub meta_scan_failure: Option<String>,
     pub retired_scan_failure: Option<String>,
 }
@@ -205,18 +224,24 @@ pub fn observe(inputs: &Inputs<'_>) -> Observation {
             Err(coverage) => (Vec::new(), Some(scan_failure_reason(coverage))),
         };
         let mut retired_budget = Budget::new();
-        let retired_scan = add_retired(
+        let mut retired_scan = add_retired(
             &input.path,
             inputs,
             &mut retired_budget,
             &mut seats,
             &mut unpriced,
         );
+        // Without the roster no worker can be called retired: the meta failure
+        // note already says every seat is unread.
+        if meta_scan_failure.is_some() {
+            retired_scan.unmatched_births.clear();
+        }
         let mut total = total_of(&seats);
         if (seats.is_empty() && retired_scan.legacy_unlocated == 0)
             || retired_scan.truncated
             || meta_scan_failure.is_some()
             || retired_scan.failure.is_some()
+            || !retired_scan.unmatched_births.is_empty()
         {
             total.partial = true;
         }
@@ -226,6 +251,8 @@ pub fn observe(inputs: &Inputs<'_>) -> Observation {
             total,
             retired_scan_truncated: retired_scan.truncated,
             legacy_retired_unlocated: retired_scan.legacy_unlocated,
+            legacy_retired_names: retired_scan.legacy_names,
+            unmatched_births: retired_scan.unmatched_births,
             meta_scan_failure,
             retired_scan_failure: retired_scan.failure,
         });
@@ -649,7 +676,7 @@ fn observe_claude(
 ) -> Vec<SeatUsage> {
     let Some(id) = valid_id(entry.harness_session.as_deref()) else {
         return vec![if retired {
-            coverage_row(entry, tool, Coverage::Unlocated, true)
+            gap_row(entry, tool, Coverage::Unlocated, Some(NO_RETIRED_ID), true)
         } else {
             unreadable(entry, tool, "invalid or missing conversation id", false)
         }];
@@ -660,17 +687,18 @@ fn observe_claude(
     };
     let found = match claude_files(&store, &id, budget, transcript) {
         Ok(found) => found,
-        Err(coverage) => return vec![coverage_row(entry, tool, coverage, retired)],
+        Err(coverage) => return vec![read_gap(entry, tool, coverage, retired)],
     };
-    let Some((parent, sidechains, observed_at, truncated)) = found else {
+    let Some(read) = found else {
         return vec![unreadable(entry, tool, "transcript not found", retired)];
     };
-    let models = claude::reduce(&parent, &sidechains);
+    let models = claude::reduce(&read.parent, &read.sidechains);
+    let partial = read.partial_reason();
     if models.is_empty() {
-        if truncated {
-            return vec![coverage_row(entry, tool, Coverage::Truncated, retired)];
-        }
-        return vec![unreadable(entry, tool, "transcript has no usage", retired)];
+        return vec![match partial {
+            Some(reason) => gap_row(entry, tool, Coverage::Truncated, Some(&reason), retired),
+            None => unreadable(entry, tool, "transcript has no usage", retired),
+        }];
     }
     models
         .into_iter()
@@ -681,20 +709,43 @@ fn observe_claude(
                 model.tokens,
                 RowFacts {
                     tool,
-                    observed_at,
+                    observed_at: read.observed_at,
                     retired,
                     approximate: false,
                 },
                 inputs.prices,
                 unpriced,
             );
-            if truncated {
+            if partial.is_some() {
                 row.coverage = Coverage::Truncated;
                 row.approximate = true;
+                row.reason.clone_from(&partial);
             }
             row
         })
         .collect()
+}
+
+/// Why a retired seat's row names no transcript.
+const NO_RETIRED_ID: &str = "retired seat has no valid conversation id";
+/// Why a read stopped on the budget while it located a transcript or a rollout.
+const READ_BUDGET: &str = "read budget spent (files, bytes or time)";
+
+/// The row of a failed locate or read, with the reason it carries.
+fn read_gap(entry: &RosterEntry, tool: ToolKind, coverage: Coverage, retired: bool) -> SeatUsage {
+    match coverage {
+        Coverage::Unreadable(reason) => unreadable(entry, tool, &reason, retired),
+        Coverage::Truncated => {
+            gap_row(entry, tool, Coverage::Truncated, Some(READ_BUDGET), retired)
+        }
+        other => gap_row(
+            entry,
+            tool,
+            other,
+            Some("transcript coverage unavailable"),
+            retired,
+        ),
+    }
 }
 
 fn observe_codex(
@@ -708,7 +759,7 @@ fn observe_codex(
 ) -> SeatUsage {
     let Some(id) = valid_id(entry.harness_session.as_deref()) else {
         return if retired {
-            coverage_row(entry, tool, Coverage::Unlocated, true)
+            gap_row(entry, tool, Coverage::Unlocated, Some(NO_RETIRED_ID), true)
         } else {
             unreadable(entry, tool, "invalid or missing conversation id", false)
         };
@@ -723,7 +774,7 @@ fn observe_codex(
             return unreadable(entry, tool, "rollout not found", retired);
         }
         Ok(Bounded::Truncated) => {
-            return coverage_row(entry, tool, Coverage::Truncated, retired);
+            return gap_row(entry, tool, Coverage::Truncated, Some(READ_BUDGET), retired);
         }
         Err(_) => return unreadable(entry, tool, "rollout unreadable", retired),
     };
@@ -741,7 +792,7 @@ fn observe_codex(
         match crate::quota::bounded_head_after_lstat(&file, CODEX_HEAD_BYTES, budget) {
             Ok(Bounded::Ready(head)) => head,
             Ok(Bounded::Truncated) => {
-                return coverage_row(entry, tool, Coverage::Truncated, retired);
+                return gap_row(entry, tool, Coverage::Truncated, Some(READ_BUDGET), retired);
             }
             Err(_) => return unreadable(entry, tool, "rollout unreadable", retired),
         }
@@ -752,7 +803,7 @@ fn observe_codex(
         match crate::quota::bounded_tail_after_lstat(&file, CODEX_TAIL_BYTES, budget) {
             Ok(Bounded::Ready(found)) => found,
             Ok(Bounded::Truncated) => {
-                return coverage_row(entry, tool, Coverage::Truncated, retired);
+                return gap_row(entry, tool, Coverage::Truncated, Some(READ_BUDGET), retired);
             }
             Err(_) => return unreadable(entry, tool, "rollout unreadable", retired),
         };
@@ -763,7 +814,13 @@ fn observe_codex(
         } else if head.is_empty() {
             unreadable(entry, tool, "rollout has no token usage", retired)
         } else {
-            coverage_row(entry, tool, Coverage::Truncated, retired)
+            gap_row(
+                entry,
+                tool,
+                Coverage::Truncated,
+                Some("the rollout head and tail held no token usage"),
+                retired,
+            )
         };
     }
     let Some(model) = parsed.last_model else {
@@ -801,7 +858,47 @@ fn observe_codex(
 /// Fast mode) turns: the book has no priority rate, so the seat has no spend.
 const PRIORITY_UNPRICED: &str = " (priority tier)";
 
-type ClaudeFiles = Option<(claude::Parsed, Vec<claude::Parsed>, Option<i64>, bool)>;
+/// One seat's parsed Claude transcripts and what the read left out.
+struct ClaudeRead {
+    parent: claude::Parsed,
+    sidechains: Vec<claude::Parsed>,
+    observed_at: Option<i64>,
+    /// Lines over [`CLAUDE_LINE_MAX_BYTES`], skipped unread.
+    skipped_lines: u64,
+}
+
+impl ClaudeRead {
+    /// Why the usage read is partial, when it is: the actual causes, each with
+    /// its count.
+    fn partial_reason(&self) -> Option<String> {
+        let dropped = self
+            .sidechains
+            .iter()
+            .fold(self.parent.dropped(), |sum, parsed| {
+                sum.saturating_add(parsed.dropped())
+            });
+        let mut causes = Vec::new();
+        match self.skipped_lines {
+            0 => {}
+            1 => causes.push("1 line over the 1 MiB line cap was skipped".to_owned()),
+            lines => causes.push(format!(
+                "{lines} lines over the 1 MiB line cap were skipped"
+            )),
+        }
+        if dropped > 0 {
+            causes.push(format!(
+                "retained-memory budget spent ({dropped} usage records dropped)"
+            ));
+        }
+        let unproven = claude::unproven_replays(&self.parent, &self.sidechains);
+        if unproven > 0 {
+            causes.push(format!(
+                "{unproven} sidechain usage records not added: the parent transcript dropped records, so replays cannot be ruled out"
+            ));
+        }
+        (!causes.is_empty()).then(|| causes.join("; "))
+    }
+}
 
 pub(crate) struct TranscriptFile {
     pub(crate) path: PathBuf,
@@ -814,10 +911,8 @@ struct TranscriptBudget {
 }
 
 impl TranscriptBudget {
-    const fn new() -> Self {
-        Self {
-            bytes_left: CLAUDE_SEAT_MAX_BYTES,
-        }
+    const fn new(limit: u64) -> Self {
+        Self { bytes_left: limit }
     }
 
     fn claim(&mut self, bytes: u64) -> bool {
@@ -842,7 +937,7 @@ fn claude_files(
     id: &str,
     budget: &mut Budget,
     transcript: Option<&mut u64>,
-) -> Result<ClaudeFiles, Coverage> {
+) -> Result<Option<ClaudeRead>, Coverage> {
     let located = locate_claude(store, id, budget, true)?;
     let LocatedClaude {
         parent,
@@ -855,22 +950,76 @@ fn claude_files(
     let bytes = sidechains.iter().fold(parent.metadata.len(), |sum, file| {
         sum.saturating_add(file.metadata.len())
     });
-    if transcript.is_some()
-        && (bytes > CLAUDE_SEAT_MAX_BYTES || !claim_transcript(transcript, bytes))
-    {
-        return Err(Coverage::Unreadable(
-            "not read (budget or seat cap)".to_owned(),
-        ));
-    }
-    let mut transcript_budget = TranscriptBudget::new();
-    let (parent, mut truncated) = parse_transcript(&parent, &mut transcript_budget)?;
+    // The quota audit shares one byte pool and reads whole seats up to the
+    // seat cap. The observer streams: only the ceiling bounds it, and the
+    // memory a stream holds is bounded by the line cap and the retained
+    // allowance, never by the transcript length.
+    let audited = transcript.is_some();
+    let limit = if audited {
+        if bytes > CLAUDE_SEAT_MAX_BYTES || !claim_transcript(transcript, bytes) {
+            return Err(Coverage::Unreadable(
+                "not read (budget or seat cap)".to_owned(),
+            ));
+        }
+        CLAUDE_SEAT_MAX_BYTES
+    } else {
+        if let Some(reason) = stream_refusal(bytes, CLAUDE_STREAM_MAX_BYTES) {
+            return Err(Coverage::Unreadable(reason));
+        }
+        CLAUDE_STREAM_MAX_BYTES
+    };
+    let mut transcript_budget = TranscriptBudget::new(limit);
+    // The quota audit keeps its own read policy: its byte pool and seat cap
+    // already bound what it reads, so the observer's allowance does not apply.
+    let retained = if audited {
+        claude::Retained::unbounded()
+    } else {
+        claude::Retained::default()
+    };
+    let (parent, mut skipped_lines) = parse_transcript(&parent, &mut transcript_budget, &retained)?;
     let mut parsed_sidechains = Vec::new();
     for sidechain in sidechains {
-        let (parsed, sidechain_truncated) = parse_transcript(&sidechain, &mut transcript_budget)?;
-        truncated |= sidechain_truncated;
+        let (parsed, skipped) = parse_transcript(&sidechain, &mut transcript_budget, &retained)?;
+        skipped_lines = skipped_lines.saturating_add(skipped);
         parsed_sidechains.push(parsed);
     }
-    Ok(Some((parent, parsed_sidechains, observed_at, truncated)))
+    Ok(Some(ClaudeRead {
+        parent,
+        sidechains: parsed_sidechains,
+        observed_at,
+        skipped_lines,
+    }))
+}
+
+/// Why a transcript of `bytes` is not streamed: it is longer than `ceiling`.
+/// The exact length is in the reason, because the rounded sizes can read equal
+/// for a transcript one byte over.
+fn stream_refusal(bytes: u64, ceiling: u64) -> Option<String> {
+    (bytes > ceiling).then(|| {
+        format!(
+            "transcript {} ({bytes} B) exceeds the {} stream ceiling",
+            size_text(bytes),
+            size_text(ceiling)
+        )
+    })
+}
+
+/// A byte count for a reason a person reads: `3.1 GiB`, `600 MiB`, `512 B`.
+fn size_text(bytes: u64) -> String {
+    const MIB: u64 = 1024 * 1024;
+    const GIB: u64 = 1024 * MIB;
+    if bytes >= GIB {
+        let tenths = u128::from(bytes) * 10 / u128::from(GIB);
+        if tenths.is_multiple_of(10) {
+            format!("{} GiB", tenths / 10)
+        } else {
+            format!("{}.{} GiB", tenths / 10, tenths % 10)
+        }
+    } else if bytes >= MIB {
+        format!("{} MiB", bytes / MIB)
+    } else {
+        format!("{bytes} B")
+    }
 }
 
 /// Locate one seat's parent Claude transcript: the LOCATE half of
@@ -1027,25 +1176,28 @@ fn checked_transcript(path: &Path, metadata: &std::fs::Metadata) -> Result<File,
     Ok(file)
 }
 
+/// Stream one transcript into `retained`'s parser; the parse and how many
+/// lines over the line cap were skipped unread.
 fn parse_transcript(
     transcript: &TranscriptFile,
     budget: &mut TranscriptBudget,
-) -> Result<(claude::Parsed, bool), Coverage> {
+    retained: &claude::Retained,
+) -> Result<(claude::Parsed, u64), Coverage> {
     if !budget.claim(transcript.metadata.len()) {
         return Err(Coverage::Truncated);
     }
     let file = checked_transcript(&transcript.path, &transcript.metadata)?;
     let mut reader = BufReader::new(file.take(transcript.metadata.len()));
     let mut line = Vec::new();
-    let mut parser = claude::Parser::default();
-    let mut truncated = false;
+    let mut parser = claude::Parser::with_retained(retained);
+    let mut skipped = 0_u64;
     while let Some(usable) = read_capped_line(&mut reader, &mut line)
         .map_err(|_| Coverage::Unreadable("transcript unreadable".to_owned()))?
     {
         if usable {
             parser.push(&line);
         } else {
-            truncated = true;
+            skipped = skipped.saturating_add(1);
         }
     }
     if reader.into_inner().limit() != 0 {
@@ -1053,7 +1205,7 @@ fn parse_transcript(
             "transcript changed during read".to_owned(),
         ));
     }
-    Ok((parser.finish(), truncated))
+    Ok((parser.finish(), skipped))
 }
 
 fn read_capped_line(
@@ -1210,10 +1362,30 @@ struct Opened {
     modified: Option<SystemTime>,
 }
 
+/// How a bounded open treats the length it finds.
+#[derive(Debug, Clone, Copy)]
+enum Hold {
+    /// The caller reads the whole file into memory: over `cap` is a truncation,
+    /// and the length is reserved in the budget.
+    Whole(u64),
+    /// The caller streams the file, whatever its length: nothing is reserved,
+    /// and the length the open saw is the snapshot the caller reads.
+    Stream,
+}
+
 /// Claim, lstat, cap, refuse a link or special file, reserve the length, open
 /// and prove the opened file is the one checked. `None` for a file that is not
 /// there. The one place a bounded read of a regular file starts.
 fn open_regular(path: &Path, cap: u64, budget: &mut Budget) -> Result<Option<Opened>, Coverage> {
+    open_checked(path, Hold::Whole(cap), budget)
+}
+
+/// [`open_regular`] for a file the caller streams: the journal scan.
+fn open_streamed(path: &Path, budget: &mut Budget) -> Result<Option<Opened>, Coverage> {
+    open_checked(path, Hold::Stream, budget)
+}
+
+fn open_checked(path: &Path, hold: Hold, budget: &mut Budget) -> Result<Option<Opened>, Coverage> {
     if !budget.claim_file() {
         return Err(Coverage::Truncated);
     }
@@ -1227,7 +1399,7 @@ fn open_regular(path: &Path, cap: u64, budget: &mut Budget) -> Result<Option<Ope
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(Coverage::Unreadable("transcript unreadable".to_owned())),
     };
-    if metadata.len() > cap {
+    if matches!(hold, Hold::Whole(cap) if metadata.len() > cap) {
         return Err(Coverage::Truncated);
     }
     if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
@@ -1235,7 +1407,7 @@ fn open_regular(path: &Path, cap: u64, budget: &mut Budget) -> Result<Option<Ope
             "transcript is not a regular file".to_owned(),
         ));
     }
-    if !budget.reserve_bytes(metadata.len()) {
+    if matches!(hold, Hold::Whole(_)) && !budget.reserve_bytes(metadata.len()) {
         return Err(Coverage::Truncated);
     }
     receipt::open();
@@ -1581,22 +1753,27 @@ fn priced_row(
         retired: facts.retired,
         coverage: Coverage::Read,
         approximate: facts.approximate,
+        reason: None,
     }
 }
 
 fn unreadable(entry: &RosterEntry, tool: ToolKind, reason: &str, retired: bool) -> SeatUsage {
-    coverage_row(
+    gap_row(
         entry,
         tool,
         Coverage::Unreadable(reason.to_owned()),
+        Some(reason),
         retired,
     )
 }
 
-fn coverage_row(
+/// A seat row that holds no usage: its coverage and the reason the code that
+/// decided it gives. Only an unsupported tool has no reason.
+fn gap_row(
     entry: &RosterEntry,
     tool: ToolKind,
     coverage: Coverage,
+    reason: Option<&str>,
     retired: bool,
 ) -> SeatUsage {
     SeatUsage {
@@ -1614,11 +1791,12 @@ fn coverage_row(
         retired,
         coverage,
         approximate: false,
+        reason: reason.map(str::to_owned),
     }
 }
 
 fn unsupported(entry: &RosterEntry, tool: ToolKind, retired: bool) -> SeatUsage {
-    let mut row = coverage_row(entry, tool, Coverage::Unsupported, retired);
+    let mut row = gap_row(entry, tool, Coverage::Unsupported, None, retired);
     "n/a".clone_into(&mut row.model);
     row
 }
@@ -1646,52 +1824,236 @@ fn total_of(seats: &[SeatUsage]) -> UsageTotal {
 struct RetiredScan {
     truncated: bool,
     legacy_unlocated: usize,
+    legacy_names: Vec<String>,
+    unmatched_births: Vec<String>,
     failure: Option<String>,
 }
 
-fn add_retired(
-    dir: &Path,
-    inputs: &Inputs<'_>,
-    budget: &mut Budget,
-    seats: &mut Vec<SeatUsage>,
-    unpriced: &mut Vec<String>,
-) -> RetiredScan {
-    let events = dir.join(crate::store::EVENTS);
-    let bytes = match read_regular(&events, EVENTS_MAX_BYTES, budget) {
-        Ok(Some((bytes, _))) => bytes,
-        Err(Coverage::Truncated) => {
-            return RetiredScan {
-                truncated: true,
-                legacy_unlocated: 0,
-                failure: None,
-            };
+/// One retirement a journal records, as much of it as the row says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Retirement {
+    /// A row that locates the seat's transcript.
+    Seat(RetiredSeat),
+    /// A row that could locate its seat, past the [`RETIRED_LOCATE_MAX`] a
+    /// session reads: the identity it gave, and nothing else kept.
+    Capped {
+        name: String,
+        slot: String,
+        tool: String,
+    },
+    /// A row that names a seat and cannot locate its transcript.
+    Unlocated {
+        name: String,
+        slot: String,
+        reason: &'static str,
+    },
+}
+
+/// The fields a retire row carries to find its seat's transcript.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetiredSeat {
+    pub name: String,
+    pub slot: String,
+    pub tool: String,
+    pub profile: String,
+    pub config_home: String,
+    pub config_home_base: String,
+    pub reference: String,
+}
+
+/// What one pass over a session journal found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JournalScan {
+    /// The retire rows that name a seat, in journal order.
+    pub retirements: Vec<Retirement>,
+    /// The names of the pre-summary retire rows: a name and nothing else.
+    pub legacy: Vec<String>,
+    /// The workers the journal's birth certificates name, one per distinct
+    /// certificate, in journal order, that no LATER retire row accounts for.
+    pub births: Vec<Born>,
+    /// Rows over the row cap, skipped unread.
+    pub overlong_rows: u64,
+}
+
+/// One worker a `worker-birth` certificate names: its identity and no more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Born {
+    pub name: String,
+    pub slot: String,
+}
+
+/// A `BufRead` that remembers the last byte it consumed.
+struct LastByte<R> {
+    inner: R,
+    last: Option<u8>,
+}
+
+impl<R: BufRead> Read for LastByte<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(out)?;
+        if let Some(at) = read.checked_sub(1) {
+            self.last = out.get(at).copied().or(self.last);
         }
-        Ok(None) => return RetiredScan::default(),
-        Err(coverage) => {
-            return RetiredScan {
-                failure: Some(scan_failure_reason(coverage)),
-                ..RetiredScan::default()
-            };
+        Ok(read)
+    }
+}
+
+impl<R: BufRead> BufRead for LastByte<R> {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        self.inner.fill_buf()
+    }
+
+    fn consume(&mut self, amount: usize) {
+        if let Some(at) = amount.checked_sub(1)
+            && let Ok(buffer) = self.inner.fill_buf()
+        {
+            self.last = buffer.get(at).copied().or(self.last);
         }
-    };
-    let text = String::from_utf8_lossy(crate::event_text::complete_prefix(&bytes));
-    let mut scan = RetiredScan::default();
-    for line in text.lines() {
-        let Ok(event) = crate::events::Event::parse_line(line) else {
-            continue;
+        self.inner.consume(amount);
+    }
+}
+
+/// A journal row held back until the row after it proves it complete.
+enum Held {
+    Text(Vec<u8>),
+    Over,
+}
+
+#[derive(Default)]
+struct JournalFold {
+    held: Option<Held>,
+    scan: JournalScan,
+    /// Rows kept whole, to read, whose tool has a transcript source: past
+    /// [`RETIRED_LOCATE_MAX`] of them a further row keeps only its identity.
+    seated: usize,
+    births: Births,
+}
+
+/// The certificates of a journal so far, and which retire rows closed them.
+#[derive(Default)]
+struct Births {
+    /// The ids kept, so a repeated certificate counts once.
+    seen: HashSet<String>,
+    /// Each certificate in journal order, and whether a later retire row
+    /// accounts for it.
+    list: Vec<(Born, bool)>,
+    /// The certificates of one name and slot, and of one name, in journal
+    /// order, as indexes into `list`. A certificate closed through the other
+    /// queue is skipped when its turn comes.
+    by_slot: HashMap<(String, String), VecDeque<usize>>,
+    by_name: HashMap<String, VecDeque<usize>>,
+}
+
+impl Births {
+    fn push(&mut self, id: String, born: Born) {
+        if !self.seen.insert(id) {
+            return;
+        }
+        let at = self.list.len();
+        self.by_slot
+            .entry((born.name.clone(), born.slot.clone()))
+            .or_default()
+            .push_back(at);
+        self.by_name
+            .entry(born.name.clone())
+            .or_default()
+            .push_back(at);
+        self.list.push((born, false));
+    }
+
+    /// A retire row accounts for the earliest EARLIER certificate that is still
+    /// open: of its name and slot when it has a valid slot, else of its name. A
+    /// retire row before a certificate accounts for nothing of it.
+    fn close(&mut self, name: &str, slot: Option<&str>) {
+        let at = loop {
+            let queue = match slot {
+                Some(slot) => self.by_slot.get_mut(&(name.to_owned(), slot.to_owned())),
+                None => self.by_name.get_mut(name),
+            };
+            match queue.and_then(VecDeque::pop_front) {
+                Some(at) if self.list[at].1 => {}
+                Some(at) => break at,
+                None => return,
+            }
         };
+        self.list[at].1 = true;
+    }
+
+    fn open(self) -> Vec<Born> {
+        self.list
+            .into_iter()
+            .filter(|(_, closed)| !closed)
+            .map(|(born, _)| born)
+            .collect()
+    }
+}
+
+impl JournalFold {
+    fn feed(&mut self, line: Line<'_>) {
+        let next = match line {
+            Line::Text(body) => Held::Text(body.to_vec()),
+            Line::Over => Held::Over,
+        };
+        if let Some(previous) = self.held.replace(next) {
+            self.apply(&previous);
+        }
+    }
+
+    /// Settle the last row: complete only when the journal ended in LF, the
+    /// rule [`crate::event_text::complete_prefix`] set for every reader.
+    fn finish(mut self, terminated: bool) -> JournalScan {
+        if terminated && let Some(last) = self.held.take() {
+            self.apply(&last);
+        }
+        self.scan.births = self.births.open();
+        self.scan
+    }
+
+    fn apply(&mut self, held: &Held) {
+        match held {
+            Held::Over => self.scan.overlong_rows = self.scan.overlong_rows.saturating_add(1),
+            Held::Text(bytes) => self.row(bytes),
+        }
+    }
+
+    /// Keep the identity a valid certificate names. A damaged or newer-version
+    /// certificate, one without a name or slot, and a repeat of a kept id are
+    /// no seat to count.
+    fn birth(&mut self, event: &crate::events::Event) {
+        let Some(Ok(crate::birth::Record::Birth(birth))) = crate::birth::decode(event) else {
+            return;
+        };
+        let (Some(name), Some(slot)) = (birth.name, birth.slot) else {
+            return;
+        };
+        if crate::config::is_agent_name(&name) && crate::requests::is_slot(&slot) {
+            self.births.push(birth.birth, Born { name, slot });
+        }
+    }
+
+    fn row(&mut self, bytes: &[u8]) {
+        let text = String::from_utf8_lossy(bytes);
+        let line = text.strip_suffix('\r').unwrap_or(&text);
+        let Ok(event) = crate::events::Event::parse_line(line) else {
+            return;
+        };
+        if event.action == crate::birth::BIRTH {
+            self.birth(&event);
+            return;
+        }
         if event.action != "retire" {
-            continue;
+            return;
         }
         let Some(name) = event
             .target
             .filter(|name| crate::config::is_agent_name(name))
         else {
-            continue;
+            return;
         };
         if event.reference.is_none() && event.summary.is_none() {
-            scan.legacy_unlocated = scan.legacy_unlocated.saturating_add(1);
-            continue;
+            self.births.close(&name, None);
+            self.scan.legacy.push(name);
+            return;
         }
         let slot = event
             .target_slot
@@ -1702,41 +2064,169 @@ fn add_retired(
         let reference = event
             .reference
             .filter(|id| crate::archive::is_canonical_uuid(id));
-        let Some((tool, profile, config_home, config_home_base)) = fields else {
-            seats.push(unlocated_retired(&name, slot.as_deref().unwrap_or("?")));
-            continue;
+        let unlocated = |slot: Option<String>, reason: &'static str| Retirement::Unlocated {
+            name: name.clone(),
+            slot: slot.unwrap_or_else(|| "?".to_owned()),
+            reason,
         };
-        let Some(reference) = reference else {
-            seats.push(unlocated_retired(&name, slot.as_deref().unwrap_or("?")));
-            continue;
+        let retirement = match (fields, reference, slot) {
+            (None, _, slot) => unlocated(slot, "retire record has no usable summary"),
+            (Some(_), None, slot) => {
+                unlocated(slot, "retire record names no valid conversation id")
+            }
+            (Some(_), Some(_), None) => unlocated(None, "retire record names no valid slot"),
+            (Some((tool, profile, config_home, config_home_base)), Some(reference), Some(slot)) => {
+                // Only a tool with a transcript source spends the locate
+                // allowance and keeps the fields that locate a transcript. An
+                // unsupported tool locates nothing, so its row keeps its identity
+                // (name, slot, tool) and the empty rest, whatever the count.
+                let reads = reads_transcripts(&tool);
+                if !reads {
+                    Retirement::Seat(RetiredSeat {
+                        name: name.clone(),
+                        slot,
+                        tool,
+                        profile: String::new(),
+                        config_home: String::new(),
+                        config_home_base: String::new(),
+                        reference: String::new(),
+                    })
+                } else if self.seated >= RETIRED_LOCATE_MAX {
+                    Retirement::Capped {
+                        name: name.clone(),
+                        slot,
+                        tool,
+                    }
+                } else {
+                    self.seated += 1;
+                    Retirement::Seat(RetiredSeat {
+                        name: name.clone(),
+                        slot,
+                        tool,
+                        profile,
+                        config_home,
+                        config_home_base,
+                        reference,
+                    })
+                }
+            }
         };
-        let Some(slot) = slot else {
-            seats.push(unlocated_retired(&name, "?"));
-            continue;
+        match &retirement {
+            Retirement::Seat(RetiredSeat { name, slot, .. })
+            | Retirement::Capped { name, slot, .. }
+            | Retirement::Unlocated { name, slot, .. } => {
+                self.births
+                    .close(name, Some(slot.as_str()).filter(|slot| *slot != "?"));
+            }
+        }
+        self.scan.retirements.push(retirement);
+    }
+}
+
+/// Whether a seat of `tool` has a transcript source a session reads.
+fn reads_transcripts(tool: &str) -> bool {
+    !matches!(
+        ToolKind::from_binary_name(tool).adapter().usage.source,
+        UsageSource::Unsupported
+    )
+}
+
+/// The retire rows of one session journal, streamed: memory is the row cap
+/// plus, per retire row, its identity (name, slot, tool) and, for the first
+/// [`RETIRED_LOCATE_MAX`] rows of a tool that has a transcript source, the
+/// fields that locate the transcript. It is never the journal itself. A row over the cap is
+/// counted and skipped; a final row without its LF is not a row yet and is
+/// left out, as [`crate::event_text::complete_prefix`] leaves it out.
+///
+/// # Errors
+///
+/// The reader's own failure.
+pub fn scan_journal<R: BufRead>(reader: R) -> std::io::Result<JournalScan> {
+    let mut reader = LastByte {
+        inner: reader,
+        last: None,
+    };
+    let mut fold = JournalFold::default();
+    each_line(&mut reader, EVENTS_ROW_MAX_BYTES, &mut |line| {
+        fold.feed(line);
+    })?;
+    Ok(fold.finish(reader.last.is_none_or(|byte| byte == b'\n')))
+}
+
+/// Stream the journal at `path` through [`scan_journal`], under the same
+/// checks every bounded read makes. No length refuses it: the retire rows are
+/// the inventory of the retired seats, and an inventory that is refused names
+/// none of them. The time is the journal's length; the memory is the row cap
+/// plus one identity per retire row.
+fn stream_journal(path: &Path, budget: &mut Budget) -> Result<Option<JournalScan>, Coverage> {
+    let Some(Opened { file, len, .. }) = open_streamed(path, budget)? else {
+        return Ok(None);
+    };
+    let mut reader = BufReader::with_capacity(JOURNAL_BUFFER, file.take(len));
+    let scan = scan_journal(&mut reader)
+        .map_err(|_| Coverage::Unreadable("events journal unreadable".to_owned()))?;
+    receipt::read(usize::try_from(len).unwrap_or(usize::MAX));
+    if reader.into_inner().limit() != 0 {
+        return Err(Coverage::Unreadable(
+            "events journal changed during read".to_owned(),
+        ));
+    }
+    Ok(Some(scan))
+}
+
+fn add_retired(
+    dir: &Path,
+    inputs: &Inputs<'_>,
+    budget: &mut Budget,
+    seats: &mut Vec<SeatUsage>,
+    unpriced: &mut Vec<String>,
+) -> RetiredScan {
+    let events = dir.join(crate::store::EVENTS);
+    let journal = match stream_journal(&events, budget) {
+        Ok(Some(journal)) => journal,
+        Err(Coverage::Truncated) => {
+            return RetiredScan {
+                truncated: true,
+                ..RetiredScan::default()
+            };
+        }
+        Ok(None) => return RetiredScan::default(),
+        Err(coverage) => {
+            return RetiredScan {
+                failure: Some(scan_failure_reason(coverage)),
+                ..RetiredScan::default()
+            };
+        }
+    };
+    let live: Vec<(&str, &str)> = seats
+        .iter()
+        .filter(|seat| !seat.retired)
+        .map(|seat| (seat.seat.as_str(), seat.slot.as_str()))
+        .collect();
+    let scan = RetiredScan {
+        legacy_unlocated: journal.legacy.len(),
+        unmatched_births: unmatched_births(&journal, &live),
+        legacy_names: journal.legacy,
+        failure: journal_failure(journal.overlong_rows),
+        ..RetiredScan::default()
+    };
+    for retirement in journal.retirements {
+        let retired = match retirement {
+            Retirement::Unlocated { name, slot, reason } => {
+                seats.push(unlocated_retired(&name, &slot, reason));
+                continue;
+            }
+            Retirement::Capped { name, slot, tool } => {
+                seats.push(capped_retired(
+                    &name,
+                    &slot,
+                    ToolKind::from_binary_name(&tool),
+                ));
+                continue;
+            }
+            Retirement::Seat(retired) => retired,
         };
-        let entry = RosterEntry {
-            slot,
-            name,
-            profile: Some(profile),
-            // The retire summary predates the client row and names no
-            // override; the recorded store below carries the attribution.
-            client: RecordedClient::Missing,
-            harness_session: Some(reference),
-            config_home: if config_home.is_empty() {
-                RecordedConfigHome::Missing
-            } else {
-                RecordedConfigHome::parse(&config_home)
-            },
-            config_home_base: if config_home_base.is_empty() {
-                RecordedConfigHomeBase::Missing
-            } else {
-                RecordedConfigHomeBase::parse(&config_home_base)
-            },
-            binary: Some(tool),
-            // A retired seat is attributed, not located: its target lives in
-            // the retire event text, never in this struct.
-            work_dir: RecordedWorkDir::Missing,
-        };
+        let entry = retired.into_entry();
         let mut seat_budget = Budget::new();
         seats.extend(observe_entry(
             &entry,
@@ -1748,6 +2238,74 @@ fn add_retired(
         ));
     }
     scan
+}
+
+/// The names of the certified workers that nothing accounts for, in journal
+/// order: the journal's certificates that no later retire row closed, less one
+/// for each live seat of that name and slot, the latest such certificate. A seat
+/// with several usage rows lists its name and slot once for each, and counts once.
+fn unmatched_births(journal: &JournalScan, live: &[(&str, &str)]) -> Vec<String> {
+    let mut accounted = vec![false; journal.births.len()];
+    let mut seen = HashSet::new();
+    for pair in live.iter().filter(|pair| seen.insert(**pair)) {
+        if let Some(at) = journal
+            .births
+            .iter()
+            .rposition(|born| (born.name.as_str(), born.slot.as_str()) == *pair)
+        {
+            accounted[at] = true;
+        }
+    }
+    journal
+        .births
+        .iter()
+        .zip(accounted)
+        .filter(|(_, accounted)| !accounted)
+        .map(|(born, _)| born.name.clone())
+        .collect()
+}
+
+/// Why a journal scan left rows out, when it did.
+fn journal_failure(overlong_rows: u64) -> Option<String> {
+    let cap = EVENTS_ROW_MAX_BYTES / 1024;
+    match overlong_rows {
+        0 => None,
+        1 => Some(format!(
+            "1 journal row over the {cap} KiB row cap was skipped"
+        )),
+        rows => Some(format!(
+            "{rows} journal rows over the {cap} KiB row cap were skipped"
+        )),
+    }
+}
+
+impl RetiredSeat {
+    /// The roster entry the usage readers locate this seat's transcript by.
+    fn into_entry(self) -> RosterEntry {
+        RosterEntry {
+            slot: self.slot,
+            name: self.name,
+            profile: Some(self.profile),
+            // The retire summary predates the client row and names no
+            // override; the recorded store below carries the attribution.
+            client: RecordedClient::Missing,
+            harness_session: Some(self.reference),
+            config_home: if self.config_home.is_empty() {
+                RecordedConfigHome::Missing
+            } else {
+                RecordedConfigHome::parse(&self.config_home)
+            },
+            config_home_base: if self.config_home_base.is_empty() {
+                RecordedConfigHomeBase::Missing
+            } else {
+                RecordedConfigHomeBase::parse(&self.config_home_base)
+            },
+            binary: Some(self.tool),
+            // A retired seat is attributed, not located: its target lives in
+            // the retire event text, never in this struct.
+            work_dir: RecordedWorkDir::Missing,
+        }
+    }
 }
 
 fn scan_failure_reason(coverage: Coverage) -> String {
@@ -1781,7 +2339,27 @@ fn retired_fields(summary: &str) -> Option<(String, String, String, String)> {
     ))
 }
 
-fn unlocated_retired(name: &str, slot: &str) -> SeatUsage {
+/// The row of a retired seat the journal names and the session does not read:
+/// it is past the [`RETIRED_LOCATE_MAX`] transcripts one session locates.
+fn capped_retired(name: &str, slot: &str, tool: ToolKind) -> SeatUsage {
+    SeatUsage {
+        seat: format!("{name} (retired)"),
+        slot: slot.to_owned(),
+        tool: tool.as_str().to_owned(),
+        model: "?".to_owned(),
+        tokens: Tokens::default(),
+        usd_micro: None,
+        observed_at: None,
+        retired: true,
+        coverage: Coverage::Truncated,
+        approximate: false,
+        reason: Some(format!(
+            "not read: more than {RETIRED_LOCATE_MAX} retired seats in one journal"
+        )),
+    }
+}
+
+fn unlocated_retired(name: &str, slot: &str, reason: &str) -> SeatUsage {
     SeatUsage {
         seat: format!("{name} (retired)"),
         slot: slot.to_owned(),
@@ -1793,6 +2371,7 @@ fn unlocated_retired(name: &str, slot: &str) -> SeatUsage {
         retired: true,
         coverage: Coverage::Unlocated,
         approximate: false,
+        reason: Some(reason.to_owned()),
     }
 }
 
@@ -1864,7 +2443,33 @@ fn render_table(observation: &Observation) -> String {
                 "{}  retired: {} seats unlocated (legacy retire events)",
                 session.name, session.legacy_retired_unlocated
             )));
+            let names = session
+                .legacy_retired_names
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            lines.extend(wrapped_names(
+                &format!("{}  legacy retire events name: ", session.name),
+                &names,
+            ));
         }
+        if !session.unmatched_births.is_empty() {
+            lines.push(TableLine::Note(format!(
+                "{}  retired: no retire row for {} worker births",
+                session.name,
+                session.unmatched_births.len()
+            )));
+            let names = session
+                .unmatched_births
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            lines.extend(wrapped_names(
+                &format!("{}  worker births without a retire row: ", session.name),
+                &names,
+            ));
+        }
+        lines.extend(seat_notes(&session.name, &session.seats));
     }
     let fleet = observation
         .sessions
@@ -1886,6 +2491,72 @@ fn render_table(observation: &Observation) -> String {
         )));
     }
     aligned_table(lines)
+}
+
+/// The width a seat note wraps at.
+const NOTE_WIDTH: usize = 100;
+
+/// `prefix` and the names joined by commas, wrapped at [`NOTE_WIDTH`]; every
+/// line repeats the prefix, so each one says what it is about.
+fn wrapped_names(prefix: &str, names: &[&str]) -> Vec<TableLine> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for name in names {
+        if current.is_empty() {
+            current = format!("{prefix}{name}");
+        } else if current.chars().count() + 2 + name.chars().count() <= NOTE_WIDTH {
+            current.push_str(", ");
+            current.push_str(name);
+        } else {
+            lines.push(TableLine::Note(std::mem::replace(
+                &mut current,
+                format!("{prefix}{name}"),
+            )));
+        }
+    }
+    if !current.is_empty() {
+        lines.push(TableLine::Note(current));
+    }
+    lines
+}
+
+/// What a seat row's reason says: the one its decision recorded, or, for a
+/// row built without one, the coverage's own words.
+fn seat_reason(seat: &SeatUsage) -> String {
+    seat.reason.clone().unwrap_or_else(|| match &seat.coverage {
+        Coverage::Unreadable(reason) => reason.clone(),
+        Coverage::Truncated => READ_BUDGET.to_owned(),
+        Coverage::Unlocated => "no transcript located".to_owned(),
+        Coverage::Read | Coverage::Unsupported => String::new(),
+    })
+}
+
+/// One note per distinct reason, naming every seat it covers.
+fn seat_notes(session: &str, seats: &[SeatUsage]) -> Vec<TableLine> {
+    let mut groups: Vec<(&str, String, Vec<&str>)> = Vec::new();
+    for seat in seats {
+        let kind = match seat.coverage {
+            Coverage::Unreadable(_) => "unread",
+            Coverage::Truncated => "partial",
+            Coverage::Unlocated => "unlocated",
+            Coverage::Read | Coverage::Unsupported => continue,
+        };
+        let reason = seat_reason(seat);
+        if let Some(group) = groups
+            .iter_mut()
+            .find(|group| group.0 == kind && group.1 == reason)
+        {
+            group.2.push(&seat.seat);
+        } else {
+            groups.push((kind, reason, vec![&seat.seat]));
+        }
+    }
+    groups
+        .into_iter()
+        .flat_map(|(kind, reason, names)| {
+            wrapped_names(&format!("{session}  {kind} ({reason}): "), &names)
+        })
+        .collect()
 }
 
 fn seat_cells(session: &str, seat: &SeatUsage, now: i64) -> Vec<String> {
@@ -1991,6 +2662,15 @@ fn token_cells(seat: &SeatUsage) -> (String, String, String, String) {
             human(seat.tokens.cache_write),
             human(seat.tokens.cache_read),
             human(seat.tokens.output),
+        ),
+        // The usage read before the gap is real but approximate: show it with
+        // the mark. A skipped record can change a total and a token split
+        // alike, so the figure is neither a floor nor a ceiling.
+        Coverage::Truncated if seat.approximate => (
+            format!("{}~", human(seat.tokens.input)),
+            format!("{}~", human(seat.tokens.cache_write)),
+            format!("{}~", human(seat.tokens.cache_read)),
+            format!("{}~", human(seat.tokens.output)),
         ),
         Coverage::Unsupported => (
             "n/a".to_owned(),
@@ -2098,6 +2778,26 @@ fn session_json(session: &SessionUsage) -> crate::json::Value {
             json_usize(session.legacy_retired_unlocated),
         ),
         (
+            "legacy_retired_names",
+            crate::json::Value::Arr(
+                session
+                    .legacy_retired_names
+                    .iter()
+                    .map(crate::json::Value::str)
+                    .collect(),
+            ),
+        ),
+        (
+            "unmatched_births",
+            crate::json::Value::Arr(
+                session
+                    .unmatched_births
+                    .iter()
+                    .map(crate::json::Value::str)
+                    .collect(),
+            ),
+        ),
+        (
             "meta_scan_failure",
             session
                 .meta_scan_failure
@@ -2139,8 +2839,10 @@ fn seat_json(seat: &SeatUsage) -> crate::json::Value {
         ),
         (
             "coverage_reason",
-            match &seat.coverage {
-                Coverage::Unreadable(reason) => crate::json::Value::str(reason),
+            match (&seat.reason, &seat.coverage) {
+                (Some(reason), _) | (None, Coverage::Unreadable(reason)) => {
+                    crate::json::Value::str(reason)
+                }
                 _ => crate::json::Value::Null,
             },
         ),
@@ -2398,3 +3100,7 @@ mod r3c_id_spec {
         assert_eq!(super::valid_id(Some(id)).as_deref(), Some(id));
     }
 }
+
+#[cfg(test)]
+#[path = "usage_journal_spec.rs"]
+mod journal_spec;

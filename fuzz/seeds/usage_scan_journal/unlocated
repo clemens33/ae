@@ -1,0 +1,3 @@
+{"ts":"2026-09-10T09:00:00Z","actor":"lead","action":"retire","target":"a","ref":"0199c0de-1234-4890-abcd-ef0123456789","target_slot":"spawned.0"}
+{"ts":"2026-09-10T09:00:00Z","actor":"lead","action":"retire","target":"b","ref":"nope","target_slot":"spawned.1","summary":"tool=claude profile=local config_home= config_home_base="}
+{"ts":"2026-09-10T09:00:00Z","actor":"lead","action":"retire","target":"c","ref":"0199c0de-1234-4890-abcd-ef0123456789","summary":"tool=claude profile=local config_home= config_home_base="}

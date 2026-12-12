@@ -1,0 +1,2 @@
+{"ts":"2026-09-10T09:00:00Z","actor":"lead","action":"retire","target":"one","ref":"0199c0de-1234-4890-abcd-ef0123456789","target_slot":"spawned.0","summary":"tool=claude profile=local config_home= config_home_base="}
+{"ts":"2026-09-10T09:00:01Z","actor":"lead","action":"retire","target":"two","ref":"0199c0de-1234-4890-abcd-ef0123456789","target_sl

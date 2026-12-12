@@ -2283,21 +2283,39 @@ remain an unmeasured limit. These are recorded-token observations, not quota cap
 
 The table has one row per seat and model, session totals, then a fleet total. JSON carries the
 same raw token counters, micro-USD cost, coverage, observation time, retirement and approximation
-facts. Supported unreadable, unlocated or truncated sources show `?` and make known token and cost
-totals `(partial)`; unsupported harnesses show `n/a`. A Codex rollout whose read head or tail
+facts. Supported unreadable or unlocated sources show `?`, a source read in part shows the tokens it
+read marked `~`, and both make known token and cost totals `(partial)`; unsupported harnesses show
+`n/a`. A Codex rollout whose read head or tail
 applied the priority service tier (codex Fast mode, `ae reseat … --fast`) keeps every token but
 shows `?` for its cost: the price book has no priority rate, and the rollout does not say which
 turns ran at it. Its cost stays out of the USD total, the total reads `(partial)`, a note names
 the model, and JSON lists it in `unpriced` as `<model> (priority tier)`. A priority segment in the
-unread middle of a rollout larger than the head plus the tail is not seen (named limit). A truncated event scan says exactly
-`retired seats: unread (events scan truncated)` rather than treating missing history as zero.
+unread middle of a rollout larger than the head plus the tail is not seen (named limit). The retire journal and each Claude transcript are
+streamed, never loaded whole, and no length refuses the journal: memory follows the longest row and
+what the rows keep, not the file. A journal row over 64 KiB is skipped and counted, and the table
+says how many. Only the first 2,048 retired seats of tools with a transcript source keep what
+locates their transcript; a later one is still named, as `not read: more than 2048 retired seats in
+one journal`. A Claude transcript above 16 GiB is unreadable and names its exact length. A seat that
+the retained-record allowance or the line cap left partly read shows the tokens it did read marked
+`~`, with the reason. Every unread, partial or unlocated seat is named in a
+`<session>  unread|partial|unlocated (<reason>): a, b` note wrapped at 100 columns, and JSON carries
+the reason as `coverage_reason`. A truncated event scan, which a read budget can still cause, says
+exactly `retired seats: unread (events scan truncated)` rather than treating missing history as
+zero.
 Failed session-meta or non-truncated event reads are named in the table, exposed as
 `meta_scan_failure` / `retired_scan_failure` in JSON, and make totals partial. A missing optional
 events file remains distinct and is not a failure.
 Retire events without typed conversation identity collapse into one
 `<session>  retired: N seats unlocated (legacy retire events)` line, are excluded from totals and
 do not make those totals partial: their usage is unknowable. Retired events that do carry typed
-identity keep their own rows and make totals partial when that source cannot be read.
+identity keep their own rows and make totals partial when that source cannot be read. JSON lists
+the legacy names as `legacy_retired_names`. A `worker-birth` certificate that no live seat and no LATER retire row
+(or legacy retire row) accounts for names its worker in a
+`<session>  retired: no retire row for N worker births` note and in JSON `unmatched_births`, and makes
+the total `(partial)`: the journal cannot say whether the worker was retired, lost to a trimmed
+journal or never started. A retire row accounts for one earlier certificate, and a live seat for
+one, whatever its number of usage rows. When the session meta cannot be read no worker is judged:
+the meta failure is the only note.
 
 A seat moved by [`ae reseat`](#ae-reseat-session-agent---using-profileclient---stop-unknown) reports its SUCCESSOR's
 usage only. The predecessor's conversation is kept addressable in the seat's predecessor list,

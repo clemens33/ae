@@ -650,3 +650,10 @@ path = "fuzz_targets/orchestrator_wake.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "usage_scan_journal"
+path = "fuzz_targets/usage_scan_journal.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,5 @@
+{"ts":"2026-11-01T10:00:00Z","actor":"lead","action":"worker-birth","target":"scout","target_slot":"spawned.0","birth_v":1,"birth":"0199c0de-1234-4890-abcd-ef0100000001","birth_tool":"claude"}
+{"ts":"2026-11-01T10:00:00Z","actor":"lead","action":"worker-birth","target":"scout","target_slot":"spawned.0","birth_v":1,"birth":"0199c0de-1234-4890-abcd-ef0100000001","birth_tool":"claude"}
+{"ts":"2026-11-01T10:00:01Z","actor":"lead","action":"worker-birth","target":"rover","target_slot":"spawned.1","birth_v":1,"birth":"0199c0de-1234-4890-abcd-ef0100000002","birth_tool":"claude"}
+{"ts":"2026-11-01T10:00:02Z","actor":"lead","action":"worker-birth","target":"broken","target_slot":"spawned.2","birth_v":1,"target_session_id":"nope","birth":"0199c0de-1234-4890-abcd-ef0100000003"}
+{"ts":"2026-11-01T10:05:00Z","actor":"lead","action":"retire","target":"scout","ref":"0199c0de-1234-4890-abcd-ef0123456789","target_slot":"spawned.0","summary":"tool=claude profile=local config_home= config_home_base="}

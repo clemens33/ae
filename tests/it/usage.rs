@@ -826,6 +826,7 @@ fn usage_table_and_json_pin_partial_coverage() {
                     retired: false,
                     coverage: Coverage::Read,
                     approximate: false,
+                    reason: None,
                 },
                 SeatUsage {
                     seat: "worker (retired)".to_owned(),
@@ -838,6 +839,7 @@ fn usage_table_and_json_pin_partial_coverage() {
                     retired: true,
                     coverage: Coverage::Unreadable("transcript not found".to_owned()),
                     approximate: false,
+                    reason: Some("transcript not found".to_owned()),
                 },
             ],
             total: UsageTotal {
@@ -852,6 +854,8 @@ fn usage_table_and_json_pin_partial_coverage() {
             },
             retired_scan_truncated: false,
             legacy_retired_unlocated: 0,
+            legacy_retired_names: Vec::new(),
+            unmatched_births: Vec::new(),
             meta_scan_failure: None,
             retired_scan_failure: None,
         }],
@@ -948,18 +952,27 @@ fn usage_helper_reads_only_its_own_session() {
 }
 
 #[test]
-fn an_oversized_events_scan_is_explicitly_truncated_and_partial() {
-    let root = rig("events-cap");
+fn a_large_events_journal_is_streamed_and_still_names_its_retirements() {
+    use std::io::{Seek, SeekFrom, Write};
+    let root = rig("events-large");
     std::fs::write(
         root.join("sessions/live/meta"),
         "schema=2\nseat.main=other\nagent_bin.main=grok\n",
     )
     .expect("meta");
-    std::fs::write(
-        root.join("sessions/live/events.jsonl"),
-        vec![b'x'; 4 * 1024 * 1024 + 1],
+    // A 300 MiB hole (one row far over the row cap), then one retire row: the
+    // journal is well past any size the old whole read held, and the row after
+    // the hole still names its seat. A sparse file costs no disk.
+    let mut events =
+        std::fs::File::create(root.join("sessions/live/events.jsonl")).expect("events");
+    events.set_len(300 * 1024 * 1024).expect("sparse journal");
+    events.seek(SeekFrom::End(0)).expect("seek to the end");
+    write!(
+        events,
+        "\n{{\"ts\":\"2026-09-10T09:00:00Z\",\"actor\":\"lead\",\"action\":\"retire\",\"target\":\"past\",\"ref\":\"{RETIRED_ID}\",\"target_slot\":\"spawned.1\",\"summary\":\"tool=grok profile=grok46 config_home= config_home_base=\"}}\n"
     )
-    .expect("oversized events");
+    .expect("retire row");
+    drop(events);
     let sessions = [SessionInput {
         name: "live".to_owned(),
         path: root.join("sessions/live"),
@@ -970,12 +983,19 @@ fn an_oversized_events_scan_is_explicitly_truncated_and_partial() {
         prices: &prices::Book::default(),
         now: 1_788_858_600,
     });
-    assert!(observed.sessions[0].retired_scan_truncated);
-    assert!(observed.sessions[0].total.partial);
+    let session = &observed.sessions[0];
+    assert!(!session.retired_scan_truncated);
     assert!(
-        ae::usage::render(&observed, false)
-            .contains("retired seats: unread (events scan truncated)")
+        session
+            .seats
+            .iter()
+            .any(|seat| seat.seat == "past (retired)")
     );
+    assert_eq!(
+        session.retired_scan_failure.as_deref(),
+        Some("1 journal row over the 64 KiB row cap was skipped")
+    );
+    assert!(session.total.partial);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -1815,5 +1835,718 @@ fn codex_priority_history_preserves_tokens_and_excludes_base_price() {
             assert!(seat.usd_micro.is_some_and(|cost| cost > 0));
             assert!(!result.total.partial);
         }
+    }
+}
+
+/// Frozen regressions for the large-transcript and retired-journal usage scans.
+mod usage_scan_spec {
+    use super::{
+        CLAUDE_ID, Coverage, Inputs, Observation, RETIRED_ID, SessionInput, Tokens, prices,
+    };
+    use std::fmt::Write as _;
+    use std::io::{BufWriter, Seek, SeekFrom, Write as _};
+    use std::path::{Path, PathBuf};
+
+    const MIB: u64 = 1024 * 1024;
+    const NOW: i64 = 1_788_858_600;
+    const LEAD: &str = "schema=2\nsession=live\nseat.main=lead\nagent_bin.main=claude\n";
+
+    fn scratch(tag: &str) -> super::super::cli::OwnedScratch {
+        let scratch = super::super::cli::OwnedScratch::root("usage", tag);
+        std::fs::create_dir_all(scratch.path().join("sessions/live")).expect("session directory");
+        std::fs::create_dir_all(scratch.path().join(".claude/projects/work"))
+            .expect("Claude project directory");
+        scratch
+    }
+
+    fn transcript(root: &Path, id: &str) -> PathBuf {
+        root.join(format!(".claude/projects/work/{id}.jsonl"))
+    }
+
+    fn assistant(id: &str, input: u64, output: u64) -> String {
+        format!(
+            r#"{{"type":"assistant","requestId":"req-{id}","message":{{"id":"{id}","model":"claude-fable-5-1","usage":{{"input_tokens":{input},"output_tokens":{output}}}}}}}"#
+        ) + "\n"
+    }
+
+    fn seat_meta(root: &Path, meta: &str) {
+        std::fs::write(root.join("sessions/live/meta"), meta).expect("seat meta");
+    }
+
+    fn observe(root: &Path) -> Observation {
+        ae::usage::observe(&Inputs {
+            home: Some(root),
+            sessions: &[SessionInput {
+                name: "live".to_owned(),
+                path: root.join("sessions/live"),
+            }],
+            prices: &prices::Book::default(),
+            now: NOW,
+        })
+    }
+
+    #[test]
+    fn large_claude_seat_keeps_known_usage_on_both_sides_of_an_overlong_line() {
+        let scratch = scratch("scan-large-claude");
+        let root = scratch.path();
+        seat_meta(root, &format!("{LEAD}harness_session.main={CLAUDE_ID}\n"));
+        let path = transcript(root, CLAUDE_ID);
+        let head = assistant("early", 7, 2) + &assistant("repeated", 1, 1);
+        let tail = assistant("repeated", 11, 3) + &assistant("late", 5, 13);
+        let expected = Tokens {
+            input: 7 + 11 + 5,
+            output: 2 + 3 + 13,
+            ..Tokens::default()
+        };
+
+        std::fs::write(&path, format!("{head}{tail}")).expect("short transcript");
+        let short = observe(root);
+        let short = &short.sessions[0];
+        assert_eq!(short.seats[0].coverage, Coverage::Read);
+        assert_eq!(short.seats[0].tokens, expected);
+        assert!(!short.total.partial);
+
+        let mut file = std::fs::File::create(path).expect("sparse transcript");
+        file.write_all(head.as_bytes()).expect("early usage");
+        // The hole is one hostile line. The final newline releases the framer
+        // to read actual usage beyond the former file cap.
+        file.seek(SeekFrom::Start(513 * MIB)).expect("sparse hole");
+        file.write_all(b"\n").expect("hole terminator");
+        file.write_all(tail.as_bytes()).expect("late usage");
+        drop(file);
+
+        let large = observe(root);
+        let session = &large.sessions[0];
+        assert_eq!(session.seats[0].tokens, expected, "{session:?}");
+        assert_eq!(session.total.tokens, expected);
+        assert!(session.total.partial, "the middle line was skipped");
+
+        let table = ae::usage::render(&large, false);
+        let row: Vec<&str> = table
+            .lines()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>())
+            .find(|cells| cells.starts_with(&["live", "lead", "claude"]))
+            .unwrap_or_else(|| panic!("missing lead row:\n{table}"));
+        // Accept an approximation marker without pinning its placement.
+        assert_eq!(row[4].trim_matches('~'), "23", "{table}");
+        assert_eq!(row[7].trim_matches('~'), "18", "{table}");
+        assert!(
+            table
+                .lines()
+                .any(|line| line.contains("lead") && line.contains("line")),
+            "the table must explain the lead's partial coverage:\n{table}"
+        );
+    }
+
+    #[test]
+    fn large_journal_recovers_retirements_before_and_after_the_former_cutoff() {
+        let scratch = scratch("scan-large-journal");
+        let root = scratch.path();
+        seat_meta(
+            root,
+            "schema=2\nsession=live\nseat.main=lead\nagent_bin.main=grok\n",
+        );
+        std::fs::write(transcript(root, CLAUDE_ID), assistant("early", 7, 2))
+            .expect("early retired transcript");
+        std::fs::write(transcript(root, RETIRED_ID), assistant("late", 11, 3))
+            .expect("late retired transcript");
+        let retire = |stamp: &str, name: &str, id: &str| {
+            format!(
+                r#"{{"ts":"2026-09-10T{stamp}Z","actor":"lead","action":"retire","target":"{name}","ref":"{id}","target_slot":"spawned.0","summary":"tool=claude profile=local config_home= config_home_base="}}"#
+            )
+        };
+        let early = retire("09:00:00", "early", CLAUDE_ID);
+        let late = retire("09:02:00", "late", RETIRED_ID);
+        let journal = root.join("sessions/live/events.jsonl");
+        let check = |observation: &Observation| {
+            let session = &observation.sessions[0];
+            assert!(!session.retired_scan_truncated, "{session:?}");
+            assert!(session.retired_scan_failure.is_none(), "{session:?}");
+            assert!(!session.total.partial, "{session:?}");
+            assert_eq!(session.seats.iter().filter(|seat| seat.retired).count(), 2);
+            for (name, input, output) in [("early (retired)", 7, 2), ("late (retired)", 11, 3)] {
+                let seat = session
+                    .seats
+                    .iter()
+                    .find(|seat| seat.retired && seat.seat == name)
+                    .unwrap_or_else(|| panic!("missing {name}: {session:?}"));
+                assert_eq!(seat.coverage, Coverage::Read);
+                assert_eq!((seat.tokens.input, seat.tokens.output), (input, output));
+            }
+            assert_eq!(
+                (session.total.tokens.input, session.total.tokens.output),
+                (18, 5)
+            );
+        };
+
+        std::fs::write(&journal, format!("{early}\n{late}\n")).expect("short journal");
+        check(&observe(root));
+
+        let mut file = BufWriter::new(std::fs::File::create(&journal).expect("wide journal"));
+        writeln!(file, "{early}").expect("first retirement");
+        let reason = "continue with the next item ".repeat(18);
+        for _ in 0..10_000 {
+            writeln!(
+                file,
+                r#"{{"ts":"2026-09-10T09:01:00Z","actor":"lead","actor_slot":"main","action":"state","ref":"working","summary":"{reason}"}}"#
+            )
+            .expect("journal filler");
+        }
+        // The same slot was reused between the two retirements.
+        writeln!(file, "{late}").expect("second retirement");
+        file.flush().expect("flush wide journal");
+        assert!(std::fs::metadata(journal).expect("journal size").len() > 4 * MIB);
+
+        check(&observe(root));
+    }
+
+    #[test]
+    fn session_usage_names_each_unread_seat_with_its_actual_reason() {
+        let scratch = scratch("scan-unread-reasons");
+        let root = scratch.path();
+        let mut meta = format!("{LEAD}harness_session.main={CLAUDE_ID}\n");
+        let missing = ["ash", "birch", "cedar", "elm", "fir", "maple", "oak"];
+        for (index, name) in missing.iter().enumerate() {
+            let missing_id = format!("0199c0de-1234-4890-abcd-ef012345{index:04x}");
+            writeln!(
+                meta,
+                "seat.spawned.{index}={name}\nagent_bin.spawned.{index}=claude\nharness_session.spawned.{index}={missing_id}"
+            )
+            .expect("missing seat meta");
+        }
+        meta.push_str("seat.worker.0=willow\nagent_bin.worker.0=claude\n");
+        seat_meta(root, &meta);
+        std::fs::write(transcript(root, CLAUDE_ID), assistant("valid", 7, 2))
+            .expect("readable lead transcript");
+        std::fs::write(root.join("config"), "[workspace]\nmain = lead\n").expect("config");
+
+        let output = crate::cli::ae()
+            .env("HOME", root)
+            .env("AE_HOME", root)
+            .env("CONFIG_FILE", root.join("config"))
+            .current_dir(root)
+            .args(["@live", "usage"])
+            .output()
+            .expect("session usage");
+        assert!(output.status.success(), "{output:?}");
+        let table = String::from_utf8_lossy(&output.stdout);
+        let words = |line: &str, name: &str| {
+            line.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                .any(|word| word == name)
+        };
+        for name in missing {
+            assert!(
+                table
+                    .lines()
+                    .any(|line| words(line, name) && line.contains("transcript not found")),
+                "the missing transcript reason must name {name}:\n{table}"
+            );
+        }
+        assert!(
+            table
+                .lines()
+                .any(|line| words(line, "willow") && line.contains("conversation id")),
+            "the missing conversation id reason must name willow:\n{table}"
+        );
+    }
+}
+
+/// The driver's own pins around the frozen `usage_scan_spec`: the stream
+/// ceiling, the table's partial cells and wrapped notes, legacy names, the
+/// locate cap, an overlong journal row and the quota audit's unchanged cap.
+mod usage_scan_driver {
+    use super::{CLAUDE_ID, Coverage, Inputs, Observation, SessionInput, SessionUsage, prices};
+    use std::fmt::Write as _;
+    use std::path::{Path, PathBuf};
+
+    const MIB: u64 = 1024 * 1024;
+    const GIB: u64 = 1024 * MIB;
+    const NOW: i64 = 1_788_858_600;
+    const LEAD: &str = "schema=2\nsession=live\nseat.main=lead\nagent_bin.main=claude\n";
+    const SUMMARY: &str = "tool=claude profile=local config_home= config_home_base=";
+
+    fn scratch(tag: &str) -> super::super::cli::OwnedScratch {
+        let scratch = super::super::cli::OwnedScratch::root("usage", tag);
+        std::fs::create_dir_all(scratch.path().join("sessions/live")).expect("session directory");
+        std::fs::create_dir_all(scratch.path().join(".claude/projects/work"))
+            .expect("Claude project directory");
+        scratch
+    }
+
+    fn transcript(root: &Path, id: &str) -> PathBuf {
+        root.join(format!(".claude/projects/work/{id}.jsonl"))
+    }
+
+    fn observe(root: &Path) -> Observation {
+        ae::usage::observe(&Inputs {
+            home: Some(root),
+            sessions: &[SessionInput {
+                name: "live".to_owned(),
+                path: root.join("sessions/live"),
+            }],
+            prices: &prices::Book::default(),
+            now: NOW,
+        })
+    }
+
+    fn retire(name: &str, id: Option<&str>, slot: &str, summary: bool) -> String {
+        let id = id.map_or_else(String::new, |id| format!(r#","ref":"{id}""#));
+        let summary = if summary {
+            format!(r#","summary":"{SUMMARY}""#)
+        } else {
+            String::new()
+        };
+        format!(
+            r#"{{"ts":"2026-09-10T09:00:00Z","actor":"lead","action":"retire","target":"{name}"{id},"target_slot":"{slot}"{summary}}}"#
+        ) + "\n"
+    }
+
+    fn birth_row(name: &str, slot: &str, n: u32) -> String {
+        format!(
+            r#"{{"ts":"2026-09-10T09:00:00Z","actor":"lead","action":"worker-birth","target":"{name}","target_slot":"{slot}","birth_v":1,"birth":"0199c0de-1234-4890-abcd-ef01{n:08x}","birth_tool":"claude"}}"#
+        ) + "\n"
+    }
+
+    fn retire_as(name: &str, id: &str, n: u32, tool: &str) -> String {
+        format!(
+            r#"{{"ts":"2026-09-10T09:00:00Z","actor":"lead","action":"retire","target":"{name}","ref":"{id}","target_slot":"spawned.{n}","summary":"tool={tool} profile=local config_home= config_home_base="}}"#
+        ) + "\n"
+    }
+
+    fn session(observed: &Observation) -> &SessionUsage {
+        &observed.sessions[0]
+    }
+
+    #[test]
+    fn a_transcript_past_the_stream_ceiling_is_named_with_its_exact_length() {
+        let scratch = scratch("scan-ceiling");
+        let root = scratch.path();
+        std::fs::write(
+            root.join("sessions/live/meta"),
+            format!("{LEAD}harness_session.main={CLAUDE_ID}\n"),
+        )
+        .expect("meta");
+        // Far over, and one byte over: the rounded sizes read equal in the
+        // second case, so the reason names the bytes.
+        for (size, rounded) in [(17 * GIB, "17 GiB"), (16 * GIB + 1, "16 GiB")] {
+            std::fs::File::create(transcript(root, CLAUDE_ID))
+                .expect("transcript")
+                .set_len(size)
+                .expect("sparse transcript");
+            let observed = observe(root);
+            let seat = &session(&observed).seats[0];
+            let reason =
+                format!("transcript {rounded} ({size} B) exceeds the 16 GiB stream ceiling");
+            assert_eq!(seat.coverage, Coverage::Unreadable(reason.clone()));
+            assert_eq!(seat.reason.as_deref(), Some(reason.as_str()));
+            assert!(session(&observed).total.partial);
+            let table = ae::usage::render(&observed, false);
+            assert!(
+                table.contains(&format!("live  unread ({reason}): lead")),
+                "{table}"
+            );
+            let json = ae::usage::render(&observed, true);
+            assert!(
+                json.contains(&format!("\"coverage_reason\":\"{reason}\"")),
+                "{json}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_partial_seat_shows_what_it_read_marked_approximate_and_says_why() {
+        let scratch = scratch("scan-approximate");
+        let root = scratch.path();
+        std::fs::write(
+            root.join("sessions/live/meta"),
+            format!("{LEAD}harness_session.main={CLAUDE_ID}\n"),
+        )
+        .expect("meta");
+        let mut body = String::from(
+            r#"{"type":"assistant","requestId":"r1","message":{"id":"m1","model":"claude-fable-5-1","usage":{"input_tokens":5,"output_tokens":3}}}"#,
+        );
+        body.push('\n');
+        body.push_str(&"x".repeat(1024 * 1024 + 1));
+        body.push('\n');
+        std::fs::write(transcript(root, CLAUDE_ID), body).expect("transcript");
+        let observed = observe(root);
+        let seat = &session(&observed).seats[0];
+        assert_eq!(seat.coverage, Coverage::Truncated);
+        assert_eq!(
+            seat.reason.as_deref(),
+            Some("1 line over the 1 MiB line cap was skipped")
+        );
+        let table = ae::usage::render(&observed, false);
+        let row = table
+            .lines()
+            .find(|line| line.contains("lead") && line.contains("claude"))
+            .expect("lead row");
+        assert!(row.contains("5~") && row.contains("3~"), "{row}");
+        assert!(
+            table.contains("live  partial (1 line over the 1 MiB line cap was skipped): lead"),
+            "{table}"
+        );
+    }
+
+    #[test]
+    fn unread_seats_are_all_named_and_the_note_wraps_with_its_prefix() {
+        let scratch = scratch("scan-wrap");
+        let root = scratch.path();
+        let mut meta = LEAD.to_owned();
+        let names: Vec<String> = (0..40).map(|n| format!("worker-number-{n}")).collect();
+        for (index, name) in names.iter().enumerate() {
+            let id = format!("0199c0de-1234-4890-abcd-ef01234{index:05x}");
+            writeln!(
+                meta,
+                "seat.spawned.{index}={name}\nagent_bin.spawned.{index}=claude\nharness_session.spawned.{index}={id}"
+            )
+            .expect("meta row");
+        }
+        std::fs::write(root.join("sessions/live/meta"), meta).expect("meta");
+        let table = ae::usage::render(&observe(root), false);
+        let prefix = "live  unread (transcript not found): ";
+        let notes: Vec<&str> = table
+            .lines()
+            .filter(|line| line.starts_with(prefix))
+            .collect();
+        assert!(notes.len() > 1, "{table}");
+        for line in &notes {
+            assert!(line.chars().count() <= 100, "{line}");
+        }
+        let joined = notes.join(", ");
+        for name in &names {
+            assert!(joined.contains(name.as_str()), "{name} missing:\n{table}");
+        }
+    }
+
+    #[test]
+    fn legacy_retire_rows_keep_their_pinned_line_and_name_each_seat() {
+        let scratch = scratch("scan-legacy");
+        let root = scratch.path();
+        std::fs::write(root.join("sessions/live/meta"), LEAD).expect("meta");
+        let mut journal = String::new();
+        for name in ["old-one", "old-two"] {
+            writeln!(
+                journal,
+                r#"{{"ts":"2026-09-10T09:00:00Z","actor":"lead","action":"retire","target":"{name}"}}"#
+            )
+            .expect("legacy row");
+        }
+        std::fs::write(root.join("sessions/live/events.jsonl"), journal).expect("journal");
+        let observed = observe(root);
+        assert_eq!(session(&observed).legacy_retired_unlocated, 2);
+        assert_eq!(
+            session(&observed).legacy_retired_names,
+            ["old-one", "old-two"]
+        );
+        let table = ae::usage::render(&observed, false);
+        assert!(
+            table.contains("live  retired: 2 seats unlocated (legacy retire events)"),
+            "{table}"
+        );
+        assert!(
+            table.contains("live  legacy retire events name: old-one, old-two"),
+            "{table}"
+        );
+        assert!(
+            ae::usage::render(&observed, true)
+                .contains("\"legacy_retired_names\":[\"old-one\",\"old-two\"]")
+        );
+    }
+
+    #[test]
+    fn retired_seats_past_the_locate_cap_are_named_rows_not_silence() {
+        let scratch = scratch("scan-locate-cap");
+        let root = scratch.path();
+        std::fs::write(root.join("sessions/live/meta"), LEAD).expect("meta");
+        let mut journal = String::new();
+        // More rows than any row cap a scan could hold: every one stays named.
+        let rows = 70_000_u32;
+        for n in 0..rows {
+            let id = format!("0199c0de-1234-4890-abcd-ef01{n:08x}");
+            journal.push_str(&retire(
+                &format!("gone-{n}"),
+                Some(&id),
+                &format!("spawned.{n}"),
+                true,
+            ));
+        }
+        std::fs::write(root.join("sessions/live/events.jsonl"), journal).expect("journal");
+        let observed = observe(root);
+        let seats = &session(&observed).seats;
+        let capped: Vec<&str> = seats
+            .iter()
+            .filter(|seat| seat.coverage == Coverage::Truncated)
+            .map(|seat| seat.seat.as_str())
+            .collect();
+        // The inventory is the retirements: the lead's own current row is not one.
+        assert_eq!(seats.iter().filter(|seat| seat.retired).count(), 70_000);
+        assert_eq!(capped.len(), 70_000 - 2048);
+        assert_eq!(capped.first().copied(), Some("gone-2048 (retired)"));
+        assert_eq!(capped.last().copied(), Some("gone-69999 (retired)"));
+        assert!(
+            seats
+                .iter()
+                .filter(|seat| seat.retired)
+                .all(|seat| seat.reason.is_some() || seat.coverage == Coverage::Read)
+        );
+        assert!(session(&observed).total.partial);
+        let table = ae::usage::render(&observed, false);
+        assert!(
+            table.contains("not read: more than 2048 retired seats in one journal"),
+            "{table}"
+        );
+    }
+
+    #[test]
+    fn an_overlong_journal_row_is_counted_and_later_rows_still_count() {
+        let scratch = scratch("scan-overlong-row");
+        let root = scratch.path();
+        std::fs::write(root.join("sessions/live/meta"), LEAD).expect("meta");
+        let mut journal = format!(
+            r#"{{"ts":"2026-09-10T09:00:00Z","actor":"lead","action":"state","summary":"{}"}}"#,
+            "y".repeat(70 * 1024)
+        );
+        journal.push('\n');
+        journal.push_str(&retire("after", Some(super::RETIRED_ID), "spawned.0", true));
+        std::fs::write(root.join("sessions/live/events.jsonl"), journal).expect("journal");
+        let observed = observe(root);
+        assert_eq!(
+            session(&observed).retired_scan_failure.as_deref(),
+            Some("1 journal row over the 64 KiB row cap was skipped")
+        );
+        assert!(
+            session(&observed)
+                .seats
+                .iter()
+                .any(|seat| seat.seat.starts_with("after"))
+        );
+        assert!(session(&observed).total.partial);
+    }
+
+    /// `ae quota --profiles` over one planted Claude seat, as the pure seam
+    /// renders it with a 4 GiB transcript budget.
+    fn audit_view(root: &Path, id: &str) -> String {
+        std::fs::create_dir_all(root.join(".ae/sessions/audit")).expect("sessions");
+        std::fs::write(
+            root.join("config"),
+            "[clients]\nclaude = claude\n[profiles]\np = claude --model fable\n",
+        )
+        .expect("config");
+        std::fs::write(
+            root.join(".ae/sessions/audit/meta"),
+            format!(
+                "schema=2\nmode=local\nseat.main=s-main\nprofile.main=p\nagent_bin.main=claude\nharness_session.main={id}\nconfig_home.main={}\nlaunch_time.main={NOW}\n",
+                root.join(".claude").display()
+            ),
+        )
+        .expect("meta");
+        let (config, sessions) = (root.join("config"), root.join(".ae/sessions"));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = ae::quota::run_profiles(
+            &ae::quota::Inputs {
+                home: Some(root),
+                global: Some(&config),
+                local: None,
+                sessions: Some(&sessions),
+                now: NOW,
+            },
+            4 * GIB,
+            &mut out,
+            &mut err,
+        )
+        .expect("the view renders");
+        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    #[test]
+    fn the_quota_audit_keeps_its_seat_cap_and_names_the_seat_it_skipped() {
+        let scratch = scratch("scan-audit-cap");
+        let root = scratch.path();
+        let id = "01a08046-1974-7000-8000-000000000001";
+        std::fs::File::create(transcript(root, id))
+            .expect("transcript")
+            .set_len(600 * MIB)
+            .expect("sparse transcript");
+        let text = audit_view(root, id);
+        assert!(
+            text.contains("not read (budget or seat cap)"),
+            "the audit reads a seat whole or names it:\n{text}"
+        );
+    }
+
+    /// The observer's retained-memory allowance is the observer's: a transcript
+    /// the audit's own byte budget admits loses nothing to it. 17,000 records
+    /// under distinct 8 KiB message ids retain about 140 MB by the observer's
+    /// count, past its 128 MiB allowance, in a 140 MB file well under the
+    /// audit's 512 MiB seat cap.
+    #[test]
+    fn the_quota_audit_reads_a_seat_within_its_budget_whole_whatever_the_observer_allowance() {
+        use std::io::Write as _;
+        let scratch = scratch("scan-audit-whole");
+        let root = scratch.path();
+        let id = "01a08046-1974-7000-8000-000000000002";
+        let records = 17_000_u32;
+        let mut file = std::io::BufWriter::new(
+            std::fs::File::create(transcript(root, id)).expect("transcript"),
+        );
+        let pad = "x".repeat(8 * 1024);
+        for n in 0..records {
+            writeln!(
+                file,
+                r#"{{"type":"assistant","message":{{"id":"m{n}-{pad}","model":"claude-fable-5-1","usage":{{"output_tokens":1}}}}}}"#
+            )
+            .expect("record");
+        }
+        file.flush().expect("flush");
+        drop(file);
+        let text = audit_view(root, id);
+        assert!(
+            text.contains(&format!("output={records}")),
+            "the audit lost records to the observer's allowance:\n{text}"
+        );
+        assert!(!text.contains("not read"), "{text}");
+    }
+
+    #[test]
+    fn tools_without_a_transcript_source_never_spend_the_locate_allowance() {
+        let scratch = scratch("scan-unsupported-locate");
+        let root = scratch.path();
+        std::fs::write(root.join("sessions/live/meta"), LEAD).expect("meta");
+        let mut journal = String::new();
+        let id = |n: u32| format!("0199c0de-1234-4890-abcd-ef01{n:08x}");
+        // More unsupported retirements than the allowance, then claude ones.
+        for n in 0..2100_u32 {
+            journal.push_str(&retire_as(&format!("oc{n}"), &id(n), n, "opencode"));
+        }
+        for n in 2100..2103_u32 {
+            journal.push_str(&retire_as(&format!("cl{n}"), &id(n), n, "claude"));
+        }
+        std::fs::write(root.join("sessions/live/events.jsonl"), journal).expect("journal");
+        let observed = observe(root);
+        let seats = &session(&observed).seats;
+        assert_eq!(seats.iter().filter(|seat| seat.retired).count(), 2103);
+        assert!(
+            !seats
+                .iter()
+                .any(|seat| seat.coverage == Coverage::Truncated),
+            "no row may be capped: nothing was located"
+        );
+        let unsupported = seats
+            .iter()
+            .filter(|seat| seat.coverage == Coverage::Unsupported)
+            .count();
+        assert_eq!(unsupported, 2100);
+        let missing = seats
+            .iter()
+            .filter(|seat| {
+                seat.seat.starts_with("cl")
+                    && seat.coverage == Coverage::Unreadable("transcript not found".to_owned())
+            })
+            .count();
+        assert_eq!(missing, 3, "the claude rows were located and not found");
+    }
+
+    /// One live seat that spent tokens on two models has two usage rows. It
+    /// is still one seat: the earlier certificate of the reborn slot stays named.
+    #[test]
+    fn a_live_seat_with_two_usage_rows_accounts_for_one_certificate() {
+        let scratch = scratch("scan-births-rows");
+        let root = scratch.path();
+        let id = "0199c0de-1234-4890-abcd-ef0200000000";
+        let meta = format!(
+            "{LEAD}seat.spawned.0=dual\nagent_bin.spawned.0=claude\nharness_session.spawned.0={id}\n"
+        );
+        std::fs::write(root.join("sessions/live/meta"), meta).expect("meta");
+        let records = [
+            r#"{"type":"assistant","requestId":"r1","message":{"id":"m1","model":"claude-fable-5-1","usage":{"input_tokens":5,"output_tokens":3}}}"#,
+            r#"{"type":"assistant","requestId":"r2","message":{"id":"m2","model":"claude-sonnet-5-5","usage":{"input_tokens":7,"output_tokens":2}}}"#,
+        ];
+        std::fs::write(transcript(root, id), records.join("\n") + "\n").expect("transcript");
+        let mut journal = String::new();
+        journal.push_str(&birth_row("dual", "spawned.0", 1));
+        journal.push_str(&birth_row("dual", "spawned.0", 2));
+        std::fs::write(root.join("sessions/live/events.jsonl"), journal).expect("journal");
+        let observed = observe(root);
+        let live = session(&observed);
+        assert_eq!(
+            live.seats.iter().filter(|seat| seat.seat == "dual").count(),
+            2,
+            "the seat has one row per model"
+        );
+        assert_eq!(live.unmatched_births, ["dual"]);
+    }
+
+    #[test]
+    fn a_certified_worker_with_no_retire_row_is_named_and_makes_the_total_partial() {
+        let scratch = scratch("scan-births");
+        let root = scratch.path();
+        let id = |n: u32| format!("0199c0de-1234-4890-abcd-ef02{n:08x}");
+        let meta = format!(
+            "{LEAD}seat.spawned.0=still-here\nagent_bin.spawned.0=claude\nharness_session.spawned.0={}\n",
+            id(0)
+        );
+        std::fs::write(root.join("sessions/live/meta"), meta).expect("meta");
+        let mut journal = String::new();
+        journal.push_str(&birth_row("still-here", "spawned.0", 0));
+        journal.push_str(&birth_row("gone-one", "spawned.1", 1));
+        journal.push_str(&retire_as("gone-one", &id(1), 1, "claude"));
+        journal.push_str(&birth_row("lost-one", "spawned.2", 2));
+        journal.push_str(&birth_row("lost-two", "spawned.3", 3));
+        std::fs::write(root.join("sessions/live/events.jsonl"), journal).expect("journal");
+        let observed = observe(root);
+        let live = session(&observed);
+        assert_eq!(live.unmatched_births, ["lost-one", "lost-two"]);
+        assert!(live.total.partial);
+        assert!(
+            live.seats
+                .iter()
+                .any(|seat| seat.seat == "gone-one (retired)"),
+            "a retired seat with a row is still a seat"
+        );
+        let table = ae::usage::render(&observed, false);
+        assert!(
+            table.contains("live  retired: no retire row for 2 worker births\n"),
+            "{table}"
+        );
+        assert!(
+            table.contains("live  worker births without a retire row: lost-one, lost-two\n"),
+            "{table}"
+        );
+        let json = ae::usage::render(&observed, true);
+        assert!(
+            json.contains("\"unmatched_births\":[\"lost-one\",\"lost-two\"]"),
+            "{json}"
+        );
+    }
+
+    /// With the roster unreadable no worker can be called retired: the meta
+    /// failure is the one note, and no certificate is listed as a gap.
+    #[test]
+    fn births_are_not_judged_when_the_roster_cannot_be_read() {
+        let scratch = scratch("scan-births-no-roster");
+        let root = scratch.path();
+        std::fs::remove_dir_all(root.join("sessions/live")).expect("fresh session directory");
+        std::fs::create_dir_all(root.join("sessions/live/meta")).expect("invalid meta directory");
+        let mut journal = String::new();
+        journal.push_str(&birth_row("unknown-one", "spawned.1", 1));
+        journal.push_str(&birth_row("unknown-two", "spawned.2", 2));
+        std::fs::write(root.join("sessions/live/events.jsonl"), journal).expect("journal");
+        let observed = observe(root);
+        let live = session(&observed);
+        assert!(live.meta_scan_failure.is_some());
+        assert!(
+            live.unmatched_births.is_empty(),
+            "{:?}",
+            live.unmatched_births
+        );
+        assert!(live.total.partial);
+        let table = ae::usage::render(&observed, false);
+        assert!(!table.contains("worker births"), "{table}");
+        assert!(
+            table.contains("live  seats: unread (session meta scan failed:"),
+            "{table}"
+        );
     }
 }
