@@ -2,8 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.59] - 2026-12-13
+Release proof: hp whole receipt of 03beb2962fa0bff2e9816a99bce07cace3d01dc3
+- Give the orchestrator its own rendered role
+- Add acceptance tests for stale seat instructions on list and brief
+- Show stale seat instructions with their recovery on list and brief
+- Test the stale-instructions read guard, charter age and reboot advice
+- Send a board selection typed in a web topic as the bare answer line
+- List board decisions the owner answered that still stand in desk check
+- Pin the answered fold on repeated records, other items' changes and choice counts
+- Make the upgrade line state the condition for a charter update turn, not a promise
+- Stream the usage scans and name every seat ae usage could not read
+- Cap the unretired-worker list in the usage table
+- Answer the usage mutation survivors with tests
+
 ## [v2026.12.58] - 2026-12-12
-Release proof: hp whole receipt of 1349d56c92ba3fabf7ce3206874916b331f7c532
 - Drop the reserved-item category from the relay prompt, charter and config
 - Drop the reserved badge and notice from the web page and the app
 
