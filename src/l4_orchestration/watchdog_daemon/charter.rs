@@ -947,6 +947,110 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The seat in Fast mode (codex 0.177.4, `-c service_tier=priority`) draws
+    /// the tier word after the effort in its footer. Measured styled frames,
+    /// provenance in tests/fixtures/codex-composer/README.md.
+    const FAST_IDLE: &str =
+        include_str!("../../../tests/fixtures/codex-composer/codex-idle-fast-0.177.4-199x39.esc");
+    const FAST_BUSY: &str =
+        include_str!("../../../tests/fixtures/codex-composer/codex-busy-fast-0.177.4-199x39.esc");
+
+    #[test]
+    fn a_fast_mode_codex_seat_at_an_empty_box_after_done_gets_the_charter_once() {
+        use crate::deliver::{PromptRead, region};
+        use crate::tool::{InputModel, ToolKind};
+        let tool = ToolKind::Codex;
+        let unlisted = FAST_IDLE.replacen("medium fast", "medium turbo", 1);
+        assert_ne!(unlisted, FAST_IDLE, "premise: the tier word is replaced");
+        let typed = FAST_IDLE.replacen(
+            "\u{1b}[2mAsk Codex to do anything\u{1b}[0m",
+            "Ask Codex to do anything",
+            1,
+        );
+        assert_ne!(typed, FAST_IDLE, "premise: the placeholder is typed");
+        // The halves the frame is made of, for the real Fast-mode idle capture.
+        let model = InputModel::StyleDelimited;
+        let halves = (
+            crate::deliver::prompt_read(Some(tool), Some(FAST_IDLE)),
+            region::occupancy(FAST_IDLE, model),
+            crate::harness_state::classify_seat(
+                &region::plain_text(FAST_IDLE),
+                tool,
+                &crate::harness_state::Release::Unproven,
+            ),
+        );
+        // The frame the charter step reads of each capture, and what one
+        // attempt of a seat that declared `done` does with the idle one. Both
+        // outcomes are read before either is judged.
+        let frames = [FAST_IDLE, FAST_BUSY, unlisted.as_str(), typed.as_str()]
+            .map(|capture| frame_read(tool, capture));
+        let dir = scratch("fast-tier");
+        let seat = seat_in(&dir);
+        let at_rest = Captured {
+            declared: "done",
+            early: FAST_IDLE.to_owned(),
+            late: FAST_IDLE.to_owned(),
+            frames: std::cell::Cell::new(0),
+        };
+        let (charter, pasted) = attempt_with(&dir, &seat, &at_rest);
+        let after = meta(&dir);
+        let version = crate::config::SEAT_CHARTER_VERSION;
+        // ONE assertion, so a failing run reports every value at once.
+        assert_eq!(
+            (
+                halves,
+                frames,
+                charter,
+                pasted.is_some_and(|text| text.starts_with(HEAD))
+            ),
+            (
+                (
+                    PromptRead::NoKnownPrompt,
+                    region::Occupancy::Idle,
+                    crate::harness_state::HarnessState::Idle
+                ),
+                [Frame::Idle, Frame::Held, Frame::Held, Frame::Held],
+                Charter::Attempted,
+                true
+            ),
+            "the box is empty, no prompt is drawn and the grammar reads idle; the frame is \
+             idle at rest, held while busy, with an unlisted tier word and over a typed draft; \
+             one attempt after `done` delivers the charter"
+        );
+        assert!(
+            after.contains(&format!("charter.main={version}\n")),
+            "the landed turn stamps the version: {after}"
+        );
+        assert_eq!(summaries(&dir), [Receipt::Landed.summary()]);
+        assert_eq!(at_rest.frames.get(), 2, "each gate read one frame");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // A turn running on the same seat is never interrupted.
+        let dir = scratch("fast-tier-busy");
+        let seat = seat_in(&dir);
+        let working = Captured {
+            declared: "done",
+            early: FAST_BUSY.to_owned(),
+            late: FAST_BUSY.to_owned(),
+            frames: std::cell::Cell::new(0),
+        };
+        let journal = Journal {
+            meta_dir: &dir,
+            session: "orch",
+        };
+        let charter = attempt(
+            &journal,
+            &seat,
+            &working,
+            |_, _, _| panic!("a busy Fast-mode seat reached the delivery"),
+            &mut Vec::new(),
+        )
+        .expect("no diagnostics");
+        assert_eq!(charter, Charter::Idle);
+        assert!(!meta(&dir).contains("charter_pending.main="));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_tool_whose_frame_ae_cannot_read_is_unread_without_a_capture() {
         let tool = crate::tool::ToolKind::Muse;

@@ -1933,13 +1933,27 @@ fn codex_drawn(row: &str) -> String {
         .to_owned()
 }
 
+/// The footer's `<model> <effort>[ <tier>] · <rest>` split into model, effort and
+/// rest. The tier word is read only from [`CODEX_TIERS`] and carries no meaning
+/// here: a Fast-mode footer classifies and names its model and effort exactly as
+/// the standard tier's footer does.
 fn codex_footer_parts(line: &str) -> Option<(&str, &str, &str)> {
     let (model_effort, path) = line.split_once(" · ")?;
     let mut words = model_effort.split_whitespace();
     let model = words.next()?;
     let effort = words.next()?;
-    (words.next().is_none() && !path.is_empty()).then_some((model, effort, path))
+    let tier_known = words.next().is_none_or(|tier| CODEX_TIERS.contains(&tier));
+    (tier_known && words.next().is_none() && !path.is_empty()).then_some((model, effort, path))
 }
+
+/// The service-tier words codex draws after the effort in its footer, as drawn
+/// (lowercase). A CLOSED list: a tier word that is not here leaves the footer
+/// unread, so the seat stays Unknown and no charter turn is admitted on a guess.
+/// The standard tier draws no word. STANDING OBLIGATION, like [`CODEX_MODELS`] —
+/// add a word only from a real capture. `fast` was measured in a codex 0.177.4
+/// pane started with `-c service_tier=priority` (fixtures
+/// `codex-{idle,busy}-fast-0.177.4-199x39.esc`).
+const CODEX_TIERS: [&str; 1] = ["fast"];
 
 /// The model ids codex's `-m` takes. A CLOSED list with the same STANDING
 /// OBLIGATION as [`CLAUDE_MODELS`]. codex 0.156 draws a known id by its catalog
@@ -4466,8 +4480,8 @@ mod tests {
     /// Provenance: tests/fixtures/codex-composer/README.md.
     mod ruled {
         use super::super::{
-            HarnessIdentity, HarnessState, classify, current_identity, has_human_draft,
-            observed_identity, read_frame,
+            HarnessIdentity, HarnessState, Release, classify, classify_seat, current_identity,
+            has_human_draft, observed_identity, parse_codex_identity, read_frame,
         };
         use crate::tool::ToolKind;
 
@@ -4743,6 +4757,112 @@ mod tests {
                 let capture = screen("• Done.", EMPTY, footer);
                 assert_eq!(state(&capture), Some(HarnessState::Idle), "{footer}");
                 identities(&capture, &sol_high(), footer);
+            }
+        }
+
+        /// codex 0.177.4 in Fast mode, real login, pane 199x39: the ruled box
+        /// with its footer on one row and the tier word after the effort. The
+        /// idle frame is the seat after it declared `done`; the busy frame is
+        /// the same seat eleven seconds into a turn.
+        /// Provenance: tests/fixtures/codex-composer/README.md.
+        const FAST_IDLE: &str = frame!("codex-idle-fast-0.177.4-199x39");
+        const FAST_BUSY: &str = frame!("codex-busy-fast-0.177.4-199x39");
+        const FAST_FOOTER: &str = "GPT-6.2-Sol medium fast · ~/projects/workspace/ae · main · Context 4% used · weekly 77% left";
+        const STANDARD_FOOTER: &str = "GPT-6.2-Sol medium · ~/projects/workspace/ae · main · Context 4% used · weekly 77% left";
+
+        fn sol_medium() -> HarnessIdentity {
+            HarnessIdentity {
+                model: Some("gpt-6.2-sol".to_owned()),
+                effort: Some("medium".to_owned()),
+            }
+        }
+
+        /// `frame` with the tier word of its footer row replaced by `to`.
+        fn tier_as(frame: &str, to: &str) -> String {
+            let swapped = frame.replacen("medium fast", &format!("medium {to}"), 1);
+            assert_ne!(swapped, frame, "{to:?} replaces the measured tier word");
+            plain(&swapped)
+        }
+
+        #[test]
+        fn a_fast_mode_footer_reads_like_the_standard_one() {
+            assert!(
+                plain(FAST_IDLE).contains(FAST_FOOTER),
+                "the fixture draws the measured footer"
+            );
+            assert_eq!(
+                parse_codex_identity(FAST_FOOTER),
+                sol_medium(),
+                "the tier word adds nothing to the model and the effort"
+            );
+            assert_eq!(
+                parse_codex_identity(FAST_FOOTER),
+                parse_codex_identity(STANDARD_FOOTER),
+                "the standard footer names the same model and effort"
+            );
+        }
+
+        #[test]
+        fn a_fast_mode_seat_at_an_empty_box_is_idle_and_names_its_model() {
+            let capture = plain(FAST_IDLE);
+            assert_eq!(state(&capture), Some(HarnessState::Idle));
+            assert_eq!(
+                classify_seat(&capture, ToolKind::Codex, &Release::Unproven),
+                HarnessState::Idle
+            );
+            assert!(!has_human_draft(&capture, ToolKind::Codex));
+            identities(&capture, &sol_medium(), "fast mode, idle");
+            // The same frame without the tier word is the standard seat.
+            let standard = plain(&FAST_IDLE.replacen(" fast", "", 1));
+            assert_eq!(state(&standard), Some(HarnessState::Idle));
+            identities(&standard, &sol_medium(), "standard tier, idle");
+        }
+
+        #[test]
+        fn a_fast_mode_seat_with_a_turn_running_is_busy_by_its_working_row() {
+            let capture = plain(FAST_BUSY);
+            let frame = read_frame(&capture, ToolKind::Codex);
+            assert_eq!(
+                frame.as_ref().map(|frame| frame.state),
+                Some(HarnessState::Busy)
+            );
+            assert_eq!(
+                frame.and_then(|frame| frame.current).as_deref(),
+                Some("• Working (11s • esc to interrupt)"),
+                "the row the verdict is judged by"
+            );
+            assert!(!has_human_draft(&capture, ToolKind::Codex));
+            identities(&capture, &sol_medium(), "fast mode, busy");
+        }
+
+        #[test]
+        fn only_a_measured_tier_word_is_read_after_the_effort() {
+            for to in [
+                "turbo", "priority", "flex", "Fast", "FAST", "fast2", "default",
+            ] {
+                for (name, frame) in [("idle", FAST_IDLE), ("busy", FAST_BUSY)] {
+                    let capture = tier_as(frame, to);
+                    assert_eq!(state(&capture), None, "{name}: {to}");
+                    assert_eq!(
+                        classify(&capture, ToolKind::Codex),
+                        HarnessState::Unknown,
+                        "{name}: {to}"
+                    );
+                    identities(&capture, &HarnessIdentity::default(), to);
+                }
+            }
+            for footer in [
+                "GPT-6.2-Sol medium fast extra · ~/w",
+                "GPT-6.2-Sol medium fast fast · ~/w",
+                "GPT-6.2-Sol medium fast fast",
+                "GPT-6.2-Sol fast medium · ~/w",
+                "GPT-6.2-Sol medium fast",
+            ] {
+                assert_eq!(
+                    parse_codex_identity(footer),
+                    HarnessIdentity::default(),
+                    "{footer}"
+                );
             }
         }
 

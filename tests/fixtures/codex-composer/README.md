@@ -1,7 +1,8 @@
 # Codex composer fixtures
 
 Styled (`capture-pane -e`) codex frames for the delivery grammar, suffix only:
-the last transcript row through the footer.
+the last transcript row through the footer. The two Fast-mode frames (`codex-*-fast-0.177.4-199x39.esc`)
+are the exception: they keep all 39 rows of the pane.
 
 | Fixture | Tool | Frame | Provenance |
 |---|---|---|---|
@@ -31,6 +32,8 @@ the last transcript row through the footer.
 | `codex-queued-0.174.0-30x40.esc` | codex-cli 0.174.0, stub provider | the same at 30 columns: the Working row is cut with `…` before its closing `)` | as above, pane resized |
 | `codex-held-startup-0.174.0-80x30.esc` | codex-cli 0.174.0, stub provider | a turn entered during startup and held once the session is up: the box keeps it, the model footer sits under the lower rule and `Waiting for startup` on the row under that, while codex reconnects the launch turn | 2026-12-04, private tmux server, scratch `CODEX_HOME`, the app-server daemon stopped with SIGSTOP while the turn was entered and then resumed, measured |
 | `codex-held-startup-draft-0.174.0-80x30.esc` | codex-cli 0.174.0, stub provider | the same hold before the session is up: no model footer yet, the hint directly under the lower rule | as above, captured while the daemon was stopped, from the upper rule |
+| `codex-idle-fast-0.177.4-199x39.esc` | codex-cli 0.177.4, gpt-6.2-sol medium, Fast mode (`-c service_tier=priority`) | idle after a finished turn, the seat declared done: the ruled empty box, the footer on one row with the tier word `fast` after the effort (`GPT-6.2-Sol medium fast · path · main · Context 4% used · weekly 77% left`) and the `← for agents` row with its warnings cell under it | 2026-12-13, live seat in a private ae session, real login, `capture-pane -e`, measured; transcript rows replaced, path redacted, see below |
+| `codex-busy-fast-0.177.4-199x39.esc` | codex-cli 0.177.4, gpt-6.2-sol medium, Fast mode | the same seat eleven seconds into a turn: `• Working (11s • esc to interrupt)` over the empty box and the same footer | as above |
 
 A turn entered while codex 0.174.0 waits on an MCP server that never answers
 runs at once (2026-12-04): the measured hold comes from a stopped app-server
@@ -56,3 +59,12 @@ follows the vendor's rendering code at the matching tag: the title
 (`tui/src/bottom_pane/selection_popup_common.rs::apply_row_state_style`,
 `tui/src/style.rs::accent_style_for`); cyan stands in for the accent colour,
 which depends on the terminal background. No verdict may rest on the colour.
+
+The two `codex-*-fast-0.177.4-199x39.esc` frames are the real 199x39 captures of a
+codex 0.177.4 seat started in Fast mode, with only the transcript rows replaced by
+neutral text of the same visible width: the banner name and path (rows 2 and 3), the
+marker and the user-message block (rows 7 to 11) and the agent line (row 14). The footer
+`GPT-6.2-Sol medium fast`, the status row, the composer and its rules and the hint
+row are the measured bytes. The one footer edit is the repository path (row 38), redacted to
+`~/projects/workspace/ae` at the same width. The standard tier draws the same footer
+without the `fast` word.
