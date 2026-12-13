@@ -53,6 +53,16 @@ pub(super) fn turn_fixture(rig: &Rig) {
 }
 
 fn turn_fixture_with_footer(rig: &Rig, footer: &str, state: HarnessState) {
+    turn_fixture_on(rig, &rig.tool.pane, "", footer, state);
+}
+
+pub(super) fn turn_fixture_on(
+    rig: &Rig,
+    pane: &str,
+    prefix: &str,
+    footer: &str,
+    state: HarnessState,
+) {
     // Use the delivery fixture's submit recorder and style-delimited composer.
     // Give it the measured Codex chrome so a normal running turn can have
     // exactly the same empty box as an idle turn. No fake ae verdict is set.
@@ -65,37 +75,40 @@ fn turn_fixture_with_footer(rig: &Rig, footer: &str, state: HarnessState) {
     );
     assert!(stock.contains(banner));
     assert!(stock.contains("fake-model  ~/x"));
+    let swallow = "$mode eq 'swallow'";
+    assert!(stock.contains(swallow));
     let measured = stock
+        .replace(swallow, "($mode eq 'swallow' || -e \"$control.swallow\")")
         .replacen(banner, &draw_turn, 1)
         .replace("  fake-model  ~/x", footer);
-    fs::write(&script, measured).expect("draw measured frames in the private fake TUI");
+    let measured_script = rig.root.join(format!("{prefix}measured.pl"));
+    fs::write(&measured_script, measured).expect("draw measured frames in the private fake TUI");
+    let received = rig.root.join(format!("{prefix}received"));
+    let enters = rig.root.join(format!("{prefix}enters"));
+    fs::write(&received, []).expect("empty receipt before launch");
+    fs::write(&enters, []).expect("empty Enter record before launch");
     let command = format!(
         "exec perl {} {} {} 600 codex 0 '' {}",
-        script.display(),
-        rig.root.join("received").display(),
-        rig.root.join("enters").display(),
-        rig.root.join("control").display(),
+        measured_script.display(),
+        received.display(),
+        enters.display(),
+        rig.root.join(format!("{prefix}control")).display(),
     );
-    rig.tmux(&[
-        "resize-window",
-        "-t",
-        &rig.tool.pane,
-        "-x",
-        "600",
-        "-y",
-        "40",
-    ]);
-    rig.tmux(&["respawn-pane", "-k", "-t", &rig.tool.pane, &command]);
+    rig.tmux(&["resize-window", "-t", pane, "-x", "600", "-y", "40"]);
+    rig.tmux(&["respawn-pane", "-k", "-t", pane, &command]);
     rig.wait(
-        &rig.tool.pane,
+        pane,
         "idle-shaped frame with the configured footer",
         |screen| screen.contains(IDLE) && classify(screen, ToolKind::Codex) == state,
     );
 }
 
-fn prepare_launch(rig: &Rig, global: &Path, meta: &Path) {
-    fs::write(global, "[workspace]\nquota = off\nauto_upgrade = off\n")
-        .expect("no external tools in the cycle");
+pub(super) fn prepare_launch(rig: &Rig, global: &Path, meta: &Path) {
+    fs::write(
+        global,
+        "[profiles]\nfixture = \"codex\"\n[workspace]\nquota = off\nauto_upgrade = off\n",
+    )
+    .expect("no external tools in the cycle");
     let overlay = rig.root.join("orchestrator.config");
     let current = include_str!("../../contrib/aeorchestrator/orchestrator.config");
     let (prompt, end) = current.rsplit_once("\n\"\"\"").expect("prompt delimiter");
@@ -112,16 +125,21 @@ fn prepare_launch(rig: &Rig, global: &Path, meta: &Path) {
         meta,
         format!(
             "{solo}\nmeta_agent=true\nmain_pane={}\nlocal_config={}\nconfig={}\n\
+             profile.main=fixture\nwork_dir={}\n\
              charter.main=3\ncharter_launch.main=tok-rig\n",
             rig.tool.pane,
             overlay.display(),
-            global.display()
+            global.display(),
+            rig.root
+                .canonicalize()
+                .expect("private work directory")
+                .display()
         ),
     )
     .expect("the current launch has an older charter on the same launch token");
 }
 
-fn start_watchdog(rig: &Rig, global: &Path) -> (OwnedChild, Stepper) {
+pub(super) fn start_watchdog(rig: &Rig, global: &Path) -> (OwnedChild, Stepper) {
     let channel = "orchrename-charter-step";
     let watchdog = ae()
         .arg(ae::cli::WATCHDOG_RUN)
@@ -155,6 +173,10 @@ fn start_watchdog(rig: &Rig, global: &Path) -> (OwnedChild, Stepper) {
 }
 
 fn declare(rig: &Rig, state: &str) {
+    declare_for(rig, &rig.tool.pane, state);
+}
+
+pub(super) fn declare_for(rig: &Rig, pane: &str, state: &str) {
     let world = ManuallyDrop::new(World {
         root: rig.root.clone(),
         sock: rig.socket.clone(),
@@ -168,7 +190,7 @@ fn declare(rig: &Rig, state: &str) {
         "The fixture changes the main declaration before a stepped watchdog cycle. \
          1. Keep watching | 2. Stop the fixture (recommend 1 to exercise delivery).",
     );
-    let out = world.run(Some(&rig.tool.pane), &args, &[]);
+    let out = world.run(Some(pane), &args, &[]);
     assert_eq!(out.0, Some(0), "{}", words(&out));
 }
 
@@ -367,20 +389,6 @@ fn an_unclassified_busy_charter_seat_stays_untouched_and_has_a_recovery_fact() {
     )
     .expect("record the canonical orchestrator name");
     prepare_launch(&rig, &global, &meta);
-    fs::write(
-        &global,
-        format!("[profiles]\nfixture = \"codex\"\n{}", read(&global)),
-    )
-    .expect("recorded fake harness profile");
-    fs::write(
-        &meta,
-        format!(
-            "{}profile.main=fixture\nwork_dir={}\n",
-            read(&meta),
-            rig.root.display()
-        ),
-    )
-    .expect("launch inputs for the private fixture");
     rig.tmux(&["set-environment", "-t", &rig.home, "AE_SESSION", &rig.home]);
 
     // Begin a later turn without changing the existing declaration. The same

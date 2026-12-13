@@ -408,6 +408,33 @@ mod tests {
     }
 
     #[test]
+    fn an_instructions_update_pointer_fits_a_six_digit_body_and_thirteen_byte_release() {
+        let reference = "context-1795167229-a836036f-ec62-4c39-80da-2f5d7037e502";
+        let name = format!("{reference}.instructions-update.344a73.txt");
+        let version = crate::shape::VERSION;
+        // Charge the missing release bytes to the filename to exercise the
+        // real cap check without requiring an injectable version.
+        let padding = "x".repeat(13usize.saturating_sub(version.len()));
+        let path = body(&format!("{padding}{name}"));
+        let notice = compose(
+            "instructions-update",
+            reference,
+            "watchdog",
+            &path,
+            999_999,
+            "s",
+            "s",
+            Path::new("/m/sessions/s"),
+        )
+        .expect("the real cap must leave room for a thirteen byte release");
+        assert!(notice.starts_with("⟦ae:msg from watchdog⟧[-] LONG BODY 999999 B"));
+        assert!(notice.contains(&format!("messages/{padding}{name}")));
+        assert!(notice.contains(&format!("INSTRUCTIONS UPDATE (ae {version})")));
+        assert!(notice.len() <= NOTICE_CAP);
+        assert!(head_is_wellformed(&head_of(&notice)));
+    }
+
+    #[test]
     fn a_rules_update_pointer_names_the_update_in_one_submit_under_the_cap() {
         let name = "rules-1795167229-a836036f-ec62-4c39-80da-2f5d7037e502.rules-update.344a73.txt";
         let notice = compose(
