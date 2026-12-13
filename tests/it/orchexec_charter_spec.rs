@@ -3379,8 +3379,11 @@ fn the_released_orchestrator_prompt_carries_the_chief_of_staff_charter() {
 }
 
 fn prepare_old_launch(rig: &Rig, global: &Path, meta: &Path) {
-    fs::write(global, "[workspace]\nquota = off\nauto_upgrade = off\n")
-        .expect("no external tools in the watchdog cycle");
+    fs::write(
+        global,
+        "[profiles]\nfixture = \"codex\"\n[workspace]\nquota = off\nauto_upgrade = off\n",
+    )
+    .expect("no external tools in the watchdog cycle");
     let local = rig.root.join("orchestrator.config");
     let (prompt, end) = CURRENT_OVERLAY
         .rsplit_once("\n\"\"\"")
@@ -3398,10 +3401,15 @@ fn prepare_old_launch(rig: &Rig, global: &Path, meta: &Path) {
         meta,
         format!(
             "{solo}\nmeta_agent=true\nmain_pane={}\nlocal_config={}\nconfig={}\n\
+         profile.main=fixture\nwork_dir={}\n\
          charter.main=2\ncharter_launch.main=tok-older-launch\n",
             rig.tool.pane,
             local.display(),
-            global.display()
+            global.display(),
+            rig.root
+                .canonicalize()
+                .expect("private work directory")
+                .display()
         ),
     )
     .expect("the current launch has only an older launch's charter stamp");
