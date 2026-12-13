@@ -1583,4 +1583,56 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
+
+    /// A cycle's launch snapshot counts only while a fresh meta read records
+    /// the same nonempty launch: a replaced launch (snapshot old, recorded
+    /// new), an empty id, an unproven one or another slot's yields nothing,
+    /// and only the same launch yields itself.
+    #[test]
+    fn only_a_snapshot_equal_to_the_recorded_launch_names_the_seat() {
+        let dir = scratch("snapshot");
+        let helper = super::super::SendHelper::for_session(&dir);
+        let server = crate::inventory::ServerId::Ambient;
+        let cycle_with = |launch_ids: Vec<(String, SeatLaunch)>| Cycle {
+            knobs: super::super::Knobs::default(),
+            meta_dir: &dir,
+            helper: &helper,
+            server: &server,
+            session: "orch",
+            goal: None,
+            roster: Vec::new(),
+            local_config: None,
+            lead_pair: false,
+            fleet_order: crate::theme::FleetOrder::EMPTY,
+            auto: crate::autoreseat::settings(None),
+            auto_trust: crate::config::AutoTrust::Off,
+            meta_agent: true,
+            launch_ids,
+            started: None,
+            settled: None,
+        };
+        let id = |slot: &str, launch: &str| (slot.to_owned(), SeatLaunch::Id(launch.to_owned()));
+        for (case, launch_ids, recorded) in [
+            ("replaced", vec![id(SLOT, "old")], "new"),
+            ("empty", vec![id(SLOT, "")], ""),
+            (
+                "unproven",
+                vec![(SLOT.to_owned(), SeatLaunch::Unproven("empty"))],
+                "tok",
+            ),
+            ("other slot", vec![id("worker.0", "tok")], "tok"),
+        ] {
+            assert_eq!(
+                cycle_with(launch_ids).snapshot_launch(SLOT, recorded),
+                None,
+                "{case}"
+            );
+        }
+        assert_eq!(
+            cycle_with(vec![id("worker.0", "w"), id(SLOT, "tok")]).snapshot_launch(SLOT, "tok"),
+            Some("tok".to_owned()),
+            "the same launch names the seat"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
