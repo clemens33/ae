@@ -5,11 +5,14 @@
     reason = "in-memory journal fixtures read back in one test"
 )]
 
+use super::claude;
 use super::{
-    Born, EVENTS_ROW_MAX_BYTES, JournalScan, RETIRED_LOCATE_MAX, RetiredSeat, Retirement,
-    births_note, scan_journal, stream_refusal, unmatched_births,
+    Born, CLAUDE_STREAM_MAX_BYTES, ClaudeRead, Coverage, EVENTS_ROW_MAX_BYTES, JournalScan,
+    LastByte, RETIRED_LOCATE_MAX, RetiredSeat, Retirement, SeatUsage, TableLine, Tokens,
+    births_note, scan_journal, seat_notes, stream_refusal, token_cells, unmatched_births,
+    wrapped_names,
 };
-use std::io::{BufReader, Cursor};
+use std::io::{BufRead, BufReader, Cursor, Read};
 
 const ID: &str = "0199c0de-1234-4890-abcd-ef0123456789";
 const SUMMARY: &str = "tool=claude profile=local config_home= config_home_base=";
@@ -441,5 +444,251 @@ fn the_births_note_names_up_to_three_workers_and_counts_the_rest() {
     assert_eq!(
         births_note("s", &many),
         "s  retired: no retire row for 793 worker births: w0, w1, w2, +790 more; full list: --json"
+    );
+}
+
+/// A certificate that one queue closed is skipped when the other queue reaches
+/// it, so each retire row closes a different certificate, whichever kind of
+/// retire row comes first.
+#[test]
+fn a_certificate_closed_through_one_queue_is_skipped_by_the_other() {
+    let rows = |rows: &[String]| rows.join("\n") + "\n";
+    // The slot queue closes the first certificate, then the name queue must
+    // pass it by and close the second.
+    let slot_then_name = rows(&[
+        birth("twin", "spawned.0", 1),
+        birth("twin", "spawned.1", 2),
+        retire("twin", Some(ID), Some("spawned.0"), Some(SUMMARY)),
+        retire("twin", None, None, None),
+    ]);
+    assert!(scan(slot_then_name.as_bytes()).births.is_empty());
+    // With a third certificate the same two rows leave exactly that one open.
+    let with_third = rows(&[
+        birth("twin", "spawned.0", 1),
+        birth("twin", "spawned.1", 2),
+        birth("twin", "spawned.2", 3),
+        retire("twin", Some(ID), Some("spawned.0"), Some(SUMMARY)),
+        retire("twin", None, None, None),
+    ]);
+    assert_eq!(
+        scan(with_third.as_bytes()).births,
+        [born("twin", "spawned.2")]
+    );
+    // The name queue closes the first certificate of one slot, then the slot
+    // queue must pass it by and close the second.
+    let name_then_slot = rows(&[
+        birth("twin", "spawned.0", 1),
+        birth("twin", "spawned.0", 2),
+        retire("twin", None, None, None),
+        retire("twin", Some(ID), Some("spawned.0"), Some(SUMMARY)),
+    ]);
+    assert!(scan(name_then_slot.as_bytes()).births.is_empty());
+}
+
+/// The row cap counts the bytes of a row without its LF: a retire row of
+/// exactly the cap is read, one byte more is skipped and counted.
+#[test]
+fn a_row_of_exactly_the_cap_is_read_and_one_byte_more_is_skipped() {
+    let row = |pad: usize| {
+        let summary = format!(
+            "tool=claude profile=local config_home={} config_home_base=",
+            "h".repeat(pad)
+        );
+        retire("fat", Some(ID), Some("spawned.0"), Some(&summary))
+    };
+    // The cap is the documented 64 KiB: the fixtures are built at the literal
+    // lengths, never from the constant under test.
+    let pad = 65_536 - row(0).len();
+    let exact = row(pad);
+    assert_eq!(exact.len(), 65_536);
+    let found = scan(format!("{exact}\n").as_bytes());
+    assert_eq!(found.overlong_rows, 0);
+    assert_eq!(found.retirements.len(), 1);
+    let found = scan(format!("{}\n", row(pad + 1)).as_bytes());
+    assert_eq!(found.overlong_rows, 1);
+    assert!(found.retirements.is_empty());
+}
+
+/// The wrapper remembers the last byte it handed out, through either door of
+/// the reader: a plain read and a fill-and-consume.
+#[test]
+fn the_last_byte_reader_remembers_what_it_consumed_by_read_or_by_consume() {
+    let mut by_read = LastByte {
+        inner: Cursor::new(b"ab\n".to_vec()),
+        last: None,
+    };
+    let mut out = [0_u8; 8];
+    assert_eq!(by_read.read(&mut out).expect("reads"), 3);
+    assert_eq!(by_read.last, Some(b'\n'));
+    assert_eq!(by_read.read(&mut out).expect("reads"), 0);
+    assert_eq!(
+        by_read.last,
+        Some(b'\n'),
+        "end of input keeps the last byte"
+    );
+    let mut by_consume = LastByte {
+        inner: Cursor::new(b"xyz".to_vec()),
+        last: None,
+    };
+    assert_eq!(by_consume.fill_buf().expect("fills"), b"xyz");
+    by_consume.consume(2);
+    assert_eq!(by_consume.last, Some(b'y'));
+}
+
+/// The stream ceiling is the 16 GiB the command reference names; the pin is
+/// the literal byte count, not an expression of the constant.
+#[test]
+fn the_stream_ceiling_is_sixteen_gibibytes() {
+    assert_eq!(CLAUDE_STREAM_MAX_BYTES, 17_179_869_184);
+}
+
+fn note_texts(lines: Vec<TableLine>) -> Vec<String> {
+    lines
+        .into_iter()
+        .filter_map(|line| match line {
+            TableLine::Note(text) => Some(text),
+            TableLine::Cells(_) => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_note_wraps_where_the_next_name_no_longer_fits_in_a_hundred_columns() {
+    // "p: " and 40 columns of name, then ", " and 55 more reach exactly 100.
+    let first = "a".repeat(40);
+    let fits = "b".repeat(55);
+    let spills = "b".repeat(56);
+    assert_eq!(
+        note_texts(wrapped_names("p: ", &[&first, &fits])),
+        [format!("p: {first}, {fits}")]
+    );
+    assert_eq!(
+        note_texts(wrapped_names("p: ", &[&first, &spills])),
+        [format!("p: {first}"), format!("p: {spills}")]
+    );
+    assert_eq!(
+        note_texts(wrapped_names("p: ", &[&first, &fits, "c"])),
+        [format!("p: {first}, {fits}"), "p: c".to_owned()]
+    );
+    assert!(note_texts(wrapped_names("p: ", &[])).is_empty());
+}
+
+fn seat_row(name: &str, coverage: Coverage, reason: Option<&str>) -> SeatUsage {
+    SeatUsage {
+        seat: name.to_owned(),
+        slot: "spawned.0".to_owned(),
+        tool: "claude".to_owned(),
+        model: "?".to_owned(),
+        tokens: Tokens::default(),
+        usd_micro: None,
+        observed_at: None,
+        retired: false,
+        coverage,
+        approximate: false,
+        reason: reason.map(str::to_owned),
+    }
+}
+
+#[test]
+fn seat_notes_group_by_kind_and_reason_in_first_seen_order() {
+    let unread = |name: &str, reason: &str| {
+        seat_row(name, Coverage::Unreadable(reason.to_owned()), Some(reason))
+    };
+    let seats = [
+        unread("a", "x"),
+        unread("b", "x"),
+        unread("c", "y"),
+        seat_row("d", Coverage::Truncated, Some("x")),
+        seat_row("e", Coverage::Unlocated, Some("x")),
+        seat_row("f", Coverage::Read, None),
+        unread("g", "x"),
+    ];
+    assert_eq!(
+        note_texts(seat_notes("s", &seats)),
+        [
+            "s  unread (x): a, b, g",
+            "s  unread (y): c",
+            "s  partial (x): d",
+            "s  unlocated (x): e",
+        ]
+    );
+    assert!(note_texts(seat_notes("s", &[])).is_empty());
+}
+
+fn claude_line(message: &str) -> String {
+    format!(
+        r#"{{"type":"assistant","requestId":"rq","message":{{"id":"{message}","model":"m","usage":{{"input_tokens":1,"output_tokens":0}}}}}}"#
+    )
+}
+
+/// One keyed record in the parent and one in a sidechain. The parent is parsed
+/// under `parent_allowance` bytes. The sidechain is parsed with the default
+/// allowance, which its one record fits.
+fn claude_read(parent_allowance: usize, skipped_lines: u64) -> ClaudeRead {
+    let retained = claude::Retained::new(parent_allowance);
+    let mut parser = claude::Parser::with_retained(&retained);
+    parser.push(claude_line("p").as_bytes());
+    ClaudeRead {
+        parent: parser.finish(),
+        sidechains: vec![claude::parse(claude_line("s").as_bytes())],
+        observed_at: None,
+        skipped_lines,
+    }
+}
+
+#[test]
+fn a_partial_read_names_each_cause_with_its_count() {
+    // A complete parent proves the sidechain replays: nothing is partial.
+    assert_eq!(claude_read(usize::MAX, 0).partial_reason(), None);
+    // A parent that kept nothing dropped one record and cannot rule out the
+    // sidechain's one.
+    assert_eq!(
+        claude_read(0, 0).partial_reason().as_deref(),
+        Some(
+            "retained-memory budget spent (1 usage records dropped); 1 sidechain usage records not added: the parent transcript dropped records, so replays cannot be ruled out"
+        )
+    );
+    // Each count stands alone: skipped lines, with and without a drop.
+    assert_eq!(
+        claude_read(usize::MAX, 1).partial_reason().as_deref(),
+        Some("1 line over the 1 MiB line cap was skipped")
+    );
+    assert_eq!(
+        claude_read(usize::MAX, 3).partial_reason().as_deref(),
+        Some("3 lines over the 1 MiB line cap were skipped")
+    );
+    assert_eq!(
+        claude_read(0, 2).partial_reason().as_deref(),
+        Some(
+            "2 lines over the 1 MiB line cap were skipped; retained-memory budget spent (1 usage records dropped); 1 sidechain usage records not added: the parent transcript dropped records, so replays cannot be ruled out"
+        )
+    );
+}
+
+#[test]
+fn a_truncated_row_shows_the_mark_only_when_its_figures_are_approximate() {
+    let mut seat = seat_row("a", Coverage::Truncated, Some("x"));
+    seat.tokens = Tokens {
+        input: 1_500,
+        cache_write: 2,
+        cache_read: 3_000_000,
+        output: 4,
+    };
+    // Nothing was read: the figures are not usage, however they are filled.
+    let unknown = || "?".to_owned();
+    assert_eq!(
+        token_cells(&seat),
+        (unknown(), unknown(), unknown(), unknown())
+    );
+    // A partial read: real figures, each marked.
+    seat.approximate = true;
+    assert_eq!(
+        token_cells(&seat),
+        (
+            "1k~".to_owned(),
+            "2~".to_owned(),
+            "3.0M~".to_owned(),
+            "4~".to_owned()
+        )
     );
 }

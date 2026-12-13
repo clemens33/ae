@@ -2210,13 +2210,24 @@ mod usage_scan_driver {
             .filter(|line| line.starts_with(prefix))
             .collect();
         assert!(notes.len() > 1, "{table}");
+        assert!(
+            notes.len() < names.len(),
+            "the names share notes, not one note each:\n{table}"
+        );
         for line in &notes {
             assert!(line.chars().count() <= 100, "{line}");
         }
-        let joined = notes.join(", ");
-        for name in &names {
-            assert!(joined.contains(name.as_str()), "{name} missing:\n{table}");
-        }
+        // Every name exactly once: comma-delimited, so worker-number-1 is not
+        // satisfied by worker-number-10.
+        let mut listed: Vec<&str> = notes
+            .iter()
+            .filter_map(|line| line.strip_prefix(prefix))
+            .flat_map(|rest| rest.split(", "))
+            .collect();
+        listed.sort_unstable();
+        let mut expected: Vec<&str> = names.iter().map(String::as_str).collect();
+        expected.sort_unstable();
+        assert_eq!(listed, expected, "{table}");
     }
 
     #[test]
@@ -2373,6 +2384,48 @@ mod usage_scan_driver {
         assert!(
             text.contains("not read (budget or seat cap)"),
             "the audit reads a seat whole or names it:\n{text}"
+        );
+    }
+
+    /// The seat cap is a limit, not a refusal point: a seat of exactly 512 MiB
+    /// is read, and one byte more is named as skipped. Both are sparse files of
+    /// literal lengths, never derived from the constant under test.
+    #[test]
+    fn the_quota_audit_reads_a_seat_of_exactly_the_cap_and_names_one_byte_more() {
+        let scratch = scratch("scan-audit-cap-edge");
+        let root = scratch.path();
+        let id = "01a08046-1974-7000-8000-000000000003";
+        let refusal = "not read (budget or seat cap)";
+        // One known record, then a sparse tail up to the literal length.
+        std::fs::write(
+            transcript(root, id),
+            concat!(
+                r#"{"type":"assistant","message":{"id":"m1","model":"claude-fable-5-1","usage":{"output_tokens":7}}}"#,
+                "\n"
+            ),
+        )
+        .expect("transcript");
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(transcript(root, id))
+            .expect("transcript");
+        file.set_len(536_870_912).expect("sparse transcript");
+        drop(file);
+        let at_cap = audit_view(root, id);
+        assert!(
+            at_cap.contains("output=7") && !at_cap.contains(refusal),
+            "a seat at the cap is read and its known usage reported:\n{at_cap}"
+        );
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(transcript(root, id))
+            .expect("transcript");
+        file.set_len(536_870_913).expect("sparse transcript");
+        drop(file);
+        let over = audit_view(root, id);
+        assert!(
+            over.contains(refusal),
+            "one byte over the cap is named:\n{over}"
         );
     }
 

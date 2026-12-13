@@ -7,11 +7,13 @@
 )]
 
 use super::{
-    ModelUsage, Parser, Retained, SLOT_OVERHEAD, entry, model_cost, parse, reduce, unproven_replays,
+    Index, Key, ModelUsage, NONE, Parser, RETAINED_MAX_BYTES, Retained, SLOT_OVERHEAD, Slot, entry,
+    model_cost, parse, reduce, unproven_replays,
 };
 use crate::json;
 use crate::usage::Tokens;
 use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasher;
 
 /// The pre-bound algorithm, kept whole as the oracle: one growing list of
 /// entries, one map from the key strings to a position, clones everywhere.
@@ -344,4 +346,101 @@ fn the_same_message_id_with_and_without_a_request_id_are_two_keys() {
     ]
     .join("\n");
     assert_eq!(reduce(&parse(text.as_bytes()), &[])[0].tokens.input, 3);
+}
+
+#[test]
+fn the_seat_allowance_is_128_mebibytes_and_an_unbounded_one_has_no_limit() {
+    // The literal byte count, not an expression of the constant.
+    assert_eq!(RETAINED_MAX_BYTES, 134_217_728);
+    assert_eq!(Retained::default().left(), 134_217_728);
+    assert_eq!(Retained::unbounded().left(), usize::MAX);
+}
+
+fn slot_of(message: &str, request: Option<&str>) -> Slot {
+    Slot {
+        key: Some(Key {
+            message: message.into(),
+            request: request.map(Into::into),
+        }),
+        model: 0,
+        tokens: Tokens::default(),
+    }
+}
+
+/// Two keys on one chain, as a hash collision builds it: the lookup walks past
+/// the slot of the other key, whichever half of the key differs.
+#[test]
+fn a_chain_lookup_skips_a_slot_of_another_key() {
+    let cases = [
+        // Same message, other request.
+        (("m", Some("r1")), ("m", Some("r2"))),
+        // Other message, same request.
+        (("m1", Some("r")), ("m2", Some("r"))),
+        // Same message, one key without a request.
+        (("m", None), ("m", Some("r"))),
+    ];
+    for (other, wanted) in cases {
+        let slots = [slot_of(other.0, other.1), slot_of(wanted.0, wanted.1)];
+        let mut index = Index::new();
+        let hash = index.hash(wanted.0, wanted.1);
+        index.heads.insert(hash, 0);
+        index.next = vec![1, NONE];
+        assert_eq!(
+            index.find(&slots, wanted.0, wanted.1),
+            Some(1),
+            "{wanted:?}"
+        );
+        // A chain holding only the other key does not answer for this one.
+        index.next = vec![NONE, NONE];
+        assert_eq!(index.find(&slots, wanted.0, wanted.1), None, "{wanted:?}");
+    }
+}
+
+/// The chains are the buckets of the index's own hasher, one per distinct
+/// hash of a key: a hash that sent every key to one chain would give the same
+/// answers and make the index quadratic. The expected buckets come from the
+/// same hasher, so a legitimate collision is accepted.
+#[test]
+fn keys_land_on_the_chains_of_their_hashes() {
+    let retained = Retained::unbounded();
+    let mut parser = Parser::with_retained(&retained);
+    let mut expected: HashSet<u64> = HashSet::new();
+    for n in 0..1000 {
+        let id = format!("id-{n}");
+        parser.push(line(Some(&id), Some("rq"), "m", 1, 0).as_bytes());
+        expected.insert(parser.index.hasher.hash_one((id.as_str(), Some("rq"))));
+    }
+    let chains: HashSet<u64> = parser.index.heads.keys().copied().collect();
+    assert_eq!(chains, expected);
+    assert!(chains.len() > 900, "{} chains for 1000 keys", chains.len());
+    assert_eq!(parser.finish().dropped(), 0);
+}
+
+/// A kept model name is charged twice its length, for its two stored copies:
+/// two otherwise identical streams that differ by eight bytes of model name
+/// leave sixteen bytes less of the same allowance.
+#[test]
+fn a_kept_model_name_is_charged_for_its_two_copies() {
+    let left_after = |model: &str| {
+        let retained = Retained::new(1 << 20);
+        let mut parser = Parser::with_retained(&retained);
+        parser.push(line(Some("id"), Some("rq"), model, 1, 0).as_bytes());
+        assert_eq!(parser.finish().dropped(), 0);
+        retained.left()
+    };
+    assert_eq!(left_after("a") - left_after("aaaaaaaaa"), 16);
+}
+
+/// Two sidechains that carry the same key with the same total size, under an
+/// empty parent (a parent record of the key would drop both): the first
+/// snapshot stays, the later one does not replace its model or its split.
+#[test]
+fn a_later_snapshot_of_equal_size_does_not_replace_the_one_held() {
+    let parent = parse(b"");
+    let first = parse(line(Some("s"), Some("rq"), "model-a", 3, 2).as_bytes());
+    let second = parse(line(Some("s"), Some("rq"), "model-b", 2, 3).as_bytes());
+    let usage = reduce(&parent, &[first, second]);
+    let models: Vec<&str> = usage.iter().map(|row| row.model.as_str()).collect();
+    assert_eq!(models, ["model-a"]);
+    assert_eq!((usage[0].tokens.input, usage[0].tokens.output), (3, 2));
 }
