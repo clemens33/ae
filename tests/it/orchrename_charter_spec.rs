@@ -67,7 +67,16 @@ pub(super) fn turn_fixture_on(
     // Give it the measured Codex chrome so a normal running turn can have
     // exactly the same empty box as an idle turn. No fake ae verdict is set.
     let script = rig.root.join("faketui.pl");
-    let stock = fs::read_to_string(&script).expect("stock delivery fixture");
+    let stock_path = rig.root.join("faketui-stock.pl");
+    let (stock, measured_script) = if prefix.is_empty() {
+        // The recovery terminal reuses the main pane's measured faketui.pl.
+        fs::copy(&script, &stock_path).expect("keep the original script for secondary panes");
+        let stock = fs::read_to_string(&stock_path).expect("stock delivery fixture");
+        (stock, script)
+    } else {
+        let stock = fs::read_to_string(&stock_path).expect("stock delivery fixture");
+        (stock, rig.root.join(format!("{prefix}measured.pl")))
+    };
     let banner = r#"print "fake tui transcript\r\n";"#;
     let draw_turn = format!(
         "print (-e \"$control.busy\" ? \"{BUSY}\\r\\n\" : \"{IDLE}\\r\\n\");\
@@ -81,7 +90,6 @@ pub(super) fn turn_fixture_on(
         .replace(swallow, "($mode eq 'swallow' || -e \"$control.swallow\")")
         .replacen(banner, &draw_turn, 1)
         .replace("  fake-model  ~/x", footer);
-    let measured_script = rig.root.join(format!("{prefix}measured.pl"));
     fs::write(&measured_script, measured).expect("draw measured frames in the private fake TUI");
     let received = rig.root.join(format!("{prefix}received"));
     let enters = rig.root.join(format!("{prefix}enters"));
