@@ -1,0 +1,7 @@
+seat.main=lead
+launch_id.main=tok
+instructions.main=tok:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+instructions_pending.main=tok:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210,0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+seat.worker.0=colead
+launch_id.worker.0=peer
+instructions_pending.worker.0=peer:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210

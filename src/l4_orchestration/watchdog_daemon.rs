@@ -2899,6 +2899,11 @@ impl Cycle<'_> {
                 charter => charter,
             }
         };
+        // A lead-role seat of any other session gets its changed render as one
+        // turn of its own; the orchestrator's charter step above sends its.
+        if !self.meta_agent {
+            self.context_update(&observed, settling, err)?;
+        }
         let (overview, desk) = if self.meta_agent
             && self.knobs.sweep.enabled()
             && charter != charter::Charter::Attempted

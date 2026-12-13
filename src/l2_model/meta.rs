@@ -796,8 +796,8 @@ impl RewriteError {
 /// The orchestrator dictation's launch proof: `voice.<slot>` holds the launch
 /// id of the start whose executed argv carried ae's own voice `--settings`
 /// word (`run::voice_settings`). The parse records the row as an unknown key
-/// and interprets nothing; [`voice_proved`] reads it raw, as [`claim_charter`]
-/// reads `charter_launch.<slot>`.
+/// and interprets nothing; [`voice_proved`] reads it raw, as
+/// [`instructions_held`] reads `instructions.<slot>`.
 pub(crate) const VOICE_PREFIX: &str = "voice.";
 
 /// The facts a fallback's guard compares.

@@ -1,15 +1,22 @@
 //! The orchestrator seat's charter update (D5): one turn that hands a running
-//! seat the current instructions when its launch holds an older charter.
+//! seat its current rendered instructions when its launch holds an older
+//! charter or another render. The lead-role seats of every other session get
+//! the same turn from [`context`].
 
 use super::{Cycle, Event, Journal, SeatLaunch, Write, tmux};
 use crate::deliver::{Delivered, DeliveryVerification, Failure, Stage};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod context;
 mod rules;
 
 /// The first words of the turn, which the seat and its owner read.
 const HEAD: &str = "CHARTER UPDATE (ae ";
+
+/// The sentence the first payload line of every update turn carries: the seat
+/// takes the new instructions without a turn of its own.
+const ADOPT_SILENTLY: &str = "Read the body fully and adopt it silently. Keep your current task and declared state. Do not re-ask the owner or answer a closed question.";
 
 /// The slot the orchestrator seat runs in.
 const SLOT: &str = "main";
@@ -24,8 +31,9 @@ pub(super) enum Charter {
     Idle,
     /// A turn was attempted: the cycle sends the seat no overview beside it.
     Attempted,
-    /// The current launch holds a claim from an earlier cycle whose turn is
-    /// unconfirmed: the overview carries the owner's remedy.
+    /// The current launch holds a claim whose turn is unconfirmed: a charter
+    /// claim from before render-scoped claims, or a claim of the current
+    /// render. The overview carries the owner's remedy.
     Unresolved,
 }
 
@@ -36,7 +44,7 @@ enum Receipt {
     Landed,
     /// Refused before anything was pasted: a later cycle may try again.
     BeforeSubmit,
-    /// Pasted, or not provably unpasted: never sent again to this launch.
+    /// Pasted, or not provably unpasted: never sent again for this render.
     Unconfirmed,
 }
 
@@ -72,60 +80,77 @@ impl Receipt {
         match self {
             Self::Landed => "charter update delivered",
             Self::BeforeSubmit => "charter update refused before submit; a later cycle retries",
-            Self::Unconfirmed => "charter update unconfirmed; not sent again to this launch",
+            Self::Unconfirmed => "charter update unconfirmed; not sent again for this render",
         }
     }
 }
 
-/// Settle the claim of launch `launch` by `receipt`: a landed turn becomes
-/// the stamp, a refusal before submit drops the claim, and an unconfirmed
-/// turn keeps it, so no cycle sends the turn to that launch again.
+/// Settle the claim of render `wanted` for launch `launch` of `slot` by
+/// `receipt`: a landed turn becomes the confirmed stamp (with `charter`, the
+/// charter that render teaches, for the orchestrator seat), a refusal before
+/// submit drops only this claim, and an unconfirmed turn keeps it, so no
+/// cycle sends that render to that launch again.
 fn settle(
     meta_dir: &Path,
-    launch: &str,
+    (slot, launch): (&str, &str),
+    wanted: &str,
+    charter: Option<u32>,
     receipt: Receipt,
 ) -> Result<(), crate::meta::RewriteError> {
     match receipt {
         Receipt::Landed => {
-            crate::meta::set_charter(meta_dir, SLOT, launch, crate::config::SEAT_CHARTER_VERSION)
-                .map(|_| ())
+            crate::meta::land_instructions(meta_dir, slot, launch, wanted, charter).map(|_| ())
         }
-        Receipt::BeforeSubmit => crate::meta::release_charter(meta_dir, SLOT, launch).map(|_| ()),
+        Receipt::BeforeSubmit => {
+            crate::meta::release_instructions(meta_dir, slot, launch, wanted).map(|_| ())
+        }
         Receipt::Unconfirmed => Ok(()),
     }
 }
 
-/// The proved seat a charter turn may reach, from one meta snapshot and this
-/// cycle's pane observation.
+/// The address of one proved seat a watchdog turn may reach, from one meta
+/// snapshot and this cycle's pane observation.
 struct Seat {
-    /// The main agent's name.
+    /// The slot the seat runs in: `main`, or `worker.0` of a lead pair.
+    slot: &'static str,
+    /// The seat's agent name.
     agent: String,
-    /// The recorded main pane, which this cycle observed in the main slot.
+    /// The recorded pane, which this cycle observed in the slot.
     pane: String,
     /// The launch token this cycle's snapshot holds, carried through the
     /// claim, the admission and the stamp.
     launch: String,
-    /// The charter the launch recorded, 1 when it recorded none for itself.
-    running: u32,
-    /// Whether this launch already holds a claim.
-    claimed: bool,
-    /// The seat overlay the snapshot records as the local config, proven
-    /// by [`crate::meta::dispatcher_proof`]: the one file the charter text
-    /// comes from.
-    overlay: PathBuf,
     /// The session id the snapshot records, which keys the seat's declarations.
     session_id: String,
 }
 
+/// The proved orchestrator seat and its charter rows.
+struct Orchestrator {
+    /// Its address, in the main slot.
+    seat: Seat,
+    /// The charter the launch recorded, 1 when it recorded none for itself.
+    running: u32,
+    /// Whether this launch holds a charter claim (`charter_pending.main`): one
+    /// only a core from before render-scoped claims takes, honoured so its
+    /// possibly pasted turn is never replayed.
+    claimed: bool,
+    /// The seat overlay the snapshot records as the local config, proven
+    /// by [`crate::meta::dispatcher_proof`]: the one file whose prompt must
+    /// teach the current charter.
+    overlay: PathBuf,
+}
+
 impl Cycle<'_> {
-    /// Hand the orchestrator seat the current charter once per launch: when
-    /// the seat is proved, the charter its launch recorded is older than
-    /// [`crate::config::SEAT_CHARTER_VERSION`], the seat [`admits`] the turn
-    /// and the prompt of the seat overlay teaches the current one. A
-    /// launch-bound claim is taken under the meta lock before the first key;
-    /// only a refusal the delivery proves came before any paste drops it, a
-    /// landed turn turns it into the stamp, and anything else keeps it, so the
-    /// turn is never sent twice to one launch. A `settling` cycle attempts
+    /// Hand the orchestrator seat its current instructions once per render:
+    /// when the seat is proved, its launch holds an older charter or another
+    /// render than the one a start renders now, the seat [`admits`] the turn
+    /// and the prompt of the seat overlay teaches the current charter. The
+    /// turn's body is the whole current render. A render-scoped claim is taken
+    /// under the meta lock before the first key; only a refusal the delivery
+    /// proves came before any paste drops it, a landed turn turns it into the
+    /// stamps, and anything else keeps it, so one render is never sent twice
+    /// to one launch while its turn is unconfirmed. A launch holding a charter
+    /// claim of an older core gets nothing. A `settling` cycle attempts
     /// nothing.
     ///
     /// # Errors
@@ -137,20 +162,21 @@ impl Cycle<'_> {
         settling: bool,
         err: &mut impl Write,
     ) -> crate::error::Result<Charter> {
-        let Some(seat) = self.charter_seat(observed) else {
+        let Some(orchestrator) = self.charter_seat(observed) else {
             return Ok(Charter::Idle);
         };
-        if seat.claimed {
+        if orchestrator.claimed {
             return Ok(Charter::Unresolved);
         }
-        if settling || !behind(seat.running) {
+        if settling {
             return Ok(Charter::Idle);
         }
+        let seat = &orchestrator.seat;
         let sight = Live {
             meta_dir: self.meta_dir,
             session: self.session,
             server: self.server,
-            seat: &seat,
+            seat,
             tool: crate::tool::ToolKind::from_binary_name(
                 self.agent_bin(SLOT).as_deref().unwrap_or_default(),
             ),
@@ -159,13 +185,18 @@ impl Cycle<'_> {
             meta_dir: self.meta_dir,
             session: self.session,
         };
+        let Some(first) = render_or_note(self.meta_dir, SLOT, &sight, Turn::Charter, err)? else {
+            return Ok(Charter::Idle);
+        };
         attempt(
             &journal,
-            &seat,
+            &orchestrator,
             &sight,
+            first,
+            || current_render(self.meta_dir, SLOT),
             |reference, compose, err| {
                 self.deliver_turn(
-                    &seat,
+                    seat,
                     crate::watchdog::CHARTER_UPDATE_ACTION,
                     reference,
                     compose,
@@ -180,7 +211,7 @@ impl Cycle<'_> {
     /// main slot passes [`crate::meta::dispatcher_proof`] against a fresh meta
     /// read, the proof the seat's own commands pass, and the cycle's launch
     /// snapshot names the launch that read records.
-    fn charter_seat(&self, observed: &[tmux::WatchPane]) -> Option<Seat> {
+    fn charter_seat(&self, observed: &[tmux::WatchPane]) -> Option<Orchestrator> {
         if !self.meta_agent {
             return None;
         }
@@ -200,32 +231,39 @@ impl Cycle<'_> {
                 .map(str::to_owned)
         };
         let row = |key: &str| text(&format!("{key}.{SLOT}")).unwrap_or_default();
-        let launch = match self.launch_ids.iter().find(|(slot, _)| slot == SLOT) {
-            Some((_, SeatLaunch::Id(id))) if !id.is_empty() && *id == row("launch_id") => {
-                id.clone()
-            }
-            _ => return None,
-        };
+        let launch = self.snapshot_launch(SLOT, &row("launch_id"))?;
         let running = if row("charter_launch") == launch {
             row("charter").parse::<u32>().unwrap_or(1)
         } else {
             1
         };
-        Some(Seat {
-            agent: agent.to_owned(),
-            pane: pane.pane_id.clone(),
+        Some(Orchestrator {
             claimed: row("charter_pending") == launch,
-            launch,
             running,
             overlay: PathBuf::from(text(crate::config::LOCAL_CONFIG_KEY)?),
-            session_id: text("session_id").unwrap_or_default(),
+            seat: Seat {
+                slot: SLOT,
+                agent: agent.to_owned(),
+                pane: pane.pane_id.clone(),
+                launch,
+                session_id: text("session_id").unwrap_or_default(),
+            },
         })
     }
 
+    /// The launch this cycle's snapshot holds for `slot`, when it is a nonempty
+    /// launch id equal to `recorded`, the one a fresh meta read records.
+    fn snapshot_launch(&self, slot: &str, recorded: &str) -> Option<String> {
+        match self.launch_ids.iter().find(|(seen, _)| seen == slot) {
+            Some((_, SeatLaunch::Id(id))) if !id.is_empty() && id == recorded => Some(id.clone()),
+            _ => None,
+        }
+    }
+
     /// One composed turn of `action` to the proved pane on this cycle's
-    /// server, admitted in process as ae's own leg against the launch `seat`
-    /// carries, and its typed receipt. `compose` runs after the delivery's
-    /// quiet gate, just before the paste; its `None` pastes nothing.
+    /// server, admitted in process as ae's own leg against the slot and launch
+    /// `seat` carries, and its typed receipt. `compose` runs after the
+    /// delivery's quiet gate, just before the paste; its `None` pastes nothing.
     fn deliver_turn(
         &self,
         seat: &Seat,
@@ -240,7 +278,7 @@ impl Cycle<'_> {
             pane: &seat.pane,
             logged_target: &seat.agent,
             target_session: self.session,
-            pane_slot: SLOT,
+            pane_slot: seat.slot,
             own_session: self.session,
             action,
             reference,
@@ -250,7 +288,8 @@ impl Cycle<'_> {
             defer: DEFER,
             composed: crate::tool::Composed::NONE,
         };
-        let Some(guard) = crate::tracked::admit_leg(&request, (SLOT, &seat.launch), err)? else {
+        let Some(guard) = crate::tracked::admit_leg(&request, (seat.slot, &seat.launch), err)?
+        else {
             return Ok(Receipt::BeforeSubmit);
         };
         let delivery =
@@ -259,27 +298,127 @@ impl Cycle<'_> {
     }
 }
 
-/// One charter attempt for `seat`, whose launch holds an older charter. The
-/// seat must [`admits`] the turn at this early read. Then the claim is taken,
-/// and `deliver` composes the turn through a closure that reads `sight` again
-/// (the late gate): a seat that turned busy or changed its declaration in
-/// between gets nothing pasted, and the refusal before submit releases its
-/// claim for a later cycle. The receipt settles the claim and is journaled.
+/// The context a start of `slot` of the session at `meta_dir` would render
+/// now, or `None` when the seat read refuses: exactly the bytes the confirmed
+/// stamp fingerprints.
+fn current_render(meta_dir: &Path, slot: &str) -> Option<String> {
+    crate::run::current_context(meta_dir, slot)
+        .ok()
+        .map(|(context, _)| context)
+}
+
+/// [`current_render`] at the start of an update step, with the winning prompt
+/// that render carries ([`crate::run::current_context`]). A refused render sends
+/// nothing and claims nothing, but not silently: when `sight` [`admits`]
+/// `turn` at this read, so the refusal alone keeps the turn away, one
+/// [`refused_line`] names the slot and the reason.
+///
+/// # Errors
+///
+/// Only a failure to write `err`.
+fn render_or_note(
+    meta_dir: &Path,
+    slot: &str,
+    sight: &impl Sight,
+    turn: Turn,
+    err: &mut impl Write,
+) -> crate::error::Result<Option<(String, Option<String>)>> {
+    match crate::run::current_context(meta_dir, slot) {
+        Ok(rendered) => Ok(Some(rendered)),
+        Err(why) => {
+            if admits(sight, turn) {
+                writeln!(err, "{}", refused_line(slot, &why))?;
+            }
+            Ok(None)
+        }
+    }
+}
+
+/// The diagnostic of a refused render: the slot and the first line of the
+/// reason a start of the seat would give, made inert.
+fn refused_line(slot: &str, why: &str) -> String {
+    format!(
+        "ae: watchdog: no instructions update for {slot}: its current render is refused ({})",
+        crate::evidence::inert(why.lines().next().unwrap_or_default())
+    )
+}
+
+/// The first payload line of an update turn: `head` (the turn's first words),
+/// the release, `changed`, the silent-adoption sentence and `keeps`, which
+/// says what the render replaces and that a held OWNER STANDING RULES block
+/// stays in force.
+fn head_line(head: &str, changed: &str, keeps: &str) -> String {
+    format!(
+        "{head}{}): {changed} {ADOPT_SILENTLY} {keeps}",
+        crate::shape::VERSION
+    )
+}
+
+/// The orchestrator's update turn for the whole current `render`.
+fn charter_body(render: &str) -> String {
+    let head = head_line(
+        HEAD,
+        "your instructions changed.",
+        "These replace your earlier instructions; an OWNER STANDING RULES block you hold stays in force:",
+    );
+    format!("{head}\n\n{render}")
+}
+
+/// One update attempt for the orchestrator seat `orchestrator` with `first`,
+/// the current render and the winning prompt it carries, as
+/// [`render_or_note`] read them. The render must not be one this launch
+/// claimed and never settled: that turn may have been pasted, so the step
+/// reports [`Charter::Unresolved`]. The launch is owed the turn when the
+/// render is owed ([`crate::meta::instructions_owed`]) or its charter is
+/// [`behind`]. The seat must [`admits`] the turn at this early read, the seat
+/// overlay must teach the current charter, and so must the prompt of `first`,
+/// whose charter a landed turn stamps: the stamped charter is the one the
+/// landed bytes teach. Then the render-scoped claim is taken, and `deliver`
+/// composes the turn through a closure that reads `render` and `sight` again
+/// (the late gate): a render that changed, or a seat that turned busy or
+/// changed its declaration, gets nothing pasted, and the refusal before submit
+/// releases the claim for a later cycle. The receipt settles the claim and is
+/// journaled.
 fn attempt<W: Write>(
     journal: &Journal<'_>,
-    seat: &Seat,
+    orchestrator: &Orchestrator,
     sight: &impl Sight,
+    first: (String, Option<String>),
+    render: impl Fn() -> Option<String>,
     deliver: impl FnOnce(&str, &dyn Fn() -> Option<String>, &mut W) -> crate::error::Result<Receipt>,
     err: &mut W,
 ) -> crate::error::Result<Charter> {
+    let seat = &orchestrator.seat;
+    let (rendered, prompt) = first;
+    let wanted = crate::run::instructions_fingerprint(&rendered);
+    let meta = crate::meta::read_bytes(journal.meta_dir).unwrap_or_default();
+    if crate::meta::instructions_unsettled(&meta, seat.slot, &seat.launch, &wanted) {
+        return Ok(Charter::Unresolved);
+    }
+    let charter_behind = behind(orchestrator.running);
+    if !charter_behind && !crate::meta::instructions_owed(&meta, seat.slot, &seat.launch, &wanted) {
+        return Ok(Charter::Idle);
+    }
     if !admits(sight, Turn::Charter) {
         return Ok(Charter::Idle);
     }
-    let Some(prompt) = charter_prompt(&seat.overlay) else {
+    if charter_prompt(&orchestrator.overlay).is_none() {
+        return Ok(Charter::Idle);
+    }
+    let Some(charter) = prompt
+        .as_deref()
+        .map(crate::config::charter_version)
+        .filter(|version| *version >= crate::config::SEAT_CHARTER_VERSION)
+    else {
         return Ok(Charter::Idle);
     };
-    let target = crate::config::SEAT_CHARTER_VERSION;
-    match crate::meta::claim_charter(journal.meta_dir, SLOT, &seat.launch, target) {
+    match crate::meta::claim_instructions(
+        journal.meta_dir,
+        seat.slot,
+        &seat.launch,
+        &wanted,
+        charter_behind,
+    ) {
         Ok(true) => {}
         Ok(false) => return Ok(Charter::Idle),
         Err(why) => {
@@ -296,13 +435,16 @@ fn attempt<W: Write>(
         crate::time::Timestamp::now().epoch(),
         seat.launch
     );
-    let text = format!(
-        "{HEAD}{}): your instructions changed. These replace your earlier instructions; an OWNER STANDING RULES block you hold stays in force:\n\n{prompt}",
-        crate::shape::VERSION
-    );
-    let compose = || late_compose(sight, Turn::Charter, &text);
+    let text = charter_body(&rendered);
+    let compose = || late_render(&render, &wanted, sight, &text);
     let receipt = deliver(&reference, &compose, err)?;
-    if let Err(why) = settle(journal.meta_dir, &seat.launch, receipt) {
+    if let Err(why) = settle(
+        journal.meta_dir,
+        (seat.slot, &seat.launch),
+        &wanted,
+        Some(charter),
+        receipt,
+    ) {
         writeln!(
             err,
             "ae: watchdog: {}, but its claim could not be settled ({}); it is not sent again",
@@ -320,17 +462,32 @@ fn attempt<W: Write>(
     Ok(Charter::Attempted)
 }
 
+/// The late gate of an update turn: `text` when `render` still reads the
+/// render whose fingerprint is `wanted` and the seat still [`admits`] the
+/// turn at this read, just before the paste; else nothing, so nothing is
+/// pasted.
+fn late_render(
+    render: &impl Fn() -> Option<String>,
+    wanted: &str,
+    sight: &impl Sight,
+    text: &str,
+) -> Option<String> {
+    render()
+        .is_some_and(|now| crate::run::instructions_fingerprint(&now) == wanted)
+        .then(|| late_compose(sight, Turn::Charter, text))
+        .flatten()
+}
 /// What the charter step reads of the seat, fresh at each call: once at the
 /// early gate and once more at the late gate, just before the turn is
 /// composed.
 trait Sight {
-    /// The seat's newest declaration in this session's main slot.
+    /// The seat's newest declaration in its slot of this session.
     fn declared(&self) -> Option<String>;
     /// The seat's frame.
     fn frame(&self) -> Frame;
 }
 
-/// The seat's frame as one fresh capture of its main pane shows it.
+/// The seat's frame as one fresh capture of its pane shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Frame {
     /// The tool's input model reads its input box empty, its grammar reads no
@@ -347,9 +504,9 @@ enum Frame {
 /// for a tool whose frame ae cannot read they differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Turn {
-    /// The charter update: never on a frame ae cannot read, because `ae list`
-    /// and `ae brief` show the owed charter as stale instructions with the
-    /// recovery command instead.
+    /// The charter update, and the instructions update of a lead-role seat:
+    /// never on a frame ae cannot read, because `ae list` and `ae brief` show
+    /// the owed render as stale instructions with the recovery command instead.
     Charter,
     /// The owner rules update: after `done` on a frame ae cannot read, as
     /// documented, because its checked delivery still refuses a draft or a
@@ -406,7 +563,7 @@ fn frame_of(
     if idle { Frame::Idle } else { Frame::Held }
 }
 
-/// The live seat: its journal on disk and one capture of its main pane.
+/// The live seat: its journal on disk and one capture of its pane.
 struct Live<'a> {
     meta_dir: &'a Path,
     session: &'a str,
@@ -434,7 +591,7 @@ impl Sight for Live<'_> {
             pane: &self.seat.pane,
             dir: self.meta_dir,
             session: self.session,
-            slot: SLOT,
+            slot: self.seat.slot,
             tool: self.tool,
         };
         let ((capture, read), release) = crate::autotrust::seat_sample(&seat, || {
@@ -453,7 +610,7 @@ impl Sight for Live<'_> {
     }
 }
 
-/// The newest declaration in `events` of the seat in `session`'s main slot.
+/// The newest declaration in `events` of the seat in its slot of `session`.
 fn newest_declaration(events: &[Event], session: &str, seat: &Seat) -> Option<String> {
     let key = crate::events::SessionKey::new(session, &seat.session_id);
     events
@@ -461,7 +618,7 @@ fn newest_declaration(events: &[Event], session: &str, seat: &Seat) -> Option<St
         .rev()
         .find(|event| {
             event.declared_state().is_some()
-                && crate::watchdog::event_is_actor_in(event, key, SLOT, &seat.agent)
+                && crate::watchdog::event_is_actor_in(event, key, seat.slot, &seat.agent)
         })
         .and_then(Event::declared_state)
         .map(str::to_owned)
@@ -480,7 +637,6 @@ fn charter_prompt(overlay: &Path) -> Option<String> {
     (crate::config::charter_version(&prompt) >= crate::config::SEAT_CHARTER_VERSION)
         .then_some(prompt)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -555,22 +711,34 @@ mod tests {
         }
     }
 
+    /// A fixture render fingerprint.
+    const WANTED: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
     #[test]
     fn an_unverifiable_submit_keeps_the_claim_and_stamps_no_version() {
         let dir = scratch("unverifiable");
-        let version = crate::config::SEAT_CHARTER_VERSION;
-        assert!(crate::meta::claim_charter(&dir, SLOT, "tok", version).expect("claim"));
+        assert!(crate::meta::claim_instructions(&dir, SLOT, "tok", WANTED, true).expect("claim"));
         let receipt = Receipt::of(Some(&Ok(delivered(DeliveryVerification::Unverifiable(
             Unverifiable::PaneUnparseable,
         )))));
-        settle(&dir, "tok", receipt).expect("settled");
+        settle(&dir, (SLOT, "tok"), WANTED, Some(10), receipt).expect("settled");
         let after = meta(&dir);
-        assert!(after.contains("charter_pending.main=tok\n"), "{after}");
-        assert!(!after.contains("charter.main="), "{after}");
-        assert!(!after.contains("charter_launch.main="), "{after}");
         assert!(
-            !crate::meta::claim_charter(&dir, SLOT, "tok", version).expect("second claim"),
-            "the kept claim refuses a second turn to the launch"
+            after.contains(&format!("instructions_pending.main=tok:{WANTED}\n")),
+            "{after}"
+        );
+        for row in [
+            "instructions.main=",
+            "charter.main=",
+            "charter_launch.main=",
+            "charter_pending.main=",
+        ] {
+            assert!(!after.contains(row), "{row}: {after}");
+        }
+        assert!(
+            !crate::meta::claim_instructions(&dir, SLOT, "tok", WANTED, true)
+                .expect("second claim"),
+            "the kept claim refuses a second turn of this render to the launch"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -668,33 +836,65 @@ mod tests {
 
     /// A seat in `dir` whose launch `tok` recorded charter 1, with the
     /// released template as its overlay.
-    fn seat_in(dir: &Path) -> Seat {
+    fn seat_in(dir: &Path) -> Orchestrator {
         let overlay = dir.join("orchestrator.config");
         std::fs::write(&overlay, TEMPLATE).expect("the seat overlay");
-        Seat {
-            agent: "lead".to_owned(),
-            pane: "%1".to_owned(),
-            launch: "tok".to_owned(),
+        Orchestrator {
+            seat: Seat {
+                slot: SLOT,
+                agent: "lead".to_owned(),
+                pane: "%1".to_owned(),
+                launch: "tok".to_owned(),
+                session_id: String::new(),
+            },
             running: 1,
             claimed: false,
             overlay,
-            session_id: String::new(),
         }
+    }
+
+    /// A render of `orchestrator`: a core part and its overlay's prompt, as a
+    /// start renders the winning `[prompt] instructions`.
+    fn render_of(orchestrator: &Orchestrator) -> String {
+        format!(
+            "A fixture core render. --- Workspace instructions: {}",
+            prompt_of(orchestrator)
+        )
+    }
+
+    /// The winning prompt of `orchestrator`'s overlay.
+    fn prompt_of(orchestrator: &Orchestrator) -> String {
+        crate::render::prompt_instructions(std::slice::from_ref(&orchestrator.overlay))
+            .expect("the overlay teaches a prompt")
+            .1
+    }
+
+    /// What `attempt` gets as its first read: [`render_of`] and the winning
+    /// prompt it carries.
+    fn first_of(orchestrator: &Orchestrator) -> (String, Option<String>) {
+        (render_of(orchestrator), Some(prompt_of(orchestrator)))
     }
 
     /// One attempt whose delivery pastes what the late compose returns, as the
     /// checked delivery does past its quiet gate: the text lands, and no text
     /// is a refusal before any paste.
-    fn attempt_with(dir: &Path, seat: &Seat, sight: &impl Sight) -> (Charter, Option<String>) {
+    fn attempt_with(
+        dir: &Path,
+        orchestrator: &Orchestrator,
+        sight: &impl Sight,
+    ) -> (Charter, Option<String>) {
         let journal = Journal {
             meta_dir: dir,
             session: "orch",
         };
+        let render = render_of(orchestrator);
         let mut pasted = None;
         let charter = attempt(
             &journal,
-            seat,
+            orchestrator,
             sight,
+            first_of(orchestrator),
+            || Some(render.clone()),
             |_, compose, _| {
                 pasted = compose();
                 Ok(if pasted.is_some() {
@@ -730,8 +930,13 @@ mod tests {
             assert_eq!(charter, Charter::Attempted, "{tag}");
             assert_eq!(pasted, None, "{tag}: the late gate composes nothing");
             let after = meta(&dir);
-            assert!(!after.contains("charter_pending.main="), "{tag}: {after}");
-            assert!(!after.contains("charter.main="), "{tag}: {after}");
+            for row in [
+                "charter_pending.main=",
+                "instructions_pending.main=",
+                "charter.main=",
+            ] {
+                assert!(!after.contains(row), "{tag}: {row}: {after}");
+            }
             assert_eq!(summaries(&dir), [Receipt::BeforeSubmit.summary()], "{tag}");
 
             let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
@@ -770,16 +975,17 @@ mod tests {
                 &journal,
                 &seat,
                 &Scripted::new(early, (Some("done"), Frame::Idle)),
+                first_of(&seat),
+                || Some(render_of(&seat)),
                 |_, _, _| panic!("{early:?} reached the delivery"),
                 &mut Vec::new(),
             )
             .expect("no diagnostics");
             assert_eq!(charter, Charter::Idle, "{early:?}");
             let after = meta(&dir);
-            assert!(
-                !after.contains("charter_pending.main="),
-                "{early:?}: {after}"
-            );
+            for row in ["charter_pending.main=", "instructions_pending.main="] {
+                assert!(!after.contains(row), "{early:?}: {row}: {after}");
+            }
             assert!(summaries(&dir).is_empty(), "{early:?}");
             let _ = std::fs::remove_dir_all(&dir);
         }
@@ -1042,12 +1248,16 @@ mod tests {
             &journal,
             &seat,
             &working,
+            first_of(&seat),
+            || Some(render_of(&seat)),
             |_, _, _| panic!("a busy Fast-mode seat reached the delivery"),
             &mut Vec::new(),
         )
         .expect("no diagnostics");
         assert_eq!(charter, Charter::Idle);
-        assert!(!meta(&dir).contains("charter_pending.main="));
+        let after = meta(&dir);
+        assert!(!after.contains("charter_pending.main="), "{after}");
+        assert!(!after.contains("instructions_pending.main="), "{after}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1064,7 +1274,7 @@ mod tests {
             meta_dir: &dir,
             session: "orch",
             server: &server,
-            seat: &seat,
+            seat: &seat.seat,
             tool,
         };
         assert_eq!(live.frame(), Frame::Unread);
@@ -1089,7 +1299,7 @@ mod tests {
             "session=orch\nlaunch_id.main=tok\ncharter.main=9\ncharter_launch.main=tok\n",
         )
         .expect("a launch stamped at charter 9");
-        let seat = Seat {
+        let seat = Orchestrator {
             running: 9,
             ..seat_in(&dir)
         };
@@ -1111,6 +1321,12 @@ mod tests {
         let after = meta(&dir);
         assert!(after.contains("charter.main=10\n"), "{after}");
         assert!(!after.contains("charter.main=9\n"), "{after}");
+        // The next cycle reads the seat afresh: its launch now holds charter
+        // 10 and this render.
+        let seat = Orchestrator {
+            running: 10,
+            ..seat_in(&dir)
+        };
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
         assert_eq!(
             charter,
@@ -1121,15 +1337,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
 
         let dir = scratch("v10-current");
-        std::fs::write(
-            dir.join("meta"),
-            "session=orch\nlaunch_id.main=tok\ncharter.main=10\ncharter_launch.main=tok\n",
-        )
-        .expect("a launch stamped at charter 10");
-        let seat = Seat {
+        let seat = Orchestrator {
             running: 10,
             ..seat_in(&dir)
         };
+        let held = crate::run::instructions_fingerprint(&render_of(&seat));
+        std::fs::write(
+            dir.join("meta"),
+            format!(
+                "session=orch\nlaunch_id.main=tok\ncharter.main=10\ncharter_launch.main=tok\n\
+                 instructions.main=tok:{held}\n"
+            ),
+        )
+        .expect("a launch stamped at charter 10 that holds the current render");
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
         assert_eq!(charter, Charter::Idle);
         assert_eq!(pasted, None);
@@ -1141,26 +1361,158 @@ mod tests {
     fn a_landed_turn_stamps_and_a_refused_one_frees_the_claim() {
         let dir = scratch("settle");
         let version = crate::config::SEAT_CHARTER_VERSION;
-        assert!(crate::meta::claim_charter(&dir, SLOT, "tok", version).expect("claim"));
-        settle(&dir, "tok", Receipt::BeforeSubmit).expect("released");
-        assert!(!meta(&dir).contains("charter_pending.main="));
-        assert!(crate::meta::claim_charter(&dir, SLOT, "tok", version).expect("reclaim"));
-        settle(&dir, "tok", Receipt::Landed).expect("stamped");
+        let claim = |launch, behind| {
+            crate::meta::claim_instructions(&dir, SLOT, launch, WANTED, behind).expect("claim")
+        };
+        let settled = |receipt| {
+            settle(&dir, (SLOT, "tok"), WANTED, Some(version), receipt).expect("settled");
+        };
+        assert!(claim("tok", true));
+        settled(Receipt::BeforeSubmit);
+        assert!(!meta(&dir).contains("instructions_pending.main="));
+        assert!(claim("tok", true), "a released claim may be taken again");
+        settled(Receipt::Landed);
         let after = meta(&dir);
         assert!(
             after.contains(&format!("charter.main={version}\n")),
             "{after}"
         );
         assert!(after.contains("charter_launch.main=tok\n"), "{after}");
-        assert!(!after.contains("charter_pending.main="), "{after}");
         assert!(
-            !crate::meta::claim_charter(&dir, SLOT, "tok", version).expect("stamped claim"),
-            "a launch that holds the version is never claimed again"
+            after.contains(&format!("instructions.main=tok:{WANTED}\n")),
+            "{after}"
+        );
+        assert!(!after.contains("instructions_pending.main="), "{after}");
+        assert!(
+            !claim("tok", false),
+            "a launch that holds the render is never claimed again"
         );
         assert!(
-            !crate::meta::claim_charter(&dir, SLOT, "other", version).expect("stale launch"),
+            !claim("other", true),
             "a launch the meta no longer records is never claimed"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_refused_render_sends_nothing_and_names_the_slot_and_reason_to_an_admitting_seat() {
+        let dir = scratch("refused");
+        let before = meta(&dir);
+        let why = crate::run::current_context(&dir, "worker.0")
+            .expect_err("a meta with no seat in the slot refuses the render");
+        let reason = why.lines().next().expect("a refusal reason");
+        let idle = (Some("done"), Frame::Idle);
+        let mut err = Vec::new();
+        let rendered = render_or_note(
+            &dir,
+            "worker.0",
+            &Scripted::new(idle, idle),
+            Turn::Charter,
+            &mut err,
+        )
+        .expect("the diagnostic stream");
+        assert_eq!(rendered, None, "a refused render sends nothing");
+        let text = String::from_utf8(err).expect("a UTF-8 diagnostic");
+        assert_eq!(
+            text,
+            format!(
+                "ae: watchdog: no instructions update for worker.0: its current render is refused ({reason})\n"
+            ),
+        );
+        assert_eq!(meta(&dir), before, "a refused render claims nothing");
+
+        let busy = (Some("working"), Frame::Held);
+        let mut quiet = Vec::new();
+        let rendered = render_or_note(
+            &dir,
+            "worker.0",
+            &Scripted::new(busy, busy),
+            Turn::Charter,
+            &mut quiet,
+        )
+        .expect("the diagnostic stream");
+        assert_eq!(rendered, None);
+        assert!(
+            quiet.is_empty(),
+            "a seat that would not admit the turn gets no line: {}",
+            String::from_utf8_lossy(&quiet)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The overlay teaches the current charter in both cases; only the first
+    /// read differs. Stale bytes whose own winning prompt teaches an older
+    /// charter send nothing and claim nothing, even when the late read returns
+    /// the same bytes; current bytes with their current prompt land and stamp
+    /// the charter those bytes teach.
+    #[test]
+    fn the_stamped_charter_is_the_one_the_landed_render_teaches() {
+        let idle = (Some("done"), Frame::Idle);
+        let current = crate::config::SEAT_CHARTER_VERSION;
+        for stale in [true, false] {
+            let dir = scratch(&format!("teaches-{stale}"));
+            let seat = seat_in(&dir);
+            assert!(
+                charter_prompt(&seat.overlay).is_some(),
+                "the overlay is current"
+            );
+            let (rendered, prompt) = if stale {
+                let prompt = prompt_of(&seat).replace(crate::config::SEAT_CHARTER_10_MARKER, "");
+                assert_eq!(crate::config::charter_version(&prompt), current - 1);
+                (
+                    format!("A fixture core render. --- Workspace instructions: {prompt}"),
+                    prompt,
+                )
+            } else {
+                (render_of(&seat), prompt_of(&seat))
+            };
+            assert!(rendered.contains(&prompt), "the bytes carry their prompt");
+            let journal = Journal {
+                meta_dir: &dir,
+                session: "orch",
+            };
+            let late = rendered.clone();
+            let mut pasted = None;
+            let charter = attempt(
+                &journal,
+                &seat,
+                &Scripted::new(idle, idle),
+                (rendered, Some(prompt)),
+                || Some(late.clone()),
+                |_, compose, _| {
+                    pasted = compose();
+                    Ok(if pasted.is_some() {
+                        Receipt::Landed
+                    } else {
+                        Receipt::of(None)
+                    })
+                },
+                &mut Vec::new(),
+            )
+            .expect("the attempt writes its diagnostics");
+            let after = meta(&dir);
+            if stale {
+                assert_eq!(charter, Charter::Idle);
+                assert_eq!(pasted, None);
+                for row in [
+                    "instructions_pending.main=",
+                    "instructions.main=",
+                    "charter.main=",
+                ] {
+                    assert!(!after.contains(row), "{row}: {after}");
+                }
+                assert!(summaries(&dir).is_empty());
+            } else {
+                assert_eq!(charter, Charter::Attempted);
+                assert!(pasted.is_some_and(|text| text.contains(&late)));
+                assert!(
+                    after.contains(&format!("charter.main={current}\n")),
+                    "{after}"
+                );
+                assert!(after.contains("charter_launch.main=tok\n"), "{after}");
+                assert!(!after.contains("instructions_pending.main="), "{after}");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

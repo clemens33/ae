@@ -1929,6 +1929,10 @@ pub(crate) const CHARTER_UPDATE_ACTION: &str = "charter-update";
 /// owner's changed standing rules: its own, so it never reads as a charter
 /// update, a nudge or an overview.
 pub(crate) const RULES_UPDATE_ACTION: &str = "rules-update";
+/// The action of the one turn that hands a running lead-role seat its current
+/// rendered instructions: its own, so it never reads as a charter update, a
+/// nudge or a peer message.
+pub(crate) const INSTRUCTIONS_UPDATE_ACTION: &str = "instructions-update";
 /// The action telling a `waiting-agent` seat its `--on` target moved; its `ref`
 /// is the transition's ordinal.
 pub(crate) const TARGET_MOVED_ACTION: &str = "target-moved";

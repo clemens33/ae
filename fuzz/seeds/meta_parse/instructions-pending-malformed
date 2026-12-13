@@ -1,0 +1,9 @@
+seat.main=lead
+launch_id.main=tok
+instructions_pending.main=tok:
+seat.worker.0=colead
+launch_id.worker.0=tok
+instructions_pending.worker.0=:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+seat.spawned.1=scout
+launch_id.spawned.1=tok
+instructions_pending.spawned.1=tok:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef,edcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210g,0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF

@@ -5,7 +5,8 @@
 //! (`rules.<slot>`, `rules_launch.<slot>` and `rules_pending.<slot>`).
 
 use super::{
-    Cycle, Journal, Receipt, SLOT, Seat, Sight, Turn, Write, admits, behind, late_compose, tmux,
+    Cycle, Journal, Orchestrator, Receipt, SLOT, Sight, Turn, Write, admits, behind, late_compose,
+    tmux,
 };
 use crate::owner_rules::{self, Rules};
 use std::path::Path;
@@ -35,9 +36,10 @@ impl Cycle<'_> {
         if settling {
             return Ok(false);
         }
-        let Some(seat) = self.charter_seat(observed) else {
+        let Some(orchestrator) = self.charter_seat(observed) else {
             return Ok(false);
         };
+        let seat = &orchestrator.seat;
         let Some(root) = crate::doors::state_root(crate::shape::current()) else {
             return Ok(false);
         };
@@ -53,7 +55,7 @@ impl Cycle<'_> {
             meta_dir: self.meta_dir,
             session: self.session,
             server: self.server,
-            seat: &seat,
+            seat,
             tool: crate::tool::ToolKind::from_binary_name(
                 self.agent_bin(SLOT).as_deref().unwrap_or_default(),
             ),
@@ -64,13 +66,13 @@ impl Cycle<'_> {
         };
         attempt(
             &journal,
-            &seat,
+            &orchestrator,
             &sight,
             &owner_rules::path(&root),
             || owner_rules::read(&root),
             |reference, compose, err| {
                 self.deliver_turn(
-                    &seat,
+                    seat,
                     crate::watchdog::RULES_UPDATE_ACTION,
                     reference,
                     compose,
@@ -110,8 +112,8 @@ fn settle(
     }
 }
 
-/// One rules attempt for `seat`, whose launch may hold other rules than the
-/// file at `path` holds. `read` reads that file. The seat must hold the
+/// One rules attempt for `orchestrator`, whose launch may hold other rules
+/// than the file at `path` holds. `read` reads that file. The seat must hold the
 /// current charter, since a seat behind it gets the charter update first, and
 /// the file must be readable: a refused file sends nothing. The seat must
 /// [`admits`] the turn at this early read. Then the claim is taken, and
@@ -123,14 +125,15 @@ fn settle(
 /// settles the claim and is journaled. Returns whether a turn was attempted.
 fn attempt<W: Write>(
     journal: &Journal<'_>,
-    seat: &Seat,
+    orchestrator: &Orchestrator,
     sight: &impl Sight,
     path: &Path,
     read: impl Fn() -> Rules,
     deliver: impl FnOnce(&str, &dyn Fn() -> Option<String>, &mut W) -> crate::error::Result<Receipt>,
     err: &mut W,
 ) -> crate::error::Result<bool> {
-    if behind(seat.running) {
+    let seat = &orchestrator.seat;
+    if behind(orchestrator.running) {
         return Ok(false);
     }
     let rules = read();
@@ -204,15 +207,18 @@ mod tests {
             .expect("a UTF-8 seat meta")
     }
 
-    fn seat() -> Seat {
-        Seat {
-            agent: "lead".to_owned(),
-            pane: "%1".to_owned(),
-            launch: "tok".to_owned(),
+    fn seat() -> Orchestrator {
+        Orchestrator {
+            seat: super::super::Seat {
+                slot: SLOT,
+                agent: "lead".to_owned(),
+                pane: "%1".to_owned(),
+                launch: "tok".to_owned(),
+                session_id: String::new(),
+            },
             running: crate::config::SEAT_CHARTER_VERSION,
             claimed: false,
             overlay: PathBuf::from("/unused"),
-            session_id: String::new(),
         }
     }
 

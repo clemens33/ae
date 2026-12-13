@@ -1,0 +1,244 @@
+//! The instructions update of a lead-role seat: one turn that hands a running
+//! `main` seat, or the `worker.0` seat of a lead pair, its whole current render
+//! when that render is not what its launch confirmed holding. It reuses the
+//! charter step's admission gates, delivery and typed receipt, and keeps the
+//! launch's confirmed stamp (`instructions.<slot>`) apart from its uncertain
+//! record (`instructions_pending.<slot>`).
+
+use super::{
+    Cycle, Journal, Receipt, Seat, Sight, Turn, Write, admits, current_render, head_line,
+    late_render, render_or_note, settle, tmux,
+};
+use std::path::Path;
+
+/// The first words of the turn, which the seat reads.
+const HEAD: &str = "INSTRUCTIONS UPDATE (ae ";
+
+/// The slots a lead-role seat runs in, in the order a cycle tries them.
+const SLOTS: [&str; 2] = ["main", "worker.0"];
+
+impl Cycle<'_> {
+    /// Hand each lead-role seat of this session its current render once per
+    /// change: when the seat is proved ([`Self::lead_seat`]), its tool's frame
+    /// is one ae reads, the render works ([`super::render_or_note`] names a
+    /// refused one), and the launch is owed the turn
+    /// ([`crate::meta::instructions_owed`]). At most one turn is attempted per
+    /// cycle, so one quiet-gate wait bounds the cycle. The orchestrator's
+    /// session never takes this step: its charter step sends its render. A
+    /// `settling` cycle attempts nothing. Returns whether a turn was attempted.
+    ///
+    /// # Errors
+    ///
+    /// Only a failure to write `err`.
+    pub(in super::super) fn context_update(
+        &self,
+        observed: &[tmux::WatchPane],
+        settling: bool,
+        err: &mut impl Write,
+    ) -> crate::error::Result<bool> {
+        if settling || self.meta_agent {
+            return Ok(false);
+        }
+        for slot in SLOTS {
+            let Some(seat) = self.lead_seat(observed, slot) else {
+                continue;
+            };
+            let tool = crate::tool::ToolKind::from_binary_name(
+                self.agent_bin(slot).as_deref().unwrap_or_default(),
+            );
+            if !crate::harness_state::observable(tool) {
+                continue;
+            }
+            let sight = super::Live {
+                meta_dir: self.meta_dir,
+                session: self.session,
+                server: self.server,
+                seat: &seat,
+                tool,
+            };
+            let journal = Journal {
+                meta_dir: self.meta_dir,
+                session: self.session,
+            };
+            let Some((first, _)) = render_or_note(self.meta_dir, slot, &sight, Turn::Charter, err)?
+            else {
+                continue;
+            };
+            let attempted = attempt(
+                &journal,
+                &seat,
+                &sight,
+                primed(self.meta_dir, slot, first),
+                |reference, compose, err| {
+                    self.deliver_turn(
+                        &seat,
+                        crate::watchdog::INSTRUCTIONS_UPDATE_ACTION,
+                        reference,
+                        compose,
+                        err,
+                    )
+                },
+                err,
+            )?;
+            if attempted {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The lead-role seat in `slot` an instructions turn may reach: this is not
+    /// the orchestrator's session, a fresh meta read classifies the slot as a
+    /// lead ([`crate::render::seat_role`]: `main`, or `worker.0` of a lead pair
+    /// with a leadership peer), this cycle observed exactly one pane in the
+    /// slot, its agent is the one `seat.<slot>` the read records, and the
+    /// cycle's launch snapshot names the launch that read records.
+    fn lead_seat(&self, observed: &[tmux::WatchPane], slot: &'static str) -> Option<Seat> {
+        if self.meta_agent {
+            return None;
+        }
+        let bytes = crate::meta::read_bytes(self.meta_dir).ok()?;
+        if crate::render::seat_role(&bytes, slot) != crate::render::SeatRole::Lead {
+            return None;
+        }
+        let mut panes = observed
+            .iter()
+            .filter(|pane| pane.slot.as_deref() == Some(slot));
+        let (Some(pane), None) = (panes.next(), panes.next()) else {
+            return None;
+        };
+        let text = |key: &str| {
+            crate::meta::sole_value(&bytes, key)
+                .and_then(|value| std::str::from_utf8(value).ok())
+                .map(str::to_owned)
+        };
+        let agent = pane.agent.as_deref().filter(|agent| !agent.is_empty())?;
+        if text(&format!("seat.{slot}")).as_deref() != Some(agent) {
+            return None;
+        }
+        let launch = self.snapshot_launch(slot, &text(&format!("launch_id.{slot}"))?)?;
+        Some(Seat {
+            slot,
+            agent: agent.to_owned(),
+            pane: pane.pane_id.clone(),
+            launch,
+            session_id: text("session_id").unwrap_or_default(),
+        })
+    }
+}
+
+/// A render closure for [`attempt`] that hands out `first`, the render
+/// [`render_or_note`] already read, once, and reads [`current_render`] afresh
+/// at every later call (the late gate).
+fn primed<'a>(
+    meta_dir: &'a Path,
+    slot: &'static str,
+    first: String,
+) -> impl Fn() -> Option<String> + 'a {
+    let first = std::cell::Cell::new(Some(first));
+    move || first.take().or_else(|| current_render(meta_dir, slot))
+}
+
+/// What the journal says of an attempt that may have reached the seat, by its
+/// typed receipt. A refusal before submit is journaled by nobody: it pasted
+/// nothing and released its claim.
+const fn summary(receipt: Receipt) -> &'static str {
+    match receipt {
+        Receipt::Landed => "instructions update delivered",
+        Receipt::BeforeSubmit => "instructions update refused before submit; a later cycle retries",
+        Receipt::Unconfirmed => "instructions update unconfirmed; not sent again for this render",
+    }
+}
+
+/// The first payload line of the turn, for the running core's release.
+fn head() -> String {
+    head_line(
+        HEAD,
+        "your session instructions changed since this launch.",
+        "The text below replaces your session instructions; an OWNER STANDING RULES block you hold stays in force.",
+    )
+}
+
+/// One instructions attempt for the lead-role `seat`. The current render must
+/// be readable (`render`; a refused render sends nothing and claims nothing)
+/// and owed to the launch ([`crate::meta::instructions_owed`], read without a
+/// lock or a capture first). The seat must [`admits`] the turn at this early
+/// read. Then the render-scoped claim is taken, and `deliver` composes the turn
+/// through a closure that reads the render and `sight` again (the late gate):
+/// a render that changed, or a seat that turned busy or changed its
+/// declaration, gets nothing pasted. The receipt settles the claim: a landed
+/// turn becomes the confirmed stamp and closes the launch's older uncertainty,
+/// an unconfirmed one keeps its claim, and a refusal before submit releases it
+/// and records nothing. Returns whether a turn reached the delivery.
+fn attempt<W: Write>(
+    journal: &Journal<'_>,
+    seat: &Seat,
+    sight: &impl Sight,
+    render: impl Fn() -> Option<String>,
+    deliver: impl FnOnce(&str, &dyn Fn() -> Option<String>, &mut W) -> crate::error::Result<Receipt>,
+    err: &mut W,
+) -> crate::error::Result<bool> {
+    let Some(rendered) = render() else {
+        return Ok(false);
+    };
+    let wanted = crate::run::instructions_fingerprint(&rendered);
+    let owed = crate::meta::read_bytes(journal.meta_dir)
+        .is_ok_and(|meta| crate::meta::instructions_owed(&meta, seat.slot, &seat.launch, &wanted));
+    if !owed || !admits(sight, Turn::Charter) {
+        return Ok(false);
+    }
+    match crate::meta::claim_instructions(journal.meta_dir, seat.slot, &seat.launch, &wanted, false)
+    {
+        Ok(true) => {}
+        Ok(false) => return Ok(false),
+        Err(why) => {
+            writeln!(
+                err,
+                "ae: watchdog: could not claim the {} instructions update ({}) — not sent",
+                seat.slot,
+                why.cause()
+            )?;
+            return Ok(false);
+        }
+    }
+    let reference = format!(
+        "context-{}-{}",
+        crate::time::Timestamp::now().epoch(),
+        seat.launch
+    );
+    let text = format!("{}\n\n{rendered}", head());
+    let compose = || late_render(&render, &wanted, sight, &text);
+    let receipt = deliver(&reference, &compose, err)?;
+    if let Err(why) = settle(
+        journal.meta_dir,
+        (seat.slot, &seat.launch),
+        &wanted,
+        None,
+        receipt,
+    ) {
+        writeln!(
+            err,
+            "ae: watchdog: {}, but its claim could not be settled ({}); it is not sent again",
+            summary(receipt),
+            why.cause()
+        )?;
+    }
+    if receipt != Receipt::BeforeSubmit {
+        journal.record_routed(
+            crate::watchdog::INSTRUCTIONS_UPDATE_ACTION,
+            (&seat.agent, seat.slot),
+            &reference,
+            summary(receipt),
+            err,
+        )?;
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+#[path = "context_spec.rs"]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the frozen ctxpush acceptance drives the settling cycle and its free control in one test"
+)]
+mod context_spec;

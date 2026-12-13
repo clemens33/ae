@@ -4240,3 +4240,37 @@ fn only_one_launch_bound_sha256_row_holds_instructions() {
         "an empty launch id holds nothing"
     );
 }
+
+#[test]
+fn a_cr_ended_pending_row_of_another_launch_is_damaged_and_fails_closed() {
+    use super::{
+        claim_instructions, instructions_owed, instructions_uncertain, instructions_unsettled,
+    };
+    let wanted = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let older = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+    let meta =
+        format!("seat.main=lead\nlaunch_id.main=tok\ninstructions_pending.main=older:{older}\r\n");
+    let bytes = meta.as_bytes();
+    assert!(
+        !instructions_owed(bytes, "main", "tok", wanted),
+        "a damaged record owes nothing"
+    );
+    assert!(instructions_unsettled(bytes, "main", "tok", wanted));
+    assert!(instructions_uncertain(bytes, "main", "tok"));
+    let scratch = Scratch::new("cr-pending");
+    std::fs::write(scratch.0.join("meta"), &meta).expect("the damaged fixture meta");
+    for behind in [false, true] {
+        assert!(
+            !claim_instructions(&scratch.0, "main", "tok", wanted, behind).expect("the claim"),
+            "a damaged record is never claimed over (charter behind: {behind})"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(scratch.0.join("meta")).expect("the meta"),
+        meta,
+        "the damaged row stays byte for byte"
+    );
+}
+
+#[path = "instructions_pending_spec.rs"]
+mod instructions_pending_spec;

@@ -149,6 +149,13 @@ pub fn compose(
             crate::provenance::peer(actor),
             crate::shape::VERSION
         ),
+        // So is a lead-role seat's instructions update: its saved body is the
+        // whole current render.
+        crate::watchdog::INSTRUCTIONS_UPDATE_ACTION => format!(
+            "{}[-] LONG BODY {bytes} B in your session dir: {path} — INSTRUCTIONS UPDATE (ae {}): read it fully; it replaces your session instructions ⟧-⟧",
+            crate::provenance::peer(actor),
+            crate::shape::VERSION
+        ),
         // So is the owner rules update: its saved body is the whole new block.
         crate::watchdog::RULES_UPDATE_ACTION => format!(
             "{}[-] LONG BODY {bytes} B in your session dir: {path} — RULES UPDATE (ae {}): read it fully; it replaces your OWNER STANDING RULES ⟧-⟧",

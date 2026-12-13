@@ -54,10 +54,14 @@ fuzz_target!(|data: &[u8]| {
         // another launch, repeated, bare and malformed rows, against a fixed
         // launch and the one the document itself records.
         let _ = std::hint::black_box(ae::meta::instructions_held(data, slot, "tok"));
+        // The uncertain record of the watchdog's update turns beside it:
+        // another launch, repeated, bare, CR-ended and malformed rows.
+        pending(data, slot, "tok");
         if let Some(launch) = ae::meta::sole_value(data, &format!("launch_id.{slot}"))
             .and_then(|launch| std::str::from_utf8(launch).ok())
         {
             let _ = std::hint::black_box(ae::meta::instructions_held(data, slot, launch));
+            pending(data, slot, launch);
         }
         let _ = std::hint::black_box(parsed.effort(slot));
         let _ = std::hint::black_box(parsed.done_confirmations_pin());
@@ -110,3 +114,12 @@ fuzz_target!(|data: &[u8]| {
         }
     }
 });
+
+/// The three readers of the watchdog's uncertain update record for `launch`
+/// of `slot`, against one fixed render fingerprint.
+fn pending(data: &[u8], slot: &str, launch: &str) {
+    const WANTED: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let _ = std::hint::black_box(ae::meta::instructions_owed(data, slot, launch, WANTED));
+    let _ = std::hint::black_box(ae::meta::instructions_unsettled(data, slot, launch, WANTED));
+    let _ = std::hint::black_box(ae::meta::instructions_uncertain(data, slot, launch));
+}

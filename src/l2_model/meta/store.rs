@@ -560,17 +560,19 @@ pub(crate) fn set_charter(
     })
 }
 
-/// Claim the one charter update of launch `launch_id` before its first key:
-/// `charter_pending.<slot>`. A watchdog that restarts between the submit and
-/// the stamp finds the claim and never sends the update again. The claim is
-/// granted, under the meta lock, only while `launch_id.<slot>` is still
-/// `launch_id`, no claim of that launch exists, and the launch does not
+/// Claim the one charter update of launch `launch_id` the way a core before
+/// render-scoped claims ([`claim_instructions`]) did: `charter_pending.<slot>`.
+/// The watchdog still honours such a claim and never sends that launch a turn
+/// again, but no longer takes one; tests build that legacy state with it. The
+/// claim is granted, under the meta lock, only while `launch_id.<slot>` is
+/// still `launch_id`, no claim of that launch exists, and the launch does not
 /// already hold charter `version`; the return says whether this call took it.
 ///
 /// # Errors
 ///
 /// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename
 /// failed.
+#[cfg(test)]
 pub(crate) fn claim_charter(
     dir: &Path,
     slot: &str,
@@ -601,29 +603,6 @@ pub(crate) fn claim_charter(
         ))
     })?;
     Ok(claimed.get())
-}
-
-/// Drop the claim of launch `launch_id` after a refusal that provably came
-/// before any submit, so a later cycle may try again. Guarded like
-/// [`set_charter`]; a claim of another launch stays.
-///
-/// # Errors
-///
-/// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename
-/// failed.
-pub(crate) fn release_charter(
-    dir: &Path,
-    slot: &str,
-    launch_id: &str,
-) -> Result<bool, RewriteError> {
-    let key = format!("charter_pending.{slot}");
-    charter_rewrite(dir, slot, launch_id, |current| {
-        if sole_value(current.as_bytes(), &key) == Some(launch_id.as_bytes()) {
-            rewritten(current, &key, None)
-        } else {
-            current.to_owned()
-        }
-    })
 }
 
 /// Record that the seat at `slot`, launch `launch_id`, holds the owner rules
@@ -768,15 +747,277 @@ pub(crate) fn set_instructions(
     held: Option<&str>,
 ) -> Result<bool, RewriteError> {
     let key = format!("{INSTRUCTIONS_PREFIX}{slot}");
+    let pending = format!("{INSTRUCTIONS_PENDING_PREFIX}{slot}");
     let value = held.map(|held| format!("{launch_id}:{held}"));
     charter_rewrite(dir, slot, launch_id, |current| {
-        let cleared: String = current
-            .split_inclusive('\n')
-            .filter(|line| raw_key(line.trim_end_matches('\n').as_bytes()) != key.as_bytes())
-            .collect();
+        let cleared = without_claims(&without_claims(current, &key), &pending);
         match &value {
             Some(value) => rewritten(&cleared, &key, Some(value)),
             None => cleared,
+        }
+    })
+}
+
+/// `text` without any line that claims `key` by its [`raw_key`], bare and
+/// CR-ended claims included; every other line byte for byte.
+fn without_claims(text: &str, key: &str) -> String {
+    text.split_inclusive('\n')
+        .filter(|line| raw_key(line.trim_end_matches('\n').as_bytes()) != key.as_bytes())
+        .collect()
+}
+
+/// The per-slot row that records every update turn a launch claimed and never
+/// settled: `<launch id>:<fingerprint>[,<fingerprint>]*`.
+const INSTRUCTIONS_PENDING_PREFIX: &str = "instructions_pending.";
+
+/// What the uncertain record of one launch says.
+enum Uncertain<'a> {
+    /// No update turn of this launch is open.
+    Clear,
+    /// The fingerprints this launch claimed and never settled: each turn may
+    /// have been pasted.
+    Open(Vec<&'a [u8]>),
+    /// The record cannot be read, so every fingerprint counts as uncertain.
+    Damaged,
+}
+
+/// Whether `bytes` is a SHA-256 in lowercase hex.
+fn is_fingerprint(bytes: &[u8]) -> bool {
+    bytes.len() == 64
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+}
+
+/// Whether `meta` names exactly one `launch_id.<slot>` claim, and it is the
+/// nonempty `launch_id`.
+fn names_launch(meta: &[u8], slot: &str, launch_id: &str) -> bool {
+    !launch_id.is_empty()
+        && sole_claim(meta, &format!("{LAUNCH_ID_PREFIX}{slot}")) == Some(launch_id.as_bytes())
+}
+
+/// The uncertain record of launch `launch_id` of `slot`. Claims are counted by
+/// key, bare and CR-ended ones included, and a claim whose value holds a CR
+/// is damaged whatever launch it names. No claim, or one claim that a
+/// nonempty prefix of ASCII alphanumerics, `-`, `_` and `.` before a `:`
+/// proves another launch's, is [`Uncertain::Clear`]. One claim of this launch
+/// whose list is one or more lowercase SHA-256 fingerprints, comma-separated,
+/// is [`Uncertain::Open`]. Everything else is [`Uncertain::Damaged`].
+fn uncertain<'a>(meta: &'a [u8], slot: &str, launch_id: &str) -> Uncertain<'a> {
+    let key = format!("{INSTRUCTIONS_PENDING_PREFIX}{slot}");
+    let mut claims = raw_lines(meta).filter(|line| raw_key(line) == key.as_bytes());
+    let Some(line) = claims.next() else {
+        return Uncertain::Clear;
+    };
+    if claims.next().is_some() {
+        return Uncertain::Damaged;
+    }
+    let Some(value) = line
+        .strip_prefix(key.as_bytes())
+        .and_then(|rest| rest.strip_prefix(b"="))
+    else {
+        return Uncertain::Damaged;
+    };
+    if value.contains(&b'\r') {
+        return Uncertain::Damaged;
+    }
+    if let Some(list) = value.strip_prefix(format!("{launch_id}:").as_bytes()) {
+        let elements: Vec<&[u8]> = list.split(|byte| *byte == b',').collect();
+        return if elements.iter().all(|element| is_fingerprint(element)) {
+            Uncertain::Open(elements)
+        } else {
+            Uncertain::Damaged
+        };
+    }
+    match value.iter().position(|byte| *byte == b':') {
+        Some(at)
+            if at > 0
+                && value[..at].iter().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                }) =>
+        {
+            Uncertain::Clear
+        }
+        _ => Uncertain::Damaged,
+    }
+}
+
+/// Whether launch `launch_id` of `slot`, whose meta reads `meta`, is owed the
+/// update turn that hands its seat the render whose fingerprint is `wanted`.
+/// The meta must still name that launch. A damaged uncertain record owes
+/// nothing, and neither does a `wanted` this launch already claimed and never
+/// settled: that turn may have been pasted. Otherwise the turn is owed when
+/// the confirmed stamp ([`instructions_held`]) is not `wanted`, or when an
+/// uncertain turn of other bytes is open, because the seat may follow those
+/// now: a render restored to the stamped bytes after an unconfirmed turn gets
+/// one corrective turn. [`claim_instructions`] and the watchdog's lock-free
+/// pre-check read it, so they cannot disagree.
+#[must_use]
+pub fn instructions_owed(meta: &[u8], slot: &str, launch_id: &str, wanted: &str) -> bool {
+    if !names_launch(meta, slot, launch_id) {
+        return false;
+    }
+    match uncertain(meta, slot, launch_id) {
+        Uncertain::Damaged => false,
+        Uncertain::Open(open) => !open.contains(&wanted.as_bytes()),
+        Uncertain::Clear => instructions_held(meta, slot, launch_id) != Some(wanted),
+    }
+}
+
+/// Whether the update turn of `wanted` to launch `launch_id` of `slot` is
+/// claimed and never settled, so it may have been pasted: `wanted` is in the
+/// launch's uncertain record, or that record is damaged. `false` when the
+/// meta does not name the launch.
+#[must_use]
+pub fn instructions_unsettled(meta: &[u8], slot: &str, launch_id: &str, wanted: &str) -> bool {
+    names_launch(meta, slot, launch_id)
+        && match uncertain(meta, slot, launch_id) {
+            Uncertain::Damaged => true,
+            Uncertain::Open(open) => open.contains(&wanted.as_bytes()),
+            Uncertain::Clear => false,
+        }
+}
+
+/// Whether any update turn to launch `launch_id` of `slot` is claimed and
+/// never settled, or its uncertain record is damaged: while one is, no reader
+/// may call the seat's instructions current. `false` when the meta does not
+/// name the launch.
+#[must_use]
+pub fn instructions_uncertain(meta: &[u8], slot: &str, launch_id: &str) -> bool {
+    names_launch(meta, slot, launch_id)
+        && !matches!(uncertain(meta, slot, launch_id), Uncertain::Clear)
+}
+
+/// Claim the update turn of `wanted` (a render fingerprint) to launch
+/// `launch_id` before its first key: `wanted` joins the launch's uncertain
+/// record `instructions_pending.<slot>`. Granted, under the meta lock, only
+/// while the record is not damaged, does not hold `wanted` already, and the
+/// turn is owed ([`instructions_owed`]) or `charter_behind` says the launch
+/// recorded an older charter than the one this render teaches. A row of
+/// another launch is replaced. The confirmed stamp is never written here; the
+/// return says whether this call took the claim.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename
+/// failed.
+pub(crate) fn claim_instructions(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    wanted: &str,
+    charter_behind: bool,
+) -> Result<bool, RewriteError> {
+    let key = format!("{INSTRUCTIONS_PENDING_PREFIX}{slot}");
+    let claimed = std::cell::Cell::new(false);
+    rewrite_under_lock(dir, |current| {
+        let bytes = current.as_bytes();
+        if !is_fingerprint(wanted.as_bytes()) || !names_launch(bytes, slot, launch_id) {
+            return None;
+        }
+        let open = match uncertain(bytes, slot, launch_id) {
+            Uncertain::Damaged => return None,
+            Uncertain::Open(open) => open,
+            Uncertain::Clear => Vec::new(),
+        };
+        if open.contains(&wanted.as_bytes())
+            || !(charter_behind || instructions_owed(bytes, slot, launch_id, wanted))
+        {
+            return None;
+        }
+        let mut list: Vec<&str> = open
+            .iter()
+            .filter_map(|element| std::str::from_utf8(element).ok())
+            .collect();
+        list.push(wanted);
+        claimed.set(true);
+        Some(rewritten(
+            &without_claims(current, &key),
+            &key,
+            Some(&format!("{launch_id}:{}", list.join(","))),
+        ))
+    })?;
+    Ok(claimed.get())
+}
+
+/// Drop the claim of `wanted` from the uncertain record of launch `launch_id`
+/// after a refusal that provably came before any submit, so a later cycle may
+/// try again; the row goes when nothing else is open. Guarded like
+/// [`set_charter`]; a damaged record, another launch's row and any other
+/// fingerprint stay.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename
+/// failed.
+pub(crate) fn release_instructions(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    wanted: &str,
+) -> Result<bool, RewriteError> {
+    let key = format!("{INSTRUCTIONS_PENDING_PREFIX}{slot}");
+    charter_rewrite(dir, slot, launch_id, |current| {
+        let Uncertain::Open(open) = uncertain(current.as_bytes(), slot, launch_id) else {
+            return current.to_owned();
+        };
+        if !open.contains(&wanted.as_bytes()) {
+            return current.to_owned();
+        }
+        let rest: Vec<&str> = open
+            .iter()
+            .filter(|element| **element != wanted.as_bytes())
+            .filter_map(|element| std::str::from_utf8(element).ok())
+            .collect();
+        let cleared = without_claims(current, &key);
+        if rest.is_empty() {
+            cleared
+        } else {
+            rewritten(
+                &cleared,
+                &key,
+                Some(&format!("{launch_id}:{}", rest.join(","))),
+            )
+        }
+    })
+}
+
+/// Record a landed update turn: launch `launch_id` of `slot` now holds the
+/// render whose fingerprint is `wanted`. One guarded rewrite sets the confirmed
+/// stamp `instructions.<slot>`, removes every claim of the launch's uncertain
+/// record (a landed turn supersedes the older uncertainty), and with
+/// `charter`, the charter that render teaches, also stamps `charter.<slot>`
+/// and `charter_launch.<slot>` and drops `charter_pending.<slot>`. Guarded like
+/// [`set_charter`]: nothing is written unless `launch_id.<slot>` is still
+/// `launch_id`, which the return says.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename
+/// failed.
+pub(crate) fn land_instructions(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    wanted: &str,
+    charter: Option<u32>,
+) -> Result<bool, RewriteError> {
+    let key = format!("{INSTRUCTIONS_PREFIX}{slot}");
+    let pending = format!("{INSTRUCTIONS_PENDING_PREFIX}{slot}");
+    charter_rewrite(dir, slot, launch_id, |current| {
+        let cleared = without_claims(&without_claims(current, &key), &pending);
+        let next = rewritten(&cleared, &key, Some(&format!("{launch_id}:{wanted}")));
+        match charter {
+            Some(version) => {
+                let next = rewritten(
+                    &next,
+                    &format!("charter.{slot}"),
+                    Some(&version.to_string()),
+                );
+                let next = rewritten(&next, &format!("charter_launch.{slot}"), Some(launch_id));
+                rewritten(&next, &format!("charter_pending.{slot}"), None)
+            }
+            None => next,
         }
     })
 }
@@ -789,18 +1030,12 @@ pub(crate) fn set_instructions(
 /// hold nothing.
 #[must_use]
 pub fn instructions_held<'a>(meta: &'a [u8], slot: &str, launch_id: &str) -> Option<&'a str> {
-    if launch_id.is_empty()
-        || sole_claim(meta, &format!("{LAUNCH_ID_PREFIX}{slot}")) != Some(launch_id.as_bytes())
-    {
+    if !names_launch(meta, slot, launch_id) {
         return None;
     }
     let held = sole_claim(meta, &format!("{INSTRUCTIONS_PREFIX}{slot}"))?
         .strip_prefix(format!("{launch_id}:").as_bytes())?;
-    let fingerprint = held.len() == 64
-        && held
-            .iter()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte));
-    if !fingerprint {
+    if !is_fingerprint(held) {
         return None;
     }
     std::str::from_utf8(held).ok()

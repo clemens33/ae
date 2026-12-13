@@ -4,11 +4,13 @@
 //! fails the check with the exact command that hands it the current ones.
 //!
 //! The row is the fingerprint of the context the start rendered and handed the
-//! seat, before the owner rules and conversation notices. A fingerprint other
-//! than the current render's proves the seat stale, and so does, for the
-//! orchestrator seat, a launch-bound charter older than the one its current
-//! prompt teaches. No fingerprint for the running launch proves nothing either
-//! way: the seat's instructions are unverified.
+//! seat, before the owner rules and conversation notices, or of the render a
+//! landed watchdog update turn handed it since. A fingerprint other than the
+//! current render's proves the seat stale, and so does an update turn the
+//! watchdog claimed for the launch and never settled (it may have been
+//! pasted), and, for the orchestrator seat, a launch-bound charter older than
+//! the one its current prompt teaches. No fingerprint for the running launch
+//! proves nothing either way: the seat's instructions are unverified.
 
 use super::ContextRoute;
 use crate::digest::StaleInstructions;
@@ -57,7 +59,12 @@ pub(crate) fn judge(
         Ok((context, prompt)) => {
             let wanted = super::instructions_fingerprint(&context);
             match crate::meta::instructions_held(meta, slot, launch) {
-                Some(held) if held == wanted => return None,
+                Some(held)
+                    if held == wanted
+                        && !crate::meta::instructions_uncertain(meta, slot, launch) =>
+                {
+                    return None;
+                }
                 Some(_) => StaleInstructions::Stale { recover },
                 None if charter_behind(dir, meta, slot, launch, prompt.as_deref()) => {
                     StaleInstructions::Stale { recover }
