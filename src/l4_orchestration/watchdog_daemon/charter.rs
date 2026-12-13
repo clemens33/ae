@@ -1357,6 +1357,74 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The other cell of the owed-or-behind gate: the launch holds this very
+    /// render confirmed, so the render owes nothing, but its charter is 9. The
+    /// charter debt alone sends the turn, and the landed turn stamps 10.
+    #[test]
+    fn a_launch_that_holds_the_render_but_an_older_charter_still_gets_the_turn() {
+        let idle = (Some("done"), Frame::Idle);
+        let dir = scratch("v9-held");
+        let seat = Orchestrator {
+            running: 9,
+            ..seat_in(&dir)
+        };
+        let held = crate::run::instructions_fingerprint(&render_of(&seat));
+        let before = format!(
+            "session=orch\nlaunch_id.main=tok\ncharter.main=9\ncharter_launch.main=tok\n\
+             instructions.main=tok:{held}\n"
+        );
+        std::fs::write(dir.join("meta"), &before).expect("a charter-9 launch holding this render");
+        assert!(
+            !crate::meta::instructions_owed(before.as_bytes(), SLOT, "tok", &held),
+            "the render alone owes nothing"
+        );
+        let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
+        assert_eq!(charter, Charter::Attempted);
+        assert!(pasted.is_some_and(|text| text.starts_with(HEAD)));
+        let after = meta(&dir);
+        assert!(after.contains("charter.main=10\n"), "{after}");
+        assert!(
+            after.contains(&format!("instructions.main=tok:{held}\n")),
+            "{after}"
+        );
+        assert!(!after.contains("instructions_pending.main="), "{after}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The owed cell with no charter debt: the launch holds charter 10 and
+    /// another render confirmed. The owed render alone sends the turn, and
+    /// the landed turn stamps it in place of the old one.
+    #[test]
+    fn a_current_charter_launch_holding_another_render_gets_the_turn() {
+        let idle = (Some("done"), Frame::Idle);
+        let dir = scratch("v10-other");
+        let seat = Orchestrator {
+            running: 10,
+            ..seat_in(&dir)
+        };
+        let old = "0".repeat(64);
+        std::fs::write(
+            dir.join("meta"),
+            format!(
+                "session=orch\nlaunch_id.main=tok\ncharter.main=10\ncharter_launch.main=tok\n\
+                 instructions.main=tok:{old}\n"
+            ),
+        )
+        .expect("a charter-10 launch holding another render");
+        let wanted = crate::run::instructions_fingerprint(&render_of(&seat));
+        let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
+        assert_eq!(charter, Charter::Attempted);
+        assert!(pasted.is_some_and(|text| text.starts_with(HEAD)));
+        let after = meta(&dir);
+        assert!(
+            after.contains(&format!("instructions.main=tok:{wanted}\n")),
+            "{after}"
+        );
+        assert!(!after.contains(&old), "{after}");
+        assert!(after.contains("charter.main=10\n"), "{after}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_landed_turn_stamps_and_a_refused_one_frees_the_claim() {
         let dir = scratch("settle");
