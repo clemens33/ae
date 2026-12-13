@@ -210,13 +210,15 @@ intact. `ae upgrade` replaces a seat file that an earlier release seeded and
 the owner never edited, and warns with the repair for any other stale one (see
 above). `CHARTER.md` is not read at runtime.
 
-A RUNNING orchestrator picks the new charter up without a restart. When its
-launch recorded an older charter and the seat file's prompt carries the
-current one, the watchdog sends the seat one `CHARTER UPDATE (ae <version>)`
-turn once the seat declares `done` or `waiting-user` at an idle input box: a
-pointer to the saved body, which holds the seat file's prompt. A seat whose input box ae
+A restart (`ae stop orchestrator`, then `ae orchestrator`) loads the new
+charter now. A RUNNING orchestrator can pick it up without one, but ae never
+promises it. When its launch recorded an older charter and the seat file's
+prompt carries the current one, the watchdog can send the seat one
+`CHARTER UPDATE (ae <version>)` turn, and only once the seat declares `done` or
+`waiting-user` at an input box ae reads as idle: a pointer to the saved body,
+which holds the seat file's prompt. A seat whose input box ae
 cannot read or classify as idle gets no such turn: `ae list` and `ae brief`
-show its instructions as stale with the recovery command. A landed turn
+mark its instructions as stale or unverified, with the recovery command. A landed turn
 stamps the launch, so the turn is sent once per launch. A turn refused before
 any paste is tried again on a later cycle. A turn whose submit ae cannot
 confirm is never sent again; the overview

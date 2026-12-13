@@ -61,20 +61,22 @@ earlier template is replaced by the current template, even when that template sh
 byte-equal to an earlier stanza gets only its prompt row replaced, so the owner's other edits
 stay. Either way the old file is kept first at `orchestrator.config.pre-v<new version>` (then
 `-2`, `-3` when a name is taken, and nothing is overwritten), and ONE `ae:` line names both paths.
-When the replacement raises the charter, the line says that a running seat gets the new prompt as
-one `CHARTER UPDATE` turn after it next declares `done` or `waiting-user` at an idle input box, and
-that `ae stop orchestrator` and `ae orchestrator` load the whole file. Otherwise it says to restart
-the seat with those two commands. Charter version 6 adds the `## Focus` and `## Owner standing rules`
+When the replacement raises the charter, the line names `ae stop orchestrator` and then
+`ae orchestrator`, which load the whole file now. It says that without a restart the watchdog can
+hand the running seat a `CHARTER UPDATE` turn only once the seat declares `done` or `waiting-user`
+at an input box ae reads as idle, never that the turn will come, and that `ae list` marks a seat
+whose instructions are stale or unverified and gives the recovery command. Otherwise it says to
+restart the seat with those two commands. Charter version 6 adds the `## Focus` and `## Owner standing rules`
 sections of the seeded prompt; its `CHARTER UPDATE` turn's first line says that an
 `OWNER STANDING RULES` block the seat holds stays in force, because the rules file
 (`<state root>/orchestrator-rules.md`, never touched by an upgrade) reaches the seat through its launch
 context and its own `RULES UPDATE` turn, not through the charter. Charter version 7 adds the topic
 `progress:` and `running:` sentences and the reseat of another session's seat at a vendor usage limit;
-its `CHARTER UPDATE` turn reaches a running seat as version 6's does. Charter version 8 teaches the owner-configured
+its `CHARTER UPDATE` turn is subject to the same delivery conditions as version 6's. Charter version 8 teaches the owner-configured
 wake turn (`⟦ae:wake <row>⟧` inside a watchdog peer turn) and retires the sentence that a timer never
-wakes the seat; its update turn reaches a running seat the same way. Charter version 9 teaches the maintenance turn: an
+wakes the seat; its update turn is subject to the same delivery conditions. Charter version 9 teaches the maintenance turn: an
 overview turn that opens with `⟦ae:changes <n>⟧` names the fleet changes since the last one, and the seat
-updates its topics and desk with no owner authority; its update turn reaches a running seat the same way. Charter version 10 drops the reserved-item category: the prompt says that stored owner words which `requests --verify` proves authorize any act they approve, and a board answer `D<n> <option>` arrives with the item quoted in the relay TASK; its update turn reaches a running seat the same way. The upgrade never stops or starts the seat. A prompt that already
+updates its topics and desk with no owner authority; its update turn is subject to the same delivery conditions. Charter version 10 drops the reserved-item category: the prompt says that stored owner words which `requests --verify` proves authorize any act they approve, and a board answer `D<n> <option>` arrives with the item quoted in the relay TASK; its update turn is subject to the same delivery conditions. The upgrade never stops or starts the seat. A prompt that already
 teaches the bound owner words and the current charter stays exactly as it is, owner edits included,
 and the upgrade says nothing. A prompt that teaches the bound owner words with an older charter also
 stays as it is, and the relay keeps accepting it, but it gets one warning line with the repair
@@ -86,8 +88,9 @@ at that path gets a `mkdir` of the backup name and a `mv` into it, in place of t
 directory cannot take; `mkdir` fails for a name that exists, so nothing occupied is used as a
 container. The relay refusal for a stale seat prompt prints the same repair. A change to
 `contrib/aeorchestrator/orchestrator.config` appends its row to the ledger in the same commit; a
-guard test fails otherwise. A named instance's lines carry its name and name no `ae` command,
-because the one on the path starts the default root. The automatic upgrade (`ae _autoupgrade`)
+guard test fails otherwise. A named instance's lines carry its name and give no command of the default instance
+(`ae stop orchestrator`, `ae orchestrator`), because the one on the path starts the default root:
+they send the owner to that instance's own `ae` command, for `ae list` too. The automatic upgrade (`ae _autoupgrade`)
 writes these lines to the upgrade log only, so the relay refusal is what an owner sees there.
 
 ### Running lead seats without a relay context stamp

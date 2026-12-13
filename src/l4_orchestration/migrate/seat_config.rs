@@ -24,10 +24,12 @@
 //! **The reconcile.** [`reconcile`] runs once per root after its sweep, with or
 //! without an orchestrator session. A replacement keeps the old file at the
 //! first free `<file>.pre-v<version>[-N]` and says so in one line. No step here
-//! stops or starts a seat: the seat reads its prompt at launch, and a running
-//! seat whose charter the replacement raised gets the new prompt as one
-//! CHARTER UPDATE turn from its watchdog after it next declares `done` or
-//! `waiting-user` at an idle input box.
+//! stops or starts a seat: the seat reads its prompt at launch, so a restart
+//! loads the new file now. For a running seat whose charter the replacement
+//! raised, the watchdog can hand it one CHARTER UPDATE turn only once the seat
+//! declares `done` or `waiting-user` at an input box ae reads as idle, and no
+//! line here promises that turn. `ae list` marks a seat whose instructions are
+//! stale or unverified and gives the recovery command.
 
 use super::{SEAT_CONFIG_CAP, publish_reseed};
 use crate::config::{
@@ -432,22 +434,27 @@ fn is_sweep_row(row: &str) -> bool {
 }
 
 /// How a replacement line tells the owner the seat loads the new file. When the
-/// replacement raises the charter, a running seat gets the new prompt as one
-/// CHARTER UPDATE turn from its watchdog after it next declares `done` or
-/// `waiting-user` at an idle input box, and only a restart loads the rest of
-/// the file. A named instance's line names no ae command, because the one on
-/// the path starts the default root.
+/// replacement raises the charter, the line names the restart that loads the
+/// whole file now, the one condition under which the watchdog can hand the
+/// running seat a CHARTER UPDATE turn (never a promise that it will), and
+/// `ae list`, which marks a seat whose instructions are stale or unverified and
+/// gives the recovery command. A named instance's line gives no default-root
+/// command, because the one on the path starts the default root, and sends the
+/// owner to that instance's own ae command.
 fn restart(named_instance: bool, raised: bool) -> &'static str {
     match (named_instance, raised) {
         (false, true) => {
-            "a running orchestrator seat gets the new prompt as one CHARTER UPDATE turn after it \
-             next declares done or waiting-user at an idle input box, and a restart loads the \
-             whole file: ae stop orchestrator, then ae orchestrator"
+            "a restart loads the whole file now: ae stop orchestrator, then ae orchestrator; \
+             without one, the watchdog can hand the running seat a CHARTER UPDATE turn only once \
+             it declares done or waiting-user at an input box ae reads as idle; ae list marks \
+             a seat whose instructions are stale or unverified and gives the recovery command"
         }
         (true, true) => {
-            "a running orchestrator seat of that instance gets the new prompt as one CHARTER \
-             UPDATE turn after it next declares done or waiting-user at an idle input box, and a \
-             restart with that instance's own ae command loads the whole file"
+            "a restart with that instance's own ae command loads the whole file now; without \
+             one, the watchdog can hand the running seat of that instance a CHARTER UPDATE turn \
+             only once it declares done or waiting-user at an input box ae reads as idle; \
+             ae list run with that instance's own ae command marks a seat whose instructions \
+             are stale or unverified and gives the recovery command"
         }
         (false, false) => {
             "restart the orchestrator seat to load it: ae stop orchestrator, then ae orchestrator"
@@ -1381,9 +1388,44 @@ mod tests {
                     && line.contains("CHARTER UPDATE")
                     && line.contains("declares done")
                     && line.contains("ae stop orchestrator, then ae orchestrator")
+                    && line.contains("ae list")
+                    && !line.contains("gets the new prompt as one")
                     && !line.contains('\n'),
                 "{tag}: {line}"
             );
+        }
+    }
+
+    #[test]
+    fn a_raised_charter_line_states_a_condition_and_names_ae_list_never_a_promise() {
+        for named in [false, true] {
+            let line = restart(named, true);
+            // (a) the command that loads the instructions now.
+            let load = if named {
+                "restart with that instance's own ae command"
+            } else {
+                "ae stop orchestrator, then ae orchestrator"
+            };
+            assert!(line.contains(load), "{line}");
+            // (b) the condition under which a turn may come, never a certainty.
+            assert!(
+                line.contains("can hand")
+                    && line.contains("only once")
+                    && line.contains("declares done or waiting-user")
+                    && line.contains("input box ae reads as idle"),
+                "{line}"
+            );
+            // (c) `ae list` is where a seat with stale or unverified instructions
+            // shows, and it is no promise that the seat holds the old prompt.
+            assert!(
+                line.contains("ae list")
+                    && line.contains("stale or unverified")
+                    && line.contains("recovery command"),
+                "{line}"
+            );
+            assert!(!line.contains("still holds the old prompt"), "{line}");
+            assert!(!line.contains("gets the new prompt as one"), "{line}");
+            assert!(!line.contains('\n'), "{line}");
         }
     }
 

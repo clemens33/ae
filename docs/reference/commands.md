@@ -2849,10 +2849,12 @@ claim, and never ends one: it must never end a session whose seats hold or wait 
 test lane claim. If the bound stop refuses and the human still wants the stop, it asks the owner
 to run `ae stop <name> -y`; if a bound end refuses and the human still wants the end, it asks the
 owner to run `ae end <name> -f --keep-history`, and `ae end <name> -f --purge-history` only when
-the human explicitly says purge or delete history. A running seat whose launch recorded an older charter gets one
-`CHARTER UPDATE (ae <version>)` turn from its watchdog once it declares `done` or `waiting-user`
-at an idle input box. A seat whose frame ae cannot read or classify as idle gets no turn. `ae list` and
-`ae brief` show its instructions as stale with the recovery command. See
+the human explicitly says purge or delete history. A restart (`ae stop orchestrator`, then
+`ae orchestrator`) loads the current instructions now. Without one, the watchdog can hand a running seat
+whose launch recorded an older charter one `CHARTER UPDATE (ae <version>)` turn, and only once it
+declares `done` or `waiting-user` at an input box ae reads as idle. The turn is never promised: a seat
+whose frame ae cannot read or classify as idle gets none. `ae list` and `ae brief` mark a seat whose
+instructions are stale or unverified, with the recovery command. See
 [`contrib/aeorchestrator`](../../contrib/aeorchestrator/).
 
 **Owner standing rules.** `<state root>/orchestrator-rules.md` (UTF-8, at most 16 KiB, read as
