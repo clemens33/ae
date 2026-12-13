@@ -493,14 +493,19 @@ A seat on its usage limit whose auto reseat episode has an attempt open reads
 reads plain `limit`. A headroom move is no limit and adds nothing to the line.
 
 Each start records `instructions.<slot>`: the SHA-256 of the context it rendered and handed
-the seat, before the owner rules and conversation notices, bound to that launch. The hashed
+the seat, before the owner rules and conversation notices, bound to that launch. A watchdog
+update turn that landed (see [Instructions update](#instructions-update)) records the render it
+pasted for that same launch. The hashed
 render holds no core version, no version directory and no clock. The human table compares the
 fingerprint of each running seat with the render the running core would hand it now, and adds one
 atom to the agent line when they differ. `<V>` is the running core's version:
 
 - ` · instructions stale since ae <V> · recover: <command>`: the fingerprint differs. The
   orchestrator seat also reads stale without a fingerprint when its launch-bound charter is
-  older than the one its current prompt teaches.
+  older than the one its current prompt teaches. While an update turn to its launch is
+  unconfirmed (`instructions_pending.<slot>`), a seat whose launch holds a fingerprint reads
+  stale even when the fingerprint matches; a seat whose launch holds none reads unverified. Either
+  lasts until a later update turn lands or the seat starts again.
 - ` · instructions unverified (no launch fingerprint for ae <V>) · recover: <command>`: the
   running launch recorded no fingerprint, for example a seat started by an older core.
 - ` · instructions unverified: <reason> · fix that first, then: <command>`: the current
@@ -527,7 +532,9 @@ atom to the agent line when they differ. `<V>` is the running core's version:
   refuses it even quoted), and `orchestrator` for a session that is not the proved orchestrator.
 
 The check only reads: it never restarts a pane and never types into one. `ae list --json`
-carries no such atom.
+carries no such atom. Without a restart, the watchdog can hand a lead or orchestrator seat the
+current text in one update turn (see [Instructions update](#instructions-update)); the atom
+goes away only when that turn lands.
 
 By default it shows **running sessions only** — stopped sessions are usually the
 bulk of the list and just noise for monitoring. Flags:
@@ -2689,6 +2696,45 @@ comes a whole cadence later; the legacy unmeasured path resumes on its own clock
 Any later declaration of the seat, a retire or a new spawn into its slot cancels the bound.
 The bound is read from the journal, so a restarted watchdog keeps it and never wakes twice.
 
+### Instructions update
+
+When the render a running seat would get now differs from the render its launch holds, the
+watchdog can hand the seat the current text without a restart. Only the `main` seat of a lead
+session, the `worker.0` seat of a lead pair and the orchestrator seat qualify. Workers and spawned
+seats get no update turn: `ae list` marks them stale with the recovery command. The watchdog
+never restarts a pane and never pastes into a busy one. It sends a turn only when all of these
+hold:
+
+- The seat runs Claude Code or Codex and has declared `done` or `waiting-user`.
+- ae reads its input box as idle before the claim and again just before the paste.
+- The cycle is not settling, and the orchestrator owes no reseat continuation.
+- The current render can be produced. A render that a start of the seat would refuse sends nothing
+  and claims nothing. While the seat would otherwise take the turn, each cycle writes one line to
+  the watchdog's error stream:
+  `ae: watchdog: no instructions update for <slot>: its current render is refused (<reason>)`.
+
+A lead seat gets `INSTRUCTIONS UPDATE (ae <version>)` (action `instructions-update`); the
+orchestrator gets its `CHARTER UPDATE (ae <version>)` turn. Each is a pointer to a saved body: one
+head line, then the whole current render. The head line tells the seat to read the body fully and
+adopt it silently, keep its current task and declared state, and not re-ask the owner or answer a
+closed question. An `OWNER STANDING RULES` block the seat holds stays in force. A cycle sends at
+most one update turn.
+
+- A landed turn records the pasted render in `instructions.<slot>` for the running launch and
+  closes every unconfirmed turn of that launch.
+- A turn refused before any paste leaves the confirmed stamp unchanged and releases its claim; a
+  later cycle tries again. The orchestrator journals the refusal as a `charter-update` row. The
+  refusal of a lead seat writes no row.
+- A turn whose submit ae cannot confirm stays claimed in `instructions_pending.<slot>`. `ae list`
+  reads the seat stale or unverified until a later turn lands or the seat starts again.
+
+A render that an unconfirmed turn of the launch carried is never sent again. The render the launch
+holds confirmed is sent again only as a correction: while a turn of other bytes is unconfirmed,
+because the seat may now follow those bytes, or, for the orchestrator, while its launch-bound
+charter is older than the current one. Every other render is owed one turn, for example a changed
+render or a return to an earlier render after another one landed. A damaged
+`instructions_pending.<slot>` row sends nothing to the seat until it starts again.
+
 ### Meta-agent (orchestrator) overview spacing
 
 A session marked as the fleet orchestrator with `[workspace] orchestrator = true` (or its
@@ -2870,8 +2916,10 @@ to run `ae stop <name> -y`; if a bound end refuses and the human still wants the
 owner to run `ae end <name> -f --keep-history`, and `ae end <name> -f --purge-history` only when
 the human explicitly says purge or delete history. A restart (`ae stop orchestrator`, then
 `ae orchestrator`) loads the current instructions now. Without one, the watchdog can hand a running seat
-whose launch recorded an older charter one `CHARTER UPDATE (ae <version>)` turn, and only once it
-declares `done` or `waiting-user` at an input box ae reads as idle. The turn is never promised: a seat
+whose launch recorded an older charter, or holds another render of its instructions, one
+`CHARTER UPDATE (ae <version>)` turn for that render, and only once it declares `done` or
+`waiting-user` at an input box ae reads as idle. The turn's body holds the whole current render
+([Instructions update](#instructions-update)). The turn is never promised: a seat
 whose frame ae cannot read or classify as idle gets none. `ae list` and `ae brief` mark a seat whose
 instructions are stale or unverified, with the recovery command. See
 [`contrib/aeorchestrator`](../../contrib/aeorchestrator/).

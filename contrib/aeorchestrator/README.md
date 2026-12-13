@@ -212,17 +212,26 @@ above). `CHARTER.md` is not read at runtime.
 
 A restart (`ae stop orchestrator`, then `ae orchestrator`) loads the new
 charter now. A RUNNING orchestrator can pick it up without one, but ae never
-promises it. When its launch recorded an older charter and the seat file's
-prompt carries the current one, the watchdog can send the seat one
+promises it. When the seat file's prompt carries the current charter and the
+launch recorded an older charter or holds another render of the seat's
+instructions, the watchdog can send the seat one
 `CHARTER UPDATE (ae <version>)` turn, and only once the seat declares `done` or
 `waiting-user` at an input box ae reads as idle: a pointer to the saved body,
-which holds the seat file's prompt. A seat whose input box ae
+which holds one head line and then the whole current render of the seat's
+instructions. A seat whose input box ae
 cannot read or classify as idle gets no such turn: `ae list` and `ae brief`
 mark its instructions as stale or unverified, with the recovery command. A landed turn
-stamps the launch, so the turn is sent once per launch. A turn refused before
-any paste is tried again on a later cycle. A turn whose submit ae cannot
-confirm is never sent again; the overview
-then shows `orchestrator charter update uncertain: ae stop orchestrator, then
+stamps the launch with that render and the charter it teaches, and closes every
+unconfirmed turn of the launch. A render that an unconfirmed turn of the launch
+carried is never sent again. The render the launch holds confirmed is sent again
+only as a correction: while a turn of other bytes is unconfirmed, or while the
+launch-bound charter is older than the current one. Every other render is owed one
+turn, for example a changed render or a return to an earlier render after another
+one landed. A turn refused
+before any paste leaves the confirmed stamp unchanged, releases its claim and is
+tried again on a later cycle. A turn whose submit ae cannot confirm is never sent
+again for that render. While that render stays current, the overview
+shows `orchestrator charter update uncertain: ae stop orchestrator, then
 ae orchestrator`, which the owner runs from another terminal; for the seat of a
 named instance it names that instance and its own ae command instead. The
 orchestrator must not stop itself.
