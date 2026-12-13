@@ -141,6 +141,20 @@ pub(super) fn prepare_launch(rig: &Rig, global: &Path, meta: &Path) {
 
 pub(super) fn start_watchdog(rig: &Rig, global: &Path) -> (OwnedChild, Stepper) {
     let channel = "orchrename-charter-step";
+    rig.tmux(&["set-environment", "-t", &rig.home, "AE_SESSION", &rig.home]);
+    let pane = rig.tmux(&[
+        "new-window",
+        "-d",
+        "-t",
+        &rig.home,
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "sleep",
+        "60",
+    ]);
+    let pane = pane.trim();
+    rig.tmux(&["set-option", "-p", "-t", pane, "@ae_agent", "_watchdog"]);
     let watchdog = ae()
         .arg(ae::cli::WATCHDOG_RUN)
         .arg(&rig.tool.dir)
@@ -160,8 +174,8 @@ pub(super) fn start_watchdog(rig: &Rig, global: &Path) -> (OwnedChild, Stepper) 
         .env("TMUX_TMPDIR", &rig.root)
         .env("AE_TMUX_SERVER_KIND", "socket")
         .env("AE_TMUX_SERVER", &rig.socket)
-        .env_remove("TMUX")
-        .env_remove("TMUX_PANE")
+        .env("TMUX", format!("{},0,0", rig.socket.display()))
+        .env("TMUX_PANE", pane)
         .env_remove("AE_SENDER_OVERRIDE")
         .stdout(Stdio::null())
         .stderr(

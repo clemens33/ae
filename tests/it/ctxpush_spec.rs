@@ -120,22 +120,39 @@ fn lead_config(rig: &Rig) -> PathBuf {
 
 fn expect_stale(rig: &Rig, agents: &[&str]) {
     let listed = command(rig, &["list"]);
-    assert!(listed.contains(&rig.home), "the session is live: {listed}");
-    let facts: Vec<_> = listed
-        .lines()
-        .filter(|line| {
-            line.contains("instructions stale") || line.contains("instructions unverified")
-        })
-        .collect();
-    assert_eq!(facts.len(), agents.len(), "{listed}");
-    for agent in agents {
+    assert!(
+        listed.lines().any(|line| {
+            let mut cells = line.split_whitespace();
+            cells.next() == Some(rig.home.as_str()) && cells.next() == Some("running")
+        }),
+        "the fixture session must be running: {listed}"
+    );
+    let meta = ae::meta::Meta::parse(&read(&rig.tool.dir.join("meta")));
+    let mut stale = 0;
+    for seat in meta.roster() {
+        let line = listed
+            .lines()
+            .find(|line| line.split_whitespace().next() == Some(seat.name.as_str()))
+            .unwrap_or_else(|| panic!("the list must show {}: {listed}", seat.name));
+        let flagged =
+            line.contains("instructions stale") || line.contains("instructions unverified");
+        stale += usize::from(flagged);
         assert!(
-            facts
-                .iter()
-                .any(|line| line.contains(&format!(": {agent}"))),
-            "{agent} must have an instructions fact: {listed}"
+            !line.contains("fix that first"),
+            "{} must have a renderable fixture: {line}",
+            seat.name
+        );
+        assert_eq!(
+            flagged,
+            agents.contains(&seat.name.as_str()),
+            "unexpected instructions status: {line}"
         );
     }
+    assert_eq!(
+        stale,
+        agents.len(),
+        "every expected stale seat must be present: {listed}"
+    );
 }
 
 fn receipt(rig: &Rig, prefix: &str) -> (String, usize) {
@@ -154,7 +171,7 @@ fn rows(rig: &Rig, action: &str) -> Vec<Event> {
 fn declarations(rig: &Rig) -> Vec<Event> {
     events(&rig.tool.dir)
         .into_iter()
-        .filter(|event| event.declared_state().is_some())
+        .filter(|event| event.action == "state" && event.declared_state().is_some())
         .collect()
 }
 
@@ -623,17 +640,17 @@ fn an_owed_reseat_continuation_precedes_the_orchestrators_context_update() {
     declare_for(&rig, &rig.tool.pane, "done");
     let (_watchdog, mut stepper) = start_watchdog(&rig, &global);
     stepper.ready();
-    let continuation = rows(&rig, ae::watchdog::AUTO_RESEAT_NOTICE_ACTION);
+    let before = receipt(&rig, "");
     assert_eq!(
-        continuation.len(),
+        before.0.matches("Restore your state first").count(),
         1,
-        "the continuation gets the first cycle"
+        "the continuation gets the first cycle: {:?}\n{}",
+        before.0,
+        read(&rig.root.join("charter-watchdog.err")),
     );
-    assert_eq!(continuation[0].reference.as_deref(), Some(launch));
     assert!(ae::meta::reseat_continuation(read(&meta).as_bytes()).is_none());
     assert!(rows(&rig, "charter-update").is_empty());
     assert!(rows(&rig, ACTION).is_empty());
-    let before = receipt(&rig, "");
     assert_eq!(before.1, 1);
     assert!(!before.0.contains(CHARTER_HEAD));
     assert!(!before.0.contains(HEAD));
@@ -650,8 +667,11 @@ fn an_owed_reseat_continuation_precedes_the_orchestrators_context_update() {
     );
     assert_eq!(rows(&rig, "charter-update").len(), 1);
     assert_eq!(
-        rows(&rig, ae::watchdog::AUTO_RESEAT_NOTICE_ACTION),
-        continuation
+        receipt(&rig, "")
+            .0
+            .matches("Restore your state first")
+            .count(),
+        1
     );
 }
 
