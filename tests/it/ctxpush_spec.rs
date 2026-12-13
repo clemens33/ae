@@ -22,6 +22,7 @@ use std::time::Duration;
 const ACTION: &str = "instructions-update";
 const HEAD: &str = "INSTRUCTIONS UPDATE (ae ";
 const CHARTER_HEAD: &str = "CHARTER UPDATE (ae ";
+const CURRENT_CHARTER: u32 = 10;
 const SILENT: &str = "Read the body fully and adopt it silently. Keep your current task and declared state. Do not re-ask the owner or answer a closed question.";
 const INITIAL: &str = "The opening configuration of the fixture.";
 const A: &str = "The first changed instructions of the fixture.";
@@ -386,7 +387,7 @@ fn an_uncertain_a_survives_a_refused_b_without_claiming_a_is_current() {
         Some(confirmed.as_str())
     );
     expect_stale(&rig, &["lead"]);
-    fs::remove_file(swallow).expect("subsequent submissions can land");
+    fs::remove_file(&swallow).expect("subsequent submissions can land");
     rig.key(main, "C-u");
     rig.wait(
         main,
@@ -556,7 +557,7 @@ fn an_orchestrator_with_current_charter_gets_the_full_current_core_render() {
     let global = rig.root.join("config");
     let meta = rig.tool.dir.join("meta");
     prepare_launch(&rig, &global, &meta);
-    let version = ae::config::SEAT_CHARTER_VERSION;
+    let version = CURRENT_CHARTER;
     let record = read(&meta).replace("charter.main=3\n", &format!("charter.main={version}\n"));
     fs::write(&meta, format!("{record}sweep_sec=0\n"))
         .expect("charter current and no overview turn");
@@ -709,10 +710,7 @@ fn an_unconfirmed_new_charter_turn_suppresses_only_its_render() {
     );
     expect_stale(&rig, &[]);
     assert_eq!(rows(&rig, "charter-update").len(), 2);
-    assert!(read(&meta).contains(&format!(
-        "charter.main={}\n",
-        ae::config::SEAT_CHARTER_VERSION
-    )));
+    assert!(read(&meta).contains(&format!("charter.main={CURRENT_CHARTER}\n")));
     stepper.step();
     assert_eq!(rows(&rig, "charter-update").len(), 2);
 }
