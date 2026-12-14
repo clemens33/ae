@@ -2,8 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.61] - 2026-12-14
+Release proof: hp whole receipt of 5d106309a9cd9e832650f64679cf19ae5f8d53b3
+- Add the ctxpush acceptance spec
+- Install acceptance-r3 of the ctxpush spec
+- Install acceptance-r4 of the ctxpush spec
+- Install acceptance-r5 of the ctxpush spec
+- Give the old-launch orchestrator rig a profile and a work directory
+- Push changed instructions to running lead and orchestrator seats
+- Document the instructions update turn
+- Pin both cells of the orchestrator owed-or-behind gate
+- Pin the launch snapshot to the recorded launch
+
 ## [v2026.12.60] - 2026-12-14
-Release proof: hp whole receipt of f0bf159a47995b3984eb2973dcc6bdeef6038723
 - Classify a codex Fast-mode footer like the standard one
 - Move the measured codex release to the newest fixture
 
