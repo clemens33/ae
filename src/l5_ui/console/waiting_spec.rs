@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use super::submit::{Outcome, read_back};
 use super::waiting::{
-    Admission, Attempt, Close, Commit, Effect, Fallback, IdMint, Key, Next, Quit, RecordProof, Row,
-    Send, Settled, Waiting, record_text, settle,
+    Admission, Attempt, Begin, Close, Commit, Effect, Fallback, IdMint, Key, Next, Quit,
+    RecordProof, Row, Send, Settled, Standing, Waiting, record_text, settle,
 };
 use crate::deliver::Stage;
 use crate::events::Event;
@@ -594,4 +594,262 @@ fn a_new_lane_waits_behind_the_ready_seat_after_a_wrap() {
     waiting.begin(&second).unwrap();
     waiting.settle(&second, Settled::Sent, now);
     next_is(&mut waiting, now, &new);
+}
+
+fn deadline_returns(effects: &[Effect], expected: &[(&str, &str)]) {
+    assert_eq!(effects.len(), expected.len(), "{effects:?}");
+    for (effect, (expected_id, record)) in effects.iter().zip(expected) {
+        let Effect::Return {
+            id,
+            text,
+            why,
+            keep,
+            claim,
+        } = effect
+        else {
+            panic!("expected a draft back: {effect:?}");
+        };
+        assert_eq!(id.as_str(), *expected_id);
+        assert_eq!(text, &format!("words of {expected_id}"));
+        assert_eq!(keep.as_deref(), Some(*record));
+        assert!(claim.is_none());
+        assert!(
+            why.contains("expired") && why.contains("30 min"),
+            "expected the draft's deadline reason: {why}"
+        );
+    }
+}
+
+#[test]
+fn overdue_web_drafts_return_in_send_order_before_an_independent_lane_carries() {
+    let retry = Instant::now();
+    let mut waiting = Waiting::with_item_expiry();
+    let a = queue(&mut waiting, send("A", SEAT), retry);
+    let b = queue(
+        &mut waiting,
+        send("B", "peer"),
+        retry + Duration::from_mins(1),
+    );
+    let c = queue(
+        &mut waiting,
+        send("C", SEAT),
+        retry + Duration::from_mins(2),
+    );
+    let live = queue(
+        &mut waiting,
+        send("D", "peer"),
+        retry + Duration::from_mins(10),
+    );
+    let now = retry + Duration::from_mins(32);
+
+    let effects = waiting.overdue(now);
+    deadline_returns(&effects, &[("A", &a), ("B", &b), ("C", &c)]);
+    assert!(matches!(waiting.next(retry), Next::Attempt(record) if record == live));
+    assert!(matches!(waiting.begin_at(&live, now), Begin::Started));
+    waiting.settle(&live, Settled::Sent, retry);
+    assert!(matches!(waiting.next(retry), Next::Idle));
+}
+
+#[test]
+fn web_custody_starts_before_the_deadline_and_refuses_at_the_deadline() {
+    let retry = Instant::now();
+    let deadline = retry + Duration::from_mins(30);
+    let before = deadline - Duration::from_millis(1);
+    for now in [before, deadline] {
+        let mut waiting = Waiting::with_item_expiry();
+        let a = queue(&mut waiting, send("A", SEAT), retry);
+        assert!(waiting.overdue(before).is_empty());
+        next_is(&mut waiting, retry, &a);
+        if now == before {
+            assert!(matches!(waiting.begin_at(&a, now), Begin::Started));
+            assert_eq!(waiting.standing("A"), Some(Standing::Sending));
+            assert!(waiting.overdue(deadline).is_empty());
+            assert!(matches!(waiting.next(retry), Next::Idle));
+        } else {
+            let Begin::Overdue(effects) = waiting.begin_at(&a, now) else {
+                panic!("a previously selected draft cannot start at its deadline");
+            };
+            deadline_returns(&effects, &[("A", &a)]);
+            assert_eq!(waiting.standing("A"), None);
+            assert!(waiting.overdue(deadline).is_empty());
+            assert!(matches!(waiting.next(retry), Next::Idle));
+        }
+    }
+}
+
+#[test]
+fn web_custody_checks_other_lanes_for_overdue_drafts_after_selection() {
+    let retry = Instant::now();
+    let mut waiting = Waiting::with_item_expiry();
+    let old = queue(&mut waiting, send("A", SEAT), retry);
+    next_is(&mut waiting, retry, &old);
+    waiting.hold(&old, WaitClass::Busy, retry);
+    let live = queue(
+        &mut waiting,
+        send("B", "peer"),
+        retry + Duration::from_mins(10),
+    );
+    let deadline = retry + Duration::from_mins(30);
+    assert!(
+        waiting
+            .overdue(deadline - Duration::from_millis(1))
+            .is_empty()
+    );
+    next_is(&mut waiting, retry, &live);
+
+    let Begin::Overdue(effects) = waiting.begin_at(&live, deadline) else {
+        panic!("expiry in another lane precedes the selected carry");
+    };
+    deadline_returns(&effects, &[("A", &old)]);
+    assert_eq!(waiting.standing("B"), Some(Standing::Queued));
+    next_is(&mut waiting, retry, &live);
+    assert!(matches!(waiting.begin_at(&live, deadline), Begin::Started));
+}
+
+#[test]
+fn expiry_returns_a_pre_input_rearm_and_keeps_a_rearmed_unknown_head_paused() {
+    let now = Instant::now();
+    let mut waiting = Waiting::with_item_expiry();
+    let doubt = queue(&mut waiting, send("A", SEAT), now);
+    next_is(&mut waiting, now, &doubt);
+    assert!(matches!(waiting.begin_at(&doubt, now), Begin::Started));
+    waiting.settle(&doubt, Settled::Unknown("no input receipt".into()), now);
+    waiting.retry("A").unwrap();
+    waiting.confirm("A", true).unwrap();
+    next_is(&mut waiting, now, &doubt);
+    assert!(matches!(waiting.begin_at(&doubt, now), Begin::Started));
+    // The confirmed attempt took no input. This cannot prove what happened
+    // on the first attempt.
+    waiting.settle(&doubt, Settled::Rearm(WaitClass::Attention), now);
+
+    let clean = queue(&mut waiting, send("C", "peer"), now);
+    next_is(&mut waiting, now, &clean);
+    assert!(matches!(waiting.begin_at(&clean, now), Begin::Started));
+    waiting.settle(&clean, Settled::Rearm(WaitClass::Attention), now);
+    let tail = queue(&mut waiting, send("B", SEAT), now + Duration::from_mins(10));
+
+    let deadline = now + Duration::from_mins(30);
+    let effects = waiting.overdue(deadline);
+    deadline_returns(&effects, &[("C", &clean)]);
+    assert_eq!(waiting.standing("A"), Some(Standing::Paused("unknown")));
+    assert_eq!(waiting.standing("B"), Some(Standing::Queued));
+    assert!(matches!(waiting.next(deadline), Next::Idle));
+
+    let deadline = now + Duration::from_mins(40);
+    let effects = waiting.overdue(deadline);
+    deadline_returns(&effects, &[("B", &tail)]);
+    assert_eq!(waiting.standing("A"), Some(Standing::Paused("unknown")));
+    assert!(matches!(waiting.next(deadline), Next::Idle));
+
+    waiting.retry("A").unwrap();
+    waiting.confirm("A", true).unwrap();
+    assert!(waiting.overdue(deadline).is_empty());
+    next_is(&mut waiting, deadline, &doubt);
+    assert!(matches!(waiting.begin_at(&doubt, deadline), Begin::Started));
+}
+
+#[test]
+fn a_legacy_queue_still_returns_its_lane_when_the_head_expires() {
+    let now = Instant::now();
+    let mut waiting = Waiting::new();
+    let a = queue(&mut waiting, send("A", SEAT), now);
+    let b = queue(&mut waiting, send("B", SEAT), now + Duration::from_mins(10));
+    let deadline = now + Duration::from_mins(30);
+    assert!(waiting.overdue(deadline).is_empty());
+    let Next::Expired(effects) = waiting.next(deadline) else {
+        panic!("the legacy queue expires its lane");
+    };
+    assert_eq!(
+        effects,
+        [
+            Effect::Return {
+                id: "A".into(),
+                text: "words of A".into(),
+                why: format!("failed: expired after 30 min — {SEAT} stayed ready"),
+                keep: Some(a),
+                claim: None,
+            },
+            Effect::Return {
+                id: "B".into(),
+                text: "words of B".into(),
+                why: format!("not sent: an earlier message to {SEAT} failed"),
+                keep: Some(b),
+                claim: None,
+            },
+        ]
+    );
+    assert!(matches!(waiting.next(deadline), Next::Idle));
+}
+
+#[test]
+fn web_attempt_exhaustion_still_returns_the_lane_when_its_drafts_are_also_overdue() {
+    let now = Instant::now();
+    let mut waiting = Waiting::with_item_expiry();
+    let a = queue(&mut waiting, send("A", SEAT), now);
+    let b = queue(&mut waiting, send("B", SEAT), now);
+    for attempt in 0..20 {
+        let retry = now + Duration::from_secs(attempt * 10);
+        assert!(waiting.overdue(retry).is_empty());
+        next_is(&mut waiting, retry, &a);
+        assert!(matches!(waiting.begin_at(&a, retry), Begin::Started));
+        waiting.settle(&a, Settled::Rearm(WaitClass::Attention), retry);
+    }
+
+    let deadline = now + Duration::from_mins(30);
+    assert!(waiting.overdue(deadline).is_empty());
+    let Next::Expired(effects) = waiting.next(deadline) else {
+        panic!("attempt exhaustion must still fail the lane");
+    };
+    assert_eq!(
+        effects,
+        [
+            Effect::Return {
+                id: "A".into(),
+                text: "words of A".into(),
+                why: format!("failed: {SEAT} changed state under delivery 20 times"),
+                keep: Some(a),
+                claim: None,
+            },
+            Effect::Return {
+                id: "B".into(),
+                text: "words of B".into(),
+                why: format!("not sent: an earlier message to {SEAT} failed"),
+                keep: Some(b),
+                claim: None,
+            },
+        ]
+    );
+    assert!(matches!(waiting.next(deadline), Next::Idle));
+}
+
+#[test]
+fn overdue_web_followers_leave_both_kinds_of_paused_head_in_place() {
+    let now = Instant::now();
+    for (settled, label) in [
+        (Settled::Unknown("no input receipt".into()), "unknown"),
+        (Settled::Uncertain, "uncertain"),
+    ] {
+        let mut waiting = Waiting::with_item_expiry();
+        let a = queue(&mut waiting, send("A", SEAT), now);
+        next_is(&mut waiting, now, &a);
+        assert!(matches!(waiting.begin_at(&a, now), Begin::Started));
+        waiting.settle(&a, settled, now);
+        let b = queue(&mut waiting, send("B", SEAT), now + Duration::from_mins(10));
+        let c = queue(&mut waiting, send("C", SEAT), now + Duration::from_mins(20));
+
+        let deadline = now + Duration::from_mins(40);
+        assert!(
+            waiting
+                .overdue(deadline - Duration::from_millis(1))
+                .is_empty()
+        );
+        let effects = waiting.overdue(deadline);
+        deadline_returns(&effects, &[("B", &b)]);
+        assert_eq!(waiting.standing("A"), Some(Standing::Paused(label)));
+        assert_eq!(waiting.standing("C"), Some(Standing::Queued));
+        assert!(matches!(waiting.next(deadline), Next::Idle));
+
+        assert!(matches!(waiting.close(Some("A")), Close::Withdrawn(_)));
+        next_is(&mut waiting, deadline, &c);
+    }
 }

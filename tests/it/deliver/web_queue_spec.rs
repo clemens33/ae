@@ -13,7 +13,8 @@ use ae::web::send::Flow;
 use super::super::clear_count;
 use super::{
     CARRY_WAIT, Cut, Draft, EXPIRED, Pause, Reply, Rig, SOCKET_WAIT, TestClock, Web,
-    await_evidence, confirmed, framed_role_rig, lookup, openings, post, post_wire, send_wire, text,
+    await_evidence, confirmed, framed_role_rig, keep_bearer_through, lookup, openings, post,
+    post_wire, send_wire, text,
 };
 
 const BUSY: &str = include_str!("../../fixtures/harness-state/claude-busy-167x40.txt");
@@ -519,4 +520,220 @@ fn a_record_that_does_not_read_names_nobody_on_the_row() {
     }
     assert!(rig.wire().is_empty());
     assert!(openings(&rig).is_empty());
+}
+
+fn assert_expired(reply: &Reply, id: &str) {
+    reply.expect(200, "id", id);
+    reply.expect(200, "outcome", "refused");
+    let words = text(&reply.value, "words");
+    assert!(
+        words.contains("expired") && words.contains("30 min"),
+        "expected the draft's deadline reason: {words}"
+    );
+}
+
+#[test]
+fn an_expired_web_head_returns_its_receipt_and_the_younger_draft_sends_once() {
+    let rig = framed_role_rig("wqdeadline", BUSY);
+    let clock = TestClock::new();
+    let web = Web::live(&rig, &clock, 0);
+    let route = web.route(&rig);
+    let first = web.draft(&route, "the older web draft");
+    // Its nonce is as old as the first one's. Only the time of acceptance
+    // starts the admission deadline.
+    let later = web.draft(&route, "the younger web draft");
+    stage(&web, &first);
+    let first_id = queued(&web, &first, 0, "busy");
+    clock.advance(600);
+    stage(&web, &later);
+    let later_id = queued(&web, &later, 1, "busy");
+    assert_ne!(first_id, later_id);
+
+    clock.advance(1199);
+    assert_eq!(queued(&web, &first, 0, "busy"), first_id);
+    assert_eq!(queued(&web, &later, 1, "busy"), later_id);
+    clock.advance(1);
+    let returned = outcome(&web, &first);
+    assert_expired(&returned, &first_id);
+    assert_eq!(web.submit(&first).value, returned.value);
+    assert_eq!(withdraw(&web, &first).value, returned.value);
+    let queued_later = web.submit(&later);
+    queued_later.expect(202, "state", "queued");
+    queued_later.expect(202, "id", &later_id);
+    assert!(text(&queued_later.value, "words").starts_with("queued (0 ahead,"));
+    assert!(matches!(lookup(&rig, &first), Lookup::Absent));
+    assert!(rig.wire().is_empty());
+    assert!(openings(&rig).is_empty());
+
+    frame(&rig, IDLE);
+    clock.advance(300);
+    let delivered = outcome(&web, &later);
+    assert_eq!(confirmed(&delivered, &rig), later_id);
+    assert_eq!(web.submit(&later).value, delivered.value);
+    let wire = String::from_utf8_lossy(&rig.wire()).into_owned();
+    assert_eq!(wire.matches(&later.body).count(), 1);
+    assert!(!wire.contains(&first.body));
+    assert_eq!(puts(&rig), 1);
+    assert_eq!(rig.enter_count(), 1);
+    assert_eq!(openings(&rig), [later_id]);
+}
+
+#[test]
+fn an_untouched_follower_expires_while_its_unknown_head_keeps_custody() {
+    let rig = framed_role_rig("wqtaildeadline", BUSY);
+    let show = rig.scratch.join("control.show-overview-paste");
+    fs::remove_file(&show).unwrap_or_else(|error| panic!("hide the first notice: {error}"));
+    let clock = TestClock::new();
+    let web = Web::live(&rig, &clock, 0);
+    let route = web.route(&rig);
+    let first = web.draft(
+        &route,
+        &format!("unknown head at its deadline {}", "x".repeat(8193)),
+    );
+    let later = web.draft(&route, "untouched behind the unknown head");
+    let paused = "paused: the message before may have landed (unknown)";
+    stage(&web, &first);
+    let first_id = queued(&web, &first, 0, "busy");
+    frame(&rig, IDLE);
+    clock.advance(10);
+    wait_row(&web, &first, "paused", paused).expect(202, "id", &first_id);
+    assert_eq!(puts(&rig), 1);
+
+    clock.advance(590);
+    stage(&web, &later);
+    let later_id = queued(&web, &later, 1, "paused");
+    fs::write(show, []).unwrap_or_else(|error| panic!("show the confirmed notice: {error}"));
+    clear_target(&rig);
+    clock.advance(1799);
+    assert_eq!(queued(&web, &later, 1, "paused"), later_id);
+    clock.advance(1);
+    let receipt = outcome(&web, &later);
+    assert_expired(&receipt, &later_id);
+    assert_eq!(web.submit(&later).value, receipt.value);
+    assert!(matches!(lookup(&rig, &later), Lookup::Absent));
+    assert!(
+        matches!(lookup(&rig, &first), Lookup::Known(claim) if claim.id == first_id && claim.outcome.is_none())
+    );
+    wait_row(&web, &first, "paused", paused).expect(202, "id", &first_id);
+
+    let after = web.draft(&route, "eligible only after the head is withdrawn");
+    stage(&web, &after);
+    let after_id = queued(&web, &after, 1, "paused");
+    assert_eq!(puts(&rig), 1);
+    assert_eq!(rig.enter_count(), 0);
+    assert!(openings(&rig).is_empty());
+    let removed = withdraw(&web, &first);
+    removed.expect(200, "id", &first_id);
+    removed.expect(200, "outcome", "unknown");
+    assert_eq!(web.submit(&first).value, removed.value);
+    assert_eq!(confirmed(&outcome(&web, &after), &rig), after_id);
+    assert_eq!(puts(&rig), 2);
+    assert_eq!(rig.enter_count(), 1);
+    assert_eq!(openings(&rig), [after_id]);
+}
+
+#[test]
+fn duplicate_posts_and_withdraw_at_the_deadline_keep_one_fate() {
+    let rig = framed_role_rig("wqdeadlinerace", BUSY);
+    let clock = TestClock::new();
+    let web = Web::live(&rig, &clock, 0);
+    let route = web.route(&rig);
+    let draft = web.draft(&route, "one draft posted twice");
+    let start = std::sync::Barrier::new(2);
+    let id = std::thread::scope(|scope| {
+        let duplicate = scope.spawn(|| {
+            start.wait();
+            web.submit(&draft)
+        });
+        start.wait();
+        let reply = web.submit(&draft);
+        reply.expect(202, "state", "queued");
+        let id = text(&reply.value, "id");
+        duplicate
+            .join()
+            .unwrap_or_else(|_| panic!("duplicate post panicked"))
+            .expect(202, "id", id);
+        id.to_owned()
+    });
+    clock.advance(600);
+    let later = web.draft(&route, "a separate draft behind the duplicate posts");
+    stage(&web, &later);
+    let later_id = queued(&web, &later, 1, "busy");
+    assert_ne!(id, later_id);
+
+    let start = std::sync::Barrier::new(3);
+    let (first, second, removed) = std::thread::scope(|scope| {
+        let post = || {
+            start.wait();
+            web.submit(&draft)
+        };
+        let first = scope.spawn(post);
+        let second = scope.spawn(post);
+        clock.advance(1200);
+        start.wait();
+        let removed = withdraw(&web, &draft);
+        (
+            first
+                .join()
+                .unwrap_or_else(|_| panic!("first post panicked")),
+            second
+                .join()
+                .unwrap_or_else(|_| panic!("second post panicked")),
+            removed,
+        )
+    });
+    removed.expect(200, "id", &id);
+    removed.expect(200, "outcome", "refused");
+    if text(&removed.value, "words") != "withdrawn" {
+        assert_expired(&removed, &id);
+    }
+    for reply in [first, second] {
+        match reply.status {
+            200 => assert_eq!(reply.value, removed.value),
+            202 => {
+                reply.expect(202, "state", "queued");
+                reply.expect(202, "id", &id);
+            }
+            status => panic!("unexpected post status {status}: {}", reply.value.render()),
+        }
+    }
+    assert_eq!(web.submit(&draft).value, removed.value);
+    assert_eq!(withdraw(&web, &draft).value, removed.value);
+    let survivor = web.submit(&later);
+    survivor.expect(202, "state", "queued");
+    survivor.expect(202, "id", &later_id);
+    assert!(matches!(lookup(&rig, &draft), Lookup::Absent));
+    assert!(rig.wire().is_empty());
+    assert!(openings(&rig).is_empty());
+}
+
+#[test]
+fn the_expiry_receipt_survives_the_nonce_that_admitted_the_draft() {
+    let rig = framed_role_rig("wqoldnonce", BUSY);
+    let clock = TestClock::new();
+    let web = Web::live(&rig, &clock, 0);
+    let route = web.route(&rig);
+    let draft = web.draft(&route, "accepted near the end of its nonce life");
+    let taken_back = web.draft(&route, "withdrawn after the end of its nonce life");
+    keep_bearer_through(&web, &clock, 23 * 60 * 60 + 59 * 60);
+    stage(&web, &draft);
+    let id = queued(&web, &draft, 0, "busy");
+    stage(&web, &taken_back);
+    let taken_back_id = queued(&web, &taken_back, 1, "busy");
+    clock.advance(1799);
+    assert_eq!(queued(&web, &draft, 0, "busy"), id);
+    let withdrawn = withdraw(&web, &taken_back);
+    withdrawn.expect(200, "id", &taken_back_id);
+    withdrawn.expect(200, "words", "withdrawn");
+    web.submit(&taken_back).expect(410, "error", EXPIRED);
+    clock.advance(1);
+    let receipt = outcome(&web, &draft);
+    assert_expired(&receipt, &id);
+    assert_eq!(web.submit(&draft).value, receipt.value);
+    clock.advance(1799);
+    assert_eq!(web.submit(&draft).value, receipt.value);
+    clock.advance(2);
+    web.submit(&draft).expect(410, "error", EXPIRED);
+    assert!(matches!(lookup(&rig, &draft), Lookup::Absent));
+    assert!(rig.wire().is_empty());
 }

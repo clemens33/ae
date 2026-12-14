@@ -94,6 +94,17 @@ pub(crate) enum Next {
     Idle,
 }
 
+/// What [`Waiting::begin_at`] decided.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Begin {
+    /// The attempt began: the head is being delivered.
+    Started,
+    /// These messages were past their own deadline and left; nothing started.
+    Overdue(Vec<Effect>),
+    /// The attempt cannot begin, as [`Waiting::begin`] refuses it.
+    Refused,
+}
+
 /// What `/close` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Close {
@@ -262,6 +273,9 @@ struct Item {
     unsaved: bool,
     /// A confirmed `/retry` owed its one attempt: no limit expires it first.
     confirmed: bool,
+    /// An attempt of it ended with its input possibly typed. It outlives every
+    /// later re-arm and `/retry`, so the message is never read as untouched.
+    doubt: Option<Doubt>,
 }
 
 impl Item {
@@ -334,9 +348,22 @@ pub(crate) struct Waiting {
     stopping: bool,
     mint: IdMint,
     seq: u64,
+    /// Each message expires on its own deadline ([`Waiting::overdue`]); the
+    /// default expires only a seat's head, with its queue.
+    item_expiry: bool,
 }
 
 impl Waiting {
+    /// A queue whose messages each expire [`EXPIRY`] after their own
+    /// acceptance, alone, while untouched. `Waiting::default()` keeps the
+    /// console's rule: a seat's head expires and fails its queue with it.
+    pub(crate) fn with_item_expiry() -> Self {
+        Self {
+            item_expiry: true,
+            ..Self::default()
+        }
+    }
+
     #[cfg_attr(
         not(test),
         expect(
@@ -431,6 +458,7 @@ impl Waiting {
             state: State::Handoff,
             unsaved: false,
             confirmed: false,
+            doubt: None,
         };
         match self.lanes.iter_mut().find(|lane| lane.key == key) {
             Some(lane) => lane.items.push_back(item),
@@ -527,9 +555,11 @@ impl Waiting {
             .map_or(Next::Idle, |head| Next::Attempt(head.record.clone()))
     }
 
-    /// Fail every queued head past its time or its attempts, with its queue.
+    /// Fail every queued head past its attempts, and past its time unless
+    /// each message keeps its own deadline, with its queue.
     fn expire(&mut self, now: Instant) -> Vec<Effect> {
         let mut effects = Vec::new();
+        let by_head = !self.item_expiry;
         for lane in &mut self.lanes {
             let why = match lane.items.front() {
                 Some(head) if head.confirmed => continue,
@@ -540,7 +570,8 @@ impl Waiting {
                     )
                 }
                 Some(head)
-                    if head.state == State::Queued
+                    if by_head
+                        && head.state == State::Queued
                         && now.saturating_duration_since(head.sent_at) >= EXPIRY =>
                 {
                     format!(
@@ -580,6 +611,87 @@ impl Waiting {
         }
     }
 
+    /// [`Waiting::begin`] for a queue that keeps a deadline per message: the
+    /// deadlines are compared at `admission` first, under the caller's lock,
+    /// so a slow readiness check cannot start a message that expired meanwhile.
+    /// When any message is overdue they all leave and nothing starts, the
+    /// `record` itself included whether or not it was among them.
+    pub(crate) fn begin_at(&mut self, record: &str, admission: Instant) -> Begin {
+        if self.stopping {
+            return Begin::Refused;
+        }
+        let late = self.overdue(admission);
+        if !late.is_empty() {
+            return Begin::Overdue(late);
+        }
+        if self.begin(record).is_ok() {
+            Begin::Started
+        } else {
+            Begin::Refused
+        }
+    }
+
+    /// The messages past their own deadline at `admission`, for a queue that
+    /// keeps one per message ([`Waiting::with_item_expiry`]); any other queue
+    /// returns none. A seat whose head [`Waiting::next`] fails for its attempts
+    /// is left to that rule. In every other seat:
+    ///
+    /// - a queued message that was never in doubt leaves alone, with its own
+    ///   words, in Send order across the seats, and the messages behind it keep
+    ///   their place and their own deadlines;
+    /// - a queued message that was in doubt parks as paused with that doubt:
+    ///   it takes no attempt of its own accord, and its seat's queue keeps
+    ///   waiting for the human;
+    /// - a confirmed `/retry` keeps its one attempt, and a message being
+    ///   delivered, already paused or not yet saved is left as it is.
+    pub(crate) fn overdue(&mut self, admission: Instant) -> Vec<Effect> {
+        if !self.item_expiry {
+            return Vec::new();
+        }
+        let mut due = Vec::new();
+        for lane in &mut self.lanes {
+            if exhausted(lane) {
+                continue;
+            }
+            for item in &mut lane.items {
+                if past_deadline(item, admission)
+                    && let Some(doubt) = item.doubt
+                {
+                    item.state = State::Paused(doubt);
+                }
+            }
+            let waiting = lane.waiting();
+            for item in &lane.items {
+                if item.doubt.is_none() && past_deadline(item, admission) {
+                    due.push((
+                        item.seq,
+                        item.record.clone(),
+                        format!(
+                            "failed: expired after 30 min — {} stayed {waiting}",
+                            item.seat
+                        ),
+                    ));
+                }
+            }
+        }
+        due.sort_by_key(|(seq, ..)| *seq);
+        let mut effects = Vec::new();
+        for (_, record, why) in due {
+            let Some((lane_at, item_at)) = self.position(|item| item.record == record) else {
+                continue;
+            };
+            if let Some(item) = self
+                .lanes
+                .get_mut(lane_at)
+                .and_then(|lane| lane.items.remove(item_at))
+            {
+                effects.extend(item.returned(why));
+            }
+        }
+        self.lanes.retain(|lane| !lane.items.is_empty());
+        effects
+    }
+
     /// Apply the decision of `record`'s attempt.
     pub(crate) fn settle(&mut self, record: &str, settled: Settled, now: Instant) -> Vec<Effect> {
         let Some(lane) = self.lanes.iter_mut().find(|lane| {
@@ -604,6 +716,9 @@ impl Waiting {
                         Settled::Uncertain => State::Paused(Doubt::Uncertain),
                         _ => State::Paused(Doubt::Unknown),
                     };
+                    if let State::Paused(doubt) = state {
+                        head.doubt = Some(doubt);
+                    }
                     head.state = state;
                 }
                 Vec::new()
@@ -943,6 +1058,22 @@ fn paused(item: &Item, doubt: Doubt) -> String {
         item.id,
         item.id
     )
+}
+
+/// Whether `lane` is the one [`Waiting::next`] fails for its attempts: a
+/// queued head that no `/retry` still owes its one attempt, with none left.
+fn exhausted(lane: &Lane) -> bool {
+    lane.items.front().is_some_and(|head| {
+        head.state == State::Queued && !head.confirmed && head.attempts >= MAX_ATTEMPTS
+    })
+}
+
+/// Whether `item` waits queued past its own deadline at `admission`, with no
+/// `/retry` owing it an attempt.
+fn past_deadline(item: &Item, admission: Instant) -> bool {
+    item.state == State::Queued
+        && !item.confirmed
+        && admission.saturating_duration_since(item.sent_at) >= EXPIRY
 }
 
 /// The wait before the next attempt: doubling from [`BACKOFF_FIRST`] to

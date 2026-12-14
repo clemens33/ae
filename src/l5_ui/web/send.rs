@@ -31,7 +31,7 @@ use crate::console::queue::{moved, seat_modelled, seat_not_ready};
 use crate::console::submit::{self, Admission};
 use crate::console::target::RoleRoute;
 use crate::console::waiting::{
-    self, Attempt, Close, Effect, Key, Next, RecordProof, Row, Settled, Standing, Waiting,
+    self, Attempt, Begin, Close, Effect, Key, Next, RecordProof, Row, Settled, Standing, Waiting,
 };
 use crate::json::Value;
 use crate::time::Timestamp;
@@ -73,6 +73,9 @@ const WORDS_MAX: usize = 1024;
 const POLL: Duration = Duration::from_secs(1);
 /// The listener seconds between two prunes of the claim store.
 const PRUNE_EVERY: u64 = 60 * 60;
+/// The listener seconds a draft that expired with no claim keeps its answer,
+/// counted from its expiry.
+const EXPIRED_KEPT: u64 = 30 * 60;
 /// The drafts whose claim could not be written that wait to be told, the
 /// oldest dropped first.
 const FAILED_KEPT: usize = 8;
@@ -201,6 +204,12 @@ impl Epoch {
         let since = self.clock.now().saturating_duration_since(self.start);
         self.at_start.saturating_add(since.as_secs())
     }
+
+    /// The monotonic now of the listener's clock: the admission deadlines of
+    /// the waiting drafts read it, and nothing else in the queue does.
+    pub(crate) fn instant(&self) -> Instant {
+        self.clock.now()
+    }
 }
 
 /// One accepted draft, by its waiting record.
@@ -266,7 +275,7 @@ impl Gate {
     fn new() -> Self {
         Self {
             open: true,
-            waiting: Waiting::default(),
+            waiting: Waiting::with_item_expiry(),
             entries: HashMap::new(),
             names: HashMap::new(),
             retired: HashMap::new(),
@@ -595,7 +604,7 @@ impl Sending {
             claim: None,
             doubt: false,
         };
-        match admit(&mut gate, entry, Instant::now()) {
+        match admit(&mut gate, entry, self.epoch.instant()) {
             Ok(record) => {
                 let answer = waiting_answer(&gate, &record);
                 drop(gate);
@@ -774,6 +783,12 @@ impl Sending {
                 gate.waiting.stop();
                 return;
             }
+            // The drafts past their own deadline leave first, each alone, so
+            // no carry begins ahead of one.
+            let late = gate.waiting.overdue(self.epoch.instant());
+            if !late.is_empty() {
+                self.returned_overdue(&mut gate, late);
+            }
             match gate.waiting.next(Instant::now()) {
                 Next::Attempt(record) => {
                     drop(gate);
@@ -803,7 +818,16 @@ impl Sending {
                 gate.waiting.stop();
                 return false;
             }
-            gate.waiting.begin(record).is_ok()
+            match gate.waiting.begin_at(record, self.epoch.instant()) {
+                Begin::Started => true,
+                // A draft past its deadline leaves before this one starts,
+                // under the lock that starts it; this attempt ends unbegun.
+                Begin::Overdue(late) => {
+                    self.returned_overdue(&mut gate, late);
+                    false
+                }
+                Begin::Refused => false,
+            }
         };
         let ended = if entry.direct {
             self.direct(record, &entry, &begin)
@@ -1187,7 +1211,19 @@ impl Sending {
     /// nonce expires. Called under the lock, so the name leaves the queue
     /// only after its claim settled. The receipt as a claim, `None` when the
     /// draft was not here.
-    fn leave(&self, gate: &mut Gate, record: &str, (word, words): (Word, String)) -> Option<Claim> {
+    fn leave(&self, gate: &mut Gate, record: &str, receipt: (Word, String)) -> Option<Claim> {
+        self.leave_kept(gate, record, receipt, 0)
+    }
+
+    /// [`Sending::leave`], the answer of a draft with no claim kept at least
+    /// until listener second `floor`, past its nonce's life when that ends first.
+    fn leave_kept(
+        &self,
+        gate: &mut Gate,
+        record: &str,
+        (word, words): (Word, String),
+        floor: u64,
+    ) -> Option<Claim> {
         let entry = gate.entries.remove(record)?;
         gate.names.remove(&entry.name);
         let (word, words) = if entry.doubt {
@@ -1215,7 +1251,7 @@ impl Sending {
             created: self.epoch.now(),
             outcome,
         };
-        let until = entry.issued_at.saturating_add(nonce::LIFE);
+        let until = entry.issued_at.saturating_add(nonce::LIFE).max(floor);
         gate.retired.insert(
             entry.name,
             Retired {
@@ -1254,6 +1290,24 @@ impl Sending {
                 None => drop(self.leave(gate, &record, (Word::Refused, words_of(&why)))),
             }
         }
+    }
+
+    /// The drafts the queue gave back for their own deadline: each leaves
+    /// alone, refused with its words. A draft with no claim keeps that answer
+    /// [`EXPIRED_KEPT`] seconds from now even when its nonce ends sooner, so
+    /// the page that waited for it reads it and does not read an expired id.
+    fn returned_overdue(&self, gate: &mut Gate, effects: Vec<Effect>) {
+        let floor = self.epoch.now().saturating_add(EXPIRED_KEPT);
+        for effect in effects {
+            let Effect::Return { id, why, .. } = effect else {
+                continue;
+            };
+            let Some(record) = gate.record_of(&id) else {
+                continue;
+            };
+            drop(self.leave_kept(gate, &record, (Word::Refused, words_of(&why)), floor));
+        }
+        self.idle.notify_all();
     }
 }
 
