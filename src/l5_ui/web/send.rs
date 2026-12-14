@@ -48,8 +48,12 @@ pub const CHANGED: &str = "the orchestrator changed, reload";
 /// The answer to a decision answer whose item left the board or whose text
 /// changed since the page showed it.
 pub const DECISION_CHANGED: &str = "the decision changed, reload";
-/// The answer while the queue is full or admission is closed.
+/// The stable `error` word of every 503 a draft gets before it is accepted: the
+/// queue is full, admission is closed or the acceptor is full. Its `why` names
+/// which.
 pub const BUSY: &str = "busy, retry";
+/// The `why` of a draft refused while admission is closed for a follow.
+const CLOSED: &str = "ae web is switching to a new version";
 /// The most Unicode scalar values of an answer to a decision.
 pub const ANSWER_MAX: usize = 120;
 /// The most drafts one listener holds at once: those that wait and those
@@ -566,7 +570,7 @@ impl Sending {
             return answer;
         }
         if !gate.open {
-            return Response::refusal(503, BUSY);
+            return busy(CLOSED);
         }
         // A point-in-time proof, as the route's is: the board still holds the
         // item with the text the page showed. A refusal here spent no draft id.
@@ -745,14 +749,25 @@ impl Sending {
         answer
     }
 
-    /// Close admission, then wait up to `wait` for nothing to wait, be paused
-    /// or be carried: whether that came. Admission stays closed either way.
+    /// Close admission for the carry in flight and wait up to `wait` for it to
+    /// end: whether nothing then waits, is paused or is carried. A draft that
+    /// waits for its seat, is paused or awaits a confirmation can stay for its
+    /// own 30 minutes, so with one of them this answers `false` at once and
+    /// leaves admission open: closing it would answer every new post 503 for
+    /// the whole wait, again and again, for as long as the seat stays busy.
+    /// Past that check admission stays closed, whatever this answers, until
+    /// [`Self::reopen`].
     pub(crate) fn drain(&self, wait: Duration) -> bool {
         let mut gate = self.gate();
+        if gate.waiting.waiting() > 0 {
+            return false;
+        }
         gate.open = false;
         let (gate, _) = self
             .idle
-            .wait_timeout_while(gate, wait, |gate| gate.waiting.busy())
+            .wait_timeout_while(gate, wait, |gate| {
+                gate.waiting.busy() && gate.waiting.waiting() == 0
+            })
             .unwrap_or_else(PoisonError::into_inner);
         !gate.waiting.busy()
     }
@@ -1311,19 +1326,35 @@ impl Sending {
     }
 }
 
+/// The 503 of a draft the listener cannot take now: the stable [`BUSY`] as its
+/// `error` and `why`, the words that name the cause.
+fn busy(why: &str) -> Response {
+    Response::json(
+        503,
+        &Value::obj([("error", Value::str(BUSY)), ("why", Value::str(why))]),
+    )
+}
+
 /// Accept `entry` at the tail of its seat's queue: its record, or the
 /// answer that refused it. A seat ae cannot read never waits behind another
 /// draft, and every accepted draft holds a place of [`RETIRED_MAX`].
 fn admit(gate: &mut Gate, entry: Entry, now: Instant) -> Result<String, Response> {
-    let busy = || Response::refusal(503, BUSY);
     if gate.entries.len() + gate.retired.len() >= RETIRED_MAX {
-        return Err(busy());
+        return Err(busy(&format!(
+            "{RETIRED_MAX} drafts and kept answers fill ae web, wait for room"
+        )));
     }
     if entry.direct && gate.waiting.direct_allowed(&entry.key).is_err() {
-        return Err(busy());
+        return Err(busy(&format!(
+            "an earlier message to {0} waits and ae cannot read {0}, withdraw it first",
+            entry.seat
+        )));
     }
     let bytes = waiting::record_text(&entry.seat, &entry.text).len();
-    let ticket = gate.waiting.reserve(bytes).map_err(|_| busy())?;
+    let ticket = gate
+        .waiting
+        .reserve(bytes)
+        .map_err(|why| busy(why.strip_prefix("not queued: ").unwrap_or(&why)))?;
     let record = gate.waiting.accept(
         ticket,
         waiting::Send {
@@ -1720,7 +1751,7 @@ pub(crate) fn worker(
 #[cfg(test)]
 mod queue_tests {
     use std::sync::Arc;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use super::super::claim::{Claim, Outcome, Word};
     use super::super::clock::ManualClock;
@@ -1787,8 +1818,10 @@ mod queue_tests {
         })
     }
 
-    fn busy() -> (u16, String) {
-        (503, format!(r#"{{"error":"{BUSY}"}}"#))
+    /// The 503 of a draft the listener cannot take now: the stable `error`
+    /// word and `why`, the words that name the cause.
+    fn busy(why: &str) -> (u16, String) {
+        (503, format!(r#"{{"error":"{BUSY}","why":"{why}"}}"#))
     }
 
     /// After an attempt that may have typed the draft, no later receipt says
@@ -1981,6 +2014,106 @@ mod queue_tests {
         );
     }
 
+    /// A `Sending` over a scratch root with no send worker: a draft accepted
+    /// into it stays in the state the test gives it.
+    fn undriven(tag: &str) -> Arc<Sending> {
+        let root = std::env::temp_dir().join(format!("ae-web-{tag}-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&root));
+        std::fs::create_dir_all(&root).unwrap_or_else(|error| panic!("scratch: {error}"));
+        let epoch = Epoch::new(Arc::new(ManualClock::new(1_700_000_000)));
+        Sending::new(Sends::live(root), [7; 32], epoch)
+    }
+
+    /// Accept one draft at the main seat, begin its carry when `carried`, and
+    /// settle that carry with `settled` when one is given. Gives its record.
+    fn taken(sending: &Sending, carried: bool, settled: Option<Settled>) -> String {
+        let mut gate = sending.gate();
+        let record = admit(&mut gate, entry(&"a".repeat(64), false), Instant::now())
+            .unwrap_or_else(|refused| panic!("admit returned {}", refused.status));
+        if carried {
+            gate.waiting
+                .begin(&record)
+                .unwrap_or_else(|why| panic!("begin: {why}"));
+        }
+        if let Some(settled) = settled {
+            drop(gate.waiting.settle(&record, settled, Instant::now()));
+        }
+        record
+    }
+
+    /// A draft that waits for its seat or is paused can stay for its own 30
+    /// minutes: a drain with one answers false at once and never closes
+    /// admission, checked on the gate itself before any `reopen`.
+    #[test]
+    fn a_drain_with_a_draft_that_waits_or_is_paused_leaves_admission_open() {
+        let queued = undriven("drain-queued");
+        taken(&queued, false, None);
+        assert!(!queued.drain(Duration::ZERO));
+        assert!(queued.gate().open, "a queued draft keeps admission open");
+
+        let paused = undriven("drain-paused");
+        taken(
+            &paused,
+            true,
+            Some(Settled::Unknown("no answer".to_owned())),
+        );
+        assert!(!paused.drain(Duration::ZERO));
+        assert!(paused.gate().open, "a paused draft keeps admission open");
+    }
+
+    /// With nothing but a carry in flight, a drain closes admission for it, and
+    /// with nothing at all it closes admission and says so.
+    #[test]
+    fn a_drain_closes_admission_only_for_a_carry_in_flight_or_an_idle_queue() {
+        let carrying = undriven("drain-carrying");
+        taken(&carrying, true, None);
+        assert!(!carrying.drain(Duration::ZERO), "the carry did not end");
+        assert!(!carrying.gate().open, "admission is closed for the carry");
+        carrying.reopen();
+        assert!(carrying.gate().open);
+
+        let idle = undriven("drain-idle");
+        assert!(idle.drain(Duration::ZERO), "nothing queued or carried");
+        assert!(!idle.gate().open, "admission stays closed for the exec");
+    }
+
+    /// The wait for the carry in flight ends the moment the carry pauses: a
+    /// paused draft can stay, so the drain gives up at once instead of holding
+    /// admission closed for the whole wait.
+    #[test]
+    fn a_drain_stops_waiting_when_the_carry_in_flight_pauses() {
+        let sending = undriven("drain-pauses");
+        let record = taken(&sending, true, None);
+        let (done, answered) = std::sync::mpsc::channel();
+        let draining = Arc::clone(&sending);
+        let waiter = std::thread::spawn(move || {
+            let _ = done.send(draining.drain(Duration::from_mins(1)));
+        });
+        // Admission closes before the wait begins, and the lock is free once
+        // the waiter waits: the carry may now end.
+        for _ in 0..1000 {
+            if !sending.gate().open {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut gate = sending.gate();
+        assert!(!gate.open, "the drain closed admission for the carry");
+        drop(gate.waiting.settle(
+            &record,
+            Settled::Unknown("no answer".to_owned()),
+            Instant::now(),
+        ));
+        drop(gate);
+        sending.idle.notify_all();
+        assert_eq!(
+            answered.recv_timeout(Duration::from_secs(10)),
+            Ok(false),
+            "the drain answered at once that a paused draft stays"
+        );
+        waiter.join().unwrap_or_else(|_| panic!("drain thread"));
+    }
+
     /// While a retry waits for its confirmation, asking again repeats the same
     /// warning; Confirm then queues the draft again with its id, once.
     #[test]
@@ -2035,7 +2168,12 @@ mod queue_tests {
     fn a_seat_ae_cannot_read_never_waits_behind_a_draft() {
         let mut gate = Gate::new();
         assert!(admitted(&mut gate, entry(&name(1), false)).is_ok());
-        assert_eq!(admitted(&mut gate, entry(&name(2), true)), Err(busy()));
+        assert_eq!(
+            admitted(&mut gate, entry(&name(2), true)),
+            Err(busy(
+                "an earlier message to tui waits and ae cannot read tui, withdraw it first"
+            ))
+        );
         assert!(
             !gate.names.contains_key(&name(2)),
             "a refused draft holds no place"
@@ -2050,8 +2188,51 @@ mod queue_tests {
         );
         assert_eq!(
             admitted(&mut empty, entry(&name(5), true)),
-            Err(busy()),
+            Err(busy(
+                "an earlier message to tui waits and ae cannot read tui, withdraw it first"
+            )),
             "and it is the only one"
+        );
+    }
+
+    /// A draft past a cap of the queue is busy, and its 503 names that cap in
+    /// the words the queue gives it, without the console's `not queued:`.
+    #[test]
+    fn a_draft_past_a_cap_of_the_queue_names_that_cap() {
+        let mut full = Gate::new();
+        for n in 0..50 {
+            assert!(admitted(&mut full, entry(&name(n), false)).is_ok(), "{n}");
+        }
+        assert_eq!(
+            admitted(&mut full, entry(&name(50), false)),
+            Err(busy("50 messages wait"))
+        );
+
+        let mut heavy = Gate::new();
+        for n in 0..16 {
+            let mut big = entry(&name(n), false);
+            big.text = "x".repeat(65_000);
+            assert!(admitted(&mut heavy, big).is_ok(), "{n}");
+        }
+        let mut over = entry(&name(16), false);
+        over.text = "x".repeat(65_000);
+        assert_eq!(
+            admitted(&mut heavy, over),
+            Err(busy("1 MiB of messages wait"))
+        );
+
+        let mut long = entry(&name(1), false);
+        long.text = "x".repeat(70_000);
+        assert_eq!(
+            admitted(&mut Gate::new(), long),
+            Err(busy("the line is over 64 KiB"))
+        );
+
+        let mut quitting = Gate::new();
+        quitting.waiting.stop();
+        assert_eq!(
+            admitted(&mut quitting, entry(&name(1), false)),
+            Err(busy("ae is quitting"))
         );
     }
 
@@ -2083,7 +2264,12 @@ mod queue_tests {
         gate.retired.insert(name(1), kept(100));
         assert!(admitted(&mut gate, entry(&name(2), false)).is_ok());
         assert_eq!(gate.entries.len() + gate.retired.len(), RETIRED_MAX);
-        assert_eq!(admitted(&mut gate, entry(&name(3), false)), Err(busy()));
+        assert_eq!(
+            admitted(&mut gate, entry(&name(3), false)),
+            Err(busy(
+                "512 drafts and kept answers fill ae web, wait for room"
+            ))
+        );
         assert_eq!(
             gate.retired.len(),
             RETIRED_MAX - 1,
@@ -2095,7 +2281,12 @@ mod queue_tests {
             gate.retired.contains_key(&name(1)),
             "kept through the last second of its nonce"
         );
-        assert_eq!(admitted(&mut gate, entry(&name(3), false)), Err(busy()));
+        assert_eq!(
+            admitted(&mut gate, entry(&name(3), false)),
+            Err(busy(
+                "512 drafts and kept answers fill ae web, wait for room"
+            ))
+        );
         gate.prune(101);
         assert!(!gate.retired.contains_key(&name(1)));
         assert!(

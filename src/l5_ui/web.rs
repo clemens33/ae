@@ -33,7 +33,7 @@ use std::time::Duration;
 
 use self::clock::SystemClock;
 use self::send::Sends;
-use self::server::{Followed, KeptSessions, NoProbe, Options, Running};
+use self::server::{Followed, KeptSessions, Options, RefusalNote, Running};
 use self::sessions::Store;
 use self::state::LiveSource;
 use crate::store;
@@ -62,7 +62,8 @@ const FOLLOW_WAIT: Duration = Duration::from_secs(30);
 enum Line {
     /// For stdout: a fresh link.
     Out(String),
-    /// For stderr: why the listener did not follow a new core.
+    /// For stderr: why the listener did not follow a new core, or that it
+    /// refused connections.
     Err(String),
 }
 
@@ -264,7 +265,7 @@ fn serve(
         port: args.port,
         clock: Arc::new(SystemClock),
         source: Arc::new(source),
-        probe: Arc::new(NoProbe),
+        probe: Arc::new(refusal_note(&say)),
         links: if args.from_app.is_some() {
             // Started by the app, the terminal is one seats can read: no link.
             Arc::new(|_: &str| {})
@@ -536,6 +537,17 @@ fn stops_without_socket(from_app: bool, socket: bool) -> bool {
     from_app && !socket
 }
 
+/// The probe that tells the terminal `ae web` runs in about refused
+/// connections: one error line per gap through `say`, as every other line the
+/// listener has, so a read worker never writes the terminal itself.
+fn refusal_note(say: &mpsc::SyncSender<Line>) -> RefusalNote {
+    let said = say.clone();
+    RefusalNote::new(
+        Arc::new(SystemClock),
+        Arc::new(move |line: &str| drop(said.try_send(Line::Err(line.to_owned())))),
+    )
+}
+
 /// Follow the command link as `ae app` does: when it names another core and
 /// automatic upgrades are on, replace this listener with that core once no
 /// send is in flight. A version the link named when this listener started is
@@ -653,8 +665,10 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::mpsc;
 
+    use super::server::{Probe as _, Seen};
     use super::{
-        CANNOT_FORGET, FORGOTTEN, HELD, Kept, due, first_look, kept_sessions, proven, take,
+        CANNOT_FORGET, FORGOTTEN, HELD, Kept, Line, due, first_look, kept_sessions, proven,
+        refusal_note, take,
     };
     use crate::shape::Shape;
     use crate::store::private::{PrivateDir, fault};
@@ -790,6 +804,25 @@ mod tests {
             assert_eq!(root.take(false), (None, format!("{HELD}\n")), "{tag}");
             drop(private);
         }
+    }
+
+    /// A refused connection reaches the listener's terminal as one error line
+    /// through the channel its terminal thread writes, also when the app
+    /// started the listener and shows no link.
+    #[test]
+    fn a_refused_connection_is_told_on_the_terminal_channel() {
+        let (say, said) = mpsc::sync_channel::<Line>(4);
+        let note = refusal_note(&say);
+        note.saw(Seen::Refused503 { depth: 16, busy: 4 });
+        let Ok(Line::Err(line)) = said.try_recv() else {
+            panic!("no error line for a refused connection");
+        };
+        assert!(
+            line.starts_with("ae web: refused a connection at 20")
+                && line.ends_with("Z: 16 waiting, 4 of 4 workers busy"),
+            "{line}"
+        );
+        assert!(said.try_recv().is_err(), "one line");
     }
 
     #[test]

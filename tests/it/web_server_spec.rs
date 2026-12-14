@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ae::json::{self, Value};
+use ae::time::Timestamp;
 use ae::web::clock::ManualClock;
-use ae::web::server::{self, Cut, Options, Probe, Running, Seen};
+use ae::web::server::{self, Cut, Options, Probe, RefusalNote, Running, Seen};
 use ae::web::state::{Read, Source};
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -58,6 +59,14 @@ struct Rig {
 
 impl Rig {
     fn start(port: u16) -> Self {
+        Self::start_probed(port, |_clock, sender| Arc::new(EventProbe(sender)))
+    }
+
+    /// A rig whose probe `probe` builds from the rig clock and the event sender.
+    fn start_probed(
+        port: u16,
+        probe: impl FnOnce(Arc<ManualClock>, Sender<Seen>) -> Arc<dyn Probe>,
+    ) -> Self {
         let clock = Arc::new(ManualClock::new(EPOCH));
         let source = Arc::new(SourceFixture::default());
         let links = Arc::new(Mutex::new(Vec::new()));
@@ -67,7 +76,7 @@ impl Rig {
             port,
             clock: clock.clone(),
             source: source.clone(),
-            probe: Arc::new(EventProbe(sender)),
+            probe: probe(Arc::clone(&clock), sender),
             links: Arc::new(move |line| {
                 received
                     .lock()
@@ -751,14 +760,108 @@ fn four_reads_and_sixteen_queued_connections_yield_an_acceptor_503() {
     }
     let overflow = connect(rig.addr());
     let _ = rig.event("acceptor refuses a full queue", |event| {
-        matches!(event, Seen::Refused503)
+        matches!(event, Seen::Refused503 { .. })
     });
     let refusal = Reply::read(overflow);
     assert_eq!(refusal.status, 503, "{refusal:?}");
     security_fields(&refusal);
+    // The stable `error` word stays; `why` names the cause for the page.
+    assert_eq!(
+        refusal.body,
+        r#"{"error":"busy, retry","why":"ae web is overloaded"}"#
+    );
     drop(blockers);
     for client in queue {
         let reply = Reply::read(client);
         assert_eq!(reply.status, 200, "{reply:?}");
+    }
+}
+
+/// Forward what the server saw to the test and to the listener's own note.
+struct Both(EventProbe, RefusalNote);
+
+impl Probe for Both {
+    fn saw(&self, event: Seen) {
+        // The note first: a test that has seen the event has the line.
+        self.1.saw(event.clone());
+        self.0.saw(event);
+    }
+}
+
+#[test]
+fn a_full_queue_leaves_one_line_per_gap_on_the_listeners_terminal() {
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let kept = Arc::clone(&lines);
+    // The note keeps its own time: the rig clock also ends the four incomplete
+    // requests (REQUEST_LIFE), which must stay blocked while the gap is crossed.
+    let note_clock = Arc::new(ManualClock::new(EPOCH));
+    let noted = Arc::clone(&note_clock);
+    let rig = Rig::start_probed(0, move |_rig_clock, sender| {
+        let note = RefusalNote::new(
+            noted,
+            Arc::new(move |line: &str| {
+                kept.lock()
+                    .unwrap_or_else(|_| panic!("fixture note queue"))
+                    .push(line.to_owned());
+            }),
+        );
+        Arc::new(Both(EventProbe(sender), note))
+    });
+    let mut blockers = Vec::new();
+    for _ in 0..4 {
+        let mut client = connect(rig.addr());
+        write_to(&mut client, "G");
+        let _ = rig.event("incomplete request reaches a worker", |event| {
+            matches!(event, Seen::FirstByte { .. })
+        });
+        blockers.push(client);
+    }
+    let get_index = request_bytes(&rig.host(), "GET", "/", &[], "");
+    let mut queue = Vec::new();
+    for depth in 1..=16 {
+        let mut client = connect(rig.addr());
+        write_to(&mut client, &get_index);
+        let _ = rig.event(
+            "a distinct request enters the acceptor queue",
+            |event| matches!(event, Seen::Queued { depth: seen } if *seen == depth),
+        );
+        queue.push(client);
+    }
+    let refuse = || {
+        let overflow = connect(rig.addr());
+        let _ = rig.event("acceptor refuses a full queue", |event| {
+            matches!(event, Seen::Refused503 { depth: 16, busy: 4 })
+        });
+        assert_eq!(Reply::read(overflow).status, 503);
+    };
+    let said = || {
+        lines
+            .lock()
+            .unwrap_or_else(|_| panic!("fixture note queue"))
+            .clone()
+    };
+    let line = |at: i64| {
+        format!(
+            "ae web: refused a connection at {}: 16 waiting, 4 of 4 workers busy",
+            Timestamp::from_epoch(at)
+        )
+    };
+
+    refuse();
+    assert_eq!(said(), [line(EPOCH)], "the first refusal says so");
+    refuse();
+    note_clock.advance(Duration::from_secs(9));
+    refuse();
+    assert_eq!(said(), [line(EPOCH)], "no second line inside the gap");
+    note_clock.advance(Duration::from_secs(1));
+    refuse();
+    assert_eq!(
+        said(),
+        [line(EPOCH), line(EPOCH + 10)],
+        "a refusal a gap later says so again"
+    );
+    drop(blockers);
+    for client in queue {
+        assert_eq!(Reply::read(client).status, 200);
     }
 }

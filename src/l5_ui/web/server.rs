@@ -27,6 +27,7 @@ use super::send::{self, Epoch, Sending, Sends};
 use super::sessions::{self, Commit, Record};
 use super::state::{self, Source};
 use crate::json::Value;
+use crate::time::Timestamp;
 
 /// The read workers.
 pub const WORKERS: usize = 4;
@@ -68,7 +69,12 @@ pub enum Seen {
         depth: usize,
     },
     /// The queue was full: the acceptor wrote the 503 itself.
-    Refused503,
+    Refused503 {
+        /// The connections waiting in the queue.
+        depth: usize,
+        /// The read workers busy with a connection.
+        busy: usize,
+    },
     /// Worker `worker` took a queued connection.
     Taken {
         /// The worker's index.
@@ -127,6 +133,54 @@ impl Probe for NoProbe {
     fn saw(&self, _seen: Seen) {}
 }
 
+/// The least time between two lines about refused connections.
+pub const NOTE_GAP: Duration = Duration::from_secs(10);
+/// The words of the 503 the acceptor writes while its queue is full.
+const OVERLOADED: &str = "ae web is overloaded";
+
+/// The line the listener writes on its own terminal when the acceptor refuses a
+/// connection for a full queue, at most one per [`NOTE_GAP`]: the time, how
+/// many connections wait and how many read workers are busy. The refusal
+/// itself leaves no other trace, so without this line a stall that ended
+/// before anyone looked could not be told from a listener that never stalled.
+pub struct RefusalNote {
+    clock: Arc<dyn Clock>,
+    note: Arc<dyn Fn(&str) + Send + Sync>,
+    last: Mutex<Option<Instant>>,
+}
+
+impl RefusalNote {
+    /// A note that tells `note` the lines, timed by `clock`.
+    #[must_use]
+    pub fn new(clock: Arc<dyn Clock>, note: Arc<dyn Fn(&str) + Send + Sync>) -> Self {
+        Self {
+            clock,
+            note,
+            last: Mutex::new(None),
+        }
+    }
+}
+
+impl Probe for RefusalNote {
+    fn saw(&self, seen: Seen) {
+        let Seen::Refused503 { depth, busy } = seen else {
+            return;
+        };
+        let now = self.clock.now();
+        {
+            let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+            if last.is_some_and(|at| now.saturating_duration_since(at) < NOTE_GAP) {
+                return;
+            }
+            *last = Some(now);
+        }
+        let at = Timestamp::from_epoch(self.clock.epoch());
+        (self.note)(&format!(
+            "ae web: refused a connection at {at}: {depth} waiting, {busy} of {WORKERS} workers busy"
+        ));
+    }
+}
+
 /// How to start a server.
 pub struct Options {
     /// The port; 0 asks the system for a free one.
@@ -177,8 +231,9 @@ pub struct Running {
 /// What a [`Running::follow`] that returned did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Followed {
-    /// A send was still queued, paused or carrying when the wait ran out:
-    /// nothing was replaced and sends are admitted again.
+    /// A send waits or is paused (admission was never closed), or the carry in
+    /// flight did not end within the wait: nothing was replaced and sends are
+    /// admitted.
     Busy,
     /// The exec failed, and why: sends are admitted again.
     Failed(String),
@@ -218,10 +273,12 @@ impl Running {
     }
 
     /// Replace this process with `argv` once no send is queued, paused or
-    /// carrying: close send admission (a send while closed is 503), then wait
-    /// at most `wait` for the queue and the carry to empty. Returns only when it did
-    /// not: the sends still in flight, or the exec's error; admission is open
-    /// again either way.
+    /// carrying. A send that waits or is paused answers [`Followed::Busy`] at
+    /// once and admission stays open, so a seat that stays busy never turns
+    /// new posts away. With only a carry in flight, close send admission (a
+    /// send while closed is 503) and wait at most `wait` for it to end. Returns
+    /// only when it did not: the sends still in flight, or the exec's error;
+    /// admission is open again either way.
     #[must_use]
     pub fn follow(&self, argv: &[String], wait: Duration) -> Followed {
         let Some(sending) = &self.sending else {
@@ -291,6 +348,8 @@ struct Shared {
     /// When the code for the browser the listener opens was last minted.
     last_open: Mutex<Option<Instant>>,
     waiting: AtomicUsize,
+    /// The read workers that hold a connection now.
+    busy: AtomicUsize,
     stop: Arc<AtomicBool>,
 }
 
@@ -380,6 +439,7 @@ fn start_inner(
         last_link: Mutex::new(None),
         last_open: Mutex::new(None),
         waiting: AtomicUsize::new(0),
+        busy: AtomicUsize::new(0),
         stop: Arc::clone(&stop),
     });
     let code = shared.mint().ok_or(StartError::Random)?;
@@ -467,12 +527,25 @@ fn accept(listener: &TcpListener, shared: &Shared, queue: &SyncSender<TcpStream>
             Ok(()) => shared.probe.saw(Seen::Queued { depth }),
             Err(TrySendError::Full(mut stream)) => {
                 shared.waiting.fetch_sub(1, Ordering::SeqCst);
-                let busy = Response::refusal(503, "busy, retry");
+                // Told before the answer is written, so its time and the busy
+                // workers are those of the refusal and not of a slow client. A
+                // full queue holds exactly QUEUE connections: the counter may
+                // still count one a worker has taken and not yet left.
+                shared.probe.saw(Seen::Refused503 {
+                    depth: QUEUE,
+                    busy: shared.busy.load(Ordering::SeqCst),
+                });
+                let busy = Response::json(
+                    503,
+                    &Value::obj([
+                        ("error", Value::str(send::BUSY)),
+                        ("why", Value::str(OVERLOADED)),
+                    ]),
+                );
                 drop(stream.set_write_timeout(Some(POLL)));
                 drop(stream.write_all(&http::head(&busy)));
                 drop(stream.write_all(http::body(&busy)));
                 drop(stream.shutdown(Shutdown::Both));
-                shared.probe.saw(Seen::Refused503);
             }
             Err(TrySendError::Disconnected(_)) => return,
         }
@@ -485,8 +558,10 @@ fn work(worker: usize, shared: &Shared, taken: &Mutex<Receiver<TcpStream>>) {
         let next = taken.lock().unwrap_or_else(PoisonError::into_inner).recv();
         let Ok(stream) = next else { return };
         shared.waiting.fetch_sub(1, Ordering::SeqCst);
+        shared.busy.fetch_add(1, Ordering::SeqCst);
         shared.probe.saw(Seen::Taken { worker });
         serve(worker, shared, stream);
+        shared.busy.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

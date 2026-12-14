@@ -1523,30 +1523,79 @@ async function waitNote(answer, nonce) {
   return { kind: "wait", label: "", words: row.words, id: "", state, nonce };
 }
 
+// The draft ids for which some request drew an answer that is not a plain 503:
+// a receipt, a 202, any other status, or none at all (the network, the clock).
+// Such a draft may have been accepted, so only a draft whose every request was
+// refused with a 503 can be said not to have been sent. It outlives every
+// carry of the draft and ends with the receipt or the refusal that settles it.
+const reached = new Set();
+
+// The words a 503 names its cause with, or "" when it names none.
+async function whyBusy(answer) {
+  try {
+    const body = await answer.json();
+    if (body && typeof body.why === "string") {
+      return body.why.slice(0, 200);
+    }
+  } catch (_) {
+    // No JSON: the listener named nothing.
+  }
+  return "";
+}
+
+// Whether a 200 carries a receipt the page can settle a draft with: one of the
+// outcomes the server writes (a moved route answers 409, not 200) and its words.
+const OUTCOMES = ["sent", "refused", "unknown"];
+const shapedReceipt = (receipt) =>
+  receipt !== null && typeof receipt === "object" && OUTCOMES.includes(receipt.outcome) && typeof receipt.words === "string";
+
+// The label of the button of an open draft: pressed, it asks again with the
+// same body and id. Only a draft no request of which was ever accepted or
+// lost is sent by that press.
+const againLabel = (note) => (note && note.unsent ? "Send again" : "Check again");
+
 // One carry: posts the exact body again and again until the server answers
 // with a receipt, SEND_AGAIN_MS apart, and shows each wait through `show`. A
 // draft the server keeps waiting for its seat (a 202 with its id and words) is
 // asked about for as long as it waits; any other 202 and a busy listener (503)
-// count against SEND_TRIES. It resolves to
+// count against SEND_TRIES, and no 202 resets the count. It resolves to
 // { receipt }, the server's receipt (200) whatever its outcome; to { spent,
 // note }, a refusal of this very body (400, 409, 410, 413 and the other 4xx but
 // 401 and 408), when nothing was sent and the next send is a new draft id; or to
 // { open, note }, no receipt: a lost session (401), a request cut by its
 // deadline (408), any other answer, the end of the tries or an unreachable
 // listener. The body may have carried, so the caller keeps it and asks again
-// with the same body and id.
+// with the same body and id. The end of the tries says the draft was not sent
+// ({ open, note } with `unsent`) only when every request for its id so far was
+// a 503, which refuses a draft before it is accepted; otherwise it says the
+// draft may still land.
 async function carry(body, show) {
   const nonce = draftNonce(body);
+  const settled = (done) => {
+    reached.delete(nonce);
+    return done;
+  };
   try {
     let tries = 0;
+    let why = "";
     while (tries < SEND_TRIES) {
       const answer = await api("send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
       });
+      if (answer.status !== 503) {
+        reached.add(nonce);
+      }
       if (answer.status === 200) {
-        return { receipt: await answer.json() };
+        const receipt = await answer.json();
+        if (shapedReceipt(receipt)) {
+          return settled({ receipt });
+        }
+        // A 200 that carries no receipt, or one the page cannot read, is an
+        // answer nobody can settle the draft with: it was reached, so it stays
+        // open with its id and may still have landed.
+        return { open: true, note: line("error", "no receipt yet: it may still land; Check again asks once more") };
       }
       if (answer.status === 202) {
         const waiting = await waitNote(answer, nonce);
@@ -1559,19 +1608,25 @@ async function carry(body, show) {
       }
       if (answer.status === 503) {
         tries += 1;
-        show(line("wait", "busy, retrying"));
+        why = await whyBusy(answer);
+        show(line("wait", why ? "busy, retrying: " + why : "busy, retrying"));
         await pause(SEND_AGAIN_MS);
         continue;
       }
       const note = line("error", answer.status === 401 ? NO_SESSION : await refusal(answer));
       const open = answer.status === 401 || answer.status === 408;
       if (answer.status >= 400 && answer.status < 500 && !open) {
-        return { spent: true, note };
+        return settled({ spent: true, note });
       }
       return { open: true, note };
     }
-    return { open: true, note: line("error", "no receipt yet: it may still land; Check again asks once more") };
+    if (reached.has(nonce)) {
+      return { open: true, note: line("error", "no receipt yet: it may still land; Check again asks once more") };
+    }
+    const words = "not sent: " + (why || "ae web stayed busy") + "; nothing was typed; Send again sends it now";
+    return { open: true, note: { ...line("error", words), unsent: true } };
   } catch (_) {
+    reached.add(nonce);
     return { open: true, note: line("error", UNREACHABLE + "; Check again asks once more") };
   }
 }
@@ -2089,7 +2144,7 @@ function LineActions({ lines, id, r, pasted, said }) {
   return html`<${Note} note=${lineNote(r, pasted, said)} />
     ${r.phase === "open"
       ? html`<button type="button" class="dq-btn" data-action="check" onClick=${() => lines.check(id)}>
-          Check again
+          ${againLabel(r.note)}
         </button>`
       : null}`;
 }
@@ -2226,7 +2281,7 @@ function Talk({ lines, route, item, tag }) {
             onKeyDown=${enterSends(send)}
           />
           <button type="button" class="dq-btn" data-action="talk-send" disabled=${!ready} onClick=${send}>
-            ${open ? "Check again" : "Send"}
+            ${open ? againLabel(t.note) : "Send"}
           </button>
         </div>`
       : html`<button
@@ -2944,7 +2999,7 @@ function Composer({ route, slug, untagged, setUntagged, news, decide }) {
         onPaste=${onPaste}
       ></textarea>
       <button type="submit" class="send" disabled=${sending || !ready}>
-        ${sending ? "Sending" : attempt ? "Check again" : "Send"}
+        ${sending ? "Sending" : attempt ? againLabel(note) : "Send"}
       </button>
       <button
         type="button"
@@ -3075,6 +3130,7 @@ function Walk({ walk, route, state, stop }) {
   const [pasted, setPasted] = useState("");
   const [doc, setDoc] = useState(null);
   const attempt = useRef(null);
+  const carrying = useRef(false);
   const last = useRef("keep");
   const held = useRef({ slug: "", value: "" });
   const keepBox = useRef(null);
@@ -3234,8 +3290,25 @@ function Walk({ walk, route, state, stop }) {
     setPhase(done.spent ? "idle" : "noanswer");
   };
 
+  // One press owns the walk from its first step to its result: a second press
+  // before the page redraws does nothing, so no two drafts are made and no two
+  // carries of one draft id race to different endings.
+  const pressed = async (run) => {
+    if (carrying.current) {
+      return;
+    }
+    carrying.current = true;
+    try {
+      await run();
+    } finally {
+      carrying.current = false;
+    }
+  };
+  const checkOpen = () => pressed(carryOpen);
+  const act = (kind) => pressed(() => actOnce(kind));
+
   // Check the topic once more, then send the verdict as a new draft.
-  const act = async (kind) => {
+  const actOnce = async (kind) => {
     if (!live || (kind === "close" && problem)) {
       return;
     }
@@ -3364,7 +3437,7 @@ function Walk({ walk, route, state, stop }) {
               <button class="link w-undo" disabled=${!idle} onClick=${single ? stop : () => setClosing(false)}>${single ? "Cancel" : "Back"}</button>`
           : null}
         ${refused ? html`<button class="btn w-retry" disabled=${!live || (last.current === "close" && Boolean(problem))} onClick=${() => act(last.current)}>Try again</button>` : null}
-        ${phase === "noanswer" ? html`<button class="btn w-check" onClick=${carryOpen}>Check again</button>` : null}
+        ${phase === "noanswer" ? html`<button class="btn w-check" onClick=${checkOpen}>${againLabel(note)}</button>` : null}
         ${loaded && !eligible && !single ? html`<button class="link w-skip" disabled=${!idle} onClick=${skip}>Skip</button>` : null}
         <button class="link w-stop" disabled=${!idle} onClick=${stop}>Stop</button>
       </div>

@@ -1022,10 +1022,14 @@ fn reads_and_duplicate_retries_continue_during_a_send_and_follow_reopens_after_f
     assert_eq!(rig.enter_count(), 0);
 
     let argv = vec!["/fixture/ae-successor".to_owned(), "web".to_owned()];
+    // The carry ends and the queue behind it delivers in order. Only then is
+    // nothing queued, paused or carried, and only then does a follow replace
+    // the process.
+    cut.finish(Flow::Go);
+    confirmed(&web.wait_outcome(&fourth), &rig);
     std::thread::scope(|scope| {
         let unblock = unblock_exec;
         let follow = scope.spawn(|| web.handle().follow(&argv, CARRY_WAIT));
-        cut.finish(Flow::Go);
         let actual_argv = watched
             .recv_timeout(CARRY_WAIT)
             .unwrap_or_else(|error| panic!("quiescent exec: {error}"));
@@ -1038,7 +1042,16 @@ fn reads_and_duplicate_retries_continue_during_a_send_and_follow_reopens_after_f
             assert_eq!(rig.submitted().matches(expected).count(), 1);
         }
         assert_eq!(web.get("/api/state").status, 200);
-        web.submit(&fifth).expect(503, "error", "busy, retry");
+        let closed = web.submit(&fifth);
+        closed.expect(503, "error", "busy, retry");
+        // The stable `error` word stays; `why` names the closed gate, so the
+        // page can tell the owner the draft was not accepted and why.
+        assert_eq!(
+            closed.value.get_str("why"),
+            Some("ae web is switching to a new version"),
+            "{}",
+            closed.value.render()
+        );
         assert!(matches!(lookup(&rig, &fifth), Lookup::Absent));
         unblock
             .send(())
@@ -1052,6 +1065,154 @@ fn reads_and_duplicate_retries_continue_during_a_send_and_follow_reopens_after_f
     let fresh = confirmed(&web.send(&fifth), &rig);
     assert_eq!(rig.enter_count(), 5);
     assert_eq!(openings(&rig).last(), Some(&fresh));
+}
+
+/// A draft held by a busy seat keeps a pending follow from closing admission:
+/// each follow of the watcher, repeated as it is every few seconds, answers busy
+/// at once, a new post is still accepted and named, and nothing is replaced.
+#[test]
+fn a_pending_follow_never_closes_admission_while_a_draft_waits() {
+    const ROUNDS: usize = 3;
+    let rig = role_rig("wcfollowopen");
+    let time = TestClock::new();
+    let (delivery_hook, cut) = Pause::at(Cut::BeforeInput);
+    let (called, watched) = mpsc::channel();
+    let (_unblock_exec, release) = mpsc::channel();
+    let hooks = Arc::new(ExecFailure {
+        delivery_hook,
+        called,
+        release: Mutex::new(release),
+    });
+    let web = Web::with_hook(&rig, &time, hooks);
+    let route = web.route(&rig);
+    let held = web.draft(&route, "carrying at the busy seat");
+    web.submit(&held).expect(202, "state", "queued");
+    let _carrying = cut.reached();
+    let argv = vec!["/fixture/ae-successor".to_owned(), "web".to_owned()];
+    let mut later = vec![web.draft(&route, "waits behind the carry")];
+    for round in 0..ROUNDS {
+        later.push(web.draft(&route, &format!("posted beside follow {round}")));
+    }
+    web.submit(&later[0]).expect(202, "state", "queued");
+    for post in &later[1..] {
+        // The follow waits as long as the real one: it must return before that.
+        let (done, answered) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let _ = done.send(web.handle().follow(&argv, Duration::from_secs(20)));
+            });
+            let followed = answered.recv_timeout(Duration::from_secs(5));
+            assert!(
+                matches!(followed, Ok(Followed::Busy)),
+                "a follow with a draft waiting answers busy at once: {followed:?}"
+            );
+        });
+        let reply = web.submit(post);
+        reply.expect(202, "state", "queued");
+        assert!(
+            !text(&reply.value, "id").is_empty() && !text(&reply.value, "words").is_empty(),
+            "a named 202: {}",
+            reply.value.render()
+        );
+    }
+    assert!(matches!(watched.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    assert_eq!(rig.enter_count(), 0, "nothing was typed while it waited");
+
+    cut.finish(Flow::Go);
+    let last = later.last().unwrap_or_else(|| panic!("posted drafts"));
+    confirmed(&web.wait_outcome(last), &rig);
+    assert_eq!(rig.enter_count(), 1 + later.len());
+}
+
+/// With only a carry in flight, a follow that may wait does not replace the
+/// process early. It replaces it once the carry settles, and admission is
+/// closed from then until the exec fails and the listener reopens it.
+#[test]
+fn a_follow_replaces_the_process_once_the_only_carry_in_flight_settles() {
+    let rig = role_rig("wcfollowcarry");
+    let time = TestClock::new();
+    let (delivery_hook, cut) = Pause::at(Cut::BeforeInput);
+    let (called, watched) = mpsc::channel();
+    let (unblock_exec, release) = mpsc::channel();
+    let hooks = Arc::new(ExecFailure {
+        delivery_hook,
+        called,
+        release: Mutex::new(release),
+    });
+    let web = Web::with_hook(&rig, &time, hooks);
+    let route = web.route(&rig);
+    let carrying = web.draft(&route, "the only carry");
+    let after = web.draft(&route, "cannot enter the closed gate");
+    web.submit(&carrying).expect(202, "state", "queued");
+    let _id = cut.reached();
+    let argv = vec!["/fixture/ae-successor".to_owned(), "web".to_owned()];
+    std::thread::scope(|scope| {
+        let follow = scope.spawn(|| web.handle().follow(&argv, CARRY_WAIT));
+        assert!(
+            watched.recv_timeout(Duration::from_millis(500)).is_err(),
+            "no exec while the carry is in flight"
+        );
+        cut.finish(Flow::Go);
+        let actual_argv = watched
+            .recv_timeout(CARRY_WAIT)
+            .unwrap_or_else(|error| panic!("exec once the carry settled: {error}"));
+        assert_eq!(actual_argv, argv);
+        assert_eq!(rig.enter_count(), 1);
+        let closed = web.submit(&after);
+        closed.expect(503, "error", "busy, retry");
+        assert_eq!(
+            closed.value.get_str("why"),
+            Some("ae web is switching to a new version")
+        );
+        unblock_exec
+            .send(())
+            .unwrap_or_else(|_| panic!("exec fixture was still blocked"));
+        let result = follow
+            .join()
+            .unwrap_or_else(|_| panic!("follow test thread"));
+        assert!(matches!(result, Followed::Failed(why) if why == "exec fixture refusal"));
+    });
+    confirmed(&web.send(&after), &rig);
+    assert_eq!(rig.enter_count(), 2);
+}
+
+/// A carry in flight that ends paused (its outcome is not proven) is a draft
+/// that can stay: a follow that may wait 50 s answers busy within seconds and
+/// replaces nothing, and a new post is accepted behind it.
+#[test]
+fn a_follow_answers_busy_at_once_when_the_carry_in_flight_pauses() {
+    let rig = role_rig("wcfollowpause");
+    let time = TestClock::new();
+    let (delivery_hook, cut) = Pause::at(Cut::BeforeInput);
+    let (called, watched) = mpsc::channel();
+    let (_unblock_exec, release) = mpsc::channel();
+    let hooks = Arc::new(ExecFailure {
+        delivery_hook,
+        called,
+        release: Mutex::new(release),
+    });
+    let web = Web::with_hook(&rig, &time, hooks);
+    let route = web.route(&rig);
+    let carrying = web.draft(&route, "the carry that pauses");
+    let behind = web.draft(&route, "posted after the pause");
+    web.submit(&carrying).expect(202, "state", "queued");
+    let _id = cut.reached();
+    let argv = vec!["/fixture/ae-successor".to_owned(), "web".to_owned()];
+    let (done, answered) = mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let _ = done.send(web.handle().follow(&argv, CARRY_WAIT));
+        });
+        cut.finish(Flow::Halt);
+        let followed = answered.recv_timeout(Duration::from_secs(10));
+        assert!(
+            matches!(followed, Ok(Followed::Busy)),
+            "a follow whose carry paused answers busy at once: {followed:?}"
+        );
+    });
+    assert!(matches!(watched.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    assert_eq!(rig.enter_count(), 0, "the halted carry typed nothing");
+    web.submit(&behind).expect(202, "state", "queued");
 }
 
 #[allow(

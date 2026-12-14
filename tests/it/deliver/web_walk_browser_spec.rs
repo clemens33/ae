@@ -280,12 +280,28 @@ fn check_pending(tab: &mut Tab, rig: &Rig, cell: Cell) -> Checked {
     shown(tab, ".revisit", "s2-edge-b")?;
     tab.click_selector(CASE, OPEN)?;
     step(tab, CASE, "Edge first")?;
-    tab.click_selector(CASE, KEEP)?;
+    // Two presses in one browser turn make one draft and start one carry: the
+    // second would mint another draft id and take over the first one's attempt.
+    eval(
+        tab,
+        CASE,
+        &format!(
+            "const keep = document.querySelector({}); keep.click(); keep.click()",
+            Value::str(KEEP).render()
+        ),
+    )?;
     tab.until(
         CASE,
         "const saw = typeof window.__s2.release; return {ok: saw === 'function', saw};",
         "",
         PAGE_WAIT,
+    )?;
+    tab.holds(
+        CASE,
+        "await new Promise(done => setTimeout(done, 500)); \
+         const saw = window.__s2.posts.map(p => p.nonce); \
+         return {ok: saw.length === 1, saw};",
+        "",
     )?;
     inert(tab, "pending")?;
     eval(
@@ -302,7 +318,16 @@ fn check_pending(tab: &mut Tab, rig: &Rig, cell: Cell) -> Checked {
         CASE,
         &format!("window.__s2.mode = 'unknown'; window.__s2.words = {words}"),
     )?;
-    tab.click_selector(CASE, CHECK)?;
+    // Two presses in one browser turn start one carry and end in one result:
+    // the second post of one draft id would race the first to another ending.
+    eval(
+        tab,
+        CASE,
+        &format!(
+            "const check = document.querySelector({}); check.click(); check.click()",
+            Value::str(CHECK).render()
+        ),
+    )?;
     step(tab, CASE, "Edge second")?;
     tab.holds(
         CASE,

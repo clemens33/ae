@@ -527,7 +527,8 @@ colour.
   `cap-full: 10/10 …` and the walk waits at that step: answer or withdraw one open ask, then press
   **Try again**.
 - Without any receipt (about two minutes, or ae web not reachable) the step shows **Check again**,
-  which posts the same body and draft id once more. Until a receipt arrives, **Stop**, Escape and a
+  which posts the same body and draft id once more; when every post of that draft id was a `503`
+  (see Sending), nothing was sent and the button reads **Send again**. Until a receipt arrives, **Stop**, Escape and a
   click outside the dialog do nothing. Reloading the page is the only other way out; it ends the
   walk and the page can no longer say what happened to that draft.
 
@@ -599,7 +600,17 @@ saved at a time, and **Send** waits for it.
   lost answer or a restarted listener never sends the draft twice. While the server answers that
   the draft waits, the page keeps asking. When no answer at all comes in about two minutes, or ae
   web is not reachable, **Check again** posts the same body once more; the draft cannot change
-  until an answer settles it.
+  until an answer settles it. A `503` refuses a draft before the listener accepts it, so nothing
+  was queued, claimed or typed, and it names its cause in `why` (`error` stays `busy, retry`):
+  `ae web is switching to a new version`, `ae web is overloaded` (the acceptor's queue was full),
+  `50 messages wait`, `1 MiB of messages wait`, `512 drafts and kept answers fill ae web, wait for room` or
+  `an earlier message to <seat> waits and ae cannot read <seat>, withdraw it first`. The page
+  shows the cause while it retries. If about two minutes of answers were `503` and every post of
+  that draft id so far was a `503`, it ends with `not sent: <why>; nothing was typed; Send again
+  sends it now` and the button reads **Send again**: the next press sends the same body and draft
+  id, so the draft still goes at most once. If any post of that draft id drew a receipt, a `202`,
+  another status or no answer at all (the network, a timeout), the draft may have been accepted:
+  the page says `no receipt yet: it may still land` and keeps **Check again**.
 - The receipt names the request id and one outcome: `sent`, `refused` with the console's words,
   or `unknown: may have landed, not resent` when input may have reached the seat. A sent or
   unknown draft leaves the composer; a refused one stays to be edited and sent as a new draft.
@@ -631,7 +642,7 @@ saved at a time, and **Send** waits for it.
   A waiting draft is tried again each time its seat reads ready: one empty, idle input box, never
   a press of Enter on text the box already holds. At most 50 drafts or 1 MiB wait in one listener,
   and with the answers it keeps for drafts that left without a claim at most 512; past that a
-  send answers `busy, retry`, and the page retries it. A draft that waits 30 minutes,
+  send answers `busy, retry` with the cap in `why`, and the page retries it. A draft that waits 30 minutes,
   or whose seat changed state under delivery 20 times, is refused with those words, and so is
   every draft behind it (`not sent: an earlier message to <seat> failed`). A seat replaced,
   retired or relaunched before the draft reached it refuses it with
@@ -662,8 +673,13 @@ saved at a time, and **Send** waits for it.
   draft that had a claim.
 - An installed `ae web` follows a change of the command link. When the link changes to another
   core and automatic upgrades are on, it replaces itself with that core on the same port once no
-  draft is queued, paused or carrying; meanwhile a send answers `busy, retry`, so withdraw or
-  retry a paused draft to let it go on. A different version that
+  draft is queued, paused or carrying. While a draft waits for its seat or is paused, the listener
+  keeps serving and admitting sends, checks again every few seconds and does not replace itself,
+  so withdraw or retry a paused draft to let the switch go on. With nothing queued or paused it
+  turns sends away (`busy, retry`, `ae web is switching to a new version`) from that moment: while
+  a sole carry in flight, which ends in seconds, finishes (a carry that ends paused makes it give
+  up and admit sends again at once), and then through the replacement itself, until the new
+  process serves or a failed replacement reopens admission. A different version that
   the link already named when the listener started is never followed. The new core has a new
   key, so it prints a new link, and a draft that was sent is answered from its claim. An open tab
   stays signed in ([Kept sign-ins](#kept-sign-ins)); an open walk says

@@ -27,6 +27,9 @@ const RECORD: &str = r"(() => {
       proof.statuses.push(state);
     }
   }).observe(document.body, {childList: true, subtree: true, characterData: true});
+  // The pause between two carries, not the page's other timers, runs at once while `fast` is set.
+  const later = window.setTimeout.bind(window);
+  window.setTimeout = (run, ms, ...rest) => later(run, proof.fast && ms === 1000 ? 0 : ms, ...rest);
   proof.hold = () => {
     proof.gate = new Promise(resolve => {
       proof.release = () => { proof.gate = null; resolve(); };
@@ -49,6 +52,12 @@ const RECORD: &str = r"(() => {
     if (url !== '/api/send') return send(url, init);
     const post = {body: JSON.parse(init.body), elapsed: performance.now() - proof.firstClick};
     proof.posts.push(post);
+    if (proof.script?.length) {
+      const [status, body] = proof.script.shift();
+      post.status = status;
+      if (status === 0) throw new TypeError('Failed to fetch');
+      return new Response(body, {status});
+    }
     if (post.body.decide && proof.gate) await proof.gate;
     if (post.body.decide && proof.responses?.length) {
       return new Response(null, {status: proof.responses.shift()});
@@ -611,6 +620,7 @@ fn send_drafts(tab: &mut Tab, rig: &Rig) -> Checked {
         Some("D61 2\n")
     );
     stale_composer_selection(tab, rig)?;
+    unsent_composer(tab, rig)?;
     ok(CHECK, CELL);
     Ok(())
 }
@@ -648,6 +658,171 @@ fn stale_composer_selection(tab: &mut Tab, rig: &Rig) -> Checked {
         before,
         "the stale choice added no seat input"
     );
+    Ok(())
+}
+
+/// The composer after a carry ended: its status line, its send button's label
+/// and its frozen draft, with `posts` posted in all under one draft id.
+fn composer_end(posts: usize, button: &str, note: &str) -> String {
+    let (button, note) = (Value::str(button).render(), Value::str(note).render());
+    format!(
+        "const note = document.querySelector('.composer .receipt'); \
+         const box = document.querySelector('.composer textarea'); \
+         const send = document.querySelector('.composer .send'); \
+         const saw = {{note: note?.textContent.trim().replace(/\\s+/g, ' '), \
+         button: send?.textContent.trim(), frozen: box?.matches('[readonly]'), \
+         posts: __t1.posts.length, nonces: new Set(__t1.posts.map(p => p.body.nonce)).size, \
+         one: new Set(__t1.posts.map(p => JSON.stringify(p.body))).size}}; \
+         return {{ok: saw.posts === {posts} && saw.nonces === 1 && saw.one === 1 && saw.frozen && \
+         saw.button === {button} && saw.note === {note}, saw}};"
+    )
+}
+
+/// The posts of one draft after its last press: `posts` in all, every one with
+/// the exact body of the first (its text, draft id and route), the last one
+/// answered 200.
+fn one_body(posts: usize, text: &str) -> String {
+    let text = Value::str(text).render();
+    format!(
+        "const all = __t1.posts; const first = JSON.stringify(all[0]?.body); \
+         const saw = {{posts: all.length, same: all.every(p => JSON.stringify(p.body) === first), \
+         text: all[0]?.body.text, last: all.at(-1)?.status}}; \
+         return {{ok: saw.posts === {posts} && saw.same && saw.last === 200 && \
+         typeof saw.text === 'string' && saw.text.includes({text}), saw}};"
+    )
+}
+
+/// The post log emptied and the page's pause between carries at once.
+const FRESH: &str = "__t1.posts.length = 0; __t1.fast = true";
+
+/// The scripted answers of one composer carry: `lead`, then 120 refusals that
+/// say why.
+fn refusals(lead: &str) -> String {
+    let body = Value::obj([
+        ("error", Value::str("busy, retry")),
+        ("why", Value::str("ae web is overloaded")),
+    ]);
+    let refusal = format!("[503, {}]", Value::str(body.render()).render());
+    let all = std::iter::repeat_n(refusal, 120)
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("__t1.script = [{lead}{all}]")
+}
+
+/// The scripted receipt that ends a carry: the listener took the draft and sent it.
+const SENT: &str = r#"__t1.script = [[200, "{\"outcome\":\"sent\",\"words\":\"\",\"id\":\"ae-20261214T000000Z-00000001\"}"]]"#;
+
+/// A carry that only ever heard 503 never reached the queue: the composer says
+/// nothing was typed and offers Send again, and that press posts the same
+/// draft id and body once more. A carry that was accepted at some point, or
+/// whose answer was lost or unreadable, keeps Check again. Every answer is
+/// scripted, so the seat is never typed to; the listener's own refusals and
+/// receipts are pinned in the integration specs.
+fn unsent_composer(tab: &mut Tab, rig: &Rig) -> Checked {
+    const CHECK: &str = "t1-unsent-composer";
+    let before = rig.enter_count();
+    let typed = |tab: &mut Tab, text: &str| {
+        tab.click(CHECK, "box")?;
+        tab.call("Input.insertText", Value::obj([("text", Value::str(text))]));
+        tab.click(CHECK, "send")
+    };
+    let delivered = "const saw = document.querySelector('.composer .receipt.k-sent')?.textContent; \
+                     const box = document.querySelector('.composer textarea'); \
+                     return {ok: !!saw && box?.value === '', saw: [saw, box?.value]};";
+    let again = "Check again";
+    let may_land = "no receipt yet: it may still land; Check again asks once more";
+
+    // Nothing accepted: 120 refusals, then the words the owner needs.
+    script(tab, CHECK, FRESH)?;
+    script(tab, CHECK, &refusals(""))?;
+    typed(tab, "not sent while busy")?;
+    tab.until(
+        CHECK,
+        &composer_end(
+            120,
+            "Send again",
+            "not sent: ae web is overloaded; nothing was typed; Send again sends it now",
+        ),
+        "",
+        SEND_WAIT,
+    )?;
+    // The press posts the same draft id and body once more.
+    script(tab, CHECK, SENT)?;
+    tab.click(CHECK, "send")?;
+    tab.until(CHECK, delivered, "", SEND_WAIT)?;
+    tab.until(CHECK, &one_body(121, "not sent while busy"), "", SEND_WAIT)?;
+
+    // Accepted once, then refused: it may have landed, so Check again stays.
+    let queued = r#"[202, "{\"state\":\"queued\",\"id\":\"ae-20261214T000000Z-00000000\",\"words\":\"queued (0 ahead, waiting: busy)\"}"],"#;
+    script(tab, CHECK, FRESH)?;
+    script(tab, CHECK, &refusals(queued))?;
+    typed(tab, "accepted then refused")?;
+    tab.until(CHECK, &composer_end(121, again, may_land), "", SEND_WAIT)?;
+    script(tab, CHECK, SENT)?;
+    tab.click(CHECK, "send")?;
+    tab.until(CHECK, delivered, "", SEND_WAIT)?;
+    tab.until(
+        CHECK,
+        &one_body(122, "accepted then refused"),
+        "",
+        SEND_WAIT,
+    )?;
+
+    // An answer lost to the network may have been accepted: a later run of
+    // refusals for the same draft id cannot say it was never sent.
+    script(tab, CHECK, FRESH)?;
+    script(tab, CHECK, "__t1.script = [[0]]")?;
+    typed(tab, "lost, then refused")?;
+    tab.until(
+        CHECK,
+        "const saw = document.querySelector('.composer .receipt.k-error')?.textContent; \
+         return {ok: /not reachable/.test(saw), saw};",
+        "",
+        SEND_WAIT,
+    )?;
+    script(tab, CHECK, &refusals(""))?;
+    tab.click(CHECK, "send")?;
+    tab.until(CHECK, &composer_end(121, again, may_land), "", SEND_WAIT)?;
+    script(tab, CHECK, SENT)?;
+    tab.click(CHECK, "send")?;
+    tab.until(CHECK, delivered, "", SEND_WAIT)?;
+    tab.until(CHECK, &one_body(122, "lost, then refused"), "", SEND_WAIT)?;
+
+    // A 200 that is no receipt (null, or an outcome without words) is an answer
+    // nobody can settle the draft with: it was reached, so it stays open under
+    // its draft id, and refusals after it still end with Check again.
+    script(tab, CHECK, FRESH)?;
+    script(tab, CHECK, r#"__t1.script = [[200, "null"]]"#)?;
+    typed(tab, "null receipt, then refused")?;
+    let unreadable = |posts: usize| {
+        format!(
+            "const saw = document.querySelector('.composer .receipt.k-error')?.textContent; \
+             const send = document.querySelector('.composer .send')?.textContent.trim(); \
+             return {{ok: __t1.posts.length === {posts} && /may still land/.test(saw) && \
+             send === 'Check again', saw: [saw, send, __t1.posts.length]}};"
+        )
+    };
+    tab.until(CHECK, &unreadable(1), "", SEND_WAIT)?;
+    script(
+        tab,
+        CHECK,
+        r#"__t1.script = [[200, "{\"outcome\":\"refused\"}"]]"#,
+    )?;
+    tab.click(CHECK, "send")?;
+    tab.until(CHECK, &unreadable(2), "", SEND_WAIT)?;
+    script(tab, CHECK, &refusals(""))?;
+    tab.click(CHECK, "send")?;
+    tab.until(CHECK, &composer_end(122, again, may_land), "", SEND_WAIT)?;
+    script(tab, CHECK, SENT)?;
+    tab.click(CHECK, "send")?;
+    tab.until(CHECK, delivered, "", SEND_WAIT)?;
+    tab.until(
+        CHECK,
+        &one_body(123, "null receipt, then refused"),
+        "",
+        SEND_WAIT,
+    )?;
+    assert_eq!(rig.enter_count(), before, "scripted answers typed nothing");
     Ok(())
 }
 
