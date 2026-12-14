@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.64] - 2026-12-14
+Release proof: hp whole receipt of c926d7ff3574828ea2763fa6dd3e93abc0001f6c
+- Expire each untouched web draft on its own 30-minute deadline instead of failing every draft behind an expired head
+
 ## [v2026.12.63] - 2026-12-14
-Release proof: hp whole receipt of ce493094c8cd60fa7268b4793fbcd54f54a6259e
 - Name the app sidebar's orchestrator entry "ae orchestrator" and leave one blank row under it
 - Move the integration tests' sidebar row pins to the orchestrator-entry layout
 
