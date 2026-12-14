@@ -45,9 +45,11 @@ are the exception: they keep all 39 rows of the pane.
 | `codex-working-draft-framed-0.177.4-199x39.esc` | codex-cli 0.177.4, stub provider | the framed draft in a running turn at 199x39: nine box rows, unscrolled | as above, pane resized after the paste |
 | `codex-working-draft-clipped-0.177.4-80x20.esc` | codex-cli 0.177.4, stub provider | the same draft at 80x20: the box is capped at 11 rows and scrolled to the cursor, `↑` at the end of its first row, and the two header rows (`⟦ae:msg …⟧`, `REQUEST <id> …`) are not drawn | as above, pane resized after the paste |
 | `codex-working-draft-clipped-0.177.4-52x30.esc` | codex-cli 0.177.4, stub provider | the same draft pasted at 52x30: the box is capped at 18 rows and scrolled, `↑` at the end of its first row, the header rows are not drawn | as above, pasted at 52 columns |
-| `codex-steer-rollout-0.177.4.jsonl` | codex-cli 0.177.4, stub provider | the rollout of the steer above: a trimmed `session_meta`, then every row from the launch user row to `task_complete`. The before-Enter cursor is byte 1929; after it, ONE `response_item` user message whose one `input_text` equals the payload byte for byte, in the running turn's `turn_id`, then its `item_completed` twin | rollout of the `codex-steered` run, see below |
-| `codex-steer-exec-rollout-0.177.4.jsonl` | codex-cli 0.177.4, stub provider | the same for an Enter while the `exec` shell command ran: cursor byte 3256; the exec yields (`custom_tool_call_output`) and the user message follows in the running turn | rollout of the `codex-working-background` run |
-| `codex-idle-submit-rollout-0.177.4.jsonl` | codex-cli 0.177.4, stub provider | the same for the Enter after the turn had ended: cursor byte 1929; `task_complete` of the first turn is BEFORE the cursor, the user message opens a new `turn_id` | rollout of the `codex-idle-draft-framed` run |
+| `codex-side-focused-0.177.4-100x30.esc` | codex-cli 0.177.4, stub provider, `-c tui.terminal_title=["session-id"]` | `/side` during a running turn: the pane splits, the main thread on the left keeps `• Working (10s)` WITHOUT its interrupt hint, the side thread on the right has its own box (`Ask a follow-up question`) and footer | as above, `/side` typed into the box and submitted |
+| `codex-side-main-0.177.4-100x30.esc` | codex-cli 0.177.4, stub provider, the same title setting | `ctrl-/` back to the main thread while the split stays: a tab row over the right column, the main status row with its interrupt hint, the footer ending `· Main [default]` and the hint row `← for agents · ? for shortcuts · ⌃/ for side` | as above, `send-keys C-_` |
+| `codex-steer-rollout-0.177.4.jsonl` | codex-cli 0.177.4, stub provider | the rollout of the steer above: every row, from `session_meta` and the launch turn's `task_started` to `task_complete`. The before-Enter cursor is byte 12119 (row 13); after it, ONE `response_item` user message whose one `input_text` equals the payload byte for byte, in the running turn's `turn_id`, then its `item_completed` twin | rollout of the `codex-steered` run, see below |
+| `codex-steer-exec-rollout-0.177.4.jsonl` | codex-cli 0.177.4, stub provider | the same for an Enter while the `exec` shell command ran: cursor byte 13447 (row 15); the exec yields (`custom_tool_call_output`) and the user message follows in the running turn | rollout of the `codex-working-background` run |
+| `codex-idle-submit-rollout-0.177.4.jsonl` | codex-cli 0.177.4, stub provider | the same for the Enter after the turn had ended: cursor byte 12117 (row 13); `task_complete` of the first turn is BEFORE the cursor, the user message opens a new `turn_id` | rollout of the `codex-idle-draft-framed` run |
 | `codex-steer-payload-0.177.4.txt` | ae | the framed owner ask pasted in every run above: 901 bytes, 897 scalars, LF line breaks, no final newline, request id `ae-20261214T210000Z-0badc0de` | written for the probe in the shape of a real `human:chat` ask to the orchestrator |
 
 A turn entered while codex 0.174.0 waits on an MCP server that never answers
@@ -122,9 +124,20 @@ with one `clock.sleep` or `exec` tool call, and logged every request. The paste 
 own transport (`load-buffer -b <buffer> -`, `paste-buffer -d -p -b <buffer> -t <pane>`,
 `send-keys -t <pane> Enter`). The frames are whole `capture-pane -p -e` captures; the one edit is the
 scratch path in the banner and the footer, replaced at the same width by `/private/tmp/probe/0000000000000000000/scratchpad`
-(or `probe/000000` where codex abbreviates it). The rollouts keep every row from the launch user row
-(`start the long task`) to the end verbatim, with the same path edit; their `session_meta` row is
-trimmed: `base_instructions` holds `<trimmed: codex base instructions>` instead of the vendor prompt.
+(or `probe/000000`, `probe/0000/` and `000000000000` where codex abbreviates or wraps it). The rollouts keep
+EVERY row in order, from `session_meta` and the launch turn's `task_started` to the end, with the same
+path edit. Seven rows are trimmed of vendor or host text and are re-serialised: `session_meta`'s
+`base_instructions` (`<trimmed: codex base instructions>`), the four developer messages' text
+(`<trimmed: codex developer instructions>`), the `additional_tools` row's tool list (`[]`) and
+`world_state`'s `host_skills` body (`<trimmed: host skills>`). Every other row, `task_started` and every
+row from the cursor on included, is the capture's bytes.
 Measured over four runs: the user message row is written 3 to 7 ms after the Enter (in the three busy
 runs inside the running turn, before its `task_complete`), LF-terminated, with `content_item_kinds` `["user.text"]` and provenance `user`; a
 second row holds the request id, the `event_msg` `item_completed` twin, and is not the record.
+
+The terminal title (run F, same rig, `-c tui.terminal_title=["session-id"]`, 100x30): tmux's
+`#{pane_title}` holds the ACTIVE thread's id cut to its first 29 characters plus `...` (codex caps the
+item at 32), for example `01a2763f-7ac6-73f1-8bd4-c19fe...`. With a turn running in the primary thread:
+the primary id; after `/side`, the side thread's id; after `ctrl-/`, the primary id again; `/resume` is
+refused (`■ '/resume' is disabled while a task is in progress.`) and the title stays; after the turn
+ended, `/resume` of another thread shows that thread's id and `/resume` back the primary id.
