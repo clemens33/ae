@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.63] - 2026-12-14
+Release proof: hp whole receipt of ce493094c8cd60fa7268b4793fbcd54f54a6259e
+- Name the app sidebar's orchestrator entry "ae orchestrator" and leave one blank row under it
+- Move the integration tests' sidebar row pins to the orchestrator-entry layout
+
 ## [v2026.12.62] - 2026-12-14
-Release proof: hp whole receipt of 9dd3031e358440af11ea7141f18610e578433e94
 - Read gpt-6.3-astra in a codex footer and pin the wrapped Fast frames
 - Read a codex footer under Persistent mode as the frame it is
 
