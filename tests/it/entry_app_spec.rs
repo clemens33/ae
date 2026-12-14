@@ -320,14 +320,16 @@ fn command(args: &[&str], rc: &Path, outside: bool) -> String {
     line
 }
 
-/// Every pane is 160 columns: its default 44-cell sidebar holds the word rung,
-/// or the short one once a count is a lower bound (`0+?`), and on either rung
-/// the Working label follows its two marks (`● ◉`, or `* &` with icons off)
-/// and the Needs you label its one (`⚠`, or `!`). Positive and negative app checks share this predicate, so
-/// both discriminate the current frame rather than relying on a removed summary
+/// The sidebar's summary stands on row 2, under the orchestrator's entry on
+/// row 0 and one blank row. Every pane is 160 columns: its default 44-cell
+/// sidebar holds the word rung, or the short one once a count is a lower
+/// bound (`0+?`), and on either rung the Working label follows its two marks
+/// (`● ◉`, or `* &` with icons off) and the Needs you label its one (`⚠`, or
+/// `!`). Positive and negative app checks share this predicate, so both
+/// discriminate the current frame rather than relying on a removed summary
 /// glyph.
 fn app_frame(screen: &str) -> bool {
-    screen.lines().nth(1).is_some_and(|row| {
+    screen.lines().nth(2).is_some_and(|row| {
         let marked = |glyphs: [&str; 2], label: &str| {
             (glyphs.iter()).any(|glyph| row.contains(&format!(" · {glyph} {label} ")))
         };
@@ -344,10 +346,11 @@ fn app_frame(screen: &str) -> bool {
     })
 }
 
-/// The named visible sidebar row proves the initial fleet read has completed.
+/// The named visible sidebar row, from row 3 (the list starts under the entry, the
+/// blank row and the summary), proves the initial fleet read has completed.
 fn lands(screen: &str, name: &str) -> bool {
     app_frame(screen)
-        && screen.lines().skip(2).any(|row| {
+        && screen.lines().skip(3).any(|row| {
             row.chars().skip(4).collect::<String>().starts_with(name) && row.contains('│')
         })
 }

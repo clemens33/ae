@@ -310,7 +310,7 @@ impl Rig {
         assert!(pane.starts_with('%'), "fixture app pane: {pane}");
         self.wait(&pane, "GUARD outside app drew home", |s| {
             s.contains("Agents")
-                && s.lines().skip(2).any(|row| {
+                && s.lines().skip(3).any(|row| {
                     row.chars()
                         .skip(4)
                         .collect::<String>()

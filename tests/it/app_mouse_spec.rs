@@ -422,7 +422,7 @@ impl Rig {
             // chat=on deliberately opens the classic console in one test.
             (screen.contains("chat: ") && screen.contains("to lead>"))
                 || (screen.contains("Agents")
-                    && screen.lines().skip(2).any(|row| {
+                    && screen.lines().skip(3).any(|row| {
                         row.chars()
                             .skip(4)
                             .collect::<String>()
@@ -707,7 +707,7 @@ fn narrow_clicks_hit_drawn_only() {
     let address = format!("to {home}");
     rig.wait(&pane, WAIT, "first paint lists the session", |screen| {
         screen.contains("Agents")
-            && screen.lines().skip(2).any(|row| {
+            && screen.lines().skip(3).any(|row| {
                 row.chars()
                     .skip(4)
                     .collect::<String>()
@@ -752,7 +752,7 @@ fn live_app_enables_mouse_mode() {
     let pane = rig.open_app();
     rig.wait(&pane, WAIT, "first paint lists the session", |screen| {
         screen.contains("Agents")
-            && screen.lines().skip(2).any(|row| {
+            && screen.lines().skip(3).any(|row| {
                 row.chars()
                     .skip(4)
                     .collect::<String>()
@@ -815,7 +815,7 @@ fn live_app_mouse_mode_set_exact() {
     );
     rig.wait(&pane, WAIT, "first paint lists the session", |screen| {
         screen.contains("Agents")
-            && screen.lines().skip(2).any(|row| {
+            && screen.lines().skip(3).any(|row| {
                 row.chars()
                     .skip(4)
                     .collect::<String>()

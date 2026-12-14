@@ -67,7 +67,7 @@ impl Hand {
         rig.tmux(&["set-window-option", "-t", &pane, "remain-on-exit", "on"]);
         rig.wait(&pane, WAIT, "GUARD manual app paints", |s| {
             s.contains("Agents")
-                && s.lines().skip(2).any(|row| {
+                && s.lines().skip(3).any(|row| {
                     row.chars()
                         .skip(4)
                         .collect::<String>()

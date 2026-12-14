@@ -262,7 +262,7 @@ fn absent_seat_is_started_by_opening_the_panel() {
     let initial = rig.screen(&pane);
     let summary = initial
         .lines()
-        .nth(1)
+        .nth(2)
         .expect("ordinary summary")
         .split('│')
         .next()
@@ -275,7 +275,7 @@ fn absent_seat_is_started_by_opening_the_panel() {
     assert_eq!(
         screen
             .lines()
-            .nth(1)
+            .nth(2)
             .expect("live summary")
             .split('│')
             .next()

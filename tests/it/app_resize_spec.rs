@@ -471,8 +471,8 @@ fn live_horizontal_drag_reserves_blank_rows_then_clamps() {
     let pane = rig.open_app();
     assert_eq!(
         horizontal_rule(&rig.ready(&pane)),
-        Some(5),
-        "one one-row session: list border at 2 + 1 + 2"
+        Some(6),
+        "one one-row session: list border at 3 + 1 + 2"
     );
     rig.grab_horizontal(&pane, 20);
     let screen = rig.horizontal(&pane, 20);
@@ -482,7 +482,7 @@ fn live_horizontal_drag_reserves_blank_rows_then_clamps() {
     rig.motion(&pane, 1, 44);
     rig.horizontal(&pane, 36); // The saved summary row goes to the body.
     rig.motion(&pane, 1, 0);
-    rig.horizontal(&pane, 5); // one session needs one list row, no more row.
+    rig.horizontal(&pane, 6); // one session needs one list row, no more row.
     rig.release(&pane, 1, 0);
 }
 
@@ -493,23 +493,23 @@ fn live_horizontal_minimum_keeps_one_session_and_more_row() {
     let screen = rig.ready(&pane);
     assert_eq!(
         horizontal_rule(&screen),
-        Some(18),
-        "undragged default: 13 sessions plus stopped toggle at 2 + 14 + 2"
+        Some(19),
+        "undragged default: 13 sessions plus stopped toggle at 3 + 14 + 2"
     );
     rig.grab_horizontal(&pane, 0);
     // Two list rows is the least with several sessions: one session and the
-    // more row, so the border stands at 2 + 2 + 2.
-    let screen = rig.horizontal(&pane, 6);
+    // more row, so the border stands at 3 + 2 + 2.
+    let screen = rig.horizontal(&pane, 7);
     assert!(
         screen
             .lines()
-            .nth(2)
+            .nth(3)
             .is_some_and(|row| row.contains(&rig.name))
     );
     assert!(
         screen
             .lines()
-            .nth(3)
+            .nth(4)
             .is_some_and(|row| row.contains("more"))
     );
     assert!(screen.contains("No seat facts"), "the body remains usable");

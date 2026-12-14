@@ -459,7 +459,7 @@ fn installed_app_idle_restarts_into_newer_link_core() {
     let pane = rig.open_app();
     rig.wait(&pane, WAIT, "first paint", |s| {
         s.contains("Agents")
-            && s.lines().skip(2).any(|row| {
+            && s.lines().skip(3).any(|row| {
                 row.chars()
                     .skip(4)
                     .collect::<String>()
@@ -492,7 +492,7 @@ fn installed_app_idle_restarts_into_older_link_core() {
     let pane = rig.open_app();
     rig.wait(&pane, WAIT, "first paint", |s| {
         s.contains("Agents")
-            && s.lines().skip(2).any(|row| {
+            && s.lines().skip(3).any(|row| {
                 row.chars()
                     .skip(4)
                     .collect::<String>()
@@ -521,7 +521,7 @@ fn installed_app_busy_with_draft_never_restarts_and_shows_busy_hint() {
     let pane = rig.open_app();
     rig.wait(&pane, WAIT, "first paint", |s| {
         s.contains("Agents")
-            && s.lines().skip(2).any(|row| {
+            && s.lines().skip(3).any(|row| {
                 row.chars()
                     .skip(4)
                     .collect::<String>()
@@ -605,7 +605,7 @@ fn standalone_app_in_unstamped_pane_restarts_into_the_linked_core() {
     ]);
     rig.wait(&unstamped, WAIT, "first paint", |s| {
         s.contains("Agents")
-            && s.lines().skip(2).any(|row| {
+            && s.lines().skip(3).any(|row| {
                 row.chars()
                     .skip(4)
                     .collect::<String>()
@@ -627,7 +627,7 @@ fn checkout_shape_never_restarts_and_shows_no_hint() {
     let pane = rig.open_checkout_app();
     rig.wait(&pane, WAIT, "first paint", |s| {
         s.contains("Agents")
-            && s.lines().skip(2).any(|row| {
+            && s.lines().skip(3).any(|row| {
                 row.chars()
                     .skip(4)
                     .collect::<String>()
@@ -659,7 +659,7 @@ fn auto_upgrade_disabled_hints_only() {
     let pane = rig.open_app();
     rig.wait(&pane, WAIT, "first paint", |s| {
         s.contains("Agents")
-            && s.lines().skip(2).any(|row| {
+            && s.lines().skip(3).any(|row| {
                 row.chars()
                     .skip(4)
                     .collect::<String>()

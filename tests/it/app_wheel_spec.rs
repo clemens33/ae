@@ -199,29 +199,30 @@ impl Rig {
             .position(|line| line.starts_with("──"))
             .expect("drawn list border");
         // Thirteen sessions plus their group header occupy fourteen list items
-        // from row2; their undragged border remains at row2 + 14 + 2 = 18.
-        assert_eq!(edge, 18, "GUARD new undragged list border");
+        // from row3, under the entry, the blank row and the summary; their
+        // undragged border remains at row3 + 14 + 2 = 19.
+        assert_eq!(edge, 19, "GUARD new undragged list border");
         assert_eq!(self.cards(&first).len(), 13, "GUARD new undragged cards");
-        // Keep the Agents body rectangle unchanged: border14 gives ten list
-        // rows from row2. The more row leaves nine content items: eight
-        // sessions while the toggle is visible, nine after it scrolls away.
+        // Keep the list at ten rows: border15 gives ten list rows from row3. The
+        // more row leaves nine content items: eight sessions while the toggle is
+        // visible, nine after it scrolls away.
         // Wheel offsets and more counts include the toggle as a list item.
         self.literal(
             pane,
-            &format!("\x1b[<0;2;{}M\x1b[<32;2;15M\x1b[<0;2;15m", edge + 1),
+            &format!("\x1b[<0;2;{}M\x1b[<32;2;16M\x1b[<0;2;16m", edge + 1),
         );
         let pinned = self.wait(
             pane,
             WAIT,
             "GUARD divider drag restored wheel fixture",
             |s| {
-                s.lines().position(|line| line.starts_with("──")) == Some(14)
+                s.lines().position(|line| line.starts_with("──")) == Some(15)
                     && self.cards(s).len() == 8
             },
         );
         assert_eq!(
             pinned.lines().position(|line| line.starts_with("──")),
-            Some(14)
+            Some(15)
         );
         assert_eq!(self.cards(&pinned).len(), 8);
         self.wait(pane, WAIT, "GUARD home, overflow and seats ready", |s| {
@@ -368,7 +369,7 @@ fn guard_complete_drawn_rows_prove_agents_and_resize_oracles() {
     let rig = Rig::new("wloracle");
     let pane = rig.open();
     let first = rig.ready(&pane);
-    assert_eq!(body_rows(&first).len(), 19, "GUARD original body rectangle");
+    assert_eq!(body_rows(&first).len(), 18, "GUARD original body rectangle");
     rig.tmux(&["resize-window", "-t", &pane, "-x", "160", "-y", "100"]);
     let complete = rig.wait(&pane, FRAME, "GUARD all Agents content fits", |s| {
         s.lines().count() == 100 && s.contains("seat39") && !s.contains("more rows")
@@ -394,7 +395,7 @@ fn guard_complete_drawn_rows_prove_agents_and_resize_oracles() {
             "GUARD the seat's client, model and effort share its one row: {row}"
         );
     }
-    let visible = if first.contains("more rows") { 18 } else { 19 };
+    let visible = if first.contains("more rows") { 17 } else { 18 };
     assert_eq!(
         nonempty(&first),
         seats[..visible],
@@ -483,14 +484,14 @@ fn body_cut_marker_counts_hidden_text_rows_and_owns_wheel_but_no_click() {
     let rig = Rig::new("wlmarker");
     let pane = rig.open();
     let first = rig.ready(&pane);
-    // Contract fixture: forty seats of one row = 40 text rows. The 19-row
-    // body gives one row to the marker, leaving 18 content rows.
-    let marked = rig.wait(&pane, FRAME, "A-BODY-MARKER top hides 22 of 40 rows", |s| {
+    // Contract fixture: forty seats of one row = 40 text rows. The 18-row
+    // body gives one row to the marker, leaving 17 content rows.
+    let marked = rig.wait(&pane, FRAME, "A-BODY-MARKER top hides 23 of 40 rows", |s| {
         body_rows(s)
             .last()
-            .is_some_and(|row| row.trim() == "↓ 22 more rows")
+            .is_some_and(|row| row.trim() == "↓ 23 more rows")
     });
-    assert_eq!(body(&marked).len(), 18);
+    assert_eq!(body(&marked).len(), 17);
     let point = sidebar_cell(&marked, "more rows");
     rig.report(&pane, 0, point, 1);
     std::thread::sleep(Duration::from_millis(150));
@@ -509,7 +510,7 @@ fn body_cut_marker_counts_hidden_text_rows_and_owns_wheel_but_no_click() {
         |s| {
             body_rows(s)
                 .last()
-                .is_some_and(|row| row.trim() == "↑ 3 · ↓ 19 more rows")
+                .is_some_and(|row| row.trim() == "↑ 3 · ↓ 20 more rows")
         },
     );
     assert_eq!(body(&down).first(), body(&first).get(3));
@@ -521,7 +522,7 @@ fn body_cut_marker_counts_hidden_text_rows_and_owns_wheel_but_no_click() {
         |s| {
             body_rows(s)
                 .last()
-                .is_some_and(|row| row.trim() == "↑ 22 more rows")
+                .is_some_and(|row| row.trim() == "↑ 23 more rows")
                 && body(s).last().is_some_and(|row| row.contains("Sonnet 5.5"))
         },
     );
@@ -686,7 +687,7 @@ fn agents_wheel_moves_three_one_row_seats_and_clamps() {
     rig.home_holds(&down, false);
     assert_eq!(
         body_rows(&down).last().expect("marker").trim(),
-        "↑ 3 · ↓ 19 more rows",
+        "↑ 3 · ↓ 20 more rows",
         "Agents counts text rows"
     );
     rig.report(&pane, 65, point, 40);
@@ -698,7 +699,7 @@ fn agents_wheel_moves_three_one_row_seats_and_clamps() {
     });
     assert_eq!(
         body_rows(&bottom).last().expect("marker").trim(),
-        "↑ 22 more rows",
+        "↑ 23 more rows",
         "Agents bound reserves marker row"
     );
     rig.report(&pane, 65, point, 40);
@@ -794,8 +795,8 @@ fn resize_growth_clamps_body_offset_and_hidden_sidebar_has_no_live_wheel_target(
     rig.wait(&pane, FRAME, "A-RESIZE-PRECOND body at bottom", |s| {
         body(s).last().is_some_and(|row| row.contains("Sonnet 5.5"))
     });
-    // The dragged list keeps its nine rows (the clamp's most, 15 at 28 high,
-    // is above them): eight one-row sessions and the more row.
+    // The dragged list keeps its ten rows (the clamp's most, 14 at 28 high, is
+    // above them): eight one-row sessions, the stopped toggle and the more row.
     rig.tmux(&["resize-window", "-t", &pane, "-x", "100", "-y", "28"]);
     let narrow = rig.wait(&pane, FRAME, "A-RESIZE-NARROW body drawn", |s| {
         s.lines().count() == 28 && s.contains("seat") && rig.cards(s).len() == 8

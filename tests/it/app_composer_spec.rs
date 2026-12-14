@@ -877,7 +877,7 @@ fn no_home_selected_browse_hides_cursor_and_terminal_leave_restores_it() {
         "GUARD outside app drew selected session",
         |f| {
             f.text.contains("Agents")
-                && f.text.lines().skip(2).any(|row| {
+                && f.text.lines().skip(3).any(|row| {
                     row.chars()
                         .skip(4)
                         .collect::<String>()

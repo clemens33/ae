@@ -164,7 +164,7 @@ fn a_hand_started_app_never_execs_over_a_kept_draft_or_an_open_composer() {
     let session = rig.tool.dir.file_name().unwrap().to_string_lossy();
     rig.wait("hand-started app paints", |s| {
         (s.contains("Agents ") || s.contains("Agt "))
-            && s.lines().skip(2).any(|row| {
+            && s.lines().skip(3).any(|row| {
                 row.chars()
                     .skip(4)
                     .collect::<String>()
