@@ -282,6 +282,42 @@ fn unproven(gap: &str) -> String {
     format!("orchestrator unproven: {gap}")
 }
 
+/// `line` as the sidebar's entry shows it: the first word in it that is the
+/// session's name is [`draw::ORCH_LABEL`] there. A word that already stands
+/// under the label (`ae orchestrator: no profile …`) is left as it is. `None`
+/// when no word of the line is the name: it inside `orchestrator.config` or
+/// `orchestrators` is no mention of the session.
+fn labelled(line: &str) -> Option<String> {
+    // A word is part of a longer name when a letter, digit, `_`, `-` or `/`
+    // touches it, or a `.` that a letter or digit follows (`orchestrator.config`).
+    let joins = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '/' | '.');
+    let glued_after = |after: &str| {
+        let mut chars = after.chars();
+        match chars.next() {
+            Some('.') => chars.next().is_some_and(char::is_alphanumeric),
+            Some(c) => joins(c),
+            None => false,
+        }
+    };
+    let at = line.match_indices(ORCH).map(|(at, _)| at).find(|&at| {
+        let (before, after) = (&line[..at], &line[at + ORCH.len()..]);
+        !before.ends_with(joins) && !glued_after(after)
+    })?;
+    let under = line[..at + ORCH.len()]
+        .strip_suffix(draw::ORCH_LABEL)
+        .is_some_and(|rest| !rest.ends_with(joins));
+    Some(if under {
+        line.to_owned()
+    } else {
+        format!(
+            "{}{}{}",
+            &line[..at],
+            draw::ORCH_LABEL,
+            &line[at + ORCH.len()..]
+        )
+    })
+}
+
 /// What the open panel's view state does with a browse byte (see
 /// [`App::panel_byte`]).
 pub(super) enum PanelByte {
@@ -725,9 +761,10 @@ impl App {
 
     /// What the sidebar's orchestrator entry says: the fullest words first,
     /// then what a narrower row says. Why no orchestrator runs is said in the
-    /// words the panel says it in.
+    /// words the panel says it in. Wherever those words name the session, the
+    /// entry shows [`draw::ORCH_LABEL`] in its place.
     pub(super) fn entry_says(&self) -> (String, String) {
-        let name = || ORCH.to_owned();
+        let name = || draw::ORCH_LABEL.to_owned();
         let line = match (&self.orch.panel, &self.orch.proof) {
             _ if !self.orch.answered => None,
             (Some(_), _) => self.panel_line(),
@@ -737,9 +774,14 @@ impl App {
         };
         match line {
             None => (name(), name()),
-            Some(line) if line == LOST => (line, format!("{ORCH}  O starts it")),
-            Some(line) if line.contains(ORCH) => (line, name()),
-            Some(line) => (format!("{ORCH}  {line}"), name()),
+            Some(line) if line == LOST => (
+                labelled(&line).unwrap_or(line),
+                format!("{}  O starts it", name()),
+            ),
+            Some(line) => match labelled(&line) {
+                Some(says) => (says, name()),
+                None => (format!("{}  {line}", name()), name()),
+            },
         }
     }
 
@@ -1906,26 +1948,101 @@ mod dictation_lines {
 
 #[cfg(test)]
 mod entry_words {
-    use super::{App, Bind, LOST, loader};
+    use super::{App, Bind, loader};
+
+    /// An awaiting panel says "waiting for the orchestrator seat": the entry
+    /// shows the label inside the words, and the label alone when they do not
+    /// fit.
+    #[test]
+    fn the_awaiting_words_wear_the_label_inside_the_line() {
+        let mut app = App::new(Some("api".to_owned()), None, None, None);
+        app.orch.answered = true;
+        app.orch.proof = loader::Proof::Absent;
+        app.toggle_panel();
+        let panel = app.orch.panel.as_ref().expect("an open panel");
+        assert!(matches!(panel.bind, Bind::Awaiting { .. }));
+        let label = "ae orchestrator".to_owned();
+        let said = "waiting for the ae orchestrator seat".to_owned();
+        assert_eq!(app.entry_says(), (said, label));
+    }
 
     /// Brief ruling 3: the entry shows an absent orchestrator and how to start
     /// it, in the words the panel says it in, and names it once.
     #[test]
     fn the_entry_says_why_none_runs_once_and_only_after_a_proof() {
         let mut app = App::new(Some("api".to_owned()), None, None, None);
-        let name = "orchestrator".to_owned();
+        let name = "ae orchestrator".to_owned();
         let bare = (name.clone(), name.clone());
         assert_eq!(app.entry_says(), bare, "before any proof it says nothing");
         app.orch.answered = true;
-        let lost = (LOST.to_owned(), "orchestrator  O starts it".to_owned());
+        let lost = (
+            "ae orchestrator stopped; O starts it".to_owned(),
+            "ae orchestrator  O starts it".to_owned(),
+        );
         assert_eq!(app.entry_says(), lost);
         app.orch.proof = loader::Proof::Gap("no answer".to_owned());
-        let unproven = "orchestrator unproven: no answer".to_owned();
+        let unproven = "ae orchestrator unproven: no answer".to_owned();
         assert_eq!(app.entry_says(), (unproven, name.clone()));
         app.toggle_panel();
         let panel = app.orch.panel.as_mut().expect("an open panel");
         panel.bind = Bind::Line("claude not found".to_owned());
-        let named = "orchestrator  claude not found".to_owned();
+        let named = "ae orchestrator  claude not found".to_owned();
         assert_eq!(app.entry_says(), (named, name));
+    }
+
+    /// The label stands once: a line that already says it is not labelled
+    /// again, a mention inside another word is no mention, and the first whole
+    /// word takes the label.
+    #[test]
+    fn the_label_stands_once_in_a_line() {
+        let said = |line: &str| super::labelled(line);
+        let refused = "ae orchestrator: no profile for the seat";
+        assert_eq!(said(refused).as_deref(), Some(refused));
+        let started = format!("orchestrator not started: {refused}");
+        let both = format!("ae {started}");
+        assert_eq!(said(&started), Some(both), "the first bare word takes it");
+        let behind = format!("see ae orchestrator, not {started}");
+        assert_eq!(said(&behind), Some(behind.clone()), "a label already there");
+        assert_eq!(
+            said("wait for orchestrator"),
+            Some("wait for ae orchestrator".to_owned())
+        );
+        for line in [
+            "see orchestrator.config",
+            "the orchestrators",
+            "no-orchestrator",
+            "x/orchestrator",
+            "a.orchestrator",
+        ] {
+            assert_eq!(said(line), None, "{line}");
+        }
+        assert_eq!(
+            said("a_orchestrator then orchestrator."),
+            Some("a_orchestrator then ae orchestrator.".to_owned()),
+            "a trailing full stop ends the word"
+        );
+        assert_eq!(
+            said("the 'orchestrator' seat"),
+            Some("the 'ae orchestrator' seat".to_owned()),
+            "a quote ends the word"
+        );
+    }
+
+    /// The seat ask's failure line names the session already: the entry shows
+    /// it under the label once, and one that names it inside another word gets
+    /// the label before it.
+    #[test]
+    fn a_failure_line_that_names_the_label_is_not_labelled_twice() {
+        let mut app = App::new(Some("api".to_owned()), None, None, None);
+        app.orch.answered = true;
+        app.orch.proof = loader::Proof::Absent;
+        app.toggle_panel();
+        let name = "ae orchestrator".to_owned();
+        let why = "ae orchestrator: no profile for the seat";
+        app.seated(1, loader::Said::Waiting(Some(why.to_owned())));
+        assert_eq!(app.entry_says(), (why.to_owned(), name.clone()));
+        let config = "bad orchestrator.config".to_owned();
+        app.seated(1, loader::Said::Waiting(Some(config.clone())));
+        assert_eq!(app.entry_says(), (format!("{name}  {config}"), name));
     }
 }

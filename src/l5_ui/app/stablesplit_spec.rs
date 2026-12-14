@@ -110,9 +110,9 @@ fn rows_of(buf: &Buffer) -> Vec<String> {
 
 /// The row the Agents heading stands on.
 fn heading(buf: &Buffer) -> u16 {
-    // Row 0 is the summary line, which also starts with the word.
-    let at = (rows_of(buf).iter().skip(2)).position(|text| text.starts_with("Agents"));
-    u16::try_from(at.expect("the Agents heading is drawn") + 2).unwrap_or(u16::MAX)
+    // Row 2 is the summary line, which also starts with the word.
+    let at = (rows_of(buf).iter().skip(3)).position(|text| text.starts_with("Agents"));
+    u16::try_from(at.expect("the Agents heading is drawn") + 3).unwrap_or(u16::MAX)
 }
 
 fn keys(app: &mut App, bytes: &[u8]) {
@@ -128,7 +128,7 @@ const SIZES: [(u16, u16); 3] = [(180, 45), (100, 30), (92, 22)];
 /// the Agents heading.
 fn region(buf: &Buffer) -> Vec<String> {
     let at = usize::from(heading(buf));
-    rows_of(buf)[2..at - 1].to_vec()
+    rows_of(buf)[3..at - 1].to_vec()
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn without_a_stopped_group_the_list_is_as_long_as_its_sessions() {
         // The list, a blank row, then the heading.
         assert_eq!(
             usize::from(heading(&buf)),
-            2 + running + 1,
+            3 + running + 1,
             "{running} running"
         );
     }

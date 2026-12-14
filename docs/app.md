@@ -48,8 +48,8 @@ recorded config first.
 ## Layout
 
 - **Sidebar** (44 cells from 140 wide, 34 from 90x20): first the
-  orchestrator's [sidebar entry](#sidebar-entry), then a one-line summary
-  on the sidebar ground, regular counts with dim labels and separators —
+  orchestrator's [sidebar entry](#sidebar-entry), then one blank row, then a
+  one-line summary on the sidebar ground, regular counts with dim labels and separators —
   `Agents 32 · ● ◉ Working 10 · ⚠ Needs you 1`: the live agents of the running
   sessions (a stopped session's saved seats and a dead seat are not among
   them), how many work or run background work (`●` and `◉`), and how many sessions need you (`+?` where a running
@@ -820,11 +820,16 @@ switch it off.
 
 ### Sidebar entry
 
-The sidebar's first row is the orchestrator's entry: `◆ orchestrator`
-(`O orchestrator` with `icons = off`). It is no session row: the summary's
+The sidebar's first row is the orchestrator's entry: `◆ ae orchestrator`
+(`O ae orchestrator` with `icons = off`). The label is display only: the
+session is still named `orchestrator`. One blank row separates the entry from
+the summary and the sessions below it, so the summary stays directly above the
+list. The blank row is no click target. It is no session row: the summary's
 counts, the digits, the order and the `Stopped (N)` group leave it out. It
 carries the needs-you mark (`⚠`, `!` with `icons = off`) while the
-orchestrator waits on you.
+orchestrator waits on you. The row comes out of the Agents body: the list keeps
+the rows it had, and the Agents block starts one row lower and is one row
+shorter.
 
 - A click on it does what `O` does, and the same click again hides the
   panel. A right-click opens no menu.
@@ -836,10 +841,11 @@ orchestrator waits on you.
   keeps its ring and does not start from the entry.
 - The cursor reaches the entry only while the sidebar is on screen.
 - While no orchestrator runs, the entry says
-  `orchestrator stopped; O starts it`; a narrow sidebar says
-  `orchestrator  O starts it`. While an open panel waits for the seat or
-  cannot prove it, the entry says the panel's words where they fit, else the
-  name alone. Before the first fleet read it says the name alone.
+  `ae orchestrator stopped; O starts it`; a narrower sidebar says
+  `ae orchestrator  O starts it`, and a narrower one `ae orchestrator`. While
+  an open panel waits for the seat or cannot prove it, the entry says the
+  panel's words where they fit, else the label alone. Before the first fleet
+  read it says the label alone.
 
 ### Web link
 

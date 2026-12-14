@@ -379,11 +379,13 @@ fn orchestrator_has_no_sidebar_card_and_row_refusals_never_reach_an_owner() {
     let sidebar = |line: &str| line.chars().take(30).collect::<String>();
     let mut lines = screen.lines().map(sidebar);
     let first = lines.next().expect("sidebar entry");
+    let gap = lines.next().expect("the blank row under the entry");
     let second = lines.next().expect("fleet counts");
     assert!(
         first.split_whitespace().any(|word| word == name)
+            && gap.trim().is_empty()
             && ["Agt", "Agents"].iter().any(|word| second.contains(word)),
-        "the dedicated entry stands above the fleet counts: {screen}"
+        "the dedicated entry stands above a blank row and the fleet counts: {screen}"
     );
     right(&mut app, name, Instant::now());
     let screen = shown(&mut app, Instant::now());

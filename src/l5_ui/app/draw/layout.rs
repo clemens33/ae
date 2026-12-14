@@ -366,6 +366,12 @@ impl Layout {
         self.in_chat(mouse) && mouse.row < self.chat.bottom().saturating_sub(1)
     }
 
+    /// The row the list's first line stands on in this frame: the entry moves
+    /// it, and a drag of the list's rule reads the list where it is drawn.
+    pub(in crate::l5_ui::app) fn list_top(&self) -> u16 {
+        self.list.y
+    }
+
     pub(crate) fn in_list(&self, mouse: Mouse) -> bool {
         self.list.contains((mouse.column, mouse.row).into())
     }

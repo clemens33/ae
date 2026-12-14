@@ -482,6 +482,23 @@ impl Shot {
         let layout = super::draw_with_layout(&screen, super::Wait::default(), &mut buf);
         (buf, layout)
     }
+
+    /// [`Shot::laid`] with the sidebar's orchestrator entry above the summary.
+    fn laid_under_entry(&self, width: u16, height: u16) -> (Buffer, super::Layout) {
+        let screen = self.screen(READ_ONLY);
+        let entry = super::OrchEntry {
+            full: "ae orchestrator",
+            short: "ae orchestrator",
+            here: false,
+        };
+        let wait = super::Wait {
+            orchestrator: Some(&entry),
+            ..super::Wait::default()
+        };
+        let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
+        let layout = super::draw_with_layout(&screen, wait, &mut buf);
+        (buf, layout)
+    }
 }
 
 const READ_ONLY: Composer<'static> = Composer::ReadOnly {
@@ -2263,6 +2280,11 @@ fn horizontal(buf: &Buffer) -> Option<u16> {
 /// Press `edge` where it is drawn, then move the pointer to `to` along
 /// its axis; the next frame.
 fn drag(shot: &mut Shot, buf: &Buffer, edge: Edge, to: u16) -> Buffer {
+    drag_under(shot, buf, edge, to, false)
+}
+
+/// [`drag`] in a sidebar that draws the orchestrator's entry, or not.
+fn drag_under(shot: &mut Shot, buf: &Buffer, edge: Edge, to: u16, entry: bool) -> Buffer {
     let at = match edge {
         Edge::Sidebar => vertical(buf),
         Edge::List => horizontal(buf),
@@ -2290,10 +2312,16 @@ fn drag(shot: &mut Shot, buf: &Buffer, edge: Edge, to: u16) -> Buffer {
         buf.area,
         shot.model.split(),
         shot.fleet.rows.len(),
+        super::geometry::list_y(entry),
     );
     let _ = shot.model.drag_to(size);
     let _ = shot.model.let_go();
-    shot.draw(buf.area.width, buf.area.height, READ_ONLY)
+    let (width, height) = (buf.area.width, buf.area.height);
+    if entry {
+        shot.laid_under_entry(width, height).0
+    } else {
+        shot.draw(width, height, READ_ONLY)
+    }
 }
 
 /// The undragged list is two thirds of the rows it shares with the tab
@@ -2312,7 +2340,12 @@ fn the_undragged_list_takes_two_thirds_and_never_fewer_than_it_had() {
     ] {
         let area = Rect::new(0, 0, 160, height);
         assert_eq!(
-            super::list_rows(area, crate::app::model::Split::default(), 99),
+            super::list_rows(
+                area,
+                crate::app::model::Split::default(),
+                99,
+                super::geometry::LIST_TOP
+            ),
             (rows, false)
         );
     }
@@ -2335,6 +2368,78 @@ fn a_short_pane_keeps_its_undragged_list_rule_reachable() {
     assert_eq!(horizontal(&down), Some(14), "never past the undragged rule");
 }
 
+/// The orchestrator's entry takes one row at the top and the tab body gives it
+/// up: in the shortest pane that keeps the sidebar (90x20) the list keeps every
+/// session row it had, so a list of ten still draws all ten and one of eleven
+/// still draws nine and its more row, one row lower; the rule and the body
+/// follow, the body one row shorter.
+#[test]
+fn the_entry_costs_the_body_one_row_and_the_list_none() {
+    // (sessions, sessions drawn, a hidden needy row hands its arrow to the summary)
+    for (count, drawn, arrow) in [(5, 5, false), (10, 10, false), (11, 9, true), (13, 9, true)] {
+        let mut shot = sessions(count);
+        shot.fleet.rows[count - 1].needy = true;
+        let (bare, plain) = shot.laid(90, 20, READ_ONLY);
+        let (framed, laid) = shot.laid_under_entry(90, 20);
+        let here = format!("{count} sessions");
+        assert_eq!(plain.sessions().count(), drawn, "{here}: without the entry");
+        assert_eq!(laid.sessions().count(), drawn, "{here}: under the entry");
+        // The entry, one blank row, the summary and the first session.
+        let row = |buf: &Buffer, y| line(buf, y)[..34].concat();
+        assert!(row(&framed, 0).contains("ae orchestrator"), "{here}");
+        assert!(
+            row(&framed, 1).trim().is_empty(),
+            "{here}: {:?}",
+            row(&framed, 1)
+        );
+        assert!(row(&framed, 2).contains('⚠'), "{here}: {}", row(&framed, 2));
+        assert!(
+            row(&framed, 3).contains("s00"),
+            "{here}: {}",
+            row(&framed, 3)
+        );
+        assert_eq!(laid.card_at("s00").map(|card| card.y), Some(3), "{here}");
+        // The list keeps its rows and scrolls as it did, one row lower.
+        assert_eq!((plain.list.y, laid.list.y), (2, 3), "{here}");
+        assert_eq!(laid.list.height, plain.list.height, "{here}");
+        assert_eq!(
+            (laid.list_start, laid.list_max),
+            (plain.list_start, plain.list_max),
+            "{here}"
+        );
+        // The rule and the body follow it down; the body is a row shorter.
+        assert_eq!(
+            horizontal(&framed),
+            horizontal(&bare).map(|y| y + 1),
+            "{here}"
+        );
+        assert_eq!(laid.body.y, plain.body.y + 1, "{here}");
+        assert_eq!(laid.body.height + 1, plain.body.height, "{here}");
+        // The needy arrow rides the summary row, wherever that stands.
+        assert_eq!(
+            row(&bare, 0).contains('↓'),
+            arrow,
+            "{here}: {}",
+            row(&bare, 0)
+        );
+        assert_eq!(
+            row(&framed, 2).contains('↓'),
+            arrow,
+            "{here}: {}",
+            row(&framed, 2)
+        );
+    }
+    // The numbers at the boundary: ten fill the list, eleven put the more row
+    // on row 12, under nine sessions on rows 3 to 11.
+    let (framed, laid) = sessions(10).laid_under_entry(90, 20);
+    assert_eq!((laid.list.height, laid.list_max), (10, 0));
+    assert!(line(&framed, 12)[..34].concat().contains("s09"));
+    let (framed, laid) = sessions(11).laid_under_entry(90, 20);
+    assert_eq!((laid.list.height, laid.list_max), (10, 2));
+    assert!(line(&framed, 12)[..34].concat().contains("↓ 2 more"));
+    assert_eq!((horizontal(&framed), laid.body.height), (Some(15), 4));
+}
+
 /// Ruling 5a: the list keeps one session's row — one alone, a row and the
 /// more row among several — and its dragged-down stop keeps the row
 /// budget it had, the body taking the rows the frame gave back.
@@ -2348,6 +2453,24 @@ fn a_dragged_list_keeps_one_session_and_its_row_budget() {
         let bottom = drag(&mut shot, &top, Edge::List, 44);
         // Border 36: body rows 37 to 44, the pane's last.
         assert_eq!(horizontal(&bottom), Some(36), "{count} sessions");
+    }
+}
+
+/// Under the orchestrator's entry the list's rule stops one row lower at the
+/// top, for the entry's row, and where it did at the bottom, for the body's
+/// rows: a drag reads the list from the row it is drawn on.
+#[test]
+fn a_dragged_list_under_the_entry_stops_a_row_lower_and_where_it_did() {
+    for (count, least) in [(1, 6), (2, 7), (13, 7)] {
+        let mut shot = sessions(count);
+        let first = shot.laid_under_entry(160, 45).0;
+        let top = drag_under(&mut shot, &first, Edge::List, 0, true);
+        assert_eq!(horizontal(&top), Some(least), "{count} sessions");
+        let bottom = drag_under(&mut shot, &top, Edge::List, 44, true);
+        assert_eq!(horizontal(&bottom), Some(36), "{count} sessions");
+        // A drag of a few rows moves the rule by them.
+        let mid = drag_under(&mut shot, &bottom, Edge::List, 20, true);
+        assert_eq!(horizontal(&mid), Some(20), "{count} sessions");
     }
 }
 
@@ -3743,6 +3866,7 @@ fn declutter_stopped_age_survives_a_sidebar_above_half_the_u16_range() {
         area,
         shot.model.split(),
         1,
+        super::geometry::LIST_TOP,
     );
     assert_eq!(requested, 32_775, "the actual drag allows this sidebar");
     let _ = shot.model.drag_to(requested);

@@ -178,6 +178,10 @@ pub(crate) struct Wait<'a> {
     pub(crate) topics: Option<super::topics::TopicFrame<'a>>,
 }
 
+/// How the sidebar's orchestrator entry names the orchestrator: a display
+/// label only, never the session's name ([`crate::orchestrator`]).
+pub(crate) const ORCH_LABEL: &str = "ae orchestrator";
+
 /// What the sidebar's orchestrator entry says and whether the keyboard cursor
 /// stands on it. Its needs-you mark is the frame's own, as the hint row's
 /// button wears it.
@@ -185,7 +189,8 @@ pub(crate) struct Wait<'a> {
 pub(crate) struct OrchEntry<'a> {
     /// The fullest words, drawn when the row holds them.
     pub(crate) full: &'a str,
-    /// What a narrower row says.
+    /// What a narrower row says; a row that holds neither says
+    /// [`ORCH_LABEL`].
     pub(crate) short: &'a str,
     /// The keyboard cursor is on the entry.
     pub(crate) here: bool,

@@ -17,7 +17,7 @@ use crate::digest::{SessionEntry, Status};
 use crate::theme::Mark;
 use crate::tmux::PickerAgent;
 
-use super::geometry::{LIST_TOP, List, dragged, list_rows};
+use super::geometry::{List, dragged, list_rows, list_y, summary_y};
 use super::layout::{Hit, Layout};
 use super::paint::{LEFT, aged_by, cells, drawn_cols, fit, put, put_line};
 use super::{Composer, Ctx, OrchEntry, Screen};
@@ -73,14 +73,15 @@ pub(super) fn sidebar(ctx: &Ctx<'_, '_>, buf: &mut Buffer, rule: u16, layout: &m
     // for it scrolls inside it, and the Agents section below never moves for a
     // toggle.
     let full = list_len(fleet, model.stopped());
-    let (rows, pinned) = list_rows(buf.area, model.split(), full);
-    let region = List::of(full, None, rows, pinned, None).end - LIST_TOP;
-    let list = List::of(count, selected_line, region, true, model.list_top());
-    layout.list = Rect::new(0, LIST_TOP, rule, list.end - LIST_TOP);
+    let top = list_y(ctx.wait.orchestrator.is_some());
+    let (rows, pinned) = list_rows(buf.area, model.split(), full, top);
+    let region = List::of(top, full, None, rows, pinned, None).end - top;
+    let list = List::of(top, count, selected_line, region, true, model.list_top());
+    layout.list = Rect::new(0, top, rule, list.end - top);
     layout.selectable(
         buf,
         select::Panel::List,
-        Rect::new(LEFT, LIST_TOP, room, list.end - LIST_TOP),
+        Rect::new(LEFT, top, room, list.end - top),
     );
     layout.list_start = Some(list.visible.start);
     layout.list_max = count - list.visible.len();
@@ -106,12 +107,7 @@ pub(super) fn sidebar(ctx: &Ctx<'_, '_>, buf: &mut Buffer, rule: u16, layout: &m
     arrows.extend(hides(list.visible.end..count).then_some('↓'));
     head_rows(ctx, buf, rule, &arrows, layout);
     if count == 0 {
-        let empty = if ctx.wait.fleet {
-            "loading"
-        } else {
-            "No sessions."
-        };
-        put(buf, LEFT, LIST_TOP, empty, room, paint.fg(|p| p.dim));
+        empty_row(ctx, buf, top, room);
     }
     // The one lifted row is what the chat column shows: the session while its
     // shared chat is, a seat only while that seat's screen is. A session whose
@@ -121,7 +117,7 @@ pub(super) fn sidebar(ctx: &Ctx<'_, '_>, buf: &mut Buffer, rule: u16, layout: &m
     let on_entry = ctx.wait.orchestrator.is_some_and(|entry| entry.here);
     let viewing = ctx.screen.composer.in_place() || on_entry;
     for (step, at) in list.visible.clone().enumerate() {
-        let y = LIST_TOP + cells(step);
+        let y = top + cells(step);
         let Listed::Session(row) = lines[at] else {
             stopped_toggle(ctx, buf, y, end, model.stopped());
             layout.record(buf, Rect::new(0, y, rule, 1), Hit::Stopped);
@@ -171,6 +167,16 @@ pub(super) fn sidebar(ctx: &Ctx<'_, '_>, buf: &mut Buffer, rule: u16, layout: &m
         room,
         layout,
     );
+}
+
+/// The list's one dim line at `y` while it has no session.
+fn empty_row(ctx: &Ctx<'_, '_>, buf: &mut Buffer, y: u16, room: u16) {
+    let empty = if ctx.wait.fleet {
+        "loading"
+    } else {
+        "No sessions."
+    };
+    put(buf, LEFT, y, empty, room, ctx.paint.fg(|p| p.dim));
 }
 
 /// The list's `more` row at `y`: how many lines hide above and below the
@@ -295,22 +301,23 @@ fn tab_body(
     }
 }
 
-/// The rows above the list: the orchestrator's entry takes the first and the
-/// summary the second, where the blank row stood, so the list starts where it
-/// did.
+/// The rows above the list: the orchestrator's entry takes the first, one blank
+/// row follows it, and the summary stands on the third, directly above the
+/// list, which starts one row lower than it would without the entry.
 fn head_rows(ctx: &Ctx<'_, '_>, buf: &mut Buffer, rule: u16, arrows: &str, layout: &mut Layout) {
     let entry = ctx.wait.orchestrator;
     if let Some(entry) = entry {
         orchestrator_entry(ctx, buf, rule, *entry, layout);
     }
-    summary_head(ctx, buf, (u16::from(entry.is_some()), rule), arrows);
+    summary_head(ctx, buf, (summary_y(entry.is_some()), rule), arrows);
 }
 
 /// The orchestrator's own entry, the sidebar's first row: `◆` (`O` with
-/// `icons = off`), what it says in the fullest way the row holds, and the
-/// needs-you mark while the orchestrator waits on the human. It is no session
-/// row, so nothing counts, sorts or folds it. A press opens or hides the panel,
-/// and the whole row lifts under the keyboard cursor.
+/// `icons = off`), what it says in the fullest way the row holds, down to
+/// [`super::ORCH_LABEL`] alone, and the needs-you mark while the orchestrator
+/// waits on the human. It is no session row, so nothing counts, sorts or folds
+/// it. A press opens or hides the panel, and the whole row lifts under the
+/// keyboard cursor.
 fn orchestrator_entry(
     ctx: &Ctx<'_, '_>,
     buf: &mut Buffer,
@@ -325,8 +332,11 @@ fn orchestrator_entry(
     let marked = mark.map_or(0, |mark| cells(mark.chars().count()) + 1);
     let at = LEFT + 2;
     let room = end.saturating_sub(at + marked);
-    let full = cells(entry.full.chars().count()) <= room;
-    let says = if full { entry.full } else { entry.short };
+    let fits = |words: &str| cells(words.chars().count()) <= room;
+    let says = [entry.full, entry.short]
+        .into_iter()
+        .find(|words| fits(words))
+        .unwrap_or(super::ORCH_LABEL);
     put(buf, at, 0, says, room, paint.fg(|p| p.text));
     if let Some(mark) = mark {
         let from = at + cells(says.chars().count()).min(room) + 1;

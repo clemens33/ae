@@ -59,7 +59,7 @@ fn click(app: &mut App, at: (u16, u16)) {
 fn side(app: &App, cells: &Buffer) {
     let header = row_text(cells, 0);
     assert!(header.contains('│'), "drawn sidebar rule");
-    let fleet = row_text(cells, 1);
+    let fleet = row_text(cells, 2);
     assert!(fleet_summary(&fleet), "drawn fleet summary: {fleet}");
     assert!(
         app.layout.sessions().any(|name| name == "api"),
@@ -70,10 +70,14 @@ fn side(app: &App, cells: &Buffer) {
 fn zoom(app: &App, cells: &Buffer) {
     let header = row_text(cells, 0);
     assert!(!header.contains('│'), "the sidebar rule is gone: {header}");
-    assert!(
-        !fleet_summary(&row_text(cells, 1)),
-        "the fleet summary is gone: {header}"
-    );
+    // The summary stood on row 1 once and stands on row 2 beside the entry:
+    // neither row holds it in a zoomed frame.
+    for row in [1, 2] {
+        assert!(
+            !fleet_summary(&row_text(cells, row)),
+            "the fleet summary is gone: {header}"
+        );
+    }
     assert!(
         app.layout.sessions().next().is_none(),
         "the hidden fleet has no session hit targets"

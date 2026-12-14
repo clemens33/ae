@@ -1,6 +1,7 @@
 //! The implementation's own cases for the sidebar's orchestrator entry, beside
 //! the frozen acceptance in `apporch_spec`.
 
+use super::o7app_units::rule_of;
 use super::orchhead_spec::{HEIGHT, Mix, WIDE, bytes, paint, rig, row_text};
 use super::*;
 
@@ -153,19 +154,224 @@ fn the_entry_takes_the_fullest_words_that_fit_before_its_margin() {
     let (_root, mut app) = rig("apporch-fit", Mix::Quiet);
     bytes(&mut app, b"O");
     app.answer(Answer::Orchestrator(loader::Proof::Absent));
-    let full = "orchestrator stopped; O starts it";
-    let short = "orchestrator  O starts it";
+    let full = "ae orchestrator stopped; O starts it";
+    let short = "ae orchestrator  O starts it";
+    let label = "ae orchestrator";
     for rule in 31..=48 {
         app.model.resize(Edge::Sidebar, rule);
         let cells = paint(&mut app, WIDE, HEIGHT);
         let drawn: String = (0..rule).map(|x| cells[(x, 0)].symbol()).collect();
         // The glyph at cell 2, the words from cell 4, two cells of margin.
-        let fits = usize::from(rule) >= 4 + full.len() + 2;
-        let words = if fits { full } else { short };
+        let fits = |words: &str| usize::from(rule) >= 4 + words.len() + 2;
+        let words = [full, short].into_iter().find(|words| fits(words));
+        let words = words.unwrap_or(label);
         assert_eq!(
             drawn.trim_end(),
             format!("  \u{25c6} {words}"),
             "rule {rule}"
         );
+    }
+}
+
+// -----------------------------------------------------------------------
+// The gap under the entry: the entry on row 0, one blank row, the summary on
+// row 2 and the first session on row 3. Oracles: the owner's words ("some gap
+// between ae orchestrator and the ae sessions") and the lead's rulings, and
+// the drawn frame, never the geometry's own constants.
+// -----------------------------------------------------------------------
+
+/// A closed panel and the frame at `width` x `height`, the look read with
+/// icons on.
+fn closed_frame(tag: &str, width: u16, height: u16) -> (Root, App, Buffer) {
+    let (root, mut app) = rig(tag, Mix::Exact);
+    app.answer(Answer::Look {
+        name: "api".to_owned(),
+        look: Some(crate::theme::Look::read("on", "darcula", "on", "off")),
+        zone: None,
+    });
+    bytes(&mut app, b"O");
+    let cells = paint(&mut app, width, height);
+    assert!(app.orch.panel.is_none());
+    (root, app, cells)
+}
+
+/// The sidebar's cells of row `y`, up to its rule at column `rule`.
+fn side(cells: &Buffer, rule: u16, y: u16) -> String {
+    (0..rule).map(|x| cells[(x, y)].symbol()).collect()
+}
+
+fn click(row: u16) -> Mouse {
+    Mouse {
+        kind: MouseKind::Click,
+        column: 5,
+        row,
+    }
+}
+
+/// The sessions the frame drew, first row first.
+fn drawn(app: &App) -> Vec<String> {
+    (app.layout.sessions()).map(str::to_owned).collect()
+}
+
+#[test]
+fn the_entry_stands_over_one_blank_row_the_summary_and_the_first_session() {
+    for (width, height) in [(WIDE, HEIGHT), (90, 20)] {
+        let (_root, app, cells) = closed_frame("apporch-gap", width, height);
+        let rule = rule_of(&cells);
+        let at = |y| side(&cells, rule, y);
+        let here = format!("{width}x{height}");
+        assert!(
+            at(0).starts_with("  \u{25c6} ae orchestrator"),
+            "{here}: {:?}",
+            at(0)
+        );
+        assert!(at(1).chars().all(|cell| cell == ' '), "{here}: {:?}", at(1));
+        assert!(at(2).contains("3+?"), "{here}: the summary: {:?}", at(2));
+        let first = drawn(&app).remove(0);
+        assert!(at(3).contains(&first), "{here}: {:?}", at(3));
+        assert_eq!(app.layout.card_at(&first).map(|card| card.y), Some(3));
+    }
+}
+
+#[test]
+fn every_row_of_the_head_hits_what_it_shows_and_the_blank_row_hits_nothing() {
+    let (_root, app, cells) = closed_frame("apporch-hit", WIDE, HEIGHT);
+    let rule = rule_of(&cells);
+    let hit = |row| app.layout.hit(click(row));
+    assert!(matches!(hit(0), Some(draw::Hit::Orchestrator)));
+    assert!(hit(1).is_none(), "the blank row is no target");
+    assert!(hit(2).is_none(), "the summary is no target");
+    let sessions = drawn(&app);
+    assert!(matches!(hit(3), Some(draw::Hit::Session(ref name)) if *name == sessions[0]));
+    for name in &sessions {
+        let y = app.layout.card_at(name).expect("a drawn card").y;
+        assert!(side(&cells, rule, y).contains(name.as_str()), "{y}");
+        assert!(matches!(hit(y), Some(draw::Hit::Session(ref at)) if at == name));
+    }
+    let toggle = (0..HEIGHT).find(|&y| side(&cells, rule, y).contains("Stopped ("));
+    let toggle = toggle.expect("the stopped group's line");
+    assert!(matches!(hit(toggle), Some(draw::Hit::Stopped)));
+}
+
+/// A missing-profile start refusal already says "ae orchestrator:": the entry
+/// shows it once, never "ae ae orchestrator".
+#[test]
+fn a_refusal_that_names_the_label_shows_it_once() {
+    let (_root, mut app, _cells) = closed_frame("apporch-twice", WIDE, HEIGHT);
+    app.answer(Answer::Orchestrator(loader::Proof::Absent));
+    bytes(&mut app, b"O");
+    // The real refusal does not fit the entry's row: the label stands alone.
+    let long = "ae orchestrator: no profile for the seat — add \"orchestrator = <profile>\"";
+    app.seated(1, loader::Said::Waiting(Some(long.to_owned())));
+    let cells = paint(&mut app, WIDE, HEIGHT);
+    let entry = side(&cells, rule_of(&cells), 0);
+    assert!(entry.trim_end().ends_with("ae orchestrator"), "{entry:?}");
+    assert!(!entry.contains("ae ae"), "{entry:?}");
+    // A refusal that fits shows its words, the label once.
+    let why = "ae orchestrator: no profile";
+    app.seated(1, loader::Said::Waiting(Some(why.to_owned())));
+    let cells = paint(&mut app, WIDE, HEIGHT);
+    let entry = side(&cells, rule_of(&cells), 0);
+    assert!(entry.contains(why), "{entry:?}");
+    assert!(!entry.contains("ae ae"), "{entry:?}");
+}
+
+/// The panel opened while no orchestrator runs waits for the seat and says so:
+/// the entry says it with the label, wherever the session's name stands.
+#[test]
+fn an_awaiting_panels_entry_wears_the_label() {
+    let (_root, mut app, _cells) = closed_frame("apporch-await", WIDE, HEIGHT);
+    app.answer(Answer::Orchestrator(loader::Proof::Absent));
+    bytes(&mut app, b"O");
+    assert!(app.orch.panel.is_some());
+    let cells = paint(&mut app, WIDE, HEIGHT);
+    let rule = rule_of(&cells);
+    let entry = side(&cells, rule, 0);
+    assert!(entry.contains("ae orchestrator"), "{entry:?}");
+    assert_eq!(
+        entry.matches("orchestrator").count(),
+        entry.matches("ae orchestrator").count(),
+        "no bare name beside the label: {entry:?}"
+    );
+}
+
+#[test]
+fn a_press_on_the_blank_row_or_the_summary_changes_nothing_and_a_session_row_selects() {
+    let (_root, mut app, _cells) = closed_frame("apporch-press", WIDE, HEIGHT);
+    let sessions = drawn(&app);
+    let state = |app: &App| {
+        (
+            app.model.selected().map(str::to_owned),
+            app.orch.panel.is_some(),
+        )
+    };
+    let before = state(&app);
+    for row in [1, 2] {
+        press(&mut app, Key::Mouse(click(row)));
+        press(
+            &mut app,
+            Key::Mouse(Mouse {
+                kind: MouseKind::Release,
+                ..click(row)
+            }),
+        );
+        assert_eq!(state(&app), before, "row {row}");
+    }
+    press(&mut app, Key::Mouse(click(4)));
+    assert_eq!(app.model.selected(), Some(sessions[1].as_str()), "row 4");
+    press(&mut app, Key::Mouse(click(3)));
+    assert_eq!(app.model.selected(), Some(sessions[0].as_str()), "row 3");
+    press(&mut app, Key::Mouse(click(0)));
+    assert!(app.orch.panel.is_some(), "row 0 opens the panel");
+}
+
+#[test]
+fn the_lift_stands_on_the_row_the_cursor_is_on() {
+    let (_root, mut app) = closed_on_the_entry("apporch-lift");
+    app.answer(Answer::Look {
+        name: "api".to_owned(),
+        look: Some(crate::theme::Look::read("on", "darcula", "on", "off")),
+        zone: None,
+    });
+    // The ground of rows 0..=3 at one cell inside the lift.
+    let grounds = |app: &mut App| {
+        let cells = paint(app, WIDE, HEIGHT);
+        (0..=3).map(|y| cells[(5, y)].bg).collect::<Vec<_>>()
+    };
+    let on_entry = grounds(&mut app);
+    assert_ne!(on_entry[0], on_entry[1], "the entry is lifted");
+    assert_eq!((on_entry[1], on_entry[2]), (on_entry[2], on_entry[3]));
+    typed(&mut app, b'j');
+    assert!(!app.orch.on_entry);
+    let on_first = grounds(&mut app);
+    assert_ne!(on_first[3], on_first[2], "the first session is lifted");
+    assert_eq!((on_first[0], on_first[1]), (on_first[1], on_first[2]));
+}
+
+/// A press on the list's rule and a drag of `by` rows moves the rule by those
+/// rows: the drag reads the list from the row it is drawn on.
+#[test]
+fn a_dragged_list_rule_follows_the_pointer_under_the_entry() {
+    let rule_row = |cells: &Buffer| (0..cells.area.height).find(|&y| cells[(0, y)].symbol() == "─");
+    for by in [3_i32, -1, -2] {
+        let (_root, mut app, cells) = closed_frame("apporch-drag", WIDE, HEIGHT);
+        let from = rule_row(&cells).expect("the list rule");
+        let to = u16::try_from(i32::from(from) + by).expect("a row");
+        for (kind, row) in [
+            (MouseKind::Click, from),
+            (MouseKind::Drag, to),
+            (MouseKind::Release, to),
+        ] {
+            press(
+                &mut app,
+                Key::Mouse(Mouse {
+                    kind,
+                    column: 5,
+                    row,
+                }),
+            );
+        }
+        let moved = rule_row(&paint(&mut app, WIDE, HEIGHT));
+        assert_eq!(moved, Some(to), "dragged {by} rows from {from}");
     }
 }

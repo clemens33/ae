@@ -18,14 +18,31 @@ pub(super) const MIN: (u16, u16) = (40, 8);
 /// The smallest pane that keeps the sidebar.
 pub(super) const SIDEBAR_MIN: (u16, u16) = (90, 20);
 
-/// The first session row, after two rows: the summary and one blank row, or
-/// the orchestrator's entry and the summary.
+/// The first session row of a sidebar with no orchestrator entry, after two
+/// rows: the summary and one blank row.
 pub(super) const LIST_TOP: u16 = 2;
 
+/// The rows the orchestrator's entry takes above the summary: the entry on
+/// row 0 and one blank row.
+const ENTRY_ROWS: u16 = 2;
+
+/// The row the summary stands on: row 0, or under the orchestrator's `entry`.
+pub(super) const fn summary_y(entry: bool) -> u16 {
+    if entry { ENTRY_ROWS } else { 0 }
+}
+
+/// The first session row: [`LIST_TOP`], or under the orchestrator's `entry`
+/// one row lower, the summary directly above the list and no blank row
+/// between. The row comes out of the tab body: the list keeps the rows it had
+/// ([`list_rows`]).
+pub(super) const fn list_y(entry: bool) -> u16 {
+    if entry { ENTRY_ROWS + 1 } else { LIST_TOP }
+}
+
 /// The rows the frame gave back at the top, the blank rows once left between
-/// the summary and the list and the band's second row included: `LIST_TOP` and
-/// this still make five, so the list keeps the share it had and the tab body
-/// takes the row the one-line summary freed.
+/// the summary and the list and the band's second row included: with no entry,
+/// [`LIST_TOP`] and this still make five, so the list keeps the share it had
+/// and the tab body takes the row the one-line summary freed.
 const TOP_GIVEN: u16 = 3;
 
 /// The narrowest a drag leaves the sidebar: the tab row still keeps a gap
@@ -276,8 +293,10 @@ fn sidebar_clamp(asked: u16, area: Rect) -> u16 {
 /// The session list's rows for `count` sessions, and whether it keeps them
 /// all when its sessions need fewer: two thirds of the rows the list and the
 /// tab body share, never fewer than the 18 (from 40 high) or 11 the list once
-/// had, sized to its sessions, until a drag asks for a height of its own.
-pub(super) fn list_rows(area: Rect, split: Split, count: usize) -> (u16, bool) {
+/// had, sized to its sessions, until a drag asks for a height of its own. The
+/// list starts on row `top` ([`list_y`]); the orchestrator's entry changes
+/// none of the undragged rows: its row comes out of the body.
+pub(super) fn list_rows(area: Rect, split: Split, count: usize, top: u16) -> (u16, bool) {
     // Below the list: a blank row, the tab row and the rule; below the body:
     // two rows. The list keeps the share it had before the frame gave rows
     // back, and the body takes them.
@@ -287,42 +306,50 @@ pub(super) fn list_rows(area: Rect, split: Split, count: usize) -> (u16, bool) {
     let default = (shared / 3 * 2 + shared % 3 * 2 / 3).max(once.min(shared));
     match split.list {
         None => (default, false),
-        Some(asked) => (list_clamp(asked, area, count), true),
+        Some(asked) => (list_clamp(asked, area, count, top), true),
     }
 }
 
 /// A list height a drag may keep: room for one session and its more row, and
 /// the tab body's rows above the floor — though never short of where the
 /// list stands undragged, so a drag can always put it back.
-fn list_clamp(asked: u16, area: Rect, count: usize) -> u16 {
+fn list_clamp(asked: u16, area: Rect, count: usize, top: u16) -> u16 {
     let least = match count {
         0 | 1 => 1,
         _ => 2,
     };
-    let (default, _) = list_rows(area, Split::default(), count);
-    let undragged = List::of(count, None, default, false, None).end - LIST_TOP;
+    let (default, _) = list_rows(area, Split::default(), count, top);
+    let undragged = List::of(top, count, None, default, false, None).end - top;
     // Below the list: a blank row, the tab row and the rule; below the
     // floor: two rows.
     let most = area
         .height
-        .saturating_sub(LIST_TOP + TOP_GIVEN + 3 + BODY_FLOOR + 2)
+        .saturating_sub(top + TOP_GIVEN + 3 + BODY_FLOOR + 2)
         .max(undragged);
     asked.min(most).max(least)
 }
 
-/// The row a list of `rows` puts its border on: a blank row, the tab row,
-/// then the rule.
-fn list_border(rows: u16) -> u16 {
-    LIST_TOP + rows + 2
+/// The row a list of `rows` from row `top` puts its border on: a blank row,
+/// the tab row, then the rule.
+fn list_border(top: u16, rows: u16) -> u16 {
+    top + rows + 2
 }
 
 /// The size a drag asks for: where its edge stood at the press, moved as far
-/// as the pointer has since, clamped to `area` split as `split` is now.
-pub(crate) fn dragged_to(drag: Drag, mouse: Mouse, area: Rect, split: Split, count: usize) -> u16 {
+/// as the pointer has since, clamped to `area` split as `split` is now, the
+/// list starting on row `top`.
+pub(crate) fn dragged_to(
+    drag: Drag,
+    mouse: Mouse,
+    area: Rect,
+    split: Split,
+    count: usize,
+    top: u16,
+) -> u16 {
     let to = drag_position(drag, mouse);
     match drag.edge {
         Edge::Sidebar => sidebar_clamp(to, area),
-        Edge::List => list_clamp(to.saturating_sub(list_border(0)), area, count),
+        Edge::List => list_clamp(to.saturating_sub(list_border(top, 0)), area, count, top),
         Edge::Panel => side_width(
             area,
             area.width,
@@ -412,11 +439,12 @@ pub(super) struct List {
 }
 
 impl List {
-    /// The list for `count` sessions in `budget` rows, one row each: all of
-    /// them while they fit, else a window from `top`, or with `selected` kept
-    /// in view, under a `more` row. A `pinned` list ends at its budget, else
-    /// where its rows do.
+    /// The list from row `y` for `count` sessions in `budget` rows, one row
+    /// each: all of them while they fit, else a window from `top`, or with
+    /// `selected` kept in view, under a `more` row. A `pinned` list ends at
+    /// its budget, else where its rows do.
     pub(super) fn of(
+        y: u16,
         count: usize,
         selected: Option<usize>,
         budget: u16,
@@ -434,11 +462,11 @@ impl List {
             .unwrap_or_else(|| (at + 1).saturating_sub(shown))
             .min(count - shown);
         let used = cells(shown);
-        let more = (shown < count).then_some(LIST_TOP + used);
+        let more = (shown < count).then_some(y + used);
         let end = if pinned {
-            LIST_TOP + cells(budget)
+            y + cells(budget)
         } else {
-            LIST_TOP + used.max(u16::from(count == 0)) + u16::from(more.is_some())
+            y + used.max(u16::from(count == 0)) + u16::from(more.is_some())
         };
         Self {
             visible: start..start + shown,

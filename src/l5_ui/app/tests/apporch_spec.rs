@@ -52,7 +52,7 @@ fn the_sidebar_begins_with_one_diamond_entry_above_the_fleet_counts() {
     let cells = paint(&mut app, WIDE, HEIGHT);
     assert_eq!(entry_row(&cells), 0);
     assert!(sidebar(&cells, 0).contains('◆'));
-    let counts = sidebar(&cells, 1);
+    let counts = sidebar(&cells, 2);
     // The local api roster contributes three seats and one working seat.
     // The other ordinary sessions make these lower bounds. Three ordinary
     // sessions need the owner. The orchestrator contributes to none of these.

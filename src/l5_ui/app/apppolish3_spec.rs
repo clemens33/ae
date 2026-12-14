@@ -433,7 +433,7 @@ fn summary_is_one_line_in_requested_order_and_keeps_partial_count_marker() {
     ] {
         let mut app = summary_app(unknown);
         let buf = frame(&mut app, 80, true);
-        assert_eq!(left(&buf, 80, 1), expected);
+        assert_eq!(left(&buf, 80, 2), expected);
         assert!(
             !left(&buf, 80, 0).contains(expected),
             "no second summary line"
@@ -441,7 +441,7 @@ fn summary_is_one_line_in_requested_order_and_keeps_partial_count_marker() {
         keys(&mut app, b"z");
         let expanded = frame(&mut app, 80, true);
         assert_eq!(
-            left(&expanded, 80, 1),
+            left(&expanded, 80, 2),
             expected,
             "group visibility cannot change totals"
         );
@@ -524,7 +524,7 @@ fn summary_width_ladder_is_full_words_short_labels_glyph_counts_then_need_only()
             };
             let buf = frame(&mut app, sidebar, icons);
             assert_eq!(
-                left(&buf, sidebar, 1),
+                left(&buf, sidebar, 2),
                 expected,
                 "sidebar {sidebar}, huge={huge}, icons={icons}"
             );
@@ -535,7 +535,7 @@ fn summary_width_ladder_is_full_words_short_labels_glyph_counts_then_need_only()
             let [red, green, blue] =
                 crate::theme::rgb(Look::read("on", "darcula", "on", "on").palette.needs_you);
             assert_eq!(
-                buf[(digit, 1)].fg,
+                buf[(digit, 2)].fg,
                 ratatui_core::style::Color::Rgb(red, green, blue),
                 "needy number ink: sidebar {sidebar}, huge={huge}, icons={icons}"
             );

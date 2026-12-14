@@ -379,7 +379,8 @@ impl App {
         let area = self.layout.area();
         let split = self.model.split();
         let count = draw::list_len(&self.fleet, self.stopped());
-        let size = draw::dragged_to(drag, mouse, area, split, count);
+        let top = self.layout.list_top();
+        let size = draw::dragged_to(drag, mouse, area, split, count, top);
         self.model.drag_to(size)
     }
 
