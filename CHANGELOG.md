@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.60] - 2026-12-14
+Release proof: hp whole receipt of f0bf159a47995b3984eb2973dcc6bdeef6038723
+- Classify a codex Fast-mode footer like the standard one
+- Move the measured codex release to the newest fixture
+
 ## [v2026.12.59] - 2026-12-13
-Release proof: hp whole receipt of 03beb2962fa0bff2e9816a99bce07cace3d01dc3
 - Give the orchestrator its own rendered role
 - Add acceptance tests for stale seat instructions on list and brief
 - Show stale seat instructions with their recovery on list and brief
