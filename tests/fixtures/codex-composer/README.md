@@ -47,8 +47,11 @@ are the exception: they keep all 39 rows of the pane.
 | `codex-working-draft-clipped-0.177.4-52x30.esc` | codex-cli 0.177.4, stub provider | the same draft pasted at 52x30: the box is capped at 18 rows and scrolled, `↑` at the end of its first row, the header rows are not drawn | as above, pasted at 52 columns |
 | `codex-side-focused-0.177.4-100x30.esc` | codex-cli 0.177.4, stub provider, `-c tui.terminal_title=["session-id"]` | `/side` during a running turn: the pane splits, the main thread on the left keeps `• Working (10s)` WITHOUT its interrupt hint, the side thread on the right has its own box (`Ask a follow-up question`) and footer | as above, `/side` typed into the box and submitted |
 | `codex-side-main-0.177.4-100x30.esc` | codex-cli 0.177.4, stub provider, the same title setting | `ctrl-/` back to the main thread while the split stays: a tab row over the right column, the main status row with its interrupt hint, the footer ending `· Main [default]` and the hint row `← for agents · ? for shortcuts · ⌃/ for side` | as above, `send-keys C-_` |
+| `codex-working-persistent-fast-0.177.4-199x39.esc` | codex-cli 0.177.4, stub provider, `-c model_reasoning_effort="persistent" -c service_tier="fast"` | a Persistent-mode turn running: `• Working (7s • esc to interrupt)` over the empty ruled box, the footer `GPT-6.3-Astra persistent fast · <path> · start the long task` | the private rig above, 199x39, the first response held |
+| `codex-working-draft-framed-persistent-fast-0.177.4-199x39.esc` | as above | the same running turn with the framed ask staged whole in the box | as above, after `paste-buffer -d -p` |
 | `codex-steer-rollout-0.177.4.jsonl` | codex-cli 0.177.4, stub provider | the rollout of the steer above: every row, from `session_meta` and the launch turn's `task_started` to `task_complete`. The before-Enter cursor is byte 12119 (row 13); after it, ONE `response_item` user message whose one `input_text` equals the payload byte for byte, in the running turn's `turn_id`, then its `item_completed` twin | rollout of the `codex-steered` run, see below |
 | `codex-steer-exec-rollout-0.177.4.jsonl` | codex-cli 0.177.4, stub provider | the same for an Enter while the `exec` shell command ran: cursor byte 13447 (row 15); the exec yields (`custom_tool_call_output`) and the user message follows in the running turn | rollout of the `codex-working-background` run |
+| `codex-steer-persistent-rollout-0.177.4.jsonl` | codex-cli 0.177.4, stub provider, Persistent and Fast mode | the same for an Enter on the staged ask during the Persistent turn: cursor byte 13705 (row 15); the ask is row 16 in the launch turn, before `task_complete` (row 23); a Persistent turn writes a `<current_time_reminder>` developer row after each user input, kept verbatim | as above, the frames before |
 | `codex-idle-submit-rollout-0.177.4.jsonl` | codex-cli 0.177.4, stub provider | the same for the Enter after the turn had ended: cursor byte 12117 (row 13); `task_complete` of the first turn is BEFORE the cursor, the user message opens a new `turn_id` | rollout of the `codex-idle-draft-framed` run |
 | `codex-steer-payload-0.177.4.txt` | ae | the framed owner ask pasted in every run above: 901 bytes, 897 scalars, LF line breaks, no final newline, request id `ae-20261214T210000Z-0badc0de` | written for the probe in the shape of a real `human:chat` ask to the orchestrator |
 
@@ -141,3 +144,9 @@ item at 32), for example `01a2763f-7ac6-73f1-8bd4-c19fe...`. With a turn running
 the primary id; after `/side`, the side thread's id; after `ctrl-/`, the primary id again; `/resume` is
 refused (`■ '/resume' is disabled while a task is in progress.`) and the title stays; after the turn
 ended, `/resume` of another thread shows that thread's id and `/resume` back the primary id.
+
+Persistent mode (run K, same rig, `-c model_reasoning_effort="persistent" -c service_tier="fast"`,
+199x39): codex 0.177.4 draws no state of its own for it. The status row is the ordinary `• Working (…)` row
+and the footer carries the word `persistent` where the effort stands. The one Enter on the staged ask during
+the held first response closed that response 2 ms later, and the exact typed row landed 5 ms after the Enter
+in the running launch turn, as in the medium-effort runs.
