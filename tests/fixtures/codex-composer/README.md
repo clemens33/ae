@@ -36,6 +36,7 @@ are the exception: they keep all 39 rows of the pane.
 | `codex-busy-fast-0.177.4-199x39.esc` | codex-cli 0.177.4, gpt-6.2-sol medium, Fast mode | the same seat eleven seconds into a turn: `• Working (11s • esc to interrupt)` over the empty box and the same footer | as above |
 | `codex-idle-fast-wrapped-0.177.4-80x23.esc` | codex-cli 0.177.4, gpt-6.3-astra medium, Fast mode | idle after a finished turn, the seat declared done: the ruled empty box, the footer wrapped over two rows at 80 columns (`GPT-6.3-Astra medium fast · path · main · Context 4% used ·`, then `weekly 70% left`) and the `← for agents` row with its warnings cell under it. The rows from the last transcript row (`• ok`) down | 2026-12-14, probe seat in a private ae session, real login, 80x23 pane, `capture-pane -p -e`, measured; path redacted, see below |
 | `codex-busy-fast-wrapped-0.177.4-80x23.esc` | codex-cli 0.177.4, gpt-6.3-astra medium, Fast mode | the same seat one second into a turn: `• Working (1s • esc to interrupt)` over the empty box and the same wrapped footer. The rows from the status row down | as above |
+| `codex-busy-persistent-fast-0.177.4-199x39.esc` | codex-cli 0.177.4, gpt-6.3-astra, Persistent mode and Fast mode | a seat compacting its context: `• Compacting context (38s • esc to interrupt)` over two `└` rows (the second a tip), the empty ruled box, and the footer `GPT-6.3-Astra persistent fast · ~ · Context 76% used · weekly 69% left` with the mode word `persistent` where an effort level stands, then the `← for agents` row. The rows from the status row down | 2026-12-14, live seat in a private ae session, real login, 199x39 pane, `capture-pane -p -e -J`, measured; see below |
 
 A turn entered while codex 0.174.0 waits on an MCP server that never answers
 runs at once (2026-12-04): the measured hold comes from a stopped app-server
@@ -81,3 +82,22 @@ frame is the sampler's capture one second into the next turn (its rows 16 to 23;
 the sampler stored the text without its final newline, which the fixture restores).
 Both read correctly on base 4c246927d: the frames prove the wrap needs no parser change and
 pin that it stays so. The model `gpt-6.3-astra` is the one thing the base did not read.
+
+`codex-busy-persistent-fast-0.177.4-199x39.esc` is the bottom of ONE real capture of a live seat
+(codex 0.177.4, Persistent mode on, Fast mode). The owner allowed one read-only capture and
+required redaction before anything reached disk, so the raw capture was never written: its last
+five rows (the upper rule, the composer, the lower rule, the footer and the hint row) passed a
+filter that rewrites only a `~/…` or `/Users/…` path, which matched nothing, so they are the
+capture's bytes (the footer path is `~`, the home directory). The four rows above them (the status
+row, the two `└` rows and the blank row) are re-keyed from the displayed capture with its SGR and
+without its trailing blanks; they name no project, person or path. The transcript rows over them are
+not kept. The word `persistent` is the Persistent mode of GPT-6.3 Astra (`ReasoningEffort::Persistent`),
+not an effort level.
+
+Persistent mode has a Resting state that waits between checks. No Resting frame has been
+captured, so the grammar has no Resting row. The test
+`synthetic_resting_rows_shaped_like_a_status_row_never_read_idle_in_a_persistent_frame` swaps
+SYNTHETIC rows (invented, never measured) over the status row of the persistent frame. They pin only
+what the grammar already does: a row shaped like a running or an unfinished status row reads Busy or
+Unknown, never Idle. A Resting row with no elapsed counter reads as transcript, like every other
+first-column row over the box. Closing that needs a real capture of a Resting seat.

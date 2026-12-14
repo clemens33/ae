@@ -1726,9 +1726,18 @@ fn codex_footer(line: &str) -> bool {
     model
         .get(..4)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("gpt-"))
-        && valid_effort(effort)
+        && (valid_effort(effort) || effort == CODEX_PERSISTENT)
         && !path.is_empty()
 }
+
+/// The word codex 0.177.4 draws where an effort level stands while its
+/// Persistent mode is on (`GPT-6.3-Astra persistent fast · ~ · …`, fixture
+/// `codex-busy-persistent-fast-0.177.4-199x39.esc`). A mode, not an effort
+/// level, so only the footer's SHAPE accepts it, and the footer is read as the
+/// frame it is. [`valid_effort`] does not list it: the model is named, no
+/// effort is, and the profile, picker and slug parsers never see the word.
+/// STANDING OBLIGATION, like [`CODEX_TIERS`]: add a word only from a capture.
+const CODEX_PERSISTENT: &str = "persistent";
 
 fn current_claude_identity(capture: &str) -> HarnessIdentity {
     let lines = clean_lines(capture);
@@ -4484,7 +4493,7 @@ mod tests {
     mod ruled {
         use super::super::{
             HarnessIdentity, HarnessState, Release, classify, classify_seat, current_identity,
-            has_human_draft, observed_identity, parse_codex_identity, read_frame,
+            has_human_draft, is_effort_word, observed_identity, parse_codex_identity, read_frame,
         };
         use crate::tool::ToolKind;
 
@@ -4900,6 +4909,146 @@ mod tests {
             assert_ne!(cut, plain(WRAPPED_IDLE), "the cut moved the path");
             assert_eq!(state(&cut), None);
             assert_eq!(classify(&cut, ToolKind::Codex), HarnessState::Unknown);
+        }
+
+        /// codex 0.177.4 under Persistent mode and in Fast mode, real login,
+        /// pane 199x39: a seat compacting its context. The footer draws the
+        /// mode word `persistent` where an effort level stands, the one frame
+        /// the orchestrator seat read `unknown` for days. The rows are the
+        /// status row down.
+        /// Provenance: tests/fixtures/codex-composer/README.md.
+        const PERSISTENT_BUSY: &str = frame!("codex-busy-persistent-fast-0.177.4-199x39");
+
+        /// The model the footer names; its effort is the mode word, which no
+        /// effort level spells, so none is read.
+        fn astra_no_effort() -> HarnessIdentity {
+            HarnessIdentity {
+                model: Some("gpt-6.3-astra".to_owned()),
+                effort: None,
+            }
+        }
+
+        /// The persistent frame at rest: the status block over the box is
+        /// replaced by one finished answer row.
+        fn persistent_idle() -> String {
+            let busy = plain(PERSISTENT_BUSY);
+            let rows: Vec<&str> = busy.lines().collect();
+            assert!(
+                rows[4].starts_with('─'),
+                "the box starts under the status block"
+            );
+            format!("• Done.\n\n{}\n", rows[4..].join("\n"))
+        }
+
+        #[test]
+        fn a_persistent_mode_footer_reads_the_frame_and_names_its_model_but_no_effort() {
+            let busy = plain(PERSISTENT_BUSY);
+            let frame = read_frame(&busy, ToolKind::Codex);
+            assert_eq!(
+                frame.as_ref().map(|frame| frame.state),
+                Some(HarnessState::Busy)
+            );
+            assert_eq!(
+                frame.and_then(|frame| frame.current).as_deref(),
+                Some("• Compacting context (38s • esc to interrupt)"),
+                "the row the verdict is judged by"
+            );
+            let idle = persistent_idle();
+            assert_eq!(state(&idle), Some(HarnessState::Idle));
+            for (name, capture, want) in [
+                ("busy", &busy, HarnessState::Busy),
+                ("idle", &idle, HarnessState::Idle),
+            ] {
+                assert_eq!(
+                    classify_seat(capture, ToolKind::Codex, &Release::Unproven),
+                    want,
+                    "{name}"
+                );
+                assert!(!has_human_draft(capture, ToolKind::Codex), "{name}");
+                identities(capture, &astra_no_effort(), name);
+            }
+            // The standard tier draws the same footer without the tier word.
+            let standard = plain(&PERSISTENT_BUSY.replacen(" fast", "", 1));
+            assert_eq!(state(&standard), Some(HarnessState::Busy));
+            identities(&standard, &astra_no_effort(), "persistent, standard tier");
+            assert!(
+                !is_effort_word("persistent"),
+                "a mode, not an effort level: the profile and picker parsers never see it"
+            );
+        }
+
+        /// SYNTHETIC: no Persistent Resting frame was ever captured, so these
+        /// status rows are invented, each in the shape of a status row codex
+        /// draws for a turn it has not finished. Over the persistent box such a
+        /// row proves a turn or proves nothing, and never reads Idle. A Resting
+        /// row of any other shape is not in the grammar and needs a capture.
+        #[test]
+        fn synthetic_resting_rows_shaped_like_a_status_row_never_read_idle_in_a_persistent_frame() {
+            let busy = plain(PERSISTENT_BUSY);
+            let rest: Vec<&str> = busy.lines().skip(1).collect();
+            for (row, want) in [
+                (
+                    "• Resting (3m 10s • esc to interrupt)",
+                    Some(HarnessState::Busy),
+                ),
+                ("• Resting (3m 10s)", None),
+                ("• Resting (3m 10s • waiting for new comments)", None),
+                ("• Resting until the next check…", None),
+                ("◦ Resting", None),
+            ] {
+                let capture = format!("{row}\n{}\n", rest.join("\n"));
+                assert_eq!(state(&capture), want, "{row}");
+                assert_ne!(state(&capture), Some(HarnessState::Idle), "{row}");
+                assert_eq!(
+                    classify(&capture, ToolKind::Codex),
+                    want.unwrap_or(HarnessState::Unknown),
+                    "{row}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_mode_word_that_was_not_measured_leaves_the_footer_unread() {
+            for to in [
+                "Persistent",
+                "PERSISTENT",
+                "persistent2",
+                "persist",
+                "infinite",
+                "persistent-fast",
+            ] {
+                let busy =
+                    plain(&PERSISTENT_BUSY.replacen("persistent fast", &format!("{to} fast"), 1));
+                let idle = persistent_idle().replacen("persistent fast", &format!("{to} fast"), 1);
+                for (name, capture) in [("busy", &busy), ("idle", &idle)] {
+                    assert!(
+                        capture.contains(&format!("{to} fast")),
+                        "{name}: {to} replaces the word"
+                    );
+                    assert_eq!(state(capture), None, "{name}: {to}");
+                    assert_eq!(
+                        classify(capture, ToolKind::Codex),
+                        HarnessState::Unknown,
+                        "{name}: {to}"
+                    );
+                    // The model and the effort are read apart, as for every
+                    // footer: the model is named, the unlisted word is no
+                    // effort, and the frame stays unread.
+                    identities(capture, &astra_no_effort(), to);
+                }
+            }
+            // The mode word stands only where the effort stands.
+            for footer in [
+                "GPT-6.3-Astra medium persistent · ~",
+                "GPT-6.3-Astra persistent persistent · ~",
+                "GPT-6.3-Astra fast persistent · ~",
+            ] {
+                assert_eq!(
+                    parse_codex_identity(footer),
+                    HarnessIdentity::default(),
+                    "{footer}"
+                );
+            }
         }
 
         #[test]
