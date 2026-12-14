@@ -2,8 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.62] - 2026-12-14
+Release proof: hp whole receipt of 9dd3031e358440af11ea7141f18610e578433e94
+- Read gpt-6.3-astra in a codex footer and pin the wrapped Fast frames
+- Read a codex footer under Persistent mode as the frame it is
+
 ## [v2026.12.61] - 2026-12-14
-Release proof: hp whole receipt of 5d106309a9cd9e832650f64679cf19ae5f8d53b3
 - Add the ctxpush acceptance spec
 - Install acceptance-r3 of the ctxpush spec
 - Install acceptance-r4 of the ctxpush spec
