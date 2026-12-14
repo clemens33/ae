@@ -1960,8 +1960,10 @@ const CODEX_TIERS: [&str; 1] = ["fast"];
 /// name (`GPT-6-Sol`), which its API refuses as a model, and codex's
 /// observation is replayed into `-m` — so a footer model is matched ignoring
 /// ASCII case and read as THIS list's spelling, never as drawn. `gpt-6.2-sol` was
-/// measured in a codex 0.172 pane; `gpt-6.2-astra` comes from the client catalog alone.
-const CODEX_MODELS: [&str; 9] = [
+/// measured in a codex 0.172 pane; `gpt-6.2-astra` comes from the client catalog alone;
+/// `gpt-6.3-astra` was measured in a codex 0.177.4 pane, which launched it with `-m`
+/// (fixtures `codex-{idle,busy}-fast-wrapped-0.177.4-80x23.esc`).
+const CODEX_MODELS: [&str; 10] = [
     "gpt-5.6-luna",
     "gpt-5.6-sol",
     "gpt-5.6-terra",
@@ -1971,6 +1973,7 @@ const CODEX_MODELS: [&str; 9] = [
     "gpt-6.1-sol",
     "gpt-6.2-astra",
     "gpt-6.2-sol",
+    "gpt-6.3-astra",
 ];
 
 fn parse_codex_identity(line: &str) -> HarnessIdentity {
@@ -4833,6 +4836,104 @@ mod tests {
             );
             assert!(!has_human_draft(&capture, ToolKind::Codex));
             identities(&capture, &sol_medium(), "fast mode, busy");
+        }
+
+        /// codex 0.177.4 in Fast mode, real login, pane 80x23: the footer is
+        /// wider than the pane, so codex wraps it over two rows and the first
+        /// ends in ` ·`. The idle frame is the seat after its answer, the busy
+        /// frame the same seat one second into a turn. Both are the rows from
+        /// the last transcript row down.
+        /// Provenance: tests/fixtures/codex-composer/README.md.
+        const WRAPPED_IDLE: &str = frame!("codex-idle-fast-wrapped-0.177.4-80x23");
+        const WRAPPED_BUSY: &str = frame!("codex-busy-fast-wrapped-0.177.4-80x23");
+
+        fn astra_medium() -> HarnessIdentity {
+            HarnessIdentity {
+                model: Some("gpt-6.3-astra".to_owned()),
+                effort: Some("medium".to_owned()),
+            }
+        }
+
+        #[test]
+        fn a_fast_mode_footer_wrapped_over_two_rows_reads_idle_and_busy() {
+            let idle = plain(WRAPPED_IDLE);
+            let busy = plain(WRAPPED_BUSY);
+            assert_eq!(
+                (state(&idle), state(&busy)),
+                (Some(HarnessState::Idle), Some(HarnessState::Busy)),
+            );
+            for (name, capture, want) in [
+                ("idle", &idle, HarnessState::Idle),
+                ("busy", &busy, HarnessState::Busy),
+            ] {
+                assert_eq!(
+                    classify_seat(capture, ToolKind::Codex, &Release::Unproven),
+                    want,
+                    "{name}"
+                );
+                assert!(!has_human_draft(capture, ToolKind::Codex), "{name}");
+                identities(capture, &astra_medium(), name);
+            }
+        }
+
+        #[test]
+        fn a_wrapped_fast_mode_footer_with_any_doubt_is_never_idle() {
+            // The tier word is read only from the closed list, wrapped or not.
+            for to in ["turbo", "priority", "Fast", "fast2"] {
+                for (name, frame) in [("idle", WRAPPED_IDLE), ("busy", WRAPPED_BUSY)] {
+                    let capture = tier_as(frame, to);
+                    assert_eq!(state(&capture), None, "{name}: {to}");
+                    assert_eq!(
+                        classify(&capture, ToolKind::Codex),
+                        HarnessState::Unknown,
+                        "{name}: {to}"
+                    );
+                    identities(&capture, &HarnessIdentity::default(), to);
+                }
+            }
+            // A footer that is cut before the path proves no model.
+            let cut = plain(WRAPPED_IDLE).replacen(
+                "medium fast · ~/projects/workspace/ae · main · Context 4% used ·\n  weekly 70% left",
+                "medium fast ·\n  ~/projects/workspace/ae · main · Context 4% used · weekly 70% left",
+                1,
+            );
+            assert_ne!(cut, plain(WRAPPED_IDLE), "the cut moved the path");
+            assert_eq!(state(&cut), None);
+            assert_eq!(classify(&cut, ToolKind::Codex), HarnessState::Unknown);
+        }
+
+        #[test]
+        fn the_astra_63_footer_names_its_model_exactly_as_the_closed_list_spells_it() {
+            for token in ["GPT-6.3-Astra", "gpt-6.3-astra", "GpT-6.3-aStRa"] {
+                let footer = format!("{token} medium fast · ~/work · main");
+                assert_eq!(
+                    parse_codex_identity(&footer),
+                    astra_medium(),
+                    "{token} is read as the id the harness takes"
+                );
+            }
+            // No id is read by prefix, suffix or lookalike, and no sibling is
+            // guessed: only a measured id is on the list.
+            for token in [
+                "gpt-6.3-astral",
+                "gpt-6.3-astr",
+                "gpt-6.3",
+                "gpt-6.30-astra",
+                "gpt-6.3-sol",
+                "gpt-6.3-luna",
+                "gpt-6.4-astra",
+                "gpt-6.3-astra-healthcare",
+            ] {
+                let footer = format!("{token} medium fast · ~/work · main");
+                assert_eq!(
+                    parse_codex_identity(&footer),
+                    HarnessIdentity {
+                        model: None,
+                        effort: Some("medium".to_owned())
+                    },
+                    "{token}"
+                );
+            }
         }
 
         #[test]

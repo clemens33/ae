@@ -34,6 +34,8 @@ are the exception: they keep all 39 rows of the pane.
 | `codex-held-startup-draft-0.174.0-80x30.esc` | codex-cli 0.174.0, stub provider | the same hold before the session is up: no model footer yet, the hint directly under the lower rule | as above, captured while the daemon was stopped, from the upper rule |
 | `codex-idle-fast-0.177.4-199x39.esc` | codex-cli 0.177.4, gpt-6.2-sol medium, Fast mode (`-c service_tier=priority`) | idle after a finished turn, the seat declared done: the ruled empty box, the footer on one row with the tier word `fast` after the effort (`GPT-6.2-Sol medium fast · path · main · Context 4% used · weekly 77% left`) and the `← for agents` row with its warnings cell under it | 2026-12-13, live seat in a private ae session, real login, `capture-pane -e`, measured; transcript rows replaced, path redacted, see below |
 | `codex-busy-fast-0.177.4-199x39.esc` | codex-cli 0.177.4, gpt-6.2-sol medium, Fast mode | the same seat eleven seconds into a turn: `• Working (11s • esc to interrupt)` over the empty box and the same footer | as above |
+| `codex-idle-fast-wrapped-0.177.4-80x23.esc` | codex-cli 0.177.4, gpt-6.3-astra medium, Fast mode | idle after a finished turn, the seat declared done: the ruled empty box, the footer wrapped over two rows at 80 columns (`GPT-6.3-Astra medium fast · path · main · Context 4% used ·`, then `weekly 70% left`) and the `← for agents` row with its warnings cell under it. The rows from the last transcript row (`• ok`) down | 2026-12-14, probe seat in a private ae session, real login, 80x23 pane, `capture-pane -p -e`, measured; path redacted, see below |
+| `codex-busy-fast-wrapped-0.177.4-80x23.esc` | codex-cli 0.177.4, gpt-6.3-astra medium, Fast mode | the same seat one second into a turn: `• Working (1s • esc to interrupt)` over the empty box and the same wrapped footer. The rows from the status row down | as above |
 
 A turn entered while codex 0.174.0 waits on an MCP server that never answers
 runs at once (2026-12-04): the measured hold comes from a stopped app-server
@@ -68,3 +70,14 @@ marker and the user-message block (rows 7 to 11) and the agent line (row 14). Th
 row are the measured bytes. The one footer edit is the repository path (row 38), redacted to
 `~/projects/workspace/ae` at the same width. The standard tier draws the same footer
 without the `fast` word.
+
+The two `codex-*-fast-wrapped-0.177.4-80x23.esc` frames are the last eight rows of two real
+80x23 captures of a codex 0.177.4 probe seat started in Fast mode (`gpt-6.3-astra`, medium):
+the transcript rows over them are not kept, every kept byte is the capture's. The footer is
+wider than the pane, so codex wraps it over two rows and the first ends in ` ·`. The one
+edit is the repository path in the footer, redacted to `~/projects/workspace/ae` at the same
+width. The idle frame is the lead's capture of the finished seat (its rows 16 to 23); the busy
+frame is the sampler's capture one second into the next turn (its rows 16 to 23;
+the sampler stored the text without its final newline, which the fixture restores).
+Both read correctly on base 4c246927d: the frames prove the wrap needs no parser change and
+pin that it stays so. The model `gpt-6.3-astra` is the one thing the base did not read.
