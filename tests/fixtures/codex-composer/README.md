@@ -37,6 +37,18 @@ are the exception: they keep all 39 rows of the pane.
 | `codex-idle-fast-wrapped-0.177.4-80x23.esc` | codex-cli 0.177.4, gpt-6.3-astra medium, Fast mode | idle after a finished turn, the seat declared done: the ruled empty box, the footer wrapped over two rows at 80 columns (`GPT-6.3-Astra medium fast · path · main · Context 4% used ·`, then `weekly 70% left`) and the `← for agents` row with its warnings cell under it. The rows from the last transcript row (`• ok`) down | 2026-12-14, probe seat in a private ae session, real login, 80x23 pane, `capture-pane -p -e`, measured; path redacted, see below |
 | `codex-busy-fast-wrapped-0.177.4-80x23.esc` | codex-cli 0.177.4, gpt-6.3-astra medium, Fast mode | the same seat one second into a turn: `• Working (1s • esc to interrupt)` over the empty box and the same wrapped footer. The rows from the status row down | as above |
 | `codex-busy-persistent-fast-0.177.4-199x39.esc` | codex-cli 0.177.4, gpt-6.3-astra, Persistent mode and Fast mode | a seat compacting its context: `• Compacting context (38s • esc to interrupt)` over two `└` rows (the second a tip), the empty ruled box, and the footer `GPT-6.3-Astra persistent fast · ~ · Context 76% used · weekly 69% left` with the mode word `persistent` where an effort level stands, then the `← for agents` row. The rows from the status row down | 2026-12-14, live seat in a private ae session, real login, 199x39 pane, `capture-pane -p -e -J`, measured; see below |
+| `codex-working-0.177.4-80x30.esc` | codex-cli 0.177.4, gpt-6.3-astra medium, stub provider | a running turn over the empty ruled box: `• Working (3s • esc to interrupt)`, the footer wrapped over two rows and the `← for agents · ? for shortcuts` row. All 30 rows | 2026-12-14, private tmux server (`-f /dev/null -S`), scratch `CODEX_HOME`, local stub provider holding the model request open, measured; path redacted, see below |
+| `codex-working-draft-framed-0.177.4-80x30.esc` | codex-cli 0.177.4, stub provider | the same turn with ae's framed owner ask (`codex-steer-payload-0.177.4.txt`, 897 scalars) pasted BEFORE any Enter: all 16 rows of the draft in the box, unscrolled, and `tab to queue message` under the lower rule | as above, pasted with ae's `load-buffer` + `paste-buffer -d -p` |
+| `codex-steered-0.177.4-80x30.esc` | codex-cli 0.177.4, stub provider | 40 ms after ONE Enter on that draft: the ask is a committed user cell in the transcript, the turn still runs, the box is empty again; no pending-input preview was drawn | as above, `send-keys Enter` |
+| `codex-working-background-0.177.4-80x30.esc` | codex-cli 0.177.4, stub provider | a running turn whose `exec` tool started a shell command: the status row goes on past its `)` with ` · 1 background terminal running · /ps to view…`, cut at 80 columns | as above, the stub answering with one `exec` call that runs `sleep 20` |
+| `codex-idle-draft-framed-0.177.4-80x30.esc` | codex-cli 0.177.4, stub provider | the framed draft pasted while the turn ran, then the turn ended BEFORE any Enter: the box still holds the whole draft, no status row, the footer without its hint row | as above, the stub completing the held request after the paste |
+| `codex-working-draft-framed-0.177.4-199x39.esc` | codex-cli 0.177.4, stub provider | the framed draft in a running turn at 199x39: nine box rows, unscrolled | as above, pane resized after the paste |
+| `codex-working-draft-clipped-0.177.4-80x20.esc` | codex-cli 0.177.4, stub provider | the same draft at 80x20: the box is capped at 11 rows and scrolled to the cursor, `↑` at the end of its first row, and the two header rows (`⟦ae:msg …⟧`, `REQUEST <id> …`) are not drawn | as above, pane resized after the paste |
+| `codex-working-draft-clipped-0.177.4-52x30.esc` | codex-cli 0.177.4, stub provider | the same draft pasted at 52x30: the box is capped at 18 rows and scrolled, `↑` at the end of its first row, the header rows are not drawn | as above, pasted at 52 columns |
+| `codex-steer-rollout-0.177.4.jsonl` | codex-cli 0.177.4, stub provider | the rollout of the steer above: a trimmed `session_meta`, then every row from the launch user row to `task_complete`. The before-Enter cursor is byte 1929; after it, ONE `response_item` user message whose one `input_text` equals the payload byte for byte, in the running turn's `turn_id`, then its `item_completed` twin | rollout of the `codex-steered` run, see below |
+| `codex-steer-exec-rollout-0.177.4.jsonl` | codex-cli 0.177.4, stub provider | the same for an Enter while the `exec` shell command ran: cursor byte 3256; the exec yields (`custom_tool_call_output`) and the user message follows in the running turn | rollout of the `codex-working-background` run |
+| `codex-idle-submit-rollout-0.177.4.jsonl` | codex-cli 0.177.4, stub provider | the same for the Enter after the turn had ended: cursor byte 1929; `task_complete` of the first turn is BEFORE the cursor, the user message opens a new `turn_id` | rollout of the `codex-idle-draft-framed` run |
+| `codex-steer-payload-0.177.4.txt` | ae | the framed owner ask pasted in every run above: 901 bytes, 897 scalars, LF line breaks, no final newline, request id `ae-20261214T210000Z-0badc0de` | written for the probe in the shape of a real `human:chat` ask to the orchestrator |
 
 A turn entered while codex 0.174.0 waits on an MCP server that never answers
 runs at once (2026-12-04): the measured hold comes from a stopped app-server
@@ -101,3 +113,18 @@ SYNTHETIC rows (invented, never measured) over the status row of the persistent 
 what the grammar already does: a row shaped like a running or an unfinished status row reads Busy or
 Unknown, never Idle. A Resting row with no elapsed counter reads as transcript, like every other
 first-column row over the box. Closing that needs a real capture of a Resting seat.
+
+The 0.177.4 stub-provider frames and rollouts (busysend P0, 2026-12-14) come from the real
+`codex-cli 0.177.4` binary on a private tmux server (`tmux -f /dev/null -S <scratch>/sock`) with a
+scratch `CODEX_HOME` whose only model provider is a local stub of the Responses API
+(`requires_openai_auth = false`, no websockets): it held the turn's model request open, or answered
+with one `clock.sleep` or `exec` tool call, and logged every request. The paste and the key used ae's
+own transport (`load-buffer -b <buffer> -`, `paste-buffer -d -p -b <buffer> -t <pane>`,
+`send-keys -t <pane> Enter`). The frames are whole `capture-pane -p -e` captures; the one edit is the
+scratch path in the banner and the footer, replaced at the same width by `/private/tmp/probe/0000000000000000000/scratchpad`
+(or `probe/000000` where codex abbreviates it). The rollouts keep every row from the launch user row
+(`start the long task`) to the end verbatim, with the same path edit; their `session_meta` row is
+trimmed: `base_instructions` holds `<trimmed: codex base instructions>` instead of the vendor prompt.
+Measured over four runs: the user message row is written 3 to 7 ms after the Enter (in the three busy
+runs inside the running turn, before its `task_complete`), LF-terminated, with `content_item_kinds` `["user.text"]` and provenance `user`; a
+second row holds the request id, the `event_msg` `item_completed` twin, and is not the record.
