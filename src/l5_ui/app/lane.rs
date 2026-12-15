@@ -774,6 +774,7 @@ pub(crate) fn head(kind: &Kind, main: &str, through: bool) -> (String, String, V
             you(what)
         }
         Kind::NotDelivered { to, .. } => you(format!("to {to} · not delivered")),
+        Kind::Paused { .. } => you("paused · not resent".to_owned()),
         Kind::Closed { .. } => you("closed an ask".to_owned()),
         Kind::Assistant {
             seat: name,
@@ -851,6 +852,7 @@ pub(super) fn preview_why(item: &Item) -> Option<String> {
         Kind::Answer { gap, .. } => gap.clone(),
         Kind::Reply { .. } => Some("the record keeps no body".to_owned()),
         Kind::Unadmitted { .. } => Some("not admitted".to_owned()),
+        Kind::Paused { .. } => Some("ae's notice and the start of the message".to_owned()),
         Kind::Asked { gap, .. } => gap.as_ref().map(|_| summary.to_owned()),
         Kind::Inbound { .. }
         | Kind::NotDelivered { .. }

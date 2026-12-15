@@ -365,6 +365,9 @@ struct App {
     pairs: BTreeMap<String, Result<Vec<Seat>, String>>,
     /// Each session's last read lane, by name: what a selection shows at once.
     shown: BTreeMap<String, Shown>,
+    /// Each message the app has shown paused, as `(session_id, id)`, until a
+    /// `/close` of it ends: that close ends the pause, never an ask.
+    paused_shown: BTreeSet<(String, String)>,
     /// Each read session's lead-pair quota pressure by seat name, with the
     /// `session_id` it was read for.
     pressures: BTreeMap<String, (String, loader::Pressure)>,
@@ -622,6 +625,7 @@ impl App {
             needs: BTreeMap::new(),
             pairs: BTreeMap::new(),
             shown: BTreeMap::new(),
+            paused_shown: BTreeSet::new(),
             pressures: BTreeMap::new(),
             looks: BTreeMap::new(),
             composer_target: None,

@@ -625,6 +625,7 @@ impl Dress {
             | Kind::Inbound { .. }
             | Kind::Asked { .. }
             | Kind::NotDelivered { .. }
+            | Kind::Paused { .. }
             | Kind::Closed { .. } => Voice::Human,
             Kind::Assistant { seat, .. }
             | Kind::Answer { seat, .. }
@@ -704,6 +705,7 @@ pub(super) fn tag(kind: &Kind) -> String {
             tag
         }
         Kind::NotDelivered { to, .. } => format!("you → {to} · not delivered"),
+        Kind::Paused { id } => format!("you · paused {id}"),
         Kind::Closed { .. } => "you closed an ask".to_owned(),
         Kind::Answer {
             seat,
@@ -739,9 +741,9 @@ pub(super) fn tag(kind: &Kind) -> String {
 /// The memory key of a console-thread row: its record's position in the read.
 const CONSOLE_KEY: &str = "console record ";
 
-/// A card or prompt this console printed that may yet stop standing: the words
-/// its `-- closed:` line names it by and, for a decision card, the seat and
-/// words its past entry will arrive with when it does.
+/// A card, prompt or paused message this console printed that may yet stop
+/// standing: the words its `-- closed:` line names it by and, for a decision
+/// card, the seat and words its past entry will arrive with when it does.
 #[derive(Debug)]
 struct Standing {
     label: String,
@@ -1031,7 +1033,10 @@ impl Printed {
             let nth: &mut usize = in_lane.entry(key.clone()).or_default();
             *nth += 1;
             let turn = (hashed(&key), *nth);
-            if matches!(item.kind, Kind::Card { .. } | Kind::NeedsYou { .. }) {
+            if matches!(
+                item.kind,
+                Kind::Card { .. } | Kind::NeedsYou { .. } | Kind::Paused { .. }
+            ) {
                 standing.insert(key.clone(), Standing::of(item));
             }
             let printed = self.shown.entry(key).or_default();

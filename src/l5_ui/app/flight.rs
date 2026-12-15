@@ -1013,12 +1013,18 @@ impl App {
         let held = LeaseFile { file: lease };
         self.note_holder(&held.file);
         let owns = || self.owns(&lost);
-        let line = match console.close_owned(id, owns, lock) {
-            Ok(closed) => closed.line(),
-            Err(why) => format!("refused: {why}"),
+        // A message this app showed paused: its close ends the pause, once.
+        let paused = id.map(|id| (console.uuid().to_owned(), id.to_owned()));
+        let paused = paused.filter(|paused| self.paused_shown.contains(paused));
+        let closed = match &paused {
+            Some((_, id)) => console.close_shown(id, owns, lock),
+            None => (console.close_owned(id, owns, lock)).map(|closed| closed.line()),
         };
         drop(held);
         self.unproven(lost, entry.as_bytes());
-        line
+        if let (Ok(_), Some(ended)) = (&closed, &paused) {
+            self.end_pause(ended);
+        }
+        closed.unwrap_or_else(|why| format!("refused: {why}"))
     }
 }

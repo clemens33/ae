@@ -2903,6 +2903,139 @@ fn homes_merge_is_built_once_per_read_and_notice() {
     assert_eq!(web, super::NOTICES, "capped per session");
 }
 
+/// A paused message of the lane stands below what was read and ae's own
+/// notices, and in one row: the queue's, while this app still has it.
+#[test]
+fn a_paused_message_stands_last_and_once() {
+    let mut app = app(Some("api"));
+    let paused = |id: &str| Item {
+        kind: Kind::Paused { id: id.to_owned() },
+        ..said(id, 5)
+    };
+    let base = Rc::new(Lane {
+        items: vec![said("read", 30), paused("theirs"), paused("ours")],
+        coverage: Vec::new(),
+    });
+    app.notices = vec![("api".to_owned(), said("notice", 40))];
+    app.rows = vec![crate::console::waiting::RowView {
+        id: "ours".to_owned(),
+        seat: "lead".to_owned(),
+        words: "sending…".to_owned(),
+    }];
+    let merged = app.merge("api", Some(base));
+    let bodies: Vec<&str> = merged.items.iter().map(|item| item.body.as_str()).collect();
+    assert_eq!(bodies, ["read", "notice", "theirs", "@lead: sending…"]);
+}
+
+/// The id of the message the pause tests close.
+const PAUSED: &str = "ae-20260930T060000Z-0000abcd";
+
+/// A read of `api` in which [`PAUSED`] stands paused.
+fn paused_view(seq: u64) -> Answer {
+    let mut answer = view("api", ID, seq, "paused");
+    if let Answer::View(read) = &mut answer {
+        for item in &mut read.lane.items {
+            item.kind = Kind::Paused {
+                id: PAUSED.to_owned(),
+            };
+        }
+    }
+    answer
+}
+
+/// Whether the lane `app` shows has a paused message.
+fn shows_paused(app: &App) -> bool {
+    let mut items = app.lane.items.iter();
+    items.any(|item| matches!(item.kind, Kind::Paused { .. }))
+}
+
+/// Journal in `api` the steer marker of [`PAUSED`] and the verified ask that
+/// settled it since, and answer how many rows the journal has after each act.
+fn settled(root: &Root) -> impl Fn() -> usize {
+    let digest = "a".repeat(64);
+    let marker = format!(
+        r#"{{"ts":"2026-09-30T06:00:00Z","actor":"console:local","action":"steer-input","ref":"{PAUSED}","summary":"steer aabb0001 {digest}"}}"#
+    );
+    let ask = format!(
+        r#"{{"ts":"2026-09-30T06:05:00Z","actor":"console:local","action":"ask","target":"lead","ref":"{PAUSED}","target_slot":"main","target_session":"api","target_server":"/t","target_pane":"%1","target_session_uuid":"{ID}","summary":"q"}}"#
+    );
+    let dir = root.0.join("sessions/api");
+    std::fs::write(dir.join("events.jsonl"), format!("{marker}\n{ask}\n")).expect("journal");
+    move || match crate::store::open(&dir).events_source() {
+        crate::store::SourceRead::Ready(bytes) => {
+            let text = std::str::from_utf8(&bytes).expect("journal text");
+            text.lines().count()
+        }
+        other => panic!("journal: {other:?}"),
+    }
+}
+
+/// `/close <id>` of a message this app showed paused ends that pause and never
+/// withdraws the ask that settled it since: only the next close is the ask's,
+/// also when the read that showed the pause is drawn again in between.
+#[test]
+fn the_close_of_a_shown_pause_withdraws_no_ask() {
+    let root = Root::new("pause-close");
+    let (mut app, _reader) = housed(&root);
+    let _ = writing(&mut app);
+    app.answer(paused_view(1));
+    assert!(shows_paused(&app), "the pause was shown");
+    let rows = settled(&root);
+    let said = app.close(Some(PAUSED));
+    assert!(said.contains("nothing was closed"), "{said}");
+    assert_eq!(rows(), 2, "no row for it");
+    app.show();
+    assert!(!shows_paused(&app), "the ended pause is gone");
+    let said = app.close(Some(PAUSED));
+    assert!(said.starts_with(&format!("closed {PAUSED}")), "{said}");
+    assert_eq!(rows(), 3, "the ask's own close");
+}
+
+/// `/close <id>` in `app`, which shows `api` and never showed [`PAUSED`] paused,
+/// is the ordinary one: it withdraws the ask that settled the pause.
+fn closes_the_ask(app: &mut App, root: &Root) {
+    let _ = writing(app);
+    let rows = settled(root);
+    let said = app.close(Some(PAUSED));
+    assert!(said.starts_with(&format!("closed {PAUSED}")), "{said}");
+    assert_eq!(rows(), 3, "the ask's own close");
+}
+
+/// A pause that only a background read named was never shown.
+#[test]
+fn a_pause_read_in_the_background_leaves_the_close_to_the_ask() {
+    let root = Root::new("pause-background");
+    let (mut app, reader) = housed(&root);
+    session(&root, "web", "");
+    let both = [("api", Status::Running), ("web", Status::Running)];
+    refold(&mut app, &reader, &root, &both);
+    let _ = app.model.select_name(&app.fleet, "web", 0);
+    app.show();
+    app.answer(paused_view(1));
+    assert!(!shows_paused(&app), "read in the background");
+    app.answer(view("api", ID, 2, "read"));
+    let _ = app.model.select_name(&app.fleet, "api", 0);
+    app.show();
+    closes_the_ask(&mut app, &root);
+}
+
+/// A pause that stood behind the queue's own row was never shown.
+#[test]
+fn a_pause_behind_the_queues_own_row_leaves_the_close_to_the_ask() {
+    let root = Root::new("pause-queued");
+    let (mut app, _reader) = housed(&root);
+    app.rows = vec![crate::console::waiting::RowView {
+        id: PAUSED.to_owned(),
+        seat: "lead".to_owned(),
+        words: "sending…".to_owned(),
+    }];
+    app.answer(paused_view(1));
+    assert!(!shows_paused(&app), "the queue shows it");
+    app.answer(view("api", ID, 2, "read"));
+    app.rows.clear();
+    closes_the_ask(&mut app, &root);
+}
+
 /// The look of a session dresses the app only as that session's: the
 /// selection's look never dresses home, a drawn home look wins.
 #[test]

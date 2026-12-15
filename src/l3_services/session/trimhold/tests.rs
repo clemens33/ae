@@ -1,7 +1,8 @@
-use super::{Hold, hold};
+use super::{Hold, hold, steered, steers};
 use crate::events::SessionKey;
 use crate::relay::{ATTEMPT, RESULT};
 use crate::requests::{Status, states_in};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 const S: &str = "fixture";
@@ -74,6 +75,70 @@ const KEY: SessionKey<'static> = SessionKey {
 
 fn refs(lines: &[String]) -> Vec<&str> {
     lines.iter().map(String::as_str).collect()
+}
+
+/// One steer row of `id` as the console writes it; a marker's digest is 64
+/// times `a`.
+fn steer(action: &str, id: &str) -> String {
+    let said = match action {
+        "steer-input" => format!("steer aabb0001 {}", "a".repeat(64)),
+        _ => "steer".to_owned(),
+    };
+    record(
+        "console:local",
+        action,
+        "",
+        id,
+        &format!(r#","summary":"{said}""#),
+    )
+}
+
+/// A sent steer stays while a waiting copy has its text or the copies are
+/// unknown, and its ask stays with the record that closed it, which would read
+/// open again without it. With no such copy all of them may go.
+#[test]
+fn a_kept_steer_keeps_its_ask_and_what_closed_it() {
+    let old = [
+        steer("steer-input", "a1"),
+        chat_ask("a1"),
+        record("console:local", "cancel", "", "a1", ""),
+    ];
+    let marks = |copies: Option<&BTreeSet<String>>| steers(&refs(&old), &[FILL], KEY, copies);
+    assert_eq!(marks(Some(&BTreeSet::from(["a".repeat(64)]))), [true; 3]);
+    assert_eq!(marks(None), [true; 3]);
+    assert_eq!(marks(Some(&BTreeSet::from(["b".repeat(64)]))), [false; 3]);
+}
+
+/// A steer whose close is the window's first line keeps its older marker, and
+/// nothing else of the dropped region stays for it.
+#[test]
+fn a_steer_the_cut_divides_stays_whole() {
+    let old = [steer("steer-input", "a1"), FILL.to_owned()];
+    let new = [steer("steer-closed", "a1"), FILL.to_owned()];
+    let marks = steers(&refs(&old), &refs(&new), KEY, Some(&BTreeSet::new()));
+    assert_eq!(marks, [true, false]);
+}
+
+#[test]
+fn a_line_that_may_be_a_marker_stays_while_a_copy_may_lean_on_it() {
+    let old = ["{\"ts\":\"2026-09-01T", " ", FILL];
+    let marks = |copies: Option<&BTreeSet<String>>| steers(&old, &[FILL], KEY, copies);
+    let copy = BTreeSet::from(["b".repeat(64)]);
+    assert_eq!(marks(Some(&copy)), [true, false, false], "any copy");
+    assert_eq!(marks(None), [true, false, false], "copies not known");
+    assert_eq!(marks(Some(&BTreeSet::new())), [false; 3], "no copy");
+}
+
+#[test]
+fn a_trim_asks_for_the_copies_by_the_decoded_action() {
+    let spelled = ["steer-", "\\", "u0069nput"].concat();
+    let marker = steer("steer-input", "a1");
+    let escaped = marker.replace("steer-input", &spelled);
+    assert_ne!(escaped, marker);
+    for text in [marker.as_str(), escaped.as_str(), "{\"ts\""] {
+        assert!(steered(&format!("{FILL}\n\n{text}\n")), "{text}");
+    }
+    assert!(!steered(&format!("{FILL}\n\n{}\n", ask("steer-input"))));
 }
 
 /// The hold of `old` before `new`, proven idempotent: what it publishes holds

@@ -252,10 +252,39 @@ impl App {
             .filter(|_| self.orch.active);
         let shown = (self.shown.get(&name))
             .filter(|shown| pin.is_none_or(|pin| shown.id == pin))
-            .map(|shown| Rc::clone(&shown.lane));
+            .map(|shown| (shown.id.clone(), Rc::clone(&shown.lane)));
         self.loading = shown.is_none();
-        self.lane = self.merge(&name, shown);
+        let (id, read) = shown.unzip();
+        self.lane = self.merge(&name, read);
+        self.remember_paused(id.as_deref());
         self.overview = overview::of(&entry, self.needs.get(&name), user.as_deref(), now);
+    }
+
+    /// Remember each message the shown lane, read as session incarnation
+    /// `session`, stands paused: the first `/close` of one ends that pause.
+    fn remember_paused(&mut self, session: Option<&str>) {
+        let Some(session) = session else {
+            return;
+        };
+        for item in &self.lane.items {
+            if let Kind::Paused { id } = &item.kind {
+                self.paused_shown.insert((session.to_owned(), id.clone()));
+            }
+        }
+    }
+
+    /// The pause `ended` is over: forget it, and take its row out of the read
+    /// that showed it, so no redraw of that read brings either back.
+    pub(super) fn end_pause(&mut self, ended: &(String, String)) {
+        self.paused_shown.remove(ended);
+        let (session, id) = ended;
+        let row = |item: &Item| matches!(&item.kind, Kind::Paused { id: of } if of == id);
+        for shown in self.shown.values_mut() {
+            if shown.id == *session && shown.lane.items.iter().any(row) {
+                let lane = Rc::make_mut(&mut shown.lane);
+                lane.items.retain(|item| !row(item));
+            }
+        }
     }
 
     /// Session `name`'s lane `base` with ae's own notices in it by time —
@@ -289,8 +318,19 @@ impl App {
             return base.unwrap_or_default();
         }
         let mut lane = base.as_deref().cloned().unwrap_or_default();
+        // A paused message stands last too, in one row: the queue's own, while
+        // this app still has the message.
+        let (mut paused, read): (Vec<Item>, Vec<Item>) = std::mem::take(&mut lane.items)
+            .into_iter()
+            .partition(|item| matches!(item.kind, Kind::Paused { .. }));
+        paused.retain(|item| match &item.kind {
+            Kind::Paused { id } => self.rows.iter().all(|row| row.id != *id),
+            _ => true,
+        });
+        lane.items = read;
         lane.items.extend(notices);
         lane.items.sort_by_key(|item| item.micros);
+        lane.items.extend(paused);
         // The waiting rows stay last, below everything read.
         let micros = Timestamp::now().epoch().saturating_mul(1_000_000);
         lane.items.extend(rows.into_iter().map(|row| Item {

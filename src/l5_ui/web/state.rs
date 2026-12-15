@@ -4,8 +4,9 @@
 //! that every page and every `/api/topic/<slug>` answer shares.
 //!
 //! The render is the outbound boundary: whatever a [`Source`] returns, the
-//! document carries at most [`chat::ROWS_MAX`] rows and each text within its
-//! cap, control characters removed. A topic document carries the chat of its
+//! document carries at most [`chat::ROWS_MAX`] turns, the messages that stand
+//! paused below them, and each text within its cap, control characters removed. A
+//! topic document carries the chat of its
 //! topic through the same boundary: at most [`chat::ROWS_MAX`] turns that tag
 //! it, older ones than the state's rows included.
 
@@ -317,7 +318,8 @@ impl Cache {
 }
 
 /// The state document of `read`, bounded at this boundary: the newest
-/// [`chat::ROWS_MAX`] rows, the rest counted in `cut`, every text made plain
+/// [`chat::ROWS_MAX`] rows and every paused message that closes them
+/// ([`chat::PAUSED`]), the rest counted in `cut`, every text made plain
 /// and capped, each row's links as [`link::found`] reads its served text, and
 /// the route tagged under listener key `key`. Written in one pass, because a
 /// legitimate snapshot reaches tens of MiB and is rendered while a page waits
@@ -328,7 +330,9 @@ pub fn render(read: Arc<Read>, version: &str, read_at: i64, key: &[u8; 32]) -> S
 
     let seat = &read.orchestrator;
     let chat = &read.chat;
-    let over = chat.rows.len().saturating_sub(chat::ROWS_MAX);
+    let last = chat.rows.iter().rev();
+    let paused = last.take_while(|row| row.kind == chat::PAUSED).count();
+    let over = (chat.rows.len() - paused).saturating_sub(chat::ROWS_MAX);
     let rows = chat.rows.get(over..).unwrap_or_default();
     let known = known(&read.desk);
     // A tab or a quote doubles on the wire; reserve for the worst case.
@@ -2038,6 +2042,31 @@ mod tests {
         assert!(snapshot.files.is_empty(), "{:?}", snapshot.files);
         let linked: Vec<&str> = snapshot.linked().iter().map(String::as_str).collect();
         assert_eq!(linked, ["/w/refused.md"]);
+    }
+
+    /// docs/web.md: the state document carries the newest [`chat::ROWS_MAX`] turns
+    /// and, outside that count, every paused message below them.
+    #[test]
+    fn the_state_rows_keep_every_paused_message_outside_the_cap() {
+        let row = |kind: &str, at: usize| chat::Row {
+            kind: kind.to_owned(),
+            body: format!("{kind} {at}"),
+            ..chat::Row::default()
+        };
+        let mut read = Read::default();
+        read.chat.rows = (0..=chat::ROWS_MAX).map(|at| row("fleet", at)).collect();
+        let standing = (0..=chat::ROWS_MAX).map(|at| row(chat::PAUSED, at));
+        read.chat.rows.extend(standing);
+        let snapshot = render(Arc::new(read), "v", 0, &[7; 32]);
+        let text = String::from_utf8_lossy(&snapshot.body).into_owned();
+        let parsed = json::parse(&text).unwrap_or_else(|error| panic!("{error}: {text}"));
+        let chat = parsed.get("chat");
+        let rows = array(chat.and_then(|chat| chat.get("rows")));
+        let bodies: Vec<&str> = rows.iter().filter_map(|row| row.get_str("body")).collect();
+        assert_eq!(bodies.len(), chat::ROWS_MAX + chat::ROWS_MAX + 1);
+        assert_eq!(bodies.first(), Some(&"fleet 1"), "the oldest turn is cut");
+        assert_eq!(bodies.get(chat::ROWS_MAX), Some(&"paused 0"));
+        assert!(text.contains(r#""cut":1}"#), "the cut turn is counted");
     }
 
     /// docs/web.md "Topic tags": a topic document carries the newest

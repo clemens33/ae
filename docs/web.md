@@ -196,7 +196,8 @@ its orchestrator panel header is another count (every running session `ae list` 
 orchestrator included), so the two can differ.
 
 The chat column in the middle shows turns oldest first. The **ae** row's chat shows the
-newest 500 turns and adds one line per coverage gap. A topic's chat shows the newest 500 turns
+newest 500 turns, then every message that stands paused
+([waiting lines](chat.md#waiting-lines)), and adds one line per coverage gap. A topic's chat shows the newest 500 turns
 tagged with the topic (see [Topic side panel](#topic-side-panel)) and no coverage gap. Those turns
 can be older than all the turns of the **ae** row's chat. When older turns are left out, a
 line at the top of the chat counts them. The page asks for changes every 2 s while it is visible
