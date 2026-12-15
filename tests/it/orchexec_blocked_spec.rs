@@ -27,16 +27,19 @@ fn plant_block(rig: &Rig) {
 }
 
 /// The lead-pair fixture the lifecycle acceptance uses, plus a `muse` client
-/// row, so a profile that launches `muse` sits on the blocked scope.
+/// row bound to the rig's private inert fake `muse`, so a profile whose launch
+/// word is `muse` sits on the blocked scope and, where the block is bypassed,
+/// starts that fake and never a real harness.
 fn fixture(tag: &str) -> (Rig, Seat) {
-    let rig = Rig::idle(tag);
+    let rig = Rig::new(tag, &["muse"], None);
     let pair = IDLE_CONFIG
         .replace("lead = idle\n", "lead = idle\ncolead = idle\n")
         .replace("layout = vertical", "layout = lead-pair");
     fs::write(
         &rig.config,
         format!(
-            "{pair}workers = colead\nchat = off\nauto_upgrade = off\nquota = off\n\n[clients]\nmuse = muse\n"
+            "{pair}workers = colead\nchat = off\nauto_upgrade = off\nquota = off\n\n[clients]\nmuse = {}\n",
+            rig.bin.join("muse").display()
         ),
     )
     .expect("private inert lead-pair configuration with a muse client");
