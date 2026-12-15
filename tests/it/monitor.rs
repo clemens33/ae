@@ -746,6 +746,13 @@ fn the_charter_pins_the_watchdog_overview_turn_and_retires_the_model_sweep() {
             !policy.contains("Any inferred or missing fact"),
             "{name} still holds verified defaults for a second answer"
         );
+        for expected in [
+            "A recognized harness without an identified scope takes the confirmation path.",
+            "An unmanaged command outside vendor scope can run.",
+            "An unavailable reading on an identified scope does not block the create.",
+        ] {
+            assert!(policy.contains(expected), "{name} lacks {expected:?}");
+        }
     }
     assert!(
         text.contains("only for explicit purge/delete-history instructions"),
@@ -1134,7 +1141,7 @@ fn the_orchestrator_template_stays_quota_semantic_free() {
 
 /// The readable contract mirrors the template: `profiles=` in proposal and
 /// reason, confirmed flags verbatim in every command, an unconfirmed decision
-/// waits for the human, and the quota check is a procedure pointer only.
+/// waits for the human, and the direct shortcut prohibits the quota query.
 #[test]
 fn the_charter_pins_profile_aware_creation_without_quota_semantics() {
     let charter = fs::read_to_string(
@@ -1165,8 +1172,8 @@ fn the_charter_pins_profile_aware_creation_without_quota_semantics() {
         "the absolute holds in the readable contract"
     );
     assert!(
-        charter.contains("ae quota"),
-        "the seat is told where to check, once per creation"
+        charter.contains("do not run `ae quota` for this"),
+        "the shortcut explicitly excludes a quota query"
     );
     let lowered = charter.to_lowercase();
     assert!(!lowered.contains("bucket"), "no bucket rule in the charter");

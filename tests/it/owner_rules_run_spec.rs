@@ -337,6 +337,27 @@ fn the_orchestrator_launch_keeps_its_context_proof_and_omits_lead_only_instructi
         supplied.starts_with(charter),
         "the role change must carry the complete charter as supplied"
     );
+    let quota = format!("{}/quota", rig.dir.display());
+    let confirmed = format!(
+        "For a creation that requires owner confirmation, query {quota} once before choosing a profile."
+    );
+    assert!(ctx.contains(&confirmed), "missing confirmed-create query");
+    assert!(
+        ctx.contains(
+            "For a direct owner request that qualifies for one-turn local creation, do not query quota."
+        ),
+        "missing direct-create exception"
+    );
+    assert_eq!(
+        ctx.matches(&quota).count(),
+        1,
+        "the full launch context contains another quota helper reference"
+    );
+    assert!(
+        !ctx.contains("Before each delegation batch, session creation")
+            && !ctx.contains("a profile whose scope ae cannot read"),
+        "the full launch context still contains a conflicting preflight rule"
+    );
     let lead_only = [
         "LEAD ROLE:",
         "LEADERSHIP PEER:",

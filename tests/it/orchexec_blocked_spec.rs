@@ -73,9 +73,13 @@ fn project(rig: &Rig, lead: &str, colead: &str) -> String {
     fs::create_dir_all(origin.join(".ae")).expect("the existing project's config directory");
     fs::write(
         origin.join(".ae/config"),
-        "[profiles]\nblocked-lead = \"muse --model m\"\nblocked-pair = \"muse --model n\"\nfine-lead = \"cc --model m\"\nfine-pair = \"cc --model n\"\n"
-            .to_owned()
-            + &format!("[roster]\nlead = {lead}\ncolead = {colead}\n"),
+        format!(
+            "[profiles]\nblocked-lead = \"muse --model m\"\nblocked-pair = \"muse --model n\"\n\
+             fine-lead = \"cc --model m\"\nfine-pair = \"cc --model n\"\n\
+             unbound-lead = \"{} --model unbound\"\nunmanaged-pair = \"sleep 604\"\n\
+             [roster]\nlead = {lead}\ncolead = {colead}\n",
+            rig.bin.join("claude").display()
+        ),
     )
     .expect("project-local profiles and roster");
     fs::canonicalize(origin)
@@ -231,4 +235,88 @@ fn a_create_whose_roster_does_not_resolve_refuses_before_any_request() {
     );
     refused_with_nothing_written(&rig, &dispatcher, &out);
     assert!(words(&out).contains("missing-profile"), "{}", words(&out));
+}
+
+#[test]
+fn a_create_refuses_a_default_harness_with_no_identified_scope() {
+    let (rig, dispatcher) = fixture("unidentified-default");
+    let path = project(&rig, "unbound-lead", "fine-pair");
+    let out = run(
+        &rig,
+        &dispatcher.pane,
+        &[TARGET, "--dir", &path, "--local", "--no-attach"],
+    );
+    refused_with_nothing_written(&rig, &dispatcher, &out);
+    let why = words(&out);
+    assert!(
+        why.contains("seat 'lead' (profile 'unbound-lead')")
+            && why.contains("scope cannot be identified"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_create_refuses_an_override_harness_with_no_identified_scope() {
+    let (rig, dispatcher) = fixture("unidentified-override");
+    let path = project(&rig, "fine-lead", "fine-pair");
+    let out = run(
+        &rig,
+        &dispatcher.pane,
+        &[
+            TARGET,
+            "--dir",
+            &path,
+            "--local",
+            "--lead",
+            "unbound-lead",
+            "--no-attach",
+        ],
+    );
+    refused_with_nothing_written(&rig, &dispatcher, &out);
+    let why = words(&out);
+    assert!(
+        why.contains("seat 'lead' (profile 'unbound-lead')")
+            && why.contains("scope cannot be identified"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_create_accepts_an_identified_scope_without_readings_and_an_unmanaged_command() {
+    let (rig, dispatcher) = fixture("scope-without-readings");
+    let config = fs::read_to_string(&rig.config).expect("fixture config");
+    fs::write(&rig.config, config.replace("quota = off", "quota = on"))
+        .expect("enable quota awareness without supplying readings");
+    let path = project(&rig, "fine-lead", "unmanaged-pair");
+    let out = run(
+        &rig,
+        &dispatcher.pane,
+        &[TARGET, "--dir", &path, "--local", "--no-attach"],
+    );
+    assert_eq!(out.0, Some(0), "{}", words(&out));
+    rig.wait_for_pane_command(TARGET, "worker.0", "sleep");
+    let launched = (0..200).any(|_| {
+        let started = fs::read_to_string(&rig.launched).is_ok_and(|log| log.contains("--model m"));
+        if !started {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        started
+    });
+    assert!(launched, "the known client starts without a quota reading");
+    let meta = rig.meta(TARGET);
+    for expected in [
+        "quota=on",
+        "profile.main=fine-lead",
+        "agent_bin.main=claude",
+        "profile.worker.0=unmanaged-pair",
+    ] {
+        assert!(
+            meta.lines().any(|line| line == expected),
+            "{expected}: {meta}"
+        );
+    }
+    assert!(
+        !rig.dir(TARGET).join("quota-history").exists(),
+        "creation does not populate quota history"
+    );
 }
