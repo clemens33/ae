@@ -2999,6 +2999,9 @@ mod deskbl_prompt_spec;
 #[cfg(test)]
 #[path = "config/overlay_spec.rs"]
 mod overlay_spec;
+#[cfg(test)]
+#[path = "config/ownerproof_spec.rs"]
+mod ownerproof_spec;
 
 #[cfg(test)]
 pub(crate) mod tests {
