@@ -1430,21 +1430,20 @@ pub(crate) fn deliver_expected(
     ) {
         Ok(guard) => {
             let attended = queued.as_ref().is_some_and(|pinned| pinned.attended);
-            let guard = guard.acting(request.actor).attended(attended);
+            // A waiting line the queue chose to steer carries its steering;
+            // every other delivery is the ordinary one.
+            let steering = queued.and_then(|pinned| pinned.steering);
+            let guard = guard
+                .acting(request.actor)
+                .attended(attended)
+                .steered(steering);
             if let Some(seat) = seat
                 && let Err(why) = seat.request_admitted(&guard)
             {
                 seat.refuse(&why, err)?;
                 false
             } else {
-                // A waiting line the queue chose to steer carries its
-                // steering; every other delivery is the ordinary one.
-                let delivery = match queued.and_then(|pinned| pinned.steering) {
-                    Some(steering) if !attended => {
-                        crate::deliver::deliver_steered(request, &guard, steering, err)?
-                    }
-                    _ => crate::deliver::deliver_checked(request, Some(&guard), false, err)?,
-                };
+                let delivery = crate::deliver::deliver_checked(request, Some(&guard), false, err)?;
                 return Ok((delivery, guard.expected_lost.get()));
             }
         }
@@ -1756,6 +1755,9 @@ pub(crate) struct AddressGuard<'a> {
     /// Whether an audited delivery bound its row to [`Self::correlated`]:
     /// every later check then requires the same agreement.
     audited: std::cell::Cell<bool>,
+    /// The steer a queued delivery under this guard makes, taken once
+    /// ([`Self::steering`]).
+    steering: std::cell::RefCell<Option<Steering<'a>>>,
 }
 
 /// The ONE role-session entry policy. Ordinary targets preserve compatibility;
@@ -1969,6 +1971,7 @@ fn admit_proving<'a>(
         aborted: std::cell::Cell::new(false),
         correlated,
         audited: std::cell::Cell::new(false),
+        steering: std::cell::RefCell::new(None),
     })
 }
 
@@ -1985,6 +1988,24 @@ impl<'a> AddressGuard<'a> {
     pub(crate) const fn attended(mut self, attended: bool) -> Self {
         self.attended = attended;
         self
+    }
+
+    /// Deliver the queued ask this guard proves as the steer `steering`, when
+    /// the queue chose one.
+    #[must_use]
+    pub(crate) fn steered<'s: 'a>(mut self, steering: Option<Steering<'s>>) -> Self {
+        self.steering = std::cell::RefCell::new(steering.map(Steering::within));
+        self
+    }
+
+    /// The steer this guard's delivery makes, handed over once; an attended
+    /// delivery never steers.
+    pub(crate) fn steering(&self) -> Option<Steering<'a>> {
+        if self.queued() {
+            self.steering.take()
+        } else {
+            None
+        }
     }
 
     /// Bind an audited delivery to the uuid the pane's live session and its
@@ -3646,7 +3667,7 @@ pub(crate) fn waiting_ask_framed(
     let reply = reply_footer_command(dir, own_session, target, id, kind.reply_label());
     let rendered = display_sender(CONSOLE_SINK);
     let message = compose(kind, id, rendered, body, &reply);
-    crate::deliver::framed_send(rendered, &message)
+    crate::provenance::first_line(&crate::provenance::peer(rendered), &message)
 }
 
 /// What a relay adds to [`run`]: the origin its opening records and the slot
@@ -3704,8 +3725,55 @@ pub(crate) struct Carried<'a> {
     pub(crate) queued: Option<&'a Bound>,
     /// The steer a waiting line's queue chose for its busy seat: the queued
     /// delivery of [`Carried::queued`] then steers the running turn
-    /// ([`crate::deliver::deliver_steered`]); an attended one never does.
-    pub(crate) steering: Option<crate::deliver::steer::Steering<'a>>,
+    /// ([`AddressGuard::steered`]); an attended one never does.
+    pub(crate) steering: Option<Steering<'a>>,
+}
+
+/// The one waiting copy of a console line: retired before a steer's paste, put
+/// back when the attempt withdraws before it.
+pub(crate) trait Custody {
+    /// Retire the copy.
+    fn release(&mut self) -> Result<(), String>;
+    /// Put the copy back for the same id.
+    fn restore(&mut self) -> Result<(), String>;
+}
+
+/// Where a steered line comes from: a console line with its one waiting copy,
+/// or the web, whose claim holds no text to retire.
+pub(crate) enum Origin<'c> {
+    Console(&'c mut dyn Custody),
+    Web,
+}
+
+/// What a steer carries beside its request: the digest its marker names,
+/// where the line comes from, and what runs once the Enter is sent, before the
+/// first receipt read (`false` stops the attempt there: the marker stays live).
+pub(crate) struct Steering<'c> {
+    pub(crate) digest: String,
+    pub(crate) origin: Origin<'c>,
+    pub(crate) receipt_wait: Option<&'c mut dyn FnMut() -> bool>,
+}
+
+impl<'c> Steering<'c> {
+    /// The same steering for the shorter borrow of the guard that carries it
+    /// ([`AddressGuard::steered`]).
+    fn within<'s>(self) -> Steering<'s>
+    where
+        'c: 's,
+    {
+        let mut within = Steering {
+            digest: self.digest,
+            origin: Origin::Web,
+            receipt_wait: None,
+        };
+        if let Origin::Console(copy) = self.origin {
+            within.origin = Origin::Console(copy);
+        }
+        if let Some(wait) = self.receipt_wait {
+            within.receipt_wait = Some(wait);
+        }
+        within
+    }
 }
 
 /// A waiting line's bound seat, and how its delivery runs: unattended under
@@ -3715,7 +3783,7 @@ pub(crate) struct Carried<'a> {
 pub(crate) struct Pinned<'a> {
     bound: &'a Bound,
     attended: bool,
-    steering: Option<crate::deliver::steer::Steering<'a>>,
+    steering: Option<Steering<'a>>,
 }
 
 impl Default for Carried<'_> {

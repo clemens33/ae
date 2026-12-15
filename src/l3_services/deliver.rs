@@ -587,7 +587,7 @@ pub fn deliver_queued(
     request: &Request<'_>,
     err: &mut impl Write,
 ) -> io::Result<Result<Delivered, Failure>> {
-    deliver_with(request, None, false, Policy::QUEUED, None, err)
+    deliver_with(request, None, false, Policy::QUEUED, err)
 }
 
 /// What one read of a queued attempt's seat saw before anything is stored,
@@ -646,7 +646,8 @@ pub(crate) fn ready_now(request: &Request<'_>) -> Readiness {
 /// Admitted helper delivery; `locked` means reply owns the lock through its
 /// journal close. Ordinary product/owner delivery retains the original entry.
 /// A guard that proves a queued ask's bound seat runs the delivery under
-/// [`Policy::QUEUED`].
+/// [`Policy::QUEUED`], and one that carries a steering steers the running turn
+/// of that seat ([`steer`]) once the ordinary queued gates passed.
 pub(crate) fn deliver_checked(
     request: &Request<'_>,
     guard: Option<&crate::tracked::AddressGuard<'_>>,
@@ -658,31 +659,7 @@ pub(crate) fn deliver_checked(
     } else {
         Policy::DIRECT
     };
-    deliver_with(request, guard, locked, policy, None, err)
-}
-
-/// Deliver `request`, the owner's queued ask under its bound seat's `guard`,
-/// by steering the running turn of that seat ([`steer`]) once the ordinary
-/// queued gates passed: `steering` names the marker's digest and the line's
-/// one waiting copy.
-///
-/// # Errors
-///
-/// Only a failure to write `err`, as [`deliver`].
-pub(crate) fn deliver_steered(
-    request: &Request<'_>,
-    guard: &crate::tracked::AddressGuard<'_>,
-    steering: steer::Steering<'_>,
-    err: &mut impl Write,
-) -> io::Result<Result<Delivered, Failure>> {
-    deliver_with(
-        request,
-        Some(guard),
-        false,
-        Policy::QUEUED,
-        Some(steering),
-        err,
-    )
+    deliver_with(request, guard, locked, policy, err)
 }
 
 /// The refusals before anything is stored, locked or typed. A pane whose agent
@@ -756,7 +733,6 @@ fn deliver_with(
     guard: Option<&crate::tracked::AddressGuard<'_>>,
     locked: bool,
     policy: Policy,
-    steering: Option<steer::Steering<'_>>,
     err: &mut impl Write,
 ) -> io::Result<Result<Delivered, Failure>> {
     let probe = transport::observe_pane_probe(request.server, request.pane).unwrap_or_default();
@@ -800,8 +776,9 @@ fn deliver_with(
     if let Err(failure) = launch_recheck(request, input, &body_file, err)? {
         return Ok(Err(failure));
     }
-    // The steer forks after the read-only gates and before any key.
-    if let Some(steering) = steering {
+    // The steer its guard carries forks after the read-only gates and before
+    // any key.
+    if let Some(steering) = guard.and_then(crate::tracked::AddressGuard::steering) {
         let guard = guard.filter(|_| matches!(mode, notice::Mode::Direct));
         return steer::submit(request, guard, steering, &body_file, &framed, gate, err);
     }
