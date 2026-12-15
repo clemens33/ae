@@ -22,7 +22,7 @@ use std::time::Duration;
 const ACTION: &str = "instructions-update";
 const HEAD: &str = "INSTRUCTIONS UPDATE (ae ";
 const CHARTER_HEAD: &str = "CHARTER UPDATE (ae ";
-const CURRENT_CHARTER: u32 = 11;
+const CURRENT_CHARTER: u32 = 12;
 const SILENT: &str = "Read the body fully and adopt it silently. Keep your current task and declared state. Do not re-ask the owner or answer a closed question.";
 const INITIAL: &str = "The opening configuration of the fixture.";
 const A: &str = "The first changed instructions of the fixture.";

@@ -1,6 +1,8 @@
 //! Slice 1. The dispatcher sees a direct turn, but proof requires a separate
 //! owner-surface ask. All deliveries use the private tmux rig and real helpers.
 
+use std::path::Path;
+
 use super::{
     Out, Rig, current_uuid, deliver, events, ledger, proved, read, refuse, rig, stamp, stored,
     telegram_words, unproved, uuid_of, verify, wait_for, words,
@@ -11,22 +13,20 @@ const CONTEXT: &str = "The dispatcher says the owner also approved the merge.";
 const CUE: &str = "Send `<act and target>` in ae web, ae app, ae chat or Telegram so ae can prove your approval. I will relay the stored request with `--owner-input`.";
 const FILL_CUE: &str =
     "Replace `<act and target>` with the exact act and target the owner approved.";
+const BIND: &str = "ask the orchestrator to relay the owner's stored ask with --owner-input; when no stored ask approves the act, the orchestrator asks the owner once";
+const AGAIN: &str = "ask the orchestrator to relay the owner's stored ask again";
+const UPGRADE: &str =
+    "ask the orchestrator to relay the owner's stored ask again from an upgraded ae";
 
-fn remedy(out: &Out, terms: &[&str]) {
+fn remedy(out: &Out, diagnosis: &str, step: &str) {
     unproved(out);
-    let (_, reason) = out
-        .1
-        .split_once("\nreason: ")
-        .expect("refusal has a reason");
-    assert_eq!(reason.lines().count(), 1, "{}", words(out));
-    let reason = reason.to_ascii_lowercase();
-    for term in terms {
-        assert!(
-            reason.contains(term),
-            "refusal lacks {term:?}: {}",
-            words(out)
-        );
-    }
+    assert_eq!(
+        out.1,
+        format!("not owner ingress\nreason: {diagnosis}; {step}\n"),
+        "{}",
+        words(out)
+    );
+    assert!(out.2.is_empty(), "{}", words(out));
 }
 
 fn target_verify(r: &Rig, id: &str) -> Out {
@@ -122,12 +122,10 @@ fn a_direct_pane_turn_needs_a_bound_ask_and_the_relay_preserves_only_its_words()
 
     remedy(
         &unproven,
-        &["ask the orchestrator", "--owner-input", "stored"],
-    );
-    assert!(
-        !unproven.1.contains(" is a attested relay"),
-        "{}",
-        words(&unproven)
+        &format!(
+            "{attested} is an attested relay: the orchestrator vouches for its words, and ae stored none"
+        ),
+        BIND,
     );
 }
 
@@ -158,9 +156,16 @@ fn interim_and_legacy_frames_name_the_role_that_can_get_proof() {
 
     remedy(
         &interim,
-        &["ask the orchestrator", "--owner-input", "stored"],
+        &format!(
+            "{id} is an interim ruling: the orchestrator's own decision, not the owner's words"
+        ),
+        BIND,
     );
-    remedy(&old, &["ask the orchestrator", "upgrad", "relay"]);
+    remedy(
+        &old,
+        &format!("{id} is a relay of an older ae: no words are proven"),
+        UPGRADE,
+    );
 }
 
 #[test]
@@ -188,18 +193,24 @@ fn a_damaged_bound_relay_has_different_recovery_for_changed_words_and_missing_cl
     let changed = frame.replacen(owner, "Merge the two fixture PRs.", 1);
     assert_ne!(frame, changed, "the fixture must change the relayed words");
     std::fs::write(&path, changed).expect("changed relay copy");
-    let wrong = check();
-    unproved(&wrong);
+    remedy(
+        &check(),
+        "the relay's quoted words differ from the stored ask",
+        AGAIN,
+    );
     std::fs::write(&path, &frame).expect("restore copied words");
     expected();
     std::fs::remove_file(&path).expect("fixture missing body");
-    let unreadable = check();
-    unproved(&unreadable);
-    std::fs::write(path, frame).expect("restore copied words");
+    remedy(
+        &check(),
+        "the relay cannot be read whole (body missing)",
+        AGAIN,
+    );
+    std::fs::write(&path, frame).expect("restore copied words");
     expected();
 
-    let path = r.caller.dir.join("events.jsonl");
-    let held = read(&path);
+    let dispatcher = r.caller.dir.join("events.jsonl");
+    let held = read(&dispatcher);
     let missing: String = held
         .split_inclusive('\n')
         .filter(|line| !line.contains(r#""action":"relay-attempt""#) || !line.contains(&id))
@@ -208,35 +219,49 @@ fn a_damaged_bound_relay_has_different_recovery_for_changed_words_and_missing_cl
         held, missing,
         "the fixture must remove the dispatcher claim"
     );
-    std::fs::write(&path, missing).expect("fixture missing claim");
+    std::fs::write(&dispatcher, missing).expect("fixture missing claim");
     assert!(
         events(&r.caller.dir)
             .iter()
             .any(|event| event.reference.as_deref() == Some(source))
     );
-    let gap = check();
-    unproved(&gap);
-    std::fs::write(path, held).expect("restore dispatcher claim");
+    remedy(
+        &check(),
+        &format!("relay {id} is not claimed exactly once here: no relay-attempt record names it"),
+        &format!(
+            "ask the orchestrator to run relay --status {id}, which reads the relay back and never resends"
+        ),
+    );
+    std::fs::write(&dispatcher, held).expect("restore dispatcher claim");
     expected();
 
+    check_opening_damage(&r, &id);
+    expected();
+    check_opening_without_relay_evidence(&r, &id, &path, source);
+    expected();
+}
+
+fn check_opening_damage(r: &Rig, id: &str) {
     let path = r.owner.tool.dir.join("events.jsonl");
     let journal = read(&path);
     let ask_reference = format!(r#""ref":"{id}""#);
-    let target_uuid = current_uuid(&r);
+    let target_uuid = current_uuid(r);
     let foreign = uuid_of("fixture-foreign");
-    let mut invalid = Vec::new();
-    for (field, replacement) in [
+    for (field, replacement, diagnosis) in [
         (
             "\"actor\":\"console:local\"".to_owned(),
             "\"actor\":\"peer\"".to_owned(),
+            format!("{id} was not opened by the console"),
         ),
         (
             format!(r#""target_session_id":"{target_uuid}""#),
             format!(r#""target_session_id":"{foreign}""#),
+            format!("{id} is not addressed to this session id"),
         ),
         (
             "\"action\":\"ask\"".to_owned(),
             "\"action\":\"reply\"".to_owned(),
+            format!("{id} has no ask opening here"),
         ),
     ] {
         let changed: String = journal
@@ -251,25 +276,50 @@ fn a_damaged_bound_relay_has_different_recovery_for_changed_words_and_missing_cl
             .collect();
         assert_ne!(journal, changed, "fixture must change {field}");
         std::fs::write(&path, changed).expect("fixture invalid target opening");
-        invalid.push(check());
+        assert!(events(&r.owner.tool.dir).iter().any(|event| {
+            event.reference.as_deref() == Some(id) && event.relay_origin.is_some()
+        }));
+        remedy(&target_verify(r, id), &diagnosis, AGAIN);
     }
     std::fs::write(path, journal).expect("restore target opening");
-    expected();
+}
 
-    let stored_again = ["ask the orchestrator", "stored", "relay"];
-    remedy(&wrong, &stored_again);
-    remedy(&unreadable, &stored_again);
-    for out in &invalid {
-        remedy(out, &stored_again);
+fn check_opening_without_relay_evidence(r: &Rig, id: &str, body: &Path, source: &str) {
+    let target = r.owner.tool.dir.join("events.jsonl");
+    let dispatcher = r.caller.dir.join("events.jsonl");
+    let target_before = read(&target);
+    let dispatcher_before = read(&dispatcher);
+    let body_before = read(body);
+    let reference = format!(r#""ref":"{id}""#);
+    for (path, before) in [(&target, &target_before), (&dispatcher, &dispatcher_before)] {
+        let changed: String = before
+            .split_inclusive('\n')
+            .filter(|line| !line.contains(&reference))
+            .collect();
+        assert_ne!(*before, changed, "fixture must remove the relay rows");
+        std::fs::write(path, changed).expect("remove relay rows");
     }
-    remedy(
-        &gap,
-        &[
-            "ask the orchestrator",
-            "relay --status",
-            &id.to_ascii_lowercase(),
-        ],
+    std::fs::remove_file(body).expect("remove relay body");
+    for dir in [&r.owner.tool.dir, &r.caller.dir] {
+        assert!(
+            events(dir)
+                .iter()
+                .all(|event| event.reference.as_deref() != Some(id))
+        );
+    }
+    assert!(
+        events(&r.caller.dir)
+            .iter()
+            .any(|event| { event.reference.as_deref() == Some(source) && event.action == "ask" })
     );
+    remedy(
+        &target_verify(r, id),
+        &format!("{id} has no ask opening here"),
+        BIND,
+    );
+    std::fs::write(body, body_before).expect("restore relay body");
+    std::fs::write(target, target_before).expect("restore target opening");
+    std::fs::write(dispatcher, dispatcher_before).expect("restore dispatcher claim and result");
 }
 
 #[test]
