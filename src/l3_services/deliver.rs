@@ -9,6 +9,7 @@ mod payload;
 pub(crate) mod receipt;
 pub mod region;
 pub(crate) mod resubmit;
+pub(crate) mod steer;
 pub(crate) mod trust;
 
 pub(crate) use trust::{Ask, FRAME_GAP, TrustAnswer, answer_trust};
@@ -388,6 +389,10 @@ pub enum Failure {
         /// What the read said, `Dead` or `Unproven`.
         liveness: PaneLiveness,
     },
+    /// A busy steer's marker stands and its paste may have landed in the
+    /// running turn: no key follows, nothing is resent, and the journal's
+    /// marker, not this value, is what the line's read-back trusts.
+    Steered { body_file: String },
 }
 
 /// How far a delivery got when its address was refused.
@@ -462,6 +467,10 @@ impl fmt::Debug for Failure {
                 .field("stage", stage)
                 .field("liveness", liveness)
                 .finish(),
+            Self::Steered { body_file } => formatter
+                .debug_struct("Steered")
+                .field("body_file", body_file)
+                .finish(),
         }
     }
 }
@@ -479,7 +488,8 @@ impl Failure {
             | Self::Unconfirmed { body_file, .. }
             | Self::Unproved { body_file, .. }
             | Self::Refused { body_file, .. }
-            | Self::Gone { body_file, .. } => body_file,
+            | Self::Gone { body_file, .. }
+            | Self::Steered { body_file } => body_file,
         }
     }
 
@@ -503,6 +513,7 @@ impl crate::tracked::FailedFault for Failure {
             Self::Paste { .. }
             | Self::Unproved { .. }
             | Self::Unconfirmed { notice: false, .. }
+            | Self::Steered { .. }
             | Self::Gone {
                 stage: Stage::Entered,
                 ..
@@ -540,7 +551,8 @@ impl crate::tracked::FailedFault for Failure {
             | Self::Unconfirmed { .. }
             | Self::Unproved { .. }
             | Self::Refused { .. }
-            | Self::Gone { .. } => None,
+            | Self::Gone { .. }
+            | Self::Steered { .. } => None,
         }
     }
 
@@ -575,7 +587,7 @@ pub fn deliver_queued(
     request: &Request<'_>,
     err: &mut impl Write,
 ) -> io::Result<Result<Delivered, Failure>> {
-    deliver_with(request, None, false, Policy::QUEUED, err)
+    deliver_with(request, None, false, Policy::QUEUED, None, err)
 }
 
 /// What one read of a queued attempt's seat saw before anything is stored,
@@ -646,7 +658,32 @@ pub(crate) fn deliver_checked(
     } else {
         Policy::DIRECT
     };
-    deliver_with(request, guard, locked, policy, err)
+    deliver_with(request, guard, locked, policy, None, err)
+}
+
+/// Deliver `request`, the owner's queued ask under its bound seat's `guard`,
+/// by steering the running turn of that seat ([`steer`]) once the ordinary
+/// queued gates passed: `steering` names the marker's digest and the line's
+/// one waiting copy.
+///
+/// # Errors
+///
+/// Only a failure to write `err`, as [`deliver`].
+#[allow(dead_code, reason = "the console and web carries call it, wired next")]
+pub(crate) fn deliver_steered(
+    request: &Request<'_>,
+    guard: &crate::tracked::AddressGuard<'_>,
+    steering: steer::Steering<'_>,
+    err: &mut impl Write,
+) -> io::Result<Result<Delivered, Failure>> {
+    deliver_with(
+        request,
+        Some(guard),
+        false,
+        Policy::QUEUED,
+        Some(steering),
+        err,
+    )
 }
 
 /// The refusals before anything is stored, locked or typed. A pane whose agent
@@ -720,6 +757,7 @@ fn deliver_with(
     guard: Option<&crate::tracked::AddressGuard<'_>>,
     locked: bool,
     policy: Policy,
+    steering: Option<steer::Steering<'_>>,
     err: &mut impl Write,
 ) -> io::Result<Result<Delivered, Failure>> {
     let probe = transport::observe_pane_probe(request.server, request.pane).unwrap_or_default();
@@ -740,24 +778,9 @@ fn deliver_with(
     // the address re-proof: until the lock is held, a replacement start in
     // the same pane can change the voice proof a gate read earlier saw.
     let gate = VoiceGate::of(&target_meta_dir(request), request.pane_slot, tool);
-    let prepared = notice::prepare(
-        input.model,
-        request.action,
-        request.reference,
-        envelope_actor(request),
-        request.target_session,
-        request.own_session,
-        Path::new(&body_file),
-        framed.len() as u64,
-        request.dir,
-    );
-    let Ok(mode) = prepared else {
-        writeln!(
-            err,
-            "ae: oversized {} notice could not be composed; body preserved at {body_file}. Nothing was submitted.",
-            request.action
-        )?;
-        return Ok(Err(Failure::NoticeRefused { body_file }));
+    let mode = match notice_mode(request, input.model, &body_file, &framed, err)? {
+        Ok(mode) => mode,
+        Err(failure) => return Ok(Err(failure)),
     };
     if let Err(failure) = quiet_or_abandoned(
         request,
@@ -777,6 +800,11 @@ fn deliver_with(
     }
     if let Err(failure) = launch_recheck(request, input, &body_file, err)? {
         return Ok(Err(failure));
+    }
+    // The steer forks after the read-only gates and before any key.
+    if let Some(steering) = steering {
+        let guard = guard.filter(|_| matches!(mode, notice::Mode::Direct));
+        return steer::submit(request, guard, steering, &body_file, &framed, gate, err);
     }
     // The seat as it stands before the paste, for the receipt an unconfirmed
     // submit leaves.
@@ -831,6 +859,39 @@ fn deliver_with(
             Ok(Err(failure))
         }
     }
+}
+
+/// The notice `request` goes in for `model`, its body stored at `body_file`:
+/// one that cannot be composed refuses, the body kept.
+fn notice_mode(
+    request: &Request<'_>,
+    model: InputModel,
+    body_file: &str,
+    framed: &str,
+    err: &mut impl Write,
+) -> io::Result<Result<notice::Mode, Failure>> {
+    let prepared = notice::prepare(
+        model,
+        request.action,
+        request.reference,
+        envelope_actor(request),
+        request.target_session,
+        request.own_session,
+        Path::new(body_file),
+        framed.len() as u64,
+        request.dir,
+    );
+    let Ok(mode) = prepared else {
+        writeln!(
+            err,
+            "ae: oversized {} notice could not be composed; body preserved at {body_file}. Nothing was submitted.",
+            request.action
+        )?;
+        return Ok(Err(Failure::NoticeRefused {
+            body_file: body_file.to_owned(),
+        }));
+    };
+    Ok(Ok(mode))
 }
 
 fn address_check(
@@ -1881,7 +1942,20 @@ pub(crate) fn prompt_hold(
     } else {
         None
     };
-    let read = read_prompt(tool, capture.as_deref(), |kind, plain| {
+    let read = prompt_on(server, pane, tool, capture.as_deref());
+    (capture, read)
+}
+
+/// [`read_prompt`] of `capture` with the history fallback [`prompt_hold`] takes:
+/// only an unresolved dialog footer extends the read into the bounded
+/// history, and an unreadable history fails closed.
+fn prompt_on(
+    server: &ServerId,
+    pane: &str,
+    tool: Option<ToolKind>,
+    capture: Option<&str>,
+) -> PromptRead {
+    read_prompt(tool, capture, |kind, plain| {
         if !crate::watchdog::startup::needs_history(plain, kind.adapter()) {
             return PromptRead::NoKnownPrompt;
         }
@@ -1889,8 +1963,7 @@ pub(crate) fn prompt_hold(
             Some(history) => prompt_read(Some(kind), Some(&history)),
             None => PromptRead::Unreadable,
         }
-    });
-    (capture, read)
+    })
 }
 
 /// The verdict [`prompt_hold`] gives `capture`: the shared frame model over

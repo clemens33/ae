@@ -51,7 +51,12 @@ pub(super) fn applies(meta: &[u8], slot: &str, tool: crate::tool::ToolKind) -> b
 }
 
 /// [`applies`] against state root `root`.
-fn applies_in(meta: &[u8], slot: &str, tool: crate::tool::ToolKind, root: Option<&Path>) -> bool {
+pub(crate) fn applies_in(
+    meta: &[u8],
+    slot: &str,
+    tool: crate::tool::ToolKind,
+    root: Option<&Path>,
+) -> bool {
     tool == crate::tool::ToolKind::steered()
         && slot == crate::watchdog::MAIN_SLOT
         && root.is_some_and(|root| crate::meta::is_seat(meta, root))

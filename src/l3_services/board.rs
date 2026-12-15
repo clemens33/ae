@@ -1027,7 +1027,9 @@ pub(crate) struct RolloutCursor {
     /// ([`HeldOpen`]), so no later file can take its inode while the cursor
     /// lives: a file replaced at the same path reads as another file.
     identity: (u64, u64),
-    _open: HeldOpen,
+    held: HeldOpen,
+    /// What the cursor's own read assessed of that file ([`unchanged`]).
+    generation: Option<Generation>,
     /// The conversation the first record names, the seat's own.
     conversation: String,
     /// The byte after the first record, and FNV-1a of `[0, head)`: a header
@@ -1064,6 +1066,87 @@ impl RolloutCursor {
     pub(crate) fn turn(&self) -> &codex::TurnState {
         &self.turn
     }
+
+    /// The generation of the held file the cursor's own read assessed.
+    #[must_use]
+    pub(crate) const fn generation(&self) -> Option<Generation> {
+        self.generation
+    }
+}
+
+/// What one read of a cursor's held rollout assessed: the length it read to
+/// and the file's modification time then. [`unchanged`] compares a later
+/// status of the same file against it, by metadata alone.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Generation {
+    len: u64,
+    modified: std::time::SystemTime,
+}
+
+impl Generation {
+    /// The generation `metadata` shows; `None` without a modification time.
+    fn of(metadata: &std::fs::Metadata) -> Option<Self> {
+        Some(Self {
+            len: metadata.len(),
+            modified: metadata.modified().ok()?,
+        })
+    }
+}
+
+/// Why [`unchanged`] refuses a held rollout that grew or was written after
+/// the read: a new look may read it again.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+pub(crate) const CHANGED: &str = "the rollout changed after the look read it";
+
+/// The steer's last fence before a key, by metadata alone and with no byte
+/// read: the cursor's held file still shows the `assessed` generation, and
+/// its path still names that file. Any change, a missing generation and any
+/// status that cannot be read refuse.
+///
+/// # Errors
+///
+/// Why the rollout may no longer be the one the look judged; [`CHANGED`]
+/// when the held file grew or was written since.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+pub(crate) fn unchanged(
+    cursor: &RolloutCursor,
+    assessed: Option<Generation>,
+) -> Result<(), &'static str> {
+    let Some(assessed) = assessed else {
+        return Err("the look assessed no rollout generation");
+    };
+    let held = cursor
+        .held
+        .0
+        .metadata()
+        .map_err(|_| "the held rollout's status cannot be read")?;
+    if identity_of(&held) != cursor.identity {
+        return Err("the held rollout is another file");
+    }
+    if Generation::of(&held) != Some(assessed) {
+        return Err(CHANGED);
+    }
+    let named =
+        crate::store::node_meta(&cursor.path).map_err(|_| "the rollout's path cannot be read")?;
+    if !named.file_type().is_file() || identity_of(&named) != cursor.identity {
+        return Err("the rollout's path names another file");
+    }
+    // The last status read decides: an append between the two reads shows
+    // here, and the interval no fence closes starts after it.
+    if Generation::of(&named) != Some(assessed) {
+        return Err(CHANGED);
+    }
+    Ok(())
 }
 
 /// The cursor of the seat `entry`'s bound Codex rollout: located by its
@@ -1134,7 +1217,8 @@ pub(crate) fn rollout_cursor(
     Ok(RolloutCursor {
         path,
         identity: identity_of(&metadata),
-        _open: HeldOpen(std::sync::Arc::new(open)),
+        held: HeldOpen(std::sync::Arc::new(open)),
+        generation: Generation::of(&metadata),
         conversation,
         head,
         head_witness,
@@ -1360,22 +1444,48 @@ pub(crate) fn turn_since(
     entry: &crate::meta::RosterEntry,
     home: Option<&Path>,
 ) -> Since {
+    assess_since(cursor, entry, home).0
+}
+
+/// [`turn_since`] with the generation of the held file its read assessed:
+/// the bytes up to that length, at that modification time.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+#[must_use]
+pub(crate) fn assess_since(
+    cursor: &RolloutCursor,
+    entry: &crate::meta::RosterEntry,
+    home: Option<&Path>,
+) -> (Since, Option<Generation>) {
     let (codex::TurnState::Open(turn), Some(opened_at)) = (&cursor.turn, cursor.opened_at) else {
-        return Since::Doubt("the cursor proved no open turn");
+        return (Since::Doubt("the cursor proved no open turn"), None);
     };
     let (path, metadata) = match reopen(cursor, entry, home) {
         Ok(found) => found,
-        Err(why) => return Since::Doubt(why),
+        Err(why) => return (Since::Doubt(why), None),
     };
+    let since = since_in(cursor, (turn.as_str(), opened_at), &path, &metadata);
+    (since, Generation::of(&metadata))
+}
+
+/// [`turn_since`] over the cursor's file as [`reopen`] proved it.
+fn since_in(
+    cursor: &RolloutCursor,
+    (turn, opened_at): (&str, u64),
+    path: &Path,
+    metadata: &std::fs::Metadata,
+) -> Since {
     let opening = codex::Boundary::Started {
-        turn_id: turn.clone(),
+        turn_id: turn.to_owned(),
         root: true,
     };
     let mut opened = None;
     let mut quiet = true;
     let before = stream_span(
-        &path,
-        &metadata,
+        path,
+        metadata,
         opened_at,
         cursor.at,
         FNV_BASIS,
@@ -1406,8 +1516,8 @@ pub(crate) fn turn_since(
     let mut ends = 0_usize;
     let mut doubt = None;
     let after = stream_span(
-        &path,
-        &metadata,
+        path,
+        metadata,
         cursor.witness_from,
         metadata.len(),
         FNV_BASIS,
@@ -4170,6 +4280,40 @@ mod tests {
     }
 
     const RECEIPT_TURN: &str = "01a27634-54b5-7c40-865c-66a49d85ca61";
+
+    #[test]
+    fn the_fence_refuses_any_change_after_the_generation_a_read_assessed() {
+        let bytes = RECEIPT_ROLLOUT.as_bytes();
+        let starts = row_starts();
+        let (root, rollout, meta) =
+            receipt_rig("fence", &bytes[..RECEIPT_CURSOR], RECEIPT_CONVERSATION);
+        let entry = meta.roster().first().expect("one seat").clone();
+        let cursor = super::rollout_cursor(&entry, Some(&root)).expect("a cursor");
+        let read = cursor.generation();
+        assert!(read.is_some(), "SETUP: the cursor's read has a generation");
+        assert_eq!(super::unchanged(&cursor, read), Ok(()));
+        let (since, assessed) = super::assess_since(&cursor, &entry, Some(&root));
+        assert_eq!((since, assessed), (super::Since::Open, read));
+
+        // T2 starts after the read and before the final metadata check.
+        append(&rollout, &bytes[starts[1]..starts[2]]);
+        assert_eq!(super::unchanged(&cursor, assessed), Err(super::CHANGED));
+        assert_eq!(super::unchanged(&cursor, read), Err(super::CHANGED));
+        assert_eq!(super::unchanged(&cursor, None).map_err(|_| ()), Err(()));
+        let (since, now) = super::assess_since(&cursor, &entry, Some(&root));
+        assert_eq!(since, super::Since::Doubt("a newer turn started"));
+        assert_eq!(super::unchanged(&cursor, now), Ok(()), "the new read's own");
+
+        // Another file renamed over the path: the held file is unchanged.
+        let other = rollout.with_extension("next");
+        std::fs::write(&other, bytes).expect("another rollout");
+        std::fs::rename(&other, &rollout).expect("replace the path");
+        assert_eq!(
+            super::unchanged(&cursor, now),
+            Err("the rollout's path names another file")
+        );
+        drop_rig(&root);
+    }
 
     #[test]
     fn the_turn_since_the_cursor_is_open_until_its_own_end() {

@@ -14,7 +14,7 @@ use crate::tool::{ContextChannel, ResumeForm, StoreProbe, ToolKind};
 
 pub(crate) mod instructions;
 pub(crate) mod pair_judge;
-mod steer;
+pub(crate) mod steer;
 
 /// Which form of the tool command a run builds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -651,7 +651,8 @@ fn pre_paste_reason(failure: &deliver::Failure) -> Option<&'static str> {
         | deliver::Failure::Paste { .. }
         | deliver::Failure::Unproved { .. }
         | deliver::Failure::Unconfirmed { .. }
-        | deliver::Failure::Gone { .. } => None,
+        | deliver::Failure::Gone { .. }
+        | deliver::Failure::Steered { .. } => None,
     }
 }
 
