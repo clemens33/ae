@@ -1410,9 +1410,64 @@ const CODEX_QUEUE_HINT: &str = "tab to queue message";
     allow(dead_code, reason = "the steer carry is the first product caller")
 )]
 pub(crate) fn codex_staged(capture: &str) -> Option<Staged> {
-    let plain = crate::sgr::plain_text(capture);
-    let rows: Vec<String> = plain.lines().map(codex_drawn).collect();
-    let prompt = rows.iter().rposition(|row| row.starts_with('›'))?;
+    let (over, footer) = codex_ruled(capture)?;
+    let hint = |row: &str| {
+        let row = row.trim_start();
+        row == CODEX_QUEUE_HINT || row.starts_with("← for agents") || row.contains("for shortcuts")
+    };
+    let nearest = over.first()?;
+    if codex_completion(nearest) {
+        return (!footer.iter().any(|row| hint(row))).then_some(Staged::Idle);
+    }
+    let queued = footer
+        .last()
+        .is_some_and(|row| row.trim_start() == CODEX_QUEUE_HINT)
+        && footer[..footer.len() - 1].iter().all(|row| !hint(row));
+    (status_over(&over).is_some_and(codex_running) && queued).then_some(Staged::Working)
+}
+
+/// Whether `capture` shows codex 0.177.4 running a turn over its ruled box
+/// while the box holds nothing: the Working row over the box, with only `└`
+/// detail rows between, and no [`CODEX_QUEUE_HINT`] in the footer (measured,
+/// `codex-working-0.177.4-80x30`). Whether the box is empty is the composer
+/// read's question, not this one.
+pub(crate) fn codex_running_empty(capture: &str) -> bool {
+    codex_ruled(capture).is_some_and(|(over, footer)| {
+        status_over(&over).is_some_and(codex_running)
+            && !footer
+                .iter()
+                .any(|row| row.trim_start() == CODEX_QUEUE_HINT)
+    })
+}
+
+/// The row, counting from 0, that [`codex_staged`] and [`codex_running_empty`]
+/// read codex's box at in `capture`: the last one whose first cell is `›`.
+/// The steer requires it to be the live prompt row the composer read finds.
+pub(crate) fn codex_prompt_line(capture: &str) -> Option<usize> {
+    codex_prompt(&codex_rows(capture))
+}
+
+/// `capture`'s rows as plain text, each as [`codex_drawn`] reads it.
+fn codex_rows(capture: &str) -> Vec<String> {
+    crate::sgr::plain_text(capture)
+        .lines()
+        .map(codex_drawn)
+        .collect()
+}
+
+/// The last of `rows` whose first cell is `›`.
+fn codex_prompt(rows: &[String]) -> Option<usize> {
+    rows.iter().rposition(|row| row.starts_with('›'))
+}
+
+/// The rows around codex's ruled box in `capture`: the non-blank rows over its
+/// upper rule, nearest first, and the non-blank footer rows under its lower
+/// rule. `None` without a ruled box whose footer starts with codex's
+/// `<model> <effort> · …` head and keeps within [`CODEX_RULED_FOOTER_ROWS`]
+/// indented rows.
+fn codex_ruled(capture: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let rows = codex_rows(capture);
+    let prompt = codex_prompt(&rows)?;
     let lower = ruled_end(&rows, prompt)?;
     if !rows
         .get(lower + 1)
@@ -1420,37 +1475,27 @@ pub(crate) fn codex_staged(capture: &str) -> Option<Staged> {
     {
         return None;
     }
-    let footer: Vec<&str> = rows[lower + 1..]
-        .iter()
-        .map(String::as_str)
-        .filter(|row| !row.is_empty())
-        .collect();
+    let kept = |rows: &[String]| -> Vec<String> {
+        rows.iter().filter(|row| !row.is_empty()).cloned().collect()
+    };
+    let footer = kept(&rows[lower + 1..]);
     if footer.is_empty()
         || footer.len() > CODEX_RULED_FOOTER_ROWS
         || footer.iter().any(|row| !row.starts_with("  "))
     {
         return None;
     }
-    let hint = |row: &str| {
-        let row = row.trim_start();
-        row == CODEX_QUEUE_HINT || row.starts_with("← for agents") || row.contains("for shortcuts")
-    };
-    let mut over = rows[..prompt.checked_sub(1)?]
-        .iter()
-        .rev()
-        .filter(|row| !row.is_empty());
-    let nearest = over.next()?;
-    if codex_completion(nearest) {
-        return (!footer.iter().any(|row| hint(row))).then_some(Staged::Idle);
-    }
-    let status = std::iter::once(nearest)
-        .chain(over)
-        .find(|row| !(row.starts_with("  ") && row.trim_start().starts_with("└ ")))?;
-    let queued = footer
-        .last()
-        .is_some_and(|row| row.trim_start() == CODEX_QUEUE_HINT)
-        && footer[..footer.len() - 1].iter().all(|row| !hint(row));
-    (codex_running(status) && queued).then_some(Staged::Working)
+    let mut over = kept(&rows[..prompt.checked_sub(1)?]);
+    over.reverse();
+    Some((over, footer))
+}
+
+/// The status row over codex's box: the nearest row `over` it that is no
+/// indented `└` detail row.
+fn status_over(over: &[String]) -> Option<&str> {
+    over.iter()
+        .map(String::as_str)
+        .find(|row| !(row.starts_with("  ") && row.trim_start().starts_with("└ ")))
 }
 
 /// Codex's Working row as 0.177.4 draws it over a running turn: the row
@@ -5749,7 +5794,7 @@ mod tests {
     }
 
     mod staged {
-        use super::super::{Staged, codex_staged};
+        use super::super::{Staged, codex_running_empty, codex_staged};
 
         /// A measured frame as `capture-pane -p` prints it.
         macro_rules! frame {
@@ -5833,6 +5878,46 @@ mod tests {
                     "the styled {name} capture"
                 );
             }
+        }
+
+        /// Only a Working row over a box with no queue hint reads as a turn
+        /// running over an empty box: compaction, a staged draft, the end of a
+        /// turn and an idle seat do not.
+        #[test]
+        fn a_running_turn_over_an_empty_box_reads_only_from_the_working_row() {
+            for (name, frame, want) in [
+                ("working", styled!("codex-working-0.177.4-80x30"), true),
+                (
+                    "a background terminal",
+                    styled!("codex-working-background-0.177.4-80x30"),
+                    true,
+                ),
+                (
+                    "persistent fast",
+                    styled!("codex-working-persistent-fast-0.177.4-199x39"),
+                    true,
+                ),
+                (
+                    "compacting",
+                    styled!("codex-busy-persistent-fast-0.177.4-199x39"),
+                    false,
+                ),
+                (
+                    "a staged draft",
+                    styled!("codex-working-draft-framed-0.177.4-80x30"),
+                    false,
+                ),
+                (
+                    "the turn ended",
+                    styled!("codex-idle-draft-framed-0.177.4-80x30"),
+                    false,
+                ),
+                ("idle", styled!("codex-idle-fast-0.177.4-199x39"), false),
+            ] {
+                assert_eq!(codex_running_empty(frame), want, "{name}");
+            }
+            let resting = styled!("codex-working-0.177.4-80x30").replacen("Working", "Resting", 1);
+            assert!(!codex_running_empty(&resting), "another status row");
         }
 
         /// One row changed in a measured frame: only codex's own spellings read.

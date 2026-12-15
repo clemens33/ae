@@ -573,6 +573,49 @@ pub(super) fn box_rows(region: &str, model: InputModel) -> Option<(usize, Vec<St
     Some((column, rows))
 }
 
+/// The row, counting from 0, of the LIVE prompt [`box_rows`] reads: for a
+/// style-delimited box the bottom-most `›` drawn bold and not dim.
+pub(super) fn live_prompt_line(region: &str, model: InputModel) -> Option<usize> {
+    let segments = parse(region);
+    let live = match model {
+        InputModel::StyleDelimited => prompt(&segments, true, &["›"]),
+        InputModel::BorderDelimited => prompt(&segments, false, &["❯", ">", "▌"]),
+        InputModel::Unmodelled => None,
+    }?;
+    Some(segments.get(live.index)?.line)
+}
+
+/// Whether codex's LIVE box holds its dim `placeholder` and nothing else: on
+/// the prompt row `›`, blanks and one dim run that is exactly `placeholder`,
+/// and no other ink up to the box's end. A draft of blanks hides the
+/// placeholder, so a box that [`occupancy`] reads idle need not be empty
+/// (measured: `Ask Codex to do anything`, `codex-working-0.177.4-80x30`).
+pub(super) fn placeholder_only(region: &str, placeholder: &str) -> bool {
+    let segments = parse(region);
+    let Some(found) = gather(&segments, InputModel::StyleDelimited) else {
+        return false;
+    };
+    let Some(live) = prompt(&segments, true, &["›"]) else {
+        return false;
+    };
+    let Some(row) = segments.get(live.index).map(|seg| seg.line) else {
+        return false;
+    };
+    let mut dim = Vec::new();
+    for seg in segments.iter().skip(live.index + 1) {
+        if seg.line >= found.end {
+            break;
+        }
+        if seg.dim {
+            dim.push(seg);
+        } else if !is_blank(&seg.text) {
+            return false;
+        }
+    }
+    is_blank(&after_first(&live.tail, '›'))
+        && matches!(dim.as_slice(), [only] if only.line == row && only.text == placeholder)
+}
+
 /// The hint claude 2.1.332 draws right-aligned on the row above its box while
 /// the box holds a long draft, and not over an empty one (measured, fixtures
 /// `tests/fixtures/paste-proof/claude-*.esc`).

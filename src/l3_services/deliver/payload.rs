@@ -117,6 +117,38 @@ fn piece(text: &str, model: InputModel) -> &str {
         .map_or(word, |(at, ch)| &word[..at + ch.len_utf8()])
 }
 
+/// The rows `payload` takes in `model`'s box `edge` columns wide, by the wrap
+/// [`spells`] proves: every line on its own rows, a soft wrap before each
+/// piece that no longer fits beside the row, and a piece wider than the box cut
+/// at its edge. An estimate a fit check reads, never a proof.
+pub(super) fn rows_needed(payload: &str, model: InputModel, edge: usize) -> usize {
+    let edge = edge.max(1);
+    payload
+        .split('\n')
+        .map(|line| {
+            let (mut rows, mut used, mut rest) = (1, 0, line);
+            loop {
+                let next = rest.trim_start_matches(' ');
+                if next.is_empty() {
+                    break rows;
+                }
+                let blanks = rest.len() - next.len();
+                let piece = piece(next, model);
+                let cells = terminal_cells(piece);
+                if used > 0 && used + blanks + cells > edge {
+                    rows += 1;
+                    used = cells;
+                } else {
+                    used += blanks + cells;
+                }
+                rows += used.saturating_sub(1) / edge;
+                used = used.saturating_sub(1) % edge + 1;
+                rest = &next[piece.len()..];
+            }
+        })
+        .sum()
+}
+
 /// Whether `model`'s harness ends a row after `ch` inside a word. Measured on
 /// codex 0.172.0: a hyphen, a slash and an em dash. claude 2.1.332 breaks at
 /// blanks only.
@@ -359,5 +391,28 @@ mod tests {
             Some(Shown::Chip("[Pasted Content 1520 chars]".to_owned()))
         );
         assert_eq!(shown(chip, CODEX, &format!("{pasted}x")), None);
+    }
+
+    /// Hand-counted rows: a word that no longer fits beside the row wraps,
+    /// a word wider than the box is cut at its edge, a line break starts a
+    /// row, and a box under one column counts as one.
+    #[test]
+    fn the_rows_a_payload_needs_wrap_at_blanks_and_cut_long_words() {
+        let long = "a".repeat(25);
+        for (payload, edge, rows) in [
+            ("", 10, 1),
+            ("abc def", 10, 1),
+            ("abcd fghij", 10, 1),
+            ("abcde fghij", 10, 2),
+            ("a\nb", 10, 2),
+            (long.as_str(), 10, 3),
+            ("ab", 0, 2),
+        ] {
+            assert_eq!(
+                super::rows_needed(payload, InputModel::StyleDelimited, edge),
+                rows,
+                "{payload:?} at {edge}"
+            );
+        }
     }
 }

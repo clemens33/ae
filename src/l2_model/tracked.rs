@@ -3114,6 +3114,7 @@ impl Receipt {
                 Failure::Unconfirmed { notice: false, .. }
                 | Failure::Unproved { .. }
                 | Failure::Paste { .. }
+                | Failure::Steered { .. }
                 | Failure::Gone {
                     stage: Stage::Entered,
                     ..
@@ -4591,6 +4592,35 @@ pub fn steer_states(
     folded
 }
 
+/// One steer row of console request `id` ([`STEER_INPUT_ACTION`],
+/// [`STEER_WITHDRAWN_ACTION`] or [`STEER_CLOSED_ACTION`]) as [`CONSOLE_SINK`]
+/// writes it: `summary` as [`steer_states`] reads it, `body_file` where the
+/// text is kept, and the [`WEB_ORIGIN`] member when the web carried the line.
+#[must_use]
+pub(crate) fn steer_line(
+    action: &str,
+    id: &str,
+    summary: &str,
+    body_file: &str,
+    web: bool,
+) -> String {
+    let fields = EventFields::new(
+        Timestamp::now(),
+        CONSOLE_SINK,
+        action,
+        "",
+        id,
+        "",
+        "",
+        "",
+        "",
+        summary,
+        body_file,
+    );
+    let origin = [("origin", WEB_ORIGIN)];
+    event_line_with(&fields, "", if web { &origin } else { &[] })
+}
+
 /// The one [`RECEIPT_ACTION`] row of `receipt`; `fields` carries who pasted
 /// into which seat and the stored body.
 #[must_use]
@@ -4897,6 +4927,35 @@ mod tests {
                 .states
                 .remove(ID)
                 .unwrap_or_default()
+        }
+
+        /// What the carry writes is what the reducer reads: a console marker
+        /// and its withdrawal by attempt, and a web marker only in the web's
+        /// read.
+        #[test]
+        fn the_written_steer_rows_fold_back_by_origin_and_attempt() {
+            use super::super::{STEER_INPUT_ACTION, STEER_WITHDRAWN_ACTION, steer_line};
+            let summary = format!("steer {A} {}", digest('a'));
+            let written = |action, summary: &str, web| {
+                parsed(steer_line(action, ID, summary, "/b/body", web).trim_end())
+            };
+            let console = written(STEER_INPUT_ACTION, &summary, false);
+            assert_eq!(console.1, OriginMember::Absent);
+            assert_eq!(console.0.body_file.as_deref(), Some("/b/body"));
+            assert_eq!(
+                state(std::slice::from_ref(&console)).phase,
+                SteerPhase::Live(A.into())
+            );
+            let back = written(STEER_WITHDRAWN_ACTION, &format!("steer {A}"), false);
+            assert_eq!(state(&[console, back]).phase, SteerPhase::Withdrawn);
+            let web = written(STEER_INPUT_ACTION, &summary, true);
+            assert_eq!(web.1, OriginMember::Web);
+            assert_eq!(state(std::slice::from_ref(&web)).phase, SteerPhase::None);
+            let read = steer_states(&[web], SteerOrigin::Web).states.remove(ID);
+            assert_eq!(
+                read.map(|state| state.phase),
+                Some(SteerPhase::Live(A.into()))
+            );
         }
 
         #[test]

@@ -1552,6 +1552,18 @@ pub fn observe_pane_current_path(server: &ServerId, pane: &str) -> Option<String
     tmux::interpret_pane_path(succeeded, &stdout)
 }
 
+/// `pane`'s title as its program set it, `None` when the query failed or
+/// answered no one line ([`tmux::interpret_pane_title`]). The busy steer
+/// compares it with the bound conversation's id prefix.
+#[must_use]
+pub fn observe_pane_title(server: &ServerId, pane: &str) -> Option<String> {
+    if !addressable(server) {
+        return None;
+    }
+    let (succeeded, stdout) = run(PROGRAM, &tmux::pane_title_read_args(server, pane));
+    tmux::interpret_pane_title(succeeded, &stdout)
+}
+
 /// `pane`'s terminal, or `None` when tmux did not answer.
 #[must_use]
 pub fn observe_pane_tty(server: &ServerId, pane: &str) -> Option<String> {
