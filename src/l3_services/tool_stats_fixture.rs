@@ -199,6 +199,44 @@ impl Fixture {
         fs::write(path, bytes).expect("fixture mutation");
         assert_eq!(fs::read(path).expect("fixture mutation receipt"), bytes);
     }
+
+    /// An edit of a file in place: other bytes of the same length on the
+    /// same inode, stated as a status change. One filesystem timestamp tick
+    /// (about 1 ms in the Debian pod) can leave mtime and ctime unchanged by
+    /// the write alone, and the reader by contract does not see such a
+    /// rewrite (docs/reference/contract.md, Warm == fresh), so the edit moves
+    /// the mtime 5 s later, as a touch does. Asserted before any reader
+    /// resumes: the same dev, inode and length, and another mtime.
+    pub(crate) fn edit_in_place(path: &Path, bytes: &[u8]) {
+        use std::os::unix::fs::MetadataExt as _;
+        let before = fs::metadata(path).expect("the file before its edit");
+        assert_eq!(
+            u64::try_from(bytes.len()).expect("a fixture length"),
+            before.len(),
+            "control: a same-length edit"
+        );
+        Self::rewrite(path, bytes);
+        let later = fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .expect("a modification time")
+            + std::time::Duration::from_secs(5);
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .and_then(|file| file.set_modified(later))
+            .expect("the edit made a status change");
+        let after = fs::metadata(path).expect("the file after its edit");
+        assert_eq!(
+            (after.dev(), after.ino(), after.len()),
+            (before.dev(), before.ino(), before.len()),
+            "control: the same file, the same length"
+        );
+        assert_ne!(
+            (after.mtime(), after.mtime_nsec()),
+            (before.mtime(), before.mtime_nsec()),
+            "control: the edit is a status change"
+        );
+    }
 }
 
 impl Drop for Fixture {

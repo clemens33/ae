@@ -172,7 +172,7 @@ fn b3_3_prefix_edit_between_chunks_is_changed() {
     until(&mut reader, UnitKind::Read);
     let changed = original.replacen("Read", "Bash", 1);
     assert_eq!(changed.len(), original.len());
-    Fixture::rewrite(&path, changed.as_bytes());
+    Fixture::edit_in_place(&path, changed.as_bytes());
     drain(&mut reader);
     assert!(
         gap(&tools(&reader), &GapKind::Changed) > 0,
@@ -200,7 +200,7 @@ fn b3_3_edit_between_verify_and_read_is_changed() {
     until(&mut reader, UnitKind::Verify);
     let changed = appended.replacen("Read", "Bash", 1);
     assert_eq!(changed.len(), appended.len());
-    edit_in_place(&path, changed.as_bytes());
+    Fixture::edit_in_place(&path, changed.as_bytes());
     drain(&mut reader);
     assert!(
         gap(&tools(&reader), &GapKind::Changed) > 0,
@@ -1150,7 +1150,7 @@ impl Family {
             Trigger::WitnessMismatch => {
                 let same = old.replace("Read", "Bash");
                 assert_eq!(same.len(), old.len(), "positive control: same length");
-                Fixture::rewrite(&self.parent, same.as_bytes());
+                Fixture::edit_in_place(&self.parent, same.as_bytes());
                 counts(&[("Bash", 3)])
             }
             Trigger::AppendConflict => {
@@ -2184,36 +2184,6 @@ fn touch(path: &std::path::Path) {
     file.set_modified(later).expect("touched");
 }
 
-/// An edit of a transcript in place: other bytes of the same length on the
-/// same inode, stated as a status change. A filesystem timestamp tick (about
-/// 1 ms in the Debian pod) can leave mtime and ctime unchanged by the write
-/// alone, and the reader by contract does not see such a rewrite
-/// (docs/reference/contract.md, Warm == fresh), so [`touch`] makes the edit
-/// visible. Asserted before the reader resumes: the same dev, inode and
-/// length, and another mtime.
-fn edit_in_place(path: &std::path::Path, bytes: &[u8]) {
-    use std::os::unix::fs::MetadataExt as _;
-    let before = fs::metadata(path).expect("the transcript before its edit");
-    assert_eq!(
-        u64::try_from(bytes.len()).expect("a small fixture"),
-        before.len(),
-        "control: a same-length edit"
-    );
-    Fixture::rewrite(path, bytes);
-    touch(path);
-    let after = fs::metadata(path).expect("the transcript after its edit");
-    assert_eq!(
-        (after.dev(), after.ino(), after.len()),
-        (before.dev(), before.ino(), before.len()),
-        "control: the same file, the same length"
-    );
-    assert_ne!(
-        (after.mtime(), after.mtime_nsec()),
-        (before.mtime(), before.mtime_nsec()),
-        "control: the edit is a status change"
-    );
-}
-
 /// The same path, another file (another inode) holding `bytes`.
 fn replace_file(path: &std::path::Path, bytes: &[u8]) {
     let next = path.with_extension("next");
@@ -2297,7 +2267,7 @@ fn a_touched_unchanged_transcript_is_verified_whole_and_not_read() {
 fn a_transcript_changed_in_its_first_block_is_read_again_after_one_step() {
     let bytes = transcript(9 * MIB, 1);
     let (_root, mut reader, path) = warm("", &bytes);
-    Fixture::rewrite(&path, &flipped(&bytes, 1000));
+    Fixture::edit_in_place(&path, &flipped(&bytes, 1000));
     let units = drain(&mut reader);
     assert_eq!(spent(&units, UnitKind::Verify), STEP, "one STEP shows it");
     assert_eq!(spent(&units, UnitKind::Read), length(&path), "read from 0");
@@ -2588,7 +2558,7 @@ fn a_conversation_changed_under_its_read_is_not_read() {
     let appended = first + &f::call("later", "later", "Glob", "model-a", "{}");
     Fixture::rewrite(&path, appended.as_bytes());
     until(&mut reader, UnitKind::Verify);
-    edit_in_place(&path, appended.replacen("Read", "Bash", 1).as_bytes());
+    Fixture::edit_in_place(&path, appended.replacen("Read", "Bash", 1).as_bytes());
     while reader.step().is_some() {}
     let view = tools(&reader);
     assert!(gap(&view, &GapKind::Changed) > 0, "control: changed");
@@ -3118,7 +3088,7 @@ fn a_held_changed_conversation_publishes_nothing_before_its_verify() {
     let appended = first + &f::call("later", "later", "Glob", "model-a", "{}");
     Fixture::rewrite(&path, appended.as_bytes());
     until(&mut reader, UnitKind::Verify);
-    edit_in_place(&path, appended.replacen("Read", "Bash", 1).as_bytes());
+    Fixture::edit_in_place(&path, appended.replacen("Read", "Bash", 1).as_bytes());
     while reader.step().is_some() {}
     let view = tools(&reader);
     assert!(
@@ -3147,7 +3117,7 @@ fn a_read_queued_before_a_rebuild_cannot_drive_the_replacement_reading() {
     let parent = transcript(64 * 1024, 1);
     let (root, mut reader, path) = warm("", &parent);
     let child = root.child("store-a", f::C, "agent-1", calls(2).as_bytes());
-    Fixture::rewrite(&path, &flipped(&parent, 1000));
+    Fixture::edit_in_place(&path, &flipped(&parent, 1000));
     reader.round();
     loop {
         let unit = reader

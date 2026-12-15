@@ -251,11 +251,9 @@ impl Rig {
         argv: &[&str],
     ) -> (Option<i32>, String, String) {
         let mut command = ae();
-        let path = format!(
-            "{}:{}",
-            path.display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
+        // The fakes first, then the shadow that hides every other harness
+        // binary, then the host PATH: one value for the child and its panes.
+        let path = format!("{}:{}", path.display(), super::cli::shadowed_path());
         command
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")

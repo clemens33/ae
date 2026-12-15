@@ -164,11 +164,22 @@ fn no_real_harness() -> &'static std::path::Path {
 /// A pane starts the default shell as a LOGIN shell, and a login shell reads
 /// the system profile before the user's. Debian's `/etc/profile` sets PATH
 /// outright for a non-root uid, so a fixture's fakes (and the
-/// [`no_real_harness`] shadow) vanish from the pane, while Ubuntu's and the
-/// Mac's keep the PATH tmux gave the shell. A rig that launches seats into
+/// [`no_real_harness`] shadow) vanish from the pane. A rig that launches seats into
 /// panes states that environment instead of inheriting the host's:
 /// [`keep_pane_path`] writes the profile that restores this value.
 pub(crate) const PANE_PATH: &str = "AE_IT_PANE_PATH";
+
+/// The PATH every hermetic child starts from: the [`no_real_harness`] shadow,
+/// then this test process's PATH. A fixture with fakes of its own puts their
+/// directory in front of this value, so the shadow still hides every other
+/// harness binary.
+pub(crate) fn shadowed_path() -> String {
+    format!(
+        "{}:{}",
+        no_real_harness().display(),
+        std::env::var("PATH").unwrap_or_default()
+    )
+}
 
 /// Make `home` a login home whose `.profile` restores [`PANE_PATH`], so a
 /// pane's shell runs with the PATH its rig gave the tmux server, whatever the
@@ -645,8 +656,7 @@ fn isolated(mut command: Runner, dir: &std::path::Path) -> Runner {
     for name in ambient() {
         command.env_remove(name);
     }
-    let path = std::env::var("PATH").unwrap_or_default();
-    let path = format!("{}:{path}", no_real_harness().display());
+    let path = shadowed_path();
     command
         .env(PANE_PATH, &path)
         .env("PATH", path)
