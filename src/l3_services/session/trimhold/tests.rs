@@ -109,6 +109,21 @@ fn a_kept_steer_keeps_its_ask_and_what_closed_it() {
     assert_eq!(marks(Some(&BTreeSet::from(["b".repeat(64)]))), [false; 3]);
 }
 
+/// The verified ask that settled a kept steer stays when no console row closed
+/// it: the marker alone would read as an interrupted message again. Once it is
+/// answered no other rule holds it, so its answer stays with it.
+#[test]
+fn a_kept_steer_keeps_the_ask_that_settled_it_open_or_answered() {
+    let copies = BTreeSet::from(["a".repeat(64)]);
+    let open = vec![steer("steer-input", "a1"), chat_ask("a1")];
+    let answered = [open.clone(), vec![chat_reply("a1", ME)]].concat();
+    let marks = |old: &[String]| steers(&refs(old), &[FILL], KEY, Some(&copies));
+    assert_eq!(
+        (marks(&open), marks(&answered)),
+        (vec![true; 2], vec![true; 3])
+    );
+}
+
 /// A steer whose close is the window's first line keeps its older marker, and
 /// nothing else of the dropped region stays for it.
 #[test]

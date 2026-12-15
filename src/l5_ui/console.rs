@@ -1990,7 +1990,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// Each id has one row, in the order of the newest markers.
+    /// Each id has one row, in the order of the newest markers, however often the
+    /// journal is read.
     #[test]
     fn an_interrupted_steer_has_one_row_at_its_newest_marker() {
         let rig = Rig::new("steer-newest");
@@ -1999,9 +2000,39 @@ pub(crate) mod tests {
         rig.journal(&[&first, &second, &first]);
         let mut console = rig.console();
         assert_eq!(steers_read(&mut console).1, 2);
+        assert_eq!(
+            steers_read(&mut console).1,
+            2,
+            "no second row by a new read"
+        );
         let ids: Vec<_> = console.paused.iter().map(|row| row.kind.clone()).collect();
         let row = |id: &str| super::Kind::Paused { id: id.to_owned() };
         assert_eq!(ids, [row("ae-20260930T060200Z-0000beef"), row(REQ)]);
+    }
+
+    /// The close of one shown pause takes its own row only: another one stays,
+    /// also while an act that holds the admission lets no row be built again.
+    #[test]
+    fn a_close_of_a_shown_pause_leaves_every_other_row() {
+        let rig = Rig::new("steer-close-other");
+        let other = "ae-20260930T060200Z-0000beef";
+        let first = steer_marker();
+        rig.journal(&[&first, &first.replace(REQ, other)]);
+        let mut console = rig.console();
+        assert_eq!(steers_read(&mut console).1, 2);
+        let closed = console.close_typed(Some(REQ), |_| Ok(()));
+        assert_eq!(closed, Ok(format!("closed {REQ}")));
+        let store = crate::store::open(&rig.0.join("s"));
+        let act = store.console_admission_now().expect("another act");
+        assert_eq!(steers_read(&mut console).1, 1, "the other one stays");
+        let left: Vec<_> = console.paused.iter().map(|row| row.kind.clone()).collect();
+        assert_eq!(
+            left,
+            [super::Kind::Paused {
+                id: other.to_owned()
+            }]
+        );
+        drop(act);
     }
 
     /// A journal without one whole marker proves that nothing is interrupted only
