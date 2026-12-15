@@ -217,8 +217,8 @@ impl Fixture {
         );
         // Five seconds past the mtime BEFORE the edit: a second edit of one
         // path inside one tick still moves past the first edit's mtime.
-        let later = before.modified().expect("a modification time")
-            + std::time::Duration::from_secs(5);
+        let later =
+            before.modified().expect("a modification time") + std::time::Duration::from_secs(5);
         Self::rewrite(path, bytes);
         fs::File::options()
             .write(true)
