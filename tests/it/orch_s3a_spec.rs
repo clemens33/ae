@@ -547,6 +547,13 @@ fn bound_stop_checks_the_latest_declaration_of_a_spawned_seat() {
         spawned.2.contains("SPAWN INCOMPLETE") && spawned.2.contains("builder"),
         "{spawned:?}"
     );
+    // The builder's _run finishes its startup writes before it execs sleep.
+    crate::support::pane_command(
+        |args| rig.tmux(args),
+        &seat_pane(&rig, "builder"),
+        std::time::Instant::now() + std::time::Duration::from_secs(10),
+        |command| command == "sleep",
+    );
     declare(&rig, "builder", "working");
     let pane = Some(caller.pane.as_str());
     let argv = stop(TARGET, &uuid);
