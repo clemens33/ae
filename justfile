@@ -3407,8 +3407,8 @@ release-proof *args: _build-host
 # Build one release bundle: ae-core + install + SHA256SUMS, tarred as
 # ae-<version>-<platform>.tar.gz in the current directory.
 #
-# ONE SPELLING, and that is the whole point of the recipe. The release workflow
-# calls this rather than open-coding the same cp/chmod/tar on each platform leg,
+# ONE SPELLING, and that is the whole point of the recipe. `just bundles` calls
+# this once per platform rather than open-coding the same cp/chmod/tar twice,
 # so a change to what a bundle IS cannot land on one platform and miss the
 # other — and the shape is runnable on a laptop, where the suites pin it.
 #
@@ -3485,15 +3485,13 @@ bundle version platform binary:
 
 # Both release halves, and the release-level SHA256SUMS over them, built HERE.
 #
-# THIS IS THE RECIPE THAT TAKES GITHUB ACTIONS OFF THE CRITICAL PATH. It emits
-# exactly the two platform tarballs and one SHA256SUMS manifest that `just release`
-# publishes; the workflow legs build those tarballs separately as proof artifacts, so a
-# release no longer waits on a runner and `install` verifies the same bytes it always did.
+# THIS IS THE RECIPE THAT BUILDS THE RELEASE, on this machine. It emits exactly the
+# two platform tarballs and one SHA256SUMS manifest that `just release` publishes,
+# so a release waits on no hosted run and `install` verifies the bytes it always did.
 #
 # It does NOT restate what a bundle is. `just bundle` remains the one
-# definition, called once per platform — the same two calls the two workflow
-# legs make — so a change to a bundle's shape still cannot land on one platform
-# and miss the other.
+# definition, called once per platform, so a change to a bundle's shape still
+# cannot land on one platform and miss the other.
 #
 # Apple Silicon only, and refused elsewhere rather than half-served: the
 # darwin-arm64 half is the native build and the linux-x86_64-musl half is
@@ -3743,7 +3741,8 @@ RUST_NATIVE_TARGET := "aarch64-apple-darwin"
 # It is deliberately NOT installed by `rust-setup`: a cross toolchain is a
 # machine dependency of RELEASING, and the bootstrap contract (rustup + just,
 # nothing else) covers developing. Ubuntu names the same tool `musl-gcc`, which
-# is why the workflow legs override the linker rather than sharing this pin.
+# is why a Linux host overrides the linker (`.cargo/config.toml`) rather than
+# sharing this pin.
 
 RUST_MUSL_CC := "x86_64-unknown-linux-musl-gcc"
 

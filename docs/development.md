@@ -187,7 +187,7 @@ Every `just` recipe of the Rust lanes and what it is. AGENTS.md carries the shor
 | `just rust-test` | `cargo nextest run --locked` **and** `cargo test --doc --locked -- --test-threads <the lane's thread count>`. Both. nextest does not run doctests, and rustdoc starts one doctest per core unless told |
 | `just rust-fuzz-check` | product compiler, locked `cargo check --bins` over every fuzz target; no execution. Uses inherited `CARGO_TARGET_DIR` or root `target`. Nice 10, jobs from the one sizing helper below, then capped at four |
 | `just rust-deny` / `rust-vet` | supply chain. The TLS graph is EXEMPTED, not audited (docs/history.md §11) |
-| `just rust-mutants` | does the suite discriminate? A product slice runs it `--in-diff` over its own diff before freeze and answers every survivor in the freeze report (test added, or named equivalent); budget bounded, LOCAL, no percentage ever cited or gated (docs/development.md §Mutation testing). The hosted `rust` workflow is manual dispatch only and runs the full lane only on opt-in (`mutants=true`). Bounded in config: 2 tests, 60 s kill (three named tests 180 s, below), RSS watcher (`AE_MUTANTS_RSS_MAX_MB`, default 2048). `rust-cov` reports, never gates |
+| `just rust-mutants` | does the suite discriminate? A product slice runs it `--in-diff` over its own diff before freeze and answers every survivor in the freeze report (test added, or named equivalent); budget bounded, LOCAL, no percentage ever cited or gated (docs/development.md §Mutation testing). Bounded in config: 2 tests, 60 s kill (three named tests 180 s, below), RSS watcher (`AE_MUTANTS_RSS_MAX_MB`, default 2048). `rust-cov` reports, never gates |
 | `just rust-fuzz target=<name> secs=60` / `rust-fuzz-all secs=60` | human-run cargo-fuzz over the hostile parsers, on an exact nightly. Refuses on an unpinned tool or a stale `fuzz/Cargo.lock`, ends on the cutover evidence line, and REPORTS — CI carries no nightly and never runs it (`fuzz/README.md`) |
 | `just rust-build-release` / `bundles` | native release binary at `target/release/ae` (host only, a bare clone must build) / both platform bundles + `SHA256SUMS` into `dist/` from one two-target cargo build (native binary under `target/aarch64-apple-darwin/release/`; needs the musl cross toolchain) |
 | `just rust-stress <filterset> [count=10] [secs=900]` | the BOUNDED repeat run: nextest `--stress-count` over ONE named filterset (a module or a test, never the suite), through the isolated lane. Refuses to start above load1 14 or when load1 cannot be read (status 1), refuses an empty or `all()` filter, a count or bound that is not a plain integer, or a host without `timeout`/`gtimeout` (status 2); threads are the lane's sizing (below), cargo runs at nice 10 under `timeout -k 5 <secs>` (status 124 when the bound ends it) and the lane reaps what it started. It judges the run's own JUnit report, not nextest's exit status alone: status 100 when any iteration failed, status 1 when one did not run or the report is missing (nextest 0.9.143 exits 0 when only the last iteration passed). Never in the gate, CI or mutants. See Stress runs |
@@ -1064,7 +1064,7 @@ and the first witness is a live seat. `just harness-smoke` asks the REAL binarie
 logins, on demand. It is **never part of the gate**: not a dependency of `test`, `pre`,
 `rust-check`, mutants or CI. The two tests behind it (`tests/it/harness_smoke.rs`) are
 `#[ignore]`d and need `AE_HARNESS_SMOKE=1`, which only the recipe sets; `tests/it/gate.rs` pins
-that no other recipe or workflow can reach them.
+that no other recipe or config can reach them.
 
 Per tool, through the public verbs, in a scratch world (private tmux socket, scratch `AE_HOME` and
 `CONFIG_FILE`, never the `ae` server, `~/.ae` or `ae-dev`; the real `HOME` carries the logins):
@@ -1122,8 +1122,7 @@ transcript, a token or a credentials path.
 ## Mutation testing
 
 A green suite says the tests pass, not that they would ever go red. `just rust-mutants` is
-the lane that asks. It is a LOCAL lane, never a gate and never a score: the hosted `rust` workflow
-(manual dispatch only, full lane on `mutants=true`) is not part of the rules below. No
+the lane that asks. It is a LOCAL lane, never a gate and never a score. No
 percentage, ratio or threshold of mutants is ever cited, reported or enforced; a result is
 the list of survivors and what each one turned out to be.
 
