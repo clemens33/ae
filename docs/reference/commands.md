@@ -969,9 +969,10 @@ path). It runs no `ae quota`: that read refreshes telemetry and writes history. 
 overrides it omits `--lead`/`--colead`/`--seat` so ae resolves the origin's roster, and it keeps
 exact owner overrides. It runs the one
 `ae <name> --dir <canonical path> --local <profile-flags> --no-attach` and reports ae's result or
-refusal line. The create itself judges the profiles: under the session's lifecycle lock and before
-it records the dispatch, it refuses a seat on a scope its vendor blocked (`ae quota clear` ends
-the block), the roster's defaults included, and names each blocked seat, its profile and the block;
+refusal line. The create itself judges the profiles: under the session's lifecycle lock, before
+it records the dispatch and again on the very roster it builds the session from, it refuses a seat
+on a scope its vendor blocked (`ae quota clear` ends the block), the roster's defaults and an
+override's profile and client included, and names each blocked seat, its profile and the block;
 only the dispatcher's audited create does this, and an ordinary launch is unchanged. A scope ae
 cannot identify is not provable before the launch. Any other case takes the confirmation path: an
 ambiguous, invalid or occupied name or origin, a missing, unverifiable or changed canonical path,

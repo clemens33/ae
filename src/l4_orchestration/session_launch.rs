@@ -84,9 +84,9 @@ use crate::run::pair_judge::{
 };
 pub use capture::developer_record_carries;
 use overrides::{
-    SeatOverrideSnapshot, apply_seat_overrides, blocked_default_seats, launch_identity,
-    reserved_launch_actor, restore_saved_roster, resume_successor_notes, running_override_refusal,
-    validate_seat_overrides,
+    SeatOverrideSnapshot, apply_seat_overrides, blocked_create_seats, blocked_seats,
+    launch_identity, reserved_launch_actor, restore_saved_roster, resume_successor_notes,
+    running_override_refusal, validate_seat_overrides,
 };
 pub(crate) use overrides::{approved_pair, split_profile_client};
 #[cfg(test)]
@@ -1108,7 +1108,7 @@ fn launch(
         // audited and keeps launching on whatever its roster says.
         if creates
             && audit.is_create()
-            && let Some(line) = blocked_default_seats(
+            && let Some(line) = blocked_create_seats(
                 env,
                 plan,
                 seat_overrides.as_ref(),
@@ -1284,6 +1284,22 @@ fn launch(
 
     let home = crate::doors::home();
     let mut seats = step!(resolve_seats(&mut cfg, plan, home.as_deref(), err));
+    // The seat's create judges the very config and seats it builds from, as the
+    // pre-lock check above judged the files it read then: a roster edit or a
+    // block recorded in between cannot swap an allowed seat for a blocked one.
+    if !meta_present
+        && audit.as_deref().is_some_and(LaunchAudit::is_create)
+        && let Some(line) = blocked_seats(
+            &cfg,
+            &seats,
+            seat_overrides.as_ref(),
+            &env.home,
+            crate::time::Timestamp::now().epoch(),
+        )
+    {
+        writeln!(err, "{line}")?;
+        return Ok(EXIT_FAILED);
+    }
 
     // ---- the mode: flag, then the recorded one, then config, then local ----
     let recorded_mode = if plan.mode.is_none() && meta_present {
