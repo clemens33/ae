@@ -78,7 +78,10 @@ pub(crate) enum Fit {
     Steers,
     /// [`MAX_SCALARS`] or more framed scalars.
     TooLong,
-    /// Not plain, or more rows than the box keeps whole.
+    /// Plain and under [`MAX_SCALARS`], but more rows than this pane's box
+    /// keeps whole, or no column for it: a larger pane would steer it.
+    Pane,
+    /// Not plain: a control character but LF, or a cell not one column wide.
     Holds,
 }
 
@@ -92,12 +95,15 @@ pub(crate) fn fit(framed: &str, size: &PaneSize, column: usize) -> Fit {
     let plain = framed.chars().all(|ch| {
         ch == '\n' || (!ch.is_control() && crate::event_text::terminal_cell_width(ch) == 1)
     });
+    if !plain {
+        return Fit::Holds;
+    }
     let edge = size.width.saturating_sub(column + 1);
     let room = (size.height / 2).saturating_sub(2);
-    if plain && edge > 0 && payload::rows_needed(framed, InputModel::StyleDelimited, edge) <= room {
+    if edge > 0 && payload::rows_needed(framed, InputModel::StyleDelimited, edge) <= room {
         Fit::Steers
     } else {
-        Fit::Holds
+        Fit::Pane
     }
 }
 
@@ -569,7 +575,7 @@ fn empty_box(capture: &str, framed: &str, size: &PaneSize) -> Result<(), String>
     match box_fit(capture, framed, size)? {
         Fit::Steers => Ok(()),
         Fit::TooLong => Err("too long to steer".to_owned()),
-        Fit::Holds => Err("the line does not fit the box whole".to_owned()),
+        Fit::Pane | Fit::Holds => Err("the line does not fit the box whole".to_owned()),
     }
 }
 
@@ -1173,7 +1179,13 @@ mod tests {
         assert_eq!(fit(&long, &size(720, 40), 2), Fit::Steers);
         assert_eq!(fit(&format!("{long}a"), &size(720, 40), 2), Fit::TooLong);
         let words = "word ".repeat(180);
-        assert_eq!(fit(&words, &size(80, 20), 2), Fit::Holds, "measured clip");
+        assert_eq!(fit(&words, &size(80, 20), 2), Fit::Pane, "measured clip");
+        assert_eq!(
+            fit(&words, &size(199, 39), 2),
+            Fit::Steers,
+            "the owner pane"
+        );
+        assert_eq!(fit("one", &size(3, 30), 2), Fit::Pane, "no column left");
         assert_eq!(fit("Check Grüße.", &size(80, 30), 2), Fit::Steers);
         for odd in ["tab\there", "wide 字", "bell \x07"] {
             assert_eq!(fit(odd, &size(80, 30), 2), Fit::Holds, "{odd:?}");

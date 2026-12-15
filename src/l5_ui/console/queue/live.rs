@@ -270,8 +270,10 @@ pub(crate) fn seat_not_ready(
 /// running turn of the seat `bound` names in session `session` (state
 /// directory `dir`, sent from `own`) now, from one look before any claim
 /// ([`deliver::steer::predict`]): [`WaitClass::Steer`] when it does,
-/// [`WaitClass::TooLong`] when only its length keeps it out, `None` when the
-/// seat is not one a steer may reach. The carry proves all of it again.
+/// [`WaitClass::TooLong`] when only its length keeps it out,
+/// [`WaitClass::PaneFit`] when only the pane's size does, `None` when the
+/// seat is not one a steer may reach or the line is not plain. The carry
+/// proves all of it again.
 pub(crate) fn seat_steer(
     (dir, session): (&std::path::Path, &str),
     own: &str,
@@ -287,6 +289,7 @@ pub(crate) fn seat_steer(
     match deliver::steer::predict(&request((dir, session), bound, own), &framed)? {
         Fit::Steers => Some(WaitClass::Steer),
         Fit::TooLong => Some(WaitClass::TooLong),
+        Fit::Pane => Some(WaitClass::PaneFit),
         Fit::Holds => None,
     }
 }
