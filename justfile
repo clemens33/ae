@@ -5609,13 +5609,19 @@ _tmux-isolated lane *args: _build-host
     # pid has a different, readable one (the pid was reused). Fail-safe: an owner
     # with no recorded identity, or one that cannot be read now, is ALIVE, so a
     # live owner's root is never reaped on a guess.
+    # Every `return` in these helpers names its status. The cleanup trap calls them,
+    # and a bare `return` inside a trap's call returned the status the shell had
+    # BEFORE the trap on the pinned Debian image (measured in the kcda pod: the lane
+    # ended 0, so a live owner read as dead).
     owner_is_dead() {
         local owner="$1" recorded="${2-}" error current
         if error="$(LC_ALL=C kill -0 "$owner" 2>&1)" || [[ "$error" != *"No such process"* ]]; then
             [[ -n "$recorded" ]] || return 1
             current="$(proc_identity "$owner" || true)"
-            [[ -n "$current" && "$current" != "$recorded" ]]
-            return
+            if [[ -n "$current" && "$current" != "$recorded" ]]; then
+                return 0
+            fi
+            return 1
         fi
         return 0
     }
@@ -5630,8 +5636,8 @@ _tmux-isolated lane *args: _build-host
     bound_run() {
         local secs status=0
         if [[ -z "$bound_tool" ]]; then
-            "$@"
-            return
+            "$@" || status=$?
+            return "$status"
         fi
         secs=$((sweep_deadline - SECONDS))
         if ((secs > 10)); then secs=10; fi
