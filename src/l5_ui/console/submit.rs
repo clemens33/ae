@@ -72,6 +72,9 @@ pub enum Outcome {
     NotDelivered(String),
     /// No record of it, and what was said instead — it may have been delivered.
     Unknown(String, String),
+    /// A busy steer may have pasted it into a running turn, and nothing
+    /// proves where it landed: it is never sent again.
+    Steered(String),
 }
 
 /// The console's own record of ask `id` as an outcome; `said` is what the
@@ -91,6 +94,106 @@ pub fn read_back(events: &[Event], id: &str, said: &str) -> Outcome {
         Some(event) if uncertain(event) => Outcome::Uncertain(id),
         Some(_) => Outcome::Sent(id, None),
     }
+}
+
+/// Whether a waiting record whose bytes are `bytes` may be offered or kept in
+/// the composer of session `dir`: the journal, read fresh, holds no busy steer
+/// of those bytes ([`tracked::SteerStates::holds`]). An unreadable journal, or
+/// no `dir`, offers nothing.
+fn unsteered(dir: Option<&Path>, bytes: &[u8]) -> bool {
+    dir.is_some_and(|dir| {
+        super::steers_in(dir).is_ok_and(|steers| !steers.holds(&crate::install::sha256_hex(bytes)))
+    })
+}
+
+/// What the busy steers of request `id`, by either origin, in the journal
+/// `held` last read strictly as `events` say of it: [`Outcome::Steered`] for a
+/// live, closed or conflicting steer; [`Outcome::Sent`] for one that its own
+/// origin's verified opening ended, from that same fold, whatever later row of
+/// another origin names the id; `None` for an id no steer stands for. The
+/// admission and the read-back after a carry both answer from it.
+///
+/// # Errors
+///
+/// A steer marker that names no request or whose origin is malformed, or a
+/// read whose origins do not pair with its events: no id can be told apart
+/// from it.
+fn steer_outcome(
+    held: &crate::events::Held,
+    events: &[Event],
+    id: &str,
+) -> Result<Option<Outcome>, String> {
+    use tracked::{SteerOrigin, SteerPhase};
+    // Both folds are read, and either one's damage refuses, before any answer.
+    let mut folds = Vec::with_capacity(2);
+    for origin in [SteerOrigin::Console, SteerOrigin::Web] {
+        let steers = super::steers_of(held, events, origin)
+            .map_err(|why| format!("held: the busy steer state is unreadable ({why})"))?;
+        if steers.damaged {
+            return Err(
+                "held: a busy steer in the journal names no request, so nothing is carried"
+                    .to_owned(),
+            );
+        }
+        folds.push(steers);
+    }
+    let mut verified = false;
+    for steers in &folds {
+        match steers.states.get(id).map(|state| &state.phase) {
+            None | Some(SteerPhase::None | SteerPhase::Withdrawn) => {}
+            Some(SteerPhase::Sent) => verified = true,
+            Some(SteerPhase::Live(_) | SteerPhase::Closed | SteerPhase::Conflict) => {
+                return Ok(Some(Outcome::Steered(id.to_owned())));
+            }
+        }
+    }
+    Ok(verified.then(|| Outcome::Sent(id.to_owned(), None)))
+}
+
+/// [`read_back`] after a carry, under the busy steers of both origins from the
+/// same read ([`steer_outcome`]). A steer state that cannot be read holds the
+/// id as steered: what the carry did cannot be told apart, so nothing is sent
+/// or offered again.
+fn steered_back(held: &crate::events::Held, events: &[Event], id: &str, said: &str) -> Outcome {
+    match steer_outcome(held, events, id) {
+        Ok(Some(outcome)) => outcome,
+        Ok(None) => read_back(events, id, said),
+        Err(_) => Outcome::Steered(id.to_owned()),
+    }
+}
+
+/// Journal the close of the console's paused busy steer `id` in the session
+/// whose state directory is `dir`: one strict read and the close row, under
+/// one journal lock taken without waiting, so the row lands only after the
+/// complete records that read proved. The close row goes only after a console
+/// steer of `id` that still pauses; one that read proves closed or sent is
+/// already ended, and needs no row.
+///
+/// # Errors
+///
+/// Why no close was journaled and the line stays paused: the journal is busy,
+/// cannot be read strictly (an unfinished record included), holds damaged
+/// steer evidence, or holds no console steer of `id` that pauses or ended;
+/// or the append failed.
+pub(crate) fn close_steer(dir: &Path, id: &str) -> Result<(), String> {
+    use tracked::SteerPhase;
+    let line = tracked::steer_line(tracked::STEER_CLOSED_ACTION, id, "steer", "", false);
+    store::open(dir)
+        .append_event_checked(&line, || {
+            let mut held = crate::events::Held::default();
+            let events = super::snapshot_in(&mut held, dir)?;
+            // Damaged evidence of either origin refuses, as the admission does.
+            steer_outcome(&held, &events, id)?;
+            let steers = super::steers_of(&held, &events, tracked::SteerOrigin::Console)?;
+            match steers.states.get(id).map(|state| &state.phase) {
+                Some(SteerPhase::Live(_) | SteerPhase::Conflict) => Ok(true),
+                Some(SteerPhase::Closed | SteerPhase::Sent) => Ok(false),
+                Some(SteerPhase::None | SteerPhase::Withdrawn) | None => Err(format!(
+                    "the journal holds no paused steer of {id} from this console"
+                )),
+            }
+        })
+        .map(drop)
 }
 
 /// The shared receipt doubt used by both submission and durable lane rows.
@@ -116,8 +219,11 @@ pub fn restore(dir: &Path) -> Draft {
     restored(store::open(dir).console_draft(), false)
 }
 
+/// What `record` recovers for its composer, never a line a busy steer may
+/// have typed ([`unsteered`]).
 pub(crate) fn recover(record: &store::DraftRecord) -> Draft {
-    let (read, offered) = record.recover();
+    let dir = record.dir();
+    let (read, offered) = record.recover_where(&|bytes: &[u8]| unsteered(dir.as_deref(), bytes));
     restored(read, offered)
 }
 
@@ -136,11 +242,15 @@ pub(crate) enum Found {
 }
 
 /// [`Found`] in `record`'s session: a claim only while `record` holds no
-/// line of its own, so one offer stands at a time.
+/// line of its own, so one offer stands at a time. Every arm passes the same
+/// [`unsteered`] check, which reads the journal once per candidate after its
+/// hold, so no line a busy steer may have typed is claimed, offered or kept.
 pub(crate) fn find(record: &store::DraftRecord) -> Found {
-    match record.claim_next() {
+    let dir = record.dir();
+    let keep = |bytes: &[u8]| unsteered(dir.as_deref(), bytes);
+    match record.claim_next_where(&keep) {
         Ok(Some(claim)) => Found::Claimed(claim),
-        Ok(None) => match record.claim_own() {
+        Ok(None) => match record.claim_own_where(&keep) {
             Ok(Some(own)) => Found::Restored(own),
             _ => Found::Draft(recover(record)),
         },
@@ -153,6 +263,17 @@ pub(crate) fn find(record: &store::DraftRecord) -> Found {
             ))),
         },
     }
+}
+
+/// The oldest orphan of `record`'s session claimed for a later offer, past
+/// every line a busy steer may have typed ([`unsteered`]).
+///
+/// # Errors
+///
+/// As [`store::DraftRecord::claim_next`].
+pub(crate) fn next_offer(record: &store::DraftRecord) -> std::io::Result<Option<store::Claim>> {
+    let dir = record.dir();
+    record.claim_next_where(&|bytes: &[u8]| unsteered(dir.as_deref(), bytes))
 }
 
 fn restored(read: Result<SourceRead, Oversized>, offered: bool) -> Draft {
@@ -504,6 +625,11 @@ pub(crate) fn admit_external_locked(
 ) -> Result<Admission, String> {
     owns()?;
     let events = super::snapshot_in(held, dir)?;
+    // A busy steer of the id, by either origin and from this same read, is
+    // never carried again: whatever its rows say, a paste may have landed.
+    if let Some(outcome) = steer_outcome(held, &events, id)? {
+        return Ok(Admission::Recorded(outcome));
+    }
     let recorded = events.iter().any(|event| {
         event.actor == tracked::CONSOLE_SINK
             && event.action == tracked::Kind::Ask.action()
@@ -543,7 +669,7 @@ impl Admitted {
     ) -> Finished {
         let (said, receipt) = deliver();
         let outcome = match super::complete_in(held, &self.dir) {
-            Ok((events, unfinished)) => match read_back(&events, id, &said) {
+            Ok((events, unfinished)) => match steered_back(held, &events, id, &said) {
                 // No committed record: the unfinished line may be it.
                 Outcome::Unknown(id, _) if unfinished => {
                     Outcome::Unknown(id, super::PARTIAL_RECORD.to_owned())
@@ -1258,6 +1384,505 @@ pub(in crate::l5_ui::console) mod tests {
         );
         assert_eq!(journal(&dir), before);
         assert_eq!(draft(&dir), SourceRead::Ready(b"kept draft".to_vec()));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// One console steer row of `id`, as the carry writes it.
+    fn steer(action: &str, id: &str, summary: &str) -> String {
+        crate::tracked::steer_line(action, id, summary, "", false)
+    }
+
+    /// The marker of a busy steer of `id` carrying the record `bytes`.
+    fn marker(id: &str, bytes: &[u8]) -> String {
+        let digest = crate::install::sha256_hex(bytes);
+        let summary = format!("steer 0badc0de {digest}");
+        steer(crate::tracked::STEER_INPUT_ACTION, id, &summary)
+    }
+
+    #[test]
+    fn the_admission_never_carries_an_id_whose_steer_may_have_landed() {
+        use crate::tracked::{STEER_CLOSED_ACTION, STEER_WITHDRAWN_ACTION};
+        let dir = session("steer-admission", 0);
+        let mut held = crate::events::Held::default();
+        let mut admit = |id: &str| super::admit_external(&mut held, &dir, "s", id, || Ok(()));
+        let steered = |admitted: &Result<super::Admission, String>, id: &str| {
+            let Ok(super::Admission::Recorded(Outcome::Steered(got))) = admitted else {
+                return false;
+            };
+            got == id
+        };
+
+        append(&dir, &marker(&id(1), b"@lead one"));
+        assert!(steered(&admit(&id(1)), &id(1)), "a live marker");
+        append(
+            &dir,
+            &steer(STEER_WITHDRAWN_ACTION, &id(1), "steer 0badc0de"),
+        );
+        let again = admit(&id(1));
+        assert!(
+            matches!(again, Ok(super::Admission::Fresh(_))),
+            "withdrawn before its paste"
+        );
+        drop(again);
+
+        append(&dir, &marker(&id(2), b"@lead two"));
+        append(&dir, &steer(STEER_CLOSED_ACTION, &id(2), "steer"));
+        assert!(steered(&admit(&id(2)), &id(2)), "a closed steer");
+
+        append(&dir, &marker(&id(3), b"@lead three"));
+        append(&dir, &marker(&id(3), b"@lead three again"));
+        assert!(steered(&admit(&id(3)), &id(3)), "two attempts conflict");
+
+        let web = crate::tracked::steer_line(
+            crate::tracked::STEER_INPUT_ACTION,
+            &id(4),
+            &format!("steer 0badc0de {}", crate::install::sha256_hex(b"web")),
+            "",
+            true,
+        );
+        append(&dir, &web);
+        assert!(steered(&admit(&id(4)), &id(4)), "a web steer");
+
+        append(&dir, &marker(&id(5), b"@lead five"));
+        append(&dir, &ask(&id(5), "q"));
+        let sent = admit(&id(5));
+        assert!(
+            matches!(sent, Ok(super::Admission::Recorded(Outcome::Sent(..)))),
+            "its verified opening"
+        );
+
+        append(
+            &dir,
+            &steer(crate::tracked::STEER_INPUT_ACTION, "", "steer 0badc0de"),
+        );
+        let damaged = admit(NEW);
+        assert!(
+            matches!(&damaged, Err(why) if why.contains("names no request")),
+            "a marker of no request holds every id"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_carry_that_left_its_marker_reads_back_as_steered() {
+        let dir = session("steer-read-back", 0);
+        let mut held = crate::events::Held::default();
+        let admitted = super::admit_external(&mut held, &dir, "s", NEW, || Ok(())).unwrap();
+        let super::Admission::Fresh(admitted) = admitted else {
+            panic!("a fresh id");
+        };
+        let outcome = admitted.finish(&mut held, NEW, || {
+            append(&dir, &marker(NEW, b"@lead busy"));
+            "the paste may have landed".to_owned()
+        });
+        assert_eq!(outcome, Outcome::Steered(NEW.to_owned()));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn no_line_a_busy_steer_may_have_typed_is_offered_or_claimed() {
+        const STEERED: &str = "00000000-0064-7000-8000-000000000001";
+        const OTHER: &str = "00000000-0064-7001-8000-000000000001";
+        const WRITER: &str = "00000000-0065-7000-8000-000000000001";
+        let dir = session("steer-find", 0);
+        let orphan = |instance: &str, bytes: &[u8]| {
+            let record = store::DraftRecord::open(&dir, instance).unwrap();
+            record.publish(bytes).unwrap();
+        };
+        orphan(STEERED, b"@lead steered words");
+        append(&dir, &marker(&id(1), b"@lead steered words"));
+        let writer = store::DraftRecord::open(&dir, WRITER).unwrap();
+        assert_eq!(super::find(&writer), super::Found::Draft(Draft::Nothing));
+        assert!(super::next_offer(&writer).unwrap().is_none());
+
+        orphan(OTHER, b"@lead other words");
+        let found = super::find(&writer);
+        assert!(
+            matches!(&found, super::Found::Claimed(claim) if claim.bytes == b"@lead other words"),
+            "{found:?}"
+        );
+        let left = store::DraftRecord::open(&dir, STEERED).unwrap();
+        assert_eq!(
+            left.own(),
+            Ok(SourceRead::Ready(b"@lead steered words".to_vec())),
+            "the steered orphan stays where it is"
+        );
+        left.retire().unwrap();
+
+        let own = store::DraftRecord::open(&dir, "00000000-0066-7000-8000-000000000001").unwrap();
+        own.publish(b"@lead steered words").unwrap();
+        let refused = super::find(&own);
+        assert!(
+            matches!(&refused, super::Found::Draft(Draft::Refused(why)) if why.contains("may have landed")),
+            "{refused:?}"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_marker_written_after_the_scan_listed_its_record_still_holds_it() {
+        const STEERED: &str = "00000000-0064-7000-8000-000000000001";
+        const WRITER: &str = "00000000-0065-7000-8000-000000000001";
+        let dir = session("steer-late-marker", 0);
+        // The sender holds its record's lifetime lock while it runs.
+        let sender = store::DraftRecord::open(&dir, STEERED).unwrap();
+        sender.publish(b"@lead late").unwrap();
+        let writer = store::DraftRecord::open(&dir, WRITER).unwrap();
+        // This console lists the record; the sender, still holding it,
+        // appends its marker, then dies before its delete, which releases the
+        // hold; only then does this console take the hold.
+        let (journal, line) = (dir.clone(), marker(&id(1), b"@lead late"));
+        let released = std::rc::Rc::new(std::cell::Cell::new(false));
+        let mut sender = Some(sender);
+        let seen = std::rc::Rc::clone(&released);
+        let claimed = store::with_before_hold(
+            move |source: &Path| {
+                if source.to_string_lossy().ends_with(STEERED)
+                    && let Some(sender) = sender.take()
+                {
+                    append(&journal, &line);
+                    drop(sender);
+                    seen.set(true);
+                }
+            },
+            || super::next_offer(&writer),
+        );
+        assert!(released.get(), "the sender held its record until the seam");
+        assert!(
+            claimed.unwrap().is_none(),
+            "the keep read the journal after the hold"
+        );
+        let left = store::DraftRecord::open(&dir, STEERED).unwrap();
+        assert_eq!(left.own(), Ok(SourceRead::Ready(b"@lead late".to_vec())));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// One console record of `action` for `id` whose origin member is
+    /// `origin` (`None` leaves it out).
+    fn row_of(action: &str, id: &str, origin: Option<&str>) -> String {
+        let origin = origin.map_or_else(String::new, |origin| format!(r#","origin":{origin}"#));
+        format!(
+            r#"{{"ts":"2026-09-30T06:00:01Z","actor":"console:local","action":"{action}","target":"lead","ref":"{id}","summary":"q"{origin}}}
+"#
+        )
+    }
+
+    /// Each record of `dir`'s journal as `action:origin`, from one strict
+    /// read: what the fixture rows parse as, every one complete.
+    fn parsed_rows(dir: &Path) -> Vec<String> {
+        let mut held = crate::events::Held::default();
+        let (events, unfinished) = super::super::complete_in(&mut held, dir).unwrap();
+        assert!(!unfinished, "every fixture row is a complete record");
+        assert_eq!(held.origins().len(), events.len());
+        events
+            .iter()
+            .zip(held.origins())
+            .map(|(event, origin)| format!("{}:{origin:?}", event.action))
+            .collect()
+    }
+
+    /// The later rows of another origin, and of a malformed one, that name an
+    /// id its own origin's verified opening ended.
+    fn foreign(id: &str) -> [String; 3] {
+        let web = format!("{:?}", crate::tracked::WEB_ORIGIN);
+        let abandoned = crate::tracked::ABANDONED_ACTION;
+        let unconfirmed = format!(
+            r#"{{"ts":"2026-09-30T06:00:02Z","actor":"console:local","action":"ask","target":"lead","ref":"{id}","summary":"{}","origin":7}}
+"#,
+            crate::tracked::unconfirmed_summary("q")
+        );
+        [
+            row_of(abandoned, id, Some(&web)),
+            row_of(abandoned, id, Some("[1]")),
+            unconfirmed,
+        ]
+    }
+
+    #[test]
+    fn a_steer_its_own_opening_ended_stays_sent_whatever_another_origin_says_later() {
+        let dir = session("steer-strict-sent", 0);
+        let mut held = crate::events::Held::default();
+        append(&dir, &marker(&id(1), b"@lead one"));
+        append(&dir, &ask(&id(1), "q"));
+        for row in foreign(&id(1)) {
+            append(&dir, &row);
+        }
+        let opened = [
+            "steer-input:Absent",
+            "ask:Absent",
+            "delivery-abandoned:Web",
+            "delivery-abandoned:Malformed",
+            "ask:Malformed",
+        ];
+        assert_eq!(parsed_rows(&dir), opened, "the setup's own rows");
+        let admitted = super::admit_external(&mut held, &dir, "s", &id(1), || Ok(()));
+        let Ok(super::Admission::Recorded(Outcome::Sent(sent, None))) = admitted else {
+            panic!("the admission reads the verified fold");
+        };
+        assert_eq!(sent, id(1));
+
+        let admitted = super::admit_external(&mut held, &dir, "s", NEW, || Ok(())).unwrap();
+        let super::Admission::Fresh(admitted) = admitted else {
+            panic!("a fresh id");
+        };
+        let outcome = admitted.finish(&mut held, NEW, || {
+            append(&dir, &marker(NEW, b"@lead two"));
+            append(&dir, &ask(NEW, "q"));
+            for row in foreign(NEW) {
+                append(&dir, &row);
+            }
+            String::new()
+        });
+        assert_eq!(parsed_rows(&dir), [opened, opened].concat());
+        assert_eq!(
+            outcome,
+            Outcome::Sent(NEW.to_owned(), None),
+            "the read-back too"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_closed_steer_reads_back_held_and_an_unreadable_one_never_reads_back_free() {
+        let dir = session("steer-closed-back", 0);
+        let mut held = crate::events::Held::default();
+        let admitted = super::admit_external(&mut held, &dir, "s", NEW, || Ok(())).unwrap();
+        let super::Admission::Fresh(admitted) = admitted else {
+            panic!("a fresh id");
+        };
+        let outcome = admitted.finish(&mut held, NEW, || {
+            append(&dir, &marker(NEW, b"@lead closed"));
+            append(
+                &dir,
+                &steer(crate::tracked::STEER_CLOSED_ACTION, NEW, "steer"),
+            );
+            String::new()
+        });
+        assert_eq!(outcome, Outcome::Steered(NEW.to_owned()));
+
+        let dir = session("steer-damaged-back", 0);
+        let mut held = crate::events::Held::default();
+        let admitted = super::admit_external(&mut held, &dir, "s", NEW, || Ok(())).unwrap();
+        let super::Admission::Fresh(admitted) = admitted else {
+            panic!("a fresh id");
+        };
+        let outcome = admitted.finish(&mut held, NEW, || {
+            append(
+                &dir,
+                &steer(crate::tracked::STEER_INPUT_ACTION, "", "steer 0badc0de"),
+            );
+            append(&dir, &ask(NEW, "q"));
+            String::new()
+        });
+        assert_eq!(
+            outcome,
+            Outcome::Steered(NEW.to_owned()),
+            "a damaged read holds"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The steer read takes each row's strict origin from the held parse, a
+    /// lenient follow's or a strict read's alike: an appended read parses only
+    /// the append and answers as a cold read of the whole journal does.
+    #[test]
+    fn an_appended_steer_read_takes_its_origins_from_the_held_parse() {
+        use crate::tracked::SteerOrigin;
+        let dir = session("steer-held", 3);
+        let web = format!("{:?}", crate::tracked::WEB_ORIGIN);
+        let marked = crate::install::sha256_hex(b"web");
+        let summary = format!("steer 0badc0de {marked}");
+        append(
+            &dir,
+            &crate::tracked::steer_line(
+                crate::tracked::STEER_INPUT_ACTION,
+                &id(4),
+                &summary,
+                "",
+                true,
+            ),
+        );
+        append(&dir, &row_of("ask", &id(5), Some(&web)));
+        let mut held = crate::events::Held::default();
+        held.open(&dir).unwrap();
+        let before = journal(&dir).len();
+        append(&dir, &marker(&id(6), b"@lead six"));
+        let grown = u64::try_from(journal(&dir).len() - before).unwrap();
+        let (read, cost) =
+            super::super::chatperf_spec::parsed(|| super::super::complete_in(&mut held, &dir));
+        let (events, unfinished) = read.unwrap();
+        assert!(!unfinished);
+        assert_eq!(cost, grown, "the append parses its own bytes, no others");
+        let mut cold = crate::events::Held::default();
+        let (whole, _) = super::super::complete_in(&mut cold, &dir).unwrap();
+        for origin in [SteerOrigin::Console, SteerOrigin::Web] {
+            let appended = super::super::steers_of(&held, &events, origin).unwrap();
+            let fresh = super::super::steers_of(&cold, &whole, origin).unwrap();
+            assert_eq!(appended, fresh, "{origin:?}");
+        }
+        let console = super::super::steers_of(&held, &events, SteerOrigin::Console).unwrap();
+        let web = super::super::steers_of(&held, &events, SteerOrigin::Web).unwrap();
+        assert!(console.states.contains_key(&id(6)) && !console.states.contains_key(&id(4)));
+        assert!(web.states.contains_key(&id(4)) && !web.states.contains_key(&id(6)));
+        let rows = [
+            "ask:Absent",
+            "ask:Absent",
+            "ask:Absent",
+            "steer-input:Web",
+            "ask:Web",
+            "steer-input:Absent",
+        ];
+        assert_eq!(parsed_rows(&dir), rows, "the setup's own rows");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The console steer of `id` in the complete records of `bytes`: an
+    /// unfinished last line is left out, as no strict read proves it.
+    fn console_steer(bytes: &[u8], id: &str) -> crate::tracked::SteerState {
+        let text = std::str::from_utf8(bytes).unwrap();
+        let complete = text.rsplit_once('\n').map_or("", |(done, _)| done);
+        let rows: Vec<_> = complete
+            .lines()
+            .map(|line| crate::events::Event::parse_line_with_origin(line).unwrap())
+            .collect();
+        let read = crate::tracked::steer_states(&rows, crate::tracked::SteerOrigin::Console);
+        read.states.get(id).cloned().unwrap_or_default()
+    }
+
+    /// A close row lands only behind records a strict read proved complete,
+    /// under a journal lock it never waits for; a refused close leaves every
+    /// byte and the paused steer as they were.
+    #[test]
+    fn a_steer_close_never_lands_on_an_unfinished_record_or_waits_for_the_journal() {
+        use crate::tracked::{STEER_CLOSED_ACTION, SteerPhase};
+        let dir = session("steer-close-torn", 0);
+        append(&dir, &marker(&id(1), b"@lead torn"));
+        append(&dir, r#"{"ts":"2026-09-30T06:00:03Z","actor":"#);
+        let torn = journal(&dir);
+        assert!(
+            !torn.ends_with(b"\n"),
+            "the fixture leaves an unfinished record"
+        );
+        let refused = super::close_steer(&dir, &id(1)).unwrap_err();
+        assert!(refused.contains(super::super::PARTIAL_RECORD), "{refused}");
+        assert_eq!(journal(&dir), torn, "not one byte appended");
+        assert!(
+            console_steer(&torn, &id(1)).pauses(),
+            "the steer stays paused"
+        );
+        fs::remove_dir_all(dir).unwrap();
+
+        let dir = session("steer-close-lock", 0);
+        append(&dir, &marker(&id(1), b"@lead held"));
+        let marked = journal(&dir);
+        let path = store::lock_path(&store::open(&dir).events_path());
+        let held = store::lock(&path, Duration::ZERO).unwrap();
+        let asked = std::time::Instant::now();
+        let refused = super::close_steer(&dir, &id(1)).unwrap_err();
+        assert!(
+            asked.elapsed() < Duration::from_secs(1),
+            "the input path never waits for the journal lock"
+        );
+        assert!(refused.contains("busy"), "{refused}");
+        assert_eq!(journal(&dir), marked);
+        drop(held);
+
+        super::close_steer(&dir, &id(1)).unwrap();
+        let closed = journal(&dir);
+        let row = &closed[marked.len()..];
+        let (event, _) = crate::events::Event::parse_line_with_origin(
+            std::str::from_utf8(row).unwrap().trim_end(),
+        )
+        .unwrap();
+        assert!(row.ends_with(b"\n"), "one complete row");
+        assert_eq!(event.action, STEER_CLOSED_ACTION);
+        assert_eq!(event.reference.as_deref(), Some(id(1).as_str()));
+        assert_eq!(console_steer(&closed, &id(1)).phase, SteerPhase::Closed);
+        super::close_steer(&dir, &id(1)).unwrap();
+        assert_eq!(journal(&dir), closed, "a closed steer needs no second row");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A close journals nothing and refuses when the journal shows no console
+    /// steer of the id that pauses or ended: none at all, a free one, one of
+    /// the web only, or damaged steer evidence. A sent one is already ended.
+    #[test]
+    fn a_steer_close_without_a_standing_console_steer_refuses_and_writes_nothing() {
+        use crate::tracked::{STEER_INPUT_ACTION, STEER_WITHDRAWN_ACTION};
+        let dir = session("steer-close-missing", 0);
+        assert_eq!(store::open(&dir).events_source(), SourceRead::Absent);
+        let refused = super::close_steer(&dir, &id(1)).unwrap_err();
+        assert!(refused.contains("no paused steer"), "{refused}");
+        assert_eq!(
+            store::open(&dir).events_source(),
+            SourceRead::Absent,
+            "no journal is written"
+        );
+        fs::remove_dir_all(dir).unwrap();
+
+        let web = crate::tracked::steer_line(
+            STEER_INPUT_ACTION,
+            &id(1),
+            &format!("steer 0badc0de {}", crate::install::sha256_hex(b"web")),
+            "",
+            true,
+        );
+        let cases = [
+            ("steer-close-free", vec![ask(&id(1), "q")]),
+            (
+                "steer-close-withdrawn",
+                vec![
+                    marker(&id(1), b"@lead gone"),
+                    steer(STEER_WITHDRAWN_ACTION, &id(1), "steer 0badc0de"),
+                ],
+            ),
+            ("steer-close-web", vec![web]),
+            (
+                "steer-close-web-unnamed",
+                vec![
+                    marker(&id(1), b"@lead named"),
+                    crate::tracked::steer_line(
+                        STEER_INPUT_ACTION,
+                        "",
+                        &format!("steer 0badc0de {}", crate::install::sha256_hex(b"web")),
+                        "",
+                        true,
+                    ),
+                ],
+            ),
+            (
+                "steer-close-unnamed",
+                vec![
+                    marker(&id(1), b"@lead named"),
+                    steer(STEER_INPUT_ACTION, "", "steer 0badc0de"),
+                ],
+            ),
+            (
+                "steer-close-malformed",
+                vec![
+                    marker(&id(1), b"@lead named"),
+                    row_of(STEER_INPUT_ACTION, &id(2), Some("[1]")),
+                ],
+            ),
+        ];
+        for (tag, rows) in cases {
+            let dir = session(tag, 0);
+            for row in &rows {
+                append(&dir, row);
+            }
+            let before = journal(&dir);
+            assert!(before.ends_with(b"\n"), "{tag}: complete rows");
+            assert!(super::close_steer(&dir, &id(1)).is_err(), "{tag}");
+            assert_eq!(journal(&dir), before, "{tag}: not one byte appended");
+            fs::remove_dir_all(dir).unwrap();
+        }
+
+        let dir = session("steer-close-sent", 0);
+        append(&dir, &marker(&id(1), b"@lead sent"));
+        append(&dir, &ask(&id(1), "q"));
+        let sent = journal(&dir);
+        super::close_steer(&dir, &id(1)).unwrap();
+        assert_eq!(journal(&dir), sent, "a sent steer is already ended");
         fs::remove_dir_all(dir).unwrap();
     }
 }

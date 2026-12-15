@@ -171,7 +171,9 @@ impl Submit for SharedChat {
                 seat,
                 note: carried.note,
             },
-            Outcome::Uncertain(_) | Outcome::Unknown(..) => Submitted::Unconfirmed { id, seat },
+            Outcome::Uncertain(_) | Outcome::Unknown(..) | Outcome::Steered(_) => {
+                Submitted::Unconfirmed { id, seat }
+            }
             Outcome::NotDelivered(_) => Submitted::No(Refusal::Transient, one_line(&carried.wrote)),
         }
     }

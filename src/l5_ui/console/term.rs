@@ -1563,7 +1563,7 @@ impl Term {
             let claimed = self
                 .recovery
                 .record(console.dir())
-                .and_then(|record| record.claim_next().map_err(|why| why.to_string()));
+                .and_then(|record| submit::next_offer(&record).map_err(|why| why.to_string()));
             if let Ok(Some(claim)) = claimed {
                 self.input.offer_found();
                 effects.extend(self.input.offer_claim(claim, "(prefix H)"));

@@ -3199,6 +3199,10 @@ impl ReasonClass {
 pub(crate) enum Fault {
     /// Text may have reached the input: no reason, whatever the receipt word.
     Reached,
+    /// A busy steer's paste may have landed in a running turn: no reason,
+    /// and the line is never sent or offered again, whatever its journal
+    /// read says ([`crate::deliver::Failure::Steered`]).
+    Steered,
     /// Nothing was submitted, for this reason.
     Class(ReasonClass),
 }

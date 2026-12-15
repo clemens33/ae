@@ -886,6 +886,60 @@ fn before_rename(source: &Path, destination: &Path) {
     }
 }
 
+/// The step a test runs inside [`DraftRecord::scan`] for each candidate,
+/// before its lifetime hold is tried: test builds only.
+#[cfg(test)]
+type BeforeHold = Box<dyn FnMut(&Path)>;
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_HOLD: std::cell::RefCell<Option<BeforeHold>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `run` with `hook` called on this thread for every candidate an orphan
+/// scan selects, before its hold; the hook is gone again when `run` returns.
+#[cfg(test)]
+pub(crate) fn with_before_hold<R>(hook: impl FnMut(&Path) + 'static, run: impl FnOnce() -> R) -> R {
+    BEFORE_HOLD.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    let result = run();
+    BEFORE_HOLD.with(|slot| *slot.borrow_mut() = None);
+    result
+}
+
+/// The test step [`with_before_hold`] installed, if any.
+#[cfg(test)]
+fn before_hold(source: &Path) {
+    let hook = BEFORE_HOLD.with(|slot| slot.borrow_mut().take());
+    if let Some(mut hook) = hook {
+        hook(source);
+        BEFORE_HOLD.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(hook);
+            }
+        });
+    }
+}
+
+/// What a recovery read says of a record whose line a busy steer may have
+/// typed: it is never restored or offered.
+pub(crate) const HELD_LINE: &str = "held: it may have landed in the running turn";
+
+/// What one orphan scan ([`DraftRecord::scan`]) did.
+enum Scan {
+    /// No candidate was taken.
+    Nothing,
+    /// The legacy record's read, which neither caller passes over.
+    Legacy(Result<SourceRead, Oversized>),
+    /// A candidate is now this record: the bytes as read under its hold.
+    Moved(Vec<u8>),
+    /// The other legacy claimant won the rename.
+    Lost,
+    /// The lock file's removal or the rename failed.
+    Failed(io::Error),
+}
+
 /// An orphan's bytes, renamed onto the claiming writer's own record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claim {
@@ -1069,9 +1123,22 @@ impl DraftRecord {
     ///
     /// A busy guard or a stale incarnation.
     pub fn claim_own(&self) -> io::Result<Option<Claim>> {
+        self.claim_own_where(&|_| true)
+    }
+
+    /// [`Self::claim_own`] of a line `keep` accepts: one it refuses is never
+    /// claimed, and stays where it is.
+    ///
+    /// # Errors
+    ///
+    /// A busy guard or a stale incarnation.
+    pub(crate) fn claim_own_where(
+        &self,
+        keep: &dyn Fn(&[u8]) -> bool,
+    ) -> io::Result<Option<Claim>> {
         let _mutation = self.mutation()?;
         let bytes = match read_capped(&self.path, CONSOLE_DRAFT_CAP) {
-            Ok(SourceRead::Ready(bytes)) if !bytes.is_empty() => bytes,
+            Ok(SourceRead::Ready(bytes)) if !bytes.is_empty() && keep(&bytes) => bytes,
             _ => return Ok(None),
         };
         let mut generation = self.claimed.load(Ordering::SeqCst);
@@ -1105,6 +1172,16 @@ impl DraftRecord {
     /// confirmed send or an explicit discard. The boolean distinguishes an
     /// orphan offer from an own-instance restore.
     pub fn recover(&self) -> (Result<SourceRead, Oversized>, bool) {
+        self.recover_where(&|_| true)
+    }
+
+    /// [`Self::recover`] of lines `keep` accepts. Own bytes it refuses read as
+    /// unreadable and claim nothing; an orphan it refuses is skipped where it
+    /// is, never renamed, read back or offered.
+    pub(crate) fn recover_where(
+        &self,
+        keep: &dyn Fn(&[u8]) -> bool,
+    ) -> (Result<SourceRead, Oversized>, bool) {
         let _mutation = match self.mutation() {
             Ok(held) => held,
             Err(why) => return (Ok(SourceRead::Unreadable(why.to_string())), false),
@@ -1113,50 +1190,20 @@ impl DraftRecord {
         match &own {
             Ok(SourceRead::Absent) => {}
             Ok(SourceRead::Ready(bytes)) if bytes.is_empty() => {}
+            Ok(SourceRead::Ready(bytes)) if !keep(bytes) => {
+                return (Ok(SourceRead::Unreadable(HELD_LINE.to_owned())), false);
+            }
             _ => return (own, false),
         }
-        let Some(dir) = self.path.parent() else {
-            return (own, false);
-        };
-        let Ok(names) = draft_names(dir) else {
-            return (own, false);
-        };
-        for name in names {
-            let source = dir.join(&name);
-            if source == self.path {
-                continue;
-            }
-            // Legacy has no lifetime stamp: rename itself chooses its one
-            // winner. A foreign instance is eligible only after a positive,
-            // zero-wait hold; every lock error means unknown or live, so skip.
-            let _source_hold = if name == CONSOLE_DRAFT {
-                None
-            } else {
-                match lock(&lock_path(&source), Duration::ZERO) {
-                    Ok(held) => Some(held),
-                    Err(_) => continue,
-                }
-            };
-            // Read AFTER taking the source hold. Another claimant may have
-            // moved the record between discovery and that successful take.
-            let read = read_capped(&source, CONSOLE_DRAFT_CAP);
-            match &read {
-                Ok(SourceRead::Ready(bytes)) if !bytes.is_empty() => {}
-                Ok(SourceRead::Absent | SourceRead::Ready(_)) => continue,
-                _ if name == CONSOLE_DRAFT => return (read, false),
-                _ => continue,
-            }
-            match std::fs::rename(&source, &self.path) {
-                Ok(()) => return (read_capped(&self.path, CONSOLE_DRAFT_CAP), true),
-                // The other legacy claimant won. Never rescan or manufacture
-                // a new record from the stale read; this acquisition is done.
-                Err(why) if why.kind() == io::ErrorKind::NotFound => {
-                    return (read_capped(&self.path, CONSOLE_DRAFT_CAP), false);
-                }
-                Err(why) => return (Ok(SourceRead::Unreadable(why.to_string())), false),
-            }
+        match self.scan(keep, false) {
+            Ok(Scan::Moved(_)) => (read_capped(&self.path, CONSOLE_DRAFT_CAP), true),
+            // The other legacy claimant won. Never rescan or manufacture
+            // a new record from the stale read; this acquisition is done.
+            Ok(Scan::Lost) => (read_capped(&self.path, CONSOLE_DRAFT_CAP), false),
+            Ok(Scan::Legacy(read)) => (read, false),
+            Ok(Scan::Failed(why)) => (Ok(SourceRead::Unreadable(why.to_string())), false),
+            Ok(Scan::Nothing) | Err(_) => (own, false),
         }
-        (own, false)
     }
 
     /// Claim the oldest orphan for a new send: [`Self::recover`]'s choice, the
@@ -1170,6 +1217,19 @@ impl DraftRecord {
     /// A busy guard, a stale incarnation, an own or legacy record that cannot
     /// be read, or a failed listing, rename or unlink.
     pub fn claim_next(&self) -> io::Result<Option<Claim>> {
+        self.claim_next_where(&|_| true)
+    }
+
+    /// [`Self::claim_next`] of an orphan `keep` accepts: one it refuses is
+    /// skipped where it is, and the next is tried.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::claim_next`].
+    pub(crate) fn claim_next_where(
+        &self,
+        keep: &dyn Fn(&[u8]) -> bool,
+    ) -> io::Result<Option<Claim>> {
         let _mutation = self.mutation()?;
         match read_capped(&self.path, CONSOLE_DRAFT_CAP) {
             Ok(SourceRead::Absent) => {}
@@ -1180,15 +1240,48 @@ impl DraftRecord {
             }
             Err(Oversized) => return Err(io::Error::other("own draft over the cap")),
         }
+        let bytes = match self.scan(keep, true)? {
+            Scan::Moved(bytes) => bytes,
+            Scan::Nothing | Scan::Lost => return Ok(None),
+            Scan::Legacy(Ok(SourceRead::Invalid(why) | SourceRead::Unreadable(why))) => {
+                return Err(io::Error::other(why));
+            }
+            Scan::Legacy(_) => return Err(io::Error::other("legacy draft over the cap")),
+            Scan::Failed(why) => return Err(why),
+        };
+        let generation = CLAIM_GENERATIONS.fetch_add(1, Ordering::SeqCst) + 1;
+        self.claimed.store(generation, Ordering::SeqCst);
+        Ok(Some(Claim {
+            record: self.path.clone(),
+            generation,
+            bytes,
+        }))
+    }
+
+    /// The one orphan walk of [`Self::recover_where`] and
+    /// [`Self::claim_next_where`], under the caller's mutation guard: for each
+    /// candidate the test seam, its zero-wait lifetime hold (legacy has none:
+    /// rename itself chooses its one winner, and every lock error means unknown
+    /// or live, so skip), its bytes read AFTER that hold (another claimant may
+    /// have moved it since discovery), `keep` on those bytes, and only then,
+    /// with `unlink` the removal of its lock file while the hold is taken, the
+    /// rename onto this record.
+    ///
+    /// # Errors
+    ///
+    /// The listing's failure.
+    fn scan(&self, keep: &dyn Fn(&[u8]) -> bool, unlink: bool) -> io::Result<Scan> {
         let dir = self.path.parent().unwrap_or(Path::new("."));
         for name in draft_names(dir)? {
             let source = dir.join(&name);
             if source == self.path {
                 continue;
             }
+            #[cfg(test)]
+            {
+                before_hold(&source);
+            }
             let legacy = name == CONSOLE_DRAFT;
-            // As in `recover`: a foreign instance only under a positive,
-            // zero-wait hold, and its bytes read after that hold is taken.
             let source_hold = if legacy {
                 None
             } else {
@@ -1199,41 +1292,34 @@ impl DraftRecord {
             };
             let bytes = match read_capped(&source, CONSOLE_DRAFT_CAP) {
                 Ok(SourceRead::Ready(bytes)) if !bytes.is_empty() => bytes,
-                Ok(SourceRead::Invalid(why) | SourceRead::Unreadable(why)) if legacy => {
-                    return Err(io::Error::other(why));
-                }
-                Err(Oversized) if legacy => {
-                    return Err(io::Error::other("legacy draft over the cap"));
-                }
-                // An absent or empty record, or an instance's unreadable one.
+                Ok(SourceRead::Absent | SourceRead::Ready(_)) => continue,
+                read if legacy => return Ok(Scan::Legacy(read)),
+                // An instance's unreadable record.
                 _ => continue,
             };
+            if !keep(&bytes) {
+                continue;
+            }
             // Every taker of a lifetime lock takes it under the mutation
             // guard held here, so nobody locks a new file at this path before
             // the rename.
-            if source_hold.is_some() {
-                remove_if_present(&lock_path(&source))?;
+            if unlink
+                && source_hold.is_some()
+                && let Err(why) = remove_if_present(&lock_path(&source))
+            {
+                return Ok(Scan::Failed(why));
             }
             #[cfg(test)]
-            {
+            if unlink {
                 before_rename(&source, &self.path);
             }
-            match std::fs::rename(&source, &self.path) {
-                Ok(()) => {}
-                // The other legacy claimant won: this acquisition is done.
-                Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
-                Err(why) => return Err(why),
-            }
-            drop(source_hold);
-            let generation = CLAIM_GENERATIONS.fetch_add(1, Ordering::SeqCst) + 1;
-            self.claimed.store(generation, Ordering::SeqCst);
-            return Ok(Some(Claim {
-                record: self.path.clone(),
-                generation,
-                bytes,
-            }));
+            return Ok(match std::fs::rename(&source, &self.path) {
+                Ok(()) => Scan::Moved(bytes),
+                Err(why) if why.kind() == io::ErrorKind::NotFound => Scan::Lost,
+                Err(why) => Scan::Failed(why),
+            });
         }
-        Ok(None)
+        Ok(Scan::Nothing)
     }
 
     /// Remove the claimed bytes after their send was verified: only this
@@ -1589,6 +1675,34 @@ impl SessionStore {
     /// [`Error`] — which step failed, on which path.
     pub fn append_event(&self, line: &str) -> Result<(), Error> {
         append_locked(&self.events_path(), stamp_event_records(line).as_bytes())
+    }
+
+    /// [`Self::append_event`] of `line` under the journal lock taken without
+    /// waiting, when `check`, run under that same lock, asks for it: no other
+    /// append lands between what `check` read and this one. `Ok(false)` when
+    /// `check` asked for no row.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was appended: the lock is held (`the journal is busy`) or
+    /// unusable, `check` refused, or the append failed.
+    pub(crate) fn append_event_checked(
+        &self,
+        line: &str,
+        check: impl FnOnce() -> Result<bool, String>,
+    ) -> Result<bool, String> {
+        let path = self.events_path();
+        let lock_path = lock_path(&path);
+        let _held = lock(&lock_path, Duration::ZERO).map_err(|why| match why.kind() {
+            io::ErrorKind::WouldBlock => "the journal is busy".to_owned(),
+            _ => Error::Lock(lock_path.display().to_string(), why).to_string(),
+        })?;
+        if !check()? {
+            return Ok(false);
+        }
+        append(&path, stamp_event_records(line).as_bytes())
+            .map(|()| true)
+            .map_err(|why| Error::Append(path.display().to_string(), why).to_string())
     }
 
     /// [`Self::append_event`], then the line counted in the statistics store

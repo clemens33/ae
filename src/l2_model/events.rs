@@ -1264,6 +1264,8 @@ pub struct Cursor {
 #[derive(Debug, Default)]
 pub struct Held {
     bytes: Vec<u8>,
+    /// The strict origin member of each held event, from the same parse.
+    origins: Vec<OriginMember>,
     key: Option<(u64, u64)>,
     drain: Option<Drain>,
     clean: bool,
@@ -1273,6 +1275,12 @@ impl Held {
     /// The file key last supplied to the proof.
     pub(crate) const fn key(&self) -> Option<(u64, u64)> {
         self.key
+    }
+
+    /// The strict [`OriginMember`] of each held event, in order, read from the
+    /// same parse as the event; a reader pairs it with [`Self::events`].
+    pub(crate) fn origins(&self) -> &[OriginMember] {
+        &self.origins
     }
 
     /// Prove the complete prefix or discard it. Pure, shared by both reads.
@@ -1291,6 +1299,7 @@ impl Held {
         let start = self.prefix(bytes, key);
         if !self.clean {
             self.bytes.clear();
+            self.origins.clear();
             self.drain = None;
             return 0;
         }
@@ -1315,13 +1324,14 @@ impl Held {
     #[doc(hidden)]
     pub fn read_bytes(&mut self, mut bytes: Vec<u8>, key: Option<(u64, u64)>) -> &Drain {
         let start = self.prefix(&bytes, key);
-        let tail = EventLog::parse_bytes(
+        let (tail, origins) = EventLog::parse_with_origins(
             &bytes[start..],
             Cursor {
                 generation: 0,
                 offset: start as u64,
             },
         );
+        self.origins.extend(origins);
         let read = self.drain.get_or_insert_with(|| Drain {
             events: Vec::new(),
             cursor: Cursor::default(),
@@ -1339,7 +1349,13 @@ impl Held {
         read
     }
 
-    pub(crate) fn keep_strict(&mut self, bytes: Vec<u8>, events: Vec<Event>) {
+    pub(crate) fn keep_strict(
+        &mut self,
+        bytes: Vec<u8>,
+        events: Vec<Event>,
+        origins: Vec<OriginMember>,
+    ) {
+        self.origins = origins;
         self.drain = Some(Drain {
             events,
             cursor: Cursor {
@@ -1524,12 +1540,25 @@ impl EventLog {
     #[doc(hidden)]
     #[must_use]
     pub fn parse_bytes(bytes: &[u8], cursor: Cursor) -> Drain {
-        Self::parse_records(bytes, cursor, None)
+        Self::parse_records(bytes, cursor, (None, None))
+    }
+
+    /// [`EventLog::parse_bytes`] with the strict [`OriginMember`] of each
+    /// event, read from the same parse.
+    fn parse_with_origins(bytes: &[u8], cursor: Cursor) -> (Drain, Vec<OriginMember>) {
+        let mut origins = Vec::new();
+        let drain = Self::parse_records(bytes, cursor, (None, Some(&mut origins)));
+        (drain, origins)
     }
 
     /// [`EventLog::parse_bytes`], pushing the cursor just past each event's
-    /// record onto `ends` when the caller asked for positions.
-    fn parse_records(bytes: &[u8], cursor: Cursor, mut ends: Option<&mut Vec<Cursor>>) -> Drain {
+    /// record onto `ends` when the caller asked for positions, and each
+    /// event's strict origin member onto `origins` when it asked for them.
+    fn parse_records(
+        bytes: &[u8],
+        cursor: Cursor,
+        (mut ends, mut origins): (Option<&mut Vec<Cursor>>, Option<&mut Vec<OriginMember>>),
+    ) -> Drain {
         count_parsed(bytes.len());
 
         let mut events = Vec::new();
@@ -1555,9 +1584,16 @@ impl EventLog {
             if line.trim().is_empty() {
                 continue;
             }
-            match Event::parse_line(line) {
-                Ok(event) => {
+            let parsed = match json::parse(line) {
+                Ok(value) => Event::from_json(&value).map(|event| (event, origin_member(&value))),
+                Err(why) => Err(EventError::NotJson(why)),
+            };
+            match parsed {
+                Ok((event, origin)) => {
                     events.push(event);
+                    if let Some(origins) = origins.as_deref_mut() {
+                        origins.push(origin);
+                    }
                     if let Some(ends) = ends.as_deref_mut() {
                         ends.push(Cursor {
                             generation: cursor.generation,
@@ -1657,7 +1693,7 @@ impl EventLog {
         for generation in self.traversal_from(first)? {
             let start = Cursor::start_of(generation);
             let (bytes, _) = self.read_bytes(start)?;
-            let mut drain = Self::parse_records(&bytes, start, Some(&mut ends));
+            let mut drain = Self::parse_records(&bytes, start, (Some(&mut ends), None));
             events.append(&mut drain.events);
             skipped.append(&mut drain.skipped);
             last = drain.cursor;

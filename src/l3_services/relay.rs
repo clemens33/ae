@@ -189,7 +189,7 @@ fn carried_reason(receipt: Receipt, failed: Option<&Failed>, said: &str) -> Opti
     match failed {
         None => Some(Reason::new(ReasonClass::Delivery, said_sentence(said))),
         Some(Failed {
-            fault: Fault::Reached,
+            fault: Fault::Reached | Fault::Steered,
             ..
         }) => None,
         Some(Failed {

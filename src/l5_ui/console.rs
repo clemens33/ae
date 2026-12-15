@@ -1056,17 +1056,18 @@ pub fn snapshot_at(
         return Err(PARTIAL_RECORD.to_owned());
     }
     let mut events = held.events();
+    let mut origins = held.origins().to_vec();
     for (at, line) in text
         .lines()
         .enumerate()
         .filter(|(_, line)| !line.trim().is_empty())
     {
-        events
-            .push(Event::parse_line(line).map_err(|why| {
-                format!("journal line {} is not a record ({why})", base + at + 1)
-            })?);
+        let (event, origin) = Event::parse_line_with_origin(line)
+            .map_err(|why| format!("journal line {} is not a record ({why})", base + at + 1))?;
+        events.push(event);
+        origins.push(origin);
     }
-    held.keep_strict(bytes, events.clone());
+    held.keep_strict(bytes, events.clone(), origins);
     Ok(events)
 }
 
@@ -1089,6 +1090,48 @@ fn complete_in(held: &mut Held, dir: &Path) -> Result<(Vec<Event>, bool), String
     let unfinished = source.unterminated();
     let key = store.events_identity().map(store::Identity::file_key);
     Ok((snapshot_at(held, source.complete(), key)?, unfinished))
+}
+
+/// The busy steers of `origin` in the journal `held` last read strictly as
+/// `events` ([`snapshot_at`]): each steer or ask row of
+/// [`tracked::CONSOLE_SINK`], with the strict origin member the held parse
+/// read from the same line, so no line is parsed again. A read whose origins
+/// do not pair with its events is refused.
+pub(crate) fn steers_of(
+    held: &Held,
+    events: &[Event],
+    origin: tracked::SteerOrigin,
+) -> Result<tracked::SteerStates, String> {
+    let origins = held.origins();
+    if origins.len() != events.len() {
+        return Err("the journal read does not pair its records".to_owned());
+    }
+    let read = [
+        tracked::STEER_INPUT_ACTION,
+        tracked::STEER_WITHDRAWN_ACTION,
+        tracked::STEER_CLOSED_ACTION,
+        tracked::Kind::Ask.action(),
+    ];
+    let rows: Vec<_> = events
+        .iter()
+        .zip(origins)
+        .filter(|(event, _)| {
+            event.actor == tracked::CONSOLE_SINK && read.contains(&event.action.as_str())
+        })
+        .map(|(event, member)| (event.clone(), *member))
+        .collect();
+    Ok(tracked::steer_states(&rows, origin))
+}
+
+/// The console's own [`steers_of`] over a fresh strict read of `dir`'s journal
+/// without its lock: an unfinished last line, which may be a marker, refuses.
+pub(crate) fn steers_in(dir: &Path) -> Result<tracked::SteerStates, String> {
+    let mut held = Held::default();
+    let (events, unfinished) = complete_in(&mut held, dir)?;
+    if unfinished {
+        return Err(PARTIAL_RECORD.to_owned());
+    }
+    steers_of(&held, &events, tracked::SteerOrigin::Console)
 }
 
 /// The bytes a strict read hands its parser are counted by tests alone, in
