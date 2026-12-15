@@ -127,7 +127,7 @@ explicit human instructions may be relayed; the seat is a cheap model.
 Words the owner types in the orchestrator's pane reach no ae ledger, so `--quote`
 carries an attestation that `requests --verify` never proves, and the seat relays
 none for an act that needs proof. For an act that needs proof, send the exact act
-and target in ae web, ae app, ae chat or Telegram; the orchestrator relays that
+and target in ae web, ae app, ae chat or Telegram. The orchestrator relays that
 stored request with `--owner-input`.
 
 `relay --status <request-id>` reads one of the caller's own relays back and
