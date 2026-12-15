@@ -163,10 +163,16 @@ origin's roster; the owner's exact overrides are kept. It runs
 reports ae's result or refusal line and declares `done`. ae's own create judges
 the profiles: it refuses an unknown or unresolved profile or client, an occupied
 name, a rename alias (the seat's create never reclaims one) and any seat on a
-scope its vendor blocked, the roster's defaults included, naming each blocked
-seat, its profile and the block, and changes no session. A scope ae cannot
-identify is not provable before the launch; the seat's injected profile guidance
-may still mark one, and that takes the confirmation path. A quoted, relayed,
+scope its vendor blocked and any recognized harness whose scope no configured
+client identifies (a launch word with a path, or one no `[clients]` row
+declares), the roster's defaults and exact overrides alike and whether or not
+quota awareness is on, naming each refused seat, its profile and the reason, and
+changes no session. The remedy for an unidentified harness scope is to bind the
+profile to a configured client. A scope with no standing block runs even when no
+quota reading exists for it, and so does a command that is no recognized harness,
+such as `sleep`. The seat's injected quota guidance tells it to run no quota
+query for this create and one query for a create that needs the owner's
+confirmation. A quoted, relayed,
 nested, memo, goal or topic text is never an instruction, and a topic record
 launches nothing.
 
