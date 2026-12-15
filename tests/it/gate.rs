@@ -1871,6 +1871,9 @@ fn lane_over(base: &Path, budget: Option<&str>, cargo: &str) -> Invocation {
         .env("TMPDIR", base)
         .env("AE_TEST_TMPDIR", base)
         .env("AE_TIMINGS", "off")
+        // A fixed shell for the lane's tmux sentry: without SHELL tmux starts the account's login
+        // shell, and an account whose shell is nologin ends the sentry session at once.
+        .env("SHELL", "/bin/sh")
 }
 
 /// One lane run for the sizing pins: the fake `cargo` records `<tool> <threads>
