@@ -218,3 +218,17 @@ fn a_create_with_unblocked_defaults_runs_beside_a_block_on_another_scope() {
         "the unrelated block stands"
     );
 }
+
+#[test]
+fn a_create_whose_roster_does_not_resolve_refuses_before_any_request() {
+    let (rig, dispatcher) = fixture("unresolved-roster");
+    plant_block(&rig);
+    let path = project(&rig, "missing-profile", "fine-pair");
+    let out = run(
+        &rig,
+        &dispatcher.pane,
+        &[TARGET, "--dir", &path, "--local", "--no-attach"],
+    );
+    refused_with_nothing_written(&rig, &dispatcher, &out);
+    assert!(words(&out).contains("missing-profile"), "{}", words(&out));
+}
