@@ -591,6 +591,12 @@
     "coverage": [
     ]
   },
+  "board_codex/steer-receipt": {
+    "rows": [
+    ],
+    "coverage": [
+    ]
+  },
   "board_codex/torn-last-line": {
     "rows": [
     ],

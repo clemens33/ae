@@ -1,0 +1,4 @@
+{"{"timestamp":"2026-01-02T03:04:05.678Z","type":"session_meta","payload":{"id":"01a00000-0000-7000-8000-000000000001"}}
+{"timestamp":"2026-01-02T03:04:06.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}
+{"timestamp":"2026-01-02T03:04:07.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"⟦ae:msg from human:chat⟧\nREQUEST ae-20260102T030405Z-0fedcba9 from human:chat: fuzz"}],"internal_chat_message_metadata_passthrough":{"turn_id":"t1","content_item_kinds":["user.text"],"content_item_metadata":[{"provenance":{"type":"user"}}]}}}
+{"timestamp":"2026-01-02T03:04:07.001Z","type":"event_msg","payload":{"type":"item_completed","text":"ae-20260102T030405Z-0fedcba9"}}

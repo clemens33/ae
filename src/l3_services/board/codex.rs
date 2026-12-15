@@ -307,6 +307,331 @@ fn is_plumbing(payload: &crate::json::Value, first: &str) -> bool {
     LOSSY.iter().any(|prefix| first.starts_with(prefix))
 }
 
+/// What a rollout's lines after a cursor say about one framed ask typed into
+/// the composer: the steer receipt. Read from the RAW typed records, before
+/// any `is_ae_turn` or plumbing filter, so an ae ask is a record like any
+/// other. Only a `response_item` user message can be the ask: every
+/// `event_msg` twin, an assistant quote and a tool call are never read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Receipt {
+    /// Exactly one typed user record is the ask, byte for byte.
+    Exact {
+        /// Byte offset of the record's line in the rollout.
+        offset: u64,
+        /// The turn Codex filed the record under.
+        turn_id: String,
+    },
+    /// No record is the ask and no typed user record holds its id.
+    Absent,
+    /// The last line has no newline yet: it may still become the ask, so
+    /// the caller reads again inside its bound.
+    Torn,
+    /// A record may be the ask and cannot be proven to be: never `Sent`.
+    Doubt(&'static str),
+}
+
+/// The receipt for the ask `payload`, request id `id`, over the lines `feed`
+/// hands over: the lines after the caller's cursor, nothing before it.
+///
+/// The ask is a `response_item` whose payload is a `message` with role
+/// `user`, exactly one `input_text` part equal to `payload` byte for byte,
+/// `content_item_kinds` `["user.text"]`, one `content_item_metadata` entry
+/// with provenance `user`, and a turn id — the shape measured on codex-cli
+/// 0.177.4 (tests/fixtures/codex-composer/README.md). A typed user record
+/// that holds `id` in any other shape, a line that is not UTF-8 JSON, a line
+/// past the cap, a record that repeats a key this read takes and a second exact
+/// record are doubts: each could be the ask, and none proves it. A `payload`
+/// whose REQUEST line does not name `id` is a doubt before any line is read.
+#[must_use]
+pub fn user_receipt(feed: Feed<'_>, payload: &str, id: &str) -> Receipt {
+    // The ask names its own id on its REQUEST line: a payload and an id that
+    // disagree prove nothing, whatever the rollout holds.
+    let names = payload
+        .split('\n')
+        .nth(1)
+        .is_some_and(|line| line.starts_with(&format!("REQUEST {id} ")));
+    if id.is_empty() || !names {
+        return Receipt::Doubt("the ask does not name its request id");
+    }
+    let mut exact: Vec<(u64, String)> = Vec::new();
+    let mut doubt: Option<&'static str> = None;
+    let ending = feed(&mut |line| {
+        if doubt.is_some() {
+            return;
+        }
+        let LineBody::Full(bytes) = &line.body else {
+            doubt = Some("a record after the cursor is past the 1 MiB cap");
+            return;
+        };
+        match typed_record(bytes, payload, id) {
+            Typed::Other => {}
+            Typed::Ask(turn_id) => {
+                if exact.len() < 2 {
+                    exact.push((line.offset, turn_id));
+                }
+            }
+            Typed::Doubt(why) => doubt = Some(why),
+        }
+    });
+    if let Some(why) = doubt {
+        return Receipt::Doubt(why);
+    }
+    if exact.len() > 1 {
+        return Receipt::Doubt("two records after the cursor are the ask");
+    }
+    if ending.torn {
+        return Receipt::Torn;
+    }
+    match exact.pop() {
+        Some((offset, turn_id)) => Receipt::Exact { offset, turn_id },
+        None => Receipt::Absent,
+    }
+}
+
+/// The conversation id a rollout's first line names: `payload.id` of its
+/// `session_meta` record. `None` for any other line, and for one that
+/// repeats a key this read takes: two readers could disagree on it.
+#[must_use]
+pub fn conversation_id(line: &[u8]) -> Option<String> {
+    let value = crate::json::parse(str::from_utf8(line).ok()?).ok()?;
+    if text_of(&value, "type").ok()? != Some("session_meta") {
+        return None;
+    }
+    let payload = sole(&value, "payload").ok()??;
+    text_of(payload, "id")
+        .ok()?
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+}
+
+/// Where a rollout's newest turn stands, read from its turn boundaries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TurnState {
+    /// The newest boundary starts a root turn that has not ended: its id.
+    Open(String),
+    /// The newest boundary ends a turn, or the rollout has none yet.
+    Closed,
+    /// The newest boundary cannot be read, starts a child turn, or lies
+    /// past the read: nothing about the turn is proven.
+    Unknown,
+}
+
+/// One turn boundary Codex writes into a rollout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Boundary {
+    /// `task_started` (`turn_started` on older CLIs): the turn's id, and
+    /// whether it is a root turn (no parent).
+    Started {
+        /// The turn's id.
+        turn_id: String,
+        /// No parent turn.
+        root: bool,
+    },
+    /// `task_complete` (`turn_complete`) or `turn_aborted`.
+    Ended,
+    /// A line that names a boundary and cannot be read as one.
+    Unreadable,
+}
+
+/// The turn boundary `line` is, `None` for every other readable record. A
+/// line that is not UTF-8 JSON may have been a boundary and is
+/// [`Boundary::Unreadable`], as is a boundary that repeats a key this read
+/// takes, names no turn, or names two different ones. Decoded, so a type
+/// spelled with JSON escapes is the same type.
+#[must_use]
+pub fn turn_boundary(line: &[u8]) -> Option<Boundary> {
+    let Ok(text) = str::from_utf8(line) else {
+        return Some(Boundary::Unreadable);
+    };
+    let Ok(value) = crate::json::parse(text) else {
+        return Some(Boundary::Unreadable);
+    };
+    boundary_of(&value).unwrap_or(Some(Boundary::Unreadable))
+}
+
+/// Whether `line` may be a turn boundary in any spelling: it names one of
+/// the boundary types plainly, or holds a JSON escape that could spell one.
+/// A line this says no to is no boundary, read or not.
+#[must_use]
+pub fn may_be_boundary(line: &[u8]) -> bool {
+    const NEEDLES: [&[u8]; 6] = [
+        b"task_started",
+        b"turn_started",
+        b"task_complete",
+        b"turn_complete",
+        b"turn_aborted",
+        b"\\u",
+    ];
+    NEEDLES
+        .iter()
+        .any(|needle| line.windows(needle.len()).any(|window| window == *needle))
+}
+
+fn boundary_of(value: &crate::json::Value) -> Result<Option<Boundary>, Repeated> {
+    use crate::json::Value;
+    if text_of(value, "type")? != Some("event_msg") {
+        return Ok(None);
+    }
+    let Some(event) = sole(value, "payload")? else {
+        return Ok(None);
+    };
+    match text_of(event, "type")? {
+        Some("task_started" | "turn_started") => {}
+        Some("task_complete" | "turn_complete" | "turn_aborted") => {
+            return Ok(Some(Boundary::Ended));
+        }
+        _ => return Ok(None),
+    }
+    let Some(turn) = text_of(event, "turn_id")?.filter(|turn| !turn.is_empty()) else {
+        return Ok(Some(Boundary::Unreadable));
+    };
+    // The measured 0.177.4 root turn: an attribution object naming the same
+    // turn as its own root, with an explicit null parent. Anything less is
+    // no proof of a root turn.
+    let root = match sole(event, "turn_attribution")? {
+        Some(attribution @ Value::Obj(_)) => {
+            let attributed = text_of(attribution, "turn_id")?;
+            if attributed.is_some_and(|attributed| attributed != turn) {
+                return Ok(Some(Boundary::Unreadable));
+            }
+            attributed == Some(turn)
+                && text_of(attribution, "root_turn_id")? == Some(turn)
+                && matches!(sole(attribution, "parent_turn_id")?, Some(Value::Null))
+        }
+        _ => false,
+    };
+    Ok(Some(Boundary::Started {
+        turn_id: turn.to_owned(),
+        root,
+    }))
+}
+
+/// What one line after the cursor is to the receipt.
+enum Typed {
+    /// Not a typed user record, or one that neither is the ask nor holds
+    /// its id.
+    Other,
+    /// The ask, with its turn id.
+    Ask(String),
+    /// A line that could be the ask and is not provably it.
+    Doubt(&'static str),
+}
+
+/// A key the receipt reads occurs twice in one object: `json::Value::get`
+/// takes the first, another reader may take the last, so the record proves
+/// nothing.
+struct Repeated;
+
+fn typed_record(bytes: &[u8], payload: &str, id: &str) -> Typed {
+    let Ok(text) = str::from_utf8(bytes) else {
+        return Typed::Doubt("a record after the cursor is not UTF-8");
+    };
+    let Ok(value) = crate::json::parse(text) else {
+        return Typed::Doubt("a record after the cursor is not JSON");
+    };
+    classify(&value, payload, id)
+        .unwrap_or(Typed::Doubt("a record repeats a key the receipt reads"))
+}
+
+fn classify(value: &crate::json::Value, payload: &str, id: &str) -> Result<Typed, Repeated> {
+    let kind = text_of(value, "type")?;
+    let Some(message) = sole(value, "payload")? else {
+        return Ok(Typed::Other);
+    };
+    if kind != Some("response_item")
+        || text_of(message, "type")? != Some("message")
+        || text_of(message, "role")? != Some("user")
+    {
+        return Ok(Typed::Other);
+    }
+    if is_ask(message, payload)? {
+        let turn = match sole(message, "internal_chat_message_metadata_passthrough")? {
+            Some(passthrough) => text_of(passthrough, "turn_id")?,
+            None => None,
+        };
+        return Ok(match turn.filter(|turn| !turn.is_empty()) {
+            Some(turn) => Typed::Ask(turn.to_owned()),
+            None => Typed::Doubt("the ask's record names no turn"),
+        });
+    }
+    if holds(value, id) {
+        return Ok(Typed::Doubt(
+            "a typed record holds the request id but is not the ask",
+        ));
+    }
+    Ok(Typed::Other)
+}
+
+/// The measured shape of a typed ask: one `input_text` part equal to
+/// `payload`, typed by the user and claimed as user text.
+fn is_ask(message: &crate::json::Value, payload: &str) -> Result<bool, Repeated> {
+    use crate::json::Value;
+    let Some(Value::Arr(parts)) = sole(message, "content")? else {
+        return Ok(false);
+    };
+    let [part] = parts.as_slice() else {
+        return Ok(false);
+    };
+    if text_of(part, "type")? != Some("input_text") || text_of(part, "text")? != Some(payload) {
+        return Ok(false);
+    }
+    let Some(passthrough) = sole(message, "internal_chat_message_metadata_passthrough")? else {
+        return Ok(false);
+    };
+    let (Some(Value::Arr(kinds)), Some(Value::Arr(items))) = (
+        sole(passthrough, "content_item_kinds")?,
+        sole(passthrough, "content_item_metadata")?,
+    ) else {
+        return Ok(false);
+    };
+    let ([kind], [item]) = (kinds.as_slice(), items.as_slice()) else {
+        return Ok(false);
+    };
+    let provenance = match sole(item, "provenance")? {
+        Some(provenance) => text_of(provenance, "type")?,
+        None => None,
+    };
+    Ok(kind.as_str() == Some("user.text") && provenance == Some("user"))
+}
+
+/// `value`'s field `key` when the object holds it at most once.
+fn sole<'v>(
+    value: &'v crate::json::Value,
+    key: &str,
+) -> Result<Option<&'v crate::json::Value>, Repeated> {
+    let crate::json::Value::Obj(fields) = value else {
+        return Ok(None);
+    };
+    let mut found = fields
+        .iter()
+        .filter(|(name, _)| name == key)
+        .map(|(_, field)| field);
+    let first = found.next();
+    if found.next().is_some() {
+        return Err(Repeated);
+    }
+    Ok(first)
+}
+
+/// Whether any key or string anywhere in `value` holds `id`, as decoded:
+/// an id spelled with JSON escapes is the same id.
+fn holds(value: &crate::json::Value, id: &str) -> bool {
+    use crate::json::Value;
+    match value {
+        Value::Str(text) => text.contains(id),
+        Value::Arr(items) => items.iter().any(|item| holds(item, id)),
+        Value::Obj(fields) => fields
+            .iter()
+            .any(|(key, field)| key.contains(id) || holds(field, id)),
+        _ => false,
+    }
+}
+
+/// [`sole`] as a string.
+fn text_of<'v>(value: &'v crate::json::Value, key: &str) -> Result<Option<&'v str>, Repeated> {
+    Ok(sole(value, key)?.and_then(crate::json::Value::as_str))
+}
+
 #[cfg(test)]
 mod tests {
     use super::read;
@@ -782,5 +1107,464 @@ mod tests {
                     .all(|row| row.role != crate::board::Role::Boundary)
             );
         }
+    }
+
+    // The steer receipt over the rollouts measured on codex-cli 0.177.4
+    // (tests/fixtures/codex-composer/README.md): each cursor is the
+    // before-Enter offset the README records; each expected row offset and
+    // turn id was read off the fixture by an independent script, and the
+    // turn is the last task_started before the row.
+    const STEER: &str =
+        include_str!("../../../tests/fixtures/codex-composer/codex-steer-rollout-0.177.4.jsonl");
+    const STEER_EXEC: &str = include_str!(
+        "../../../tests/fixtures/codex-composer/codex-steer-exec-rollout-0.177.4.jsonl"
+    );
+    const IDLE_SUBMIT: &str = include_str!(
+        "../../../tests/fixtures/codex-composer/codex-idle-submit-rollout-0.177.4.jsonl"
+    );
+    const STEER_PERSISTENT: &str = include_str!(
+        "../../../tests/fixtures/codex-composer/codex-steer-persistent-rollout-0.177.4.jsonl"
+    );
+    const PAYLOAD: &str =
+        include_str!("../../../tests/fixtures/codex-composer/codex-steer-payload-0.177.4.txt");
+    const ASK_ID: &str = "ae-20261214T210000Z-0badc0de";
+    const STEER_CURSOR: u64 = 12_119;
+    const STEER_ROW: u64 = 12_438;
+    const STEER_TURN: &str = "01a27634-54b5-7c40-865c-66a49d85ca61";
+
+    fn receipt_of(bytes: &[u8], cursor: u64) -> super::Receipt {
+        let mut splitter = super::Splitter::at(cursor);
+        splitter.feed(&bytes[usize::try_from(cursor).expect("cursor fits")..]);
+        let streamed = splitter.finish();
+        super::user_receipt(&mut |each| streamed.replay(each), PAYLOAD, ASK_ID)
+    }
+
+    /// The steer fixture's lines from its cursor on, the receipt row first
+    /// among those holding the request id.
+    fn steer_tail() -> Vec<String> {
+        let cursor = usize::try_from(STEER_CURSOR).expect("cursor fits");
+        STEER[cursor..].lines().map(str::to_owned).collect()
+    }
+
+    fn receipt_row(tail: &[String]) -> usize {
+        tail.iter()
+            .position(|line| line.contains(ASK_ID))
+            .expect("SETUP: the steer tail holds the ask")
+    }
+
+    fn stream(lines: &[String]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for line in lines {
+            bytes.extend_from_slice(line.as_bytes());
+            bytes.push(b'\n');
+        }
+        bytes
+    }
+
+    fn receipt_of_lines(lines: &[String]) -> super::Receipt {
+        receipt_of(&stream(lines), 0)
+    }
+
+    /// The steer tail with its receipt row replaced by what `edit` makes of it.
+    fn with_row(edit: impl FnOnce(&str) -> String) -> Vec<String> {
+        let mut tail = steer_tail();
+        let at = receipt_row(&tail);
+        let edited = edit(&tail[at]);
+        assert_ne!(edited, tail[at], "SETUP: the edit changed nothing");
+        tail[at] = edited;
+        tail
+    }
+
+    #[test]
+    fn the_measured_steers_and_the_idle_submit_are_exact_receipts() {
+        let cases = [
+            ("steer", STEER, STEER_CURSOR, STEER_ROW, STEER_TURN),
+            (
+                "exec",
+                STEER_EXEC,
+                13_447,
+                14_666,
+                "01a27636-302c-7493-9e83-552add4103e8",
+            ),
+            (
+                "persistent",
+                STEER_PERSISTENT,
+                13_705,
+                14_024,
+                "01a2764e-912d-79a2-8eee-4bc378060897",
+            ),
+            (
+                "idle",
+                IDLE_SUBMIT,
+                12_117,
+                18_414,
+                "01a27636-cbf8-7122-b7a4-a7faa287ab6e",
+            ),
+        ];
+        for (name, rollout, cursor, row, turn) in cases {
+            assert_eq!(
+                receipt_of(rollout.as_bytes(), cursor),
+                super::Receipt::Exact {
+                    offset: row,
+                    turn_id: turn.to_owned(),
+                },
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_row_before_the_cursor_is_never_the_receipt() {
+        let tail = steer_tail();
+        let at = receipt_row(&tail);
+        let after: u64 = tail[..=at].iter().map(|line| line.len() as u64 + 1).sum();
+        assert_eq!(
+            receipt_of(STEER.as_bytes(), STEER_CURSOR + after),
+            super::Receipt::Absent
+        );
+    }
+
+    #[test]
+    fn the_item_completed_twin_and_an_assistant_quote_are_not_the_ask() {
+        let mut twin_only = steer_tail();
+        let at = receipt_row(&twin_only);
+        let row = twin_only.remove(at);
+        assert!(
+            twin_only
+                .iter()
+                .any(|line| line.contains(ASK_ID) && line.contains("item_completed")),
+            "SETUP: the twin holds the id"
+        );
+        assert_eq!(receipt_of_lines(&twin_only), super::Receipt::Absent);
+        let mut quoted = twin_only;
+        quoted.insert(
+            at,
+            row.replacen(r#""role":"user""#, r#""role":"assistant""#, 1),
+        );
+        assert_eq!(receipt_of_lines(&quoted), super::Receipt::Absent);
+    }
+
+    #[test]
+    fn an_unrelated_typed_row_is_absent_not_doubt() {
+        let tail = with_row(|_| {
+            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}}"#
+                .to_owned()
+        });
+        assert_eq!(receipt_of_lines(&tail), super::Receipt::Absent);
+    }
+
+    #[test]
+    fn a_typed_row_that_holds_the_id_in_any_other_shape_is_a_doubt() {
+        let doubt = super::Receipt::Doubt("a typed record holds the request id but is not the ask");
+        let edits: [(&str, &str, &str); 6] = [
+            ("prefix", r#""text":"⟦ae:"#, r#""text":"x⟦ae:"#),
+            ("suffix", r#""}],"internal_chat"#, r#" "}],"internal_chat"#),
+            (
+                "extra part",
+                r#""content":[{"type":"input_text""#,
+                r#""content":[{"type":"input_image","image_url":"x"},{"type":"input_text""#,
+            ),
+            ("kinds", r#"["user.text"]"#, r#"["user.image"]"#),
+            (
+                "provenance",
+                r#""provenance":{"type":"user"}"#,
+                r#""provenance":{"type":"harness"}"#,
+            ),
+            (
+                "output part",
+                r#"[{"type":"input_text""#,
+                r#"[{"type":"output_text""#,
+            ),
+        ];
+        for (name, from, to) in edits {
+            let tail = with_row(|row| row.replacen(from, to, 1));
+            assert_eq!(receipt_of_lines(&tail), doubt, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_ask_without_a_turn_is_a_doubt() {
+        let tail = with_row(|row| row.replacen(&format!(r#""turn_id":"{STEER_TURN}","#), "", 1));
+        assert_eq!(
+            receipt_of_lines(&tail),
+            super::Receipt::Doubt("the ask's record names no turn")
+        );
+    }
+
+    #[test]
+    fn two_exact_rows_are_a_doubt_even_with_a_torn_tail() {
+        let mut tail = steer_tail();
+        let at = receipt_row(&tail);
+        tail.insert(at + 1, tail[at].clone());
+        let two = super::Receipt::Doubt("two records after the cursor are the ask");
+        assert_eq!(receipt_of_lines(&tail), two);
+        let mut torn = stream(&tail);
+        torn.extend_from_slice(br#"{"type":"event_msg""#);
+        assert_eq!(receipt_of(&torn, 0), two);
+    }
+
+    #[test]
+    fn a_torn_tail_is_read_again_even_after_an_exact_row() {
+        let tail = steer_tail();
+        let at = receipt_row(&tail);
+        let mut bytes = stream(&tail[..=at]);
+        bytes.extend_from_slice(&tail[at + 1].as_bytes()[..10]);
+        assert_eq!(receipt_of(&bytes, 0), super::Receipt::Torn);
+        let mut cut = stream(&tail[..at]);
+        cut.extend_from_slice(&tail[at].as_bytes()[..tail[at].len() / 2]);
+        assert_eq!(receipt_of(&cut, 0), super::Receipt::Torn);
+    }
+
+    #[test]
+    fn an_unreadable_or_overlong_line_after_the_cursor_is_a_doubt() {
+        let cases: [(&str, Vec<u8>, &str); 3] = [
+            (
+                "not json",
+                b"{\"type\":".to_vec(),
+                "a record after the cursor is not JSON",
+            ),
+            (
+                "not utf-8",
+                vec![b'{', 0xff, b'}'],
+                "a record after the cursor is not UTF-8",
+            ),
+            (
+                "overlong",
+                vec![b'x'; super::super::LINE_CAP + 1],
+                "a record after the cursor is past the 1 MiB cap",
+            ),
+        ];
+        for (name, line, why) in cases {
+            let mut bytes = stream(&steer_tail());
+            bytes.extend_from_slice(&line);
+            bytes.push(b'\n');
+            assert_eq!(receipt_of(&bytes, 0), super::Receipt::Doubt(why), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_first_line_names_the_conversation() {
+        let first = STEER.lines().next().expect("SETUP: a first line");
+        assert_eq!(
+            super::conversation_id(first.as_bytes()).as_deref(),
+            Some("01a27634-5489-75f0-8411-b5b83a9edbad")
+        );
+        for other in [
+            r#"{"type":"response_item","payload":{"id":"x"}}"#,
+            r#"{"type":"session_meta","payload":{"id":""}}"#,
+            r#"{"type":"session_meta","payload":{}}"#,
+            "not json",
+        ] {
+            assert_eq!(super::conversation_id(other.as_bytes()), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn an_id_the_ask_does_not_name_is_a_doubt_before_any_line() {
+        let streamed = {
+            let mut splitter = super::Splitter::at(STEER_CURSOR);
+            splitter.feed(&STEER.as_bytes()[usize::try_from(STEER_CURSOR).expect("fits")..]);
+            splitter.finish()
+        };
+        let doubt = super::Receipt::Doubt("the ask does not name its request id");
+        for id in ["", "ae-20261214T210000Z-0badc0df", "ae-20261214T210000Z"] {
+            assert_eq!(
+                super::user_receipt(&mut |each| streamed.replay(each), PAYLOAD, id),
+                doubt,
+                "{id:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_repeated_key_the_receipt_reads_is_a_doubt() {
+        let doubt = super::Receipt::Doubt("a record repeats a key the receipt reads");
+        let turn = format!(r#""turn_id":"{STEER_TURN}""#);
+        let edits: [(&str, &str, String); 5] = [
+            (
+                "type",
+                r#""type":"response_item""#,
+                r#""type":"event_msg","type":"response_item""#.to_owned(),
+            ),
+            (
+                "role",
+                r#""role":"user""#,
+                r#""role":"user","role":"assistant""#.to_owned(),
+            ),
+            (
+                "text",
+                r#""content":[{"type":"input_text","#,
+                r#""content":[{"type":"input_text","text":"other","#.to_owned(),
+            ),
+            (
+                "kinds",
+                r#""content_item_kinds":["user.text"]"#,
+                r#""content_item_kinds":["user.text"],"content_item_kinds":[]"#.to_owned(),
+            ),
+            ("turn", turn.as_str(), format!("{turn},{turn}")),
+        ];
+        for (name, from, to) in edits {
+            let tail = with_row(|row| row.replacen(from, &to, 1));
+            assert_eq!(receipt_of_lines(&tail), doubt, "{name}");
+        }
+        let first = STEER.lines().next().expect("SETUP: a first line");
+        let twice = first.replacen(
+            r#""type":"session_meta""#,
+            r#""type":"session_meta","type":"x""#,
+            1,
+        );
+        assert_ne!(twice, first, "SETUP: the edit changed the line");
+        assert_eq!(super::conversation_id(twice.as_bytes()), None);
+    }
+
+    #[test]
+    fn turn_boundaries_read_the_measured_start_and_end() {
+        let lines: Vec<&str> = STEER.lines().collect();
+        let started = lines
+            .iter()
+            .find(|line| line.contains(r#""type":"task_started""#))
+            .expect("SETUP: a task_started row");
+        let complete = lines
+            .iter()
+            .find(|line| line.contains(r#""type":"task_complete""#))
+            .expect("SETUP: a task_complete row");
+        assert_eq!(
+            super::turn_boundary(started.as_bytes()),
+            Some(super::Boundary::Started {
+                turn_id: STEER_TURN.to_owned(),
+                root: true,
+            })
+        );
+        assert_eq!(
+            super::turn_boundary(complete.as_bytes()),
+            Some(super::Boundary::Ended)
+        );
+        let child = started.replacen(r#""parent_turn_id":null"#, r#""parent_turn_id":"p""#, 1);
+        assert_eq!(
+            super::turn_boundary(child.as_bytes()),
+            Some(super::Boundary::Started {
+                turn_id: STEER_TURN.to_owned(),
+                root: false,
+            })
+        );
+        let aborted = r#"{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":null,"reason":"interrupted"}}"#;
+        assert_eq!(
+            super::turn_boundary(aborted.as_bytes()),
+            Some(super::Boundary::Ended)
+        );
+        let unreadable = [
+            started.replacen(
+                &format!(r#""turn_id":"{STEER_TURN}","root"#),
+                r#""turn_id":"other","root"#,
+                1,
+            ),
+            started.replacen(
+                r#""type":"event_msg""#,
+                r#""type":"event_msg","type":"event_msg""#,
+                1,
+            ),
+            r#"{"type":"event_msg","payload":{"type":"task_started"}}"#.to_owned(),
+            r#"{"type":"event_msg","payload":{"type":"task_started""#.to_owned(),
+        ];
+        for line in unreadable {
+            assert_eq!(
+                super::turn_boundary(line.as_bytes()),
+                Some(super::Boundary::Unreadable),
+                "{line}"
+            );
+        }
+        let typed = lines
+            .iter()
+            .find(|line| line.contains(ASK_ID) && line.contains(r#""role":"user""#))
+            .expect("SETUP: the typed ask");
+        assert_eq!(super::turn_boundary(typed.as_bytes()), None);
+    }
+
+    /// `ASK_ID` with its first letter as a JSON escape: the same id, decoded.
+    const ESCAPED_ID: &str = "\\u0061e-20261214T210000Z-0badc0de";
+
+    #[test]
+    fn an_escaped_id_is_the_same_id_in_a_mismatch_and_in_the_ask() {
+        let mut tail = steer_tail();
+        let at = receipt_row(&tail);
+        let exact = tail[at].clone();
+        assert!(
+            exact.contains(ASK_ID),
+            "SETUP: the ask spells its id plainly"
+        );
+        let mismatch = exact
+            .replacen(r#""text":"⟦ae:"#, r#""text":"x⟦ae:"#, 1)
+            .replace(ASK_ID, ESCAPED_ID);
+        assert!(
+            !mismatch.contains(ASK_ID),
+            "SETUP: the mismatch spells the id escaped"
+        );
+        tail.insert(at, mismatch);
+        assert_eq!(
+            receipt_of_lines(&tail),
+            super::Receipt::Doubt("a typed record holds the request id but is not the ask"),
+            "an escaped id in a non-exact typed row beside the exact one"
+        );
+        let escaped_ask = with_row(|row| row.replace(ASK_ID, ESCAPED_ID));
+        assert_eq!(
+            receipt_of_lines(&escaped_ask),
+            super::Receipt::Exact {
+                offset: STEER_ROW - STEER_CURSOR,
+                turn_id: STEER_TURN.to_owned(),
+            },
+            "the ask with its id escaped decodes to the payload"
+        );
+    }
+
+    #[test]
+    fn a_root_turn_needs_the_measured_attribution_and_an_escaped_end_is_an_end() {
+        let started = STEER
+            .lines()
+            .find(|line| line.contains(r#""type":"task_started""#))
+            .expect("SETUP: a task_started row");
+        let not_root = [
+            started.replacen(r#""parent_turn_id":null,"#, "", 1),
+            started.replacen(
+                &format!(r#""root_turn_id":"{STEER_TURN}"}}"#),
+                r#""root_turn_id":"other"}"#,
+                1,
+            ),
+            {
+                let at = started
+                    .find(r#""turn_attribution":"#)
+                    .expect("SETUP: attribution");
+                let close = at + started[at..].find('}').expect("SETUP: attribution ends") + 1;
+                format!(
+                    "{}{}",
+                    &started[..at],
+                    started[close + 1..].trim_start_matches(',')
+                )
+            },
+        ];
+        for line in &not_root {
+            assert_ne!(line, started, "SETUP: the edit changed the row");
+            assert_eq!(
+                super::turn_boundary(line.as_bytes()),
+                Some(super::Boundary::Started {
+                    turn_id: STEER_TURN.to_owned(),
+                    root: false,
+                }),
+                "{line}"
+            );
+        }
+        let escaped_end =
+            r#"{"type":"event_msg","payload":{"type":"t\u0061sk_complete","turn_id":"t"}}"#;
+        assert!(super::may_be_boundary(escaped_end.as_bytes()));
+        assert_eq!(
+            super::turn_boundary(escaped_end.as_bytes()),
+            Some(super::Boundary::Ended)
+        );
+        assert!(!super::may_be_boundary(
+            br#"{"type":"event_msg","payload":{"type":"token_count"}}"#
+        ));
+        assert_eq!(
+            super::turn_boundary(b"not json"),
+            Some(super::Boundary::Unreadable)
+        );
     }
 }

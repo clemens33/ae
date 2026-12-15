@@ -2275,6 +2275,14 @@ impl ToolKind {
         Self::Claude
     }
 
+    /// The one tool whose running turn a busy owner ask may steer: its paste
+    /// joins the turn, and its rollout proves the receipt (codex 0.177.4,
+    /// measured).
+    #[must_use]
+    pub const fn steered() -> Self {
+        Self::Codex
+    }
+
     /// Canonical diagnostic and metadata spelling.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
