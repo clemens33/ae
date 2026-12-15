@@ -730,6 +730,7 @@ mod tests {
             crate::config::SEAT_CHARTER_8_MARKER,
             crate::config::SEAT_CHARTER_9_MARKER,
             crate::config::SEAT_CHARTER_10_MARKER,
+            "A direct owner request for one exact unused name creates a local session in one turn once the project origin and effective profiles are verified.",
         ];
         let mut text = SEAT_TEMPLATE.to_owned();
         for marker in markers.into_iter().skip(version as usize - 1) {
@@ -1366,6 +1367,49 @@ mod tests {
             Some(format!("{body}\nAn owner note.\n\"\"\"{tail}").as_bytes()),
         );
         assert_eq!(reconcile(&current.0, "9.9"), None);
+    }
+
+    #[test]
+    fn published_v10_configs_get_v11_through_reconcile() {
+        let marker = "A direct owner request for one exact unused name creates a local session in one turn once the project origin and effective profiles are verified.";
+        let old = include_str!("../../../tests/fixtures/orchestrator/v2026.12.58.config");
+        assert_eq!(seat_prompt_charter(old), 10);
+        let installed = old.replace("sweep = 300", "sweep = 417");
+        assert_ne!(
+            installed, old,
+            "exercise the recognized prompt in a customized config"
+        );
+        for (tag, old, sweep) in [
+            ("released-v10", old, "sweep = 300"),
+            ("customized-v10", installed.as_str(), "sweep = 417"),
+        ] {
+            let scratch = root_with(tag, Some(old.as_bytes()));
+            let notice = reconcile(&scratch.0, "9.9").expect("the version-10 prompt is migrated");
+            assert!(notice.contains("CHARTER UPDATE"), "{notice}");
+            let path = scratch.0.join("orchestrator.config");
+            let current = std::fs::read_to_string(&path).expect("migrated prompt");
+            assert!(current.lines().any(|line| line == sweep), "{current}");
+            assert_eq!(seat_prompt_charter(&current), 11);
+            assert!(current.contains(marker));
+            let backup = scratch.0.join("orchestrator.config.pre-v9.9");
+            assert_eq!(std::fs::read_to_string(backup).expect("backup"), old);
+            assert_eq!(reconcile(&scratch.0, "9.9"), None);
+        }
+    }
+
+    #[test]
+    fn a_custom_v10_prompt_stays_untouched_and_gets_a_repair_for_v11() {
+        let marker = "A direct owner request for one exact unused name creates a local session in one turn once the project origin and effective profiles are verified.";
+        let old = include_str!("../../../tests/fixtures/orchestrator/v2026.12.58.config");
+        let (prompt, rest) = old
+            .rsplit_once("\n\"\"\"")
+            .expect("released prompt closing line");
+        let edited = format!("{prompt}\nA fixture owner sentence.\n\"\"\"{rest}");
+        let scratch = root_with("custom-v10-prompt", Some(edited.as_bytes()));
+        let notice = reconcile(&scratch.0, "9.9").expect("notice for an owner-edited old prompt");
+        assert!(notice.contains(marker), "{notice}");
+        let path = scratch.0.join("orchestrator.config");
+        assert_eq!(std::fs::read_to_string(path).expect("owner file"), edited);
     }
 
     #[test]

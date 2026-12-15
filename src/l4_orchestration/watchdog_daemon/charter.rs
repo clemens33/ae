@@ -1283,26 +1283,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Dropping the reserved-item category raised the charter from 9 to 10: a
-    /// running launch stamped 9 is behind and gets the update turn ONCE, which
-    /// teaches the board answer rule and stamps 10, and a launch stamped 10 gets
-    /// nothing. The literals stand apart from [`crate::config::SEAT_CHARTER_VERSION`],
-    /// so a constant that falls back to 9 fails here.
+    /// A launch at version 10 gets the direct-local-create update once.
+    /// A launch at version 11 already holding that render gets no update.
     #[test]
-    fn a_launch_at_charter_9_gets_the_board_answer_charter_once_and_one_at_10_nothing() {
-        let marker = "The target resolves the answer from this quote and the stored owner words and does not read your board.";
-        assert_eq!(crate::config::charter_version(TEMPLATE), 10);
-        assert!(behind(9), "a launch stamped 9 is owed the update");
-        assert!(!behind(10), "a launch stamped 10 is owed nothing");
+    fn a_launch_at_charter_10_gets_the_direct_create_charter_once() {
+        let marker = "A direct owner request for one exact unused name creates a local session in one turn once the project origin and effective profiles are verified.";
+        assert_eq!(crate::config::charter_version(TEMPLATE), 11);
+        assert!(behind(10), "a launch stamped 10 is owed the update");
+        assert!(!behind(11), "a launch stamped 11 is owed nothing");
         let idle = (Some("waiting-user"), Frame::Idle);
-        let dir = scratch("v9-to-v10");
+        let dir = scratch("v10-to-v11");
         std::fs::write(
             dir.join("meta"),
-            "session=orch\nlaunch_id.main=tok\ncharter.main=9\ncharter_launch.main=tok\n",
+            "session=orch\nlaunch_id.main=tok\ncharter.main=10\ncharter_launch.main=tok\n",
         )
-        .expect("a launch stamped at charter 9");
+        .expect("a launch stamped at charter 10");
         let seat = Orchestrator {
-            running: 9,
+            running: 10,
             ..seat_in(&dir)
         };
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
@@ -1321,12 +1318,12 @@ mod tests {
             "the first line keeps a held rules block in force: {pasted}"
         );
         let after = meta(&dir);
-        assert!(after.contains("charter.main=10\n"), "{after}");
-        assert!(!after.contains("charter.main=9\n"), "{after}");
+        assert!(after.contains("charter.main=11\n"), "{after}");
+        assert!(!after.contains("charter.main=10\n"), "{after}");
         // The next cycle reads the seat afresh: its launch now holds charter
-        // 10 and this render.
+        // 11 and this render.
         let seat = Orchestrator {
-            running: 10,
+            running: 11,
             ..seat_in(&dir)
         };
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
@@ -1338,20 +1335,20 @@ mod tests {
         assert_eq!(pasted, None);
         let _ = std::fs::remove_dir_all(&dir);
 
-        let dir = scratch("v10-current");
+        let dir = scratch("v11-current");
         let seat = Orchestrator {
-            running: 10,
+            running: 11,
             ..seat_in(&dir)
         };
         let held = crate::run::instructions_fingerprint(&render_of(&seat));
         std::fs::write(
             dir.join("meta"),
             format!(
-                "session=orch\nlaunch_id.main=tok\ncharter.main=10\ncharter_launch.main=tok\n\
+                "session=orch\nlaunch_id.main=tok\ncharter.main=11\ncharter_launch.main=tok\n\
                  instructions.main=tok:{held}\n"
             ),
         )
-        .expect("a launch stamped at charter 10 that holds the current render");
+        .expect("a launch stamped at charter 11 that holds the current render");
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
         assert_eq!(charter, Charter::Idle);
         assert_eq!(pasted, None);
@@ -1360,22 +1357,22 @@ mod tests {
     }
 
     /// The other cell of the owed-or-behind gate: the launch holds this very
-    /// render confirmed, so the render owes nothing, but its charter is 9. The
-    /// charter debt alone sends the turn, and the landed turn stamps 10.
+    /// render confirmed, so the render owes nothing, but its charter is 10. The
+    /// charter debt alone sends the turn, and the landed turn stamps 11.
     #[test]
     fn a_launch_that_holds_the_render_but_an_older_charter_still_gets_the_turn() {
         let idle = (Some("done"), Frame::Idle);
-        let dir = scratch("v9-held");
+        let dir = scratch("v10-held");
         let seat = Orchestrator {
-            running: 9,
+            running: 10,
             ..seat_in(&dir)
         };
         let held = crate::run::instructions_fingerprint(&render_of(&seat));
         let before = format!(
-            "session=orch\nlaunch_id.main=tok\ncharter.main=9\ncharter_launch.main=tok\n\
+            "session=orch\nlaunch_id.main=tok\ncharter.main=10\ncharter_launch.main=tok\n\
              instructions.main=tok:{held}\n"
         );
-        std::fs::write(dir.join("meta"), &before).expect("a charter-9 launch holding this render");
+        std::fs::write(dir.join("meta"), &before).expect("a charter-10 launch holding this render");
         assert!(
             !crate::meta::instructions_owed(before.as_bytes(), SLOT, "tok", &held),
             "the render alone owes nothing"
@@ -1384,7 +1381,7 @@ mod tests {
         assert_eq!(charter, Charter::Attempted);
         assert!(pasted.is_some_and(|text| text.starts_with(HEAD)));
         let after = meta(&dir);
-        assert!(after.contains("charter.main=10\n"), "{after}");
+        assert!(after.contains("charter.main=11\n"), "{after}");
         assert!(
             after.contains(&format!("instructions.main=tok:{held}\n")),
             "{after}"
@@ -1393,26 +1390,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The owed cell with no charter debt: the launch holds charter 10 and
+    /// The owed cell with no charter debt: the launch holds charter 11 and
     /// another render confirmed. The owed render alone sends the turn, and
     /// the landed turn stamps it in place of the old one.
     #[test]
     fn a_current_charter_launch_holding_another_render_gets_the_turn() {
         let idle = (Some("done"), Frame::Idle);
-        let dir = scratch("v10-other");
+        let dir = scratch("v11-other");
         let seat = Orchestrator {
-            running: 10,
+            running: 11,
             ..seat_in(&dir)
         };
         let old = "0".repeat(64);
         std::fs::write(
             dir.join("meta"),
             format!(
-                "session=orch\nlaunch_id.main=tok\ncharter.main=10\ncharter_launch.main=tok\n\
+                "session=orch\nlaunch_id.main=tok\ncharter.main=11\ncharter_launch.main=tok\n\
                  instructions.main=tok:{old}\n"
             ),
         )
-        .expect("a charter-10 launch holding another render");
+        .expect("a charter-11 launch holding another render");
         let wanted = crate::run::instructions_fingerprint(&render_of(&seat));
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
         assert_eq!(charter, Charter::Attempted);
@@ -1423,7 +1420,7 @@ mod tests {
             "{after}"
         );
         assert!(!after.contains(&old), "{after}");
-        assert!(after.contains("charter.main=10\n"), "{after}");
+        assert!(after.contains("charter.main=11\n"), "{after}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1527,7 +1524,7 @@ mod tests {
                 "the overlay is current"
             );
             let (rendered, prompt) = if stale {
-                let prompt = prompt_of(&seat).replace(crate::config::SEAT_CHARTER_10_MARKER, "");
+                let prompt = prompt_of(&seat).replace("A direct owner request for one exact unused name creates a local session in one turn once the project origin and effective profiles are verified.", "");
                 assert_eq!(crate::config::charter_version(&prompt), current - 1);
                 (
                     format!("A fixture core render. --- Workspace instructions: {prompt}"),
