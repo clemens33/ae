@@ -1,0 +1,2 @@
+[tui.keymap.editor]
+insert_newline = ["shift-enter", "Return"]

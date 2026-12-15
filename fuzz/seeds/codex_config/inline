@@ -1,0 +1,1 @@
+tui = { keymap = { chat = { interrupt_turn = "esc" } }, notifications = true }

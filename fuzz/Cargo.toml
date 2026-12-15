@@ -657,3 +657,10 @@ path = "fuzz_targets/usage_scan_journal.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "codex_config"
+path = "fuzz_targets/codex_config.rs"
+test = false
+doc = false
+bench = false

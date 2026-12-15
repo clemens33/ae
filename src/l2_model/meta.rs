@@ -130,6 +130,23 @@ pub const VERSION_PREFIX: &str = "version.";
 /// in the exec's own environment. Read with the release by [`version_proof`]
 /// alone; a start with no such row proves no release.
 pub const VERSION_START_PREFIX: &str = "version_start.";
+/// What the orchestrator main codex seat's start pinned for a busy steer,
+/// written in the SAME guarded rewrite as the release and cleared with it:
+/// `steer_start.<slot>` = `<release> <slot>:<launch_id>:<tool pid>:<start
+/// identity>` when both launch pins went in, else `steer_off.<slot>` = the
+/// first reason that held (`version`, `config`, `keymap`, `title`). Never
+/// both; a start that is no such seat writes neither.
+pub const STEER_START_PREFIX: &str = "steer_start.";
+pub const STEER_OFF_PREFIX: &str = "steer_off.";
+
+/// The one busy-steer row a start writes ([`STEER_START_PREFIX`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SteerRow<'a> {
+    /// `steer_start.<slot>`: `<release> <slot>:<launch_id>:<pid>:<identity>`.
+    Start(&'a str),
+    /// `steer_off.<slot>`: the reason word.
+    Off(&'a str),
+}
 /// Both families, the observed pair's own two rows first.
 const OBSERVED_FAMILY: [&str; 7] = [
     OBSERVED_MODEL_PREFIX,

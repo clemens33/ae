@@ -1,0 +1,4 @@
+-c tui.keymap.chat.interrupt_turn="esc"
+--profile=work
+-c
+tui.terminal_title=[]

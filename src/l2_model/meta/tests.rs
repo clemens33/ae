@@ -538,14 +538,14 @@ fn set_version_writes_one_row_only_for_the_launch_that_owns_the_seat() {
     let put = |extra: &str| std::fs::write(dir.join("meta"), format!("{base}{extra}")).unwrap();
     let release = Seen::Release("2.1.330".to_owned());
     put("");
-    assert!(set_version(&dir, "main", "L1", Some(&release), None).unwrap());
+    assert!(set_version(&dir, "main", "L1", Some(&release), None, None).unwrap());
     assert_eq!(read(), format!("{base}version.main=2.1.330\n"));
     // The same claim again is no write at all.
     let before = std::fs::metadata(dir.join("meta"))
         .unwrap()
         .modified()
         .unwrap();
-    assert!(set_version(&dir, "main", "L1", Some(&release), None).unwrap());
+    assert!(set_version(&dir, "main", "L1", Some(&release), None, None).unwrap());
     assert_eq!(
         std::fs::metadata(dir.join("meta"))
             .unwrap()
@@ -555,17 +555,17 @@ fn set_version_writes_one_row_only_for_the_launch_that_owns_the_seat() {
     );
     // A later start replaces it, and a repeated claim collapses to one.
     let unknown = Seen::Unknown(Why::Timeout);
-    assert!(set_version(&dir, "main", "L1", Some(&unknown), None).unwrap());
+    assert!(set_version(&dir, "main", "L1", Some(&unknown), None, None).unwrap());
     assert_eq!(read(), format!("{base}version.main=unknown timeout\n"));
     put("version.main=1.0\nversion.main=2.0\nversion.worker.0=9.9\n");
-    assert!(set_version(&dir, "main", "L1", Some(&release), None).unwrap());
+    assert!(set_version(&dir, "main", "L1", Some(&release), None, None).unwrap());
     assert_eq!(
         read(),
         format!("{base}version.worker.0=9.9\nversion.main=2.1.330\n")
     );
     // `None` clears every claim of that seat, and only that seat's.
     put("version.main=1.0\nversion.main=2.0\nversion.worker.0=9.9\n");
-    assert!(set_version(&dir, "main", "L1", None, None).unwrap());
+    assert!(set_version(&dir, "main", "L1", None, None, None).unwrap());
     assert_eq!(read(), format!("{base}version.worker.0=9.9\n"));
     // Another launch, no launch id, or a slot nobody sits in: nothing moves.
     for (slot, launch) in [
@@ -576,8 +576,8 @@ fn set_version_writes_one_row_only_for_the_launch_that_owns_the_seat() {
     ] {
         put("version.main=1.0\nversion.ghost=1.0\nversion.worker.0=1.0\n");
         let was = read();
-        let wrote = set_version(&dir, slot, launch, Some(&release), None).unwrap();
-        let cleared = set_version(&dir, slot, launch, None, None).unwrap();
+        let wrote = set_version(&dir, slot, launch, Some(&release), None, None).unwrap();
+        let cleared = set_version(&dir, slot, launch, None, None, None).unwrap();
         // `worker.0` sits in the roster but its launch id is not "L1".
         assert!(!wrote && !cleared, "{slot} {launch:?}");
         assert_eq!(read(), was);
@@ -586,8 +586,8 @@ fn set_version_writes_one_row_only_for_the_launch_that_owns_the_seat() {
     // the roster guard stands on its own, never leaning on the launch row.
     put("launch_id.ghost=L1\nversion.ghost=1.0\n");
     let was = read();
-    assert!(!set_version(&dir, "ghost", "L1", Some(&release), None).unwrap());
-    assert!(!set_version(&dir, "ghost", "L1", None, None).unwrap());
+    assert!(!set_version(&dir, "ghost", "L1", Some(&release), None, None).unwrap());
+    assert!(!set_version(&dir, "ghost", "L1", None, None, None).unwrap());
     assert_eq!(read(), was);
     // An EMPTY recorded launch id equals an empty claim and still owns nothing.
     std::fs::write(
@@ -596,8 +596,8 @@ fn set_version_writes_one_row_only_for_the_launch_that_owns_the_seat() {
     )
     .unwrap();
     let was = read();
-    assert!(!set_version(&dir, "main", "", Some(&release), None).unwrap());
-    assert!(!set_version(&dir, "main", "", None, None).unwrap());
+    assert!(!set_version(&dir, "main", "", Some(&release), None, None).unwrap());
+    assert!(!set_version(&dir, "main", "", None, None, None).unwrap());
     assert_eq!(read(), was);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -618,7 +618,7 @@ fn set_version_writes_the_release_and_its_start_as_one_identity() {
     std::fs::write(dir.join("meta"), base).unwrap();
     let release = Seen::Release("0.174.0".to_owned());
     let start = "main:L1:4242:SatDec5064616202";
-    assert!(set_version(&dir, "main", "L1", Some(&release), Some(start)).unwrap());
+    assert!(set_version(&dir, "main", "L1", Some(&release), Some(start), None).unwrap());
     assert_eq!(
         String::from_utf8(read()).unwrap(),
         format!("{base}version.main=0.174.0\nversion_start.main={start}\n")
@@ -637,7 +637,7 @@ fn set_version_writes_the_release_and_its_start_as_one_identity() {
     // A later start with no proof replaces BOTH rows: its release stands
     // alone, and no start of the earlier one survives beside it.
     let unknown = Seen::Unknown(Why::Timeout);
-    assert!(set_version(&dir, "main", "L1", Some(&unknown), None).unwrap());
+    assert!(set_version(&dir, "main", "L1", Some(&unknown), None, None).unwrap());
     assert_eq!(
         String::from_utf8(read()).unwrap(),
         format!("{base}version.main=unknown timeout\n")
@@ -650,12 +650,12 @@ fn set_version_writes_the_release_and_its_start_as_one_identity() {
         format!("{base}version_start.main={start}\n"),
     )
     .unwrap();
-    assert!(set_version(&dir, "main", "L1", None, Some(start)).unwrap());
+    assert!(set_version(&dir, "main", "L1", None, Some(start), None).unwrap());
     assert_eq!(String::from_utf8(read()).unwrap(), base);
     // Another launch moves neither row.
     let both = format!("{base}version.main=0.174.0\nversion_start.main={start}\n");
     std::fs::write(dir.join("meta"), &both).unwrap();
-    assert!(!set_version(&dir, "main", "L0", None, None).unwrap());
+    assert!(!set_version(&dir, "main", "L0", None, None, None).unwrap());
     assert_eq!(String::from_utf8(read()).unwrap(), both);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -783,6 +783,96 @@ fn a_version_row_is_a_known_key_and_never_a_parse_anomaly() {
         "{:?}",
         meta.anomalies()
     );
+}
+
+#[test]
+fn set_version_writes_one_steer_row_and_takes_both_back() {
+    use super::{SteerRow, set_version};
+    use crate::toolversion::Seen;
+    let dir = std::env::temp_dir().join(format!("ae-meta-steer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let base = "seat.main=lead\nprofile.main=p\nlaunch_id.main=L1\nseat.worker.0=co\nprofile.worker.0=p\nlaunch_id.worker.0=L1\n";
+    let read = || std::fs::read_to_string(dir.join("meta")).unwrap();
+    let put = |extra: &str| std::fs::write(dir.join("meta"), format!("{base}{extra}")).unwrap();
+    let release = Seen::Release("0.177.4".to_owned());
+    let start = "0.177.4 main:L1:42:Mon1Dec";
+    put("");
+    assert!(
+        set_version(
+            &dir,
+            "main",
+            "L1",
+            Some(&release),
+            None,
+            Some(SteerRow::Start(start))
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        read(),
+        format!("{base}version.main=0.177.4\nsteer_start.main={start}\n")
+    );
+    // An off record replaces a start record: never both.
+    assert!(
+        set_version(
+            &dir,
+            "main",
+            "L1",
+            Some(&release),
+            None,
+            Some(SteerRow::Off("keymap"))
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        read(),
+        format!("{base}version.main=0.177.4\nsteer_off.main=keymap\n")
+    );
+    // No steer takes both rows of that seat back, and only that seat's.
+    put("steer_start.main=x\nsteer_off.main=y\nsteer_off.worker.0=title\n");
+    assert!(set_version(&dir, "main", "L1", None, None, None).unwrap());
+    assert_eq!(read(), format!("{base}steer_off.worker.0=title\n"));
+    // Another launch writes and clears nothing.
+    put("steer_off.main=title\n");
+    let was = read();
+    assert!(
+        !set_version(
+            &dir,
+            "main",
+            "L0",
+            Some(&release),
+            None,
+            Some(SteerRow::Start(start))
+        )
+        .unwrap()
+    );
+    assert!(!set_version(&dir, "main", "L0", None, None, None).unwrap());
+    assert_eq!(read(), was);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_steer_row_is_a_known_key_and_a_reseat_takes_it_back() {
+    for rows in [
+        "steer_start.main=0.177.4 main:L1:42:Mon1Dec\n",
+        "steer_off.main=config\n",
+    ] {
+        let meta = Meta::parse(&format!("seat.main=lead\nprofile.main=p\n{rows}"));
+        assert!(
+            meta.anomalies().is_empty(),
+            "{rows:?}: {:?}",
+            meta.anomalies()
+        );
+        // The record belongs to the harness that LEFT.
+        let before = format!("{}{rows}steer_off.spawned.0=title\n", seated());
+        let moved = super::reseated(&before, "main", &moving_to("cc-work", "claude", "x"));
+        assert!(
+            !moved.contains("steer_start.main=") && !moved.contains("steer_off.main="),
+            "{moved}"
+        );
+        assert!(moved.contains("steer_off.spawned.0=title\n"), "{moved}");
+    }
 }
 
 #[test]
