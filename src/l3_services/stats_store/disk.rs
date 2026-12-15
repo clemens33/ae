@@ -542,6 +542,17 @@ impl Files {
     }
 
     /// Whether the directory status `now` proves the recorded listing `was`.
+    ///
+    /// The one-tick gap (docs/reference/contract.md, the Statistics store
+    /// row): an entry added or removed inside one filesystem timestamp tick,
+    /// about 1 ms in the Debian test pod, can leave the directory's mtime and
+    /// ctime unchanged, so a status proves such a listing that is stale. It
+    /// is reached by a warm taken while another writer stages its temps, or
+    /// before a crashed writer's first temp; the held attempt then refuses
+    /// (owed recovery, or an IO error on a vanished or colliding temp) and
+    /// commits nothing wrong. A later maintainer pass that warms from a fresh
+    /// listing recovers while the store is quiet, readable and writable; the
+    /// very next round is not promised.
     fn still_listed(was: &Listed, now: &DirProof) -> bool {
         match (was, now) {
             (Listed::Absent, DirProof::Error(kind, _)) => *kind == io::ErrorKind::NotFound,
