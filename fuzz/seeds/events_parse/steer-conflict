@@ -1,0 +1,4 @@
+{"ts":"2026-12-15T09:00:00Z","actor":"console:local","action":"steer-input","ref":"ae-20261215T090000Z-0badc0de","summary":"steer 0000000a aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+{"ts":"2026-12-15T09:00:00Z","actor":"console:local","action":"steer-input","ref":"ae-20261215T090000Z-0badc0de","summary":"steer 0000000b bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+{"ts":"2026-12-15T09:00:00Z","actor":"console:local","action":"steer-withdrawn","ref":"ae-20261215T090000Z-0badc0de","summary":"steer 0000000b"}
+{"ts":"2026-12-15T09:00:00Z","actor":"console:local","action":"steer-closed","ref":"ae-20261215T090000Z-0badc0de"}

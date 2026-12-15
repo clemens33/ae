@@ -76,6 +76,48 @@ fuzz_target!(|data: &[u8]| {
         .lines()
         .filter_map(|line| ae::events::Event::parse_line(line).ok())
         .collect();
+    // The busy-steer fold over the same rows, in order, for both origins: a
+    // free id holds nothing, a live attempt holds exactly its one digest, a
+    // marker naming no digest holds every record and is never freed, and a
+    // paused id is a live or a conflicting one.
+    // The strict origin member is read off the same value as the lenient
+    // label: the event is the one `parse_line` gives, and only a `Web` member
+    // carries the label.
+    let rows: Vec<_> = text
+        .lines()
+        .filter_map(|line| ae::events::Event::parse_line_with_origin(line).ok())
+        .collect();
+    assert_eq!(rows.len(), events.len());
+    for ((event, member), lenient) in rows.iter().zip(&events) {
+        assert_eq!(event, lenient);
+        assert_eq!(
+            *member == ae::events::OriginMember::Web,
+            event.origin.is_some()
+        );
+    }
+    for origin in [
+        ae::tracked::SteerOrigin::Console,
+        ae::tracked::SteerOrigin::Web,
+    ] {
+        let read = ae::tracked::steer_states(&rows, origin);
+        for state in read.states.values() {
+            use ae::tracked::SteerPhase;
+            match &state.phase {
+                SteerPhase::None | SteerPhase::Withdrawn => {
+                    assert!(state.digests.is_empty() && !state.any);
+                    assert!(!state.holds(""));
+                }
+                SteerPhase::Live(_) => assert!(state.digests.len() == 1 && !state.any),
+                SteerPhase::Sent | SteerPhase::Closed | SteerPhase::Conflict => {}
+            }
+            assert!(!state.any || matches!(state.phase, SteerPhase::Conflict | SteerPhase::Closed));
+            assert_eq!(
+                state.pauses(),
+                matches!(state.phase, SteerPhase::Live(_) | SteerPhase::Conflict)
+            );
+        }
+        assert!(!read.damaged || read.holds(""));
+    }
     if let Some(first) = events.first()
         && let (Some(id), Some(origin)) = (&first.reference, first.actor_session_id.value())
         && let Ok(claim) = ae::relay::claimed(&events, id, origin)

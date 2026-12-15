@@ -1754,6 +1754,25 @@ pub fn interpret_pane_path(succeeded: bool, stdout: &str) -> Option<String> {
     (succeeded && !path.is_empty() && !path.contains('\n')).then(|| path.to_owned())
 }
 
+/// `display-message -p -t <pane> '#{pane_title}'`: the title the pane's
+/// program last set (OSC 0 or 2). A codex 0.177.4 started with the busy-steer
+/// title pin draws its conversation id's first 29 characters and `...` there.
+#[must_use]
+pub fn pane_title_read_args(server: &ServerId, pane: &str) -> Vec<String> {
+    let mut args = server_args(server);
+    args.extend(["display-message", "-p", "-t", pane, "#{pane_title}"].map(ToOwned::to_owned));
+    args
+}
+
+/// What a completed [`pane_title_read_args`] run means: the one line as printed,
+/// its trailing newline removed and nothing trimmed, `Some("")` for an empty
+/// title. `None` for a failed query, no newline, or more than one line.
+#[must_use]
+pub fn interpret_pane_title(succeeded: bool, stdout: &str) -> Option<String> {
+    let title = stdout.strip_suffix('\n')?;
+    (succeeded && !title.contains('\n')).then(|| title.to_owned())
+}
+
 /// `display-message -p -t <pane> '#{pane_tty}'`: one pane's terminal.
 #[must_use]
 pub fn pane_tty_args(server: &ServerId, pane: &str) -> Vec<String> {

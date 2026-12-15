@@ -100,7 +100,10 @@ fuzz_target!(|data: &[u8]| {
         let boundary = ae::board::codex::turn_boundary(line);
         if matches!(
             boundary,
-            Some(ae::board::codex::Boundary::Started { .. } | ae::board::codex::Boundary::Ended)
+            Some(
+                ae::board::codex::Boundary::Started { .. }
+                    | ae::board::codex::Boundary::Ended { .. }
+            )
         ) {
             assert!(
                 ae::board::codex::may_be_boundary(line),

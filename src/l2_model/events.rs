@@ -670,6 +670,17 @@ impl Event {
         Self::from_json(&value)
     }
 
+    /// [`Event::parse_line`] with the record's strict [`OriginMember`], read
+    /// from the same parsed value.
+    ///
+    /// # Errors
+    ///
+    /// As [`Event::parse_line`].
+    pub fn parse_line_with_origin(line: &str) -> Result<(Self, OriginMember), EventError> {
+        let value = json::parse(line).map_err(EventError::NotJson)?;
+        Ok((Self::from_json(&value)?, origin_member(&value)))
+    }
+
     /// Read one event from an already-parsed JSON value.
     ///
     /// # Errors
@@ -1130,6 +1141,36 @@ fn quiet_until_of(fields: &[(String, Value)], ts: Timestamp) -> Option<Timestamp
     let until = Timestamp::parse(text)?;
     let cap = ts.epoch().saturating_add(i64::from(QUIET_CAP_SECS));
     (until.epoch() > ts.epoch() && until.epoch() <= cap).then_some(until)
+}
+
+/// What a record's `origin` member strictly is ([`origin_member`]).
+/// [`Event::origin`] is a lenient label that reads a damaged member as none;
+/// a reader that decides whose record a row is keeps the two apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OriginMember {
+    /// No `origin` member.
+    Absent,
+    /// Exactly one member, exactly [`crate::tracked::WEB_ORIGIN`].
+    Web,
+    /// A repeated member, another type or another value.
+    Malformed,
+}
+
+/// The strict [`OriginMember`] of one parsed record; anything but an object
+/// is [`OriginMember::Malformed`].
+#[must_use]
+pub fn origin_member(value: &Value) -> OriginMember {
+    let Value::Obj(fields) = value else {
+        return OriginMember::Malformed;
+    };
+    let mut named = fields.iter().filter(|(key, _)| key == "origin");
+    match (named.next(), named.next()) {
+        (None, _) => OriginMember::Absent,
+        (Some((_, Value::Str(text))), None) if text == crate::tracked::WEB_ORIGIN => {
+            OriginMember::Web
+        }
+        _ => OriginMember::Malformed,
+    }
 }
 
 /// The record's one `origin` member when it is exactly the web label: any

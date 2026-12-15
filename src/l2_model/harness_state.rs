@@ -1376,6 +1376,123 @@ fn codex_ruled_frame(capture: &str) -> Option<CodexFrame> {
     })
 }
 
+/// What a codex 0.177.4 frame whose box holds a draft says of the turn, read
+/// from the ruled box's surroundings alone: the rows over its upper rule and
+/// the footer under its lower rule. What the box holds is the payload proof's
+/// question, not this one.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Staged {
+    /// The Working row over the box, with only `└` detail rows between, and
+    /// [`CODEX_QUEUE_HINT`] alone on the footer's last row: the turn runs and
+    /// the box holds text (measured, `codex-working-draft-framed-0.177.4-*`).
+    Working,
+    /// The completion row directly over the box (`codex_completion`) and a
+    /// footer with no hint row: the turn has ended and the box holds text
+    /// (measured, `codex-idle-draft-framed-0.177.4-80x30`).
+    Idle,
+}
+
+/// The footer row codex 0.177.4 draws, in place of its shortcuts row, while a
+/// turn runs and the box holds text.
+const CODEX_QUEUE_HINT: &str = "tab to queue message";
+
+/// [`Staged`] for `capture`, styled (`capture-pane -e`) or plain: its escapes
+/// are dropped first, so both read the same rows. `None` for every other
+/// frame: no ruled box, a row under the lower rule that is not codex's
+/// `<model> <effort> · …` footer head, another status row, a preview of
+/// waiting input, a hint that contradicts the row over the box.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+pub(crate) fn codex_staged(capture: &str) -> Option<Staged> {
+    let plain = crate::sgr::plain_text(capture);
+    let rows: Vec<String> = plain.lines().map(codex_drawn).collect();
+    let prompt = rows.iter().rposition(|row| row.starts_with('›'))?;
+    let lower = ruled_end(&rows, prompt)?;
+    if !rows
+        .get(lower + 1)
+        .is_some_and(|head| head.starts_with("  ") && codex_footer(head))
+    {
+        return None;
+    }
+    let footer: Vec<&str> = rows[lower + 1..]
+        .iter()
+        .map(String::as_str)
+        .filter(|row| !row.is_empty())
+        .collect();
+    if footer.is_empty()
+        || footer.len() > CODEX_RULED_FOOTER_ROWS
+        || footer.iter().any(|row| !row.starts_with("  "))
+    {
+        return None;
+    }
+    let hint = |row: &str| {
+        let row = row.trim_start();
+        row == CODEX_QUEUE_HINT || row.starts_with("← for agents") || row.contains("for shortcuts")
+    };
+    let mut over = rows[..prompt.checked_sub(1)?]
+        .iter()
+        .rev()
+        .filter(|row| !row.is_empty());
+    let nearest = over.next()?;
+    if codex_completion(nearest) {
+        return (!footer.iter().any(|row| hint(row))).then_some(Staged::Idle);
+    }
+    let status = std::iter::once(nearest)
+        .chain(over)
+        .find(|row| !(row.starts_with("  ") && row.trim_start().starts_with("└ ")))?;
+    let queued = footer
+        .last()
+        .is_some_and(|row| row.trim_start() == CODEX_QUEUE_HINT)
+        && footer[..footer.len() - 1].iter().all(|row| !hint(row));
+    (codex_running(status) && queued).then_some(Staged::Working)
+}
+
+/// Codex's Working row as 0.177.4 draws it over a running turn: the row
+/// [`codex_working`] accepts, or that row going on with ` · ` and what codex
+/// adds there (`1 background terminal running · /ps to view…`, measured).
+fn codex_running(row: &str) -> bool {
+    codex_working(row)
+        || (row.starts_with("• Working (")
+            && row
+                .split_once("esc to interrupt) · ")
+                .is_some_and(|(_, rest)| !rest.is_empty()))
+}
+
+/// The row codex 0.177.4 draws under a finished turn's answer:
+/// `  Worked for <duration> • <HH:MM>`, the duration one to three `<n>h`,
+/// `<n>m`, `<n>s` words in that order (measured: `Worked for 3s • 21:20`).
+fn codex_completion(row: &str) -> bool {
+    let Some((duration, clock)) = row
+        .strip_prefix("  Worked for ")
+        .and_then(|rest| rest.split_once(" • "))
+    else {
+        return false;
+    };
+    let mut units = b"hms".iter();
+    let words: Vec<&str> = duration.split(' ').collect();
+    let measured = words.iter().all(|word| {
+        let Some((&unit, digits)) = word.as_bytes().split_last() else {
+            return false;
+        };
+        !digits.is_empty()
+            && digits.len() <= 3
+            && digits.iter().all(u8::is_ascii_digit)
+            && units.any(|&next| next == unit)
+    });
+    let clock = clock.as_bytes();
+    measured
+        && (1..=3).contains(&words.len())
+        && clock.len() == 5
+        && clock[2] == b':'
+        && [0, 1, 3, 4].iter().all(|&at| clock[at].is_ascii_digit())
+}
+
 /// The row that closes a ruled codex box: the first under the prompt that is a
 /// rule as wide as the one directly over it. Codex draws both from the first
 /// column and every draft row under the `›` indent, so a rule typed into the
@@ -5629,6 +5746,184 @@ mod tests {
             "the widest effort word, which is what the fact's cap and the \
              picker's column are sized to"
         );
+    }
+
+    mod staged {
+        use super::super::{Staged, codex_staged};
+
+        /// A measured frame as `capture-pane -p` prints it.
+        macro_rules! frame {
+            ($name:literal) => {
+                crate::sgr::plain_text(styled!($name))
+            };
+        }
+
+        /// A measured frame as `capture-pane -e` prints it.
+        macro_rules! styled {
+            ($name:literal) => {
+                include_str!(concat!(
+                    "../../tests/fixtures/codex-composer/",
+                    $name,
+                    ".esc"
+                ))
+            };
+        }
+
+        #[test]
+        fn a_measured_staged_draft_reads_working_while_the_turn_runs_and_idle_after() {
+            for (name, frame, want) in [
+                (
+                    "working 80x30",
+                    frame!("codex-working-draft-framed-0.177.4-80x30"),
+                    Some(Staged::Working),
+                ),
+                (
+                    "working 199x39",
+                    frame!("codex-working-draft-framed-0.177.4-199x39"),
+                    Some(Staged::Working),
+                ),
+                (
+                    "persistent fast",
+                    frame!("codex-working-draft-framed-persistent-fast-0.177.4-199x39"),
+                    Some(Staged::Working),
+                ),
+                (
+                    "idle after the turn",
+                    frame!("codex-idle-draft-framed-0.177.4-80x30"),
+                    Some(Staged::Idle),
+                ),
+                (
+                    "an empty box in a running turn",
+                    frame!("codex-working-0.177.4-80x30"),
+                    None,
+                ),
+                (
+                    "the box emptied by the Enter",
+                    frame!("codex-steered-0.177.4-80x30"),
+                    None,
+                ),
+                (
+                    "a compacting seat",
+                    frame!("codex-busy-persistent-fast-0.177.4-199x39"),
+                    None,
+                ),
+                (
+                    "an idle seat",
+                    frame!("codex-idle-fast-0.177.4-199x39"),
+                    None,
+                ),
+            ] {
+                assert_eq!(codex_staged(&frame), want, "{name}");
+            }
+            for (name, styled, want) in [
+                (
+                    "working",
+                    styled!("codex-working-draft-framed-0.177.4-80x30"),
+                    Staged::Working,
+                ),
+                (
+                    "idle",
+                    styled!("codex-idle-draft-framed-0.177.4-80x30"),
+                    Staged::Idle,
+                ),
+            ] {
+                assert_eq!(
+                    codex_staged(styled),
+                    Some(want),
+                    "the styled {name} capture"
+                );
+            }
+        }
+
+        /// One row changed in a measured frame: only codex's own spellings read.
+        #[test]
+        fn every_other_row_over_or_under_the_box_reads_nothing() {
+            let busy = frame!("codex-working-draft-framed-0.177.4-80x30");
+            let idle = frame!("codex-idle-draft-framed-0.177.4-80x30");
+            let working = "• Working (8s • esc to interrupt)";
+            let done = "  Worked for 3s • 21:20";
+            assert!(
+                busy.contains(working) && idle.contains(done),
+                "the measured rows"
+            );
+            for (row, want) in [
+                (
+                    "• Working (8s • esc to interrupt) · 1 background terminal running · /ps to view…",
+                    Some(Staged::Working),
+                ),
+                ("• Working (8s • esc to interrupt) and more", None),
+                ("• Working (8s)", None),
+                ("• Compacting context (8s • esc to interrupt)", None),
+                ("  • Working (8s • esc to interrupt)", None),
+            ] {
+                let frame = busy.replacen(working, row, 1);
+                assert_eq!(codex_staged(&frame), want, "{row}");
+            }
+            let tip = busy.replacen(
+                working,
+                &format!("{working}\n  └ Tip: Press ⌃t to open the full transcript."),
+                1,
+            );
+            assert_eq!(codex_staged(&tip), Some(Staged::Working), "a detail row");
+            let preview = busy.replacen(working, &format!("{working}\n  ↳ later"), 1);
+            assert_eq!(codex_staged(&preview), None, "input waiting for the turn");
+            for (row, want) in [
+                ("  Worked for 1h 2m 3s • 09:41", Some(Staged::Idle)),
+                ("  Worked for 12m 05s • 23:59", Some(Staged::Idle)),
+                ("  Worked for 3s", None),
+                ("  Worked for 3s • 21:20 PM", None),
+                ("  Worked for 3s • 9:20", None),
+                ("  Worked for 3x • 21:20", None),
+                ("  Worked for s • 21:20", None),
+                ("  Worked for 3s 2m • 21:20", None),
+                ("  Worked for 1h 2m 3s 4s • 21:20", None),
+                ("Worked for 3s • 21:20", None),
+                ("• stub answer 1", None),
+            ] {
+                let frame = idle.replacen(done, row, 1);
+                assert_eq!(codex_staged(&frame), want, "{row}");
+            }
+            let footer = "  tab to queue message";
+            assert!(busy.contains(footer), "the measured hint");
+            for (row, want) in [
+                ("  tab to queue message and more", None),
+                ("  ← for agents · ? for shortcuts", None),
+                ("tab to queue message", None),
+            ] {
+                let frame = busy.replacen(footer, row, 1);
+                assert_eq!(codex_staged(&frame), want, "{row}");
+            }
+            let heads = [
+                "  GPT-6.3-Astra medium · /private/tmp/probe/0000000000000000000/scratchpad/p0e/…",
+                "  GPT-6.3-Astra medium · /private/tmp/probe/0000000000000000000/scratchpad/p0h/",
+            ];
+            for (frame, head) in [(&busy, heads[0]), (&idle, heads[1])] {
+                assert!(frame.contains(head), "SETUP: the measured footer head");
+                for other in [
+                    "  unexpected footer",
+                    "  GPT-6.3-Astra · path",
+                    "GPT-6.3-Astra medium · path",
+                ] {
+                    assert_eq!(
+                        codex_staged(&frame.replacen(head, other, 1)),
+                        None,
+                        "{other}"
+                    );
+                }
+                let gap = frame.replacen(head, &format!("\n{head}"), 1);
+                assert_eq!(codex_staged(&gap), None, "a blank row under the rule");
+            }
+            let hinted = idle.trim_end().to_owned() + "\n  tab to queue message\n";
+            assert_eq!(codex_staged(&hinted), None, "a hint under a finished turn");
+            let shortcuts = idle.trim_end().to_owned() + "\n  ← for agents · ? for shortcuts\n";
+            assert_eq!(codex_staged(&shortcuts), None, "the empty box's hint row");
+            let open = busy
+                .rsplitn(2, "────")
+                .last()
+                .unwrap_or_default()
+                .to_owned();
+            assert_eq!(codex_staged(&open), None, "no lower rule");
+        }
     }
 
     mod frozen_grammar_tests {

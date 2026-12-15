@@ -1884,6 +1884,34 @@ pub fn version_proof(text: &[u8], slot: &str) -> Rows<super::VersionProof> {
     }
 }
 
+/// The ONE reader of `steer_start.<slot>` (`<release> <start>`): the
+/// release the busy-steer pins went in with and the start that took them. A
+/// second row is `duplicate`; a bare row, a release that is not one word of
+/// digits and dots, or a start [`proven_start`] refuses is `invalid`.
+/// `steer_off.<slot>` is not read: only a whole start row proves a steer.
+#[must_use]
+pub fn steer_start(text: &[u8], slot: &str) -> Rows<super::SteerStart> {
+    let rows = match sole_rows(text, &[format!("{STEER_START_PREFIX}{slot}")]) {
+        Ok(rows) => rows,
+        Err(why) => return Rows::Damaged(why),
+    };
+    let [Some(value)] = rows[..] else {
+        return Rows::Absent;
+    };
+    let release =
+        |word: &str| !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    value
+        .split_once(' ')
+        .filter(|(word, _)| release(word))
+        .and_then(|(word, start)| {
+            Some(super::SteerStart {
+                release: word.to_owned(),
+                start: proven_start(start, slot)?,
+            })
+        })
+        .map_or(Rows::Damaged("invalid"), Rows::Valid)
+}
+
 /// `<slot>:<launch_id>:<pid>:<identity>` for `slot`, or `None`.
 fn proven_start(value: &str, slot: &str) -> Option<super::ProvenStart> {
     let rest = value.strip_prefix(slot)?.strip_prefix(':')?;

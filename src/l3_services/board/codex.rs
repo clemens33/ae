@@ -427,8 +427,13 @@ pub enum Boundary {
         /// No parent turn.
         root: bool,
     },
-    /// `task_complete` (`turn_complete`) or `turn_aborted`.
-    Ended,
+    /// `task_complete` (`turn_complete`) or `turn_aborted`: the turn it
+    /// names, `None` when it names none (a `null`, empty or missing
+    /// `turn_id`; 0.177.4's `turn_aborted` writes `null`).
+    Ended {
+        /// The ended turn's id.
+        turn_id: Option<String>,
+    },
     /// A line that names a boundary and cannot be read as one.
     Unreadable,
 }
@@ -478,7 +483,10 @@ fn boundary_of(value: &crate::json::Value) -> Result<Option<Boundary>, Repeated>
     match text_of(event, "type")? {
         Some("task_started" | "turn_started") => {}
         Some("task_complete" | "turn_complete" | "turn_aborted") => {
-            return Ok(Some(Boundary::Ended));
+            let turn_id = text_of(event, "turn_id")?
+                .filter(|turn| !turn.is_empty())
+                .map(str::to_owned);
+            return Ok(Some(Boundary::Ended { turn_id }));
         }
         _ => return Ok(None),
     }
@@ -1437,7 +1445,9 @@ mod tests {
         );
         assert_eq!(
             super::turn_boundary(complete.as_bytes()),
-            Some(super::Boundary::Ended)
+            Some(super::Boundary::Ended {
+                turn_id: Some(STEER_TURN.to_owned())
+            })
         );
         let child = started.replacen(r#""parent_turn_id":null"#, r#""parent_turn_id":"p""#, 1);
         assert_eq!(
@@ -1450,7 +1460,7 @@ mod tests {
         let aborted = r#"{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":null,"reason":"interrupted"}}"#;
         assert_eq!(
             super::turn_boundary(aborted.as_bytes()),
-            Some(super::Boundary::Ended)
+            Some(super::Boundary::Ended { turn_id: None })
         );
         let unreadable = [
             started.replacen(
@@ -1557,11 +1567,45 @@ mod tests {
         assert!(super::may_be_boundary(escaped_end.as_bytes()));
         assert_eq!(
             super::turn_boundary(escaped_end.as_bytes()),
-            Some(super::Boundary::Ended)
+            Some(super::Boundary::Ended {
+                turn_id: Some("t".to_owned())
+            })
         );
         assert!(!super::may_be_boundary(
             br#"{"type":"event_msg","payload":{"type":"token_count"}}"#
         ));
+        for (line, turn_id) in [
+            (
+                r#"{"type":"event_msg","payload":{"type":"turn_complete","turn_id":"u"}}"#,
+                Some("u"),
+            ),
+            (
+                r#"{"type":"event_msg","payload":{"type":"task_complete","turn_id":""}}"#,
+                None,
+            ),
+            (
+                r#"{"type":"event_msg","payload":{"type":"task_complete","turn_id":7}}"#,
+                None,
+            ),
+            (
+                r#"{"type":"event_msg","payload":{"type":"task_complete"}}"#,
+                None,
+            ),
+        ] {
+            assert_eq!(
+                super::turn_boundary(line.as_bytes()),
+                Some(super::Boundary::Ended {
+                    turn_id: turn_id.map(str::to_owned)
+                }),
+                "{line}"
+            );
+        }
+        let twice = r#"{"type":"event_msg","payload":{"type":"task_complete","turn_id":"u","turn_id":"u"}}"#;
+        assert_eq!(
+            super::turn_boundary(twice.as_bytes()),
+            Some(super::Boundary::Unreadable),
+            "an end that names its turn twice"
+        );
         assert_eq!(
             super::turn_boundary(b"not json"),
             Some(super::Boundary::Unreadable)
