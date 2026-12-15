@@ -202,7 +202,12 @@ fn a_create_with_unblocked_defaults_runs_beside_a_block_on_another_scope() {
     });
     assert!(started, "both defaults started their own client's fake");
     let meta = rig.meta(TARGET);
-    for expected in ["profile.main=fine-lead", "profile.worker.0=fine-pair"] {
+    for expected in [
+        "profile.main=fine-lead",
+        "profile.worker.0=fine-pair",
+        "agent_bin.main=claude",
+        "agent_bin.worker.0=claude",
+    ] {
         assert!(
             meta.lines().any(|line| line == expected),
             "{expected}: {meta}"
