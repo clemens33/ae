@@ -405,15 +405,25 @@ const QUOTA_UNREADABLE: &str = "a profile whose scope ae cannot read (unsupporte
 /// no unreadable scope, because ae's create refuses it.
 const QUOTA_UNREADABLE_DISPATCHER: &str = "an identified scope whose reading is unavailable (unsupported, stale, no window) is chosen like one with headroom until its own pane shows a usage limit; then step away from it. A recognized harness whose scope no configured client identifies is no unavailable reading: ae's create refuses it, and the owner binds its profile to a configured client.";
 
+/// The unsuitable-defaults sentence of [`QUOTA_GUIDANCE`] a lead reads.
+const QUOTA_DEFAULTS: &str = "When configured defaults are unsuitable, pass an explicit override; ae never substitutes a profile for you.";
+
+/// What the dispatcher reads there instead. Only a creation that waits for the
+/// owner proposes an override. The one-turn shortcut carries the owner's exact
+/// overrides or omits the flags, so an unsuitable default is ae's refusal to
+/// report, never a profile the seat swaps in.
+const QUOTA_DEFAULTS_DISPATCHER: &str = "On the owner-confirmation path, when configured defaults are unsuitable, propose an explicit override; ae never substitutes a profile for you. The one-turn shortcut carries only the owner's exact overrides or omits the override flags, and it chooses no profile.";
+
 /// The quota guidance the orchestrator seat reads: the lead's text with its
-/// creation query scoped to the creations that need the owner, and its
-/// unreadable-scope sentence split from the unidentified scope. Nothing else
-/// differs. A span that the shared text no longer holds leaves that part shared,
-/// and the dispatcher render tests fail on it.
+/// creation query and its profile selection scoped to the creations that need the
+/// owner, and its unreadable-scope sentence split from the unidentified scope.
+/// Nothing else differs. A span that the shared text no longer holds leaves that
+/// part shared, and the dispatcher render tests fail on it.
 fn dispatcher_quota_guidance() -> String {
     QUOTA_GUIDANCE
         .replacen(QUOTA_OPENING, QUOTA_OPENING_DISPATCHER, 1)
         .replacen(QUOTA_UNREADABLE, QUOTA_UNREADABLE_DISPATCHER, 1)
+        .replacen(QUOTA_DEFAULTS, QUOTA_DEFAULTS_DISPATCHER, 1)
 }
 
 const STATE_GUIDANCE: &str = " STATE REASONS: The human decides from this text ALONE, without opening your pane. Write 2–5 sentences (80–600 chars): the decision, each option with its impact, your recommendation and why, and the path to the long form (`.local/<file>` or memo `<topic>`). A pointer such as `see pane`, `as discussed`, `elaboration given` is a violation of this rule. Shape: `<decision>: 1. <option and impact> | 2. <option and impact> (recommend 1 because <reason>; details: .local/<file> or memo <topic>)`. Number the options and name the recommended one by its number, so the human answers by number. With several open decisions, number each decision too, with its numbered options and recommendation in one parenthesis: `Decide by number: 1. <decision> (1 <option and impact>, 2 <option and impact>; recommend 1 because <reason>) | 2. <decision> (1 <option and impact>, 2 <option and impact>; recommend 2 because <reason>). Details: .local/<file> or memo <topic>`. If they do not fit 600 chars, show the first decision here and number all of them in the long form. For `waiting-agent`, name the agent you wait on, what you need from them, and the long-form path. For `blocked`, state what blocks, who or what unblocks it, what you tried, and the long-form path. Good: `Layout for the split panes: 1. Vertical keeps panes readable | 2. Horizontal shows more context (recommend 1 because readability matters; details: .local/layout.md)`. Bad: `S3 elaboration given in pane`.\n";
@@ -2684,6 +2694,25 @@ mod tests {
                 "An unknown quota counts as USABLE, for every client alike: an identified scope whose reading is unavailable (unsupported, stale, no window) is chosen like one with headroom until its own pane shows a usage limit; then step away from it. A recognized harness whose scope no configured client identifies is no unavailable reading: ae's create refuses it, and the owner binds its profile to a configured client. Correlation is an agent inference"
             ),
             "{dispatcher}"
+        );
+        // Profile selection is the owner-confirmation path's alone: the shortcut
+        // carries the owner's exact overrides or omits the flags. The lead keeps
+        // the sentence as the shared text spells it.
+        assert!(
+            dispatcher.contains(
+                "Never knowingly choose a profile whose applicable EFFECTIVE window is exhausted or blocked. On the owner-confirmation path, when configured defaults are unsuitable, propose an explicit override; ae never substitutes a profile for you. The one-turn shortcut carries only the owner's exact overrides or omits the override flags, and it chooses no profile. Treat missing, stale"
+            ),
+            "{dispatcher}"
+        );
+        assert!(
+            !dispatcher.contains("pass an explicit override"),
+            "{dispatcher}"
+        );
+        assert!(
+            QUOTA_GUIDANCE.contains(
+                "When configured defaults are unsuitable, pass an explicit override; ae never substitutes a profile for you."
+            ),
+            "the lead keeps the shared sentence"
         );
         // The rest of the lead's text is untouched.
         assert!(

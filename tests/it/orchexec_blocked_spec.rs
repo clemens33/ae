@@ -179,7 +179,41 @@ fn a_create_refuses_a_blocked_seat_override_with_nothing_written() {
     );
     refused_with_nothing_written(&rig, &dispatcher, &out);
     let why = words(&out);
-    for named in ["scope client-muse blocked", "ae quota clear client-muse"] {
+    for named in [
+        "seat 'lead' (profile 'blocked-lead')",
+        "scope client-muse blocked",
+        "ae quota clear client-muse",
+    ] {
+        assert!(why.contains(named), "{named} missing: {why}");
+    }
+    assert!(!why.contains("seat 'colead'"), "{why}");
+}
+
+#[test]
+fn a_create_names_a_blocked_override_beside_a_blocked_default() {
+    let (rig, dispatcher) = fixture("blocked-override-and-default");
+    plant_block(&rig);
+    let path = project(&rig, "fine-lead", "blocked-pair");
+    let out = run(
+        &rig,
+        &dispatcher.pane,
+        &[
+            TARGET,
+            "--dir",
+            &path,
+            "--local",
+            "--lead",
+            "blocked-lead",
+            "--no-attach",
+        ],
+    );
+    refused_with_nothing_written(&rig, &dispatcher, &out);
+    let why = words(&out);
+    for named in [
+        "seat 'lead' (profile 'blocked-lead')",
+        "seat 'colead' (profile 'blocked-pair')",
+        "ae quota clear client-muse",
+    ] {
         assert!(why.contains(named), "{named} missing: {why}");
     }
 }

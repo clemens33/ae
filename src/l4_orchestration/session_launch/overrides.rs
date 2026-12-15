@@ -612,6 +612,19 @@ fn resolve_one_override(
     agent: &str,
     value: &str,
 ) -> Result<ResolvedSeatOverride, SeatOverrideRefusal> {
+    resolve_override(ctx, agent, value, true)
+}
+
+/// [`resolve_one_override`], with the standing vendor block judged here only
+/// when `judge_blocks`. The dispatcher's audited create passes `false`: its
+/// under-lock roster judge ([`blocked_seats`]) refuses every blocked seat, an
+/// override among them, by seat, profile and reason, before it records anything.
+fn resolve_override(
+    ctx: &OverrideCtx,
+    agent: &str,
+    value: &str,
+    judge_blocks: bool,
+) -> Result<ResolvedSeatOverride, SeatOverrideRefusal> {
     if !ctx.agents.iter().any(|known| known == agent) {
         return Err(SeatOverrideRefusal::Usage(format!(
             "Error: unknown launch agent '{agent}' in --seat. Known agents: {}.",
@@ -623,13 +636,15 @@ fn resolve_one_override(
     // takes no seat: the one refusal `spawn --using` owes too, before any
     // server effect. An `OpenCode` block of one upstream provider refuses only
     // the profiles whose model id names that provider.
-    if let Some(why) = crate::vendorblock::scope_refusal_in(
-        ctx.cfg,
-        ctx.state_root,
-        &profile,
-        client.as_deref(),
-        crate::time::Timestamp::now().epoch(),
-    ) {
+    if judge_blocks
+        && let Some(why) = crate::vendorblock::scope_refusal_in(
+            ctx.cfg,
+            ctx.state_root,
+            &profile,
+            client.as_deref(),
+            crate::time::Timestamp::now().epoch(),
+        )
+    {
         return Err(SeatOverrideRefusal::Failed(format!("Error: {why}")));
     }
     let (command, parsed) = if let Some(label) = client.as_deref() {
@@ -904,8 +919,9 @@ pub(super) fn validate_seat_overrides(
     dir: &Path,
     resuming: bool,
     running: bool,
+    judge_blocks: bool,
 ) -> Result<Option<SeatOverrideSnapshot>, SeatOverrideRefusal> {
-    let snapshot = seat_override_snapshot(env, plan, dir, resuming, running)?;
+    let snapshot = seat_override_snapshot(env, plan, dir, resuming, running, judge_blocks)?;
     if resuming && !running {
         let refusal = match &snapshot {
             Some(held) => restored_profiles_refusal(plan, dir, &held.cfg, &held.overrides),
@@ -1019,6 +1035,7 @@ fn seat_override_snapshot(
     dir: &Path,
     resuming: bool,
     running: bool,
+    judge_blocks: bool,
 ) -> Result<Option<SeatOverrideSnapshot>, SeatOverrideRefusal> {
     if let Some(line) = solo_resume_refusal(plan, dir, resuming) {
         return Err(SeatOverrideRefusal::Usage(line));
@@ -1115,7 +1132,7 @@ fn seat_override_snapshot(
         ..ctx
     };
     for (agent, value) in &plan.seat_profiles {
-        overrides.push(resolve_one_override(&ctx, agent, value)?);
+        overrides.push(resolve_override(&ctx, agent, value, judge_blocks)?);
     }
     // Flagless seats last: the explicit loop above already judged every seat
     // a flag names, so these are exactly the carried labels the flags left
@@ -1420,7 +1437,7 @@ mod automatic_identity_tests {
             seat_profiles: vec![("mate".to_owned(), "mate-new".to_owned())],
             ..Plan::default()
         };
-        let snapshot = seat_override_snapshot(&env, &plan, &dir, true, false);
+        let snapshot = seat_override_snapshot(&env, &plan, &dir, true, false, true);
         let _ = std::fs::remove_dir_all(&root);
         let moved: Vec<(String, String, Option<String>, String)> = snapshot
             .expect("the flagged resume is accepted")
@@ -1548,7 +1565,7 @@ mod blocked_seat_tests {
             ..Plan::default()
         };
         let dir = env.home.join("sessions").join("s");
-        let snapshot = seat_override_snapshot(env, &plan, &dir, false, false)
+        let snapshot = seat_override_snapshot(env, &plan, &dir, false, false, true)
             .expect("the pair resolves while no block stands")
             .expect("an override yields a snapshot");
         (plan, snapshot)

@@ -336,20 +336,27 @@ pub(super) fn check_seat_overrides(
     dir: &Path,
     preflight_meta_present: bool,
     running_preflight: bool,
+    judge_blocks: bool,
     err: &mut impl Write,
 ) -> crate::error::Result<ControlFlow<u8, Option<SeatOverrideSnapshot>>> {
-    let seat_overrides =
-        match validate_seat_overrides(env, plan, dir, preflight_meta_present, running_preflight) {
-            Ok(snapshot) => snapshot,
-            Err(SeatOverrideRefusal::Usage(line)) => {
-                writeln!(err, "{line}")?;
-                return Ok(ControlFlow::Break(EXIT_USAGE));
-            }
-            Err(SeatOverrideRefusal::Failed(line)) => {
-                writeln!(err, "{line}")?;
-                return Ok(ControlFlow::Break(EXIT_FAILED));
-            }
-        };
+    let seat_overrides = match validate_seat_overrides(
+        env,
+        plan,
+        dir,
+        preflight_meta_present,
+        running_preflight,
+        judge_blocks,
+    ) {
+        Ok(snapshot) => snapshot,
+        Err(SeatOverrideRefusal::Usage(line)) => {
+            writeln!(err, "{line}")?;
+            return Ok(ControlFlow::Break(EXIT_USAGE));
+        }
+        Err(SeatOverrideRefusal::Failed(line)) => {
+            writeln!(err, "{line}")?;
+            return Ok(ControlFlow::Break(EXIT_FAILED));
+        }
+    };
     // A stopped session's resume names every `[profile_successors]` row it
     // ignores, once, whether or not one of its seats records that source.
     if preflight_meta_present && !running_preflight {
