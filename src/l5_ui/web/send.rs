@@ -62,6 +62,9 @@ pub const ANSWER_MAX: usize = 120;
 pub const RETIRED_MAX: usize = 512;
 /// The words of a pasted ask whose submit was not confirmed.
 const UNCERTAIN: &str = "uncertain: pasted, its submit not confirmed; not resent";
+/// What a draft whose busy steer may have landed in the running turn says.
+const STEERED: &str =
+    "held: may have landed in the running turn; not resent, check the orchestrator";
 /// The receipt words of a withdrawn draft.
 const WITHDRAWN: &str = "withdrawn";
 /// The refusal of a control for a draft id that does not wait here.
@@ -887,8 +890,10 @@ impl Sending {
                 self.returned(&mut gate, effects, Some((&entry.id, Some(receipt))));
             }
             Step::Settled(other, _) => {
-                if matches!(other, Settled::Unknown(_) | Settled::Uncertain)
-                    && let Some(entry) = gate.entries.get_mut(record)
+                if matches!(
+                    other,
+                    Settled::Unknown(_) | Settled::Uncertain | Settled::Steered
+                ) && let Some(entry) = gate.entries.get_mut(record)
                 {
                     entry.doubt = true;
                 }
@@ -1697,6 +1702,7 @@ fn settled(outcome: submit::Outcome, receipt: Option<Receipt>, said: &str) -> (W
     match outcome {
         submit::Outcome::Sent(..) => (Word::Sent, String::new()),
         submit::Outcome::Uncertain(_) => (Word::Unknown, UNCERTAIN.to_owned()),
+        submit::Outcome::Steered(_) => (Word::Unknown, STEERED.to_owned()),
         // As the app's redirect keeps it: a typed receipt that input may
         // have reached the seat outranks the journal's abandonment.
         submit::Outcome::NotDelivered(_) if receipt == Some(Receipt::Uncertain) => {

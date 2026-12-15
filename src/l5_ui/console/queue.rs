@@ -192,6 +192,14 @@ pub(crate) trait Io: Send + Sync {
     ///
     /// Why the line was not kept.
     fn fallback(&self, dest: &Dest, line: &str) -> Result<(), String>;
+    /// Journal the close of message `id`'s busy steer in `dest`'s console.
+    ///
+    /// # Errors
+    ///
+    /// Why no close was journaled: the steer stays held.
+    fn close_steer(&self, _dest: &Dest, _id: &str) -> Result<(), String> {
+        Err("this queue journals no busy steer".to_owned())
+    }
     /// Make one attempt; `begin` starts it and refuses once the quit began.
     fn attempt(&self, item: &Carrying, begin: &mut dyn FnMut() -> Result<(), String>) -> Step;
     /// The line `record` in `dest` still holds, while this process holds it.
@@ -643,7 +651,27 @@ impl Queue {
     /// back as a [`Done`]. [`Close::NotMine`] leaves `/close` to open asks.
     pub(crate) fn close(&self, id: Option<&str>) -> Close {
         let mut state = self.shared.lock();
-        let closed = state.model.close(id);
+        // A line a busy steer may have typed goes only once its close is in
+        // its session's journal: until then it stays paused, its record
+        // stays, and its seat's lane stays held behind it.
+        let steered = state.model.steered(id);
+        if let Some(steered) = &steered {
+            let dest = state.meta.values().find(|meta| meta.id == *steered);
+            let Some(dest) = dest.map(|meta| meta.dest.clone()) else {
+                return Close::Refused(format!("{steered} stays paused: its session is not known"));
+            };
+            drop(state);
+            if let Err(why) = self.shared.io.close_steer(&dest, steered) {
+                return Close::Refused(format!(
+                    "{steered} stays paused: its close could not be journaled ({why})"
+                ));
+            }
+            state = self.shared.lock();
+            if state.model.steered(Some(steered)).is_none() {
+                return Close::Refused(format!("{steered} changed while it was being closed"));
+            }
+        }
+        let closed = state.model.close(steered.as_deref().or(id));
         let Close::Withdrawn(effects) = closed else {
             return closed;
         };
@@ -847,6 +875,28 @@ impl State {
                             claim,
                         });
                     }
+                }
+                Effect::CloseSteer { id } => {
+                    let found = self.meta.iter_mut().find(|(_, meta)| meta.id == id);
+                    let Some((record, meta)) = found else {
+                        continue;
+                    };
+                    meta.left = true;
+                    meta.kept = false;
+                    returned.push(record.clone());
+                    let seat = meta.seat.clone();
+                    done.push(Done {
+                        hand: meta.hand,
+                        id,
+                        words: format!(
+                            "closed, not resent: it may have landed in {seat}'s running turn"
+                        ),
+                        seat,
+                        via: meta.via(),
+                        back: None,
+                        sent: false,
+                        abandoned: false,
+                    });
                 }
                 Effect::Return {
                     id,

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use super::submit::Outcome;
 use crate::deliver::Stage;
 use crate::store::{CONSOLE_DRAFT_CAP, Claim};
-use crate::tracked::{Bound, Failed, Refused, WaitClass};
+use crate::tracked::{Bound, Failed, Fault, Refused, WaitClass};
 
 /// The most messages that wait at once, reservations and unsaved ones included.
 pub(crate) const MAX_ITEMS: usize = 50;
@@ -149,6 +149,10 @@ pub(crate) enum Effect {
         keep: Option<String>,
         claim: Option<Claim>,
     },
+    /// Journal the close of the busy steer of message `id`, before any other
+    /// effect of its close, and give no words back: they may have landed in
+    /// a running turn, and a returned line invites a second copy.
+    CloseSteer { id: String },
 }
 
 /// One waiting message as its row shows it.
@@ -170,8 +174,8 @@ pub(crate) enum Standing {
     Queued,
     /// It is being delivered now.
     Sending,
-    /// Its outcome is not proven (`unknown` or `uncertain`): its seat's
-    /// queue waits for the human.
+    /// Its outcome is not proven (`unknown`, `uncertain` or `steered`): its
+    /// seat's queue waits for the human.
     Paused(&'static str),
     /// A retry of its unknown outcome waits for the human's confirmation.
     Confirming,
@@ -223,6 +227,8 @@ pub(crate) fn record_text(seat: &str, text: &str) -> String {
 enum Doubt {
     Uncertain,
     Unknown,
+    /// A busy steer may have pasted it into a running turn: never resent.
+    Steered,
 }
 
 impl Doubt {
@@ -230,6 +236,7 @@ impl Doubt {
         match self {
             Self::Uncertain => "uncertain",
             Self::Unknown => "unknown",
+            Self::Steered => "steered",
         }
     }
 }
@@ -714,6 +721,7 @@ impl Waiting {
                             State::Queued
                         }
                         Settled::Uncertain => State::Paused(Doubt::Uncertain),
+                        Settled::Steered => State::Paused(Doubt::Steered),
                         _ => State::Paused(Doubt::Unknown),
                     };
                     if let State::Paused(doubt) = state {
@@ -744,10 +752,9 @@ impl Waiting {
             .find(|item| item.id == id)
     }
 
-    /// `/close [id]`; a bare one names the paused message first, else the
-    /// newest queued one.
-    pub(crate) fn close(&mut self, id: Option<&str>) -> Close {
-        let found = match id {
+    /// Where the line `/close [id]` names stands ([`Self::close`]).
+    fn closing(&self, id: Option<&str>) -> Option<(usize, usize)> {
+        match id {
             Some(id) => self.position(|item| item.id == id),
             None => self
                 .position(|item| matches!(item.state, State::Paused(_) | State::ConfirmRetry))
@@ -759,8 +766,22 @@ impl Waiting {
                         .max()?;
                     self.position(|item| item.seq == newest)
                 }),
-        };
-        let Some((lane_at, item_at)) = found else {
+        }
+    }
+
+    /// The line `/close [id]` names ([`Self::close`]), when it is paused as
+    /// steered: its close must be journaled before [`Self::close`] lets it go.
+    pub(crate) fn steered(&self, id: Option<&str>) -> Option<String> {
+        let (lane_at, item_at) = self.closing(id)?;
+        let item = self.lanes.get(lane_at)?.items.get(item_at)?;
+        (item.state == State::Paused(Doubt::Steered)).then(|| item.id.clone())
+    }
+
+    /// `/close [id]`; a bare one names the paused message first, else the
+    /// newest queued one. A line paused as steered goes only once its close is
+    /// journaled ([`Self::steered`]); it gives nothing back.
+    pub(crate) fn close(&mut self, id: Option<&str>) -> Close {
+        let Some((lane_at, item_at)) = self.closing(id) else {
             return Close::NotMine;
         };
         let Some(lane) = self.lanes.get_mut(lane_at) else {
@@ -779,15 +800,24 @@ impl Waiting {
             return Close::NotMine;
         };
         self.lanes.retain(|lane| !lane.items.is_empty());
-        let mut effects = vec![Effect::Delete(item.record)];
+        let steered = item.state == State::Paused(Doubt::Steered);
+        let mut effects = Vec::new();
+        if steered {
+            effects.push(Effect::CloseSteer {
+                id: item.id.clone(),
+            });
+        }
+        effects.push(Effect::Delete(item.record));
         effects.extend(item.supersedes.into_iter().map(Effect::Delete));
-        effects.push(Effect::Return {
-            id: item.id,
-            text: item.text,
-            why: "withdrawn".into(),
-            keep: None,
-            claim: item.claim,
-        });
+        if !steered {
+            effects.push(Effect::Return {
+                id: item.id,
+                text: item.text,
+                why: "withdrawn".into(),
+                keep: None,
+                claim: item.claim,
+            });
+        }
         Close::Withdrawn(effects)
     }
 
@@ -799,6 +829,10 @@ impl Waiting {
         match item.state {
             State::Paused(Doubt::Uncertain) => Err(format!(
                 "an ask row for {id} exists; if it did not arrive, send it again as a new message"
+            )),
+            State::Paused(Doubt::Steered) => Err(format!(
+                "{id} is not resent: it may have landed in {}'s running turn; check {}, then /close {id}",
+                item.seat, item.seat
             )),
             State::Paused(Doubt::Unknown) => {
                 item.state = State::ConfirmRetry;
@@ -1051,6 +1085,12 @@ impl Waiting {
 }
 
 fn paused(item: &Item, doubt: Doubt) -> String {
+    if doubt == Doubt::Steered {
+        return format!(
+            "paused: the message may have landed in {}'s running turn (steered), so it is not resent — check {}; /close {}",
+            item.seat, item.seat, item.id
+        );
+    }
     format!(
         "paused: the message before may have landed ({}) — check {}; /close {} or /retry {}",
         doubt.word(),
@@ -1146,6 +1186,8 @@ pub(crate) enum Row {
     Absent,
     Verified,
     Unconfirmed,
+    /// A busy steer of the id stands: its paste may have landed.
+    Steered,
 }
 
 impl Row {
@@ -1153,6 +1195,7 @@ impl Row {
         match outcome {
             Outcome::Sent(..) => Self::Verified,
             Outcome::Uncertain(_) => Self::Unconfirmed,
+            Outcome::Steered(_) => Self::Steered,
             Outcome::NotDelivered(_) | Outcome::Unknown(..) => Self::Absent,
         }
     }
@@ -1180,15 +1223,26 @@ pub(crate) enum Settled {
     Failed(String),
     /// The words may have landed.
     Unknown(String),
+    /// A busy steer may have pasted the words into a running turn: they
+    /// are never sent again.
+    Steered,
 }
 
 /// Decide an attempt. First match wins: an ask row; a proven change of the
 /// bound seat; the admission; a return before delivery; a refusal before
 /// input; a typed wait. Everything else may have landed.
 pub(crate) fn settle(attempt: &Attempt<'_>, seat: &str) -> Settled {
+    // A steer whose paste may have landed holds whatever the journal read
+    // after it said, a failed or unfinished read included; only the verified
+    // opening the read found ends it.
+    let steered = attempt
+        .failed
+        .is_some_and(|failed| failed.fault == Fault::Steered);
     match attempt.row {
         Row::Verified => return Settled::Sent,
+        _ if steered => return Settled::Steered,
         Row::Unconfirmed => return Settled::Uncertain,
+        Row::Steered => return Settled::Steered,
         Row::Absent => {}
     }
     let said = attempt.failed.map_or("", |failed| failed.said.as_str());
@@ -1586,5 +1640,78 @@ mod tests {
             .checked_add(EXPIRY + Duration::from_secs(1))
             .expect("a later instant");
         assert_eq!(waiting.next(late), Next::Attempt(record));
+    }
+
+    /// A line a busy steer may have typed pauses as steered: `/retry` is
+    /// refused without the consent that sends a second copy, and `/close`
+    /// journals the steer's close first and gives no words back.
+    #[test]
+    fn a_steered_line_is_never_resent_and_its_close_gives_nothing_back() {
+        let steered = Attempt {
+            admission: Admission::Admitted,
+            row: Row::Steered,
+            before: None,
+            failed: None,
+        };
+        assert_eq!(settle(&steered, "lead"), Settled::Steered);
+        let now = Instant::now();
+        let mut waiting = Waiting::new();
+        let record = queue(&mut waiting, send("s1", "lead"), now);
+        assert!(attempt(&mut waiting, &record, Settled::Steered, now).is_empty());
+        let words: Vec<String> = waiting.rows().into_iter().map(|row| row.words).collect();
+        assert!(words[0].contains("may have landed"), "{words:?}");
+        assert!(!words[0].contains("/retry"), "{words:?}");
+        let refused = waiting.retry("s1").expect_err("a steered line");
+        assert!(refused.contains("not resent"), "{refused}");
+        assert!(!refused.contains("may paste a second copy"), "{refused}");
+        assert!(waiting.confirm("s1", true).is_err(), "no consent was asked");
+        assert_eq!(waiting.next(now), Next::Idle);
+        assert_eq!(
+            waiting.steered(None).as_deref(),
+            Some("s1"),
+            "its close journals first"
+        );
+        let Close::Withdrawn(effects) = waiting.close(None) else {
+            panic!("the paused line closes");
+        };
+        assert_eq!(
+            effects.first(),
+            Some(&Effect::CloseSteer { id: "s1".into() })
+        );
+        assert!(effects.contains(&Effect::Delete(record)), "{effects:?}");
+        assert_eq!(withdrawn(&Close::Withdrawn(effects)), None, "no words back");
+    }
+
+    /// A steer whose paste may have landed, read back through a failed
+    /// journal read, still pauses as steered: `/retry` is refused and
+    /// `/close` gives nothing back. Only a verified opening read ends it.
+    #[test]
+    fn a_possible_steer_holds_through_a_failed_journal_read() {
+        let failed = Failed {
+            fault: Fault::Steered,
+            said: "ae: ask to lead PAUSED".into(),
+            wait: None,
+            refused: None,
+        };
+        let unread = |row| Attempt {
+            admission: Admission::Admitted,
+            row,
+            before: None,
+            failed: Some(&failed),
+        };
+        assert_eq!(settle(&unread(Row::Absent), "lead"), Settled::Steered);
+        assert_eq!(settle(&unread(Row::Unconfirmed), "lead"), Settled::Steered);
+        assert_eq!(settle(&unread(Row::Verified), "lead"), Settled::Sent);
+        let now = Instant::now();
+        let mut waiting = Waiting::new();
+        let record = queue(&mut waiting, send("s2", "lead"), now);
+        let settled = settle(&unread(Row::Absent), "lead");
+        assert!(attempt(&mut waiting, &record, settled, now).is_empty());
+        let refused = waiting.retry("s2").expect_err("a possible steer");
+        assert!(refused.contains("not resent"), "{refused}");
+        let Close::Withdrawn(effects) = waiting.close(None) else {
+            panic!("the paused line closes");
+        };
+        assert_eq!(withdrawn(&Close::Withdrawn(effects)), None, "no words back");
     }
 }

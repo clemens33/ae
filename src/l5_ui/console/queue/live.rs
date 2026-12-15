@@ -348,6 +348,10 @@ impl Io for Live {
         })
     }
 
+    fn close_steer(&self, dest: &Dest, id: &str) -> Result<(), String> {
+        submit::close_steer(dest.console().dir(), id)
+    }
+
     fn delete(&self, dest: &Dest, record: &str) -> Result<(), String> {
         let held = locked(&self.records).remove(&(dest.dir.clone(), record.to_owned()));
         let draft = match held {

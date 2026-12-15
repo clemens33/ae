@@ -96,6 +96,9 @@ struct FixtureIo {
     holder_reads: Mutex<u32>,
     /// Each quit fallback: the composer's session directory and the line.
     fell: Mutex<Vec<(PathBuf, String)>>,
+    /// Each steer close asked for, by id, and whether it fails.
+    closes: Mutex<Vec<String>>,
+    close_fails: Mutex<bool>,
 }
 
 impl Io for FixtureIo {
@@ -144,6 +147,15 @@ impl Io for FixtureIo {
 
     fn consume(&self, _: &Dest, _: &Claim) -> Result<(), String> {
         Ok(())
+    }
+
+    fn close_steer(&self, _: &Dest, id: &str) -> Result<(), String> {
+        self.closes.lock().unwrap().push(id.into());
+        if *self.close_fails.lock().unwrap() {
+            Err("the journal is full".into())
+        } else {
+            Ok(())
+        }
     }
 
     fn fallback(&self, dest: &Dest, line: &str) -> Result<(), String> {
@@ -207,6 +219,8 @@ impl Rig {
             holder: Mutex::new(None),
             holder_reads: Mutex::new(0),
             fell: Mutex::new(Vec::new()),
+            closes: Mutex::new(Vec::new()),
+            close_fails: Mutex::new(false),
         });
         Self {
             queue: Queue::start(io.clone()),
@@ -973,4 +987,68 @@ fn a_direct_line_rearmed_by_its_attempt_fails_without_waiting() {
         done[0].words.contains("not delivered: blind stayed busy"),
         "{done:?}"
     );
+}
+
+/// A line a busy steer may have typed leaves only once its close is in its
+/// session's journal: a close that cannot be journaled is refused, the line
+/// stays paused with its record, and its seat's next line is not carried; a
+/// journaled close then lets it go with nothing given back.
+#[test]
+fn a_steered_close_that_cannot_be_journaled_keeps_the_line_paused_and_its_lane_held() {
+    let rig = Rig::new();
+    *rig.io.close_fails.lock().unwrap() = true;
+    let (hand, write) = rig.handoff(Rig::line_in("home", "steered"));
+    let record = write.record.clone();
+    write.saved();
+    let id = rig.queued_id(hand);
+    let attempt = rig.attempted("steered");
+    attempt.begin().unwrap();
+    attempt.settle(Settled::Steered);
+    let words = || {
+        let rows = rig.queue.rows();
+        let row = rows.iter().find(|row| row.id == id);
+        row.map(|row| row.words.clone()).unwrap_or_default()
+    };
+    let deadline = Instant::now() + TIMEOUT;
+    while !words().contains("may have landed") {
+        assert!(Instant::now() < deadline, "{:?}", rig.queue.rows());
+        thread::sleep(Duration::from_millis(10));
+    }
+    let (next, write) = rig.handoff(Rig::line_in("home", "next"));
+    write.saved();
+    rig.queued_id(next);
+
+    let refused = rig.queue.close(Some(&id));
+    assert!(
+        matches!(&refused, Close::Refused(why) if why.contains("stays paused")),
+        "{refused:?}"
+    );
+    assert!(
+        words().contains("may have landed"),
+        "{:?}",
+        rig.queue.rows()
+    );
+    assert_eq!(*rig.io.closes.lock().unwrap(), std::slice::from_ref(&id));
+    assert!(
+        rig.attempts.recv_timeout(SLOW_DELETE).is_err(),
+        "the next line waits behind the paused one"
+    );
+    assert!(
+        rig.io.deleted.lock().unwrap().is_empty(),
+        "the record stays"
+    );
+
+    *rig.io.close_fails.lock().unwrap() = false;
+    assert!(matches!(rig.queue.close(Some(&id)), Close::Withdrawn(_)));
+    let done = rig.settled();
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert!(done[0].words.contains("closed, not resent"), "{done:?}");
+    assert_eq!(done[0].back, None, "no words come back");
+    assert_eq!(*rig.io.closes.lock().unwrap(), [id.clone(), id]);
+    rig.attempted("next");
+    let deadline = Instant::now() + TIMEOUT;
+    while !rig.io.deleted.lock().unwrap().contains(&record) {
+        assert!(Instant::now() < deadline, "the record was never removed");
+        thread::sleep(Duration::from_millis(10));
+    }
 }

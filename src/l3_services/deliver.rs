@@ -513,11 +513,11 @@ impl crate::tracked::FailedFault for Failure {
             Self::Paste { .. }
             | Self::Unproved { .. }
             | Self::Unconfirmed { notice: false, .. }
-            | Self::Steered { .. }
             | Self::Gone {
                 stage: Stage::Entered,
                 ..
             } => return Fault::Reached,
+            Self::Steered { .. } => return Fault::Steered,
             Self::DeadPane => ReasonClass::TargetStopped,
             Self::Unproven { .. } => ReasonClass::PaneUnproven,
             Self::Abandoned { held } => held.class(),
