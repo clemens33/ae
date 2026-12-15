@@ -228,6 +228,44 @@ pub(super) fn launch_identity(
     Ok(cfg)
 }
 
+/// The refusal of a create whose DEFAULT roster seats stand on a scope its
+/// vendor refused, naming every such seat with its profile and the block, or
+/// `None` when no default seat is blocked or the roster does not resolve (the
+/// launch's own refusals say that). A seat an override replaces is judged where
+/// the override is resolved, so only the roster's own choices are judged here.
+/// Reads only the config and the standing block records; it writes nothing.
+pub(super) fn blocked_default_seats(
+    env: &Env,
+    plan: &Plan,
+    snapshot: Option<&SeatOverrideSnapshot>,
+    now: i64,
+) -> Option<String> {
+    let mut cfg = launch_identity(env, snapshot, true).ok()?;
+    if let Some(workers) = &plan.workers {
+        cfg.workers = Some(workers.clone());
+    }
+    let seats = super::launch_plan(&cfg, plan.main.as_deref(), crate::doors::home().as_deref())
+        .ok()?
+        .seats;
+    let replaced = |agent: &str| {
+        snapshot.is_some_and(|snapshot| snapshot.overrides.iter().any(|row| row.agent == agent))
+    };
+    let blocked: Vec<String> = seats
+        .iter()
+        .filter(|seat| !replaced(&seat.name))
+        .filter_map(|seat| {
+            crate::vendorblock::scope_refusal_in(&cfg, &env.home, &seat.profile, None, now)
+                .map(|why| format!("seat '{}' (profile '{}'): {why}", seat.name, seat.profile))
+        })
+        .collect();
+    (!blocked.is_empty()).then(|| {
+        format!(
+            "ae: create REFUSED — {}. Nothing was changed.",
+            blocked.join("; ")
+        )
+    })
+}
+
 /// Existing metadata deliberately bypasses this creation-only reservation.
 pub(super) fn reserved_launch_actor(
     env: &Env,

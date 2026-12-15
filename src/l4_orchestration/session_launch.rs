@@ -84,8 +84,8 @@ use crate::run::pair_judge::{
 };
 pub use capture::developer_record_carries;
 use overrides::{
-    SeatOverrideSnapshot, apply_seat_overrides, launch_identity, reserved_launch_actor,
-    restore_saved_roster, resume_successor_notes, running_override_refusal,
+    SeatOverrideSnapshot, apply_seat_overrides, blocked_default_seats, launch_identity,
+    reserved_launch_actor, restore_saved_roster, resume_successor_notes, running_override_refusal,
     validate_seat_overrides,
 };
 pub(crate) use overrides::{approved_pair, split_profile_client};
@@ -398,6 +398,10 @@ pub(crate) trait LaunchAudit {
     ///
     /// The refusal the launch prints.
     fn locked(&mut self, session: &str, dir: &Path, creates: bool) -> Result<(), String>;
+
+    /// Whether the audited launch is the seat's create form, the one launch
+    /// that builds a session out of its roster's own choices.
+    fn is_create(&self) -> bool;
 
     /// Called once the session's record is published, still under the same
     /// lock: `uuid` is the canonical session uuid that record holds.
@@ -1098,6 +1102,22 @@ fn launch(
     if let Some(audit) = audit.as_deref_mut() {
         let creates = crate::lifecycle::aliases::target(&dir).is_some()
             || !node_exists(&dir.join(crate::store::META));
+        // The seat's create judges the roster's own choices against the scopes
+        // their vendors refused, as a seat override is judged, and names every
+        // blocked seat before it records a request. An ordinary launch is not
+        // audited and keeps launching on whatever its roster says.
+        if creates
+            && audit.is_create()
+            && let Some(line) = blocked_default_seats(
+                env,
+                plan,
+                seat_overrides.as_ref(),
+                crate::time::Timestamp::now().epoch(),
+            )
+        {
+            writeln!(err, "{line}")?;
+            return Ok(EXIT_FAILED);
+        }
         if let Err(line) = audit.locked(&session, &dir, creates) {
             writeln!(err, "{line}")?;
             return Ok(EXIT_FAILED);

@@ -3023,6 +3023,10 @@ impl session_launch::LaunchAudit for SeatLaunch<'_> {
         Ok(())
     }
 
+    fn is_create(&self) -> bool {
+        self.form == SeatForm::Create
+    }
+
     fn built(&mut self, uuid: &str) {
         if let Some(dispatch) = self.written.as_mut()
             && dispatch.target_uuid.is_empty()
