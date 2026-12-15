@@ -3276,6 +3276,9 @@ pub(crate) enum WaitClass {
     /// A running turn the line is too long to steer: it waits for the turn
     /// to end.
     TooLong,
+    /// A running turn whose pane keeps too few rows for the line to steer
+    /// whole: it waits for the turn to end, and steers in a larger pane.
+    PaneFit,
 }
 
 impl WaitClass {
@@ -3302,6 +3305,7 @@ impl WaitClass {
             Self::CapFull => "cap-full",
             Self::Steer => "busy — will steer the running turn",
             Self::TooLong => "too long to steer, Codex busy",
+            Self::PaneFit => "too long for this pane to steer, Codex busy",
         }
     }
 }
@@ -7685,6 +7689,10 @@ mod tests {
                 (WaitClass::CapFull, "cap-full"),
                 (WaitClass::Steer, "busy — will steer the running turn"),
                 (WaitClass::TooLong, "too long to steer, Codex busy"),
+                (
+                    WaitClass::PaneFit,
+                    "too long for this pane to steer, Codex busy",
+                ),
             ] {
                 assert_eq!(class.word(), word);
             }

@@ -540,7 +540,11 @@ fn the_measured_80_by_20_clipping_size_holds_a_897_scalar_draft() {
     );
     let draft = web.draft(&route, &body);
     web.submit(&draft).expect(202, "state", "queued");
-    await_queued(&web, &draft, "queued (0 ahead, waiting: busy)");
+    await_queued(
+        &web,
+        &draft,
+        "queued (0 ahead, waiting: too long for this pane to steer, Codex busy)",
+    );
     assert!(matches!(super::lookup(&rig, &draft), super::Lookup::Absent));
     assert_eq!(rig.enter_count(), 1);
     assert_wire(&rig, &before);
@@ -605,6 +609,74 @@ fn owner_with_frame(mut rig: Rig, chat: bool, title: &str, orchestrator: bool) -
         writer.wait(&pane, "app composer", crate::app_mode::writing);
     }
     (writer, pane)
+}
+
+#[test]
+fn terminal_chat_delivers_pane_fit_holds_once_in_order_when_idle() {
+    let status = BUSY
+        .find("\x1b[1m\x1b[38;2;128;128;128m•")
+        .expect("measured Working status");
+    let (writer, pane) = owner_with_frame(
+        tui("bs-chat-pane-fit", &BUSY[status..]),
+        true,
+        &title_for(THREAD),
+        true,
+    );
+    let rig = &writer.tool;
+    writer.tmux(&["resize-window", "-t", &rig.pane, "-x", "80", "-y", "24"]);
+    rig.frame_barrier();
+    assert_eq!(
+        writer
+            .tmux(&[
+                "display-message",
+                "-t",
+                &rig.pane,
+                "-p",
+                "#{pane_width}x#{pane_height}",
+            ])
+            .trim(),
+        "80x24"
+    );
+    let working = writer.screen(&rig.pane);
+    assert!(working.contains("Working (") && working.contains("Ask Codex to do anything"));
+
+    let bodies = [BODY, "Then check the footer."];
+    for (ahead, body) in bodies.into_iter().enumerate() {
+        writer.raw(&pane, &format!("@lead {body}"));
+        writer.key(&pane, "Enter");
+        let expected =
+            format!("queued ({ahead} ahead, waiting: too long for this pane to steer, Codex busy)");
+        writer.wait(&pane, &expected, |screen| screen.contains(&expected));
+    }
+    rig.frame_barrier();
+    assert!(writer.asks().is_empty());
+    assert_no_input(rig);
+
+    // Keep the pane small. Only finishing the turn releases the queue.
+    append(
+        &rollout_path(rig, THREAD),
+        event_row(ACTIVE, "task_complete"),
+    );
+    fs::write(rig.scratch.join("control"), idle_frame(false))
+        .expect("draw the ordinary idle frame");
+    rig.frame_barrier();
+    await_evidence(CARRY_WAIT, || (writer.asks().len() >= 2).then_some(()))
+        .expect("the two held terminal asks opened at idle");
+    rig.frame_barrier();
+
+    let received = wire(rig);
+    let (first, second) = received
+        .strip_prefix(OPEN)
+        .and_then(|both| both.strip_suffix(&format!("{CLOSE}\r")))
+        .and_then(|both| both.split_once(&format!("{CLOSE}\r{OPEN}")))
+        .expect("two bracketed pastes, each followed by Enter");
+    assert!(!first.contains('\x1b') && !second.contains('\x1b'));
+    let first_id = request_id(&first.replace('\r', "\n"), bodies[0]);
+    let second_id = request_id(&second.replace('\r', "\n"), bodies[1]);
+    assert_ne!(first_id, second_id);
+    assert_eq!(rig.enter_count(), 2);
+    assert_eq!(openings(rig), [first_id, second_id]);
+    assert!(writer.asks().iter().all(|ask| ask.unverifiable.is_none()));
 }
 
 #[test]
