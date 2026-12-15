@@ -188,6 +188,10 @@ fn role_context(
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one fixture proves the dispatcher context in every launch shape"
+)]
 fn only_the_proved_dispatcher_main_seat_gets_the_dispatcher_context() {
     const DIRECT: &str = "For a direct owner request that qualifies for one-turn local creation, do not query quota.";
     const CONFIRMED: &str = "For a creation that requires owner confirmation, query <DIR>/quota once before choosing a profile.";
