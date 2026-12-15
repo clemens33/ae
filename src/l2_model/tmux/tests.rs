@@ -3873,6 +3873,38 @@ fn pane_current_path_argv_targets_the_pane_and_format() {
     );
 }
 
+/// The busy steer compares the title with the bound id's prefix: it is read
+/// as printed, an empty title is an answer, and only one line is one.
+#[test]
+fn a_pane_title_is_one_line_read_exactly_as_printed() {
+    let sock = ServerId::Selected(Selector::Socket(std::path::PathBuf::from("/tmp/s")));
+    assert_eq!(
+        super::pane_title_read_args(&sock, "%3"),
+        vec![
+            "-S",
+            "/tmp/s",
+            "display-message",
+            "-p",
+            "-t",
+            "%3",
+            "#{pane_title}"
+        ]
+    );
+    let read = super::interpret_pane_title;
+    let title = "01a27634-5489-75f0-8411-b5b83...";
+    assert_eq!(read(true, &format!("{title}\n")), Some(title.to_owned()));
+    assert_eq!(read(true, " ae:lead \n"), Some(" ae:lead ".to_owned()));
+    assert_eq!(read(true, "\n"), Some(String::new()), "an empty title");
+    for (label, printed) in [
+        ("two lines", "a\nb\n"),
+        ("no newline", "a"),
+        ("nothing", ""),
+    ] {
+        assert_eq!(read(true, printed), None, "{label}");
+    }
+    assert_eq!(read(false, &format!("{title}\n")), None, "a failed query");
+}
+
 /// The cwd proof of a wrapped trust folder compares this answer: a trailing
 /// blank or newline in a directory name must never read as its trimmed twin.
 #[test]

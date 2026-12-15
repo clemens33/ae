@@ -4344,6 +4344,253 @@ pub fn is_paste_diagnostic(action: &str) -> bool {
     action == RECEIPT_ACTION || action == RESUBMIT_ACTION
 }
 
+/// The row a busy steer writes into its session's journal BEFORE its paste,
+/// as [`CONSOLE_SINK`] with the console's id as its reference: the summary is
+/// `steer <attempt> <digest>`, the attempt 8 lowercase hex and the digest the
+/// SHA-256 lowercase hex of the waiting record's bytes, and the origin is
+/// [`WEB_ORIGIN`] when the web carried the line. It opens, closes and
+/// withdraws no request; [`steer_states`] is its one reader.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+pub const STEER_INPUT_ACTION: &str = "steer-input";
+
+/// The row a steer writes when it gave its line back before invoking the
+/// paste: `steer <attempt>` names the one attempt it withdraws.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+pub const STEER_WITHDRAWN_ACTION: &str = "steer-withdrawn";
+
+/// The row an explicit close of a paused steer writes: it ends the paused
+/// row and frees no record.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+pub const STEER_CLOSED_ACTION: &str = "steer-closed";
+
+/// Where one id's busy steer stands ([`SteerState`]).
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SteerPhase {
+    /// No steer row: the ordinary read-back decides.
+    #[default]
+    None,
+    /// The named attempt's marker stands, neither withdrawn nor verified:
+    /// its paste may have landed.
+    Live(String),
+    /// The last attempt was withdrawn before its paste: nothing was typed.
+    Withdrawn,
+    /// A verified opening followed a live marker.
+    Sent,
+    /// An explicit close followed a live or a conflicting marker.
+    Closed,
+    /// A marker no fold can place: a second attempt over a live, sent or
+    /// closed one, or a marker that does not parse. Held for good.
+    Conflict,
+}
+
+/// One id's steer rows folded in journal order ([`steer_states`]): a new
+/// attempt only from [`SteerPhase::None`] or [`SteerPhase::Withdrawn`], a
+/// withdrawal only of the live attempt it names, and every marker's digest
+/// kept until a withdrawal frees the id.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SteerState {
+    pub phase: SteerPhase,
+    /// The digests of every marker since the id was last free.
+    pub digests: Vec<String>,
+    /// A marker named no readable digest: every waiting record is held.
+    pub any: bool,
+}
+
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+impl SteerState {
+    /// Whether the id shows as a paused line: its paste may have landed and
+    /// nothing says it did.
+    #[must_use]
+    pub fn pauses(&self) -> bool {
+        matches!(self.phase, SteerPhase::Live(_) | SteerPhase::Conflict)
+    }
+
+    /// Whether a waiting record whose bytes hash to `digest` is never offered
+    /// for editing: every phase but a free one holds its markers' records.
+    #[must_use]
+    pub fn holds(&self, digest: &str) -> bool {
+        !matches!(self.phase, SteerPhase::None | SteerPhase::Withdrawn)
+            && (self.any || self.digests.iter().any(|held| held == digest))
+    }
+
+    fn fold(&mut self, event: &crate::events::Event) {
+        let summary = event.summary.as_deref().unwrap_or_default();
+        let words: Vec<&str> = summary.split(' ').collect();
+        match event.action.as_str() {
+            STEER_INPUT_ACTION => {
+                let marker = match words.as_slice() {
+                    ["steer", attempt, digest]
+                        if lower_hex(attempt, 8) && lower_hex(digest, 64) =>
+                    {
+                        Some((*attempt, *digest))
+                    }
+                    _ => None,
+                };
+                let free = matches!(self.phase, SteerPhase::None | SteerPhase::Withdrawn);
+                match (free, marker) {
+                    (true, Some((attempt, digest))) => {
+                        self.phase = SteerPhase::Live(attempt.to_owned());
+                        self.digests = vec![digest.to_owned()];
+                    }
+                    (_, Some((_, digest))) => {
+                        self.phase = SteerPhase::Conflict;
+                        self.digests.push(digest.to_owned());
+                    }
+                    (_, None) => {
+                        self.phase = SteerPhase::Conflict;
+                        self.any = true;
+                    }
+                }
+            }
+            STEER_WITHDRAWN_ACTION => {
+                let withdraws = matches!(
+                    (&self.phase, words.as_slice()),
+                    (SteerPhase::Live(live), ["steer", attempt]) if live == attempt
+                );
+                if withdraws {
+                    self.phase = SteerPhase::Withdrawn;
+                    self.digests.clear();
+                }
+            }
+            STEER_CLOSED_ACTION => {
+                if self.pauses() {
+                    self.phase = SteerPhase::Closed;
+                }
+            }
+            _ => {
+                if matches!(self.phase, SteerPhase::Live(_)) {
+                    self.phase = SteerPhase::Sent;
+                }
+            }
+        }
+    }
+}
+
+/// Whether `word` is exactly `len` lowercase hex digits.
+fn lower_hex(word: &str, len: usize) -> bool {
+    word.len() == len && word.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Whose steer rows a read folds ([`steer_states`]).
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SteerOrigin {
+    /// Rows with no `origin` member: the console's own.
+    Console,
+    /// Rows whose one `origin` member is exactly [`WEB_ORIGIN`].
+    Web,
+}
+
+/// Every steer of one origin in a journal ([`steer_states`]).
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SteerStates {
+    /// Each id's steer, folded in journal order.
+    pub states: std::collections::BTreeMap<String, SteerState>,
+    /// A marker of this origin named no id: no id can say which record it
+    /// holds, so every record is held.
+    pub damaged: bool,
+}
+
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+impl SteerStates {
+    /// Whether a waiting record whose bytes hash to `digest` is never offered
+    /// for editing: a damaged journal holds every record, and any id's steer
+    /// holds its own ([`SteerState::holds`]).
+    #[must_use]
+    pub fn holds(&self, digest: &str) -> bool {
+        self.damaged || self.states.values().any(|state| state.holds(digest))
+    }
+}
+
+/// Every steer of `read`'s origin in `rows`, keyed by id and folded in
+/// journal order. Only [`CONSOLE_SINK`] rows count, and a row's origin is its
+/// STRICT member ([`crate::events::OriginMember`]), never the lenient label.
+/// A verified opening of an id ([`Kind::Ask`], neither unverifiable nor
+/// unconfirmed, the same origin) folds into that id's steer when it has one;
+/// an id with no steer row has no entry, and its opening stays the ordinary
+/// read-back's. A marker with a missing or empty id, or a marker of either read
+/// whose origin member is malformed, damages the whole read; a malformed
+/// opening, withdrawal or close settles and frees nothing.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+#[must_use]
+pub fn steer_states(
+    rows: &[(crate::events::Event, crate::events::OriginMember)],
+    read: SteerOrigin,
+) -> SteerStates {
+    use crate::events::OriginMember;
+    const STEER_ROWS: [&str; 3] = [
+        STEER_INPUT_ACTION,
+        STEER_WITHDRAWN_ACTION,
+        STEER_CLOSED_ACTION,
+    ];
+    let own = match read {
+        SteerOrigin::Console => OriginMember::Absent,
+        SteerOrigin::Web => OriginMember::Web,
+    };
+    let mut folded = SteerStates::default();
+    for (event, member) in rows {
+        if event.actor != CONSOLE_SINK {
+            continue;
+        }
+        if *member == OriginMember::Malformed {
+            folded.damaged |= event.action == STEER_INPUT_ACTION;
+            continue;
+        }
+        if *member != own {
+            continue;
+        }
+        let id = event.reference.as_deref().filter(|id| !id.is_empty());
+        let action = event.action.as_str();
+        if STEER_ROWS.contains(&action) {
+            match id {
+                Some(id) => folded.states.entry(id.to_owned()).or_default().fold(event),
+                None if action == STEER_INPUT_ACTION => folded.damaged = true,
+                None => {}
+            }
+        } else if action == Kind::Ask.action()
+            && event.unverifiable.is_none()
+            && !summary_is_unconfirmed(event.summary.as_deref())
+            && let Some(state) = id.and_then(|id| folded.states.get_mut(id))
+        {
+            state.fold(event);
+        }
+    }
+    folded
+}
+
 /// The one [`RECEIPT_ACTION`] row of `receipt`; `fields` carries who pasted
 /// into which seat and the stored body.
 #[must_use]
@@ -4603,6 +4850,285 @@ mod failed_carry {
 #[cfg(test)]
 mod tests {
     mod chatq1_spec;
+
+    mod steer {
+        use super::super::{
+            CONSOLE_SINK, SteerOrigin, SteerPhase, SteerState, SteerStates, WEB_ORIGIN,
+            steer_states,
+        };
+        use crate::events::{Event, OriginMember};
+
+        type Row = (Event, OriginMember);
+
+        fn parsed(line: &str) -> Row {
+            Event::parse_line_with_origin(line).expect("a well-formed row")
+        }
+
+        const ID: &str = "ae-20261215T090000Z-0badc0de";
+        const A: &str = "0000000a";
+        const B: &str = "0000000b";
+
+        fn digest(fill: char) -> String {
+            std::iter::repeat_n(fill, 64).collect()
+        }
+
+        fn row(action: &str, summary: &str, extra: &str) -> Row {
+            let row = parsed(&format!(
+                r#"{{"ts":"2026-12-15T09:00:00Z","actor":"{CONSOLE_SINK}","action":"{action}","ref":"{ID}","summary":"{summary}"{extra}}}"#
+            ));
+            assert_eq!(row.0.reference.as_deref(), Some(ID), "SETUP: the row's id");
+            row
+        }
+
+        fn marker(attempt: &str, fill: char) -> Row {
+            row(
+                "steer-input",
+                &format!("steer {attempt} {}", digest(fill)),
+                "",
+            )
+        }
+
+        fn withdrawn(attempt: &str) -> Row {
+            row("steer-withdrawn", &format!("steer {attempt}"), "")
+        }
+
+        fn state(rows: &[Row]) -> SteerState {
+            steer_states(rows, SteerOrigin::Console)
+                .states
+                .remove(ID)
+                .unwrap_or_default()
+        }
+
+        #[test]
+        fn a_marker_holds_its_record_until_its_own_withdrawal() {
+            let live = state(&[marker(A, 'a')]);
+            assert_eq!(live.phase, SteerPhase::Live(A.to_owned()));
+            assert!(live.pauses());
+            assert!(live.holds(&digest('a')));
+            assert!(!live.holds(&digest('c')), "an unrelated record is offered");
+            let freed = state(&[marker(A, 'a'), withdrawn(A)]);
+            assert_eq!(freed.phase, SteerPhase::Withdrawn);
+            assert!(!freed.pauses() && !freed.holds(&digest('a')));
+            let other = state(&[marker(A, 'a'), withdrawn(B)]);
+            assert_eq!(
+                other.phase,
+                SteerPhase::Live(A.to_owned()),
+                "another attempt"
+            );
+            let again = state(&[marker(A, 'a'), withdrawn(A), marker(B, 'b')]);
+            assert_eq!(again.phase, SteerPhase::Live(B.to_owned()));
+            assert!(again.holds(&digest('b')) && !again.holds(&digest('a')));
+            assert_eq!(
+                steer_states(&[], SteerOrigin::Console),
+                SteerStates::default()
+            );
+        }
+
+        #[test]
+        fn a_second_attempt_over_a_live_sent_or_closed_one_is_held_for_good() {
+            let ask = row("ask", "the ask", "");
+            let closed = row("steer-closed", "", "");
+            for (label, before) in [
+                ("live", vec![marker(A, 'a')]),
+                ("sent", vec![marker(A, 'a'), ask]),
+                ("closed", vec![marker(A, 'a'), closed.clone()]),
+            ] {
+                let mut rows = before;
+                rows.extend([marker(B, 'b'), withdrawn(B), withdrawn(A)]);
+                let held = state(&rows);
+                assert_eq!(held.phase, SteerPhase::Conflict, "{label}");
+                assert!(held.pauses(), "{label}");
+                assert!(
+                    held.holds(&digest('a')) && held.holds(&digest('b')),
+                    "{label}"
+                );
+                assert!(!held.holds(&digest('c')), "{label}");
+            }
+            let closed_conflict = state(&[marker(A, 'a'), marker(B, 'b'), closed]);
+            assert_eq!(closed_conflict.phase, SteerPhase::Closed);
+            assert!(!closed_conflict.pauses());
+            assert!(closed_conflict.holds(&digest('a')) && closed_conflict.holds(&digest('b')));
+            for summary in [
+                "steer 0000000A ".to_owned() + &digest('a'),
+                format!("steer {A} {}", digest('g')),
+                format!("steer {A}"),
+                format!("steer {A} {} more", digest('a')),
+                String::new(),
+            ] {
+                let damaged = state(&[row("steer-input", &summary, "")]);
+                assert_eq!(damaged.phase, SteerPhase::Conflict, "{summary:?}");
+                assert!(damaged.any && damaged.holds(&digest('c')), "{summary:?}");
+            }
+        }
+
+        #[test]
+        fn only_a_verified_opening_after_a_live_marker_reads_sent() {
+            let sent = state(&[marker(A, 'a'), row("ask", "the ask", "")]);
+            assert_eq!(sent.phase, SteerPhase::Sent);
+            assert!(!sent.pauses() && sent.holds(&digest('a')));
+            let doubted = state(&[
+                marker(A, 'a'),
+                row("ask", "the ask", r#","unverifiable":"""#),
+            ]);
+            assert_eq!(doubted.phase, SteerPhase::Live(A.to_owned()));
+            let freed = state(&[marker(A, 'a'), withdrawn(A), row("ask", "the ask", "")]);
+            assert_eq!(
+                freed.phase,
+                SteerPhase::Withdrawn,
+                "the ordinary read-back decides"
+            );
+            assert!(
+                steer_states(&[row("ask", "the ask", "")], SteerOrigin::Console)
+                    .states
+                    .is_empty(),
+                "an opening with no marker is no steer"
+            );
+            let closed = state(&[marker(A, 'a'), row("steer-closed", "", "")]);
+            assert_eq!(closed.phase, SteerPhase::Closed);
+            assert!(!closed.pauses() && closed.holds(&digest('a')));
+        }
+
+        #[test]
+        fn the_web_and_the_console_read_only_their_own_markers() {
+            let web = row(
+                "steer-input",
+                &format!("steer {A} {}", digest('a')),
+                &format!(r#","origin":"{WEB_ORIGIN}""#),
+            );
+            assert_eq!(
+                (web.0.origin.as_deref(), web.1),
+                (Some(WEB_ORIGIN), OriginMember::Web),
+                "SETUP: the web origin"
+            );
+            assert!(
+                steer_states(std::slice::from_ref(&web), SteerOrigin::Console)
+                    .states
+                    .is_empty()
+            );
+            let read = steer_states(std::slice::from_ref(&web), SteerOrigin::Web);
+            assert_eq!(
+                read.states.get(ID).map(|state| &state.phase),
+                Some(&SteerPhase::Live(A.to_owned()))
+            );
+            let web_ask = row("ask", "the ask", &format!(r#","origin":"{WEB_ORIGIN}""#));
+            let console = state(&[marker(A, 'a'), web_ask]);
+            assert_eq!(
+                console.phase,
+                SteerPhase::Live(A.to_owned()),
+                "a web opening settles no console steer"
+            );
+            let web_read = steer_states(&[web, row("ask", "the ask", "")], SteerOrigin::Web);
+            assert_eq!(
+                web_read.states.get(ID).map(|state| &state.phase),
+                Some(&SteerPhase::Live(A.to_owned())),
+                "a console opening settles no web steer"
+            );
+            let agent = parsed(&format!(
+                r#"{{"ts":"2026-12-15T09:00:00Z","actor":"codex:lead","action":"steer-input","ref":"{ID}","summary":"steer {A} {}"}}"#,
+                digest('a')
+            ));
+            assert_eq!(
+                agent.0.reference.as_deref(),
+                Some(ID),
+                "SETUP: the row's id"
+            );
+            assert_eq!(
+                steer_states(&[agent], SteerOrigin::Console),
+                SteerStates::default(),
+                "only the console's rows"
+            );
+        }
+
+        #[test]
+        fn a_marker_that_names_no_id_holds_every_record() {
+            for unnamed in [r#""ref":"","#, ""] {
+                let event = parsed(&format!(
+                    r#"{{"ts":"2026-12-15T09:00:00Z","actor":"{CONSOLE_SINK}","action":"steer-input",{unnamed}"summary":"steer {A} {}"}}"#,
+                    digest('a')
+                ));
+                assert!(
+                    event.0.reference.as_deref().is_none_or(str::is_empty),
+                    "SETUP: no id"
+                );
+                let read = steer_states(std::slice::from_ref(&event), SteerOrigin::Console);
+                assert!(read.damaged && read.holds(&digest('c')), "{unnamed:?}");
+                assert!(
+                    !steer_states(&[event], SteerOrigin::Web).damaged,
+                    "another origin's read is not damaged"
+                );
+            }
+            let withdrawal = parsed(&format!(
+                r#"{{"ts":"2026-12-15T09:00:00Z","actor":"{CONSOLE_SINK}","action":"steer-withdrawn","summary":"steer {A}"}}"#
+            ));
+            assert!(
+                !steer_states(&[withdrawal], SteerOrigin::Console).damaged,
+                "an unnamed withdrawal frees nothing and damages nothing"
+            );
+            let held = steer_states(&[marker(A, 'a')], SteerOrigin::Console);
+            assert!(held.holds(&digest('a')) && !held.holds(&digest('c')));
+        }
+
+        /// A damaged `origin` member reads as no label to every display reader;
+        /// here it proves no ownership: its marker holds every record in both
+        /// reads, and its opening, withdrawal or close settles and frees nothing.
+        #[test]
+        fn a_malformed_origin_holds_every_record_and_settles_nothing() {
+            for (label, member) in [
+                (
+                    "duplicate",
+                    format!(r#","origin":"{WEB_ORIGIN}","origin":"{WEB_ORIGIN}""#),
+                ),
+                ("wrong type", r#","origin":7"#.to_owned()),
+                ("unknown", r#","origin":"elsewhere""#.to_owned()),
+            ] {
+                let input = row(
+                    "steer-input",
+                    &format!("steer {A} {}", digest('a')),
+                    &member,
+                );
+                assert_eq!(
+                    (input.0.origin.as_deref(), input.1),
+                    (None, OriginMember::Malformed),
+                    "SETUP: {label} reads as no label and as malformed"
+                );
+                for read in [SteerOrigin::Console, SteerOrigin::Web] {
+                    let folded = steer_states(std::slice::from_ref(&input), read);
+                    assert!(
+                        folded.damaged && folded.holds(&digest('c')),
+                        "{label} {read:?}"
+                    );
+                    assert!(folded.states.is_empty(), "{label} {read:?}");
+                }
+                for (other, extra) in [
+                    (row("ask", "the ask", &member), "an opening"),
+                    (withdrawn_with(A, &member), "a withdrawal"),
+                    (row("steer-closed", "", &member), "a close"),
+                ] {
+                    let console = state(&[marker(A, 'a'), other.clone()]);
+                    assert_eq!(
+                        console.phase,
+                        SteerPhase::Live(A.to_owned()),
+                        "{label} {extra} on the console"
+                    );
+                    let web_marker = row(
+                        "steer-input",
+                        &format!("steer {A} {}", digest('a')),
+                        &format!(r#","origin":"{WEB_ORIGIN}""#),
+                    );
+                    let web = steer_states(&[web_marker, other], SteerOrigin::Web);
+                    assert_eq!(
+                        web.states.get(ID).map(|state| &state.phase),
+                        Some(&SteerPhase::Live(A.to_owned())),
+                        "{label} {extra} on the web"
+                    );
+                }
+            }
+        }
+
+        fn withdrawn_with(attempt: &str, extra: &str) -> Row {
+            row("steer-withdrawn", &format!("steer {attempt}"), extra)
+        }
+    }
 
     use super::{
         CorrelationGap, CorrelationOutcome, CrossSession, EventFields, IdentityTriple, Kind,

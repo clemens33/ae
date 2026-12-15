@@ -661,6 +661,46 @@ fn set_version_writes_the_release_and_its_start_as_one_identity() {
 }
 
 #[test]
+fn a_steer_start_is_one_whole_row_of_a_release_and_this_slots_start() {
+    use super::{Meta, Rows, steer_start};
+    let read = |rows: &str| steer_start(rows.as_bytes(), "main");
+    let ok = "steer_start.main=0.177.4 main:tok-1:4242:Mon15Dec0800002026\n";
+    assert!(matches!(
+        read(ok),
+        Rows::Valid(steer) if steer.release == "0.177.4"
+            && steer.start.launch_id == "tok-1"
+            && steer.start.pid == 4242
+            && steer.start.identity == "Mon15Dec0800002026"
+    ));
+    assert!(
+        Meta::parse(ok).anomalies().is_empty(),
+        "the start row is a known key"
+    );
+    assert_eq!(read(""), Rows::Absent);
+    assert_eq!(read("steer_off.main=config\n"), Rows::Absent);
+    assert_eq!(read(&format!("{ok}{ok}")), Rows::Damaged("duplicate"));
+    for row in [
+        "steer_start.main\n",
+        "steer_start.main=\n",
+        "steer_start.main=0.177.4\n",
+        "steer_start.main= main:tok-1:4242:A\n",
+        "steer_start.main=v0.177.4 main:tok-1:4242:A\n",
+        "steer_start.main=0.177.4 worker.0:tok-1:4242:A\n",
+        "steer_start.main=0.177.4 main:tok-1:0:A\n",
+        "steer_start.main=0.177.4 main:tok-1:4242:\n",
+        "steer_start.main=0.177.4 main:tok-1:4242:A-B\n",
+        "steer_start.main=0.177.4  main:tok-1:4242:A\n",
+    ] {
+        assert_eq!(read(row), Rows::Damaged("invalid"), "{row:?}");
+    }
+    assert_eq!(
+        steer_start(ok.as_bytes(), "worker.0"),
+        Rows::Absent,
+        "another slot's row is not this slot's"
+    );
+}
+
+#[test]
 fn a_version_proof_is_both_rows_whole_and_anything_else_proves_nothing() {
     use super::{Meta, Rows, version_proof};
     let proof = |rows: &str| version_proof(rows.as_bytes(), "worker.1");

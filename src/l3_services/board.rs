@@ -1043,6 +1043,9 @@ pub(crate) struct RolloutCursor {
     witness: u64,
     /// The newest turn before the cursor: the turn a steer joins.
     turn: codex::TurnState,
+    /// The byte the boundary that opened `turn` starts at, while `turn` is
+    /// open: [`turn_since`] reads that record again.
+    opened_at: Option<u64>,
 }
 
 #[cfg_attr(
@@ -1127,7 +1130,7 @@ pub(crate) fn rollout_cursor(
     let Some((witness_from, witness)) = last else {
         return Err("no line end in the rollout's last 64 KiB".to_owned());
     };
-    let turn = newest_turn(&path, &metadata, commit.committed);
+    let (turn, opened_at) = newest_turn(&path, &metadata, commit.committed);
     Ok(RolloutCursor {
         path,
         identity: identity_of(&metadata),
@@ -1139,6 +1142,7 @@ pub(crate) fn rollout_cursor(
         witness_from,
         witness,
         turn,
+        opened_at,
     })
 }
 
@@ -1150,7 +1154,8 @@ pub(crate) fn rollout_cursor(
 )]
 const TURN_SPANS: [u64; 4] = [64 * 1024, 1024 * 1024, 8 * 1024 * 1024, 16 * 1024 * 1024];
 
-/// The newest turn boundary before `at`, read back through widening spans.
+/// The newest turn boundary before `at`, read back through widening spans,
+/// with the byte an open turn's opening boundary starts at.
 /// A span's first line may begin before the span, so it is skipped; a
 /// boundary cut there is read whole by the next span, and any later one is
 /// newer anyway. Before any turn start only a line that may be a boundary is
@@ -1160,7 +1165,11 @@ const TURN_SPANS: [u64; 4] = [64 * 1024, 1024 * 1024, 8 * 1024 * 1024, 16 * 1024
     not(test),
     allow(dead_code, reason = "the steer carry is the first product caller")
 )]
-fn newest_turn(path: &Path, metadata: &std::fs::Metadata, at: u64) -> codex::TurnState {
+fn newest_turn(
+    path: &Path,
+    metadata: &std::fs::Metadata,
+    at: u64,
+) -> (codex::TurnState, Option<u64>) {
     for span in TURN_SPANS {
         let from = at.saturating_sub(span);
         let mut skip = from > 0;
@@ -1170,7 +1179,7 @@ fn newest_turn(path: &Path, metadata: &std::fs::Metadata, at: u64) -> codex::Tur
             if std::mem::take(&mut skip) {
                 return;
             }
-            let started = matches!(newest, Some(codex::Boundary::Started { .. }));
+            let started = matches!(newest, Some((codex::Boundary::Started { .. }, _)));
             let boundary = match &line.body {
                 LineBody::Full(bytes) if started || codex::may_be_boundary(bytes) => {
                     codex::turn_boundary(bytes)
@@ -1181,29 +1190,32 @@ fn newest_turn(path: &Path, metadata: &std::fs::Metadata, at: u64) -> codex::Tur
             match boundary {
                 Some(codex::Boundary::Unreadable) if started => cut = true,
                 Some(boundary) => {
-                    newest = Some(boundary);
+                    newest = Some((boundary, line.offset));
                     cut = false;
                 }
                 None => {}
             }
         });
         if door.is_err() {
-            return codex::TurnState::Unknown;
+            return (codex::TurnState::Unknown, None);
         }
         match newest {
-            Some(codex::Boundary::Started {
-                turn_id,
-                root: true,
-            }) if !cut => return codex::TurnState::Open(turn_id),
-            Some(codex::Boundary::Ended) => return codex::TurnState::Closed,
-            Some(codex::Boundary::Started { .. } | codex::Boundary::Unreadable) => {
-                return codex::TurnState::Unknown;
+            Some((
+                codex::Boundary::Started {
+                    turn_id,
+                    root: true,
+                },
+                opened_at,
+            )) if !cut => return (codex::TurnState::Open(turn_id), Some(opened_at)),
+            Some((codex::Boundary::Ended { .. }, _)) => return (codex::TurnState::Closed, None),
+            Some((codex::Boundary::Started { .. } | codex::Boundary::Unreadable, _)) => {
+                return (codex::TurnState::Unknown, None);
             }
-            None if from == 0 => return codex::TurnState::Closed,
+            None if from == 0 => return (codex::TurnState::Closed, None),
             None => {}
         }
     }
-    codex::TurnState::Unknown
+    (codex::TurnState::Unknown, None)
 }
 
 /// The steer receipt of the ask `payload`, request id `id`, in the seat
@@ -1224,34 +1236,10 @@ pub(crate) fn rollout_receipt(
     payload: &str,
     id: &str,
 ) -> codex::Receipt {
-    let Ok((path, metadata)) = locate_rollout(entry, home) else {
-        return codex::Receipt::Doubt("the seat's rollout cannot be located");
+    let (path, metadata) = match reopen(cursor, entry, home) {
+        Ok(found) => found,
+        Err(why) => return codex::Receipt::Doubt(why),
     };
-    if path != cursor.path || identity_of(&metadata) != cursor.identity {
-        return codex::Receipt::Doubt("the seat's rollout is not the one the cursor read");
-    }
-    if metadata.len() < cursor.at {
-        return codex::Receipt::Doubt("the rollout shrank");
-    }
-    if metadata.len() - cursor.at > RECEIPT_SPAN {
-        return codex::Receipt::Doubt("the rollout grew past the 4 MiB the receipt reads");
-    }
-    let mut first = None;
-    let head = stream_span(&path, &metadata, 0, cursor.head, FNV_BASIS, &mut |line| {
-        if first.is_none() {
-            first = Some(line);
-        }
-    });
-    if let Err(failure) = head {
-        return codex::Receipt::Doubt(door_reason(failure));
-    }
-    let header_holds = matches!(&first, Some(Line { offset: 0, body: LineBody::Full(bytes) })
-        if bytes.len() as u64 + 1 == cursor.head
-            && witness_of(bytes) == cursor.head_witness
-            && codex::conversation_id(bytes).as_deref() == Some(cursor.conversation.as_str()));
-    if !header_holds {
-        return codex::Receipt::Doubt("the rollout's first record changed");
-    }
     let mut witnessed = None;
     let mut door = None;
     let receipt = codex::user_receipt(
@@ -1291,6 +1279,180 @@ pub(crate) fn rollout_receipt(
         // A receipt refused before any line was read (`None`) keeps its own
         // reason: no read means no witness to check.
         None | Some(Ok(_)) => receipt,
+    }
+}
+
+/// The cursor's rollout located again: the same file, unshrunk, grown by at
+/// most [`RECEIPT_SPAN`], whose first record is still the cursor's byte for
+/// byte. Every other answer is why not. The receipt and [`turn_since`] read
+/// only a file this proved.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+fn reopen(
+    cursor: &RolloutCursor,
+    entry: &crate::meta::RosterEntry,
+    home: Option<&Path>,
+) -> Result<(PathBuf, std::fs::Metadata), &'static str> {
+    let Ok((path, metadata)) = locate_rollout(entry, home) else {
+        return Err("the seat's rollout cannot be located");
+    };
+    if path != cursor.path || identity_of(&metadata) != cursor.identity {
+        return Err("the seat's rollout is not the one the cursor read");
+    }
+    if metadata.len() < cursor.at {
+        return Err("the rollout shrank");
+    }
+    if metadata.len() - cursor.at > RECEIPT_SPAN {
+        return Err("the rollout grew past the 4 MiB the receipt reads");
+    }
+    let mut first = None;
+    let head = stream_span(&path, &metadata, 0, cursor.head, FNV_BASIS, &mut |line| {
+        if first.is_none() {
+            first = Some(line);
+        }
+    });
+    if let Err(failure) = head {
+        return Err(door_reason(failure));
+    }
+    let header_holds = matches!(&first, Some(Line { offset: 0, body: LineBody::Full(bytes) })
+        if bytes.len() as u64 + 1 == cursor.head
+            && witness_of(bytes) == cursor.head_witness
+            && codex::conversation_id(bytes).as_deref() == Some(cursor.conversation.as_str()));
+    if !header_holds {
+        return Err("the rollout's first record changed");
+    }
+    Ok((path, metadata))
+}
+
+/// Where the turn a [`RolloutCursor`] proved open stands now ([`turn_since`]).
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Since {
+    /// No turn boundary after the cursor: the turn still runs, and an Enter
+    /// joins it.
+    Open,
+    /// Exactly one boundary after the cursor, the end of that turn by its id,
+    /// and no start: an Enter opens a new turn.
+    Ended,
+    /// Anything else, with why: no key follows.
+    Doubt(&'static str),
+}
+
+/// Where the cursor's open turn stands now, read from the same proved file
+/// ([`reopen`]). The record at the cursor's opening byte must still be the
+/// root start of that turn, every line from it to the cursor must be no turn
+/// boundary, and the witness line before the cursor must be unchanged; then
+/// every line after the cursor is read as a boundary or not. A line that may
+/// be a boundary and cannot be read, a torn last line, an end of another
+/// turn or of none, a second end, or any start is a doubt.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+#[must_use]
+pub(crate) fn turn_since(
+    cursor: &RolloutCursor,
+    entry: &crate::meta::RosterEntry,
+    home: Option<&Path>,
+) -> Since {
+    let (codex::TurnState::Open(turn), Some(opened_at)) = (&cursor.turn, cursor.opened_at) else {
+        return Since::Doubt("the cursor proved no open turn");
+    };
+    let (path, metadata) = match reopen(cursor, entry, home) {
+        Ok(found) => found,
+        Err(why) => return Since::Doubt(why),
+    };
+    let opening = codex::Boundary::Started {
+        turn_id: turn.clone(),
+        root: true,
+    };
+    let mut opened = None;
+    let mut quiet = true;
+    let before = stream_span(
+        &path,
+        &metadata,
+        opened_at,
+        cursor.at,
+        FNV_BASIS,
+        &mut |line| {
+            let boundary = match &line.body {
+                LineBody::Full(bytes) => codex::turn_boundary(bytes),
+                LineBody::Overlong(_) => Some(codex::Boundary::Unreadable),
+            };
+            if opened.is_none() {
+                opened = Some(line.offset == opened_at && boundary.as_ref() == Some(&opening));
+            } else if boundary.is_some() {
+                quiet = false;
+            }
+        },
+    );
+    match before {
+        Err(failure) => return Since::Doubt(door_reason(failure)),
+        Ok(commit) if commit.ending.torn => return Since::Doubt("the turn's opening changed"),
+        Ok(_) => {}
+    }
+    if opened != Some(true) {
+        return Since::Doubt("the turn's opening changed");
+    }
+    if !quiet {
+        return Since::Doubt("a turn boundary stands between the opening and the cursor");
+    }
+    let mut witnessed = None;
+    let mut ends = 0_usize;
+    let mut doubt = None;
+    let after = stream_span(
+        &path,
+        &metadata,
+        cursor.witness_from,
+        metadata.len(),
+        FNV_BASIS,
+        &mut |line| {
+            if witnessed.is_none() {
+                witnessed = Some(
+                    line.offset == cursor.witness_from
+                        && matches!(&line.body, LineBody::Full(bytes)
+                        if line.offset + bytes.len() as u64 + 1 == cursor.at
+                            && witness_of(bytes) == cursor.witness),
+                );
+                return;
+            }
+            let boundary = match &line.body {
+                LineBody::Full(bytes) => codex::turn_boundary(bytes),
+                LineBody::Overlong(_) => Some(codex::Boundary::Unreadable),
+            };
+            doubt = doubt.or(match boundary {
+                None => None,
+                Some(codex::Boundary::Ended {
+                    turn_id: Some(ended),
+                }) if ended == *turn && ends == 0 => {
+                    ends += 1;
+                    None
+                }
+                Some(codex::Boundary::Ended { .. }) => Some("an end of another turn, or a second"),
+                Some(codex::Boundary::Started { .. }) => Some("a newer turn started"),
+                Some(codex::Boundary::Unreadable) => Some("a line after the cursor cannot be read"),
+            });
+        },
+    );
+    match after {
+        Err(failure) => return Since::Doubt(door_reason(failure)),
+        Ok(commit) if commit.ending.torn => {
+            return Since::Doubt("the rollout's last line is still being written");
+        }
+        Ok(_) => {}
+    }
+    if witnessed != Some(true) {
+        return Since::Doubt("the rollout changed before the cursor");
+    }
+    match (doubt, ends) {
+        (Some(why), _) => Since::Doubt(why),
+        (None, 0) => Since::Open,
+        (None, _) => Since::Ended,
     }
 }
 
@@ -3999,6 +4161,159 @@ mod tests {
         drop_rig(&root);
     }
 
+    /// The byte each line of the measured steer rollout starts at.
+    fn row_starts() -> Vec<usize> {
+        std::iter::once(0)
+            .chain(RECEIPT_ROLLOUT.match_indices('\n').map(|(at, _)| at + 1))
+            .filter(|&at| at < RECEIPT_ROLLOUT.len())
+            .collect()
+    }
+
+    const RECEIPT_TURN: &str = "01a27634-54b5-7c40-865c-66a49d85ca61";
+
+    #[test]
+    fn the_turn_since_the_cursor_is_open_until_its_own_end() {
+        let bytes = RECEIPT_ROLLOUT.as_bytes();
+        let starts = row_starts();
+        let end = *starts.last().expect("SETUP: rows");
+        assert!(
+            RECEIPT_ROLLOUT[end..].contains("\"task_complete\"")
+                && RECEIPT_ROLLOUT[end..].contains(RECEIPT_TURN),
+            "SETUP: the last row ends the steered turn"
+        );
+        let (root, rollout, meta) =
+            receipt_rig("since", &bytes[..RECEIPT_CURSOR], RECEIPT_CONVERSATION);
+        let entry = meta.roster().first().expect("one seat").clone();
+        let cursor = super::rollout_cursor(&entry, Some(&root)).expect("a cursor");
+        assert_eq!(
+            cursor.opened_at,
+            Some(starts[1] as u64),
+            "the measured task_started row"
+        );
+        assert!(
+            RECEIPT_ROLLOUT[starts[1]..starts[2]].contains("\"task_started\""),
+            "SETUP: the opening row"
+        );
+        let since = || super::turn_since(&cursor, &entry, Some(&root));
+        assert_eq!(since(), super::Since::Open, "nothing after the cursor");
+        append(&rollout, &bytes[RECEIPT_CURSOR..end]);
+        assert_eq!(
+            since(),
+            super::Since::Open,
+            "the steered ask and its items are no boundary"
+        );
+        append(&rollout, &bytes[end..]);
+        assert_eq!(
+            since(),
+            super::Since::Ended,
+            "the measured end of that turn"
+        );
+        append(&rollout, &bytes[starts[1]..starts[2]]);
+        assert_eq!(since(), super::Since::Doubt("a newer turn started"));
+        drop_rig(&root);
+    }
+
+    #[test]
+    fn any_other_rollout_after_or_before_the_cursor_is_a_doubt() {
+        type Case<'f> = (&'static str, &'f dyn Fn(&Path), super::Since);
+        let bytes = RECEIPT_ROLLOUT.as_bytes();
+        let prefix = &bytes[..RECEIPT_CURSOR];
+        let starts = row_starts();
+        let end = *starts.last().expect("SETUP: rows");
+        let ended = |turn: &str| {
+            format!(
+                r#"{{"type":"event_msg","payload":{{"type":"task_complete","turn_id":{turn}}}}}"#
+            )
+        };
+        let second_row = starts[2]..starts[3] - 1;
+        let inserted = {
+            let row = ended(&format!("\"{RECEIPT_TURN}\""));
+            let pad = second_row.len() - row.len();
+            let mut padded = prefix[..second_row.start].to_vec();
+            padded.extend_from_slice(
+                format!("{}{}}}", &row[..row.len() - 1], " ".repeat(pad)).as_bytes(),
+            );
+            padded.extend_from_slice(&prefix[second_row.end..]);
+            assert_eq!(padded.len(), prefix.len(), "SETUP: an equal-length rewrite");
+            padded
+        };
+        let unstarted = {
+            let mut changed = prefix.to_vec();
+            let at = starts[1]
+                + RECEIPT_ROLLOUT[starts[1]..]
+                    .find("task_started")
+                    .expect("SETUP: the opening row");
+            changed[at + 11] = b'r';
+            changed
+        };
+        let cases: [Case<'_>; 8] = [
+            (
+                "another turn's end",
+                &|rollout| append(rollout, format!("{}\n", ended("\"other\"")).as_bytes()),
+                super::Since::Doubt("an end of another turn, or a second"),
+            ),
+            (
+                "an end naming no turn",
+                &|rollout| append(rollout, format!("{}\n", ended("null")).as_bytes()),
+                super::Since::Doubt("an end of another turn, or a second"),
+            ),
+            (
+                "a second end",
+                &|rollout| {
+                    append(rollout, &bytes[RECEIPT_CURSOR..]);
+                    append(rollout, &bytes[end..]);
+                },
+                super::Since::Doubt("an end of another turn, or a second"),
+            ),
+            (
+                "a torn last line",
+                &|rollout| append(rollout, &bytes[RECEIPT_CURSOR..RECEIPT_CURSOR + 40]),
+                super::Since::Doubt("the rollout's last line is still being written"),
+            ),
+            (
+                "an unreadable line",
+                &|rollout| append(rollout, b"not json\n"),
+                super::Since::Doubt("a line after the cursor cannot be read"),
+            ),
+            (
+                "the opening rewritten in place",
+                &|rollout| rewrite_in_place(rollout, &unstarted),
+                super::Since::Doubt("the turn's opening changed"),
+            ),
+            (
+                "an end written in place before the cursor",
+                &|rollout| rewrite_in_place(rollout, &inserted),
+                super::Since::Doubt("a turn boundary stands between the opening and the cursor"),
+            ),
+            (
+                "since shrunk",
+                &|rollout| rewrite_in_place(rollout, &bytes[..RECEIPT_CURSOR - 1]),
+                super::Since::Doubt("the rollout shrank"),
+            ),
+        ];
+        for (tag, change, expected) in cases {
+            let (root, rollout, meta) = receipt_rig(tag, prefix, RECEIPT_CONVERSATION);
+            let entry = meta.roster().first().expect("one seat").clone();
+            let cursor = super::rollout_cursor(&entry, Some(&root)).expect("a cursor");
+            change(&rollout);
+            assert_eq!(
+                super::turn_since(&cursor, &entry, Some(&root)),
+                expected,
+                "{tag}"
+            );
+            drop_rig(&root);
+        }
+        let (root, _, meta) = receipt_rig("closed", bytes, RECEIPT_CONVERSATION);
+        let entry = meta.roster().first().expect("one seat").clone();
+        let cursor = super::rollout_cursor(&entry, Some(&root)).expect("a cursor");
+        assert_eq!(cursor.turn(), &super::codex::TurnState::Closed);
+        assert_eq!(
+            super::turn_since(&cursor, &entry, Some(&root)),
+            super::Since::Doubt("the cursor proved no open turn")
+        );
+        drop_rig(&root);
+    }
+
     /// The newest turn of `bytes` before `at`, read through the cursor's scan.
     #[allow(
         clippy::disallowed_methods,
@@ -4011,7 +4326,7 @@ mod tests {
         let path = root.join("rollout.jsonl");
         std::fs::write(&path, bytes).expect("rollout");
         let metadata = std::fs::symlink_metadata(&path).expect("lstat");
-        let turn = super::newest_turn(&path, &metadata, at);
+        let (turn, _) = super::newest_turn(&path, &metadata, at);
         let _ = std::fs::remove_dir_all(&root);
         turn
     }

@@ -920,6 +920,18 @@ pub struct VersionProof {
     pub start: ProvenStart,
 }
 
+/// What the orchestrator main codex seat's start pinned for a busy steer
+/// (`steer_start.<slot>`, [`steer_start`]): the release the pins were
+/// measured on, and the start that took them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SteerStart {
+    /// The codex release, one word of digits and dots (`0.177.4`).
+    pub release: String,
+    /// The start that took both pins: its launch id, tool pid and start
+    /// identity.
+    pub start: ProvenStart,
+}
+
 /// One tool start, as `version_start.<slot>` names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProvenStart {

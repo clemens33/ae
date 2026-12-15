@@ -1,0 +1,4 @@
+{"ts":"2026-12-15T09:00:00Z","actor":"console:local","action":"steer-input","summary":"steer 0000000a aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+{"ts":"2026-12-15T09:00:00Z","actor":"console:local","action":"steer-input","ref":"ae-20261215T090000Z-0badc0de","summary":"steer 0000000A aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+{"ts":"2026-12-15T09:00:00Z","actor":"console:local","action":"steer-input","ref":"ae-20261215T090000Z-0badc0de","summary":"steer 0000000a bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","origin":"web:local"}
+{"ts":"2026-12-15T09:00:00Z","actor":"console:local","action":"ask","ref":"ae-20261215T090000Z-0badc0de","summary":"the ask","origin":"web:local"}
