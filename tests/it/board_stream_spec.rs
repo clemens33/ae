@@ -4,7 +4,7 @@
 //! `ae::board::observe_selected` across all five supported harnesses (Claude,
 //! Codex, Grok, Muse, Agy) with current and predecessor conversations and all
 //! three reply modes (`Replies::Off`, `Replies::All`, `Replies::ToHuman`),
-//! plus all 116 tracked seeds across the five splitter fuzz targets.
+//! plus all 117 tracked seeds across the five splitter fuzz targets.
 
 #![allow(
     clippy::disallowed_methods,
@@ -496,7 +496,7 @@ fn record_or_verify_seed_goldens() {
             entries.push((format!("{target}/{file_name_str}"), rows, coverage));
         }
     }
-    assert_eq!(entries.len(), 116, "must cover exactly 116 tracked seeds");
+    assert_eq!(entries.len(), 117, "must cover exactly 117 tracked seeds");
     let golden_path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/board_stream_seed_goldens.json");
     if std::env::var("GEN_GOLDENS").is_ok() {

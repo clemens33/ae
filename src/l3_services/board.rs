@@ -904,21 +904,27 @@ pub(crate) fn stream_transcript(
     seed: u64,
     each: &mut dyn FnMut(Line),
 ) -> Result<Commit, DoorError> {
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a door: streams only the lstat-checked board transcript"
-    )]
-    let mut file = File::open(path).map_err(|_| DoorError::Unreadable)?;
-    let opened = file.metadata().map_err(|_| DoorError::Unreadable)?;
-    if !opened.file_type().is_file() {
-        return Err(DoorError::NotRegular);
-    }
-    if opened.len() < expected.len() || expected.len() < from || !same_file(expected, &opened) {
+    stream_span(path, expected, from, expected.len(), seed, each)
+}
+
+/// [`stream_transcript`] over `[from, until)` only, `until` at most the
+/// located length: the same open and the same proof, a bounded read. A
+/// line the span cuts reads as a torn tail.
+fn stream_span(
+    path: &Path,
+    expected: &std::fs::Metadata,
+    from: u64,
+    until: u64,
+    seed: u64,
+    each: &mut dyn FnMut(Line),
+) -> Result<Commit, DoorError> {
+    let mut file = open_located(path, expected)?;
+    if expected.len() < until || until < from {
         return Err(DoorError::Changed);
     }
     file.seek(std::io::SeekFrom::Start(from))
         .map_err(|_| DoorError::Unreadable)?;
-    let mut reader = BufReader::new(file.take(expected.len() - from));
+    let mut reader = BufReader::new(file.take(until - from));
     let mut splitter = Splitter::at_seed(from, seed);
     loop {
         let chunk = reader.fill_buf().map_err(|_| DoorError::Unreadable)?;
@@ -935,6 +941,24 @@ pub(crate) fn stream_transcript(
     Ok(splitter.end())
 }
 
+/// The door's one open: `path`, proven to be the located `expected` — a
+/// regular file, the same dev+inode, not shrunk.
+fn open_located(path: &Path, expected: &std::fs::Metadata) -> Result<File, DoorError> {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a door: opens only the lstat-checked board transcript"
+    )]
+    let file = File::open(path).map_err(|_| DoorError::Unreadable)?;
+    let opened = file.metadata().map_err(|_| DoorError::Unreadable)?;
+    if !opened.file_type().is_file() {
+        return Err(DoorError::NotRegular);
+    }
+    if opened.len() < expected.len() || !same_file(expected, &opened) {
+        return Err(DoorError::Changed);
+    }
+    Ok(file)
+}
+
 /// [`stream_transcript`], keeping every line: a follow tail continues the
 /// chain its earlier polls hashed and reads its lines after the read. Same
 /// door, same proof, one site.
@@ -947,6 +971,354 @@ pub(crate) fn stream_transcript_seeded(
     let mut lines = Vec::new();
     let commit = stream_transcript(path, expected, from, seed, &mut |line| lines.push(line))?;
     Ok(Streamed::of(lines, commit))
+}
+
+/// How far back from a rollout's end [`rollout_cursor`] looks for the last
+/// line end: far past any record a steer cursor needs to witness.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+const CURSOR_SPAN: u64 = 64 * 1024;
+
+/// How many bytes past its cursor [`rollout_receipt`] reads: the ask's
+/// record lands within milliseconds of the key, so a rollout grown past this
+/// is a doubt, never a long read inside the caller's polling bound.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+const RECEIPT_SPAN: u64 = 4 * 1024 * 1024;
+
+/// A cursor's open handle on its rollout, kept only so the file's inode stays
+/// taken for the cursor's life. Two cursors are equal only when they share it.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+#[derive(Clone)]
+struct HeldOpen(std::sync::Arc<File>);
+
+impl std::fmt::Debug for HeldOpen {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("HeldOpen")
+    }
+}
+
+impl PartialEq for HeldOpen {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for HeldOpen {}
+
+/// Where one Codex seat's bound rollout stood before a key: the start of the
+/// steer receipt. Built by [`rollout_cursor`], read by [`rollout_receipt`];
+/// it reads and never writes.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RolloutCursor {
+    path: PathBuf,
+    /// The located file's dev+inode. The cursor holds that file open
+    /// ([`HeldOpen`]), so no later file can take its inode while the cursor
+    /// lives: a file replaced at the same path reads as another file.
+    identity: (u64, u64),
+    _open: HeldOpen,
+    /// The conversation the first record names, the seat's own.
+    conversation: String,
+    /// The byte after the first record, and FNV-1a of `[0, head)`: a header
+    /// rewritten in place under an intact tail reads as changed.
+    head: u64,
+    head_witness: u64,
+    /// The byte after the last complete line: the first one a receipt reads.
+    at: u64,
+    /// Where the witness bytes start: `[witness_from, at)` ends in a newline.
+    witness_from: u64,
+    /// FNV-1a of `[witness_from, at)`, so a file truncated and regrown under
+    /// the same inode reads as changed.
+    witness: u64,
+    /// The newest turn before the cursor: the turn a steer joins.
+    turn: codex::TurnState,
+}
+
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+impl RolloutCursor {
+    /// The byte the receipt starts at.
+    #[must_use]
+    pub(crate) fn at(&self) -> u64 {
+        self.at
+    }
+
+    /// The newest turn before the cursor.
+    #[must_use]
+    pub(crate) fn turn(&self) -> &codex::TurnState {
+        &self.turn
+    }
+}
+
+/// The cursor of the seat `entry`'s bound Codex rollout: located by its
+/// recorded conversation id through THE seat locator, proved to be that
+/// conversation by its first record, and placed after its last line. A
+/// rollout whose last line is still being written stands no cursor: that line
+/// began before the key, and read after it, it would look new. The reason is
+/// why no cursor stands; a caller without one never steers.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+pub(crate) fn rollout_cursor(
+    entry: &crate::meta::RosterEntry,
+    home: Option<&Path>,
+) -> Result<RolloutCursor, String> {
+    let (path, metadata) = locate_rollout(entry, home)?;
+    let open = open_located(&path, &metadata).map_err(|failure| door_reason(failure).to_owned())?;
+    let mut first = None;
+    stream_span(
+        &path,
+        &metadata,
+        0,
+        metadata.len().min(LINE_CAP as u64 + 1),
+        FNV_BASIS,
+        &mut |line| {
+            if first.is_none() {
+                first = Some(line);
+            }
+        },
+    )
+    .map_err(|failure| door_reason(failure).to_owned())?;
+    let header = match first {
+        Some(Line {
+            body: LineBody::Full(bytes),
+            ..
+        }) => codex::conversation_id(&bytes)
+            .map(|named| (named, bytes.len() as u64 + 1, witness_of(&bytes))),
+        _ => None,
+    };
+    let Some((conversation, head, head_witness)) =
+        header.filter(|(named, ..)| Some(named.as_str()) == entry.harness_session.as_deref())
+    else {
+        return Err("the rollout's first record is not the seat's conversation".to_owned());
+    };
+    let mut last = None;
+    let commit = stream_span(
+        &path,
+        &metadata,
+        metadata.len().saturating_sub(CURSOR_SPAN),
+        metadata.len(),
+        FNV_BASIS,
+        &mut |line| {
+            last = match &line.body {
+                LineBody::Full(bytes) => Some((line.offset, witness_of(bytes))),
+                LineBody::Overlong(_) => None,
+            };
+        },
+    )
+    .map_err(|failure| door_reason(failure).to_owned())?;
+    if commit.ending.torn {
+        return Err("the rollout's last line is still being written".to_owned());
+    }
+    let Some((witness_from, witness)) = last else {
+        return Err("no line end in the rollout's last 64 KiB".to_owned());
+    };
+    let turn = newest_turn(&path, &metadata, commit.committed);
+    Ok(RolloutCursor {
+        path,
+        identity: identity_of(&metadata),
+        _open: HeldOpen(std::sync::Arc::new(open)),
+        conversation,
+        head,
+        head_witness,
+        at: commit.committed,
+        witness_from,
+        witness,
+        turn,
+    })
+}
+
+/// The spans [`newest_turn`] reads back from the cursor, each until one
+/// holds a turn boundary: a turn that wrote more than the last is unknown.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+const TURN_SPANS: [u64; 4] = [64 * 1024, 1024 * 1024, 8 * 1024 * 1024, 16 * 1024 * 1024];
+
+/// The newest turn boundary before `at`, read back through widening spans.
+/// A span's first line may begin before the span, so it is skipped; a
+/// boundary cut there is read whole by the next span, and any later one is
+/// newer anyway. Before any turn start only a line that may be a boundary is
+/// read; after one, every line is, and a line that is not UTF-8 JSON or is
+/// past the cap may have ended that turn, so the turn is then unknown.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+fn newest_turn(path: &Path, metadata: &std::fs::Metadata, at: u64) -> codex::TurnState {
+    for span in TURN_SPANS {
+        let from = at.saturating_sub(span);
+        let mut skip = from > 0;
+        let mut newest = None;
+        let mut cut = false;
+        let door = stream_span(path, metadata, from, at, FNV_BASIS, &mut |line| {
+            if std::mem::take(&mut skip) {
+                return;
+            }
+            let started = matches!(newest, Some(codex::Boundary::Started { .. }));
+            let boundary = match &line.body {
+                LineBody::Full(bytes) if started || codex::may_be_boundary(bytes) => {
+                    codex::turn_boundary(bytes)
+                }
+                LineBody::Full(_) => None,
+                LineBody::Overlong(_) => started.then_some(codex::Boundary::Unreadable),
+            };
+            match boundary {
+                Some(codex::Boundary::Unreadable) if started => cut = true,
+                Some(boundary) => {
+                    newest = Some(boundary);
+                    cut = false;
+                }
+                None => {}
+            }
+        });
+        if door.is_err() {
+            return codex::TurnState::Unknown;
+        }
+        match newest {
+            Some(codex::Boundary::Started {
+                turn_id,
+                root: true,
+            }) if !cut => return codex::TurnState::Open(turn_id),
+            Some(codex::Boundary::Ended) => return codex::TurnState::Closed,
+            Some(codex::Boundary::Started { .. } | codex::Boundary::Unreadable) => {
+                return codex::TurnState::Unknown;
+            }
+            None if from == 0 => return codex::TurnState::Closed,
+            None => {}
+        }
+    }
+    codex::TurnState::Unknown
+}
+
+/// The steer receipt of the ask `payload`, request id `id`, in the seat
+/// `entry`'s rollout after `cursor`. The seat is located again and must
+/// name the same file, unshrunk and grown by at most [`RECEIPT_SPAN`], whose
+/// first record is still the cursor's, byte for byte, and whose witness bytes
+/// before the cursor are unchanged; every other answer is a doubt, and only
+/// [`codex::Receipt::Exact`] says the ask is in the conversation.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+#[must_use]
+pub(crate) fn rollout_receipt(
+    cursor: &RolloutCursor,
+    entry: &crate::meta::RosterEntry,
+    home: Option<&Path>,
+    payload: &str,
+    id: &str,
+) -> codex::Receipt {
+    let Ok((path, metadata)) = locate_rollout(entry, home) else {
+        return codex::Receipt::Doubt("the seat's rollout cannot be located");
+    };
+    if path != cursor.path || identity_of(&metadata) != cursor.identity {
+        return codex::Receipt::Doubt("the seat's rollout is not the one the cursor read");
+    }
+    if metadata.len() < cursor.at {
+        return codex::Receipt::Doubt("the rollout shrank");
+    }
+    if metadata.len() - cursor.at > RECEIPT_SPAN {
+        return codex::Receipt::Doubt("the rollout grew past the 4 MiB the receipt reads");
+    }
+    let mut first = None;
+    let head = stream_span(&path, &metadata, 0, cursor.head, FNV_BASIS, &mut |line| {
+        if first.is_none() {
+            first = Some(line);
+        }
+    });
+    if let Err(failure) = head {
+        return codex::Receipt::Doubt(door_reason(failure));
+    }
+    let header_holds = matches!(&first, Some(Line { offset: 0, body: LineBody::Full(bytes) })
+        if bytes.len() as u64 + 1 == cursor.head
+            && witness_of(bytes) == cursor.head_witness
+            && codex::conversation_id(bytes).as_deref() == Some(cursor.conversation.as_str()));
+    if !header_holds {
+        return codex::Receipt::Doubt("the rollout's first record changed");
+    }
+    let mut witnessed = None;
+    let mut door = None;
+    let receipt = codex::user_receipt(
+        &mut |each| {
+            let done = stream_transcript(
+                &path,
+                &metadata,
+                cursor.witness_from,
+                FNV_BASIS,
+                &mut |line| {
+                    if witnessed.is_none() {
+                        witnessed = Some(
+                            line.offset == cursor.witness_from
+                                && matches!(&line.body, LineBody::Full(bytes)
+                                if line.offset + bytes.len() as u64 + 1 == cursor.at
+                                    && witness_of(bytes) == cursor.witness),
+                        );
+                    } else if witnessed == Some(true) {
+                        each(&line);
+                    }
+                },
+            );
+            let ending = done
+                .as_ref()
+                .map_or_else(|_| Ending::default(), |commit| commit.ending);
+            door = Some(done);
+            ending
+        },
+        payload,
+        id,
+    );
+    match door {
+        Some(Err(failure)) => codex::Receipt::Doubt(door_reason(failure)),
+        Some(Ok(_)) if witnessed != Some(true) => {
+            codex::Receipt::Doubt("the rollout changed before the cursor")
+        }
+        // A receipt refused before any line was read (`None`) keeps its own
+        // reason: no read means no witness to check.
+        None | Some(Ok(_)) => receipt,
+    }
+}
+
+/// The seat's Codex rollout through THE seat locator.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+fn locate_rollout(
+    entry: &crate::meta::RosterEntry,
+    home: Option<&Path>,
+) -> Result<(PathBuf, std::fs::Metadata), String> {
+    let tool = ToolKind::steered();
+    match tool.adapter().board {
+        BoardSpec::Stream(stream) => locate_seat(stream, tool, entry, home),
+        BoardSpec::Export { .. } | BoardSpec::Unsupported { .. } => {
+            Err("codex declares no rollout stream".to_owned())
+        }
+    }
+}
+
+/// The witness fingerprint of one complete line, newline included.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the steer carry is the first product caller")
+)]
+fn witness_of(body: &[u8]) -> u64 {
+    fnv_fold(fnv_fold(FNV_BASIS, body), b"\n")
 }
 
 #[cfg(unix)]
@@ -3360,5 +3732,404 @@ mod tests {
         );
         assert!(off.rows.iter().all(|row| row.role == Role::Human));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // The steer receipt door over the codex-cli 0.177.4 steer rollout
+    // (tests/fixtures/codex-composer/README.md): the README's before-Enter
+    // cursor, and the receipt row offset and turn an independent script
+    // read off the fixture.
+    const RECEIPT_ROLLOUT: &str =
+        include_str!("../../tests/fixtures/codex-composer/codex-steer-rollout-0.177.4.jsonl");
+    const RECEIPT_PAYLOAD: &str =
+        include_str!("../../tests/fixtures/codex-composer/codex-steer-payload-0.177.4.txt");
+    const RECEIPT_ID: &str = "ae-20261214T210000Z-0badc0de";
+    const RECEIPT_CONVERSATION: &str = "01a27634-5489-75f0-8411-b5b83a9edbad";
+    const RECEIPT_CURSOR: usize = 12_119;
+
+    fn exact_receipt() -> super::codex::Receipt {
+        super::codex::Receipt::Exact {
+            offset: 12_438,
+            turn_id: "01a27634-54b5-7c40-865c-66a49d85ca61".to_owned(),
+        }
+    }
+
+    /// A scratch home whose legacy Codex store holds `bytes` as the seat's
+    /// rollout, and the seat's meta naming `conversation`.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test: plants its own scratch rollout to drive the receipt door"
+    )]
+    fn receipt_rig(
+        tag: &str,
+        bytes: &[u8],
+        conversation: &str,
+    ) -> (PathBuf, PathBuf, crate::meta::Meta) {
+        let root =
+            std::env::temp_dir().join(format!("ae-board-receipt-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let day = root
+            .join(".codex")
+            .join("sessions")
+            .join("2026")
+            .join("12")
+            .join("14");
+        std::fs::create_dir_all(&day).expect("day dir");
+        let rollout = day.join(format!(
+            "rollout-2026-12-14T21-17-50-{RECEIPT_CONVERSATION}.jsonl"
+        ));
+        std::fs::write(&rollout, bytes).expect("rollout");
+        let meta = crate::meta::Meta::parse(&format!(
+            "schema=2\nseat.main=orchestrator\nharness_session.main={conversation}\nagent_bin.main=codex\n"
+        ));
+        (root, rollout, meta)
+    }
+
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test: appends to its own scratch rollout as Codex would"
+    )]
+    fn append(rollout: &Path, bytes: &[u8]) {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(rollout)
+            .expect("open for append");
+        file.write_all(bytes).expect("append");
+    }
+
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test: rewrites its own scratch rollout under the same inode"
+    )]
+    fn rewrite_in_place(rollout: &Path, bytes: &[u8]) {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(rollout)
+            .expect("open for truncate");
+        file.write_all(bytes).expect("rewrite");
+    }
+
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test: removes its own scratch dir"
+    )]
+    fn drop_rig(root: &Path) {
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_cursor_sits_after_the_last_line_and_the_appended_ask_is_exact() {
+        let bytes = RECEIPT_ROLLOUT.as_bytes();
+        let (root, rollout, meta) =
+            receipt_rig("exact", &bytes[..RECEIPT_CURSOR], RECEIPT_CONVERSATION);
+        let entry = meta.roster().first().expect("one seat").clone();
+        let cursor = super::rollout_cursor(&entry, Some(&root)).expect("a cursor");
+        assert_eq!(cursor.at(), RECEIPT_CURSOR as u64);
+        assert_eq!(
+            cursor.turn(),
+            &super::codex::TurnState::Open("01a27634-54b5-7c40-865c-66a49d85ca61".to_owned())
+        );
+        let receipt = |payload: &str| {
+            super::rollout_receipt(&cursor, &entry, Some(&root), payload, RECEIPT_ID)
+        };
+        assert_eq!(receipt(RECEIPT_PAYLOAD), super::codex::Receipt::Absent);
+        append(&rollout, &bytes[RECEIPT_CURSOR..]);
+        assert_eq!(receipt(RECEIPT_PAYLOAD), exact_receipt());
+        let other = RECEIPT_PAYLOAD.replacen("footer wording", "footer words", 1);
+        assert_ne!(other, RECEIPT_PAYLOAD, "SETUP: the other ask differs");
+        assert_eq!(
+            receipt(&other),
+            super::codex::Receipt::Doubt("a typed record holds the request id but is not the ask")
+        );
+        // An ask whose REQUEST line names no id is refused before any read,
+        // and keeps that reason.
+        let unnamed = RECEIPT_PAYLOAD.replacen("REQUEST", "REQUESTS", 1);
+        assert_eq!(
+            receipt(&unnamed),
+            super::codex::Receipt::Doubt("the ask does not name its request id")
+        );
+        drop_rig(&root);
+    }
+
+    #[test]
+    fn a_torn_snapshot_stands_no_cursor_and_a_torn_receipt_reads_again() {
+        let bytes = RECEIPT_ROLLOUT.as_bytes();
+        let (root, _, meta) =
+            receipt_rig("torn", &bytes[..RECEIPT_CURSOR + 40], RECEIPT_CONVERSATION);
+        let entry = meta.roster().first().expect("one seat").clone();
+        assert_eq!(
+            super::rollout_cursor(&entry, Some(&root)),
+            Err("the rollout's last line is still being written".to_owned())
+        );
+        drop_rig(&root);
+
+        let (root, rollout2, meta) =
+            receipt_rig("torn-after", &bytes[..RECEIPT_CURSOR], RECEIPT_CONVERSATION);
+        let entry = meta.roster().first().expect("one seat").clone();
+        let cursor = super::rollout_cursor(&entry, Some(&root)).expect("a cursor");
+        let receipt =
+            || super::rollout_receipt(&cursor, &entry, Some(&root), RECEIPT_PAYLOAD, RECEIPT_ID);
+        append(&rollout2, &bytes[RECEIPT_CURSOR..RECEIPT_CURSOR + 40]);
+        assert_eq!(receipt(), super::codex::Receipt::Torn);
+        append(&rollout2, &bytes[RECEIPT_CURSOR + 40..]);
+        assert_eq!(receipt(), exact_receipt());
+        drop_rig(&root);
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test: replaces its own scratch rollout with a new file"
+    )]
+    fn a_replaced_shrunk_or_rewritten_rollout_is_a_doubt() {
+        type Case<'f> = (&'static str, &'f dyn Fn(&Path), super::codex::Receipt);
+        let bytes = RECEIPT_ROLLOUT.as_bytes();
+        let prefix = &bytes[..RECEIPT_CURSOR];
+        let cases: [Case<'_>; 6] = [
+            (
+                "replaced",
+                // Unlinked and written again whole: the same header, the same
+                // witness and an exact ask after the cursor. The cursor holds
+                // the old file open, so the new one cannot take its inode.
+                &|rollout| {
+                    std::fs::remove_file(rollout).expect("remove");
+                    std::fs::write(rollout, bytes).expect("new file");
+                },
+                super::codex::Receipt::Doubt("the seat's rollout is not the one the cursor read"),
+            ),
+            (
+                "shrunk",
+                &|rollout| rewrite_in_place(rollout, &bytes[..RECEIPT_CURSOR - 1]),
+                super::codex::Receipt::Doubt("the rollout shrank"),
+            ),
+            (
+                "rewritten",
+                &|rollout| {
+                    let mut changed = prefix.to_vec();
+                    let last = changed.len() - 3;
+                    changed[last] = if changed[last] == b'0' { b'1' } else { b'0' };
+                    changed.extend_from_slice(&bytes[RECEIPT_CURSOR..]);
+                    rewrite_in_place(rollout, &changed);
+                },
+                super::codex::Receipt::Doubt("the rollout changed before the cursor"),
+            ),
+            (
+                "header rewritten",
+                &|rollout| {
+                    let mut changed = bytes.to_vec();
+                    let at = RECEIPT_ROLLOUT
+                        .find("\"ordinal\":0")
+                        .expect("SETUP: a first ordinal");
+                    changed[at + 10] = b'9';
+                    rewrite_in_place(rollout, &changed);
+                },
+                super::codex::Receipt::Doubt("the rollout's first record changed"),
+            ),
+            (
+                "grown past the span",
+                &|rollout| {
+                    let mut grown = bytes[RECEIPT_CURSOR..].to_vec();
+                    let filler = format!(
+                        "{{\"type\":\"event_msg\",\"pad\":\"{}\"}}\n",
+                        "x".repeat(1000)
+                    );
+                    while grown.len() <= 4 * 1024 * 1024 {
+                        grown.extend_from_slice(filler.as_bytes());
+                    }
+                    append(rollout, &grown);
+                },
+                super::codex::Receipt::Doubt("the rollout grew past the 4 MiB the receipt reads"),
+            ),
+            (
+                "regrown identically",
+                &|rollout| rewrite_in_place(rollout, bytes),
+                exact_receipt(),
+            ),
+        ];
+        for (tag, change, expected) in cases {
+            let (root, rollout, meta) = receipt_rig(tag, prefix, RECEIPT_CONVERSATION);
+            let entry = meta.roster().first().expect("one seat").clone();
+            let cursor = super::rollout_cursor(&entry, Some(&root)).expect("a cursor");
+            change(&rollout);
+            assert_eq!(
+                super::rollout_receipt(&cursor, &entry, Some(&root), RECEIPT_PAYLOAD, RECEIPT_ID),
+                expected,
+                "{tag}"
+            );
+            drop_rig(&root);
+        }
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test: links its own scratch rollout"
+    )]
+    fn no_cursor_stands_for_another_conversation_a_link_or_no_id() {
+        let bytes = RECEIPT_ROLLOUT.as_bytes();
+        let other = "01a27634-5489-75f0-8411-b5b83a9edbae";
+        let renamed = RECEIPT_ROLLOUT.replacen(RECEIPT_CONVERSATION, other, 2);
+        let (root, _, meta) = receipt_rig("other", renamed.as_bytes(), RECEIPT_CONVERSATION);
+        let entry = meta.roster().first().expect("one seat").clone();
+        assert_eq!(
+            super::rollout_cursor(&entry, Some(&root)),
+            Err("the rollout's first record is not the seat's conversation".to_owned())
+        );
+        drop_rig(&root);
+
+        let (root, rollout, meta) = receipt_rig("link", bytes, RECEIPT_CONVERSATION);
+        let target = root.join("target.jsonl");
+        std::fs::rename(&rollout, &target).expect("move");
+        std::os::unix::fs::symlink(&target, &rollout).expect("link");
+        let entry = meta.roster().first().expect("one seat").clone();
+        assert!(
+            super::rollout_cursor(&entry, Some(&root)).is_err(),
+            "a link never reads"
+        );
+        drop_rig(&root);
+
+        let (root, _, meta) = receipt_rig("noid", bytes, "");
+        let entry = meta.roster().first().expect("one seat").clone();
+        assert!(
+            super::rollout_cursor(&entry, Some(&root)).is_err(),
+            "no id, no cursor"
+        );
+        drop_rig(&root);
+    }
+
+    /// The newest turn of `bytes` before `at`, read through the cursor's scan.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test: plants and lstats its own scratch rollout"
+    )]
+    fn turn_at(tag: &str, bytes: &[u8], at: u64) -> super::codex::TurnState {
+        let root = std::env::temp_dir().join(format!("ae-board-turn-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("scratch");
+        let path = root.join("rollout.jsonl");
+        std::fs::write(&path, bytes).expect("rollout");
+        let metadata = std::fs::symlink_metadata(&path).expect("lstat");
+        let turn = super::newest_turn(&path, &metadata, at);
+        let _ = std::fs::remove_dir_all(&root);
+        turn
+    }
+
+    #[test]
+    fn the_newest_turn_is_open_while_busy_and_closed_after_it_ended() {
+        let fixtures: [(&str, &str, u64, super::codex::TurnState); 5] = [
+            (
+                "steer",
+                RECEIPT_ROLLOUT,
+                RECEIPT_CURSOR as u64,
+                super::codex::TurnState::Open("01a27634-54b5-7c40-865c-66a49d85ca61".to_owned()),
+            ),
+            (
+                "exec",
+                include_str!(
+                    "../../tests/fixtures/codex-composer/codex-steer-exec-rollout-0.177.4.jsonl"
+                ),
+                13_447,
+                super::codex::TurnState::Open("01a27636-302c-7493-9e83-552add4103e8".to_owned()),
+            ),
+            (
+                "persistent",
+                include_str!(
+                    "../../tests/fixtures/codex-composer/codex-steer-persistent-rollout-0.177.4.jsonl"
+                ),
+                13_705,
+                super::codex::TurnState::Open("01a2764e-912d-79a2-8eee-4bc378060897".to_owned()),
+            ),
+            // The idle run took its cursor while the launch turn still ran;
+            // that turn ended (row 18, through byte 14971) before the Enter.
+            (
+                "idle",
+                include_str!(
+                    "../../tests/fixtures/codex-composer/codex-idle-submit-rollout-0.177.4.jsonl"
+                ),
+                12_117,
+                super::codex::TurnState::Open("01a27636-9ffa-78a2-941e-830147d0ead2".to_owned()),
+            ),
+            (
+                "ended",
+                include_str!(
+                    "../../tests/fixtures/codex-composer/codex-idle-submit-rollout-0.177.4.jsonl"
+                ),
+                14_971,
+                super::codex::TurnState::Closed,
+            ),
+        ];
+        for (tag, rollout, at, expected) in fixtures {
+            let bytes = &rollout.as_bytes()[..usize::try_from(at).expect("fits")];
+            assert_eq!(turn_at(tag, bytes, at), expected, "{tag}");
+        }
+    }
+
+    #[test]
+    fn a_turn_start_far_back_is_found_and_one_past_the_last_span_is_unknown() {
+        let prefix = &RECEIPT_ROLLOUT.as_bytes()[..RECEIPT_CURSOR];
+        let filler = format!(
+            "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"pad\":\"{}\"}}}}\n",
+            "x".repeat(4000)
+        );
+        let grown = |past: usize| {
+            let mut bytes = prefix.to_vec();
+            while bytes.len() < RECEIPT_CURSOR + past {
+                bytes.extend_from_slice(filler.as_bytes());
+            }
+            bytes
+        };
+        let open = super::codex::TurnState::Open("01a27634-54b5-7c40-865c-66a49d85ca61".to_owned());
+        let far = grown(2 * 1024 * 1024);
+        assert_eq!(turn_at("far", &far, far.len() as u64), open, "2 MiB back");
+        let past = grown(17 * 1024 * 1024);
+        assert_eq!(
+            turn_at("past", &past, past.len() as u64),
+            super::codex::TurnState::Unknown,
+            "past the 16 MiB span"
+        );
+    }
+
+    #[test]
+    fn after_a_turn_start_an_escaped_end_closes_and_an_unreadable_line_is_unknown() {
+        let prefix = &RECEIPT_ROLLOUT.as_bytes()[..RECEIPT_CURSOR];
+        let open = super::codex::TurnState::Open("01a27634-54b5-7c40-865c-66a49d85ca61".to_owned());
+        let overlong = "x".repeat(super::LINE_CAP + 1);
+        let cases: [(&str, &[&str], super::codex::TurnState); 5] = [
+            (
+                "unrelated",
+                &[r#"{"type":"event_msg","payload":{"type":"token_count"}}"#],
+                open,
+            ),
+            (
+                "escaped end",
+                &[r#"{"type":"event_msg","payload":{"type":"t\u0061sk_complete","turn_id":"t"}}"#],
+                super::codex::TurnState::Closed,
+            ),
+            ("not json", &["not json"], super::codex::TurnState::Unknown),
+            (
+                "overlong",
+                &[overlong.as_str()],
+                super::codex::TurnState::Unknown,
+            ),
+            (
+                "not json then an end",
+                &[
+                    "not json",
+                    r#"{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t"}}"#,
+                ],
+                super::codex::TurnState::Closed,
+            ),
+        ];
+        for (tag, lines, expected) in cases {
+            let mut bytes = prefix.to_vec();
+            for line in lines {
+                bytes.extend_from_slice(line.as_bytes());
+                bytes.push(b'\n');
+            }
+            let at = bytes.len() as u64;
+            assert_eq!(turn_at(tag, &bytes, at), expected, "{tag}");
+        }
     }
 }
