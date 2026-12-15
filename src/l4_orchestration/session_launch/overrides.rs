@@ -252,13 +252,16 @@ pub(super) fn create_roster(
     }
 }
 
-/// What a create's seats owe a scope their vendor refused: one clause per
-/// blocked seat naming the seat, the profile it runs (`profile@client` when an
-/// override chose the client) and the block, joined by `; `, or `None` when no
-/// seat is blocked. A seat an override replaced is judged by the override's
-/// resolved profile and client, every other seat by its roster profile. It
-/// judges the `cfg` and `seats` the create is built from, and reads only the
-/// standing block records of `state_root`: it writes nothing.
+/// What a create's seats owe a scope their vendor refused, or a harness no
+/// configured client identifies: one clause per refused seat naming the seat,
+/// the profile it runs (`profile@client` when an override chose the client) and
+/// the reason, joined by `; `, or `None` when no seat is refused. A seat an
+/// override replaced is judged by the override's resolved profile and client,
+/// every other seat by its roster profile. A scope with no standing block runs,
+/// whether or not a quota reading exists for it, and so does a command that is
+/// no recognized harness. It judges the `cfg` and `seats` the create is built
+/// from, and reads only the standing block records of `state_root`: it writes
+/// nothing.
 pub(super) fn blocked_seats(
     cfg: &IdentityConfig,
     seats: &[Seat],
@@ -277,10 +280,33 @@ pub(super) fn blocked_seats(
             let spelled =
                 client.map_or_else(|| profile.to_owned(), |label| format!("{profile}@{label}"));
             crate::vendorblock::scope_refusal_in(cfg, state_root, profile, client, now)
+                .or_else(|| unidentified_scope(cfg, seat.tool, profile, client))
                 .map(|why| format!("seat '{}' (profile '{spelled}'): {why}", seat.name))
         })
         .collect();
     (!blocked.is_empty()).then(|| blocked.join("; "))
+}
+
+/// Why a seat that runs a recognized harness has no vendor scope to judge: its
+/// profile names no configured client (a launch word with a path, or one no
+/// `[clients]` row declares), so no standing block can be looked up and none
+/// could ever stand. `None` for a scope a client identifies, and for a command
+/// that is no recognized harness: that one has no vendor scope at all.
+fn unidentified_scope(
+    cfg: &IdentityConfig,
+    tool: ToolKind,
+    profile: &str,
+    client: Option<&str>,
+) -> Option<String> {
+    if tool == ToolKind::Unknown
+        || crate::vendorblock::Scope::of_profile(cfg, profile, client).is_some()
+    {
+        return None;
+    }
+    Some(format!(
+        "its scope cannot be identified: the {} harness runs outside every configured client, so ae cannot check its vendor block. Bind the profile to a configured client",
+        tool.as_str()
+    ))
 }
 
 /// Existing metadata deliberately bypasses this creation-only reservation.
@@ -1446,6 +1472,11 @@ mod blocked_seat_tests {
     /// profile `mate-ok`, which the `free` client runs, with a second account
     /// `alt` of the same harness that `mate-ok@alt` selects.
     fn world(tag: &str) -> (PathBuf, Env, PathBuf) {
+        world_with(tag, "", "mate-ok")
+    }
+
+    /// [`world`] with `extra` profile lines and `mate` bound to `mate`.
+    fn world_with(tag: &str, extra: &str, mate: &str) -> (PathBuf, Env, PathBuf) {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
@@ -1467,7 +1498,7 @@ mod blocked_seat_tests {
             format!(
                 "[clients]\nother = claude config_home={}\nfree = claude config_home={}\n\
                  alt = claude config_home={}\n[profiles]\nlead-ok = \"other --model a\"\n\
-                 mate-ok = \"free --model b\"\n[roster]\nlead = lead-ok\nmate = mate-ok\n\
+                 mate-ok = \"free --model b\"\n{extra}[roster]\nlead = lead-ok\nmate = {mate}\n\
                  [workspace]\nmain = lead\nworkers = mate\n",
                 store("other"),
                 store("free"),
@@ -1561,5 +1592,53 @@ mod blocked_seat_tests {
         let why = unmoved.expect("without the override the seat runs on the blocked client");
         assert!(why.contains("seat 'mate' (profile 'mate-ok')"), "{why}");
         assert!(why.contains("ae quota clear client-free"), "{why}");
+    }
+
+    /// The seats of `mate` bound to `profile` on a world whose global config
+    /// also defines `lines`, judged with no block standing anywhere.
+    fn judged_mate(tag: &str, lines: &str, profile: &str) -> Option<String> {
+        let (root, env, home) = world_with(tag, lines, profile);
+        let plan = Plan {
+            name: Some("s".to_owned()),
+            ..Plan::default()
+        };
+        let (cfg, seats) = create_roster(&env, &plan, None).expect("the roster resolves");
+        let now = crate::time::Timestamp::now().epoch();
+        let refusal = blocked_seats(&cfg, &seats, None, &home, now);
+        let _ = std::fs::remove_dir_all(&root);
+        refusal
+    }
+
+    /// A recognized harness started by a path no `[clients]` row declares has no
+    /// vendor scope ae can look a block up in: the create refuses the seat by its
+    /// profile, says its scope cannot be identified and names the remedy, and
+    /// leaves the seat on a configured client alone.
+    #[test]
+    fn a_recognized_harness_outside_every_client_refuses_the_seat() {
+        let why = judged_mate(
+            "unbound",
+            "loose = \"/opt/harness/claude --model c\"\n",
+            "loose",
+        )
+        .expect("a harness with no identified scope is refused");
+        assert!(why.starts_with("seat 'mate' (profile 'loose')"), "{why}");
+        assert!(why.contains("scope cannot be identified"), "{why}");
+        assert!(why.contains("the claude harness"), "{why}");
+        assert!(
+            why.contains("Bind the profile to a configured client"),
+            "{why}"
+        );
+        assert!(!why.contains("seat 'lead'"), "{why}");
+    }
+
+    /// A scope a client identifies runs with no block recorded, and a command
+    /// that is no recognized harness runs: it has no vendor scope to judge.
+    #[test]
+    fn an_identified_scope_and_an_unmanaged_command_are_not_refused() {
+        assert_eq!(judged_mate("identified", "", "mate-ok"), None);
+        assert_eq!(
+            judged_mate("unmanaged", "idle = \"sleep 604\"\n", "idle"),
+            None
+        );
     }
 }

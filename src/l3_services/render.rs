@@ -388,6 +388,34 @@ const SESSION_RULE_DISPATCHER: &str = "Use this session's helpers. Your `send`, 
 
 const QUOTA_GUIDANCE: &str = r" Before each delegation batch, session creation, init profile choice, or later independent spawn choice, query ${meta_dir}/quota once; query again after a worker reports throttling. One query covers one batch or creation, not each worker in a fan-out. Apply the result to every selected profile: public `--lead`, `--colead`, `--seat`, init choices, and `spawn --using`. Never knowingly choose a profile whose applicable EFFECTIVE window is exhausted or blocked. When configured defaults are unsuitable, pass an explicit override; ae never substitutes a profile for you. Treat missing, stale, ambiguous, or uncorrelated evidence as unknown and say so. An unknown quota counts as USABLE, for every client alike: a profile whose scope ae cannot read (unsupported, stale, no window) is chosen like one with headroom until its own pane shows a usage limit; then step away from it. Correlation is an agent inference, not product enforcement: an account-wide window applies to every profile on its client scope; a model-scoped qualifier applies only when it clearly matches the selected profile's model family. `weekly_scoped Fable` blocks a Fable profile but does not by itself block Opus on the same Claude config home; unclear correlation is unknown, neither blocks nor proves headroom. Among the profiles that fit the task and the review rules, prefer one whose buckets have headroom; an unknown bucket counts as headroom, and only a reading near or past its limit is a reason to pass a profile over. Judge a bucket by its EFFECTIVE column whenever that column is filled in: a scope with POSITIVE declared manual resets, unlimited credits, or a usable credit balance is not near its limit at a high raw percentage, while a `spend-cap` scope is blocked until credits or that cap change and no window reset frees it. A scope that runs on credits spends a paid balance: choose it only when no scope with window headroom fits the task and the review rules, and step effort down there. A declared count is the operator's own claim and ae never consumes it: after a manual reset is used the row must be updated, so claimed headroom is only as true as that declaration is current. Read PACE beside EFFECTIVE: `!` or an ETA before RESETS is a forecast, never a stop. It steers NEW work toward lower effort, more EFFECTIVE headroom and sensible concurrency, task quality kept. A short window near its reset returns soon; weekly headroom is the scarce one: at 80% EFFECTIVE weekly step effort down, at 95% park the scope (no NEW work). Only exhausted, blocked, spend-cap or a vendor usage-limit line removes a scope now; parking one never stops the others. Report a forecast with its adjustment and uncertainty. `unknown` or `-` neither blocks nor proves headroom; PACE never replaces EFFECTIVE. `ae quota` shows a `plan:` label beside a scope when the client's own settings report one, naming the account or seat tier the vendor states and the age of that report, and it is a billing plan only, never a capacity, a bucket size or a safe pace, so judge the bucket by its own EFFECTIVE and PACE and treat the plan as evidence of neither. At low or critical WEEKLY headroom, or when a seat's spend (`${meta_dir}/usage`) is out of proportion to its task class, step DOWN before switching provider: effort xhigh → high for bounded work, a cheaper chore-tier profile for chores; xhigh stays for judgment seats only. Fanning out to a lower tier is a tuning lever on the shared quota, not a separate allowance: a lead that does its own chores spends judgment-class quota on chore-class work.";
 
+/// The opening of [`QUOTA_GUIDANCE`] a lead reads: a query before every
+/// creation, batch and spawn choice.
+const QUOTA_OPENING: &str = "Before each delegation batch, session creation, init profile choice, or later independent spawn choice, query ${meta_dir}/quota once; query again after a worker reports throttling. One query covers one batch or creation, not each worker in a fan-out.";
+
+/// What the dispatcher reads there instead. A direct owner request for one exact
+/// name creates through ae's own judgement, so it runs no quota query. Only a
+/// creation that waits for the owner's confirmation reads one.
+const QUOTA_OPENING_DISPATCHER: &str = "For a direct owner request that qualifies for one-turn local creation, do not query quota. For a creation that requires owner confirmation, query ${meta_dir}/quota once before choosing a profile. One query covers one creation.";
+
+/// The unknown-quota sentence of [`QUOTA_GUIDANCE`] a lead reads.
+const QUOTA_UNREADABLE: &str = "a profile whose scope ae cannot read (unsupported, stale, no window) is chosen like one with headroom until its own pane shows a usage limit; then step away from it.";
+
+/// What the dispatcher reads there instead: an identified scope without a reading
+/// counts as usable, and a recognized harness whose scope no client identifies is
+/// no unreadable scope, because ae's create refuses it.
+const QUOTA_UNREADABLE_DISPATCHER: &str = "an identified scope whose reading is unavailable (unsupported, stale, no window) is chosen like one with headroom until its own pane shows a usage limit; then step away from it. A recognized harness whose scope no configured client identifies is no unavailable reading: ae's create refuses it, and the owner binds its profile to a configured client.";
+
+/// The quota guidance the orchestrator seat reads: the lead's text with its
+/// creation query scoped to the creations that need the owner, and its
+/// unreadable-scope sentence split from the unidentified scope. Nothing else
+/// differs. A span that the shared text no longer holds leaves that part shared,
+/// and the dispatcher render tests fail on it.
+fn dispatcher_quota_guidance() -> String {
+    QUOTA_GUIDANCE
+        .replacen(QUOTA_OPENING, QUOTA_OPENING_DISPATCHER, 1)
+        .replacen(QUOTA_UNREADABLE, QUOTA_UNREADABLE_DISPATCHER, 1)
+}
+
 const STATE_GUIDANCE: &str = " STATE REASONS: The human decides from this text ALONE, without opening your pane. Write 2–5 sentences (80–600 chars): the decision, each option with its impact, your recommendation and why, and the path to the long form (`.local/<file>` or memo `<topic>`). A pointer such as `see pane`, `as discussed`, `elaboration given` is a violation of this rule. Shape: `<decision>: 1. <option and impact> | 2. <option and impact> (recommend 1 because <reason>; details: .local/<file> or memo <topic>)`. Number the options and name the recommended one by its number, so the human answers by number. With several open decisions, number each decision too, with its numbered options and recommendation in one parenthesis: `Decide by number: 1. <decision> (1 <option and impact>, 2 <option and impact>; recommend 1 because <reason>) | 2. <decision> (1 <option and impact>, 2 <option and impact>; recommend 2 because <reason>). Details: .local/<file> or memo <topic>`. If they do not fit 600 chars, show the first decision here and number all of them in the long form. For `waiting-agent`, name the agent you wait on, what you need from them, and the long-form path. For `blocked`, state what blocks, who or what unblocks it, what you tried, and the long-form path. Good: `Layout for the split panes: 1. Vertical keeps panes readable | 2. Horizontal shows more context (recommend 1 because readability matters; details: .local/layout.md)`. Bad: `S3 elaboration given in pane`.\n";
 
 /// The `lead-pair` shared role block.
@@ -851,7 +879,10 @@ fn dispatcher_block(meta_dir: &str, session: &str, aware: bool) -> String {
         &[("meta_dir", meta_dir), ("session", session)],
     ));
     if aware {
-        block.push_str(&expand(QUOTA_GUIDANCE, &[("meta_dir", meta_dir)]));
+        block.push_str(&expand(
+            &dispatcher_quota_guidance(),
+            &[("meta_dir", meta_dir)],
+        ));
     }
     block.push_str(ORCHESTRATOR_ROLE);
     block.push_str(&console_turns());
@@ -2623,6 +2654,49 @@ mod tests {
         assert!(
             !document.contains("prefer a known-usable alternative"),
             "{document}"
+        );
+    }
+
+    /// The orchestrator seat reads the lead's quota text with two spans changed
+    /// and the rest unchanged: no query for a direct one-turn create, one query
+    /// for a create that needs the owner, and an unidentified harness scope kept
+    /// apart from an unavailable reading.
+    #[test]
+    fn the_dispatcher_quota_guidance_changes_two_spans_and_keeps_the_rest_shared() {
+        let dispatcher = super::dispatcher_quota_guidance();
+        assert_ne!(dispatcher, QUOTA_GUIDANCE);
+        assert!(
+            dispatcher.starts_with(
+                " For a direct owner request that qualifies for one-turn local creation, do not query quota. For a creation that requires owner confirmation, query ${meta_dir}/quota once before choosing a profile. One query covers one creation. Apply the result to every selected profile:"
+            ),
+            "{dispatcher}"
+        );
+        assert_eq!(dispatcher.matches("${meta_dir}/quota").count(), 1);
+        for gone in [
+            "Before each delegation batch, session creation",
+            "a profile whose scope ae cannot read",
+            "query again after a worker reports throttling",
+        ] {
+            assert!(!dispatcher.contains(gone), "{gone}");
+        }
+        assert!(
+            dispatcher.contains(
+                "An unknown quota counts as USABLE, for every client alike: an identified scope whose reading is unavailable (unsupported, stale, no window) is chosen like one with headroom until its own pane shows a usage limit; then step away from it. A recognized harness whose scope no configured client identifies is no unavailable reading: ae's create refuses it, and the owner binds its profile to a configured client. Correlation is an agent inference"
+            ),
+            "{dispatcher}"
+        );
+        // The rest of the lead's text is untouched.
+        assert!(
+            dispatcher.contains(
+                " Apply the result to every selected profile: public `--lead`, `--colead`, `--seat`, init choices, and `spawn --using`."
+            ),
+            "{dispatcher}"
+        );
+        assert!(
+            dispatcher.ends_with(
+                "a lead that does its own chores spends judgment-class quota on chore-class work."
+            ),
+            "{dispatcher}"
         );
     }
 
