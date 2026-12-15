@@ -9,7 +9,6 @@ use crate::run::pair_judge::{
     recorded_selection, refuse_recorded_client_conflict, resolve_client_override,
     unknown_store_refusal,
 };
-use std::io;
 use std::ops::ControlFlow;
 
 /// One override resolved through the exact config snapshot preflight read.
@@ -231,18 +230,25 @@ pub(super) fn launch_identity(
 }
 
 /// The config and seats a create resolves from the launch files right now, read
-/// without any write. `None` when they do not resolve: the launch's own refusals
-/// say that.
+/// without any write.
+///
+/// # Errors
+///
+/// The refusal line the launch would print for a config that does not read or a
+/// roster that does not resolve, so a create refuses on it before it records
+/// anything.
 pub(super) fn create_roster(
     env: &Env,
     plan: &Plan,
     snapshot: Option<&SeatOverrideSnapshot>,
-) -> Option<(IdentityConfig, Vec<Seat>)> {
-    let mut cfg = launch_identity(env, snapshot, true).ok()?;
+) -> Result<(IdentityConfig, Vec<Seat>), String> {
+    let mut cfg = launch_identity(env, snapshot, true).map_err(|why| why.to_string())?;
     let home = crate::doors::home();
-    match super::resolve_seats(&mut cfg, plan, home.as_deref(), &mut io::sink()) {
-        Ok(ControlFlow::Continue(seats)) => Some((cfg, seats)),
-        _ => None,
+    let mut refusal = Vec::new();
+    match super::resolve_seats(&mut cfg, plan, home.as_deref(), &mut refusal) {
+        Ok(ControlFlow::Continue(seats)) => Ok((cfg, seats)),
+        Ok(ControlFlow::Break(_)) => Err(String::from_utf8_lossy(&refusal).trim_end().to_owned()),
+        Err(why) => Err(why.to_string()),
     }
 }
 

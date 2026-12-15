@@ -1100,7 +1100,8 @@ fn launch(
     // The seat's request, before the first write: a launch on an alias name
     // reclaims it, so it creates as surely as one on a name with no record.
     // The roster a new seat create resolves is judged here, and carried to the
-    // build below, so the seats judged are the seats started.
+    // build below, so the seats judged are the seats started. A config or a
+    // roster that does not resolve refuses here with the launch's own line.
     let mut judged_roster: Option<(IdentityConfig, Vec<Seat>)> = None;
     if let Some(audit) = audit.as_deref_mut() {
         let alias = crate::lifecycle::aliases::target(&dir).is_some();
@@ -1111,19 +1112,24 @@ fn launch(
         // keeps its own refusal, and an ordinary launch is not audited: it keeps
         // launching on whatever its roster says.
         if creates && !alias && audit.is_create() {
-            judged_roster = create_roster(env, plan, seat_overrides.as_ref());
-            if let Some((cfg, seats)) = &judged_roster
-                && let Some(why) = blocked_seats(
-                    cfg,
-                    seats,
-                    seat_overrides.as_ref(),
-                    &env.home,
-                    crate::time::Timestamp::now().epoch(),
-                )
-            {
+            let (cfg, seats) = match create_roster(env, plan, seat_overrides.as_ref()) {
+                Ok(resolved) => resolved,
+                Err(refusal) => {
+                    writeln!(err, "{refusal}")?;
+                    return Ok(EXIT_FAILED);
+                }
+            };
+            if let Some(why) = blocked_seats(
+                &cfg,
+                &seats,
+                seat_overrides.as_ref(),
+                &env.home,
+                crate::time::Timestamp::now().epoch(),
+            ) {
                 writeln!(err, "ae: create REFUSED — {why}. Nothing was changed.")?;
                 return Ok(EXIT_FAILED);
             }
+            judged_roster = Some((cfg, seats));
         }
         if let Err(line) = audit.locked(&session, &dir, creates) {
             writeln!(err, "{line}")?;
@@ -1295,28 +1301,10 @@ fn launch(
     ));
 
     let home = crate::doors::home();
-    let carried = judged_seats.is_some();
     let mut seats = match judged_seats {
         Some(seats) => seats,
         None => step!(resolve_seats(&mut cfg, plan, home.as_deref(), err)),
     };
-    // The rare create whose roster did not resolve before the request, and
-    // does now, is judged here, after the request was recorded: a refusal
-    // still keeps a blocked seat from starting.
-    if !carried
-        && !meta_present
-        && audit.as_deref().is_some_and(LaunchAudit::is_create)
-        && let Some(why) = blocked_seats(
-            &cfg,
-            &seats,
-            seat_overrides.as_ref(),
-            &env.home,
-            crate::time::Timestamp::now().epoch(),
-        )
-    {
-        writeln!(err, "ae: create REFUSED — {why}. No session was created.")?;
-        return Ok(EXIT_FAILED);
-    }
 
     // ---- the mode: flag, then the recorded one, then config, then local ----
     let recorded_mode = if plan.mode.is_none() && meta_present {
