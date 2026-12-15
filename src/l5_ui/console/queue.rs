@@ -20,7 +20,7 @@ use crate::time::Timestamp;
 use crate::tracked::{self, Bound, WaitClass};
 
 mod live;
-pub(crate) use live::{Live, moved, seat_modelled, seat_not_ready};
+pub(crate) use live::{Live, moved, seat_modelled, seat_not_ready, seat_steer};
 
 /// An ask carried by a test instead of the tracked path: what it said.
 #[cfg(test)]
@@ -141,6 +141,16 @@ pub(crate) struct Carrying {
     pub(crate) direct: bool,
     /// The moment and entropy the ask id was minted from.
     pub(crate) minted: (Timestamp, u64),
+    /// The line carries only its own record ([`super::waiting::Head::plain`]).
+    pub(crate) plain: bool,
+}
+
+/// How an attempt starts its line: plainly, or as a busy steer whose class
+/// the waiting model publishes before the line begins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Start {
+    Plain,
+    Steer,
 }
 
 /// What one attempt came to.
@@ -201,7 +211,8 @@ pub(crate) trait Io: Send + Sync {
         Err("this queue journals no busy steer".to_owned())
     }
     /// Make one attempt; `begin` starts it and refuses once the quit began.
-    fn attempt(&self, item: &Carrying, begin: &mut dyn FnMut() -> Result<(), String>) -> Step;
+    /// A steering start names the steer in the line's rows before it begins.
+    fn attempt(&self, item: &Carrying, begin: &mut dyn FnMut(Start) -> Result<(), String>) -> Step;
     /// The line `record` in `dest` still holds, while this process holds it.
     fn kept(&self, _dest: &Dest, _record: &str) -> Option<Vec<u8>> {
         None
@@ -970,6 +981,7 @@ impl State {
             owner: meta.owner.clone(),
             direct: meta.direct,
             minted: meta.minted,
+            plain: head.plain,
         })
     }
 
@@ -1239,11 +1251,24 @@ fn carry(shared: &Shared) {
                 }
             }
         };
-        let mut begin = || shared.lock().model.begin(&item.record);
+        let started = std::cell::Cell::new(None);
+        let mut begin = |start: Start| {
+            let mut state = shared.lock();
+            if start == Start::Steer {
+                state.model.steering(&item.record);
+            }
+            let begun = state.model.begin(&item.record);
+            if begun.is_ok() {
+                started.set(Some(start));
+            }
+            begun
+        };
         // An attempt that dies ends without an answer: its line pauses with
-        // its record, and the carrier goes on with the next seat.
+        // its record, and the carrier goes on with the next seat. A steer that
+        // began may have pasted before it died, so it pauses steered: nothing
+        // gives its words back or offers them again.
         let attempt = std::panic::AssertUnwindSafe(|| shared.io.attempt(&item, &mut begin));
-        let step = std::panic::catch_unwind(attempt).unwrap_or(Step::Stopped);
+        let step = std::panic::catch_unwind(attempt).unwrap_or_else(|_| died(started.get()));
         // A line that waits for the writer lease names its holder's place.
         let held = matches!(
             step,
@@ -1261,6 +1286,16 @@ fn carry(shared: &Shared) {
         }
         drop(state);
         shared.wake.notify_all();
+    }
+}
+
+/// The step of an attempt that died after it began as `started`: a steer
+/// holds as steered, anything else ends without an answer.
+fn died(started: Option<Start>) -> Step {
+    if started == Some(Start::Steer) {
+        Step::Settled(Settled::Steered)
+    } else {
+        Step::Stopped
     }
 }
 

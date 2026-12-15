@@ -975,27 +975,15 @@ pub(crate) fn stream_transcript_seeded(
 
 /// How far back from a rollout's end [`rollout_cursor`] looks for the last
 /// line end: far past any record a steer cursor needs to witness.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 const CURSOR_SPAN: u64 = 64 * 1024;
 
 /// How many bytes past its cursor [`rollout_receipt`] reads: the ask's
 /// record lands within milliseconds of the key, so a rollout grown past this
 /// is a doubt, never a long read inside the caller's polling bound.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 const RECEIPT_SPAN: u64 = 4 * 1024 * 1024;
 
 /// A cursor's open handle on its rollout, kept only so the file's inode stays
 /// taken for the cursor's life. Two cursors are equal only when they share it.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 #[derive(Clone)]
 struct HeldOpen(std::sync::Arc<File>);
 
@@ -1016,10 +1004,6 @@ impl Eq for HeldOpen {}
 /// Where one Codex seat's bound rollout stood before a key: the start of the
 /// steer receipt. Built by [`rollout_cursor`], read by [`rollout_receipt`];
 /// it reads and never writes.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RolloutCursor {
     path: PathBuf,
@@ -1046,21 +1030,11 @@ pub(crate) struct RolloutCursor {
     /// The newest turn before the cursor: the turn a steer joins.
     turn: codex::TurnState,
     /// The byte the boundary that opened `turn` starts at, while `turn` is
-    /// open: [`turn_since`] reads that record again.
+    /// open: [`assess_since`] reads that record again.
     opened_at: Option<u64>,
 }
 
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 impl RolloutCursor {
-    /// The byte the receipt starts at.
-    #[must_use]
-    pub(crate) fn at(&self) -> u64 {
-        self.at
-    }
-
     /// The newest turn before the cursor.
     #[must_use]
     pub(crate) fn turn(&self) -> &codex::TurnState {
@@ -1077,10 +1051,6 @@ impl RolloutCursor {
 /// What one read of a cursor's held rollout assessed: the length it read to
 /// and the file's modification time then. [`unchanged`] compares a later
 /// status of the same file against it, by metadata alone.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Generation {
     len: u64,
@@ -1099,10 +1069,6 @@ impl Generation {
 
 /// Why [`unchanged`] refuses a held rollout that grew or was written after
 /// the read: a new look may read it again.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 pub(crate) const CHANGED: &str = "the rollout changed after the look read it";
 
 /// The steer's last fence before a key, by metadata alone and with no byte
@@ -1114,10 +1080,6 @@ pub(crate) const CHANGED: &str = "the rollout changed after the look read it";
 ///
 /// Why the rollout may no longer be the one the look judged; [`CHANGED`]
 /// when the held file grew or was written since.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 pub(crate) fn unchanged(
     cursor: &RolloutCursor,
     assessed: Option<Generation>,
@@ -1155,10 +1117,6 @@ pub(crate) fn unchanged(
 /// rollout whose last line is still being written stands no cursor: that line
 /// began before the key, and read after it, it would look new. The reason is
 /// why no cursor stands; a caller without one never steers.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 pub(crate) fn rollout_cursor(
     entry: &crate::meta::RosterEntry,
     home: Option<&Path>,
@@ -1232,10 +1190,6 @@ pub(crate) fn rollout_cursor(
 
 /// The spans [`newest_turn`] reads back from the cursor, each until one
 /// holds a turn boundary: a turn that wrote more than the last is unknown.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 const TURN_SPANS: [u64; 4] = [64 * 1024, 1024 * 1024, 8 * 1024 * 1024, 16 * 1024 * 1024];
 
 /// The newest turn boundary before `at`, read back through widening spans,
@@ -1245,10 +1199,6 @@ const TURN_SPANS: [u64; 4] = [64 * 1024, 1024 * 1024, 8 * 1024 * 1024, 16 * 1024
 /// newer anyway. Before any turn start only a line that may be a boundary is
 /// read; after one, every line is, and a line that is not UTF-8 JSON or is
 /// past the cap may have ended that turn, so the turn is then unknown.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 fn newest_turn(
     path: &Path,
     metadata: &std::fs::Metadata,
@@ -1308,10 +1258,6 @@ fn newest_turn(
 /// first record is still the cursor's, byte for byte, and whose witness bytes
 /// before the cursor are unchanged; every other answer is a doubt, and only
 /// [`codex::Receipt::Exact`] says the ask is in the conversation.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 #[must_use]
 pub(crate) fn rollout_receipt(
     cursor: &RolloutCursor,
@@ -1368,12 +1314,8 @@ pub(crate) fn rollout_receipt(
 
 /// The cursor's rollout located again: the same file, unshrunk, grown by at
 /// most [`RECEIPT_SPAN`], whose first record is still the cursor's byte for
-/// byte. Every other answer is why not. The receipt and [`turn_since`] read
+/// byte. Every other answer is why not. The receipt and [`assess_since`] read
 /// only a file this proved.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 fn reopen(
     cursor: &RolloutCursor,
     entry: &crate::meta::RosterEntry,
@@ -1410,11 +1352,7 @@ fn reopen(
     Ok((path, metadata))
 }
 
-/// Where the turn a [`RolloutCursor`] proved open stands now ([`turn_since`]).
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
+/// Where the turn a [`RolloutCursor`] proved open stands now ([`assess_since`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Since {
     /// No turn boundary after the cursor: the turn still runs, and an Enter
@@ -1434,25 +1372,9 @@ pub(crate) enum Since {
 /// every line after the cursor is read as a boundary or not. A line that may
 /// be a boundary and cannot be read, a torn last line, an end of another
 /// turn or of none, a second end, or any start is a doubt.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
-#[must_use]
-pub(crate) fn turn_since(
-    cursor: &RolloutCursor,
-    entry: &crate::meta::RosterEntry,
-    home: Option<&Path>,
-) -> Since {
-    assess_since(cursor, entry, home).0
-}
-
-/// [`turn_since`] with the generation of the held file its read assessed:
-/// the bytes up to that length, at that modification time.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
+///
+/// Also the generation of the held file the read assessed: the bytes up to
+/// that length, at that modification time.
 #[must_use]
 pub(crate) fn assess_since(
     cursor: &RolloutCursor,
@@ -1470,7 +1392,7 @@ pub(crate) fn assess_since(
     (since, Generation::of(&metadata))
 }
 
-/// [`turn_since`] over the cursor's file as [`reopen`] proved it.
+/// [`assess_since`] over the cursor's file as [`reopen`] proved it.
 fn since_in(
     cursor: &RolloutCursor,
     (turn, opened_at): (&str, u64),
@@ -1567,10 +1489,6 @@ fn since_in(
 }
 
 /// The seat's Codex rollout through THE seat locator.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 fn locate_rollout(
     entry: &crate::meta::RosterEntry,
     home: Option<&Path>,
@@ -1585,10 +1503,6 @@ fn locate_rollout(
 }
 
 /// The witness fingerprint of one complete line, newline included.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 fn witness_of(body: &[u8]) -> u64 {
     fnv_fold(fnv_fold(FNV_BASIS, body), b"\n")
 }
@@ -4098,7 +4012,7 @@ mod tests {
             receipt_rig("exact", &bytes[..RECEIPT_CURSOR], RECEIPT_CONVERSATION);
         let entry = meta.roster().first().expect("one seat").clone();
         let cursor = super::rollout_cursor(&entry, Some(&root)).expect("a cursor");
-        assert_eq!(cursor.at(), RECEIPT_CURSOR as u64);
+        assert_eq!(cursor.at, RECEIPT_CURSOR as u64);
         assert_eq!(
             cursor.turn(),
             &super::codex::TurnState::Open("01a27634-54b5-7c40-865c-66a49d85ca61".to_owned())
@@ -4338,7 +4252,7 @@ mod tests {
             RECEIPT_ROLLOUT[starts[1]..starts[2]].contains("\"task_started\""),
             "SETUP: the opening row"
         );
-        let since = || super::turn_since(&cursor, &entry, Some(&root));
+        let since = || super::assess_since(&cursor, &entry, Some(&root)).0;
         assert_eq!(since(), super::Since::Open, "nothing after the cursor");
         append(&rollout, &bytes[RECEIPT_CURSOR..end]);
         assert_eq!(
@@ -4441,7 +4355,7 @@ mod tests {
             let cursor = super::rollout_cursor(&entry, Some(&root)).expect("a cursor");
             change(&rollout);
             assert_eq!(
-                super::turn_since(&cursor, &entry, Some(&root)),
+                super::assess_since(&cursor, &entry, Some(&root)).0,
                 expected,
                 "{tag}"
             );
@@ -4452,7 +4366,7 @@ mod tests {
         let cursor = super::rollout_cursor(&entry, Some(&root)).expect("a cursor");
         assert_eq!(cursor.turn(), &super::codex::TurnState::Closed);
         assert_eq!(
-            super::turn_since(&cursor, &entry, Some(&root)),
+            super::assess_since(&cursor, &entry, Some(&root)).0,
             super::Since::Doubt("the cursor proved no open turn")
         );
         drop_rig(&root);

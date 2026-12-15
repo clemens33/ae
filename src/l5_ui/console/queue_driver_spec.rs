@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use super::queue::{
     Answer, Back, Bind, Carrying, Dest, Done, Hand, Io, Leave, Line, Owner, Provenance, Queue,
-    Step, gathered,
+    Start, Step, gathered,
 };
 use super::waiting::{Close, EXPIRY, Key, RecordProof, Settled};
 use crate::inventory::ServerId;
@@ -55,30 +55,42 @@ impl Publish {
 
 struct Attempt {
     item: Carrying,
-    /// `None` lets the attempt begin; a step answers it before it begins.
-    permit: Sender<Option<Step>>,
+    /// `Ok` lets the attempt begin so; a step answers it before it begins.
+    permit: Sender<Result<Start, Step>>,
     started: Receiver<Result<(), String>>,
-    finish: Sender<Step>,
+    /// `None` makes the attempt die where it stands, after it began.
+    finish: Sender<Option<Step>>,
 }
 
 impl Attempt {
     fn begin(&self) -> Result<(), String> {
-        self.permit.send(None).unwrap();
+        self.permit.send(Ok(Start::Plain)).unwrap();
+        self.started.recv_timeout(TIMEOUT).unwrap()
+    }
+
+    /// [`Attempt::begin`] as a busy steer.
+    fn steer(&self) -> Result<(), String> {
+        self.permit.send(Ok(Start::Steer)).unwrap();
         self.started.recv_timeout(TIMEOUT).unwrap()
     }
 
     fn settle(self, settled: Settled) {
-        self.finish.send(Step::Settled(settled)).unwrap();
+        self.finish.send(Some(Step::Settled(settled))).unwrap();
     }
 
     /// [`Attempt::settle`] by a delivery that journaled its abandonment row.
     fn abandon(self, settled: Settled) {
-        self.finish.send(Step::Abandoned(settled)).unwrap();
+        self.finish.send(Some(Step::Abandoned(settled))).unwrap();
+    }
+
+    /// The attempt panics after it began, as a carry that dies mid-input.
+    fn die(self) {
+        self.finish.send(None).unwrap();
     }
 
     /// The seat is not free before anything began: nothing is typed.
     fn hold(self, class: WaitClass) {
-        self.permit.send(Some(Step::Hold(class))).unwrap();
+        self.permit.send(Err(Step::Hold(class))).unwrap();
     }
 }
 
@@ -164,7 +176,7 @@ impl Io for FixtureIo {
         Ok(())
     }
 
-    fn attempt(&self, item: &Carrying, begin: &mut dyn FnMut() -> Result<(), String>) -> Step {
+    fn attempt(&self, item: &Carrying, begin: &mut dyn FnMut(Start) -> Result<(), String>) -> Step {
         let (permit, resume) = mpsc::channel();
         let (starting, started) = mpsc::channel();
         let (finish, outcome) = mpsc::channel();
@@ -177,17 +189,21 @@ impl Io for FixtureIo {
         if self.attempt.send(asked).is_err() {
             return Step::Stopped;
         }
-        match resume.recv_timeout(TIMEOUT) {
-            Ok(None) => {}
-            Ok(Some(step)) => return step,
+        let start = match resume.recv_timeout(TIMEOUT) {
+            Ok(Ok(start)) => start,
+            Ok(Err(step)) => return step,
             Err(_) => return Step::Stopped,
-        }
-        let result = begin();
+        };
+        let result = begin(start);
         let allowed = result.is_ok();
         if starting.send(result).is_err() || !allowed {
             return Step::Stopped;
         }
-        outcome.recv_timeout(TIMEOUT).unwrap_or(Step::Stopped)
+        match outcome.recv_timeout(TIMEOUT) {
+            Ok(Some(step)) => step,
+            Ok(None) => panic!("the fixture attempt dies after it began"),
+            Err(_) => Step::Stopped,
+        }
     }
 
     fn kept(&self, _: &Dest, record: &str) -> Option<Vec<u8>> {
@@ -367,6 +383,29 @@ fn sent(rig: &Rig, body: &str) {
 fn epoch_ms() -> u64 {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     u64::try_from(since.unwrap().as_millis()).unwrap()
+}
+
+/// A line its attempt steers names the steer before it begins, without any
+/// hold: the line behind it waits on the steer by name.
+#[test]
+fn a_steering_attempt_names_the_steer_before_it_begins() {
+    let rig = Rig::new();
+    let (_, first) = rig.handoff(Rig::line_in("home", "running"));
+    first.saved();
+    let active = rig.attempted("running");
+    active.steer().unwrap();
+    let (behind, write) = rig.handoff(Rig::line_in("home", "waiting"));
+    write.saved();
+    rig.queued_id(behind);
+    let words: Vec<String> = rig.queue.rows().into_iter().map(|row| row.words).collect();
+    assert_eq!(
+        words,
+        [
+            "sending…",
+            "queued (1 ahead, waiting: busy — will steer the running turn)"
+        ]
+    );
+    active.settle(Settled::Sent);
 }
 
 /// "`/close [id]` of a waiting line: its record goes and its words come back
@@ -987,6 +1026,55 @@ fn a_direct_line_rearmed_by_its_attempt_fails_without_waiting() {
         done[0].words.contains("not delivered: blind stayed busy"),
         "{done:?}"
     );
+}
+
+/// A steer that began and then died may have pasted: its line pauses as
+/// steered, `/retry` is refused, and `/close` journals the close and gives no
+/// words back; a plain attempt that dies still pauses as unknown.
+#[test]
+fn a_steer_that_dies_after_it_began_pauses_steered() {
+    let rig = Rig::new();
+    let (hand, write) = rig.handoff(Rig::line_in("home", "steered"));
+    write.saved();
+    let id = rig.queued_id(hand);
+    let attempt = rig.attempted("steered");
+    attempt.steer().unwrap();
+    attempt.die();
+    let words = |id: &str| {
+        let rows = rig.queue.rows();
+        let row = rows.iter().find(|row| row.id == id);
+        row.map(|row| row.words.clone()).unwrap_or_default()
+    };
+    let deadline = Instant::now() + TIMEOUT;
+    while !words(&id).contains("(steered)") {
+        assert!(Instant::now() < deadline, "{:?}", rig.queue.rows());
+        thread::sleep(Duration::from_millis(10));
+    }
+    let refused = rig.queue.retry(&id);
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|why| why.contains("is not resent")),
+        "{refused:?}"
+    );
+    assert!(matches!(rig.queue.close(Some(&id)), Close::Withdrawn(_)));
+    let done = rig.settled();
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert!(done[0].words.contains("closed, not resent"), "{done:?}");
+    assert_eq!(done[0].back, None, "no words come back");
+    assert_eq!(*rig.io.closes.lock().unwrap(), std::slice::from_ref(&id));
+
+    let (hand, write) = rig.handoff(Rig::line_in("home", "plain"));
+    write.saved();
+    let plain = rig.queued_id(hand);
+    let attempt = rig.attempted("plain");
+    attempt.begin().unwrap();
+    attempt.die();
+    let deadline = Instant::now() + TIMEOUT;
+    while !words(&plain).contains("(unknown)") {
+        assert!(Instant::now() < deadline, "{:?}", rig.queue.rows());
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// A line a busy steer may have typed leaves only once its close is in its

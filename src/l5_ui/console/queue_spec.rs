@@ -10,7 +10,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::queue::{
-    Answer, Bind, Carrying, Dest, Done, Hand, Io, Leave, Line, Owner, Provenance, Queue, Step,
+    Answer, Bind, Carrying, Dest, Done, Hand, Io, Leave, Line, Owner, Provenance, Queue, Start,
+    Step,
 };
 use super::waiting::{Key, RecordProof, Settled};
 use crate::inventory::ServerId;
@@ -133,7 +134,7 @@ impl Io for FixtureIo {
         read.recv_timeout(TIMEOUT).map_err(|why| why.to_string())?
     }
 
-    fn attempt(&self, item: &Carrying, begin: &mut dyn FnMut() -> Result<(), String>) -> Step {
+    fn attempt(&self, item: &Carrying, begin: &mut dyn FnMut(Start) -> Result<(), String>) -> Step {
         let (permit, resume) = mpsc::channel();
         let (starting, started) = mpsc::channel();
         let (finish, outcome) = mpsc::channel();
@@ -150,7 +151,7 @@ impl Io for FixtureIo {
         {
             return Step::Stopped;
         }
-        let result = begin();
+        let result = begin(Start::Plain);
         let allowed = result.is_ok();
         if starting.send(result).is_err() || !allowed {
             return Step::Stopped;

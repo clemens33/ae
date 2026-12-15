@@ -20,6 +20,9 @@ use ae::web::state::LiveSource;
 use super::{Rig, await_evidence};
 use crate::cli;
 
+#[path = "busy_send_spec.rs"]
+mod busy_send_spec;
+
 const SOCKET_WAIT: Duration = Duration::from_secs(15);
 const CARRY_WAIT: Duration = Duration::from_secs(50);
 const DAY: u64 = 86_400;
@@ -394,15 +397,27 @@ enum Cut {
     BeforeInput,
     Carried,
     Opened,
+    ReceiptWait,
 }
 
 impl Cut {
-    fn of_point(point: Point) -> (Self, String) {
+    fn of_point(point: Point) -> Option<(Self, String)> {
         match point {
-            Point::Claimed { id } => (Self::Claimed, id),
-            Point::BeforeInput { id } => (Self::BeforeInput, id),
-            Point::Carried { id } => (Self::Carried, id),
-            Point::Opened { id } => (Self::Opened, id),
+            Point::Claimed { id } => Some((Self::Claimed, id)),
+            Point::BeforeInput { id } => Some((Self::BeforeInput, id)),
+            Point::Carried { id } => Some((Self::Carried, id)),
+            Point::Opened { id } => Some((Self::Opened, id)),
+            #[allow(
+                unreachable_patterns,
+                reason = "the receipt-wait point is absent from the baseline used for RED"
+            )]
+            other => {
+                let printed = format!("{other:?}");
+                let id = printed
+                    .strip_prefix("ReceiptWait { id: \"")?
+                    .strip_suffix("\" }")?;
+                ae::tracked::is_request_id(id).then(|| (Self::ReceiptWait, id.to_owned()))
+            }
         }
     }
 
@@ -412,6 +427,7 @@ impl Cut {
             Self::BeforeInput => "before-input",
             Self::Carried => "carried",
             Self::Opened => "opened",
+            Self::ReceiptWait => "receipt-wait",
         }
     }
 }
@@ -424,7 +440,9 @@ struct OnePause {
 
 impl Hooks for OnePause {
     fn at(&self, point: Point) -> Flow {
-        let (cut, id) = Cut::of_point(point);
+        let Some((cut, id)) = Cut::of_point(point) else {
+            return Flow::Go;
+        };
         if cut != self.chosen {
             return Flow::Go;
         }
@@ -506,7 +524,9 @@ fn publish_signal(root: &Path, name: &str, text: &str) {
 
 impl Hooks for CrashPoint {
     fn at(&self, point: Point) -> Flow {
-        let (cut, id) = Cut::of_point(point);
+        let Some((cut, id)) = Cut::of_point(point) else {
+            return Flow::Go;
+        };
         if cut.word() != self.cut {
             return Flow::Go;
         }

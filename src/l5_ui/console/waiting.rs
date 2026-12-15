@@ -33,6 +33,9 @@ pub(crate) struct Head {
     pub(crate) seat: String,
     pub(crate) text: String,
     pub(crate) bound: Bound,
+    /// The line carries only its own record: no recovered composer claim and
+    /// no superseded record, so a busy steer may take its record's custody.
+    pub(crate) plain: bool,
 }
 
 /// One seat's queue: the session it belongs to, its slot and its agent name.
@@ -981,6 +984,21 @@ impl Waiting {
         }
     }
 
+    /// The queued head `record` will steer its seat's running turn: its row
+    /// says so at once, before its claim or any input, and its next hold or
+    /// attempt replaces the word. Nothing about when it may start changes.
+    pub(crate) fn steering(&mut self, record: &str) {
+        let head = self
+            .lanes
+            .iter_mut()
+            .filter_map(|lane| lane.items.front_mut())
+            .find(|head| head.record == record && head.state == State::Queued);
+        if let Some(head) = head {
+            head.wait = Some(WaitClass::Steer);
+            head.place = None;
+        }
+    }
+
     /// The queued head `record` waits for the writer lease, and the lease's
     /// record says its holder sits at `place`: its rows name the place. Only a
     /// wait for the lease takes one, and the next attempt's outcome replaces it.
@@ -1008,6 +1026,7 @@ impl Waiting {
                 seat: head.seat.clone(),
                 text: head.text.clone(),
                 bound: head.bound.clone(),
+                plain: head.claim.is_none() && head.supersedes.is_empty(),
             })
     }
 
@@ -1713,5 +1732,31 @@ mod tests {
             panic!("the paused line closes");
         };
         assert_eq!(withdrawn(&Close::Withdrawn(effects)), None, "no words back");
+    }
+
+    /// A head the attempt chose to steer says so at once, and starts without
+    /// any hold delay; its next hold replaces the word.
+    #[test]
+    fn a_steering_head_names_the_steer_and_waits_for_nothing() {
+        let now = Instant::now();
+        let mut waiting = Waiting::new();
+        let record = queue(&mut waiting, send("s1", "lead"), now);
+        waiting.hold(&record, WaitClass::Busy, now);
+        assert_eq!(waiting.next(now), Next::Idle, "a hold waits");
+        waiting.steering(&record);
+        let words: Vec<String> = waiting.rows().into_iter().map(|row| row.words).collect();
+        assert_eq!(
+            words,
+            ["queued (0 ahead, waiting: busy — will steer the running turn)"]
+        );
+        waiting.hold(&record, WaitClass::TooLong, now);
+        let words: Vec<String> = waiting.rows().into_iter().map(|row| row.words).collect();
+        assert_eq!(
+            words,
+            ["queued (0 ahead, waiting: too long to steer, Codex busy)"]
+        );
+        let fresh = queue(&mut waiting, send("s2", "other"), now);
+        waiting.steering(&fresh);
+        assert_eq!(waiting.next(now), Next::Attempt(fresh), "no delay is added");
     }
 }

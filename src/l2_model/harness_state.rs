@@ -1380,10 +1380,6 @@ fn codex_ruled_frame(capture: &str) -> Option<CodexFrame> {
 /// from the ruled box's surroundings alone: the rows over its upper rule and
 /// the footer under its lower rule. What the box holds is the payload proof's
 /// question, not this one.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Staged {
     /// The Working row over the box, with only `└` detail rows between, and
@@ -1405,10 +1401,6 @@ const CODEX_QUEUE_HINT: &str = "tab to queue message";
 /// frame: no ruled box, a row under the lower rule that is not codex's
 /// `<model> <effort> · …` footer head, another status row, a preview of
 /// waiting input, a hint that contradicts the row over the box.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 pub(crate) fn codex_staged(capture: &str) -> Option<Staged> {
     let (over, footer) = codex_ruled(capture)?;
     let hint = |row: &str| {

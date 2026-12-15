@@ -1399,7 +1399,7 @@ pub(crate) fn deliver_expected(
     // The expectation only narrows admission: it never selects the mode, so Role,
     // cross-session and caller proof are exactly those of the same request without it.
     let want = match expect {
-        _ if queued.is_some() => queued.map(|pinned| pinned.bound.seat()),
+        _ if queued.is_some() => queued.as_ref().map(|pinned| pinned.bound.seat()),
         Ok(None) => None,
         Ok(Some((slot, launch))) if is_slot(slot) => Some(Seat {
             slot: slot.to_owned(),
@@ -1426,10 +1426,10 @@ pub(crate) fn deliver_expected(
         mode,
         None,
         (want.as_ref(), role),
-        queued.map(|pinned| &pinned.bound.session),
+        queued.as_ref().map(|pinned| &pinned.bound.session),
     ) {
         Ok(guard) => {
-            let attended = queued.is_some_and(|pinned| pinned.attended);
+            let attended = queued.as_ref().is_some_and(|pinned| pinned.attended);
             let guard = guard.acting(request.actor).attended(attended);
             if let Some(seat) = seat
                 && let Err(why) = seat.request_admitted(&guard)
@@ -1437,7 +1437,14 @@ pub(crate) fn deliver_expected(
                 seat.refuse(&why, err)?;
                 false
             } else {
-                let delivery = crate::deliver::deliver_checked(request, Some(&guard), false, err)?;
+                // A waiting line the queue chose to steer carries its
+                // steering; every other delivery is the ordinary one.
+                let delivery = match queued.and_then(|pinned| pinned.steering) {
+                    Some(steering) if !attended => {
+                        crate::deliver::deliver_steered(request, &guard, steering, err)?
+                    }
+                    _ => crate::deliver::deliver_checked(request, Some(&guard), false, err)?,
+                };
                 return Ok((delivery, guard.expected_lost.get()));
             }
         }
@@ -3263,6 +3270,12 @@ pub(crate) enum WaitClass {
     Held,
     /// The relay cap is full.
     CapFull,
+    /// A running turn the line will steer: the orchestrator's busy main codex
+    /// seat proved it can take the line now.
+    Steer,
+    /// A running turn the line is too long to steer: it waits for the turn
+    /// to end.
+    TooLong,
 }
 
 impl WaitClass {
@@ -3287,6 +3300,8 @@ impl WaitClass {
             Self::NotRunning => "not-running",
             Self::Held => "held",
             Self::CapFull => "cap-full",
+            Self::Steer => "busy — will steer the running turn",
+            Self::TooLong => "too long to steer, Codex busy",
         }
     }
 }
@@ -3612,6 +3627,24 @@ fn framed_ask<'a>(
     )
 }
 
+/// The text a waiting owner ask `id` with `body` reaches the pane of seat
+/// `target` as, when [`run_carried`] carries it from the console of session
+/// `dir` (own session `own_session`): the provenance line, the composed ask
+/// and its reply footer. A steer measures its length before any claim.
+pub(crate) fn waiting_ask_framed(
+    dir: &Path,
+    own_session: &str,
+    target: &str,
+    id: &str,
+    body: &str,
+) -> String {
+    let kind = Kind::Ask;
+    let reply = reply_footer_command(dir, own_session, target, id, kind.reply_label());
+    let rendered = display_sender(CONSOLE_SINK);
+    let message = compose(kind, id, rendered, body, &reply);
+    crate::deliver::framed_send(rendered, &message)
+}
+
 /// What a relay adds to [`run`]: the origin its opening records and the slot
 /// its receipt lands in. Left `None`, the slot means the delivery never began.
 #[derive(Default)]
@@ -3665,16 +3698,20 @@ pub(crate) struct Carried<'a> {
     /// it. [`run_carried`] delivers it under
     /// [`crate::deliver::Policy::QUEUED`], [`run_attended`] attended.
     pub(crate) queued: Option<&'a Bound>,
+    /// The steer a waiting line's queue chose for its busy seat: the queued
+    /// delivery of [`Carried::queued`] then steers the running turn
+    /// ([`crate::deliver::deliver_steered`]); an attended one never does.
+    pub(crate) steering: Option<crate::deliver::steer::Steering<'a>>,
 }
 
 /// A waiting line's bound seat, and how its delivery runs: unattended under
 /// [`crate::deliver::Policy::QUEUED`], or, for a direct line's one carry,
 /// attended under [`crate::deliver::Policy::DIRECT`]. Either goes to the
 /// bound seat or to none.
-#[derive(Clone, Copy)]
 pub(crate) struct Pinned<'a> {
     bound: &'a Bound,
     attended: bool,
+    steering: Option<crate::deliver::steer::Steering<'a>>,
 }
 
 impl Default for Carried<'_> {
@@ -3683,6 +3720,7 @@ impl Default for Carried<'_> {
             expect: Ok(None),
             after_carry: None,
             queued: None,
+            steering: None,
         }
     }
 }
@@ -3951,13 +3989,18 @@ fn run_pinned(
             expect,
             after_carry,
             queued,
+            steering,
         },
         attended,
     ): (Carried<'_>, bool),
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<u8> {
-    let queued = queued.map(|bound| Pinned { bound, attended });
+    let queued = queued.map(|bound| Pinned {
+        bound,
+        attended,
+        steering,
+    });
     let action = kind.action();
     // What the carry says before any delivery begins is kept: an explicit
     // return there leaves it in `extra.before`.
@@ -4011,7 +4054,7 @@ fn run_pinned(
     };
     // A waiting line goes to the seat its Send bound or to none: a route that
     // names anything else refuses here, before any lock or input.
-    if let Some(pinned) = queued
+    if let Some(pinned) = &queued
         && let Some(moved) = route_moved(
             dir,
             &sender.display,
@@ -4355,33 +4398,17 @@ pub fn is_paste_diagnostic(action: &str) -> bool {
 /// SHA-256 lowercase hex of the waiting record's bytes, and the origin is
 /// [`WEB_ORIGIN`] when the web carried the line. It opens, closes and
 /// withdraws no request; [`steer_states`] is its one reader.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 pub const STEER_INPUT_ACTION: &str = "steer-input";
 
 /// The row a steer writes when it gave its line back before invoking the
 /// paste: `steer <attempt>` names the one attempt it withdraws.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 pub const STEER_WITHDRAWN_ACTION: &str = "steer-withdrawn";
 
 /// The row an explicit close of a paused steer writes: it ends the paused
 /// row and frees no record.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 pub const STEER_CLOSED_ACTION: &str = "steer-closed";
 
 /// Where one id's busy steer stands ([`SteerState`]).
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum SteerPhase {
     /// No steer row: the ordinary read-back decides.
@@ -4405,10 +4432,6 @@ pub enum SteerPhase {
 /// attempt only from [`SteerPhase::None`] or [`SteerPhase::Withdrawn`], a
 /// withdrawal only of the live attempt it names, and every marker's digest
 /// kept until a withdrawal frees the id.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SteerState {
     pub phase: SteerPhase,
@@ -4418,10 +4441,6 @@ pub struct SteerState {
     pub any: bool,
 }
 
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 impl SteerState {
     /// Whether the id shows as a paused line: its paste may have landed and
     /// nothing says it did.
@@ -4497,10 +4516,6 @@ fn lower_hex(word: &str, len: usize) -> bool {
 }
 
 /// Whose steer rows a read folds ([`steer_states`]).
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SteerOrigin {
     /// Rows with no `origin` member: the console's own.
@@ -4510,10 +4525,6 @@ pub enum SteerOrigin {
 }
 
 /// Every steer of one origin in a journal ([`steer_states`]).
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SteerStates {
     /// Each id's steer, folded in journal order.
@@ -4523,10 +4534,6 @@ pub struct SteerStates {
     pub damaged: bool,
 }
 
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 impl SteerStates {
     /// Whether a waiting record whose bytes hash to `digest` is never offered
     /// for editing: a damaged journal holds every record, and any id's steer
@@ -4546,10 +4553,6 @@ impl SteerStates {
 /// read-back's. A marker with a missing or empty id, or a marker of either read
 /// whose origin member is malformed, damages the whole read; a malformed
 /// opening, withdrawal or close settles and frees nothing.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the steer carry is the first product caller")
-)]
 #[must_use]
 pub fn steer_states(
     rows: &[(crate::events::Event, crate::events::OriginMember)],
@@ -7680,6 +7683,8 @@ mod tests {
                 (WaitClass::NotRunning, "not-running"),
                 (WaitClass::Held, "held"),
                 (WaitClass::CapFull, "cap-full"),
+                (WaitClass::Steer, "busy — will steer the running turn"),
+                (WaitClass::TooLong, "too long to steer, Codex busy"),
             ] {
                 assert_eq!(class.word(), word);
             }
