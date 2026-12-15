@@ -526,10 +526,16 @@ fn every_return_in_the_rust_test_lane_names_its_status() {
         "            if [[ -n \"$current\" && \"$current\" != \"$recorded\" ]]; then\n                return 0\n            fi\n            return 1\n",
         "            [[ -n \"$current\" && \"$current\" != \"$recorded\" ]]\n            return\n",
     );
-    assert_ne!(bare_form, justfile, "control: the identity check is present");
+    assert_ne!(
+        bare_form, justfile,
+        "control: the identity check is present"
+    );
     assert_eq!(bare_returns_in_the_lane(&bare_form).len(), 1);
     // A named status and a status variable stay allowed.
-    assert!(bare_returns_in_the_lane(&justfile.replace("return 1\n", "return \"$failed\"\n")).is_empty());
+    assert!(
+        bare_returns_in_the_lane(&justfile.replace("return 1\n", "return \"$failed\"\n"))
+            .is_empty()
+    );
 }
 
 #[test]
