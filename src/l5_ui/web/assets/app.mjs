@@ -1523,9 +1523,9 @@ async function waitNote(answer, nonce) {
   return { kind: "wait", label: "", words: row.words, id: "", state, nonce };
 }
 
-// The draft ids for which some request drew an answer that is not a plain 503:
-// a receipt, a 202, any other status, or none at all (the network, the clock).
-// Such a draft may have been accepted, so only a draft whose every request was
+// The draft ids for which some request drew an answer that is not a plain 503,
+// that is a receipt, a 202, any other status, or none at all (the network, the
+// clock). Such a draft may have been accepted, so only a draft whose every request was
 // refused with a 503 can be said not to have been sent. It outlives every
 // carry of the draft and ends with the receipt or the refusal that settles it.
 const reached = new Set();
