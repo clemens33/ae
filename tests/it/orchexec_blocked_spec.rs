@@ -26,20 +26,22 @@ fn plant_block(rig: &Rig) {
     .expect("a standing billing record");
 }
 
-/// The lead-pair fixture the lifecycle acceptance uses, plus a `muse` client
-/// row bound to the rig's private inert fake `muse`, so a profile whose launch
-/// word is `muse` sits on the blocked scope and, where the block is bypassed,
-/// starts that fake and never a real harness.
+/// The lead-pair fixture the lifecycle acceptance uses, plus two client rows
+/// bound to the rig's private inert fakes: `muse`, the scope the block lands
+/// on, and `cc`, a second identified scope that nothing blocks. A profile whose
+/// launch word is `muse` sits on the blocked scope and, where the block is
+/// bypassed, starts that fake and never a real harness.
 fn fixture(tag: &str) -> (Rig, Seat) {
-    let rig = Rig::new(tag, &["muse"], None);
+    let rig = Rig::new(tag, &["muse", "claude"], None);
     let pair = IDLE_CONFIG
         .replace("lead = idle\n", "lead = idle\ncolead = idle\n")
         .replace("layout = vertical", "layout = lead-pair");
     fs::write(
         &rig.config,
         format!(
-            "{pair}workers = colead\nchat = off\nauto_upgrade = off\nquota = off\n\n[clients]\nmuse = {}\n",
-            rig.bin.join("muse").display()
+            "{pair}workers = colead\nchat = off\nauto_upgrade = off\nquota = off\n\n[clients]\nmuse = {}\ncc = {}\n",
+            rig.bin.join("muse").display(),
+            rig.bin.join("claude").display()
         ),
     )
     .expect("private inert lead-pair configuration with a muse client");
@@ -71,7 +73,7 @@ fn project(rig: &Rig, lead: &str, colead: &str) -> String {
     fs::create_dir_all(origin.join(".ae")).expect("the existing project's config directory");
     fs::write(
         origin.join(".ae/config"),
-        "[profiles]\nblocked-lead = \"muse --model m\"\nblocked-pair = \"muse --model n\"\nfine-lead = \"sleep 611\"\nfine-pair = \"sleep 612\"\n"
+        "[profiles]\nblocked-lead = \"muse --model m\"\nblocked-pair = \"muse --model n\"\nfine-lead = \"cc --model m\"\nfine-pair = \"cc --model n\"\n"
             .to_owned()
             + &format!("[roster]\nlead = {lead}\ncolead = {colead}\n"),
     )
@@ -124,6 +126,7 @@ fn refused_with_nothing_written(rig: &Rig, dispatcher: &Seat, out: &Out) {
         }),
         "the refused create wrote no dispatch row"
     );
+    assert!(!rig.launched.exists(), "no harness was started");
 }
 
 #[test]
@@ -139,16 +142,13 @@ fn a_create_refuses_default_seats_on_a_blocked_scope_and_names_each() {
     refused_with_nothing_written(&rig, &dispatcher, &out);
     let why = words(&out);
     for named in [
-        "lead",
-        "blocked-lead",
-        "colead",
-        "blocked-pair",
-        "client-muse",
-        "blocked",
+        "seat 'lead' (profile 'blocked-lead')",
+        "seat 'colead' (profile 'blocked-pair')",
+        "scope client-muse blocked",
+        "ae quota clear client-muse",
     ] {
         assert!(why.contains(named), "{named} missing: {why}");
     }
-    assert!(why.contains("ae quota clear"), "the human's remedy: {why}");
     assert!(
         rig.home.join("vendorblock/client-muse.rec").is_file(),
         "a refusal never clears the block"
@@ -175,10 +175,9 @@ fn a_create_refuses_a_blocked_seat_override_with_nothing_written() {
     );
     refused_with_nothing_written(&rig, &dispatcher, &out);
     let why = words(&out);
-    assert!(
-        why.contains("client-muse") && why.contains("blocked"),
-        "{why}"
-    );
+    for named in ["scope client-muse blocked", "ae quota clear client-muse"] {
+        assert!(why.contains(named), "{named} missing: {why}");
+    }
 }
 
 #[test]
@@ -192,8 +191,16 @@ fn a_create_with_unblocked_defaults_runs_beside_a_block_on_another_scope() {
         &[TARGET, "--dir", &path, "--local", "--no-attach"],
     );
     assert_eq!(out.0, Some(0), "{}", words(&out));
-    rig.wait_for_pane_command(TARGET, "main", "sleep");
     assert!(rig.sessions().iter().any(|row| row == TARGET));
+    let started = (0..200).any(|_| {
+        let log = fs::read_to_string(&rig.launched).unwrap_or_default();
+        let both = log.contains("--model m") && log.contains("--model n");
+        if !both {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        both
+    });
+    assert!(started, "both defaults started their own client's fake");
     let meta = rig.meta(TARGET);
     for expected in ["profile.main=fine-lead", "profile.worker.0=fine-pair"] {
         assert!(
