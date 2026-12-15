@@ -1124,7 +1124,9 @@ impl Term {
     }
 
     /// Wait for the terminal until `deadline`; what its input did, every ask
-    /// and close already carried out, or `None` when it did nothing.
+    /// and close already carried out, or `None` when nothing was read and
+    /// nothing happened. A read is always `Some`, so typed text is painted at
+    /// once.
     pub(super) fn wait(&mut self, console: &mut Console, deadline: Instant) -> Option<Vec<Effect>> {
         let epoch = self.input.writer_epoch();
         if let Some(answer) = crate::clipboard::poll(&mut self.clipboard, epoch.as_ref())
@@ -1154,7 +1156,9 @@ impl Term {
         } else {
             deadline
         };
-        let effects = match self.reads.wait(deadline) {
+        let got = self.reads.wait(deadline);
+        let read = got != Got::Due;
+        let effects = match got {
             Got::Read(stamp, bytes) => self.input.chunk(&bytes, stamp),
             Got::Ended => self.input.closed(),
             Got::Due => self.input.idle(Instant::now()),
@@ -1211,7 +1215,7 @@ impl Term {
         };
         let mut effects: Vec<Effect> = effects.into_iter().map(act).collect();
         effects.extend(self.waiting(console));
-        (!effects.is_empty()).then_some(effects)
+        (read || !effects.is_empty()).then_some(effects)
     }
 
     /// Copy the local draft to the buffer of this tmux server, or to the
@@ -2556,6 +2560,68 @@ mod tests {
             "a quiet terminal says nothing"
         );
         assert!(Instant::now() >= deadline, "and says it at its deadline");
+    }
+
+    /// The follow loop shows a typed character when it reads it, not with the
+    /// next journal pass.
+    #[test]
+    fn a_typed_character_is_painted_before_the_next_pass() {
+        /// The terminal and its typist in one: the first flush types the
+        /// character, so it waits for the loop before the loop waits for it,
+        /// and the first composer that shows it types `/quit`.
+        struct Screenful {
+            frame: Vec<u8>,
+            keys: std::sync::mpsc::SyncSender<(Instant, Vec<u8>)>,
+            typed: Option<Instant>,
+            painted: Option<Duration>,
+        }
+        const SHOWN: &str = "to lead> %\x1b7";
+        const PASS: Duration = Duration::from_secs(crate::board::follow::POLL_SECS);
+        impl std::io::Write for Screenful {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.frame.extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                let frame = String::from_utf8_lossy(&std::mem::take(&mut self.frame)).into_owned();
+                let Some(typed) = self.typed else {
+                    assert!(!frame.contains(SHOWN), "nothing was typed yet: {frame:?}");
+                    let now = *self.typed.insert(Instant::now());
+                    self.keys.try_send((now, b"%".to_vec())).unwrap();
+                    return Ok(());
+                };
+                if self.painted.is_none() && frame.contains(SHOWN) {
+                    self.painted = Some(typed.elapsed());
+                    let quit = b"\x7f/quit\r".to_vec();
+                    self.keys.try_send((Instant::now(), quit)).unwrap();
+                } else if typed.elapsed() > PASS * 4 {
+                    // A loop that never shows it or never leaves ends here.
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                Ok(())
+            }
+        }
+        let (rig, mut console, mut term) = bare_term("term-typed");
+        let seats = "layout=lead-pair\nseat.main=lead\nseat.worker.0=colead\n";
+        let meta = format!("schema=2\nsession_id={ID}\n{seats}");
+        std::fs::write(rig.0.join("s/meta"), meta).unwrap();
+        let _ = term.take(&console, Reading::Owner);
+        let (keys, reads) = sync_channel(1);
+        term.reads = Reads(Some(reads));
+        let mut screen = Screenful {
+            frame: Vec::new(),
+            keys,
+            typed: None,
+            painted: None,
+        };
+        let (out, err) = (&mut screen, &mut std::io::sink());
+        let left = crate::console::pump(&mut console, Some(&mut term), true, out, err);
+        let painted = screen.painted.expect("the composer showed the character");
+        assert!(
+            painted < PASS,
+            "the typed character waited for the next pass: {painted:?}"
+        );
+        assert_eq!(left.unwrap(), 0, "/quit ends the chat");
     }
 
     #[test]
