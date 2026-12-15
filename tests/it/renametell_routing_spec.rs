@@ -347,7 +347,7 @@ impl Rig {
         fs::write(&agent, AGENT).expect("fixture agent");
         fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).expect("executable agent");
         let config = scratch.join("config");
-        fs::write(&config, format!("[profiles]\nfake = \"{}\"\n[roster]\nlead = fake\ncolead = fake\n[workspace]\nmain = lead\nworkers = colead\nlayout = lead-pair\nwatchdog = false\nchat = off\nquota = off\n", agent.display())).expect("fixture config");
+        fs::write(&config, format!("[clients]\nclaude = {}\n[profiles]\nfake = claude\n[roster]\nlead = fake\ncolead = fake\n[workspace]\nmain = lead\nworkers = colead\nlayout = lead-pair\nwatchdog = false\nchat = off\nquota = off\n", agent.display())).expect("fixture config");
         Self {
             scratch,
             root,
@@ -564,11 +564,9 @@ impl Rig {
         fs::write(
             &self.config,
             format!(
-                "[profiles]\nfake = \"{}\"\nrelead = \"{} {}\"\nrecolead = \"{} {}\"\n[roster]\nlead = fake\ncolead = fake\n[workspace]\nmain = lead\nworkers = colead\nlayout = lead-pair\nwatchdog = false\nchat = off\nquota = off\n",
-                agent.display(),
+                "[clients]\nclaude = {}\n[profiles]\nfake = claude\nrelead = \"claude {}\"\nrecolead = \"claude {}\"\n[roster]\nlead = fake\ncolead = fake\n[workspace]\nmain = lead\nworkers = colead\nlayout = lead-pair\nwatchdog = false\nchat = off\nquota = off\n",
                 agent.display(),
                 lead_receipt.display(),
-                agent.display(),
                 peer_receipt.display()
             ),
         )
