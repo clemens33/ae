@@ -3870,7 +3870,7 @@ fn record_refuses_a_proven_but_non_utf8_destination_before_conversion() {
         Err(error) if error.raw_os_error() == Some(92) => {
             // APFS cannot name a non-UTF8 directory (EILSEQ 92): no
             // record path can meet one here. The pure pin above carries
-            // the policy; Linux CI covers this wiring.
+            // the policy; a Linux run covers this wiring.
             return;
         }
         Err(error) => panic!("non-UTF8 fixture failed unexpectedly: {error:?}"),

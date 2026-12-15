@@ -2788,10 +2788,8 @@ changelog:
 
 # ── Release ──────────────────────────────────────────────────────────
 
-# THE WHOLE RELEASE HAPPENS HERE, on this machine. GitHub Actions is no longer
-# on the critical path: `just bundles` builds and proves both platform halves
-# locally, and `gh release create` attaches them. The dispatch-only workflow is
-# retained as a proof lane with artifact uploads, not as the publisher.
+# THE WHOLE RELEASE HAPPENS HERE, on this machine: `just bundles` builds and
+# proves both platform halves locally, and `gh release create` attaches them.
 #
 # THE ORDER IS THE SAFETY PROPERTY. Everything that can refuse — a dirty tree,
 # a gh account without push rights, a missing cross toolchain — refuses in the
@@ -3431,10 +3429,9 @@ bundle version platform binary:
     # cross-builds the Linux half on an Apple Silicon laptop, where the musl ELF
     # will not run. So the proof is asked of a NATIVE member, and degraded — out
     # loud, never silently — to a byte search for the version string in a
-    # foreign one. Running the cross-built core is the Linux CI lane's job
-    # (.github/workflows/rust.yml runs it, version-checks it, proves it static,
-    # and resolves a real name through it); this recipe never pretends to have
-    # done that here.
+    # foreign one. Running the cross-built core is `just rust-linux-smoke`'s job
+    # (it executes the x86_64 musl bundle in an amd64 container); this recipe
+    # never pretends to have done that here.
     case "$(uname -s):$(uname -m)" in
         Darwin:arm64) host_platform=darwin-arm64 ;;
         Linux:x86_64) host_platform=linux-x86_64-musl ;;
@@ -3553,8 +3550,8 @@ bundles: _build-host
     # musl C COMPILER as well as a musl linker. The linker is pinned in
     # .cargo/config.toml; CC_<target> is what the `cc` crate reads, it is scoped
     # to the musl target so it leaves the native half alone, and it is set HERE
-    # rather than there because that name does not exist on the Linux CI leg,
-    # which builds this same target against musl-tools. The build runs `detached` (#345), so a
+    # rather than there because that name does not exist on a Linux host, where
+    # Ubuntu's musl-tools ships plain `musl-gcc`. The build runs `detached` (#345), so a
     # TERM to the release ends both compiles before the recipe exits; bash exports an assignment
     # that precedes a function call to the commands the function runs, so cargo still sees it.
     CC_x86_64_unknown_linux_musl={{ RUST_MUSL_CC }} \
@@ -3563,10 +3560,11 @@ bundles: _build-host
     # The native half is RUN, which is the whole reason it is the native half.
     echo "==> native: $("$native_bin" --version)"
 
-    # The musl half is proven STATIC. It cannot be run here — that proof, and
-    # the musl DNS/NSS proof beside it, stay on the Linux CI leg. What a laptop
-    # can prove is the link, and the authoritative signal is the absence of a
-    # PT_INTERP segment: no program interpreter means no dynamic loader.
+    # The musl half is proven STATIC. It cannot be run here — `just rust-linux-smoke`
+    # runs its `--version` in an amd64 container, and no recipe proves the musl
+    # DNS/NSS lookup. What a laptop can prove is the link, and the authoritative
+    # signal is the absence of a PT_INTERP segment: no program interpreter means
+    # no dynamic loader.
     #
     # Capture FIRST. Piping llvm-readobj straight into grep would turn a broken
     # readobj into "no PT_INTERP found", which is to say into a pass.
@@ -3681,8 +3679,8 @@ help:
 
 # `just` is a PREREQUISITE of the bootstrap contract, not something rust-setup
 # installs — you cannot run a recipe that installs the tool running the recipe.
-# The pin is recorded HERE anyway so CI has ONE source of truth to read, and so a
-# bump re-keys the CI tool cache instead of silently reusing the old binary.
+# The pin is recorded HERE anyway so the checkout has ONE source of truth to read
+# for the `just` version a release demands.
 JUST_VERSION := "1.57.0"
 
 NEXTEST_VERSION := "0.9.151"
@@ -3724,8 +3722,8 @@ LINUX_RUSTUP_SHA_ARM64 := "15f6e4ce9f583b929c996c91562bad6d4454f3281de858b02cdfd
 # The foreign target. musl, not gnu — ae ships a STATIC binary with no host
 # runtime dependency, and gnu is not that (see rust-toolchain.toml for the NSS caveat).
 # It is LINKED here now, by `just bundles`, which builds the Linux release half
-# on this laptop; it is RUN only on the Linux CI leg, which stays the proof of
-# record for a musl binary that executes and resolves a real name.
+# on this laptop; it is RUN by `just rust-linux-smoke`, which executes the bundled
+# musl core's `--version` in an amd64 container.
 
 RUST_CROSS_TARGET := "x86_64-unknown-linux-musl"
 
@@ -6703,18 +6701,17 @@ rust-prune apply="":
 #
 # Where the musl target IS linked is `just bundles`, which needs the prebuilt
 # Homebrew toolchain ({{ RUST_MUSL_CC }}) and says so when it is missing. Where
-# it is RUN stays the Linux CI leg (.github/workflows/rust.yml): a macOS kernel
-# cannot exec an ELF binary, so "it links and carries no PT_INTERP" is the whole
-# of what a laptop can prove, and the run plus the musl DNS/NSS proof remain
-# CI's. {{ RUST_CROSS_TARGET }} is also deny.toml's second graph.
+# it is RUN is `just rust-linux-smoke`: a macOS kernel cannot exec an ELF binary,
+# so "it links and carries no PT_INTERP" is the whole of what a laptop can prove.
+# {{ RUST_CROSS_TARGET }} is also deny.toml's second graph.
 
-# Release build: native binary (the musl half is `just bundles`; its RUN proof is Linux CI)
+# Release build: native binary (the musl half is `just bundles`; its RUN proof is `just rust-linux-smoke`)
 rust-build-release: _build-host
     cargo build --release --locked
     @echo "==> native binary: target/release/ae"
     @./target/release/ae --version
 
-# ── Linux container gate (local; CI stays off) ───────────────────────
+# ── Linux container gate (local) ─────────────────────────────────────
 
 # THE GATE ON REAL LINUX, on this machine, NATIVE arm64. `just rust-linux` (Ubuntu
 # 24.04) and `just rust-linux-26` (Ubuntu 26.04, with or without a stalling

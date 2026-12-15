@@ -1126,6 +1126,11 @@ The bootstrap contract, in full — nothing else is assumed to exist:
   this design.
 - **`cliff.toml` is excluded from taplo** — a bash-era file whose reformat would be an
   unrelated diff in a frozen area. It joins the lane when someone reformats it deliberately.
+- **The hosted workflows are removed (owner ruling 2026-12-15).** ae is gated locally, so
+  `.github/workflows/rust.yml` and `.github/workflows/release.yml`, both manual-dispatch only
+  and disabled, are deleted. `tests/it/gate/workflows.rs` now fails the gate when
+  `.github/workflows` or `.github/actions` holds any entry. The musl run proof is
+  `just rust-linux-smoke`; the musl DNS lookup that the hosted Linux leg also made has no recipe.
 
 
 ---

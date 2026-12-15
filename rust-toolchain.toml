@@ -1,5 +1,5 @@
-# Pin, not channel. "stable" moves; CI, laptop and agent sandboxes must resolve
-# to the SAME compiler or a lint that gates a commit here is a lint that does
+# Pin, not channel. "stable" moves; every build host, laptop and agent sandbox must
+# resolve to the SAME compiler or a lint that gates a commit here is a lint that does
 # not gate it there. Bump deliberately, in its own commit.
 [toolchain]
 channel = "1.97.1"
@@ -8,9 +8,9 @@ profile = "minimal"
 # otherwise `rustup component add`s it ON DEMAND (measured), silently mutating a
 # pinned toolchain from inside a "report" lane and requiring the network to do it.
 components = ["rustfmt", "clippy", "llvm-tools"]
-# Both product targets are native on their CI/release legs: aarch64-apple-darwin
-# on macOS and x86_64-unknown-linux-musl on Linux. Both are linked and executed;
-# macOS deliberately does not touch the Linux target.
+# Both product targets are native on their release legs: aarch64-apple-darwin
+# on macOS and x86_64-unknown-linux-musl on Linux. macOS deliberately does not
+# touch the Linux target.
 #
 # musl, NOT gnu: ae ships a STATIC binary with no host runtime dependency, and
 # on Linux musl is that promise — a glibc build is dynamically linked against the build host's
@@ -20,5 +20,5 @@ components = ["rustfmt", "clippy", "llvm-tools"]
 # lookups do not consult /etc/nsswitch.conf, so getpwuid/getaddrinfo behave
 # differently than under glibc — LDAP/SSSD-backed users and some resolver setups
 # resolve differently or not at all. The Telegram bridge resolves
-# `api.telegram.org` from this binary, so the CI Linux leg proves the lookup.
+# `api.telegram.org` from this binary; no recipe proves that lookup on the musl build.
 targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-musl"]

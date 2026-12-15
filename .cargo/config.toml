@@ -46,7 +46,7 @@ frequency = "always"
 #
 # LINUX SPELLS IT DIFFERENTLY, and that is why this is a pin rather than a
 # requirement. Ubuntu's `musl-tools` ships `musl-gcc` with no triple-prefixed
-# alias, so the two workflow legs that link musl on Linux name their own with
+# alias, so a Linux host that links musl names its own with
 # CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc. A config value an
 # environment variable overrides is still the pin: it is what holds when nobody
 # says otherwise. Keep this name and `RUST_MUSL_CC` in the justfile identical —

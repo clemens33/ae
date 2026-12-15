@@ -51,8 +51,8 @@ AGENTS.md carries the rule: pins, not channels, and the files below are the sing
 | Targets | `aarch64-apple-darwin`, `x86_64-unknown-linux-musl` | `rust-toolchain.toml`, justfile, `deny.toml` |
 | Dev tools | nextest `0.9.151`, taplo `0.10.0`, deny `0.20.2`, mutants `27.1.0`, llvm-cov `0.9.0`, vet `0.10.2`, git-cliff `2.13.1`; cargo-fuzz `0.13.2` on request, not by `rust-setup` | justfile `*_VERSION` — the single source |
 | Fuzz compiler | `nightly-2026-08-20` (exact). The product compiler does not move; there is no `fuzz/rust-toolchain.toml`, the lane passes `cargo +<pin>` | justfile `FUZZ_TOOLCHAIN` — the only source |
-| `just` | `1.57.0` | justfile `JUST_VERSION`; CI reads the pin from there |
-| tmux floor | `3.4` — a launch and the picker REFUSE below it; `list`/`version`/`doctor`/`upgrade` do not. Ubuntu 24.04 and Homebrew both package a tmux that clears it, so CI installs the package | `src/l1_platform/tmux_floor.rs`; CI step in `.github/workflows/rust.yml` |
+| `just` | `1.57.0` | justfile `JUST_VERSION`, which `just release` checks |
+| tmux floor | `3.4` — a launch and the picker REFUSE below it; `list`/`version`/`doctor`/`upgrade` do not. Ubuntu 24.04 and Homebrew both package a tmux that clears it | `src/l1_platform/tmux_floor.rs` |
 
 ## Common commands
 
@@ -175,7 +175,7 @@ Every `just` recipe of the Rust lanes and what it is. AGENTS.md carries the shor
 
 | Recipe | What it is |
 |---|---|
-| `just rust-setup` | bootstrap: toolchain + pinned tools. Idempotent, and CI asserts it |
+| `just rust-setup` | bootstrap: toolchain + pinned tools. Idempotent |
 | `just test` / `just rust-check` | **the whole gate**: `rust-fmt-check` + `rust-lint` + `rust-fuzz-check` + `rust-test`. The hp runs it for a release, unless the hp's merge gate on a whole-green base proves the tree ([Release proof](#release-proof)) |
 | `just test-affected [base=<ref>] [print=yes]` | **the merge gate** (M1, one hop): `rust-fmt-check` + `rust-lint` + `rust-fuzz-check`, then every unit test, the `doors`, `floor` and `gate` guard modules and the integration modules the change reaches, through the lane's filtered arm, plus the doctests when a `src/` file changed and `just check` when `install` changed. The whole lane when the selector cannot place the change. A clean committed tree that does not move; a green run writes the merge-gate receipt `merge-<tree hash>`, never the whole receipt. `print=yes` measures the working tree and prints the selection. It runs no test but may compile the selector, so run it inside a lane claim or at low load (see [The merge gate](#the-merge-gate)) |
 | `just pre` | **ADVISORY, NOT the gate**, never cited as it: `rust-fmt-check` + `rust-lint` + the unit tests + the guard tests of `just guards`, through the lane's filtered arm. No doctests, no fuzz compile, no retries; `just test` stays exact |
@@ -479,7 +479,7 @@ acceptance tests run fast. Each is a whole number of seconds that can only short
 from 1 up to the default (15 and 5) is used, and anything else gives the default. A gate never sets
 them.
 
-`just rust-fuzz-check` also runs in CI, using the gate's target cache. A cold registry
+`just rust-fuzz-check` is part of the gate and uses its target cache. A cold registry
 fetches the independent fuzz graph; `libfuzzer-sys` builds C++ even under `cargo check`,
 so a C++ compiler is required. This graph remains outside product deny/vet. No nightly
 or cargo-fuzz is needed; fuzz execution remains human-run (`fuzz/README.md`).
@@ -1305,9 +1305,9 @@ SemVer-compatible CalVer in `YYYY.M.N` format, with the sequence derived from ma
 tags and reset each month.
 
 **The whole release happens on one machine (ruled 2026-09-04).** `just release` builds both
-platform bundles locally and attaches them itself, so GitHub Actions is not on the critical
-path and a queued or red run cannot hold a release up. Prerequisites are `gh` logged in as
-an account with push rights and the musl cross toolchain; both are checked in the pre-flight.
+platform bundles locally and attaches them itself, so no hosted run can hold a release up.
+Prerequisites are `gh` logged in as an account with push rights and the musl cross
+toolchain; both are checked in the pre-flight.
 
 The bump is recover-or-refuse: durable backups restore version files on a handled failure;
 an untrappable interruption leaves `.ae-bump-recovery`, and the next bump stops until it is
@@ -1342,25 +1342,15 @@ the retry command is printed; a re-run against an existing release uploads into 
 `linux-x86_64-musl` against the Homebrew cross toolchain in ONE `cargo build --release --locked --target aarch64-apple-darwin --target x86_64-unknown-linux-musl` (one jobserver, one build-directory lock, the two single-codegen-unit `ae` compiles side by side; `lto = "thin"` and `codegen-units = 1` unchanged), so the native binary is `target/aarch64-apple-darwin/release/ae` and the musl one `target/x86_64-unknown-linux-musl/release/ae`; runs `--version`
 on the native half; and proves the musl half static with `llvm-readobj --program-headers`
 from the pinned `llvm-tools` component (no `PT_INTERP`) plus `file`. It cannot RUN the musl
-binary — a macOS kernel will not exec an ELF — so **the musl run proof stays on the Linux CI
-leg** (`.github/workflows/rust.yml`), which executes the core, checks its exit codes, and
-resolves a real name through musl's NSS-less `getaddrinfo`. `just bundle` is honest about
-the same gap: it asks a native member for its `--version` and says so out loud when it
-degrades to a byte search for a foreign one.
+binary — a macOS kernel will not exec an ELF — so **`just rust-linux-smoke` is the musl run
+proof**: it executes the core's `--version` from `./dist` in an amd64 container. No recipe
+proves musl's NSS-less `getaddrinfo` lookup. `just bundle` is honest about the same gap:
+it asks a native member for its `--version` and says so out loud when it degrades to a byte
+search for a foreign one.
 
-`.github/workflows/release.yml` is kept as a **dispatch-only, proof-only** lane for that Linux
-run proof and the macOS build proof. It uploads the runner-built bundles as workflow artifacts
-for inspection alongside the assets published by `just release`; those tarballs are not expected
-to be byte-identical to the laptop-built assets, and `SHA256SUMS` remains the reference for the
-published files rather than a reproducibility claim. It never creates, updates or overwrites
-release assets. Dispatch it at a tag — `gh workflow run release.yml --ref v<version>` — because
-every step derives the version from `GITHUB_REF_NAME`. Both jobs carry
-`if: github.ref_type == 'tag'`, so a branch dispatch runs no job.
-
-`.github/workflows/rust.yml` is manual dispatch only as well: no push or pull request starts it.
-The merge gate is `just test-affected` on the build hosts. The workflow keeps the same lanes as an
-on-demand cross-check on hosted `ubuntu-24.04` and `macos-15`, with the musl build and both DNS
-controls on the Linux leg. `tests/it/gate/workflows.rs` pins both workflow files.
+ae carries no hosted CI workflow. `.github/workflows` and `.github/actions` stay absent, and
+`tests/it/gate/workflows.rs` fails the gate when either holds an entry. The merge gate is
+`just test-affected` on the build hosts, and `just release` proves the release locally.
 
 ## Cross-model code review
 

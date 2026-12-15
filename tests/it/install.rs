@@ -947,8 +947,8 @@ fn installed_doctor_warns_when_the_last_successful_check_is_stale() {
 // ─── the bash bootstrap ──────────────────────────────────────────────────
 
 /// The platform `install` resolves for THIS host, spelled the way its `uname`
-/// case spells it. ae publishes two bundles and the two CI legs are both of
-/// them, so a host outside the pair has no bundle to fetch; the test asserts the refusal.
+/// case spells it. ae publishes two bundles, one per platform, so a host outside
+/// the pair has no bundle to fetch; the test asserts the refusal.
 const BOOTSTRAP_PLATFORM: &str = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     "darwin-arm64"
 } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {

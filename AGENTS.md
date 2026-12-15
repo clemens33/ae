@@ -93,8 +93,6 @@ Other rules of the loop:
 - Never `export HOME=… AE_HOME="$HOME/.ae"` in one statement. The shell expands
   `$HOME` before the assignment, so `AE_HOME` points at the real `~/.ae` and clobbers it.
   Use two statements, or assign both from the literal temp path.
-- CI pins too: runner images are exact (`ubuntu-24.04`, `macos-15`, never `-latest`), and
-  actions are first-party and SHA-pinned with the version in a trailing comment.
 - Port behaviour, not code. Drop features on the way rather than transliterating.
 - A bug report or its triage first collects the facts listed in
   [docs/troubleshooting.md §Filing a bug](docs/troubleshooting.md#filing-a-bug).

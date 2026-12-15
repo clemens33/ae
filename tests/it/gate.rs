@@ -1,7 +1,8 @@
-//! The gate's own hazards in `justfile`, `install`, and workflow files.
+//! The gate's own hazards in `justfile` and `install`, and the rule that the
+//! repository carries no hosted workflow.
 //!
-//! These are structural checks over repository text. A release or GitHub runs
-//! the checked commands outside these assertions.
+//! These are structural checks over repository text. A release runs the checked
+//! commands outside these assertions.
 //!
 //! Every guard is a PURE FUNCTION of file text, and each is exercised against
 //! deliberately broken input as well as the real file. A rule that matches
@@ -6004,7 +6005,7 @@ fn the_installer_uses_canonical_latest_and_tag_download_routes() {
 }
 
 #[test]
-fn the_bundle_recipe_is_the_one_definition_of_a_bundle_and_both_release_legs_call_it() {
+fn the_bundle_recipe_is_the_one_definition_of_a_bundle() {
     let justfile = read(&root().join("justfile"));
     let recipe = recipe_text(&justfile, "bundle version platform binary:").join("\n");
     // The three members and their published modes are DEFINED here, so a second
@@ -6029,23 +6030,12 @@ fn the_bundle_recipe_is_the_one_definition_of_a_bundle_and_both_release_legs_cal
         );
     }
 
-    let release = read(&root().join(".github/workflows/release.yml"));
-    assert_eq!(
-        release.matches(r#"just bundle "$version""#).count(),
-        2,
-        "both release legs bundle through the one recipe"
-    );
-    assert_eq!(
-        release.matches(r#"got="$($bin --version)""#).count(),
-        2,
-        "both legs check ae-core's version against the tag"
-    );
     // No second binary has a version word or is copied into a bundle.
     for retired in ["_AE_ENTRY_VERSION", "AE_VERSION=", r#"$root/ae""#] {
         assert_eq!(
-            release.matches(retired).count(),
+            recipe.matches(retired).count(),
             0,
-            "the release workflow must not name the retired `{retired}`"
+            "the bundle recipe must not name the retired `{retired}`"
         );
     }
 }
@@ -6116,13 +6106,13 @@ fn the_musl_cross_compiler_has_one_spelling_in_the_justfile_and_the_cargo_config
 }
 
 /// A RELEASE IS BUILT AND PUBLISHED HERE, and it refuses before it can half
-/// finish (human ruling, 2026-09-04: agents release locally, Actions optional).
+/// finish (human ruling, 2026-09-04: agents release locally).
 #[test]
 fn a_release_builds_both_bundles_locally_and_proves_its_rights_before_the_bump() {
     let justfile = read(&root().join("justfile"));
 
     // `just bundle` stays the ONE definition of a bundle: `bundles` calls it
-    // once per platform, exactly as the two workflow legs do.
+    // once per platform.
     let bundles = recipe_text(&justfile, "bundles:").join("\n");
     assert!(
         !bundles.is_empty(),
@@ -6203,33 +6193,6 @@ fn a_release_builds_both_bundles_locally_and_proves_its_rights_before_the_bump()
             .any(|line| line.contains("gh release create") && line.contains("--target")),
         "`gh release create --target` is what creates the remote tag"
     );
-
-    // The dispatch-only workflow is retained as a MANUAL Linux run-proof lane.
-    let workflow = read(&root().join(".github/workflows/release.yml"));
-    assert!(
-        workflow.contains("on:\n  workflow_dispatch:"),
-        "the release workflow is dispatch-only"
-    );
-    assert!(
-        !workflow.contains("  push:\n    tags:"),
-        "the release workflow must not be tag-triggered — `just release` publishes"
-    );
-
-    // Both workflow legs that LINK musl name their own linker, because the
-    // pin in `.cargo/config.toml` is the macOS cross toolchain's name and
-    // Ubuntu's musl-tools ships no triple-prefixed alias.
-    for file in [
-        ".github/workflows/release.yml",
-        ".github/workflows/rust.yml",
-    ] {
-        assert_eq!(
-            read(&root().join(file))
-                .matches("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc")
-                .count(),
-            1,
-            "{file} must name the musl linker its runner actually has"
-        );
-    }
 }
 
 /// The words of a justfile string variable, one space apart. An empty word (a doubled, leading
@@ -6263,7 +6226,7 @@ fn justfile_string(justfile: &str, name: &str) -> String {
 /// processes on one target directory would queue on its lock; one process
 /// shares one jobserver and builds the two single-codegen-unit crates side by
 /// side. `just install` and `just rust-build-release` build the host alone and
-/// keep `target/release/ae`, which the Linux CI legs read.
+/// keep `target/release/ae`.
 fn bundles_build_both_targets_once_ok(justfile: &str, toolchain: &str) -> bool {
     let (native, cross) = (
         justfile_string(justfile, "RUST_NATIVE_TARGET"),
@@ -6987,45 +6950,6 @@ fn the_ledger_reads_the_junit_report_nextest_is_told_to_write() {
             "                ledger_report \"$junit\" \"$NEXTEST_TEST_THREADS\" || true\n                detached nice -n 10 cargo nextest run --locked --all-features\n",
         );
     assert!(!ledger_inputs_ok(&late, &nextest));
-}
-
-#[test]
-fn the_release_workflow_is_a_manual_proof_lane_with_artifacts_only() {
-    let workflow = read(&root().join(".github/workflows/release.yml"));
-    let header = workflow
-        .split_once("on:\n")
-        .map_or(workflow.as_str(), |(header, _)| header);
-    assert!(
-        !["gh release upload", "gh release create", "contents: write"]
-            .iter()
-            .any(|banned| header.contains(banned)),
-        "the workflow header must not mention release mutation or write permission"
-    );
-    assert!(
-        workflow.contains("on:\n  workflow_dispatch:"),
-        "the release workflow is dispatch-only"
-    );
-    assert!(
-        !workflow.contains("  push:\n    tags:"),
-        "the release workflow must not be tag-triggered — `just release` publishes"
-    );
-    assert_eq!(
-        workflow.matches("uses: actions/upload-artifact@").count(),
-        2,
-        "both proof legs must upload their bundles as workflow artifacts"
-    );
-    assert!(
-        !workflow.contains("gh release upload"),
-        "the proof-only workflow must not upload or overwrite release assets"
-    );
-    assert!(
-        !workflow.contains("contents: write"),
-        "the proof-only workflow must not request release write permission"
-    );
-    assert!(
-        !workflow.contains("gh release create"),
-        "the proof-only workflow must not create a GitHub release"
-    );
 }
 
 /// One command in `dir`, with `PATH` led by that fixture's own `bin`.
@@ -10972,7 +10896,7 @@ const SMOKE_REACH: [&str; 3] = ["run-ignored", "--ignored", "AE_HARNESS_SMOKE"];
 ///
 /// `just harness-smoke` spends real model turns on real logins, so the only way
 /// into it is typing it: the recipe is nobody's dependency, nothing else in the
-/// justfile or the workflows runs ignored tests or sets the gate variable, and
+/// justfile or the config surfaces runs ignored tests or sets the gate variable, and
 /// the recipe itself runs the locked, ignored-only, exact-name selection.
 fn harness_smoke_leaks(justfile: &str, others: &[(&str, &str)]) -> Vec<String> {
     let mut leaks = Vec::new();
@@ -11078,19 +11002,12 @@ fn harness_smoke_source_leaks(text: &str) -> Vec<String> {
 #[test]
 fn the_live_harness_smoke_is_reachable_only_by_typing_its_recipe() {
     let justfile = read(&root().join("justfile"));
-    let workflow_sources = workflows::workflow_sources(&root().join(".github"))
-        .unwrap_or_else(|why| panic!("cannot enumerate workflows: {why}"));
     let mutants = read(&root().join(".cargo/mutants.toml"));
     let nextest = read(&root().join(".config/nextest.toml"));
-    let mut surfaces = vec![
+    let surfaces = vec![
         ("mutants.toml", mutants.as_str()),
         ("nextest.toml", nextest.as_str()),
     ];
-    surfaces.extend(
-        workflow_sources
-            .iter()
-            .map(|(name, text)| (name.as_str(), text.as_str())),
-    );
     // The browser smoke's recipe is the one other recipe that may run ignored
     // tests, and `the_browser_smoke_is_reachable_only_by_typing_its_recipe`
     // pins it line by line; only that recipe is cut, and every other line counts.
@@ -11132,7 +11049,7 @@ fn the_live_harness_smoke_guards_catch_every_way_of_reaching_it() {
         "cargo nextest run --run-ignored all",
     );
     assert!(!harness_smoke_leaks(&ignored, &[]).is_empty());
-    // A workflow that names the recipe or sets the gate variable.
+    // A surface that names the recipe or sets the gate variable.
     assert!(!harness_smoke_leaks(good, &[("ci", "      - run: just harness-smoke")]).is_empty());
     assert!(!harness_smoke_leaks(good, &[("ci", "  AE_HARNESS_SMOKE: 1")]).is_empty());
     // A comment naming it is not a reach.
@@ -11234,7 +11151,7 @@ fn without_recipe(justfile: &str, header: &str) -> String {
 /// lines: a header with no dependency, the one-test filter and `AE_WEB_SMOKE=1`
 /// both assigned before both runs, no other line that names the gate variable,
 /// nice and the sized lane, and nothing of the harness smoke. Outside the recipe
-/// no live justfile or workflow line names it or its gate variable, and the
+/// no live justfile or config line names it or its gate variable, and the
 /// harness guard still reads every other justfile line for an ignored run.
 fn browser_smoke_leaks(justfile: &str, others: &[(&str, &str)]) -> Vec<String> {
     let mut leaks = Vec::new();
@@ -11385,19 +11302,12 @@ fn browser_smoke_source_leaks(text: &str) -> Vec<String> {
 #[test]
 fn the_browser_smoke_is_reachable_only_by_typing_its_recipe() {
     let justfile = read(&root().join("justfile"));
-    let workflow_sources = workflows::workflow_sources(&root().join(".github"))
-        .unwrap_or_else(|why| panic!("cannot enumerate workflows: {why}"));
     let mutants = read(&root().join(".cargo/mutants.toml"));
     let nextest = read(&root().join(".config/nextest.toml"));
-    let mut surfaces = vec![
+    let surfaces = vec![
         ("mutants.toml", mutants.as_str()),
         ("nextest.toml", nextest.as_str()),
     ];
-    surfaces.extend(
-        workflow_sources
-            .iter()
-            .map(|(name, text)| (name.as_str(), text.as_str())),
-    );
     let leaks = browser_smoke_leaks(&justfile, &surfaces);
     assert!(leaks.is_empty(), "{leaks:#?}");
     let source = read(&root().join("tests/it/deliver/web_smoke.rs"));
@@ -11474,7 +11384,7 @@ fn the_browser_smoke_guards_catch_every_way_of_reaching_it() {
         &format!("        {plain}\n        exit 0\n"),
     );
     assert!(!browser_smoke_leaks(&third, &[]).is_empty());
-    // A workflow that names the recipe, the test or the gate variable.
+    // A surface that names the recipe, the test or the gate variable.
     assert!(!browser_smoke_leaks(&good, &[("ci", "      - run: just web-smoke")]).is_empty());
     assert!(!browser_smoke_leaks(&good, &[("ci", "  AE_WEB_SMOKE: 1")]).is_empty());
     assert!(
