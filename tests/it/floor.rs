@@ -578,7 +578,7 @@ fn only_a_tests_rs_that_test_code_alone_registers_leaves_the_format_scan() {
 ///
 /// A PANIC with a stated reason, never a skip. Below the floor every launch in
 /// this suite is refused, so the arms that create a session would fail one by
-/// one with no shared explanation; the CI lane that installs tmux is what keeps
+/// one with no shared explanation; the host's tmux package is what keeps
 /// this green there, and this is the test that says so when it does not.
 #[test]
 fn the_local_tmux_clears_the_floor_the_suite_launches_against() {

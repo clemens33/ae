@@ -68,7 +68,7 @@ one command installs a checksum-verified three-member bundle (`ae-core`, `instal
 `SHA256SUMS`), publishes it read-only under `~/.ae/versions/<V>/`, and points
 `~/.local/bin/ae` straight at that version's `ae-core` — the public command is the
 bundle's core member, not a separate file. It needs no Rust runtime, run-time package
-manager, or service; macOS is built natively on `macos-15`, while Linux amd64 release
+manager, or service; macOS is built natively, while Linux amd64 release
 bundles are static musl. Building from source instead compiles a native binary for the
 current machine.
 
