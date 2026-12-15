@@ -105,12 +105,16 @@ enum Next {
     Status,
     /// The owner's own chat ask here cannot be read whole.
     Resend,
-    /// This session's own records cannot prove anything yet.
-    Owner,
+    /// This session's meta names no one usable `session_id`.
+    Identity,
+    /// This session's own journal cannot be read whole.
+    Journal,
 }
 
 impl Next {
-    /// The step, as the reason line ends it: one clause after the reason.
+    /// The step, as the reason line ends it: one clause after the reason. Only
+    /// a well-formed request id is printed inside a command: the id comes from
+    /// the caller's argument and a journal that may be hostile.
     fn step(self, id: &str) -> String {
         match self {
             Self::Bind => "ask the orchestrator to relay the owner's stored ask with \
@@ -122,16 +126,24 @@ impl Next {
                     .to_owned()
             }
             Self::Again => "ask the orchestrator to relay the owner's stored ask again".to_owned(),
-            Self::Status => format!(
+            Self::Status if tracked::is_request_id(id) => format!(
                 "ask the orchestrator to run relay --status {id}, which reads the relay back and \
                  never resends"
             ),
+            Self::Status => "the request id is malformed, so no command names it: ask the \
+                             orchestrator to read its relay back with relay --status and the \
+                             relay's own request id"
+                .to_owned(),
             Self::Resend => "ask the owner to send the words again in ae web, ae app, ae chat or \
                              Telegram"
                 .to_owned(),
-            Self::Owner => {
-                "ask the owner, because this session's own records must read whole first".to_owned()
-            }
+            Self::Identity => "ask the owner to check that this session's meta file holds exactly \
+                               one session_id row, then verify again"
+                .to_owned(),
+            Self::Journal => "ask the owner to check this session's events.jsonl where the reason \
+                              points and restore that record whole, then verify again; a partial \
+                              last record that a writer is still finishing needs only a retry"
+                .to_owned(),
         }
     }
 }
@@ -180,7 +192,7 @@ pub(crate) fn prove(dir: &Path, id: &str) -> Result<Proof, Refusal> {
     let own = meta::session_id_in(dir);
     if own.is_empty() {
         return Err(refuse(
-            Next::Owner,
+            Next::Identity,
             "this session records no usable session id",
         ));
     }
@@ -189,7 +201,7 @@ pub(crate) fn prove(dir: &Path, id: &str) -> Result<Proof, Refusal> {
         .and_then(|name| name.to_str())
         .unwrap_or_default()
         .to_owned();
-    let events = journal(dir).map_err(|why| refuse(Next::Owner, why))?;
+    let events = journal(dir).map_err(|why| refuse(Next::Journal, why))?;
     let ask = the_opening(&events, id).map_err(|why| refuse(opening_step(&events, id), why))?;
     if ask.actor != tracked::CONSOLE_SINK {
         return Err(refuse(
@@ -420,7 +432,9 @@ fn owner_section(sections: &str) -> Result<(String, String, String), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::owner_section;
+    use std::path::Path;
+
+    use super::{Next, owner_section, run};
     use crate::relay::{OwnerAsk, parse, sections};
     use crate::time::Timestamp;
 
@@ -485,5 +499,50 @@ mod tests {
         ] {
             assert!(owner_section(&changed).is_err(), "{changed:?}");
         }
+    }
+
+    /// A refusal names `relay --status` with the id only when the id is one
+    /// the minter can mint: the id reaches the step from the caller's argument
+    /// and from a journal that may be hostile, and the seat may run what the
+    /// step names.
+    #[test]
+    fn a_status_step_names_only_a_well_formed_request_id_in_its_command() {
+        let valid = "ae-20261119T120000Z-0000abcd";
+        let step = Next::Status.step(valid);
+        assert!(step.contains(&format!("relay --status {valid},")), "{step}");
+        for hostile in [
+            "ae-x; rm -rf ~",
+            "ae-20261119T120000Z-0000ABCD",
+            "$(touch pwned)",
+            "ae-20261119T120000Z-0000abcd --task merge",
+        ] {
+            let step = Next::Status.step(hostile);
+            assert!(step.contains("relay --status"), "{step}");
+            assert!(step.contains("malformed"), "{step}");
+            assert!(!step.contains(hostile), "{step}");
+        }
+        assert!(Next::Status.step("").contains("malformed"));
+    }
+
+    /// A session whose meta names no usable `session_id` refuses on one
+    /// reason line that tells the owner which row to check before a retry.
+    #[test]
+    fn a_session_without_an_id_tells_the_owner_which_row_to_check() {
+        let dir = Path::new("/nonexistent/ae-relay-verify-no-session");
+        let mut out = Vec::new();
+        let code = run(dir, "ae-20261119T120000Z-0000abcd", &mut out).expect("write");
+        assert_eq!(code, crate::state::EXIT_FAILED);
+        let out = String::from_utf8(out).expect("text");
+        let mut lines = out.lines();
+        assert_eq!(lines.next(), Some("not owner ingress"), "{out}");
+        let reason = lines.next().expect("reason line");
+        assert!(lines.next().is_none(), "one reason line: {out}");
+        assert!(
+            reason.starts_with("reason: this session records no usable session id; "),
+            "{reason}"
+        );
+        assert!(reason.contains("meta file"), "{reason}");
+        assert!(reason.contains("exactly one session_id row"), "{reason}");
+        assert!(reason.contains("verify again"), "{reason}");
     }
 }
