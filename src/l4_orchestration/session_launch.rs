@@ -55,6 +55,9 @@ mod start_spec;
 #[cfg(test)]
 mod start_wiring_spec;
 #[cfg(test)]
+#[path = "session_launch/steer_trim_spec.rs"]
+mod steer_trim_spec;
+#[cfg(test)]
 #[path = "session_launch/taskrec_trim_spec.rs"]
 mod taskrec_trim_spec;
 #[cfg(test)]
