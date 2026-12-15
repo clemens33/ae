@@ -39,6 +39,9 @@ mod orchauto_spec;
 #[path = "orchexec_lifecycle_spec.rs"]
 mod orchexec_lifecycle_spec;
 
+#[path = "orchexec_blocked_spec.rs"]
+mod orchexec_blocked_spec;
+
 #[path = "orchexec_driver.rs"]
 mod orchexec_driver;
 
