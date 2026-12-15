@@ -89,6 +89,8 @@ my ($out, $enters, $cols, $kind, $marker_secs, $mode, $control) = @ARGV;
 $cols ||= 400;
 $marker_secs ||= 0;
 $mode ||= '';
+my $busy_spec = $mode eq 'codex-busy-spec';
+$mode = 'frame' if $busy_spec;
 my $resubmit = $mode eq 'resubmit-frame';
 if ($resubmit) {
     $0 = $kind;  # The host process table names this one measured tool.
@@ -137,7 +139,17 @@ sub transition_frame {
     print $current $screen;
     close($current);
     unlink("$control.$when") or die;
-    draw(-e "$control.show-overview-paste" ? ($draft // '') : '');
+    if ($busy_spec && $when eq 'onpaste' && open(my $where, '<:raw', "$control.onpaste-rollout")) {
+        my $file = <$where>;
+        close($where) or die;
+        open(my $value, '<:raw', "$control.onpaste-row") or die;
+        my $row = <$value>;
+        close($value) or die;
+        open(my $rollout, '>>:raw', $file) or die;
+        print $rollout "$row\n";
+        close($rollout) or die;
+    }
+    draw($busy_spec || -e "$control.show-overview-paste" ? ($draft // '') : '');
     $frame_changed = $when;
     open(my $history, '>>', "$control.transitions") or die;
     print $history "$when\n";
@@ -170,6 +182,15 @@ sub draw {
             $paste =~ s/\n/\n  /g;
             $screen =~ s/^(\xe2\x9d\xaf(?:\xc2\xa0| )*)$/$1$paste/m
                 or die "expected an empty Claude composer in the fixture frame";
+        }
+        if ($busy_spec && $content ne '') {
+            my @lines = split /\n/, $_[0], -1;
+            my $drawn = shift @lines;
+            $drawn .= "\n  " . $_ for @lines;
+            if ($screen =~ s/^(\e\[1m\e\[39m\xe2\x80\xba\e\[0m )\e\[2mAsk Codex to do anything\e\[0m$/$1$drawn/m) {
+                # Codex draws this hint only while the turn runs and the box holds text.
+                $screen =~ s/^  \e\[1m\xe2\x86\x90.*for shortcuts(?:[ \t].*)?$/  \e[1mtab\e[0m to queue message/m;
+            }
         }
         $screen =~ s/\r?\n/\r\n/g;
         print "\e[H\e[2J$screen";
@@ -279,6 +300,7 @@ while (1) {
     if ($buf =~ s/\e\[200~\z//) { $pasting = 1; next; }
     if ($buf =~ s/\e\[201~\z//) {
         $pasting = 0;
+        next if $busy_spec && transition_frame('onpaste', $buf);
         transition_frame('onpaste');
         exit 0 if $mode eq 'vanish';
         $buf .= ' HUMAN-DRAFT' if $mode eq 'humanafter' && !$human_done++;   # a human typed beside the FIRST paste
@@ -383,6 +405,10 @@ impl Rig {
         Self::with_mode_frame(tag, tool, marker_secs, mode, None)
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keeps fixture setup in launch order."
+    )]
     fn with_mode_frame(
         tag: &str,
         tool: &str,
@@ -425,8 +451,19 @@ impl Rig {
                 "setup: wire file"
             );
         }
+        let interpreter = if mode == "codex-busy-spec" {
+            let target = scratch.join("codex");
+            assert!(
+                std::fs::copy("/usr/bin/perl", &target).is_ok(),
+                "a process named codex"
+            );
+            crate::warm::perl(&target);
+            target.display().to_string()
+        } else {
+            "perl".to_owned()
+        };
         let command = format!(
-            "exec perl {} {} {} 400 {tool} {marker_secs} {mode} {}",
+            "exec {interpreter} {} {} {} 400 {tool} {marker_secs} {mode} {}",
             script.display(),
             rig.received.display(),
             rig.enters.display(),
@@ -439,7 +476,11 @@ impl Rig {
                 "new-session",
                 "-d",
                 "-x",
-                "400",
+                if mode == "codex-busy-spec" {
+                    "720"
+                } else {
+                    "400"
+                },
                 "-y",
                 "40",
                 "-s",

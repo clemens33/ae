@@ -7,9 +7,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::{Bind, Carrying, Dest, Io, Owner, Step, direct_uncertain};
+use super::{Bind, Carrying, Dest, Io, Owner, Start, Step, direct_uncertain};
 use crate::console::waiting::{self, Admission, Attempt, Key, RecordProof, Row, Settled};
 use crate::console::{Console, submit, term};
+use crate::deliver::steer::{Custody, Fit, Origin, Steering};
 use crate::deliver::{self, Readiness};
 use crate::store::{self, DraftRecord};
 use crate::tracked::{self, ReasonClass, WaitClass};
@@ -97,13 +98,19 @@ impl Live {
         seat_not_ready(&item.dest.dir, &item.dest.session, &own, &item.bound)
     }
 
-    /// One ask carried: through the test's carry when one is set.
+    /// One ask carried: through the test's carry when one is set, which
+    /// steers nothing.
     #[cfg(test)]
-    fn carry(&self, carry: term::Carry, (bound, attended): (&tracked::Bound, bool)) -> Carried {
+    fn carry<'a>(
+        &self,
+        carry: term::Carry,
+        (bound, attended): (&'a tracked::Bound, bool),
+        steering: Option<Steering<'a>>,
+    ) -> Carried {
         let test = locked(&self.carry).clone();
         match test {
             Some(test) => (test(carry), None, None, None),
-            None => carry.run_waiting(bound, attended),
+            None => carry.run_waiting(bound, attended, steering),
         }
     }
 
@@ -113,8 +120,102 @@ impl Live {
         clippy::unused_self,
         reason = "the test build carries through a seam it holds"
     )]
-    fn carry(&self, carry: term::Carry, (bound, attended): (&tracked::Bound, bool)) -> Carried {
-        carry.run_waiting(bound, attended)
+    fn carry<'a>(
+        &self,
+        carry: term::Carry,
+        (bound, attended): (&'a tracked::Bound, bool),
+        steering: Option<Steering<'a>>,
+    ) -> Carried {
+        carry.run_waiting(bound, attended, steering)
+    }
+
+    /// What the queued line `item`, whose seat holds `class`, does now: the
+    /// bytes of its waiting record when it steers the seat's running turn
+    /// ([`seat_steer`]), else the class it waits for. Only a plain local line
+    /// under a busy seat is read for a steer: a direct line, a redirected one,
+    /// or one that carries a recovered claim or superseded records waits as
+    /// before.
+    fn steerable(
+        &self,
+        item: &Carrying,
+        console: &Console,
+        class: WaitClass,
+    ) -> Result<Vec<u8>, WaitClass> {
+        let redirected = item.dest.redirect.is_some();
+        if !steer_candidate(class, item.direct, item.plain, redirected) {
+            return Err(class);
+        }
+        let bytes = self.kept(&item.dest, &item.record).ok_or(class)?;
+        let own = term::own_session(console.dir());
+        let line = (item.seat.as_str(), item.id.as_str(), item.body.as_str());
+        match seat_steer(
+            (&item.dest.dir, &item.dest.session),
+            &own,
+            &item.bound,
+            line,
+        ) {
+            Some(WaitClass::Steer) => Ok(bytes),
+            Some(other) => Err(other),
+            None => Err(class),
+        }
+    }
+
+    /// Carry the begun line `item` through its admission, as a busy steer of
+    /// its record's `steered` bytes when it has them, and decide its step.
+    fn carried(
+        &self,
+        item: &Carrying,
+        console: &Console,
+        (admitted, held): (submit::Admitted, &mut crate::events::Held),
+        steered: Option<Vec<u8>>,
+    ) -> Step {
+        let carry = term::Carry::waiting(console, &item.seat, item.body.clone(), item.minted)
+            .bind_role(item.dest.redirect.clone());
+        let pinned = (&item.bound, item.direct);
+        let mut custody = steered.map(|bytes| Record {
+            live: self,
+            dest: &item.dest,
+            name: &item.record,
+            bytes,
+        });
+        let steering = custody.as_mut().map(|copy| Steering {
+            digest: crate::install::sha256_hex(&copy.bytes),
+            origin: Origin::Console(copy),
+            receipt_wait: None,
+        });
+        let (mut failure, mut before) = (None, None);
+        let finished = admitted.finish_with_receipt(held, &item.id, || {
+            let (said, receipt, fault, returned) = self.carry(carry, pinned, steering);
+            failure = fault;
+            before = returned;
+            (said, receipt)
+        });
+        if item.direct {
+            let events = crate::console::complete_in(held, console.dir())
+                .map(|(events, _)| events)
+                .unwrap_or_default();
+            if direct_uncertain(&events, &item.id, true) {
+                return Step::DirectUncertain;
+            }
+        }
+        let attempt = Attempt {
+            admission: Admission::Admitted,
+            row: Row::of(&finished.outcome),
+            before: before.as_deref(),
+            failed: failure.as_ref(),
+        };
+        // An unknown outcome names what its delivery said, when it said any.
+        match (waiting::settle(&attempt, &item.seat), &finished.outcome) {
+            (Settled::Unknown(_), submit::Outcome::Unknown(_, said)) if !said.trim().is_empty() => {
+                Step::Settled(Settled::Unknown(said.clone()))
+            }
+            // A direct line's one attempt waited and its delivery journaled the
+            // abandonment row: that row is this attempt's, and the line fails.
+            (settled @ Settled::Rearm(_), submit::Outcome::NotDelivered(_)) if item.direct => {
+                Step::Abandoned(settled)
+            }
+            (settled, _) => Step::Settled(settled),
+        }
     }
 
     /// Forget `stale`, a composer record whose session was replaced, so the
@@ -162,6 +263,61 @@ pub(crate) fn seat_not_ready(
         Readiness::Ready | Readiness::Unmodelled => None,
         Readiness::Dead => Some(WaitClass::NotRunning),
         Readiness::Held(gate) => gate.waitable(),
+    }
+}
+
+/// Whether the queued ask `id` with `body`, typed to `seat`, steers the
+/// running turn of the seat `bound` names in session `session` (state
+/// directory `dir`, sent from `own`) now, from one look before any claim
+/// ([`deliver::steer::predict`]): [`WaitClass::Steer`] when it does,
+/// [`WaitClass::TooLong`] when only its length keeps it out, `None` when the
+/// seat is not one a steer may reach. The carry proves all of it again.
+pub(crate) fn seat_steer(
+    (dir, session): (&std::path::Path, &str),
+    own: &str,
+    bound: &tracked::Bound,
+    (seat, id, body): (&str, &str, &str),
+) -> Option<WaitClass> {
+    let target = if bound.name.is_empty() {
+        seat
+    } else {
+        &bound.name
+    };
+    let framed = tracked::waiting_ask_framed(dir, own, target, id, body);
+    match deliver::steer::predict(&request((dir, session), bound, own), &framed)? {
+        Fit::Steers => Some(WaitClass::Steer),
+        Fit::TooLong => Some(WaitClass::TooLong),
+        Fit::Holds => None,
+    }
+}
+
+/// Whether a queued line whose seat holds `class` is read for a steer at all:
+/// only a plain local line (not direct, no recovered claim or superseded
+/// record, not redirected) under a busy seat.
+const fn steer_candidate(class: WaitClass, direct: bool, plain: bool, redirected: bool) -> bool {
+    matches!(class, WaitClass::Busy) && !direct && plain && !redirected
+}
+
+/// The waiting record of a steered console line: retired once the steer's
+/// marker stands, and published again, with the same bytes and under the same
+/// name, when the steer gives the line back before its paste.
+struct Record<'l> {
+    live: &'l Live,
+    dest: &'l Dest,
+    /// The record's name in `dest`.
+    name: &'l str,
+    bytes: Vec<u8>,
+}
+
+impl Custody for Record<'_> {
+    fn release(&mut self) -> Result<(), String> {
+        self.live.delete(self.dest, self.name)
+    }
+
+    fn restore(&mut self) -> Result<(), String> {
+        self.live
+            .publish(self.dest, self.name, &self.bytes)
+            .map(drop)
     }
 }
 
@@ -278,8 +434,8 @@ pub(crate) fn moved(then: &tracked::Bound, now: &tracked::Bound) -> &'static str
 }
 
 /// End the attempt before any input with `words`, the line's words back.
-fn failed(begin: &mut dyn FnMut() -> Result<(), String>, words: String) -> Step {
-    match begin() {
+fn failed(begin: &mut dyn FnMut(Start) -> Result<(), String>, words: String) -> Step {
+    match begin(Start::Plain) {
         Ok(()) => Step::Settled(Settled::Failed(words)),
         Err(_) => Step::Stopped,
     }
@@ -394,7 +550,7 @@ impl Io for Live {
         }
     }
 
-    fn attempt(&self, item: &Carrying, begin: &mut dyn FnMut() -> Result<(), String>) -> Step {
+    fn attempt(&self, item: &Carrying, begin: &mut dyn FnMut(Start) -> Result<(), String>) -> Step {
         let console = item.dest.console();
         // The seat as the Send bound it, before any lock or read.
         match self.bind(&item.dest, &item.seat) {
@@ -440,7 +596,7 @@ impl Io for Live {
             Ok(submit::Admission::Fresh(admitted)) => admitted,
             Ok(submit::Admission::Recorded(outcome)) => {
                 // Its ask row already exists: that row decides, nothing is typed.
-                if begin().is_err() {
+                if begin(Start::Plain).is_err() {
                     return Step::Stopped;
                 }
                 let attempt = Attempt {
@@ -456,49 +612,24 @@ impl Io for Live {
             }
             Err(why) => return failed(begin, why),
         };
-        // One read of the seat before anything is typed.
+        // One read of the seat before anything is typed. A busy seat that a
+        // plain local line may steer is read once more, for the steer.
+        let mut steered = None;
         if let Some(class) = self.not_ready(item, &console) {
-            return hold(item.direct, class, begin);
+            match self.steerable(item, &console, class) {
+                Ok(bytes) => steered = Some(bytes),
+                Err(class) => return hold(item.direct, class, begin),
+            }
         }
-        if begin().is_err() {
+        let start = if steered.is_some() {
+            Start::Steer
+        } else {
+            Start::Plain
+        };
+        if begin(start).is_err() {
             return Step::Stopped;
         }
-        let carry = term::Carry::waiting(&console, &item.seat, item.body.clone(), item.minted)
-            .bind_role(item.dest.redirect.clone());
-        let pinned = (&item.bound, item.direct);
-        let (mut failure, mut before) = (None, None);
-        let finished = admitted.finish_with_receipt(&mut held, &item.id, || {
-            let (said, receipt, fault, returned) = self.carry(carry, pinned);
-            failure = fault;
-            before = returned;
-            (said, receipt)
-        });
-        if item.direct {
-            let events = crate::console::complete_in(&mut held, console.dir())
-                .map(|(events, _)| events)
-                .unwrap_or_default();
-            if direct_uncertain(&events, &item.id, true) {
-                return Step::DirectUncertain;
-            }
-        }
-        let attempt = Attempt {
-            admission: Admission::Admitted,
-            row: Row::of(&finished.outcome),
-            before: before.as_deref(),
-            failed: failure.as_ref(),
-        };
-        // An unknown outcome names what its delivery said, when it said any.
-        match (waiting::settle(&attempt, &item.seat), &finished.outcome) {
-            (Settled::Unknown(_), submit::Outcome::Unknown(_, said)) if !said.trim().is_empty() => {
-                Step::Settled(Settled::Unknown(said.clone()))
-            }
-            // A direct line's one attempt waited and its delivery journaled the
-            // abandonment row: that row is this attempt's, and the line fails.
-            (settled @ Settled::Rearm(_), submit::Outcome::NotDelivered(_)) if item.direct => {
-                Step::Abandoned(settled)
-            }
-            (settled, _) => Step::Settled(settled),
-        }
+        self.carried(item, &console, (admitted, &mut held), steered)
     }
 }
 
@@ -516,11 +647,15 @@ fn take_place(refused: &mut Option<(String, String)>, id: &str) -> Option<String
 
 /// A seat, lock or cap that is not free before the attempt began: a queued
 /// line waits for `class`; a direct line gets its one attempt and never waits.
-fn hold(direct: bool, class: WaitClass, begin: &mut dyn FnMut() -> Result<(), String>) -> Step {
+fn hold(
+    direct: bool,
+    class: WaitClass,
+    begin: &mut dyn FnMut(Start) -> Result<(), String>,
+) -> Step {
     if !direct {
         return Step::Hold(class);
     }
-    match begin() {
+    match begin(Start::Plain) {
         Ok(()) => Step::Settled(Settled::Rearm(class)),
         Err(_) => Step::Stopped,
     }
@@ -528,7 +663,30 @@ fn hold(direct: bool, class: WaitClass, begin: &mut dyn FnMut() -> Result<(), St
 
 #[cfg(test)]
 mod tests {
-    use super::take_place;
+    use super::{steer_candidate, take_place};
+    use crate::tracked::WaitClass;
+
+    /// Only a plain, local, queued line under a busy seat is read for a steer.
+    #[test]
+    fn only_a_plain_local_line_under_a_busy_seat_is_read_for_a_steer() {
+        let classes = [
+            WaitClass::Busy,
+            WaitClass::Draft,
+            WaitClass::Held,
+            WaitClass::NotRunning,
+        ];
+        for class in classes {
+            for bits in 0..8_u8 {
+                let (direct, plain, redirected) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+                let read = class == WaitClass::Busy && !direct && plain && !redirected;
+                assert_eq!(
+                    steer_candidate(class, direct, plain, redirected),
+                    read,
+                    "{class:?} direct {direct} plain {plain} redirected {redirected}"
+                );
+            }
+        }
+    }
 
     /// A refusal's place goes to the line it was read for, and once.
     #[test]

@@ -205,6 +205,23 @@ fn the_side_panel_names_the_whole_chat_ae_above_the_topics_heading() {
     assert!(app.contains(r#"aria-label="Messagetoae""#));
 }
 
+/// A paused draft's controls: Withdraw always, and Retry only where the server's 202 offers
+/// it by `retry: true`, so a steered pause, whose 202 says `retry: false`, shows Withdraw
+/// alone while an ordinary paused draft keeps both.
+#[test]
+fn a_paused_draft_offers_retry_only_where_the_server_says_it_may_be_sent_again() {
+    let app = compact(&source("app.mjs"));
+    let marks = [
+        "constretry=row.retry===true;",
+        r#"return{kind:"wait",label:"",words:row.words,id:"",state,retry,nonce};"#,
+        r#"data-action="withdraw"onClick=${withdraw}>Withdraw</button>${note.state==="paused"&&note.retry?html`<buttontype="button"class="dq-btn"data-action="retry"onClick=${retry}>Retry</button>`"#,
+    ];
+    for mark in marks {
+        assert_eq!(app.matches(mark).count(), 1, "{mark}");
+    }
+    assert_eq!(app.matches(r#"data-action="retry""#).count(), 1);
+}
+
 /// The side columns' widths: the style sheet's defaults and limits, the right column yielding
 /// first so the chat keeps 360 px, no handle below 1100 px, the standing line's narrow right
 /// padding only from there up, and the handles' own limits and steps.

@@ -718,12 +718,14 @@ impl Carry {
 
     /// Carry a waiting line's ask to the seat `bound` names, as its Send
     /// bound it: unattended under [`crate::deliver::Policy::QUEUED`], or,
-    /// `attended`, a direct line's one carry. Also what the carry said when it
-    /// returned before any delivery began.
-    pub(crate) fn run_waiting(
+    /// `attended`, a direct line's one carry. A queued line the queue chose to
+    /// steer into the seat's running turn carries its `steering`. Also what
+    /// the carry said when it returned before any delivery began.
+    pub(crate) fn run_waiting<'a>(
         self,
-        bound: &tracked::Bound,
+        bound: &'a tracked::Bound,
         attended: bool,
+        steering: Option<crate::deliver::steer::Steering<'a>>,
     ) -> (
         String,
         Option<tracked::Receipt>,
@@ -752,6 +754,7 @@ impl Carry {
         };
         let carried = tracked::Carried {
             queued: Some(bound),
+            steering,
             ..tracked::Carried::default()
         };
         let (kind, own) = (tracked::Kind::Ask, own_session(&self.dir));

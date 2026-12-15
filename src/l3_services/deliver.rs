@@ -669,7 +669,6 @@ pub(crate) fn deliver_checked(
 /// # Errors
 ///
 /// Only a failure to write `err`, as [`deliver`].
-#[allow(dead_code, reason = "the console and web carries call it, wired next")]
 pub(crate) fn deliver_steered(
     request: &Request<'_>,
     guard: &crate::tracked::AddressGuard<'_>,

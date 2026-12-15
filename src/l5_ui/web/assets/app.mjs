@@ -1520,7 +1520,10 @@ async function waitNote(answer, nonce) {
     return null;
   }
   const state = typeof row.state === "string" ? row.state : "queued";
-  return { kind: "wait", label: "", words: row.words, id: "", state, nonce };
+  // Retry only where the server offers it: a steered pause may have landed in
+  // the running turn and offers Withdraw alone.
+  const retry = row.retry === true;
+  return { kind: "wait", label: "", words: row.words, id: "", state, retry, nonce };
 }
 
 // The draft ids for which some request drew an answer that is not a plain 503,
@@ -2119,7 +2122,7 @@ function WaitControls({ note }) {
           <button type="button" class="dq-btn" data-action="confirm" onClick=${() => decide("confirm")}>Confirm</button>
           <button type="button" class="dq-btn" data-action="keep" onClick=${() => decide("keep")}>Keep</button>`
       : html`<button type="button" class="dq-btn" data-action="withdraw" onClick=${withdraw}>Withdraw</button>
-          ${note.state === "paused"
+          ${note.state === "paused" && note.retry
             ? html`<button type="button" class="dq-btn" data-action="retry" onClick=${retry}>Retry</button>`
             : null}`}
     ${said ? html` <span class="mute sm">${said}</span>` : null}

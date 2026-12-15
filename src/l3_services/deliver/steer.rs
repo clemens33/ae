@@ -26,7 +26,7 @@ use super::{
 use crate::board::codex::{Receipt, TurnState};
 use crate::board::{self, RolloutCursor, Since};
 use crate::harness_state::{self, Staged};
-use crate::inventory::ServerId;
+use crate::inventory::{Roots, ServerId};
 use crate::meta::{ProvenStart, RosterEntry, Rows, SteerStart};
 use crate::tmux::{Key, ObservedClient, ObservedViewer, OptionReading, PaneSize, Styling};
 use crate::tool::{InputModel, PasteChip, ToolKind};
@@ -49,10 +49,6 @@ const PLACEHOLDER: &str = "Ask Codex to do anything";
 
 /// The one waiting copy of a console line: retired before the paste, put back
 /// when the attempt withdraws before it.
-#[allow(
-    dead_code,
-    reason = "the console and web carries construct it, wired next"
-)]
 pub(crate) trait Custody {
     /// Retire the copy.
     fn release(&mut self) -> Result<(), String>;
@@ -62,24 +58,18 @@ pub(crate) trait Custody {
 
 /// Where a steered line comes from: a console line with its one waiting copy,
 /// or the web, whose claim holds no text to retire.
-#[allow(
-    dead_code,
-    reason = "the console and web carries construct it, wired next"
-)]
 pub(crate) enum Origin<'c> {
     Console(&'c mut dyn Custody),
     Web,
 }
 
-/// What a steer carries beside its request: the digest its marker names and
-/// where the line comes from.
-#[allow(
-    dead_code,
-    reason = "the console and web carries construct it, wired next"
-)]
+/// What a steer carries beside its request: the digest its marker names,
+/// where the line comes from, and what runs once the Enter is sent, before the
+/// first receipt read (`false` stops the attempt there: the marker stays live).
 pub(crate) struct Steering<'c> {
     pub(crate) digest: String,
     pub(crate) origin: Origin<'c>,
+    pub(crate) receipt_wait: Option<&'c mut dyn FnMut() -> bool>,
 }
 
 /// Whether a line fits a steer ([`fit`]).
@@ -152,6 +142,8 @@ trait Steps {
     fn withdraw(&mut self) -> Result<(), String>;
     fn landing(&mut self) -> Result<Landing, String>;
     fn enter(&mut self) -> bool;
+    /// Whether the attempt goes on to read its receipt once the Enter is sent.
+    fn waited(&mut self) -> bool;
     fn receipt(&mut self, landing: Landing) -> Result<(), String>;
 }
 
@@ -186,6 +178,9 @@ fn landed(steps: &mut impl Steps) -> Carried {
     if !steps.enter() {
         return Carried::Paused("the Enter was not sent".into());
     }
+    if !steps.waited() {
+        return Carried::Paused("the attempt stopped before its receipt".into());
+    }
     match steps.receipt(landing) {
         Ok(()) => Carried::Sent,
         Err(why) => Carried::Paused(why),
@@ -203,8 +198,10 @@ pub(super) fn submit(
     gate: VoiceGate,
     err: &mut impl Write,
 ) -> io::Result<Result<Delivered, Failure>> {
+    // The tracked run names the console's sender as it renders it
+    // ([`tracked::display_sender`]), never as it stores it.
     let owner =
-        request.actor == tracked::CONSOLE_SINK && request.action == tracked::Kind::Ask.action();
+        request.actor == tracked::CONSOLE_DISPLAY && request.action == tracked::Kind::Ask.action();
     let Some(guard) = guard.filter(|guard| guard.queued() && owner) else {
         writeln!(
             err,
@@ -569,6 +566,16 @@ fn one_box(capture: &str) -> Result<(), String> {
 /// box ([`one_box`]): the placeholder alone in it, the Working row over it,
 /// and `framed` fitting it whole.
 fn empty_box(capture: &str, framed: &str, size: &PaneSize) -> Result<(), String> {
+    match box_fit(capture, framed, size)? {
+        Fit::Steers => Ok(()),
+        Fit::TooLong => Err("too long to steer".to_owned()),
+        Fit::Holds => Err("the line does not fit the box whole".to_owned()),
+    }
+}
+
+/// How `framed` fits the box `capture` shows empty under a running turn, read
+/// on one box ([`one_box`]); an error when the box is not that.
+fn box_fit(capture: &str, framed: &str, size: &PaneSize) -> Result<Fit, String> {
     one_box(capture)?;
     if region::occupancy(capture, InputModel::StyleDelimited) != Occupancy::Idle
         || !region::placeholder_only(capture, PLACEHOLDER)
@@ -580,11 +587,7 @@ fn empty_box(capture: &str, framed: &str, size: &PaneSize) -> Result<(), String>
     }
     let (column, _) =
         region::box_rows(capture, InputModel::StyleDelimited).ok_or("the box cannot be read")?;
-    match fit(framed, size, column) {
-        Fit::Steers => Ok(()),
-        Fit::TooLong => Err("too long to steer".to_owned()),
-        Fit::Holds => Err("the line does not fit the box whole".to_owned()),
-    }
+    Ok(fit(framed, size, column))
 }
 
 /// How codex 0.177.4 draws a pasted line in a box `columns` wide.
@@ -681,49 +684,168 @@ impl<W: Write> Observe for Real<'_, '_, '_, W> {
     }
 
     fn record(&mut self) -> Result<Recorded, String> {
-        let dir = super::target_meta_dir(self.request);
-        let meta = crate::meta::read_bytes(&dir)
-            .map_err(|_| "the seat's record is unreadable".to_owned())?;
-        let root = crate::doors::state_root(crate::shape::current());
-        record_of(&meta, self.request.pane_slot, root.as_deref()).map_err(str::to_owned)
+        Pane(self.request).record()
     }
 
     fn start(&mut self, binary: &str) -> Option<Witness> {
-        witness(self.request.server, self.request.pane, binary)
+        Pane(self.request).start(binary)
     }
 
     fn capture(&mut self) -> Option<String> {
-        transport::capture_screen(self.request.server, self.request.pane, Styling::Escapes)
+        Pane(self.request).capture()
     }
 
     fn title(&mut self) -> Option<String> {
-        transport::observe_pane_title(self.request.server, self.request.pane)
+        Pane(self.request).title()
     }
 
     fn mode(&mut self) -> Option<bool> {
-        transport::observe_pane_mode(self.request.server, self.request.pane)
+        Pane(self.request).mode()
     }
 
     fn size(&mut self) -> Option<PaneSize> {
-        transport::observe_pane_size(self.request.server, self.request.pane)
+        Pane(self.request).size()
     }
 
     fn attention(&mut self) -> Result<Option<i64>, String> {
-        let clients = transport::observe_clients_whole(self.request.server)
+        Pane(self.request).attention()
+    }
+
+    fn prompted(&mut self, capture: &str) -> bool {
+        Pane(self.request).prompted(self.gate, capture)
+    }
+}
+
+/// The live reads of `request`'s seat, shared by the carry and the
+/// prediction before the claim.
+struct Pane<'r, 'a>(&'r Request<'a>);
+
+impl Pane<'_, '_> {
+    fn record(&self) -> Result<Recorded, String> {
+        let dir = super::target_meta_dir(self.0);
+        let meta = crate::meta::read_bytes(&dir)
+            .map_err(|_| "the seat's record is unreadable".to_owned())?;
+        // The seat is proved against the root its record lives in, as
+        // `render::seat_role_of` proves it: the root the caller found the
+        // session under (the web listener's bound root), never the running
+        // process's own. A record outside both layouts proves nothing.
+        let root = Roots::home_of(&dir);
+        record_of(&meta, self.0.pane_slot, root).map_err(str::to_owned)
+    }
+
+    fn start(&self, binary: &str) -> Option<Witness> {
+        witness(self.0.server, self.0.pane, binary)
+    }
+
+    fn capture(&self) -> Option<String> {
+        transport::capture_screen(self.0.server, self.0.pane, Styling::Escapes)
+    }
+
+    fn title(&self) -> Option<String> {
+        transport::observe_pane_title(self.0.server, self.0.pane)
+    }
+
+    fn mode(&self) -> Option<bool> {
+        transport::observe_pane_mode(self.0.server, self.0.pane)
+    }
+
+    fn size(&self) -> Option<PaneSize> {
+        transport::observe_pane_size(self.0.server, self.0.pane)
+    }
+
+    fn attention(&self) -> Result<Option<i64>, String> {
+        let clients = transport::observe_clients_whole(self.0.server)
             .ok_or("the clients cannot be read whole")?;
         let now = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_err(|_| "the clock reads before 1970")?;
         let now = i64::try_from(now.as_secs()).map_err(|_| "the clock is out of range")?;
-        viewed(&clients, self.request.pane, now).map_err(str::to_owned)
+        viewed(&clients, self.0.pane, now).map_err(str::to_owned)
+    }
+
+    fn prompted(&self, gate: VoiceGate, capture: &str) -> bool {
+        let (server, pane) = (self.0.server, self.0.pane);
+        super::prompt_on(server, pane, Some(ToolKind::steered()), Some(capture))
+            != PromptRead::NoKnownPrompt
+            || gate.held_by(Some(capture)).is_some()
+    }
+}
+
+/// The look before any claim: no address guard exists yet, and the queue
+/// proved the bound seat before it asked.
+struct Ahead<'r, 'a> {
+    pane: Pane<'r, 'a>,
+    gate: VoiceGate,
+}
+
+impl Observe for Ahead<'_, '_> {
+    fn address(&mut self, _: Stage) -> Result<bool, String> {
+        Ok(true)
+    }
+
+    fn record(&mut self) -> Result<Recorded, String> {
+        self.pane.record()
+    }
+
+    fn start(&mut self, binary: &str) -> Option<Witness> {
+        self.pane.start(binary)
+    }
+
+    fn capture(&mut self) -> Option<String> {
+        self.pane.capture()
+    }
+
+    fn title(&mut self) -> Option<String> {
+        self.pane.title()
+    }
+
+    fn mode(&mut self) -> Option<bool> {
+        self.pane.mode()
+    }
+
+    fn size(&mut self) -> Option<PaneSize> {
+        self.pane.size()
+    }
+
+    fn attention(&mut self) -> Result<Option<i64>, String> {
+        self.pane.attention()
     }
 
     fn prompted(&mut self, capture: &str) -> bool {
-        let (server, pane) = (self.request.server, self.request.pane);
-        super::prompt_on(server, pane, Some(ToolKind::steered()), Some(capture))
-            != PromptRead::NoKnownPrompt
-            || self.gate.held_by(Some(capture)).is_some()
+        self.pane.prompted(self.gate, capture)
     }
+}
+
+/// What a steer of `framed` to `request`'s seat would do now, from one look
+/// before any claim, store or lock ([`seen`], fenced as the carry's are): the
+/// line's [`Fit`] when the seat is the orchestrator's busy codex main seat,
+/// proved as the carry proves it, with its box empty under a running turn the
+/// rollout shows open; `None` when it is not. The carry proves all of it again.
+pub(crate) fn predict(request: &Request<'_>, framed: &str) -> Option<Fit> {
+    let tool = Some(ToolKind::steered());
+    let gate = VoiceGate::of(&super::target_meta_dir(request), request.pane_slot, tool);
+    let mut ahead = Ahead {
+        pane: Pane(request),
+        gate,
+    };
+    let at = At {
+        stage: Stage::BeforeInput,
+        bound: None,
+        slot: request.pane_slot,
+        session: request.target_session,
+    };
+    let home = crate::doors::home();
+    let ((cursor, fits), _) = fenced(|| {
+        seen(
+            &mut ahead,
+            &at,
+            |recorded| board::rollout_cursor(&recorded.entry, home.as_deref()),
+            |cursor, capture, size| box_fit(capture, framed, size).map(|fits| (cursor, fits)),
+            |_, (cursor, _)| board::unchanged(cursor, cursor.generation()).map_err(str::to_owned),
+        )
+    })
+    .ok()?;
+    matches!(cursor.turn(), TurnState::Open(_)).then_some(fits)
 }
 
 impl<W: Write> Steps for Real<'_, '_, '_, W> {
@@ -827,6 +949,13 @@ impl<W: Write> Steps for Real<'_, '_, '_, W> {
         transport::send_key(self.request.server, self.request.pane, Key::Enter)
     }
 
+    fn waited(&mut self) -> bool {
+        self.steering
+            .receipt_wait
+            .as_mut()
+            .is_none_or(|wait| wait())
+    }
+
     fn receipt(&mut self, landing: Landing) -> Result<(), String> {
         let look = self.look.as_ref().ok_or("the paste has no proven look")?;
         let home = crate::doors::home();
@@ -920,6 +1049,9 @@ mod tests {
         fn enter(&mut self) -> bool {
             self.step("enter").is_ok()
         }
+        fn waited(&mut self) -> bool {
+            self.step("waited").is_ok()
+        }
         fn receipt(&mut self, _: Landing) -> Result<(), String> {
             self.step("receipt")
         }
@@ -933,9 +1065,23 @@ mod tests {
         };
         assert_eq!(carry(&mut script), Carried::Sent);
         let order = [
-            "look", "mark", "release", "stage", "landing", "enter", "receipt",
+            "look", "mark", "release", "stage", "landing", "enter", "waited", "receipt",
         ];
         assert_eq!(script.done, order);
+    }
+
+    /// A stop between the Enter and the receipt (a listener cut there) pauses
+    /// the line with its marker live and reads no receipt.
+    #[test]
+    fn a_stop_after_the_enter_pauses_before_any_receipt_read() {
+        let mut script = Script {
+            fail: vec!["waited"],
+            landing: Some(Landing::Joins),
+            ..Script::default()
+        };
+        assert!(matches!(carry(&mut script), Carried::Paused(_)));
+        assert!(!script.done.contains(&"receipt"), "{:?}", script.done);
+        assert!(!script.done.contains(&"withdraw"), "{:?}", script.done);
     }
 
     #[test]
@@ -1484,6 +1630,9 @@ mod tests {
         }
         fn enter(&mut self) -> bool {
             self.script.enter()
+        }
+        fn waited(&mut self) -> bool {
+            self.script.waited()
         }
         fn receipt(&mut self, landing: Landing) -> Result<(), String> {
             self.script.receipt(landing)

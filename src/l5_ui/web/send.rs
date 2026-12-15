@@ -27,7 +27,7 @@ use super::clock::Clock;
 use super::http::{self, Response};
 use super::nonce;
 use super::state::{self, RouteFacts};
-use crate::console::queue::{moved, seat_modelled, seat_not_ready};
+use crate::console::queue::{moved, seat_modelled, seat_not_ready, seat_steer};
 use crate::console::submit::{self, Admission};
 use crate::console::target::RoleRoute;
 use crate::console::waiting::{
@@ -65,6 +65,13 @@ const UNCERTAIN: &str = "uncertain: pasted, its submit not confirmed; not resent
 /// What a draft whose busy steer may have landed in the running turn says.
 const STEERED: &str =
     "held: may have landed in the running turn; not resent, check the orchestrator";
+
+/// The doubt word of a draft paused after a busy steer
+/// ([`Standing::Paused`]).
+const STEERED_DOUBT: &str = "steered";
+
+/// The doubt of a paused draft that Retry may send again, once confirmed.
+const UNKNOWN_DOUBT: &str = "unknown";
 /// The receipt words of a withdrawn draft.
 const WITHDRAWN: &str = "withdrawn";
 /// The refusal of a control for a draft id that does not wait here.
@@ -90,6 +97,12 @@ const FAILED_KEPT: usize = 8;
 /// Where the send worker stops so a test can cut it there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Point {
+    /// One look proved the draft can steer the busy seat's running turn, and
+    /// its row says so; no claim, custody or input exists yet.
+    Steering {
+        /// The request id the steer will carry.
+        id: String,
+    },
     /// The claim is durable; nothing is carried yet.
     Claimed {
         /// The request id the claim names.
@@ -108,6 +121,11 @@ pub enum Point {
     },
     /// The opening is recorded and the claim has no outcome yet.
     Opened {
+        /// The request id.
+        id: String,
+    },
+    /// A steer sent its one Enter and has read no receipt yet.
+    ReceiptWait {
         /// The request id.
         id: String,
     },
@@ -728,6 +746,10 @@ impl Sending {
             .get(&record)
             .map(|entry| entry.id.clone())
             .unwrap_or_default();
+        // A steer that may have landed is never sent again, nor asked to be.
+        if gate.waiting.standing(&id) == Some(Standing::Paused(STEERED_DOUBT)) {
+            return Response::refusal(409, STEERED);
+        }
         let done = match step {
             "ask" if gate.waiting.standing(&id) == Some(Standing::Confirming) => Ok(()),
             "ask" => gate.waiting.retry(&id).map(drop),
@@ -994,9 +1016,33 @@ impl Sending {
         let Some((facts, role)) = admitted_route else {
             return Self::failed(begin, (Word::Changed, String::new()));
         };
-        // One read of the seat before anything is typed.
+        // One read of the seat before anything is typed. A busy seat is read
+        // once more, for a steer of its running turn.
+        let mut steers = false;
         if let Some(class) = seat_not_ready(&facts.dir, &facts.to, &facts.to, &entry.bound) {
-            return Step::Hold(class);
+            let line = (role.seat(), entry.id.as_str(), entry.text.as_str());
+            match (class == WaitClass::Busy)
+                .then(|| seat_steer((&facts.dir, &facts.to), &facts.to, &entry.bound, line))
+                .flatten()
+            {
+                Some(WaitClass::Steer) => steers = true,
+                Some(other) => return Step::Hold(other),
+                None => return Step::Hold(class),
+            }
+        }
+        if steers {
+            // The row says it will steer before any claim or input.
+            self.gate().waiting.steering(record);
+            if self.hooks.at(Point::Steering {
+                id: entry.id.clone(),
+            }) == Flow::Halt
+            {
+                // As at every later cut, the stopped draft pauses in memory.
+                if !begin() {
+                    return Step::Gone;
+                }
+                return halted("before its claim");
+            }
         }
         if !begin() {
             return Step::Gone;
@@ -1017,13 +1063,13 @@ impl Sending {
             self.run(
                 entry,
                 (&facts, &role),
-                &launch,
+                (&launch, steers),
                 &halt,
                 (&mut failure, &mut before),
             )
         });
         if halt.get() {
-            return halted("after its input");
+            return input_halted(failure.as_ref());
         }
         if self.hooks.at(Point::Opened {
             id: entry.id.clone(),
@@ -1098,7 +1144,7 @@ impl Sending {
             kept = self.run(
                 entry,
                 (&facts, &role),
-                &launch,
+                (&launch, false),
                 &halt,
                 (&mut failure, &mut before),
             );
@@ -1147,12 +1193,14 @@ impl Sending {
 
     /// The tracked delivery of `entry` to the proved main seat, pinned to the
     /// seat the post bound: what it said and what it did to the input. A seat
-    /// ae can read is carried as a waiting ask, one it cannot read attended.
+    /// ae can read is carried as a waiting ask, one it cannot read attended;
+    /// a waiting ask the worker chose to steer (`steers`) steers the seat's
+    /// running turn, and stops at [`Point::ReceiptWait`] when the hooks halt.
     fn run(
         &self,
         entry: &Entry,
         (facts, role): (&RouteFacts, &RoleRoute),
-        launch: &str,
+        (launch, steers): (&str, bool),
         halted: &Cell<bool>,
         (failed, before): (&mut Option<tracked::Failed>, &mut Option<String>),
     ) -> (String, Option<Receipt>) {
@@ -1183,10 +1231,26 @@ impl Sending {
             origin: Some(tracked::WEB_ORIGIN),
             before: Some(before),
         };
+        let mut waited = || {
+            let go = self.hooks.at(Point::ReceiptWait {
+                id: entry.id.clone(),
+            }) == Flow::Go;
+            if !go {
+                halted.set(true);
+            }
+            go
+        };
+        let receipt_wait: &mut dyn FnMut() -> bool = &mut waited;
+        let steering = steers.then(|| crate::deliver::steer::Steering {
+            digest: crate::install::sha256_hex(entry.text.as_bytes()),
+            origin: crate::deliver::steer::Origin::Web,
+            receipt_wait: Some(receipt_wait),
+        });
         let carried = tracked::Carried {
             expect: Ok(Some(("main", launch))),
             after_carry: Some(&mut step),
             queued: Some(&entry.bound),
+            steering,
         };
         let (now, entropy) = entry.minted;
         let run = if entry.direct {
@@ -1410,13 +1474,36 @@ fn waiting_answer(gate: &Gate, record: &str) -> Response {
     let Some(entry) = gate.entries.get(record) else {
         return Response::json(202, &Value::obj([("state", Value::str("queued"))]));
     };
+    // Only a paused draft that may be sent again offers Retry: the page shows
+    // the control from `retry`, never from the words.
+    let retry = match gate.waiting.standing(&entry.id) {
+        Some(Standing::Confirming) => true,
+        Some(Standing::Paused(doubt)) => doubt == UNKNOWN_DOUBT,
+        _ => false,
+    };
     let (state, words) = match gate.waiting.standing(&entry.id) {
         Some(Standing::Sending) => ("sending", "sending…".to_owned()),
+        // A steer's paste may have landed in the running turn: nothing offers
+        // it again, so the words name no Retry.
+        Some(Standing::Paused(STEERED_DOUBT)) => (
+            "paused",
+            format!(
+                "paused: the message may have landed in the running turn ({STEERED_DOUBT}) — check {}; Withdraw",
+                entry.seat
+            ),
+        ),
+        // An uncertain pause has an ask row: Retry is refused, so only
+        // Withdraw is named.
         Some(Standing::Paused(doubt)) => (
             "paused",
             format!(
-                "paused: the message before may have landed ({doubt}) — check {}; Withdraw or Retry",
-                entry.seat
+                "paused: the message before may have landed ({doubt}) — check {}; {}",
+                entry.seat,
+                if retry {
+                    "Withdraw or Retry"
+                } else {
+                    "Withdraw"
+                }
             ),
         ),
         Some(Standing::Confirming) => (
@@ -1441,6 +1528,7 @@ fn waiting_answer(gate: &Gate, record: &str) -> Response {
             ("state", Value::str(state)),
             ("id", Value::str(entry.id.as_str())),
             ("words", Value::str(words)),
+            ("retry", Value::Bool(retry)),
         ]),
     )
 }
@@ -1472,6 +1560,16 @@ fn halted(point: &str) -> Step {
         Settled::Unknown(format!("the listener stopped {point}")),
         None,
     )
+}
+
+/// The listener stopped a queued attempt after its input. A steer whose
+/// Enter may have landed keeps its typed outcome, so the draft offers no
+/// Retry; any other cut pauses as unknown.
+fn input_halted(failed: Option<&tracked::Failed>) -> Step {
+    if failed.is_some_and(|failed| failed.fault == tracked::Fault::Steered) {
+        return Step::Settled(Settled::Steered, None);
+    }
+    halted("after its input")
 }
 
 /// An attempt whose ask row already exists: that row decides, nothing is
@@ -1764,7 +1862,8 @@ mod queue_tests {
     use super::super::nonce;
     use super::{
         BUSY, Entry, Epoch, Gate, MISMATCH, RETIRED_MAX, Retired, Sending, Sends, Step, admit,
-        held, landed, lock_refused, receipt_step, recorded, still_bound,
+        held, input_halted, landed, lock_refused, receipt_step, recorded, still_bound,
+        waiting_answer,
     };
     use crate::console::submit;
     use crate::console::waiting::{Key, Settled};
@@ -2165,6 +2264,121 @@ mod queue_tests {
         assert!(confirmed.1.contains(&id), "{confirmed:?}");
         assert_eq!(step("confirm").0, 409, "a confirmation is answered once");
         drop(std::fs::remove_dir_all(&root));
+    }
+
+    /// A draft whose busy steer may have landed is named as steered, offers
+    /// no Retry, and refuses every retry step with the words that send the
+    /// human to the orchestrator.
+    #[test]
+    fn a_steered_draft_offers_no_retry_and_refuses_every_retry_step() {
+        let root = std::env::temp_dir().join(format!("ae-web-steered-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&root));
+        std::fs::create_dir_all(&root).unwrap_or_else(|error| panic!("scratch: {error}"));
+        let epoch = Epoch::new(Arc::new(ManualClock::new(1_700_000_000)));
+        let sending = Sending::new(Sends::live(root.clone()), [7; 32], epoch);
+        let nonce = "b".repeat(nonce::LEN);
+        let draft = entry(&nonce::claim_name(&nonce), false);
+        let record = {
+            let mut gate = sending.gate();
+            let record = admit(&mut gate, draft, Instant::now())
+                .unwrap_or_else(|refused| panic!("admit returned {}", refused.status));
+            gate.waiting.steering(&record);
+            let words = String::from_utf8_lossy(&waiting_answer(&gate, &record).body).into_owned();
+            assert!(words.contains(r#""retry":false"#), "{words}");
+            assert!(
+                words.contains("waiting: busy — will steer the running turn"),
+                "{words}"
+            );
+            gate.waiting
+                .begin(&record)
+                .unwrap_or_else(|why| panic!("begin: {why}"));
+            drop(
+                gate.waiting
+                    .settle(&record, Settled::Steered, Instant::now()),
+            );
+            record
+        };
+        let paused =
+            String::from_utf8_lossy(&waiting_answer(&sending.gate(), &record).body).into_owned();
+        assert!(
+            paused.contains(r#""state":"paused""#)
+                && paused.contains("may have landed in the running turn (steered)")
+                && !paused.contains("Retry")
+                && paused.contains(r#""retry":false"#),
+            "{paused}"
+        );
+        for step in ["ask", "confirm", "keep"] {
+            let body = format!(r#"{{"nonce":"{nonce}","step":"{step}"}}"#);
+            let answer = sending.retry(body.as_bytes());
+            let text = String::from_utf8_lossy(&answer.body).into_owned();
+            assert_eq!(answer.status, 409, "{step}: {text}");
+            assert!(text.contains("check the orchestrator"), "{step}: {text}");
+        }
+        drop(std::fs::remove_dir_all(&root));
+    }
+
+    /// An ordinary paused draft offers Retry by name, and a steered one never.
+    #[test]
+    fn only_a_paused_draft_that_may_be_sent_again_offers_retry() {
+        let sending = undriven("retry-offer");
+        let unknown = taken(&sending, true, Some(Settled::Unknown("no answer".into())));
+        let gate = sending.gate();
+        let body = String::from_utf8_lossy(&waiting_answer(&gate, &unknown).body).into_owned();
+        assert!(
+            body.contains(r#""state":"paused""#)
+                && body.contains("Withdraw or Retry")
+                && body.contains(r#""retry":true"#),
+            "{body}"
+        );
+        drop(gate);
+        let uncertain = undriven("retry-uncertain");
+        let record = taken(&uncertain, true, Some(Settled::Uncertain));
+        let gate = uncertain.gate();
+        let body = String::from_utf8_lossy(&waiting_answer(&gate, &record).body).into_owned();
+        assert!(
+            body.contains(r#""state":"paused""#)
+                && body.contains("(uncertain)")
+                && !body.contains("Retry")
+                && body.contains(r#""retry":false"#),
+            "{body}"
+        );
+        drop(gate);
+        let steered = undriven("retry-steered");
+        let record = taken(&steered, true, Some(Settled::Steered));
+        let gate = steered.gate();
+        let body = String::from_utf8_lossy(&waiting_answer(&gate, &record).body).into_owned();
+        assert!(
+            body.contains(r#""state":"paused""#) && body.contains(r#""retry":false"#),
+            "{body}"
+        );
+    }
+
+    /// A queued steer the listener stopped after its Enter keeps its typed
+    /// outcome; every other cut after the input pauses as unknown.
+    #[test]
+    fn a_steer_stopped_after_its_input_stays_steered() {
+        let failed = |fault| crate::tracked::Failed {
+            fault,
+            said: String::new(),
+            wait: None,
+            refused: None,
+        };
+        let steered = failed(crate::tracked::Fault::Steered);
+        assert!(matches!(
+            input_halted(Some(&steered)),
+            Step::Settled(Settled::Steered, None)
+        ));
+        let reached = failed(crate::tracked::Fault::Reached);
+        for step in [input_halted(None), input_halted(Some(&reached))] {
+            assert!(
+                matches!(
+                    &step,
+                    Step::Settled(Settled::Unknown(why), None)
+                        if why == "the listener stopped after its input"
+                ),
+                "a cut that is no steer pauses as unknown"
+            );
+        }
     }
 
     /// A seat ae cannot read gets one attempt and never waits, so a draft to
