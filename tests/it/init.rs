@@ -26,6 +26,9 @@ impl Rig {
         let config = scratch.join("selected").join("config");
         let bin = scratch.join("bin");
         assert!(std::fs::create_dir_all(&bin).is_ok(), "fake bin");
+        // The rig's HOME: its login profile keeps the rig's PATH in a seat
+        // pane (`cli::keep_pane_path`).
+        super::cli::keep_pane_path(&scratch.join("home"));
         for tool in tools {
             let path = bin.join(tool);
             assert!(
@@ -59,6 +62,7 @@ impl Rig {
             .env("AE_HOME", self.scratch.join("state"))
             .env("CONFIG_FILE", &self.config)
             .env("PATH", &self.bin)
+            .env(super::cli::PANE_PATH, &self.bin)
             .args(args);
         if private_server {
             command

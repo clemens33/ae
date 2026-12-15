@@ -159,6 +159,39 @@ fn no_real_harness() -> &'static std::path::Path {
     .as_path()
 }
 
+/// The variable that carries a hermetic child's PATH into its tmux panes.
+///
+/// A pane starts the default shell as a LOGIN shell, and a login shell reads
+/// the system profile before the user's. Debian's `/etc/profile` sets PATH
+/// outright for a non-root uid, so a fixture's fakes (and the
+/// [`no_real_harness`] shadow) vanish from the pane, while Ubuntu's and the
+/// Mac's keep the PATH tmux gave the shell. A rig that launches seats into
+/// panes states that environment instead of inheriting the host's:
+/// [`keep_pane_path`] writes the profile that restores this value.
+pub(crate) const PANE_PATH: &str = "AE_IT_PANE_PATH";
+
+/// Make `home` a login home whose `.profile` restores [`PANE_PATH`], so a
+/// pane's shell runs with the PATH its rig gave the tmux server, whatever the
+/// system profile did. A rig that calls this runs its children with HOME set
+/// to `home` and `SHELL=/bin/sh` ([`isolated`]): a POSIX login shell reads
+/// `/etc/profile`, then `$HOME/.profile`.
+pub(crate) fn keep_pane_path(home: &std::path::Path) {
+    let profile = format!(
+        "# The it fixture's login profile: keep the PATH the rig gave tmux.\n\
+         if [ -n \"${{{PANE_PATH}-}}\" ]; then PATH=${PANE_PATH}; export PATH; fi\n"
+    );
+    assert!(
+        std::fs::create_dir_all(home).is_ok(),
+        "the pane login home {}",
+        home.display()
+    );
+    assert!(
+        std::fs::write(home.join(".profile"), profile).is_ok(),
+        "the pane login profile in {}",
+        home.display()
+    );
+}
+
 /// Remove every legacy `/tmp/ae-hermetic-*` scratch older than [`STALE_AFTER`].
 fn sweep_stale_scratches() {
     let Ok(entries) = std::fs::read_dir("/tmp") else {
@@ -613,8 +646,10 @@ fn isolated(mut command: Runner, dir: &std::path::Path) -> Runner {
         command.env_remove(name);
     }
     let path = std::env::var("PATH").unwrap_or_default();
+    let path = format!("{}:{path}", no_real_harness().display());
     command
-        .env("PATH", format!("{}:{path}", no_real_harness().display()))
+        .env(PANE_PATH, &path)
+        .env("PATH", path)
         .env("HOME", dir)
         .env("AE_HOME", dir.join(".ae"))
         .env("TMUX_TMPDIR", isolated_tmux_tmpdir())

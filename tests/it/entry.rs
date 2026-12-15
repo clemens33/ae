@@ -175,6 +175,9 @@ impl Rig {
         let home = scratch.join("aehome");
         let project = scratch.join("project");
         assert!(std::fs::create_dir_all(&project).is_ok(), "a project dir");
+        // HOME is this scratch for every run: its login profile keeps the PATH
+        // the rig gave the tmux server in the seat panes (`cli::keep_pane_path`).
+        super::cli::keep_pane_path(&scratch);
         // tmux derives its default socket directory from this same effective UID.
         #[cfg(unix)]
         let uid = std::fs::metadata(&scratch).map_or(0, |metadata| metadata.uid());
@@ -261,7 +264,8 @@ impl Rig {
             .env("CONFIG_FILE", self.config())
             .env("AE_NO_AUTOSTART", "1")
             .env("TMUX_TMPDIR", &self.scratch)
-            .env("PATH", path)
+            .env("PATH", &path)
+            .env(super::cli::PANE_PATH, path)
             .current_dir(&self.project);
         if let Some(socket) = server {
             command
