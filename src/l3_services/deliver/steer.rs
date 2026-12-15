@@ -31,6 +31,7 @@ use crate::meta::{ProvenStart, RosterEntry, Rows, SteerStart};
 use crate::tmux::{Key, ObservedClient, ObservedViewer, OptionReading, PaneSize, Styling};
 use crate::tool::{InputModel, PasteChip, ToolKind};
 use crate::tracked::{self, AddressGuard};
+pub(crate) use crate::tracked::{Custody, Origin, Steering};
 use crate::transport;
 
 /// The codex release the steer is measured on; the seat's start pins it.
@@ -46,31 +47,6 @@ const POLL: Duration = Duration::from_millis(50);
 /// What codex 0.177.4 draws dim in an empty box, and only there (measured,
 /// `codex-working-0.177.4-80x30`).
 const PLACEHOLDER: &str = "Ask Codex to do anything";
-
-/// The one waiting copy of a console line: retired before the paste, put back
-/// when the attempt withdraws before it.
-pub(crate) trait Custody {
-    /// Retire the copy.
-    fn release(&mut self) -> Result<(), String>;
-    /// Put the copy back for the same id.
-    fn restore(&mut self) -> Result<(), String>;
-}
-
-/// Where a steered line comes from: a console line with its one waiting copy,
-/// or the web, whose claim holds no text to retire.
-pub(crate) enum Origin<'c> {
-    Console(&'c mut dyn Custody),
-    Web,
-}
-
-/// What a steer carries beside its request: the digest its marker names,
-/// where the line comes from, and what runs once the Enter is sent, before the
-/// first receipt read (`false` stops the attempt there: the marker stays live).
-pub(crate) struct Steering<'c> {
-    pub(crate) digest: String,
-    pub(crate) origin: Origin<'c>,
-    pub(crate) receipt_wait: Option<&'c mut dyn FnMut() -> bool>,
-}
 
 /// Whether a line fits a steer ([`fit`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -627,9 +603,9 @@ fn landing_of(
 }
 
 /// The carry against the live seat.
-struct Real<'r, 'a, 's, W: Write> {
+struct Real<'r, 'a, 'g, 's, W: Write> {
     request: &'r Request<'a>,
-    guard: &'r AddressGuard<'a>,
+    guard: &'r AddressGuard<'g>,
     steering: Steering<'s>,
     body_file: &'r str,
     framed: &'r str,
@@ -642,7 +618,7 @@ struct Real<'r, 'a, 's, W: Write> {
     err: &'r mut W,
 }
 
-impl<W: Write> Real<'_, '_, '_, W> {
+impl<W: Write> Real<'_, '_, '_, '_, W> {
     /// A look before the paste: an empty box under a running turn's Working
     /// row, the line's fit, and a fresh rollout cursor with that turn open, on
     /// the seat the first look proved.
@@ -682,7 +658,7 @@ impl<W: Write> Real<'_, '_, '_, W> {
     }
 }
 
-impl<W: Write> Observe for Real<'_, '_, '_, W> {
+impl<W: Write> Observe for Real<'_, '_, '_, '_, W> {
     fn address(&mut self, stage: Stage) -> Result<bool, String> {
         self.guard
             .check_at(stage, &mut *self.err)
@@ -854,7 +830,7 @@ pub(crate) fn predict(request: &Request<'_>, framed: &str) -> Option<Fit> {
     matches!(cursor.turn(), TurnState::Open(_)).then_some(fits)
 }
 
-impl<W: Write> Steps for Real<'_, '_, '_, W> {
+impl<W: Write> Steps for Real<'_, '_, '_, '_, W> {
     fn look(&mut self) -> Result<(), String> {
         let look = self.ready()?;
         self.seat = Some(look.seat);

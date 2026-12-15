@@ -473,7 +473,7 @@ fn every_prestage_refusal_is_decided_before_the_first_key_reaches_the_pane() {
     );
     let checked = body_of("\npub(crate) fn deliver_checked(");
     assert!(
-        checked.contains("deliver_with(request, guard, locked, policy, None, err)")
+        checked.contains("deliver_with(request, guard, locked, policy, err)")
             && !checked.contains("transport::"),
         "deliver_checked must only delegate to deliver_with; the pin is stale"
     );
