@@ -3296,7 +3296,8 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 /// fold a journal that no longer proves it and hold in doubt for good. The
 /// state of open requests and relays stays too
 /// ([`crate::session::trimhold`]), and a trim that held such a record back says
-/// so once on the process error stream.
+/// so once on the process error stream. The evidence of busy steers stays as
+/// well, under no cap and without a notice ([`crate::session::trimhold::steers`]).
 fn trim_events(dir: &Path) {
     if let Some(line) = trim_journal(dir) {
         let _ = writeln!(std::io::stderr(), "{line}");
@@ -3340,7 +3341,18 @@ fn trim_journal(dir: &Path) -> Option<String> {
     let root = dir.parent().and_then(Path::parent);
     let now = crate::time::Timestamp::now().epoch();
     let mut said = None;
-    let published = crate::store::open(dir).retain_events_holding(
+    let store = crate::store::open(dir);
+    // The draft guard comes before the journal's lock and stays until the cut
+    // journal is published, so no waiting copy appears or moves in between.
+    let guard = steered(&store).then(|| store.draft_mutation(Duration::ZERO));
+    let copies: Option<std::collections::BTreeSet<String>> = match &guard {
+        Some(Ok(_)) => store.draft_copies().ok().map(|copies| {
+            let digests = copies.iter().map(|copy| crate::install::sha256_hex(copy));
+            digests.collect()
+        }),
+        _ => None,
+    };
+    let published = store.retain_events_holding(
         EVENTS_KEEP,
         crate::restore::pins_clean_stop,
         |dropped, window| {
@@ -3348,6 +3360,11 @@ fn trim_journal(dir: &Path) -> Option<String> {
             held.resize(dropped.len(), false);
             for (keep, line) in held.iter_mut().zip(dropped) {
                 *keep = *keep || standing_notice(root, line, now);
+            }
+            let steers =
+                crate::session::trimhold::steers(dropped, window, session, copies.as_ref());
+            for (keep, steer) in held.iter_mut().zip(steers) {
+                *keep |= steer;
             }
             let logins = crate::watchdog::login::retained(dropped, window, session, &seats);
             for (keep, login) in held.iter_mut().zip(logins) {
@@ -3378,7 +3395,19 @@ fn trim_journal(dir: &Path) -> Option<String> {
             held
         },
     );
+    drop(guard);
     said.filter(|_| published)
+}
+
+/// Whether `store`'s journal may hold a busy steer
+/// ([`crate::session::trimhold::steered`]), read without its lock: only then does
+/// a trim ask for the draft guard. A marker appended after this read finds the
+/// copies unknown, and stays.
+fn steered(store: &crate::store::SessionStore) -> bool {
+    let crate::store::SourceRead::Ready(bytes) = store.events_source() else {
+        return false;
+    };
+    crate::session::trimhold::steered(&String::from_utf8_lossy(&bytes))
 }
 
 /// [`trim_events`], answering the notice line instead of writing it.

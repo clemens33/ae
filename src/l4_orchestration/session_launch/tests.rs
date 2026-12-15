@@ -3431,3 +3431,77 @@ fn an_unpublished_claim_keeps_what_this_launch_did_not_write_and_is_no_session()
     assert!(claim_entries(&sessions).is_empty());
     let _ = std::fs::remove_dir_all(state);
 }
+
+/// The text of the waiting copy the trim-and-offer tests leave on disk.
+const WAITING: &[u8] = b"@lead this may have landed";
+
+/// What a real resume trim that cuts the line `first` leaves of it: whether the
+/// reader offers the waiting copy before the trim and after it, whether `first`
+/// stays while that copy is on disk, and whether it stays once the copy is gone
+/// and only the empty record of a window is left.
+fn trimmed_offer(tag: &str, first: &str) -> (bool, bool, bool, bool) {
+    let memo = |said: &str| {
+        format!(
+            r#"{{"ts":"2026-12-15T00:00:10Z","actor":"human","action":"memo","summary":"{said}"}}"#
+        ) + "\n"
+    };
+    let dir = scratch(tag);
+    let (path, copy) = (dir.join("events.jsonl"), dir.join("console.draft"));
+    let window_record = || {
+        let instance = "0199c0de-aaaa-4890-abcd-ef0123456789";
+        crate::store::DraftRecord::open(&dir, instance).expect("a record")
+    };
+    let offered = || {
+        std::fs::write(&copy, WAITING).expect("a waiting copy");
+        let record = window_record();
+        let next = crate::console::submit::next_offer(&record).expect("an offer read");
+        record.publish(b"").expect("an empty record");
+        next.is_some()
+    };
+    let trimmed = || {
+        let _ = super::trim_notice_probe(&dir);
+        let after = std::fs::read_to_string(&path).expect("the trimmed journal");
+        assert!(!after.contains(r#""old""#), "the trim cut the old head");
+        after.starts_with(first)
+    };
+    let window = memo("new").repeat(super::EVENTS_KEEP);
+    let journal = format!("{first}\n{}{window}", memo("old"));
+    std::fs::write(&path, journal).expect("a journal");
+    let before = offered();
+    std::fs::write(&copy, WAITING).expect("a waiting copy");
+    let stays = trimmed();
+    let after = offered();
+    let _ = std::fs::remove_file(&copy);
+    let record = window_record();
+    record.publish(b"").expect("an empty record");
+    let alone = trimmed();
+    drop(record);
+    let _ = std::fs::remove_dir_all(dir);
+    (before, after, stays, alone)
+}
+
+/// A steer marker holds its copy back by its decoded action: one that spells the
+/// action with an escape stays in the journal, and the copy is not offered after
+/// the trim either. A line that says nothing of a steer holds nothing back.
+#[test]
+fn a_trim_keeps_an_escaped_steer_marker_and_its_copy_stays_unoffered() {
+    let digest = crate::install::sha256_hex(WAITING);
+    let spelled = ["steer-", "\\", "u0069nput"].concat();
+    let marker = format!(
+        r#"{{"ts":"2026-12-15T00:00:00Z","actor":"console:local","action":"{spelled}","ref":"ae-20261215T000000Z-aabb0001","summary":"steer aabb0001 {digest}"}}"#
+    );
+    let seen = trimmed_offer("trim-escaped", &marker);
+    assert_eq!(seen, (false, false, true, true));
+    let memo = r#"{"ts":"2026-12-15T00:00:00Z","actor":"human","action":"memo"}"#;
+    let seen = trimmed_offer("trim-plain", memo);
+    assert_eq!(seen, (true, true, false, false), "the control");
+}
+
+/// A line that is no record may be a steer marker: while a copy waits it stays
+/// and the copy is not offered after the trim either. With no copy left it goes.
+#[test]
+fn a_trim_keeps_a_damaged_line_while_a_copy_waits_and_the_copy_stays_unoffered() {
+    let damaged = r#"{"ts":"2026-12-15T00:00:00Z","actor":"console:local","action":"st"#;
+    let seen = trimmed_offer("trim-damaged", damaged);
+    assert_eq!(seen, (false, false, true, false));
+}

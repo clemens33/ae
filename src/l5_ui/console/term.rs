@@ -1401,20 +1401,9 @@ impl Term {
                 }
                 // An app sending holds the admission through its delivery:
                 // its lease refuses at once rather than after that wait.
-                let owns = || self.owned(console);
-                let closed = self.owned(console).and_then(|()| {
-                    submit::close_owned_held(
-                        &mut console.held.borrow_mut(),
-                        &console.dir,
-                        &console.name,
-                        id.as_deref(),
-                        owns,
-                    )
-                });
-                Effect::Print(match closed {
-                    Ok(closed) => closed.line(),
-                    Err(why) => format!("refused: {why}"),
-                })
+                let owns = |console: &Console| self.owned(console);
+                let closed = owns(console).and_then(|()| console.close_typed(id.as_deref(), owns));
+                Effect::Print(closed.unwrap_or_else(|why| format!("refused: {why}")))
             }
             effect => effect,
         }
@@ -1577,6 +1566,12 @@ impl Term {
             }
         }
         effects
+    }
+
+    /// The ids of the messages this chat's own queue shows a row for.
+    pub(super) fn waiting_ids(&self) -> std::collections::BTreeSet<String> {
+        let rows = self.recovery.queued().map(super::queue::Queue::rows);
+        rows.into_iter().flatten().map(|row| row.id).collect()
     }
 
     /// Whether a quit lets this chat leave.

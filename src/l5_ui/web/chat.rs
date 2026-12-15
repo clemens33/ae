@@ -1,7 +1,8 @@
 //! The orchestrator chat as the page shows it: the app panel's lane, each
 //! turn with the app's own header words. The state render is the outbound
-//! boundary: it keeps the newest [`ROWS_MAX`] rows and makes every text plain,
-//! masked and capped with [`plain`] and [`words`], whatever built the chat. The
+//! boundary: it keeps the newest [`ROWS_MAX`] rows, and every [`PAUSED`] one
+//! below them, and makes every text plain, masked and capped with [`plain`] and
+//! [`words`], whatever built the chat. The
 //! older turns that carry a tag stay beside those rows ([`Chat::older`]), so
 //! the chat of one topic can reach past them.
 
@@ -15,6 +16,9 @@ use crate::topic;
 /// The most rows a snapshot carries, and the most turns the chat of one topic
 /// carries, newest kept.
 pub const ROWS_MAX: usize = 500;
+/// The kind word of a message that stands paused. It is no history, and the page
+/// is told of it nowhere else, so these rows come last and no row cap cuts one.
+pub const PAUSED: &str = "paused";
 /// The most bytes of one row's body or one coverage line.
 pub const BODY_MAX: usize = 65_536;
 /// The most characters of a speaker, a qualifier or a name.
@@ -62,19 +66,27 @@ pub struct Chat {
 }
 
 /// The page's chat for `lane`, whose lead pair's main seat is `main`: the
-/// newest [`ROWS_MAX`] turns as rows and, of the ones before them, those that
-/// carry a tag, each with the app's header words, text unchanged.
+/// newest [`ROWS_MAX`] turns as rows, then every message that stands paused, and,
+/// of the turns before those, the ones that carry a tag, each with the app's
+/// header words, text unchanged.
 #[must_use]
 pub fn rows(lane: &Lane, main: &str) -> Chat {
-    let cut = lane.items.len().saturating_sub(ROWS_MAX);
-    let (before, newest) = lane.items.split_at(cut);
+    let items = lane.items.iter();
+    let (paused, turns): (Vec<&Item>, Vec<&Item>) =
+        items.partition(|item| matches!(item.kind, Kind::Paused { .. }));
+    let cut = turns.len().saturating_sub(ROWS_MAX);
+    let (before, newest) = turns.split_at(cut);
     let older = before
         .iter()
         .filter(|item| !topic::tags(window(&item.body)).is_empty())
         .map(|item| row(item, main))
         .collect();
     Chat {
-        rows: newest.iter().map(|item| row(item, main)).collect(),
+        rows: newest
+            .iter()
+            .chain(&paused)
+            .map(|item| row(item, main))
+            .collect(),
         older,
         coverage: lane.coverage.clone(),
         cut,
@@ -108,6 +120,7 @@ fn kind_word(kind: &Kind) -> &'static str {
         Kind::NeedsYou { .. } => "needs_you",
         Kind::Asked { .. } => "asked",
         Kind::NotDelivered { .. } => "not_delivered",
+        Kind::Paused { .. } => PAUSED,
         Kind::Closed { .. } => "closed",
         Kind::Answer { .. } => "answer",
         Kind::Unadmitted { .. } => "unadmitted",
@@ -249,7 +262,7 @@ mod tests {
     use std::borrow::Cow;
     use std::collections::BTreeSet;
 
-    use super::{ROWS_MAX, TAGS_WINDOW, plain, row_tags, rows};
+    use super::{PAUSED, ROWS_MAX, TAGS_WINDOW, plain, row_tags, rows};
     use crate::console::lane::{Item, Kind, Lane};
 
     /// docs/web.md: the newest [`ROWS_MAX`] turns are the rows, the older ones
@@ -284,6 +297,35 @@ mod tests {
         assert_eq!(chat.cut, early.len());
         let kept: Vec<&str> = chat.older.iter().map(|row| row.body.as_str()).collect();
         assert_eq!(kept, ["#alpha first", "#beta third"]);
+    }
+
+    /// docs/web.md: every message that stands paused is a row, the last ones,
+    /// beside the newest [`ROWS_MAX`] turns and outside their count, however many
+    /// there are.
+    #[test]
+    fn no_row_cap_cuts_a_paused_message() {
+        let item = |kind: Kind| Item {
+            micros: 0,
+            kind,
+            body: String::new(),
+            record: None,
+        };
+        let turn = || Kind::Fleet {
+            id: String::new(),
+            words: String::new(),
+        };
+        let pause = |at: usize| Kind::Paused {
+            id: format!("ae-{at}"),
+        };
+        let mut items: Vec<Item> = (0..=ROWS_MAX).map(|_| item(turn())).collect();
+        items.extend((0..=ROWS_MAX).map(|at| item(pause(at))));
+        let coverage = Vec::new();
+        let chat = rows(&Lane { items, coverage }, "lead");
+        assert_eq!(chat.cut, 1, "one turn is left out");
+        assert_eq!(chat.rows.len(), ROWS_MAX + ROWS_MAX + 1);
+        let (turns, paused) = chat.rows.split_at(ROWS_MAX);
+        assert!(turns.iter().all(|row| row.kind != PAUSED));
+        assert!(paused.iter().all(|row| row.kind == PAUSED));
     }
 
     /// A body of exactly [`TAGS_WINDOW`] bytes is read whole, and a longer one

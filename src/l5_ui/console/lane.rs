@@ -55,6 +55,10 @@ pub enum Kind {
     PastCard { seat: String },
     /// The watchdog's standing `human-prompt` verdict on a seat.
     NeedsYou { seat: String },
+    /// The console's message `id`, whose busy steer stopped between its marker
+    /// and its receipt: it may have been typed, so it is only shown, never
+    /// offered or sent again. It stands until it is closed.
+    Paused { id: String },
     /// The human's console ask `id` to `to`; `uncertain` when its submit was
     /// not confirmed. `gap` is why the row shows its journal summary instead of
     /// the stored whole text; `None` for the whole. `via` is where a relayed
@@ -277,6 +281,21 @@ impl Lane {
         }
         self
     }
+}
+
+/// The row of the interrupted steer whose marker is `marker`, typed toward
+/// `seat`: the words a waiting row pauses in, then `said`, the start of its
+/// text, when that could be read.
+pub(super) fn paused_item(marker: &Event, seat: &str, said: &str) -> Item {
+    let id = marker.reference.clone().unwrap_or_default();
+    let mut body = format!(
+        "paused: the message may have landed in {seat}'s running turn (steered), so it is not resent — check {seat}; /close {id}"
+    );
+    if !said.is_empty() {
+        body.push('\n');
+        body.push_str(said);
+    }
+    item(Kind::Paused { id }, micros(marker), &body)
 }
 
 fn item(kind: Kind, micros: i64, body: &str) -> Item {

@@ -519,7 +519,31 @@ the line's id, because only a paused line needs one:
 - `sending…`: its attempt runs.
 - `paused: the message before may have landed (uncertain|unknown) — check <seat>; /close <id> or /retry <id>`:
   an earlier line's outcome is not proven, so the lines behind it wait for you.
+- `paused: the message may have landed in <seat>'s running turn (steered), so it is not resent — check <seat>; /close <id>`:
+  the line was steered (below) and its receipt did not come. There is no `/retry`.
 - `kept for the next start`: a quit stopped it.
+
+A line to the orchestrator's main seat does not wait for a running turn when that
+seat is codex 0.177.4 and its start recorded the keys ae needs. ae pastes the line
+into the running turn with one Enter (a steer) and reads codex's own rollout for
+the receipt. A line of 1000 characters or more, ae's frame included, waits:
+`too long to steer, Codex busy`. One that the pane cannot show whole waits too:
+`too long for this pane to steer, Codex busy`.
+
+Before the paste ae journals a marker. When a window dies between that marker and
+the receipt, the message may or may not have landed, so ae never sends it again
+and never offers it for editing. The chat, `ae app` and `ae web` then show one row
+under its id, `you · paused <id>` in the chat, with the same words and the start of
+the message. It comes from the journal alone, so it is also there after a restart
+and after a resume that trims the journal. A read that finds such a marker while
+another window still sends shows no new row until that send ends. When the journal
+holds a damaged or unfinished record, or cannot be read, a row already shown stays
+and the view names the gap: `interrupted sends — …`.
+
+`/close <id>` ends the row. The message can turn out to be delivered before you
+close it: then the row is gone and its ask stands in the chat. The first
+`/close <id>` after a row was shown never withdraws that ask. It says
+`<id> is no longer paused, so nothing was closed`, and a second one closes the ask.
 
 A line that cannot be delivered comes back into the composer, ahead of anything
 typed since, with one `<seat>: <why>` line. When a direct line (below) is

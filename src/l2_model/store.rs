@@ -1375,18 +1375,27 @@ impl DraftRecord {
 ///
 /// The directory's listing failure.
 fn draft_names(dir: &Path) -> io::Result<Vec<String>> {
+    let mut names: Vec<_> = draft_entries(dir)?
+        .filter_map(Result::ok)
+        .filter_map(|entry| draft_name(&entry))
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+/// The entries of `dir`, for the two listings of its recovery records.
+fn draft_entries(dir: &Path) -> io::Result<std::fs::ReadDir> {
     #[allow(
         clippy::disallowed_methods,
         reason = "a door: discovers recovery records by non-lossy file name, before bounded reads and lifetime proof"
     )]
-    let entries = std::fs::read_dir(dir)?;
-    let mut names: Vec<_> = entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| name == CONSOLE_DRAFT || console_draft_instance(name).is_some())
-        .collect();
-    names.sort();
-    Ok(names)
+    std::fs::read_dir(dir)
+}
+
+/// The name of `entry` when it is a recovery record's, legacy or instance.
+fn draft_name(entry: &std::fs::DirEntry) -> Option<String> {
+    let name = entry.file_name().into_string().ok()?;
+    (name == CONSOLE_DRAFT || console_draft_instance(&name).is_some()).then_some(name)
 }
 
 /// Remove `path`; none there is no failure.
@@ -1913,6 +1922,33 @@ impl SessionStore {
         lock(&self.dir.join(CONSOLE_ADMISSION), LOCK_WAIT)
     }
 
+    /// The bytes of every waiting copy in this session — legacy, orphan, and the
+    /// records of live processes — read as they are and left where they are. An
+    /// empty record is what a sent or cleared draft leaves and no copy. A caller
+    /// that decides from all of them holds [`Self::draft_mutation`].
+    ///
+    /// # Errors
+    ///
+    /// A listing or a record that cannot be read whole: no copy can be said to
+    /// be absent then.
+    pub(crate) fn draft_copies(&self) -> io::Result<Vec<Vec<u8>>> {
+        let mut copies = Vec::new();
+        for entry in draft_entries(&self.dir)? {
+            let Some(name) = draft_name(&entry?) else {
+                continue;
+            };
+            match read_capped(&self.dir.join(name), CONSOLE_DRAFT_CAP) {
+                Ok(SourceRead::Ready(bytes)) if !bytes.is_empty() => copies.push(bytes),
+                Ok(SourceRead::Absent | SourceRead::Ready(_)) => {}
+                Ok(SourceRead::Invalid(why) | SourceRead::Unreadable(why)) => {
+                    return Err(io::Error::other(why));
+                }
+                Err(Oversized) => return Err(io::Error::other("a draft over the cap")),
+            }
+        }
+        Ok(copies)
+    }
+
     /// The short draft mutation guard; End takes it without waiting.
     pub(crate) fn draft_mutation(&self, wait: Duration) -> io::Result<File> {
         let path = self.dir.join(DRAFT_MUTATION);
@@ -2007,7 +2043,9 @@ impl SessionStore {
     /// it keeps, both oldest first, and answers one flag per dropped line (a
     /// missing flag keeps nothing). Answers whether a cut container was
     /// published: `false` when nothing had to be cut and on every failure, a
-    /// taken staging name and a container that is not UTF-8 included.
+    /// taken staging name and a container that is not UTF-8 included. A
+    /// container whose last line is unfinished is not cut either: the rewrite
+    /// would end that line and make a record of it.
     pub fn retain_events_holding(
         &self,
         keep: usize,
@@ -2027,7 +2065,7 @@ impl SessionStore {
             return false;
         };
         let lines: Vec<&str> = text.lines().collect();
-        if lines.len() <= keep {
+        if lines.len() <= keep || !text.ends_with('\n') {
             return false;
         }
         let (dropped, window) = lines.split_at(lines.len() - keep);
@@ -3976,6 +4014,23 @@ mod tests {
             "{seen:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The waiting copies are the records that hold a text: the empty one that a
+    /// sent or cleared draft leaves is none, of a live window or of a gone one.
+    #[test]
+    fn an_empty_draft_record_is_no_waiting_copy() {
+        let dir = scratch("draft-copies");
+        let store = super::open(&dir);
+        assert_eq!(store.draft_copies().unwrap(), Vec::<Vec<u8>>::new());
+        std::fs::write(dir.join(super::CONSOLE_DRAFT), b"").unwrap();
+        let live = "0199c0de-aaaa-4890-abcd-ef0123456789";
+        let live = super::DraftRecord::open(&dir, live).unwrap();
+        live.publish(b"").unwrap();
+        assert_eq!(store.draft_copies().unwrap(), Vec::<Vec<u8>>::new());
+        live.publish(b"typed").unwrap();
+        assert_eq!(store.draft_copies().unwrap(), [b"typed".to_vec()]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// `claim_next`'s custody: what an own record, an orphan and the legacy

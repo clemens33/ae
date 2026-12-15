@@ -10,13 +10,13 @@ use std::path::{Path, PathBuf};
 
 use crate::board::{self, Generations, Inputs, Replies, Row, follow::Follow, terminal_text};
 use crate::config::RelayReplies;
-use crate::events::{Event, Held};
+use crate::events::{Event, Held, OriginMember};
 use crate::store::{self, Oversized, SourceRead};
 use crate::{
     archive, doors, inventory, lifecycle, meta, reply, session, session_menu, theme, tmux, tracked,
     transport, usage, watchdog_daemon,
 };
-use lane::Seat;
+use lane::{Kind, Seat};
 
 pub mod card;
 pub mod deskview;
@@ -103,6 +103,17 @@ pub(crate) struct Console {
     journal: Option<Vec<Event>>,
     /// The same prefix proof the follow, submit and close reads use.
     held: RefCell<Held>,
+    /// The strict read [`Console::find_paused`] folds, held for itself: the
+    /// lane's own read hands `held` to its snapshot.
+    steers: Held,
+    /// The interrupted steers the last proved read found: what stays shown
+    /// while another act holds the admission.
+    paused: Vec<lane::Item>,
+    /// The ids this console has shown paused and no `/close` has ended yet: the
+    /// close of one ends the pause ([`Console::close_shown`]).
+    paused_shown: BTreeSet<String>,
+    /// The messages this chat's own queue shows already, as of this pass.
+    waiting: BTreeSet<String>,
     bodies: RefCell<BTreeMap<String, (store::Identity, lane::Body)>>,
     /// Every roster seat as the last meta read named them: what `/open` takes.
     roster: Option<Vec<needs::SeatRef>>,
@@ -165,6 +176,20 @@ fn loading(stage: Stage, priors: bool) -> Option<&'static str> {
     }
 }
 
+/// What the journal's console steers say, as one strict read found them.
+struct Steered {
+    /// The newest marker of each steer that still pauses, in journal order.
+    markers: Vec<Event>,
+    /// Every steer of the console's own origin, by id.
+    states: BTreeMap<String, tracked::SteerState>,
+    /// A marker of either origin that names no id or has a malformed origin, or
+    /// an unfinished last line, may hide another.
+    partial: bool,
+}
+
+/// Why a read cannot say that it found every interrupted steer.
+const DAMAGED_JOURNAL: &str = "the journal holds a damaged or unfinished record";
+
 /// One read of a console's session: the lane, the "needs you" section and
 /// what the print needs to know about how settled the read was.
 pub(crate) struct Read {
@@ -196,6 +221,10 @@ impl Console {
             follow: None,
             journal: None,
             held: RefCell::default(),
+            steers: Held::default(),
+            paused: Vec::new(),
+            paused_shown: BTreeSet::new(),
+            waiting: BTreeSet::new(),
             bodies: RefCell::default(),
             roster: None,
             standing: false,
@@ -256,6 +285,51 @@ impl Console {
             owns,
             lock,
         )
+    }
+
+    /// `/close <id>` of a message this window showed paused ([`Kind::Paused`]),
+    /// under the admission lock `_lock` and the ownership `owns` proves: it ends
+    /// the pause and never withdraws an ask. The notice says which it was.
+    ///
+    /// # Errors
+    ///
+    /// Why the pause still stands.
+    pub(crate) fn close_shown(
+        &self,
+        id: &str,
+        owns: impl FnOnce() -> Result<(), String>,
+        _lock: std::fs::File,
+    ) -> Result<String, String> {
+        owns()?;
+        close_paused(&mut self.held.borrow_mut(), &self.dir, id)
+    }
+
+    /// The chat's own `/close [which]`, under the admission it takes here and
+    /// the ownership `owns` proves: of a message it has shown paused,
+    /// [`Console::close_shown`], once; of anything else the ask's close.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing ended.
+    pub(crate) fn close_typed(
+        &mut self,
+        which: Option<&str>,
+        owns: impl FnOnce(&Self) -> Result<(), String>,
+    ) -> Result<String, String> {
+        let this = &*self;
+        let owned = || owns(this);
+        let Some(id) = which.filter(|id| this.paused_shown.contains(*id)) else {
+            let mut held = this.held.borrow_mut();
+            let closed = submit::close_owned_held(&mut held, &this.dir, &this.name, which, owned);
+            return closed.map(|closed| closed.line());
+        };
+        let lock = store::open(&this.dir).console_admission();
+        let lock = lock.map_err(|why| format!("the chat admission lock is not free ({why})"))?;
+        let ended = this.close_shown(id, owned, lock)?;
+        self.paused_shown.remove(id);
+        let row = |item: &lane::Item| matches!(&item.kind, Kind::Paused { id: of } if of == id);
+        self.paused.retain(|item| !row(item));
+        Ok(ended)
     }
 
     /// Every roster seat as the last read that read its needs and meta named
@@ -486,10 +560,10 @@ impl Console {
             };
             self.roster = Some(meta.roster().iter().map(seat).collect());
         }
-        let (events, skipped, read_gap) = match snapshot.events {
-            Some(read) => (read.events, read.skipped.len(), None),
-            None => (Vec::new(), 0, Some("journal — unreadable".to_owned())),
-        };
+        let read = snapshot.events.as_ref();
+        let read = read.map(|read| (read.cursor.offset, read.skipped.len()));
+        let events = snapshot.events.map(|read| read.events).unwrap_or_default();
+        let read_gap = read.is_none().then(|| "journal — unreadable".to_owned());
         // A journal no longer beginning with the last read was rewritten (resume
         // trims its head): positions name other records, so the thread reprints.
         let rebased = match (&read_gap, &self.journal) {
@@ -513,7 +587,7 @@ impl Console {
             &seats,
             &events,
             &observation,
-            skipped,
+            read.map_or(0, |(_, skipped)| skipped),
             &body,
             &via,
             chat,
@@ -527,6 +601,7 @@ impl Console {
         let journal_read = read_gap.is_none();
         let settled = journal_read && self.staged.stage == Stage::Every;
         lane.coverage.extend(read_gap);
+        self.stand_paused(&events, read, orchestrator, &seats, &mut lane);
         lane.coverage
             .extend(loading(self.staged.stage, priors).map(str::to_owned));
         if journal_read {
@@ -539,6 +614,147 @@ impl Console {
             settled,
             rebased,
         })
+    }
+
+    /// Stand the console's busy steers that stopped before their receipt last in
+    /// `lane`, as the queue's own rows stand, and name in its coverage why some
+    /// cannot be shown. `read` is where the complete records of `events` end and
+    /// how many lines among them are no record, `None` for a journal that could
+    /// not be read. `events` without a marker ask for no strict read, and only
+    /// when nothing is damaged do they prove that nothing is interrupted.
+    fn stand_paused(
+        &mut self,
+        events: &[Event],
+        read: Option<(u64, usize)>,
+        orchestrator: bool,
+        seats: &[Seat],
+        lane: &mut lane::Lane,
+    ) {
+        let gap = if events.iter().any(is_steer_marker) {
+            self.find_paused(seats)
+        } else if orchestrator || !self.paused.is_empty() {
+            let hidden = self.may_hide(read);
+            if hidden.is_none() {
+                self.paused.clear();
+            }
+            hidden.map(|why| format!("some may be missing: {why}"))
+        } else {
+            // Only the orchestrator's own seat is ever steered
+            // ([`crate::run::steer`]), so no other session lacks a row.
+            None
+        };
+        for item in &self.paused {
+            if let Kind::Paused { id } = &item.kind
+                && !self.waiting.contains(id)
+            {
+                self.paused_shown.insert(id.clone());
+                lane.items.push(item.clone());
+            }
+        }
+        lane.coverage
+            .extend(gap.map(|why| format!("interrupted sends — {why}")));
+    }
+
+    /// Why a journal read without a marker may still hide one; `None` when every
+    /// line of it is a whole record.
+    fn may_hide(&self, read: Option<(u64, usize)>) -> Option<&'static str> {
+        let Some((end, skipped)) = read else {
+            return Some("the journal is unreadable");
+        };
+        let store = store::open(&self.dir);
+        // Bytes past the last whole record are an unfinished one, or a record
+        // appended since that read.
+        let more = || {
+            let length = store.events_identity().map(|file| file.status().2);
+            length.is_some_and(|length| length > end) && store.events_source().unterminated()
+        };
+        (skipped > 0 || more()).then_some(DAMAGED_JOURNAL)
+    }
+
+    /// Read which steers are interrupted into `self.paused`; the answer is why
+    /// that is not all of them.
+    ///
+    /// A steer holds the console admission from its marker until its receipt is
+    /// decided, so an unsettled marker is an interrupted steer only while that
+    /// lock is free: it is tried without waiting, and the rows come from a read
+    /// under it. While another act holds it no row is added or rebuilt, and one
+    /// already shown goes only once its id is settled. A journal with no
+    /// unsettled marker asks for no lock.
+    fn find_paused(&mut self, seats: &[Seat]) -> Option<String> {
+        let mut read = self.steered();
+        let mut busy = false;
+        if matches!(&read, Ok(steered) if !steered.markers.is_empty()) {
+            match store::open(&self.dir).console_admission_now() {
+                Ok(_admission) => read = self.steered(),
+                Err(why) if why.kind() == std::io::ErrorKind::WouldBlock => busy = true,
+                Err(why) => read = Err(format!("the chat admission lock is not free ({why})")),
+            }
+        }
+        let steered = match read {
+            Ok(steered) => steered,
+            Err(why) => return Some(format!("not shown: {why}")),
+        };
+        self.paused.retain(|row| match &row.kind {
+            Kind::Paused { id } => match steered.states.get(id) {
+                Some(state) => busy && state.pauses(),
+                None => steered.partial,
+            },
+            _ => false,
+        });
+        if !busy {
+            let rows = steered.markers.iter();
+            let rows: Vec<_> = rows.map(|marker| self.paused_row(marker, seats)).collect();
+            self.paused.extend(rows);
+        }
+        let damaged = || format!("some may be missing: {DAMAGED_JOURNAL}");
+        steered.partial.then(damaged)
+    }
+
+    /// One strict read of the journal's complete lines as the console's own
+    /// steers.
+    fn steered(&mut self) -> Result<Steered, String> {
+        let (events, unfinished) = complete_in(&mut self.steers, &self.dir)?;
+        let states = steers_of(&self.steers, &events, tracked::SteerOrigin::Console)?.states;
+        let mut newest: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut partial = unfinished;
+        for (at, (event, member)) in events.iter().zip(self.steers.origins()).enumerate() {
+            if !is_steer_marker(event) {
+                continue;
+            }
+            let id = event.reference.as_deref().unwrap_or_default();
+            if id.is_empty() || *member == OriginMember::Malformed {
+                partial = true;
+            } else if *member == OriginMember::Absent
+                && states.get(id).is_some_and(tracked::SteerState::pauses)
+            {
+                newest.insert(id, at);
+            }
+        }
+        let mut order: Vec<usize> = newest.into_values().collect();
+        order.sort_unstable();
+        let markers = order.into_iter().filter_map(|at| events.get(at).cloned());
+        Ok(Steered {
+            markers: markers.collect(),
+            states,
+            partial,
+        })
+    }
+
+    /// The row of the interrupted steer `marker`: its text by the one rule for a
+    /// stored ask, so a body that is missing or belongs to another id shows no
+    /// words, and the row stands without them.
+    fn paused_row(&self, marker: &Event, seats: &[Seat]) -> lane::Item {
+        let mut ask = marker.clone();
+        tracked::Kind::Ask.action().clone_into(&mut ask.action);
+        let said = match ask_body(&self.dir, &ask) {
+            lane::Body::Whole(text) => excerpt(&text),
+            _ => String::new(),
+        };
+        let main = seats
+            .iter()
+            .find(|seat| seat.slot == crate::watchdog::MAIN_SLOT);
+        let main = main.map_or("the lead", |seat| seat.name.as_str());
+        lane::paused_item(marker, main, &said)
     }
 
     /// Where a relayed ask's `origin` points NOW: the one session in this
@@ -930,6 +1146,13 @@ pub(crate) fn close_held(
     session: &str,
     which: Option<&str>,
 ) -> Result<Closed, String> {
+    if let Some(id) = which.filter(|id| pauses(held, dir, id)) {
+        submit::close_steer(dir, id)?;
+        return Ok(Closed {
+            id: id.to_owned(),
+            summary: String::new(),
+        });
+    }
     let mut closed = None;
     let decided = store::open(dir).append_event_decided(|journal| -> Result<String, String> {
         let key = store::open(dir)
@@ -958,6 +1181,51 @@ pub(crate) fn close_held(
     });
     decided.map_err(|why| why.to_string())??;
     closed.ok_or_else(|| "no ask was closed".to_owned())
+}
+
+/// Whether the journal at `dir` holds `id` as a paused busy steer of this
+/// console. One it cannot read strictly says no: the close of an ask, which
+/// reads it again under its lock, then names the reason.
+fn pauses(held: &mut Held, dir: &Path, id: &str) -> bool {
+    let read = snapshot_in(held, dir)
+        .and_then(|events| steers_of(held, &events, tracked::SteerOrigin::Console));
+    read.is_ok_and(|steers| {
+        let state = steers.states.get(id);
+        state.is_some_and(tracked::SteerState::pauses)
+    })
+}
+
+/// End the pause of `id`, a message a window of this session showed paused: its
+/// close is journaled while the journal still reads it paused. One that its own
+/// verified ask or a withdrawal has settled since needs no row, and this close
+/// was never meant for that ask, so it journals nothing.
+///
+/// # Errors
+///
+/// Why the pause still stands: the journal cannot be read strictly, holds a
+/// damaged steer record of either origin, which may be one of `id`, or took no
+/// row.
+fn close_paused(held: &mut Held, dir: &Path, id: &str) -> Result<String, String> {
+    let events = snapshot_in(held, dir)?;
+    let own = steers_of(held, &events, tracked::SteerOrigin::Console)?;
+    let web = steers_of(held, &events, tracked::SteerOrigin::Web)?;
+    if own.damaged || web.damaged {
+        return Err(DAMAGED_JOURNAL.to_owned());
+    }
+    let state = own.states.get(id);
+    if !state.is_some_and(tracked::SteerState::pauses) {
+        return Ok(format!(
+            "{id} is no longer paused, so nothing was closed; /close {id} again closes its ask if that is open"
+        ));
+    }
+    submit::close_steer(dir, id)?;
+    let (id, summary) = (id.to_owned(), String::new());
+    Ok(Closed { id, summary }.line())
+}
+
+/// Whether `event` is the marker a busy steer writes before its paste.
+fn is_steer_marker(event: &Event) -> bool {
+    event.actor == tracked::CONSOLE_SINK && event.action == tracked::STEER_INPUT_ACTION
 }
 
 /// The ask a `/close` withdrew: its request id and the summary its ask recorded.
@@ -1325,6 +1593,10 @@ fn pump(
     let mut next = std::time::Instant::now();
     loop {
         if std::time::Instant::now() >= next {
+            console.waiting = term
+                .as_deref()
+                .map(term::Term::waiting_ids)
+                .unwrap_or_default();
             let text = match console.pass() {
                 Ok(text) => text,
                 Err(why) => {
@@ -1422,6 +1694,7 @@ mod chatperf_driver;
 pub(crate) mod tests {
     use super::{Console, Replies, lane::Body, view::Printed};
     use crate::events::Event;
+    use crate::store::{SourcePresence, SourceRead, source_presence};
     use std::fs;
     use std::path::PathBuf;
 
@@ -1466,6 +1739,14 @@ pub(crate) mod tests {
 
         fn journal(&self, lines: &[&str]) {
             fs::write(self.0.join("s/events.jsonl"), lines.join("\n") + "\n").expect("journal");
+        }
+
+        /// The text of the session's own file `name`.
+        fn text(&self, name: &str) -> String {
+            match crate::store::read_source(&self.0.join("s").join(name)) {
+                SourceRead::Ready(bytes) => String::from_utf8(bytes).expect("text"),
+                other => panic!("{name}: {other:?}"),
+            }
         }
     }
 
@@ -1604,6 +1885,271 @@ pub(crate) mod tests {
         let shown = rig.console().pass().expect("a pass");
         let whole = "lead answers\n  line one\n  line two";
         assert!(shown.contains(whole), "{shown}");
+    }
+
+    /// The marker a busy steer of `REQ` writes before its paste.
+    fn steer_marker() -> String {
+        format!(
+            r#"{{"ts":"2026-09-30T06:00:00Z","actor":"console:local","action":"steer-input","ref":"{REQ}","summary":"steer aabb0001 {}"}}"#,
+            "a".repeat(64)
+        )
+    }
+
+    /// The console's verified ask `id`.
+    fn verified_ask(id: &str) -> String {
+        format!(
+            r#"{{"ts":"2026-09-30T06:05:00Z","actor":"console:local","action":"ask","target":"lead","ref":"{id}","target_slot":"main","target_session":"s","target_server":"/t","target_pane":"%1","target_session_uuid":"{ID}","summary":"q"}}"#
+        )
+    }
+
+    /// One read of `console`: its lane's last item, how many paused rows it
+    /// has, and what its coverage says of interrupted sends.
+    fn steers_read(console: &mut Console) -> (Option<String>, usize, String) {
+        let lane = console.read().expect("a read").lane;
+        let paused = |item: &&super::lane::Item| matches!(item.kind, super::Kind::Paused { .. });
+        let gap = lane
+            .coverage
+            .iter()
+            .find(|gap| gap.starts_with("interrupted sends"));
+        (
+            lane.items.last().map(|item| item.body.clone()),
+            lane.items.iter().filter(paused).count(),
+            gap.cloned().unwrap_or_default(),
+        )
+    }
+
+    /// A running send holds the admission from its marker to its receipt, so a
+    /// marker is an interrupted send only while that lock is free. A row already
+    /// shown stays while another act holds it, until its own ask settles it, and
+    /// an id the window's queue shows gets no second row.
+    #[test]
+    fn an_unsettled_marker_is_a_pause_only_while_no_act_holds_the_admission() {
+        let rig = Rig::new("steer-admission");
+        let (marker, other) = (steer_marker(), verified_ask("ae-20260930T060400Z-0000dcba"));
+        rig.journal(&[&marker, &other]);
+        let mut console = rig.console();
+        let store = crate::store::open(&rig.0.join("s"));
+        let sending = store.console_admission_now().expect("a send's admission");
+        let (_, rows, gap) = steers_read(&mut console);
+        assert_eq!((rows, gap.as_str()), (0, ""), "a send in progress");
+        drop(sending);
+        let words = format!(
+            "paused: the message may have landed in lead's running turn (steered), so it is not resent — check lead; /close {REQ}"
+        );
+        let shown = (Some(words), 1, String::new());
+        assert_eq!(steers_read(&mut console), shown, "last, below a later ask");
+        let act = store.console_admission_now().expect("another act");
+        assert_eq!(steers_read(&mut console), shown, "one already shown stays");
+        let proven = console.paused.clone();
+        let again = marker.replace("06:00:00Z", "06:01:00Z");
+        let second = marker.replace(REQ, "ae-20260930T060200Z-0000beef");
+        rig.journal(&[&marker, &other, &again, &second]);
+        assert_eq!(steers_read(&mut console), shown);
+        assert_eq!(console.paused, proven, "kept as it was proved, none added");
+        rig.journal(&[&marker, &other]);
+        console.waiting.insert(REQ.to_owned());
+        assert_eq!(steers_read(&mut console).1, 0, "the queue shows it");
+        console.waiting.clear();
+        assert_eq!(steers_read(&mut console), shown);
+        rig.journal(&[&marker, &other, &verified_ask(REQ)]);
+        assert_eq!(steers_read(&mut console).1, 0, "its own ask settles it");
+        drop(act);
+        assert_eq!(steers_read(&mut console).1, 0);
+    }
+
+    /// A journal whose steers are all settled asks for no lock, whatever its
+    /// last line holds. An unfinished line, a marker that names no id and a line
+    /// no strict read takes are each named.
+    #[test]
+    fn a_settled_steer_asks_for_no_admission_and_damage_is_named() {
+        let rig = Rig::new("steer-coverage");
+        let mut console = rig.console();
+        let mut read = |text: &str| {
+            fs::write(rig.0.join("s/events.jsonl"), text).expect("journal");
+            let (_, rows, gap) = steers_read(&mut console);
+            (rows, gap)
+        };
+        let marker = steer_marker();
+        let closed = marker.replace("steer-input", "steer-closed");
+        let settled = format!("{marker}\n{closed}\n");
+        let damaged = "interrupted sends — some may be missing: the journal holds a damaged or unfinished record";
+        assert_eq!(read(&settled), (0, String::new()));
+        assert_eq!(read(&format!("{settled}{{\"ts\"")), (0, damaged.to_owned()));
+        let nameless = marker.replace(&format!(r#""ref":"{REQ}","#), "");
+        assert_ne!(nameless, marker);
+        assert_eq!(read(&format!("{nameless}\n")), (0, damaged.to_owned()));
+        let lock = || source_presence(&rig.0.join("s/.console-admission.lock"));
+        assert_eq!(lock(), SourcePresence::Absent, "no unsettled marker");
+        assert_eq!(read(&format!("{marker}\n")), (1, String::new()));
+        assert_eq!(lock(), SourcePresence::Regular, "an unsettled one asks");
+        let (rows, gap) = read(&format!("{marker}\nnot a record\n"));
+        assert_eq!(rows, 1, "what was shown stands");
+        assert!(
+            gap.starts_with("interrupted sends — not shown: journal line 2"),
+            "{gap}"
+        );
+    }
+
+    /// Each id has one row, in the order of the newest markers.
+    #[test]
+    fn an_interrupted_steer_has_one_row_at_its_newest_marker() {
+        let rig = Rig::new("steer-newest");
+        let first = steer_marker();
+        let second = first.replace(REQ, "ae-20260930T060200Z-0000beef");
+        rig.journal(&[&first, &second, &first]);
+        let mut console = rig.console();
+        assert_eq!(steers_read(&mut console).1, 2);
+        let ids: Vec<_> = console.paused.iter().map(|row| row.kind.clone()).collect();
+        let row = |id: &str| super::Kind::Paused { id: id.to_owned() };
+        assert_eq!(ids, [row("ae-20260930T060200Z-0000beef"), row(REQ)]);
+    }
+
+    /// A journal without one whole marker proves that nothing is interrupted only
+    /// when nothing in it is damaged: what was shown stands, and the lane names
+    /// the gap. One that nothing was shown of names it in the orchestrator's
+    /// session alone, because no other seat is ever steered.
+    #[test]
+    fn a_damaged_or_unreadable_journal_is_no_proof_that_nothing_is_interrupted() {
+        let gap = |why: &str| format!("interrupted sends — some may be missing: {why}");
+        let damaged = gap("the journal holds a damaged or unfinished record");
+        let unread = gap("the journal is unreadable");
+        let marker = steer_marker();
+        let torn = marker.trim_end_matches('}');
+        let journals = [
+            (Some(format!("{torn}\n")), &damaged),
+            (Some(torn.to_owned()), &damaged),
+            (None, &unread),
+        ];
+        for (at, (journal, gap)) in journals.into_iter().enumerate() {
+            let rig = Rig::new(&format!("steer-blind-{at}"));
+            let path = rig.0.join("s/events.jsonl");
+            rig.journal(&[&marker]);
+            let mut showed = rig.console();
+            let (row, rows, _) = steers_read(&mut showed);
+            assert_eq!(rows, 1);
+            if let Some(text) = &journal {
+                fs::write(&path, text).expect("a damaged journal");
+            } else {
+                fs::remove_file(&path).expect("remove");
+                fs::create_dir(&path).expect("a directory where the journal was");
+            }
+            assert_eq!(steers_read(&mut showed), (row, 1, gap.clone()), "{at}");
+            let (_, rows, said) = steers_read(&mut rig.console());
+            assert_eq!((rows, said.as_str()), (0, ""), "{at}: never steered");
+            let seat = rig.text("meta") + "meta_agent=true\n";
+            fs::write(rig.0.join("s/meta"), seat).expect("the orchestrator's meta");
+            let (_, rows, said) = steers_read(&mut rig.console());
+            assert_eq!((rows, &said), (0, gap), "{at}: the orchestrator's");
+            if journal.is_none() {
+                fs::remove_dir(&path).expect("restore");
+            }
+            rig.journal(&[&verified_ask("ae-20260930T060400Z-0000dcba")]);
+            let (_, rows, said) = steers_read(&mut showed);
+            assert_eq!((rows, said.as_str()), (0, ""), "{at}: a whole journal");
+        }
+    }
+
+    /// `/close <id>` of a message this chat showed paused ends the pause and
+    /// nothing else. While the journal reads it paused its close is journaled.
+    /// Once its ask or a withdrawal settled it, seen by a read or not, the close
+    /// journals nothing, and only the next one closes the ask.
+    #[test]
+    fn a_close_of_a_shown_pause_never_withdraws_the_ask_that_settled_it() {
+        let rig = Rig::new("steer-close-row");
+        let actions = || -> Vec<String> {
+            let journal = rig.text("events.jsonl");
+            let events = journal.lines().map(Event::parse_line);
+            let action = |event: Result<Event, _>| event.expect("a record").action;
+            events.map(action).collect()
+        };
+        let typed = |console: &mut Console, which| console.close_typed(which, |_| Ok(()));
+        let (marker, ask) = (steer_marker(), verified_ask(REQ));
+        let showed = || {
+            rig.journal(&[&marker]);
+            let mut console = rig.console();
+            assert_eq!(steers_read(&mut console).1, 1);
+            console
+        };
+        let mut console = showed();
+        let bare = typed(&mut console, None).expect_err("a bare close takes no pause");
+        assert!(bare.contains("no open ask"), "{bare}");
+        assert_eq!(typed(&mut console, Some(REQ)), Ok(format!("closed {REQ}")));
+        assert_eq!(actions(), ["steer-input", "steer-closed"]);
+        assert_eq!(steers_read(&mut console).1, 0);
+        for seen in [false, true] {
+            let mut console = showed();
+            rig.journal(&[&marker, &ask]);
+            if seen {
+                assert_eq!(steers_read(&mut console).1, 0);
+            }
+            let said = typed(&mut console, Some(REQ)).expect("the pause ended");
+            assert!(said.contains("nothing was closed"), "{said}");
+            assert_eq!(actions(), ["steer-input", "ask"], "seen: {seen}");
+            typed(&mut console, Some(REQ)).expect("the next close is the ask's");
+            assert_eq!(actions(), ["steer-input", "ask", super::lane::CANCEL]);
+        }
+        let mut console = showed();
+        let withdrawn = marker
+            .replace("steer-input", "steer-withdrawn")
+            .replace(&format!(" {}", "a".repeat(64)), "");
+        rig.journal(&[&marker, &withdrawn]);
+        let said = typed(&mut console, Some(REQ)).expect("the pause ended");
+        assert!(said.contains("nothing was closed"), "{said}");
+        assert_eq!(actions(), ["steer-input", "steer-withdrawn"]);
+    }
+
+    /// A journal with a line that is no record, or with a steer marker of either
+    /// origin that names no id, cannot settle a shown pause: its close refuses
+    /// and stays the pause's, also after a verified ask, until the journal is
+    /// whole again.
+    #[test]
+    fn a_damaged_journal_never_ends_the_close_of_a_shown_pause() {
+        let rig = Rig::new("steer-close-damage");
+        let journal = || rig.text("events.jsonl");
+        let (marker, ask) = (steer_marker(), verified_ask(REQ));
+        let nameless = marker.replace(&format!(r#""ref":"{REQ}","#), "");
+        let web = nameless.replace(r#""summary""#, r#""origin":"web:local","summary""#);
+        assert!(nameless != marker && web != nameless);
+        let kinds = [
+            ("no record", "not a record"),
+            ("console", nameless.as_str()),
+            ("web", web.as_str()),
+        ];
+        let seen = kinds.map(|(kind, damage)| {
+            rig.journal(&[&marker]);
+            let mut console = rig.console();
+            assert_eq!(steers_read(&mut console).1, 1);
+            rig.journal(&[&marker, &ask, damage]);
+            let before = journal();
+            let mut close = || console.close_typed(Some(REQ), |_| Ok(()));
+            let refused = [close().is_err(), close().is_err()];
+            let silent = journal() == before;
+            rig.journal(&[&marker, &ask]);
+            let whole = journal();
+            let ended = close().is_ok_and(|said| said.contains("nothing was closed"));
+            (kind, refused, silent, ended && journal() == whole)
+        });
+        let kept = |kind| (kind, [true, true], true, true);
+        assert_eq!(seen, ["no record", "console", "web"].map(kept));
+    }
+
+    /// `/close <id>` from a console that showed no pause: an id that still pauses
+    /// gets its steer's close, any other the ask's.
+    #[test]
+    fn a_close_of_an_id_no_lane_showed_paused_is_the_ordinary_one() {
+        let rig = Rig::new("steer-close-id");
+        let dir = rig.0.join("s");
+        let last = || {
+            let journal = rig.text("events.jsonl");
+            let last = journal.lines().next_back().map(Event::parse_line);
+            last.expect("a line").expect("a record").action
+        };
+        rig.journal(&[&steer_marker()]);
+        super::close(&dir, "s", Some(REQ)).expect("the steer closes");
+        assert_eq!(last(), "steer-closed");
+        rig.journal(&[&steer_marker(), &verified_ask(REQ)]);
+        super::close(&dir, "s", Some(REQ)).expect("its ask closes");
+        assert_eq!(last(), super::lane::CANCEL);
     }
 
     /// The close notice quotes the ask's recorded words without the unconfirmed

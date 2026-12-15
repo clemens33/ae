@@ -16,16 +16,20 @@
 //! * A retire that ends a held request is held with it.
 //! * An opening that stays keeps every older opening of its id, so a reader
 //!   that refuses a duplicated id still refuses it.
+//!
+//! The busy steers have a rule of their own, [`steers`], which no cap takes
+//! back: a marker can be the only record of an ask that may have been typed.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::chatasks::{admission, open_asks};
 use super::{ACCEPT, CANCEL};
 use crate::event_text::extract;
-use crate::events::{Event, RETIRE_REQUEST, SessionKey};
+use crate::events::{Event, OriginMember, RETIRE_REQUEST, SessionKey};
 use crate::relay::{ATTEMPT, RESULT};
 use crate::requests::Status;
 use crate::requests::ledger::{closes, dropped_by_retire, retired, retired_asker, withdrawn};
+use crate::tracked::{SteerOrigin, SteerPhase, SteerState};
 use crate::{reply, tracked};
 
 /// What one trim holds back.
@@ -128,13 +132,9 @@ pub fn hold(
         }
     }
     let cut = lines.partition_point(|at| *at < dropped.len());
-    let retires = events.iter().take(cut).enumerate();
     let mut journal = Journal {
         cut,
-        retires: retires
-            .filter(|(_, event)| event.action == "retire")
-            .map(|(at, _)| at)
-            .collect(),
+        retires: retires(&events, cut),
         open: open_ids(&events, &texts, session),
         spared: lines
             .iter()
@@ -160,6 +160,157 @@ pub fn hold(
         marks,
         kept: held.len(),
         cut: candidates - held.len(),
+    }
+}
+
+/// The positions of the retires among the first `cut` of `events`.
+fn retires(events: &[Event], cut: usize) -> Vec<usize> {
+    let dropped = events.iter().take(cut).enumerate();
+    dropped
+        .filter(|(_, event)| event.action == "retire")
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// Which of `dropped` the busy steers need when `window` stays: one flag per
+/// dropped line, and no cap. An id keeps every steer row of its origin, and the
+/// state of the ask that settled it, while
+///
+/// * the fold ([`tracked::steer_states`]) reads it live or conflicting: its
+///   text may have been typed, and nothing else says so;
+/// * it is sent or closed, and one of `copies`, the digests of the waiting
+///   copies on disk, is a text it holds back from an offer. `None` says the
+///   copies could not all be read: then every such id stays;
+/// * one of its steer rows lies in the window: what is left of an id that the
+///   cut divides would fold to another phase.
+///
+/// A marker that names no id, or whose origin is malformed, stays too. A line
+/// that does not parse may be a marker, and while it stands no reader offers a
+/// copy, so it stays while a copy exists or the copies are not known.
+#[must_use]
+pub fn steers(
+    dropped: &[&str],
+    window: &[&str],
+    session: SessionKey<'_>,
+    copies: Option<&BTreeSet<String>>,
+) -> Vec<bool> {
+    let mut marks = vec![false; dropped.len()];
+    let guards = copies.is_none_or(|copies| !copies.is_empty());
+    let (mut events, mut members, mut lines) = (Vec::new(), Vec::new(), Vec::new());
+    for (at, line) in dropped.iter().chain(window).enumerate() {
+        if let Ok((event, member)) = Event::parse_line_with_origin(line) {
+            events.push(event);
+            members.push(member);
+            lines.push(at);
+        } else if let Some(mark) = marks.get_mut(at) {
+            *mark = guards && !line.trim().is_empty();
+        }
+    }
+    let cut = lines.partition_point(|at| *at < dropped.len());
+    if !events.iter().take(cut).any(is_steer) {
+        return marks;
+    }
+    // The console's own records, at their positions in `events`.
+    let (places, rows): (Vec<usize>, Vec<(Event, OriginMember)>) = events
+        .iter()
+        .zip(&members)
+        .enumerate()
+        .filter(|(_, (event, _))| event.actor == tracked::CONSOLE_SINK)
+        .map(|(at, (event, member))| (at, (event.clone(), *member)))
+        .unzip();
+    let (mut keep, mut asked) = (BTreeSet::new(), BTreeSet::new());
+    for (at, (event, member)) in places.iter().zip(&rows) {
+        let nameless = event.reference.as_deref().is_none_or(str::is_empty);
+        if event.action == tracked::STEER_INPUT_ACTION
+            && (nameless || *member == OriginMember::Malformed)
+        {
+            keep.insert(*at);
+        }
+    }
+    for (read, own) in [
+        (SteerOrigin::Console, OriginMember::Absent),
+        (SteerOrigin::Web, OriginMember::Web),
+    ] {
+        let mine: Vec<(usize, &Event, &str)> = places
+            .iter()
+            .zip(&rows)
+            .filter(|(_, (_, member))| *member == own)
+            .filter_map(|(at, (event, _))| Some((*at, event, event.reference.as_deref()?)))
+            .collect();
+        let divided: BTreeSet<&str> = mine
+            .iter()
+            .filter(|(at, event, _)| *at >= cut && is_steer(event))
+            .map(|(_, _, id)| *id)
+            .collect();
+        let folded = tracked::steer_states(&rows, read).states;
+        let stays = |id: &str| {
+            let state = folded.get(id);
+            state.is_some_and(|state| divided.contains(id) || needed(state, copies))
+        };
+        for (at, event, id) in mine.into_iter().filter(|(_, _, id)| stays(id)) {
+            if is_steer(event) {
+                keep.insert(at);
+            } else if event.action == tracked::Kind::Ask.action() {
+                asked.insert(id);
+            }
+        }
+    }
+    let mut journal = Journal {
+        cut,
+        retires: retires(&events, cut),
+        open: HashSet::new(),
+        spared: Vec::new(),
+        events: &events,
+        session,
+        held: BTreeMap::new(),
+        units: 0,
+    };
+    // An ask without the records that answered or closed it would read open
+    // again, so its whole state stays with it.
+    for (id, thread) in &journal.threads() {
+        if asked.contains(id) {
+            journal.hold_state(0, id, thread);
+        }
+    }
+    keep.extend(journal.held.into_keys());
+    for at in keep {
+        if let Some(mark) = lines.get(at).and_then(|line| marks.get_mut(*line)) {
+            *mark = true;
+        }
+    }
+    marks
+}
+
+/// Whether a trim of the journal `text` needs the waiting copies: one of its
+/// lines is a busy steer's row, or is no record and so may be one. The action is
+/// read as it decodes, so no other spelling of it is missed.
+#[must_use]
+pub fn steered(text: &str) -> bool {
+    text.lines().any(|line| match Event::parse_line(line) {
+        Ok(event) => is_steer(&event),
+        Err(_) => !line.trim().is_empty(),
+    })
+}
+
+/// Whether `event` is one of the three rows a busy steer writes.
+fn is_steer(event: &Event) -> bool {
+    [
+        tracked::STEER_INPUT_ACTION,
+        tracked::STEER_WITHDRAWN_ACTION,
+        tracked::STEER_CLOSED_ACTION,
+    ]
+    .contains(&event.action.as_str())
+}
+
+/// Whether `state` must outlive the cut for what it says, the waiting copies
+/// on disk being `copies` ([`steers`]).
+fn needed(state: &SteerState, copies: Option<&BTreeSet<String>>) -> bool {
+    match (&state.phase, copies) {
+        (SteerPhase::None | SteerPhase::Withdrawn, _) => false,
+        (SteerPhase::Live(_) | SteerPhase::Conflict, _) | (_, None) => true,
+        (SteerPhase::Sent | SteerPhase::Closed, Some(copies)) => {
+            copies.iter().any(|copy| state.holds(copy))
+        }
     }
 }
 
@@ -256,8 +407,8 @@ impl<'a> Journal<'a> {
         ats.iter().any(|at| *at < self.cut) && ats.iter().any(|at| *at >= self.cut)
     }
 
-    /// Hold what the requests need.
-    fn hold_threads(&mut self) -> BTreeMap<&'a str, Thread> {
+    /// The records of every request id that names one.
+    fn threads(&self) -> BTreeMap<&'a str, Thread> {
         let mut threads: BTreeMap<&'a str, Thread> = BTreeMap::new();
         for (at, event) in self.events.iter().enumerate() {
             let Some(id) = event.reference.as_deref().filter(|id| !id.is_empty()) else {
@@ -273,6 +424,12 @@ impl<'a> Journal<'a> {
                 _ => {}
             }
         }
+        threads
+    }
+
+    /// Hold what the requests need.
+    fn hold_threads(&mut self) -> BTreeMap<&'a str, Thread> {
+        let mut threads = self.threads();
         for (id, thread) in &mut threads {
             thread.unit = self.unit();
             let Some(newest) = thread.openings.last().copied() else {
