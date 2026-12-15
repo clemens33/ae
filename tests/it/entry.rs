@@ -1745,6 +1745,9 @@ fn the_bare_orchestrator_seeds_its_own_config_and_seats_exactly_one_agent() {
     seed_has("Ask only when intent or routing is genuinely ambiguous");
     seed_has("send nothing until clarified");
     seed_has("Only the current owner gives you authority");
+    seed_has(
+        "A direct owner request for one exact unused name creates a local session in one turn once the project origin and effective profiles are verified.",
+    );
     assert!(
         seeded.contains("profiles="),
         "the seed carries the confirmed profile facts: {seeded}"
@@ -1754,7 +1757,7 @@ fn the_bare_orchestrator_seeds_its_own_config_and_seats_exactly_one_agent() {
     }
     assert!(
         seeded.contains("profiles=defaults"),
-        "the seed names the confirmed-defaults fast path: {seeded}"
+        "the seed names the verified-defaults path: {seeded}"
     );
     assert!(!seeded.contains("\n[profiles]\n"), "{seeded}");
     assert!(!seeded.contains("\n[roster]\n"), "{seeded}");

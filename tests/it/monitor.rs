@@ -699,11 +699,11 @@ fn the_charter_pins_the_watchdog_overview_turn_and_retires_the_model_sweep() {
     }
     assert!(
         text.contains("name=<n> dir=<canonical path> mode=local|copy|worktree"),
-        "session creation starts with the proposal line"
+        "a held creation decision shows the exact proposed fields"
     );
     assert!(
         text.contains("Wait for yes or an edit"),
-        "session creation requires confirmation"
+        "the charter preserves confirmation for unresolved facts"
     );
     let creation_reason = "confirm session creation: name=<n> dir=<canonical path> mode=<mode> profiles=<profile-flags|defaults>";
     assert!(
@@ -733,10 +733,20 @@ fn the_charter_pins_the_watchdog_overview_turn_and_retires_the_model_sweep() {
         template.contains(proposal),
         "shipped prompt pins the profiles field in the proposal"
     );
-    assert!(
-        text.contains("Any inferred or missing fact"),
-        "charter pins conditional confirmation"
-    );
+    let direct_create = "A direct owner request for one exact unused name creates a local session in one turn once the project origin and effective profiles are verified.";
+    for (name, policy) in [
+        ("charter", normalized.as_str()),
+        ("runtime template", template.as_str()),
+    ] {
+        assert!(
+            policy.contains(direct_create),
+            "{name} lacks the direct create rule"
+        );
+        assert!(
+            !policy.contains("Any inferred or missing fact"),
+            "{name} still holds verified defaults for a second answer"
+        );
+    }
     assert!(
         text.contains("only for explicit purge/delete-history instructions"),
         "history purge requires explicit human wording"
@@ -755,10 +765,6 @@ fn the_charter_pins_the_watchdog_overview_turn_and_retires_the_model_sweep() {
     assert!(
         config_text.contains("Never stop/end this seat's own session"),
         "template pins self-stop guard"
-    );
-    assert!(
-        config_text.contains("Any inferred or missing fact"),
-        "template pins conditional confirmation"
     );
     assert!(
         !text.contains("ae _monitor sweep"),
@@ -1074,7 +1080,7 @@ fn the_orchestrator_template_carries_confirmed_profile_facts() {
     }
     assert!(
         template.contains("profiles=defaults"),
-        "the confirmed-defaults fast path is named: {template}"
+        "the verified-defaults path is named: {template}"
     );
     for command in [
         "`ae <name> --dir <path> --local <profile-flags> --no-attach`",
@@ -1148,7 +1154,7 @@ fn the_charter_pins_profile_aware_creation_without_quota_semantics() {
     }
     assert!(
         charter.contains("profiles=defaults"),
-        "confirmed-defaults fast path named"
+        "verified-defaults path named"
     );
     assert!(
         charter.contains("waiting-user"),

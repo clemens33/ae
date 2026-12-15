@@ -520,3 +520,198 @@ fn an_unproven_dispatcher_pane_cannot_inherit_ordinary_stop_rights() {
     );
     assert_eq!(uuid(&rig, TARGET), id);
 }
+
+#[test]
+fn detached_create_uses_project_roster_and_exact_overrides() {
+    let (rig, dispatcher) = fixture("exec-local-roster");
+    let caller = Some(dispatcher.pane.as_str());
+    let origin = rig.scratch.join("target project");
+    fs::create_dir_all(origin.join(".ae")).expect("the existing project's config directory");
+    fs::write(
+        origin.join(".ae/config"),
+        "[profiles]\nproject-lead = \"sleep 601\"\nproject-pair = \"sleep 602\"\nmanual-lead = \"sleep 603\"\nmanual-pair = \"sleep 604\"\n\
+         [roster]\nlead = project-lead\ncolead = project-pair\n",
+    )
+    .expect("project-local profiles and roster");
+    let origin = fs::canonicalize(origin).expect("canonical project origin");
+    let path = origin.to_str().expect("private origin");
+    let mut ids = Vec::new();
+    for (name, flags, main, pair) in [
+        (TARGET, &[][..], "project-lead", "project-pair"),
+        (
+            OTHER,
+            &["--lead", "manual-lead", "--seat", "colead=manual-pair"][..],
+            "manual-lead",
+            "manual-pair",
+        ),
+    ] {
+        let mut args = vec![name, "--dir", path, "--local"];
+        args.extend_from_slice(flags);
+        args.push("--no-attach");
+        succeeds(&run(&rig, caller, &args));
+        rig.wait_for_pane_command(name, "main", "sleep");
+        let meta = rig.meta(name);
+        for expected in [
+            "mode=local".to_owned(),
+            format!("origin={path}"),
+            format!("work_dir={path}"),
+            format!("profile.main={main}"),
+            format!("profile.worker.0={pair}"),
+        ] {
+            assert!(
+                meta.lines().any(|line| line == expected),
+                "{expected}: {meta}"
+            );
+        }
+
+        let id = uuid(&rig, name);
+        let rows = events(&dispatcher.dir);
+        let dispatch: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                row.actor == "ae/orchestrator" && row.target_session.value() == Some(name)
+            })
+            .collect();
+        let [request, result] = dispatch.as_slice() else {
+            panic!("expected exactly one request and result for {name}: {dispatch:?}");
+        };
+        assert_eq!(request.action, "dispatch-request");
+        assert_eq!(result.action, "dispatch-result");
+        assert!(request.reference.is_some());
+        assert_eq!(result.reference, request.reference);
+        assert!(request.owner_input.is_none());
+        assert_eq!(result.target_session_uuid.as_deref(), Some(id.as_str()));
+        assert_eq!(
+            result.summary.as_deref(),
+            Some(format!("create {name}: ok").as_str())
+        );
+        ids.push(id);
+    }
+    assert_ne!(
+        ids[0], ids[1],
+        "the two exact names have different identities"
+    );
+}
+
+#[test]
+fn dispatcher_invalid_creates_leave_no_session() {
+    let (rig, dispatcher) = fixture("exec-create-invalid");
+    let caller = Some(dispatcher.pane.as_str());
+    let missing = rig.project.join("absent");
+    let missing = missing.to_str().expect("missing fixture path");
+    let file = rig.project.join("regular-file");
+    fs::write(&file, "").expect("non-directory fixture");
+    let file = file.to_str().expect("file path");
+    let dir = rig.project.to_str().expect("existing fixture path");
+    for (args, reason) in [
+        (
+            &[TARGET, OTHER, "--dir", dir, "--local", "--no-attach"][..],
+            OTHER,
+        ),
+        (
+            &[TARGET, "--dir", missing, "--local", "--no-attach"],
+            missing,
+        ),
+        (&[TARGET, "--dir", file, "--local", "--no-attach"], file),
+        (
+            &[
+                TARGET,
+                "--dir",
+                dir,
+                "--local",
+                "--lead",
+                "no-such-profile",
+                "--no-attach",
+            ],
+            "no-such-profile",
+        ),
+    ] {
+        let out = run(&rig, caller, args);
+        refused(&out);
+        assert!(words(&out).contains(reason), "{}", words(&out));
+        assert!(!live(&rig, TARGET) && !live(&rig, OTHER));
+        assert!(!rig.dir(TARGET).exists() && !rig.dir(OTHER).exists());
+        assert!(!std::path::Path::new(missing).exists());
+    }
+}
+
+fn assert_absent_from_fleet(rig: &Rig, name: &str) {
+    let out = run(rig, None, &["list", "--all", "--json"]);
+    succeeds(&out);
+    let value = ae::json::parse(&out.1).expect("fleet JSON at preflight");
+    let Some(ae::json::Value::Arr(sessions)) = value.get("sessions") else {
+        panic!("missing session census: {out:?}");
+    };
+    assert!(!sessions.iter().any(|row| row.get_str("name") == Some(name)));
+}
+
+#[test]
+fn dispatcher_create_cannot_replace_or_start_a_session_that_took_the_name() {
+    let (rig, dispatcher) = fixture("exec-create-occupied");
+    let caller = Some(dispatcher.pane.as_str());
+    assert_absent_from_fleet(&rig, TARGET);
+    let id = create(&rig, None, TARGET);
+    let sentinel = rig.dir(TARGET).join("retained-test-memory");
+    fs::write(&sentinel, "session history sentinel").expect("saved fixture history");
+    let dir = rig.project.to_str().expect("private project path");
+    let args = [TARGET, "--dir", dir, "--local", "--no-attach"];
+    for should_live in [true, false] {
+        let before = rig.meta(TARGET);
+        let out = run(&rig, caller, &args);
+        refused(&out);
+        assert!(words(&out).contains("already exists"), "{}", words(&out));
+        assert_eq!(live(&rig, TARGET), should_live);
+        assert_eq!(uuid(&rig, TARGET), id);
+        assert_eq!(rig.meta(TARGET), before);
+        assert_eq!(
+            fs::read_to_string(&sentinel).expect("history survives"),
+            "session history sentinel"
+        );
+        if should_live {
+            succeeds(&run(&rig, None, &["stop", TARGET]));
+        }
+    }
+}
+
+#[test]
+fn dispatcher_create_checks_aliases_under_the_lifecycle_lock() {
+    let (rig, dispatcher) = fixture("exec-create-alias");
+    let caller = Some(dispatcher.pane.as_str());
+    assert_absent_from_fleet(&rig, TARGET);
+    let id = create(&rig, None, TARGET);
+    succeeds(&run(&rig, None, &["rename", TARGET, OTHER]));
+    let alias = rig.dir(TARGET);
+    let link = fs::read_link(&alias).expect("a real live rename retained the alias");
+    let target_before = rig.meta(OTHER);
+    let lock = rig.home.join(format!("sessions/.lifecycle.{TARGET}.lock"));
+    if lock.is_file() {
+        fs::remove_file(&lock).expect("remove the unlocked fixture lockfile");
+    }
+    fs::create_dir(&lock).expect("obstruct only the old name's lifecycle lock");
+    let dir = rig.project.to_str().expect("private project path");
+    let args = [TARGET, "--dir", dir, "--local", "--no-attach"];
+    let obstructed = run(&rig, caller, &args);
+    refused(&obstructed);
+    assert!(
+        words(&obstructed).contains("lifecycle operation"),
+        "{}",
+        words(&obstructed)
+    );
+    assert_eq!(
+        fs::read_link(&alias).expect("alias under unusable lock"),
+        link
+    );
+    fs::remove_dir(&lock).expect("restore access to the lifecycle lock");
+
+    let out = run(&rig, caller, &args);
+    refused(&out);
+    let why = words(&out);
+    assert!(why.contains("alias") && why.contains(TARGET), "{why}");
+    assert_eq!(fs::read_link(&alias).expect("the alias survives"), link);
+    assert!(!live(&rig, TARGET) && live(&rig, OTHER));
+    assert_eq!(uuid(&rig, OTHER), id);
+    assert_eq!(rig.meta(OTHER), target_before);
+    assert!(events(&dispatcher.dir).iter().all(|row| {
+        row.action != "dispatch-request" || row.target_session.value() != Some(TARGET)
+    }));
+}
