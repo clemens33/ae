@@ -5192,7 +5192,7 @@ pub(crate) mod tests {
         let marker = "Begin every reply about one topic with that topic's `#<slug>`";
         assert!(blocks.lines().any(|line| line.contains(marker)));
         assert!(!blocks.contains("#reserved"), "the retired marker is gone");
-        assert_eq!(charter_version(&prompt), 10);
+        assert_eq!(charter_version(&prompt), 11);
     }
 
     /// Charter 7 teaches the orchestrator the two abilities of v2026.12.41: it
