@@ -629,7 +629,19 @@ fn a_later_verified_opening_ends_the_recovered_pause_without_a_steer_close() {
     });
     assert_eq!(web_pauses(&current, FIRST), 0);
     assert!(rows(&writer.tool, "steer-closed").is_empty());
-    assert_eq!(writer.asks().len(), 1);
+    assert!(
+        rows(&writer.tool, "cancel").is_empty(),
+        "closing the recovered pause canceled the verified ask"
+    );
+    let asks = writer.asks();
+    assert_eq!(asks.len(), 1);
+    let ask = &asks[0];
+    assert_eq!(ask.reference.as_deref(), Some(FIRST));
+    assert!(ask.unverifiable.is_none());
+    assert_eq!(
+        ask.summary.as_deref(),
+        Some("Verified opening that raced the displayed pause")
+    );
     assert_no_kept_draft(&writer.tool.dir);
     assert!(wire(&writer.tool).is_empty());
 }
