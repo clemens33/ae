@@ -140,9 +140,9 @@ impl Next {
             Self::Identity => "ask the owner to check that this session's meta file holds exactly \
                                one session_id row, then verify again"
                 .to_owned(),
-            Self::Journal => "ask the owner to check this session's events.jsonl where the reason \
-                              points and restore that record whole, then verify again; a partial \
-                              last record that a writer is still finishing needs only a retry"
+            Self::Journal => "ask the owner to repair the problem the reason names in this \
+                              session's events.jsonl, then verify again; a partial last record \
+                              that a writer is still finishing needs only a retry"
                 .to_owned(),
         }
     }
