@@ -1015,12 +1015,16 @@ fn launch(
         running_preflight,
         err
     ));
+    // The dispatcher's audited create leaves the standing vendor block of an
+    // override to its under-lock roster judge, which names every refused seat.
+    let judge_blocks = !audit.as_deref().is_some_and(|audit| audit.is_create());
     let seat_overrides = step!(check_seat_overrides(
         env,
         plan,
         &dir,
         preflight_meta_present,
         running_preflight,
+        judge_blocks,
         err
     ));
 
