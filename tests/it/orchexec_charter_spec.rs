@@ -3461,7 +3461,7 @@ fn start_watchdog(rig: &Rig, global: &Path) -> (OwnedChild, Stepper) {
     (watchdog, Stepper::new(&rig.socket, channel))
 }
 
-fn assert_charter_notice(dir: &Path, receipt: &str) {
+fn assert_charter_notice(dir: &Path, receipt: &str) -> String {
     assert_eq!(receipt.matches(CHARTER_HEAD).count(), 1, "{receipt:?}");
     let line = receipt
         .lines()
@@ -3484,6 +3484,7 @@ fn assert_charter_notice(dir: &Path, receipt: &str) {
     assert!(instructions.contains(CHARTER_HEAD));
     assert!(instructions.contains(MARKER));
     assert!(instructions.contains(OWNER_LINE));
+    instructions
 }
 
 #[test]
@@ -3543,9 +3544,9 @@ fn a_running_dispatcher_gets_one_charter_turn_for_its_current_launch_when_done()
     });
     stepper.step();
     let delivered = receipt();
-    assert_charter_notice(&rig.tool.dir, &delivered);
+    let instructions = assert_charter_notice(&rig.tool.dir, &delivered);
+    assert!(instructions.contains("A direct owner request for one exact unused name creates a local session in one turn once the project origin and effective profiles are verified."));
     let current = fs::read_to_string(&meta).expect("updated live meta");
-    assert!(delivered.contains("A direct owner request for one exact unused name creates a local session in one turn once the project origin and effective profiles are verified."));
     assert!(current.lines().any(|line| line == "charter.main=11"));
     assert!(
         current
