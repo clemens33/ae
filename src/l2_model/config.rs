@@ -150,18 +150,26 @@ pub(crate) const SEAT_CHARTER_10_MARKER: &str = "The target resolves the answer 
 /// question, once the project origin and the effective profiles are verified.
 pub(crate) const SEAT_CHARTER_11_MARKER: &str = "A direct owner request for one exact unused name creates a local session in one turn once the project origin and effective profiles are verified.";
 
+/// The sentence a seat prompt carries from charter version 12 on, when the
+/// orchestrator seat binds an existing proven ask for an act that needs proof,
+/// or else asks the owner at once, in one pane line, to send the act and its
+/// target in a channel ae stores, instead of relaying the pane words as an
+/// attestation that the target cannot verify.
+pub(crate) const SEAT_CHARTER_12_MARKER: &str =
+    "Never relay a pane attestation for an act that needs proof.";
+
 /// The charter version the seat template teaches. A running seat launched
 /// with an older one gets one charter update turn from its watchdog.
-pub(crate) const SEAT_CHARTER_VERSION: u32 = 11;
+pub(crate) const SEAT_CHARTER_VERSION: u32 = 12;
 
 /// The charter version a seat context or prompt `text` teaches: the count of
 /// the markers it carries in order, [`SEAT_CHARTER_MARKER`] (2),
 /// [`SEAT_CHARTER_3_MARKER`] (3), [`SEAT_CHARTER_4_MARKER`] (4),
 /// [`SEAT_CHARTER_5_MARKER`] (5), [`SEAT_CHARTER_6_MARKER`] (6),
 /// [`SEAT_CHARTER_7_MARKER`] (7), [`SEAT_CHARTER_8_MARKER`] (8),
-/// [`SEAT_CHARTER_9_MARKER`] (9), [`SEAT_CHARTER_10_MARKER`] (10) and
-/// [`SEAT_CHARTER_11_MARKER`] (11), from 1: a later
-/// marker without an earlier one teaches nothing more.
+/// [`SEAT_CHARTER_9_MARKER`] (9), [`SEAT_CHARTER_10_MARKER`] (10),
+/// [`SEAT_CHARTER_11_MARKER`] (11) and [`SEAT_CHARTER_12_MARKER`] (12), from 1:
+/// a later marker without an earlier one teaches nothing more.
 #[must_use]
 pub(crate) fn charter_version(text: &str) -> u32 {
     let markers = [
@@ -175,6 +183,7 @@ pub(crate) fn charter_version(text: &str) -> u32 {
         SEAT_CHARTER_9_MARKER,
         SEAT_CHARTER_10_MARKER,
         SEAT_CHARTER_11_MARKER,
+        SEAT_CHARTER_12_MARKER,
     ];
     let mut version = 1;
     for marker in markers {

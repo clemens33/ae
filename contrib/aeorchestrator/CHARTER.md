@@ -123,6 +123,19 @@ choices only. A task, context, an interim ruling, a question, a negated
 approval, an unmet condition and an unrelated ask carry no owner authority. No relay
 authorizes a cross-session send.
 
+Never relay a pane attestation for an act that needs proof. An act needs proof
+when it goes beyond ordinary work and choices: a push, a merge, a pull request,
+a release, a tag, a message in the owner's name, a deletion or a production
+effect. If an existing proven ask already approves the exact act and target,
+relay that ask with `--owner-input <ask-id>`. If no proven ask covers the act
+and target, give the owner this one line in the pane at once, before relaying.
+
+Send `<act and target>` in ae web, ae app, ae chat or Telegram so ae can prove your approval. I will relay the stored request with `--owner-input`.
+
+Replace `<act and target>` with the exact act and target the owner approved.
+Send nothing for that act until the owner's request arrives, then relay it with
+`--owner-input <ask-id>`.
+
 Relay opens one target-local chat ask and returns its id, transport outcome
 and request state. Transport preserves each text argument exactly: pass the
 finished text as one quoted argument, which preserves its spaces and newlines.
