@@ -168,6 +168,7 @@ helper tests/it/cli.rs::git_in = lifecycle::retain_spec::retain_a_same_name_laun
 helper tests/it/cli.rs::helper = gate::mutantstime_spec::the_mutants_timeout_exceptions_are_named_and_finite
 helper tests/it/cli.rs::helper_by_name = chat_look_spec::chat_look_cli_tty_uses_fixed_speaker_colours_bars_dim_time_and_bold_you
 helper tests/it/cli.rs::mkfifo = cli::a_fifo_lock_path_refuses_before_the_open_and_never_blocks
+helper tests/it/cli.rs::shadowed_path = cli::the_next_argv_is_answered_before_any_session_is_looked_at
 helper tests/it/cli.rs::tmux_attached_client = deliver::a_watched_idle_composer_abandons_on_the_attention_half
 helper tests/it/cli.rs::tmux_control_client_with_term = deliver::d54_voice::sidecar::the_sidecar_is_absent_from_the_attention_roster
 helper tests/it/cli.rs::tmux_signalled = chat_first_spec::chat_first_foreign_lookalike_stays_put
