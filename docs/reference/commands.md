@@ -953,23 +953,30 @@ ae refuses before writing the seat when that row is missing. Ae seeds the seat
 file from the embedded template on first run; the template carries only
 workspace and prompt settings. Existing seat files that still carry
 `[profiles]`/`[roster]` are ignored for identity; `[workspace]` and `[prompt]`
-still overlay. Existing seats keep their seeded bytes: after a template change,
-copy the new creation stanza into the seat file and restart the seat; the file
-change alone never reloads the running prompt. On a direct owner request for one exact unused
+still overlay. A seeded seat file keeps its bytes until an upgrade: `ae upgrade` replaces a
+released seat template, or only its `[prompt]`, with the current one, keeps the old file beside it, and leaves an
+owner-edited prompt alone with a warning that names the repair
+([upgrade](../upgrade.md#the-seats-own-orchestratorconfig)). A running seat then gets the new
+instructions as one `CHARTER UPDATE` turn from its watchdog once it is idle, and the file change alone
+never reloads a running prompt. On a direct owner request for one exact unused
 name the seat creates a local session in one turn, with no second setup question, once the
 project origin and effective profiles are verified. It takes the origin from the path the owner
 spelled, an origin the owner recorded for that project, or the one canonical origin
 `ae list --all --json` shows for the project the owner named. It verifies only that the name is
-absent from that listing, that the origin exists as a directory and resolves to the canonical
-path it passes (one narrowly scoped subprocess on that path), and, from one `ae quota --json` run
-in the origin, that each profile the creation uses is resolved with a scope that is neither
-blocked nor unidentified. With no owner overrides it omits `--lead`/`--colead`/`--seat` so ae
-resolves the origin's roster, and it keeps exact owner overrides. It runs the one
+absent from that listing, which must report `inventory_complete` true, and that the origin exists as
+a directory and resolves to the canonical path it passes (one narrowly scoped subprocess on that
+path). It runs no `ae quota`: that read refreshes telemetry and writes history. With no owner
+overrides it omits `--lead`/`--colead`/`--seat` so ae resolves the origin's roster, and it keeps
+exact owner overrides. It runs the one
 `ae <name> --dir <canonical path> --local <profile-flags> --no-attach` and reports ae's result or
-refusal line. Any other case takes the confirmation path: an ambiguous, invalid or occupied name or
-origin, a missing, unverifiable or changed canonical path, an unknown or unresolved profile or
-client, a known-exhausted choice or unidentifiable applicability, a `copy` or `worktree` mode. The
-seat then proposes
+refusal line. The create itself judges the profiles: under the session's lifecycle lock and before
+it records the dispatch, it refuses a seat on a scope its vendor blocked (`ae quota clear` ends
+the block), the roster's defaults included, and names each blocked seat, its profile and the block;
+only the dispatcher's audited create does this, and an ordinary launch is unchanged. A scope ae
+cannot identify is not provable before the launch. Any other case takes the confirmation path: an
+ambiguous, invalid or occupied name or origin, a missing, unverifiable or changed canonical path,
+an unknown or unresolved profile or client, a blocked choice or unidentifiable applicability, a
+`copy` or `worktree` mode. The seat then proposes
 `name=<n> dir=<canonical path> mode=local|copy|worktree profiles=<profile-flags|defaults>`
 and asks the owner to confirm or to run the one
 creation command, which carries the confirmed <profile-flags> (`--lead`/`--colead`/`--seat`)
