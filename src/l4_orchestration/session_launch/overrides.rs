@@ -298,9 +298,7 @@ fn unidentified_scope(
     profile: &str,
     client: Option<&str>,
 ) -> Option<String> {
-    if tool == ToolKind::Unknown
-        || crate::vendorblock::Scope::of_profile(cfg, profile, client).is_some()
-    {
+    if !tool.is_known() || crate::vendorblock::Scope::of_profile(cfg, profile, client).is_some() {
         return None;
     }
     Some(format!(
