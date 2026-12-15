@@ -659,7 +659,7 @@ impl<'a> Scan<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Conflict, argv, argv_profiles, document};
+    use super::{Conflict, argv, argv_profiles, document, layer};
 
     #[test]
     fn the_measured_conflicts_and_their_words() {
@@ -836,5 +836,56 @@ mod tests {
         ] {
             assert_eq!(argv_profiles(&words(bad)), Err(Conflict::Config), "{bad:?}");
         }
+    }
+
+    /// The scanner's edges a mutation run found unpinned: only a top-level
+    /// `profile` string selects a profile, a `profile` of another type is a
+    /// conflict, one line holds one key, a comment holds no control
+    /// character but a tab, an array-of-tables header closes twice, a
+    /// keymap judgement needs the whole `tui.keymap` path, the depth limit
+    /// counts nesting and not siblings, inline table entries need a comma
+    /// between them, and an override that is not whole TOML is the raw
+    /// string codex takes.
+    #[test]
+    fn the_scanner_edges_a_mutation_run_found() {
+        let read = layer(b"model = \"gpt\"\nprofile = \"work\"\n");
+        assert_eq!(read.profiles, ["work"], "only the profile key selects");
+        assert_eq!(read.conflict, None);
+        assert_eq!(layer(b"profile = 1\n").conflict, Some(Conflict::Config));
+        assert_eq!(document(b"a = 1 b = 2\n"), Some(Conflict::Config));
+        assert_eq!(document(b"x = 1 # a\x07b\n"), Some(Conflict::Config));
+        assert_eq!(document(b"x = 1 #\ta tab\n"), None);
+        assert_eq!(document(b"[[a]]\nb = 1\n"), None);
+        assert_eq!(document(b"[[a]\nb = 1\n"), Some(Conflict::Config));
+        assert_eq!(
+            document(b"[tui]\nalt_screen = \"enter\"\n"),
+            None,
+            "an Enter outside tui.keymap binds nothing"
+        );
+        assert_eq!(document(b"[model.keymap]\nx = \"enter\"\n"), None);
+        let siblings: Vec<String> = (0..40).map(|at| format!("k{at} = {at}\n")).collect();
+        assert_eq!(
+            document(siblings.concat().as_bytes()),
+            None,
+            "the depth limit counts nesting, not siblings"
+        );
+        assert_eq!(document(b"x = { a = 1, b = 2 }\n"), None);
+        assert_eq!(document(b"x = { a = 1 b = 2 }\n"), Some(Conflict::Config));
+        let words = |list: &[&str]| -> Vec<String> {
+            std::iter::once("codex")
+                .chain(list.iter().copied())
+                .map(str::to_owned)
+                .collect()
+        };
+        assert_eq!(
+            argv_profiles(&words(&["-c", "profile=a x"])),
+            Ok(vec!["a x".to_owned()]),
+            "a value that is not whole TOML is the raw string"
+        );
+        assert_eq!(
+            argv(&words(&["-c", "tui.keymap.chat.interrupt_turn=esc enter"])),
+            Some(Conflict::Keymap),
+            "the raw string's strokes include a plain Enter"
+        );
     }
 }
