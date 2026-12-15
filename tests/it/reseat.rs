@@ -2039,3 +2039,234 @@ while (-d $dir && !-e "$dir/__EXIT__") { select(undef, undef, undef, 0.05); }
         }
     }
 }
+#[allow(
+    clippy::expect_used,
+    clippy::too_many_lines,
+    reason = "keep the real launch cases and their observed argv and stamps together"
+)]
+#[test]
+fn busy_launch_pins_only_the_compatible_orchestrator_main_even_with_probe_off() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    const LAUNCH: &str = "22222222-3333-4444-8555-666666666666";
+    const SUBMIT: &str = r#"tui.keymap.composer.submit="enter""#;
+    const TITLE: &str = r#"tui.terminal_title=["session-id"]"#;
+    const VENDOR: &str = r#"
+use strict;
+use warnings;
+use File::Basename qw(dirname);
+my $root = dirname($0);
+if (@ARGV == 1 && $ARGV[0] eq '--version') {
+    open(my $asked, '>>', "$root/probed") or die $!;
+    print $asked "version\n";
+    close($asked) or die $!;
+    print "codex-cli 0.177.4\n";
+    exit 0;
+}
+open(my $argv, '>', "$root/executed-argv") or die $!;
+print $argv join("\n", @ARGV), "\n";
+close($argv) or die $!;
+$| = 1;
+print "Ask Codex to do anything\r\n";
+open(my $drawn, '>', "$root/drawn.$$") or die $!;
+print $drawn 'Ask Codex to do anything';
+close($drawn) or die $!;
+while (-d $root && !-e "$root/__EXIT__") { select(undef, undef, undef, 0.05); }
+"#;
+
+    for (name, slot, orchestrator, user_config, project_config, reason) in [
+        ("bslaunch", "main", true, "", "", ""),
+        (
+            "bsmapped",
+            "main",
+            true,
+            "[tui.keymap.composer]\nsubmit = 'f12'\n",
+            "",
+            "keymap",
+        ),
+        (
+            "bsenter",
+            "main",
+            true,
+            "[tui.keymap.editor]\ninsert_newline = 'enter'\n",
+            "",
+            "keymap",
+        ),
+        (
+            "bstitle",
+            "main",
+            true,
+            "[tui]\nterminal_title = ['project-name']\n",
+            "",
+            "title",
+        ),
+        (
+            "bsproject",
+            "main",
+            true,
+            "",
+            "[tui]\nterminal_title = ['project-name']\n",
+            "title",
+        ),
+        ("bsbroken", "main", true, "[tui\n", "", "config"),
+        ("bsworker", "worker.1", true, "", "", ""),
+        ("bslocal", "main", false, "", "", ""),
+    ] {
+        let probes = orchestrator && slot == "main";
+        let pins = probes && reason.is_empty();
+        let rig = Rig::new(name);
+        let config_path = rig.scratch.join("config");
+        let home = rig.scratch.join("codex-home");
+        let vendor = rig.scratch.join("codex");
+        let interpreter = rig.scratch.join("tools/codex");
+        let role = rig.scratch.join("orchestrator.config");
+        fs::create_dir(&home).expect("private Codex home");
+        let vendor_config = home.join("config.toml");
+        fs::write(&vendor_config, user_config).expect("user Codex settings fixture");
+        let overlay = if orchestrator {
+            fs::write(&role, "[workspace]\norchestrator = true\n")
+                .expect("orchestrator role overlay");
+            format!("meta_agent=true\nlocal_config={}\n", role.display())
+        } else {
+            String::new()
+        };
+        let project_path = rig.scratch.join("work/.codex/config.toml");
+        if !project_config.is_empty() {
+            fs::create_dir(project_path.parent().expect(".codex project directory"))
+                .expect("private project config directory");
+            fs::write(&project_path, project_config).expect("project override fixture");
+        }
+        let profiles = fs::read_to_string(&config_path).expect("private profiles");
+        let previous = format!(
+            "{} {}",
+            interpreter.display(),
+            rig.scratch.join("codex.pl").display()
+        );
+        let desired = format!("CODEX_HOME={} {}", home.display(), vendor.display());
+        assert_eq!(profiles.matches(&previous).count(), 1);
+        fs::write(
+            &config_path,
+            format!(
+                "{}version_probe = off\n",
+                profiles.replace(&previous, &desired)
+            ),
+        )
+        .expect("workspace probe disabled");
+        fs::write(&vendor, format!("#!{}\n{VENDOR}", interpreter.display())).expect("vendor fake");
+        fs::set_permissions(&vendor, fs::Permissions::from_mode(0o755))
+            .expect("execute fake vendor");
+        crate::warm::script(&vendor);
+        let path = rig.dir.join("meta");
+        let meta = rig
+            .meta()
+            .replace("layout=vertical\n", "layout=lead-pair\n")
+            .replace(
+                "profile.main=fake-opencode\nagent_bin.main=opencode\n",
+                "profile.main=fake-codex\nagent_bin.main=codex\n",
+            );
+        assert!(meta.contains("agent_bin.main=codex"));
+        fs::write(path, format!("{meta}session_id=11111111-2222-4333-8444-555555555555\n{overlay}launch_id.{slot}={LAUNCH}\n")).expect("record the exact slot and role");
+        assert!(
+            rig.tmux(&[
+                "set-option",
+                "-t",
+                &rig.session,
+                "@ae_session_uuid",
+                "11111111-2222-4333-8444-555555555555"
+            ])
+            .0
+        );
+        for (key, value) in [
+            ("AE_HOME", &rig.scratch),
+            ("HOME", &rig.scratch),
+            ("CONFIG_FILE", &config_path),
+        ] {
+            assert!(
+                rig.tmux(&[
+                    "set-environment",
+                    "-t",
+                    &rig.session,
+                    key,
+                    value.to_str().expect("private path")
+                ])
+                .0
+            );
+        }
+        let pane = if slot == "main" {
+            // The existing shell started before the private tmux environment
+            // was set. Start its replacement in the project's working dir.
+            assert!(
+                rig.tmux(&[
+                    "respawn-pane",
+                    "-k",
+                    "-t",
+                    &rig.main_pane,
+                    "-c",
+                    rig.scratch
+                        .join("work")
+                        .to_str()
+                        .expect("private work directory"),
+                    "exec /bin/sh",
+                ])
+                .0
+            );
+            rig.main_pane.clone()
+        } else {
+            rig.seat_rows(slot, "worker", "codex", "codex");
+            rig.new_pane(slot, "worker")
+        };
+        rig.start(&pane, slot, "codex");
+        let recorded = fs::read_to_string(rig.scratch.join("executed-argv"))
+            .expect("the vendor started with recorded argv");
+        let args: Vec<_> = recorded.lines().collect();
+        assert_eq!(
+            args.windows(2).any(|words| words == ["-c", SUBMIT]),
+            pins,
+            "{name}: {args:?}"
+        );
+        assert_eq!(
+            args.windows(2).any(|words| words == ["-c", TITLE]),
+            pins,
+            "{name}: {args:?}"
+        );
+        assert_eq!(
+            rig.scratch.join("probed").exists(),
+            probes,
+            "{name}: launch probe scope"
+        );
+        let steer = rig.meta_row(&format!("steer_start.{slot}"));
+        assert_eq!(
+            rig.meta_row(&format!("steer_off.{slot}")),
+            reason,
+            "{name}: the recorded reason explains the idle wait"
+        );
+        if pins {
+            let pid = rig.tool_pid(&pane, "codex").expect("actual vendor pid");
+            assert!(
+                steer.starts_with(&format!("0.177.4 {slot}:{LAUNCH}:{pid}:")),
+                "recorded steer proof does not bind the actual launch: {steer}"
+            );
+            assert_eq!(rig.meta_row("version.main"), "0.177.4");
+            assert!(
+                rig.meta_row("version_start.main").is_empty(),
+                "steer is independent of the interrupt pin"
+            );
+        } else {
+            assert!(
+                steer.is_empty(),
+                "incompatible or out-of-scope launch published a steer proof: {steer}"
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(vendor_config).expect("the user settings still exist"),
+            user_config
+        );
+        if !project_config.is_empty() {
+            assert_eq!(
+                fs::read_to_string(project_path).expect("project settings still exist"),
+                project_config
+            );
+        }
+    }
+}

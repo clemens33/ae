@@ -1,0 +1,7 @@
+model = """
+line \
+  more"""
+list = [
+  1, # one
+  "two",
+]

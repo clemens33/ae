@@ -18,8 +18,8 @@ use super::{
     Rows, SCHEMA_KEY, SEAT_CONFIG_FILE, SEAT_PREFIX, SEAT_WORK_DIR_CONTROL,
     SEAT_WORK_DIR_DUPLICATED, SEAT_WORK_DIR_EMPTY, SEAT_WORK_DIR_NO_VALUE, SEAT_WORK_DIR_NON_UTF8,
     SEAT_WORK_DIR_PREFIX, SEAT_WORK_DIR_RELATIVE, SERVER_KEY, SERVER_KIND_KEY, STARTED_KEY,
-    SeatProvenance, SeatTarget, Selector, ServerSelector, SlotClaim, TIER_PREFIX, Tier,
-    VERSION_PREFIX, VERSION_START_PREFIX, VOICE_PREFIX,
+    STEER_OFF_PREFIX, STEER_START_PREFIX, SeatProvenance, SeatTarget, Selector, ServerSelector,
+    SlotClaim, TIER_PREFIX, Tier, VERSION_PREFIX, VERSION_START_PREFIX, VOICE_PREFIX,
 };
 
 impl RecordedWorkDir {
@@ -394,6 +394,9 @@ impl Meta {
                 } else if key.starts_with(VERSION_PREFIX) || key.starts_with(VERSION_START_PREFIX) {
                     // RAW: `tool_version` and `version_proof` are their readers
                     // and judge damage.
+                } else if key.starts_with(STEER_START_PREFIX) || key.starts_with(STEER_OFF_PREFIX) {
+                    // RAW: the busy-steer launch record beside the release, read
+                    // by the steer carry alone.
                 } else if key.starts_with(TIER_PREFIX) {
                     // RAW: `raw_seat_tier` is its reader and judges damage.
                 } else if let Some(slot) = key.strip_prefix(ROSTER_PREFIX) {

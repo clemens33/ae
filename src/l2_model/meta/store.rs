@@ -14,9 +14,10 @@ use super::{
     OBSERVED_EFFORT_PIN_PREFIX, OBSERVED_EFFORT_PREFIX, OBSERVED_MODEL_PIN_PREFIX,
     OBSERVED_MODEL_PREFIX, ObservedEdit, PROFILE_PREFIX, RESEAT_CONTINUATION, RESEAT_ORIGIN,
     ROSTER_BIN_PREFIX, ReseatContinuation, RewriteError, SEAT_PREFIX, SERVER_KEY, SERVER_KIND_KEY,
-    SeatMove, ServerSelector, TIER_PREFIX, VERSION_PREFIX, VERSION_START_PREFIX, VOICE_PREFIX,
-    claims_effort, effort_claims, effort_identity, first_value, is_observed_row_value,
-    meta_agent_role, prior_with, raw_key, raw_lines, read_bytes, reseat_continuation, sole_value,
+    STEER_OFF_PREFIX, STEER_START_PREFIX, SeatMove, ServerSelector, SteerRow, TIER_PREFIX,
+    VERSION_PREFIX, VERSION_START_PREFIX, VOICE_PREFIX, claims_effort, effort_claims,
+    effort_identity, first_value, is_observed_row_value, meta_agent_role, prior_with, raw_key,
+    raw_lines, read_bytes, reseat_continuation, sole_value,
 };
 
 fn continuation_value(phase: ContinuationPhase, fate: ContinuationFate, launch: &str) -> String {
@@ -132,6 +133,8 @@ pub(crate) fn reseated_from(
         // start measures its own.
         (format!("{VERSION_PREFIX}{slot}"), None),
         (format!("{VERSION_START_PREFIX}{slot}"), None),
+        (format!("{STEER_START_PREFIX}{slot}"), None),
+        (format!("{STEER_OFF_PREFIX}{slot}"), None),
     ];
     if slot == crate::watchdog::MAIN_SLOT {
         let continuation = moved_continuation(text, move_to);
@@ -492,6 +495,10 @@ pub(crate) fn set_context(
 /// its start are therefore one identity: a failed write leaves the older
 /// start's pair whole, and that pair names a process no later start is.
 ///
+/// `steer` is the busy-steer record of the same start (`steer_start.<slot>`
+/// or `steer_off.<slot>`): this rewrite
+/// removes both rows and writes the one given, beside a release or not.
+///
 /// Returns whether the guard held.
 ///
 /// # Errors
@@ -504,6 +511,7 @@ pub(crate) fn set_version(
     launch_id: &str,
     seen: Option<&crate::toolversion::Seen>,
     start: Option<&str>,
+    steer: Option<SteerRow<'_>>,
 ) -> Result<bool, RewriteError> {
     let held = std::cell::Cell::new(false);
     rewrite_under_lock(dir, |current| {
@@ -528,6 +536,14 @@ pub(crate) fn set_version(
                 }
             }
             None => cleared,
+        };
+        let steer_start = format!("{STEER_START_PREFIX}{slot}");
+        let steer_off = format!("{STEER_OFF_PREFIX}{slot}");
+        let next = rewritten(&rewritten(&next, &steer_start, None), &steer_off, None);
+        let next = match steer {
+            Some(SteerRow::Start(value)) => rewritten(&next, &steer_start, Some(value)),
+            Some(SteerRow::Off(word)) => rewritten(&next, &steer_off, Some(word)),
+            None => next,
         };
         (next != current).then_some(next)
     })?;

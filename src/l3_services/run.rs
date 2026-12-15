@@ -14,6 +14,7 @@ use crate::tool::{ContextChannel, ResumeForm, StoreProbe, ToolKind};
 
 pub(crate) mod instructions;
 pub(crate) mod pair_judge;
+mod steer;
 
 /// Which form of the tool command a run builds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +66,9 @@ pub struct Plan {
     /// must still satisfy, and the fresh id. Never part of `render()`, except
     /// through [`Plan::render`]'s illustrative-mint note.
     fresh: Option<FreshRecord>,
+    /// On an exact resume, the work directory ae recorded for the seat: the
+    /// `-C` value the busy-steer pins carry ([`steer::pin`]).
+    resume_dir: Option<String>,
     /// The effort record a real run drops before the exec; `--print` never.
     effort: Option<EffortStep>,
     /// What a start says about a saved `OpenCode` variant that shadows the
@@ -645,7 +649,7 @@ pub fn run(
     }
     record_choice(dir, slot, &choice, err)?;
     record_launch(dir, slot, &plan, err)?;
-    record_version(dir, slot, &plan, err)?;
+    record_version(dir, slot, &mut plan, err)?;
     let why = exec_between_facts(dir, slot, &plan, &choice.0.start_key, &marker, err)?;
     writeln!(err, "ae: could not start {} ({why})", plan.argv[0])?;
     err.flush()?;
@@ -981,6 +985,7 @@ fn build_with_snapshot(
         model_notice,
         resume_notice,
         fresh: composed.fresh,
+        resume_dir: resume_dir(mode, exact, &seat.work_dir),
         effort,
         effort_notice,
         variant_notice,
@@ -1000,6 +1005,13 @@ fn build_with_snapshot(
         },
     };
     Ok((plan, choice))
+}
+
+/// The directory an exact resume passes as `-C` beside the busy-steer pins:
+/// the work directory ae recorded for the seat. `None` for a fresh start and
+/// for a resume fallback, which open a new conversation where they launch.
+fn resume_dir(mode: Mode, exact: bool, work_dir: &str) -> Option<String> {
+    (mode == Mode::Resume && exact).then(|| work_dir.to_owned())
 }
 
 /// Put the seat's recorded tier on its command as the tool's
@@ -1989,10 +2001,15 @@ fn measure_version(plan: &Plan) -> crate::toolversion::Seen {
 /// With the key absent or anything but `on`, nothing is run, and a row an
 /// earlier start wrote (the probe was on then) is taken back, because it no
 /// longer describes this start.
+///
+/// The orchestrator's main codex seat always asks, whatever the key says: its
+/// busy steer needs the release ([`steer`]). The same rewrite records whether
+/// both steer pins go into this start's argv, and only a record the guard
+/// wrote puts them there.
 fn record_version(
     dir: &Path,
     slot: &str,
-    plan: &Plan,
+    plan: &mut Plan,
     err: &mut impl Write,
 ) -> std::io::Result<()> {
     // The global config the watchdog reads: the state root's, or with no root
@@ -2001,30 +2018,86 @@ fn record_version(
         .or_else(|| dir.parent().and_then(Path::parent).map(Path::to_path_buf))
         .map(|root| crate::doors::config_file(crate::shape::current(), &root));
     let probe = crate::config::global_version_probe(global.as_deref());
-    let seen = probe.asks().then(|| measure_version(plan));
+    let meta = crate::meta::read_bytes(dir).ok();
+    let steers = meta
+        .as_deref()
+        .is_some_and(|bytes| steer::applies(bytes, slot, plan.tool));
+    let seen = (probe.asks() || steers).then(|| measure_version(plan));
     if seen.is_none() {
-        let stale = crate::meta::read_bytes(dir).is_ok_and(|bytes| {
-            crate::meta::tool_version(&bytes, slot) != crate::meta::Rows::Absent
+        let stale = meta.as_deref().is_some_and(|bytes| {
+            crate::meta::tool_version(bytes, slot) != crate::meta::Rows::Absent
+                || steer::recorded(bytes, slot)
         });
         if !stale {
             return Ok(());
         }
     }
-    let launch_id = &plan.context_stamp.launch_id;
+    let launch_id = plan.context_stamp.launch_id.clone();
+    // The interrupt pin's proof is the probe's own: a steer that asked the
+    // version alone records none.
     let start = seen
         .as_ref()
-        .and_then(|seen| proof_start(slot, launch_id, plan, seen));
-    if let Err(why) =
-        crate::meta::set_version(dir, slot, launch_id, seen.as_ref(), start.as_deref())
-    {
-        writeln!(
-            err,
-            "ae: seat {slot}: could not record version.{slot} ({}) — launching anyway",
-            why.cause()
-        )?;
-        err.flush()?;
+        .filter(|_| probe.asks())
+        .and_then(|seen| proof_start(slot, &launch_id, plan, seen));
+    let steer = seen.as_ref().filter(|_| steers).map(|seen| {
+        steer::decide(
+            seen,
+            steer_start(slot, &launch_id, plan),
+            &plan_layers(plan),
+        )
+    });
+    let row = steer.as_ref().map(steer::Steer::row);
+    match crate::meta::set_version(dir, slot, &launch_id, seen.as_ref(), start.as_deref(), row) {
+        Ok(true) if matches!(steer, Some(steer::Steer::Pinned(_))) => {
+            let resume_dir = plan.resume_dir.clone();
+            steer::pin(&mut plan.argv, plan.tool, resume_dir.as_deref());
+        }
+        Ok(_) => {}
+        Err(why) => {
+            writeln!(
+                err,
+                "ae: seat {slot}: could not record version.{slot} ({}) — launching anyway",
+                why.cause()
+            )?;
+            err.flush()?;
+        }
     }
     Ok(())
+}
+
+/// The layers a codex start reads its config from: its argv, the environment
+/// the exec gets (`_run`'s own, then the profile's `env -i`, `env -u` and
+/// assignments), the pane's working directory, and on an exact resume the
+/// work directory ae recorded for the seat, where `-C` makes codex reload them.
+fn plan_layers(plan: &Plan) -> steer::Layers<'_> {
+    steer::Layers {
+        argv: &plan.argv,
+        env: Box::new(move |name: &str| {
+            plan.set
+                .iter()
+                .rev()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+                .or_else(|| {
+                    (!plan.clear && !plan.unset.iter().any(|unset| unset == name))
+                        .then(|| env_lookup(name))
+                        .flatten()
+                })
+        }),
+        cwd: working_dir(),
+        resume_dir: plan.resume_dir.clone(),
+    }
+}
+
+/// The start a busy steer binds its pins to, as `steer_start.<slot>` records
+/// it after the release: `None` when the launch id is empty, the version
+/// question did not run in the exec's environment ([`exact_question`]), or
+/// `ps` could not say.
+fn steer_start(slot: &str, launch_id: &str, plan: &Plan) -> Option<String> {
+    if launch_id.is_empty() || !exact_question(plan, env_lookup("AE_VERSION").is_some()) {
+        return None;
+    }
+    own_start(slot, launch_id)
 }
 
 /// Whether the version question ran in the exec's own environment: no
@@ -2062,6 +2135,13 @@ fn proof_start(
     {
         return None;
     }
+    own_start(slot, launch_id)
+}
+
+/// This start as `<slot>:<launch_id>:<pid>:<identity>`: `_run`'s own pid and
+/// `ps` start identity, which ARE the tool's because it execs in place.
+/// `None` when `ps` could not say.
+fn own_start(slot: &str, launch_id: &str) -> Option<String> {
     let pid = std::process::id();
     let identity = match crate::transport::run_ps_observed(&crate::procs::PsArgv::lstart_of(pid)) {
         Some((true, printed)) => crate::procs::start_identity(&printed)?,
@@ -3732,6 +3812,7 @@ mod tests {
             model_notice: None,
             resume_notice: None,
             fresh: None,
+            resume_dir: None,
             effort: None,
             effort_notice: None,
             variant_notice: None,
@@ -3888,6 +3969,7 @@ mod tests {
             model_notice: None,
             resume_notice: None,
             fresh: None,
+            resume_dir: None,
             effort: None,
             effort_notice: None,
             variant_notice: None,
@@ -4137,6 +4219,7 @@ mod tests {
             model_notice: None,
             resume_notice: None,
             fresh: None,
+            resume_dir: None,
             effort: None,
             effort_notice: None,
             variant_notice: None,
@@ -4230,6 +4313,7 @@ mod tests {
             model_notice: None,
             resume_notice: None,
             fresh: None,
+            resume_dir: None,
             effort: None,
             effort_notice: None,
             variant_notice: None,
@@ -4372,6 +4456,65 @@ mod tests {
         assert_eq!(fallback, "agy --dangerously-skip-permissions");
         assert!(!exact.contains("OLD") && !fallback.contains("OLD"));
         assert!(!exact.contains("--resume"), "agy has no --resume: {exact}");
+    }
+
+    #[test]
+    fn only_an_exact_resume_names_its_work_directory() {
+        assert_eq!(
+            super::resume_dir(Mode::Resume, true, "/w"),
+            Some("/w".to_owned())
+        );
+        assert_eq!(super::resume_dir(Mode::Resume, false, "/w"), None);
+        assert_eq!(super::resume_dir(Mode::Create, true, "/w"), None);
+        assert_eq!(super::resume_dir(Mode::Create, false, "/w"), None);
+    }
+
+    #[test]
+    fn a_fresh_or_fallback_plan_whose_profile_selects_a_conversation_holds_both_pins() {
+        use crate::toolversion::Seen;
+        let plan = |mode: Mode, argv: &[&str]| Plan {
+            mode,
+            tool: ToolKind::Codex,
+            clear: false,
+            unset: Vec::new(),
+            set: vec![("CODEX_HOME".to_owned(), "/nonexistent-ae-home".to_owned())],
+            argv: argv.iter().map(|word| (*word).to_owned()).collect(),
+            config_home_row: None,
+            config_home_base_row: None,
+            config_home_notice: None,
+            model_notice: None,
+            resume_notice: None,
+            fresh: None,
+            resume_dir: None,
+            effort: None,
+            effort_notice: None,
+            variant_notice: None,
+            launch: None,
+            refusal: None,
+            reference: None,
+            birth: None,
+            context_stamp: ContextStart::default(),
+        };
+        let release = Seen::Release("0.177.4".to_owned());
+        for (mode, argv) in [
+            (Mode::Create, &["codex", "fork", "--last"][..]),
+            (
+                Mode::Create,
+                &["codex", "-a", "never", "resume", "--last", "go on"][..],
+            ),
+            (Mode::Resume, &["codex", "resume", "--last"][..]),
+            (Mode::Create, &["codex", "agents"][..]),
+        ] {
+            assert_eq!(
+                steer::decide(
+                    &release,
+                    Some("main:L1:1:X".to_owned()),
+                    &plan_layers(&plan(mode, argv))
+                ),
+                steer::Steer::Off("directory"),
+                "{mode:?} {argv:?}"
+            );
+        }
     }
 
     #[test]
@@ -5133,6 +5276,7 @@ mod tests {
             model_notice: None,
             resume_notice: None,
             fresh: None,
+            resume_dir: None,
             effort: None,
             effort_notice: None,
             variant_notice: None,
