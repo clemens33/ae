@@ -144,16 +144,23 @@ pub(crate) const SEAT_CHARTER_9_MARKER: &str = "A maintenance turn carries no ow
 /// and the target resolves it from that quote.
 pub(crate) const SEAT_CHARTER_10_MARKER: &str = "The target resolves the answer from this quote and the stored owner words and does not read your board.";
 
+/// The sentence a seat prompt carries from charter version 11 on, when the
+/// orchestrator seat creates an ordinary local session in one turn on the
+/// owner's direct request for one exact unused name, without a second setup
+/// question, once the project origin and the effective profiles are verified.
+pub(crate) const SEAT_CHARTER_11_MARKER: &str = "A direct owner request for one exact unused name creates a local session in one turn once the project origin and effective profiles are verified.";
+
 /// The charter version the seat template teaches. A running seat launched
 /// with an older one gets one charter update turn from its watchdog.
-pub(crate) const SEAT_CHARTER_VERSION: u32 = 10;
+pub(crate) const SEAT_CHARTER_VERSION: u32 = 11;
 
 /// The charter version a seat context or prompt `text` teaches: the count of
 /// the markers it carries in order, [`SEAT_CHARTER_MARKER`] (2),
 /// [`SEAT_CHARTER_3_MARKER`] (3), [`SEAT_CHARTER_4_MARKER`] (4),
 /// [`SEAT_CHARTER_5_MARKER`] (5), [`SEAT_CHARTER_6_MARKER`] (6),
 /// [`SEAT_CHARTER_7_MARKER`] (7), [`SEAT_CHARTER_8_MARKER`] (8),
-/// [`SEAT_CHARTER_9_MARKER`] (9) and [`SEAT_CHARTER_10_MARKER`] (10), from 1: a later
+/// [`SEAT_CHARTER_9_MARKER`] (9), [`SEAT_CHARTER_10_MARKER`] (10) and
+/// [`SEAT_CHARTER_11_MARKER`] (11), from 1: a later
 /// marker without an earlier one teaches nothing more.
 #[must_use]
 pub(crate) fn charter_version(text: &str) -> u32 {
@@ -167,6 +174,7 @@ pub(crate) fn charter_version(text: &str) -> u32 {
         SEAT_CHARTER_8_MARKER,
         SEAT_CHARTER_9_MARKER,
         SEAT_CHARTER_10_MARKER,
+        SEAT_CHARTER_11_MARKER,
     ];
     let mut version = 1;
     for marker in markers {
