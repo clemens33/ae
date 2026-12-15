@@ -115,7 +115,7 @@ fn a4_append_partial_line_rewrite_delete_replace_and_truncate_regrow_match_hand_
 
     let changed = bytes.replacen("Read", "Bash", 1);
     assert_eq!(changed.len(), bytes.len());
-    Fixture::rewrite(&path, changed.as_bytes());
+    Fixture::edit_in_place(&path, changed.as_bytes());
     round(&mut reader);
     equal_fresh(&root, &reader, 2);
     assert!(format!("{:?}", reader.view(&ask(Page::Tools)).rows).contains("Bash"));
@@ -190,7 +190,7 @@ fn a4_same_length_edit_far_before_cursor_is_not_hidden_by_an_unchanged_tail() {
         &original[original.len() - 4096..],
         &changed[changed.len() - 4096..]
     );
-    Fixture::rewrite(&path, changed.as_bytes());
+    Fixture::edit_in_place(&path, changed.as_bytes());
     let units = round(&mut reader);
     assert!(
         units

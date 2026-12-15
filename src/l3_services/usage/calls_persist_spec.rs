@@ -477,7 +477,7 @@ fn p3_distant_same_length_rewrite_rebuilds_then_truncation_and_identity_change_r
         &changed[changed.len() - (1 << 20)..],
         &bytes[bytes.len() - (1 << 20)..]
     );
-    Fixture::rewrite(&path, changed.as_bytes());
+    Fixture::edit_in_place(&path, changed.as_bytes());
     let mut reader = open(&root);
     let units = round(&mut reader);
     assert!(

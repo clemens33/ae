@@ -14,7 +14,7 @@ use crate::tool_stats::{Adapter, store};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{MetadataExt as _, symlink};
 use std::path::Path;
 use std::time::Duration;
 
@@ -255,6 +255,16 @@ fn replace(root: &Path, name: &str, bytes: &[u8]) {
     fs::rename(root.join("replacement"), root.join(name)).expect("atomic replacement");
 }
 
+fn create_listing(dir: &Path) {
+    fs::create_dir(dir).expect("directory appears");
+    fs::write(dir.join("new-entry"), b"new").expect("membership changes");
+    assert!(
+        fs::symlink_metadata(dir)
+            .expect("directory status")
+            .is_dir()
+    );
+}
+
 fn mutate(root: &Path, change: Change) {
     match change {
         Change::Epoch => replace(root, "stats/epoch", b"2\n"),
@@ -262,15 +272,42 @@ fn mutate(root: &Path, change: Change) {
             fs::remove_file(root.join("stats/tools/dependency")).expect("old symlink");
             fs::create_dir(root.join("stats/tools/dependency")).expect("different shape");
         }
-        Change::Names | Change::AbsentDir | Change::FailedDir => {
+        Change::Names => {
             let dir = root.join("stats/tools/watched");
-            if matches!(change, Change::FailedDir) {
-                fs::remove_file(&dir).expect("replace failed listing node");
-            }
-            if !dir.exists() {
-                fs::create_dir(&dir).expect("directory appears");
-            }
+            let before = fs::symlink_metadata(&dir).expect("initial directory status");
+            let modified = before.modified().expect("initial directory mtime");
             fs::write(dir.join("new-entry"), b"new").expect("membership changes");
+            // Make the change visible even if both operations land in one timestamp tick.
+            fs::File::open(&dir)
+                .and_then(|directory| directory.set_modified(modified + Duration::from_secs(5)))
+                .expect("mark the membership change");
+            let after = fs::symlink_metadata(&dir).expect("changed directory status");
+            assert_eq!(
+                (before.dev(), before.ino(), before.mode()),
+                (after.dev(), after.ino(), after.mode()),
+                "the directory keeps its identity and mode"
+            );
+            assert_ne!(modified, after.modified().expect("changed directory mtime"));
+        }
+        Change::AbsentDir => {
+            let dir = root.join("stats/tools/watched");
+            assert_eq!(
+                fs::symlink_metadata(&dir)
+                    .expect_err("missing directory")
+                    .kind(),
+                std::io::ErrorKind::NotFound
+            );
+            create_listing(&dir);
+        }
+        Change::FailedDir => {
+            let dir = root.join("stats/tools/watched");
+            assert!(
+                fs::symlink_metadata(&dir)
+                    .expect("failed listing node")
+                    .is_file()
+            );
+            fs::remove_file(&dir).expect("replace failed listing node");
+            create_listing(&dir);
         }
         Change::Bytes | Change::Absent | Change::Oversized => {
             replace(root, "stats/tools/dependency", b"new");
