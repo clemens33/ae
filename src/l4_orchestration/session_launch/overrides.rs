@@ -9,6 +9,8 @@ use crate::run::pair_judge::{
     recorded_selection, refuse_recorded_client_conflict, resolve_client_override,
     unknown_store_refusal,
 };
+use std::io;
+use std::ops::ControlFlow;
 
 /// One override resolved through the exact config snapshot preflight read.
 pub(super) struct ResolvedSeatOverride {
@@ -228,9 +230,26 @@ pub(super) fn launch_identity(
     Ok(cfg)
 }
 
-/// The refusal of a create whose seats stand on a scope their vendor refused,
-/// naming every such seat with the profile it will run and the block, or `None`
-/// when none is blocked. A seat an override replaces is judged by the override's
+/// The config and seats a create resolves from the launch files right now, read
+/// without any write. `None` when they do not resolve: the launch's own refusals
+/// say that.
+pub(super) fn create_roster(
+    env: &Env,
+    plan: &Plan,
+    snapshot: Option<&SeatOverrideSnapshot>,
+) -> Option<(IdentityConfig, Vec<Seat>)> {
+    let mut cfg = launch_identity(env, snapshot, true).ok()?;
+    let home = crate::doors::home();
+    match super::resolve_seats(&mut cfg, plan, home.as_deref(), &mut io::sink()) {
+        Ok(ControlFlow::Continue(seats)) => Some((cfg, seats)),
+        _ => None,
+    }
+}
+
+/// What a create's seats owe a scope their vendor refused: one clause per
+/// blocked seat naming the seat, the profile it runs (`profile@client` when an
+/// override chose the client) and the block, joined by `; `, or `None` when no
+/// seat is blocked. A seat an override replaced is judged by the override's
 /// resolved profile and client, every other seat by its roster profile. It
 /// judges the `cfg` and `seats` the create is built from, and reads only the
 /// standing block records of `state_root`: it writes nothing.
@@ -249,36 +268,13 @@ pub(super) fn blocked_seats(
             let (profile, client) = chosen.map_or((seat.profile.as_str(), None), |row| {
                 (row.profile.as_str(), row.client.as_deref())
             });
+            let spelled =
+                client.map_or_else(|| profile.to_owned(), |label| format!("{profile}@{label}"));
             crate::vendorblock::scope_refusal_in(cfg, state_root, profile, client, now)
-                .map(|why| format!("seat '{}' (profile '{profile}'): {why}", seat.name))
+                .map(|why| format!("seat '{}' (profile '{spelled}'): {why}", seat.name))
         })
         .collect();
-    (!blocked.is_empty()).then(|| {
-        format!(
-            "ae: create REFUSED — {}. Nothing was changed.",
-            blocked.join("; ")
-        )
-    })
-}
-
-/// [`blocked_seats`] over the roster a create would resolve from the config
-/// files right now, for the check that must come before the create's request is
-/// recorded. `None` when the roster does not resolve: the launch's own
-/// refusals say that.
-pub(super) fn blocked_create_seats(
-    env: &Env,
-    plan: &Plan,
-    snapshot: Option<&SeatOverrideSnapshot>,
-    now: i64,
-) -> Option<String> {
-    let mut cfg = launch_identity(env, snapshot, true).ok()?;
-    if let Some(workers) = &plan.workers {
-        cfg.workers = Some(workers.clone());
-    }
-    let seats = super::launch_plan(&cfg, plan.main.as_deref(), crate::doors::home().as_deref())
-        .ok()?
-        .seats;
-    blocked_seats(&cfg, &seats, snapshot, &env.home, now)
+    (!blocked.is_empty()).then(|| blocked.join("; "))
 }
 
 /// Existing metadata deliberately bypasses this creation-only reservation.
@@ -1435,12 +1431,15 @@ mod automatic_identity_tests {
 
 #[cfg(test)]
 mod blocked_seat_tests {
-    use super::{Env, Plan, SeatOverrideSnapshot, blocked_seats, seat_override_snapshot};
+    use super::{
+        Env, Plan, SeatOverrideSnapshot, blocked_seats, create_roster, seat_override_snapshot,
+    };
     use std::path::{Path, PathBuf};
 
-    /// A create's global config: `lead` on the free client, `mate` on the roster
-    /// profile `mate_row`, and a profile `mate-held` on the client `held`.
-    fn world(tag: &str, mate_row: &str) -> (PathBuf, Env, PathBuf) {
+    /// A create's global config: `lead` on the `other` client and `mate` on the
+    /// profile `mate-ok`, which the `free` client runs, with a second account
+    /// `alt` of the same harness that `mate-ok@alt` selects.
+    fn world(tag: &str) -> (PathBuf, Env, PathBuf) {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
@@ -1452,13 +1451,21 @@ mod blocked_seat_tests {
         let home = root.join("home");
         std::fs::create_dir_all(home.join("sessions")).expect("state root");
         let global = root.join("config");
+        let store = |label: &str| {
+            let path = root.join(label);
+            std::fs::create_dir_all(&path).expect("a private account store");
+            path.display().to_string()
+        };
         std::fs::write(
             &global,
             format!(
-                "[clients]\nheld = codex\nfree = claude\n[profiles]\n\
-                 lead-ok = \"free --model a\"\nmate-ok = \"free --model b\"\n\
-                 mate-held = \"held -m x\"\n[roster]\nlead = lead-ok\nmate = {mate_row}\n\
-                 [workspace]\nmain = lead\nworkers = mate\n"
+                "[clients]\nother = claude config_home={}\nfree = claude config_home={}\n\
+                 alt = claude config_home={}\n[profiles]\nlead-ok = \"other --model a\"\n\
+                 mate-ok = \"free --model b\"\n[roster]\nlead = lead-ok\nmate = mate-ok\n\
+                 [workspace]\nmain = lead\nworkers = mate\n",
+                store("other"),
+                store("free"),
+                store("alt"),
             ),
         )
         .expect("global config");
@@ -1481,13 +1488,14 @@ mod blocked_seat_tests {
         (root, env, home)
     }
 
-    fn block_the_held_client(home: &Path, now: i64) {
+    /// A billing block on the client `label`, standing since a minute ago.
+    fn block(home: &Path, label: &str, now: i64) {
         let dir = home.join("vendorblock");
         std::fs::create_dir_all(&dir).expect("vendorblock directory");
         std::fs::write(
-            dir.join("client-held.rec"),
+            dir.join(format!("client-{label}.rec")),
             format!(
-                "version=1\ntool=codex\nclient=held\nsince={}\nkind=billing\nseat=ember\n\
+                "version=1\ntool=claude\nclient={label}\nsince={}\nkind=billing\nseat=ember\n\
                  reason=Billing verification failed\n",
                 now - 60
             ),
@@ -1495,68 +1503,57 @@ mod blocked_seat_tests {
         .expect("a standing billing record");
     }
 
-    fn override_mate(env: &Env, profile: &str) -> SeatOverrideSnapshot {
+    /// The create of `mate` on `mate-ok@alt`, accepted while nothing is blocked.
+    fn alt_plan(env: &Env) -> (Plan, SeatOverrideSnapshot) {
         let plan = Plan {
             name: Some("s".to_owned()),
-            seat_profiles: vec![("mate".to_owned(), profile.to_owned())],
+            seat_profiles: vec![("mate".to_owned(), "mate-ok@alt".to_owned())],
             ..Plan::default()
         };
         let dir = env.home.join("sessions").join("s");
-        seat_override_snapshot(env, &plan, &dir, false, false)
-            .expect("the override resolves while no block stands")
-            .expect("an override yields a snapshot")
+        let snapshot = seat_override_snapshot(env, &plan, &dir, false, false)
+            .expect("the pair resolves while no block stands")
+            .expect("an override yields a snapshot");
+        (plan, snapshot)
     }
 
-    fn roster(snapshot: &SeatOverrideSnapshot) -> Vec<crate::config::Seat> {
-        super::super::launch_plan(&snapshot.cfg, None, None)
-            .expect("the roster resolves")
-            .seats
-    }
-
-    /// A block recorded after the override was judged, while the create waited
-    /// for the name lock, still refuses the seat the override chose: the locked
-    /// check judges the override's profile, not the roster row it replaced.
+    /// A block recorded on the client the override chose, after the override was
+    /// judged and while the create waited for the name lock, still refuses the
+    /// seat: the locked check judges the override's client, which the roster's
+    /// seat does not carry.
     #[test]
-    fn a_block_recorded_after_the_override_refuses_the_overriding_profile() {
-        let (root, env, home) = world("late", "mate-ok");
-        let snapshot = override_mate(&env, "mate-held");
+    fn a_block_recorded_on_the_chosen_client_after_the_override_refuses_the_seat() {
+        let (root, env, home) = world("chosen");
+        let (plan, snapshot) = alt_plan(&env);
         let now = crate::time::Timestamp::now().epoch();
-        block_the_held_client(&home, now);
-        let refusal = blocked_seats(
-            &snapshot.cfg,
-            &roster(&snapshot),
-            Some(&snapshot),
-            &home,
-            now,
-        );
+        block(&home, "alt", now);
+        let (cfg, seats) =
+            create_roster(&env, &plan, Some(&snapshot)).expect("the roster resolves");
+        let refusal = blocked_seats(&cfg, &seats, Some(&snapshot), &home, now);
         let _ = std::fs::remove_dir_all(&root);
-        let why = refusal.expect("the overriding profile stands on a blocked scope");
-        assert!(why.contains("seat 'mate' (profile 'mate-held')"), "{why}");
-        assert!(why.contains("ae quota clear client-held"), "{why}");
+        let why = refusal.expect("the chosen client is blocked");
+        assert!(why.contains("seat 'mate' (profile 'mate-ok@alt')"), "{why}");
+        assert!(why.contains("ae quota clear client-alt"), "{why}");
         assert!(!why.contains("seat 'lead'"), "{why}");
     }
 
-    /// An override replaces the roster row: a blocked roster profile that the
-    /// override moves off is not judged, and the unblocked choice runs.
+    /// A block on the client an override moved the seat off is not the seat's:
+    /// the same seats judged without the override are blocked, so only the
+    /// override lets the create run.
     #[test]
-    fn an_override_off_a_blocked_roster_profile_is_not_refused() {
-        let (root, env, home) = world("moved", "mate-held");
-        let snapshot = override_mate(&env, "mate-ok");
+    fn a_block_on_the_replaced_client_does_not_refuse_the_override() {
+        let (root, env, home) = world("replaced");
+        let (plan, snapshot) = alt_plan(&env);
         let now = crate::time::Timestamp::now().epoch();
-        block_the_held_client(&home, now);
-        let refusal = blocked_seats(
-            &snapshot.cfg,
-            &roster(&snapshot),
-            Some(&snapshot),
-            &home,
-            now,
-        );
-        let blocked_row = blocked_seats(&snapshot.cfg, &roster(&snapshot), None, &home, now);
+        block(&home, "free", now);
+        let (cfg, seats) =
+            create_roster(&env, &plan, Some(&snapshot)).expect("the roster resolves");
+        let moved = blocked_seats(&cfg, &seats, Some(&snapshot), &home, now);
+        let unmoved = blocked_seats(&cfg, &seats, None, &home, now);
         let _ = std::fs::remove_dir_all(&root);
-        assert_eq!(refusal, None);
-        assert!(
-            blocked_row.is_some_and(|why| why.contains("seat 'mate' (profile 'mate-held')")),
-            "without the override the roster's own profile is the blocked one"
-        );
+        assert_eq!(moved, None);
+        let why = unmoved.expect("without the override the seat runs on the blocked client");
+        assert!(why.contains("seat 'mate' (profile 'mate-ok')"), "{why}");
+        assert!(why.contains("ae quota clear client-free"), "{why}");
     }
 }
