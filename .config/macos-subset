@@ -208,6 +208,7 @@ helper tests/it/deliver/d54_voice.rs::until_screen = deliver::d54_voice::the_bou
 helper tests/it/deliver/d54_voice.rs::untouched = deliver::d54_voice::the_bound_hold_mic_leaves_the_unsent_transcript_in_claude
 helper tests/it/deliver/web_compose_browser_spec.rs::check_s3a = deliver::web_smoke::live_web_smoke
 helper tests/it/deliver/web_md_browser_spec.rs::check_md = deliver::web_smoke::live_web_smoke
+helper tests/it/deliver/web_send_spec.rs::crashing_child = deliver::web_send_spec::loss_after_durable_claim_never_carries_on_retry
 helper tests/it/deliver/web_send_spec.rs::framed_role_rig = deliver::web_send_spec::web_queue_spec::five_busy_drafts_keep_one_id_claim_only_at_input_and_paste_in_order
 helper tests/it/deliver/web_send_spec.rs::role_rig = deliver::web_send_spec::web_verdict_spec::keep_carries_once_and_waits_for_the_orchestrators_memo_and_reply
 helper tests/it/deliver/web_p1_browser_spec.rs::check_p1 = deliver::web_smoke::live_web_smoke
