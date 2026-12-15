@@ -204,8 +204,8 @@ impl Fixture {
     /// same inode, stated as a status change. One filesystem timestamp tick
     /// (about 1 ms in the Debian pod) can leave mtime and ctime unchanged by
     /// the write alone, and the reader by contract does not see such a
-    /// rewrite (docs/reference/contract.md, Warm == fresh), so the edit moves
-    /// the mtime 5 s later, as a touch does. Asserted before any reader
+    /// rewrite (docs/reference/contract.md, Warm == fresh), so the edit sets
+    /// the mtime 5 s past the one before it, as a touch does. Asserted before any reader
     /// resumes: the same dev, inode and length, and another mtime.
     pub(crate) fn edit_in_place(path: &Path, bytes: &[u8]) {
         use std::os::unix::fs::MetadataExt as _;
@@ -215,11 +215,11 @@ impl Fixture {
             before.len(),
             "control: a same-length edit"
         );
-        Self::rewrite(path, bytes);
-        let later = fs::metadata(path)
-            .and_then(|meta| meta.modified())
-            .expect("a modification time")
+        // Five seconds past the mtime BEFORE the edit: a second edit of one
+        // path inside one tick still moves past the first edit's mtime.
+        let later = before.modified().expect("a modification time")
             + std::time::Duration::from_secs(5);
+        Self::rewrite(path, bytes);
         fs::File::options()
             .write(true)
             .open(path)
