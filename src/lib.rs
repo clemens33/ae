@@ -2976,6 +2976,15 @@ impl session_launch::LaunchAudit for SeatLaunch<'_> {
         creates: bool,
     ) -> std::result::Result<(), String> {
         let verb = self.form.verb();
+        // A rename alias is a name an existing session still answers to, not a
+        // name with no session: the launch would reclaim the link and build a
+        // second session under it, so the create refuses before anything is
+        // recorded. The link is read here, under the session's lifecycle lock.
+        if self.form == SeatForm::Create && lifecycle::aliases::target(dir).is_some() {
+            return Err(format!(
+                "ae: create REFUSED — '{session}' is a rename alias of an existing session, and the orchestrator seat never reclaims an alias; name a different session or ask the owner. Nothing was changed."
+            ));
+        }
         // What the lock holds decides: a create names no session that
         // exists, and a start or resume one that does.
         match (self.form, creates) {

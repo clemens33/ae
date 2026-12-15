@@ -955,13 +955,25 @@ workspace and prompt settings. Existing seat files that still carry
 `[profiles]`/`[roster]` are ignored for identity; `[workspace]` and `[prompt]`
 still overlay. Existing seats keep their seeded bytes: after a template change,
 copy the new creation stanza into the seat file and restart the seat; the file
-change alone never reloads the running prompt. On creation the seat proposes
-`name=<n> dir=<canonical path> mode=local|copy|worktree profiles=<profile-flags|defaults>`,
-runs `ae quota` once for the profiles the creation will use, and asks the owner to run the one
+change alone never reloads the running prompt. On a direct owner request for one exact unused
+name the seat creates a local session in one turn, with no second setup question, once the
+project origin and effective profiles are verified. It takes the origin from the path the owner
+spelled, an origin the owner recorded for that project, or the one canonical origin
+`ae list --all --json` shows for the project the owner named. It verifies only that the name is
+absent from that listing, that the origin exists as a directory and resolves to the canonical
+path it passes (one narrowly scoped subprocess on that path), and, from one `ae quota --json` run
+in the origin, that each profile the creation uses is resolved with a scope that is neither
+blocked nor unidentified. With no owner overrides it omits `--lead`/`--colead`/`--seat` so ae
+resolves the origin's roster, and it keeps exact owner overrides. It runs the one
+`ae <name> --dir <canonical path> --local <profile-flags> --no-attach` and reports ae's result or
+refusal line. Any other case takes the confirmation path: an ambiguous, invalid or occupied name or
+origin, a missing, unverifiable or changed canonical path, an unknown or unresolved profile or
+client, a known-exhausted choice or unidentifiable applicability, a `copy` or `worktree` mode. The
+seat then proposes
+`name=<n> dir=<canonical path> mode=local|copy|worktree profiles=<profile-flags|defaults>`
+and asks the owner to confirm or to run the one
 creation command, which carries the confirmed <profile-flags> (`--lead`/`--colead`/`--seat`)
-verbatim (omitted only with profiles=defaults), and takes an unconfirmed profile
-decision — a known-exhausted choice or unidentifiable applicability, including
-a target-local roster it cannot inspect — to `state waiting-user` with at most
+verbatim (omitted only with profiles=defaults), with `state waiting-user` and at most
 a recommended alternative. ae never substitutes a profile for you: only the human's
 confirmation changes the choice. Add `--no-attach` to build or reattach without attaching; ae prints the exact
 attach command and exits successfully. The seat keeps its fixed launch shape, so `--dir` remains
@@ -2903,9 +2915,11 @@ prints the owner's own command `ae stop orchestrator -y`. The served `_launch` e
 seat's own launch, picker and settings routes stay refused. For a refused form the seat gives
 the owner the exact command to run in the owner's own terminal, then declares `done`. To create
 a session, it acts only
-on explicit instruction; when every fact is explicit it runs the create at once, and it confirms
-whenever a fact is inferred or missing (directory missing or nonexistent, resolution lands
-elsewhere such as a symlink, mode unclear, or an unconfirmed profile decision) with one proposal
+on the owner's own explicit instruction: a direct request for one exact unused name creates a local
+session in one turn, with no second setup question, once the project origin and effective profiles
+are verified (see `ae orchestrator`). It confirms whenever a fact cannot be verified (directory
+missing or nonexistent, resolution lands elsewhere such as a symlink, an ambiguous or occupied
+name, a nonlocal mode, or an unconfirmed profile decision) with one proposal
 line `name=<n> dir=<canonical path> mode=local|copy|worktree profiles=<profile-flags|defaults>`
 (default `local`, `worktree` only for branch/isolated/parallel, `copy` only when asked), then runs
 exactly one matching command after `yes`. It never omits or combines mode flags and never infers a
@@ -3072,7 +3086,9 @@ A live rename keeps the old filesystem helper directory as a symlink to the new
 directory. Helpers called through either path act under the new session name. Further
 renames retarget prior aliases directly. A stopped rename retargets prior aliases but
 creates no fresh alias. Aliases never appear in session listings. A launch or rename
-can reuse an alias name after checking the link without following it. Removing the target
+can reuse an alias name after checking the link without following it, except that the
+orchestrator seat's create refuses a name that is a rename alias, under that name's lifecycle lock
+and before it records the dispatch. Removing the target
 session removes its aliases; doctor and teardown prune dangling aliases. If the old
 name cannot become an alias, rename still succeeds and warns that the old helper path
 was not kept. The short form `ae @<old>` remains refused.
