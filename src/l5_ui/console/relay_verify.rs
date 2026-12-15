@@ -434,7 +434,7 @@ fn owner_section(sections: &str) -> Result<(String, String, String), String> {
 mod tests {
     use std::path::Path;
 
-    use super::{Next, owner_section, run};
+    use super::{Next, opening_step, owner_section, run};
     use crate::relay::{OwnerAsk, parse, sections};
     use crate::time::Timestamp;
 
@@ -544,5 +544,58 @@ mod tests {
         assert!(reason.contains("meta file"), "{reason}");
         assert!(reason.contains("exactly one session_id row"), "{reason}");
         assert!(reason.contains("verify again"), "{reason}");
+    }
+
+    /// One journal record for request `reference`, with a relay origin when
+    /// `relayed`.
+    fn record(action: &str, reference: &str, relayed: bool) -> crate::events::Event {
+        let origin = if relayed {
+            r#","relay_origin":"00000000-0000-4000-8000-000000000001","relay_mode":"bound""#
+        } else {
+            ""
+        };
+        crate::events::Event::parse_line(&format!(
+            r#"{{"ts":"2023-11-14T23:00:00Z","actor":"console:local","action":"{action}","target":"lead","ref":"{reference}"{origin}}}"#
+        ))
+        .expect("fixture record")
+    }
+
+    /// A refusal before the relay checks sends the orchestrator to relay again
+    /// only when a record of that same request still carries a relay origin.
+    /// A plain chat ask, or another request's relay, keeps the bind step.
+    #[test]
+    fn only_a_relay_record_of_the_same_request_makes_a_broken_opening_a_relay_again() {
+        let id = "ae-20261119T120000Z-0000abcd";
+        let other = "ae-20261119T120000Z-0000beef";
+        for (events, next, why) in [
+            (
+                vec![record("ask", id, true)],
+                Next::Again,
+                "its own relay opening",
+            ),
+            (
+                vec![record("reply", id, true)],
+                Next::Again,
+                "a relay record of it",
+            ),
+            (
+                vec![record("ask", id, false)],
+                Next::Bind,
+                "a plain chat ask",
+            ),
+            (
+                vec![record("ask", id, false), record("ask", other, true)],
+                Next::Bind,
+                "another request's relay",
+            ),
+            (
+                vec![record("ask", other, true)],
+                Next::Bind,
+                "no record of it",
+            ),
+            (Vec::new(), Next::Bind, "an empty journal"),
+        ] {
+            assert_eq!(opening_step(&events, id), next, "{why}");
+        }
     }
 }
