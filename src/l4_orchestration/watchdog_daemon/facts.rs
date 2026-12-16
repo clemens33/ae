@@ -320,6 +320,23 @@ pub(super) fn descendancy_of(
     }
 }
 
+/// [`descendancy_of`] as the pane's verdict reads it: through
+/// [`procs::observed_descendancy`], so a pane whose foreground the process
+/// table hides is `Obscured`, not `Absent`.
+pub(super) fn observed_descendancy_of(
+    table: Option<&[procs::Proc]>,
+    pane_pid: Option<u32>,
+    bin: Option<&str>,
+    current_command: &str,
+) -> Descendancy {
+    match (pane_pid, bin) {
+        (Some(pid), Some(binary)) => {
+            procs::observed_descendancy(table, (pid, binary), current_command)
+        }
+        _ => Descendancy::Unknown,
+    }
+}
+
 /// The session's events in APPEND ORDER, oldest first.
 pub(crate) fn read_events(meta_dir: &Path) -> Vec<Event> {
     let bytes = store::open(meta_dir).container();

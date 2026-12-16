@@ -51,8 +51,8 @@ pub(crate) use facts::read_events;
 mod reach;
 use facts::{
     agents_fact, announced, bar_glyph, descendancy_of, entry_mut, is_meta_agent,
-    schedule_automatic_upgrade, seat_client_label, session_name, slot_mark, watch_segment,
-    window_agents_line,
+    observed_descendancy_of, schedule_automatic_upgrade, seat_client_label, session_name,
+    slot_mark, watch_segment, window_agents_line,
 };
 mod acts;
 use acts::{AutoAct, AutoSeat, armed_reading, auto_acts_with, reads_reset, waiting_forecast};
@@ -3064,7 +3064,12 @@ impl Cycle<'_> {
             }
             // ONE process-tree reading: the dead verdict and the unknown-snapshot
             // counter are two questions about the same answer.
-            let descendancy = descendancy_of(table.as_deref(), pane.pane_pid, agent_bin.as_deref());
+            let descendancy = observed_descendancy_of(
+                table.as_deref(),
+                pane.pane_pid,
+                agent_bin.as_deref(),
+                &pane.current_command,
+            );
             let identity = quiet_hash(&format!("{slot}\n{agent}"));
             let carried = entry_mut(&mut carry.panes, &pane.pane_id);
             restore_idle(carried, &pane.observed, identity);

@@ -59,6 +59,7 @@ impl Receipt {
             None
             | Some(Err(
                 Failure::DeadPane
+                | Failure::Obscured
                 | Failure::Unproven { .. }
                 | Failure::Storage
                 | Failure::Lock
@@ -680,6 +681,7 @@ mod tests {
         let body_file = "/b".to_owned();
         for before in [
             Failure::DeadPane,
+            Failure::Obscured,
             Failure::Storage,
             Failure::Lock,
             Failure::NotComposed {

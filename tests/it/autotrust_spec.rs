@@ -100,6 +100,9 @@ sub logline { my ($p,$s) = @_; open(my $f, '>>:raw', $p) or die $p; print $f $s;
 # A claude the kernel will not let others look into: PR_SET_DUMPABLE off
 # (x86_64 Linux's prctl).
 if (-e "$root/undumpable") { syscall(157, 4, 0, 0, 0, 0) == 0 or die "prctl: $!"; }
+# A claude whose argv names a shell: where the kernel hides claude, tmux
+# names the pane's shell, and this gives the same read where it does not.
+$0 = get("$root/argv0") if -e "$root/argv0";
 my $initial = decode_utf8(get("$root/frame"));
 my $frame = $initial;
 my $mode = get("$root/mode");
@@ -2590,6 +2593,12 @@ const HOME_TRUST_HOOKS: &str =
 fn trustfix_named_without_keys(rig: &mut Rig, case: &str, reason: &[&str]) -> String {
     rig.start_stepped();
     rig.result();
+    trustfix_named_after_start(rig, case, reason)
+}
+
+/// [`trustfix_named_without_keys`] for a watchdog that already runs and
+/// already reached a decision.
+fn trustfix_named_after_start(rig: &mut Rig, case: &str, reason: &[&str]) -> String {
     assert!(
         rig.events()
             .iter()
@@ -3812,10 +3821,275 @@ fn trustwrap_a_claude_the_kernel_will_not_show_gets_no_key() {
         folder,
         "setup: tmux answers with the session leader's directory"
     );
+    // One host hides this claude from `ps` as well, another only its
+    // directory. The seam lists it on both, anchored to its real start and to
+    // the pane shell's real foreground row, so the directory proof is the
+    // gate that refuses everywhere.
+    let pane_pid = hiddenfront_pane_pid(&rig);
+    let front = ps_row(&real_ps(), &pane_pid);
+    assert_eq!(
+        front.get(1),
+        Some(&pid),
+        "setup: claude leads the pane's foreground group: {front:?}"
+    );
+    let tty = front.get(2).cloned().unwrap_or_default();
+    install_ps_seam(
+        &rig.root.join("bin"),
+        &[],
+        &[format!("{pid} {pane_pid} {tty} claude")],
+    );
     trustfix_named_without_keys(
         &mut rig,
         "a hidden claude",
         &["folder trust", WRAP_PLAIN_REFUSAL],
+    );
+}
+
+/// A `ps` in front of the real one that shows a table the kernel restricts.
+/// Each pid in `ps-hide` beside it is missing from every listing and unknown
+/// to `-p`. Each `<pid> <ppid> <tty> <comm>` row of `ps-supply` is listed in
+/// its place and answers the foreground question as a host that shows the
+/// process does. Every other question goes to the real `ps`.
+#[cfg(target_os = "linux")]
+const PS_SEAM: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+my ($real, $dir) = ('__REAL__', '__DIR__');
+sub rows {
+    open(my $f, '<', shift) or return ();
+    return grep { /\S/ } map { (my $l = $_) =~ s/\s+\z//; $l } <$f>;
+}
+my %hide = map { $_ => 1 } rows("$dir/ps-hide");
+my %supply = map { my @w = split ' '; ($w[0] => \@w) } rows("$dir/ps-supply");
+my %flag;
+for my $at (0 .. $#ARGV - 1) {
+    $flag{$ARGV[$at]} = $ARGV[$at + 1] if $ARGV[$at] eq '-o' || $ARGV[$at] eq '-p';
+}
+my $format = $flag{'-o'} // '';
+if (defined(my $pid = $flag{'-p'})) {
+    exit 1 if $hide{$pid};
+    if ((my $row = $supply{$pid}) && $format eq 'pgid=,tpgid=,tty=') {
+        print "$pid $pid $row->[2]\n";
+        exit 0;
+    }
+    exec { $real } $real, @ARGV;
+    die "ps: $!";
+}
+open(my $ps, '-|', $real, @ARGV) or die "ps: $!";
+my @listed = <$ps>;
+close($ps);
+my $rc = $? >> 8;
+for my $row (@listed) {
+    my ($pid) = $row =~ /^\s*(\d+)/;
+    print $row unless defined $pid && ($hide{$pid} || $supply{$pid});
+}
+for my $row (values %supply) {
+    my ($pid, $ppid, undef, $comm) = @$row;
+    print $format =~ /stat=/ ? "$pid $ppid S+ $comm\n" : "$pid $ppid $comm\n";
+}
+exit $rc;
+"#;
+
+/// The real `ps`: the first one on this test's own `PATH`.
+#[cfg(target_os = "linux")]
+pub(crate) fn real_ps() -> PathBuf {
+    std::env::var_os("PATH")
+        .and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|dir| dir.join("ps"))
+                .find(|ps| ps.is_file())
+        })
+        .unwrap_or_else(|| panic!("setup: no ps on PATH"))
+}
+
+/// Install [`PS_SEAM`] as `<bin>/ps`, in front of [`real_ps`] for a command
+/// whose `PATH` starts with `bin`, hiding `hide` and listing `supply`.
+#[cfg(target_os = "linux")]
+pub(crate) fn install_ps_seam(bin: &Path, hide: &[u32], supply: &[String]) {
+    let lines = |rows: Vec<String>| {
+        rows.iter()
+            .map(|row| format!("{row}\n"))
+            .collect::<String>()
+    };
+    write(
+        bin.join("ps-hide"),
+        lines(hide.iter().map(u32::to_string).collect()),
+    );
+    write(bin.join("ps-supply"), lines(supply.to_vec()));
+    let script = PS_SEAM
+        .replace("__REAL__", &real_ps().display().to_string())
+        .replace("__DIR__", &bin.display().to_string());
+    let path = bin.join("ps");
+    write(&path, script);
+    assert!(fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).is_ok());
+    crate::warm::script(&path);
+}
+
+/// What `ps` prints for one process's group, its terminal's foreground group
+/// and that terminal, word by word.
+#[cfg(target_os = "linux")]
+pub(crate) fn ps_row(ps: &Path, pid: &str) -> Vec<String> {
+    let out = super::cli::helper(ps)
+        .args(["-o", "pgid=,tpgid=,tty=", "-p", pid])
+        .output()
+        .unwrap_or_else(|why| panic!("setup: {}: {why}", ps.display()));
+    assert!(out.status.success(), "setup: ps has a row for {pid}");
+    String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The pids `ps -A` lists, as the plain snapshot asks for them.
+#[cfg(target_os = "linux")]
+pub(crate) fn ps_listed(ps: &Path) -> Vec<String> {
+    let out = super::cli::helper(ps)
+        .args(["-A", "-o", "pid=,ppid=,comm="])
+        .output()
+        .unwrap_or_else(|why| panic!("setup: {}: {why}", ps.display()));
+    assert!(out.status.success(), "setup: ps lists the table");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|row| row.split_whitespace().next().map(str::to_owned))
+        .collect()
+}
+
+/// The pane's root process, as tmux names it.
+#[cfg(target_os = "linux")]
+fn hiddenfront_pane_pid(rig: &Rig) -> String {
+    rig.tmux(&["display-message", "-p", "-t", &rig.pane, "#{pane_pid}"])
+        .trim()
+        .to_owned()
+}
+
+/// Whether the journal holds the watchdog's dead verdict.
+#[cfg(target_os = "linux")]
+fn hiddenfront_dead(rig: &Rig) -> bool {
+    rig.events().iter().any(|event| {
+        event.action == "alert"
+            && event
+                .summary
+                .as_deref()
+                .is_some_and(|summary| summary.contains("dropped to shell"))
+    })
+}
+
+/// Where the kernel hides a process from its reader (`ProtectProc=invisible`,
+/// `hidepid`), tmux names the pane's shell as its command and `ps` lists
+/// neither the tool nor pid 1, while the shell's own row still names the
+/// tool's group as its terminal's foreground. That claude is running: it is
+/// not read dead, gets no key, and its trust block is named once.
+#[cfg(target_os = "linux")]
+#[test]
+fn hiddenfront_a_claude_the_process_table_hides_is_named_not_dead() {
+    let mut rig = Rig::new("hidden-front", "claude", "normal");
+    write(rig.root.join("argv0"), "bash");
+    fs::remove_file(rig.root.join("ready")).unwrap_or_else(|why| panic!("old start: {why}"));
+    let root = rig.root.display().to_string();
+    let job = format!(
+        "exec bash --norc --noprofile -c 'set -m; (exec {root}/bin/claude {root}/vendor.pl {root}); true'"
+    );
+    rig.tmux(&["respawn-pane", "-k", "-t", &rig.pane, &job]);
+    wait_for("claude stands", || rig.root.join("ready").is_file());
+    let pid = text(rig.root.join("ready"));
+    let pane_pid = hiddenfront_pane_pid(&rig);
+    assert_eq!(
+        rig.tmux(&[
+            "display-message",
+            "-p",
+            "-t",
+            &rig.pane,
+            "#{pane_current_command}"
+        ])
+        .trim(),
+        "bash",
+        "setup: tmux reads the pane's shell"
+    );
+    let front = ps_row(&real_ps(), &pane_pid);
+    assert_eq!(
+        front.get(1),
+        Some(&pid),
+        "setup: claude's group holds the pane's terminal: {front:?}"
+    );
+    assert!(
+        front.get(2).is_some_and(|tty| tty.starts_with("pts/")),
+        "setup: on a terminal: {front:?}"
+    );
+    let hidden: u32 = pid.parse().unwrap_or_else(|why| panic!("pid: {why}"));
+    install_ps_seam(&rig.root.join("bin"), &[1, hidden], &[]);
+    let seam = rig.root.join("bin/ps");
+    let listed = ps_listed(&seam);
+    assert!(
+        listed.contains(&pane_pid) && !listed.contains(&pid) && !listed.iter().any(|p| p == "1"),
+        "setup: the shell is listed, claude and pid 1 are not: {listed:?}"
+    );
+    assert_eq!(
+        ps_row(&seam, &pane_pid),
+        front,
+        "setup: the shell's own row is the real one"
+    );
+
+    rig.start_stepped();
+    rig.until("a naming or a dead verdict", || {
+        rig.count("human-prompt") > 0 || hiddenfront_dead(&rig)
+    });
+    assert!(
+        !hiddenfront_dead(&rig),
+        "a running claude ae cannot see is not dead: {:?}",
+        rig.events()
+            .iter()
+            .map(|event| (&event.action, &event.summary))
+            .collect::<Vec<_>>()
+    );
+    trustfix_named_after_start(
+        &mut rig,
+        "a claude the process table hides",
+        &["folder trust", "no live claude under the pane"],
+    );
+    assert!(
+        !text(rig.root.join("notifications")).contains("is DEAD"),
+        "no death is told"
+    );
+}
+
+/// The same restricted table over a pane whose tool is really gone: its
+/// shell holds its own terminal again, so the pane reads dead exactly as on a
+/// host that shows every process.
+#[cfg(target_os = "linux")]
+#[test]
+fn hiddenfront_a_bare_shell_under_a_restricted_table_is_dead_as_before() {
+    let mut rig = Rig::new("hidden-gone", "claude", "normal");
+    let old = hiddenfront_pane_pid(&rig);
+    rig.tmux(&[
+        "respawn-pane",
+        "-k",
+        "-t",
+        &rig.pane,
+        "exec bash --norc --noprofile -i",
+    ]);
+    wait_for("the bare shell", || {
+        let pane_pid = hiddenfront_pane_pid(&rig);
+        !pane_pid.is_empty()
+            && pane_pid != old
+            && ps_row(&real_ps(), &pane_pid).get(1) == Some(&pane_pid)
+    });
+    let pane_pid = hiddenfront_pane_pid(&rig);
+    install_ps_seam(&rig.root.join("bin"), &[1], &[]);
+    let listed = ps_listed(&rig.root.join("bin/ps"));
+    assert!(
+        listed.contains(&pane_pid) && !listed.iter().any(|p| p == "1"),
+        "setup: a restricted table that lists the shell: {listed:?}"
+    );
+
+    rig.start_stepped();
+    rig.until("the dead verdict", || hiddenfront_dead(&rig));
+    assert_eq!(
+        rig.events()
+            .iter()
+            .filter(|event| event.action.starts_with("auto-trust"))
+            .count(),
+        0,
+        "nothing is answered"
     );
 }
 

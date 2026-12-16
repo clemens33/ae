@@ -46,6 +46,7 @@ const FAKE: &str = r#"#!/usr/bin/perl
 use strict;
 use warnings;
 my $exit = "__EXIT__";
+my $argv0 = "__ARGV0__";
 # A real TUI restores the terminal on its way out. A fake that does not leaves
 # the pane's tty in raw mode, where C-c is a byte rather than a signal and the
 # shell the seat falls back to is not the shell a human would find.
@@ -130,6 +131,9 @@ my $shown = busy_now();
 draw($shown);
 while (1) {
     bye() if -e $exit;
+    # A tool whose argv names the shell: what tmux reads for a pane whose
+    # tool the kernel hides from its reader.
+    $0 = 'sh' if -e $argv0 && $0 ne 'sh';
     if ($frame) {
         my $now = busy_now();
         if ($now ne $shown) { draw($now); $shown = $now; }
@@ -171,6 +175,10 @@ fn fakes(scratch: &Path, tools: &Path) -> String {
         let script = scratch.join(format!("{tool}.pl"));
         let body = FAKE
             .replace("__EXIT__", &scratch.join("__EXIT__").display().to_string())
+            .replace(
+                "__ARGV0__",
+                &scratch.join("__ARGV0__").display().to_string(),
+            )
             .replace(
                 "__LAUNCHED__",
                 &scratch.join("launched").display().to_string(),
@@ -364,6 +372,43 @@ impl Rig {
             String::from_utf8_lossy(&out.stdout).into_owned(),
             String::from_utf8_lossy(&out.stderr).into_owned(),
         )
+    }
+
+    /// [`Rig::run`] with `<scratch>/seam` in front of the shadowed `PATH`,
+    /// where [`Rig::ps_seam`] puts a `ps` that hides `hide`. The pane's own
+    /// `PATH` is left as the rig gave it.
+    #[cfg(target_os = "linux")]
+    pub fn run_seamed(&self, sub: &str, tail: &[&str]) -> (Option<i32>, String, String) {
+        let shadowed = super::cli::shadowed_path();
+        let out = ae()
+            .env("TMUX", format!("{},0,0", self.sock.display()))
+            .env("TMUX_PANE", &self.main_pane)
+            .env("AE_HOME", &self.scratch)
+            .env("PATH", format!("{}:{shadowed}", self.seam().display()))
+            .env_remove("AE_SENDER_OVERRIDE")
+            .arg(sub)
+            .arg(&self.dir)
+            .args(tail)
+            .output()
+            .unwrap_or_else(|why| panic!("the ae binary should run: {why}"));
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    /// The directory [`Rig::run_seamed`] puts first on `PATH`.
+    #[cfg(target_os = "linux")]
+    fn seam(&self) -> PathBuf {
+        self.scratch.join("seam")
+    }
+
+    /// A `ps` for [`Rig::run_seamed`] that lists neither `hide` nor knows them.
+    #[cfg(target_os = "linux")]
+    pub fn ps_seam(&self, hide: &[u32]) {
+        assert!(std::fs::create_dir_all(self.seam()).is_ok(), "a seam dir");
+        super::autotrust_spec::install_ps_seam(&self.seam(), hide, &[]);
     }
 
     /// Add a seat: its meta rows, a stamped pane, and its tool STARTED the way
@@ -713,6 +758,91 @@ fn a_live_seat_is_refused_and_nothing_is_pasted_into_it() {
         rig.received().is_empty(),
         "the live agent received: {:?}",
         rig.received()
+    );
+}
+
+/// Where the kernel hides a seat's tool from its reader, tmux names the
+/// pane's shell and `ps` lists neither the tool nor pid 1, while the shell's
+/// own row names the tool's group as its terminal's foreground. ae cannot
+/// prove that seat dead: it refuses, names why, and types nothing into it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_seat_whose_foreground_the_process_table_hides_is_refused_and_nothing_is_pasted() {
+    use super::autotrust_spec::{ps_listed, ps_row, real_ps};
+    let rig = Rig::new("hidden");
+    let pane = rig.seat("worker.1", "w1", "opencode");
+    let tool = rig
+        .tool_pid(&pane, "opencode")
+        .unwrap_or_else(|| panic!("setup: the tool runs"));
+    assert!(std::fs::write(rig.scratch.join("__ARGV0__"), "").is_ok());
+    assert!(
+        rig.wait_until(&pane, |cmd| cmd == "sh"),
+        "setup: tmux reads the pane's shell, saw '{}'",
+        rig.pane_cmd(&pane)
+    );
+    let root = rig.pane_fact(&pane, "#{pane_pid}");
+    let front = ps_row(&real_ps(), &root);
+    assert_eq!(
+        front.get(1),
+        Some(&tool.to_string()),
+        "setup: the tool's group holds the pane's terminal: {front:?}"
+    );
+    rig.ps_seam(&[1, tool]);
+    let listed = ps_listed(&rig.seam().join("ps"));
+    assert!(
+        listed.contains(&root)
+            && !listed.contains(&tool.to_string())
+            && !listed.iter().any(|pid| pid == "1"),
+        "setup: the shell is listed, the tool and pid 1 are not: {listed:?}"
+    );
+
+    let (code, out, err) = rig.run_seamed("_relaunch", &["w1"]);
+
+    assert_eq!(code, Some(1), "out={out} err={err}");
+    assert!(
+        err.contains("cannot prove 'w1' dead") && err.contains("the process table does not show"),
+        "the refusal names the hidden foreground: {err}"
+    );
+    assert!(
+        rig.received().is_empty(),
+        "the hidden tool received: {:?}",
+        rig.received()
+    );
+    assert!(
+        Path::new(&format!("/proc/{tool}")).exists(),
+        "the hidden tool still runs"
+    );
+}
+
+/// The same restricted table over a seat whose tool is really gone: its shell
+/// holds its own terminal again, so the seat is proven dead and comes back
+/// exactly as on a host that shows every process.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_dead_seat_under_a_restricted_process_table_comes_back_as_before() {
+    use super::autotrust_spec::{ps_listed, ps_row, real_ps};
+    let rig = Rig::new("hgone");
+    let pane = rig.seat("worker.1", "w1", "opencode");
+    rig.kill_tools(&pane);
+    let root = rig.pane_fact(&pane, "#{pane_pid}");
+    assert_eq!(
+        ps_row(&real_ps(), &root).get(1),
+        Some(&root),
+        "setup: the shell holds its terminal again"
+    );
+    rig.ps_seam(&[1]);
+    let listed = ps_listed(&rig.seam().join("ps"));
+    assert!(
+        listed.contains(&root) && !listed.iter().any(|pid| pid == "1"),
+        "setup: a restricted table that lists the shell: {listed:?}"
+    );
+
+    let (code, out, err) = rig.run_seamed("_relaunch", &["w1"]);
+
+    assert_eq!(code, Some(0), "out={out} err={err}");
+    assert!(
+        rig.tool_pid(&pane, "opencode").is_some(),
+        "the recorded binary runs beneath the pane again"
     );
 }
 

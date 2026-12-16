@@ -120,6 +120,26 @@ pub(crate) fn unproven_gap(pid: Option<u32>, agent_bin: &str, table_read: bool) 
     )
 }
 
+/// The gap of a pane whose walk is [`Descendancy::Obscured`]: tmux names its
+/// shell, but its terminal is held by a process group the process table does
+/// not list, as where the kernel hides processes from this reader.
+pub(crate) const OBSCURED_GAP: &str =
+    "the pane's foreground is a process the process table does not show";
+
+/// [`unproven_gap`] for the readings of one proof, `walk` included.
+#[must_use]
+pub(crate) fn walk_gap(
+    pid: Option<u32>,
+    agent_bin: &str,
+    table_read: bool,
+    walk: Descendancy,
+) -> String {
+    if walk == Descendancy::Obscured {
+        return OBSCURED_GAP.to_owned();
+    }
+    unproven_gap(pid, agent_bin, table_read)
+}
+
 // ---- the operation --------------------------------------------------------
 
 /// WHICH verb a refusal names.
@@ -350,7 +370,9 @@ pub(crate) fn prove_dead(
     };
     let table = procs::snapshot();
     let walk = match probe.pid {
-        Some(pid) => procs::descendancy(table.as_deref(), pid, &agent_bin),
+        Some(pid) => {
+            procs::observed_descendancy(table.as_deref(), (pid, agent_bin.as_str()), &probe.command)
+        }
         None => Descendancy::Unknown,
     };
     if identity_proven(&probe.command, &agent_bin, walk) {
@@ -385,7 +407,7 @@ pub(crate) fn prove_dead(
             "Error: cannot prove '{}' dead (pane {}): {}. Nothing was {}.",
             target.agent,
             target.pane,
-            unproven_gap(probe.pid, &agent_bin, table.is_some()),
+            walk_gap(probe.pid, &agent_bin, table.is_some(), walk),
             verb.past
         )?;
         return Ok(None);
@@ -751,7 +773,8 @@ fn record(dir: &Path, actor: Actor<'_>, target: &Target, summary: &str) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Descendancy, TurnOutcome, conversation_word, identity_proven, turn_verdict, unproven_gap,
+        Descendancy, OBSCURED_GAP, TurnOutcome, conversation_word, identity_proven, turn_verdict,
+        unproven_gap, walk_gap,
     };
 
     #[test]
@@ -834,6 +857,22 @@ mod tests {
             unproven_gap(Some(7), "bash", true).contains("'bash'"),
             "the gap NAMES the recorded tool it could not tell from a shell"
         );
+        assert_eq!(
+            walk_gap(Some(7), "claude", true, Descendancy::Obscured),
+            OBSCURED_GAP,
+            "a foreground the table hides is named as such"
+        );
+        for walk in [
+            Descendancy::Absent,
+            Descendancy::Present,
+            Descendancy::Unknown,
+        ] {
+            assert_eq!(
+                walk_gap(Some(7), "claude", false, walk),
+                unproven_gap(Some(7), "claude", false),
+                "{walk:?}"
+            );
+        }
     }
 
     #[test]

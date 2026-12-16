@@ -574,6 +574,7 @@ fn retryable_delivery(delivery: &Result<deliver::Delivered, deliver::Failure>) -
     matches!(
         delivery,
         Err(deliver::Failure::DeadPane
+            | deliver::Failure::Obscured
             | deliver::Failure::Lock
             | deliver::Failure::Abandoned { .. },)
     )
@@ -638,6 +639,7 @@ fn pre_paste_reason(failure: &deliver::Failure) -> Option<&'static str> {
     match failure {
         deliver::Failure::DeadPane => Some("dead pane"),
         deliver::Failure::Unproven { .. } => Some("pane not proven live"),
+        deliver::Failure::Obscured => Some("pane foreground hidden"),
         deliver::Failure::Storage => Some("body not stored"),
         deliver::Failure::Lock => Some("target lock held"),
         deliver::Failure::NoticeRefused { .. } => Some("notice not composed"),
@@ -836,11 +838,12 @@ mod tests {
 
     /// Every delivery failure, and the reason its record names when the
     /// refused delivery is a watchdog challenge — `None` where none is written.
-    fn refusals() -> [(crate::deliver::Failure, Option<&'static str>); 10] {
+    fn refusals() -> [(crate::deliver::Failure, Option<&'static str>); 11] {
         use crate::deliver::Failure;
         let body = || "/b".to_owned();
         [
             (Failure::DeadPane, Some("dead pane")),
+            (Failure::Obscured, Some("pane foreground hidden")),
             (
                 Failure::Unproven { body_file: body() },
                 Some("pane not proven live"),
@@ -1041,6 +1044,7 @@ mod tests {
     fn quota_retry_marker_names_only_proven_pre_submit_refusals() {
         for failure in [
             crate::deliver::Failure::DeadPane,
+            crate::deliver::Failure::Obscured,
             crate::deliver::Failure::Lock,
             crate::deliver::Failure::Abandoned {
                 held: DeferHeld::ComposerOccupied,
@@ -1078,6 +1082,7 @@ mod tests {
         // answers to — without it a busy seat loses its checkpoint ask for good.
         for failure in [
             crate::deliver::Failure::DeadPane,
+            crate::deliver::Failure::Obscured,
             crate::deliver::Failure::Lock,
             crate::deliver::Failure::Abandoned {
                 held: DeferHeld::ComposerOccupied,
@@ -1123,6 +1128,7 @@ mod tests {
         // because it shares their delivery path and failure vocabulary.
         for failure in [
             crate::deliver::Failure::DeadPane,
+            crate::deliver::Failure::Obscured,
             crate::deliver::Failure::Lock,
             crate::deliver::Failure::Abandoned {
                 held: DeferHeld::ComposerOccupied,

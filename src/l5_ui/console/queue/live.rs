@@ -262,6 +262,9 @@ pub(crate) fn seat_not_ready(
     match deliver::ready_now(&request((dir, session), bound, own)) {
         Readiness::Ready | Readiness::Unmodelled => None,
         Readiness::Dead => Some(WaitClass::NotRunning),
+        // A running tool the process table hides is no death: the line waits
+        // as for any pane ae cannot read.
+        Readiness::Obscured => Some(WaitClass::Unreadable),
         Readiness::Held(gate) => gate.waitable(),
     }
 }
