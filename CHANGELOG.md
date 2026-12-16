@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.66] - 2026-12-16
+Release proof: hp whole receipt of 6d8e31c1890c350b3a1946d3e4bfdc9d3655b99e
+- Pin that a busy steer refused between its marker and its paste withdraws, gives the copy back and delivers the ask once later
+- Read the pane wire of the busy-send tests again when a read ends inside a character
+- Freeze the acceptance tests for the orchestrator creating a named local session in one turn
+- Let the orchestrator create an explicitly requested local session in one turn
+- Add tests that the dispatcher's create refuses a blocked default seat
+- Refuse a blocked default seat in the dispatcher's create and verify only what ae can read
+- Bind the blocked-seat tests to an inert fake muse
+- Judge the roster a create is built from under the lock, override seats included
+- Judge one roster for a new seat create before it records a request, and carry it to the build
+- Refuse a create whose config or roster does not resolve before it records a request
+- Check the charter turn's new sentence on its saved body, not on the pointer the pane receives
+- Move the web charter seed's version pin to charter 11
+- Move the context push tests' current charter to 11
+- Move the rename charter test's delivered stamp to charter 11
+- Freeze the acceptance tests for the dispatcher render and the unidentified harness scope
+- Scope the dispatcher's quota guidance and refuse a recognized harness whose scope no client identifies
+- Judge an audited create's override blocks under the lock and scope the dispatcher's profile selection
+- Name LaunchAudit::is_create in the override judge flag instead of a closure
+- Scope the too-many-lines allowance to the dispatcher context acceptance test
+- Ask the tool adapter whether a harness is known instead of naming its unknown variant in the override judge
+- Declare the claude client in the shared rename fixture so the dispatcher's create identifies its scope
+- Pin the occupied and leftover-state refusals beside a standing block
+- Label the charter 11 seat ledger row v2026.12.66
+- Pin that the web server's shutdown survives a lost wake
+- Wake the web acceptor until it has ended before shutdown joins it
+- Decide a staged recovery's first stop in one tested function
+- Pin that a staged recovery spends no Enter on a pane already dead at its first read
+
 ## [v2026.12.65] - 2026-12-16
 Release proof: hp whole receipt of a31db759c7947c891b93292e525df0da90238d08
 - Name every web send 503, end a carry of only 503s as not sent, log refused connections, and keep a follow from closing admission while a draft waits
