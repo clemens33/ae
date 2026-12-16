@@ -3461,6 +3461,8 @@ release-prepare *args:
     trap clean_up EXIT
     git fetch {{GIT_REMOTE}} --tags || refuse "the tags of {{GIT_REMOTE}} cannot be fetched"
     work_root="$(mktemp -d)" || refuse "no temporary directory can be made"
+    physical="$(cd -P -- "$work_root" && pwd -P)" || refuse "the temporary directory cannot be entered"
+    work_root="$physical" # the name git lists
     git worktree add -q --detach "$work_root/tree" "$head" || refuse "the private worktree cannot be created"
     work="$work_root/tree"
     cd "$work"
@@ -3604,7 +3606,7 @@ release-verify *args:
     dir="${1#bundles=}"
     proof_identity || refuse "$proof_why"
     reply_dir="$(mktemp -d)" || refuse "no temporary directory can be made"
-    trap 'rm -rf "$reply_dir"' EXIT
+    trap 'status=$?; rm -rf "$reply_dir" || true; exit "$status"' EXIT
     merge_why=""
     head="$id_head"
     tree="$id_tree"
