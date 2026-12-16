@@ -176,7 +176,7 @@ Every `just` recipe of the Rust lanes and what it is. AGENTS.md carries the shor
 | Recipe | What it is |
 |---|---|
 | `just rust-setup` | bootstrap: toolchain + pinned tools. Idempotent |
-| `just test` / `just rust-check` | **the whole gate**: `rust-fmt-check` + `rust-lint` + `rust-fuzz-check` + `rust-test`. The hp runs it for a release, unless the hp's merge gate on a whole-green base proves the tree ([Release proof](#release-proof)) |
+| `just test` / `just rust-check` | **the whole gate**: `rust-fmt-check` + `rust-lint` + `rust-fuzz-check` + `rust-test`. The hp runs it for a release, unless the hp's merge gate on a whole-green base proves the tree ([Release proof](#release-proof)). One to three plain failures are repeated at once ([Repeats](#repeats-of-failed-tests)) |
 | `just test-affected [base=<ref>] [print=yes]` | **the merge gate** (M1, one hop): `rust-fmt-check` + `rust-lint` + `rust-fuzz-check`, then every unit test, the `doors`, `floor` and `gate` guard modules and the integration modules the change reaches, through the lane's filtered arm, plus the doctests when a `src/` file changed and `just check` when `install` changed. The whole lane when the selector cannot place the change. A clean committed tree that does not move; a green run writes the merge-gate receipt `merge-<tree hash>`, never the whole receipt. `print=yes` measures the working tree and prints the selection. It runs no test but may compile the selector, so run it inside a lane claim or at low load (see [The merge gate](#the-merge-gate)) |
 | `just pre` | **ADVISORY, NOT the gate**, never cited as it: `rust-fmt-check` + `rust-lint` + the unit tests + the guard tests of `just guards`, through the lane's filtered arm. No doctests, no fuzz compile, no retries; `just test` stays exact |
 | `just guards` | **ADVISORY, NOT the gate**, never cited as it: `rust-fmt-check` + the `doors`, `floor` and `gate` guard modules of `tests/it` + the whole-tree source censuses outside them (`GUARD_TESTS`: every `tests/it` test that reads a tree of source files or a seed corpus, which `every_census_test_runs_in_just_guards` derives from the source and fails for one missing from the list; the unit census `sc_147_every_watchdog_action_carries_its_pinned_alert_meaning`, `src/l2_model/events.rs:2860`, runs in `just pre` only), one justfile variable (`GUARD_FILTER`) that `just pre` reads too. No unit tests, lint, doctests, fuzz compile or retries. On a shared host it takes a lane claim like any multi-file filter |
@@ -193,7 +193,7 @@ Every `just` recipe of the Rust lanes and what it is. AGENTS.md carries the shor
 | `just rust-stress <filterset> [count=10] [secs=900]` | the BOUNDED repeat run: nextest `--stress-count` over ONE named filterset (a module or a test, never the suite), through the isolated lane. Refuses to start above load1 14 or when load1 cannot be read (status 1), refuses an empty or `all()` filter, a count or bound that is not a plain integer, or a host without `timeout`/`gtimeout` (status 2); threads are the lane's sizing (below), cargo runs at nice 10 under `timeout -k 5 <secs>` (status 124 when the bound ends it) and the lane reaps what it started. It judges the run's own JUnit report, not nextest's exit status alone: status 100 when any iteration failed, status 1 when one did not run or the report is missing (nextest 0.9.143 exits 0 when only the last iteration passed). Never in the gate, CI or mutants. See Stress runs |
 | `just rust-prune` / `rust-prune apply=yes` | THIS checkout's stale `ae` build output: the report is the default and removes nothing, `apply=yes` runs six fixed `cargo clean -p ae` cleans, each proved by a `--dry-run` path check first. Refuses a redirected target dir, a non-root cwd, a linked tree, a process using the checkout or a dry run it cannot prove (a stdout line that is not an absolute path inside its tree, no single valid `Summary`). Own tree only, never during a gate (`docs/development.md`) |
 | `just catalog-refresh [input=<file>.json]` | DEV-TIME ONLY, network: regenerate the model catalog snapshot `src/l2_model/catalog/snapshot.rs` from models.dev, staged under `.local/catalog` and replaced only after every step succeeds; `input=` regenerates from a pinned capture and its `.headers` file. Never reached by a test, gate, release or CI lane. Review the diff like code: rates feed `ae usage`, effort lists feed `ae init` |
-| `just test-macos` / `test-macos print=yes` | the Mac boundary subset: every unit test, the integration tests `.config/macos-subset` names, and the `gate::macos_subset` guard. A whole green run on a steady, clean Mac checkout writes a subset receipt. `print=yes` lists the filterset and tests. A malformed manifest refuses. [Release proof](#release-proof) |
+| `just test-macos` / `test-macos print=yes` | the Mac boundary subset: every unit test, the integration tests `.config/macos-subset` names, and the `gate::macos_subset` guard. A whole green run on a steady, clean Mac checkout writes a subset receipt. `print=yes` lists the filterset and tests. A malformed manifest refuses. One to three plain failures are repeated at once ([Repeats](#repeats-of-failed-tests)). [Release proof](#release-proof) |
 | `just release-proof [expect=<head>:<tree>] [hp=run] [record=<file>]` | the hp's whole green receipt for this clean HEAD over ssh, tried first, or else the hp's merge-gate receipt of this tree on a whole-green base; plus a matching Mac subset receipt or `just test-macos`. It prints one canonical `Release proof:` line and writes it to `record=<file>`. Needs `AE_RELEASE_HP` and `AE_RELEASE_HP_ROOT`. [Release proof](#release-proof) |
 | `just release-prepare proof=<absolute dir>` | the release commit from two receipts in a directory, for a release whose tests ran on other machines. It compiles, pushes, tags and publishes nothing. [A release from a directory](#a-release-from-a-directory) |
 | `just release-verify bundles=<absolute dir>` | checks two prebuilt bundles as data against the release commit HEAD and writes their `SHA256SUMS`. It runs, pushes and publishes nothing. [A release from a directory](#a-release-from-a-directory) |
@@ -755,6 +755,59 @@ end in `exec`, which an `EXIT` trap does not survive, so they and `check` write 
 set. `tests/it/gate/timings_regress.rs` pins the signal abort, the failing cleanup, the rotation race
 and the file-size limit.
 
+### Repeats of failed tests
+
+A whole `just test` and `just test-macos` do not lose a complete run to one to three tests that fail
+once. When nextest ends, the lane repeats only the failed tests, with the same test binaries, each one
+alone and three times in a row. All repeats must pass; then the run goes on with the doctests and
+writes its receipt. The first repeat that does not pass ends the run with status 100.
+
+The lane repeats only after a complete run of plain failures:
+
+- nextest ended with status 100, and the JUnit report of this run holds exactly the tests that
+  `cargo nextest list` names for the same selection, each once, with totals that agree. The reader
+  knows the exact form of such a report and refuses every other element, attribute or total;
+- one to three tests failed, each with the one type `test failure with exit code 101` (a failed
+  assertion or a panic) and a name of at most 256 bytes; every other test is a plain pass;
+- the checkout was clean when the run started, and HEAD, the tree and its cleanliness stay the same
+  before every repeat and after the last one. Untracked files count whatever `status.showUntrackedFiles`
+  says, and a `git status` that fails counts as a change;
+- the sha256 of every test binary and of the product binary is the same before the first repeat and
+  after the last one.
+
+Everything else keeps the status of nextest, and one `repeat: refused: <why>` line names the reason: a
+test that the per-test timeout ended, an abort, a signal, a failure that leaked, a fourth failure, a
+build error, a skipped, missing or foreign test. `just test-affected` (also with a whole verdict),
+`just pre`, `just guards`, the stress and mutation lanes and every filtered run never repeat.
+
+The name of the lane decides: `test` without arguments and `test-subset` (for `just test-macos`) may
+repeat, `test-once` (for a whole `just test-affected`) may not. No environment variable changes that.
+
+`.config/nextest.toml` and the justfile hold no nextest retries and no timeout that counts as a pass,
+because the report could not show them. The lane also clears inherited `NEXTEST_RETRIES` and
+`NEXTEST_FLAKY_RESULT`.
+
+**Leaks.** A test that passes but leaves a handle open counts as a pass in the first run, as in every
+green run: nextest counts it so, and its report shows no difference. A repeat is stricter: a repeated
+test that leaks has failed.
+
+**Reports.** The run and each repeat write their report into the scratch of the lane, through a copy of
+`.config/nextest.toml`. The repeats, the gate ledger and the timings row read only that report, so
+another run in the same checkout cannot supply or replace it. As its last act, after all waits of its
+cleanup, the lane puts the report of the first run at `target/nextest/<profile>/junit.xml`. If it cannot,
+it keeps the report and one `note:` line names the place, and a run with repeats ends with status 100:
+repeated tests count only with the report of the first run in place.
+
+**The result.** Every `just` process has a fresh id. After the report, the lane of a green run writes
+the result of the run (its kind, HEAD, tree and repeated tests, also when there are none) to
+`ae-repeats-<id>` in the same directory, for the process that started it. The receipt reads only the
+result of its own lane, and `release-proof` only that of the `just test` or `just test-macos` it
+started. A run without a result gets no receipt. Files older than a day are removed.
+
+The log names each repeat (`repeat: <binary id> <test name>: pass <n> of 3`) and the sum at the end.
+Repeats are never hidden: the receipt and the release notes name every repeated test.
+`tests/it/gate/partial_repeat_spec.rs` is the frozen acceptance.
+
 ### The gate receipt
 
 A whole `just test` (no filter, exit 0) on a clean committed tree ends by writing a gate-receipt:
@@ -789,6 +842,11 @@ host time`. `lock_hash` and `toolchain_pin` are the sha256 of `Cargo.lock` and `
 `inventory` is the sha256 of the sorted `cargo nextest list` lines and `inventory_count` their number.
 `scratch` is the filesystem kind under the lane's scratch base (`AE_TEST_TMPDIR`, else `/tmp`: the base the lane itself uses, so a release run with another `AE_TEST_TMPDIR` than the gate costs one full gate). `harness` records seven
 `name=first line of --version` entries (or `name=absent`) and never decides.
+
+A run that repeated tests ([Repeats](#repeats-of-failed-tests)) writes `version=2`: the same lines, then
+`repeated` (1 to 3) and `repeated_tests`, the `;`-joined names `<binary id> <test name>`, unique and in C
+order. The Mac subset receipt below has the same two last lines in that case. The strict reader refuses
+version 2 without them and version 1 with them. A run without repeats writes version 1.
 
 A receipt is never overwritten by a red run, so a later red run does not invalidate a fresh green
 receipt for the same tree: the green run tested exactly that tree, and the red one only adds that some
@@ -897,9 +955,9 @@ ALL of these hold:
   commit is whole-green with a valid hp whole receipt of its own (the strict (A) grammar; its tree and
   HEAD; `lock_hash` and `toolchain_pin` from that commit's own `Cargo.lock` and
   `rust-toolchain.toml`; `rustc` and `nextest` equal to the merge-gate receipt's; the same hp; at most
-  24 h old). A canonical release bump is also whole-green when its parent holds a valid hp whole receipt of its
+  24 h old; without repeated tests, because a run with repeats is never a base). A canonical release bump is also whole-green when its parent holds a valid hp whole receipt of its
   own, as above, and it inherits that receipt's age (never a receipt its parent inherited); its own CHANGELOG.md marker must then be absent or the (A) line naming its parent's
-  tree. A newer whole-green commit refuses with `run the merge gate with base=<it>`. An `error`
+  tree and no repeated test. A newer whole-green commit refuses with `run the merge gate with base=<it>`. An `error`
   status, or a receipt reported present that the hp then does not hand over, refuses (B); a receipt
   handed over but invalid is skipped;
 - between W and HEAD lies at most one commit whose subject starts `chore(release)`, and that one is a
@@ -921,7 +979,9 @@ The refusal reason of (B) is printed first as one `release-proof: no merge-gate 
 
 **The proof line.** Every proof prints one canonical line, prefixed `release-proof: `:
 
-- `Release proof: hp whole receipt of <tree>` for (A), also after the parallel hp leg;
+- `Release proof: hp whole receipt of <tree>` for (A), also after the parallel hp leg. When tests were
+  repeated, the line goes on with `; repeated 3 times after one failure: Linux <name>, <name> and macOS
+  <name>`, without the part of a machine that repeated nothing;
 - `Release proof: hp merge gate on base <W>, whole receipt age <s>s, not selected: <N> of <M>` for
   (B); a whole merge-gate verdict prints `not selected: 0 of all`, and a base receipt dated up to
   300 s in the future prints age `0s`;
@@ -936,7 +996,8 @@ bump commit's own CHANGELOG.md, so a later git-cliff run cannot erase it.
 
 **The Mac half.** `release-proof` reuses the local subset receipt when it parses strictly, is at most
 24 h old, and matches the current HEAD, tree, host, Darwin, architecture, tmux version, subset hash
-and toolchain pin hash. It prints the receipt path and age on a match. On a miss, it prints why and
+and toolchain pin hash. The merge-gate proof (B) refuses a subset that repeated tests, because its line
+cannot name them. It prints the receipt path and age on a match. On a miss, it prints why and
 runs `just test-macos`.
 
 `just test-macos` runs every unit test plus the integration modules and exact tests
@@ -969,6 +1030,7 @@ does not find `just` or the pinned tools.
 `release-proof: DEVIATION: whole suite on this Mac, no hp proof`. A fresh local receipt of this tree
 (the old local match: same host, every deciding fact equal, at most 24 h old) then vouches without a
 test run; otherwise the whole `just test` runs on the Mac, and `just test-macos` does not run again.
+A run or a receipt with repeated tests refuses here, because the DEVIATION line cannot name them.
 Agents never set `AE_RELEASE_HP=local`: it is the human's call when the hp is unavailable.
 
 After the proof, `rust-fmt-check`, `rust-lint`, `rust-fuzz-check` and the doctests run again on the

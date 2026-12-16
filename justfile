@@ -229,8 +229,10 @@ test-macos *args: _build-host
     echo "test-macos: $subset_run" >&2
     # The lane's timings row (`TIMINGS`) names this caller and the subset kind.
     export AE_TIMINGS_RECIPE=test-macos AE_TIMINGS_KIND=subset
-    nest just _tmux-isolated test -E "$subset_run"
-    if [[ -z "$mac_start_facts" ]] || ! mac_receipt_write; then
+    # The lane `test-subset` is `test` that may repeat up to three failed tests (`REPEAT`).
+    nest just _tmux-isolated test-subset -E "$subset_run"
+    receipt_repeats_up "{{ REPEAT_RECORD }}" "{{ REPEAT_CALLER }}"
+    if [[ -z "$mac_start_facts" ]] || ! mac_receipt_write "{{ REPEAT_RECORD }}"; then
         receipt_note "not written: $receipt_why"
     fi
 
@@ -1016,7 +1018,8 @@ test-affected *args: _build-host
             echo "test-affected: whole: ${reason%% *}: ${reason#* }" >&2
         done
         export AE_TIMINGS_KIND=whole
-        nest just _tmux-isolated test
+        # `test-once` is the bare lane that never repeats a failed test: the merge gate has no repeats.
+        nest just _tmux-isolated test-once
     else
         echo "test-affected: subset: ${owners[*]}" >&2
         echo "test-affected: not selected: $not_selected of $total integration tests (M1 gap)" >&2
@@ -2949,14 +2952,15 @@ release:
     proof_record="$(mktemp)"
     proof_status=0
     nest just release-proof "expect=$proof_head:$proof_tree" hp=run "record=$proof_record" || proof_status=$?
-    # The record is exactly one canonical line and its LF, at most 512 bytes; an (A) line names
+    # The record is exactly one canonical line and its LF, at most 2048 bytes (the longest line names
+    # six repeated tests of at most 256 bytes each); an (A) line names
     # exactly the tree proved here. The canonical grammar is ASCII, so its length plus the LF must
     # equal the file's byte count: bash drops a NUL from the text, never from that count.
     proof_text=""
     proof_size=0
     if [[ -f "$proof_record" && ! -L "$proof_record" ]]; then
         proof_size="$(wc -c <"$proof_record" | tr -d ' ')" || proof_size=0
-        if ((proof_size <= 512)); then
+        if ((proof_size <= 2048)); then
             proof_text="$(cat "$proof_record" && printf x)" || proof_text=""
         fi
     fi
@@ -3287,10 +3291,13 @@ release-proof *args: _build-host
         echo "release-proof: DEVIATION: whole suite on this Mac, no hp proof (AE_RELEASE_HP=local, the human-only override)"
         local_root="$(receipt_root "$(git rev-parse --git-common-dir 2>/dev/null || true)")" || proof_refuse "not inside a git checkout"
         if receipt_match "$local_root/.local/gate-receipts/$tree"; then
+            [[ -z "$r_repeated_tests" ]] || proof_refuse "the whole receipt on this Mac names repeated tests (${r_repeated_tests//;/, }), and the DEVIATION line cannot: a release on this Mac alone needs a run without repeats"
             echo "release-proof: a whole green just test on this Mac vouches for this tree ($((receipt_age / 60)) min ago): no tests run"
         else
             echo "release-proof: no local receipt matches ($receipt_why): running the whole gate, just test"
             nest just test || proof_refuse "the whole gate failed on this Mac"
+            receipt_repeats "{{ REPEAT_RECORD }}" whole "$head" "$tree" || proof_refuse "$receipt_why"
+            [[ -z "$receipt_repeated" ]] || proof_refuse "the whole gate on this Mac repeated ${receipt_repeated//;/, }, and the DEVIATION line cannot name it: a release on this Mac alone needs a run without repeats"
         fi
         proof_same "$head" "$tree" || proof_refuse "$proof_why while the whole Mac gate ran"
         proof_line="Release proof: DEVIATION, whole suite on this Mac (AE_RELEASE_HP=local)"
@@ -3314,7 +3321,16 @@ release-proof *args: _build-host
     hp_query
     parallel=no
     mac_reused=no
+    mac_repeated=""
+    hp_repeated=""
     proof=whole
+    # The repeats of a subset that ran here come from the lane's own record, so a receipt that
+    # could not be written never hides them.
+    mac_subset_repeats() {
+        receipt_repeats "{{ REPEAT_RECORD }}" subset "$head" "$tree" || proof_refuse "$receipt_why"
+        mac_repeated="$receipt_repeated"
+        mac_repeats_ok
+    }
     if ((status != 0)); then
         # No whole receipt could be read: proof (B), when the hp positively has none and its
         # merge gate vouches for this tree. Anything else goes on as without (B).
@@ -3380,18 +3396,21 @@ release-proof *args: _build-host
         ((age >= -300)) || proof_refuse "the hp receipt is dated $((-age)) s in the future, beyond the 300 s of clock skew allowed"
         ((age <= 86400)) || proof_refuse "the hp receipt is stale: $((age / 3600)) h old, the limit is 24 h"
         proof_same "$head" "$tree" || proof_refuse "$proof_why while the hp was asked"
-        echo "release-proof: the hp ($r_host) ran the whole suite green on this tree $((age / 60)) min ago"
-        proof_line="Release proof: hp whole receipt of $tree"
+        hp_repeated="$r_repeated_tests"
+        echo "release-proof: the hp ($r_host) ran the whole suite green on this tree $((age / 60)) min ago${hp_repeated:+, after repeats of ${hp_repeated//;/, }}"
     else
         proof_same "$head" "$tree" || proof_refuse "$proof_why while the hp was asked"
         echo "release-proof: the hp ($merge_host) ran the merge gate on this tree $((merge_gate_age / 60)) min ago, measured from $merge_base_commit"
     fi
-    echo "release-proof: $proof_line"
     if [[ "$parallel" == no ]] && ! mac_receipt_reuse; then
         echo "release-proof: running the Mac boundary subset, just test-macos"
         nest just test-macos || proof_refuse "the Mac boundary subset failed"
         proof_same "$head" "$tree" || proof_refuse "$proof_why while the Mac subset ran"
+        mac_subset_repeats
     fi
+    # Both halves are known now: a whole line names every repeated test of either one.
+    [[ "$proof" == merge ]] || proof_line_whole "$tree" "$hp_repeated" "$mac_repeated"
+    echo "release-proof: $proof_line"
     proof_record_write
     if [[ "$proof" == merge && "$mac_reused" == yes ]]; then
         echo "release-proof: ok: the hp merge gate on a whole-green base and the Mac receipt prove this tree, on HEAD $head"
@@ -3502,6 +3521,7 @@ release-prepare *args:
     [[ -f "$dir/suite/receipt" && ! -L "$dir/suite/receipt" ]] && head -c 8193 "$dir/suite/receipt" >"$reply_dir/suite" || refuse "$dir/suite/receipt cannot be read"
     (($(wc -c <"$reply_dir/suite") <= 8192)) || refuse "the suite receipt is larger than 8192 bytes"
     receipt_parse "$reply_dir/suite" || refuse "the suite receipt is $receipt_why"
+    suite_repeated="$r_repeated_tests"
     prepare_same suite tree head lock_hash toolchain_pin
     [[ "$r_nextest" == "cargo-nextest {{ NEXTEST_VERSION }}" || "$r_nextest" == "cargo-nextest {{ NEXTEST_VERSION }} "* ]] || refuse "the suite receipt names another nextest than the pin"
     [[ -n "$channel" && "$r_rustc" == "rustc $channel "* ]] || refuse "the suite receipt names another rustc than the pin"
@@ -3512,7 +3532,7 @@ release-prepare *args:
     prepare_same mac tree head toolchain_pin subset_hash
     [[ "$r_arch" == arm64 ]] || refuse "the mac receipt names another architecture"
     prepare_age mac 0
-    proof_line="Release proof: hp whole receipt of $tree"
+    proof_line_whole "$tree" "$suite_repeated" "$r_repeated_tests"
     proof_line_kind "$proof_line" || refuse "the proof line is not canonical"
 
     old="$(just version)" || refuse "the version of $head cannot be read"
@@ -4127,9 +4147,10 @@ rust-setup:
 # which is the only point that is "the start of the whole run" without adding a
 # dependency to the gate. The receipt writer compares it with the end of the run.
 # It never fails `just` (a non-git directory gives an empty snapshot) and takes no git
-# lock. It needs only `sh` and `git` on `PATH`, and it costs one `git status` per `just`
+# lock. Untracked files count whatever the git config says, and a status that git cannot
+# read is `dirty`. It needs only `sh` and `git` on `PATH`, and it costs one `git status` per `just`
 # invocation.
-RUN_START := `h="$(git rev-parse --verify -q HEAD 2>/dev/null)"; t="$(git rev-parse --verify -q 'HEAD^{tree}' 2>/dev/null)"; [ -n "$h" ] && [ -n "$t" ] || exit 0; if [ -z "$(git --no-optional-locks status --porcelain 2>/dev/null)" ]; then echo "$h $t clean"; else echo "$h $t dirty"; fi`
+RUN_START := `h="$(git rev-parse --verify -q HEAD 2>/dev/null)"; t="$(git rev-parse --verify -q 'HEAD^{tree}' 2>/dev/null)"; [ -n "$h" ] && [ -n "$t" ] || exit 0; if s="$(git --no-optional-locks status --porcelain --untracked-files=all 2>/dev/null)" && [ -z "$s" ]; then echo "$h $t clean"; else echo "$h $t dirty"; fi`
 
 # Its last act is the GATE RECEIPT (`RECEIPT` below): a whole green run on a clean
 # committed tree writes one file naming that tree, so `just release` need not run
@@ -4158,7 +4179,7 @@ rust-check: _build-host rust-fmt-check rust-lint rust-fuzz-check rust-test
     receipt_start="{{ RUN_START }}"
     receipt_steady() {
         local head_now tree_now
-        if [[ -n "$(git status --porcelain 2>/dev/null || echo unreadable)" ]]; then
+        if [[ -n "$(git status --porcelain --untracked-files=all 2>/dev/null || echo unreadable)" ]]; then
             receipt_why="the working tree is not clean, and a receipt names a committed tree"
             return 1
         fi
@@ -4185,6 +4206,8 @@ rust-check: _build-host rust-fmt-check rust-lint rust-fuzz-check rust-test
         # A receipt names a COMMITTED tree. Staged, unstaged and untracked changes all
         # mean the tests ran on something no tree hash names.
         receipt_steady || { receipt_note "not written: $receipt_why"; return 0; }
+        # Tests that the lane repeated are named in the receipt, which then is version 2.
+        receipt_repeats "{{ REPEAT_RECORD }}" whole "$receipt_head" "$receipt_tree" || { receipt_note "not written: $receipt_why"; return 0; }
         dir="$root/.local/gate-receipts"
         if [[ -L "$dir" ]] || ! mkdir -p "$dir" 2>/dev/null; then
             receipt_note "not written: $dir is not a usable directory"
@@ -4202,6 +4225,7 @@ rust-check: _build-host rust-fmt-check rust-lint rust-fuzz-check rust-test
             receipt_note "not written: ${receipt_why:-the receipt could not be published}"
         fi
     }
+    receipt_repeats_up "{{ REPEAT_RECORD }}" "{{ REPEAT_CALLER }}"
     receipt_write || true
     exit 0
 
@@ -4376,6 +4400,17 @@ SIZING := '''
 # drift between this line and the nextest config.
 NEXTEST_JUNIT := "target/nextest/${NEXTEST_PROFILE:-default}/junit.xml"
 
+# THE RESULT OF ONE RUN (`REPEAT`): `<whole or subset> <head> <tree>`, then one line for each test it
+# repeated, none for a run without repeats. Every `just` process makes a fresh id and passes it to its
+# children in `AE_REPEAT_RUN`. The lane writes its result for the process that started it
+# (`REPEAT_CALLER`), and a recipe reads only the result that its own child wrote (`REPEAT_RECORD`), so
+# neither another run nor an exported value can replace it. `rust-check` and `test-macos` hand the
+# result on to their own caller, which `release-proof` reads. The lane removes the id from the
+# environment of the tests. A run whose result is missing gets no receipt.
+export AE_REPEAT_RUN := uuid()
+REPEAT_RECORD := parent_directory(NEXTEST_JUNIT) + "/ae-repeats-" + AE_REPEAT_RUN
+REPEAT_CALLER := if env("AE_REPEAT_RUN", "") =~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' { parent_directory(NEXTEST_JUNIT) + "/ae-repeats-" + env("AE_REPEAT_RUN", "") } else { "" }
+
 # THE GATE LEDGER (P1d): what a whole green gate cost, in test-seconds, so a slice
 # that adds ten minutes of waiting shows in the next report instead of surfacing a
 # month later. After nextest AND the doctests passed, a WHOLE run (no filter) of
@@ -4458,6 +4493,348 @@ LEDGER := '''
     }
 '''
 
+# REPEATS OF FAILED TESTS, in the bare whole run (`just test`) and in `just test-macos` only. When
+# nextest ends with status 100 and its complete report holds exactly the tests of the selection with
+# one to three plain failures (`test failure with exit code 101`), each failed test runs three more
+# times alone and must pass each time. Then the run goes on as after a green nextest. Anything else
+# ends with the status of nextest and one `repeat: refused: <why>` line: a timeout, an abort, a
+# signal, a failure that leaked, a fourth failure, a skipped or missing test, or a checkout that was
+# not clean when the run started. The first repeat that does not pass ends the lane with status 100;
+# a signal keeps its own status.
+#
+# Which lane may repeat is its name: `test` without arguments and `test-subset`. `test-once` is `test`
+# without repeats. No environment variable opens or closes it.
+#
+# The run and each repeat write a report of their own in the lane's scratch, through a copy of
+# `.config/nextest.toml` with another `path` for the report: another run in this checkout can neither
+# supply nor replace it. The lane puts the report of the first run at `NEXTEST_JUNIT` when it ends. The copy for the
+# repeats also marks a test that leaks a handle as failed. In the first run a test that passes and
+# leaks is a pass, as in every run without repeats: the report shows no difference.
+#
+# The repeats prove the same build: HEAD, the tree and its cleanliness are checked before every
+# repeat and after the last one, and the sha256 of every test binary and of the product binary is
+# taken before the first repeat and after the last one. `REPEAT_RECORD` is the result for the
+# receipt, with or without repeats. `.config/nextest.toml` holds no retries and no timeout that
+# counts as a pass, because the report could not show either; the lane clears the two variables of
+# nextest that could add them.
+#
+# bash 3.2 safe (a Mac's /bin/bash). The perl texts hold no single quote.
+REPEAT := REPEAT_NAMES + '''
+    # repeat_reader <report> <list>: the report holds exactly the listed tests, each passed or
+    # plainly failed. It prints their number, then the failed names in C order; else exit 1 with the reason.
+    repeat_reader='
+        use strict; use warnings;
+        sub deny { print "$_[0]\n"; exit 1 }
+        my ($report, $list) = @ARGV;
+        my (%want, %seen, @failed, @stack);
+        open(my $l, "<:raw", $list) or deny("the list of tests cannot be read");
+        while (my $line = <$l>) {
+            chomp $line;
+            $line =~ /^[!-~]+ [!-~]+$/ or deny("the list of tests holds a line that is not one binary id and one test name");
+            $want{$line}++ and deny("the list of tests names one test twice: $line");
+        }
+        %want or deny("the list of tests is empty");
+        open(my $r, "<:raw", $report) or deny("the report cannot be read");
+        my $x = do { local $/; <$r> };
+        defined $x && $x =~ /\A<\?xml version="1\.0" encoding="UTF-8"\?>\s*/gc or deny("the report does not start as XML");
+        my $chars = $x;
+        my $allowed = sub { my $c = shift; $c == 9 || $c == 10 || $c == 13 || $c >= 0x20 && $c <= 0xD7FF || $c >= 0xE000 && $c <= 0xFFFD || $c >= 0x10000 && $c <= 0x10FFFF };
+        utf8::decode($chars) && $chars !~ /[^\x09\x0a\x0d\x20-\x{d7ff}\x{e000}-\x{fffd}\x{10000}-\x{10ffff}]/ or deny("the report holds a character that XML does not allow");
+        while ($chars =~ /&#(?:x([0-9A-Fa-f]{1,6})|([0-9]{1,7}));/g) {
+            $allowed->(defined $1 ? hex($1) : $2) or deny("the report holds a character that XML does not allow");
+        }
+        my $plain = sub { $_[0] !~ /&(?!(?:amp|lt|gt|quot|apos|#[0-9]{1,7}|#x[0-9A-Fa-f]{1,6});)/ && index($_[0], "]]>") < 0 };
+        my @totals = qw(tests skipped disabled failures errors);
+        my %may = (testsuites => [qw(name uuid timestamp time), @totals], testsuite => [qw(name timestamp time), @totals],
+            testcase => [qw(name classname timestamp time)], failure => [qw(message type)], "system-out" => [], "system-err" => []);
+        my %prose = map { $_ => 1 } qw(failure system-out system-err);
+        my %inside = (testsuites => "", testsuite => "testsuites", testcase => "testsuite",
+            failure => "testcase", "system-out" => "testcase", "system-err" => "testcase");
+        my ($root, $suite, $case, $sum, $failures) = (undef, undef, undef, 0, 0);
+        my $totals = sub {
+            my ($what, $at, $tests, $bad) = @_;
+            for (["tests", $tests], ["failures", $bad], ["errors", 0]) {
+                my ($key, $n) = @$_;
+                defined $at->{$key} && $at->{$key} eq $n or deny("the $key total of $what does not agree with its cases");
+            }
+            for (qw(skipped disabled)) {
+                !defined $at->{$_} || $at->{$_} eq "0" or deny("the $_ total of $what is not 0");
+            }
+        };
+        while (pos($x) < length $x) {
+            if ($x =~ /\G([^<]+)/gc) {
+                my $text = $1;
+                $plain->($text) or deny("the report is cut short or is not well-formed");
+                @stack && $prose{$stack[-1][0]} || $text !~ /\S/ or deny("the report holds text out of place");
+            } elsif ($x =~ /\G<\/([A-Za-z-]+)\s*>/gc) {
+                @stack && $stack[-1][0] eq $1 or deny("the report closes <$1> out of place");
+                my $at = pop(@stack)->[1];
+                if ($1 eq "testcase") {
+                    $at->{bad} > 1 and deny("a test has two failures: $case");
+                    $suite->{n}++;
+                    if ($at->{bad}) { push @failed, $case; $suite->{bad}++ }
+                } elsif ($1 eq "testsuite") {
+                    $totals->("the suite $at->{name}", $at, $at->{n}, $at->{bad});
+                    $sum += $at->{n}; $failures += $at->{bad};
+                } elsif ($1 eq "testsuites") {
+                    $totals->("the report", $at, $sum, $failures);
+                }
+            } elsif ($x =~ /\G<([A-Za-z-]+)((?:\s+[A-Za-z:_-]+="[^"<]*")*)\s*(\/?)>/gc) {
+                my ($tag, $text, $empty) = ($1, $2, $3);
+                my %at;
+                while ($text =~ /\s+([A-Za-z:_-]+)="([^"]*)"/g) {
+                    exists $at{$1} and deny("the report repeats the attribute $1");
+                    $at{$1} = $2;
+                }
+                !exists $at{n} && !exists $at{bad} or deny("the report marks <$tag> with an unknown attribute");
+                @at{qw(n bad)} = (0, 0);
+                my $over = @stack ? $stack[-1][0] : "";
+                exists $inside{$tag} && $inside{$tag} eq $over or deny("the report marks a test with <$tag>, which is neither a pass nor a plain failure");
+                my %known = map { $_ => 1 } qw(n bad), @{$may{$tag}};
+                for (sort keys %at) {
+                    $known{$_} or deny("the report marks <$tag> with $_, which is neither a pass nor a plain failure");
+                    $plain->($at{$_}) or deny("the report is cut short or is not well-formed");
+                }
+                if ($tag eq "testsuites") {
+                    $root++ and deny("the report has two roots");
+                } elsif ($tag eq "testsuite") {
+                    defined $at{name} or deny("a suite of the report has no name");
+                    $suite = \%at;
+                } elsif ($tag eq "testcase") {
+                    defined $at{name} && defined $at{classname} && $at{classname} eq $suite->{name} or deny("a test of the report does not name its binary");
+                    $case = "$at{classname} $at{name}";
+                    $seen{$case}++ and deny("the report holds a test twice: $case");
+                    $want{$case} or deny("the report holds a test outside the selection: $case");
+                } elsif ($tag eq "failure") {
+                    my $type = defined $at{type} ? $at{type} : "no type";
+                    $type eq "test failure with exit code 101" or deny("not a plain failure: $case ($type)");
+                    $stack[-1][1]{bad}++;
+                }
+                if ($empty) {
+                    $tag eq "testcase" and $suite->{n}++;
+                    $tag eq "testsuite" and $totals->("the suite $at{name}", \%at, 0, 0);
+                    $tag eq "testsuites" and $totals->("the report", \%at, 0, 0);
+                } else {
+                    push @stack, [$tag, \%at];
+                }
+            } else {
+                deny("the report is cut short or is not well-formed");
+            }
+        }
+        $root && !@stack or deny("the report is cut short");
+        $seen{$_} or deny("the report misses a test of the selection: $_") for sort keys %want;
+        print scalar(keys %seen), "\n", map { "$_\n" } sort @failed;
+    '
+    # repeat_paths <list>: the paths of every test binary and of every product binary, from the JSON list
+    # of nextest on stdin. It must hold `ae` and the binary of every test in <list>; else exit 1.
+    repeat_paths='
+        use strict; use warnings;
+        use JSON::PP;
+        binmode(STDOUT, ":utf8");
+        my $j = do { local $/; <STDIN> };
+        my $list = eval { JSON::PP->new->utf8->decode($j) };
+        sub hash { ref $_[0] eq "HASH" ? $_[0] : exit 1 }
+        sub text { defined $_[0] && !ref $_[0] && length $_[0] && $_[0] !~ /[\x00-\x1f]/ ? $_[0] : exit 1 }
+        my $build = hash(hash($list)->{"rust-build-meta"});
+        my $target = text($build->{"target-directory"});
+        my $tests = hash($list->{"rust-binaries"});
+        my $products = hash($build->{"non-test-binaries"});
+        my (%path, $ae);
+        for my $id (keys %$tests) {
+            my $at = hash($tests->{$id});
+            text($at->{"binary-id"}) eq $id or exit 1;
+            $path{text($at->{"binary-path"})} = 1;
+        }
+        %path or exit 1;
+        open(my $listed, "<", $ARGV[0]) or exit 1;
+        while (my $line = <$listed>) {
+            $line =~ /^(\S+) \S+$/ && exists $tests->{$1} or exit 1;
+        }
+        for my $package (keys %$products) {
+            ref $products->{$package} eq "ARRAY" or exit 1;
+            for my $at (map { hash($_) } @{$products->{$package}}) {
+                next if text($at->{kind}) ne "bin-exe";
+                my $at_path = text($at->{path});
+                $path{$at_path =~ /^\// ? $at_path : "$target/$at_path"} = 1;
+                $ae = 1 if text($at->{name}) eq "ae";
+            }
+        }
+        $ae or exit 1;
+        print map { "$_\n" } sort keys %path;
+    '
+    repeat_config=""
+    repeat_public=""
+    repeat_staged=""
+    repeat_off=""
+    repeat_passed=()
+    repeat_ready=no
+    # repeat_config_write <out> <report> [strict]: `.config/nextest.toml` with <report> as the report;
+    # strict also fails a test that leaks a handle. 1 when that file has not exactly the lines for it.
+    repeat_config_write() {
+        [[ "$2" != *[\"\\]* && -f .config/nextest.toml ]] || return 1
+        awk -v report="$2" -v strict="${3:-}" '
+            /^path = "junit[.]xml"$/ { print "path = \"" report "\""; paths++; next }
+            { print }
+            strict != "" && $0 == "[profile.default]" { print "leak-timeout = { period = \"200ms\", result = \"fail\" }"; profiles++ }
+            END { exit !(paths == 1 && (strict == "" || profiles == 1)) }' .config/nextest.toml >"$1"
+    }
+    # repeat_prepare <path>: the report of this run goes to the lane's scratch, named by
+    # $repeat_config, and to <path> when the lane ends. Without one the run goes on as it is, but a
+    # failed test is not repeated.
+    repeat_prepare() {
+        repeat_public="$1"
+        [[ -z "$repeat_record" ]] || rm -f "$repeat_record" 2>/dev/null || { echo "Error: an earlier result cannot be removed: $repeat_record" >&2; exit 1; }
+        # nextest reads a relative report path under its own store, and AE_TEST_TMPDIR can be relative.
+        repeat_dir="$test_tmux_tmp/repeat"
+        [[ "$repeat_dir" == /* ]] || repeat_dir="$PWD/$repeat_dir"
+        if mkdir "$repeat_dir" && repeat_config_write "$repeat_dir/first.toml" "$repeat_dir/first.xml"; then
+            repeat_config="$repeat_dir/first.toml"
+        else
+            repeat_off="the nextest config of this checkout gives the run no report of its own"
+        fi
+        [[ ! -d "$1" ]] || repeat_off="a directory is at the place of the report: $1"
+    }
+    # repeat_stage: the report of the first run beside its usual place, as $repeat_staged, or 1 when it
+    # cannot be copied. The cleanup calls it after its waits and before the scratch goes. Nothing of this
+    # run reads the report there.
+    repeat_stage() {
+        local copy="$repeat_public.$$"
+        [[ -n "$repeat_config" && -f "$repeat_dir/first.xml" && ! -L "$repeat_dir/first.xml" ]] || return 0
+        if mkdir -p "${repeat_public%/*}" && rm -f "$copy" && cp "$repeat_dir/first.xml" "$copy" && [[ -f "$copy" && ! -L "$copy" ]]; then
+            repeat_staged="$copy"
+            return 0
+        fi
+        rm -f "$copy" || true
+        echo "note: the report of this run cannot be put at $repeat_public; it stays at $repeat_dir/first.xml until the next lane starts" >&2
+        return 1
+    }
+    # repeat_end <status>: the last act of the lane, and its status. It puts the report in place, then
+    # writes the result, which exists only for a run that reached its end. rename(2) and not mv: mv puts
+    # the file into a directory of that name and calls it done. A run with repeats is green only with
+    # the report of its first run in place.
+    repeat_end() {
+        local placed=no
+        if [[ -n "$repeat_staged" ]]; then
+            if perl -e 'exit !rename $ARGV[0], $ARGV[1]' "$repeat_staged" "$repeat_public"; then
+                placed=yes
+            else
+                echo "note: the report of this run cannot be put at $repeat_public; it stays at $repeat_staged" >&2
+            fi
+        fi
+        (($1 == 0)) && [[ "$repeat_ready" == yes ]] || return "$1"
+        if ((${#repeat_passed[@]} == 0)); then
+            repeat_result || echo "note: the result of this run cannot be written at $repeat_record, so it gets no receipt" >&2
+            return 0
+        fi
+        [[ "$placed" == yes ]] || { repeat_refuse "the report of the first run is not at its place, so its repeats do not count"; return 100; }
+        repeat_result "${repeat_passed[@]}" || { echo "repeat: the repeated tests cannot be written at $repeat_record" >&2; return 100; }
+    }
+    # repeat_result [repeated test...]: the result of this run for its caller; a lane without one has no reader
+    repeat_result() {
+        local dir="${repeat_record%/*}"
+        [[ -n "$repeat_record" ]] || return 0
+        mkdir -p "$dir" 2>/dev/null && printf '%s\n' "$repeats ${repeat_begin% *}" ${1+"$@"} 2>/dev/null >"$repeat_record.tmp" && perl -e 'exit !rename $ARGV[0], $ARGV[1]' "$repeat_record.tmp" "$repeat_record" || return 1
+        # The results of runs that ended more than a day ago serve nobody.
+        find "$dir" -maxdepth 1 -type f -name 'ae-repeats-*' -mtime +1 -exec rm -f {} + 2>/dev/null || true
+    }
+    # repeat_signalled <status>: a signal ended the step. Another status above 128 is only a failure.
+    repeat_signalled() {
+        ((nest_signal == 0)) || return 0
+        (($1 > 128)) && kill -l "$(($1 - 128))" >/dev/null 2>&1
+    }
+    repeat_refuse() { echo "repeat: refused: $1" >&2; }
+    repeat_steady() {
+        local now
+        [[ -z "$(git --no-optional-locks status --porcelain --untracked-files=all 2>/dev/null || echo unreadable)" ]] || { repeat_why="the working tree is not clean any more"; return 1; }
+        now="$(git rev-parse --verify -q HEAD 2>/dev/null) $(git rev-parse --verify -q 'HEAD^{tree}' 2>/dev/null)" || now=""
+        [[ "$now" == "$repeat_start" ]] || { repeat_why="HEAD or the tree moved during the run"; return 1; }
+    }
+    # repeat_hash <out>: the sha256 of every binary in $repeat_dir/paths
+    repeat_hash() {
+        local path
+        while IFS= read -r path; do
+            [[ -f "$path" ]] || return 1
+            if command -v sha256sum >/dev/null 2>&1; then sha256sum "$path"; else shasum -a 256 "$path"; fi || return 1
+        done <"$repeat_dir/paths" >"$1"
+    }
+    # repeat_list <out> <nextest list arguments...>: 1 when the list failed, 128 + signal on a signal
+    repeat_list() {
+        local out="$1" status=0
+        shift
+        detached nice -n 10 cargo nextest list --locked --all-features "$@" >"$out" 2>"$repeat_dir/list-err" || status=$?
+        ((status != 0)) || return 0
+        sed 's/^/repeat: list: /' "$repeat_dir/list-err" >&2 || true
+        repeat_signalled "$status" || status=1
+        return "$status"
+    }
+    # repeat_tests <start of the run> [nextest arguments...]: the failed tests go to $failed of the caller
+    repeat_tests() {
+        local state="$1" total=0 count=0 name n status line names="" again="$repeat_dir/again.xml"
+        shift
+        [[ -z "$repeat_off" ]] || { repeat_refuse "$repeat_off"; return 100; }
+        [[ -f "$repeat_dir/first.xml" && ! -L "$repeat_dir/first.xml" ]] || { repeat_refuse "this run left no plain report"; return 100; }
+        repeat_start="${state% *}"
+        [[ "$state" == *" clean" ]] || { repeat_refuse "the working tree was not clean when the run started"; return 100; }
+        repeat_steady || { repeat_refuse "$repeat_why"; return 100; }
+        status=0
+        repeat_list "$repeat_dir/list" --message-format oneline ${1+"$@"} || status=$?
+        ((status <= 1)) || return "$status"
+        ((status == 0)) || { repeat_refuse "cargo nextest list failed"; return 100; }
+        perl -e "$repeat_reader" "$repeat_dir/first.xml" "$repeat_dir/list" >"$repeat_dir/plan" ||
+            { repeat_refuse "$(head -n 1 "$repeat_dir/plan")"; return 100; }
+        while IFS= read -r line; do
+            if ((total == 0)); then total="$line"; else failed+=("$line"); names="${names:+$names, }$line"; fi
+        done <"$repeat_dir/plan"
+        count=${#failed[@]}
+        ((count >= 1)) || { repeat_refuse "the report names no failed test"; return 100; }
+        ((count <= 3)) || { repeat_refuse "$count tests failed, and at most 3 are repeated"; return 100; }
+        repeat_names_ok "$names" ", " || { repeat_refuse "a failed test has a name that no receipt can carry"; return 100; }
+        repeat_config_write "$repeat_dir/again.toml" "$again" strict || { repeat_refuse "the nextest config of this checkout gives a repeat no report of its own"; return 100; }
+        status=0
+        repeat_list "$repeat_dir/binaries" --list-type binaries-only --message-format json || status=$?
+        ((status <= 1)) || return "$status"
+        ((status == 0)) && perl -e "$repeat_paths" "$repeat_dir/list" <"$repeat_dir/binaries" >"$repeat_dir/paths" && repeat_hash "$repeat_dir/before" ||
+            { repeat_refuse "the list of binaries is unreadable or misses a binary of this run"; return 100; }
+        for name in "${failed[@]}"; do
+            printf '%s\n' "$name" >"$repeat_dir/one"
+            for n in 1 2 3; do
+                repeat_steady || { echo "repeat: stopped: $repeat_why" >&2; return 100; }
+                rm -f "$again" || { echo "repeat: stopped: the last report cannot be removed" >&2; return 100; }
+                status=0
+                detached nice -n 10 cargo nextest run --locked --all-features --config-file "$repeat_dir/again.toml" \
+                    --test-threads 1 -E "binary_id(=${name%% *}) & test(=${name#* })" || status=$?
+                ! repeat_signalled "$status" || return "$status"
+                if ((status != 0)); then echo "repeat: $name: pass $n of 3 failed (nextest ended with status $status)" >&2; return 100; fi
+                if [[ ! -f "$again" || -L "$again" ]] ||
+                    ! perl -e "$repeat_reader" "$again" "$repeat_dir/one" >"$repeat_dir/plan" || [[ "$(<"$repeat_dir/plan")" != 1 ]]; then
+                    echo "repeat: $name: pass $n of 3 failed (its report does not hold exactly this test as passed)" >&2
+                    return 100
+                fi
+                echo "repeat: $name: pass $n of 3" >&2
+            done
+        done
+        repeat_steady || { echo "repeat: stopped: $repeat_why" >&2; return 100; }
+        repeat_hash "$repeat_dir/after" && cmp -s "$repeat_dir/before" "$repeat_dir/after" ||
+            { echo "repeat: stopped: a test binary or the product binary changed during the repeats" >&2; return 100; }
+        echo "repeat: $count of $total tests failed once and passed 3 of 3 repeats: $names" >&2
+    }
+    # repeat_run <status of nextest> [nextest arguments...]: 0 when the run may go on, else its status.
+    # The repeated tests go to $repeat_passed; `repeat_end` writes the result.
+    repeat_run() {
+        local first="$1" status=0 failed=()
+        shift
+        [[ "$repeats" != no ]] || return "$first"
+        ((first != 0)) || return 0
+        if ((first != 100)); then
+            repeat_refuse "nextest ended with status $first, and only failed tests (status 100) are repeated"
+            return "$first"
+        fi
+        repeat_tests "$repeat_begin" ${1+"$@"} || status=$?
+        ((status == 0)) || return "$status"
+        repeat_passed=("${failed[@]}")
+    }
+'''
+
 # THE LOCAL TIMINGS ROWS (slice 1): what each instrumented recipe run cost, green or red, as one
 # tab-separated row in `<main checkout>/.local/timings.tsv`, found like the gate ledger and the
 # lane lock (`git rev-parse --git-common-dir`, so a linked worktree writes the one file). It is
@@ -4506,7 +4883,12 @@ TIMINGS := '''
     timings_completed=0
     timings_why=""
     timings_jobs=""
-    timings_junit=""
+    timings_tests=""
+    # timings_count <report>: the number of tests in the report of a whole run, for its row
+    timings_count() {
+        [[ -n "$1" && -f "$1" && ! -L "$1" ]] || return 0
+        timings_tests="$(awk '/<testsuites / { if (match($0, / tests="[0-9]+"/)) print substr($0, RSTART + 8, RLENGTH - 9); exit }' "$1" 2>/dev/null || true)"
+    }
     timings_note() { echo "note: timings row not written: $1" >&2; }
     timings_begin() { timings_facts "$@" || true; return 0; }
     timings_trap() { trap 'timings_exit $?' EXIT; }
@@ -4621,10 +5003,7 @@ TIMINGS := '''
         cjobs="${timings_jobs:-${CARGO_BUILD_JOBS:-}}"
         [[ "$cjobs" =~ ^[1-9][0-9]{0,2}$ ]] || cjobs=-
         tests=-
-        if [[ "$timings_row_kind" == whole && "$status" == 0 && -n "${timings_junit:-}" && -f "$timings_junit" && ! -L "$timings_junit" ]]; then
-            tests="$(awk '/<testsuites / { if (match($0, / tests="[0-9]+"/)) print substr($0, RSTART + 8, RLENGTH - 9); exit }' "$timings_junit" 2>/dev/null || true)"
-            [[ "$tests" =~ ^[0-9]{1,9}$ ]] || tests=-
-        fi
+        if [[ "$timings_row_kind" == whole && "$status" == 0 && "$timings_tests" =~ ^[0-9]{1,9}$ ]]; then tests="$timings_tests"; fi
         dir="$timings_root/.local"
         file="$dir/timings.tsv"
         old="$dir/timings.old.tsv"
@@ -4686,6 +5065,26 @@ TIMINGS := '''
     }
 '''
 
+# THE NAMES OF REPEATED TESTS, one grammar for the receipts and the proof line: one to three times
+# `<binary id> <test name>` of at most 256 bytes, unique and in C order. Shared by `RECEIPT` and `PROOF`.
+REPEAT_NAMES := '''
+    # repeat_names_ok <names> <separator>: 0 with their number in $repeat_count
+    repeat_names_ok() {
+        local LC_ALL=C rest="$1" sep="$2" name last="" re='^[A-Za-z0-9_:-]+ [A-Za-z0-9_:-]+$'
+        repeat_count=0
+        while :; do
+            name="${rest%%"$sep"*}"
+            [[ ${#name} -le 256 && "$name" =~ $re ]] || return 1
+            [[ -z "$last" || "$last" < "$name" ]] || return 1
+            repeat_count=$((repeat_count + 1))
+            ((repeat_count <= 3)) || return 1
+            [[ "$rest" != "$name" ]] || return 0
+            last="$name"
+            rest="${rest#*"$sep"}"
+        done
+    }
+'''
+
 # THE GATE RECEIPT (P2): the proof that a WHOLE green gate ran on THIS tree, so a
 # release does not run the same nextest a second time. The writer is the tail of
 # `rust-check` and the reader is `release`; both interpolate this one helper, so
@@ -4711,7 +5110,7 @@ TIMINGS := '''
 # state and a doubtful one never causes a skip. It skips ONLY nextest.
 #
 # bash 3.2 safe (a Mac's /bin/bash): no associative arrays, no mapfile.
-RECEIPT := '''
+RECEIPT := REPEAT_NAMES + '''
     receipt_keys=(version tree head lock_hash toolchain_pin rustc nextest tmux harness inventory inventory_count scratch host time)
     receipt_harnesses=(claude codex gemini agy grok muse opencode)
     # The merge-gate receipt (`test-affected`, read by `release-proof`): fifteen keys in this order.
@@ -4766,7 +5165,10 @@ RECEIPT := '''
         receipt_why=""
         fact=""
         case "$1" in
-            version) fact=1 ;;
+            version)
+                fact=1
+                [[ -z "${receipt_repeated:-}" ]] || fact=2
+                ;;
             tree) fact="$(git rev-parse 'HEAD^{tree}' 2>/dev/null)" || fact="" ;;
             head) fact="$(git rev-parse HEAD 2>/dev/null)" || fact="" ;;
             lock_hash) fact="$(receipt_sha Cargo.lock 2>/dev/null | cut -d' ' -f1)" || fact="" ;;
@@ -4800,7 +5202,41 @@ RECEIPT := '''
             receipt_fact "$key" || return 1
             out="$out$key=$fact"$'\n'
         done
-        printf '%s' "$out"
+        out="$out$(receipt_repeat_lines)" || return 1
+        printf '%s' "${out%.}"
+    }
+    # receipt_repeats <result> <whole or subset> <head> <tree>: the tests that this run repeated,
+    # `;`-joined, in $receipt_repeated, empty for none. The result file of the run must exist and name
+    # this kind, HEAD and tree; else 1 with $receipt_why: repeats are never dropped in silence.
+    receipt_repeats() {
+        local line n=0 names=""
+        receipt_repeated=""
+        receipt_why="the lane left no result of this run at $1"
+        [[ -f "$1" && ! -L "$1" && -r "$1" ]] || return 1
+        receipt_why="the result $1 does not fit this run"
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            n=$((n + 1))
+            if ((n == 1)); then
+                [[ "$line" == "$2 $3 $4" ]] || return 1
+            else
+                names="${names:+$names;}$line"
+            fi
+        done <"$1"
+        ((n == 1)) || repeat_names_ok "$names" ";" || return 1
+        ((n >= 1)) || return 1
+        receipt_why=""
+        receipt_repeated="$names"
+    }
+    # receipt_repeats_up <result> <path of the caller, or nothing>: the same result for the caller
+    receipt_repeats_up() {
+        [[ -n "$2" && -f "$1" && ! -L "$1" ]] || return 0
+        cp "$1" "$2.tmp" && mv -f "$2.tmp" "$2" || echo "note: the result of this run cannot be handed to its caller at $2" >&2
+    }
+    # the two last lines of a version 2 receipt, or nothing
+    receipt_repeat_lines() {
+        [[ -n "${receipt_repeated:-}" ]] || return 0
+        repeat_names_ok "$receipt_repeated" ";" || return 1
+        printf 'repeated=%s\nrepeated_tests=%s\n.' "$repeat_count" "$receipt_repeated"
     }
     # UTC YYYY-MM-DDTHH:MM:SSZ to epoch seconds; nothing when it is not a real instant
     receipt_epoch() {
@@ -4824,7 +5260,9 @@ RECEIPT := '''
         local key="$1" value="$2" re i name part rest
         case "$key" in
             kind) [[ "$value" == "${receipt_kind:-macos-subset}" ]] ;;
-            version) [[ "$value" == 1 ]] ;;
+            version) [[ "$value" == 1 || ( "$value" == 2 && "${receipt_kind:-}" != merge-gate ) ]] ;;
+            repeated) [[ "$value" == [1-3] ]] ;;
+            repeated_tests) repeat_names_ok "$value" ";" && [[ "$repeat_count" == "$r_repeated" ]] ;;
             verdict) [[ "$value" == subset || "$value" == whole ]] ;;
             selected) re='^(all|0|[1-9][0-9]{0,8})$'; [[ "$value" =~ $re ]] ;;
             not_selected) re='^(0|[1-9][0-9]{0,8})$'; [[ "$value" =~ $re ]] ;;
@@ -4855,25 +5293,33 @@ RECEIPT := '''
     }
     # THE STRICT READER: receipt_parse <file> leaves every value in r_<key> and returns 0,
     # or returns 1 with $receipt_why (missing, unreadable, malformed ...). Exactly the
-    # fourteen keys, once each, in order, one non-blank line apiece.
+    # fourteen keys, once each, in order, one non-blank line apiece. `version=2` is a run that
+    # repeated failed tests: the same keys, then `repeated` and `repeated_tests` as the last two, in
+    # at most 8192 bytes. Version 1 leaves both values empty.
     receipt_parse() {
-        local file="$1" line key value n=0 stray
+        local file="$1" line key value n=0 stray keys=("${receipt_keys[@]}")
         receipt_why=""
+        r_repeated=""
+        r_repeated_tests=""
         if [[ ! -e "$file" && ! -L "$file" ]]; then receipt_why="missing"; return 1; fi
         if [[ -L "$file" || ! -f "$file" || ! -r "$file" ]]; then receipt_why="unreadable"; return 1; fi
         if [[ ! -s "$file" ]]; then receipt_why="malformed: the receipt is empty"; return 1; fi
         stray="$(env LC_ALL=C tr -d '[:print:]\n' <"$file" | wc -c | tr -d ' ')" || stray=1
         if [[ "$stray" != 0 ]]; then receipt_why="malformed: bytes outside printable ASCII and LF"; return 1; fi
         while IFS= read -r line || [[ -n "$line" ]]; do
-            if ((n >= ${#receipt_keys[@]})); then receipt_why="malformed: more than ${#receipt_keys[@]} lines"; return 1; fi
-            key="${receipt_keys[$n]}"
+            if ((n >= ${#keys[@]})); then receipt_why="malformed: more than ${#keys[@]} lines"; return 1; fi
+            key="${keys[$n]}"
             if [[ "$line" != "$key="* ]]; then receipt_why="malformed: line $((n + 1)) is not $key=..."; return 1; fi
             value="${line#"$key="}"
             if ! receipt_value_ok "$key" "$value"; then receipt_why="malformed: the value of $key breaks its grammar"; return 1; fi
             printf -v "r_$key" '%s' "$value"
+            if [[ "$key" == version && "$value" == 2 ]]; then
+                keys+=(repeated repeated_tests)
+                if (($(env LC_ALL=C wc -c <"$file") > 8192)); then receipt_why="larger than 8192 bytes"; return 1; fi
+            fi
             n=$((n + 1))
         done <"$file"
-        if ((n != ${#receipt_keys[@]})); then receipt_why="malformed: $n lines, not ${#receipt_keys[@]}"; return 1; fi
+        if ((n != ${#keys[@]})); then receipt_why="malformed: $n lines, not ${#keys[@]}"; return 1; fi
     }
     # THE MATCH: receipt_match <file> returns 0 when the receipt may stand in for nextest,
     # else 1 with $receipt_why. On a match $receipt_age is its age in seconds. The cheap
@@ -5017,7 +5463,7 @@ SUBSET := '''
 # does any git read that fails. The destination is read from the environment and validated
 # before any ssh: AE_RELEASE_HP is `host` or `user@host` and AE_RELEASE_HP_ROOT an absolute
 # path without a `..` segment. Neither has a default. `local` is the human-only override.
-PROOF := '''
+PROOF := REPEAT_NAMES + '''
     proof_refuse() { echo "release-proof: refused: $*" >&2; exit 1; }
     # proof_identity: the clean checkout's HEAD and tree in $id_head and $id_tree, or return 1 with $proof_why
     proof_identity() {
@@ -5048,15 +5494,19 @@ PROOF := '''
     }
     # THE PROOF LINE a release carries in its CHANGELOG.md entry, right below the heading, and
     # in its notes. proof_line_kind <line>: whole, merge or deviation in $proof_kind (for whole,
-    # the tree in $proof_line_tree), or return 1 when the line is none of the three.
+    # the tree in $proof_line_tree), or return 1 when the line is none of the three. A whole line
+    # may name tests that failed once and then passed three repeats: $proof_line_repeated is yes.
     proof_line_kind() {
-        local whole_re='^Release proof: hp whole receipt of ([0-9a-f]{40})$'
+        local whole_re='^Release proof: hp whole receipt of ([0-9a-f]{40})(; repeated 3 times after one failure: (.*))?$'
         local merge_re='^Release proof: hp merge gate on base [0-9a-f]{40}, whole receipt age (0|[1-9][0-9]{0,4})s, not selected: (0 of all|(0|[1-9][0-9]{0,8}) of (0|[1-9][0-9]{0,8}))$'
         proof_kind=""
         proof_line_tree=""
+        proof_line_repeated=no
         if [[ "$1" =~ $whole_re ]]; then
-            proof_kind=whole
+            if [[ -n "${BASH_REMATCH[2]}" ]]; then proof_line_repeated=yes; fi
             proof_line_tree="${BASH_REMATCH[1]}"
+            [[ "$proof_line_repeated" == no ]] || proof_repeats_ok "${BASH_REMATCH[3]}" || return 1
+            proof_kind=whole
         elif [[ "$1" =~ $merge_re ]]; then
             proof_kind=merge
         elif [[ "$1" == "Release proof: DEVIATION, whole suite on this Mac (AE_RELEASE_HP=local)" ]]; then
@@ -5064,6 +5514,25 @@ PROOF := '''
         else
             return 1
         fi
+    }
+    # proof_repeats_ok <parts>: `Linux <names>`, `macOS <names>`, or both in this order joined by ` and `
+    proof_repeats_ok() {
+        local rest="$1"
+        if [[ "$rest" == "Linux "* ]]; then
+            rest="${rest#Linux }"
+            repeat_names_ok "${rest%% and macOS *}" ", " || return 1
+            [[ "$rest" == *" and macOS "* ]] || return 0
+            rest="macOS ${rest#* and macOS }"
+        fi
+        [[ "$rest" == "macOS "* ]] && repeat_names_ok "${rest#macOS }" ", "
+    }
+    # proof_line_whole <tree> <hp repeats> <Mac repeats>: the whole line in $proof_line; the repeats
+    # are `;`-joined as in the receipts, and a release always names them
+    proof_line_whole() {
+        local parts=""
+        [[ -z "$2" ]] || parts="Linux ${2//;/, }"
+        [[ -z "$3" ]] || parts="${parts:+$parts and }macOS ${3//;/, }"
+        proof_line="Release proof: hp whole receipt of $1${parts:+; repeated 3 times after one failure: $parts}"
     }
     # proof_record_write: the proof line into the record= file (temp + mv), when one was named
     proof_record_write() {
@@ -5088,6 +5557,7 @@ PROOF := '''
 #    Cargo.lock and rust-toolchain.toml blobs, the merge gate's rustc and nextest, at most 24 h old),
 #    or when it is a canonical release bump whose marker is absent or the whole line naming its
 #    parent's tree, and its parent has such a receipt: the bump inherits that receipt and its age.
+#    A receipt or a marker that names repeated tests never makes a commit whole-green here.
 # 4. W..HEAD holds no merge commit and at most one `chore(release)` commit, and that one is a
 #    canonical bump whose marker is not the merge-gate line.
 #
@@ -5165,6 +5635,7 @@ MERGE_PROOF := '''
         local c="${m_commits[$1]}" t="${m_trees[$1]}" file="$reply_dir/m-whole-$1" want
         merge_fetch "$t" "$file" || return $?
         if ! receipt_parse "$file"; then merge_why="the whole receipt of $c is $receipt_why"; return 1; fi
+        if [[ -n "$r_repeated_tests" ]]; then merge_why="the whole receipt of $c names repeated tests, and such a run is never a whole-green base"; return 1; fi
         if [[ "$r_tree" != "$t" || "$r_head" != "$c" ]]; then merge_why="the whole receipt of tree $t names another commit or tree"; return 1; fi
         want="$(git cat-file blob "$c:Cargo.lock" 2>/dev/null | receipt_sha | cut -d' ' -f1)" || want=""
         if [[ -z "$want" || "$r_lock_hash" != "$want" ]]; then merge_why="the whole receipt of $c names another Cargo.lock"; return 1; fi
@@ -5175,7 +5646,8 @@ MERGE_PROOF := '''
         merge_age "$r_time" || return 1
     }
     # merge_bump <commit>: 0 when <commit> is a canonical release bump, its marker kind in
-    # $bump_marker (none, whole, deviation or merge); else return 1 with $merge_why
+    # $bump_marker (none, whole, deviation or merge) and in $bump_repeated whether it names repeated
+    # tests; else return 1 with $merge_why
     merge_bump() {
         local r="$1" subject parents new old line state=pre count=0 marker="" ptree
         local calver_re='^chore\(release\): v([0-9]{4}\.([1-9]|1[0-2])\.[1-9][0-9]*)$'
@@ -5183,6 +5655,7 @@ MERGE_PROOF := '''
         local before="$reply_dir/m-before" after="$reply_dir/m-after" path old_badge new_badge
         local raw_re=$'^:([0-7]{6}) ([0-7]{6}) [0-9a-f]+ [0-9a-f]+ ([AM])\t(.+)$'
         bump_marker=""
+        bump_repeated=no
         subject="$(git log -1 --format=%s "$r" 2>/dev/null)" || subject=""
         if [[ ! "$subject" =~ $calver_re ]]; then merge_why="the release bump $r has no canonical subject"; return 1; fi
         new="${BASH_REMATCH[1]}"
@@ -5317,6 +5790,7 @@ MERGE_PROOF := '''
             return 1
         fi
         bump_marker="$proof_kind"
+        bump_repeated="$proof_line_repeated"
         if [[ "$bump_marker" == whole ]]; then
             ptree="$(git rev-parse --verify -q "$r^^{tree}" 2>/dev/null)" || ptree=""
             if [[ "$proof_line_tree" != "$ptree" ]]; then merge_why="the proof line of the release bump $r names another tree than its parent's"; return 1; fi
@@ -5419,7 +5893,7 @@ MERGE_PROOF := '''
             fi
             inherit=no
             subject="$(git log -1 --format=%s "$c" 2>/dev/null)" || subject=""
-            if ((i + 1 < n)) && [[ "$subject" == "chore(release)"* ]] && merge_bump "$c" && [[ "$bump_marker" == none || "$bump_marker" == whole ]]; then
+            if ((i + 1 < n)) && [[ "$subject" == "chore(release)"* ]] && merge_bump "$c" && [[ "$bump_repeated" == no && ( "$bump_marker" == none || "$bump_marker" == whole ) ]]; then
                 if [[ "${states[$((i + 3))]}" == error ]]; then merge_why="the hp cannot tell whether ${m_commits[$((i + 1))]} has a whole receipt"; return 1; fi
                 if [[ "${states[$((i + 3))]}" == present ]]; then
                     code=0
@@ -5484,7 +5958,8 @@ MAC_RECEIPT := '''
         counts="$(env LC_ALL=C wc -lc <"$1")" || { receipt_why="unreadable"; return 1; }
         read -r lines size <<<"$counts"
         if ((size > 8192)); then receipt_why="larger than 8192 bytes"; return 1; fi
-        if ((lines != ${#receipt_keys[@]})); then
+        # A version 2 receipt has two more lines, which the strict reader checks.
+        if ((lines != ${#receipt_keys[@]} && lines != ${#receipt_keys[@]} + 2)); then
             receipt_why="malformed: expected ${#receipt_keys[@]} LF-terminated lines"
             return 1
         fi
@@ -5514,21 +5989,22 @@ MAC_RECEIPT := '''
         mac_start_facts="$mac_facts"
     }
     mac_receipt_write() {
-        local tmp dir
+        local tmp dir version tail
         mac_receipt_steady && mac_receipt_observe || return 1
         if [[ "$mac_facts" != "$mac_start_facts" ]]; then
             receipt_why="a Mac boundary fact changed during the subset run"
             return 1
         fi
+        receipt_repeats "$1" subset "$mac_start_head" "$mac_start_tree" || return 1
         mac_receipt_path "$mac_start_tree" || return 1
         dir="${mac_receipt_file%/*}"
         if ! mkdir -p "$dir" 2>/dev/null || ! tmp="$(mktemp "$dir/.tmp.macos.XXXXXX" 2>/dev/null)"; then
             receipt_why="$dir is not a writable directory"
             return 1
         fi
-        if receipt_fact time &&
-            printf 'kind=macos-subset\nversion=1\ntree=%s\nhead=%s\n%stime=%s\n' \
-                "$mac_start_tree" "$mac_start_head" "$mac_start_facts" "$fact" >"$tmp" &&
+        if receipt_fact version && version="$fact" && tail="$(receipt_repeat_lines)" && receipt_fact time &&
+            printf 'kind=macos-subset\nversion=%s\ntree=%s\nhead=%s\n%stime=%s\n%s' \
+                "$version" "$mac_start_tree" "$mac_start_head" "$mac_start_facts" "$fact" "${tail%.}" >"$tmp" &&
             mac_receipt_parse "$tmp" && mac_receipt_steady && mac_receipt_path "$mac_start_tree" &&
             [[ ! -e "$mac_receipt_file" || -f "$mac_receipt_file" ]] && mv "$tmp" "$mac_receipt_file"; then
             receipt_note "wrote $mac_receipt_file"
@@ -5540,7 +6016,7 @@ MAC_RECEIPT := '''
     }
     mac_receipt_match() {
         local expected_head="$1" expected_tree="$2" copy="$3" key name now stamp
-        local r_kind r_version r_tree r_head r_host r_os r_arch r_tmux r_subset_hash r_toolchain_pin r_time
+        local r_kind r_version r_tree r_head r_host r_os r_arch r_tmux r_subset_hash r_toolchain_pin r_time r_repeated r_repeated_tests
         local epoch_re='^(0|[1-9][0-9]{0,17})$'
         mac_receipt_path "$expected_tree" || return 1
         if [[ ! -e "$mac_receipt_file" ]]; then receipt_why="missing"; return 1; fi
@@ -5562,6 +6038,12 @@ MAC_RECEIPT := '''
         mac_receipt_age=$((now - stamp))
         if ((mac_receipt_age < 0)); then receipt_why="dated in the future"; return 1; fi
         if ((mac_receipt_age > 86400)); then receipt_why="stale: $((mac_receipt_age / 3600)) h old, the limit is 24 h"; return 1; fi
+        mac_repeated="$r_repeated_tests"
+    }
+    # A merge-gate proof names no repeats, so it takes no Mac subset that needed them.
+    mac_repeats_ok() {
+        [[ "$proof" != merge || -z "$mac_repeated" ]] ||
+            proof_refuse "a merge-gate proof needs a Mac subset without repeated tests, and this one repeated ${mac_repeated//;/, }: run a whole just test on the hp for this commit, or the Mac subset again after removing $mac_receipt_file"
     }
     mac_receipt_reuse() {
         if ! mac_receipt_match "$head" "$tree" "$reply_dir/mac-receipt"; then
@@ -5569,6 +6051,7 @@ MAC_RECEIPT := '''
             return 1
         fi
         proof_same "$head" "$tree" || proof_refuse "$proof_why while checking the Mac receipt"
+        mac_repeats_ok
         echo "release-proof: using $mac_receipt_file ($mac_receipt_age s ago): skipping just test-macos"
         mac_reused=yes
     }
@@ -5767,6 +6250,7 @@ HP_LEG := '''
             nest just test-macos || mac_status=$?
             ((mac_status == 0)) || proof_refuse "the Mac boundary subset failed (exit $mac_status); the hp leg $runid runs on alone and releases its own lane"
             proof_same "$head" "$tree" || proof_refuse "$proof_why while the Mac subset ran"
+            mac_subset_repeats
         fi
         echo "release-proof: the Mac boundary subset is proved; waiting for the hp leg $runid"
 
@@ -5871,9 +6355,23 @@ _tmux-isolated lane *args: _build-host
     set -euo pipefail
     {{ SIZING }}
     {{ LEDGER }}
+    {{ REPEAT }}
     {{ TIMINGS }}
     lane="$1"
     shift
+    # The name of the lane says whether failed tests are repeated (`REPEAT`): `test` without arguments
+    # and `test-subset`. `test-once` is the bare lane without repeats, for the merge gate.
+    repeats=no
+    case "$lane:$#" in
+        test:0) repeats=whole ;;
+        test-subset:2) lane=test repeats=subset ;;
+        test-once:0) lane=test ;;
+    esac
+    repeat_record="{{ REPEAT_CALLER }}"
+    # No test inherits the id of this run, and no lane a retry: nextest reads both variables, and a
+    # test that passes on a retry would be a green run that says nothing about its first failure.
+    unset AE_REPEAT_RUN NEXTEST_RETRIES NEXTEST_FLAKY_RESULT
+    repeat_begin="{{ RUN_START }}"
     # The stress lane (just rust-stress) refuses FIRST, before any scratch, server
     # or reap exists: a named filterset, a plain repeat count and time bound, a
     # timeout tool, and a quiet machine (load1 at or below `load_ceiling`, the same
@@ -5908,7 +6406,7 @@ _tmux-isolated lane *args: _build-host
     # (`NEXTEST_JUNIT`), and the two lanes that read it (stress and a whole test) remove
     # the old report before nextest ever judges the name: a name that could leave the
     # store refuses here, before any scratch or file.
-    if [[ "$lane" == stress ]] || { [[ "$lane" == test ]] && (($# == 0)); }; then
+    if [[ "$lane" == stress || "$repeats" == subset ]] || { [[ "$lane" == test ]] && (($# == 0)); }; then
         case "${NEXTEST_PROFILE:-}" in
             . | .. | */*)
                 echo "Error: NEXTEST_PROFILE must be one directory name (no '/', not '.' or '..'), got: $NEXTEST_PROFILE" >&2
@@ -6210,7 +6708,7 @@ _tmux-isolated lane *args: _build-host
     reap_stale_lanes
     test_tmux_tmp="$(mktemp -d "$base/ae-rust-test.$$.XXXXXX")"
     cleanup() {
-        local status=$? tries=30 live=30 leaked=0
+        local status=$? tries=30 live=30 leaked=0 was
         bound_tool=""
         [[ -z "${watcher:-}" ]] || kill "$watcher" 2>/dev/null || true
         # Explicit socket, never a short -L: outside this directory that name is the live fleet server.
@@ -6229,6 +6727,8 @@ _tmux-isolated lane *args: _build-host
         until reap_registry "$test_tmux_tmp"; do
             if ((--tries == 0)); then
                 echo "error: kept $test_tmux_tmp: a registered scratch root or its tmux server outlived the lane" >&2
+                repeat_stage || true
+                repeat_end $((status ? status : 1)) || true
                 timings_write $((status ? status : 1)) || true
                 exit $((status ? status : 1))
             fi
@@ -6236,12 +6736,18 @@ _tmux-isolated lane *args: _build-host
         done
         if ((leaked)); then
             echo "error: kept $test_tmux_tmp: the lane's own tmux server outlived its cleanup" >&2
+            repeat_stage || true
+            repeat_end $((status ? status : 1)) || true
             timings_write $((status ? status : 1)) || true
             exit $((status ? status : 1))
         fi
-        keep_or_remove "$test_tmux_tmp"
+        ! repeat_stage || keep_or_remove "$test_tmux_tmp"
+        was=$status
+        repeat_end "$status" || status=$?
         timings_settle "$status" || true
         timings_write "$status" || true
+        # Only a changed status is an exit of its own: after a signal $? can be 0 here.
+        ((status == was)) || exit "$status"
     }
     trap cleanup EXIT
     # Cargo runs in a session of its own with no controlling terminal, so no
@@ -6336,17 +6842,27 @@ _tmux-isolated lane *args: _build-host
             # doctests. The bare run keeps the same two commands; no "$@"
             # there (unbound under set -u on bash 3.2).
             if (( $# )); then
-                detached cargo nextest run --locked --all-features "$@"
+                [[ "$repeats" == no ]] || repeat_prepare "{{ NEXTEST_JUNIT }}"
+                [[ -z "$repeat_config" ]] || set -- "$@" --config-file "$repeat_config"
+                status=0
+                detached cargo nextest run --locked --all-features "$@" || status=$?
+                repeat_run "$status" "$@" || exit $?
                 echo "note: filtered run, skipping doctests" >&2
             else
                 # The ledger reads the report THIS run writes: remove the last one first.
                 junit="{{ NEXTEST_JUNIT }}"
                 rm -f "$junit" 2>/dev/null || { echo "note: gate ledger off: the old report $junit cannot be removed" >&2; junit=""; }
-                timings_junit="$junit"
-                detached nice -n 10 cargo nextest run --locked --all-features
+                # The ledger, the timings row and the repeats read the report of THIS run, in the scratch.
+                repeat_prepare "{{ NEXTEST_JUNIT }}"
+                [[ -z "$repeat_config" || -z "$junit" ]] || junit="$repeat_dir/first.xml"
+                status=0
+                detached nice -n 10 cargo nextest run --locked --all-features ${repeat_config:+--config-file "$repeat_config"} || status=$?
+                repeat_run "$status" || exit $?
                 detached nice -n 10 cargo test --doc --locked --all-features -- --test-threads "$NEXTEST_TEST_THREADS"
                 ledger_report "$junit" "$NEXTEST_TEST_THREADS" || echo "note: gate ledger skipped" >&2
+                timings_count "$junit"
             fi
+            [[ "$repeats" == no ]] || repeat_ready=yes
             timings_done
             ;;
         cov) detached nice -n 10 cargo llvm-cov nextest --locked --all-features ;;
