@@ -2,6 +2,50 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.65] - 2026-12-16
+Release proof: hp whole receipt of a31db759c7947c891b93292e525df0da90238d08
+- Name every web send 503, end a carry of only 503s as not sent, log refused connections, and keep a follow from closing admission while a draft waits
+- Reword a web carry comment so the asset census no longer reads its line break as a URL scheme
+- State the seat pane's PATH in the entry and init rigs: a login profile restores the PATH the rig gave tmux, which Debian's /etc/profile resets
+- Declare that a same-length rewrite inside one filesystem timestamp tick is not seen, and state the three verify/read edits as status changes
+- Keep the harness shadow in the entry rig's pane PATH, and state every same-length driver-test edit as a status change through one shared fixture helper
+- Install the frozen spec amendment that states the same-tick listing and same-length edits as status changes (patch sha256 1fa94d59)
+- Declare the one-tick listing gap of the Statistics store's status proof: a refusal or a deferred round, recovered by a later fresh pass
+- Name every return status in the test lane's reaper helpers, so a live owner stays alive inside the cleanup trap on the pinned Debian bash, and guard the lane against a bare return
+- Set an in-place edit's mtime from the mtime before the edit
+- Describe the traced listing paths of the one-tick gap instead of claiming no other path reaches it, and format the guard and the edit helper
+- Pin the new shadowed_path helper in the Mac subset manifest
+- Carry the lifecyclefix r5 barrier: orch_s3a_spec waits for the spawned seat's pane command before the bound stop snapshot (gated patch sha256 3332cadc)
+- Pin codex 0.177.4's busy steer: frames and rollouts of one Enter on a staged owner ask
+- Keep every row of the codex 0.177.4 steer rollouts and pin the side split
+- Pin codex 0.177.4's steer in Persistent mode: the working frame, the staged ask and the rollout
+- Read a codex steer receipt from the bound rollout: the cursor before the Enter and the one exact typed ask after it
+- Pin the busy-steer keys on the orchestrator's codex launch only when no config layer binds them, and record why they stay off
+- Pin the codex config scanner edges a mutation run left open: only a top-level profile string selects a profile, one line holds one key, a comment holds no control character but a tab, an array-of-tables header closes twice, a keymap judgement needs the whole tui.keymap path, the depth limit counts nesting and not siblings, inline table entries need a comma, and a -c value that is not whole TOML is the raw string
+- Read what a busy steer needs before its key: the seat's steer start, the pane title, the staged frame, the turn since the cursor and the journal's steer markers
+- Carry a busy steer in deliver: one paste and one Enter into the orchestrator's running codex turn, proved by its rollout; no surface calls it yet
+- Hold every line a busy steer may have typed: the admission and the read-back answer from each origin's own steer fold, a possible steer stays paused through any journal read, /retry refuses, /close journals the steer's close before the line leaves, and no recovery offers its record
+- Steer a waiting owner ask into the orchestrator's running codex turn from the console and the web: one look before the claim names the steer or the too-long wait, the carry takes the record's custody, and a steered draft pauses without Retry
+- Say that a plain line is too long for the pane to steer when only the pane's size holds it, instead of the plain busy word
+- Let the delivery guard carry a steer, so the tracked run names nothing above its layer
+- Name the crash listener helper in the macOS subset, now that a second module starts it
+- Repaint the chat on every typed character instead of at the next 5 s pass
+- Pin the recovery of an interrupted busy steer: one paused row under its old id after a restart, also after a resume trim
+- Pin that closing a recovered pause writes no cancel and keeps the verified ask
+- Show an interrupted steer as a paused row from the journal, and keep its evidence through the resume trim
+- Pin three things a mutation run left open: a kept steer keeps its answered ask, a new read adds no second paused row, and a close takes only its own
+- Remove the hosted CI workflows: ae is gated locally
+- Remove the last hosted-workflow wording from the justfile and development docs
+- Give the lane test helper a fixed SHELL so the tmux sentry does not start the account login shell
+- Read a shell pane whose foreground the process table hides as obscured, not dead
+- Keep each process-starting ps test helper in the file that calls it
+- Split the obscured-pane unit test by gate and drop two lint findings
+- Follow the dead-pane refusal pin into the helpers that now decide it
+- Pin release-prepare, release-verify and neutral bundles before they exist
+- Prepare and verify a release from a directory of receipts and bundles
+- Keep the exit status of release-verify and name the kept worktree as git lists it
+- Build the fixture manifest of the release tests without a collected format
+
 ## [v2026.12.64] - 2026-12-14
 Release proof: hp whole receipt of c926d7ff3574828ea2763fa6dd3e93abc0001f6c
 - Expire each untouched web draft on its own 30-minute deadline instead of failing every draft behind an expired head
