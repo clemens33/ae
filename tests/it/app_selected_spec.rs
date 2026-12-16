@@ -954,7 +954,20 @@ fn acquisition_restores_each_targets_own_disk_only_into_its_empty_memory() {
     );
     rig.raw(&rig.s, &pane, "\r");
     rig.finished(&pane, &rig.t, "t-on-disk", 1);
-    assert_kept_drafts(&rig.t.dir, &[b"new-t-disk"]);
+    // Delivery and consumption of the sent draft finish separately.
+    let deadline = Instant::now() + WAIT;
+    let expected = [b"new-t-disk".to_vec()];
+    loop {
+        let kept = draft_bodies(&rig.t.dir);
+        if kept == expected {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "kept drafts after sending t-on-disk: expected {expected:?}, last seen {kept:?}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
     rig.wait(
         &rig.s,
         &pane,
