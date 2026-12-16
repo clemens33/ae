@@ -54,6 +54,18 @@ are the exception: they keep all 39 rows of the pane.
 | `codex-steer-persistent-rollout-0.177.4.jsonl` | codex-cli 0.177.4, stub provider, Persistent and Fast mode | the same for an Enter on the staged ask during the Persistent turn: cursor byte 13705 (row 15); the ask is row 16 in the launch turn, before `task_complete` (row 23); a Persistent turn writes a `<current_time_reminder>` developer row after each user input, kept verbatim | as above, the frames before |
 | `codex-idle-submit-rollout-0.177.4.jsonl` | codex-cli 0.177.4, stub provider | the same for the Enter after the turn had ended: cursor byte 12117 (row 13), taken while the launch turn still ran; that turn's `task_complete` (row 18, through byte 14971) follows the cursor and comes before the Enter, and the user message opens a new `turn_id` | rollout of the `codex-idle-draft-framed` run |
 | `codex-steer-payload-0.177.4.txt` | ae | the framed owner ask pasted in every run above: 901 bytes, 897 scalars, LF line breaks, no final newline, request id `ae-20261214T210000Z-0badc0de` | written for the probe in the shape of a real `human:chat` ask to the orchestrator |
+| `codex-working-0.178.0-80x30.esc` | codex-cli 0.178.0, gpt-6.3-astra medium, stub provider | a running turn over the empty ruled box, the `← for agents · ? for shortcuts` row with its warning cell last. All 30 rows | 2026-12-16, the private rig of the 0.177.4 stub frames with the 0.178.0 binary, both launch pins set, measured; path redacted |
+| `codex-working-draft-framed-0.178.0-80x30.esc` | codex-cli 0.178.0, stub provider | the same turn with the framed ask (`codex-steer-payload-0.177.4.txt`) pasted before any Enter: `tab to queue message` alone on the last row | as above, `load-buffer` + `paste-buffer -d -p` |
+| `codex-working-persistent-fast-0.178.0-199x39.esc` | codex-cli 0.178.0, stub provider, `-c model_reasoning_effort="persistent" -c service_tier="fast"` | a Persistent turn running over the empty box: the last row is the agents and shortcuts labels, then `∞ Persistent (3s)` and the warning cell, right-aligned | as above, 199x39, the first response held |
+| `codex-working-draft-framed-persistent-fast-0.178.0-199x39.esc` | as above | the same turn with the framed ask staged: the last row is `∞ Persistent (4s)` ALONE, right-aligned, and `tab to queue message` is not drawn | as above, after the paste |
+| `codex-working-draft-framed-persistent-0.178.0-80x30.esc` | codex-cli 0.178.0, stub provider, Persistent mode | the same staged row at 80x30, the footer head cut to one row with `…` | as above, 80x30 |
+| `codex-sleeping-persistent-0.178.0-199x39.esc` | codex-cli 0.178.0, stub provider, Persistent mode | a Persistent turn in its `clock.sleep` call over the empty box: the Working row stands and the cell reads `∞ Sleeping` | as above, the stub answering with one 25 s `clock.sleep` call |
+| `codex-sleeping-draft-framed-persistent-0.178.0-199x39.esc` | as above | the same with the framed ask staged: `∞ Sleeping` alone on the last row | as above, after the paste |
+| `codex-idle-draft-framed-persistent-0.178.0-199x39.esc` | codex-cli 0.178.0, stub provider, Persistent mode | the ask staged while the turn ran, then the turn ended before any Enter: the completion row over the box and `∞ Persistent · ⚠ 1 warning · f2 to view` without a time | as above, the stub completing the held request after the paste |
+| `codex-working-goal-0.177.4-199x39.esc` | codex-cli 0.177.4, stub provider | a running turn of an active goal over the empty box: `Pursuing goal (3s)` before the warning cell. After a paste codex drew `tab to queue message` with the goal cell still on the row | 2026-12-16, the same rig, `/goal finish the long task` submitted |
+| `codex-working-plan-0.177.4-199x39.esc` | codex-cli 0.177.4, stub provider | the same for Plan mode: `Plan mode` before the warning cell, and beside the queue hint after a paste | as above, `/plan` submitted before the turn |
+| `codex-steer-rollout-0.178.0.jsonl` | codex-cli 0.178.0, stub provider | the rollout of the 80x30 steer: cursor byte 12129 (row 13); after it ONE `input_text` user message equal to the payload, in the turn that was open at the cursor | rollout of the 0.178.0 80x30 run, the same trims as the 0.177.4 rollouts |
+| `codex-steer-persistent-rollout-0.178.0.jsonl` | codex-cli 0.178.0, stub provider, Persistent and Fast mode | the same for the Persistent turn: cursor byte 13719 (row 15) | rollout of the 0.178.0 199x39 Persistent run |
 
 A turn entered while codex 0.174.0 waits on an MCP server that never answers
 runs at once (2026-12-04): the measured hold comes from a stopped app-server
@@ -150,3 +162,10 @@ Persistent mode (run K, same rig, `-c model_reasoning_effort="persistent" -c ser
 and the footer carries the word `persistent` where the effort stands. The one Enter on the staged ask during
 the held first response closed that response 2 ms later, and the exact typed row landed 5 ms after the Enter
 in the running launch turn, as in the medium-effort runs.
+
+The 0.178.0 fixtures use the same private stub-provider capture and path redaction as above.
+The 0.177.4 goal and Plan mode frames record the last footer row before the paste.
+
+The Sleeping frames are measured. The integration test derives its receipt from
+the measured running Persistent rollout and substitutes the newly observed
+payload. It verifies the held turn from that rollout.

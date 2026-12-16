@@ -1,0 +1,30 @@
+
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.178.0)[0m
+     [2m/private/tmp/probe/0000000000000000000/scratchpad/cx/01780A/work[0m
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mstart the long task
+
+[39m[49m
+[1m[38;2;167;167;167m•[0m [2mWorking[0m [2m(4s • [0;1mesc[0;2m to interrupt)[0m
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m ⟦ae:msg from human:chat⟧
+  REQUEST ae-20261214T210000Z-0badc0de from human:chat: please also check the
+  footer wording
+
+  REQUIRED: When you have finished, you MUST run this exact command to reply:
+  ae @orchestrator reply --as "orchestrator" "ae-20261214T210000Z-0badc0de"
+  "<your reply>"
+  Do not reply any other way. Do NOT use peek/peak as a reply mechanism.
+  The human reads this reply in ae chat: answer first in one short line, then
+  short lines, a blank line between points, numbered lines for choices, about
+  15 lines unless asked for more. Markdown is allowed: bold for the few things
+  that matter, italic, inline code, code blocks, numbered and bullet lists,
+  http or https links and headings up to level 3; no tables, images or HTML.
+  The reply must stand alone, as a phone shows text only. Put a substantial
+  report in ONE local self-contained file; add its absolute path, no spaces,
+  after the answer.
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;246;226;183mGPT-6.3-Astra medium[39m · [38;2;171;223;167m/private/tmp/probe/0000000000000000000/scratchpad/cx/0…
+[39m  [1mtab[0m to queue message

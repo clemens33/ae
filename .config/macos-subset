@@ -55,6 +55,7 @@ module watchdog_glue  # TmuxClient
 module watchdog_spacing_spec  # ProcessTable
 
 test orchexec_charter_spec::desklive_nudge::spawnwin_recovery_withholds_enter_if_the_pane_dies_after_the_final_capture
+test deliver::web_send_spec::busy_send_spec::codex_admit_spec::the_measured_0178_persistent_footer_keeps_the_draft_and_sends_one_enter
 
 # Mac-only regressions, kept as modules and as tests.
 history autotrust_spec # 330
@@ -203,6 +204,7 @@ helper tests/it/deliver/busy_send_recovery_spec.rs::reach = deliver::web_send_sp
 helper tests/it/deliver/busy_send_recovery_spec.rs::wrapper = deliver::web_send_spec::busy_send_spec::recovery_spec::kill_between_waiting_copy_deletion_and_paste_recovers_the_original_id
 helper tests/it/deliver/busy_send_recovery_spec.rs::writer = deliver::web_send_spec::busy_send_spec::recovery_spec::kill_between_waiting_copy_deletion_and_paste_recovers_the_original_id
 helper tests/it/deliver/busy_send_spec.rs::configure_seat = deliver::web_send_spec::busy_send_spec::the_measured_persistent_working_frame_steers_and_requires_its_receipt
+helper tests/it/deliver/busy_send_spec.rs::web_with_frame = deliver::web_send_spec::busy_send_spec::codex_admit_spec::the_measured_0178_persistent_footer_keeps_the_draft_and_sends_one_enter
 helper tests/it/deliver/d54_voice.rs::app = deliver::d54_voice::the_bound_hold_mic_leaves_the_unsent_transcript_in_claude
 helper tests/it/deliver/d54_voice.rs::checked = deliver::d54_voice::the_bound_hold_mic_leaves_the_unsent_transcript_in_claude
 helper tests/it/deliver/d54_voice.rs::input = deliver::d54_voice::the_bound_hold_mic_leaves_the_unsent_transcript_in_claude

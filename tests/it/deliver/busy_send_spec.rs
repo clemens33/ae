@@ -147,6 +147,7 @@ fn configure_seat(rig: &Rig, release: Option<&str>, title: &str) {
             "steer_start.main={release} main:tok-rig:{pid}:{identity}"
         )
         .expect("record the fixture launch proof");
+        writeln!(meta, "steer_check.main=2").expect("record the fixture config checks");
     }
 }
 
@@ -1159,3 +1160,6 @@ fn web_names_the_proved_steer_before_any_claim_or_input() {
 
 #[path = "busy_send_recovery_spec.rs"]
 mod recovery_spec;
+
+#[path = "codex_admit_spec.rs"]
+mod codex_admit_spec;
