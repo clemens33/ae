@@ -1379,7 +1379,7 @@ mod tests {
     #[test]
     fn published_configs_through_v11_get_v12_through_reconcile() {
         let v10 = include_str!("../../../tests/fixtures/orchestrator/v2026.12.58.config");
-        let v11 = include_str!("../../../tests/fixtures/orchestrator/v2026.12.65.config");
+        let v11 = include_str!("../../../tests/fixtures/orchestrator/v2026.12.66.config");
         assert_eq!(seat_prompt_charter(v10), 10);
         assert_eq!(seat_prompt_charter(v11), 11);
         for (version, released) in [(10, v10), (11, v11)] {
@@ -1408,7 +1408,7 @@ mod tests {
 
     #[test]
     fn a_custom_v11_prompt_stays_untouched_and_gets_a_repair_for_v12() {
-        let old = include_str!("../../../tests/fixtures/orchestrator/v2026.12.65.config");
+        let old = include_str!("../../../tests/fixtures/orchestrator/v2026.12.66.config");
         let (prompt, rest) = old
             .rsplit_once("\n\"\"\"")
             .expect("released prompt closing line");
