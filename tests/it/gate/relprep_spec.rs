@@ -791,11 +791,14 @@ impl Fixture {
     }
 
     fn manifest(&self, commit: &str, tree: &str) -> String {
-        let sums = [DARWIN, LINUX]
-            .map(archive_name)
-            .iter()
-            .map(|name| format!("{}  {name}\n", self.checksum(&self.archives.join(name))))
-            .collect::<String>();
+        let mut sums = String::new();
+        for platform in [DARWIN, LINUX] {
+            let name = archive_name(platform);
+            sums.push_str(&self.checksum(&self.archives.join(&name)));
+            sums.push_str("  ");
+            sums.push_str(&name);
+            sums.push('\n');
+        }
         put(
             &self.archives.join("manifest"),
             format!("commit={commit}\ntree={tree}\n{sums}"),
