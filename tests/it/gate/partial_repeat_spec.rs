@@ -970,7 +970,7 @@ fn a_foreign_report_during_cleanup_does_not_replace_the_first_report() {
     assert!(f.scratch.join("cleanup-wrote").exists(), "{out}{err}");
     assert_eq!(f.run_count(), 4, "{out}{err}");
     assert_eq!(read(&f.junit_path()), first);
-    assert!(read(&f.receipt_path(false)).contains("\nversion=2\n"));
+    assert!(read(&f.receipt_path(false)).starts_with("version=2\n"));
 }
 
 #[test]
@@ -1037,7 +1037,7 @@ fn a_relative_scratch_base_keeps_the_first_report_available() {
     assert_eq!(code, 0, "{out}{err}");
     assert_eq!(f.run_count(), 4, "{out}{err}");
     assert_eq!(read(&f.junit_path()), first);
-    assert!(read(&f.receipt_path(false)).contains("\nversion=2\n"));
+    assert!(read(&f.receipt_path(false)).starts_with("version=2\n"));
 }
 
 #[test]
