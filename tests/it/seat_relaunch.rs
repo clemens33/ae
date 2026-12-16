@@ -408,7 +408,11 @@ impl Rig {
     #[cfg(target_os = "linux")]
     pub fn ps_seam(&self, hide: &[u32]) {
         assert!(std::fs::create_dir_all(self.seam()).is_ok(), "a seam dir");
-        super::autotrust_spec::install_ps_seam(&self.seam(), hide, &[]);
+        crate::warm::script(&super::autotrust_spec::write_ps_seam(
+            &self.seam(),
+            hide,
+            &[],
+        ));
     }
 
     /// Add a seat: its meta rows, a stamped pane, and its tool STARTED the way
@@ -761,6 +765,35 @@ fn a_live_seat_is_refused_and_nothing_is_pasted_into_it() {
     );
 }
 
+/// What `ps` prints for one process's group, its terminal's foreground group
+/// and that terminal, word by word.
+#[cfg(target_os = "linux")]
+fn ps_row(ps: &Path, pid: &str) -> Vec<String> {
+    let out = super::cli::helper(ps)
+        .args(["-o", "pgid=,tpgid=,tty=", "-p", pid])
+        .output()
+        .unwrap_or_else(|why| panic!("setup: {}: {why}", ps.display()));
+    assert!(out.status.success(), "setup: ps has a row for {pid}");
+    String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The pids `ps -A` lists, as the plain snapshot asks for them.
+#[cfg(target_os = "linux")]
+fn ps_listed(ps: &Path) -> Vec<String> {
+    let out = super::cli::helper(ps)
+        .args(["-A", "-o", "pid=,ppid=,comm="])
+        .output()
+        .unwrap_or_else(|why| panic!("setup: {}: {why}", ps.display()));
+    assert!(out.status.success(), "setup: ps lists the table");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|row| row.split_whitespace().next().map(str::to_owned))
+        .collect()
+}
+
 /// Where the kernel hides a seat's tool from its reader, tmux names the
 /// pane's shell and `ps` lists neither the tool nor pid 1, while the shell's
 /// own row names the tool's group as its terminal's foreground. ae cannot
@@ -768,7 +801,7 @@ fn a_live_seat_is_refused_and_nothing_is_pasted_into_it() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_seat_whose_foreground_the_process_table_hides_is_refused_and_nothing_is_pasted() {
-    use super::autotrust_spec::{ps_listed, ps_row, real_ps};
+    use super::autotrust_spec::real_ps;
     let rig = Rig::new("hidden");
     let pane = rig.seat("worker.1", "w1", "opencode");
     let tool = rig
@@ -820,7 +853,7 @@ fn a_seat_whose_foreground_the_process_table_hides_is_refused_and_nothing_is_pas
 #[cfg(target_os = "linux")]
 #[test]
 fn a_dead_seat_under_a_restricted_process_table_comes_back_as_before() {
-    use super::autotrust_spec::{ps_listed, ps_row, real_ps};
+    use super::autotrust_spec::real_ps;
     let rig = Rig::new("hgone");
     let pane = rig.seat("worker.1", "w1", "opencode");
     rig.kill_tools(&pane);
