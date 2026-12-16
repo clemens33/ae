@@ -250,24 +250,89 @@ fn fetch_network(url: &str, cap: u64, timeout: Duration) -> Result<Vec<u8>, Stri
     fetch(&agent(timeout), url, cap)
 }
 
-/// GET `url`, refusing a body larger than `cap`.
+/// GET `url`, refusing a body larger than `cap`. A failure names the address
+/// asked for and then its [`failure_cause`].
 fn fetch(agent: &ureq::Agent, url: &str, cap: u64) -> Result<Vec<u8>, String> {
     use std::io::Read as _;
     let mut response = agent
         .get(url)
         .call()
-        .map_err(|_| format!("could not fetch {url}"))?;
+        .map_err(|why| format!("could not fetch {url}: {}", failure_cause(&why)))?;
     let mut body = Vec::new();
     let read = response
         .body_mut()
         .as_reader()
         .take(cap + 1)
         .read_to_end(&mut body)
-        .map_err(|_| format!("could not read {url}"))?;
+        .map_err(|why| {
+            // The reader carries the client's own error inside an I/O error.
+            let why = ureq::Error::from(why);
+            format!("could not read {url}: {}", failure_cause(&why))
+        })?;
     if read as u64 > cap {
         return Err(format!("{url} is larger than this installer accepts"));
     }
     Ok(body)
+}
+
+/// Why a download failed, as a class.
+///
+/// THE TEXT IS OURS, NEVER THE CLIENT'S: fixed words, an HTTP status number and
+/// the operating system's sentence for its own error code. A `ureq::Error` can
+/// hold an address — a redirect's `Location` header, or the address a redirect
+/// led to — and GitHub signs that address with a token in its query. So nothing
+/// here formats the error, or a string it holds.
+fn failure_cause(why: &ureq::Error) -> String {
+    match why {
+        ureq::Error::StatusCode(code) => format!("HTTP status {code}"),
+        // `Timeout` prints one fixed phrase per phase.
+        ureq::Error::Timeout(phase) => format!("{phase} timeout"),
+        ureq::Error::HostNotFound => "DNS lookup failed".to_owned(),
+        ureq::Error::Io(why) => io_cause(why),
+        ureq::Error::Rustls(why) => tls_cause(why).to_owned(),
+        // A `&'static str` of the client's: no address can be in it.
+        ureq::Error::Tls(what) => format!("TLS error: {what}"),
+        ureq::Error::TooManyRedirects => "too many redirects".to_owned(),
+        ureq::Error::RedirectFailed => "redirect failed".to_owned(),
+        ureq::Error::RequireHttpsOnly(_) => "refused a non-https address".to_owned(),
+        ureq::Error::BadUri(_) => "bad address".to_owned(),
+        ureq::Error::Protocol(_) => "HTTP protocol error".to_owned(),
+        ureq::Error::LargeResponseHeader(..) => "response header too large".to_owned(),
+        ureq::Error::ConnectionFailed => "connection failed".to_owned(),
+        // `ureq::Error` is `#[non_exhaustive]`.
+        _ => "unclassified client error".to_owned(),
+    }
+}
+
+/// [`failure_cause`] for what reaches the client as an I/O error.
+fn io_cause(why: &std::io::Error) -> String {
+    // A handshake's own failure arrives inside an I/O error.
+    if let Some(tls) = why
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+    {
+        return tls_cause(tls).to_owned();
+    }
+    // std gives a failed name lookup no `ErrorKind` of its own, only this text.
+    if why
+        .to_string()
+        .starts_with("failed to lookup address information")
+    {
+        return "DNS lookup failed".to_owned();
+    }
+    match why.raw_os_error() {
+        Some(_) => format!("I/O error: {why}"),
+        None => format!("I/O error: {:?}", why.kind()),
+    }
+}
+
+/// [`failure_cause`] for a TLS failure: a rejected certificate, or anything else.
+fn tls_cause(why: &rustls::Error) -> &'static str {
+    if matches!(why, rustls::Error::InvalidCertificate(_)) {
+        "TLS certificate rejected"
+    } else {
+        "TLS error"
+    }
 }
 
 // ─── extraction ──────────────────────────────────────────────────────────
@@ -1021,7 +1086,7 @@ mod tests {
                     .set_read_timeout(Some(Duration::from_secs(20)))
                     .expect("read timeout");
                 // One request head, or one TLS hello, is one loopback read.
-                let _ = stream.read(&mut [0_u8; 16 << 10]);
+                let _ = stream.read(&mut [0_u8; 8 << 10]);
                 // The client may hang up first; that is its right.
                 let _ = stream.write_all(&answer);
                 if matches!(then, Then::Hold) {
@@ -1066,10 +1131,8 @@ mod tests {
 
     /// The whole message `fetch` gives, checked against the one expected and for
     /// any trace of an address other than the one asked for.
-    fn assert_failure(agent: &ureq::Agent, url: &str, verb: &str, cause: &str) {
-        let message = fetch(agent, url, MAX_MANIFEST_BYTES)
-            .err()
-            .expect("the fetch fails");
+    fn assert_failure(client: &ureq::Agent, url: &str, verb: &str, cause: &str) {
+        let message = fetch(client, url, MAX_MANIFEST_BYTES).expect_err("the fetch fails");
         assert_eq!(message, format!("could not {verb} {url}: {cause}"));
         assert!(
             !message.contains('?') && !message.contains(SECRET),
@@ -1172,10 +1235,72 @@ mod tests {
     }
 
     #[test]
+    fn what_no_loopback_server_can_raise_is_named_without_its_address() {
+        use std::net::ToSocketAddrs as _;
+        let signed = || format!("https://store.example.invalid/blob?sig={SECRET}");
+        let rejected =
+            || rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer);
+        // std's own lookup error, from a name too long to be asked about.
+        let lookup = ("a".repeat(300), 443_u16)
+            .to_socket_addrs()
+            .expect_err("no such name");
+        let os = std::io::Error::from_raw_os_error(2);
+        for (why, cause) in [
+            (ureq::Error::HostNotFound, "DNS lookup failed"),
+            (ureq::Error::Io(lookup), "DNS lookup failed"),
+            (
+                ureq::Error::Io(os),
+                "I/O error: No such file or directory (os error 2)",
+            ),
+            (
+                ureq::Error::Timeout(ureq::Timeout::Resolve),
+                "resolve timeout",
+            ),
+            (
+                ureq::Error::Timeout(ureq::Timeout::Connect),
+                "connect timeout",
+            ),
+            (ureq::Error::Rustls(rejected()), "TLS certificate rejected"),
+            (
+                ureq::Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    rejected(),
+                )),
+                "TLS certificate rejected",
+            ),
+            (
+                ureq::Error::Rustls(rustls::Error::HandshakeNotComplete),
+                "TLS error",
+            ),
+            (
+                ureq::Error::Tls("no server name"),
+                "TLS error: no server name",
+            ),
+            (ureq::Error::RedirectFailed, "redirect failed"),
+            (ureq::Error::BadUri(signed()), "bad address"),
+            (
+                ureq::Error::RequireHttpsOnly(signed()),
+                "refused a non-https address",
+            ),
+            (ureq::Error::ConnectionFailed, "connection failed"),
+            (
+                ureq::Error::LargeResponseHeader(2, 1),
+                "response header too large",
+            ),
+            (
+                ureq::Error::Other(signed().into()),
+                "unclassified client error",
+            ),
+        ] {
+            assert_eq!(failure_cause(&why), cause);
+        }
+    }
+
+    #[test]
     fn a_body_that_stops_short_names_why() {
         let cut = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nonly-this"
             .to_vec();
-        for (then, agent, cause) in [
+        for (then, client, cause) in [
             (
                 Then::Close,
                 plain_agent(LONG, LONG),
@@ -1184,7 +1309,7 @@ mod tests {
             (Then::Hold, plain_agent(LONG, SHORT), "receive body timeout"),
         ] {
             let url = format!("http://{}/asset", serve(vec![(cut.clone(), then)]));
-            assert_failure(&agent, &url, "read", cause);
+            assert_failure(&client, &url, "read", cause);
         }
     }
 }
