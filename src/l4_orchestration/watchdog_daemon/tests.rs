@@ -6028,6 +6028,42 @@ fn a_probe_that_never_works_is_alerted_once_and_the_streak_resets_on_a_good_one(
     assert!(!recovered.next.unknown_alerted);
 }
 
+/// A shell pane whose terminal a process the table hides holds is never
+/// read dead: it raises no death, and it counts toward the same generic
+/// alert as an unusable probe, whose words claim nothing about the tool.
+#[test]
+fn a_foreground_the_table_hides_is_not_dead_and_counts_as_an_unusable_probe() {
+    assert!(!crate::watchdog::classify_dead(
+        "bash",
+        Descendancy::Obscured
+    ));
+    assert!(crate::watchdog::classify_dead("bash", Descendancy::Absent));
+    let mut observed = seen();
+    observed.is_dead = crate::watchdog::classify_dead("bash", Descendancy::Obscured);
+    observed.descendancy = Descendancy::Obscured;
+    let knobs = Knobs::default();
+    let mut state = PaneState::default();
+    let mut said = Vec::new();
+    for _ in 0..UNKNOWN_ALERT_CYCLES {
+        let booked = account(&state, &observed, &knobs);
+        assert_ne!(booked.verdict, Verdict::Dead);
+        state = booked.next;
+        said.extend(
+            emitted(&booked.effects)
+                .into_iter()
+                .map(|(action, summary)| (action.to_owned(), summary.to_owned())),
+        );
+    }
+    assert!(!state.dead_latched, "no death is latched");
+    assert_eq!(
+        said,
+        vec![(
+            "alert".to_owned(),
+            "process probe unusable for 5 cycles — liveness unverifiable".to_owned()
+        )]
+    );
+}
+
 #[test]
 fn a_usage_limit_pane_reads_limit_and_the_dead_branch_still_wins() {
     let knobs = Knobs::default();

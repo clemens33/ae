@@ -385,13 +385,14 @@ enum Outcome {
     GiveUp(&'static str),
 }
 
-/// RULING 4, as one pure function: the four refusals `deliver` decides BEFORE
+/// RULING 4, as one pure function: the five refusals `deliver` decides BEFORE
 /// its first key reaches the pane are the only re-armable ones. Pure because it
 /// is the MAPPING, not the delivery, that decides whether a brief can be pasted
 /// twice — so it can be asserted without a pane.
 const fn outcome_of(failure: &crate::deliver::Failure) -> Outcome {
     match *failure {
         crate::deliver::Failure::DeadPane
+        | crate::deliver::Failure::Obscured
         | crate::deliver::Failure::Lock
         | crate::deliver::Failure::Abandoned { .. }
         | crate::deliver::Failure::NotComposed { .. } => Outcome::Rearm,
@@ -660,9 +661,10 @@ mod tests {
     fn only_the_refusals_that_prove_nothing_was_staged_may_re_arm_a_record() {
         use crate::deliver::{DeferHeld, Failure};
         let file = || "body-file".to_owned();
-        // The four PROVEN pre-stage refusals, and nothing else, re-arm.
+        // The five PROVEN pre-stage refusals, and nothing else, re-arm.
         for failure in [
             Failure::DeadPane,
+            Failure::Obscured,
             Failure::Lock,
             Failure::Abandoned {
                 held: DeferHeld::ComposerOccupied,
@@ -693,6 +695,7 @@ mod tests {
             for liveness in [
                 crate::deliver::PaneLiveness::Dead,
                 crate::deliver::PaneLiveness::Unproven,
+                crate::deliver::PaneLiveness::Obscured,
             ] {
                 assert_eq!(
                     outcome_of(&Failure::Gone {

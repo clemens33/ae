@@ -114,6 +114,11 @@ pub enum Descendancy {
     Present,
     /// The snapshot is good and no descendant matches — the agent is gone.
     Absent,
+    /// The snapshot is good and no descendant matches, but the kernel hides
+    /// processes from this reader and the pane's terminal is held by a
+    /// process group the table does not list ([`observed_descendancy`]).
+    /// Something runs there that ae cannot see: neither alive nor dead.
+    Obscured,
     /// No usable snapshot; the dead-check must NOT fire on this.
     Unknown,
 }
@@ -268,6 +273,91 @@ pub fn descendancy(table: Option<&[Proc]>, pane_pid: u32, agent_bin: &str) -> De
             }
         }
     }
+}
+
+/// Whether the kernel hides processes from this reader: a full table lists
+/// pid 1, and `hidepid=invisible` or `ProtectProc=invisible` hide it, with
+/// every other process this reader may not inspect.
+#[must_use]
+pub fn restricted(procs: &[Proc]) -> bool {
+    !procs.iter().any(|proc| proc.pid == 1)
+}
+
+/// The foreground group of a terminal another group holds, from what
+/// [`PsArgv::foreground_of`] printed for the group's would-be leader: the one
+/// row's terminal foreground group when it is positive and not the row's own
+/// group, on a real terminal. `None` for anything else, a `-1` foreground
+/// (no terminal) and an unparsable row included.
+#[must_use]
+pub fn foreign_foreground(printed: &str) -> Option<u32> {
+    let mut words = printed.split_whitespace();
+    let (Some(group), Some(front), Some(tty), None) =
+        (words.next(), words.next(), words.next(), words.next())
+    else {
+        return None;
+    };
+    let group: u32 = group.parse().ok()?;
+    let front = u32::try_from(front.parse::<i64>().ok()?).ok()?;
+    let foreign = group > 0 && front > 0 && front != group;
+    (foreign && !matches!(tty, "?" | "??" | "-")).then_some(front)
+}
+
+/// [`descendancy`] for a pane whose foreground tmux names `current_command`,
+/// with the one case the walk alone gets wrong: on Linux, where tmux names
+/// the pane's shell when it may not read the foreground process, an `Absent`
+/// walk under a shell or empty command, over a [`restricted`] table that
+/// lists the pane root, reads the root's terminal once through `read_front`.
+/// A [`foreign_foreground`] group the table does not list makes it
+/// [`Descendancy::Obscured`]. Every other reading, a failed read included,
+/// keeps the walk's answer, so a bare shell that holds its own terminal is
+/// `Absent` on every host.
+#[must_use]
+pub fn observed_descendancy_with(
+    linux: bool,
+    table: Option<&[Proc]>,
+    (pane_pid, agent_bin): (u32, &str),
+    current_command: &str,
+    read_front: impl FnOnce(u32) -> Option<String>,
+) -> Descendancy {
+    let walk = descendancy(table, pane_pid, agent_bin);
+    let Some(procs) = table else {
+        return walk;
+    };
+    let listed = |pid: u32| procs.iter().any(|proc| proc.pid == pid);
+    if walk != Descendancy::Absent
+        || !linux
+        || !command_is_shell(current_command)
+        || !restricted(procs)
+        || !listed(pane_pid)
+    {
+        return walk;
+    }
+    let front = read_front(pane_pid).as_deref().and_then(foreign_foreground);
+    if front.is_some_and(|front| !listed(front)) {
+        Descendancy::Obscured
+    } else {
+        walk
+    }
+}
+
+/// [`observed_descendancy_with`] on this host, reading the pane root's
+/// terminal through the `ps` door.
+#[must_use]
+pub fn observed_descendancy(
+    table: Option<&[Proc]>,
+    pane: (u32, &str),
+    current_command: &str,
+) -> Descendancy {
+    observed_descendancy_with(
+        cfg!(target_os = "linux"),
+        table,
+        pane,
+        current_command,
+        |pid| {
+            let (succeeded, printed) = crate::transport::run_ps(&PsArgv::foreground_of(pid));
+            succeeded.then_some(printed)
+        },
+    )
 }
 
 /// Which harness a pane is OBSERVED to run — for DIAGNOSIS only.
@@ -1113,6 +1203,176 @@ mod tests {
             descendancy(Some(&procs), 100, "claude"),
             Descendancy::Absent
         );
+    }
+
+    fn row(pid: u32, ppid: u32, comm: &str) -> Proc {
+        Proc {
+            pid,
+            ppid,
+            comm: comm.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_table_without_pid_1_is_restricted() {
+        use super::restricted;
+        assert!(!restricted(&[row(1, 0, "init"), row(100, 1, "bash")]));
+        assert!(restricted(&[row(100, 1, "bash")]));
+        assert!(restricted(&[]), "an empty table lists no pid 1");
+    }
+
+    /// Only a positive foreground group that is not the row's own, on a real
+    /// terminal, is another group holding the terminal.
+    #[test]
+    fn a_foreign_foreground_is_a_positive_other_group_on_a_terminal() {
+        use super::foreign_foreground;
+        assert_eq!(foreign_foreground("217 219 pts/0\n"), Some(219));
+        assert_eq!(foreign_foreground("  217   219   pts/3  "), Some(219));
+        for (printed, why) in [
+            ("217 217 pts/0", "the shell holds its own terminal"),
+            ("217 -1 ?", "no terminal"),
+            ("217 -1 pts/0", "no foreground group"),
+            ("217 0 pts/0", "no foreground group"),
+            ("217 219 ?", "no terminal"),
+            ("217 219 ??", "no terminal"),
+            ("217 219 -", "no terminal"),
+            ("0 219 pts/0", "no group of its own"),
+            ("217 219", "a short row"),
+            ("217 219 pts/0 extra", "a long row"),
+            ("x 219 pts/0", "an unparsable group"),
+            ("217 y pts/0", "an unparsable foreground"),
+            ("", "no row"),
+        ] {
+            assert_eq!(foreign_foreground(printed), None, "{why}: {printed:?}");
+        }
+    }
+
+    /// The obscured reading is the conjunction of every gate: Linux, a shell
+    /// or empty command, an `Absent` walk, a restricted table that lists the
+    /// pane root, and a foreign foreground the table does not list. Each gate
+    /// alone keeps the walk's answer, and only the full conjunction reads the
+    /// terminal at all.
+    #[test]
+    fn a_pane_is_obscured_only_when_every_gate_holds() {
+        use super::observed_descendancy_with;
+        use std::cell::Cell;
+        let hidden = [row(100, 50, "bash")];
+        let full = [row(1, 0, "init"), row(100, 1, "bash")];
+        let visible_front = [row(100, 50, "bash"), row(219, 100, "sh")];
+        let rootless = [row(300, 50, "bash")];
+        let alive = [row(100, 50, "bash"), row(219, 100, "claude")];
+        let front = |printed: &'static str| move |_| Some(printed.to_owned());
+        let observed = |linux, table: Option<&[Proc]>, command, printed| {
+            let reads = Cell::new(0);
+            let walk = observed_descendancy_with(linux, table, (100, "claude"), command, |pid| {
+                reads.set(reads.get() + 1);
+                assert_eq!(pid, 100, "the pane root's terminal is read");
+                front(printed)(pid)
+            });
+            (walk, reads.get())
+        };
+        let foreign = "100 219 pts/0";
+        assert_eq!(
+            observed(true, Some(&hidden[..]), "bash", foreign),
+            (Descendancy::Obscured, 1)
+        );
+        assert_eq!(
+            observed(true, Some(&hidden[..]), "", foreign),
+            (Descendancy::Obscured, 1),
+            "an empty command is a shell's"
+        );
+        for (linux, table, command, printed, expected, reads, why) in [
+            (
+                false,
+                Some(&hidden[..]),
+                "bash",
+                foreign,
+                Descendancy::Absent,
+                0,
+                "macOS tmux names the tool itself",
+            ),
+            (
+                true,
+                Some(&hidden[..]),
+                "vim",
+                foreign,
+                Descendancy::Absent,
+                0,
+                "a command that is no shell",
+            ),
+            (
+                true,
+                Some(&full[..]),
+                "bash",
+                foreign,
+                Descendancy::Absent,
+                0,
+                "a table that lists pid 1",
+            ),
+            (
+                true,
+                Some(&rootless[..]),
+                "bash",
+                foreign,
+                Descendancy::Absent,
+                0,
+                "a table that hides the pane root",
+            ),
+            (
+                true,
+                Some(&alive[..]),
+                "bash",
+                foreign,
+                Descendancy::Present,
+                0,
+                "a walk that finds the tool",
+            ),
+            (
+                true,
+                None,
+                "bash",
+                foreign,
+                Descendancy::Unknown,
+                0,
+                "no table",
+            ),
+            (
+                true,
+                Some(&visible_front[..]),
+                "bash",
+                foreign,
+                Descendancy::Absent,
+                1,
+                "a foreground group the table lists",
+            ),
+            (
+                true,
+                Some(&hidden[..]),
+                "bash",
+                "100 100 pts/0",
+                Descendancy::Absent,
+                1,
+                "a shell that holds its own terminal",
+            ),
+            (
+                true,
+                Some(&hidden[..]),
+                "bash",
+                "100 -1 ?",
+                Descendancy::Absent,
+                1,
+                "a pane with no terminal",
+            ),
+        ] {
+            assert_eq!(
+                observed(linux, table, command, printed),
+                (expected, reads),
+                "{why}"
+            );
+        }
+        let failed =
+            observed_descendancy_with(true, Some(&hidden[..]), (100, "claude"), "sh", |_| None);
+        assert_eq!(failed, Descendancy::Absent, "a failed read keeps the walk");
     }
 
     #[test]

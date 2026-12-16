@@ -313,9 +313,10 @@ pub fn nudge_words(
     (text, summary)
 }
 
-/// Count consecutive unusable process snapshots, and say so once.
+/// Count consecutive process readings that prove neither life nor death, an
+/// unusable snapshot or a foreground the table hides, and say so once.
 fn book_unknown(next: &mut PaneState, effects: &mut Vec<Effect>, descendancy: Descendancy) {
-    if !matches!(descendancy, Descendancy::Unknown) {
+    if !matches!(descendancy, Descendancy::Unknown | Descendancy::Obscured) {
         next.unknown_streak = 0;
         next.unknown_alerted = false;
         return;

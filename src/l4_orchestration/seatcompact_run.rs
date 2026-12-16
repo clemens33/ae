@@ -282,9 +282,9 @@ fn run_seat(
         seat.outcome =
             match deliver::observe_pane_liveness(&server, dir, &resolved.pane, &resolved.slot) {
                 deliver::PaneLiveness::Dead => Outcome::skipped(seatcompact::DEAD),
-                deliver::PaneLiveness::Alive | deliver::PaneLiveness::Unproven => {
-                    Outcome::skipped(seatcompact::BUSY)
-                }
+                deliver::PaneLiveness::Alive
+                | deliver::PaneLiveness::Unproven
+                | deliver::PaneLiveness::Obscured => Outcome::skipped(seatcompact::BUSY),
             };
         return Ok(seat);
     }
@@ -541,7 +541,7 @@ fn sample(dir: &Path, watched: &Watched, hold: &store::StampHold, rows: &Rows) -
         deliver::PaneLiveness::Dead => {
             return Sample::Ended(Observation::unobserved(seatcompact::DEAD));
         }
-        deliver::PaneLiveness::Unproven => return Sample::Blind,
+        deliver::PaneLiveness::Unproven | deliver::PaneLiveness::Obscured => return Sample::Blind,
         deliver::PaneLiveness::Alive => {}
     }
     let seat = crate::autotrust::SampleSeat {

@@ -313,6 +313,10 @@ impl Unverifiable {
 pub enum Failure {
     /// The target pane is a shell, not a running agent.
     DeadPane,
+    /// The target pane's foreground is a process the process table does not
+    /// show ([`PaneLiveness::Obscured`]): refused before anything was typed,
+    /// and nothing proves the agent gone.
+    Obscured,
     /// The under-lock pane probe could not prove a live agent (absent, or
     /// naming no pid), so NOTHING was pasted — fail closed.
     Unproven {
@@ -418,6 +422,7 @@ impl fmt::Debug for Failure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::DeadPane => formatter.write_str("DeadPane"),
+            Self::Obscured => formatter.write_str("Obscured"),
             Self::Unproven { body_file } => formatter
                 .debug_struct("Unproven")
                 .field("body_file", body_file)
@@ -480,7 +485,11 @@ impl Failure {
     #[must_use]
     pub fn body_file(&self) -> &str {
         match self {
-            Self::DeadPane | Self::Storage | Self::Lock | Self::Abandoned { .. } => "",
+            Self::DeadPane
+            | Self::Obscured
+            | Self::Storage
+            | Self::Lock
+            | Self::Abandoned { .. } => "",
             Self::NoticeRefused { body_file }
             | Self::Paste { body_file }
             | Self::NotComposed { body_file, .. }
@@ -519,7 +528,7 @@ impl crate::tracked::FailedFault for Failure {
             } => return Fault::Reached,
             Self::Steered { .. } => return Fault::Steered,
             Self::DeadPane => ReasonClass::TargetStopped,
-            Self::Unproven { .. } => ReasonClass::PaneUnproven,
+            Self::Unproven { .. } | Self::Obscured => ReasonClass::PaneUnproven,
             Self::Abandoned { held } => held.class(),
             Self::Refused { .. } => ReasonClass::PaneBusy,
             Self::Storage
@@ -542,6 +551,7 @@ impl crate::tracked::FailedFault for Failure {
         match self {
             Self::Abandoned { held } => held.waitable(),
             Self::DeadPane => Some(WaitClass::NotRunning),
+            Self::Obscured => Some(WaitClass::Unreadable),
             Self::Lock => Some(WaitClass::Lock),
             Self::NotComposed { .. } => Some(WaitClass::Dialog),
             Self::Unproven { .. }
@@ -600,6 +610,9 @@ pub(crate) enum Readiness {
     Held(DeferHeld),
     /// The agent is gone from its pane.
     Dead,
+    /// The pane's foreground is a process the process table does not show:
+    /// nothing is typed until ae can see what runs there.
+    Obscured,
     /// ae cannot read this tool's input box: the delivery decides.
     Unmodelled,
 }
@@ -616,12 +629,16 @@ pub(crate) fn modelled(request: &Request<'_>) -> bool {
 pub(crate) fn ready_now(request: &Request<'_>) -> Readiness {
     let probe = transport::observe_pane_probe(request.server, request.pane).unwrap_or_default();
     let (input, tool) = target_input(request, &probe.command);
-    if refuses_as_dead(pane_liveness_at(
+    match pre_input_refusal(pane_liveness_at(
         &target_meta_dir(request),
         request.pane_slot,
         &probe,
     )) {
-        return Readiness::Dead;
+        Some(LivenessRefusal::Dead) => return Readiness::Dead,
+        Some(LivenessRefusal::Obscured | LivenessRefusal::Unproven) => {
+            return Readiness::Obscured;
+        }
+        None => {}
     }
     if !input.model.is_modelled() {
         return Readiness::Unmodelled;
@@ -681,13 +698,12 @@ fn unstored_refusal(
         )?;
         return Ok(Some(refused("", Stage::BeforeInput)));
     }
-    if refuses_as_dead(pane_liveness_at(
+    if let Some(refusal) = pre_input_refusal(pane_liveness_at(
         &target_meta_dir(request),
         request.pane_slot,
         probe,
     )) {
-        writeln!(err, "{}", dead_pane_line(request))?;
-        return Ok(Some(Failure::DeadPane));
+        return Ok(Some(pre_input_failure(request, refusal, "", err)?));
     }
     if policy.queued && !input.model.is_modelled() {
         writeln!(
@@ -822,6 +838,7 @@ fn deliver_with(
         Err(
             failure @ (Failure::Abandoned { .. }
             | Failure::DeadPane
+            | Failure::Obscured
             | Failure::Unproven { .. }
             | Failure::Gone { .. }),
         ) => Ok(Err(failure)),
@@ -926,13 +943,20 @@ pub(crate) fn deliver_composed_checked(
 ) -> io::Result<Option<Result<Delivered, Failure>>> {
     let probe = transport::observe_pane_probe(request.server, request.pane).unwrap_or_default();
     let (input, tool) = target_input(request, &probe.command);
-    if refuses_as_dead(pane_liveness_at(
+    match pre_input_refusal(pane_liveness_at(
         &target_meta_dir(request),
         request.pane_slot,
         &probe,
     )) {
-        writeln!(err, "{}", dead_pane_line(request))?;
-        return Ok(None);
+        Some(LivenessRefusal::Dead) => {
+            writeln!(err, "{}", dead_pane_line(request))?;
+            return Ok(None);
+        }
+        Some(LivenessRefusal::Obscured | LivenessRefusal::Unproven) => {
+            writeln!(err, "{}", obscured_pane_line(request))?;
+            return Ok(None);
+        }
+        None => {}
     }
     let Some(_held) = lock_target(request.dir, request.pane, Duration::ZERO) else {
         let target = request.logged_target;
@@ -1078,6 +1102,21 @@ fn envelope_actor<'a>(request: &'a Request<'_>) -> &'a str {
     } else {
         request.actor
     }
+}
+
+/// The line a delivery refused before anything was typed prints for a pane
+/// whose foreground the process table does not show.
+pub(crate) fn obscured_pane_line(request: &Request<'_>) -> String {
+    let what = match request.shape {
+        Shape::Send => "send to",
+        Shape::Interrupt => "interrupt of",
+        Shape::Launch => "brief for",
+        Shape::Context => "notice to",
+    };
+    format!(
+        "ae: {what} {} REFUSED — the pane's foreground is a process the process table does not show, so it could not be proven a live agent. Nothing pasted; inspect the seat first.",
+        request.logged_target
+    )
 }
 
 /// The refusal line for this entry point.
@@ -1253,10 +1292,11 @@ fn target_meta_dir(request: &Request<'_>) -> PathBuf {
 
 /// What the pane-level liveness observation says.
 ///
-/// THREE states, because a boolean collapsed "cannot tell" into "alive": a
+/// FOUR states, because a boolean collapsed "cannot tell" into "alive": a
 /// shell in the foreground with an unusable snapshot, an unreadable recorded
-/// binary or no pid is UNPROVEN, and each caller decides policy explicitly
-/// ([`refuses_as_dead`] for ordinary delivery, [`under_lock_refusal`] for the
+/// binary or no pid is UNPROVEN, and a shell whose terminal a process the
+/// table hides holds is OBSCURED. Each caller decides policy explicitly
+/// ([`pre_input_refusal`] for ordinary delivery, [`under_lock_refusal`] for the
 /// unmodelled Launch re-proof).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneLiveness {
@@ -1267,6 +1307,10 @@ pub enum PaneLiveness {
     Dead,
     /// A shell owns the foreground and no proof either way can be made.
     Unproven,
+    /// tmux names a shell, but the pane's terminal is held by a process the
+    /// process table does not show ([`crate::procs::Descendancy::Obscured`]):
+    /// something runs there that is proven neither alive nor dead.
+    Obscured,
 }
 
 /// What a refusal a liveness answer maps to, when it maps to one.
@@ -1274,6 +1318,8 @@ pub enum PaneLiveness {
 pub(crate) enum LivenessRefusal {
     Dead,
     Unproven,
+    /// The foreground is a process the process table does not show.
+    Obscured,
 }
 
 /// The liveness decision, PURE: a pid-less probe is UNPROVEN whatever the
@@ -1299,6 +1345,7 @@ pub(crate) const fn observed_liveness(
     match walk {
         crate::procs::Descendancy::Absent => PaneLiveness::Dead,
         crate::procs::Descendancy::Present => PaneLiveness::Alive,
+        crate::procs::Descendancy::Obscured => PaneLiveness::Obscured,
         crate::procs::Descendancy::Unknown => PaneLiveness::Unproven,
     }
 }
@@ -1324,7 +1371,11 @@ fn pane_liveness_at(
     let binary_known = !binary.is_empty() && !crate::watchdog::command_is_shell(&binary);
     // An unknown binary is already Unproven: the process table is not read.
     let walk = if binary_known {
-        crate::procs::descendancy(crate::procs::snapshot().as_deref(), pid, &binary)
+        crate::procs::observed_descendancy(
+            crate::procs::snapshot().as_deref(),
+            (pid, binary.as_str()),
+            &probe.command,
+        )
     } else {
         crate::procs::Descendancy::Unknown
     };
@@ -1346,38 +1397,42 @@ pub(crate) fn observe_pane_liveness(
     }
 }
 
-/// ORDINARY delivery's policy (the pre-lock check, Send, Interrupt):
-/// only a PROVEN dead pane refuses. `Unproven` keeps the standing fail-open,
-/// because a transient process-snapshot failure must not refuse every
-/// delivery.
-const fn refuses_as_dead(liveness: PaneLiveness) -> bool {
-    matches!(liveness, PaneLiveness::Dead)
+/// ORDINARY delivery's policy (the pre-lock check, Send, Interrupt): a
+/// PROVEN dead pane refuses as dead, and an `Obscured` one as unproven,
+/// because a shell may hold the terminal the next key reaches. `Unproven`
+/// keeps the standing fail-open, because a transient process-snapshot failure
+/// must not refuse every delivery.
+const fn pre_input_refusal(liveness: PaneLiveness) -> Option<LivenessRefusal> {
+    match liveness {
+        PaneLiveness::Dead => Some(LivenessRefusal::Dead),
+        PaneLiveness::Obscured => Some(LivenessRefusal::Obscured),
+        PaneLiveness::Alive | PaneLiveness::Unproven => None,
+    }
+}
+
+/// Whether [`pre_input_refusal`] refuses at all.
+const fn pre_input_refuses(liveness: PaneLiveness) -> bool {
+    pre_input_refusal(liveness).is_some()
 }
 
 /// The UNDER-LOCK unmodelled Launch policy: the pane must be PROVEN alive.
-/// `Dead` refuses as a dead pane, `Unproven` refuses as unproven; only
-/// `Alive` may take the paste.
+/// Each other reading refuses as itself; only `Alive` may take the paste.
 const fn under_lock_refusal(liveness: PaneLiveness) -> Option<LivenessRefusal> {
     match liveness {
         PaneLiveness::Alive => None,
         PaneLiveness::Dead => Some(LivenessRefusal::Dead),
         PaneLiveness::Unproven => Some(LivenessRefusal::Unproven),
+        PaneLiveness::Obscured => Some(LivenessRefusal::Obscured),
     }
 }
 
 /// What the LAST liveness read before a key refuses, per entry point. A spawn
-/// brief must be PROVEN alive; every other delivery keeps its standing
-/// fail-open on `Unproven` and stops on a proven `Dead`.
+/// brief must be PROVEN alive; every other delivery keeps
+/// [`pre_input_refusal`]'s policy.
 const fn late_refusal(shape: Shape, liveness: PaneLiveness) -> Option<LivenessRefusal> {
     match shape {
         Shape::Launch => under_lock_refusal(liveness),
-        Shape::Send | Shape::Interrupt | Shape::Context => {
-            if refuses_as_dead(liveness) {
-                Some(LivenessRefusal::Dead)
-            } else {
-                None
-            }
-        }
+        Shape::Send | Shape::Interrupt | Shape::Context => pre_input_refusal(liveness),
     }
 }
 
@@ -1401,7 +1456,32 @@ impl LivenessRefusal {
         match self {
             Self::Dead => PaneLiveness::Dead,
             Self::Unproven => PaneLiveness::Unproven,
+            Self::Obscured => PaneLiveness::Obscured,
         }
+    }
+}
+
+/// The refusal a delivery ends with when a liveness read before its first key
+/// refuses, nothing of it typed: a dead pane and an obscured one carry no
+/// body, so each caller keeps the bounded retry it has for a refusal that
+/// typed nothing. Only a spawn brief's re-proof reads `Unproven`, which keeps
+/// its body.
+fn pre_input_failure(
+    request: &Request<'_>,
+    refusal: LivenessRefusal,
+    body_file: &str,
+    err: &mut impl Write,
+) -> io::Result<Failure> {
+    match refusal {
+        LivenessRefusal::Dead => {
+            writeln!(err, "{}", dead_pane_line(request))?;
+            Ok(Failure::DeadPane)
+        }
+        LivenessRefusal::Obscured => {
+            writeln!(err, "{}", obscured_pane_line(request))?;
+            Ok(Failure::Obscured)
+        }
+        LivenessRefusal::Unproven => unproven_refusal(request, body_file, err),
     }
 }
 
@@ -1428,6 +1508,10 @@ pub(crate) fn gone(
         ),
         LivenessRefusal::Unproven => (
             "the target pane could not be proven a live agent",
+            "inspect the seat first",
+        ),
+        LivenessRefusal::Obscured => (
+            "the target pane could not be proven a live agent: its foreground is a process the process table does not show",
             "inspect the seat first",
         ),
     };
@@ -1674,9 +1758,10 @@ struct Snapshot {
     viewed_ago: Option<i64>,
     /// The human-only prompt drawn, which then holds alone.
     prompt: Option<HumanPrompt>,
-    /// The agent was gone at the last read before the chip's Enter
-    /// ([`flush_staged_chip`]): the wait ended there, nothing was pressed.
-    dead: bool,
+    /// The last read before the chip's Enter ([`flush_staged_chip`]) refused
+    /// the pane, as dead or as unproven: the wait ended there, nothing was
+    /// pressed.
+    gone: Option<LivenessRefusal>,
 }
 
 impl Snapshot {
@@ -1688,7 +1773,7 @@ impl Snapshot {
             reading,
             viewed_ago,
             prompt: None,
-            dead: false,
+            gone: None,
         })
     }
 
@@ -1808,17 +1893,17 @@ fn wait_for_quiet_paced_with(
             flushed = true;
             let budget = request.defer.saturating_sub(pace.waited());
             let chip = (model, budget, Stage::BeforeInput);
-            let (held, dead) = ((guard, gate), std::cell::Cell::new(false));
+            let (held, gone) = ((guard, gate), std::cell::Cell::new(None));
             let alive = || {
-                dead.set(late_gone(request).is_some());
-                !dead.get()
+                gone.set(late_gone(request));
+                gone.get().is_none()
             };
             let _ = flush_staged_chip(request.server, request.pane, chip, held, alive, pace, err)?;
-            // Only a gone agent ends the wait: no later read of this pane could
-            // clear it.
-            if dead.get() {
+            // Only a refused pane ends the wait: no later read of this pane
+            // could clear it.
+            if let Some(refusal) = gone.get() {
                 return Ok(Some(Snapshot {
-                    dead: true,
+                    gone: Some(refusal),
                     ..snapshot
                 }));
             }
@@ -1861,7 +1946,7 @@ fn quiet_held(
             reading: None,
             viewed_ago: None,
             prompt,
-            dead: false,
+            gone: None,
         });
     }
     let reading = match capture {
@@ -2400,9 +2485,8 @@ fn quiet_or_abandoned(
         if !address_check(guard, err)? {
             return Ok(Err(refused(body_file, Stage::BeforeInput)));
         }
-        if snapshot.dead {
-            writeln!(err, "{}", dead_pane_line(request))?;
-            return Ok(Err(Failure::DeadPane));
+        if let Some(refusal) = snapshot.gone {
+            return Ok(Err(pre_input_failure(request, refusal, body_file, err)?));
         }
         if let Some(prompt) = snapshot.prompt.clone() {
             let read = PromptRead::Drawn(prompt);
@@ -2446,6 +2530,21 @@ pub(crate) fn unproven_refusal(
     })
 }
 
+/// [`pre_input_failure`] for a delivery whose body is already stored: the
+/// line also names where it is, which the unproven refusal's own line does.
+fn not_staged(
+    request: &Request<'_>,
+    refusal: LivenessRefusal,
+    body_file: &str,
+    err: &mut impl Write,
+) -> io::Result<Failure> {
+    let failure = pre_input_failure(request, refusal, body_file, err)?;
+    if !matches!(failure, Failure::Unproven { .. }) {
+        writeln!(err, "ae: the recovery body is preserved at {body_file}.")?;
+    }
+    Ok(failure)
+}
+
 /// The under-lock Launch re-proof: `Ok(Ok(()))` lets the paste proceed, and
 /// the `Err` arm is a visible refusal with nothing pasted. Only an UNMODELLED
 /// Launch is re-proven — every other shape and every modelled pane keeps the
@@ -2474,14 +2573,7 @@ fn launch_recheck(
         &probe,
     )) {
         None => {}
-        Some(LivenessRefusal::Dead) => {
-            writeln!(err, "{}", dead_pane_line(request))?;
-            writeln!(err, "ae: the recovery body is preserved at {body_file}.")?;
-            return Ok(Err(Failure::DeadPane));
-        }
-        Some(LivenessRefusal::Unproven) => {
-            return Ok(Err(unproven_refusal(request, body_file, err)?));
-        }
+        Some(refusal) => return Ok(Err(not_staged(request, refusal, body_file, err)?)),
     }
     if let Err(blocker) = reconfirm_composed(request.server, request.pane, request.composed) {
         return Ok(Err(not_composed(request, body_file, blocker, err)?));
@@ -3005,13 +3097,8 @@ fn staged(
         Ok(()) => return Ok(Ok(())),
         // Nothing of this body reached the pane, so it is the dead-pane or the
         // unproven refusal, as at the earlier checks.
-        Err(NotStaged::Gone(LastRead::Gone(LivenessRefusal::Dead))) => {
-            writeln!(err, "{}", dead_pane_line(request))?;
-            writeln!(err, "ae: the recovery body is preserved at {body_file}.")?;
-            return Ok(Err(Failure::DeadPane));
-        }
-        Err(NotStaged::Gone(LastRead::Gone(LivenessRefusal::Unproven))) => {
-            return Ok(Err(unproven_refusal(request, body_file, err)?));
+        Err(NotStaged::Gone(LastRead::Gone(refusal))) => {
+            return Ok(Err(not_staged(request, refusal, body_file, err)?));
         }
         Err(NotStaged::Gone(LastRead::Refused)) => {
             return Ok(Err(refused(body_file, Stage::BeforeInput)));
@@ -3298,8 +3385,12 @@ pub fn deliver_guarded(
     let observed = transport::observe_pane_probe(request.server, request.pane).unwrap_or_default();
     let liveness = pane_liveness_at(&target_meta_dir(&view), request.pane_slot, &observed);
     let (_, tool) = target_input(&view, &observed.command);
-    if refuses_as_dead(liveness) {
-        return Ok(Outcome::Skipped(Leg::Dead));
+    match pre_input_refusal(liveness) {
+        Some(LivenessRefusal::Dead) => return Ok(Outcome::Skipped(Leg::Dead)),
+        Some(LivenessRefusal::Obscured | LivenessRefusal::Unproven) => {
+            return Ok(Outcome::Skipped(Leg::Unreadable));
+        }
+        None => {}
     }
     // (1b) The pane's send-lock. Declared BEFORE the lifecycle guard so every
     // exit — explicit or by scope — releases the lifecycle lock first.
@@ -3312,12 +3403,12 @@ pub fn deliver_guarded(
         wait_for_quiet(&view, request.model, tool, Some(&guard), &mut io::sink())
             .map_err(|_| EnterFailed)?
     {
-        return Ok(Outcome::Skipped(if snapshot.dead {
-            Leg::Dead
-        } else {
-            Leg::Busy {
+        return Ok(Outcome::Skipped(match snapshot.gone {
+            Some(LivenessRefusal::Dead) => Leg::Dead,
+            Some(LivenessRefusal::Obscured | LivenessRefusal::Unproven) => Leg::Unreadable,
+            None => Leg::Busy {
                 held: snapshot.held,
-            }
+            },
         }));
     }
     if !guard.check(&mut io::sink()).unwrap_or(false) {
@@ -3738,7 +3829,7 @@ pub(crate) fn recover_staged(
     let (input, tool) = target_input(request, &probe.command);
     let dir = target_meta_dir(request);
     if !input.model.is_modelled()
-        || refuses_as_dead(pane_liveness_at(&dir, request.pane_slot, &probe))
+        || pre_input_refuses(pane_liveness_at(&dir, request.pane_slot, &probe))
         || !guard.check(err)?
     {
         return Ok(Recovery::Lost);
@@ -3971,7 +4062,7 @@ mod tests {
         DeferHeld, Failure, LivenessRefusal, Occupancy, PaneLiveness, Request, Shape, Snapshot,
         SubmitState, TargetInput, UNVERIFIED, Unproven, Unverifiable, VERIFY_POLL, Verified,
         buffer_name, choose_input, frame, freshest_view, instant_alive, is_name_safe, judge_notice,
-        notice_budget, observed_liveness, pane_settled, refuses_as_dead, settle, settle_for,
+        notice_budget, observed_liveness, pane_settled, pre_input_refusal, settle, settle_for,
         staged_after_settle, staged_verdict, store_body, under_lock_refusal, unmodelled_ready,
         unproven_line, verified,
     };
@@ -5427,6 +5518,16 @@ mod tests {
             PaneLiveness::Dead
         );
         assert_eq!(
+            observed_liveness(true, true, Some(4242), Descendancy::Obscured),
+            PaneLiveness::Obscured,
+            "a foreground the process table hides is neither alive nor dead"
+        );
+        assert_eq!(
+            observed_liveness(true, false, Some(4242), Descendancy::Obscured),
+            PaneLiveness::Unproven,
+            "an unreadable meta proves nothing, whatever the walk"
+        );
+        assert_eq!(
             observed_liveness(true, true, Some(4242), Descendancy::Present),
             PaneLiveness::Alive
         );
@@ -5481,38 +5582,88 @@ mod tests {
             Some(LivenessRefusal::Unproven),
             "an unprovable pane must never take the Launch paste"
         );
-        // Ordinary delivery keeps the standing fail-open: only Dead refuses,
-        // so a transient snapshot failure cannot refuse every send.
-        assert!(refuses_as_dead(PaneLiveness::Dead));
-        assert!(
-            !refuses_as_dead(PaneLiveness::Unproven),
+        assert_eq!(
+            under_lock_refusal(PaneLiveness::Obscured),
+            Some(LivenessRefusal::Obscured),
+            "a pane the process table hides must never take the Launch paste"
+        );
+        // Ordinary delivery keeps the standing fail-open on a snapshot gap,
+        // so a transient snapshot failure cannot refuse every send. A proven
+        // death refuses as dead; a foreground the table hides as unproven,
+        // never as dead, so no caller advises retiring a running tool.
+        assert_eq!(
+            pre_input_refusal(PaneLiveness::Dead),
+            Some(LivenessRefusal::Dead)
+        );
+        assert_eq!(
+            pre_input_refusal(PaneLiveness::Obscured),
+            Some(LivenessRefusal::Obscured),
+            "a shell may hold the terminal the next key reaches"
+        );
+        assert_eq!(
+            pre_input_refusal(PaneLiveness::Unproven),
+            None,
             "ordinary delivery must NOT start refusing on a transient ps failure"
         );
-        assert!(!refuses_as_dead(PaneLiveness::Alive));
+        assert_eq!(pre_input_refusal(PaneLiveness::Alive), None);
     }
 
     /// Each row is the entry point, then what its last liveness read refuses
-    /// for a pane that reads Alive, Dead and Unproven. Only a spawn brief
-    /// requires the proof; the others stop on a proven death alone.
+    /// for a pane that reads Alive, Dead, Unproven and Obscured. Only a spawn
+    /// brief requires the proof; the others stop on a proven death and on a
+    /// foreground the process table hides.
     #[test]
     fn the_last_liveness_read_refuses_by_entry_point() {
         use super::late_refusal;
         let dead = Some(LivenessRefusal::Dead);
         let unproven = Some(LivenessRefusal::Unproven);
+        let obscured = Some(LivenessRefusal::Obscured);
         for (shape, refused) in [
-            (Shape::Launch, [None, dead, unproven]),
-            (Shape::Send, [None, dead, None]),
-            (Shape::Interrupt, [None, dead, None]),
-            (Shape::Context, [None, dead, None]),
+            (Shape::Launch, [None, dead, unproven, obscured]),
+            (Shape::Send, [None, dead, None, obscured]),
+            (Shape::Interrupt, [None, dead, None, obscured]),
+            (Shape::Context, [None, dead, None, obscured]),
         ] {
             let read = [
                 PaneLiveness::Alive,
                 PaneLiveness::Dead,
                 PaneLiveness::Unproven,
+                PaneLiveness::Obscured,
             ]
             .map(|liveness| late_refusal(shape, liveness));
             assert_eq!(read, refused, "{shape:?}");
         }
+    }
+
+    /// A pane read obscured before anything was typed refuses as itself, never
+    /// as a dead pane: no body, a hold a later read can clear, and a line
+    /// that names the hidden foreground and advises inspection. A dead pane
+    /// keeps its own refusal.
+    #[test]
+    fn a_pre_input_refusal_names_an_obscured_pane_apart_from_a_dead_one() {
+        use super::pre_input_failure;
+        use crate::tracked::{FailedFault, Fault, ReasonClass, WaitClass};
+        for shape in [Shape::Send, Shape::Interrupt, Shape::Launch, Shape::Context] {
+            let request = request("lead", "body", shape);
+            let mut err = Vec::new();
+            let failure = pre_input_failure(&request, LivenessRefusal::Obscured, "/m/b", &mut err)
+                .expect("the line");
+            assert_eq!(failure, Failure::Obscured, "{shape:?}");
+            let line = String::from_utf8(err).expect("text");
+            assert!(line.contains("process table does not show"), "{line}");
+            assert!(line.contains("inspect the seat"), "{line}");
+            assert!(!line.contains("is a shell"), "{line}");
+            let mut err = Vec::new();
+            let dead = pre_input_failure(&request, LivenessRefusal::Dead, "/m/b", &mut err)
+                .expect("the line");
+            assert_eq!(dead, Failure::DeadPane, "{shape:?}");
+        }
+        assert_eq!(Failure::Obscured.body_file(), "");
+        assert_eq!(Failure::Obscured.waitable(), Some(WaitClass::Unreadable));
+        assert!(matches!(
+            Failure::Obscured.fault(),
+            Fault::Class(ReasonClass::PaneUnproven)
+        ));
     }
 
     /// A refusal after the paste is never the pre-paste line: it names what
@@ -5528,6 +5679,11 @@ mod tests {
                     LivenessRefusal::Unproven,
                     PaneLiveness::Unproven,
                     "not be proven",
+                ),
+                (
+                    LivenessRefusal::Obscured,
+                    PaneLiveness::Obscured,
+                    "process table does not show",
                 ),
             ] {
                 let request = request("lead", "body", shape);

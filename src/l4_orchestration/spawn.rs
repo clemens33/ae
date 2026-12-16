@@ -1936,6 +1936,32 @@ enum BriefRecovery {
 /// The brief refusal a dead seat gets, quoted by the reason and the recovery.
 const BRIEF_REFUSED_DEAD: &str = "brief REFUSED — the pane is a shell, not a running agent (it died before or during delivery); NOTHING was pasted";
 
+/// The reason and recovery of a brief refused before its paste because its
+/// pane was not proven a live agent (`DeadPane`, `Obscured`, `Unproven`): a
+/// proven death retires the seat, an unproven or obscured pane is inspected.
+/// A body is named only when the failure carries one.
+fn liveness_refusal(failure: &deliver::Failure) -> (String, BriefRecovery) {
+    let body = match failure.body_file() {
+        "" => String::new(),
+        body_file => format!(". Body preserved at {body_file}"),
+    };
+    match failure {
+        deliver::Failure::DeadPane => (BRIEF_REFUSED_DEAD.to_owned(), BriefRecovery::Retire),
+        deliver::Failure::Obscured => (
+            format!(
+                "brief REFUSED — the pane's foreground is a process the process table does not show, so it could not be proven a live agent; NOTHING was pasted{body}"
+            ),
+            BriefRecovery::Inspect,
+        ),
+        _ => (
+            format!(
+                "brief REFUSED — the pane could not be proven a live agent at delivery time; NOTHING was pasted{body}"
+            ),
+            BriefRecovery::Inspect,
+        ),
+    }
+}
+
 /// The recovery for a failure that PROVES NOTHING about the pane: re-observe
 /// it through the one liveness owner and choose from that, so a send is never
 /// advised on a guess. Ordinary delivery fails OPEN on an unproven pane, so a
@@ -1944,7 +1970,7 @@ fn unproved_recovery(facts: &Facts, dir: &Path, pane: &str, slot: &str) -> Brief
     match deliver::observe_pane_liveness(&facts.server, dir, pane, slot) {
         deliver::PaneLiveness::Alive => BriefRecovery::Resend,
         deliver::PaneLiveness::Dead => BriefRecovery::Retire,
-        deliver::PaneLiveness::Unproven => BriefRecovery::Inspect,
+        deliver::PaneLiveness::Unproven | deliver::PaneLiveness::Obscured => BriefRecovery::Inspect,
     }
 }
 
@@ -2075,13 +2101,9 @@ fn deliver_brief(
                 ),
                 BriefRecovery::Resend,
             ),
-            deliver::Failure::Unproven { .. } => (
-                format!(
-                    "brief REFUSED — the pane could not be proven a live agent at delivery time; NOTHING was pasted. Body preserved at {body_file}"
-                ),
-                BriefRecovery::Inspect,
-            ),
-            deliver::Failure::DeadPane => (BRIEF_REFUSED_DEAD.to_owned(), BriefRecovery::Retire),
+            deliver::Failure::Unproven { .. }
+            | deliver::Failure::Obscured
+            | deliver::Failure::DeadPane => liveness_refusal(&failure),
             deliver::Failure::Refused { stage, .. } => {
                 return Ok(Some(superseded(*stage, &body_file)));
             }
@@ -2193,7 +2215,9 @@ fn gone_refusal(
             "the pane is a shell, not a running agent",
             BriefRecovery::Retire,
         ),
-        deliver::PaneLiveness::Alive | deliver::PaneLiveness::Unproven => (
+        deliver::PaneLiveness::Alive
+        | deliver::PaneLiveness::Unproven
+        | deliver::PaneLiveness::Obscured => (
             "the pane could not be proven a live agent",
             BriefRecovery::InspectKept,
         ),
@@ -3834,6 +3858,37 @@ mod tests {
         }
     }
 
+    /// A brief refused before its paste for its pane's liveness: a proven
+    /// death retires the seat; an unproven or obscured pane is inspected,
+    /// never retired. The reason names a body only when the refusal stored
+    /// one, so a refusal before the store names no empty path.
+    #[test]
+    fn a_pre_paste_liveness_refusal_retires_only_a_proven_death_and_names_only_a_stored_body() {
+        use super::{BRIEF_REFUSED_DEAD, liveness_refusal};
+        use crate::deliver::Failure;
+        assert_eq!(
+            liveness_refusal(&Failure::DeadPane),
+            (BRIEF_REFUSED_DEAD.to_owned(), BriefRecovery::Retire)
+        );
+        let (reason, recovery) = liveness_refusal(&Failure::Obscured);
+        assert_eq!(recovery, BriefRecovery::Inspect);
+        assert!(reason.contains("process table does not show"), "{reason}");
+        assert!(reason.contains("NOTHING was pasted"), "{reason}");
+        assert!(!reason.contains("Body preserved"), "{reason}");
+        let (reason, recovery) = liveness_refusal(&Failure::Unproven {
+            body_file: "/m/body.txt".to_owned(),
+        });
+        assert_eq!(recovery, BriefRecovery::Inspect);
+        assert!(
+            reason.ends_with("Body preserved at /m/body.txt"),
+            "{reason}"
+        );
+        let (reason, _) = liveness_refusal(&Failure::Unproven {
+            body_file: String::new(),
+        });
+        assert!(!reason.contains("Body preserved"), "{reason}");
+    }
+
     /// A seat that died or lost its proof after its brief reached it: the reason
     /// names the pane's stage and body, warns about the shell, and neither
     /// claims nothing was pasted nor advises to send it again.
@@ -3851,6 +3906,12 @@ mod tests {
             ),
             (
                 PaneLiveness::Unproven,
+                Stage::Entered,
+                BriefRecovery::InspectKept,
+                "inspect the seat",
+            ),
+            (
+                PaneLiveness::Obscured,
                 Stage::Entered,
                 BriefRecovery::InspectKept,
                 "inspect the seat",
