@@ -434,7 +434,7 @@ fn owner_section(sections: &str) -> Result<(String, String, String), String> {
 mod tests {
     use std::path::Path;
 
-    use super::{Next, opening_step, owner_section, run};
+    use super::{Next, opening_step, owner_section, prove, run};
     use crate::relay::{OwnerAsk, parse, sections};
     use crate::time::Timestamp;
 
@@ -544,6 +544,25 @@ mod tests {
         assert!(reason.contains("meta file"), "{reason}");
         assert!(reason.contains("exactly one session_id row"), "{reason}");
         assert!(reason.contains("verify again"), "{reason}");
+    }
+
+    #[test]
+    fn a_refusal_displays_its_reason_alone_for_a_caller_that_names_its_own_step() {
+        let dir = Path::new("/nonexistent/ae-relay-verify-no-session");
+        let id = "ae-20261119T120000Z-0000abcd";
+        let mut out = Vec::new();
+        run(dir, id, &mut out).expect("write");
+        let out = String::from_utf8(out).expect("text");
+        let (reason, step) = out
+            .lines()
+            .nth(1)
+            .and_then(|line| line.strip_prefix("reason: "))
+            .and_then(|line| line.split_once("; "))
+            .expect("a reason and a step");
+        let refusal = prove(dir, id).err().expect("no session id proves nothing");
+        let shown = refusal.to_string();
+        assert_eq!(shown, reason, "the restart path quotes the reason alone");
+        assert!(!shown.contains(step), "{shown}");
     }
 
     /// One journal record for request `reference`, with a relay origin when
