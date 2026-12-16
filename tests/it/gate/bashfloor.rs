@@ -528,6 +528,7 @@ fn an_inline_exit_trap_keeps_the_status_of_the_run_it_cleans_up_after() {
         [
             "test-affected",
             "release-proof",
+            "release-verify",
             "catalog-refresh",
             "_linux-gate",
             "rust-linux-smoke"
