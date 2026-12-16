@@ -3902,10 +3902,18 @@ pub(crate) fn real_ps() -> PathBuf {
         .unwrap_or_else(|| panic!("setup: no ps on PATH"))
 }
 
-/// Install [`PS_SEAM`] as `<bin>/ps`, in front of [`real_ps`] for a command
-/// whose `PATH` starts with `bin`, hiding `hide` and listing `supply`.
+/// Install [`PS_SEAM`] as `<bin>/ps` and warm it, as [`write_ps_seam`] writes it.
 #[cfg(target_os = "linux")]
-pub(crate) fn install_ps_seam(bin: &Path, hide: &[u32], supply: &[String]) {
+fn install_ps_seam(bin: &Path, hide: &[u32], supply: &[String]) {
+    crate::warm::script(&write_ps_seam(bin, hide, supply));
+}
+
+/// Write [`PS_SEAM`] as `<bin>/ps`, in front of [`real_ps`] for a command
+/// whose `PATH` starts with `bin`, hiding `hide` and listing `supply`, and
+/// return its path. It runs nothing: each caller warms the script in its own
+/// file, so no shared helper starts a process.
+#[cfg(target_os = "linux")]
+pub(crate) fn write_ps_seam(bin: &Path, hide: &[u32], supply: &[String]) -> PathBuf {
     let lines = |rows: Vec<String>| {
         rows.iter()
             .map(|row| format!("{row}\n"))
@@ -3922,13 +3930,13 @@ pub(crate) fn install_ps_seam(bin: &Path, hide: &[u32], supply: &[String]) {
     let path = bin.join("ps");
     write(&path, script);
     assert!(fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).is_ok());
-    crate::warm::script(&path);
+    path
 }
 
 /// What `ps` prints for one process's group, its terminal's foreground group
 /// and that terminal, word by word.
 #[cfg(target_os = "linux")]
-pub(crate) fn ps_row(ps: &Path, pid: &str) -> Vec<String> {
+fn ps_row(ps: &Path, pid: &str) -> Vec<String> {
     let out = super::cli::helper(ps)
         .args(["-o", "pgid=,tpgid=,tty=", "-p", pid])
         .output()
@@ -3942,7 +3950,7 @@ pub(crate) fn ps_row(ps: &Path, pid: &str) -> Vec<String> {
 
 /// The pids `ps -A` lists, as the plain snapshot asks for them.
 #[cfg(target_os = "linux")]
-pub(crate) fn ps_listed(ps: &Path) -> Vec<String> {
+fn ps_listed(ps: &Path) -> Vec<String> {
     let out = super::cli::helper(ps)
         .args(["-A", "-o", "pid=,ppid=,comm="])
         .output()
