@@ -1398,7 +1398,7 @@ pub(crate) fn observe_pane_liveness(
 }
 
 /// ORDINARY delivery's policy (the pre-lock check, Send, Interrupt): a
-/// PROVEN dead pane refuses as dead, and an `Obscured` one as unproven,
+/// PROVEN dead pane refuses as dead, and an `Obscured` one as obscured,
 /// because a shell may hold the terminal the next key reaches. `Unproven`
 /// keeps the standing fail-open, because a transient process-snapshot failure
 /// must not refuse every delivery.
@@ -1413,6 +1413,14 @@ const fn pre_input_refusal(liveness: PaneLiveness) -> Option<LivenessRefusal> {
 /// Whether [`pre_input_refusal`] refuses at all.
 const fn pre_input_refuses(liveness: PaneLiveness) -> bool {
     pre_input_refusal(liveness).is_some()
+}
+
+/// Whether a staged recovery stops before it reads the composer: an
+/// unmodelled composer cannot show that it holds the payload, and a pane that
+/// [`pre_input_refusal`] refuses takes no key. `liveness` is read only for a
+/// modelled composer.
+fn recovery_refused(modelled: bool, liveness: impl FnOnce() -> PaneLiveness) -> bool {
+    !modelled || pre_input_refuses(liveness())
 }
 
 /// The UNDER-LOCK unmodelled Launch policy: the pane must be PROVEN alive.
@@ -3828,9 +3836,9 @@ pub(crate) fn recover_staged(
     let probe = transport::observe_pane_probe(request.server, request.pane).unwrap_or_default();
     let (input, tool) = target_input(request, &probe.command);
     let dir = target_meta_dir(request);
-    if !input.model.is_modelled()
-        || pre_input_refuses(pane_liveness_at(&dir, request.pane_slot, &probe))
-        || !guard.check(err)?
+    if recovery_refused(input.model.is_modelled(), || {
+        pane_liveness_at(&dir, request.pane_slot, &probe)
+    }) || !guard.check(err)?
     {
         return Ok(Recovery::Lost);
     }
@@ -5606,6 +5614,43 @@ mod tests {
             "ordinary delivery must NOT start refusing on a transient ps failure"
         );
         assert_eq!(pre_input_refusal(PaneLiveness::Alive), None);
+    }
+
+    /// A staged recovery stops before any composer read on an unmodelled
+    /// pane and never reads that pane's liveness. On a modelled pane it stops
+    /// exactly where ordinary delivery refuses before input: a proven death
+    /// and a foreground the process table hides, not an unproven read.
+    #[test]
+    fn a_staged_recovery_stops_on_an_unmodelled_or_refused_pane() {
+        use super::recovery_refused;
+        use std::cell::Cell;
+        let reads = Cell::new(0);
+        let read = |liveness: PaneLiveness| {
+            reads.set(reads.get() + 1);
+            liveness
+        };
+        let every = [
+            PaneLiveness::Alive,
+            PaneLiveness::Dead,
+            PaneLiveness::Unproven,
+            PaneLiveness::Obscured,
+        ];
+        for liveness in every {
+            assert!(recovery_refused(false, || read(liveness)), "{liveness:?}");
+        }
+        assert_eq!(
+            reads.get(),
+            0,
+            "an unmodelled pane's liveness is never read"
+        );
+        for (liveness, refused) in every.into_iter().zip([false, true, false, true]) {
+            assert_eq!(
+                recovery_refused(true, || read(liveness)),
+                refused,
+                "{liveness:?}"
+            );
+        }
+        assert_eq!(reads.get(), 4, "a modelled pane's liveness is read once");
     }
 
     /// Each row is the entry point, then what its last liveness read refuses
