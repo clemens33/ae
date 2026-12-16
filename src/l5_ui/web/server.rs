@@ -303,13 +303,28 @@ impl Running {
     /// Stop accepting, let every worker finish and join every thread. The
     /// listener's key and codes end with it; kept sessions stay on disk.
     pub fn shutdown(self) {
-        self.stop.store(true, Ordering::SeqCst);
-        // Wake the acceptor out of its accept; a failed connect means it is gone.
-        drop(TcpStream::connect(self.addr));
-        for thread in self.threads {
-            drop(thread.join());
+        let mut workers = self.threads;
+        // A successful start puts the acceptor last.
+        if let Some(acceptor) = workers.pop() {
+            shutdown_with(&self.stop, acceptor, workers, |_| {
+                drop(TcpStream::connect(self.addr));
+            });
         }
     }
+}
+
+fn shutdown_with(
+    stop: &AtomicBool,
+    acceptor: JoinHandle<()>,
+    workers: Vec<JoinHandle<()>>,
+    mut wake: impl FnMut(&JoinHandle<()>),
+) {
+    stop.store(true, Ordering::SeqCst);
+    wake(&acceptor);
+    for thread in workers {
+        drop(thread.join());
+    }
+    drop(acceptor.join());
 }
 
 /// One reading of both clocks ([`Shared::locked_now`]).
@@ -1057,6 +1072,9 @@ impl Shared {
 
 #[cfg(test)]
 mod kept_tests;
+
+#[cfg(test)]
+mod shutdown_spec;
 
 #[cfg(test)]
 mod tests {
