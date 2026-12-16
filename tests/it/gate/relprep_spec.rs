@@ -629,7 +629,10 @@ enum Archive {
     WrongInstall,
     WrongPlatform,
     WrongVersion,
+    LeadingDigit,
+    TrailingDigit,
     PrivatePath,
+    RootHomePath,
 }
 
 fn archive_name(platform: &str) -> String {
@@ -687,16 +690,17 @@ impl Fixture {
             elf[18] = 62;
             elf
         };
-        core.extend(
-            if matches!(kind, Archive::WrongVersion) {
-                OLD
-            } else {
-                NEW
-            }
-            .as_bytes(),
-        );
-        if matches!(kind, Archive::PrivatePath) {
-            core.extend(b" /home/fixture-user/path");
+        let version = match kind {
+            Archive::WrongVersion => OLD.to_owned(),
+            Archive::LeadingDigit => format!("1{NEW}"),
+            Archive::TrailingDigit => format!("{NEW}0"),
+            _ => NEW.to_owned(),
+        };
+        core.extend(version.as_bytes());
+        match kind {
+            Archive::PrivatePath => core.extend(b" /home/fixture-user/path"),
+            Archive::RootHomePath => core.extend(b" /root/.cargo/registry/src/example/file.rs"),
+            _ => {}
         }
         let core_path = self.home.join("core-bytes");
         let install_path = self.home.join("install-bytes");
@@ -913,6 +917,7 @@ fn release_verify_checks_archive_bytes_even_when_the_manifest_hashes_match() {
         ("wrong platform", Archive::WrongPlatform),
         ("wrong version in core", Archive::WrongVersion),
         ("home path", Archive::PrivatePath),
+        ("root home path", Archive::RootHomePath),
     ];
     for (name, variant) in cases {
         f.archive(DARWIN, variant);
@@ -1039,19 +1044,20 @@ fn bundles_passes_path_maps_to_the_compiler_and_refuses_a_blank_path() {
         "#!/bin/sh\nprintf '%s\\n%s\\n' \"$RUSTFLAGS\" \"$CFLAGS\" >\"$SPEC_HOME/compiler-flags\"\nexit 94\n",
     );
     let flags_path = f.home.join("compiler-flags");
-    let call = |cargo: &Path| {
-        f.just(
-            &["bundles"],
-            &[
-                ("SPEC_SYSROOT", sysroot.to_str().expect("sysroot")),
-                ("CARGO_HOME", cargo.to_str().expect("cargo home")),
-                ("RUSTUP_HOME", rustup_home.to_str().expect("rustup home")),
-                ("RUSTFLAGS", "-Cdebuginfo=1"),
-                ("CFLAGS", "-O1"),
-            ],
-        )
+    let call = |cargo: &Path, encoded: Option<&str>| {
+        let mut env = vec![
+            ("SPEC_SYSROOT", sysroot.to_str().expect("sysroot")),
+            ("CARGO_HOME", cargo.to_str().expect("cargo home")),
+            ("RUSTUP_HOME", rustup_home.to_str().expect("rustup home")),
+            ("RUSTFLAGS", "-Cdebuginfo=1"),
+            ("CFLAGS", "-O1"),
+        ];
+        if let Some(value) = encoded {
+            env.push(("CARGO_ENCODED_RUSTFLAGS", value));
+        }
+        f.just(&["bundles"], &env)
     };
-    let (rc, out, err) = call(&cargo_home);
+    let (rc, out, err) = call(&cargo_home, None);
     assert_ne!(rc, 0, "fake cargo deliberately stops the build");
     assert!(flags_path.is_file(), "{out}{err}");
     let flags = read(&flags_path);
@@ -1075,10 +1081,126 @@ fn bundles_passes_path_maps_to_the_compiler_and_refuses_a_blank_path() {
         }
     }
     fs::remove_file(&flags_path).expect("clear compiler observation");
-    let (rc, out, err) = call(&blank);
+    let (rc, out, err) = call(&blank, None);
     assert_ne!(rc, 0, "{out}{err}");
     assert!(
         format!("{out}{err}").contains("blank") && !flags_path.exists(),
         "{out}{err}"
     );
+    for encoded in ["", "-Cdebuginfo=2"] {
+        let (rc, out, err) = call(&cargo_home, Some(encoded));
+        assert_ne!(rc, 0, "{out}{err}");
+        assert!(
+            format!("{out}{err}").contains("CARGO_ENCODED_RUSTFLAGS") && !flags_path.exists(),
+            "{out}{err}"
+        );
+    }
+}
+
+#[test]
+fn release_prepare_preserves_every_historical_changelog_byte() {
+    let f = Fixture::new("relprep-history");
+    let generated = f.home.join("cliff-log");
+    let previous = read(&f.repo.join("CHANGELOG.md"));
+    // The generator can rewrite history even when every old heading is present.
+    let old_output = read(&generated);
+    assert!(old_output.contains("- Prior change."));
+    put(
+        &generated,
+        old_output.replace("- Prior change.", "- Rewritten change."),
+    );
+    passed(f.prepare(&[]));
+    let (header, earlier) = previous.split_once("\n\n").expect("changelog header");
+    let expected = format!(
+        "{header}\n\n{HEADING}\n{}\n- New change.\n\n{earlier}",
+        f.proof_line()
+    );
+    let (status, raw, err) = f.cmd(
+        "git",
+        &["cat-file", "blob", &format!("{BRANCH}:CHANGELOG.md")],
+        &[],
+    );
+    assert_eq!(status, 0, "{err}");
+    assert_eq!(raw, expected);
+    assert_eq!(read(&f.repo.join("CHANGELOG.md")), previous);
+    f.one_worktree();
+    f.no_external_effect();
+}
+
+#[test]
+fn release_prepare_reports_tool_failures_and_removes_owned_scratch() {
+    let f = Fixture::new("relprep-tool-errors");
+    let git = f.bin.join("git");
+    let original_git = read(&git);
+    let matcher = r#"case "$1:$2:$SPEC_FAIL" in
+    fetch:*:fetch|worktree:add:worktree|commit:*:commit)
+        printf '%s\n' "$SPEC_FAIL" >>"$SPEC_HOME/failure-hit"
+        exit 37 ;;
+esac
+"#;
+    executable(
+        &git,
+        &original_git.replacen("#!/bin/sh\n", &format!("#!/bin/sh\n{matcher}"), 1),
+    );
+    let cliff = f.bin.join("git-cliff");
+    let original_cliff = read(&cliff);
+    let matcher = r#"if [ "$SPEC_FAIL" = generate ] && [ "$1" != --version ]; then
+    printf '%s\n' "$SPEC_FAIL" >>"$SPEC_HOME/failure-hit"
+    exit 37
+fi
+"#;
+    executable(
+        &cliff,
+        &original_cliff.replacen("#!/bin/sh\n", &format!("#!/bin/sh\n{matcher}"), 1),
+    );
+    let hit = f.home.join("failure-hit");
+    for failure in ["fetch", "worktree", "generate", "commit"] {
+        let response = f.prepare(&[("SPEC_FAIL", failure)]);
+        assert_eq!(read(&hit), format!("{failure}\n"));
+        fs::remove_file(&hit).expect("clear the tool observation");
+        refused("release-prepare", failure, response);
+        f.one_worktree();
+        assert_eq!(
+            fs::read_dir(f.home.join("tmp"))
+                .expect("scratch directory")
+                .count(),
+            0,
+            "{failure} left scratch behind"
+        );
+        assert_eq!(f.git(&["rev-parse", "HEAD"]), f.parent);
+        f.no_candidate();
+        f.no_external_effect();
+    }
+}
+
+#[test]
+fn release_verify_refuses_adjacent_version_digits_and_unrelated_tarballs() {
+    let f = Fixture::new("relverify-exact-version");
+    let b = f.make_b(&format!("chore(release): v{NEW}"));
+    let tree = f.git(&["rev-parse", "HEAD^{tree}"]);
+    let output = f.archives.join("SHA256SUMS");
+    f.archive(LINUX, Archive::Valid);
+    f.archive(DARWIN, Archive::Valid);
+    let sums = f.manifest(&b, &tree);
+    passed(f.verify(&[]));
+    for variant in [Archive::LeadingDigit, Archive::TrailingDigit] {
+        f.archive(DARWIN, variant);
+        f.manifest(&b, &tree);
+        refused(
+            "release-verify",
+            "version with an adjacent digit",
+            f.verify(&[]),
+        );
+        assert_eq!(read(&output), sums);
+    }
+    f.archive(DARWIN, Archive::Valid);
+    f.manifest(&b, &tree);
+    fs::copy(
+        f.archives.join(archive_name(DARWIN)),
+        f.archives.join("backup.tar.gz"),
+    )
+    .expect("extra archive");
+    refused("release-verify", "unrelated tar.gz", f.verify(&[]));
+    assert_eq!(read(&output), sums);
+    f.no_external_effect();
 }

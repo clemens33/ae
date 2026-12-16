@@ -195,6 +195,8 @@ Every `just` recipe of the Rust lanes and what it is. AGENTS.md carries the shor
 | `just catalog-refresh [input=<file>.json]` | DEV-TIME ONLY, network: regenerate the model catalog snapshot `src/l2_model/catalog/snapshot.rs` from models.dev, staged under `.local/catalog` and replaced only after every step succeeds; `input=` regenerates from a pinned capture and its `.headers` file. Never reached by a test, gate, release or CI lane. Review the diff like code: rates feed `ae usage`, effort lists feed `ae init` |
 | `just test-macos` / `test-macos print=yes` | the Mac boundary subset: every unit test, the integration tests `.config/macos-subset` names, and the `gate::macos_subset` guard. A whole green run on a steady, clean Mac checkout writes a subset receipt. `print=yes` lists the filterset and tests. A malformed manifest refuses. [Release proof](#release-proof) |
 | `just release-proof [expect=<head>:<tree>] [hp=run] [record=<file>]` | the hp's whole green receipt for this clean HEAD over ssh, tried first, or else the hp's merge-gate receipt of this tree on a whole-green base; plus a matching Mac subset receipt or `just test-macos`. It prints one canonical `Release proof:` line and writes it to `record=<file>`. Needs `AE_RELEASE_HP` and `AE_RELEASE_HP_ROOT`. [Release proof](#release-proof) |
+| `just release-prepare proof=<absolute dir>` | the release commit from two receipts in a directory, for a release whose tests ran on other machines. It compiles, pushes, tags and publishes nothing. [A release from a directory](#a-release-from-a-directory) |
+| `just release-verify bundles=<absolute dir>` | checks two prebuilt bundles as data against the release commit HEAD and writes their `SHA256SUMS`. It runs, pushes and publishes nothing. [A release from a directory](#a-release-from-a-directory) |
 | `just release` | the whole release, locally: check, `release-proof`, rust-deny and an identity recheck before the bump. Pre-flight refuses before any state is written, a missing hp destination included |
 | `just rust-linux` / `rust-linux-26` / `rust-linux-smoke` | ON DEMAND, never reached by `just test`, `just pre` or `just release`: the gate on real Linux, native arm64, in a local container (read-only checkout, `ae-linux-arm64-*` cache volumes, non-root, the mounted source checked against the host's HEAD, tree and dirty count) / the same on Ubuntu 26.04, own `ae-linux26-arm64-*` volumes; `rust-linux-26` (bus `stall`, the default since that arm went green, #267) adds a stalling session bus proved before the build, `rust-linux-26 off` is the validated-host arm / the x86_64 musl release bundle from `./dist` executed in an amd64 container. arm64 only: the x86_64 proof of Ubuntu 26.04 is a human run on x86_64 hardware |
 | `just harness-smoke [control]` | ON-DEMAND live smoke of the adapter rows against the REAL harness binaries and logins (a few short turns per tool); never in the gate, CI or mutants; control = hang shim, no spend |
@@ -979,6 +981,38 @@ HEAD is one of the six version paths (`Cargo.toml`, `Cargo.lock`, `fuzz/Cargo.lo
 `docs/index.md`, `CHANGELOG.md`); any other path stops the release by name, before the commit and the
 tag. `tests/it/gate/receipt_spec/releaseproof_spec.rs` and `tests/it/gate/macos_subset_spec.rs` are
 the frozen acceptance for this section.
+
+### A release from a directory
+
+`just release` needs the hp over ssh and builds here. Two recipes cover the case that the tests and the
+builds ran on other machines and only their files arrived. Neither compiles, pushes, tags or publishes,
+so both run on a machine that refuses builds.
+
+**The directory is trusted input.** The recipes prove that its files fit this exact commit. They do not
+prove who wrote them: the caller has authenticated where the bytes came from. A directory alone never
+authorizes a publication.
+
+1. `just release-prepare proof=<dir>` on a clean HEAD P. The directory holds `suite/receipt` (the whole
+   suite) and `mac/receipt` (the Mac boundary subset) of P, each beside a `host` file with the name of the
+   machine that wrote it. The checks are those of proof (A): tree, HEAD, `Cargo.lock`, toolchain pin,
+   nextest, subset manifest, host and an age of at most 24 h. A receipt written on this machine refuses.
+   The recipe makes the release commit B in a private worktree, with the same six version paths, and
+   leaves it on the new branch `release-candidate-v<version>`. The notes are
+   `dist/RELEASE_NOTES-<B>.md`. Proof lines of earlier releases stay under their headings. This checkout
+   keeps its HEAD, index and files.
+2. Build the bundles of B with `just bundles` on a machine that may build, and bring them here with a
+   file `manifest`: `commit=<B>`, `tree=<tree of B>`, then one `sha256  name` line for each bundle in
+   name order.
+3. `just release-verify bundles=<dir>` with HEAD at B. It reads each bundle once, as data, checks its
+   members, modes, owners, inner checksums, platform and version, and writes `SHA256SUMS` for the bytes it
+   read.
+
+Every refusal is one `release-prepare: refused: <why>` or `release-verify: refused: <why>` line and exit 1.
+A private worktree that git cannot remove plainly stays, and one line names it.
+
+**Published bytes name no build account.** `bundle` writes neutral owners into the archive, and `bundles`
+maps the cargo home, the rustup home and the checkout to fixed names with compiler flags. A build path
+that holds a blank refuses.
 
 ### Stress runs
 

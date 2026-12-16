@@ -209,6 +209,7 @@ test-macos *args: _build-host
         esac
     done
     {{ RECEIPT }}
+    {{ RECEIPT_INVENTORY }}
     {{ PROOF }}
     {{ MAC_RECEIPT }}
     if [[ "$print" == no ]]; then
@@ -794,6 +795,7 @@ test-affected *args: _build-host
     {{ DETACHED }}
     {{ SIZING }}
     {{ RECEIPT }}
+    {{ RECEIPT_INVENTORY }}
     base=main
     measured_base=""
     print=no
@@ -3256,6 +3258,7 @@ release-proof *args: _build-host
     set -euo pipefail
     {{ NEST }}
     {{ RECEIPT }}
+    {{ RECEIPT_INVENTORY }}
     {{ PROOF }}
     {{ MAC_RECEIPT }}
     {{ MERGE_PROOF }}
@@ -3402,6 +3405,287 @@ release-proof *args: _build-host
         echo "release-proof: ok: the hp ran the whole suite and this Mac the boundary subset, on HEAD $head"
     fi
 
+# RELEASE STEPS FROM A DIRECTORY, for a release whose tests and bundles were made on other machines. Neither recipe
+# compiles, pushes, tags or publishes, and neither asks who filled the directory: THE DIRECTORY IS TRUSTED INPUT. Whoever
+# calls them has authenticated where its bytes came from; the recipes prove only that the bytes fit this exact commit. So
+# a directory alone never authorizes a publication.
+#
+# `release-prepare proof=<dir>` makes the release commit B, the one child of the clean HEAD P, in a private worktree that it
+# creates and removes. The checkout keeps its HEAD, index and files, so a concurrent writer is never overwritten and never
+# committed. B ends on the new local branch release-candidate-v<version>, whose creation is the last step and lets one of two
+# concurrent preparations win. The notes carry the commit id in their name, dist/RELEASE_NOTES-<B>.md, so the loser never
+# touches the notes of the winner; notes that exist are never replaced or removed. The directory holds
+# `suite/receipt` (the whole-suite receipt) and `mac/receipt` (the Mac boundary receipt) of P, each beside a `host` file
+# with the plain name of the machine it was fetched from. The checks are those of `release-proof`, proof (A): strict
+# grammar, the tree and HEAD of P, Cargo.lock, the toolchain pin, the subset manifest, the pinned nextest, the named host,
+# which is not this machine, and 24 h. Every fact comes from the files of P, not from tools of this machine. The fuzz lock
+# gets the transform the release already compares against; the locked fuzz check on B proves it. `merge_bump`
+# then accepts B as a canonical bump, or no branch is made.
+
+# Write the release commit from the receipts in a directory; no build, no push, no tag (proof=<absolute dir>)
+release-prepare *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{ NEST }}
+    {{ RECEIPT }}
+    {{ PROOF }}
+    {{ MAC_RECEIPT }}
+    {{ MERGE_PROOF }}
+    refuse() { echo "release-prepare: refused: $*" >&2; exit 1; }
+    [[ $# == 1 && "$1" == proof=/* ]] || refuse "usage: just release-prepare proof=<absolute dir>"
+    dir="${1#proof=}"
+    cliff="$(type -P "git-cliff" || true)"
+    # The exit status counts too: a probe that fails may still print the right text.
+    [[ -n "$cliff" ]] && cliff_says="$("$cliff" --version 2>/dev/null)" && [[ "$cliff_says" == "git-cliff {{ GIT_CLIFF_VERSION }}" ]] ||
+        refuse "git-cliff {{ GIT_CLIFF_VERSION }} is not first on PATH, or it does not answer"
+    proof_identity || refuse "$proof_why"
+    head="$id_head"
+    tree="$id_tree"
+    top="$(git rev-parse --show-toplevel)" || refuse "git names no checkout"
+    version_paths=(CHANGELOG.md Cargo.lock Cargo.toml README.md docs/index.md fuzz/Cargo.lock)
+    reply_dir="$(mktemp -d)" || refuse "no temporary directory can be made"
+    work_root=""
+    work=""
+    # The worktree is this recipe's own: its six files go back, then a plain removal succeeds. A refused one is kept and named.
+    clean_up() {
+        local status=$?
+        cd "$top" || true
+        if [[ -n "$work" ]]; then
+            git -C "$work" restore --source=HEAD --staged --worktree -- "${version_paths[@]}" || true
+            git worktree remove "$work" || echo "release-prepare: the private worktree $work stays: look at it, then remove it" >&2
+        fi
+        rm -rf "$reply_dir" || true
+        [[ -z "$work_root" ]] || rmdir "$work_root" 2>/dev/null || true
+        exit "$status"
+    }
+    trap clean_up EXIT
+    git fetch {{GIT_REMOTE}} --tags || refuse "the tags of {{GIT_REMOTE}} cannot be fetched"
+    work_root="$(mktemp -d)" || refuse "no temporary directory can be made"
+    git worktree add -q --detach "$work_root/tree" "$head" || refuse "the private worktree cannot be created"
+    work="$work_root/tree"
+    cd "$work"
+    # Every path is a plain file in P, so a write below never follows a link.
+    modes="$(git ls-tree HEAD -- "${version_paths[@]}")" || refuse "git cannot list the version files"
+    modes="$(printf '%s\n' "$modes" | awk '{ print $1, $2, $4 }' | env LC_ALL=C sort)"
+    [[ "$modes" == "$(printf '100644 blob %s\n' "${version_paths[@]}" | env LC_ALL=C sort)" ]] || refuse "a version file is missing or is not a plain file"
+    receipt_fact host || refuse "this machine has no readable host name"
+    here="$fact"
+    # prepare_host <half>: the machine name beside a receipt, in $there
+    prepare_host() {
+        local re='^[A-Za-z0-9][A-Za-z0-9.-]*$'
+        [[ -f "$dir/$1/host" && ! -L "$dir/$1/host" ]] || refuse "$dir/$1/host is missing"
+        there="$(head -c 256 "$dir/$1/host")"
+        [[ "$there" =~ $re ]] || refuse "$dir/$1/host holds no plain host name"
+        [[ "$there" != "$here" ]] || refuse "the $1 receipt was written on this machine"
+    }
+    # prepare_same <half> <key...>: each receipt value equals the fact of this checkout
+    prepare_same() {
+        local half="$1" key name
+        shift
+        for key in "$@"; do
+            receipt_fact "$key" || refuse "$receipt_why"
+            name="r_$key"
+            [[ "${!name}" == "$fact" ]] || refuse "the $half receipt names another $key"
+        done
+        [[ "$r_host" == "$there" ]] || refuse "the $half receipt was written on $r_host, not on $there"
+    }
+    prepare_age() { # <half> <seconds it may lie in the future>
+        local age
+        age=$(($(date -u +%s) - $(receipt_epoch "$r_time")))
+        ((age >= -$2)) || refuse "the $1 receipt is dated in the future"
+        ((age <= 86400)) || refuse "the $1 receipt is older than 24 h"
+    }
+    channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+    prepare_host suite
+    [[ -f "$dir/suite/receipt" && ! -L "$dir/suite/receipt" ]] && head -c 8193 "$dir/suite/receipt" >"$reply_dir/suite" || refuse "$dir/suite/receipt cannot be read"
+    (($(wc -c <"$reply_dir/suite") <= 8192)) || refuse "the suite receipt is larger than 8192 bytes"
+    receipt_parse "$reply_dir/suite" || refuse "the suite receipt is $receipt_why"
+    prepare_same suite tree head lock_hash toolchain_pin
+    [[ "$r_nextest" == "cargo-nextest {{ NEXTEST_VERSION }}" || "$r_nextest" == "cargo-nextest {{ NEXTEST_VERSION }} "* ]] || refuse "the suite receipt names another nextest than the pin"
+    [[ -n "$channel" && "$r_rustc" == "rustc $channel "* ]] || refuse "the suite receipt names another rustc than the pin"
+    prepare_age suite 300
+    prepare_host mac
+    [[ -f "$dir/mac/receipt" && ! -L "$dir/mac/receipt" ]] && head -c 8193 "$dir/mac/receipt" >"$reply_dir/mac" || refuse "$dir/mac/receipt cannot be read"
+    mac_receipt_parse "$reply_dir/mac" || refuse "the mac receipt is $receipt_why"
+    prepare_same mac tree head toolchain_pin subset_hash
+    [[ "$r_arch" == arm64 ]] || refuse "the mac receipt names another architecture"
+    prepare_age mac 0
+    proof_line="Release proof: hp whole receipt of $tree"
+    proof_line_kind "$proof_line" || refuse "the proof line is not canonical"
+
+    old="$(just version)" || refuse "the version of $head cannot be read"
+    nest_capture VERSION just bump || refuse "just bump failed"
+    tag="v$VERSION"
+    candidate="release-candidate-$tag"
+    ! git show-ref --verify --quiet "refs/heads/$candidate" || refuse "the branch $candidate already exists"
+    awk -v version="$VERSION" '
+        /^\[\[package\]\]$/ { ae = 0 }
+        /^name = "ae"$/ { ae = 1 }
+        ae && /^version = / { $0 = "version = \"" version "\""; ae = 0 }
+        { print }' fuzz/Cargo.lock >"$reply_dir/fuzz" && cat "$reply_dir/fuzz" >fuzz/Cargo.lock || refuse "fuzz/Cargo.lock cannot be rewritten"
+    for path in README.md docs/index.md; do
+        awk -v old="[![Release: $old](https://img.shields.io/badge/release-$old-blue.svg)](https://github.com/clemens33/ae/releases)" \
+            -v new="[![Release: $VERSION](https://img.shields.io/badge/release-$VERSION-blue.svg)](https://github.com/clemens33/ae/releases)" '
+            $0 == old { $0 = new; n++ }
+            { print }
+            END { if (n != 1) exit 3 }' "$path" >"$reply_dir/page" || refuse "$path does not hold exactly one release badge of $old"
+        cat "$reply_dir/page" >"$path" || refuse "$path cannot be rewritten"
+    done
+    nest just _cliff-run --tag "$tag" -o CHANGELOG.md || refuse "git-cliff did not write the changelog"
+    nest_capture notes just _cliff-run --tag "$tag" --unreleased --strip header || refuse "git-cliff did not write the notes"
+    awk -v heading="## [$tag] - " -v line="$proof_line" '
+        /^## \[/ { entries++; inside = (entries == 1); if (entries == 1 && index($0, heading) != 1) bad = 1 }
+        inside && /^Release proof:/ { bad = 1 }
+        index($0, heading) == 1 { found++; print; print line; next }
+        { print }
+        END { if (found != 1 || bad) exit 3 }' CHANGELOG.md >"$reply_dir/log" || refuse "CHANGELOG.md does not open with one clean $tag entry"
+    # THE HISTORY STAYS BYTE FOR BYTE. The generator rebuilds the whole file, knows no proof line and may word an old entry
+    # anew, so only its first entry is taken and everything else comes from P. A heading of P that the generator no longer
+    # finds means that it read another history, for example without the tags: that refuses.
+    git cat-file blob "$head:CHANGELOG.md" >"$reply_dir/log_before" || refuse "git cannot read the changelog of $head"
+    awk 'NR == FNR { if (/^## \[/) seen[$0] = 1; next }
+        /^## \[/ && !($0 in seen) { exit 3 }' "$reply_dir/log" "$reply_dir/log_before" || refuse "git-cliff lost a heading that the changelog of $head carries"
+    at="$(awk '/^## \[/ { print NR; exit }' "$reply_dir/log_before")" || refuse "the changelog of $head cannot be read"
+    [[ -n "$at" ]] || refuse "the changelog of $head has no entry"
+    {
+        head -n "$((at - 1))" "$reply_dir/log_before" &&
+            awk '/^## \[/ { n++ } n == 1 { print } n > 1 { exit }' "$reply_dir/log" &&
+            tail -n "+$at" "$reply_dir/log_before"
+    } >CHANGELOG.md || refuse "CHANGELOG.md cannot be written"
+    git add -- "${version_paths[@]}" || refuse "git cannot stage the version files"
+    # The exact index before the commit: six plain files changed, nothing unstaged, nothing untracked.
+    staged="$(git diff --cached --no-renames --raw HEAD)" || refuse "git cannot list the index"
+    staged="$(printf '%s\n' "$staged" | awk -F '\t' '{ split($1, f, " "); print f[1], f[2], f[5], $2 }' | env LC_ALL=C sort)"
+    [[ "$staged" == "$(printf ':100644 100644 M %s\n' "${version_paths[@]}" | env LC_ALL=C sort)" ]] || refuse "the index does not hold exactly the six version files"
+    git diff --quiet || refuse "a tracked file changed beside the index"
+    stray="$(git ls-files --others --exclude-standard)" || refuse "git cannot list untracked files"
+    [[ -z "$stray" ]] || refuse "the preparation left an untracked file"
+    nest git commit -q -m "chore(release): $tag" || refuse "git cannot make the release commit"
+    made="$(git rev-parse --verify HEAD)" || refuse "git cannot name the release commit"
+    merge_why=""
+    merge_bump "$made" || refuse "the release commit is not canonical: $merge_why"
+    [[ "$(git rev-parse --verify "$made^")" == "$head" ]] || refuse "the release commit does not stand on $head"
+    # The notes belong to this one commit and are complete before its branch exists. `ln` never replaces a file, and nothing
+    # removes one: two preparations can make the same commit within one second, and then they share the notes.
+    page="$top/dist/RELEASE_NOTES-$made.md"
+    mkdir -p "$top/dist" || refuse "dist cannot be made"
+    [[ -d "$top/dist" && ! -L "$top/dist" ]] || refuse "dist is not a plain directory for the notes"
+    draft="$(mktemp "$top/dist/.notes.XXXXXX")" || refuse "the notes cannot be written"
+    printf '%s\n\n%s\n' "$proof_line" "${notes:-Release $tag}" >"$draft" && chmod 0644 "$draft" || { rm -f "$draft"; refuse "the notes cannot be written"; }
+    [[ -d "$page" ]] || ln "$draft" "$page" 2>/dev/null || true
+    same=0
+    [[ -f "$page" && ! -L "$page" ]] && cmp -s "$draft" "$page" || same=1
+    rm -f "$draft"
+    ((same == 0)) || refuse "$page exists with other content, or cannot be written"
+    # Another writer may edit this checkout meanwhile, but a HEAD that moved is no longer the P the receipts speak of.
+    [[ "$(git -C "$top" rev-parse --verify HEAD)" == "$head" ]] || refuse "HEAD of the checkout moved away from $head during the preparation"
+    git update-ref "refs/heads/$candidate" "$made" 0000000000000000000000000000000000000000 ||
+        refuse "another preparation made the branch $candidate, or is making it; the notes of $made stay in dist"
+    echo "release-prepare: ok: $made is $tag on $head, branch $candidate; notes in dist/RELEASE_NOTES-$made.md; nothing was pushed"
+
+# `release-verify bundles=<dir>`: HEAD is a canonical release commit, and the directory holds exactly the two tarballs of
+# its version and the file `manifest`. The manifest names what was built: `commit=` and `tree=` of the release commit, then
+# one sha256 line for each tarball in name order. It must equal HEAD, its tree and the bytes read here, so bundles of
+# another commit refuse, also when that commit has the same version. Each is read once, as data, and never run or unpacked: one gzip member without a name or comment, then exactly
+# four plain ustar members with neutral owners and no extended header, the inner SHA256SUMS, `install` of this commit, an
+# `ae-core` of the named platform with the version string, and no home directory of a build account. The release-level SHA256SUMS names the hash of the bytes that were
+# checked, and it replaces an old file by a rename.
+
+# Check two prebuilt bundles against the release commit HEAD and write their SHA256SUMS (bundles=<absolute dir>)
+release-verify *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{ NEST }}
+    {{ RECEIPT }}
+    {{ PROOF }}
+    {{ MERGE_PROOF }}
+    refuse() { echo "release-verify: refused: $*" >&2; exit 1; }
+    [[ $# == 1 && "$1" == bundles=/* ]] || refuse "usage: just release-verify bundles=<absolute dir>"
+    dir="${1#bundles=}"
+    proof_identity || refuse "$proof_why"
+    reply_dir="$(mktemp -d)" || refuse "no temporary directory can be made"
+    trap 'rm -rf "$reply_dir"' EXIT
+    merge_why=""
+    head="$id_head"
+    tree="$id_tree"
+    merge_bump "$head" || refuse "HEAD is not a canonical release commit: $merge_why"
+    version="$(git log -1 --format=%s "$head")" || refuse "git cannot read the release commit"
+    version="${version#"chore(release): v"}"
+    [[ -f "$dir/manifest" && ! -L "$dir/manifest" ]] && head -c 1025 "$dir/manifest" >"$reply_dir/manifest" || refuse "$dir/manifest cannot be read"
+    printf 'commit=%s\ntree=%s\n' "$head" "$tree" >"$reply_dir/want"
+    head -n 2 "$reply_dir/manifest" | cmp -s - "$reply_dir/want" || refuse "the bundles were not built from HEAD $head: the manifest names another commit or tree"
+    want="ae-$version-darwin-arm64.tar.gz ae-$version-linux-x86_64-musl.tar.gz"
+    have="$(cd "$dir" && shopt -s dotglob && printf '%s ' *.tar.gz)" || refuse "$dir cannot be read"
+    [[ "${have% }" == "$want" ]] || refuse "$dir does not hold exactly the two bundles of $version"
+    [[ ! -d "$dir/SHA256SUMS" ]] || refuse "$dir/SHA256SUMS is a directory"
+    git cat-file blob "$head:install" >"$reply_dir/install" || refuse "git cannot read install of HEAD"
+    cat >"$reply_dir/read.pl" <<'PERL'
+    use strict;
+    use warnings;
+    use Compress::Raw::Zlib qw(crc32 Z_OK Z_BUF_ERROR Z_STREAM_END MAX_WBITS);
+    use Digest::SHA qw(sha256_hex);
+    my ($file, $root, $version, $install) = @ARGV;
+    sub no_ { print STDERR "release-verify: refused: $root.tar.gz: $_[0]\n"; exit 1 }
+    sub bytes { open(my $f, '<:raw', $_[0]) or no_("cannot read $_[0]"); local $/; my $d = <$f>; close($f) or no_("cannot read $_[0]"); return $d // '' }
+    -f $file && !-l $file or no_('not a regular file');
+    my $gz = bytes($file);
+    length($gz) >= 18 && substr($gz, 0, 4) eq "\x1f\x8b\x08\0" or no_('not a plain gzip stream, or its header carries a name or a comment');
+    my ($z) = Compress::Raw::Zlib::Inflate->new(-WindowBits => -MAX_WBITS, -Bufsize => 1 << 20, -LimitOutput => 1);
+    $z or no_('the decompressor cannot start');
+    my ($rest, $tar, $status) = (substr($gz, 10), '', Z_OK);
+    while ($status != Z_STREAM_END) {
+        my $before = length $rest;
+        $status = $z->inflate($rest, my $part);
+        $status == Z_OK || $status == Z_BUF_ERROR || $status == Z_STREAM_END or no_('the gzip stream is damaged');
+        $tar .= $part;
+        length($tar) <= 134217728 or no_('larger than 128 MiB when decompressed');
+        $status == Z_STREAM_END || length($part) || length($rest) < $before or no_('the gzip stream is cut short');
+    }
+    length($rest) == 8 or no_('the gzip stream has no plain end, or bytes follow it');
+    my ($crc, $size) = unpack('V2', $rest);
+    $crc == crc32($tar) && $size == length $tar or no_('the gzip checksum or size is wrong');
+    my %want = ("$root/" => '5 0555', "$root/ae-core" => '0 0555', "$root/install" => '0 0555', "$root/SHA256SUMS" => '0 0444');
+    my ($at, %body) = (0);
+    while (1) {
+        my $h = substr($tar, $at, 512);
+        length($h) == 512 or no_('the archive has no end marker');
+        last if $h eq "\0" x 512;
+        my ($name, $mode, $uid, $gid, $len, undef, $sum, $type, $link, $magic, undef, $user, $group, undef, undef, $prefix) =
+            unpack('Z100 a8 a8 a8 a12 a12 a8 a1 Z100 a6 a2 Z32 Z32 a8 a8 Z155', $h);
+        for ($mode, $uid, $gid, $len, $sum) { /\A *([0-7]+)[ \0]*\z/ or no_('a header holds a malformed number'); $_ = oct $1 }
+        substr($h, 148, 8) = ' ' x 8;
+        unpack('%32C*', $h) == $sum && $magic =~ /\Austar[ \0]\z/ or no_('a header is damaged or is not ustar');
+        $type =~ /\A[05]\z/ && $prefix eq '' && $link eq '' or no_('a member is a link, a special file or an extended header');
+        my $w = delete $want{$name} or no_('an unexpected or repeated member');
+        sprintf('%s %04o', $type, $mode & 07777) eq $w or no_('a member has another kind or mode');
+        "$uid $gid $user $group" eq '0 0 root root' or no_('a member names an owner');
+        $type eq '0' || $len == 0 or no_('a directory has a size');
+        $body{$name} = substr($tar, $at + 512, $len);
+        length($body{$name}) == $len or no_('a member is cut short');
+        $at += 512 + 512 * int(($len + 511) / 512);
+    }
+    substr($tar, $at) =~ /\A\0+\z/ && length($tar) % 512 == 0 or no_('bytes follow the end marker');
+    %want and no_('a member is missing');
+    my ($core, $script) = @body{"$root/ae-core", "$root/install"};
+    my $mach = substr($core, 0, 8) eq "\xcf\xfa\xed\xfe\x0c\0\0\x01"; # 64-bit Mach-O, arm64
+    my $elf = substr($core, 0, 6) eq "\x7fELF\x02\x01" && substr($core, 18, 2) eq "\x3e\0"; # 64-bit little-endian ELF, x86-64
+    ($root =~ /-darwin-arm64\z/ ? $mach : $root =~ /-linux-x86_64-musl\z/ ? $elf : 0) or no_('ae-core is not an executable of the platform in the name');
+    $body{"$root/SHA256SUMS"} eq sha256_hex($core) . "  ae-core\n" . sha256_hex($script) . "  install\n" or no_('the SHA256SUMS inside does not match the members');
+    $script eq bytes($install) or no_('install is not the file of this commit');
+    $core =~ /(?<![0-9])\Q$version\E(?![0-9])/ or no_("ae-core carries no $version string"); # 2026.12.1 is no part of 2026.12.10
+    $tar !~ m{/(?:(?:Users|home)/[A-Za-z0-9_]|root/[A-Za-z0-9_.])} or no_('it carries a home directory of its build');
+    print sha256_hex($gz), "  $root.tar.gz\n";
+    PERL
+    for archive in $want; do
+        root="${archive%.tar.gz}"
+        perl "$reply_dir/read.pl" "$dir/$archive" "$root" "$version" "$reply_dir/install" >>"$reply_dir/sums" || exit 1
+    done
+    cat "$reply_dir/want" "$reply_dir/sums" | cmp -s - "$reply_dir/manifest" || refuse "the manifest does not name exactly the two bundles and their hashes"
+    proof_same "$head" "$tree" || refuse "$proof_why"
+    page="$(mktemp "$dir/.sums.XXXXXX")" || refuse "SHA256SUMS cannot be written"
+    cat "$reply_dir/sums" >"$page" && chmod 0644 "$page" && mv -f "$page" "$dir/SHA256SUMS" || { rm -f "$page"; refuse "SHA256SUMS cannot be written"; }
+    echo "release-verify: ok: both bundles of $version were built from $head; nothing was published"
+
 # ── Bundle ───────────────────────────────────────────────────────────
 
 # Build one release bundle: ae-core + install + SHA256SUMS, tarred as
@@ -3476,9 +3760,12 @@ bundle version platform binary:
     chmod 0444 "$root/SHA256SUMS"
     chmod 0555 "$root"
     # Keep macOS xattrs out of bundles; GNU tar otherwise warns on WSL extraction.
+    # The owner fields are neutral: a public archive does not name the account that packed it.
     tar_flags=(--no-xattrs)
     if tar --version 2>/dev/null | grep -qi bsdtar; then
-        tar_flags+=(--no-mac-metadata)
+        tar_flags+=(--no-mac-metadata --uid 0 --gid 0 --uname root --gname root)
+    else
+        tar_flags+=(--owner=root:0 --group=root:0)
     fi
     nest env COPYFILE_DISABLE=1 tar "${tar_flags[@]}" -czf "$root.tar.gz" "$root"
     echo "==> $root.tar.gz"
@@ -3500,6 +3787,34 @@ bundle version platform binary:
 #
 # Output lands in `dist/` (gitignored), wiped first — a stale tarball from a
 # previous version must never reach a release.
+
+# BUILD PATHS STAY OUT OF THE PUBLISHED BYTES. rustc writes the absolute path of each dependency source into
+# panic locations, and a C compiler does the same for `__FILE__`, so a release binary would name the home
+# directory of whoever built it. The compilers map the cargo home, the rustup home and the checkout to fixed
+# names at build time; nothing edits a finished binary. A value of RUSTFLAGS or CFLAGS that is already set is
+# kept in front. RUSTFLAGS in the environment replaces `build.rustflags` of a cargo config, and this
+# repository sets none. A directory that does not exist, or whose name holds a blank, is skipped or refused.
+# CARGO_ENCODED_RUSTFLAGS makes cargo ignore RUSTFLAGS, also when it is empty, so a set one refuses: the map would be lost.
+BUILD_PATHS := '''
+    if [[ -n "${CARGO_ENCODED_RUSTFLAGS+set}" ]]; then
+        echo "Error: CARGO_ENCODED_RUSTFLAGS is set and would drop the build path map: unset it and use RUSTFLAGS" >&2
+        exit 1
+    fi
+    map_build_path() {
+        local dir="$1" name="$2" real
+        real="$(cd -P -- "$dir" 2>/dev/null && pwd -P)" || return 0
+        case "$dir$real" in *[[:space:]]*) echo "Error: the build path $dir holds a blank and cannot be mapped" >&2; return 1 ;; esac
+        export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$real=$name"
+        export CFLAGS="${CFLAGS:+$CFLAGS }-ffile-prefix-map=$real=$name"
+        if [[ "$dir" != "$real" ]]; then
+            export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$dir=$name"
+            export CFLAGS="$CFLAGS -ffile-prefix-map=$dir=$name"
+        fi
+    }
+    map_build_path "${CARGO_HOME:-$HOME/.cargo}" /cargo
+    map_build_path "${RUSTUP_HOME:-$HOME/.rustup}" /rustup
+    map_build_path "$PWD" /ae
+'''
 
 # Build both platform bundles + the release SHA256SUMS into ./dist
 bundles: _build-host
@@ -3552,6 +3867,7 @@ bundles: _build-host
     # Ubuntu's musl-tools ships plain `musl-gcc`. The build runs `detached` (#345), so a
     # TERM to the release ends both compiles before the recipe exits; bash exports an assignment
     # that precedes a function call to the commands the function runs, so cargo still sees it.
+    {{ BUILD_PATHS }}
     CC_x86_64_unknown_linux_musl={{ RUST_MUSL_CC }} \
         detached cargo build --release --locked --target {{ RUST_NATIVE_TARGET }} --target {{ RUST_CROSS_TARGET }}
 
@@ -3833,6 +4149,7 @@ rust-check: _build-host rust-fmt-check rust-lint rust-fuzz-check rust-test
     # cargo call of the gate does (the note on SIZING below).
     export RUSTC_WRAPPER= CARGO_BUILD_RUSTC_WRAPPER=
     {{ RECEIPT }}
+    {{ RECEIPT_INVENTORY }}
     # A receipt vouches only for the tree the whole run tested. `just` recorded
     # HEAD, the tree hash and the cleanliness when it STARTED (RUN_START); the tree
     # must still be clean, on that HEAD and that tree hash, when the run ENDS.
@@ -4441,18 +4758,6 @@ RECEIPT := '''
         out="$(printf '%s' "${out%%$'\n'*}" | receipt_clean | tr ';' ',')"
         printf '%s' "${out:-unknown}"
     }
-    # the test inventory, listed once per shell: receipt_inv (sha256) and receipt_inv_count
-    receipt_inventory() {
-        local list
-        [[ -z "${receipt_inv:-}" ]] || return 0
-        list="$(cargo nextest list --locked --all-features --message-format oneline 2>/dev/null | env LC_ALL=C sort)" || list=""
-        if [[ -z "$list" ]]; then
-            receipt_why="cargo nextest list printed no tests"
-            return 1
-        fi
-        receipt_inv="$(printf '%s\n' "$list" | receipt_sha | cut -d' ' -f1)"
-        receipt_inv_count="$(printf '%s\n' "$list" | wc -l | tr -d ' ')"
-    }
     # receipt_fact <key>: the LIVE value of one fact in $fact, or return 1 with $receipt_why
     receipt_fact() {
         local name
@@ -4621,6 +4926,23 @@ RECEIPT := '''
             receipt_why="malformed: the selected and not selected counts sum above 999999999"
             return 1
         fi
+    }
+'''
+
+# THE TEST INVENTORY of a whole receipt, apart from RECEIPT because it is the one helper that starts cargo: a
+# recipe that only READS receipts includes RECEIPT alone and stays a recipe that compiles nothing.
+RECEIPT_INVENTORY := '''
+    # the test inventory, listed once per shell: receipt_inv (sha256) and receipt_inv_count
+    receipt_inventory() {
+        local list
+        [[ -z "${receipt_inv:-}" ]] || return 0
+        list="$(cargo nextest list --locked --all-features --message-format oneline 2>/dev/null | env LC_ALL=C sort)" || list=""
+        if [[ -z "$list" ]]; then
+            receipt_why="cargo nextest list printed no tests"
+            return 1
+        fi
+        receipt_inv="$(printf '%s\n' "$list" | receipt_sha | cut -d' ' -f1)"
+        receipt_inv_count="$(printf '%s\n' "$list" | wc -l | tr -d ' ')"
     }
 '''
 
