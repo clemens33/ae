@@ -354,3 +354,42 @@ fn a_create_accepts_an_identified_scope_without_readings_and_an_unmanaged_comman
         "creation does not populate quota history"
     );
 }
+
+#[test]
+fn a_create_on_an_occupied_name_keeps_the_occupied_refusal_beside_a_block() {
+    let (rig, dispatcher) = fixture("blocked-occupied");
+    let path = project(&rig, "fine-lead", "fine-pair");
+    let args = [TARGET, "--dir", &path, "--local", "--no-attach"];
+    let first = run(&rig, &dispatcher.pane, &args);
+    assert_eq!(first.0, Some(0), "{}", words(&first));
+    plant_block(&rig);
+    project(&rig, "blocked-lead", "blocked-pair");
+    let out = run(&rig, &dispatcher.pane, &args);
+    assert!(matches!(out.0, Some(1 | 2)), "{}", words(&out));
+    let why = words(&out);
+    assert!(why.contains("already exists"), "{why}");
+    assert!(!why.contains("scope client-muse blocked"), "{why}");
+}
+
+#[test]
+fn a_start_of_a_leftover_state_path_keeps_the_absent_refusal_beside_a_block() {
+    let (rig, dispatcher) = fixture("blocked-leftover");
+    let config = fs::read_to_string(&rig.config).expect("fixture config");
+    fs::write(
+        &rig.config,
+        config
+            .replace(
+                "[profiles]\n",
+                "[profiles]\nblocked-lead = \"muse --model m\"\n",
+            )
+            .replace("lead = idle\ncolead", "lead = blocked-lead\ncolead"),
+    )
+    .expect("the blocked roster as the global default");
+    fs::create_dir_all(rig.dir(TARGET)).expect("a state path with no record");
+    plant_block(&rig);
+    let out = run(&rig, &dispatcher.pane, &[TARGET, "--no-attach"]);
+    assert!(matches!(out.0, Some(1 | 2)), "{}", words(&out));
+    let why = words(&out);
+    assert!(why.contains("no session"), "{why}");
+    assert!(!why.contains("scope client-muse blocked"), "{why}");
+}
