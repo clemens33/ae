@@ -430,14 +430,14 @@ fn damage_is_classified_outside_the_one_delivery_a_cycle_budget() {
 /// rather than silent.
 ///
 /// The retry re-arms its record — giving the seat another attempt — only for
-/// the four refusals that PROVE nothing was staged. That proof is not a
+/// the five refusals that PROVE nothing was staged. That proof is not a
 /// property of the `Failure` values; it is a property of WHERE `deliver`
-/// returns them. `DeadPane` and `Lock` are decided before anything is composed,
-/// and `Abandoned` and `NotComposed` before the first key reaches the pane. If
-/// any of those moved below the first `send_key`, re-arming would silently
-/// become a way to paste one brief twice, and nothing else in this suite would
-/// notice — the tests would all still pass, and the bug would be a duplicate
-/// brief in someone's pane weeks later.
+/// returns them. `DeadPane`, `Obscured` and `Lock` are decided before anything
+/// is composed, and `Abandoned` and `NotComposed` before the first key reaches
+/// the pane. If any of those moved below the first `send_key`, re-arming would
+/// silently become a way to paste one brief twice, and nothing else in this
+/// suite would notice — the tests would all still pass, and the bug would be a
+/// duplicate brief in someone's pane weeks later.
 ///
 /// So this reads the shipped source and asserts the seam itself.
 #[test]
@@ -477,16 +477,45 @@ fn every_prestage_refusal_is_decided_before_the_first_key_reaches_the_pane() {
             && !checked.contains("transport::"),
         "deliver_checked must only delegate to deliver_with; the pin is stale"
     );
-    // The dead-pane and the lock refusals are decided in their own helpers,
-    // which press no key either.
-    for (helper, refusal) in [
-        ("\nfn unstored_refusal(", "Failure::DeadPane"),
-        ("\nfn store_and_lock(", "Failure::Lock"),
+    // The dead-pane and the obscured refusals are read by `pre_input_refusal`
+    // and answered by `pre_input_failure`, both called from `unstored_refusal`;
+    // the lock refusal is decided in `store_and_lock`. None of them presses a
+    // key, and the two liveness helpers touch no transport at all.
+    let unstored = body_of("\nfn unstored_refusal(");
+    assert!(
+        unstored.contains("pre_input_refusal(")
+            && unstored.contains("pre_input_failure(")
+            && !unstored.contains("transport::send_key("),
+        "unstored_refusal must refuse a dead or obscured pane without a key; the pin is stale"
+    );
+    let read = body_of("\nconst fn pre_input_refusal(");
+    assert!(
+        read.contains("PaneLiveness::Dead => Some(LivenessRefusal::Dead)")
+            && read.contains("PaneLiveness::Obscured => Some(LivenessRefusal::Obscured)")
+            && !read.contains("transport::"),
+        "pre_input_refusal must refuse a dead and an obscured pane; the pin is stale"
+    );
+    for (helper, refusal, no_key) in [
+        (
+            "\nfn pre_input_failure(",
+            "Ok(Failure::DeadPane)",
+            "transport::",
+        ),
+        (
+            "\nfn pre_input_failure(",
+            "Ok(Failure::Obscured)",
+            "transport::",
+        ),
+        (
+            "\nfn store_and_lock(",
+            "Failure::Lock",
+            "transport::send_key(",
+        ),
     ] {
         let decided = body_of(helper);
         assert!(
-            decided.contains(refusal) && !decided.contains("transport::send_key("),
-            "{helper} must decide {refusal} without a key; the pin is stale"
+            decided.contains(refusal) && !decided.contains(no_key),
+            "{helper} must decide {refusal} without {no_key}; the pin is stale"
         );
     }
     let body = body_of("\nfn deliver_with(");
@@ -499,7 +528,7 @@ fn every_prestage_refusal_is_decided_before_the_first_key_reaches_the_pane() {
     // has to be decided above this line.
     let first_key = at("transport::send_key(");
     for (refusal, what) in [
-        ("unstored_refusal(", "the dead-pane refusal"),
+        ("unstored_refusal(", "the dead-pane and obscured refusals"),
         ("store_and_lock(", "the lock refusal"),
         ("quiet_or_abandoned(", "the abandoned decision"),
         (
