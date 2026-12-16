@@ -1205,10 +1205,10 @@ mod tests {
         );
     }
 
-    fn row(pid: u32, ppid: u32, comm: &str) -> Proc {
+    fn row(pid: u32, parent: u32, comm: &str) -> Proc {
         Proc {
             pid,
-            ppid,
+            ppid: parent,
             comm: comm.to_owned(),
         }
     }
@@ -1247,132 +1247,133 @@ mod tests {
         }
     }
 
-    /// The obscured reading is the conjunction of every gate: Linux, a shell
-    /// or empty command, an `Absent` walk, a restricted table that lists the
-    /// pane root, and a foreign foreground the table does not list. Each gate
-    /// alone keeps the walk's answer, and only the full conjunction reads the
-    /// terminal at all.
-    #[test]
-    fn a_pane_is_obscured_only_when_every_gate_holds() {
-        use super::observed_descendancy_with;
-        use std::cell::Cell;
-        let hidden = [row(100, 50, "bash")];
-        let full = [row(1, 0, "init"), row(100, 1, "bash")];
-        let visible_front = [row(100, 50, "bash"), row(219, 100, "sh")];
-        let rootless = [row(300, 50, "bash")];
-        let alive = [row(100, 50, "bash"), row(219, 100, "claude")];
-        let front = |printed: &'static str| move |_| Some(printed.to_owned());
-        let observed = |linux, table: Option<&[Proc]>, command, printed| {
-            let reads = Cell::new(0);
-            let walk = observed_descendancy_with(linux, table, (100, "claude"), command, |pid| {
+    /// What `observed_descendancy_with` reads for pane root 100 running
+    /// `claude` when its terminal prints `printed`, and how many times it read
+    /// that terminal.
+    fn observed(
+        linux: bool,
+        table: Option<&[Proc]>,
+        command: &str,
+        printed: &'static str,
+    ) -> (Descendancy, usize) {
+        let reads = std::cell::Cell::new(0);
+        let walk =
+            super::observed_descendancy_with(linux, table, (100, "claude"), command, |pid| {
                 reads.set(reads.get() + 1);
                 assert_eq!(pid, 100, "the pane root's terminal is read");
-                front(printed)(pid)
+                Some(printed.to_owned())
             });
-            (walk, reads.get())
-        };
-        let foreign = "100 219 pts/0";
+        (walk, reads.get())
+    }
+
+    /// The pane root's group 100 on a terminal whose foreground is group 219.
+    const FOREIGN: &str = "100 219 pts/0";
+
+    /// The obscured reading is the conjunction of every gate: Linux, a shell
+    /// or empty command, an `Absent` walk, a restricted table that lists the
+    /// pane root, and a foreign foreground the table does not list. A failed
+    /// read of the terminal keeps the walk's answer.
+    #[test]
+    fn a_pane_is_obscured_only_when_every_gate_holds() {
+        let hidden = [row(100, 50, "bash")];
         assert_eq!(
-            observed(true, Some(&hidden[..]), "bash", foreign),
+            observed(true, Some(&hidden[..]), "bash", FOREIGN),
             (Descendancy::Obscured, 1)
         );
         assert_eq!(
-            observed(true, Some(&hidden[..]), "", foreign),
+            observed(true, Some(&hidden[..]), "", FOREIGN),
             (Descendancy::Obscured, 1),
             "an empty command is a shell's"
         );
-        for (linux, table, command, printed, expected, reads, why) in [
+        let failed = super::observed_descendancy_with(
+            true,
+            Some(&hidden[..]),
+            (100, "claude"),
+            "sh",
+            |_| None,
+        );
+        assert_eq!(failed, Descendancy::Absent, "a failed read keeps the walk");
+    }
+
+    /// Each gate the host, the command or the snapshot fails keeps the walk's
+    /// answer without reading the terminal at all.
+    #[test]
+    fn a_pane_fails_a_snapshot_gate_without_reading_its_terminal() {
+        let hidden = [row(100, 50, "bash")];
+        let full = [row(1, 0, "init"), row(100, 1, "bash")];
+        let rootless = [row(300, 50, "bash")];
+        let alive = [row(100, 50, "bash"), row(219, 100, "claude")];
+        for (linux, table, command, expected, why) in [
             (
                 false,
                 Some(&hidden[..]),
                 "bash",
-                foreign,
                 Descendancy::Absent,
-                0,
                 "macOS tmux names the tool itself",
             ),
             (
                 true,
                 Some(&hidden[..]),
                 "vim",
-                foreign,
                 Descendancy::Absent,
-                0,
                 "a command that is no shell",
             ),
             (
                 true,
                 Some(&full[..]),
                 "bash",
-                foreign,
                 Descendancy::Absent,
-                0,
                 "a table that lists pid 1",
             ),
             (
                 true,
                 Some(&rootless[..]),
                 "bash",
-                foreign,
                 Descendancy::Absent,
-                0,
                 "a table that hides the pane root",
             ),
             (
                 true,
                 Some(&alive[..]),
                 "bash",
-                foreign,
                 Descendancy::Present,
-                0,
                 "a walk that finds the tool",
             ),
-            (
-                true,
-                None,
-                "bash",
-                foreign,
-                Descendancy::Unknown,
-                0,
-                "no table",
-            ),
-            (
-                true,
-                Some(&visible_front[..]),
-                "bash",
-                foreign,
-                Descendancy::Absent,
-                1,
-                "a foreground group the table lists",
-            ),
-            (
-                true,
-                Some(&hidden[..]),
-                "bash",
-                "100 100 pts/0",
-                Descendancy::Absent,
-                1,
-                "a shell that holds its own terminal",
-            ),
-            (
-                true,
-                Some(&hidden[..]),
-                "bash",
-                "100 -1 ?",
-                Descendancy::Absent,
-                1,
-                "a pane with no terminal",
-            ),
+            (true, None, "bash", Descendancy::Unknown, "no table"),
         ] {
             assert_eq!(
-                observed(linux, table, command, printed),
-                (expected, reads),
+                observed(linux, table, command, FOREIGN),
+                (expected, 0),
                 "{why}"
             );
         }
-        let failed =
-            observed_descendancy_with(true, Some(&hidden[..]), (100, "claude"), "sh", |_| None);
-        assert_eq!(failed, Descendancy::Absent, "a failed read keeps the walk");
+    }
+
+    /// A terminal whose foreground the table lists, or that the shell holds
+    /// itself, or that has none, keeps the walk's `Absent` after one read.
+    #[test]
+    fn a_pane_fails_the_terminal_gate_after_one_read() {
+        let hidden = [row(100, 50, "bash")];
+        let visible_front = [row(100, 50, "bash"), row(219, 100, "sh")];
+        for (table, printed, why) in [
+            (
+                &visible_front[..],
+                FOREIGN,
+                "a foreground group the table lists",
+            ),
+            (
+                &hidden[..],
+                "100 100 pts/0",
+                "a shell that holds its own terminal",
+            ),
+            (&hidden[..], "100 -1 ?", "a pane with no terminal"),
+        ] {
+            assert_eq!(
+                observed(true, Some(table), "bash", printed),
+                (Descendancy::Absent, 1),
+                "{why}"
+            );
+        }
     }
 
     #[test]

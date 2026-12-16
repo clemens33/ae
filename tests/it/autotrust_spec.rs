@@ -3916,7 +3916,7 @@ fn install_ps_seam(bin: &Path, hide: &[u32], supply: &[String]) {
 pub(crate) fn write_ps_seam(bin: &Path, hide: &[u32], supply: &[String]) -> PathBuf {
     let lines = |rows: Vec<String>| {
         rows.iter()
-            .map(|row| format!("{row}\n"))
+            .flat_map(|row| [row.as_str(), "\n"])
             .collect::<String>()
     };
     write(
