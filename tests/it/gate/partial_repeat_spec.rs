@@ -948,6 +948,99 @@ fn a_second_run_during_doctests_cannot_change_the_first_runs_receipt_or_report()
 }
 
 #[test]
+fn a_foreign_report_during_cleanup_does_not_replace_the_first_report() {
+    let f = Fixture::new("cleanup-report");
+    let first = junit(WHOLE, &[(EARLY, ORDINARY)]);
+    f.step(1, 100, Some(&first), "");
+    f.passes(2, &[EARLY; 3]);
+    write_file(&f.scratch.join("foreign.xml"), junit(WHOLE, &[]));
+    executable(
+        &f.scratch.join("bin/tmux"),
+        &TMUX.replace(
+            "*list-sessions*) exit 1 ;;",
+            r#"*list-sessions*)
+        dir="$SPEC_TREE/target/nextest/default"
+        mkdir -p "$dir" && cp "$SPEC/foreign.xml" "$dir/junit.xml" && : >"$SPEC/cleanup-wrote"
+        exit 1 ;;"#,
+        ),
+    );
+
+    let (code, out, err) = f.lane(false);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(f.scratch.join("cleanup-wrote").exists(), "{out}{err}");
+    assert_eq!(f.run_count(), 4, "{out}{err}");
+    assert_eq!(read(&f.junit_path()), first);
+    assert!(read(&f.receipt_path(false)).contains("\nversion=2\n"));
+}
+
+#[test]
+fn repeats_cannot_pass_when_the_first_report_cannot_be_published() {
+    for (name, mac, selection) in [("whole", false, WHOLE), ("subset", true, MAC)] {
+        let f = Fixture::new(name);
+        f.step(1, 100, Some(&junit(selection, &[(EARLY, ORDINARY)])), "");
+        f.passes(2, &[EARLY; 3]);
+        write_file(
+            &f.scratch.join("steps/4/after-report"),
+            r#"report="$SPEC_TREE/target/nextest/default/junit.xml"
+rm -f "$report"
+mkdir -p "$report"
+"#,
+        );
+
+        let (code, out, err) = f.lane(mac);
+        assert_eq!(code, 100, "{name}: {out}{err}");
+        assert_eq!(f.run_count(), 4, "{name}: {out}{err}");
+        assert!(err.contains("report"), "{name}: {out}{err}");
+        assert!(!f.receipt_path(mac).exists(), "{name}: {out}{err}");
+        let mut contents = fs::read_dir(f.junit_path()).expect("report path remains a directory");
+        assert!(
+            contents.next().is_none(),
+            "{name}: moved into the directory"
+        );
+    }
+}
+
+#[test]
+fn git_configuration_cannot_hide_untracked_files_from_repeats() {
+    for (name, dirty_at_start) in [("dirty-start", true), ("dirty-after-repeats", false)] {
+        let f = Fixture::new(name);
+        f.git(&["config", "status.showUntrackedFiles", "no"]);
+        f.step(1, 100, Some(&junit(WHOLE, &[(EARLY, ORDINARY)])), "");
+        f.passes(2, &[EARLY; 3]);
+        if dirty_at_start {
+            write_file(&f.repo.join("untracked"), "untracked\n");
+        } else {
+            write_file(
+                &f.scratch.join("steps/4/after-report"),
+                "printf 'untracked\\n' >\"$SPEC_TREE/untracked\"\n",
+            );
+        }
+
+        let (code, out, err) = f.lane(false);
+        assert_eq!(code, 100, "{name}: {out}{err}");
+        assert_eq!(f.run_count(), if dirty_at_start { 1 } else { 4 }, "{name}");
+        assert!(err.contains("clean"), "{name}: {out}{err}");
+        assert!(!f.trace().lines().any(|line| line == "doctests"));
+        assert!(!f.receipt_path(false).exists(), "{name}: {out}{err}");
+    }
+}
+
+#[test]
+fn a_relative_scratch_base_keeps_the_first_report_available() {
+    let f = Fixture::new("relative-scratch");
+    let first = junit(WHOLE, &[(EARLY, ORDINARY)]);
+    f.step(1, 100, Some(&first), "");
+    f.passes(2, &[EARLY; 3]);
+    fs::create_dir_all(f.repo.join("target/scratch")).expect("relative scratch base");
+
+    let (code, out, err) = f.run("just", &["test"], &[("AE_TEST_TMPDIR", "target/scratch")]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(f.run_count(), 4, "{out}{err}");
+    assert_eq!(read(&f.junit_path()), first);
+    assert!(read(&f.receipt_path(false)).contains("\nversion=2\n"));
+}
+
+#[test]
 fn inherited_nextest_retries_cannot_hide_a_first_failure() {
     for (name, recipe, selection, os) in [
         ("no-built-in-whole", "test", WHOLE, ""),
