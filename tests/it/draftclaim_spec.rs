@@ -35,6 +35,7 @@
 use crate::app_mode::writing;
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -74,28 +75,46 @@ pub(crate) fn offer_line_count(screen: &str) -> usize {
 /// link is not a record this helper can see — matching the store's own
 /// non-following reads.
 pub(crate) fn draft_bodies(dir: &Path) -> Vec<Vec<u8>> {
-    let mut bodies: Vec<Vec<u8>> = fs::read_dir(dir)
+    let mut attempts = 8;
+    loop {
+        match read_draft_bodies(dir) {
+            Ok(bodies) => return bodies,
+            // A claim can rename a listed draft. Discard the partial listing
+            // and start again so a complete listing can still show real loss.
+            Err(error) if error.kind() == ErrorKind::NotFound && attempts > 1 => attempts -= 1,
+            Err(error) => panic!("read kept drafts in {}: {error}", dir.display()),
+        }
+    }
+}
+
+fn read_draft_bodies(dir: &Path) -> io::Result<Vec<Vec<u8>>> {
+    let entries = fs::read_dir(dir)
         .expect("session dir is listable")
-        .filter_map(Result::ok)
-        .filter(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let lock = Path::new(&name)
-                .extension()
-                .is_some_and(|ext| ext == "lock");
-            name.starts_with("console.draft") && !lock
-        })
-        .filter(|entry| {
-            fs::symlink_metadata(entry.path()).is_ok_and(|meta| meta.file_type().is_file())
-        })
-        .filter_map(|entry| fs::read(entry.path()).ok())
-        .filter(|body| !body.is_empty())
-        .collect();
+        .collect::<io::Result<Vec<_>>>()?;
+    let mut bodies = Vec::new();
+    for entry in entries {
+        let name = entry.file_name();
+        let lock = Path::new(&name)
+            .extension()
+            .is_some_and(|ext| ext == "lock");
+        if !name.to_string_lossy().starts_with("console.draft") || lock {
+            continue;
+        }
+        let path = entry.path();
+        if fs::symlink_metadata(&path)?.is_file() {
+            let body = fs::read(&path)?;
+            if !body.is_empty() {
+                bodies.push(body);
+            }
+        }
+    }
     bodies.sort();
-    bodies
+    Ok(bodies)
 }
 
 /// No instance kept a draft in `dir` — the S1 form of the old
 /// `!console.draft.exists()` witnesses.
+#[track_caller]
 pub(crate) fn assert_no_kept_draft(dir: &Path) {
     assert_eq!(
         draft_bodies(dir),
@@ -106,6 +125,7 @@ pub(crate) fn assert_no_kept_draft(dir: &Path) {
 }
 
 /// Exactly `want` (order-free) are the kept draft bodies in `dir`.
+#[track_caller]
 pub(crate) fn assert_kept_drafts(dir: &Path, want: &[&[u8]]) {
     let mut sorted: Vec<Vec<u8>> = want.iter().map(|body| body.to_vec()).collect();
     sorted.sort();
