@@ -759,8 +759,9 @@ and the file-size limit.
 
 A whole `just test` and `just test-macos` do not lose a complete run to one to three tests that fail
 once. When nextest ends, the lane repeats only the failed tests, with the same test binaries, each one
-alone and three times in a row. All repeats must pass; then the run goes on with the doctests and
-writes its receipt. The first repeat that does not pass ends the run with status 100.
+alone and three times in a row. All repeats must pass; then the whole run goes on with the doctests,
+which the Mac subset does not have, and the run writes its receipt. The first repeat that does not pass
+ends the run with status 100.
 
 The lane repeats only after a complete run of plain failures:
 
