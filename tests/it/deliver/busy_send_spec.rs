@@ -175,8 +175,26 @@ fn web_with_frame(rig: Rig, release: Option<&str>, title: &str) -> Rig {
     rig
 }
 
+/// The pane's input so far. The fixture appends it byte by byte, so a read can
+/// end inside a character; that read is taken again, and no byte is dropped.
 fn wire(rig: &Rig) -> String {
-    fs::read_to_string(rig.received.with_extension("wire")).expect("read pane wire")
+    let path = rig.received.with_extension("wire");
+    whole_text(|| fs::read(&path).expect("read pane wire"))
+}
+
+fn whole_text(mut read: impl FnMut() -> Vec<u8>) -> String {
+    await_evidence(CARRY_WAIT, || match String::from_utf8(read()) {
+        Ok(wire) => Some(wire),
+        Err(error) if error.utf8_error().error_len().is_none() => None,
+        Err(error) => panic!("read pane wire: {error}"),
+    })
+    .expect("the pane wire still ends inside a character")
+}
+
+#[test]
+fn a_wire_read_inside_a_character_is_taken_again() {
+    let mut reads = [b"a\xc3".to_vec(), "aü".as_bytes().to_vec()].into_iter();
+    assert_eq!(whole_text(|| reads.next().expect("a third read")), "aü");
 }
 
 fn read_paste(rig: &Rig, expect_enter: bool) -> String {
