@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.67] - 2026-12-16
+Release proof: hp whole receipt of 9c368128eac91605b67fb868db565d3921268602
+- Install the frozen owner-proof slice 1 acceptance tests: charter 12 routing, rollout from charter 11 and role-owned verify reasons
+- Install the frozen owner-proof slice 1 r3 acceptance delta: exact refusal responses, a missing opening without relay evidence, and the three current-charter pins at 12
+- Install the frozen owner-proof slice 1 charter 11 fixture delta: the archived v2026.12.65 template is the lifecyclefix charter 11 template
+- Install the frozen owner-proof slice 1 fixture relabel: the archived charter 11 template is v2026.12.66, the release that carries it
+- Teach the orchestrator charter 12 to bind a stored owner ask or ask the owner once, and end every not-owner-ingress reason with the next step of the role that can get proof
+- End the helper reference's owner-route sentence at Telegram, as the frozen route sentence reads
+- Print relay --status with the request id only when the id is well formed, and tell the owner which meta row or journal record to check when a session cannot prove anything
+- Pin that only a relay record of the same request turns a broken opening into a relay-again step
+- Pin the owner-proof acceptance test for the three relay rig helpers its separate module now shares
+- Record the charter 12 template's digests over the landed charter 11 wording
+- Name the journal problem in the owner's repair step instead of a record a file-level failure does not have
+- Pin that a refusal displays its reason alone, as the restart path quotes it before naming its own step
+- Label the charter 12 seat ledger row v2026.12.67, the release that carries it
+
 ## [v2026.12.66] - 2026-12-16
 Release proof: hp whole receipt of 6d8e31c1890c350b3a1946d3e4bfdc9d3655b99e
 - Pin that a busy steer refused between its marker and its paste withdraws, gives the copy back and delivers the ask once later
