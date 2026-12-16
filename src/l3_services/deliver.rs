@@ -3838,7 +3838,7 @@ pub(crate) fn recover_staged(
     let dir = target_meta_dir(request);
     if recovery_refused(input.model.is_modelled(), || {
         pane_liveness_at(&dir, request.pane_slot, &probe)
-    }) || !guard.check(err)?
+    }) && /* ~ changed by cargo-mutants ~ */ !guard.check(err)?
     {
         return Ok(Recovery::Lost);
     }
