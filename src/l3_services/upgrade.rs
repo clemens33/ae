@@ -986,4 +986,205 @@ mod tests {
         assert_eq!(calls, 1);
         assert!(failed.contains("checksum mismatch"), "{failed}");
     }
+
+    // ─── why a fetch failed ─────────────────────────────────────────────
+
+    /// The token a signed redirect carries in its query. No message may hold it.
+    const SECRET: &str = "s3cr3t-signature";
+    /// A timeout no test expects to reach.
+    const LONG: Duration = Duration::from_secs(10);
+    /// A timeout a test expects to reach.
+    const SHORT: Duration = Duration::from_millis(300);
+
+    /// What the loopback fixture does once it has answered a connection.
+    #[derive(Clone, Copy)]
+    enum Then {
+        Close,
+        /// Stay silent until the client hangs up.
+        Hold,
+    }
+
+    /// A loopback server that gives one connection per item of `answers`, in
+    /// order. Returns its `host:port`.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test fixture: a loopback server the client under test calls"
+    )]
+    fn serve(answers: Vec<(Vec<u8>, Then)>) -> String {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback");
+        let address = listener.local_addr().expect("address").to_string();
+        std::thread::spawn(move || {
+            for (answer, then) in answers {
+                let (mut stream, _) = listener.accept().expect("accept");
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(20)))
+                    .expect("read timeout");
+                // One request head, or one TLS hello, is one loopback read.
+                let _ = stream.read(&mut [0_u8; 16 << 10]);
+                // The client may hang up first; that is its right.
+                let _ = stream.write_all(&answer);
+                if matches!(then, Then::Hold) {
+                    let _ = stream.read(&mut [0_u8; 1]);
+                }
+            }
+        });
+        address
+    }
+
+    /// A loopback `host:port` nothing listens on.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test fixture: bound and dropped at once, to learn a closed port"
+    )]
+    fn closed_address() -> String {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("loopback")
+            .to_string()
+    }
+
+    /// One response without a body that closes its connection.
+    fn reply(status: &str, headers: &str) -> Vec<u8> {
+        format!("HTTP/1.1 {status}\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n")
+            .into_bytes()
+    }
+
+    /// The production client's shape without https-only, for a plain loopback
+    /// endpoint.
+    fn plain_agent(response: Duration, body: Duration) -> ureq::Agent {
+        ureq::Agent::from(
+            ureq::Agent::config_builder()
+                .proxy(None)
+                .max_redirects(3)
+                .timeout_recv_response(Some(response))
+                .timeout_recv_body(Some(body))
+                .timeout_global(Some(Duration::from_secs(30)))
+                .build(),
+        )
+    }
+
+    /// The whole message `fetch` gives, checked against the one expected and for
+    /// any trace of an address other than the one asked for.
+    fn assert_failure(agent: &ureq::Agent, url: &str, verb: &str, cause: &str) {
+        let message = fetch(agent, url, MAX_MANIFEST_BYTES)
+            .err()
+            .expect("the fetch fails");
+        assert_eq!(message, format!("could not {verb} {url}: {cause}"));
+        assert!(
+            !message.contains('?') && !message.contains(SECRET),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_refused_status_names_its_code() {
+        for (status, cause) in [
+            ("404 Not Found", "HTTP status 404"),
+            ("503 Service Unavailable", "HTTP status 503"),
+        ] {
+            let url = format!(
+                "http://{}/asset",
+                serve(vec![(reply(status, ""), Then::Close)])
+            );
+            assert_failure(&plain_agent(LONG, LONG), &url, "fetch", cause);
+        }
+    }
+
+    #[test]
+    fn a_failure_behind_a_redirect_names_no_signed_address() {
+        let store = serve(vec![(reply("403 Forbidden", ""), Then::Close)]);
+        let location = format!("Location: http://{store}/blob?se=2026&sig={SECRET}\r\n");
+        let url = format!(
+            "http://{}/asset",
+            serve(vec![(reply("302 Found", &location), Then::Close)])
+        );
+        assert_failure(&plain_agent(LONG, LONG), &url, "fetch", "HTTP status 403");
+    }
+
+    #[test]
+    fn a_redirect_the_client_cannot_read_names_no_signed_address() {
+        let mut answer =
+            format!("HTTP/1.1 302 Found\r\nLocation: http://example.invalid/blob?sig={SECRET}")
+                .into_bytes();
+        // A byte that is legal in a header and not in an address.
+        answer.push(0xff);
+        answer.extend_from_slice(b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let url = format!("http://{}/asset", serve(vec![(answer, Then::Close)]));
+        assert_failure(
+            &plain_agent(LONG, LONG),
+            &url,
+            "fetch",
+            "HTTP protocol error",
+        );
+    }
+
+    #[test]
+    fn a_redirect_loop_is_named() {
+        let hop = reply("302 Found", &format!("Location: /asset?sig={SECRET}\r\n"));
+        let url = format!("http://{}/asset", serve(vec![(hop, Then::Close); 4]));
+        assert_failure(
+            &plain_agent(LONG, LONG),
+            &url,
+            "fetch",
+            "too many redirects",
+        );
+    }
+
+    #[test]
+    fn a_silent_server_names_the_response_timeout() {
+        let url = format!("http://{}/asset", serve(vec![(Vec::new(), Then::Hold)]));
+        assert_failure(
+            &plain_agent(SHORT, LONG),
+            &url,
+            "fetch",
+            "receive response timeout",
+        );
+    }
+
+    #[test]
+    fn the_real_client_names_its_global_deadline() {
+        let url = format!("https://{}/asset", serve(vec![(Vec::new(), Then::Hold)]));
+        assert_failure(&agent(SHORT), &url, "fetch", "global timeout");
+    }
+
+    #[test]
+    fn the_real_client_names_a_tls_failure() {
+        let plaintext = reply("400 Bad Request", "");
+        let url = format!("https://{}/asset", serve(vec![(plaintext, Then::Hold)]));
+        assert_failure(&agent(LONG), &url, "fetch", "TLS error");
+    }
+
+    #[test]
+    fn the_real_client_names_a_refused_connection() {
+        let url = format!("https://{}/asset", closed_address());
+        assert_failure(&agent(LONG), &url, "fetch", "I/O error: ConnectionRefused");
+    }
+
+    #[test]
+    fn the_real_client_names_a_plaintext_refusal() {
+        assert_failure(
+            &agent(LONG),
+            "http://127.0.0.1:1/asset",
+            "fetch",
+            "refused a non-https address",
+        );
+    }
+
+    #[test]
+    fn a_body_that_stops_short_names_why() {
+        let cut = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nonly-this"
+            .to_vec();
+        for (then, agent, cause) in [
+            (
+                Then::Close,
+                plain_agent(LONG, LONG),
+                "I/O error: UnexpectedEof",
+            ),
+            (Then::Hold, plain_agent(LONG, SHORT), "receive body timeout"),
+        ] {
+            let url = format!("http://{}/asset", serve(vec![(cut.clone(), then)]));
+            assert_failure(&agent, &url, "read", cause);
+        }
+    }
 }
