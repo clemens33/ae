@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.69] - 2026-12-16
+Release proof: hp whole receipt of 1bbb946a2c453148c97c498a427521185c956f30
+- Accept an authenticated cluster whole-suite receipt as the Linux release proof, off until activation
+
 ## [v2026.12.68] - 2026-12-16
 Release proof: hp whole receipt of 106f5d813076bd641d4c4b6bd4a061e5ea55f915
 - Pin partial repeats of a whole test run before they exist
