@@ -39,6 +39,10 @@ pub const REQUEST_LIFE: Duration = Duration::from_secs(10);
 pub const RESPONSE_LIFE: Duration = Duration::from_secs(10);
 /// The longest single socket wait, so the clock is asked at least this often.
 const POLL: Duration = Duration::from_secs(1);
+/// How often a shutdown looks whether its wake ended the acceptor, and for how
+/// many looks, before it wakes again.
+const WAKE_LOOK: Duration = Duration::from_millis(5);
+const WAKE_LOOKS: usize = 40;
 /// The bytes one write hands the socket.
 const CHUNK: usize = 16 * 1024;
 /// The longest wait for each drain read of a lingering close.
@@ -307,12 +311,16 @@ impl Running {
         // A successful start puts the acceptor last.
         if let Some(acceptor) = workers.pop() {
             shutdown_with(&self.stop, acceptor, workers, |_| {
-                drop(TcpStream::connect(self.addr));
+                drop(TcpStream::connect_timeout(&self.addr, POLL));
             });
         }
     }
 }
 
+/// Set `stop`, wake `acceptor` out of its accept until it has ended, and join
+/// every thread. One wake is no proof: a connect can be refused or lost while
+/// the acceptor still waits, so each wake is followed by a short look and, if
+/// the acceptor has not ended, by another one. The workers end once it is gone.
 fn shutdown_with(
     stop: &AtomicBool,
     acceptor: JoinHandle<()>,
@@ -320,11 +328,19 @@ fn shutdown_with(
     mut wake: impl FnMut(&JoinHandle<()>),
 ) {
     stop.store(true, Ordering::SeqCst);
-    wake(&acceptor);
+    while !acceptor.is_finished() {
+        wake(&acceptor);
+        for _ in 0..WAKE_LOOKS {
+            if acceptor.is_finished() {
+                break;
+            }
+            std::thread::sleep(WAKE_LOOK);
+        }
+    }
+    drop(acceptor.join());
     for thread in workers {
         drop(thread.join());
     }
-    drop(acceptor.join());
 }
 
 /// One reading of both clocks ([`Shared::locked_now`]).
