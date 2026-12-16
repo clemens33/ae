@@ -1226,11 +1226,26 @@ mod tests {
 
     #[test]
     fn the_real_client_names_a_plaintext_refusal() {
-        assert_failure(
-            &agent(LONG),
-            "http://127.0.0.1:1/asset",
-            "fetch",
-            "refused a non-https address",
+        // Through the seam the product calls, so no test agent stands in.
+        assert_eq!(
+            fetch_network("http://127.0.0.1:1/asset", MAX_MANIFEST_BYTES, LONG),
+            Err("could not fetch http://127.0.0.1:1/asset: refused a non-https address".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_body_is_taken_up_to_its_cap_and_refused_past_it() {
+        let whole =
+            b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfour".to_vec();
+        let url = format!(
+            "http://{}/asset",
+            serve(vec![(whole.clone(), Then::Close), (whole, Then::Close)])
+        );
+        let client = plain_agent(LONG, LONG);
+        assert_eq!(fetch(&client, &url, 4), Ok(b"four".to_vec()));
+        assert_eq!(
+            fetch(&client, &url, 3),
+            Err(format!("{url} is larger than this installer accepts"))
         );
     }
 
