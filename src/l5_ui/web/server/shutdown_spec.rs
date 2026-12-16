@@ -110,3 +110,50 @@ fn shutdown_does_not_wake_an_acceptor_that_already_ended() {
     assert_eq!(ended.recv_timeout(WAIT), Ok((true, 0)));
     coordinator.join().expect("shutdown coordinator");
 }
+
+#[test]
+fn shutdown_releases_the_live_acceptor_and_read_workers() {
+    use std::net::TcpStream;
+
+    use super::{NoProbe, Options, start};
+    use crate::web::clock::SystemClock;
+    use crate::web::state::{Read, Source};
+
+    struct Empty;
+
+    impl Source for Empty {
+        fn read(&self) -> Read {
+            Read::default()
+        }
+    }
+
+    let running = start(Options {
+        port: 0,
+        clock: Arc::new(SystemClock),
+        source: Arc::new(Empty),
+        probe: Arc::new(NoProbe),
+        links: Arc::new(|_| {}),
+        version: "shutdown-unit".to_owned(),
+    })
+    .unwrap_or_else(|error| panic!("start: {error}"));
+
+    // Each accept or read thread keeps Shared alive, and Shared owns this flag.
+    let stop = Arc::clone(&running.stop);
+    let addr = running.addr();
+    let (report, ended) = mpsc::channel();
+    let coordinator = thread::spawn(move || {
+        running.shutdown();
+        let owners = Arc::strong_count(&stop);
+        if !stop.swap(true, Ordering::SeqCst) {
+            // Release a listener left running by a shutdown that did nothing.
+            drop(TcpStream::connect_timeout(&addr, WAIT));
+        }
+        let _ = report.send(owners);
+    });
+
+    let owners = ended
+        .recv_timeout(FIXTURE_WAIT)
+        .expect("public shutdown did not return");
+    coordinator.join().expect("shutdown coordinator");
+    assert_eq!(owners, 1, "server threads still hold the stop flag");
+}
