@@ -1232,6 +1232,11 @@ impl Printed {
         format!("{}\n", self.style.paint(hue, false, &text))
     }
 
+    /// One dim line of the chat's own, with its newline.
+    pub(super) fn note(&self, line: &str) -> String {
+        self.style.dim(&format!("{}\n", terminal_text(line)))
+    }
+
     /// Forget the printed console-thread rows, whose positions a rewritten journal
     /// (`before` records, `now` now) no longer names; every other memory stays.
     pub fn rebase(&mut self, before: usize, now: usize) -> String {

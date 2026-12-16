@@ -1,0 +1,5 @@
+steer_off.main=keymap
+steer_off_start.main=main:tok-1:4242:Mon15Dec0800002026
+steer_off.worker.0=version
+steer_off.spawned.1=title
+steer_off_start.spawned.1=main:t:7:B

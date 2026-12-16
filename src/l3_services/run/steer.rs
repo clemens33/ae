@@ -1,14 +1,16 @@
 //! The busy-steer launch of the orchestrator's main codex seat: its own
 //! version question, the config layers codex 0.177.4 reads, the two launch
-//! pins, and the `steer_start.<slot>` / `steer_off.<slot>` record. Nothing
-//! here delivers; until the steer carry reads the record, nothing reads it.
+//! pins, and the `steer_start.<slot>` / `steer_off.<slot>` record, with the one
+//! judgement of it that the steer carry and the chat share ([`admitted`],
+//! [`off`]). Nothing here delivers.
 
 use std::path::{Path, PathBuf};
 
 use crate::codex_config::{self, Conflict};
+use crate::meta::{ProvenStart, Rows, SteerStart};
+use crate::tool::{STEERED_RELEASES, SteeredRelease, steered_release};
+use crate::toolversion::Seen;
 
-/// The one codex release whose busy steer was measured.
-pub(super) const STEER_RELEASE: &str = "0.177.4";
 /// Enter submits, so one Enter on a staged ask steers the running turn.
 const SUBMIT_PIN: &str = r#"tui.keymap.composer.submit="enter""#;
 /// The pane title names the active thread, which the steer reads.
@@ -28,11 +30,12 @@ pub(super) enum Steer {
 }
 
 impl Steer {
-    /// The one meta row this start writes.
-    pub(super) fn row(&self) -> crate::meta::SteerRow<'_> {
+    /// The one record this start writes; `start` is the start a steer would bind
+    /// to, `None` when it cannot be named.
+    pub(super) fn row<'a>(&'a self, start: Option<&'a str>) -> crate::meta::SteerRow<'a> {
         match self {
             Self::Pinned(value) => crate::meta::SteerRow::Start(value),
-            Self::Off(word) => crate::meta::SteerRow::Off(word),
+            Self::Off(word) => crate::meta::SteerRow::Off(word, start),
         }
     }
 }
@@ -62,8 +65,129 @@ pub(crate) fn applies_in(
         && root.is_some_and(|root| crate::meta::is_seat(meta, root))
 }
 
-/// What this start may pin: the measured release; on an exact resume, a
-/// launch directory that is the work directory ae recorded for the seat, the
+/// The whole steer start `meta` records for `slot`'s current launch, and the
+/// measured entry of its release: the one proof that both pins went in, after
+/// every check ae makes now ([`crate::meta::STEER_CHECK`]).
+pub(crate) fn admitted(
+    meta: &[u8],
+    slot: &str,
+) -> Result<(SteerStart, &'static SteeredRelease), &'static str> {
+    let Rows::Valid(found) = crate::meta::steer_start(meta, slot) else {
+        return Err("no steer start is recorded");
+    };
+    if !crate::meta::steer_checked(meta, slot) {
+        return Err("the recorded start did not pass every check");
+    }
+    let measured = steered_release(&found.release)
+        .filter(|_| current(meta, slot, &found.start))
+        .ok_or("the recorded start is not this launch of a measured codex")?;
+    Ok((found, measured))
+}
+
+/// Whether `start` is of the launch `meta` names for `slot` now. A resume keeps
+/// the launch id, so this alone does not say the process still runs.
+fn current(meta: &[u8], slot: &str, start: &ProvenStart) -> bool {
+    crate::meta::sole_value(meta, &format!("launch_id.{slot}")) == Some(start.launch_id.as_bytes())
+}
+
+/// Whether `start` is the newest start `meta` records for `slot`: of its current
+/// launch and, when a `launched.<slot>` row stands, the one that row names.
+/// `_run` writes that row first, so a start whose steer record was never
+/// written does not pass for the one before it.
+fn newest(meta: &[u8], slot: &str, start: &ProvenStart) -> bool {
+    current(meta, slot, start)
+        && match crate::meta::launched(meta, slot) {
+            Rows::Absent => true,
+            Rows::Valid(launched) => {
+                launched.start == format!("{slot}:{}:{}", start.launch_id, start.pid)
+            }
+            Rows::Damaged(_) => false,
+        }
+}
+
+/// Why a busy steer of a seat is off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Off {
+    /// The running start recorded this reason.
+    Reason(String),
+    /// No whole record is proved to be the running start's. The start the meta
+    /// names now, whole or not, so that a newer one is told apart.
+    Unrecorded(String),
+}
+
+/// Why `slot` cannot be steered while its turn runs, as `meta` records it under
+/// state root `root`; `None` when it can, or is not the one seat a steer is for
+/// ([`applies_in`]). `runs` says whether a recorded start is the process it
+/// names, still running. A record that is not UTF-8 explains nothing: the steer
+/// refuses it whole.
+pub(crate) fn off(
+    meta: &[u8],
+    slot: &str,
+    root: Option<&Path>,
+    runs: impl Fn(&ProvenStart) -> bool,
+) -> Option<Off> {
+    let tool = crate::meta::Meta::parse(&String::from_utf8_lossy(meta))
+        .roster()
+        .iter()
+        .find(|entry| entry.slot == slot)
+        .and_then(|entry| entry.binary.as_deref())
+        .and_then(crate::tool::ToolKind::from_known_binary_name)?;
+    if !applies_in(meta, slot, tool, root) {
+        return None;
+    }
+    let unrecorded = || {
+        let row = |key: &str| {
+            crate::meta::sole_value(meta, &format!("{key}{slot}"))
+                .map(String::from_utf8_lossy)
+                .unwrap_or_default()
+        };
+        let (launch, start) = (row("launch_id."), row(crate::meta::LAUNCHED_PREFIX));
+        Off::Unrecorded(format!("{launch} {start}"))
+    };
+    let whole = std::str::from_utf8(meta).is_ok();
+    // An admitted start is judged as the steer judges it: by its live process.
+    if let Ok((found, _)) = admitted(meta, slot) {
+        return (!whole || !runs(&found.start)).then(unrecorded);
+    }
+    let proved = |start: &ProvenStart| whole && newest(meta, slot, start) && runs(start);
+    let reason = match crate::meta::steer_off(meta, slot) {
+        Rows::Valid(off) if proved(&off.start) => {
+            reason(&off.word, &crate::meta::tool_version(meta, slot))
+        }
+        _ => None,
+    };
+    Some(reason.map_or_else(unrecorded, Off::Reason))
+}
+
+/// What the recorded `word` means to the human, `seen` being the release of the
+/// same start. `None` for a word or a release that explains nothing: an ae that
+/// admits fewer releases wrote it.
+fn reason(word: &str, seen: &Rows<Seen>) -> Option<String> {
+    let text = match (word, seen) {
+        ("version", Rows::Valid(Seen::Release(release))) => {
+            if steered_release(release).is_some() {
+                return None;
+            }
+            let measured: Vec<&str> = STEERED_RELEASES.iter().map(|entry| entry.release).collect();
+            return Some(format!(
+                "codex {release} is not measured (measured: {})",
+                measured.join(", ")
+            ));
+        }
+        ("version", Rows::Valid(Seen::Unknown(why))) => {
+            return Some(format!("the codex version is unknown ({})", why.word()));
+        }
+        ("directory", _) => "codex starts in another directory than ae recorded",
+        ("config", _) => "a codex config file cannot be read whole",
+        ("keymap", _) => "the codex config binds Enter, submit or queue",
+        ("title", _) => "the codex config sets the terminal title",
+        _ => return None,
+    };
+    Some(text.to_owned())
+}
+
+/// What this start may pin: a measured release ([`STEERED_RELEASES`]); on an
+/// exact resume, a launch directory that is the work directory ae recorded for the seat, the
 /// `-C` value both pins carry ([`pin`]); and no config layer that binds
 /// submit, binds a plain Enter or sets the title. Codex walks the parents of
 /// the `-C` path as written, so only that same path, not another spelling of
@@ -77,10 +201,11 @@ pub(super) fn decide(
     start: Option<String>,
     layers: &Layers<'_>,
 ) -> Steer {
-    if !matches!(seen, crate::toolversion::Seen::Release(release) if release == STEER_RELEASE) {
-        return Steer::Off("version");
-    }
-    let Some(start) = start else {
+    let measured = match seen {
+        Seen::Release(release) => steered_release(release),
+        Seen::Unknown(_) => None,
+    };
+    let (Some(measured), Some(start)) = (measured, start) else {
         return Steer::Off("version");
     };
     let composed = layers.resume_dir.as_deref();
@@ -91,7 +216,7 @@ pub(super) fn decide(
     }
     match layers.conflict() {
         Some(conflict) => Steer::Off(conflict.word()),
-        None => Steer::Pinned(format!("{STEER_RELEASE} {start}")),
+        None => Steer::Pinned(format!("{} {start}", measured.release)),
     }
 }
 
@@ -245,24 +370,13 @@ fn read_layer(path: &Path) -> codex_config::Layer {
     }
 }
 
-/// Whether `meta` holds a steer row of `slot`: a start that asks no version
-/// still takes such a row back, because it no longer describes this start.
-pub(super) fn recorded(meta: &[u8], slot: &str) -> bool {
-    let keys = [
-        format!("{}{slot}=", crate::meta::STEER_START_PREFIX),
-        format!("{}{slot}=", crate::meta::STEER_OFF_PREFIX),
-    ];
-    meta.split(|byte| *byte == b'\n')
-        .any(|line| keys.iter().any(|key| line.starts_with(key.as_bytes())))
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        Layers, SUBMIT_PIN, Steer, TITLE_PIN, applies_in, decide, pin, plain_name, project_dirs,
-        read_layer, recorded,
+        Layers, Off, SUBMIT_PIN, Steer, TITLE_PIN, admitted, applies_in, decide, off, pin,
+        plain_name, project_dirs, read_layer,
     };
     use crate::codex_config::Conflict;
     use crate::toolversion::{Seen, Why};
@@ -359,6 +473,147 @@ mod tests {
         );
     }
 
+    /// The orchestrator seat's meta under `/state`, with `rows` after it.
+    fn seat(rows: &str) -> String {
+        format!(
+            "session=fx\nmeta_agent=true\nlocal_config=/state/orchestrator.config\n\
+             seat.main=lead\nagent_bin.main=codex\nlaunch_id.main=L\n{rows}"
+        )
+    }
+
+    fn judged(meta: &str, runs: bool) -> Option<Off> {
+        off(
+            meta.as_bytes(),
+            "main",
+            Some(Path::new("/state")),
+            |start| runs && start.pid == 7 && start.identity == "A",
+        )
+    }
+
+    #[test]
+    fn a_steer_that_is_off_is_explained_only_by_the_running_starts_own_record() {
+        let refused = "version.main=0.179.0\nsteer_off.main=version\n";
+        let own = format!("{refused}steer_off_start.main=main:L:7:A\n");
+        let says = |text: &str| Some(Off::Reason(text.to_owned()));
+        assert_eq!(
+            judged(&seat(&own), true),
+            says("codex 0.179.0 is not measured (measured: 0.177.4, 0.178.0)")
+        );
+        assert_eq!(
+            judged(&seat(&own).replacen("0.179.0", "unknown timeout", 1), true),
+            says("the codex version is unknown (timeout)")
+        );
+        for (word, text) in [
+            (
+                "directory",
+                "codex starts in another directory than ae recorded",
+            ),
+            ("config", "a codex config file cannot be read whole"),
+            ("keymap", "the codex config binds Enter, submit or queue"),
+            ("title", "the codex config sets the terminal title"),
+        ] {
+            let meta = seat(&own).replacen("=version\n", &format!("={word}\n"), 1);
+            assert_eq!(judged(&meta, true), says(text), "{word}");
+        }
+        for (name, rows, runs) in [
+            ("no record", String::new(), true),
+            ("a record without its start", refused.to_owned(), true),
+            ("an ended process", own.clone(), false),
+            ("another launch", own.replace(":L:", ":K:"), true),
+            (
+                "a newer start",
+                format!(
+                    "{own}launched.main=main:L:8\nlaunched_model.main=-\nlaunched_effort.main=-\n"
+                ),
+                true,
+            ),
+            (
+                "a damaged newest start",
+                format!("{own}launched.main=main:L:7\n"),
+                true,
+            ),
+            (
+                "a release this ae admits",
+                own.replace("0.179.0", "0.178.0"),
+                true,
+            ),
+            (
+                "a word ae does not write",
+                own.replace("=version\n", "=mood\n"),
+                true,
+            ),
+        ] {
+            assert!(
+                matches!(judged(&seat(&rows), runs), Some(Off::Unrecorded(_))),
+                "{name}"
+            );
+        }
+        let same =
+            format!("{own}launched.main=main:L:7\nlaunched_model.main=-\nlaunched_effort.main=-\n");
+        assert!(matches!(judged(&seat(&same), true), Some(Off::Reason(_))));
+    }
+
+    #[test]
+    fn a_steer_that_is_on_and_every_other_seat_say_nothing() {
+        for release in ["0.177.4", "0.178.0"] {
+            let start = format!("steer_start.main={release} main:L:7:A\n");
+            for check in [
+                "",
+                "steer_check.main=1\n",
+                "steer_check.main=\n",
+                "steer_check.main=2\nsteer_check.main=2\n",
+                "steer_check.main\nsteer_check.main=2\n",
+                "steer_check.main=2\nsteer_check.main\r\n",
+                "steer_check.main=2 \n",
+                "steer_check.main=22\n",
+                "steer_check.worker.0=2\n",
+            ] {
+                let older = seat(&format!("{start}{check}"));
+                assert!(admitted(older.as_bytes(), "main").is_err(), "{check:?}");
+                assert!(
+                    matches!(judged(&older, true), Some(Off::Unrecorded(_))),
+                    "{check:?}"
+                );
+            }
+            let meta = seat(&format!("{start}steer_check.main=2\n"));
+            assert!(admitted(meta.as_bytes(), "main").is_ok(), "{release}");
+            assert_eq!(judged(&meta, true), None, "{release}");
+            let odd = format!("{meta}launched.main=main:L:7\n");
+            assert_eq!(judged(&odd, true), None, "the steer reads no launched row");
+            assert!(
+                matches!(judged(&meta, false), Some(Off::Unrecorded(_))),
+                "an ended start"
+            );
+        }
+        for row in [
+            "steer_start.main=0.178.0 main:L:7:A\nsteer_check.main=2\n",
+            "version.main=0.179.0\nsteer_off.main=version\nsteer_off_start.main=main:L:7:A\n",
+        ] {
+            let mut meta = seat(row).into_bytes();
+            meta.extend_from_slice(b"note=\xff\n");
+            let root = Some(Path::new("/state"));
+            assert!(
+                matches!(off(&meta, "main", root, |_| true), Some(Off::Unrecorded(_))),
+                "not UTF-8: {row}"
+            );
+        }
+        let later = seat("steer_start.main=0.179.0 main:L:7:A\nsteer_check.main=2\n");
+        assert!(admitted(later.as_bytes(), "main").is_err());
+        assert_eq!(judged(&later, true), Some(Off::Unrecorded("L ".to_owned())));
+        // A resume keeps the launch id: the start its first row names differs.
+        let resumed = format!("{later}launched.main=main:L:8\n");
+        assert_eq!(
+            judged(&resumed, true),
+            Some(Off::Unrecorded("L main:L:8".to_owned()))
+        );
+        let off_row =
+            "version.main=0.179.0\nsteer_off.main=version\nsteer_off_start.main=main:L:7:A\n";
+        let claude = seat(off_row).replacen("=codex\n", "=claude\n", 1);
+        assert_eq!(judged(&claude, true), None, "another tool");
+        let plain = seat(off_row).replacen("meta_agent=true\n", "", 1);
+        assert_eq!(judged(&plain, true), None, "no orchestrator role");
+    }
+
     #[test]
     fn only_the_measured_release_and_a_named_start_pin_and_a_conflict_names_why() {
         let root = Scratch::new("decide");
@@ -372,9 +627,16 @@ mod tests {
             decide(&release, start(), &layers(&argv, &home, &cwd)),
             Steer::Pinned("0.177.4 main:L:1:X".to_owned())
         );
+        let newer = Seen::Release("0.178.0".to_owned());
+        assert_eq!(
+            decide(&newer, start(), &layers(&argv, &home, &cwd)),
+            Steer::Pinned("0.178.0 main:L:1:X".to_owned())
+        );
         for seen in [
             Seen::Release("0.177.3".to_owned()),
             Seen::Release("0.177.40".to_owned()),
+            Seen::Release("0.178.1".to_owned()),
+            Seen::Release("0.179.0".to_owned()),
             Seen::Unknown(Why::Timeout),
         ] {
             assert_eq!(
@@ -392,11 +654,11 @@ mod tests {
             Steer::Off("title")
         );
         assert_eq!(
-            Steer::Off("title").row(),
-            crate::meta::SteerRow::Off("title")
+            Steer::Off("title").row(Some("main:L:7:A")),
+            crate::meta::SteerRow::Off("title", Some("main:L:7:A"))
         );
         assert_eq!(
-            Steer::Pinned("v s".to_owned()).row(),
+            Steer::Pinned("v s".to_owned()).row(None),
             crate::meta::SteerRow::Start("v s")
         );
     }
@@ -700,12 +962,22 @@ mod tests {
                 String::from_utf8_lossy(meta)
             );
         }
-        assert!(recorded(b"x=1\nsteer_start.main=v\n", "main"));
-        assert!(recorded(b"steer_off.main=title\n", "main"));
-        assert!(!recorded(
+        assert!(crate::meta::steer_claimed(
+            b"x=1\nsteer_start.main=v\n",
+            "main"
+        ));
+        assert!(crate::meta::steer_claimed(
+            b"x=1\nsteer_check.main=2\n",
+            "main"
+        ));
+        assert!(crate::meta::steer_claimed(
+            b"steer_off.main=title\n",
+            "main"
+        ));
+        assert!(!crate::meta::steer_claimed(
             b"steer_off.main.x=title\nsteer_off.worker.0=t\n",
             "main"
         ));
-        assert!(!recorded(b"xsteer_off.main=t\n", "main"));
+        assert!(!crate::meta::steer_claimed(b"xsteer_off.main=t\n", "main"));
     }
 }

@@ -701,6 +701,41 @@ fn a_steer_start_is_one_whole_row_of_a_release_and_this_slots_start() {
 }
 
 #[test]
+fn a_steer_off_record_is_a_reason_word_and_the_whole_start_that_wrote_it() {
+    use super::{Rows, steer_off};
+    let read = |rows: &str| steer_off(rows.as_bytes(), "main");
+    let word = "steer_off.main=keymap\n";
+    let start = "steer_off_start.main=main:tok-1:4242:Mon15Dec0800002026\n";
+    assert!(matches!(
+        read(&format!("{word}{start}")),
+        Rows::Valid(off) if off.word == "keymap"
+            && off.start.launch_id == "tok-1"
+            && off.start.pid == 4242
+            && off.start.identity == "Mon15Dec0800002026"
+    ));
+    assert_eq!(read(""), Rows::Absent);
+    assert_eq!(read(word), Rows::Damaged("partial"), "an older ae's record");
+    assert_eq!(read(start), Rows::Damaged("partial"));
+    for twice in [
+        format!("{word}{word}{start}"),
+        format!("{word}{start}{start}"),
+    ] {
+        assert_eq!(read(&twice), Rows::Damaged("duplicate"), "{twice:?}");
+    }
+    for rows in [
+        format!("steer_off.main=\n{start}"),
+        format!("steer_off.main=Keymap\n{start}"),
+        format!("steer_off.main=key map\n{start}"),
+        format!("{word}steer_off_start.main=\n"),
+        format!("{word}steer_off_start.main=tok-1\n"),
+        format!("{word}steer_off_start.main=worker.0:tok-1:4242:A\n"),
+        format!("{word}steer_off_start.main=main:tok-1:0:A\n"),
+    ] {
+        assert_eq!(read(&rows), Rows::Damaged("invalid"), "{rows:?}");
+    }
+}
+
+#[test]
 fn a_version_proof_is_both_rows_whole_and_anything_else_proves_nothing() {
     use super::{Meta, Rows, version_proof};
     let proof = |rows: &str| version_proof(rows.as_bytes(), "worker.1");
@@ -851,7 +886,7 @@ fn set_version_writes_one_steer_row_and_takes_both_back() {
     );
     assert_eq!(
         read(),
-        format!("{base}version.main=0.177.4\nsteer_start.main={start}\n")
+        format!("{base}version.main=0.177.4\nsteer_start.main={start}\nsteer_check.main=2\n")
     );
     // An off record replaces a start record: never both.
     assert!(
@@ -861,18 +896,51 @@ fn set_version_writes_one_steer_row_and_takes_both_back() {
             "L1",
             Some(&release),
             None,
-            Some(SteerRow::Off("keymap"))
+            Some(SteerRow::Off("keymap", Some("main:L1:42:Mon1Dec")))
         )
         .unwrap()
     );
     assert_eq!(
         read(),
-        format!("{base}version.main=0.177.4\nsteer_off.main=keymap\n")
+        format!(
+            "{base}version.main=0.177.4\nsteer_off.main=keymap\nsteer_off_start.main=main:L1:42:Mon1Dec\n"
+        )
+    );
+    // A start that could not be named leaves the word alone, and no older start.
+    let unnamed = Some(SteerRow::Off("version", None));
+    assert!(set_version(&dir, "main", "L1", Some(&release), None, unnamed).unwrap());
+    assert_eq!(
+        read(),
+        format!("{base}version.main=0.177.4\nsteer_off.main=version\n")
     );
     // No steer takes both rows of that seat back, and only that seat's.
-    put("steer_start.main=x\nsteer_off.main=y\nsteer_off.worker.0=title\n");
+    put(
+        "steer_start.main=x\nsteer_check.main=1\nsteer_off.main=y\nsteer_off_start.main=z\nsteer_off.worker.0=title\n",
+    );
     assert!(set_version(&dir, "main", "L1", None, None, None).unwrap());
     assert_eq!(read(), format!("{base}steer_off.worker.0=title\n"));
+    // A bare claim counts for the readers, so a new record takes it back too.
+    for bare in [
+        "steer_check.main\r\n",
+        "steer_check.main\n",
+        "steer_start.main\r\n",
+        "steer_off.main\r\n",
+        "steer_off_start.main\n",
+    ] {
+        put(bare);
+        let steer = Some(SteerRow::Start(start));
+        assert!(set_version(&dir, "main", "L1", Some(&release), None, steer).unwrap());
+        assert_eq!(
+            read(),
+            format!("{base}version.main=0.177.4\nsteer_start.main={start}\nsteer_check.main=2\n"),
+            "{bare:?}"
+        );
+        assert!(super::steer_checked(read().as_bytes(), "main"), "{bare:?}");
+        put(bare);
+        assert!(super::steer_claimed(read().as_bytes(), "main"), "{bare:?}");
+        assert!(set_version(&dir, "main", "L1", None, None, None).unwrap());
+        assert_eq!(read(), base, "{bare:?}");
+    }
     // Another launch writes and clears nothing.
     put("steer_off.main=title\n");
     let was = read();
@@ -895,8 +963,8 @@ fn set_version_writes_one_steer_row_and_takes_both_back() {
 #[test]
 fn a_steer_row_is_a_known_key_and_a_reseat_takes_it_back() {
     for rows in [
-        "steer_start.main=0.177.4 main:L1:42:Mon1Dec\n",
-        "steer_off.main=config\n",
+        "steer_start.main=0.177.4 main:L1:42:Mon1Dec\nsteer_check.main=2\n",
+        "steer_off.main=config\nsteer_off_start.main=main:L1:42:Mon1Dec\n",
     ] {
         let meta = Meta::parse(&format!("seat.main=lead\nprofile.main=p\n{rows}"));
         assert!(
@@ -907,11 +975,28 @@ fn a_steer_row_is_a_known_key_and_a_reseat_takes_it_back() {
         // The record belongs to the harness that LEFT.
         let before = format!("{}{rows}steer_off.spawned.0=title\n", seated());
         let moved = super::reseated(&before, "main", &moving_to("cc-work", "claude", "x"));
-        assert!(
-            !moved.contains("steer_start.main=") && !moved.contains("steer_off.main="),
-            "{moved}"
-        );
+        assert!(!super::steer_claimed(moved.as_bytes(), "main"), "{moved}");
         assert!(moved.contains("steer_off.spawned.0=title\n"), "{moved}");
+    }
+}
+
+/// A bare claim is a malformed line, and it still counts for the readers of the
+/// steer record: a reseat takes it back like a whole row.
+#[test]
+fn a_reseat_takes_a_bare_steer_claim_back() {
+    for bare in [
+        "steer_start.main",
+        "steer_check.main",
+        "steer_off.main",
+        "steer_off_start.main",
+    ] {
+        for end in ["\n", "\r\n"] {
+            let before = format!("{}{bare}{end}steer_off.spawned.0=title\n", seated());
+            assert!(super::steer_claimed(before.as_bytes(), "main"), "SETUP");
+            let moved = super::reseated(&before, "main", &moving_to("cc-work", "claude", "x"));
+            assert!(!super::steer_claimed(moved.as_bytes(), "main"), "{moved}");
+            assert!(moved.contains("steer_off.spawned.0=title\n"), "{moved}");
+        }
     }
 }
 

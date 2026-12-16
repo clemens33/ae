@@ -1,6 +1,7 @@
 //! What one codex config layer says about the two settings ae pins on a
-//! busy-steer launch: the composer's submit key and the terminal title
-//! (codex 0.177.4, `config/src/tui_keymap.rs` and the TUI config).
+//! busy-steer launch, the composer's submit key and the terminal title, and
+//! about the queue key whose hint the steer reads before its Enter (codex
+//! 0.177.4 and 0.178.0, `config/src/tui_keymap.rs` and the TUI config).
 //!
 //! A config file is hand-edited and hostile: this reads a conservative TOML
 //! subset and fails closed. Anything it cannot read whole is
@@ -12,7 +13,8 @@
 pub enum Conflict {
     /// A layer sets `tui.terminal_title`.
     Title,
-    /// A layer binds a submit action, or binds a plain Enter to any action.
+    /// A layer binds a submit or a queue action, or binds a plain Enter to any
+    /// action.
     Keymap,
     /// A layer ae cannot read whole.
     Config,
@@ -211,9 +213,12 @@ fn leaf(path: &[String], value: &Value) -> Option<Conflict> {
     match path {
         [tui, title, ..] if tui == "tui" && title == "terminal_title" => Some(Conflict::Title),
         [tui, keymap, rest @ ..] if tui == "tui" && keymap == "keymap" => {
-            let submit = matches!(rest, [scope, action, ..]
-                if (scope == "composer" || scope == "global") && action == "submit");
-            (submit || binds_enter(value)).then_some(Conflict::Keymap)
+            // The queue action too: codex draws its key, `tab` by default, only
+            // once the box holds text, and no hint at all for an empty binding.
+            let judged = matches!(rest, [scope, action, ..]
+                if (scope == "composer" || scope == "global")
+                    && (action == "submit" || action == "queue"));
+            (judged || binds_enter(value)).then_some(Conflict::Keymap)
         }
         _ => None,
     }
@@ -660,6 +665,29 @@ impl<'a> Scan<'a> {
 #[cfg(test)]
 mod tests {
     use super::{Conflict, argv, argv_profiles, document, layer};
+
+    #[test]
+    fn every_binding_of_the_queue_key_is_a_conflict_even_an_empty_one() {
+        for text in [
+            "[tui.keymap.composer]\nqueue = []\n",
+            "[tui.keymap.composer]\nqueue = 'ctrl-q'\n",
+            "[tui.keymap.composer]\nqueue = 'tab'\n",
+            "[tui.keymap.global]\nqueue = ['ctrl-q', 'tab']\n",
+            "tui.keymap.composer.queue = []\n",
+            "[profiles.work.tui.keymap.composer]\nqueue = []\n",
+        ] {
+            assert_eq!(document(text.as_bytes()), Some(Conflict::Keymap), "{text}");
+        }
+        for setting in ["tui.keymap.composer.queue=[]", "tui.keymap.global.queue=f9"] {
+            assert_eq!(
+                argv(&["codex", "-c", setting].map(str::to_owned)),
+                Some(Conflict::Keymap),
+                "{setting}"
+            );
+        }
+        let other = "[tui.keymap.chat]\nedit_queued_message = 'alt-up'\n";
+        assert_eq!(document(other.as_bytes()), None, "another action");
+    }
 
     #[test]
     fn the_measured_conflicts_and_their_words() {

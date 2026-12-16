@@ -42,6 +42,7 @@ fuzz_target!(|data: &[u8]| {
         let _ = std::hint::black_box(parsed.version_proof(slot));
         // The busy-steer start row: absent, whole, duplicate, bare, bad start.
         let _ = std::hint::black_box(ae::meta::steer_start(data, slot));
+        let _ = std::hint::black_box(ae::meta::steer_off(data, slot));
         // The service tier row: absent, fast, standard, duplicate, bare, damaged.
         let _ = std::hint::black_box(ae::meta::raw_seat_tier(data, slot));
         let _ = std::hint::black_box(parsed.tier(slot));

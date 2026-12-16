@@ -524,11 +524,18 @@ the line's id, because only a paused line needs one:
 - `kept for the next start`: a quit stopped it.
 
 A line to the orchestrator's main seat does not wait for a running turn when that
-seat is codex 0.177.4 and its start recorded the keys ae needs. ae pastes the line
+seat is codex 0.177.4 or 0.178.0 and its start recorded the keys ae needs. ae pastes the line
 into the running turn with one Enter (a steer) and reads codex's own rollout for
 the receipt. A line of 1000 characters or more, ae's frame included, waits:
 `too long to steer, Codex busy`. One that the pane cannot show whole waits too:
 `too long for this pane to steer, Codex busy`.
+
+ae admits only codex releases whose steer was measured. With another release, or when
+the start could not set its keys, the line waits for the turn to end, and `ae chat` says
+so once: `codex busy steer is off: <reason>; messages wait until the turn ends`
+([what each reason means](troubleshooting.md#the-codex-busy-steer-is-off)). ae also waits
+while the bottom row of codex shows an active goal, Plan mode or another label it has not
+measured.
 
 Before the paste ae journals a marker. When a window dies between that marker and
 the receipt, the message may or may not have landed, so ae never sends it again

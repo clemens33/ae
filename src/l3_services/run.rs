@@ -2026,7 +2026,7 @@ fn record_version(
     if seen.is_none() {
         let stale = meta.as_deref().is_some_and(|bytes| {
             crate::meta::tool_version(bytes, slot) != crate::meta::Rows::Absent
-                || steer::recorded(bytes, slot)
+                || crate::meta::steer_claimed(bytes, slot)
         });
         if !stale {
             return Ok(());
@@ -2039,14 +2039,14 @@ fn record_version(
         .as_ref()
         .filter(|_| probe.asks())
         .and_then(|seen| proof_start(slot, &launch_id, plan, seen));
-    let steer = seen.as_ref().filter(|_| steers).map(|seen| {
-        steer::decide(
-            seen,
-            steer_start(slot, &launch_id, plan),
-            &plan_layers(plan),
-        )
-    });
-    let row = steer.as_ref().map(steer::Steer::row);
+    let named = steers
+        .then(|| steer_start(slot, &launch_id, plan))
+        .flatten();
+    let steer = seen
+        .as_ref()
+        .filter(|_| steers)
+        .map(|seen| steer::decide(seen, named.clone(), &plan_layers(plan)));
+    let row = steer.as_ref().map(|steer| steer.row(named.as_deref()));
     match crate::meta::set_version(dir, slot, &launch_id, seen.as_ref(), start.as_deref(), row) {
         Ok(true) if matches!(steer, Some(steer::Steer::Pinned(_))) => {
             let resume_dir = plan.resume_dir.clone();

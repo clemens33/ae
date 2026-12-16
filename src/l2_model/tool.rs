@@ -1434,7 +1434,7 @@ const CODEX: ToolAdapter = ToolAdapter {
     kind: ToolKind::Codex,
     name: "codex",
     process_family_prefix: None,
-    measured_version: Some("0.177.4"),
+    measured_version: Some("0.178.0"),
     label: Some("codex"),
     client: "cx",
     launch_marker: Some("CODEX"),
@@ -2192,6 +2192,46 @@ fn muse_reroutes(words: &[String]) -> bool {
     })
 }
 
+/// How a release of [`ToolKind::steered`] draws its footer's last row in
+/// Persistent mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PersistentFooter {
+    /// As in every other mode (codex 0.177.4).
+    Plain,
+    /// With a cell of its own, which also takes the place of the queue hint
+    /// while the box holds text (codex 0.178.0).
+    Cell,
+}
+
+/// One release whose busy steer was measured whole: the launch pins, the box,
+/// the footer, the Enter and the receipt.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct SteeredRelease {
+    pub(crate) release: &'static str,
+    pub(crate) footer: PersistentFooter,
+}
+
+/// Every release a busy steer is admitted on, and the ONE list of them. A
+/// release is added only from a measurement: what it draws after the paste
+/// cannot be seen before it, so no range and no start check stands in for one.
+pub(crate) const STEERED_RELEASES: [SteeredRelease; 2] = [
+    SteeredRelease {
+        release: "0.177.4",
+        footer: PersistentFooter::Plain,
+    },
+    SteeredRelease {
+        release: "0.178.0",
+        footer: PersistentFooter::Cell,
+    },
+];
+
+/// The measured entry of `release`, `None` for every other one.
+pub(crate) fn steered_release(release: &str) -> Option<&'static SteeredRelease> {
+    STEERED_RELEASES
+        .iter()
+        .find(|entry| entry.release == release)
+}
+
 impl ToolKind {
     /// Classify one known bare binary name, preserving absence as `None`.
     #[must_use]
@@ -2276,8 +2316,8 @@ impl ToolKind {
     }
 
     /// The one tool whose running turn a busy owner ask may steer: its paste
-    /// joins the turn, and its rollout proves the receipt (codex 0.177.4,
-    /// measured).
+    /// joins the turn, and its rollout proves the receipt (measured on each of
+    /// [`STEERED_RELEASES`]).
     #[must_use]
     pub const fn steered() -> Self {
         Self::Codex
@@ -2977,7 +3017,7 @@ mod tests {
                     kind: ToolKind::Codex,
                     name: "codex",
                     process_family_prefix: None,
-                    measured_version: Some("0.177.4"),
+                    measured_version: Some("0.178.0"),
                     label: Some("codex"),
                     client: "cx",
                     launch_marker: Some("CODEX"),

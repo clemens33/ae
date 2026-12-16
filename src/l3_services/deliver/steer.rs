@@ -27,15 +27,13 @@ use crate::board::codex::{Receipt, TurnState};
 use crate::board::{self, RolloutCursor, Since};
 use crate::harness_state::{self, Staged};
 use crate::inventory::{Roots, ServerId};
-use crate::meta::{ProvenStart, RosterEntry, Rows, SteerStart};
+use crate::meta::{ProvenStart, RosterEntry, SteerStart};
 use crate::tmux::{Key, ObservedClient, ObservedViewer, OptionReading, PaneSize, Styling};
-use crate::tool::{InputModel, PasteChip, ToolKind};
+use crate::tool::{InputModel, PasteChip, PersistentFooter, ToolKind};
 use crate::tracked::{self, AddressGuard};
 pub(crate) use crate::tracked::{Custody, Origin, Steering};
 use crate::transport;
 
-/// The codex release the steer is measured on; the seat's start pins it.
-const RELEASE: &str = "0.177.4";
 /// From this many framed scalars a line is too long to steer.
 pub(crate) const MAX_SCALARS: usize = 1000;
 /// How long the pre-Enter look waits for the paste to be drawn.
@@ -243,26 +241,22 @@ fn attempt() -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Recorded {
     start: ProvenStart,
+    /// How the recorded release draws the footer the looks read.
+    footer: PersistentFooter,
     entry: RosterEntry,
     session_id: String,
 }
 
 /// The steer proof `meta` records for `slot` under state root `root`: the
 /// orchestrator seat's main codex slot, by the launch's own predicate
-/// ([`crate::run::steer::applies_in`]); a whole codex 0.177.4 steer start of
-/// the slot's current launch; the slot's codex entry with its bound
-/// conversation; and the session id.
+/// ([`crate::run::steer::applies_in`]); a whole steer start of the slot's current
+/// launch on an admitted release ([`crate::tool::STEERED_RELEASES`]); the slot's
+/// codex entry with its bound conversation; and the session id.
 fn record_of(meta: &[u8], slot: &str, root: Option<&Path>) -> Result<Recorded, &'static str> {
     if !crate::run::steer::applies_in(meta, slot, ToolKind::steered(), root) {
         return Err("not the orchestrator seat's main codex slot");
     }
-    let Rows::Valid(SteerStart { release, start }) = crate::meta::steer_start(meta, slot) else {
-        return Err("no steer start is recorded");
-    };
-    let launch = crate::meta::sole_value(meta, &format!("launch_id.{slot}"));
-    if release != RELEASE || launch != Some(start.launch_id.as_bytes()) {
-        return Err("the recorded start is not this launch of codex 0.177.4");
-    }
+    let (SteerStart { start, .. }, measured) = crate::run::steer::admitted(meta, slot)?;
     let text = std::str::from_utf8(meta).map_err(|_| "the seat's record is not UTF-8")?;
     let parsed = crate::meta::Meta::parse(text);
     let entry = parsed
@@ -282,6 +276,7 @@ fn record_of(meta: &[u8], slot: &str, root: Option<&Path>) -> Result<Recorded, &
     let session_id = parsed.session_id().ok_or("no session id is recorded")?;
     Ok(Recorded {
         start,
+        footer: measured.footer,
         entry,
         session_id: session_id.to_owned(),
     })
@@ -385,7 +380,7 @@ fn seen<R, T>(
     observe: &mut impl Observe,
     at: &At<'_>,
     read: impl FnOnce(&Recorded) -> Result<R, String>,
-    judge: impl FnOnce(R, &str, &PaneSize) -> Result<T, String>,
+    judge: impl FnOnce(R, &str, &PaneSize, PersistentFooter) -> Result<T, String>,
     fence: impl FnOnce(&Recorded, &T) -> Result<(), String>,
 ) -> Result<(T, Seat), String> {
     if !observe.address(at.stage)? {
@@ -406,7 +401,7 @@ fn seen<R, T>(
     let mode = observe.mode();
     let size = observe.size().ok_or("no pane size")?;
     let attention = observe.attention();
-    let judged = judge(rolled, &capture, &size);
+    let judged = judge(rolled, &capture, &size, seat.recorded.footer);
     let facts = Facts {
         after: observe.start(&binary),
         again: observe.record().ok(),
@@ -437,7 +432,7 @@ fn ready_look<C>(
         observe,
         at,
         read,
-        |cursor, capture, size| empty_box(capture, framed, size).map(|()| cursor),
+        |cursor, capture, size, footer| empty_box(capture, framed, size, footer).map(|()| cursor),
         |_, cursor| fence(cursor),
     )
 }
@@ -457,8 +452,8 @@ fn final_look<G: Copy>(
         observe,
         at,
         |recorded| Ok(read(recorded)),
-        |(since, generation), capture, size| {
-            landing_of(capture, framed, size, &since).map(|to| (to, generation))
+        |(since, generation), capture, size, footer| {
+            landing_of(capture, framed, size, &since, footer).map(|to| (to, generation))
         },
         |_, (_, generation)| fence(*generation),
     )?;
@@ -547,8 +542,13 @@ fn one_box(capture: &str) -> Result<(), String> {
 /// Whether `capture` shows codex's box empty under a running turn, read on one
 /// box ([`one_box`]): the placeholder alone in it, the Working row over it,
 /// and `framed` fitting it whole.
-fn empty_box(capture: &str, framed: &str, size: &PaneSize) -> Result<(), String> {
-    match box_fit(capture, framed, size)? {
+fn empty_box(
+    capture: &str,
+    framed: &str,
+    size: &PaneSize,
+    footer: PersistentFooter,
+) -> Result<(), String> {
+    match box_fit(capture, framed, size, footer)? {
         Fit::Steers => Ok(()),
         Fit::TooLong => Err("too long to steer".to_owned()),
         Fit::Pane | Fit::Holds => Err("the line does not fit the box whole".to_owned()),
@@ -557,15 +557,20 @@ fn empty_box(capture: &str, framed: &str, size: &PaneSize) -> Result<(), String>
 
 /// How `framed` fits the box `capture` shows empty under a running turn, read
 /// on one box ([`one_box`]); an error when the box is not that.
-fn box_fit(capture: &str, framed: &str, size: &PaneSize) -> Result<Fit, String> {
+fn box_fit(
+    capture: &str,
+    framed: &str,
+    size: &PaneSize,
+    footer: PersistentFooter,
+) -> Result<Fit, String> {
     one_box(capture)?;
     if region::occupancy(capture, InputModel::StyleDelimited) != Occupancy::Idle
         || !region::placeholder_only(capture, PLACEHOLDER)
     {
         return Err("the box is not empty".to_owned());
     }
-    if !harness_state::codex_running_empty(capture) {
-        return Err("no running turn is drawn".to_owned());
+    if !harness_state::codex_running_empty(capture, footer) {
+        return Err("no running turn with a measured footer is drawn".to_owned());
     }
     let (column, _) =
         region::box_rows(capture, InputModel::StyleDelimited).ok_or("the box cannot be read")?;
@@ -589,12 +594,13 @@ fn landing_of(
     framed: &str,
     size: &PaneSize,
     since: &Since,
+    footer: PersistentFooter,
 ) -> Result<Landing, String> {
     one_box(capture)?;
     if payload::shown(capture, drawing(Some(size.width)), framed) != Some(Shown::Text) {
         return Err("the box does not show exactly the paste".to_owned());
     }
-    match (harness_state::codex_staged(capture), since) {
+    match (harness_state::codex_staged(capture, footer), since) {
         (Some(Staged::Working), Since::Open) => Ok(Landing::Joins),
         (Some(Staged::Idle), Since::Ended) => Ok(Landing::Opens),
         (_, Since::Doubt(why)) => Err((*why).to_owned()),
@@ -822,7 +828,9 @@ pub(crate) fn predict(request: &Request<'_>, framed: &str) -> Option<Fit> {
             &mut ahead,
             &at,
             |recorded| board::rollout_cursor(&recorded.entry, home.as_deref()),
-            |cursor, capture, size| box_fit(capture, framed, size).map(|fits| (cursor, fits)),
+            |cursor, capture, size, footer| {
+                box_fit(capture, framed, size, footer).map(|fits| (cursor, fits))
+            },
             |_, (cursor, _)| board::unchanged(cursor, cursor.generation()).map_err(str::to_owned),
         )
     })
@@ -983,6 +991,7 @@ mod tests {
         seen, viewed,
     };
     use crate::tmux::{ObservedClient, ObservedViewer, OptionReading, PaneSize};
+    use crate::tool::PersistentFooter;
 
     /// Steps that record their order and answer as told.
     #[derive(Default)]
@@ -1180,7 +1189,8 @@ mod tests {
         format!(
             "session_id={SESSION_ID}\nsession=fx\nseat.{slot}=lead\nagent_bin.{slot}=codex\n\
              launch_id.{slot}=tok-1\nharness_session.{slot}={THREAD}\n\
-             steer_start.{slot}=0.177.4 {slot}:tok-1:4242:Mon15Dec0800002026\n{rows}"
+             steer_start.{slot}=0.177.4 {slot}:tok-1:4242:Mon15Dec0800002026\n\
+             steer_check.{slot}=2\n{rows}"
         )
     }
 
@@ -1283,7 +1293,7 @@ mod tests {
                 log.borrow_mut().push("fence");
                 Ok(())
             };
-            seen(self, &at, rollout, |(), _, _| Ok(()), fence).map(|((), seat)| seat)
+            seen(self, &at, rollout, |(), _, _, _| Ok(()), fence).map(|((), seat)| seat)
         }
 
         /// Where a first look at `stage` of the fixture seat stands.
@@ -1441,7 +1451,10 @@ mod tests {
             height: 30,
             cursor_y: 0,
         };
-        assert_eq!(empty_box(WORKING, "steer this", &size), Ok(()));
+        assert_eq!(
+            empty_box(WORKING, "steer this", &size, PersistentFooter::Plain),
+            Ok(())
+        );
 
         let blanks = WORKING.replacen("\x1b[2mAsk Codex to do anything\x1b[0m", "   ", 1);
         assert_ne!(blanks, WORKING, "SETUP: the placeholder is drawn dim");
@@ -1451,7 +1464,7 @@ mod tests {
             "SETUP: the composer read takes a draft of blanks for empty"
         );
         assert_eq!(
-            empty_box(&blanks, "steer this", &size),
+            empty_box(&blanks, "steer this", &size, PersistentFooter::Plain),
             Err("the box is not empty".to_owned())
         );
 

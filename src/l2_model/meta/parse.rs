@@ -18,8 +18,9 @@ use super::{
     Rows, SCHEMA_KEY, SEAT_CONFIG_FILE, SEAT_PREFIX, SEAT_WORK_DIR_CONTROL,
     SEAT_WORK_DIR_DUPLICATED, SEAT_WORK_DIR_EMPTY, SEAT_WORK_DIR_NO_VALUE, SEAT_WORK_DIR_NON_UTF8,
     SEAT_WORK_DIR_PREFIX, SEAT_WORK_DIR_RELATIVE, SERVER_KEY, SERVER_KIND_KEY, STARTED_KEY,
-    STEER_OFF_PREFIX, STEER_START_PREFIX, SeatProvenance, SeatTarget, Selector, ServerSelector,
-    SlotClaim, TIER_PREFIX, Tier, VERSION_PREFIX, VERSION_START_PREFIX, VOICE_PREFIX,
+    STEER_CHECK, STEER_CHECK_PREFIX, STEER_FAMILY, STEER_OFF_PREFIX, STEER_OFF_START_PREFIX,
+    STEER_START_PREFIX, SeatProvenance, SeatTarget, Selector, ServerSelector, SlotClaim,
+    TIER_PREFIX, Tier, VERSION_PREFIX, VERSION_START_PREFIX, VOICE_PREFIX,
 };
 
 impl RecordedWorkDir {
@@ -394,9 +395,9 @@ impl Meta {
                 } else if key.starts_with(VERSION_PREFIX) || key.starts_with(VERSION_START_PREFIX) {
                     // RAW: `tool_version` and `version_proof` are their readers
                     // and judge damage.
-                } else if key.starts_with(STEER_START_PREFIX) || key.starts_with(STEER_OFF_PREFIX) {
-                    // RAW: the busy-steer launch record beside the release, read
-                    // by the steer carry alone.
+                } else if STEER_FAMILY.iter().any(|prefix| key.starts_with(prefix)) {
+                    // RAW: the busy-steer launch record beside the release;
+                    // `steer_start` and `steer_off` are its readers.
                 } else if key.starts_with(TIER_PREFIX) {
                     // RAW: `raw_seat_tier` is its reader and judges damage.
                 } else if let Some(slot) = key.strip_prefix(ROSTER_PREFIX) {
@@ -1888,7 +1889,7 @@ pub fn version_proof(text: &[u8], slot: &str) -> Rows<super::VersionProof> {
 /// release the busy-steer pins went in with and the start that took them. A
 /// second row is `duplicate`; a bare row, a release that is not one word of
 /// digits and dots, or a start [`proven_start`] refuses is `invalid`.
-/// `steer_off.<slot>` is not read: only a whole start row proves a steer.
+/// Only a whole start row proves a steer; why one is off is [`steer_off`]'s.
 #[must_use]
 pub fn steer_start(text: &[u8], slot: &str) -> Rows<super::SteerStart> {
     let rows = match sole_rows(text, &[format!("{STEER_START_PREFIX}{slot}")]) {
@@ -1910,6 +1911,55 @@ pub fn steer_start(text: &[u8], slot: &str) -> Rows<super::SteerStart> {
             })
         })
         .map_or(Rows::Damaged("invalid"), Rows::Valid)
+}
+
+/// Whether `text` holds any claim of `slot`'s busy-steer record, bare or whole.
+pub(crate) fn steer_claimed(text: &[u8], slot: &str) -> bool {
+    raw_lines(text).any(|line| {
+        STEER_FAMILY
+            .iter()
+            .any(|prefix| raw_key(line).strip_prefix(prefix.as_bytes()) == Some(slot.as_bytes()))
+    })
+}
+
+/// Whether `slot`'s steer start passed every check ae makes now: exactly one
+/// `steer_check.<slot>` row, a bare one counted, with [`STEER_CHECK`].
+#[must_use]
+pub(crate) fn steer_checked(text: &[u8], slot: &str) -> bool {
+    let key = [format!("{STEER_CHECK_PREFIX}{slot}")];
+    sole_rows(text, &key).is_ok_and(|rows| rows == [Some(STEER_CHECK)])
+}
+
+/// The ONE reader of why `slot`'s start put no steer pins in: `steer_off.<slot>`
+/// and `steer_off_start.<slot>` as one record. Absent when neither row stands,
+/// `partial` when only one does (the start could not be named, or an older ae
+/// wrote the word alone), `duplicate` for a second row, and `invalid` for a
+/// reason that is no word of small letters or a start [`proven_start`] refuses.
+#[must_use]
+pub fn steer_off(text: &[u8], slot: &str) -> Rows<super::SteerOff> {
+    let keys = [
+        format!("{STEER_OFF_PREFIX}{slot}"),
+        format!("{STEER_OFF_START_PREFIX}{slot}"),
+    ];
+    let rows = match sole_rows(text, &keys) {
+        Ok(rows) => rows,
+        Err(why) => return Rows::Damaged(why),
+    };
+    let [Some(word), Some(start)] = rows[..] else {
+        return if rows.iter().all(Option::is_none) {
+            Rows::Absent
+        } else {
+            Rows::Damaged("partial")
+        };
+    };
+    let named = !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase());
+    match proven_start(start, slot).filter(|_| named) {
+        Some(start) => Rows::Valid(super::SteerOff {
+            word: word.to_owned(),
+            start,
+        }),
+        None => Rows::Damaged("invalid"),
+    }
 }
 
 /// `<slot>:<launch_id>:<pid>:<identity>` for `slot`, or `None`.

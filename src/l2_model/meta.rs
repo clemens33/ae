@@ -134,18 +134,38 @@ pub const VERSION_START_PREFIX: &str = "version_start.";
 /// written in the SAME guarded rewrite as the release and cleared with it:
 /// `steer_start.<slot>` = `<release> <slot>:<launch_id>:<tool pid>:<start
 /// identity>` when both launch pins went in, else `steer_off.<slot>` = the
-/// first reason that held (`version`, `config`, `keymap`, `title`). Never
-/// both; a start that is no such seat writes neither.
+/// first reason that held (`version`, `directory`, `config`, `keymap`,
+/// `title`) with `steer_off_start.<slot>` = the start that recorded it, spelled
+/// as in `steer_start` and left out when the start could not be named. Never
+/// both; a start that is no such seat writes none.
 pub const STEER_START_PREFIX: &str = "steer_start.";
 pub const STEER_OFF_PREFIX: &str = "steer_off.";
+/// `steer_check.<slot>` = [`STEER_CHECK`], beside `steer_start.<slot>`: which
+/// config checks the start passed. A pane outlives an upgrade of ae, so a start
+/// an older ae recorded proves only the checks that ae had.
+pub const STEER_CHECK_PREFIX: &str = "steer_check.";
+/// The checks a start passes now. Raise it with every check that is added:
+/// `2` judges the queue key too; a start without the row passed the first set.
+pub const STEER_CHECK: &str = "2";
+pub const STEER_OFF_START_PREFIX: &str = "steer_off_start.";
+
+/// Every row of a start's busy-steer record. A bare claim of one counts for its
+/// readers, so a writer takes the claims back by the same raw key.
+pub(crate) const STEER_FAMILY: [&str; 4] = [
+    STEER_START_PREFIX,
+    STEER_CHECK_PREFIX,
+    STEER_OFF_PREFIX,
+    STEER_OFF_START_PREFIX,
+];
 
 /// The one busy-steer row a start writes ([`STEER_START_PREFIX`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SteerRow<'a> {
-    /// `steer_start.<slot>`: `<release> <slot>:<launch_id>:<pid>:<identity>`.
+    /// `steer_start.<slot>`: `<release> <slot>:<launch_id>:<pid>:<identity>`,
+    /// and `steer_check.<slot>`.
     Start(&'a str),
-    /// `steer_off.<slot>`: the reason word.
-    Off(&'a str),
+    /// `steer_off.<slot>`: the reason word, and `steer_off_start.<slot>`.
+    Off(&'a str, Option<&'a str>),
 }
 /// Both families, the observed pair's own two rows first.
 const OBSERVED_FAMILY: [&str; 7] = [
@@ -606,10 +626,14 @@ pub fn read_bytes(dir: &Path) -> io::Result<Vec<u8>> {
 /// a request pins.
 #[must_use]
 pub(crate) fn session_id_in(dir: &Path) -> String {
-    let Ok(bytes) = read_bytes(dir) else {
-        return String::new();
-    };
-    sole_value(&bytes, "session_id")
+    read_bytes(dir)
+        .map(|bytes| session_id_of(&bytes))
+        .unwrap_or_default()
+}
+
+/// [`session_id_in`] for meta bytes already read.
+pub(crate) fn session_id_of(meta: &[u8]) -> String {
+    sole_value(meta, "session_id")
         .and_then(|row| std::str::from_utf8(row).ok())
         .map(crate::archive::canonical_uuid)
         .unwrap_or_default()
@@ -929,6 +953,15 @@ pub struct SteerStart {
     pub release: String,
     /// The start that took both pins: its launch id, tool pid and start
     /// identity.
+    pub start: ProvenStart,
+}
+
+/// Why the orchestrator main codex seat's start put no busy-steer pins in, and
+/// the start that recorded it ([`steer_off`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SteerOff {
+    /// The reason word (`version`, `keymap`).
+    pub word: String,
     pub start: ProvenStart,
 }
 

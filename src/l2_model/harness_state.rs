@@ -10,7 +10,7 @@
 use std::borrow::Cow;
 
 use crate::sgr::{Fg, Segment};
-use crate::tool::{IdentitySpec, InputModel, ToolKind};
+use crate::tool::{IdentitySpec, InputModel, PersistentFooter, ToolKind};
 
 /// What the current, positively recognized harness frame says.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1376,15 +1376,17 @@ fn codex_ruled_frame(capture: &str) -> Option<CodexFrame> {
     })
 }
 
-/// What a codex 0.177.4 frame whose box holds a draft says of the turn, read
+/// What a measured codex frame whose box holds a draft says of the turn, read
 /// from the ruled box's surroundings alone: the rows over its upper rule and
 /// the footer under its lower rule. What the box holds is the payload proof's
 /// question, not this one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Staged {
     /// The Working row over the box, with only `└` detail rows between, and
-    /// [`CODEX_QUEUE_HINT`] alone on the footer's last row: the turn runs and
-    /// the box holds text (measured, `codex-working-draft-framed-0.177.4-*`).
+    /// alone on the footer's last row [`CODEX_QUEUE_HINT`], or the Persistent
+    /// cell of a release that draws one there: the turn runs and the box holds
+    /// text (measured, `codex-working-draft-framed-*` and
+    /// `codex-sleeping-draft-framed-*`).
     Working,
     /// The completion row directly over the box (`codex_completion`) and a
     /// footer with no hint row: the turn has ended and the box holds text
@@ -1392,43 +1394,216 @@ pub(crate) enum Staged {
     Idle,
 }
 
-/// The footer row codex 0.177.4 draws, in place of its shortcuts row, while a
-/// turn runs and the box holds text.
+/// The footer row codex draws, in place of its shortcuts row, while a turn runs
+/// and the box holds text.
 const CODEX_QUEUE_HINT: &str = "tab to queue message";
 
-/// [`Staged`] for `capture`, styled (`capture-pane -e`) or plain: its escapes
-/// are dropped first, so both read the same rows. `None` for every other
-/// frame: no ruled box, a row under the lower rule that is not codex's
-/// `<model> <effort> · …` footer head, another status row, a preview of
-/// waiting input, a hint that contradicts the row over the box.
-pub(crate) fn codex_staged(capture: &str) -> Option<Staged> {
-    let (over, footer) = codex_ruled(capture)?;
-    let hint = |row: &str| {
-        let row = row.trim_start();
-        row == CODEX_QUEUE_HINT || row.starts_with("← for agents") || row.contains("for shortcuts")
-    };
-    let nearest = over.first()?;
-    if codex_completion(nearest) {
-        return (!footer.iter().any(|row| hint(row))).then_some(Staged::Idle);
-    }
-    let queued = footer
-        .last()
-        .is_some_and(|row| row.trim_start() == CODEX_QUEUE_HINT)
-        && footer[..footer.len() - 1].iter().all(|row| !hint(row));
-    (status_over(&over).is_some_and(codex_running) && queued).then_some(Staged::Working)
+/// The labels codex draws on the left of that row while the box is empty.
+const CODEX_EMPTY_LABELS: [&str; 3] = [
+    "← for agents · ? for shortcuts",
+    "← for agents",
+    "? for shortcuts",
+];
+
+/// Whether `row` is one of the hint rows codex draws under its box.
+fn codex_hinted(row: &str) -> bool {
+    let row = row.trim_start();
+    row.starts_with("tab to queue")
+        || row.starts_with("← for agents")
+        || row.contains("for shortcuts")
 }
 
-/// Whether `capture` shows codex 0.177.4 running a turn over its ruled box
-/// while the box holds nothing: the Working row over the box, with only `└`
-/// detail rows between, and no [`CODEX_QUEUE_HINT`] in the footer (measured,
+/// What opens a label codex draws beside or under its hints in any state (its
+/// footer and goal indicators, 0.177.4 and 0.178.0).
+const CODEX_LABELS: [&str; 10] = [
+    "Plan mode",
+    "Pursuing goal",
+    "Goal ",
+    "IDE",
+    "Shell mode",
+    "NORMAL",
+    "INSERT",
+    "REPLACE",
+    "Paste pending",
+    "Side ",
+];
+
+/// Whether `row` carries a hint or a label of codex's, at its start or behind
+/// any ` · `, rather than the footer head's own text.
+fn codex_labelled(row: &str) -> bool {
+    row.trim_start()
+        .split(" · ")
+        .any(|part| codex_hinted(part) || CODEX_LABELS.iter().any(|label| part.starts_with(label)))
+        || ["∞", "⚠", "to interrupt", "for side", "context left"]
+            .iter()
+            .any(|word| row.contains(word))
+}
+
+/// The cells `text` fills at least: one for each character that fills exactly
+/// one in every terminal, none for any other. A proof that a word did not fit
+/// may count too little, never too much.
+fn least_cells(text: &str) -> usize {
+    text.chars()
+        .filter(|ch| matches!(ch, ' '..='~' | '·' | '…' | 'À'..='ɏ'))
+        .count()
+}
+
+/// Whether `row` goes on with the footer head row `above` it in a pane of
+/// `width` cells: codex breaks the head only where the next word does not fit
+/// (measured on every wrapped footer ae holds), and a head it cuts with `…` has
+/// no next row.
+fn codex_wraps(above: &str, row: &str, width: usize) -> bool {
+    let word = row.trim_start().split(' ').next().unwrap_or_default();
+    !above.ends_with('…') && least_cells(above) + 1 + least_cells(word) > width
+}
+
+/// Whether `rows` are codex's footer head and nothing else: each row two cells
+/// in and without a gap, as codex draws every one, no hint among them, and each
+/// after the first a wrapped one without a label. codex puts an input mode
+/// (Plan, Shell, Vim) on a row of its own over the hint when both do not fit.
+fn codex_head_alone(rows: &[String], width: usize) -> bool {
+    rows.iter().all(|row| {
+        row.strip_prefix("  ")
+            .is_some_and(|text| !text.starts_with(' ') && !text.contains("  "))
+            && !codex_hinted(row)
+    }) && rows
+        .windows(2)
+        .all(|rows| codex_wraps(&rows[0], &rows[1], width) && !codex_labelled(&rows[1]))
+}
+
+/// Whether `footer` is one codex was measured to draw under an ended turn whose
+/// box still holds text: its head, on as many rows as it needs, then the bare
+/// Persistent cell exactly when `cell`, and the warning or none. Every other row
+/// refuses, wherever it stands: it may say that a turn runs.
+fn codex_ended_footer(footer: &[String], width: usize, cell: bool) -> bool {
+    let only = if cell { "∞ Persistent" } else { "" };
+    match footer.split_last() {
+        Some((last, head)) if !head.is_empty() && codex_cells(last.trim_start()) == Some(only) => {
+            codex_head_alone(head, width)
+        }
+        _ => !cell && codex_head_alone(footer, width),
+    }
+}
+
+/// The cell codex 0.178.0 draws for a running Persistent turn: its elapsed
+/// time, or that it sleeps. The bare `∞ Persistent` was measured only after a
+/// turn had ended.
+fn codex_persistent_cell(cell: &str) -> bool {
+    cell == "∞ Sleeping"
+        || cell
+            .strip_prefix("∞ Persistent (")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .is_some_and(codex_elapsed)
+}
+
+/// The cells on the right of a footer row without the warning, which codex
+/// draws last; `None` when what opens with `⚠` is no warning of codex's, or
+/// follows something that is no cell.
+fn codex_cells(cells: &str) -> Option<&str> {
+    let Some((before, warning)) = cells.split_once("⚠ ") else {
+        return Some(cells);
+    };
+    if !codex_warning(warning) {
+        return None;
+    }
+    if before.is_empty() {
+        return Some("");
+    }
+    before.strip_suffix(" · ")
+}
+
+/// Whether `text`, behind its `⚠ `, is the warning count as it was measured:
+/// `1 warning · f2 to view`, `2 warnings · f2 to view`. The shorter forms codex
+/// has for a narrow row, and one with another key, were not measured.
+fn codex_warning(text: &str) -> bool {
+    text.strip_suffix(" · f2 to view").is_some_and(|text| {
+        text.split_once(' ').is_some_and(|(count, word)| {
+            !count.is_empty()
+                && count.bytes().all(|byte| byte.is_ascii_digit())
+                && word == if count == "1" { "warning" } else { "warnings" }
+        })
+    })
+}
+
+/// Whether `last` is the footer's last row under an empty box in a turn a
+/// steer knows the next row of: codex's own labels, then nothing but a warning,
+/// and the Persistent cell exactly when `cell`. codex keeps every other label
+/// (a goal, Plan mode, a side view, the IDE context) beside the queue hint,
+/// where [`codex_staged`] would refuse it after the paste.
+fn codex_empty_row(last: &str, cell: bool) -> bool {
+    let Some(rest) = last.strip_prefix("  ").and_then(|row| {
+        CODEX_EMPTY_LABELS
+            .iter()
+            .find_map(|labels| row.strip_prefix(labels))
+    }) else {
+        return false;
+    };
+    (rest.is_empty() || rest.starts_with(' '))
+        && codex_cells(rest.trim_start()).is_some_and(|only| {
+            if cell {
+                codex_persistent_cell(only)
+            } else {
+                only.is_empty()
+            }
+        })
+}
+
+/// Whether a turn under `footer` shows the Persistent cell of `rule`: the
+/// footer head names the mode and the release draws one.
+fn codex_draws_cell(footer: &[String], rule: PersistentFooter) -> bool {
+    rule == PersistentFooter::Cell
+        && footer
+            .first()
+            .and_then(|head| codex_footer_parts(head))
+            .is_some_and(|(_, effort, _)| effort == CODEX_PERSISTENT)
+}
+
+/// [`Staged`] for `capture` of a release that draws its footer by `rule`, styled
+/// (`capture-pane -e`) or plain: its escapes are dropped first, so both read
+/// the same rows. `None` for every other frame: no ruled box, a row under the
+/// lower rule that is not codex's `<model> <effort> · …` footer head, another
+/// status row, a preview of waiting input, a hint that contradicts the row over
+/// the box.
+pub(crate) fn codex_staged(capture: &str, rule: PersistentFooter) -> Option<Staged> {
+    let CodexRuled {
+        over,
+        footer,
+        width,
+    } = codex_ruled(capture)?;
+    let cell = codex_draws_cell(&footer, rule);
+    if codex_completion(over.first()?) {
+        return codex_ended_footer(&footer, width, cell).then_some(Staged::Idle);
+    }
+    let (last, head) = footer.split_last()?;
+    let last = last.trim_start();
+    let staged = if cell {
+        codex_persistent_cell(last)
+    } else {
+        last == CODEX_QUEUE_HINT
+    };
+    let running = status_over(&over).is_some_and(codex_running);
+    (running && staged && codex_head_alone(head, width)).then_some(Staged::Working)
+}
+
+/// Whether `capture` shows a codex that draws its footer by `rule` running a
+/// turn over its ruled box while the box holds nothing: the Working row over the
+/// box, with only `└` detail rows between, and a last footer row after which
+/// [`codex_staged`] can read the paste ([`codex_empty_row`]; measured,
 /// `codex-working-0.177.4-80x30`). Whether the box is empty is the composer
 /// read's question, not this one.
-pub(crate) fn codex_running_empty(capture: &str) -> bool {
-    codex_ruled(capture).is_some_and(|(over, footer)| {
+pub(crate) fn codex_running_empty(capture: &str, rule: PersistentFooter) -> bool {
+    let Some(CodexRuled {
+        over,
+        footer,
+        width,
+    }) = codex_ruled(capture)
+    else {
+        return false;
+    };
+    footer.split_last().is_some_and(|(last, head)| {
         status_over(&over).is_some_and(codex_running)
-            && !footer
-                .iter()
-                .any(|row| row.trim_start() == CODEX_QUEUE_HINT)
+            && codex_empty_row(last, codex_draws_cell(&footer, rule))
+            && codex_head_alone(head, width)
     })
 }
 
@@ -1452,15 +1627,24 @@ fn codex_prompt(rows: &[String]) -> Option<usize> {
     rows.iter().rposition(|row| row.starts_with('›'))
 }
 
-/// The rows around codex's ruled box in `capture`: the non-blank rows over its
-/// upper rule, nearest first, and the non-blank footer rows under its lower
-/// rule. `None` without a ruled box whose footer starts with codex's
-/// `<model> <effort> · …` head and keeps within [`CODEX_RULED_FOOTER_ROWS`]
-/// indented rows.
-fn codex_ruled(capture: &str) -> Option<(Vec<String>, Vec<String>)> {
+/// The rows around codex's ruled box.
+struct CodexRuled {
+    /// The non-blank rows over its upper rule, nearest first.
+    over: Vec<String>,
+    /// The non-blank footer rows under its lower rule, never none.
+    footer: Vec<String>,
+    /// The cells of its rules, which span the pane.
+    width: usize,
+}
+
+/// [`CodexRuled`] of `capture`. `None` without a ruled box whose footer starts
+/// with codex's `<model> <effort> · …` head and keeps within
+/// [`CODEX_RULED_FOOTER_ROWS`] indented rows.
+fn codex_ruled(capture: &str) -> Option<CodexRuled> {
     let rows = codex_rows(capture);
     let prompt = codex_prompt(&rows)?;
     let lower = ruled_end(&rows, prompt)?;
+    let width = rule_cells(&rows[lower])?;
     if !rows
         .get(lower + 1)
         .is_some_and(|head| head.starts_with("  ") && codex_footer(head))
@@ -1479,7 +1663,11 @@ fn codex_ruled(capture: &str) -> Option<(Vec<String>, Vec<String>)> {
     }
     let mut over = kept(&rows[..prompt.checked_sub(1)?]);
     over.reverse();
-    Some((over, footer))
+    Some(CodexRuled {
+        over,
+        footer,
+        width,
+    })
 }
 
 /// The status row over codex's box: the nearest row `over` it that is no
@@ -5786,7 +5974,25 @@ mod tests {
     }
 
     mod staged {
-        use super::super::{Staged, codex_running_empty, codex_staged};
+        use super::super::{PersistentFooter, Staged};
+
+        /// The reads as codex 0.177.4 draws its footer.
+        fn codex_staged(capture: &str) -> Option<Staged> {
+            super::super::codex_staged(capture, PersistentFooter::Plain)
+        }
+
+        fn codex_running_empty(capture: &str) -> bool {
+            super::super::codex_running_empty(capture, PersistentFooter::Plain)
+        }
+
+        /// The reads as codex 0.178.0 draws its footer.
+        fn cell_staged(capture: &str) -> Option<Staged> {
+            super::super::codex_staged(capture, PersistentFooter::Cell)
+        }
+
+        fn cell_running_empty(capture: &str) -> bool {
+            super::super::codex_running_empty(capture, PersistentFooter::Cell)
+        }
 
         /// A measured frame as `capture-pane -p` prints it.
         macro_rules! frame {
@@ -5910,6 +6116,381 @@ mod tests {
             }
             let resting = styled!("codex-working-0.177.4-80x30").replacen("Working", "Resting", 1);
             assert!(!codex_running_empty(&resting), "another status row");
+        }
+
+        /// codex 0.178.0 draws the Persistent cell where 0.177.4 draws the queue
+        /// hint: each measured frame reads under its own release's rule alone.
+        #[test]
+        fn a_persistent_frame_reads_only_by_its_own_releases_footer() {
+            for (name, frame, cell, plain) in [
+                (
+                    "normal",
+                    styled!("codex-working-draft-framed-0.178.0-80x30"),
+                    Some(Staged::Working),
+                    Some(Staged::Working),
+                ),
+                (
+                    "timed",
+                    styled!("codex-working-draft-framed-persistent-fast-0.178.0-199x39"),
+                    Some(Staged::Working),
+                    None,
+                ),
+                (
+                    "timed 80x30",
+                    styled!("codex-working-draft-framed-persistent-0.178.0-80x30"),
+                    Some(Staged::Working),
+                    None,
+                ),
+                (
+                    "sleeping",
+                    styled!("codex-sleeping-draft-framed-persistent-0.178.0-199x39"),
+                    Some(Staged::Working),
+                    None,
+                ),
+                (
+                    "ended",
+                    styled!("codex-idle-draft-framed-persistent-0.178.0-199x39"),
+                    Some(Staged::Idle),
+                    None,
+                ),
+                (
+                    "0.177.4",
+                    styled!("codex-working-draft-framed-persistent-fast-0.177.4-199x39"),
+                    None,
+                    Some(Staged::Working),
+                ),
+            ] {
+                assert_eq!(cell_staged(frame), cell, "{name}, 0.178.0");
+                assert_eq!(codex_staged(frame), plain, "{name}, 0.177.4");
+            }
+            for (name, frame, cell, plain) in [
+                ("normal", styled!("codex-working-0.178.0-80x30"), true, true),
+                (
+                    "timed",
+                    styled!("codex-working-persistent-fast-0.178.0-199x39"),
+                    true,
+                    false,
+                ),
+                (
+                    "sleeping",
+                    styled!("codex-sleeping-persistent-0.178.0-199x39"),
+                    true,
+                    false,
+                ),
+                (
+                    "0.177.4",
+                    styled!("codex-working-persistent-fast-0.177.4-199x39"),
+                    false,
+                    true,
+                ),
+                (
+                    "a goal",
+                    styled!("codex-working-goal-0.177.4-199x39"),
+                    false,
+                    false,
+                ),
+                (
+                    "Plan mode",
+                    styled!("codex-working-plan-0.177.4-199x39"),
+                    false,
+                    false,
+                ),
+                (
+                    "a side view",
+                    styled!("codex-side-main-0.177.4-100x30"),
+                    false,
+                    false,
+                ),
+            ] {
+                assert_eq!(cell_running_empty(frame), cell, "{name}, 0.178.0");
+                assert_eq!(codex_running_empty(frame), plain, "{name}, 0.177.4");
+            }
+        }
+
+        /// One cell changed in a measured Persistent frame.
+        #[test]
+        fn only_a_measured_persistent_cell_stands_for_a_running_turn() {
+            let staged = frame!("codex-working-draft-framed-persistent-fast-0.178.0-199x39");
+            let empty = frame!("codex-working-persistent-fast-0.178.0-199x39");
+            let (drawn, shown) = ("∞ Persistent (4s)", "∞ Persistent (3s)");
+            assert!(
+                staged.contains(drawn) && empty.contains(shown),
+                "SETUP: the measured cells"
+            );
+            for (cell, reads) in [
+                ("∞ Persistent (59s)", true),
+                ("∞ Persistent (1m 05s)", true),
+                ("∞ Persistent (1h 02m 05s)", true),
+                ("∞ Sleeping", true),
+                ("∞ Persistent", false),
+                ("∞ Persistent ()", false),
+                ("∞ Persistent (soon)", false),
+                ("∞ Persistent (4s", false),
+                ("∞ Sleeping (4s)", false),
+                ("Pursuing goal (4s)", false),
+            ] {
+                let row = staged.replacen(drawn, cell, 1);
+                assert_eq!(
+                    cell_staged(&row),
+                    reads.then_some(Staged::Working),
+                    "{cell}"
+                );
+                let row = empty.replacen(shown, cell, 1);
+                assert_eq!(cell_running_empty(&row), reads, "{cell}, empty box");
+            }
+            let other = staged.replacen("persistent fast", "medium fast", 1);
+            assert_eq!(cell_staged(&other), None, "a cell outside the mode");
+            let other = empty.replacen("persistent fast", "medium fast", 1);
+            assert!(
+                !cell_running_empty(&other),
+                "a cell outside the mode, empty box"
+            );
+        }
+
+        /// The footer under an ended turn: only what was measured there reads, and
+        /// the bare Persistent cell exactly where its release and mode draw it.
+        #[test]
+        fn an_ended_turn_reads_only_over_the_cells_measured_there() {
+            let persistent = frame!("codex-idle-draft-framed-persistent-0.178.0-199x39");
+            let measured = persistent.trim_end().lines().last().expect("a footer row");
+            assert!(
+                measured.contains("∞ Persistent · ⚠ 1 warning"),
+                "SETUP: the cell row"
+            );
+            let medium =
+                persistent.replacen("GPT-6.3-Astra persistent · ", "GPT-6.3-Astra medium · ", 1);
+            assert_ne!(medium, persistent, "SETUP: the mode in the head");
+            // Read with the cell, read without one.
+            for (cells, with, without) in [
+                ("∞ Persistent · ⚠ 1 warning · f2 to view", true, false),
+                ("∞ Persistent", true, false),
+                ("⚠ 2 warnings · f2 to view", false, true),
+                ("", false, true),
+                ("∞ Persistent (4s) · ⚠ 1 warning · f2 to view", false, false),
+                ("∞ Sleeping · ⚠ 1 warning · f2 to view", false, false),
+                ("∞ Persistent (4s)", false, false),
+                ("∞ Sleeping", false, false),
+                ("∞ Persistent (4s) · ⚠ 1 · f2", false, false),
+                ("∞ Sleeping · ⚠ 1 · f2", false, false),
+                ("∞ Persistent (4s) · ⚠ 1", false, false),
+                ("∞ Sleeping · ⚠ 1", false, false),
+                ("∞ Persistent · ⚠ 1 · f2", false, false),
+                ("⚠ 1", false, false),
+                ("Plan mode", false, false),
+                ("Plan mode · ⚠ 1 warning · f2 to view", false, false),
+                ("Goal paused (/goal resume)", false, false),
+                ("tab to queue message", false, false),
+                ("tab to queue message · Plan mode", false, false),
+                ("a row ae does not know", false, false),
+            ] {
+                let idle = |reads: bool| reads.then_some(Staged::Idle);
+                for row in [
+                    format!("{cells:>198}"),
+                    format!("{cells:>120}"),
+                    format!("  {cells}"),
+                ] {
+                    let other = persistent.replacen(measured, &row, 1);
+                    assert_eq!(
+                        cell_staged(&other),
+                        idle(with),
+                        "{row:?}, 0.178.0 persistent"
+                    );
+                    assert_eq!(
+                        codex_staged(&other),
+                        idle(without),
+                        "{row:?}, 0.177.4 persistent"
+                    );
+                    let other = medium.replacen(measured, &row, 1);
+                    assert_eq!(
+                        cell_staged(&other),
+                        idle(without),
+                        "{row:?}, 0.178.0 medium"
+                    );
+                    assert_eq!(
+                        codex_staged(&other),
+                        idle(without),
+                        "{row:?}, 0.177.4 medium"
+                    );
+                }
+            }
+        }
+
+        /// A footer head that needs two rows: the second one reads only when its
+        /// first word did not fit on the first, and never as a label of codex's.
+        #[test]
+        fn a_wrapped_footer_head_reads_and_a_label_in_its_place_does_not() {
+            let frame = frame!("codex-idle-draft-framed-0.177.4-80x30");
+            let wrapped = "  work · start the long task";
+            let head =
+                "  GPT-6.3-Astra medium · /private/tmp/probe/0000000000000000000/scratchpad/p0h/";
+            assert_eq!(
+                frame.trim_end().lines().last(),
+                Some(wrapped),
+                "SETUP: the measured wrap"
+            );
+            assert!(frame.contains(head), "SETUP: the measured head");
+            assert_eq!(codex_staged(&frame), Some(Staged::Idle));
+            for label in [
+                "∞ Persistent (4s)",
+                "∞ Sleeping · ⚠ 1 · f2",
+                "⚠ 1 · f2",
+                "Plan mode",
+                "Plan mode (shift + tab to cycle)",
+                "Pursuing goal (4s)",
+                "Goal paused (/goal resume)",
+                "IDE context",
+                "Shell mode",
+                "INSERT",
+                "Side from main thread",
+                "⌃/ for side",
+                "esc to interrupt",
+                "tab to queue message",
+                "tab to queue message · Plan mode",
+                "100% context left",
+            ] {
+                for row in [
+                    format!("  {label}"),
+                    format!("   {label}"),
+                    format!("{label:>79}"),
+                ] {
+                    let other = frame.replacen(wrapped, &row, 1);
+                    assert_eq!(codex_staged(&other), None, "{row:?}");
+                }
+            }
+            for (above, reads) in [(78, true), (76, true), (75, false), (40, false)] {
+                let other = frame.replacen(
+                    head,
+                    &format!("{:x<above$}", "  GPT-6.3-Astra medium · /"),
+                    1,
+                );
+                let want = reads.then_some(Staged::Idle);
+                assert_eq!(
+                    codex_staged(&other),
+                    want,
+                    "`work` after a row of {above} cells"
+                );
+            }
+            // After a head that fills the pane every word wraps, so a hint row of
+            // codex's is refused by its own words alone.
+            let full = format!("{:x<80}", "  GPT-6.3-Astra medium · /");
+            let full = frame.replacen(head, &full, 1);
+            assert_eq!(codex_staged(&full), Some(Staged::Idle), "a full head");
+            for hint in [
+                "? for shortcuts",
+                "← for agents",
+                "← for agents · ? for shortcuts",
+                "tab to queue message",
+            ] {
+                let other = full.replacen(wrapped, &format!("  {hint}"), 1);
+                assert_eq!(codex_staged(&other), None, "{hint:?} under a full head");
+            }
+            let indented = frame.replacen(wrapped, "   work · start the long task", 1);
+            assert_eq!(codex_staged(&indented), None, "three cells in");
+            for row in [
+                "  work · Plan mode",
+                "  work · start · Goal paused (/goal resume)",
+                "  work · start  Plan mode",
+            ] {
+                let other = frame.replacen(wrapped, row, 1);
+                assert_eq!(codex_staged(&other), None, "{row:?}");
+            }
+            // 100 characters in 27 cells, and characters ae does not count on.
+            for mark in [
+                '\u{301}', '\u{200d}', '\u{200b}', '\u{2060}', '\u{ad}', '\u{fe0f}', '\u{1160}',
+            ] {
+                let marks = format!(
+                    "  GPT-6.3-Astra medium · /a{}",
+                    String::from(mark).repeat(73)
+                );
+                let other = frame.replacen(head, &marks, 1);
+                assert_eq!(
+                    codex_staged(&other),
+                    None,
+                    "{mark:?} fills no cell for sure"
+                );
+            }
+            let umlauts = format!("  GPT-6.3-Astra medium · /{}", "ü".repeat(52));
+            let other = frame.replacen(head, &umlauts, 1);
+            assert_eq!(
+                codex_staged(&other),
+                Some(Staged::Idle),
+                "letters of one cell"
+            );
+        }
+
+        /// codex draws an input mode on a row of its own over its hint when both do
+        /// not fit on one: every footer row counts, before the paste and after it.
+        #[test]
+        fn a_label_between_the_head_and_the_last_row_reads_nothing() {
+            let empty = frame!("codex-working-0.178.0-80x30");
+            let staged = frame!("codex-working-draft-framed-0.178.0-80x30");
+            let cell = frame!("codex-working-draft-framed-persistent-0.178.0-80x30");
+            assert!(cell_running_empty(&empty), "SETUP: the measured empty box");
+            assert_eq!(cell_staged(&staged), Some(Staged::Working), "SETUP");
+            assert_eq!(cell_staged(&cell), Some(Staged::Working), "SETUP");
+            let split = |frame: &str, row: &str| {
+                let (over, last) = frame.trim_end().rsplit_once('\n').expect("a last row");
+                format!("{over}\n{row}\n{last}\n")
+            };
+            for label in [
+                "Plan mode",
+                "Shell mode",
+                "INSERT",
+                "⌃/ for side",
+                "a row ae does not know",
+            ] {
+                for row in [format!("  {label}"), format!("{label:>79}")] {
+                    assert!(
+                        !cell_running_empty(&split(&empty, &row)),
+                        "{row:?}, empty box"
+                    );
+                    assert_eq!(
+                        cell_staged(&split(&staged, &row)),
+                        None,
+                        "{row:?}, the hint"
+                    );
+                    assert_eq!(cell_staged(&split(&cell, &row)), None, "{row:?}, the cell");
+                }
+            }
+        }
+
+        /// The right side of the empty box's row: codex's warning as measured, and
+        /// nothing else.
+        #[test]
+        fn only_the_warning_may_stand_beside_the_labels_of_an_empty_box() {
+            let frame = frame!("codex-working-0.178.0-80x30");
+            let (labels, warning) = ("← for agents · ? for shortcuts", "⚠ 1 warning · f2 to view");
+            assert!(
+                frame.contains(labels) && frame.contains(warning),
+                "SETUP: the measured row"
+            );
+            for (cell, reads) in [
+                ("⚠ 12 warnings · f2 to view", true),
+                ("⚠ 1 warning · /warnings to view", false),
+                ("⚠ 1 · f2", false),
+                ("⚠ 1", false),
+                ("", true),
+                ("⚠ 1 warnings · f2 to view", false),
+                ("⚠ 2 warnings", false),
+                ("⚠ warning · f2 to view", false),
+                ("⚠ 1 warning · f2 to view · Plan mode", false),
+                ("Plan mode · ⚠ 1 warning · f2 to view", false),
+                ("IDE context", false),
+            ] {
+                let row = frame.replacen(warning, cell, 1);
+                assert_eq!(cell_running_empty(&row), reads, "{cell:?}");
+                assert_eq!(codex_running_empty(&row), reads, "{cell:?}, 0.177.4");
+            }
+            for (left, reads) in [
+                ("← for agents", true),
+                ("? for shortcuts", true),
+                ("← for agents · ? for shortcuts · ⌃/ for side", false),
+                ("← for agents · esc to interrupt", false),
+                ("tab to queue message", false),
+            ] {
+                let row = frame.replacen(labels, left, 1);
+                assert_eq!(cell_running_empty(&row), reads, "{left}");
+            }
         }
 
         /// One row changed in a measured frame: only codex's own spellings read.

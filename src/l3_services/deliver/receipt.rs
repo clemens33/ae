@@ -151,7 +151,7 @@ fn recorded(dir: &Path, slot: &str) -> Result<Recorded, &'static str> {
 }
 
 /// The `ps` start identity of `pid`, or `None` when it cannot be read.
-fn identity_of(pid: u32) -> Option<String> {
+pub(crate) fn identity_of(pid: u32) -> Option<String> {
     match transport::run_ps_observed(&crate::procs::PsArgv::lstart_of(pid)) {
         Some((true, printed)) => crate::procs::start_identity(&printed),
         _ => None,

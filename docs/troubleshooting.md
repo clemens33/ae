@@ -411,3 +411,28 @@ sw_vers -productVersion 2>/dev/null
 . /etc/os-release 2>/dev/null && echo "$PRETTY_NAME"
 # redact tokens, credentials and transcript text before pasting anywhere
 ```
+
+## The codex busy steer is off
+
+`ae chat` of the orchestrator prints `codex busy steer is off: <reason>; messages wait until the turn ends`. No message is lost: each one is typed when the running turn ends. The line appears once per chat window and again when the reason changes. `ae app` and `ae web` do not show it yet.
+
+The reason comes from the start of the orchestrator's main seat. To read it without the chat, look at `steer_off.main`, `steer_off_start.main` and `version.main` in `~/.ae/sessions/orchestrator/meta`. They explain the running start only when all of this holds:
+
+1. `steer_off_start.main` is there. It reads `main:<launch id>:<pid>:<process start>`.
+2. Its launch id is the value of `launch_id.main`.
+3. When `launched.main` is there, it reads `main:<launch id>:<pid>` with the same launch id and pid.
+4. `LC_ALL=C ps -o lstart= -p <pid>` prints that process start. ae keeps only its letters and digits.
+
+When one of these fails, ae has no proof for the running start. The rows can be left from an earlier start, or the running start could not write its own.
+
+| Row | Line in the chat | What to do |
+|---|---|---|
+| `steer_off.main=version` | `codex <release> is not measured (measured: …)` | Update ae when a release admits that codex, then restart the seat. Until then messages wait. |
+| `steer_off.main=version` | `the codex version is unknown (<why>)` | Run `codex --version` in the seat's environment. Restart the seat when it answers. |
+| `steer_off.main=directory` | `codex starts in another directory than ae recorded` | Remove `resume`, `fork` or `agents` from the profile's command, or start the seat in its recorded work directory. |
+| `steer_off.main=config` | `a codex config file cannot be read whole` | Correct the codex config files. ae reads each one up to 1 MiB, and a `-C`, `--worktree` or unnamed profile in the command counts too. |
+| `steer_off.main=keymap` | `the codex config binds Enter, submit or queue` | Remove the bindings of submit, of queue and of plain Enter from the codex config. An empty `queue` binding counts too. |
+| `steer_off.main=title` | `the codex config sets the terminal title` | Remove `tui.terminal_title` from the codex config. |
+| none that passes the four checks | `ae has no valid record of this start` | ae cannot prove whether the steer is on, so it stays off. Restart the seat once. One possible cause when the line comes back: the profile changes the environment (`env -i`, `env -u`, `AE_VERSION`), so ae cannot ask which codex it starts. |
+
+The steer is on when `steer_check.main=2` stands beside a `steer_start.main` row of the running start. That row reads `<release> main:<launch id>:<pid>:<process start>`. Check its launch id and its process as in steps 2 and 4. `launched.main` does not count here. A start that an older ae recorded has no such row, so the chat says that ae has no valid record. Restart the seat once after the upgrade.

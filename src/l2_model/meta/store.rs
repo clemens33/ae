@@ -14,10 +14,11 @@ use super::{
     OBSERVED_EFFORT_PIN_PREFIX, OBSERVED_EFFORT_PREFIX, OBSERVED_MODEL_PIN_PREFIX,
     OBSERVED_MODEL_PREFIX, ObservedEdit, PROFILE_PREFIX, RESEAT_CONTINUATION, RESEAT_ORIGIN,
     ROSTER_BIN_PREFIX, ReseatContinuation, RewriteError, SEAT_PREFIX, SERVER_KEY, SERVER_KIND_KEY,
-    STEER_OFF_PREFIX, STEER_START_PREFIX, SeatMove, ServerSelector, SteerRow, TIER_PREFIX,
-    VERSION_PREFIX, VERSION_START_PREFIX, VOICE_PREFIX, claims_effort, effort_claims,
-    effort_identity, first_value, is_observed_row_value, meta_agent_role, prior_with, raw_key,
-    raw_lines, read_bytes, reseat_continuation, sole_value,
+    STEER_CHECK, STEER_CHECK_PREFIX, STEER_FAMILY, STEER_OFF_PREFIX, STEER_OFF_START_PREFIX,
+    STEER_START_PREFIX, SeatMove, ServerSelector, SteerRow, TIER_PREFIX, VERSION_PREFIX,
+    VERSION_START_PREFIX, VOICE_PREFIX, claims_effort, effort_claims, effort_identity, first_value,
+    is_observed_row_value, meta_agent_role, prior_with, raw_key, raw_lines, read_bytes,
+    reseat_continuation, sole_value,
 };
 
 fn continuation_value(phase: ContinuationPhase, fate: ContinuationFate, launch: &str) -> String {
@@ -133,8 +134,6 @@ pub(crate) fn reseated_from(
         // start measures its own.
         (format!("{VERSION_PREFIX}{slot}"), None),
         (format!("{VERSION_START_PREFIX}{slot}"), None),
-        (format!("{STEER_START_PREFIX}{slot}"), None),
-        (format!("{STEER_OFF_PREFIX}{slot}"), None),
     ];
     if slot == crate::watchdog::MAIN_SLOT {
         let continuation = moved_continuation(text, move_to);
@@ -223,8 +222,17 @@ pub(crate) fn reseated_from(
     let next = rows.iter().fold(text.to_owned(), |document, (key, value)| {
         rewritten(&document, key, value.as_deref())
     });
-    // The effort record belongs to the setup that is leaving, carried or not.
-    String::from_utf8_lossy(&without_effort(next.as_bytes(), slot)).into_owned()
+    // The effort and steer records belong to the setup that is leaving, carried
+    // or not.
+    let next = String::from_utf8_lossy(&without_effort(next.as_bytes(), slot)).into_owned();
+    without_steer(&next, slot)
+}
+
+/// `text` without any claim of `slot`'s busy-steer record, bare ones included.
+fn without_steer(text: &str, slot: &str) -> String {
+    STEER_FAMILY.iter().fold(text.to_owned(), |text, prefix| {
+        without_claims(&text, &format!("{prefix}{slot}"))
+    })
 }
 
 /// Publish [`reseated`] as ONE guarded replacement: the seat must still be the
@@ -495,9 +503,10 @@ pub(crate) fn set_context(
 /// its start are therefore one identity: a failed write leaves the older
 /// start's pair whole, and that pair names a process no later start is.
 ///
-/// `steer` is the busy-steer record of the same start (`steer_start.<slot>`
-/// or `steer_off.<slot>`): this rewrite
-/// removes both rows and writes the one given, beside a release or not.
+/// `steer` is the busy-steer record of the same start: `steer_start.<slot>` with
+/// `steer_check.<slot>`, or `steer_off.<slot>` with `steer_off_start.<slot>` when
+/// that start is named. This rewrite removes every such row and writes the ones
+/// given, beside a release or not.
 ///
 /// Returns whether the guard held.
 ///
@@ -538,11 +547,19 @@ pub(crate) fn set_version(
             None => cleared,
         };
         let steer_start = format!("{STEER_START_PREFIX}{slot}");
+        let check = format!("{STEER_CHECK_PREFIX}{slot}");
         let steer_off = format!("{STEER_OFF_PREFIX}{slot}");
-        let next = rewritten(&rewritten(&next, &steer_start, None), &steer_off, None);
+        let off_start = format!("{STEER_OFF_START_PREFIX}{slot}");
+        let next = without_steer(&next, slot);
         let next = match steer {
-            Some(SteerRow::Start(value)) => rewritten(&next, &steer_start, Some(value)),
-            Some(SteerRow::Off(word)) => rewritten(&next, &steer_off, Some(word)),
+            Some(SteerRow::Start(value)) => {
+                let next = rewritten(&next, &steer_start, Some(value));
+                rewritten(&next, &check, Some(STEER_CHECK))
+            }
+            Some(SteerRow::Off(word, start)) => {
+                let next = rewritten(&next, &steer_off, Some(word));
+                rewritten(&next, &off_start, start)
+            }
             None => next,
         };
         (next != current).then_some(next)

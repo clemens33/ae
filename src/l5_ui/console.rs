@@ -30,6 +30,7 @@ pub mod open;
 pub(crate) mod queue;
 pub mod relay_verify;
 pub mod shell;
+mod steer_notice;
 pub mod submit;
 pub mod target;
 pub(crate) mod term;
@@ -130,6 +131,8 @@ pub(crate) struct Console {
     /// The fleet feed an orchestrator's chat draws: its one read of the
     /// fleet journal per refresh, and which rows it shows.
     fleet: crate::fleetfeed::Feed,
+    /// What this chat has said of a busy steer that is off.
+    steer: steer_notice::Notice,
 }
 
 /// How far a staged read may go into the lead pair's transcripts.
@@ -231,6 +234,7 @@ impl Console {
             staged: Staged::default(),
             proof: None,
             fleet: crate::fleetfeed::Feed::default(),
+            steer: steer_notice::Notice::default(),
         }
     }
 
@@ -419,9 +423,10 @@ impl Console {
     /// printed yet.
     fn pass(&mut self) -> Result<String, String> {
         if let Some(gap) = self.withheld() {
+            self.steer.unread();
             return self.withheld_pass(&gap);
         }
-        let read = self.read()?;
+        let read = self.read().inspect_err(|_| self.steer.unread())?;
         let mut text = read
             .rebased
             .map(|(last, now)| self.printed.rebase(last, now))
@@ -429,11 +434,41 @@ impl Console {
         let size = pane_size(&self.printed);
         self.printed.set_width(size.map(|size| size.width));
         text.push_str(&self.printed.step(&read.lane, read.board_gaps, read.settled));
+        if let Some(line) = self.steer_off() {
+            text.push_str(&self.printed.note(&line));
+        }
         let now = crate::time::Timestamp::now();
         let needs_size = size.filter(|_| self.printed.dressed());
         text.push_str(&self.printed.needs(&read.needs, needs_size, now));
         self.printed.keep(read.lane);
         Ok(text)
+    }
+
+    /// The meta bytes of the session this console opened; `None` when they cannot
+    /// be read, name another one, or name more than one.
+    fn bound_meta(&self) -> Option<Vec<u8>> {
+        meta::read_bytes(&self.dir).ok().filter(|bytes| {
+            let uuid = meta::session_id_of(bytes);
+            !uuid.is_empty() && uuid == self.uuid
+        })
+    }
+
+    /// The line this pass prints because the main seat's busy steer is off.
+    fn steer_off(&mut self) -> Option<String> {
+        let Some(meta) = self.bound_meta() else {
+            self.steer.unread();
+            return None;
+        };
+        let root = doors::state_root(crate::shape::current());
+        let off = crate::run::steer::off(
+            &meta,
+            crate::watchdog::MAIN_SLOT,
+            root.as_deref(),
+            |start| {
+                crate::deliver::receipt::identity_of(start.pid).as_deref() == Some(&*start.identity)
+            },
+        );
+        self.steer.next(off, std::time::Instant::now())
     }
 
     /// Why this chat draws none of its session's records: tmux carries an
@@ -2665,6 +2700,25 @@ pub(crate) mod tests {
             !has(&alone, "s:colead"),
             "no ghost of a dropped seat: {alone:?}"
         );
+    }
+
+    #[test]
+    fn only_the_session_this_console_opened_is_read_for_its_steer() {
+        let rig = Rig::new("steer-bound");
+        let dir = rig.0.join("s");
+        let console = rig.console();
+        assert!(console.bound_meta().is_some(), "the session it opened");
+        let meta = rig.text("meta");
+        let other = meta.replace(ID, "99999999-2222-4333-8444-555555555555");
+        assert_ne!(other, meta, "SETUP: the recorded id");
+        fs::write(dir.join("meta"), format!("{meta}{other}")).expect("two claims");
+        assert_eq!(console.bound_meta(), None, "two ids are no identity");
+        fs::write(dir.join("meta"), other).expect("a replacement at its path");
+        assert_eq!(console.bound_meta(), None, "another session");
+        fs::write(dir.join("meta"), "schema=2\nlayout=lead-pair\n").expect("no id");
+        assert_eq!(console.bound_meta(), None, "no id");
+        fs::remove_file(dir.join("meta")).expect("no meta");
+        assert_eq!(console.bound_meta(), None, "no meta");
     }
 
     /// #60: a vertical session's `worker.0` is no lead-pair seat, whatever the
