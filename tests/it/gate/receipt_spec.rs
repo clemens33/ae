@@ -13,6 +13,7 @@
 //! `releaseproof_spec` supplies real-recipe behaviour controls with fake external
 //! cargo/SSH dependencies. The producer installs every frozen file unchanged.
 
+mod clusterproof_spec;
 mod gatephase_spec;
 mod lanefix_spec;
 mod releaseproof_spec;

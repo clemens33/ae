@@ -1,0 +1,220 @@
+{
+  "apiVersion": "batch/v1",
+  "kind": "Job",
+  "metadata": {
+    "name": "ae-0123456789abcdef-1",
+    "namespace": "proof-fixture",
+    "uid": "01234567-89ab-4cde-8123-456789abcdef",
+    "creationTimestamp": "2026-12-15T12:00:00Z",
+    "generation": 1,
+    "resourceVersion": "11",
+    "labels": {
+      "app.kubernetes.io/name": "ae-cluster-proof",
+      "ae.dev/tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "annotations": {
+      "ae.dev/head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ae.dev/tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  },
+  "spec": {
+    "activeDeadlineSeconds": 5400,
+    "backoffLimit": 0,
+    "completionMode": "NonIndexed",
+    "completions": 1,
+    "manualSelector": false,
+    "parallelism": 1,
+    "podReplacementPolicy": "Failed",
+    "selector": {
+      "matchLabels": {
+        "batch.kubernetes.io/controller-uid": "01234567-89ab-4cde-8123-456789abcdef"
+      }
+    },
+    "suspend": false,
+    "template": {
+      "metadata": {
+        "creationTimestamp": null,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "01234567-89ab-4cde-8123-456789abcdef",
+          "batch.kubernetes.io/job-name": "ae-0123456789abcdef-1",
+          "controller-uid": "01234567-89ab-4cde-8123-456789abcdef",
+          "job-name": "ae-0123456789abcdef-1"
+        }
+      },
+      "spec": {
+        "automountServiceAccountToken": false,
+        "containers": [
+          {
+            "args": [
+              "fixture wrapper\n",
+              "cluster-just-log",
+              "fixture build\n",
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "test"
+            ],
+            "command": [
+              "/bin/sh",
+              "-ec"
+            ],
+            "env": [
+              {
+                "name": "AE_NODE_NAME",
+                "valueFrom": {
+                  "fieldRef": {
+                    "apiVersion": "v1",
+                    "fieldPath": "spec.nodeName"
+                  }
+                }
+              },
+              {
+                "name": "HOME",
+                "value": "/work/home"
+              },
+              {
+                "name": "CARGO_HOME",
+                "value": "/work/cargo"
+              },
+              {
+                "name": "CARGO_TARGET_DIR",
+                "value": "/work/target"
+              },
+              {
+                "name": "RUSTUP_HOME",
+                "value": "/work/rustup"
+              },
+              {
+                "name": "CARGO_BUILD_JOBS",
+                "value": "6"
+              },
+              {
+                "name": "AE_TEST_THREADS",
+                "value": "6"
+              }
+            ],
+            "image": "docker.io/library/rust:1.97.1-bookworm@sha256:408fe88047cef61a2087653b0c5255fa51c0f2d6d94ddedd7a2562a9b91a46f6",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "just",
+            "resources": {
+              "limits": {
+                "cpu": "7",
+                "memory": "16Gi"
+              },
+              "requests": {
+                "cpu": "7",
+                "memory": "16Gi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/work",
+                "name": "work"
+              },
+              {
+                "mountPath": "/usr/local/bin",
+                "name": "login-bin"
+              },
+              {
+                "mountPath": "/dev/shm",
+                "name": "shm"
+              },
+              {
+                "mountPath": "/usr/lib/locale/en_US.utf8",
+                "name": "en-us-locale"
+              }
+            ]
+          }
+        ],
+        "dnsPolicy": "ClusterFirst",
+        "nodeSelector": {
+          "example.invalid/class": "large",
+          "example.invalid/queue": "standard"
+        },
+        "restartPolicy": "Never",
+        "schedulerName": "default-scheduler",
+        "securityContext": {
+          "fsGroup": 10001,
+          "runAsGroup": 10001,
+          "runAsNonRoot": true,
+          "runAsUser": 10001,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "terminationGracePeriodSeconds": 30,
+        "tolerations": [
+          {
+            "key": "example.invalid/class",
+            "operator": "Equal",
+            "value": "large",
+            "effect": "NoSchedule"
+          },
+          {
+            "key": "example.invalid/queue",
+            "operator": "Equal",
+            "value": "standard",
+            "effect": "NoSchedule"
+          }
+        ],
+        "volumes": [
+          {
+            "emptyDir": {},
+            "name": "work"
+          },
+          {
+            "emptyDir": {},
+            "name": "login-bin"
+          },
+          {
+            "emptyDir": {
+              "medium": "Memory",
+              "sizeLimit": "1Gi"
+            },
+            "name": "shm"
+          },
+          {
+            "emptyDir": {},
+            "name": "en-us-locale"
+          }
+        ]
+      }
+    },
+    "ttlSecondsAfterFinished": 86400
+  },
+  "status": {
+    "completionTime": "2026-12-15T12:30:10Z",
+    "conditions": [
+      {
+        "type": "SuccessCriteriaMet",
+        "status": "True",
+        "lastProbeTime": "2026-12-15T12:30:10Z",
+        "lastTransitionTime": "2026-12-15T12:30:10Z",
+        "reason": "CompletionsReached",
+        "message": "Reached expected number of succeeded pods"
+      },
+      {
+        "type": "Complete",
+        "status": "True",
+        "lastProbeTime": "2026-12-15T12:30:10Z",
+        "lastTransitionTime": "2026-12-15T12:30:10Z",
+        "reason": "CompletionsReached",
+        "message": "Reached expected number of succeeded pods"
+      }
+    ],
+    "ready": 0,
+    "startTime": "2026-12-15T12:00:00Z",
+    "succeeded": 1,
+    "terminating": 0,
+    "uncountedTerminatedPods": {}
+  }
+}

@@ -4,6 +4,9 @@
 use super::*;
 use std::fmt::Write as _;
 
+#[path = "relfast_cluster_spec.rs"]
+mod relfast_cluster_spec;
+
 const SELECTOR: &str = "version 1\nverdict subset\nowner doors\nowner floor\nowner gate\ndoctests no\ncheck no\ncounter 4 7\nfilterset kind(lib) | kind(bin) | (binary_id(ae::it) & test(/^(doors|floor|gate)::/))\nend\n";
 const WHOLE_SELECTOR: &str =
     "version 1\nverdict whole\nreason build-input Cargo.lock\ndoctests yes\ncheck no\nend\n";

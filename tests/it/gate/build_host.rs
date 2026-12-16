@@ -21,7 +21,11 @@
 //! - the refusal names the main checkout's marker file, also when it runs in a
 //!   linked worktree or under an exported `CDPATH`;
 //! - every derived recipe, run for real in a scratch copy, refuses before any
-//!   tool it would drive runs.
+//!   tool it would drive runs;
+//! - the three recipes the owner admits on the `MacBook` in part (owner ruling
+//!   D57: `test-macos`, `_tmux-isolated`, `release-proof`) open with
+//!   `{{ BUILD_HOST_ADMIT }}`, which is the guard's own text in a function, and
+//!   no other recipe does; with no admitted argument each still refuses.
 //!
 //! LIMIT. The derivation reads recipe bodies, the dependency headers and the
 //! `{{ VARIABLE }}` shell texts, and it follows a `just <recipe>` that is not
@@ -43,6 +47,18 @@ const GUARD: &str = "_build-host";
 /// The guard's shell text as a recipe body names it: `_build-host` is this and
 /// nothing else, and `release` opens with it.
 const GUARD_TEXT: &str = "{{ BUILD_HOST }}";
+
+/// The text the partly admitted recipes open with instead: it defines the
+/// guard as `build_host_guard`, from `BUILD_HOST` itself, and refuses what the
+/// owner did not admit on the `MacBook`.
+const ADMISSION_TEXT: &str = "{{ BUILD_HOST_ADMIT }}";
+
+/// The assignment that makes the admission the guard's own text: one line.
+const ADMISSION_LINE: &str =
+    "BUILD_HOST_ADMIT := \"build_host_guard() {\\n\" + BUILD_HOST + \"}\\n\" + '''";
+
+/// The recipes that open with [`ADMISSION_TEXT`] (owner ruling D57).
+const ADMITTED: [&str; 3] = ["_tmux-isolated", "release-proof", "test-macos"];
 
 /// What the guard says first.
 const REFUSAL: &str = "build-host: refused: ";
@@ -136,6 +152,8 @@ struct Recipe {
     code: Vec<String>,
     /// The guard's text is the first command of its body.
     opens_with_guard: bool,
+    /// The admission's text is the first command of its body.
+    opens_with_admission: bool,
 }
 
 /// The name and the dependencies of a recipe header line, or `None` for any
@@ -189,10 +207,12 @@ fn recipes(justfile: &str) -> BTreeMap<String, Recipe> {
             continue;
         };
         let body = recipe_text(justfile, line);
-        let opens_with_guard = body
+        let first = body
             .iter()
             .find(|text| *text != "set -euo pipefail")
-            .is_some_and(|text| text == GUARD_TEXT);
+            .cloned();
+        let opens_with_guard = first.as_deref() == Some(GUARD_TEXT);
+        let opens_with_admission = first.as_deref() == Some(ADMISSION_TEXT);
         let mut code = Vec::new();
         for text in body {
             let variable = text
@@ -214,6 +234,7 @@ fn recipes(justfile: &str) -> BTreeMap<String, Recipe> {
             deps,
             code,
             opens_with_guard,
+            opens_with_admission,
         };
         found.insert(name, recipe);
     }
@@ -313,7 +334,8 @@ fn building(recipes: &BTreeMap<String, Recipe>) -> BTreeSet<String> {
 /// Whether `name` reaches the guard before any command that could build: its
 /// first dependency is the guard or is itself covered (`just` runs dependencies
 /// first, in order), or it has no dependency and either its body opens with the
-/// guard's text, or it names no cargo at all and every building recipe it calls
+/// guard's text, or it is one of the [`ADMITTED`] recipes and opens with the
+/// admission's, or it names no cargo at all and every building recipe it calls
 /// is covered.
 fn covered(
     recipes: &BTreeMap<String, Recipe>,
@@ -330,7 +352,7 @@ fn covered(
     if let Some(first) = recipe.deps.first() {
         return first == GUARD || covered(recipes, built, first, depth + 1);
     }
-    if recipe.opens_with_guard {
+    if recipe.opens_with_guard || (recipe.opens_with_admission && ADMITTED.contains(&name)) {
         return true;
     }
     let delegates: Vec<String> = calls(recipe)
@@ -360,6 +382,7 @@ fn reaches_guard(recipes: &BTreeMap<String, Recipe>, name: &str) -> bool {
     name == GUARD
         || recipes.get(name).is_some_and(|recipe| {
             recipe.opens_with_guard
+                || recipe.opens_with_admission
                 || recipe
                     .deps
                     .iter()
@@ -401,6 +424,54 @@ fn every_recipe_that_builds_the_workspace_refuses_on_the_macbook_first() {
             "`{name}` builds nothing and stays allowed on the MacBook"
         );
     }
+}
+
+#[test]
+fn the_admission_is_the_guard_in_a_function_and_opens_only_the_admitted_recipes() {
+    let justfile = read(&root().join("justfile"));
+    let assignments: Vec<&str> = justfile
+        .lines()
+        .filter(|line| line.starts_with("BUILD_HOST_ADMIT :="))
+        .collect();
+    assert_eq!(
+        assignments,
+        [ADMISSION_LINE],
+        "the admission defines its guard from `BUILD_HOST` itself, never from a copy"
+    );
+    let all = recipes(&justfile);
+    let opening: Vec<&str> = all
+        .iter()
+        .filter(|(_, recipe)| recipe.opens_with_admission)
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(
+        opening, ADMITTED,
+        "exactly the admitted recipes open with {ADMISSION_TEXT}"
+    );
+    for name in ADMITTED {
+        assert!(
+            all[name].deps.is_empty(),
+            "`{name}` opens with the admission, so no dependency may run before it"
+        );
+    }
+
+    // The scan: an admitted recipe that opens with the admission is covered.
+    let admitted = "test-macos *args:\n    #!/usr/bin/env bash\n    set -euo pipefail\n    \
+                    {{ BUILD_HOST_ADMIT }}\n    cargo nextest list --locked\n";
+    assert_eq!(uncovered(admitted), Vec::<String>::new());
+    // RED — another recipe that opens with the admission is not admitted.
+    assert_eq!(
+        uncovered(&admitted.replace("test-macos *args:", "probe *args:")),
+        ["probe"]
+    );
+    // RED — a command runs before the admission.
+    assert_eq!(
+        uncovered(&admitted.replace(
+            "    {{ BUILD_HOST_ADMIT }}\n    cargo nextest list --locked\n",
+            "    cargo nextest list --locked\n    {{ BUILD_HOST_ADMIT }}\n"
+        )),
+        ["test-macos"]
+    );
 }
 
 #[test]
@@ -454,6 +525,7 @@ fn install_never_meets_the_guard() {
 fn the_build_scan_sees_each_way_a_recipe_can_build() {
     let good = "FUZZ := \"nightly\"\n\
                 LIST := '''\n    cargo nextest list --locked\n'''\n\
+                JOINED := LIST + \"\\n\" + '''\n    echo joined\n'''\n\
                 test: rust-check\n\
                 rust-check: _build-host rust-fmt-check rust-lint\n\
                 rust-lint: _build-host\n    detached nice -n 10 cargo clippy --locked\n\
@@ -539,6 +611,7 @@ fn the_build_scan_sees_each_way_a_recipe_can_build() {
         "cargo mutants --jobs 1",
         "cargo install --path .",
         "{{ LIST }}",
+        "{{ JOINED }}",
         "bacon clippy-all",
         "just run",
     ] {

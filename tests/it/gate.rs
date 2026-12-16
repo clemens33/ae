@@ -45,6 +45,8 @@ mod bashfloor;
 mod build_host;
 mod census;
 mod census_spec;
+mod cluster_proof;
+mod cluster_proof_spec;
 mod gatereap_lost;
 mod lanequeue_spec;
 mod lanesafe_spec;
@@ -88,21 +90,152 @@ fn read(path: &Path) -> String {
 }
 
 /// The text of one string variable (`NAME := '''` ... `'''`) of the justfile, or
-/// an empty string where there is none. The text ends at the first line that opens with
-/// the closing `'''`, also when a concatenation follows it (`DETACHED` ends with
+/// an empty string where there is none. A variable that opens with a concatenation of
+/// variables and double-quoted strings (`PROOF := REPEAT_NAMES + '''`,
+/// `LANE_LOCK := DISKFREE + "\n" + '''`) starts with their text, each named variable's
+/// followed by a line break. The text ends at the first line that opens with the
+/// closing `'''`, also when a concatenation follows it (`DETACHED` ends with
 /// `''' + "gate_reap='" + REAP + "'\n"`), so it never runs on into the next variable.
 fn justfile_variable(justfile: &str, name: &str) -> String {
-    let opener = format!("{name} := '''");
+    let prefix = format!("{name} := ");
     let mut lines = justfile
         .lines()
-        .skip_while(|line| !line.starts_with(&opener));
-    if lines.next().is_none() {
+        .skip_while(|line| !line.starts_with(&prefix));
+    let Some(parts) = lines
+        .next()
+        .and_then(|line| line.strip_prefix(&prefix))
+        .and_then(|rest| rest.strip_suffix("'''"))
+    else {
         return String::new();
-    }
+    };
+    let Some(mut text) = concatenation(justfile, parts) else {
+        return String::new();
+    };
     let body: Vec<&str> = lines
         .take_while(|line| !line.trim_start().starts_with("'''"))
         .collect();
-    body.join("\n")
+    text.push_str(&body.join("\n"));
+    text
+}
+
+/// The text of `A + "lit" + ` before a variable's `'''`: each named variable's text and
+/// a line break, each double-quoted string unescaped; `None` for anything else.
+fn concatenation(justfile: &str, parts: &str) -> Option<String> {
+    let mut text = String::new();
+    let mut rest = parts.trim_start();
+    while !rest.is_empty() {
+        if let Some(literal) = rest.strip_prefix('"') {
+            let mut chars = literal.char_indices();
+            let mut end = None;
+            while let Some((at, c)) = chars.next() {
+                match c {
+                    '"' => {
+                        end = Some(at);
+                        break;
+                    }
+                    '\\' => match chars.next() {
+                        Some((_, 'n')) => text.push('\n'),
+                        Some((_, 't')) => text.push('\t'),
+                        Some((_, escaped @ ('\\' | '"'))) => text.push(escaped),
+                        _ => return None,
+                    },
+                    _ => text.push(c),
+                }
+            }
+            rest = &literal[end? + 1..];
+        } else {
+            let len = rest
+                .bytes()
+                .take_while(|b| b.is_ascii_uppercase() || *b == b'_')
+                .count();
+            if len == 0 {
+                return None;
+            }
+            text.push_str(&justfile_variable(justfile, &rest[..len]));
+            text.push('\n');
+            rest = &rest[len..];
+        }
+        rest = rest.trim_start().strip_prefix('+')?.trim_start();
+    }
+    Some(text)
+}
+
+/// Every string variable that opens with a concatenation (`PROOF := REPEAT_NAMES + '''`)
+/// has its own text and the text of each variable it names, so a census that inlines
+/// `{{ NAME }}` through `justfile_variable` (`gate::build_host`) never skips such a body.
+/// The expected texts come from the raw lines, not from `justfile_variable`: each
+/// variable's own body between its opener and the closing `'''`.
+#[test]
+fn every_concatenated_justfile_variable_has_its_whole_text() {
+    let justfile = read(&root().join("justfile"));
+    let lines: Vec<&str> = justfile.lines().collect();
+    let own_body = |at: usize| -> String {
+        lines[at + 1..]
+            .iter()
+            .take_while(|line| !line.trim_start().starts_with("'''"))
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let opener = |name: &str| {
+        lines
+            .iter()
+            .position(|line| line.starts_with(&format!("{name} := ")))
+    };
+    let mut concatenated = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        let Some((name, rest)) = line.split_once(" := ") else {
+            continue;
+        };
+        let Some(parts) = rest.strip_suffix("'''") else {
+            continue;
+        };
+        if parts.is_empty() || !name.bytes().all(|b| b.is_ascii_uppercase() || b == b'_') {
+            continue;
+        }
+        let text = justfile_variable(&justfile, name);
+        assert!(!text.is_empty(), "{name} := {rest} has no text");
+        assert!(
+            text.ends_with(&own_body(at)),
+            "{name} does not end with its own whole body"
+        );
+        for part in unquoted_operands(parts) {
+            if part.bytes().all(|b| b.is_ascii_uppercase() || b == b'_') {
+                let named = opener(part).map(own_body).unwrap_or_default();
+                assert!(
+                    !named.is_empty() && text.contains(&named),
+                    "{name} does not carry the body of {part}"
+                );
+            }
+        }
+        concatenated.push(name);
+    }
+    assert!(
+        !concatenated.is_empty(),
+        "the justfile has no concatenated string variable to check"
+    );
+}
+
+/// The ` + ` operands of a justfile expression, a `+` inside a double-quoted
+/// literal left alone, each trimmed.
+fn unquoted_operands(expression: &str) -> Vec<&str> {
+    let mut operands = Vec::new();
+    let (mut start, mut quoted, mut escaped) = (0, false, false);
+    for (at, c) in expression.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '+' if !quoted => {
+                operands.push(expression[start..at].trim());
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    operands.push(expression[start..].trim());
+    operands.retain(|operand| !operand.is_empty());
+    operands
 }
 
 /// The EXECUTABLE text of one justfile recipe: body lines only, full-line

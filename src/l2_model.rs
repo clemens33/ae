@@ -5,6 +5,7 @@ pub mod archive;
 pub mod birth;
 pub mod catalog;
 pub mod choice;
+pub mod cluster_proof;
 pub mod codex_config;
 pub mod config;
 pub mod conversation;

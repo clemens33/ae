@@ -652,6 +652,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "cluster_proof"
+path = "fuzz_targets/cluster_proof.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "usage_scan_journal"
 path = "fuzz_targets/usage_scan_journal.rs"
 test = false

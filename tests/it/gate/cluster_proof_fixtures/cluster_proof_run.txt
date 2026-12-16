@@ -1,0 +1,32 @@
+ae-proof-leg nextest-all begin
+ae tests::same_name
+ae::it tests::same_name
+ae::it tests::ignored
+ae-proof-leg nextest-all end
+ae-proof-leg nextest-ignored begin
+ae::it tests::ignored
+ae-proof-leg nextest-ignored end
+ae-proof-leg doctest-all begin
+src/l0_base/json.rs - l0_base::json::Value::obj (line 47): test
+src/l2_model/meta/parse.rs - l2_model::meta::parse::is_prior_tool (line 1468): test
+
+2 tests, 0 benchmarks
+ae-proof-leg doctest-all end
+ae-proof-leg doctest-ignored begin
+src/l2_model/meta/parse.rs - l2_model::meta::parse::is_prior_tool (line 1468): test
+
+1 test, 0 benchmarks
+ae-proof-leg doctest-ignored end
+ae-proof-leg exec begin
+        PASS [   0.006s] (1/2) ae tests::same_name
+        PASS [   0.007s] (2/2) ae::it tests::same_name
+     Summary [   0.013s] 2 tests run: 2 passed, 0 failed, 1 skipped
+   Doc-tests ae
+
+running 2 tests
+test src/l0_base/json.rs - l0_base::json::Value::obj (line 47) ... ok
+test src/l2_model/meta/parse.rs - l2_model::meta::parse::is_prior_tool (line 1468) ... ignored
+
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+ae-proof-leg exec end

@@ -528,12 +528,13 @@ fn an_inline_exit_trap_keeps_the_status_of_the_run_it_cleans_up_after() {
         [
             "test-affected",
             "release-proof",
+            "release-proof",
             "release-verify",
             "catalog-refresh",
             "_linux-gate",
             "rust-linux-smoke"
         ],
-        "the inline EXIT traps of the justfile"
+        "the inline EXIT traps of the justfile (release-proof: the cluster route, then the hp route)"
     );
     let base = crate::cli::OwnedScratch::root("gate", "b32x");
     for (name, handler) in &traps {
