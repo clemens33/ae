@@ -836,3 +836,5 @@ fn a_real_resume_keeps_the_pause_after_paste_before_enter() {
 fn a_real_resume_keeps_the_pause_after_enter_before_receipt() {
     assert_pause_through_trim("sr-trim-key", Cut::AfterEnter);
 }
+#[path = "busy_send_withheld_spec.rs"]
+mod withheld_spec;
