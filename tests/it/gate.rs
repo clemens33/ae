@@ -341,10 +341,16 @@ fn test_arm_forwards_filter_args(justfile: &str) -> bool {
     ) else {
         return false;
     };
-    let Some(bare) = arm
-        .iter()
-        .position(|line| line == "detached nice -n 10 cargo nextest run --locked --all-features")
-    else {
+    let Some(bare) = arm.iter().position(|line| {
+        line.strip_prefix("detached nice -n 10 cargo nextest run --locked --all-features")
+            .is_some_and(|tail| {
+                matches!(
+                    tail,
+                    "" | " || status=$?"
+                        | r#" ${repeat_config:+--config-file "$repeat_config"} || status=$?"#
+                )
+            })
+    }) else {
         return false;
     };
     let order = [guard, filtered, note, bare, doctest];
@@ -580,10 +586,19 @@ fn the_rust_test_recipe_isolates_every_real_tmux_probe() {
 
 #[test]
 fn the_test_arm_forwards_filter_args_to_nextest_and_skips_the_doctests() {
+    let justfile = read(&root().join("justfile"));
     assert!(
-        test_arm_forwards_filter_args(&read(&root().join("justfile"))),
+        test_arm_forwards_filter_args(&justfile),
         "a filtered `just _tmux-isolated test` run must reach nextest, and skip the doctests"
     );
+    let bare = "detached nice -n 10 cargo nextest run --locked --all-features";
+    let (before, recipe) = justfile
+        .split_once("_tmux-isolated lane *args:")
+        .expect("isolated lane recipe");
+    let recipe = recipe.replacen(bare, &format!(r#"{bare} "$@""#), 1);
+    assert!(!test_arm_forwards_filter_args(&format!(
+        "{before}_tmux-isolated lane *args:{recipe}"
+    )));
 
     // RED — today's arm takes no arguments: a worker needing a targeted
     // receipt must hand-replicate the lane, which killed the fleet server.

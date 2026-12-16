@@ -315,7 +315,10 @@ case "$1:$2" in
         printf '%s\n' "$1" >>"$SPEC/trace"
         exit 0 ;;
     run:*) cat >/dev/null; exec cat "$SPEC/selector-answer" ;;
-    test:--doc) printf '%s\n' doctests >>"$SPEC/trace"; exit 0 ;;
+    test:--doc)
+        printf '%s\n' doctests >>"$SPEC/trace"
+        if [ -f "$SPEC/on-doctests" ]; then . "$SPEC/on-doctests"; fi
+        exit 0 ;;
     nextest:--version) printf 'cargo-nextest %s\n' "$(cat "$SPEC/nextest")"; exit 0 ;;
     nextest:list|nextest:run) ;;
     *) printf 'unexpected cargo invocation: %s\n' "$*" >&2; exit 97 ;;
@@ -378,7 +381,8 @@ if [ "$n" -gt 1 ] && { [ -e "$report" ] || [ -L "$report" ]; }; then
     printf '%s\n' stale-repeat-report >>"$SPEC/trace"
 fi
 mkdir -p "$(dirname "$report")"
-case "$(cat "$step/action")" in
+action=$(cat "$step/action")
+case "$action" in
     link) ln -s "$step/xml" "$report" ;;
     dirty) echo dirty >>"$SPEC_TREE/README.md" ;;
     move) git -C "$SPEC_TREE" commit --allow-empty -qm 'advance during repeat' ;;
@@ -389,7 +393,30 @@ esac
 if [ -f "$step/xml" ] && [ ! -L "$report" ]; then
     cp "$step/xml" "$report"
 fi
-exit "$(cat "$step/code")"
+code=$(cat "$step/code")
+case "$action" in
+    leak|leak-side)
+        case "$action" in
+            leak) echo 'LEAK [fixture] ae::it gate::alpha' >&2 ;;
+            leak-side) echo 'LEAK [fixture] ae::it gate::same_extra' >&2 ;;
+        esac
+        if awk -v selected="[profile.$profile]" '
+            $0 == selected { scope = "selected"; next }
+            $0 == "[profile.default]" { scope = "default"; next }
+            /^\[/ { scope = "" }
+            /^[[:space:]]*leak-timeout[[:space:]]*=/ && scope != "" {
+                result[scope] = /result[[:space:]]*=[[:space:]]*"fail"/
+            }
+            END { exit !("selected" in result ? result["selected"] : result["default"]) }
+        ' "${config:-.config/nextest.toml}"; then
+            code=100
+        fi ;;
+    flake)
+        # A native retry can hide the intended first failure before the recipe sees exit 100.
+        case "${NEXTEST_RETRIES:-0}" in 0) ;; *) code=0 ;; esac ;;
+esac
+if [ -f "$step/after-report" ]; then . "$step/after-report"; fi
+exit "$code"
 "#;
 
 const UNAME: &str = r#"#!/bin/sh
@@ -618,6 +645,19 @@ fn a_filtered_lane_returns_the_original_failure_without_a_repeat_or_receipt() {
 }
 
 #[test]
+fn an_inherited_label_cannot_enable_repeats_in_pre() {
+    let f = Fixture::new("pre-label");
+    f.step(1, 100, Some(&junit(WHOLE, &[(EARLY, ORDINARY)])), "");
+    f.passes(2, &[EARLY; 3]);
+    let (code, out, err) = f.run("just", &["pre"], &[("AE_TEST_REPEATS", "subset")]);
+    assert_eq!(code, 100, "{out}{err}");
+    assert!(!err.contains("repeat:"), "{out}{err}");
+    assert_eq!(f.run_count(), 1);
+    assert!(!f.trace().lines().any(|line| line.starts_with("list\t")));
+    assert!(!f.receipt_path(false).exists());
+}
+
+#[test]
 fn test_affected_does_not_repeat_even_when_the_selector_chooses_the_whole_suite() {
     let f = Fixture::new("aff-whole");
     let base = f.git(&["rev-parse", "HEAD"]);
@@ -700,6 +740,7 @@ fn only_fresh_complete_reports_of_ordinary_failures_are_eligible() {
         ("old-report", 100, None, "old"),
         ("symbolic-link", 100, Some(valid.as_str()), "link"),
         ("other-status", 101, Some(valid.as_str()), ""),
+        ("other-status-above-128", 200, Some(valid.as_str()), ""),
         ("interrupted", 143, Some(valid.as_str()), ""),
     ];
     cases.extend(
@@ -732,6 +773,33 @@ fn only_fresh_complete_reports_of_ordinary_failures_are_eligible() {
             1,
             "{case}: {out}{err}"
         );
+    }
+}
+
+#[test]
+fn malformed_xml_and_nonpassing_metadata_cannot_qualify_for_repeats() {
+    let valid = junit(WHOLE, &[(EARLY, ORDINARY)]);
+    let timeout = valid.replace(
+        "name=\"gate::same_extra\"",
+        "name=\"gate::same_extra\" status=\"timeout\"",
+    );
+    let skipped = valid.replacen("disabled=\"0\"", "skipped=\"1\"", 1);
+    let malformed = ["raw & byte", "&#0;", "&#xD800;", "&#x110000;", "\u{fffe}"]
+        .into_iter()
+        .map(|body| {
+            let output = format!("<system-out>{body}</system-out>");
+            junit(WHOLE, &[(EARLY, ORDINARY), (SAME, &output)])
+        });
+    for (index, xml) in [timeout, skipped].into_iter().chain(malformed).enumerate() {
+        let f = Fixture::new(&format!("bad-xml{index}"));
+        f.step(1, 100, Some(&xml), "");
+        f.passes(2, &[EARLY; 3]);
+        let (code, out, err) = f.lane(false);
+        assert_eq!(code, 100, "case {index}: {out}{err}");
+        assert_eq!(f.run_count(), 1, "case {index}: {out}{err}");
+        assert!(err.contains("repeat: refused:"), "case {index}: {out}{err}");
+        assert!(!f.receipt_path(false).exists());
+        assert_eq!(read(&f.junit_path()), xml);
     }
 }
 
@@ -769,6 +837,180 @@ fn repeat_eligibility_limits_the_full_binary_and_test_name_to_256_bytes() {
 }
 
 #[test]
+fn a_large_failure_report_with_native_binary_metadata_can_recover() {
+    let f = Fixture::new("large-report");
+    let output = "escaped &lt; &amp; &#x9; and π\n".repeat(3_000);
+    assert!(output.len() > 65_536);
+    let failure = format!("{ORDINARY}<system-out>{output}</system-out>");
+    let first = junit(WHOLE, &[(EARLY, &failure)]);
+    f.step(1, 100, Some(&first), "");
+    f.passes(2, &[EARLY; 3]);
+
+    let (code, out, err) = f.lane(false);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(f.run_count(), 4);
+    assert_eq!(read(&f.junit_path()), first);
+    assert!(
+        read(&f.receipt_path(false)).ends_with("repeated=1\nrepeated_tests=ae::it gate::alpha\n")
+    );
+}
+
+#[test]
+fn the_binary_list_must_cover_every_selected_binary() {
+    let f = Fixture::new("missing-binary");
+    let first = junit(WHOLE, &[(UNIT, ORDINARY)]);
+    f.step(1, 100, Some(&first), "");
+    f.passes(2, &[UNIT; 3]);
+
+    // The failed test binary is present. The missing binary ran only passing tests.
+    let (code, out, err) = f.run("just", &["test"], &[("SPEC_OMIT_IT_BINARY", "1")]);
+    assert_eq!(code, 100, "{out}{err}");
+    assert_eq!(f.run_count(), 1, "{out}{err}");
+    assert!(err.contains("repeat: refused:"), "{out}{err}");
+    assert!(!f.receipt_path(false).exists());
+    assert_eq!(read(&f.junit_path()), first);
+}
+
+#[test]
+fn a_public_report_from_another_run_cannot_make_a_failure_eligible() {
+    let f = Fixture::new("foreign-report");
+    let first = junit(
+        WHOLE,
+        &[
+            (UNIT, ORDINARY),
+            (EARLY, ORDINARY),
+            (SAME, ORDINARY),
+            (PREFIX, ORDINARY),
+        ],
+    );
+    let foreign = junit(WHOLE, &[(EARLY, ORDINARY)]);
+    f.step(1, 100, Some(&first), "");
+    f.passes(2, &[EARLY; 3]);
+    write_file(&f.scratch.join("foreign.xml"), foreign);
+    write_file(
+        &f.scratch.join("steps/1/after-report"),
+        r#"dir="$SPEC_TREE/target/nextest/default"
+mkdir -p "$dir"
+cp "$SPEC/foreign.xml" "$dir/junit.xml"
+"#,
+    );
+
+    let (code, out, err) = f.lane(false);
+    assert_eq!(code, 100, "{out}{err}");
+    assert_eq!(f.run_count(), 1, "{out}{err}");
+    assert!(err.contains("repeat: refused:"), "{out}{err}");
+    assert_eq!(read(&f.junit_path()), first);
+    assert!(!f.receipt_path(false).exists());
+}
+
+#[test]
+fn a_second_run_during_doctests_cannot_change_the_first_runs_receipt_or_report() {
+    for (name, nested, env) in [
+        ("nested-subset", "SPEC_OS=Darwin just test-macos", &[][..]),
+        (
+            "nested-whole",
+            "AE_REPEAT_RUN=shared-fixture just test",
+            &[("AE_REPEAT_RUN", "shared-fixture")][..],
+        ),
+    ] {
+        let f = Fixture::new(name);
+        let first = junit(WHOLE, &[(EARLY, ORDINARY)]);
+        let nested_cases = if env.is_empty() { MAC } else { WHOLE };
+        f.step(1, 100, Some(&first), "");
+        f.passes(2, &[EARLY; 3]);
+        f.step(5, 0, Some(&junit(nested_cases, &[])), "");
+        write_file(
+            &f.scratch.join("on-doctests"),
+            format!(
+                "if [ ! -e \"$SPEC/nested\" ]; then\n    : >\"$SPEC/nested\"\n    {nested}\nfi\n"
+            ),
+        );
+
+        let (code, out, err) = f.run("just", &["test"], env);
+        if !env.is_empty() && code != 0 {
+            // Refusing a caller-supplied run identity before testing also protects the receipt.
+            assert_eq!(f.run_count(), 0, "{out}{err}");
+            assert!(!f.receipt_path(false).exists());
+            continue;
+        }
+        assert_eq!(code, 0, "{name}: {out}{err}");
+        assert_eq!(f.run_count(), 5, "{name}: {out}{err}");
+        assert_eq!(read(&f.junit_path()), first, "{name}");
+        let receipt = read(&f.receipt_path(false));
+        assert!(
+            receipt.ends_with("repeated=1\nrepeated_tests=ae::it gate::alpha\n"),
+            "{name}: {receipt}"
+        );
+        if env.is_empty() {
+            assert!(read(&f.receipt_path(true)).contains("\nversion=1\n"));
+        }
+    }
+}
+
+#[test]
+fn inherited_nextest_retries_cannot_hide_a_first_failure() {
+    for (name, recipe, selection, os) in [
+        ("no-built-in-whole", "test", WHOLE, ""),
+        ("no-built-in-subset", "test-macos", MAC, "Darwin"),
+    ] {
+        let f = Fixture::new(name);
+        f.step(
+            1,
+            100,
+            Some(&junit(selection, &[(EARLY, ORDINARY)])),
+            "flake",
+        );
+        f.passes(2, &[EARLY; 3]);
+        let (code, out, err) = f.run(
+            "just",
+            &[recipe],
+            &[
+                ("SPEC_OS", os),
+                ("NEXTEST_RETRIES", "1"),
+                ("NEXTEST_FLAKY_RESULT", "pass"),
+            ],
+        );
+        assert_eq!(code, 0, "{out}{err}");
+        assert_eq!(f.run_count(), 4, "{out}{err}");
+        let receipt = read(&f.receipt_path(!os.is_empty()));
+        assert!(
+            receipt.ends_with("repeated=1\nrepeated_tests=ae::it gate::alpha\n"),
+            "{receipt}"
+        );
+    }
+}
+
+#[test]
+fn a_detected_leak_can_pass_the_first_run_but_cannot_pass_a_repeat() {
+    let first = junit(WHOLE, &[(EARLY, ORDINARY)]);
+    let f = Fixture::new("initial-leak");
+    f.step(1, 100, Some(&first), "leak-side");
+    f.passes(2, &[EARLY; 3]);
+    let (code, out, err) = f.lane(false);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(f.run_count(), 4);
+    assert!(
+        err.contains("LEAK [fixture] ae::it gate::same_extra"),
+        "{out}{err}"
+    );
+    assert!(
+        read(&f.receipt_path(false)).ends_with("repeated=1\nrepeated_tests=ae::it gate::alpha\n")
+    );
+
+    let f = Fixture::new("repeat-leak");
+    f.step(1, 100, Some(&first), "");
+    f.step(2, 0, Some(&junit(&[EARLY], &[])), "leak");
+    f.passes(3, &[EARLY; 2]);
+    let (code, out, err) = f.lane(false);
+    assert_eq!(code, 100, "{out}{err}");
+    assert!(err.contains("LEAK"), "{out}{err}");
+    assert_eq!(f.run_count(), 2);
+    assert!(!f.trace().lines().any(|line| line == "doctests"));
+    assert_eq!(read(&f.junit_path()), first);
+    assert!(!f.receipt_path(false).exists());
+}
+
+#[test]
 fn the_first_bad_repeat_stops_the_lane_and_preserves_the_original_report() {
     let first = junit(WHOLE, &[(EARLY, ORDINARY)]);
     let correct = junit(&[EARLY], &[]);
@@ -781,6 +1023,7 @@ fn the_first_bad_repeat_stops_the_lane_and_preserves_the_original_report() {
         (3, 0, Some(failure.as_str())),
         (3, 0, None),
         (3, 77, Some(correct.as_str())),
+        (3, 200, Some(correct.as_str())),
         (4, 0, Some(failure.as_str())),
     ]
     .into_iter()
@@ -1361,11 +1604,15 @@ fn a_merge_gate_proof_cannot_consume_a_repeated_macos_receipt() {
 const INVENTORY: &str = r#"#!/bin/sh
 set -eu
 target=$3
-build='"target-directory":"'"$target"'","base-output-directories":["debug"],"non-test-binaries":{"ae":[{"name":"ae","kind":"bin-exe","path":"debug/ae"}]}'
+build='"target-directory":"'"$target"'","base-output-directories":["debug"],"non-test-binaries":{"ae":[{"name":"ae","kind":"bin-exe","path":"debug/ae","build-platform":"target"}]}'
 unit='"binary-id":"ae","binary-name":"ae","package-id":"ae 2026.1.1","kind":"lib","binary-path":"'"$target"'/debug/deps/ae-00001","build-platform":"target"'
 it='"binary-id":"ae::it","binary-name":"it","package-id":"ae 2026.1.1","kind":"test","binary-path":"'"$target"'/debug/deps/it-00002","build-platform":"target"'
 if [ "$2" = binaries-only ]; then
-    printf '{"rust-build-meta":{%s},"rust-binaries":{"ae":{%s},"ae::it":{%s}}}\n' "$build" "$unit" "$it"
+    binaries='"ae":{'"$unit"'}'
+    if [ "${SPEC_OMIT_IT_BINARY:-0}" = 0 ]; then
+        binaries="$binaries"',"ae::it":{'"$it"'}'
+    fi
+    printf '{"rust-build-meta":{%s},"rust-binaries":{%s}}\n' "$build" "$binaries"
     exit 0
 fi
 matched='{"ignored":false,"filter-match":{"status":"matches"}}'
