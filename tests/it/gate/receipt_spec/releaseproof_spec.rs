@@ -700,6 +700,64 @@ pub(super) fn normal_release_uses_hp_then_mac() {
     assert!(read(&fixture.old.tree.join("Cargo.toml")).contains("version = \"0.0.0\""));
 }
 
+#[test]
+fn release_reads_the_longest_repeat_proof_record() {
+    let fixture = ProofFixture::new("long-proof");
+    let (head, tree) = fixture.old.tree_head();
+    let names = ["a", "b", "c"].map(|suffix| {
+        let prefix = "ae::it boundary::";
+        format!("{prefix}{}{suffix}", "a".repeat(256 - prefix.len() - 1))
+    });
+    assert!(names.iter().all(|name| name.len() == 256));
+    spec_install(
+        &fixture.old.bin().join("uname"),
+        r#"#!/bin/sh
+case "$1" in
+    -s) echo Darwin ;;
+    -m) echo arm64 ;;
+    *) exec /usr/bin/uname "$@" ;;
+esac
+"#,
+    );
+    let (code, out, err) = fixture.run("test-macos", &[], &[]);
+    assert_eq!(code, 0, "write the subset receipt: {out}{err}");
+    let subset = fixture.old.receipts_dir().join(format!("macos-{tree}"));
+    let tail = format!("repeated=3\nrepeated_tests={}\n", names.join(";"));
+    spec_put(
+        &subset,
+        &format!("{}{tail}", replace_field(&read(&subset), "version", "2")),
+    );
+
+    let reply = replace_field(&fixture.original_reply, "version", "2");
+    let reply = replace_field(&reply, "inventory_count", "3");
+    fixture.reply(&format!("{reply}{tail}"));
+    let names = names.join(", ");
+    let expected = format!(
+        "Release proof: hp whole receipt of {tree}; repeated 3 times after one failure: Linux {names} and macOS {names}\n"
+    );
+    assert!((513..=2048).contains(&expected.len()));
+
+    let record = fixture.old.base.join("long-proof-record");
+    let (code, out, err) = fixture.run(
+        "release-proof",
+        &[&format!("record={}", record.display())],
+        &[],
+    );
+    assert_eq!(
+        code, 0,
+        "the proof writer must issue the record: {out}{err}"
+    );
+    assert_eq!(read(&record), expected);
+
+    let (code, out, err) = fixture.release(&[("AE_PROOF_STOP_DENY", "1")]);
+    assert_ne!(code, 0, "the fixture stops at deny: {out}{err}");
+    assert!(
+        err.contains("proof-deny-stop"),
+        "the release must accept the proof before it reaches deny: {out}{err}"
+    );
+    assert_eq!(fixture.old.tree_head().0, head);
+}
+
 pub(super) fn missing_hp_is_a_refusal() {
     let fixture = ProofFixture::new("release-nohp");
     let (code, out, err) = fixture.release(&[("AE_RELEASE_HP", "")]);

@@ -60,6 +60,7 @@ mod macreceipt_spec;
 mod modtree;
 #[path = "gate/receipt_spec/parallel_spec.rs"]
 mod parallel_spec;
+mod partial_repeat_spec;
 mod receipt_window;
 mod release_tool_pins;
 mod relpar_regress;

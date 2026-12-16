@@ -25,7 +25,7 @@ module compact  # OsConditional
 module deliver  # OsConditional
 module doors  # Fsync,ProcessTable
 module entry_app_spec::o8_panel_spec::apporch_live_spec  # OsConditional
-module gate  # OsConditional,ProcessTable,Recipe
+module gate  # OsConditional,ProcessTable,Recipe (includes partial_repeat_spec)
 module install  # ArchiveTool,OsConditional
 module lifecycle::retain_spec  # OsConditional
 module list_harness_spec  # ProcessTable
