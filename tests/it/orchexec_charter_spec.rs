@@ -3367,6 +3367,81 @@ die "run the real send helper: $!";
             "the watchdog cannot spend a second recovery after the loss"
         );
     }
+
+    #[test]
+    fn chatlag_recovery_spends_no_enter_on_a_pane_that_reads_dead_at_its_first_read() {
+        const BEFORE_PASTE: &str = "    if ($words[2] eq 'paste-buffer') {";
+        // The recovery leg alone reads its pane with a shell in the
+        // foreground: the agent's process is gone for that read, while the
+        // terminal still draws the staged continuation at the same address.
+        const FAULT: &str = r#"
+    if (($ENV{_AE_EVENT_ACTION} // '') eq 'auto-reseat-recover'
+        && $words[2] eq 'display-message' && $words[-2] eq $ENV{DEADREAD_PANE}
+        && $words[-1] eq $ENV{DEADREAD_FORMAT}) {
+        open my $probe, '-|', $real, @ARGV or die "pane probe: $!";
+        my $line = <$probe> // '';
+        close $probe or die "read pane probe: $?";
+        $line =~ s/ \| .*/ | sh/ or die "unexpected pane probe: $line";
+        open my $seen, '>>', "$root/deadread-probes" or die "open witness: $!";
+        print $seen "shell\n";
+        close $seen or die "write witness: $!";
+        print $line;
+        exit 0;
+    }
+"#;
+        let fixture = Fixture::new("deadread-recovery");
+        let rig = &fixture.rig;
+        let journal = rig.tool.dir.join("events.jsonl");
+        let shell = joined_load_env(rig);
+        assert!(JOINED_LOAD_TMUX.contains(BEFORE_PASTE));
+        fs::write(
+            rig.root.join("joined-load-bin/tmux"),
+            JOINED_LOAD_TMUX.replacen(BEFORE_PASTE, &format!("{FAULT}{BEFORE_PASTE}"), 1),
+        )
+        .expect("show the recovery leg a shell in the pane's foreground");
+        let mut env = chatlag_recovery_key_env(&shell, &journal);
+        env.extend([
+            ("DEADREAD_PANE", rig.tool.pane.as_str()),
+            ("DEADREAD_FORMAT", ae::tmux::PANE_PROBE_FORMAT),
+        ]);
+        let (_watchdog, mut steps, body) =
+            chatlag_unconfirmed_continuation_at(&fixture, "codex", "›\u{a0}", || {
+                fixture.start_with_env("deadread-recovery", &env)
+            });
+        steps.step();
+
+        assert_eq!(
+            rig.tool
+                .events()
+                .lines()
+                .filter(|line| line.contains("\"action\":\"auto-reseat-recover\""))
+                .count(),
+            0,
+            "a pane already dead at the first read leaves the one Enter unspent"
+        );
+        assert_eq!(
+            fs::read_to_string(rig.root.join("deadread-probes"))
+                .expect("witness of the recovery's liveness read"),
+            "shell\n",
+            "the recovery read its pane once and stopped at that first read"
+        );
+        assert!(
+            fixture.receipt().is_empty(),
+            "the brief remains unsubmitted"
+        );
+        assert_eq!(
+            fs::read_to_string(rig.root.join("enters")).unwrap_or_default(),
+            "",
+            "no Enter reaches the pane"
+        );
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        let rendered = chatlag_rendered_draft("›\u{a0}", &body);
+        rig.wait(
+            &rig.tool.pane,
+            "the composer still holds the exact continuation",
+            |screen| screen.contains(&rendered),
+        );
+    }
 }
 
 #[test]
