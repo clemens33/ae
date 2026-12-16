@@ -159,6 +159,7 @@ impl Fixture {
         };
         f.write_version(OLD);
         let real_date = passed(run_in(&f.home, &f.repo, "sh", &["-c", "command -v date"]));
+        // Release-verify needs Perl. Reuse it for fixture checksums and the HEAD-move shim.
         let real_perl = passed(run_in(&f.home, &f.repo, "sh", &["-c", "command -v perl"]));
         let real_git = passed(run_in(&f.home, &f.repo, "sh", &["-c", "command -v git"]));
         for (name, value) in [
@@ -957,6 +958,31 @@ fn release_prepare_refuses_when_the_callers_head_moves() {
     f.no_external_effect();
 }
 
+fn assert_neutral_tar_headers(mut bytes: &[u8], tool: &str) {
+    const BLOCK: usize = 512;
+    let octal = |field: &[u8]| {
+        let field = std::str::from_utf8(field).expect("ASCII tar number");
+        usize::from_str_radix(field.trim_matches([' ', '\0']), 8).expect("octal tar number")
+    };
+    let mut members = 0;
+    while let Some((header, contents)) = bytes.split_first_chunk::<BLOCK>() {
+        if header.iter().all(|&byte| byte == 0) {
+            assert_eq!(members, 4, "{tool}: tar member count");
+            return;
+        }
+        assert_eq!(octal(&header[108..116]), 0, "{tool}: uid");
+        assert_eq!(octal(&header[116..124]), 0, "{tool}: gid");
+        assert_eq!(&header[265..270], b"root\0", "{tool}: uname");
+        assert_eq!(&header[297..302], b"root\0", "{tool}: gname");
+        let size = octal(&header[124..136]);
+        bytes = contents
+            .get(size.next_multiple_of(BLOCK)..)
+            .expect("complete tar member");
+        members += 1;
+    }
+    panic!("{tool}: missing tar end block");
+}
+
 #[test]
 fn bundle_writes_neutral_owner_fields_on_the_available_tar_implementations() {
     let mut f = Fixture::new("relbundle-owner");
@@ -995,24 +1021,21 @@ fn bundle_writes_neutral_owner_fields_on_the_available_tar_implementations() {
             fs::Permissions::from_mode(0o755),
         )
         .expect("restore scratch directory permissions for cleanup");
-        let script = "my $fh = IO::Uncompress::Gunzip->new($ARGV[0]) or die; my $n = 0; \
-            while (read($fh, my $h, 512) == 512 && $h =~ /[^\\0]/) { \
-              die 'non-neutral owner' unless oct(substr($h,108,8))==0 && oct(substr($h,116,8))==0 \
-                && substr($h,265,5) eq \"root\\0\" && substr($h,297,5) eq \"root\\0\"; \
-              ++$n; my $skip = 512 * int((oct(substr($h,124,12)) + 511)/512); \
-              read($fh, my $b, $skip) == $skip or die if $skip; \
-            } print $n;";
-        let members = passed(f.cmd(
-            "real-perl",
+        let archive = f.repo.join(archive_name(DARWIN));
+        let tar = f.home.join("bundle.tar");
+        passed(f.cmd(
+            "sh",
             &[
-                "-MIO::Uncompress::Gunzip",
-                "-e",
-                script,
-                &archive_name(DARWIN),
+                "-c",
+                "gzip -dc \"$1\" >\"$2\"",
+                "sh",
+                archive.to_str().expect("archive path"),
+                tar.to_str().expect("tar path"),
             ],
             &[],
         ));
-        assert_eq!(members, "4", "{version}");
+        let bytes = fs::read(tar).expect("decompressed bundle");
+        assert_neutral_tar_headers(&bytes, tool);
     }
     assert!(!kinds.is_empty(), "the bundle test needs system tar");
 }
