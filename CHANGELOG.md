@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.68] - 2026-12-16
+Release proof: hp whole receipt of 106f5d813076bd641d4c4b6bd4a061e5ea55f915
+- Pin partial repeats of a whole test run before they exist
+- Pin that repeats read only their own run and refuse what nextest would hide
+- Pin that a repeated run keeps its first report in place and never overlooks an untracked file
+- Repeat one to three failed tests at once instead of losing a whole run
+- Pin version 2 as the first line of a whole receipt with repeats
+- Say that only the whole run goes on with the doctests after its repeats
+- Retry draft snapshots when a listed record moves
+- Pin that the public shutdown ends the acceptor and every read worker
+- Freeze the acceptance tests for admitting codex 0.178.0 to the busy steer
+- Admit codex 0.178.0 to the busy steer by its own footer, and say in the chat why a steer is off
+
 ## [v2026.12.67] - 2026-12-16
 Release proof: hp whole receipt of 9c368128eac91605b67fb868db565d3921268602
 - Install the frozen owner-proof slice 1 acceptance tests: charter 12 routing, rollout from charter 11 and role-owned verify reasons
