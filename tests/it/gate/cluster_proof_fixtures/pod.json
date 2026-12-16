@@ -1,0 +1,308 @@
+{
+  "apiVersion": "v1",
+  "kind": "Pod",
+  "metadata": {
+    "name": "ae-0123456789abcdef-1-abcde",
+    "namespace": "proof-fixture",
+    "uid": "fedcba98-7654-4abc-8765-43210fedcba9",
+    "generateName": "ae-0123456789abcdef-1-",
+    "creationTimestamp": "2026-12-15T12:00:00Z",
+    "generation": 1,
+    "resourceVersion": "12",
+    "labels": {
+      "batch.kubernetes.io/controller-uid": "01234567-89ab-4cde-8123-456789abcdef",
+      "batch.kubernetes.io/job-name": "ae-0123456789abcdef-1",
+      "controller-uid": "01234567-89ab-4cde-8123-456789abcdef",
+      "job-name": "ae-0123456789abcdef-1"
+    },
+    "ownerReferences": [
+      {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "name": "ae-0123456789abcdef-1",
+        "uid": "01234567-89ab-4cde-8123-456789abcdef",
+        "controller": true,
+        "blockOwnerDeletion": true
+      }
+    ]
+  },
+  "spec": {
+    "automountServiceAccountToken": false,
+    "containers": [
+      {
+        "args": [
+          "fixture wrapper\n",
+          "cluster-just-log",
+          "fixture build\n",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "test"
+        ],
+        "command": [
+          "/bin/sh",
+          "-ec"
+        ],
+        "env": [
+          {
+            "name": "AE_NODE_NAME",
+            "valueFrom": {
+              "fieldRef": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.nodeName"
+              }
+            }
+          },
+          {
+            "name": "HOME",
+            "value": "/work/home"
+          },
+          {
+            "name": "CARGO_HOME",
+            "value": "/work/cargo"
+          },
+          {
+            "name": "CARGO_TARGET_DIR",
+            "value": "/work/target"
+          },
+          {
+            "name": "RUSTUP_HOME",
+            "value": "/work/rustup"
+          },
+          {
+            "name": "CARGO_BUILD_JOBS",
+            "value": "6"
+          },
+          {
+            "name": "AE_TEST_THREADS",
+            "value": "6"
+          }
+        ],
+        "image": "docker.io/library/rust:1.97.1-bookworm@sha256:408fe88047cef61a2087653b0c5255fa51c0f2d6d94ddedd7a2562a9b91a46f6",
+        "imagePullPolicy": "IfNotPresent",
+        "name": "just",
+        "resources": {
+          "limits": {
+            "cpu": "7",
+            "memory": "16Gi"
+          },
+          "requests": {
+            "cpu": "7",
+            "memory": "16Gi"
+          }
+        },
+        "securityContext": {
+          "allowPrivilegeEscalation": false,
+          "capabilities": {
+            "drop": [
+              "ALL"
+            ]
+          }
+        },
+        "terminationMessagePath": "/dev/termination-log",
+        "terminationMessagePolicy": "File",
+        "volumeMounts": [
+          {
+            "mountPath": "/work",
+            "name": "work"
+          },
+          {
+            "mountPath": "/usr/local/bin",
+            "name": "login-bin"
+          },
+          {
+            "mountPath": "/dev/shm",
+            "name": "shm"
+          },
+          {
+            "mountPath": "/usr/lib/locale/en_US.utf8",
+            "name": "en-us-locale"
+          }
+        ]
+      }
+    ],
+    "dnsPolicy": "ClusterFirst",
+    "nodeSelector": {
+      "example.invalid/class": "large",
+      "example.invalid/queue": "standard"
+    },
+    "restartPolicy": "Never",
+    "schedulerName": "default-scheduler",
+    "securityContext": {
+      "fsGroup": 10001,
+      "runAsGroup": 10001,
+      "runAsNonRoot": true,
+      "runAsUser": 10001,
+      "seccompProfile": {
+        "type": "RuntimeDefault"
+      }
+    },
+    "terminationGracePeriodSeconds": 30,
+    "tolerations": [
+      {
+        "key": "example.invalid/class",
+        "operator": "Equal",
+        "value": "large",
+        "effect": "NoSchedule"
+      },
+      {
+        "key": "example.invalid/queue",
+        "operator": "Equal",
+        "value": "standard",
+        "effect": "NoSchedule"
+      },
+      {
+        "effect": "NoExecute",
+        "key": "node.kubernetes.io/not-ready",
+        "operator": "Exists",
+        "tolerationSeconds": 300
+      },
+      {
+        "effect": "NoExecute",
+        "key": "node.kubernetes.io/unreachable",
+        "operator": "Exists",
+        "tolerationSeconds": 300
+      },
+      {
+        "effect": "NoSchedule",
+        "key": "node.kubernetes.io/memory-pressure",
+        "operator": "Exists"
+      }
+    ],
+    "volumes": [
+      {
+        "emptyDir": {},
+        "name": "work"
+      },
+      {
+        "emptyDir": {},
+        "name": "login-bin"
+      },
+      {
+        "emptyDir": {
+          "medium": "Memory",
+          "sizeLimit": "1Gi"
+        },
+        "name": "shm"
+      },
+      {
+        "emptyDir": {},
+        "name": "en-us-locale"
+      }
+    ],
+    "enableServiceLinks": true,
+    "preemptionPolicy": "PreemptLowerPriority",
+    "priority": 0,
+    "serviceAccount": "default",
+    "serviceAccountName": "default",
+    "nodeName": "runner-fixture-a"
+  },
+  "status": {
+    "phase": "Succeeded",
+    "startTime": "2026-12-15T12:01:00Z",
+    "conditions": [
+      {
+        "type": "PodScheduled",
+        "status": "True",
+        "lastProbeTime": null,
+        "lastTransitionTime": "2026-12-15T12:00:00Z"
+      },
+      {
+        "type": "Initialized",
+        "status": "True",
+        "lastProbeTime": null,
+        "lastTransitionTime": "2026-12-15T12:01:00Z"
+      },
+      {
+        "type": "Ready",
+        "status": "False",
+        "lastProbeTime": null,
+        "lastTransitionTime": "2026-12-15T12:30:00Z",
+        "reason": "PodCompleted"
+      },
+      {
+        "type": "ContainersReady",
+        "status": "False",
+        "lastProbeTime": null,
+        "lastTransitionTime": "2026-12-15T12:30:00Z",
+        "reason": "PodCompleted"
+      }
+    ],
+    "hostIP": "192.0.2.1",
+    "hostIPs": [
+      {
+        "ip": "192.0.2.1"
+      }
+    ],
+    "podIP": "192.0.2.2",
+    "podIPs": [
+      {
+        "ip": "192.0.2.2"
+      }
+    ],
+    "qosClass": "Guaranteed",
+    "observedGeneration": 1,
+    "containerStatuses": [
+      {
+        "allocatedResources": {
+          "cpu": "7",
+          "memory": "16Gi"
+        },
+        "containerID": "containerd://cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "image": "sha256:897e260d0a1a5a5146433bdb73f62bd84f5f47e846d3485e5f70f63912b5917d",
+        "imageID": "docker.io/library/rust@sha256:408fe88047cef61a2087653b0c5255fa51c0f2d6d94ddedd7a2562a9b91a46f6",
+        "lastState": {},
+        "name": "just",
+        "ready": false,
+        "resources": {
+          "limits": {
+            "cpu": "7",
+            "memory": "16Gi"
+          },
+          "requests": {
+            "cpu": "7",
+            "memory": "16Gi"
+          }
+        },
+        "restartCount": 0,
+        "started": false,
+        "state": {
+          "terminated": {
+            "containerID": "containerd://cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "exitCode": 0,
+            "finishedAt": "2026-12-15T12:30:00Z",
+            "startedAt": "2026-12-15T12:01:00Z",
+            "reason": "Completed",
+            "message": "FIXTURE_MESSAGE"
+          }
+        },
+        "user": {
+          "linux": {
+            "gid": 10001,
+            "supplementalGroups": [
+              10001
+            ],
+            "uid": 10001
+          }
+        },
+        "volumeMounts": [
+          {
+            "mountPath": "/work",
+            "name": "work"
+          },
+          {
+            "mountPath": "/usr/local/bin",
+            "name": "login-bin"
+          },
+          {
+            "mountPath": "/dev/shm",
+            "name": "shm"
+          },
+          {
+            "mountPath": "/usr/lib/locale/en_US.utf8",
+            "name": "en-us-locale"
+          }
+        ]
+      }
+    ]
+  }
+}

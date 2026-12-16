@@ -99,7 +99,8 @@ format:
 # Every recipe that compiles or runs the workspace names `_build-host` as its first dependency,
 # or has such a recipe first, or only calls such recipes through `just`: `just` runs dependencies
 # first and in order, so the refusal comes before any cargo call. `release` opens with the same
-# text as its first command instead, because release specs read its header line exactly.
+# text as its first command instead, because release specs read its header line exactly. The three
+# recipes the owner admits on the MacBook in part open with `BUILD_HOST_ADMIT` instead (below).
 # `install` is the one exception: it builds one release binary, and it never refuses, so whoever
 # builds ae from source installs it on any machine.
 # `tests/it/gate/build_host.rs` derives that set from this file and pins it.
@@ -125,6 +126,32 @@ BUILD_HOST := '''
 _build-host:
     #!/bin/sh
     {{ BUILD_HOST }}
+
+# THE MACBOOK ADMISSION (owner ruling D57). `test-macos`, `_tmux-isolated` and `release-proof`
+# open with this text instead of naming `_build-host`. It defines `build_host_guard`, which is the
+# `BUILD_HOST` text itself, and runs it once in a subshell: where the guard would refuse,
+# `build_host_marked` is `yes`. Everywhere else the three recipes run exactly as before. On the
+# marked MacBook each admits only what the owner allowed there and refuses everything else with
+# `build_host_refuse <why>`, which prints why and then the guard's own refusal:
+#
+# - `test-macos` (also with `print=yes`) runs only the Mac subset HEAD commits: the working
+#   `.config/macos-subset` must hold the committed bytes (`subset_committed`), and `print=yes`
+#   prints the filterset without `cargo nextest list`, which compiles outside the sized lane.
+# - `_tmux-isolated` admits lane `test` with exactly `-E` and that committed subset's filterset,
+#   compared by content.
+# - `release-proof` admits only `cluster=` and `cluster-check=`, and only for a caller that holds
+#   the lane claim it names in AE_LANE_CLAIM; the verifier build runs `nice -n 10`, sized.
+#
+# `tests/it/gate/build_host.rs` pins the three names and that this text is `BUILD_HOST` in a function.
+BUILD_HOST_ADMIT := "build_host_guard() {\n" + BUILD_HOST + "}\n" + '''
+    build_host_marked=no
+    if ! (build_host_guard) 2>/dev/null; then build_host_marked=yes; fi
+    build_host_refuse() {
+        echo "build-host: $*" >&2
+        build_host_guard
+        exit 1
+    }
+'''
 
 # ── Testing ──────────────────────────────────────────────────────────
 
@@ -194,12 +221,15 @@ guards: _build-host rust-fmt-check
 # manifest that misses part of it. This recipe only reads the manifest, refuses a malformed
 # line, and renders the same nextest filterset the guard renders. The lane runs nextest only.
 # A whole green subset on a steady, clean Mac checkout writes its own receipt. `print=yes`
-# prints the filterset and the selected tests and runs nothing.
+# prints the filterset and the selected tests and runs nothing. On a MacBook that refuses builds
+# (`BUILD_HOST_ADMIT`) the manifest is HEAD's committed one, and `print=yes` prints the filterset
+# only.
 
 # Run the Mac boundary subset (`.config/macos-subset`); print=yes only prints it
-test-macos *args: _build-host
+test-macos *args:
     #!/usr/bin/env bash
     set -euo pipefail
+    {{ BUILD_HOST_ADMIT }}
     {{ NEST }}
     print=no
     for arg in "$@"; do
@@ -208,6 +238,10 @@ test-macos *args: _build-host
             *) echo "usage: just test-macos [print=yes]" >&2; exit 2 ;;
         esac
     done
+    {{ SUBSET }}
+    if [[ "$build_host_marked" == yes ]]; then
+        subset_committed || build_host_refuse "test-macos on this MacBook runs only the Mac subset HEAD commits: $subset_why"
+    fi
     {{ RECEIPT }}
     {{ RECEIPT_INVENTORY }}
     {{ PROOF }}
@@ -215,14 +249,13 @@ test-macos *args: _build-host
     if [[ "$print" == no ]]; then
         mac_receipt_start "{{ RUN_START }}" || true
     fi
-    {{ SUBSET }}
-    subset_render .config/macos-subset || { echo "test-macos: refused: $subset_why" >&2; exit 1; }
-    # The guard that keeps the manifest complete runs in this lane whatever the manifest says: a valid
-    # sparse manifest that drops `module gate` must not drop the guard from its own lane. The
-    # manifest's filterset is OR terms only, so one more term needs no parentheses.
-    subset_run="$subset_filterset | (binary_id(ae::it) & test(/^gate::macos_subset/))"
+    if [[ "$build_host_marked" == no ]]; then
+        subset_render .config/macos-subset || { echo "test-macos: refused: $subset_why" >&2; exit 1; }
+        subset_lane
+    fi
     if [[ "$print" == yes ]]; then
         printf '%s\n' "$subset_run"
+        if [[ "$build_host_marked" == yes ]]; then exit 0; fi
         cargo nextest list --locked --all-features --message-format oneline -E "$subset_run"
         exit 0
     fi
@@ -3238,6 +3271,14 @@ release:
 # not selected: <N> of <M>` line. Proof (A), the whole receipt, is always tried first, and an
 # extant whole receipt that fails its checks still refuses.
 #
+# (C) `cluster=<job>:<uid>` takes the Linux half from the CLUSTER PROOF instead (`CLUSTER`): the
+# whole green run of one Kubernetes Job, read live from the Kubernetes API, judged by this tree's
+# verifier and checked like the hp receipt. It never asks the hp, refuses while `CLUSTER_PROOF` is
+# off, and prints `Release proof: cluster whole receipt of <tree>, job <job>`. `cluster-check=`
+# reads and judges the same evidence, on or off, prints it, and writes no record and no file.
+# Neither combines with `hp=run` or AE_RELEASE_HP=local. On a MacBook that refuses builds these two
+# are the only admitted entries (`BUILD_HOST_ADMIT`), under a held lane claim.
+#
 # With `hp=run` (the release passes it) and neither proof, the two halves run
 # at the same time when needed: HP_LEG's hp_parallel starts the hp whole run, checks the local
 # receipt and runs the subset on a miss. Then this recipe checks the hp receipt as above.
@@ -3253,28 +3294,55 @@ release:
 # release notes. The progress lines stay on stdout as they happen.
 
 # Prove the hp whole suite (or its merge gate) plus the Mac subset for this clean commit (AE_RELEASE_HP, AE_RELEASE_HP_ROOT)
-release-proof *args: _build-host
+release-proof *args:
     #!/usr/bin/env bash
     set -euo pipefail
+    {{ BUILD_HOST_ADMIT }}
     {{ NEST }}
+    {{ DETACHED }}
     {{ RECEIPT }}
     {{ RECEIPT_INVENTORY }}
     {{ PROOF }}
     {{ MAC_RECEIPT }}
     {{ MERGE_PROOF }}
+    {{ CLUSTER }}
     proof_nextest_pin="{{ NEXTEST_VERSION }}"
     expect=""
     hp_run=no
     record=""
+    cluster=""
+    cluster_mode=""
     for arg in "$@"; do
         case "$arg" in
             expect=*) expect="${arg#expect=}" ;;
             hp=run) hp_run=yes ;;
             record=?*) record="${arg#record=}" ;;
-            *) proof_refuse "unknown argument '$arg' (usage: just release-proof [expect=<head>:<tree>] [hp=run] [record=<file>])" ;;
+            cluster=* | cluster-check=*)
+                [[ -z "$cluster_mode" ]] || proof_refuse "name one cluster= or cluster-check= selection, not two"
+                cluster_mode=proof
+                [[ "$arg" == cluster=* ]] || cluster_mode=check
+                cluster="${arg#*=}"
+                ;;
+            *) proof_refuse "unknown argument '$arg' (usage: just release-proof [expect=<head>:<tree>] [hp=run] [record=<file>] [cluster=<job>:<uid> | cluster-check=<job>:<uid>])" ;;
         esac
     done
-    proof_destination || proof_refuse "$proof_why"
+    if [[ -n "$cluster_mode" ]]; then
+        # The cluster route (`CLUSTER`) never asks the hp, and each conflict refuses before any call.
+        cluster_select "$cluster"
+        [[ "$hp_run" == no ]] || proof_refuse "hp=run asks the hp: it does not combine with a cluster selection"
+        [[ "${AE_RELEASE_HP:-}" != local ]] || proof_refuse "AE_RELEASE_HP=local is the human-only override of the hp route: it does not combine with a cluster selection"
+        if [[ "$cluster_mode" == check && -n "$record" ]]; then proof_refuse "cluster-check= is evidence only and writes no record="; fi
+        if [[ "$cluster_mode" == proof && "{{ CLUSTER_PROOF }}" != on ]]; then
+            proof_refuse "the cluster proof is off (CLUSTER_PROOF): cluster-check= reports a job as evidence only"
+        fi
+        if [[ "$build_host_marked" == yes ]] && ! cluster_claimed; then
+            build_host_refuse "release-proof on this MacBook builds the cluster verifier only under a held lane claim: $cluster_why"
+        fi
+    elif [[ "$build_host_marked" == yes ]]; then
+        build_host_refuse "release-proof on this MacBook admits only cluster= or cluster-check=, under a held lane claim"
+    else
+        proof_destination || proof_refuse "$proof_why"
+    fi
     proof_identity || proof_refuse "$proof_why"
     head="$id_head"
     tree="$id_tree"
@@ -3282,6 +3350,43 @@ release-proof *args: _build-host
         proof_refuse "this checkout is $head:$tree, not the $expect the release named"
     fi
     echo "release-proof: clean tree $tree at HEAD $head"
+
+    if [[ -n "$cluster_mode" ]]; then
+        reply_dir="$(mktemp -d)"
+        trap 'status=$?; rm -rf "$reply_dir"; exit "$status"' EXIT
+        cluster_dir="$reply_dir"
+        mac_reused=no
+        # The verifier build (owner ruling D57 on the MacBook): sized and at nice 10, in a forked
+        # shell through `nest`, so the sizing exports never reach the Mac half.
+        cluster_run() {
+            {{ SIZING }}
+            size_counts
+            size_say "release-proof cluster verifier"
+            detached nice -n 10 cargo run --locked --quiet --example cluster_proof -- verify "$@"
+        }
+        cluster_prove
+        proof_same "$head" "$tree" || proof_refuse "$proof_why while the cluster proof was verified"
+        echo "release-proof: the cluster ran the whole suite green on this tree $((age / 60)) min ago: job $cluster_job, Pod $cluster_pod, node $cluster_fact_node_name"
+        if [[ "$cluster_mode" == check ]]; then
+            echo "release-proof: evidence only, not a release proof: cluster job $cluster_job for tree $tree"
+            exit 0
+        fi
+        proof_line="Release proof: cluster whole receipt of $tree, job $cluster_job"
+        echo "release-proof: $proof_line"
+        if ! mac_receipt_reuse; then
+            echo "release-proof: running the Mac boundary subset, just test-macos"
+            nest just test-macos || proof_refuse "the Mac boundary subset failed"
+            proof_same "$head" "$tree" || proof_refuse "$proof_why while the Mac subset ran"
+        fi
+        cluster_audit
+        proof_record_write
+        if [[ "$mac_reused" == yes ]]; then
+            echo "release-proof: ok: the cluster ran the whole suite and the Mac receipt proves the boundary subset, on HEAD $head"
+        else
+            echo "release-proof: ok: the cluster ran the whole suite and this Mac the boundary subset, on HEAD $head"
+        fi
+        exit 0
+    fi
 
     if [[ "$AE_RELEASE_HP" == local ]]; then
         echo "release-proof: DEVIATION: whole suite on this Mac, no hp proof (AE_RELEASE_HP=local, the human-only override)"
@@ -3361,24 +3466,7 @@ release-proof *args: _build-host
         [[ "$hp_host" =~ $host_re ]] || proof_refuse "the hp answered no plain host name on its first line"
         size="$(wc -c <"$reply_dir/receipt" | tr -d ' ')"
         ((size <= 8192)) || proof_refuse "the hp receipt is larger than 8192 bytes"
-        receipt_parse "$reply_dir/receipt" || proof_refuse "the hp receipt is $receipt_why"
-        [[ "$r_tree" == "$tree" ]] || proof_refuse "the hp receipt names tree $r_tree, not $tree"
-        [[ "$r_head" == "$head" ]] || proof_refuse "the hp receipt names HEAD $r_head, not $head"
-        for key in lock_hash toolchain_pin rustc; do
-            receipt_fact "$key" || proof_refuse "this Mac cannot read its $key: $receipt_why"
-            name="r_$key"
-            [[ "${!name}" == "$fact" ]] || proof_refuse "$key differs (hp: ${!name}; this Mac: $fact)"
-        done
-        hp_nextest="${r_nextest#cargo-nextest }"
-        if [[ "$hp_nextest" == "$r_nextest" || "${hp_nextest%% *}" != "{{ NEXTEST_VERSION }}" ]]; then
-            proof_refuse "the hp ran $r_nextest, not the pinned cargo-nextest {{ NEXTEST_VERSION }}"
-        fi
-        [[ "$r_host" == "$hp_host" ]] || proof_refuse "the receipt was written on $r_host, but the hp answered as $hp_host"
-        receipt_fact host || proof_refuse "this Mac cannot read its host name: $receipt_why"
-        [[ "$r_host" != "$fact" ]] || proof_refuse "the receipt was written on this Mac ($fact), not on the hp"
-        age=$(($(date -u +%s) - $(receipt_epoch "$r_time")))
-        ((age >= -300)) || proof_refuse "the hp receipt is dated $((-age)) s in the future, beyond the 300 s of clock skew allowed"
-        ((age <= 86400)) || proof_refuse "the hp receipt is stale: $((age / 3600)) h old, the limit is 24 h"
+        proof_linux_receipt "$reply_dir/receipt" hp "$hp_host"
         proof_same "$head" "$tree" || proof_refuse "$proof_why while the hp was asked"
         echo "release-proof: the hp ($r_host) ran the whole suite green on this tree $((age / 60)) min ago"
         proof_line="Release proof: hp whole receipt of $tree"
@@ -4010,7 +4098,7 @@ LLVM_COV_VERSION := "0.9.0"
 # `cargo +{{ FUZZ_TOOLCHAIN }}`; compile checks use the product's unchanged pin.
 CARGO_FUZZ_VERSION := "0.13.2"
 FUZZ_TOOLCHAIN := "nightly-2026-08-20"
-FUZZ_TARGETS := "archive_harness console_draft_name config_parse meta_parse launch_cmd_lex config_command config_roster_edit quota_claude_cache quota_feed quota_codex_rollout quota_grok_log quota_agy_output quota_go_usage quota_copilot_user quota_muse_usage agy_limit_pane quota_history usage_claude_transcript usage_codex_rollout usage_prices usage_scan_journal harness_observed picker_agents launch_stamp last_live_epochs codex_config sanitize_field request_id_select events_parse worker_birth event_stamp journal_append board_claude board_codex board_grok board_muse board_agy board_opencode brief_retry_record self_reseat_request challenge_summary console_command app_view app_instance ask_unframe lease_holder card_body effort_flag effort_record effort_fold taskrec_fold token_parse codex_developer_record link_scan reader_decode reader_markdown panel_episode startup_dialog unreach_fold login_fold jump_return wait_moved autoreseat_episode stats_fold stats_store stats_disk tool_calls_claude tool_calls_codex usage_lines tool_stats_fold tool_stats_incr tool_stats_doc memo_view worktree_porcelain opencode_variant redact_text desk_record desk_backlog desk_pin watchdog_checkpoint web_request topic_card vendorblock_record tool_version web_decide_choices web_sessions control_stream evidence_models_dev evidence_store chat_md telegram_blocked orchestrator_wake"
+FUZZ_TARGETS := "archive_harness console_draft_name config_parse meta_parse launch_cmd_lex config_command config_roster_edit quota_claude_cache quota_feed quota_codex_rollout quota_grok_log quota_agy_output quota_go_usage quota_copilot_user quota_muse_usage agy_limit_pane quota_history usage_claude_transcript usage_codex_rollout usage_prices usage_scan_journal harness_observed picker_agents launch_stamp last_live_epochs codex_config sanitize_field request_id_select events_parse worker_birth event_stamp journal_append board_claude board_codex board_grok board_muse board_agy board_opencode brief_retry_record self_reseat_request challenge_summary console_command app_view app_instance ask_unframe lease_holder card_body effort_flag effort_record effort_fold taskrec_fold token_parse codex_developer_record link_scan reader_decode reader_markdown panel_episode startup_dialog unreach_fold login_fold jump_return wait_moved autoreseat_episode stats_fold stats_store stats_disk tool_calls_claude tool_calls_codex usage_lines tool_stats_fold tool_stats_incr tool_stats_doc memo_view worktree_porcelain opencode_variant redact_text desk_record desk_backlog desk_pin watchdog_checkpoint web_request topic_card vendorblock_record tool_version web_decide_choices web_sessions control_stream evidence_models_dev evidence_store chat_md telegram_blocked orchestrator_wake cluster_proof"
 # Arrived with the FIRST runtime dependency (P4.3): cargo-deny gates the graph's
 # advisories/licenses/bans/sources, cargo-vet gates its PROVENANCE (who reviewed
 # the code). See `rust-vet`.
@@ -5009,6 +5097,39 @@ SUBSET := '''
         subset_filterset="kind(lib) | kind(bin)"
         if [[ -n "$terms" ]]; then subset_filterset="$subset_filterset | (binary_id(ae::it) & ($terms))"; fi
     }
+    # subset_lane: the filterset the lane runs in $subset_run. The guard that keeps the manifest
+    # complete runs in this lane whatever the manifest says: a valid sparse manifest that drops
+    # `module gate` must not drop the guard from its own lane. The manifest's filterset is OR terms
+    # only, so one more term needs no parentheses.
+    subset_lane() { subset_run="$subset_filterset | (binary_id(ae::it) & test(/^gate::macos_subset/))"; }
+    # subset_committed: $subset_run rendered from HEAD's committed `.config/macos-subset`, or return 1
+    # with $subset_why. The working file must hold exactly the committed bytes, so what a MacBook
+    # that refuses builds runs is what HEAD names (`BUILD_HOST_ADMIT`).
+    subset_committed() {
+        local blob work copy
+        subset_why=""
+        subset_run=""
+        blob="$(git rev-parse --verify -q 'HEAD:.config/macos-subset' 2>/dev/null)" || { subset_why="HEAD holds no .config/macos-subset"; return 1; }
+        work="$(git hash-object --no-filters -- .config/macos-subset 2>/dev/null)" || work=""
+        if [[ "$work" != "$blob" ]]; then subset_why="the working .config/macos-subset differs from HEAD's"; return 1; fi
+        copy="$(mktemp "${TMPDIR:-/tmp}/ae-subset.XXXXXX")" || { subset_why="no temporary file for HEAD's manifest"; return 1; }
+        if ! git cat-file blob "$blob" >"$copy" 2>/dev/null || ! subset_render "$copy"; then
+            rm -f "$copy"
+            subset_why="HEAD's .config/macos-subset: ${subset_why:-it cannot be read}"
+            return 1
+        fi
+        rm -f "$copy"
+        subset_lane
+    }
+    # subset_admits <lane> <args...>: the one lane a MacBook that refuses builds runs, lane `test`
+    # with exactly `-E` and the committed subset's filterset; else return 1 with $subset_why
+    subset_admits() {
+        subset_committed || return 1
+        if [[ "$1" != test || $# != 3 || "$2" != -E || "$3" != "$subset_run" ]]; then
+            subset_why="only lane test with -E and the filterset of HEAD's Mac subset is admitted"
+            return 1
+        fi
+    }
 '''
 
 # THE RELEASE PROOF HELPERS, shared by `release-proof` and the `release` recipe that calls it.
@@ -5046,16 +5167,47 @@ PROOF := '''
         if [[ -z "$root" ]]; then proof_why="AE_RELEASE_HP_ROOT is unset: name the hp main checkout, there is no default"; return 1; fi
         if [[ ! "$root" =~ $root_re || "$root/" == *"/../"* ]]; then proof_why="AE_RELEASE_HP_ROOT is not an absolute path without .. segments: $root"; return 1; fi
     }
+    # proof_linux_receipt <file> <origin> <writer>: the strict receipt of the Linux whole run, in
+    # r_<key>, names this $head and $tree, was built from this Mac's Cargo.lock, toolchain pin and
+    # rustc with the pinned nextest ($proof_nextest_pin), was written on <writer> and not on this
+    # Mac, and is at most 24 h old and 300 s in the future ($age); else proof_refuse. The hp route
+    # and the cluster route share it; <origin> (`hp` or `cluster`) names the route in each refusal.
+    proof_linux_receipt() {
+        local file="$1" origin="$2" writer="$3" key name hp_nextest
+        receipt_parse "$file" || proof_refuse "the $origin receipt is $receipt_why"
+        [[ "$r_tree" == "$tree" ]] || proof_refuse "the $origin receipt names tree $r_tree, not $tree"
+        [[ "$r_head" == "$head" ]] || proof_refuse "the $origin receipt names HEAD $r_head, not $head"
+        for key in lock_hash toolchain_pin rustc; do
+            receipt_fact "$key" || proof_refuse "this Mac cannot read its $key: $receipt_why"
+            name="r_$key"
+            [[ "${!name}" == "$fact" ]] || proof_refuse "$key differs ($origin: ${!name}; this Mac: $fact)"
+        done
+        hp_nextest="${r_nextest#cargo-nextest }"
+        if [[ "$hp_nextest" == "$r_nextest" || "${hp_nextest%% *}" != "$proof_nextest_pin" ]]; then
+            proof_refuse "the $origin ran $r_nextest, not the pinned cargo-nextest $proof_nextest_pin"
+        fi
+        [[ "$r_host" == "$writer" ]] || proof_refuse "the receipt was written on $r_host, but the $origin answered as $writer"
+        receipt_fact host || proof_refuse "this Mac cannot read its host name: $receipt_why"
+        [[ "$r_host" != "$fact" ]] || proof_refuse "the receipt was written on this Mac ($fact), not on the $origin"
+        age=$(($(date -u +%s) - $(receipt_epoch "$r_time")))
+        ((age >= -300)) || proof_refuse "the $origin receipt is dated $((-age)) s in the future, beyond the 300 s of clock skew allowed"
+        ((age <= 86400)) || proof_refuse "the $origin receipt is stale: $((age / 3600)) h old, the limit is 24 h"
+    }
     # THE PROOF LINE a release carries in its CHANGELOG.md entry, right below the heading, and
-    # in its notes. proof_line_kind <line>: whole, merge or deviation in $proof_kind (for whole,
-    # the tree in $proof_line_tree), or return 1 when the line is none of the three.
+    # in its notes. proof_line_kind <line>: whole, cluster, merge or deviation in $proof_kind (for
+    # whole and cluster, the tree in $proof_line_tree), or return 1 when the line is none of the four.
     proof_line_kind() {
+        local LC_ALL=C
         local whole_re='^Release proof: hp whole receipt of ([0-9a-f]{40})$'
+        local cluster_re='^Release proof: cluster whole receipt of ([0-9a-f]{40}), job ae-[0-9a-f]{16}-[1-3]$'
         local merge_re='^Release proof: hp merge gate on base [0-9a-f]{40}, whole receipt age (0|[1-9][0-9]{0,4})s, not selected: (0 of all|(0|[1-9][0-9]{0,8}) of (0|[1-9][0-9]{0,8}))$'
         proof_kind=""
         proof_line_tree=""
         if [[ "$1" =~ $whole_re ]]; then
             proof_kind=whole
+            proof_line_tree="${BASH_REMATCH[1]}"
+        elif [[ "$1" =~ $cluster_re ]]; then
+            proof_kind=cluster
             proof_line_tree="${BASH_REMATCH[1]}"
         elif [[ "$1" =~ $merge_re ]]; then
             proof_kind=merge
@@ -5075,6 +5227,207 @@ PROOF := '''
     }
 '''
 
+# THE CLUSTER PROOF, proof (C) of `release-proof` (docs/development.md, "Release proof"): a whole
+# green `just test` that ran as one Kubernetes Job, read live from the Kubernetes API and judged by
+# the proved tree's own verifier (`examples/cluster_proof.rs` over `src/l2_model/cluster_proof.rs`).
+# `release-proof cluster=<job>:<uid>` proves with it while `CLUSTER_PROOF` is on;
+# `cluster-check=<job>:<uid>` reports it as evidence only, on or off, and writes no file.
+#
+# The authority is release configuration the owner writes outside the repository, as for the hp.
+# `cluster_pins` checks it before any call: AE_RELEASE_KUBE (the absolute path of the kube client
+# file itself, outside this checkout), AE_RELEASE_KUBECONFIG (an absolute file),
+# AE_RELEASE_KUBE_CONTEXT, AE_RELEASE_KUBE_SERVER (the exact https URL), AE_RELEASE_KUBE_CA_SHA256
+# (SHA-256 of the context's certificate-authority-data text), AE_RELEASE_KUBE_NS (a DNS label) and
+# AE_RELEASE_KUBE_PLACEMENT_SHA256 (SHA-256 of the Job template's canonical placement).
+#
+# Every call goes through `cluster_kube`: no inherited KUBECONFIG or proxy variable, one client,
+# one file, one context, one namespace, at most 30 s. `cluster_bind` reads only the context's
+# cluster fields, never a credential: the context, server and CA digest must equal the pins, and
+# no CA file, insecure flag, TLS server name or proxy may be set. `cluster_fetch` stages the Job,
+# the Pods its controller UID selects, the container log, the Pod and the Job again, each within
+# its cap (262144 bytes of JSON, 33554432 of log): a failed call, a timeout or a cap hit refuses.
+# The kubeconfig's SHA-256 is taken before the bind and after the last read, and a change refuses
+# before the verifier runs. `cluster_prove` then runs the verifier (`cluster_run`, which the recipe
+# defines, sized and at nice 10) and the receipt checks the hp route makes (`proof_linux_receipt`),
+# with the Pod as the writer. Nothing local proves anything: the replies live in the caller's
+# temporary directory, and the audit file `cluster-<tree>` that a proof writes is never read.
+CLUSTER_PROOF := "off"
+CLUSTER := '''
+    # cluster_select <job>:<uid>: $cluster_job and $cluster_uid, or proof_refuse
+    cluster_select() {
+        local LC_ALL=C job_re='^ae-[0-9a-f]{16}-[1-3]$' uid_re='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        cluster_job="${1%%:*}"
+        cluster_uid="${1#*:}"
+        if [[ "$1" != *:* || ! "$cluster_job" =~ $job_re || ! "$cluster_uid" =~ $uid_re ]]; then
+            proof_refuse "the cluster selection is not ae-<16 hex>-<1-3>:<lowercase UUID>: $1"
+        fi
+    }
+    # cluster_claimed: AE_LANE_CLAIM names a lock, and this checkout's lane lock ($gate_owner, from
+    # `DETACHED`) is held under that name; else return 1 with $cluster_why
+    cluster_claimed() {
+        local LC_ALL=C claim="${AE_LANE_CLAIM:-}" claim_re='^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$' line=""
+        cluster_why=""
+        if [[ ! "$claim" =~ $claim_re ]]; then cluster_why="AE_LANE_CLAIM names no lock: '$claim'"; return 1; fi
+        if [[ -n "$gate_owner" && -f "$gate_owner" ]]; then IFS= read -r line <"$gate_owner" || true; fi
+        if [[ -z "$line" ]]; then cluster_why="the lane is free: claim it first (just lane-lock claim $claim)"; return 1; fi
+        if [[ "${line%% *}" != "$claim" ]]; then cluster_why="the lane is held by $line, not by $claim"; return 1; fi
+    }
+    # cluster_pins: the seven release pins are well formed and the client lies outside this
+    # checkout; the timeout tool in $cluster_bound; or proof_refuse
+    cluster_pins() {
+        local LC_ALL=C kube="${AE_RELEASE_KUBE:-}" config="${AE_RELEASE_KUBECONFIG:-}" dir top common
+        local hex_re='^[0-9a-f]{64}$' context_re='^[A-Za-z0-9._@:/+-]+$' ns_re='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+        local server_re='^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$'
+        if [[ "$kube" != /* || -L "$kube" || ! -f "$kube" || ! -x "$kube" ]]; then
+            proof_refuse "AE_RELEASE_KUBE is not the absolute path of an executable kube client file (a link does not count): $kube"
+        fi
+        dir="$(cd -P "${kube%/*}/" 2>/dev/null && pwd -P)" || proof_refuse "the directory of AE_RELEASE_KUBE cannot be resolved: $kube"
+        top="$(git rev-parse --show-toplevel 2>/dev/null)" && top="$(cd -P "$top" 2>/dev/null && pwd -P)" || proof_refuse "not inside a git checkout"
+        common="$(receipt_root "$(git rev-parse --git-common-dir 2>/dev/null || true)")" || proof_refuse "not inside a git checkout"
+        if [[ "$dir/" == "$top/"* || "$dir/" == "$common/"* ]]; then
+            proof_refuse "AE_RELEASE_KUBE lies inside this checkout: the client must not come from the tree it proves"
+        fi
+        if [[ "$config" != /* || ! -f "$config" || ! -r "$config" ]]; then
+            proof_refuse "AE_RELEASE_KUBECONFIG is not the absolute path of a readable file: $config"
+        fi
+        [[ "${AE_RELEASE_KUBE_CONTEXT:-}" =~ $context_re ]] || proof_refuse "AE_RELEASE_KUBE_CONTEXT is not a plain context name: ${AE_RELEASE_KUBE_CONTEXT:-}"
+        [[ "${AE_RELEASE_KUBE_SERVER:-}" =~ $server_re ]] || proof_refuse "AE_RELEASE_KUBE_SERVER is not an https://host[:port][/path] URL: ${AE_RELEASE_KUBE_SERVER:-}"
+        [[ "${AE_RELEASE_KUBE_CA_SHA256:-}" =~ $hex_re ]] || proof_refuse "AE_RELEASE_KUBE_CA_SHA256 is not 64 lowercase hex digits"
+        [[ "${AE_RELEASE_KUBE_NS:-}" =~ $ns_re ]] || proof_refuse "AE_RELEASE_KUBE_NS is not a DNS label: ${AE_RELEASE_KUBE_NS:-}"
+        [[ "${AE_RELEASE_KUBE_PLACEMENT_SHA256:-}" =~ $hex_re ]] || proof_refuse "AE_RELEASE_KUBE_PLACEMENT_SHA256 is not 64 lowercase hex digits"
+        cluster_bound="$(command -v timeout || command -v gtimeout || true)"
+        [[ -n "$cluster_bound" ]] || proof_refuse "the kube calls need timeout (GNU coreutils; gtimeout on a Mac with brew coreutils)"
+    }
+    # cluster_kube <args...>: one call of the pinned client with the pinned file, context and
+    # namespace, without an inherited KUBECONFIG or proxy variable, bounded to 30 s
+    cluster_kube() {
+        env -u KUBECONFIG -u HTTPS_PROXY -u HTTP_PROXY -u NO_PROXY -u https_proxy -u http_proxy -u no_proxy \
+            "$cluster_bound" 30 "$AE_RELEASE_KUBE" --kubeconfig "$AE_RELEASE_KUBECONFIG" \
+            --context "$AE_RELEASE_KUBE_CONTEXT" --request-timeout=20s -n "$AE_RELEASE_KUBE_NS" "$@" </dev/null
+    }
+    # cluster_digest <file>: its SHA-256 in $cluster_sum, or proof_refuse
+    cluster_digest() {
+        local LC_ALL=C hex_re='^[0-9a-f]{64}$'
+        cluster_sum="$(receipt_sha "$1" 2>/dev/null | cut -d' ' -f1)" || cluster_sum=""
+        [[ "$cluster_sum" =~ $hex_re ]] || proof_refuse "the SHA-256 of $1 cannot be read"
+    }
+    # cluster_bind: the pinned context's cluster fields, read without any credential, equal the
+    # pins; or proof_refuse
+    cluster_bind() {
+        local LC_ALL=C out="$cluster_dir/authority" status=0 line n=0 size ca_sum
+        local context="" server="" ca="" ca_file="" insecure="" tls_name="" proxy=""
+        local fields='{.contexts[0].name}{"\n"}{.clusters[0].cluster.server}{"\n"}{.clusters[0].cluster.certificate-authority-data}{"\n"}{.clusters[0].cluster.certificate-authority}{"\n"}{.clusters[0].cluster.insecure-skip-tls-verify}{"\n"}{.clusters[0].cluster.tls-server-name}{"\n"}{.clusters[0].cluster.proxy-url}{"\n"}'
+        cluster_kube config view --minify --raw -o "jsonpath=$fields" 2>"$cluster_dir/authority.err" | head -c 65537 >"$out" || status=$?
+        ((status == 0)) || proof_refuse "the kube client cannot read the pinned context (exit $status)"
+        size="$(wc -c <"$out" | tr -d ' ')"
+        if ((size > 65536)) || [[ -n "$(tail -c 1 "$out" | tr -d '\n')" ]]; then
+            proof_refuse "the kube client answered the context fields in no LF-ended text of at most 64 KiB"
+        fi
+        while IFS= read -r line; do
+            n=$((n + 1))
+            case "$n" in
+                1) context="$line" ;;
+                2) server="$line" ;;
+                3) ca="$line" ;;
+                4) ca_file="$line" ;;
+                5) insecure="$line" ;;
+                6) tls_name="$line" ;;
+                7) proxy="$line" ;;
+            esac
+        done <"$out"
+        ((n == 7)) || proof_refuse "the kube client answered $n lines for the 7 fields of the pinned context"
+        [[ "$context" == "$AE_RELEASE_KUBE_CONTEXT" ]] || proof_refuse "the kubeconfig resolves context $context, not the pinned $AE_RELEASE_KUBE_CONTEXT"
+        [[ "$server" == "$AE_RELEASE_KUBE_SERVER" ]] || proof_refuse "the pinned context names server $server, not the pinned $AE_RELEASE_KUBE_SERVER"
+        ca_sum="$(printf '%s' "$ca" | receipt_sha | cut -d' ' -f1)" || ca_sum=""
+        [[ -n "$ca" && "$ca_sum" == "$AE_RELEASE_KUBE_CA_SHA256" ]] || proof_refuse "the certificate-authority-data of the pinned context is not the pinned CA"
+        [[ -z "$ca_file$insecure$tls_name$proxy" ]] || proof_refuse "the pinned context sets a CA file, insecure-skip-tls-verify, tls-server-name or proxy-url"
+    }
+    # cluster_get <name> <cap> <kube args...>: one reply in $cluster_dir/<name>, at most <cap>
+    # bytes; or proof_refuse
+    cluster_get() {
+        local name="$1" cap="$2" status=0 size
+        shift 2
+        cluster_kube "$@" 2>"$cluster_dir/$name.err" | head -c "$((cap + 1))" >"$cluster_dir/$name" || status=$?
+        if ((status != 0)); then
+            head -c 2048 "$cluster_dir/$name.err" | sed 's/^/release-proof: kube: /' >&2 || true
+            proof_refuse "the kube call for $name failed (exit $status)"
+        fi
+        size="$(wc -c <"$cluster_dir/$name" | tr -d ' ')"
+        ((size <= cap)) || proof_refuse "the kube reply for $name is larger than $cap bytes"
+    }
+    # cluster_fetch: steps 1-5, the Job, its Pods, the log, the Pod and the Job again, in
+    # $cluster_dir, and the one Pod's name in $cluster_pod; or proof_refuse
+    cluster_fetch() {
+        local LC_ALL=C names
+        cluster_get job1 262144 get job "$cluster_job" -o json
+        cluster_get pods 262144 get pods -l "batch.kubernetes.io/controller-uid=$cluster_uid" -o json
+        names="$(grep -oE "\"$cluster_job-[a-z0-9]{5}\"" "$cluster_dir/pods" | sort -u)" || names=""
+        if [[ -z "$names" || "$names" == *$'\n'* ]]; then
+            proof_refuse "the Pods of job $cluster_job name no single Pod of that Job"
+        fi
+        cluster_pod="${names//\"/}"
+        cluster_get log 33554432 logs "$cluster_pod" -c just --limit-bytes=33554433
+        cluster_get pod2 262144 get pod "$cluster_pod" -o json
+        cluster_get job2 262144 get job "$cluster_job" -o json
+    }
+    # cluster_facts: the verifier's fixed fact lines, in cluster_fact_<key>, for this route's Pod;
+    # or proof_refuse
+    cluster_facts() {
+        local line key seen=""
+        local want="verdict pod pod_uid image_id node_name started_at finished_at completion_time nextest doctest_ok doctest_ignored"
+        while IFS= read -r line; do
+            key="${line%%=*}"
+            if [[ "$line" != *=* || " $want " != *" $key "* ]]; then proof_refuse "the verifier printed an unknown fact: $line"; fi
+            printf -v "cluster_fact_$key" '%s' "${line#*=}"
+            seen="${seen:+$seen }$key"
+        done <"$cluster_dir/facts"
+        [[ "$seen" == "$want" ]] || proof_refuse "the verifier printed the facts '$seen', not '$want'"
+        [[ "$cluster_fact_verdict" == pass ]] || proof_refuse "the verifier's verdict is $cluster_fact_verdict"
+        [[ "$cluster_fact_pod" == "$cluster_pod" ]] || proof_refuse "the verifier judged Pod $cluster_fact_pod, not the $cluster_pod this route read"
+    }
+    # cluster_prove: steps 0-8 for $head and $tree: the proved run's receipt in r_<key> and its
+    # facts in cluster_fact_<key>; or proof_refuse
+    cluster_prove() {
+        cluster_pins
+        cluster_digest "$AE_RELEASE_KUBE"
+        cluster_client_sum="$cluster_sum"
+        cluster_digest "$AE_RELEASE_KUBECONFIG"
+        cluster_config_sum="$cluster_sum"
+        echo "release-proof: reading cluster job $cluster_job ($cluster_uid) in namespace $AE_RELEASE_KUBE_NS"
+        cluster_bind
+        cluster_fetch
+        cluster_digest "$AE_RELEASE_KUBECONFIG"
+        [[ "$cluster_sum" == "$cluster_config_sum" ]] || proof_refuse "AE_RELEASE_KUBECONFIG changed while the cluster was read"
+        echo "release-proof: judging the replies with this tree's verifier (cargo run --example cluster_proof)"
+        nest cluster_run "head=$head" "tree=$tree" "job=$cluster_job" "uid=$cluster_uid" "ns=$AE_RELEASE_KUBE_NS" \
+            "placement=$AE_RELEASE_KUBE_PLACEMENT_SHA256" "now=$(date -u +%s)" "job1=$cluster_dir/job1" \
+            "pods=$cluster_dir/pods" "log=$cluster_dir/log" "pod2=$cluster_dir/pod2" "job2=$cluster_dir/job2" \
+            "receipt=$cluster_dir/receipt" >"$cluster_dir/facts" || proof_refuse "the cluster proof verifier did not accept job $cluster_job"
+        cluster_facts
+        proof_linux_receipt "$cluster_dir/receipt" cluster "$cluster_pod"
+    }
+    # cluster_audit: the audit record .local/gate-receipts/cluster-<tree> of the main checkout
+    # (temp + mv); no reader takes it as proof
+    cluster_audit() {
+        local root dir tmp
+        root="$(receipt_root "$(git rev-parse --git-common-dir 2>/dev/null || true)")" || proof_refuse "not inside a git checkout"
+        dir="$root/.local/gate-receipts"
+        tmp="$dir/.cluster-$tree.tmp.$$"
+        if ! mkdir -p "$dir" || ! {
+            printf 'kind=cluster-proof-audit\nversion=1\n'
+            printf '%s=%s\n' tree "$tree" head "$head" job "$cluster_job" uid "$cluster_uid" \
+                pod "$cluster_fact_pod" pod_uid "$cluster_fact_pod_uid" image_id "$cluster_fact_image_id" \
+                node_name "$cluster_fact_node_name" completion_time "$cluster_fact_completion_time" \
+                nextest "$cluster_fact_nextest" doctest_ok "$cluster_fact_doctest_ok" \
+                doctest_ignored "$cluster_fact_doctest_ignored" client_sha256 "$cluster_client_sum" \
+                kubeconfig_sha256 "$cluster_config_sum" verified "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        } >"$tmp" || ! mv "$tmp" "$dir/cluster-$tree"; then
+            rm -f "$tmp"
+            proof_refuse "the audit record cannot be written to $dir/cluster-$tree"
+        fi
+    }
+'''
+
 # THE MERGE-GATE PROOF, proof (B) of `release-proof` (docs/development.md, "Release proof"), tried
 # only when the hp has no whole receipt for this tree. It stands in for the hp whole run when:
 #
@@ -5088,8 +5441,10 @@ PROOF := '''
 #    Cargo.lock and rust-toolchain.toml blobs, the merge gate's rustc and nextest, at most 24 h old),
 #    or when it is a canonical release bump whose marker is absent or the whole line naming its
 #    parent's tree, and its parent has such a receipt: the bump inherits that receipt and its age.
+#    A bump whose marker is the cluster line never inherits: proof (B) stands on hp receipts only.
 # 4. W..HEAD holds no merge commit and at most one `chore(release)` commit, and that one is a
-#    canonical bump whose marker is not the merge-gate line.
+#    canonical bump whose marker is not the merge-gate line. A whole or cluster marker names its
+#    parent's tree.
 #
 # A canonical bump: one parent; subject `chore(release): v<calver>`; exactly the six version paths
 # changed, five of them byte for byte as the release writes them from the parent (Cargo.toml's
@@ -5175,7 +5530,7 @@ MERGE_PROOF := '''
         merge_age "$r_time" || return 1
     }
     # merge_bump <commit>: 0 when <commit> is a canonical release bump, its marker kind in
-    # $bump_marker (none, whole, deviation or merge); else return 1 with $merge_why
+    # $bump_marker (none, whole, cluster, deviation or merge); else return 1 with $merge_why
     merge_bump() {
         local r="$1" subject parents new old line state=pre count=0 marker="" ptree
         local calver_re='^chore\(release\): v([0-9]{4}\.([1-9]|1[0-2])\.[1-9][0-9]*)$'
@@ -5317,7 +5672,7 @@ MERGE_PROOF := '''
             return 1
         fi
         bump_marker="$proof_kind"
-        if [[ "$bump_marker" == whole ]]; then
+        if [[ "$bump_marker" == whole || "$bump_marker" == cluster ]]; then
             ptree="$(git rev-parse --verify -q "$r^^{tree}" 2>/dev/null)" || ptree=""
             if [[ "$proof_line_tree" != "$ptree" ]]; then merge_why="the proof line of the release bump $r names another tree than its parent's"; return 1; fi
         fi
@@ -5866,14 +6221,20 @@ rust-fuzz-check: _build-host
 # jobs-budget an inherited value stands, else cargo's own default); the
 # lane-specific AE_TEST_THREADS / AE_TEST_JOBS replace the rule. The three heavy
 # lanes run cargo at nice 10.
-_tmux-isolated lane *args: _build-host
+_tmux-isolated lane *args:
     #!/usr/bin/env bash
     set -euo pipefail
+    {{ BUILD_HOST_ADMIT }}
+    {{ SUBSET }}
     {{ SIZING }}
     {{ LEDGER }}
     {{ TIMINGS }}
     lane="$1"
     shift
+    # A MacBook that refuses builds runs only the Mac subset HEAD commits (`BUILD_HOST_ADMIT`).
+    if [[ "$build_host_marked" == yes ]]; then
+        subset_admits "$lane" "$@" || build_host_refuse "_tmux-isolated on this MacBook runs only the Mac subset HEAD commits: $subset_why"
+    fi
     # The stress lane (just rust-stress) refuses FIRST, before any scratch, server
     # or reap exists: a named filterset, a plain repeat count and time bound, a
     # timeout tool, and a quiet machine (load1 at or below `load_ceiling`, the same

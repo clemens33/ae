@@ -152,6 +152,23 @@ one shared guard is the justfile text `BUILD_HOST`. The private recipe `_build-h
 `tests/it/gate/build_host.rs` derives the set from the justfile and pins that each member meets the
 guard before it can build.
 
+**What the owner admits on the MacBook (D57).** Three recipes open with the justfile text
+`BUILD_HOST_ADMIT` instead of naming `_build-host`: `test-macos`, `_tmux-isolated` and
+`release-proof`. That text defines the guard from `BUILD_HOST` itself and runs it once. Where the
+guard would refuse, each of the three admits only this and refuses everything else with the
+guard's own line:
+
+1. `test-macos`, also with `print=yes`, runs only the Mac subset that HEAD commits. The working
+   `.config/macos-subset` must hold the committed bytes. `print=yes` prints the filterset and
+   skips `cargo nextest list`, which compiles outside the sized lane.
+2. `_tmux-isolated` admits lane `test` with exactly `-E` and the filterset of that committed
+   subset, compared by content. Any other lane, filter or argument refuses.
+3. `release-proof` admits only `cluster=` and `cluster-check=` ([Release proof](#release-proof)),
+   and only for a caller that holds the lane claim named in `AE_LANE_CLAIM`. The verifier build
+   runs at `nice -n 10`, sized by `jobs-budget`.
+
+The build-host census pins the three names and that the admission is the guard's own text.
+
 `install` builds one release binary, so whoever builds ae from source installs it on any
 machine. What compiles nothing of the workspace stays allowed too: the bash lane (`just check`), `rust-fmt`, `rust-fmt-check`,
 `lane-lock`, `rust-prune`, `rust-deny`, `rust-vet` and `rust-setup`.
@@ -803,6 +820,10 @@ tmux version, `subset_hash` (SHA-256 of `.config/macos-subset`), toolchain pin h
 Print-only, partial, failed and dirty runs leave existing receipts alone. The hp requires the separate
 whole-suite receipt.
 
+A cluster proof ([Release proof](#release-proof), (C)) writes the audit record
+`.local/gate-receipts/cluster-<tree>` beside them. It records what the proof read and is never read
+back: no file under `.local/gate-receipts` proves a cluster run.
+
 A green `just test-affected` writes the merge-gate receipt `.local/gate-receipts/merge-<tree>` in the
 main checkout, under the whole receipt's conditions: the run started on a clean committed tree, every
 step ended green, and right before the publish HEAD and the tree are the same and still clean. A
@@ -919,12 +940,63 @@ bump without a marker counts as whole.
 Without (B), the proof goes on as before: with `hp=run` it starts the hp whole run, else it refuses.
 The refusal reason of (B) is printed first as one `release-proof: no merge-gate proof: <why>` line.
 
+**The cluster proof (C).** When the hp is unavailable, `just release-proof cluster=<job>:<uid>
+[expect=<head>:<tree>] [record=<file>]` takes the Linux half from one Kubernetes Job instead: a
+release flavor of the Job template ran a whole `just test` on exactly this commit. The operator
+selects (C), and only while the hp is unavailable. A known red, malformed or still running hp run of
+the same tree forbids the selection; the route itself never asks the hp. It refuses while the
+justfile's `CLUSTER_PROOF` is `off`, and it combines with neither `hp=run` nor
+`AE_RELEASE_HP=local`. `release` does not consume it yet: that belongs to the packaging slice, so a
+host that builds both bundles is still needed for a release.
+`just release-proof cluster-check=<job>:<uid>` reads and judges the same evidence, on or off, prints
+`release-proof: evidence only, not a release proof: cluster job <job> for tree <tree>`, and writes no
+record and no file.
+
+The authority is release configuration the owner writes outside the repository, as for the hp. A
+malformed or missing value refuses before any call:
+
+- `AE_RELEASE_KUBE`: the absolute path of the kube client file itself, executable, outside this
+  checkout (a link does not count);
+- `AE_RELEASE_KUBECONFIG`: the absolute path of the kubeconfig file;
+- `AE_RELEASE_KUBE_CONTEXT`, `AE_RELEASE_KUBE_SERVER` (the exact `https://` URL) and
+  `AE_RELEASE_KUBE_CA_SHA256` (SHA-256 of the context's `certificate-authority-data` text);
+- `AE_RELEASE_KUBE_NS` (a DNS label) and `AE_RELEASE_KUBE_PLACEMENT_SHA256` (SHA-256 of the canonical
+  JSON of the Job template's `affinity`, `nodeSelector` and `tolerations`, keys sorted, compact).
+
+Every kube call runs without an inherited `KUBECONFIG` or proxy variable, with that one client, file,
+context and namespace, and is bounded to 30 s. The proof first reads the context's cluster fields,
+never a credential: the context, the server and the CA digest must equal the pins, and no CA file,
+`insecure-skip-tls-verify`, `tls-server-name` or `proxy-url` may be set. Then it reads the Job, the
+Pods its controller UID selects, the container log, the Pod and the Job again into a private
+temporary directory, each within its cap (256 KiB of JSON, 32 MiB of log). A failed call, a timeout
+or a cap hit refuses, and so does a kubeconfig whose SHA-256 changed while it read.
+
+This tree's own verifier judges the five replies: `cargo run --locked --quiet --example
+cluster_proof`, at `nice -n 10` and sized like the lane (`src/l2_model/cluster_proof.rs`). It refuses
+unless the Job is this selection's, labeled and annotated with this HEAD and tree, run by the built-in
+Job controller with one Pod and no retry, and complete; the one Pod it owns ran the pinned image, the
+pinned workload (the container, its environment, the volumes and the two reviewed script digests) on
+a node the pinned placement allows, and exited 0; the times are in order and recent; the termination
+message carries the run's exit, the SHA-256 of the whole log and the receipt; and the log's framed
+inventories equal what the run executed, identity by identity, for nextest and for the doctests. The
+receipt the run wrote then passes the hp's receipt checks above, with the Pod as the writer. The
+script digests stay empty until the reviewed proof template's are recorded, so every verdict refuses
+until then.
+
+The Mac half runs as for (A). The proof line is
+`Release proof: cluster whole receipt of <tree>, job <job>`, and `release-proof` writes the audit
+record `.local/gate-receipts/cluster-<tree>` (the job, its UID, the Pod and its UID, the image, the
+node, the counts and the digests of the client and the kubeconfig). No reader ever takes that file as
+proof. A canonical release bump whose marker is that line must name its parent's tree, never inherits
+a whole receipt for (B), and may be the one bump between W and HEAD.
+
 **The proof line.** Every proof prints one canonical line, prefixed `release-proof: `:
 
 - `Release proof: hp whole receipt of <tree>` for (A), also after the parallel hp leg;
 - `Release proof: hp merge gate on base <W>, whole receipt age <s>s, not selected: <N> of <M>` for
   (B); a whole merge-gate verdict prints `not selected: 0 of all`, and a base receipt dated up to
   300 s in the future prints age `0s`;
+- `Release proof: cluster whole receipt of <tree>, job ae-<16 hex>-<1-3>` for (C);
 - `Release proof: DEVIATION, whole suite on this Mac (AE_RELEASE_HP=local)` for the human-only
   override.
 
@@ -946,7 +1018,7 @@ table, real tmux clients, justfile recipes, fsync, the clipboard, archive tools)
 that misses a marker site, a member of the nextest `tmux-clients` group or a shared boundary helper
 (each helper needs its own pinned test, one that provably calls it: a same-named method on another
 type does not count). `just test-macos print=yes` prints the filterset and the
-selected tests and runs nothing. The lane adds the `gate::macos_subset` guard to the rendered
+selected tests and runs nothing (on a MacBook that refuses builds, the filterset only). The lane adds the `gate::macos_subset` guard to the rendered
 filterset itself, so a valid sparse manifest that drops `module gate` still runs its own guard.
 `just pre` and `just test-affected` select it through the `gate` module. A scoped run of your own
 (`just _tmux-isolated test -E <filterset>`) selects only what you name: after you add an

@@ -45,6 +45,8 @@ mod bashfloor;
 mod build_host;
 mod census;
 mod census_spec;
+mod cluster_proof;
+mod cluster_proof_spec;
 mod gatereap_lost;
 mod lanequeue_spec;
 mod lanesafe_spec;

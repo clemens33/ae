@@ -42,6 +42,7 @@ pub use l2_model::archive;
 pub use l2_model::birth;
 pub use l2_model::catalog;
 pub use l2_model::choice;
+pub use l2_model::cluster_proof;
 pub use l2_model::codex_config;
 pub use l2_model::config;
 pub use l2_model::conversation;
