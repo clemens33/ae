@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.78] - 2026-12-17
+Release proof: hp whole receipt of 08fcdb22b6346a34168cfc8965629a794b2299d2
+- Seed the current models from one list and refresh the model catalog
+
 ## [v2026.12.77] - 2026-12-17
 Release proof: hp whole receipt of 6e7a8fb44c90e441060ea288cd4fdc063b49a5cf
 - Name only the configured channels in the say answer
