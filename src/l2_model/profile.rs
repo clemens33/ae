@@ -425,14 +425,14 @@ fn claimed_lab(
         Err(why) => return Fact::unknown(why),
     };
     match crate::catalog::join(request) {
-        Join::One(row) => row.lab.map_or_else(
+        Join::One(row) => row.lab().map_or_else(
             || Fact::unknown(NO_ROW),
             |lab| Fact::Known(lab.to_owned(), Source::Catalog),
         ),
         Join::Several(rows) => {
             let mut labs: Vec<String> = rows
                 .iter()
-                .filter_map(|row| row.lab)
+                .filter_map(|row| row.lab())
                 .map(str::to_owned)
                 .collect();
             labs.sort_unstable();
@@ -740,7 +740,7 @@ pub(crate) fn observed(meta: &crate::meta::Meta, slot: &str) -> Fact<Observed> {
 /// transcript alias). Labels, client names and configured pins never enter it.
 pub(crate) fn observed_lab(id: &str) -> Option<&'static str> {
     match crate::catalog::join(Request::Native(crate::catalog::transcript_id(id))) {
-        Join::One(row) => row.lab,
+        Join::One(row) => row.lab(),
         Join::None | Join::Several(_) => None,
     }
 }
