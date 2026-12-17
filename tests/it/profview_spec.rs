@@ -1283,7 +1283,7 @@ fn the_facts_view_reports_the_dated_catalog_effort_disagreement() {
         .collect();
     assert_eq!(omitted.len(), 1, "{outside:?}");
     assert!(
-        omitted[0].contains("2026-11-28") && omitted[0].contains("omits configured effort ultra"),
+        omitted[0].contains("2026-12-17") && omitted[0].contains("omits configured effort ultra"),
         "{outside:?}"
     );
 }
@@ -1316,7 +1316,7 @@ fn the_profile_report_header_shows_the_snapshot_date_without_an_omitted_effort()
     let (header, _) = text.split_once("\np ").expect("first profile row");
     assert!(
         header.lines().any(|line| {
-            line.to_ascii_lowercase().contains("catalog") && line.contains("2026-11-28")
+            line.to_ascii_lowercase().contains("catalog") && line.contains("2026-12-17")
         }),
         "{header}"
     );
