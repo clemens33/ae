@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.71] - 2026-12-17
+Release proof: hp whole receipt of 4419bd7bbee50ef2083b326350e23a0be8fd6891
+- Build the repeat lines of a receipt in the shell itself
+
 ## [v2026.12.70] - 2026-12-17
 Release proof: hp whole receipt of 1bbc4f616bc419b3b98d9ccc42e9a0882d6b0c67; repeated 3 times after one failure: macOS ae::it deliver::web_send_spec::busy_send_spec::recovery_spec::a_missing_body_does_not_hide_the_pause_and_a_web_ask_does_not_settle_it, ae::it gate::receipt_spec::clusterproof_spec::cluster_proof_refuses_repeats_from_the_fresh_mac_subset
 - Test that a failed release fetch names its cause and no signed address
