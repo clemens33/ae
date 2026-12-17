@@ -71,6 +71,20 @@ impl PsArgv {
         ])
     }
 
+    /// The argv reading the argv of the listed processes, at unlimited width:
+    /// `ps -ww -o pid=,ppid=,stat=,args= -p <pid,…>` ([`set_watchers_aside`]).
+    #[must_use]
+    pub fn args_of(pids: &[u32]) -> Self {
+        let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
+        Self(vec![
+            "-ww".to_owned(),
+            "-o".to_owned(),
+            "pid=,ppid=,stat=,args=".to_owned(),
+            "-p".to_owned(),
+            pids.join(","),
+        ])
+    }
+
     /// The argv for the transport door to spawn.
     #[must_use]
     pub fn as_args(&self) -> &[String] {
@@ -566,19 +580,24 @@ pub(crate) fn parse_stat_table(raw: &str) -> Option<Vec<(Proc, String)>> {
     Some(out)
 }
 
-/// One state letter then BSD/procps flags, with a known command name.
-fn readable_stat(proc: &Proc, stat: &str) -> bool {
+/// One state letter then BSD/procps flags.
+fn readable_state(stat: &str) -> bool {
     let mut flags = stat.chars();
-    !proc.comm.is_empty()
-        && flags
-            .next()
-            .is_some_and(|state| "DIPRSTUWXZt".contains(state))
+    flags
+        .next()
+        .is_some_and(|state| "DIPRSTUWXZt".contains(state))
         && flags.all(|flag| "+<>AEHLNSVWXls".contains(flag))
+}
+
+/// A [`readable_state`] with a known command name.
+fn readable_stat(proc: &Proc, stat: &str) -> bool {
+    !proc.comm.is_empty() && readable_state(stat)
 }
 
 /// Whether the tool process `tool` runs a BACKGROUND task: a shell beneath it
 /// leading its own session (`s`), as a command claude and codex run does and
 /// an idle tool's MCP wrapper shell does not (measured). `None` is unknown.
+/// [`stat_snapshot`] takes the session flag from the tool's own file watcher.
 #[must_use]
 pub(crate) fn background_task(table: Option<&[(Proc, String)]>, tool: u32) -> Option<bool> {
     let table = table?;
@@ -591,9 +610,7 @@ pub(crate) fn background_task(table: Option<&[(Proc, String)]>, tool: u32) -> Op
         return None;
     }
     Some(table.iter().any(|(proc, stat)| {
-        let base = proc.comm.rsplit('/').next().unwrap_or(&proc.comm);
-        let shell = command_is_shell(base.trim_start_matches('-'));
-        shell
+        runs_a_shell(proc)
             && stat.contains('s')
             && proc.pid != tool
             && lineage(&procs, tool, proc.pid) != Lineage::Clear
@@ -646,6 +663,8 @@ fn chain_depth(procs: &[Proc], chain: &[u32], pid: u32) -> usize {
 /// 2.1.x: `claude -> zsh Ss -> cargo`). An idle tool's MCP children are not
 /// session leaders, and its session-leading MCP processes are grandchildren
 /// (measured, `.local/chal225/ptree-*.txt` of the slice), so neither counts.
+/// Claude Code's own file watcher is no task either: [`stat_snapshot`] takes its
+/// session flag ([`set_watchers_aside`]).
 /// `None` is unknown: no table, no single tool chain, a tool row ae cannot
 /// read, or no task proven while a row at or beneath the tool cannot be read
 /// (it may be the task or its witness).
@@ -672,21 +691,17 @@ pub fn task_running(table: Option<&[(Proc, String)]>, pane_pid: u32, bin: &str) 
         return None;
     }
     let live = |stat: &str| !stat.starts_with('Z');
-    let shell = |proc: &Proc| {
-        let base = proc.comm.rsplit('/').next().unwrap_or(&proc.comm);
-        command_is_shell(base.trim_start_matches('-'))
-    };
     let proven = table.iter().any(|(task, stat)| {
         readable_stat(task, stat)
             && chain.contains(&task.ppid)
             && !chain.contains(&task.pid)
             && stat.contains('s')
             && live(stat)
-            && (!shell(task)
+            && (!runs_a_shell(task)
                 || table.iter().any(|(below, below_stat)| {
                     readable_stat(below, below_stat)
                         && live(below_stat)
-                        && !shell(below)
+                        && !runs_a_shell(below)
                         && lineage(&procs, task.pid, below.pid) == Lineage::Under
                 }))
     });
@@ -713,11 +728,110 @@ pub fn plain_table(stat: Option<&[(Proc, String)]>) -> Option<Vec<Proc>> {
     Some(rows.iter().map(|(proc, _)| proc.clone()).collect())
 }
 
-/// The live state table; failed reads or structural damage yield `None`.
+/// The live state table; failed reads or structural damage yield `None`. The one
+/// further `ps` read asks only for the argv of the watcher candidates.
 #[must_use]
 pub(crate) fn stat_snapshot() -> Option<Vec<(Proc, String)>> {
     let (succeeded, stdout) = crate::transport::run_ps(&PsArgv::with_stat());
-    succeeded.then(|| parse_stat_table(&stdout)).flatten()
+    let mut table = succeeded.then(|| parse_stat_table(&stdout)).flatten()?;
+    set_watchers_aside(&mut table, |pids| {
+        let (succeeded, printed) = crate::transport::run_ps(&PsArgv::args_of(pids));
+        succeeded.then_some(printed)
+    });
+    Some(table)
+}
+
+/// The shell script Claude Code runs its own file watcher under, byte for byte.
+const WATCHER_SCRIPT: &str = r#"exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper"#;
+
+/// Drop the session flag of Claude Code's own file watcher from `table`, so no
+/// reader takes it for a job: the tool keeps it for as long as it lives. `read`
+/// is asked ONCE, for the candidates alone, for what [`PsArgv::args_of`] prints.
+/// A candidate it does not confirm (same pid and parent, a readable and live
+/// session leader, the exact argv under a shell) keeps its flag, so the old
+/// reading stands. Every other row keeps every flag, and pids, parents and
+/// states are as `ps` gave them.
+pub(crate) fn set_watchers_aside(
+    table: &mut [(Proc, String)],
+    read: impl FnOnce(&[u32]) -> Option<String>,
+) {
+    let candidates = watcher_candidates(table);
+    if candidates.is_empty() {
+        return;
+    }
+    let Some(printed) = read(&candidates) else {
+        return;
+    };
+    for (pid, ppid) in printed.lines().filter_map(file_watcher_row) {
+        if let Some((_, stat)) = table.iter_mut().find(|(proc, _)| {
+            proc.pid == pid && proc.ppid == ppid && candidates.contains(&proc.pid)
+        }) {
+            stat.retain(|flag| flag != 's');
+        }
+    }
+}
+
+/// The rows that could be that watcher: a readable, live, session-leading shell
+/// directly under a claude, with a readable live `git` child.
+fn watcher_candidates(table: &[(Proc, String)]) -> Vec<u32> {
+    let live = |proc: &Proc, stat: &str| readable_stat(proc, stat) && !stat.starts_with('Z');
+    table
+        .iter()
+        .filter(|(shell, stat)| {
+            live(shell, stat)
+                && stat.contains('s')
+                && runs_a_shell(shell)
+                && table.iter().any(|(parent, _)| {
+                    parent.pid == shell.ppid && name_matches(&parent.comm, "claude")
+                })
+                && table.iter().any(|(child, child_stat)| {
+                    child.ppid == shell.pid
+                        && live(child, child_stat)
+                        && name_matches(&child.comm, "git")
+                })
+        })
+        .map(|(shell, _)| shell.pid)
+        .collect()
+}
+
+/// The pid and parent of one [`PsArgv::args_of`] row that is the watcher, still
+/// a readable and live session leader.
+#[allow(
+    clippy::similar_names,
+    reason = "pid and ppid are the canonical process-table field names"
+)]
+fn file_watcher_row(line: &str) -> Option<(u32, u32)> {
+    let (pid, rest) = split_first_token(line)?;
+    let (ppid, rest) = split_first_token(rest)?;
+    let (stat, argv) = split_first_token(rest)?;
+    let leads = readable_state(stat) && !stat.starts_with('Z') && stat.contains('s');
+    let watcher = leads && is_file_watcher(argv.trim());
+    watcher.then_some(())?;
+    Some((pid.parse().ok()?, ppid.parse().ok()?))
+}
+
+/// Whether `argv` is a shell running [`WATCHER_SCRIPT`] over
+/// `git … fsmonitor--daemon run`.
+fn is_file_watcher(argv: &str) -> bool {
+    argv.split_once(" -c ")
+        .filter(|(shell, _)| is_shell_name(shell))
+        .and_then(|(_, rest)| rest.strip_prefix(WATCHER_SCRIPT))
+        .and_then(|rest| rest.strip_prefix(" sh "))
+        .is_some_and(|command| {
+            let program = command.split(' ').next().unwrap_or_default();
+            program.rsplit('/').next() == Some("git") && command.ends_with(" fsmonitor--daemon run")
+        })
+}
+
+/// Whether the row's command name is one of the shells.
+fn runs_a_shell(proc: &Proc) -> bool {
+    is_shell_name(&proc.comm)
+}
+
+/// Whether a command path or login spelling names one of the shells.
+fn is_shell_name(command: &str) -> bool {
+    let base = command.rsplit('/').next().unwrap_or(command);
+    command_is_shell(base.trim_start_matches('-'))
 }
 
 /// This process's controlling tty, or `None` when it has none.
@@ -774,6 +888,9 @@ mod procs_task225_spec;
 #[cfg(test)]
 #[path = "../../tests/it/procs_transient312_spec.rs"]
 mod procs_transient312_spec;
+#[cfg(test)]
+#[path = "../../tests/it/procs_watcher_spec.rs"]
+mod procs_watcher_spec;
 #[cfg(test)]
 #[path = "../../tests/it/statrow_tool_spec.rs"]
 mod statrow_tool_spec;

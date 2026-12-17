@@ -643,7 +643,8 @@ addition.
 
 `background_task`, always the last member, is `true` only when a fresh `@ae_agents` v3 roster
 fact, under the same match rules as `client` below, says the watchdog proved a live job of
-the seat's tool (a command its harness runs, for example a background tool call); it is
+the seat's tool (a command its harness runs, for example a background tool call; Claude Code's
+own file watcher is none); it is
 `false` otherwise, including every v1 or v2 fact. It is the raw fact: a working seat can
 carry it too. The table appends ` +task` after the verdict cell when it is `true`.
 
