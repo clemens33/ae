@@ -719,6 +719,7 @@ fn p3_panel_scroll_is_independent_of_the_main_column_and_survives_selection_chan
         lane,
         needs: None,
         roster: None,
+        steer: None,
     }));
     let initial = rig.frame(160, 45);
     let panel_body_x = cell(&initial, "ORCH_ROW_79").unwrap().0;

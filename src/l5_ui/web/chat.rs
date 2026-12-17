@@ -61,6 +61,9 @@ pub struct Chat {
     pub older: Vec<Row>,
     /// One line per gap in what was read.
     pub coverage: Vec<String>,
+    /// The line that stands while the main seat's busy steer is off; the lane
+    /// does not carry it, so its reader sets it.
+    pub steer: Option<String>,
     /// The older rows left out of [`rows`](Self::rows).
     pub cut: usize,
 }
@@ -89,6 +92,7 @@ pub fn rows(lane: &Lane, main: &str) -> Chat {
             .collect(),
         older,
         coverage: lane.coverage.clone(),
+        steer: None,
         cut,
     }
 }

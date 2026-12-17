@@ -304,6 +304,7 @@ fn app(lane: Lane) -> App {
         lane,
         needs: None,
         roster: None,
+        steer: None,
     }));
     app
 }

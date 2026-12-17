@@ -270,6 +270,17 @@ pub(crate) fn composer_pane(area: Rect) -> usize {
     room.clamp(1, ROWS_MAX) + 1
 }
 
+/// `area` less the rows the steer-off `line` takes in a column `room` cells
+/// wide: what [`composer_pane`] sizes the draft view in, so the line's rows come
+/// out of the draft first and the lane keeps its floor.
+pub(crate) fn under_steer(area: Rect, room: usize, line: Option<&str>) -> Rect {
+    let taken = line.map_or(0, |line| super::chat::steer_lines(line, room).len());
+    Rect {
+        height: area.height.saturating_sub(cells(taken)),
+        ..area
+    }
+}
+
 /// The sidebar's width, which is where its rule stands, or `None` when the
 /// pane is too small to keep it: 44 from 140 wide, else 34, until a drag
 /// asks for another, clamped so the chat keeps its columns.

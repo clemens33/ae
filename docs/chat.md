@@ -531,11 +531,12 @@ the receipt. A line of 1000 characters or more, ae's frame included, waits:
 `too long for this pane to steer, Codex busy`.
 
 ae admits only codex releases whose steer was measured. With another release, or when
-the start could not set its keys, the line waits for the turn to end, and `ae chat` says
-so once: `codex busy steer is off: <reason>; messages wait until the turn ends`
-([what each reason means](troubleshooting.md#the-codex-busy-steer-is-off)). ae also waits
-while the bottom row of codex shows an active goal, Plan mode or another label it has not
-measured.
+the start could not set its keys, the line waits for the turn to end, and ae says so:
+`codex busy steer is off: <reason>; messages wait until the turn ends`
+([what each reason means](troubleshooting.md#the-codex-busy-steer-is-off)). `ae chat`
+prints it once; `ae app` and `ae web` keep it above the composer while the steer is off.
+ae also waits while the bottom row of codex shows an active goal, Plan mode or another label it
+has not measured.
 
 Before the paste ae journals a marker. When a window dies between that marker and
 the receipt, the message may or may not have landed, so ae never sends it again

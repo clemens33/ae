@@ -427,6 +427,7 @@ impl App {
             seq: view.seq,
             lane: Rc::new(view.lane),
             roster,
+            steer: view.steer,
         };
         self.shown.insert(view.name, shown);
         if selected {

@@ -43,7 +43,7 @@ use sidebar::sidebar;
 
 pub(crate) use geometry::{
     column_width, composer_pane, detail_room, dragged_to, floor_met, panel_area, panel_full,
-    stepped, topics_fit,
+    stepped, topics_fit, under_steer,
 };
 pub(super) use layout::FileHit;
 pub(crate) use layout::{Hit, Layout};
@@ -176,6 +176,9 @@ pub(crate) struct Wait<'a> {
     /// The full panel's topic columns; with none, the panel draws no list or
     /// detail and its header no control of them.
     pub(crate) topics: Option<super::topics::TopicFrame<'a>>,
+    /// The line that stands while the busy steer of the drawn session's main
+    /// seat is off: rows of its own above the composer.
+    pub(crate) steer: Option<&'a str>,
 }
 
 /// How the sidebar's orchestrator entry names the orchestrator: a display
@@ -261,6 +264,10 @@ pub fn draw_map(screen: &Screen<'_>, buf: &mut Buffer) -> Map {
 }
 
 /// Draw and retain only the geometry this frame actually showed.
+#[allow(
+    clippy::large_types_passed_by_value,
+    reason = "one Copy bundle of borrows, built once a frame for this one call"
+)]
 pub(crate) fn draw_with_layout(screen: &Screen<'_>, wait: Wait<'_>, buf: &mut Buffer) -> Layout {
     let area = buf.area;
     let mut layout = Layout {
@@ -330,9 +337,10 @@ pub(crate) fn draw_with_layout(screen: &Screen<'_>, wait: Wait<'_>, buf: &mut Bu
     };
     layout.chat = Rect::new(chat.start, 0, end - chat.start, height);
     layout.seats_session = ctx.screen.selected.map(|entry| entry.name.clone());
-    chat_column(&ctx, buf, chat.start + 2..end - 2, &mut layout);
-    // The warning rides the chat's rule row, over the left of the rule.
-    if let Some(line) = fallback {
+    let ruled_over = chat_column(&ctx, buf, chat.start + 2..end - 2, &mut layout);
+    // The warning rides the chat's rule row, over the left of the rule, unless
+    // the steer-off line needs that row.
+    if let Some(line) = fallback.filter(|_| !ruled_over) {
         put(buf, 0, 1, &line, width, dim);
     }
     if overlay_open(screen.model) {
@@ -345,6 +353,10 @@ pub(crate) fn draw_with_layout(screen: &Screen<'_>, wait: Wait<'_>, buf: &mut Bu
 /// `screen` is the panel's own column, drawn by the chat's renderer. A side
 /// panel has its border on its left column; a full one covers the main
 /// column, the sidebar's rule being the divider it keeps.
+#[allow(
+    clippy::large_types_passed_by_value,
+    reason = "one Copy bundle of borrows, built once a frame for this one call"
+)]
 pub(crate) fn draw_panel(screen: &Screen<'_>, wait: Wait<'_>, buf: &mut Buffer) -> Layout {
     let area = buf.area;
     let mut layout = Layout {

@@ -131,7 +131,8 @@ pub(crate) struct Console {
     /// The fleet feed an orchestrator's chat draws: its one read of the
     /// fleet journal per refresh, and which rows it shows.
     fleet: crate::fleetfeed::Feed,
-    /// What this chat has said of a busy steer that is off.
+    /// What this console waits to say, and the chat has said, of a busy steer
+    /// that is off.
     steer: steer_notice::Notice,
 }
 
@@ -193,11 +194,18 @@ struct Steered {
 /// Why a read cannot say that it found every interrupted steer.
 const DAMAGED_JOURNAL: &str = "the journal holds a damaged or unfinished record";
 
+/// What [`Console::lead_pair`] proves by one read of the meta: the seats,
+/// whether any records a predecessor, the parsed meta, whether it records the
+/// orchestrator role, and the bytes read.
+type Proved = (Vec<Seat>, bool, meta::Meta, bool, Vec<u8>);
+
 /// One read of a console's session: the lane, the "needs you" section and
 /// what the print needs to know about how settled the read was.
 pub(crate) struct Read {
     pub(crate) lane: lane::Lane,
     pub(crate) needs: Result<needs::Section, String>,
+    /// The line every view shows while the main seat's busy steer is off.
+    pub(crate) steer: Option<String>,
     board_gaps: usize,
     settled: bool,
     /// The journal was rewritten: the last read's length and this one's.
@@ -381,9 +389,9 @@ impl Console {
     }
 
     /// [`Console::seats`], whether any of them records a predecessor, the meta
-    /// they were read from, and whether those same bytes record the orchestrator
-    /// role.
-    fn lead_pair(&self) -> Result<(Vec<Seat>, bool, meta::Meta, bool), crate::relay::Reason> {
+    /// they were read from, whether those same bytes record the orchestrator
+    /// role, and the bytes.
+    fn lead_pair(&self) -> Result<Proved, crate::relay::Reason> {
         use crate::relay::Reason;
         use crate::tracked::ReasonClass::{SessionReplaced, TargetMissing};
         let bytes = meta::read_bytes(&self.dir)
@@ -416,7 +424,7 @@ impl Console {
             profile: entry.profile.clone(),
         };
         let orchestrator = meta::meta_agent_role(&bytes) == meta::MetaAgentRole::Role;
-        Ok((kept.map(seat).collect(), priors, meta, orchestrator))
+        Ok((kept.map(seat).collect(), priors, meta, orchestrator, bytes))
     }
 
     /// One pass: [`Console::read`], then the text this console has not
@@ -426,7 +434,7 @@ impl Console {
             self.steer.unread();
             return self.withheld_pass(&gap);
         }
-        let read = self.read().inspect_err(|_| self.steer.unread())?;
+        let read = self.read()?;
         let mut text = read
             .rebased
             .map(|(last, now)| self.printed.rebase(last, now))
@@ -434,7 +442,7 @@ impl Console {
         let size = pane_size(&self.printed);
         self.printed.set_width(size.map(|size| size.width));
         text.push_str(&self.printed.step(&read.lane, read.board_gaps, read.settled));
-        if let Some(line) = self.steer_off() {
+        if let Some(line) = read.steer.and_then(|line| self.steer.unsaid(line)) {
             text.push_str(&self.printed.note(&line));
         }
         let now = crate::time::Timestamp::now();
@@ -444,31 +452,35 @@ impl Console {
         Ok(text)
     }
 
-    /// The meta bytes of the session this console opened; `None` when they cannot
-    /// be read, name another one, or name more than one.
-    fn bound_meta(&self) -> Option<Vec<u8>> {
-        meta::read_bytes(&self.dir).ok().filter(|bytes| {
-            let uuid = meta::session_id_of(bytes);
-            !uuid.is_empty() && uuid == self.uuid
-        })
+    /// Whether `meta` names the session this console opened, and no other.
+    fn claimed_by(&self, meta: &[u8]) -> bool {
+        let uuid = meta::session_id_of(meta);
+        !uuid.is_empty() && uuid == self.uuid
     }
 
-    /// The line this pass prints because the main seat's busy steer is off.
-    fn steer_off(&mut self) -> Option<String> {
-        let Some(meta) = self.bound_meta() else {
+    /// The meta bytes on disk, where [`Console::claimed_by`] holds.
+    #[cfg(test)]
+    fn bound_meta(&self) -> Option<Vec<u8>> {
+        (meta::read_bytes(&self.dir).ok()).filter(|bytes| self.claimed_by(bytes))
+    }
+
+    /// The line that stands while the main seat's busy steer is off, judged by
+    /// the meta bytes the lane was read by, against the state root that holds
+    /// this session, not the caller's own.
+    fn steer_standing(&mut self, meta: &[u8]) -> Option<String> {
+        if !self.claimed_by(meta) {
             self.steer.unread();
             return None;
-        };
-        let root = doors::state_root(crate::shape::current());
+        }
         let off = crate::run::steer::off(
-            &meta,
+            meta,
             crate::watchdog::MAIN_SLOT,
-            root.as_deref(),
+            inventory::Roots::home_of(&self.dir),
             |start| {
                 crate::deliver::receipt::identity_of(start.pid).as_deref() == Some(&*start.identity)
             },
         );
-        self.steer.next(off, std::time::Instant::now())
+        self.steer.standing(off, std::time::Instant::now())
     }
 
     /// Why this chat draws none of its session's records: tmux carries an
@@ -541,7 +553,10 @@ impl Console {
         reach: Option<Reach>,
         records: &mut dyn FnMut(&Path) -> session::RecordSnapshot,
     ) -> Result<Read, String> {
-        let (seats, priors, meta, orchestrator) = self.lead_pair().map_err(|why| why.text)?;
+        let (seats, priors, meta, orchestrator, bytes) = self
+            .lead_pair()
+            .inspect_err(|_| self.steer.unread())
+            .map_err(|why| why.text)?;
         let slots: Vec<&str> = seats.iter().map(|seat| seat.slot.as_str()).collect();
         let keep = |entry: &meta::RosterEntry| slots.contains(&entry.slot.as_str());
         let sessions = [usage::SessionInput {
@@ -587,14 +602,7 @@ impl Console {
         crate::read_gate(&self.name);
         let snapshot = records(&self.dir);
         let needs = self.needs(&snapshot, &seats);
-        // Only a read whose needs and meta were read replaces the seats `/open` may name.
-        if let (Ok(_), Some(meta)) = (&needs, &snapshot.meta) {
-            let seat = |entry: &meta::RosterEntry| needs::SeatRef {
-                slot: entry.slot.clone(),
-                name: entry.name.clone(),
-            };
-            self.roster = Some(meta.roster().iter().map(seat).collect());
-        }
+        self.keep_roster(&needs, snapshot.meta.as_ref());
         let read = snapshot.events.as_ref();
         let read = read.map(|read| (read.cursor.offset, read.skipped.len()));
         let events = snapshot.events.map(|read| read.events).unwrap_or_default();
@@ -642,13 +650,28 @@ impl Console {
         if journal_read {
             self.journal = Some(events);
         }
+        let steer = self.steer_standing(&bytes);
         Ok(Read {
             lane,
             needs,
+            steer,
             board_gaps,
             settled,
             rebased,
         })
+    }
+
+    /// Only a read whose needs and meta were read replaces the seats `/open`
+    /// may name.
+    fn keep_roster(&mut self, needs: &Result<needs::Section, String>, meta: Option<&meta::Meta>) {
+        let (Ok(_), Some(meta)) = (needs, meta) else {
+            return;
+        };
+        let seat = |entry: &meta::RosterEntry| needs::SeatRef {
+            slot: entry.slot.clone(),
+            name: entry.name.clone(),
+        };
+        self.roster = Some(meta.roster().iter().map(seat).collect());
     }
 
     /// Stand the console's busy steers that stopped before their receipt last in
@@ -2699,6 +2722,40 @@ pub(crate) mod tests {
         assert!(
             !has(&alone, "s:colead"),
             "no ghost of a dropped seat: {alone:?}"
+        );
+    }
+
+    #[test]
+    fn the_steer_line_is_judged_by_the_meta_the_lane_was_read_by() {
+        let rig = Rig::new("steer-one-read");
+        let dir = rig.0.join("sessions").join("orchestrator");
+        fs::create_dir_all(&dir).expect("a session dir");
+        let pid = std::process::id();
+        let identity = crate::deliver::receipt::identity_of(pid).expect("SETUP: this process");
+        let meta = format!(
+            "schema=2\nsession_id={ID}\nlayout=lead-pair\nmeta_agent=true\nlocal_config={}\n\
+             seat.main=lead\nagent_bin.main=codex\nlaunch_id.main=L\nversion.main=0.179.0\n\
+             steer_off.main=version\nsteer_off_start.main=main:L:{pid}:{identity}\n",
+            rig.0.join("orchestrator.config").display()
+        );
+        fs::write(dir.join("meta"), &meta).expect("meta");
+        let mut console = Console::bound("orchestrator".to_owned(), dir, ID.to_owned());
+        console.replies = Replies::Off;
+        console.home = Some(rig.0.clone());
+        // A later start, which records nothing, lands during the read.
+        let later = meta.replace("launch_id.main=L\n", "launch_id.main=M\n");
+        assert_ne!(later, meta, "SETUP: the launch id");
+        let read = console
+            .read_with(&mut |dir| {
+                fs::write(dir.join("meta"), &later).expect("a later start");
+                crate::session::RecordSnapshot::read(dir)
+            })
+            .expect("read");
+        assert_eq!(
+            read.steer.as_deref(),
+            Some(
+                "codex busy steer is off: codex 0.179.0 is not measured (measured: 0.177.4, 0.178.0); messages wait until the turn ends"
+            )
         );
     }
 

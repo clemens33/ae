@@ -1205,6 +1205,7 @@ fn a_click_while_writing_opens_the_link_and_the_close_keeps_the_draft() {
         },
         needs: None,
         roster: None,
+        steer: None,
     }));
     app.take(input::Reading::Owner, Instant::now());
     app.write(true);

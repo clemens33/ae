@@ -97,6 +97,7 @@ fn fixture(seats: &[(&str, &str, &str)], width: u16) -> App {
                 })
                 .collect(),
         ),
+        steer: None,
     }));
     app.model.grab(Drag {
         edge: Edge::Sidebar,
@@ -269,6 +270,7 @@ fn a_roster_read_from_a_replaced_incarnation_groups_nothing() {
                 })
                 .collect(),
         ),
+        steer: None,
     }));
     let fresh = frame(&mut app);
     let (row, text) = group(&fresh, 44);

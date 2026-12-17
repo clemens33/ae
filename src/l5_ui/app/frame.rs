@@ -63,6 +63,19 @@ impl App {
         }
     }
 
+    /// The room the draft of the column `columns` draws is laid out in, below
+    /// that column's steer-off line `steer`.
+    pub(super) fn draft_size(
+        &self,
+        area: ratatui_core::layout::Rect,
+        columns: super::model::Columns,
+        steer: Option<&str>,
+    ) -> Size {
+        let width = draw::column_width(area, self.model.split(), columns);
+        let height = draw::composer_pane(draw::under_steer(area, width, steer));
+        Size { width, height }
+    }
+
     /// The columns this frame stands in, and the selection's draft wrapped
     /// to the width its column leaves.
     fn frame_columns(&mut self, area: ratatui_core::layout::Rect) {
@@ -78,11 +91,8 @@ impl App {
             self.zoom_pending = true;
         }
         self.model.set_columns(columns);
-        if self.model.selected().is_some() {
-            let size = Size {
-                width: draw::column_width(area, self.model.split(), columns),
-                height: draw::composer_pane(area),
-            };
+        if let Some(name) = self.model.selected() {
+            let size = self.draft_size(area, columns, self.column_steer(name, area));
             let shown = self.shown_input().map(|i| (i.bare_view(size), i.draft()));
             (self.draft_view, self.draft) = shown.unwrap_or_default();
         }
@@ -221,6 +231,7 @@ impl App {
             mic: None,
             orchestrator: Some(&entry),
             topics: None,
+            steer: name.and_then(|name| self.column_steer(name, buf.area)),
         };
         draw::draw_with_layout(&screen, wait, buf)
     }

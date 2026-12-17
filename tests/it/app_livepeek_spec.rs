@@ -86,6 +86,7 @@ fn sample() -> (Root, App, Receiver<Request>) {
                 seq: 1,
                 lane,
                 roster: Some(seats),
+                steer: None,
             },
         );
     }

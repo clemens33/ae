@@ -3,7 +3,8 @@
 `ae web` shows the orchestrator's chat in a browser tab on the same machine. It is the app's chat
 panel read the same way, not a second implementation: the page shows the same turns, the same
 coverage lines as `ae app` shows for the orchestrator session. The standing line under the topic
-list says when a send cannot work.
+list says when a send cannot work. While the orchestrator's codex busy steer is off, a line above
+the composer says why ([what each reason means](troubleshooting.md#the-codex-busy-steer-is-off)).
 
 ## Start and stop
 

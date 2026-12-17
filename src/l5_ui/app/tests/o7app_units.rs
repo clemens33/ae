@@ -930,6 +930,7 @@ fn a_pane_press_tells_a_chat_panel_in_its_lane_and_a_status_column_on_the_hint_r
             seq: 1,
             lane: Rc::default(),
             roster: Some(vec![seat_ref("main", orch)]),
+            steer: None,
         },
     );
     let _ = at(160, 45, &mut app);
@@ -980,6 +981,7 @@ fn another_incarnations_roster_offers_the_panel_no_pane_seat() {
             seq: 1,
             lane: Rc::default(),
             roster: Some(vec![seat_ref("main", orch)]),
+            steer: None,
         },
     );
     let _ = at(160, 45, &mut app);
@@ -1047,6 +1049,7 @@ fn the_second_o_refuses_from_the_panels_standing_before_the_seat_proof() {
                 seq: 1,
                 lane: Rc::default(),
                 roster: Some(vec![seat_ref("main", orch)]),
+                steer: None,
             },
         );
         let _ = at(160, 45, &mut app);

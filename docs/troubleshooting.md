@@ -414,9 +414,9 @@ sw_vers -productVersion 2>/dev/null
 
 ## The codex busy steer is off
 
-`ae chat` of the orchestrator prints `codex busy steer is off: <reason>; messages wait until the turn ends`. No message is lost: each one is typed when the running turn ends. The line appears once per chat window and again when the reason changes. `ae app` and `ae web` do not show it yet.
+`ae chat` of the orchestrator prints `codex busy steer is off: <reason>; messages wait until the turn ends`. No message is lost: each one is typed when the running turn ends. The line appears once per chat window and again when the reason changes. `ae app` and `ae web` show the same line above the composer for as long as the steer is off.
 
-The reason comes from the start of the orchestrator's main seat. To read it without the chat, look at `steer_off.main`, `steer_off_start.main` and `version.main` in `~/.ae/sessions/orchestrator/meta`. They explain the running start only when all of this holds:
+The reason comes from the start of the orchestrator's main seat. To read it without these, look at `steer_off.main`, `steer_off_start.main` and `version.main` in `~/.ae/sessions/orchestrator/meta`. They explain the running start only when all of this holds:
 
 1. `steer_off_start.main` is there. It reads `main:<launch id>:<pid>:<process start>`.
 2. Its launch id is the value of `launch_id.main`.

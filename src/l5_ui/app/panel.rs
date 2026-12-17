@@ -5,7 +5,7 @@ use super::frames::Frames;
 use super::handover::{self, OrchestratorView, PanelMode};
 use super::{
     App, Arm, Armed, Buffer, Drawn, Instant, Key, Lane, Merged, Mouse, MouseKind, ORCH, Position,
-    QUIT_WINDOW, Rc, Refusal, SeatRef, Size, Timestamp, View, apply, draw, fleet, loader, model,
+    QUIT_WINDOW, Rc, Refusal, SeatRef, Timestamp, View, apply, draw, fleet, loader, model,
     overview, topics,
 };
 
@@ -695,6 +695,37 @@ impl App {
         {
             self.model.reshaped();
         }
+    }
+
+    /// The steer-off line of the lane shown for session `name`, of incarnation
+    /// `pin` when the column is bound to one.
+    fn steer_of(&self, name: &str, pin: Option<&str>) -> Option<&str> {
+        let shown = self.shown.get(name)?;
+        let bound = pin.is_none_or(|pin| shown.id == pin);
+        shown.steer.as_deref().filter(|_| bound)
+    }
+
+    /// The line the open panel draws in a frame of `area`: its pinned seat's,
+    /// while the panel is drawn there and bound to a running seat.
+    fn panel_steer(&self, area: ratatui_core::layout::Rect) -> Option<&str> {
+        let pin = self.orch.panel.as_ref()?.pin()?;
+        draw::panel_area(area, self.model.split(), self.stand_columns())?;
+        if self.panel_line().is_some() {
+            return None;
+        }
+        self.steer_of(ORCH, Some(pin))
+    }
+
+    /// The line the main column draws for `name` in a frame of `area`: none
+    /// where the panel draws the same seat's.
+    pub(super) fn column_steer(
+        &self,
+        name: &str,
+        area: ratatui_core::layout::Rect,
+    ) -> Option<&str> {
+        let line = self.steer_of(name, None)?;
+        let panel_draws = name == ORCH && self.panel_steer(area).is_some();
+        (!panel_draws).then_some(line)
     }
 
     /// The cells the open panel covers in the last frame, `None` while it is
@@ -1766,6 +1797,7 @@ impl App {
         let mic = (self.orch.voice.as_ref())
             .filter(|(id, _)| pin.as_deref() == Some(id.as_str()))
             .map(|(_, mic)| *mic);
+        let steer = self.panel_steer(buf.area).map(str::to_owned);
         // The topic columns' rows: the list's, and the detail's lent for
         // this frame.
         let lent = self.topic_rows(buf.area, columns);
@@ -1773,10 +1805,7 @@ impl App {
             app.show();
             app.model.set_columns(columns);
             let area = buf.area;
-            let size = Size {
-                width: draw::column_width(area, app.model.split(), columns),
-                height: draw::composer_pane(area),
-            };
+            let size = app.draft_size(area, columns, steer.as_deref());
             let shown = app.shown_input().map(|i| (i.bare_view(size), i.draft()));
             (app.draft_view, app.draft) = shown.unwrap_or_default();
             let turns = app.panel_turns();
@@ -1817,6 +1846,7 @@ impl App {
                     chat: turns.only.as_ref(),
                     ..frame
                 }),
+                steer: steer.as_deref(),
             };
             let drawn = draw::draw_panel(&screen, wait, buf);
             let replaced = std::mem::replace(&mut app.layout, drawn);

@@ -85,12 +85,13 @@ fn say_below(ctx: &Ctx<'_, '_>, tail: &mut crate::app::lane::Tail, words: &str) 
 }
 
 /// The chat column over `columns`: the header, the chat window, the composer.
+/// Whether the steer-off line stands on the header's rule row.
 pub(super) fn chat_column(
     ctx: &Ctx<'_, '_>,
     buf: &mut Buffer,
     columns: Range<u16>,
     layout: &mut Layout,
-) {
+) -> bool {
     let (screen, paint) = (ctx.screen, ctx.paint);
     let height = buf.area.height;
     let (left, end) = (columns.start, columns.end);
@@ -106,7 +107,16 @@ pub(super) fn chat_column(
         _ => 1,
     };
     let composer = height.saturating_sub(2 + grown);
-    let (top, bottom) = (2, composer.saturating_sub(2));
+    let top = 2;
+    // The steer-off line stands in rows of its own above the composer, so no
+    // scroll of the lane hides it. It takes its rows first: the lane's, the gap
+    // under the lane, and in the smallest frames both rules.
+    let mut steer = steer_rows(ctx, room);
+    steer.truncate(usize::from(composer.saturating_sub(1)));
+    let taken = cells(steer.len());
+    let ruled = taken < composer.saturating_sub(top);
+    let steer_top = composer.saturating_sub(taken + u16::from(ruled));
+    let bottom = steer_top.saturating_sub(1).max(top);
     let room_rows = usize::from(bottom.saturating_sub(top));
     let (tail, window, scroll) = chat_window(ctx, room, room_rows);
     let crate::app::lane::Tail {
@@ -142,14 +152,23 @@ pub(super) fn chat_column(
             (&produced, last, paint, ctx.icons),
         );
     }
-    put(
-        buf,
-        left,
-        composer.saturating_sub(1),
-        &"─".repeat(usize::from(room)),
-        room,
-        border,
-    );
+    if ruled {
+        put(
+            buf,
+            left,
+            composer.saturating_sub(1),
+            &"─".repeat(usize::from(room)),
+            room,
+            border,
+        );
+    }
+    let blank = " ".repeat(usize::from(room));
+    for (step, row) in steer.iter().enumerate() {
+        let y = steer_top + cells(step);
+        // The header's rule may stand on this row.
+        put(buf, left, y, &blank, room, paint.fg(|p| p.dim));
+        put(buf, left, y, row, room, paint.fg(|p| p.dim));
+    }
     let (address_row, input_row, hint) = composer_lines(ctx);
     put_line(buf, left, composer, &address_row, room);
     hint_row(ctx, buf, layout, (left, end), &hint);
@@ -178,6 +197,27 @@ pub(super) fn chat_column(
     layout.max_scroll = rows.len().saturating_sub(room_rows);
     layout.complete = complete;
     layout.scroll = scroll;
+    steer_top < top
+}
+
+/// `line` wrapped to `room` cells so that no word is cut.
+pub(super) fn steer_lines(line: &str, room: usize) -> Vec<String> {
+    let text = crate::board::terminal_text(line);
+    crate::console::wrap::wrap_in(&text, room, 0, 0)
+        .into_iter()
+        .map(|(lead, piece)| format!("{}{piece}", " ".repeat(lead)))
+        .collect()
+}
+
+/// The rows of the standing steer-off line in a column of `room` cells; none
+/// under a composer that cannot write.
+fn steer_rows(ctx: &Ctx<'_, '_>, room: u16) -> Vec<String> {
+    let writes = matches!(
+        ctx.screen.composer,
+        Composer::Home { .. } | Composer::Held { .. }
+    );
+    (ctx.wait.steer.filter(|_| writes))
+        .map_or_else(Vec::new, |line| steer_lines(line, usize::from(room)))
 }
 
 /// Wrap the tail through the previous anchor, choose the rows to show, and

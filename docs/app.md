@@ -154,7 +154,13 @@ recorded config first.
   browsing; while writing the input grows with the draft to ten rows, taking
   them from the lane, which keeps at least three rows: a short pane shrinks
   the composer first, to one input row at least. A resize sizes it again, and
-  leaving writing gives the rows back.
+  leaving writing gives the rows back. While the codex busy steer of the
+  orchestrator's main seat is off, the line that says why
+  ([chat.md](chat.md#waiting-lines)) stands above the composer, and no scroll hides
+  it. Its rows come first: a short pane shrinks the draft for it, and the
+  smallest panes give it the lane's rows and the rules as well. One exception: at
+  40 columns and under 11 rows, a codex release word longer than about 16
+  characters can cut the end of the line.
 
 The session list takes two thirds of the rows it shares with the Agents body,
 and never fewer than the 11 rows (18 from 40 high) it once had, though never

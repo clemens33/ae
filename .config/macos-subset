@@ -205,6 +205,7 @@ helper tests/it/deliver/busy_send_recovery_spec.rs::wrapper = deliver::web_send_
 helper tests/it/deliver/busy_send_recovery_spec.rs::writer = deliver::web_send_spec::busy_send_spec::recovery_spec::kill_between_waiting_copy_deletion_and_paste_recovers_the_original_id
 helper tests/it/deliver/busy_send_spec.rs::configure_seat = deliver::web_send_spec::busy_send_spec::the_measured_persistent_working_frame_steers_and_requires_its_receipt
 helper tests/it/deliver/busy_send_spec.rs::web_with_frame = deliver::web_send_spec::busy_send_spec::codex_admit_spec::the_measured_0178_persistent_footer_keeps_the_draft_and_sends_one_enter
+helper tests/it/deliver/codex_admit_spec.rs::chat_seat = deliver::web_send_spec::busy_send_spec::codex_admit_spec::terminal_chat_explains_an_unmeasured_version_without_guessing_a_release
 helper tests/it/deliver/d54_voice.rs::app = deliver::d54_voice::the_bound_hold_mic_leaves_the_unsent_transcript_in_claude
 helper tests/it/deliver/d54_voice.rs::checked = deliver::d54_voice::the_bound_hold_mic_leaves_the_unsent_transcript_in_claude
 helper tests/it/deliver/d54_voice.rs::input = deliver::d54_voice::the_bound_hold_mic_leaves_the_unsent_transcript_in_claude

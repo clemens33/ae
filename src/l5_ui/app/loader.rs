@@ -406,6 +406,8 @@ pub(crate) struct LaneRead {
     pub(crate) needs: Option<Section>,
     /// Whether the console answered: `false` leaves the lane its failure alone.
     pub(crate) read: bool,
+    /// The line that stands while the main seat's busy steer is off.
+    pub(crate) steer: Option<String>,
 }
 
 /// One stage of `console`'s lane toward `reach`, the global config at `global`
@@ -432,6 +434,7 @@ pub(crate) fn read_lane(
                 lane,
                 needs,
                 read: true,
+                steer: read.steer,
             }
         }
         Err(why) => LaneRead {
@@ -441,6 +444,7 @@ pub(crate) fn read_lane(
             },
             needs: None,
             read: false,
+            steer: None,
         },
     }
 }
@@ -455,6 +459,8 @@ pub(super) struct ViewRead {
     pub(super) needs: Option<Section>,
     /// The roster `/open` names, after a settled read.
     pub(super) roster: Option<Vec<SeatRef>>,
+    /// [`LaneRead::steer`].
+    pub(super) steer: Option<String>,
 }
 
 /// How eagerly a session is kept read.
@@ -1657,10 +1663,14 @@ impl Reader {
             .entry(name.to_owned())
             .or_insert_with(|| Console::open_standing(name.to_owned(), dir));
         let journals = &mut self.journals;
-        let LaneRead { lane, needs, read } =
-            read_lane(console, reach, &self.settings_paths.global, &mut |dir| {
-                journals.snapshot(dir)
-            });
+        let LaneRead {
+            lane,
+            needs,
+            read,
+            steer,
+        } = read_lane(console, reach, &self.settings_paths.global, &mut |dir| {
+            journals.snapshot(dir)
+        });
         if read {
             self.answered.insert(name.to_owned());
         } else {
@@ -1677,6 +1687,7 @@ impl Reader {
             lane,
             needs,
             roster,
+            steer,
         }))
     }
 

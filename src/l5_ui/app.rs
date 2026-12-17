@@ -234,6 +234,8 @@ struct Shown {
     lane: Rc<Lane>,
     /// The roster of that read, as `/open` names its seats.
     roster: Option<Vec<SeatRef>>,
+    /// [`loader::LaneRead::steer`] of that read.
+    steer: Option<String>,
 }
 
 /// What the last frame painted of the selection's seats, frozen when it was

@@ -492,6 +492,35 @@ fn static_shell_is_public_with_security_headers_and_no_range_or_upgrade() {
 }
 
 #[test]
+fn the_served_composer_draws_one_steer_notice_and_only_while_a_line_stands() {
+    let rig = Rig::start(0);
+    let asset = rig.request("GET", "/assets/app.mjs", &[], "");
+    assert_eq!(asset.status, 200, "{asset:?}");
+    let script = asset.body.as_str();
+    let notice =
+        r#"${steer ? html`<p class="steer" data-role="steer" role="status">${steer}</p>` : null}"#;
+    assert_eq!(script.matches(notice).count(), 1, "the notice");
+    assert_eq!(
+        script.matches(r#"data-role="steer""#).count(),
+        1,
+        "one only"
+    );
+    // It is fed by the state's own line, so a page with no state shows none.
+    let fed = "steer=${state ? state.chat.steer : null}";
+    assert_eq!(script.matches(fed).count(), 1, "the feed");
+    // The composer draws it above its bar.
+    let composer = script
+        .split_once("function Composer(")
+        .expect("the composer")
+        .1;
+    let at = composer.find(notice).expect("in the composer");
+    let bar = composer
+        .find(r#"data-role="composer-bar""#)
+        .expect("the bar");
+    assert!(at < bar, "above the bar");
+}
+
+#[test]
 fn framing_and_duplicate_security_fields_fail_at_the_wire() {
     let rig = Rig::start(0);
     let host = rig.host();

@@ -361,8 +361,13 @@ pub fn render(read: Arc<Read>, version: &str, read_at: i64, key: &[u8; 32]) -> S
         }
         string(&mut out, &chat::plain(gap, chat::BODY_MAX));
     }
+    out.push_str("],\"steer\":");
+    match chat.steer.as_deref() {
+        Some(line) => string(&mut out, &chat::plain(line, chat::BODY_MAX)),
+        None => out.push_str("null"),
+    }
     let cut = chat.cut.saturating_add(over);
-    let _ = write!(out, "],\"cut\":{cut}}},\"desk\":");
+    let _ = write!(out, ",\"cut\":{cut}}},\"desk\":");
     desk(&mut out, &read.desk, key);
     out.push_str(",\"route\":");
     match &read.route {
@@ -1289,7 +1294,10 @@ impl Followed {
                 .or_else(|| seats.first())
                 .map(|seat| seat.name.clone())
         });
-        chat::rows(&read.lane, main.as_deref().unwrap_or_default())
+        Chat {
+            steer: read.steer,
+            ..chat::rows(&read.lane, main.as_deref().unwrap_or_default())
+        }
     }
 }
 

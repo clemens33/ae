@@ -1262,6 +1262,7 @@ fn bound_reading_app(body: &str) -> (App, Receiver<Request>) {
                 coverage: vec![],
             }),
             roster: Some(roster),
+            steer: None,
         },
     );
     let fleet = fleet(&["api"]);

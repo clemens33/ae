@@ -112,6 +112,7 @@ fn install(app: &mut App, session: &str, seats: &[(&str, &str, &str)]) {
                 })
                 .collect(),
         ),
+        steer: None,
     }));
 }
 

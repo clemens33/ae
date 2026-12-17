@@ -397,6 +397,7 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 /* A receipt is one small line on the draft's text axis: muted while it waits or once delivered,
    in the need colour when the send failed. */
 .receipt { margin: 0 13px 8px; font-size: var(--small); white-space: pre-wrap; overflow-wrap: anywhere; }
+.composer .steer { margin: 0 13px 8px; color: var(--mute); font-size: var(--small); overflow-wrap: anywhere; }
 .receipt b { font-weight: 500; }
 .receipt.k-sent, .receipt.k-wait { color: var(--mute); }
 .receipt.k-refused, .receipt.k-unknown, .receipt.k-error { color: var(--need); }

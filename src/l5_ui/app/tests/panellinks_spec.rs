@@ -33,6 +33,7 @@ fn panel_lane() -> Answer {
         },
         needs: None,
         roster: None,
+        steer: None,
     })
 }
 

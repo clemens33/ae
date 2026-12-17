@@ -188,6 +188,7 @@ fn a_toggle_preserves_a_composed_draft_and_enter_submits_it() {
         },
         needs: None,
         roster: None,
+        steer: None,
     }));
     app.read_only.clear();
     let _ = frame(&mut app);
@@ -228,6 +229,7 @@ fn successful_outcomes_live_in_the_ask_header_and_failures_keep_visible_lines() 
             lane: lane.clone(),
             needs: None,
             roster: None,
+            steer: None,
         }));
         let notices = app.settle(
             "q".into(),

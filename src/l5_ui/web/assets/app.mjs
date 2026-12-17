@@ -2564,7 +2564,7 @@ function selectionRow(sent, held, tag, decide) {
 // `selectionRow`) is sent as the bare line `D<n> <k>` with the decision's bind,
 // the same line the answer controls send, because a tagged line is ordinary
 // conversation and no target can prove it as a board answer.
-function Composer({ route, slug, untagged, setUntagged, news, decide }) {
+function Composer({ route, slug, untagged, setUntagged, news, decide, steer }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [attempt, setAttempt] = useState("");
@@ -2972,6 +2972,7 @@ function Composer({ route, slug, untagged, setUntagged, news, decide }) {
         </p>
         ${note.nonce ? html`<${WaitControls} note=${note} />` : null}`
       : null}
+    ${steer ? html`<p class="steer" data-role="steer" role="status">${steer}</p>` : null}
     <div class="bar" data-role="composer-bar">
       ${chip
         ? html`<span class="tag-chip" data-role="tag-chip" data-slug=${chip}>
@@ -3889,6 +3890,7 @@ function App() {
           setUntagged=${setUntagged}
           news=${news}
           decide=${desk ? desk.decide : []}
+          steer=${state ? state.chat.steer : null}
         />
       </section>
       <${Handle} column=${RIGHT} />

@@ -1,5 +1,7 @@
-//! The chat's one line that a busy steer of the orchestrator's main seat is off,
-//! and why ([`crate::run::steer::off`]). It says nothing while the steer is on.
+//! The one line that says a busy steer of the orchestrator's main seat is off,
+//! and why ([`crate::run::steer::off`]): the reason, the settle rule and the
+//! wording live here alone. The chat prints each new line once, `ae app` and
+//! `ae web` show the line that stands. Nothing stands while the steer is on.
 
 use std::time::{Duration, Instant};
 
@@ -25,9 +27,24 @@ impl Notice {
         self.missing = None;
     }
 
-    /// The line to print at `now`: each reason once, until another one or none
-    /// stands.
-    pub(super) fn next(&mut self, off: Option<Off>, now: Instant) -> Option<String> {
+    /// `line` for the chat to print: once, until another line or none stands.
+    pub(super) fn unsaid(&mut self, line: String) -> Option<String> {
+        (self.shown.as_ref() != Some(&line)).then(|| {
+            self.shown = Some(line.clone());
+            line
+        })
+    }
+
+    /// The chat's line at `now`: [`Notice::standing`], then [`Notice::unsaid`].
+    #[cfg(test)]
+    fn next(&mut self, off: Option<Off>, now: Instant) -> Option<String> {
+        let line = self.standing(off, now)?;
+        self.unsaid(line)
+    }
+
+    /// The line that stands at `now`; `None` while the steer is on, and while a
+    /// start without a proved record is still inside its time to record itself.
+    pub(super) fn standing(&mut self, off: Option<Off>, now: Instant) -> Option<String> {
         let reason = match off {
             None => {
                 *self = Self::default();
@@ -52,11 +69,9 @@ impl Notice {
                 "ae has no valid record of this start".to_owned()
             }
         };
-        let line = format!("codex busy steer is off: {reason}; messages wait until the turn ends");
-        (self.shown.as_ref() != Some(&line)).then(|| {
-            self.shown = Some(line.clone());
-            line
-        })
+        Some(format!(
+            "codex busy steer is off: {reason}; messages wait until the turn ends"
+        ))
     }
 }
 
@@ -86,6 +101,28 @@ mod tests {
         assert!(notice.next(keymap(), now).is_some(), "the first one again");
         assert_eq!(notice.next(None, now), None, "the steer is on");
         assert!(notice.next(keymap(), now).is_some(), "off once more");
+    }
+
+    #[test]
+    fn a_line_stands_on_every_read_whatever_the_chat_has_said() {
+        let (mut notice, now) = (Notice::default(), Instant::now());
+        let off = || Some(Off::Reason("codex 0.179.0 is not measured".to_owned()));
+        let line = "codex busy steer is off: codex 0.179.0 is not measured; messages wait until the turn ends";
+        assert_eq!(notice.standing(off(), now).as_deref(), Some(line));
+        assert_eq!(
+            notice.standing(off(), now).as_deref(),
+            Some(line),
+            "it stands"
+        );
+        assert_eq!(notice.unsaid(line.to_owned()).as_deref(), Some(line));
+        assert_eq!(
+            notice.standing(off(), now).as_deref(),
+            Some(line),
+            "said or not"
+        );
+        assert_eq!(notice.unsaid(line.to_owned()), None, "said already");
+        assert_eq!(notice.standing(None, now), None, "the steer is on");
+        assert!(notice.unsaid(line.to_owned()).is_some(), "off once more");
     }
 
     #[test]

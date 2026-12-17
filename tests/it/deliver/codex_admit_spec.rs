@@ -977,3 +977,6 @@ fn a_composer_queue_override_holds_before_paste() {
 fn a_global_queue_override_holds_before_paste() {
     a_queue_override_holds("ca-queue-global", "global");
 }
+
+#[path = "steerline_spec.rs"]
+mod steerline_spec;

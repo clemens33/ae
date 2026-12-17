@@ -63,6 +63,7 @@ mod orchhead_spec;
 mod orchpane_spec;
 mod panelgrip_spec;
 mod s2_exec_spec;
+mod steerline_units;
 mod tuipanel_spec;
 mod tuipanel_units;
 
@@ -368,6 +369,7 @@ fn view(name: &str, id: &str, seq: u64, body: &str) -> Answer {
         },
         needs: None,
         roster: None,
+        steer: None,
     })
 }
 
@@ -895,6 +897,7 @@ fn a_frame_freezes_the_drawn_seats_with_the_roster_it_drew_from() {
                 seat_ref("main", "lead"),
                 seat_ref("spawned.0", "scout"),
             ]),
+            steer: None,
         },
     );
     (app.layout.seats, app.layout.focused) = (
@@ -2499,6 +2502,7 @@ fn a_fleet_read_keeps_what_still_describes_its_session() {
             seq: 1,
             lane: Rc::default(),
             roster: None,
+            steer: None,
         },
     );
     app.answer(Answer::Fleet(read_of(&app, &[("web", ID), ("ops", ID)])));
@@ -2781,6 +2785,7 @@ fn scrolled(turns: i64) -> App {
         },
         needs: None,
         roster: None,
+        steer: None,
     }));
     app
 }
@@ -5278,6 +5283,7 @@ fn bound_app(
                     items: Vec::new(),
                 }),
                 roster: Some(roster),
+                steer: None,
             },
         );
     }
@@ -6217,6 +6223,7 @@ fn a_restored_scroll_survives_the_frame_before_its_lane_is_read() {
         },
         needs: None,
         roster: None,
+        steer: None,
     }));
     let _ = framed(&mut app);
     assert_ne!(app.model.scroll_rows(10), 0, "a long history keeps it");
