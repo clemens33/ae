@@ -1106,22 +1106,25 @@ pub fn run(
 ) -> crate::error::Result<u8> {
     let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin());
     let found = discover();
-    let homes = crate::doors::home().map_or_else(Vec::new, |home| {
-        homes::candidates(&home, |tool| is_found(&found, tool))
-    });
+    let homes = || {
+        crate::doors::home().map_or_else(Vec::new, |home| {
+            homes::candidates(&home, |tool| is_found(&found, tool))
+        })
+    };
     run_with(
         path,
         tail,
         &found,
-        || homes,
+        homes,
         interactive.then(|| std::io::stdin().lock()).as_mut(),
         out,
         err,
     )
 }
 
-/// [`run`] with the discovery and the terminal injected: `terminal` is the
-/// input to prompt on, or `None` when stdin is not a terminal.
+/// [`run`] with the discovery, the account homes and the terminal injected:
+/// `terminal` is the input to prompt on, or `None` when stdin is not a terminal,
+/// and `homes` is called only to ask about them there.
 fn run_with(
     path: &Path,
     tail: &[String],
@@ -1131,7 +1134,6 @@ fn run_with(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
-    let homes = homes();
     let args = match parse(tail) {
         Ok(args) => args,
         Err(word) => {
@@ -1165,7 +1167,7 @@ fn run_with(
         && !args.yes
     {
         let confirmed = if prompt_choices(&args, &mut choices, found, input, out)? {
-            homes::confirm(&homes, input, out)?
+            homes::confirm(&homes(), input, out)?
         } else {
             None
         };

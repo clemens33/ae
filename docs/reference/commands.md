@@ -222,9 +222,10 @@ clients. Add `config_home` only to a second Claude or Codex client; see the
 [second-account recipe](../getting-started/config.md#multiple-identities-of-one-cli).
 
 The lead, the colead and the orchestrator each choose a harness, a model of that harness and an
-effort of that model, as three separate choices; the pick renders one `[profiles]` line named
-`<model code>-<effort>` (`opus55-high`, `sol62-high`) and binds the role to it. The default
-roster is derived from the found harnesses:
+effort of that model, as three separate choices; the pick renders one `[profiles]` line and binds
+the role to it. A lead or colead line is named `<model code>-<effort>` (`opus55-high`,
+`sol62-high`), an orchestrator line `<model code>-<effort>-orch` (`astra63-medium-orch`). The
+default roster is derived from the found harnesses:
 
 | Found set | Lead | Colead | Orchestrator |
 |---|---|---|---|
@@ -269,7 +270,8 @@ step a flag settled. The palette question names its choices: `darcula`, `a` (neu
 On a terminal init then offers further account homes, one question each, in name order. A home is
 `~/.claude-<s>` or `~/.codex-<s>` where `<s>` is letters, digits, `_` or `-`, the entry is a real
 directory (not a link), the tool is installed and the directory holds that tool's state
-(`.claude.json`, `.credentials.json` or `projects/`; `auth.json` or `sessions/`). A `y` adds the
+(a regular file `.claude.json` or `.credentials.json`, or a directory `projects/`; a regular file
+`auth.json` or a directory `sessions/`). A `y` adds the
 client `claude-<s> = claude config_home=$HOME/.claude-<s>` (or the codex form); Enter or `n`
 skips it. The default homes `~/.claude` and `~/.codex` are never offered, and `--yes` or a
 non-terminal run adds none. Init reads names and file types only, never a file's content.

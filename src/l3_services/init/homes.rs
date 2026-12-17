@@ -3,7 +3,8 @@
 //!
 //! A home is eligible when `<s>` is safe as a client name, the entry is a real
 //! directory (a link could point at the default home) and it holds that tool's
-//! state. Only names and file types are read, never a file's content.
+//! state: a regular file or a real directory of a known name. Only names and file
+//! types are read, without following a link, never a file's content.
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -65,12 +66,10 @@ fn marker_of(dir: &str) -> Option<Marker> {
 }
 
 /// What `path` itself is; a link is a link, never its target.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a door: init classifies a candidate account home and its markers without following links — see clippy.toml"
-)]
 fn entry(path: &Path) -> Option<fs::FileType> {
-    fs::symlink_metadata(path).ok().map(|meta| meta.file_type())
+    crate::store::node_meta(path)
+        .ok()
+        .map(|meta| meta.file_type())
 }
 
 /// The eligible homes under `home` for the installed tools, in name order. A
@@ -94,7 +93,7 @@ pub(super) fn candidates(home: &Path, installed: impl Fn(&str) -> bool) -> Vec<H
             }
             let marked = files
                 .iter()
-                .any(|name| entry(&path.join(name)).is_some_and(|kind| !kind.is_dir()))
+                .any(|name| entry(&path.join(name)).is_some_and(|kind| kind.is_file()))
                 || dirs
                     .iter()
                     .any(|name| entry(&path.join(name)).is_some_and(|kind| kind.is_dir()));
