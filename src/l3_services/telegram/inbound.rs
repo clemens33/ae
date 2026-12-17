@@ -1524,6 +1524,125 @@ mod tests {
         inbox.poll(api, &policy(), &world(), recorder, recorder, NOW)
     }
 
+    fn full_batch_with_an_owed_update() -> Reply {
+        Reply::json(
+            200,
+            &result(&[
+                from(43, "discard this", "99"),
+                from(44, "keep this", SENDER),
+            ]),
+        )
+    }
+
+    #[test]
+    fn tgsend_c_look_ahead_names_the_conflict_without_advancing_the_owed_update() {
+        for retry_max in [1, 2] {
+            let dir = temp("look-ahead-conflict");
+            let conflict = Reply::json(
+                409,
+                r#"{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request"}"#,
+            );
+            let fake = Fake::start(vec![
+                full_batch_with_an_owed_update(),
+                conflict.clone(),
+                conflict,
+                Reply::json(200, &result(&[])),
+            ]);
+            let api = fake.api();
+            let recorder = Recorder::refusing_unheard(Refusal::Transient);
+            let mut inbox = Inbox::new(
+                &dir,
+                Knobs {
+                    limit: 2,
+                    retry_max,
+                    ..Knobs::default()
+                },
+            );
+            store_offset(&inbox.offset_path(), 42).unwrap();
+            let marker = dir.join("poll-conflict");
+
+            let first = cycle(&mut inbox, &api, &recorder);
+            let first_marker = std::fs::read_to_string(&marker).ok();
+            assert_eq!(requested_offsets(&fake), [43, 44]);
+            assert_eq!(load_offset(&inbox.offset_path()).unwrap(), 43);
+            let repeated = inbox.poll(&api, &policy(), &world(), &recorder, &recorder, NOW + 1);
+            let repeated_marker = std::fs::read_to_string(&marker).ok();
+            let recovered = cycle(&mut inbox, &api, &recorder);
+            let marker_cleared = !marker.exists();
+            let offset = load_offset(&inbox.offset_path()).unwrap();
+            std::fs::remove_dir_all(&dir).unwrap();
+
+            assert_eq!(first.dropped, 1, "retain the prior checkpointed update");
+            assert_eq!(
+                first.failure,
+                Some(CycleFailure::OtherPoller { first: true })
+            );
+            let since = format!("{}\n", crate::time::Timestamp::from_epoch(NOW));
+            assert_eq!(first_marker.as_deref(), Some(since.as_str()));
+            assert_eq!(
+                repeated.failure,
+                Some(CycleFailure::OtherPoller { first: false })
+            );
+            assert_eq!(repeated_marker, first_marker);
+            assert_eq!(recovered.failure, None);
+            assert!(marker_cleared);
+            assert_eq!(offset, 43);
+            assert_eq!(requested_offsets(&fake), [43, 44, 44, 44]);
+        }
+    }
+
+    #[test]
+    fn tgsend_c_look_ahead_reports_the_429_wait_in_the_same_cycle() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::Duration;
+
+        for retry_max in [1, 2] {
+            let dir = temp("look-ahead-limited");
+            let fake = Fake::start(vec![
+                full_batch_with_an_owed_update(),
+                Reply::json(
+                    429,
+                    r#"{"ok":false,"error_code":429,"parameters":{"retry_after":120}}"#,
+                ),
+                Reply::json(200, &result(&[])),
+            ]);
+            let clock = Arc::new(AtomicU64::new(0));
+            let api = crate::telegram::tests::clocked_api(&fake, &clock);
+            let recorder = Recorder::refusing_unheard(Refusal::Transient);
+            let mut inbox = Inbox::new(
+                &dir,
+                Knobs {
+                    limit: 2,
+                    retry_max,
+                    ..Knobs::default()
+                },
+            );
+            store_offset(&inbox.offset_path(), 42).unwrap();
+
+            let limited = cycle(&mut inbox, &api, &recorder);
+            let marker_present = dir.join("poll-conflict").exists();
+            let held = cycle(&mut inbox, &api, &recorder);
+            let early_requests = requested_offsets(&fake);
+            clock.store(120_000, Ordering::Relaxed);
+            let released = cycle(&mut inbox, &api, &recorder);
+            let offset = load_offset(&inbox.offset_path()).unwrap();
+            std::fs::remove_dir_all(&dir).unwrap();
+
+            assert!(!marker_present, "a rate limit is not a poller conflict");
+            assert!(matches!(
+                limited.failure,
+                Some(CycleFailure::Undelivered(_))
+            ));
+            assert_eq!(limited.dropped, 1);
+            assert_eq!(limited.retry_after, Duration::from_secs(120));
+            assert!(held.failure.is_some());
+            assert_eq!(early_requests, [43, 44]);
+            assert_eq!(released.failure, None);
+            assert_eq!(requested_offsets(&fake), [43, 44, 44]);
+            assert_eq!(offset, 43);
+        }
+    }
+
     #[test]
     fn a_message_sent_before_the_cutoff_is_kept_and_told_once_while_a_fresh_one_is_asked() {
         // The reconnect rule: a phone message older than the bridge's cutoff
