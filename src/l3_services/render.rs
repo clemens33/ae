@@ -245,8 +245,9 @@ Which concrete profile fills each role below comes from your configured spend po
 
 **STRONG DEV:** build slices run on a strong build profile (`<build-profile>`).
 **BRAINPOWER:** lead/colead seats, plans, rulings and hard debugging run on a judgment-tier profile (`<judgment-profile>`).
-**CHORES:** tests and simple slices run on a chore-tier profile (`<chore-profile>`); it also runs the orchestrator seat.
+**CHORES:** tests and simple slices run on a chore-tier profile (`<chore-profile>`).
 **REVIEWER:** a profile from a different provider than the builder (`<review-profile>`, rule 11) when usage allows.
+**ORCHESTRATOR SEAT:** a strong model at medium effort when it decides and coordinates for the user (recommended); a chore-tier profile only when it merely shows status and passes messages on.
 
 **OpenCode Go seats (only if listed under Available profiles):** such a profile ranks by the model it serves, not by the client. A strong served model is a peer of the strong build profiles for build slices and judgment work; a fast served model is the fast alternative for bounded build slices and review lanes. A shared OpenCode scope proves nothing about provider — declare the served provider for rule 11. Chores still go to the chore-tier profile; simple work never takes a judgment-tier profile.
 
@@ -2909,7 +2910,10 @@ mod tests {
     #[test]
     fn chores_and_simple_work_unchanged() {
         assert!(MANIFEST_TEMPLATE.contains(
-            "**CHORES:** tests and simple slices run on a chore-tier profile (`<chore-profile>`); it also runs the orchestrator seat."
+            "**CHORES:** tests and simple slices run on a chore-tier profile (`<chore-profile>`).\n"
+        ));
+        assert!(MANIFEST_TEMPLATE.contains(
+            "**ORCHESTRATOR SEAT:** a strong model at medium effort when it decides and coordinates for the user (recommended); a chore-tier profile only when it merely shows status and passes messages on."
         ));
         let dir = scratch("chores-unchanged");
         let manifest = manifest_document(&dir, "s", "/w", "/o", "local", "%0", &[]);
