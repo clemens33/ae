@@ -49,14 +49,13 @@ recorded config first.
 
 - **Sidebar** (44 cells from 140 wide, 34 from 90x20): first the
   orchestrator's [sidebar entry](#sidebar-entry), then one blank row, then a
-  one-line summary on the sidebar ground, regular counts with dim labels and separators —
-  `Agents 32 · ● ◉ Working 10 · ⚠ Needs you 1`: the live agents of the running
-  sessions (a stopped session's saved seats and a dead seat are not among
-  them), how many work or run background work (`●` and `◉`), and how many sessions need you (`+?` where a running
-  session's seats are unknown). A line that does not fit gives way in steps:
-  `Agt 32 · ● ◉ Wrk 10 · ⚠ Need 1`, then `◈ 32 ● ◉ 10 ⚠ 1`, then the needs-you
-  count alone; Working and Needs you wear the marks their rows wear, a count is
-  never cut, and `icons = off` draws `@ * & !`. The list follows
+  one-line summary on the sidebar ground, with regular counts and dim labels.
+  The full line reads `Agents 32 · ● 8 working · ◉ 3 background · ⚠ Needs you 1`.
+  It counts live agents of running sessions, working seats, background seats
+  and sessions that need you. Unknown running rosters add `+?` to the three
+  seat counts. As room shrinks, the line uses `◈ 32 · ● 8 working · ◉ 3 background · ⚠ 1`,
+  then `◈ 32 ● 8 ◉ 3 ⚠ 1`, then `⚠ 1`. Each number stays whole.
+  The marks are `@ * & !` with `icons = off`. The list follows
   the summary: one row per running session, the selected one too, with its mark, its
   name, `◂` (`<` with `icons = off`) after the name of the window's own
   session, and at the right end its seat tally (`●3 ◔1 ✓2`; a stopped session
@@ -110,7 +109,10 @@ recorded config first.
   made up. The tmux picker and the pane border draw the same state words (up
   to 26 cells: `needs you (waiting on you)`; `waiting on an agent` is 19 and
   `no current status` 17, so in the 44-cell sidebar they leave less room and a
-  label moves to its second row sooner) but no reason or age. A seat's label takes one row
+  label moves to its second row sooner) but no reason or age. A seat with the
+  background mark adds ` · background job` to its state on the same row.
+  As room shrinks, that suffix becomes ` · job` and then only the state and
+  mark remain. A seat's label takes one row
   when its whole label fits beside its name and state, with the labels of the
   one-row seats lined up in one column; otherwise a second label row carries the
   label under the name, and the dim detail row follows either. That row drops the effort only when it cannot hold both, and

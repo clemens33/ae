@@ -175,23 +175,24 @@ shows one of four sentences in the need colour, and its tooltip adds what ae kno
 Then come the version as `ae <version>` and the fleet line. On a narrow screen the line shows in
 the **Topics** view.
 
-Under it, the fleet line counts the sessions and the agents: `Sessions S · Agents N · Working W`.
+The fleet line reads `Sessions S · Agents N · Working W`. If background seats
+are present, it appends ` · Background B`.
 `S` is the sessions that the fleet read proves running, each counted once, even with no live
 agent. The orchestrator, a stopped session and a session whose liveness is unknown are not
-counted. `N` and `W` count the agents the way the `ae app` sidebar summary does
+counted. `N`, `W` and `B` count the agents the way the `ae app` sidebar summary does
 ([Layout](app.md#layout)). `N` is the live agents of the running sessions; the orchestrator, a
-stopped session's saved seats and a dead seat are not counted. `W` is how many of them work or run
-background work. `+?` follows all three counts while a running session's agents or a session's
-liveness are unknown, because each count can then be low. The line's title adds how many agents
-do not work and how many sessions need you, with `at least` while the counts are partial. From a
+stopped session's saved seats and a dead seat are not counted. `W` counts working seats and
+`B` counts background seats. `+?` follows each displayed count while a running session's agents
+or a session's liveness are unknown. The line's title adds the remaining live agents and how many
+sessions need you, with `at least` while the counts are partial. From a
 topic panel of 336 px ([Column widths](#column-widths)) the line and the version share one row with
-known counts at today's scale. In a narrower panel, the default 232 px included, the version takes
+known counts at today's scale when there are no background seats. In a narrower panel, the default 232 px included, the version takes
 a row of its own, and the line breaks only between its counts. A partial line or a three-digit count
 may move the version to a second row in any width, and nothing is cut. `Sessions ?` means
 that the listener has no fresh fleet counts: no read has finished yet, a source of the read
 failed, or the newest read is older than 15 s. `ae web` reads the fleet every 5 s, but only while
 a signed-in page has asked for `/api/state` within the last minute, and no answer waits for the
-read. `GET /api/state` carries the counts as `fleet` (`sessions`, `agents`, `working`, `needy`,
+read. `GET /api/state` carries the counts as `fleet` (`sessions`, `agents`, `working`, `background`, `needy`,
 `partial`), or `null`. The `ae app` sidebar summary shows no session count; the `≡ N sessions` of
 its orchestrator panel header is another count (every running session `ae list` reads, the
 orchestrator included), so the two can differ.

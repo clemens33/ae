@@ -535,13 +535,13 @@ pub(crate) fn micros_age(micros: Option<i64>, now: Timestamp) -> Option<i64> {
 
 /// The whole fleet in numbers for the header; `agents` are the live seats of the
 /// running sessions, a stopped session's saved seats and a dead seat not among
-/// them; `working` counts the seats that work and those that run background work
-/// (`Mark::Working` and `Mark::Background`); `unknown` makes `agents` and `working` lower bounds (a running session
-/// published no seat facts).
+/// them. `working` and `background` count their respective marks. A running
+/// session without seat facts makes all three seat counts lower bounds.
 #[derive(Debug, Default)]
 pub(crate) struct Summary {
     pub agents: usize,
     pub working: usize,
+    pub background: usize,
     pub needy: usize,
     pub unknown: bool,
 }
@@ -557,9 +557,13 @@ pub(crate) fn summary(fleet: &Fleet) -> Summary {
                 .filter(|(mark, _, _)| *mark != Mark::Dead)
                 .for_each(|(mark, _, count)| {
                     sum.agents = sum.agents.saturating_add(*count);
-                    sum.working = sum.working.saturating_add(
-                        count * usize::from(matches!(mark, Mark::Working | Mark::Background)),
-                    );
+                    match mark {
+                        Mark::Working => sum.working = sum.working.saturating_add(*count),
+                        Mark::Background => {
+                            sum.background = sum.background.saturating_add(*count);
+                        }
+                        _ => {}
+                    }
                 }),
             Counts::Unknown => sum.unknown = true,
             Counts::Stopped => {}

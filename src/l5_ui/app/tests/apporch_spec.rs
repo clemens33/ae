@@ -56,7 +56,7 @@ fn the_sidebar_begins_with_one_diamond_entry_above_the_fleet_counts() {
     // The local api roster contributes three seats and one working seat.
     // The other ordinary sessions make these lower bounds. Three ordinary
     // sessions need the owner. The orchestrator contributes to none of these.
-    for count in ["Agt 3+?", "Wrk 1+?", "Need 3"] {
+    for count in ["◈ 3+?", "● 1+?", "◉ 0+?", "⚠ 3"] {
         assert!(counts.contains(count), "expected {count:?} in {counts:?}");
     }
     assert_eq!(

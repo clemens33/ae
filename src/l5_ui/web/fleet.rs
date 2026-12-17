@@ -1,6 +1,6 @@
-//! The fleet line of `ae web` (`Sessions S · Agents N · Working W`): the running
+//! The fleet line of `ae web` (`Sessions S · Agents N · Working W · Background B`): the running
 //! sessions of the fleet read and the counts the app's sidebar summary shows
-//! (`Agents N · Working W · Needs you K`), folded by the app's own model from
+//! (agents, working, background and needs-you), folded by the app's own model from
 //! the same reads, on a thread of its own so no page poll waits for tmux.
 //!
 //! `fold` feeds the app's [`crate::app::fleet::rows`] exactly as the app's
@@ -38,9 +38,7 @@ const WAKE: Duration = Duration::from_millis(250);
 
 /// The fleet in numbers: the running sessions, then as the app's sidebar
 /// summary counts it the live agents of the running sessions, how many of them
-/// work or run background work, how many sessions need the human; `partial`
-/// when a running session's seats or a non-holder session's liveness are
-/// unknown, so `sessions`, `agents` and `working` are lower bounds.
+/// work, how many run background jobs and how many sessions need the human.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Count {
     /// Sessions the read proves running, the proved orchestrator not among
@@ -48,12 +46,14 @@ pub struct Count {
     pub sessions: usize,
     /// Live seats of the running sessions.
     pub agents: usize,
-    /// Of them, the seats that work or run background work.
+    /// Live seats with the working mark.
     pub working: usize,
+    /// Live seats with the background mark.
+    pub background: usize,
     /// Sessions that need the human.
     pub needy: usize,
     /// A running session's seats or a non-holder session's liveness are
-    /// unknown: `sessions`, `agents` and `working` are lower bounds.
+    /// unknown. The session, agent, working and background counts are lower bounds.
     pub partial: bool,
 }
 
@@ -116,6 +116,7 @@ pub(crate) fn fold(
             .count(),
         agents: sum.agents,
         working: sum.working,
+        background: sum.background,
         needy: sum.needy,
         partial: sum.unknown || others().any(|entry| entry.status == Status::Unknown),
     }
@@ -397,6 +398,7 @@ mod tests {
             sessions: 1,
             agents: 2,
             working: 1,
+            background: 0,
             needy: 0,
             partial: false,
         };

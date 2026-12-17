@@ -1159,8 +1159,8 @@ fn the_hint_row_names_the_clear_key_only_over_text() {
     assert!(!keys.contains("^C clears"), "dropped, not cut: {keys:?}");
 }
 
-/// One summary row names live agents, working and needs-you, using short
-/// labels where the sidebar cannot hold all full labels.
+/// One narrow summary row gives live agents, working, background and
+/// needs-you their own counts.
 #[test]
 fn the_summary_band_names_each_count_at_any_width() {
     let mut shot = sessions(9);
@@ -1168,12 +1168,9 @@ fn the_summary_band_names_each_count_at_any_width() {
         row.counts = Counts::Marks(vec![(Mark::Working, false, 2)]);
     }
     shot.model = Model::new(&shot.fleet);
-    for (width, expected) in [
-        (90, "Agt 18 · ● ◉ Wrk 18 · ⚠ Need 0"),
-        (120, "Agt 18 · ● ◉ Wrk 18 · ⚠ Need 0"),
-    ] {
+    for width in [90, 120] {
         let (buf, layout) = declutter_frame(&shot, width, true);
-        assert_eq!(declutter_line(&buf, &layout, 0).trim(), expected);
+        assert_eq!(declutter_line(&buf, &layout, 0).trim(), "◈ 18 ● 18 ◉ 0 ⚠ 0");
         assert!(declutter_line(&buf, &layout, 1).trim().is_empty());
     }
 }
@@ -1188,15 +1185,13 @@ fn the_summary_words_agree_with_their_counts() {
     let (buf, layout) = declutter_frame(&shot, 160, true);
     assert_eq!(
         declutter_line(&buf, &layout, 0).trim(),
-        "Agents 1 · ● ◉ Working 0 · ⚠ Needs you 1"
+        "◈ 1 · ● 0 working · ◉ 0 background · ⚠ 1"
     );
     assert!(declutter_line(&buf, &layout, 1).trim().is_empty());
 }
 
-/// Working wears the two marks its rows wear and Needs you its one, before the
-/// label (`● ◉` and `⚠`, `* &` and `!` with icons off) in the mark's accent and the
-/// line's own tone; Agents wears none. A width that holds only the icons
-/// draws them with the same cells and ink.
+/// Working, background and needs-you wear their own marks in both looks,
+/// including when the sidebar holds only marks and counts.
 #[test]
 fn the_summary_words_wear_the_marks_their_rows_wear() {
     let palette = crate::theme::Palette::DARCULA;
@@ -1204,10 +1199,10 @@ fn the_summary_words_wear_the_marks_their_rows_wear() {
     let background = super::colour(palette.accent(Mark::Background));
     for needy in [false, true] {
         for icons in [true, false] {
-            let (work, bg, need) = if icons {
-                ("●", "◉", "⚠")
+            let (agents, work, bg, need) = if icons {
+                ("◈", "●", "◉", "⚠")
             } else {
-                ("*", "&", "!")
+                ("@", "*", "&", "!")
             };
             let ink = super::colour(if needy {
                 palette.needs_you
@@ -1220,14 +1215,10 @@ fn the_summary_words_wear_the_marks_their_rows_wear() {
             }
             shot.fleet.rows[0].needy = needy;
             shot.model = Model::new(&shot.fleet);
-            let rungs = [(90, "Agt 18 · ", "Wrk", "Need")];
-            for (width, head, working_word, needs_word) in rungs {
+            for width in [90, 160] {
                 let (buf, layout) = declutter_frame(&shot, width, icons);
                 let text = declutter_line(&buf, &layout, 0);
-                let want = format!(
-                    "{head}{work} {bg} {working_word} 18 · {need} {needs_word} {}",
-                    u8::from(needy)
-                );
+                let want = format!("{agents} 18 {work} 18 {bg} 0 {need} {}", u8::from(needy));
                 assert_eq!(text.trim(), want, "{width}/{icons}/{needy}");
                 let at = |glyph: &str| {
                     (0..layout.list.width)
@@ -1243,46 +1234,155 @@ fn the_summary_words_wear_the_marks_their_rows_wear() {
     let mut shot = sessions(1);
     shot.fleet.rows[0].counts = Counts::Marks(vec![(Mark::Working, false, 123_456_789)]);
     shot.model = Model::new(&shot.fleet);
-    let (buf, layout) = declutter_frame(&shot, 90, true);
+    let (buf, layout) = declutter_frame(&shot, 160, true);
     let text = declutter_line(&buf, &layout, 0);
-    assert_eq!(text.trim(), "◈ 123456789 ● ◉ 123456789 ⚠ 0");
+    assert_eq!(text.trim(), "◈ 123456789 ● 123456789 ◉ 0 ⚠ 0");
     let mark = (0..layout.list.width).find(|x| buf[(*x, 0)].symbol() == "●");
     assert_eq!(mark.map(|x| buf[(x, 0)].fg), Some(working), "icons rung");
 }
 
-/// Working counts a seat that runs background work with the seats that
-/// work: one working and one background seat make Working 2, a fleet of
-/// background seats only counts them, and both marks lead the label.
+/// A fleet of background seats has zero working seats.
 #[test]
-fn the_working_count_includes_background_seats() {
-    let mut shot = sessions(1);
-    shot.fleet.rows[0].counts = Counts::Marks(vec![
-        (Mark::Working, false, 1),
-        (Mark::Background, false, 1),
-    ]);
-    shot.model = Model::new(&shot.fleet);
-    assert_eq!(super::summary(&shot.fleet).working, 2);
-    let (buf, layout) = declutter_frame(&shot, 200, true);
-    assert_eq!(
-        declutter_line(&buf, &layout, 0).trim(),
-        "Agents 2 · ● ◉ Working 2 · ⚠ Needs you 0"
-    );
-    let (buf, layout) = declutter_frame(&shot, 200, false);
-    assert_eq!(
-        declutter_line(&buf, &layout, 0).trim(),
-        "Agents 2 · * & Working 2 · ! Needs you 0"
-    );
+fn the_working_count_excludes_background_seats() {
     let mut shot = sessions(2);
     for row in &mut shot.fleet.rows {
         row.counts = Counts::Marks(vec![(Mark::Background, false, 3)]);
     }
     shot.model = Model::new(&shot.fleet);
-    assert_eq!(super::summary(&shot.fleet).working, 6);
+    assert_eq!(super::summary(&shot.fleet).working, 0);
+    assert_eq!(super::summary(&shot.fleet).background, 6);
     let (buf, layout) = declutter_frame(&shot, 90, true);
-    assert_eq!(
-        declutter_line(&buf, &layout, 0).trim(),
-        "Agt 6 · ● ◉ Wrk 6 · ⚠ Need 0"
+    assert_eq!(declutter_line(&buf, &layout, 0).trim(), "◈ 6 ● 0 ◉ 6 ⚠ 0");
+}
+
+/// A background seat contributes only to its own count at both sidebar widths.
+#[test]
+fn background_wording_counts_work_and_jobs_separately() {
+    let mut shot = sessions(1);
+    shot.fleet.rows[0].counts = Counts::Marks(vec![
+        (Mark::Working, false, 1),
+        (Mark::Background, false, 2),
+        (Mark::Done, false, 1),
+    ]);
+    shot.model = Model::new(&shot.fleet);
+    for (width, icons, expected) in [
+        (160, true, "● 1 working · ◉ 2 background"),
+        (160, false, "* 1 working · & 2 background"),
+        (90, true, "● 1 ◉ 2"),
+        (90, false, "* 1 & 2"),
+    ] {
+        let (buf, layout) = declutter_frame(&shot, width, icons);
+        let text = declutter_line(&buf, &layout, 0);
+        assert!(text.contains(expected), "{width}/{icons}: {text:?}");
+    }
+}
+
+#[test]
+fn background_wording_keeps_the_declared_state_on_the_seat_row() {
+    for (width, name, declared, expected) in [
+        (160, "job", "done", "finished · background job"),
+        (90, "a", "done", "finished · background job"),
+        (
+            160,
+            "a",
+            "waiting-agent",
+            "waiting on an agent · background job",
+        ),
+        (160, "job", "waiting-agent", "waiting on an agent · job"),
+        (90, "a", "waiting-agent", "waiting on an agent · job"),
+        (90, "job", "waiting-agent", "waiting on an agent"),
+    ] {
+        let mut shot = Shot::new();
+        let Facts::Seats { id, agents } = sweep_seats() else {
+            panic!("the sweep's seats");
+        };
+        let mut seat = agents.into_iter().next().expect("a seat");
+        seat.name = name.to_owned();
+        seat.state = declared.to_owned();
+        seat.task = true;
+        shot.agents = Some(Facts::Seats {
+            id,
+            agents: vec![seat],
+        });
+        let (buf, layout) = declutter_frame(&shot, width, true);
+        let at = spot(&buf, &format!("◉ {name}"))
+            .expect("the background seat")
+            .0;
+        let text = declutter_line(&buf, &layout, at);
+        assert!(
+            text.trim_end().ends_with(expected),
+            "{width}/{name}: {text:?}"
+        );
+    }
+}
+
+#[test]
+fn background_wording_two_cell_name_keeps_job_at_exact_fit() {
+    let mut shot = Shot::new();
+    let Facts::Seats { id, agents } = sweep_seats() else {
+        panic!("the sweep's seats");
+    };
+    let mut seat = agents.into_iter().next().expect("a seat");
+    seat.name = "ab".to_owned();
+    seat.state = "waiting-agent".to_owned();
+    seat.task = true;
+    shot.agents = Some(Facts::Seats {
+        id,
+        agents: vec![seat],
+    });
+    // At 90 columns the seat row has 30 cells. The mark, its blank, the
+    // two-cell name and the state separator leave exactly 25 for the state.
+    let (buf, layout) = declutter_frame(&shot, 90, true);
+    let at = spot(&buf, "◉ ab").expect("the background seat").0;
+    let text = declutter_line(&buf, &layout, at);
+    assert!(
+        text.trim_end().ends_with("waiting on an agent · job"),
+        "{text:?}"
     );
+}
+
+#[test]
+fn background_wording_keeps_typed_wait_when_it_fits() {
+    use crate::digest::{AgentEntry, Declaration};
+
+    for (target, expected) in [
+        ("ghost", "waiting on ghost · job"),
+        (
+            "another-agent-with-a-long-name",
+            "waiting on an agent · job",
+        ),
+    ] {
+        let mut shot = Shot::new();
+        let Facts::Seats { id, agents } = sweep_seats() else {
+            panic!("the sweep's seats");
+        };
+        let mut seat = agents.into_iter().next().expect("a seat");
+        seat.name = "ab".to_owned();
+        seat.state = "waiting-agent".to_owned();
+        seat.task = true;
+        shot.agents = Some(Facts::Seats {
+            id,
+            agents: vec![seat],
+        });
+        shot.entry.agents = vec![AgentEntry {
+            name: "ab".to_owned(),
+            declaration: Some(Declaration::Made {
+                reason: String::new(),
+                at: None,
+                on: Some(crate::wait_on::Target::parse(target, "api").expect("valid target")),
+                overdue: false,
+                missing: false,
+                moved: None,
+            }),
+            ..AgentEntry::default()
+        }];
+        // The 25 cells available for the state at 90 columns hold the short
+        // target with its job suffix, or the generic declared state with job.
+        let (buf, layout) = declutter_frame(&shot, 90, true);
+        let at = spot(&buf, "◉ ab").expect("the background seat").0;
+        let text = declutter_line(&buf, &layout, at);
+        assert!(text.trim_end().ends_with(expected), "{target}: {text:?}");
+    }
 }
 
 /// Narrow summaries keep complete digits by dropping labels first; icons
@@ -1296,10 +1396,10 @@ fn a_narrow_summary_band_drops_words_before_counts() {
     shot.fleet.rows[0].counts = Counts::Marks(vec![(Mark::Working, false, 123_456_789)]);
     shot.model = Model::new(&shot.fleet);
     for (icons, expected) in [
-        (true, "◈ 123456805 ● ◉ 123456805 ⚠ 0"),
-        (false, "@ 123456805 * & 123456805 ! 0"),
+        (true, "◈ 123456805 ● 123456805 ◉ 0 ⚠ 0"),
+        (false, "@ 123456805 * 123456805 & 0 ! 0"),
     ] {
-        let (buf, layout) = declutter_frame(&shot, 90, icons);
+        let (buf, layout) = declutter_frame(&shot, 160, icons);
         assert_eq!(declutter_line(&buf, &layout, 0).trim(), expected);
         assert!(declutter_line(&buf, &layout, 1).trim().is_empty());
     }
@@ -1340,15 +1440,19 @@ fn only_the_agents_heading_keeps_the_raised_panel_ground() {
 fn the_summary_uses_regular_counts_and_dim_labels_on_base() {
     let mut shot = sessions(30);
     shot.fleet.rows[0].needy = true;
-    // Both needy sessions are in view and each tallies one working agent: an
-    // arrow or a third digit would cost the cells the short rung, with its
-    // marks, fills.
     shot.fleet.rows[1].needy = true;
     for row in &mut shot.fleet.rows {
         row.counts = Counts::Marks(vec![(Mark::Working, false, 1)]);
     }
     shot.agents = Some(seat_facts(&["lead"]));
     shot.model = Model::new(&shot.fleet);
+    shot.model.grab(Drag {
+        edge: Edge::Sidebar,
+        from: 44,
+        at: 44,
+    });
+    shot.model.drag_to(64);
+    shot.model.let_go();
     for name in ["darcula", "a", "b"] {
         let look = Look::read("on", name, "on", "on");
         let (buf, layout) = framed(&shot, 160, Some(&look));
@@ -1356,9 +1460,9 @@ fn the_summary_uses_regular_counts_and_dim_labels_on_base() {
         let text = super::colour(palette.text);
         let dim = super::colour(palette.dim);
         assert_eq!(buf[(2, 0)].fg, dim, "{name}: Agents label");
-        assert_eq!(buf[(6, 0)].fg, text, "{name}: agent count");
+        assert_eq!(buf[(9, 0)].fg, text, "{name}: agent count");
         for y in [0, 1] {
-            for x in 0..44 {
+            for x in 0..layout.list.width {
                 assert!(
                     !buf[(x, y)].modifier.contains(Modifier::BOLD),
                     "{name}: regular summary at {x},{y}"
@@ -1374,12 +1478,12 @@ fn the_summary_uses_regular_counts_and_dim_labels_on_base() {
             .expect("Needs you label");
         assert_eq!(buf[(label, 0)].fg, dim, "{name}: Needs you label");
         assert_eq!(
-            buf[(label + 5, 0)].symbol(),
+            buf[(label + 10, 0)].symbol(),
             "2",
             "{name}: two needy sessions"
         );
         assert_eq!(
-            buf[(label + 5, 0)].fg,
+            buf[(label + 10, 0)].fg,
             super::colour(palette.needs_you),
             "{name}: needs-you count"
         );
@@ -1393,7 +1497,7 @@ fn the_summary_uses_regular_counts_and_dim_labels_on_base() {
                 assert!(
                     matches!(cell.symbol(), "↑" | "↓")
                         || (y == 0 && matches!(cell.symbol(), "●" | "⚠"))
-                        || (y == 0 && x == label + 5 && cell.symbol() == "2"),
+                        || (y == 0 && x == label + 10 && cell.symbol() == "2"),
                     "{name} ({x},{y}): {:?} wears {:?}",
                     cell.symbol(),
                     cell.fg
@@ -2009,14 +2113,14 @@ fn the_attention_row_keeps_the_frames_forms() {
     shot.model = Model::new(&shot.fleet);
     let buf = shot.draw(160, 43, READ_ONLY);
     assert_eq!(buf[(41, 0)].symbol(), " ", "no key marker at end-1");
-    // The short rung with its marks spans cols 2-30, so the count ends the line.
+    // The glyph rung spans cols 2-17, so the count ends the line.
     assert_eq!(
-        buf[(30, 0)].symbol(),
+        buf[(17, 0)].symbol(),
         "2",
         "the count ends the line: {:?}",
         line(&buf, 0).concat()
     );
-    // (c) the short rung of three needy sessions ends at col 31 and leaves the end cells blank.
+    // (c) the glyph rung of three needy sessions ends at col 18 and leaves the end cells blank.
     let mut shot = Shot::new();
     shot.fleet.rows = vec![
         row("a", 1, false),
@@ -2027,12 +2131,12 @@ fn the_attention_row_keeps_the_frames_forms() {
     shot.model = Model::new(&shot.fleet);
     let buf = shot.draw(160, 43, READ_ONLY);
     assert_eq!(
-        buf[(31, 0)].symbol(),
+        buf[(18, 0)].symbol(),
         "3",
         "the count ends the line: {:?}",
         line(&buf, 0).concat()
     );
-    assert_eq!(buf[(32, 0)].symbol(), " ", "the end cells stay blank");
+    assert_eq!(buf[(19, 0)].symbol(), " ", "the end cells stay blank");
     // (d) only needy rows outside the view contribute to the suffix.
     let mut shot = Shot::new();
     shot.fleet.rows = (1..=30)
@@ -3443,8 +3547,8 @@ fn declutter_header_sums_hidden_multiplicities_and_keeps_unknown_distinct_from_z
     let _ = shot.model.drag_to(5);
     let _ = shot.model.let_go();
     for (icons, bare) in [
-        (true, "◈ 17+? ● ◉ 12+? ⚠ 3"),
-        (false, "@ 17+? * & 12+? ! 3"),
+        (true, "◈ 17+? ● 12+? ◉ 0+? ⚠ 3"),
+        (false, "@ 17+? * 12+? & 0+? ! 3"),
     ] {
         let (buf, layout) = declutter_frame(&shot, 100, icons);
         assert_eq!(
@@ -3453,7 +3557,7 @@ fn declutter_header_sums_hidden_multiplicities_and_keeps_unknown_distinct_from_z
                 .strip_suffix('↓')
                 .map(str::trim_end),
             Some(bare),
-            "the short rung with its marks takes 34 cells, the line beside one arrow 28"
+            "the glyph rung keeps all four counts beside the arrow"
         );
         assert!(declutter_line(&buf, &layout, 1).trim().is_empty());
         shot.key(crate::app::model::Key::NextNeed);
@@ -3472,8 +3576,8 @@ fn declutter_header_sums_hidden_multiplicities_and_keeps_unknown_distinct_from_z
     shot.fleet.rows.truncate(1);
     shot.model = Model::new(&shot.fleet);
     for (counts, expected) in [
-        (Counts::Marks(Vec::new()), "Agt 0 · * & Wrk 0 · ! Need 0"),
-        (Counts::Unknown, "@ 0+? * & 0+? ! 0"),
+        (Counts::Marks(Vec::new()), "@ 0 * 0 & 0 ! 0"),
+        (Counts::Unknown, "@ 0+? * 0+? & 0+? ! 0"),
     ] {
         shot.fleet.rows[0].counts = counts;
         let (buf, layout) = declutter_frame(&shot, 100, false);
@@ -3519,7 +3623,7 @@ fn declutter_crowded_header_keeps_complete_session_and_attention_counts() {
             .trim_end()
             .strip_suffix('↓')
             .map(str::trim),
-        Some("@ 1150+? * & 1000+? ! 100"),
+        Some("! 100"),
         "the right-aligned arrow reserves room in the one-line ladder"
     );
 }

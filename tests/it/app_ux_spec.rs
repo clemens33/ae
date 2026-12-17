@@ -77,17 +77,16 @@ fn attention_draw_keeps_live_counts_and_next_need_cell_in_both_looks() {
             &fleet(&[0, 1, 2, 3, 4, 5, 6]),
             &Look::read(mode, "", mode, "off"),
         );
-        // Ten rows publish no seats; seven need the human. At 160 columns
-        // the default 44-cell sidebar holds the full-word rung with both Working marks
-        // in its exact 40 cells (no arrow).
-        let (work, bg, need) = if mode == "on" {
-            ("●", "◉", "⚠")
+        // Ten rows publish no seats; seven need the human. The four counts
+        // keep both activity words in the sidebar's 40 cells at 160 columns.
+        let (agents, work, bg, need) = if mode == "on" {
+            ("◈", "●", "◉", "⚠")
         } else {
-            ("*", "&", "!")
+            ("@", "*", "&", "!")
         };
         assert_eq!(
             row(&buf, 0).chars().take(44).collect::<String>().trim(),
-            format!("Agents 0 · {work} {bg} Working 0 · {need} Needs you 7")
+            format!("{agents} 0 · {work} 0 working · {bg} 0 background · {need} 7")
         );
         assert!(row(&buf, 1).chars().take(44).all(|ch| ch == ' '));
         assert_eq!(

@@ -1132,18 +1132,18 @@ fn app_draw_home_160x43() {
     assert_eq!(cell_at(&buf, 44, 42).symbol(), "│", "hint stays in chat");
     // Fleet summary; the lone `!` key marker is gone.
     assert!(
-        row_text(&buf, 0).contains("Agt"),
+        row_text(&buf, 0).contains("◈ 11"),
         "names the live-agent total"
     );
     assert_eq!(cell_at(&buf, 2, 0).fg, hex(palette.dim));
     // Counts keep regular text ink; dim labels sit on the sidebar ground.
     assert!(
-        row_text(&buf, 0).contains("Agt ") && row_text(&buf, 0).contains(" · ● ◉ Wrk "),
-        "agents and working are named"
+        row_text(&buf, 0).contains("● 6 ◉ 0"),
+        "working and background have separate counts"
     );
     assert!(
-        row_text(&buf, 0).contains(" · ⚠ Need 1"),
-        "working and needs-you are named"
+        row_text(&buf, 0).contains(" ⚠ 1"),
+        "the needs-you count is shown"
     );
     for y in [0, 1] {
         assert_eq!(cell_at(&buf, 1, y).bg, hex(palette.base), "summary row {y}");

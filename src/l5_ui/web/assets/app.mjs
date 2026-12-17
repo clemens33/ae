@@ -1402,14 +1402,15 @@ function Standing({ state }) {
 
 // The fleet line: the running sessions, the orchestrator not counted, then the
 // agent counts of the app's sidebar summary (docs/app.md, Layout) as
-// `Sessions S · Agents N · Working W`, `+?` on all three while a session's
-// liveness or a running session's agents are unknown. The title says what the
-// line leaves out: how many do not work and how many sessions need you. A
+// `Sessions S · Agents N · Working W`, with ` · Background B` when B is nonzero.
+// Each count carries `+?` while session liveness or a running roster is unknown.
+// The title adds the remaining agents and the sessions that need you. A
 // missing, failed or malformed count reads `Sessions ?`, never an old number.
 function fleetLine(fleet) {
   const whole = (value) => Number.isInteger(value) && value >= 0;
+  const background = fleet?.background === undefined ? 0 : fleet.background;
   if (!fleet || !whole(fleet.sessions) || !whole(fleet.agents) || !whole(fleet.working) ||
-      !whole(fleet.needy) || fleet.working > fleet.agents) {
+      !whole(background) || !whole(fleet.needy) || fleet.working > fleet.agents - background) {
     return { text: "Sessions ?", title: "The fleet could not be read." };
   }
   const partial = fleet.partial === true;
@@ -1417,11 +1418,13 @@ function fleetLine(fleet) {
   const least = partial ? "at least " : "";
   const count = (value, one, many) => least + value + " " + (value === 1 ? one : many);
   const sentence = (words) => words.charAt(0).toUpperCase() + words.slice(1) + ".";
+  const backgroundWords = background > 0 ? least + background + " background, " : "";
   const lines = [
     sentence(count(fleet.agents, "live agent", "live agents") + " in " +
       count(fleet.sessions, "running session", "running sessions") +
       ", the orchestrator not counted: " +
-      least + fleet.working + " working, " + least + (fleet.agents - fleet.working) + " not working"),
+      least + fleet.working + " working, " + backgroundWords +
+      least + (fleet.agents - fleet.working - background) + " not working"),
     sentence(count(fleet.needy, "session needs you", "sessions need you")),
   ];
   if (partial) {
@@ -1430,7 +1433,8 @@ function fleetLine(fleet) {
   return {
     // Each name keeps its number on one line: a narrow column breaks only at a dot.
     text: "Sessions\u00a0" + fleet.sessions + more + " · Agents\u00a0" + fleet.agents + more +
-      " · Working\u00a0" + fleet.working + more,
+      " · Working\u00a0" + fleet.working + more +
+      (background > 0 ? " · Background\u00a0" + background + more : ""),
     title: lines.join(" "),
   };
 }

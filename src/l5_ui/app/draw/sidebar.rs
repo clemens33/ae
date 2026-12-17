@@ -371,17 +371,9 @@ fn summary_head(ctx: &Ctx<'_, '_>, buf: &mut Buffer, (y, rule): (u16, u16), arro
     put(buf, end - wide, y, arrows, wide, paint.fg(|p| p.needs_you));
 }
 
-/// The sidebar's top line: the agents of the running sessions, how many work
-/// and how many sessions need the human — `Agents 32 · ● ◉ Working 10 · ⚠ Needs
-/// you 1`. Working counts the seats that work and those that run background
-/// work. It tries four rungs and keeps the first that fits `room`: the words,
-/// short labels (`Agt 32 · ● ◉ Wrk 10 · ⚠ Need 1`), an icon and a count each (`◈
-/// 32 ● ◉ 10 ⚠ 1`), the needs-you count alone. Working wears both marks its
-/// rows wear (working and background), Needs you its one, before the label,
-/// Agents none. A count is never cut and a
-/// lower bound keeps its `+?`. Counts use regular text ink and the labels and
-/// separators dim ink; the needs-you count wears `tone`, and a mark the accent
-/// it always did.
+/// The sidebar keeps four counts. At reduced widths it drops the agents and
+/// needs-you words, then the working and background words, then all but the
+/// needs-you count. Every count stays whole, including its lower-bound `+?`.
 fn summary_band(ctx: &Ctx<'_, '_>, fleet: &Fleet, room: u16, tone: Style) -> Line<'static> {
     let (mut sum, paint) = (summary(fleet), ctx.paint);
     sum.needy += ctx.screen.model.stopped().hidden_needy;
@@ -389,54 +381,48 @@ fn summary_band(ctx: &Ctx<'_, '_>, fleet: &Fleet, room: u16, tone: Style) -> Lin
     let numbers = [
         format!("{}{more}", sum.agents),
         format!("{}{more}", sum.working),
+        format!("{}{more}", sum.background),
         sum.needy.to_string(),
     ];
     let (text, dim) = (paint.fg(|p| p.text), paint.fg(|p| p.dim));
-    let inks = [text, text, tone];
-    let marks: [Vec<(&'static str, Style)>; 3] = [
-        vec![(if ctx.icons { "◈" } else { "@" }, text)],
-        vec![
-            (Mark::Working.glyph(ctx.icons), paint.mark(Mark::Working)),
-            (
-                Mark::Background.glyph(ctx.icons),
-                paint.mark(Mark::Background),
-            ),
-        ],
-        vec![(Mark::NeedsYou.glyph(ctx.icons), tone)],
+    let inks = [text, text, text, tone];
+    let marks = [
+        (if ctx.icons { "◈" } else { "@" }, dim),
+        (Mark::Working.glyph(ctx.icons), paint.mark(Mark::Working)),
+        (
+            Mark::Background.glyph(ctx.icons),
+            paint.mark(Mark::Background),
+        ),
+        (Mark::NeedsYou.glyph(ctx.icons), tone),
     ];
-    let words = |labels: [&'static str; 3]| {
-        let mut spans = Vec::new();
-        for (at, (label, number)) in labels.into_iter().zip(&numbers).enumerate() {
-            spans.extend((!spans.is_empty()).then(|| Span::styled(" · ", dim)));
-            // Agents wears no mark; Working and Needs you wear their rows'.
-            if at > 0 {
-                for (glyph, ink) in &marks[at] {
-                    spans.push(Span::styled(*glyph, *ink));
-                    spans.push(Span::styled(" ", dim));
-                }
-            }
-            spans.push(Span::styled(label, dim));
-            spans.push(Span::styled(format!(" {number}"), inks[at]));
-        }
-        Line::from(spans)
-    };
-    let icons = |keep: &[usize]| {
+    let activity_words = ["", " working", " background", ""];
+    let band = |keep: &[usize], full: bool, words: bool| {
         let mut spans = Vec::new();
         for &at in keep {
-            spans.extend((!spans.is_empty()).then(|| Span::styled(" ", dim)));
-            for (n, (glyph, ink)) in marks[at].iter().enumerate() {
-                spans.extend((n > 0).then(|| Span::styled(" ", dim)));
-                spans.push(Span::styled(*glyph, *ink));
+            if !spans.is_empty() {
+                spans.push(Span::styled(if words { " · " } else { " " }, dim));
+            }
+            let (mark, ink) = if full && at == 0 {
+                ("Agents", dim)
+            } else {
+                marks[at]
+            };
+            spans.push(Span::styled(mark, ink));
+            if full && at == 3 {
+                spans.push(Span::styled(" Needs you", dim));
             }
             spans.push(Span::styled(format!(" {}", numbers[at]), inks[at]));
+            if words && !activity_words[at].is_empty() {
+                spans.push(Span::styled(activity_words[at], dim));
+            }
         }
         Line::from(spans)
     };
     [
-        words(["Agents", "Working", "Needs you"]),
-        words(["Agt", "Wrk", "Need"]),
-        icons(&[0, 1, 2]),
-        icons(&[2]),
+        band(&[0, 1, 2, 3], true, true),
+        band(&[0, 1, 2, 3], false, true),
+        band(&[0, 1, 2, 3], false, false),
+        band(&[3], false, false),
     ]
     .into_iter()
     .find(|line| cells(line.width()) <= room)
@@ -812,11 +798,15 @@ fn agent_block(
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
+    let mark = agent.mark();
     let seat = Seat {
         name: &agent.name,
-        mark: agent.mark(),
+        mark,
         state: typed
             .as_deref()
+            .filter(|word| {
+                mark != Mark::Background || drawn_cols(word) <= seat_state_room(&agent.name, room)
+            })
             .unwrap_or_else(|| crate::theme::seat_word(&agent.state)),
         meta: [label.as_str(), effort.as_str()],
     };
@@ -936,15 +926,26 @@ fn seat_rows(ctx: &Ctx<'_, '_>, seat: &Seat<'_>, column: u16, room: u16) -> Vec<
     }
 }
 
-/// `seat`'s rows with its state word exactly as given.
+/// Space beside the mark, minimum name and blank before the state.
+fn seat_state_room(name: &str, room: u16) -> u16 {
+    room.saturating_sub(3 + drawn_cols(name).min(NAME_MIN))
+}
+
+/// `seat`'s rows with its state and the fullest background suffix that fits.
 fn seat_row(ctx: &Ctx<'_, '_>, seat: &Seat<'_>, column: u16, room: u16) -> Vec<Cells> {
     let (paint, mark) = (ctx.paint, seat.mark);
     let (text, dim) = (paint.fg(|p| p.text), paint.fg(|p| p.dim));
     // The mark and its blank.
     let lead = 2;
-    let name_cols = drawn_cols(seat.name);
-    let state_cols = drawn_cols(seat.state);
-    let state = lead + name_cols.min(NAME_MIN) + 1 + state_cols <= room;
+    let state_room = seat_state_room(seat.name, room);
+    let declared_cols = drawn_cols(seat.state);
+    let suffix = if mark == Mark::Background {
+        crate::theme::background_job_suffix(usize::from(state_room.saturating_sub(declared_cols)))
+    } else {
+        ""
+    };
+    let state_cols = declared_cols + drawn_cols(suffix);
+    let state = state_cols <= state_room;
     let tail = if state { 1 + state_cols } else { 0 };
     let name = fit(seat.name, "", room.saturating_sub(lead + tail));
     let named = drawn_cols(&name);
@@ -968,7 +969,12 @@ fn seat_row(ctx: &Ctx<'_, '_>, seat: &Seat<'_>, column: u16, room: u16) -> Vec<C
     }
     let mut rows = vec![Cells {
         left: Line::from(spans),
-        right: state.then(|| Line::from(Span::styled(seat.state.to_owned(), paint.mark(mark)))),
+        right: state.then(|| {
+            Line::from(Span::styled(
+                format!("{}{suffix}", seat.state),
+                paint.mark(mark),
+            ))
+        }),
         seat: Some(seat.name.to_owned()),
         continued: false,
         toggle: false,

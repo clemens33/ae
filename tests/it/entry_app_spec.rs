@@ -321,28 +321,26 @@ fn command(args: &[&str], rc: &Path, outside: bool) -> String {
 }
 
 /// The sidebar's summary stands on row 2, under the orchestrator's entry on
-/// row 0 and one blank row. Every pane is 160 columns: its default 44-cell
-/// sidebar holds the word rung, or the short one once a count is a lower
-/// bound (`0+?`), and on either rung the Working label follows its two marks
-/// (`● ◉`, or `* &` with icons off) and the Needs you label its one (`⚠`, or
-/// `!`). Positive and negative app checks share this predicate, so both
-/// discriminate the current frame rather than relying on a removed summary
-/// glyph.
+/// row 0 and one blank row. At 160 columns each activity mark carries its
+/// own number, with or without the activity words.
 fn app_frame(screen: &str) -> bool {
     screen.lines().nth(2).is_some_and(|row| {
-        let marked = |glyphs: [&str; 2], label: &str| {
-            (glyphs.iter()).any(|glyph| row.contains(&format!(" · {glyph} {label} ")))
+        let Some((summary, _)) = row.split_once('│') else {
+            return false;
         };
-        // Working wears its two marks (working, background), Needs you its one.
-        let working = |label: &str| {
-            [("●", "◉"), ("*", "&")]
-                .iter()
-                .any(|(work, background)| row.contains(&format!(" · {work} {background} {label} ")))
-        };
-        let words =
-            row.starts_with("  Agents ") && working("Working") && marked(["⚠", "!"], "Needs you");
-        let short = row.starts_with("  Agt ") && working("Wrk") && marked(["⚠", "!"], "Need");
-        (words || short) && row.contains('│')
+        let summary = summary.trim_start();
+        [("◈", "●", "◉", "⚠"), ("@", "*", "&", "!")]
+            .into_iter()
+            .any(|(agents, work, background, needy)| {
+                (summary.starts_with(agents) || summary.starts_with("Agents "))
+                    && [work, background].into_iter().all(|glyph| {
+                        summary.split_once(glyph).is_some_and(|(_, tail)| {
+                            tail.trim_start()
+                                .starts_with(|ch: char| ch.is_ascii_digit())
+                        })
+                    })
+                    && summary.contains(needy)
+            })
     })
 }
 

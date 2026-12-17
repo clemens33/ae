@@ -9,6 +9,7 @@
 //! where you were would be a second answer to a question tmux already answers,
 //! and two answers can disagree.
 
+use std::fmt::Write as _;
 use std::io::Write;
 
 use crate::event_text::terminal_cell_width;
@@ -1372,11 +1373,19 @@ fn agents_suffix(agents: Option<&[crate::tmux::PickerAgent]>) -> String {
     agents.map_or_else(
         || " · agents unavailable".to_owned(),
         |agents| {
-            let working = agents
-                .iter()
-                .filter(|agent| matches!(agent.mark(), Mark::Working | Mark::Background))
-                .count();
-            format!(" · {} agents, {working} working", agents.len())
+            let (working, background) =
+                agents
+                    .iter()
+                    .fold((0, 0), |(working, background), agent| match agent.mark() {
+                        Mark::Working => (working + 1, background),
+                        Mark::Background => (working, background + 1),
+                        _ => (working, background),
+                    });
+            let mut suffix = format!(" · {} agents, {working} working", agents.len());
+            if background > 0 {
+                let _ = write!(suffix, ", {background} background");
+            }
+            suffix
         },
     )
 }
@@ -1532,22 +1541,32 @@ fn agent_item(
     max_width: usize,
 ) -> MenuItem {
     let block = model_block(&model_parts(agent, columns.rung), columns);
-    let label = if block.is_empty() {
+    let mark = agent.mark();
+    let mut label = if block.is_empty() {
         format!(
             "  {} {} {}",
-            agent.mark().glyph(icons),
+            mark.glyph(icons),
             pad(&agent.name, columns.name),
             pad(crate::theme::seat_word(&agent.state), columns.state),
         )
     } else {
         format!(
             "  {} {} {} {}",
-            agent.mark().glyph(icons),
+            mark.glyph(icons),
             pad(&agent.name, columns.name),
             block,
             pad(crate::theme::seat_word(&agent.state), columns.state),
         )
     };
+    if mark == Mark::Background {
+        let trimmed = label.trim_end();
+        let room = max_width.saturating_sub(terminal_cells(trimmed));
+        let suffix = crate::theme::background_job_suffix(room);
+        if !suffix.is_empty() {
+            label.truncate(trimmed.len());
+            label.push_str(suffix);
+        }
+    }
     MenuItem {
         label: clip_cells(&label, max_width),
         key: String::new(),
@@ -3040,10 +3059,9 @@ mod tests {
         );
     }
 
-    /// A quiet seat with a proven job is background work and counts as
-    /// working, as in the app header; a quiet seat without one does not.
+    /// The collapsed count gives a quiet seat with a proven job its own total.
     #[test]
-    fn the_picker_working_count_includes_background_seats() {
+    fn the_picker_counts_working_and_background_seats_separately() {
         let mut other = session("other", "$2", 0, "");
         other.agents = "v3;2000;60;lead:p:working:%10:::::;a:p:idle:%11:::::1;b:p:done:%12:::::1;c:p:idle:%13:::::"
             .to_owned();
@@ -3053,7 +3071,52 @@ mod tests {
         ];
         let roomy = bounded_menu(&sessions, 10);
         assert!(
-            roomy.items[2].label.contains("4 agents, 3 working"),
+            roomy.items[2]
+                .label
+                .contains("4 agents, 1 working, 2 background"),
+            "{}",
+            roomy.items[2].label
+        );
+        let expanded = super::menu_for_client_session_in(
+            &sessions,
+            &[],
+            &[],
+            true,
+            &Palette::DARCULA,
+            Some("client"),
+            Some("$2"),
+            None,
+            super::PickerBounds {
+                height: 10,
+                width: 100,
+                now_epoch: 2_000,
+            },
+            &crate::theme::FleetOrder::EMPTY,
+        )
+        .expect("room for the current session's roster");
+        let row = expanded
+            .items
+            .iter()
+            .find(|item| item.label.trim_start().starts_with("◉ b "))
+            .expect("the finished seat has a background mark");
+        assert!(
+            row.label.ends_with("finished · background job"),
+            "{}",
+            row.label
+        );
+    }
+
+    #[test]
+    fn the_picker_omits_background_count_when_no_seat_has_a_job() {
+        let mut other = session("other", "$2", 0, "");
+        other.agents = "v1;2000;60;lead:p:working:%10;colead:p:waiting-agent:%11".to_owned();
+        let sessions = [
+            with_agents(session("current", "$1", 0, ""), 2_000, 1),
+            other,
+        ];
+        let roomy = bounded_menu(&sessions, 10);
+        assert!(
+            roomy.items[2].label.ends_with("2 agents, 1 working"),
             "{}",
             roomy.items[2].label
         );

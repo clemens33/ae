@@ -46,6 +46,7 @@ const FIXTURE: &str = r"
     const hostile = '<span id=pf-foreign>fixture text</span>';
     const fleets = {
       known: {sessions: 5, agents: 28, working: 9, needy: 2, partial: false},
+      background: {sessions: 5, agents: 28, working: 9, background: 2, needy: 2, partial: false},
       one: {sessions: 1, agents: 1, working: 0, needy: 0, partial: false},
       partial: {sessions: 5, agents: 28, working: 9, needy: 2, partial: true},
       zero: {sessions: 0, agents: 0, working: 0, needy: 0, partial: false},
@@ -279,6 +280,17 @@ pub(super) fn check_pf(tab: &mut Tab, out: Option<&Path>) -> Checked {
             .map(drop)?;
         still(tab, out, "pf-known")?;
         ok("pf-known", OWNER);
+
+        arm(tab, "background")?;
+        line(
+            tab,
+            "pf-background",
+            "background",
+            "Sessions 5 · Agents 28 · Working 9 · Background 2",
+            &["9 working, 2 background, 17 not working"],
+            false,
+        )?;
+        ok("pf-background", OWNER);
 
         arm(tab, "one")?;
         line(

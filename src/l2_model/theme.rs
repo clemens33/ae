@@ -1292,6 +1292,14 @@ pub fn seat_word(word: &str) -> &str {
     }
 }
 
+/// The longest complete job suffix that fits after a background seat's state.
+pub(crate) fn background_job_suffix(room: usize) -> &'static str {
+    [" · background job", " · job"]
+        .into_iter()
+        .find(|suffix| suffix.chars().count() <= room)
+        .unwrap_or("")
+}
+
 /// Free text as an option VALUE can carry it.
 ///
 /// An option value is interpolated literally — `##` stays two characters — but

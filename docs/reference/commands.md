@@ -1210,11 +1210,11 @@ state word, branch and goal columns. The branch is sanitized in the tmux
 reader without changing its raw option, so delimiters and control bytes cannot
 split the record. The current session is followed by an indented
 `mark name profile state` row for every recorded agent it has; no other
-session's roster is ever expanded. A session whose roster stays collapsed
-summarizes it as `· N agents, M working`, counting the working-mark seats and
-the seats whose proven background job draws the `◉` mark — a quiet seat
-without a job, such as a waiting-agent seat that draws its own `◔` mark, is
-not working.
+session's roster is ever expanded. A background row adds ` · background job`
+if it fits, or ` · job` when only the shorter suffix fits. A session whose roster
+stays collapsed summarizes it as `· N agents, M working` and appends
+`, B background` when background seats are present. The working and background
+counts follow the two marks.
 
 **Stopped sessions follow the running ones**, most recently live first and then
 by name, drawn with the `stopped` state word and the same bounded name, branch

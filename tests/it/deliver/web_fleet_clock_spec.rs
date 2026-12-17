@@ -121,6 +121,7 @@ fn a_held_refresh_keeps_a_fresh_count_and_expires_a_stale_count() {
         sessions: 1,
         agents: 4,
         working: 2,
+        background: 0,
         needy: 1,
         partial: false,
     };

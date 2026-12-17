@@ -387,8 +387,13 @@ pub fn render(read: Arc<Read>, version: &str, read_at: i64, key: &[u8; 32]) -> S
         Some(count) => {
             let _ = write!(
                 out,
-                "{{\"sessions\":{},\"agents\":{},\"working\":{},\"needy\":{},\"partial\":{}}}",
-                count.sessions, count.agents, count.working, count.needy, count.partial
+                "{{\"sessions\":{},\"agents\":{},\"working\":{},\"background\":{},\"needy\":{},\"partial\":{}}}",
+                count.sessions,
+                count.agents,
+                count.working,
+                count.background,
+                count.needy,
+                count.partial
             );
         }
         None => out.push_str("null"),
@@ -1779,8 +1784,7 @@ mod tests {
         assert!(array(row.get("tags")).is_empty(), "{text}");
     }
 
-    /// Oracle: the footer's session count is on the wire with the four fields the
-    /// page already read, first in the object; no fresh count stays null.
+    /// The wire keeps working and background separate, with sessions first.
     #[test]
     fn the_fleet_object_carries_the_session_count_first() {
         let read = Read {
@@ -1788,6 +1792,7 @@ mod tests {
                 sessions: 5,
                 agents: 28,
                 working: 9,
+                background: 2,
                 needy: 2,
                 partial: true,
             }),
@@ -1809,6 +1814,7 @@ mod tests {
                 ("sessions", "5".to_owned()),
                 ("agents", "28".to_owned()),
                 ("working", "9".to_owned()),
+                ("background", "2".to_owned()),
                 ("needy", "2".to_owned()),
                 ("partial", "true".to_owned()),
             ],

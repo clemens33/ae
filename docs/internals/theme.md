@@ -143,13 +143,16 @@ different characters.
 
 The waiting-agent and background glyphs come from Geometric Shapes, the block the other marks already draw from, so terminals render them from the same font instead of a mismatched fallback.
 
-Background is a variant of working, and the eighth mark by human ruling (2026-11-12). The
+Background is the eighth mark by human ruling (2026-11-12). The
 watchdog shows it when its one `ps` snapshot per cycle proves a live job under the seat's
 tool: a session-leading command shell, for example a harness background tool call. Claude
 Code's own file watcher (`git fsmonitor--daemon run`, which it keeps for as long as it runs) is
 no job. The mark replaces only the quiet marks — waiting-agent, done and idle — so needs-you,
-dead, stale and working are never hidden, and the border word keeps the declaration
-(`◉ waiting-agent`). It publishes rank 2 like working, and its accent is the palette's own text
+dead, stale and working are never hidden, and the border word keeps the state.
+The app sidebar, the tmux picker and the web fleet count background seats
+separately from working seats. The app sidebar and picker seat rows add
+` · background job` where the state and suffix fit. The mark publishes rank 2
+like working, and its accent is the palette's own text
 colour. A job detached with
 `nohup … &`, `disown` or `setsid` is seen only while it is still under the seat's tool: once
 the shell that started it exits, the job is reparented away from the seat and is not seen.

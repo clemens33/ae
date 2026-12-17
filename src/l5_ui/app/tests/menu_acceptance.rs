@@ -384,7 +384,9 @@ fn orchestrator_has_no_sidebar_card_and_row_refusals_never_reach_an_owner() {
     assert!(
         first.split_whitespace().any(|word| word == name)
             && gap.trim().is_empty()
-            && ["Agt", "Agents"].iter().any(|word| second.contains(word)),
+            && ["◈ ", "@ ", "Agents "]
+                .iter()
+                .any(|count| second.trim_start().starts_with(count)),
         "the dedicated entry stands above a blank row and the fleet counts: {screen}"
     );
     right(&mut app, name, Instant::now());

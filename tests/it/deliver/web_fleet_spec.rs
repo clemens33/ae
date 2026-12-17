@@ -193,7 +193,11 @@ fn app_counts(rig: &Rig) -> String {
         }
         screen
             .lines()
-            .find(|row| row.contains("Agt ") || row.contains("Agents "))
+            .find(|row| {
+                ["◈ ", "@ ", "Agents "]
+                    .iter()
+                    .any(|count| row.trim_start().starts_with(count))
+            })
             .map(|row| row.split('│').next().unwrap_or_default().trim().to_owned())
     })
     .unwrap_or_else(|| panic!("app sidebar did not load the fixture fleet"))
@@ -336,6 +340,7 @@ fn web_fleet_distinguishes_a_complete_empty_read_from_a_source_failure() {
         ("sessions", Value::Num(0)),
         ("agents", Value::Num(0)),
         ("working", Value::Num(0)),
+        ("background", Value::Num(0)),
         ("needy", Value::Num(0)),
         ("partial", Value::Bool(false)),
     ]);
@@ -363,14 +368,9 @@ fn web_fleet_matches_the_live_sidebar_and_polls_during_a_held_read() {
     // Three live seats: working, background, done. Two dead seats in the
     // same session make one needy session. The unpublished running session
     // lowers coverage. The saved seats and the proved role holder add none.
-    let mut parts = sidebar.split(" · ");
-    let agents = parts.next().unwrap_or_default();
-    let working = parts.next().unwrap_or_default();
-    let needy = parts.next().unwrap_or_default();
     assert!(
-        matches!(agents, "Agt 3+?" | "Agents 3+?")
-            && (working.ends_with("Wrk 2+?") || working.ends_with("Working 2+?"))
-            && (needy.ends_with("Need 1") || needy.ends_with("Needs you 1")),
+        sidebar.starts_with("◈ 3+? ● 1+? ◉ 1+? ⚠ 1")
+            || sidebar.starts_with("@ 3+? * 1+? & 1+? ! 1"),
         "app oracle: {sidebar:?}"
     );
 
@@ -413,11 +413,12 @@ fn web_fleet_matches_the_live_sidebar_and_polls_during_a_held_read() {
     let Some(Value::Obj(count)) = value.get("fleet") else {
         panic!("web fleet count against app sidebar {sidebar:?}");
     };
-    assert_eq!(count.len(), 5, "fleet sends only five aggregate fields");
+    assert_eq!(count.len(), 6, "fleet sends only six aggregate fields");
     for (key, expected) in [
         ("sessions", Value::Num(2)),
         ("agents", Value::Num(3)),
-        ("working", Value::Num(2)),
+        ("working", Value::Num(1)),
+        ("background", Value::Num(1)),
         ("needy", Value::Num(1)),
         ("partial", Value::Bool(true)),
     ] {
