@@ -62,10 +62,12 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use crate::json::{self, Value};
+use crate::store::{self, SourceRead};
+use crate::time::Timestamp;
 
 // The inbound half, in submodules of THIS one rather than beside it.
 mod blocked;
@@ -557,6 +559,13 @@ pub enum SendFailure {
     /// Connect, DNS, TLS or socket failure — deliberately one class, because
     /// the distinctions live in strings this type refuses to carry.
     Transport,
+    /// HTTP 429 and the seconds Telegram asked the method to wait.
+    RateLimited(u64),
+    /// Nothing was sent: the method is still waiting out such an answer, for
+    /// this many more seconds.
+    Held(u64),
+    /// `getUpdates` was answered that another caller long-polls this token.
+    OtherPoller,
 }
 
 /// THE COMPILER, not a convention, is what keeps a token out of [`SendFailure`].
@@ -578,6 +587,10 @@ pub enum Method {
     GetUpdates,
     /// `setMyCommands` — the startup command-menu registration.
     SetMyCommands,
+    /// `editMessageText` — the board.
+    EditMessageText,
+    /// `pinChatMessage` — the board.
+    PinChatMessage,
 }
 
 impl Method {
@@ -587,6 +600,8 @@ impl Method {
             Self::SendMessage => "sendMessage",
             Self::GetUpdates => "getUpdates",
             Self::SetMyCommands => "setMyCommands",
+            Self::EditMessageText => "editMessageText",
+            Self::PinChatMessage => "pinChatMessage",
         }
     }
 }
@@ -622,6 +637,13 @@ impl fmt::Display for ApiFailure {
             SendFailure::Timeout => f.write_str("timed out"),
             SendFailure::Redirected => f.write_str("redirected (refused)"),
             SendFailure::Transport => f.write_str("transport failure"),
+            SendFailure::RateLimited(seconds) => {
+                write!(f, "rate limited (429), retry after {seconds}s")
+            }
+            SendFailure::Held(seconds) => {
+                write!(f, "not sent, Telegram asked to wait {seconds}s more")
+            }
+            SendFailure::OtherPoller => f.write_str("another bridge polls this token (409)"),
         }
     }
 }
@@ -638,6 +660,55 @@ impl fmt::Display for SendFailure {
 
 impl std::error::Error for SendFailure {}
 
+// ─── the waits Telegram asks for ─────────────────────────────────────────
+
+/// The longest a `retry_after` is believed.
+const MAX_RETRY_AFTER: u64 = 3600;
+
+/// The one owner of `retry_after`: until when each method waits, on a clock
+/// that never steps back. Every caller of one [`Api`] shares it.
+struct Pace {
+    start: Instant,
+    /// TEST ONLY: milliseconds the test sets, in place of the time since `start`.
+    #[cfg(test)]
+    given: Option<Arc<std::sync::atomic::AtomicU64>>,
+    /// Milliseconds on the clock, indexed by [`Method`].
+    until: Mutex<[u64; 5]>,
+}
+
+impl Pace {
+    fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            #[cfg(test)]
+            given: None,
+            until: Mutex::new([0; 5]),
+        }
+    }
+
+    fn now(&self) -> u64 {
+        #[cfg(test)]
+        if let Some(given) = &self.given {
+            return given.load(std::sync::atomic::Ordering::Relaxed);
+        }
+        u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// The whole seconds `method` still has to wait, rounded up.
+    fn waiting(&self, method: Method) -> Option<u64> {
+        let until = self.until.lock().unwrap_or_else(PoisonError::into_inner)[method as usize];
+        let now = self.now();
+        (now < until).then(|| (until - now).div_ceil(1000))
+    }
+
+    fn hold(&self, method: Method, seconds: u64) {
+        let end = self.now().saturating_add(seconds.saturating_mul(1000));
+        let mut until = self.until.lock().unwrap_or_else(PoisonError::into_inner);
+        let slot = &mut until[method as usize];
+        *slot = (*slot).max(end);
+    }
+}
+
 // ─── the locked client ───────────────────────────────────────────────────
 
 /// A Telegram API client bound to one bot token and one chat.
@@ -645,6 +716,7 @@ pub struct Api {
     agent: ureq::Agent,
     egress: Egress,
     credentials: Credentials,
+    pace: Pace,
 }
 
 impl fmt::Debug for Api {
@@ -673,7 +745,22 @@ impl Api {
             agent: Self::agent(&egress),
             egress,
             credentials,
+            pace: Pace::new(),
         }
+    }
+
+    /// TEST ONLY: waits run on the milliseconds in `clock`.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_clock(mut self, clock: Arc<std::sync::atomic::AtomicU64>) -> Self {
+        self.pace.given = Some(clock);
+        self
+    }
+
+    /// TEST ONLY: a client that waits for nothing, on a clock past every wait.
+    #[cfg(test)]
+    fn unpaced(self) -> Self {
+        self.with_clock(Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)))
     }
 
     /// **The one and only `ureq::Agent` construction site in this crate.**
@@ -712,35 +799,12 @@ impl Api {
     /// `{"ok":false}` is [`SendFailure::Rejected`], because Telegram answers
     /// "chat not found" that way and treating it as delivered loses the message.
     pub fn send_message(&self, text: &str) -> Result<(), SendFailure> {
-        // The one place the token becomes part of a string.
-        let url = format!(
-            "{}/bot{}/sendMessage",
-            self.egress.base(),
-            self.credentials.token.expose()
-        );
         let body = Value::obj([
             ("chat_id", self.credentials.chat_id_value()),
             ("text", Value::str(text)),
         ])
         .render();
-
-        let sent = self
-            .agent
-            .post(&url)
-            .content_type("application/json")
-            .send(body.as_str());
-        // `sent`'s error is dropped into `classify` and never named again: a
-        // `ureq::Error` can quote the URI, and the URI is the token.
-        let mut response = sent.map_err(classify)?;
-        let status = response.status().as_u16();
-        let bytes = read_bounded(response.body_mut().as_reader())?;
-        if !(200..300).contains(&status) {
-            // Unreachable while `http_status_as_error` is ureq's default `true`
-            // — kept because that default is a setting, and a future change to
-            // it must not silently turn a 500 into a parse attempt.
-            return Err(SendFailure::Status(StatusClass::of(status), status));
-        }
-        accepted(&bytes)
+        self.plain(Method::SendMessage, &body).map(|_| ())
     }
 
     /// Register the slash-command menu, so the chat's `/` list offers ae's
@@ -751,11 +815,6 @@ impl Api {
     /// [`SendFailure`], redacted like every other failure here. Same acceptance
     /// rule as [`Api::send_message`]: 2xx **and** `ok:true`.
     pub fn set_my_commands(&self, commands: &[(&str, &str)]) -> Result<(), SendFailure> {
-        let url = format!(
-            "{}/bot{}/setMyCommands",
-            self.egress.base(),
-            self.credentials.token.expose()
-        );
         let body = Value::obj([(
             "commands",
             Value::Arr(
@@ -771,18 +830,7 @@ impl Api {
             ),
         )])
         .render();
-        let sent = self
-            .agent
-            .post(&url)
-            .content_type("application/json")
-            .send(body.as_str());
-        let mut response = sent.map_err(classify)?;
-        let status = response.status().as_u16();
-        let bytes = read_bounded(response.body_mut().as_reader())?;
-        if !(200..300).contains(&status) {
-            return Err(SendFailure::Status(StatusClass::of(status), status));
-        }
-        accepted(&bytes)
+        self.plain(Method::SetMyCommands, &body).map(|_| ())
     }
 
     /// The configured chat, verbatim: the chat every call of this client goes to.
@@ -791,17 +839,24 @@ impl Api {
         self.credentials.chat_id()
     }
 
-    /// POST the JSON `body` to the fixed Bot API `method` and hand back the status and the
-    /// bounded body, whatever the status: the board classifies the answer
-    /// itself, and a 4xx body (`message is not modified`) is part of it.
-    fn board_call(&self, method: &str, body: &Value) -> Result<(u16, Vec<u8>), DeskFailure> {
-        // The one place the token becomes part of a string, for these calls.
+    /// POST the JSON `body` to the fixed Bot API `method` and hand back the
+    /// status and the bounded body, whatever the status. A method Telegram
+    /// asked to wait is not called until its time has passed.
+    fn post(
+        &self,
+        method: Method,
+        body: &str,
+    ) -> Result<(u16, Result<Vec<u8>, SendFailure>), SendFailure> {
+        if let Some(seconds) = self.pace.waiting(method) {
+            return Err(SendFailure::Held(seconds));
+        }
+        // The one place the token becomes part of a string.
         let url = format!(
-            "{}/bot{}/{method}",
+            "{}/bot{}/{}",
             self.egress.base(),
-            self.credentials.token.expose()
+            self.credentials.token.expose(),
+            method.label()
         );
-        let body = body.render();
         let sent = self
             .agent
             .post(&url)
@@ -809,16 +864,39 @@ impl Api {
             .http_status_as_error(false)
             .build()
             .content_type("application/json")
-            .send(body.as_str());
-        // The error dies in `classify`: its Display quotes the URI, the token.
-        let mut response = sent.map_err(|error| {
-            let _ = classify(error);
-            DeskFailure::Transient
-        })?;
+            .send(body);
+        // `sent`'s error is dropped into `classify` and never named again: a
+        // `ureq::Error` can quote the URI, and the URI is the token.
+        let mut response = sent.map_err(classify)?;
         let status = response.status().as_u16();
-        let bytes =
-            read_bounded(response.body_mut().as_reader()).map_err(|_| DeskFailure::Transient)?;
+        let bytes = read_bounded(response.body_mut().as_reader());
+        if status == 429
+            && let Some(seconds) = bytes.as_ref().ok().and_then(|bytes| retry_after(bytes))
+        {
+            self.pace.hold(method, seconds);
+        }
         Ok((status, bytes))
+    }
+
+    /// [`Api::post`] for a method whose answer [`plain_outcome`] reads.
+    fn plain(&self, method: Method, body: &str) -> Result<Value, SendFailure> {
+        let (status, bytes) = self.post(method, body)?;
+        match bytes {
+            Ok(bytes) => plain_outcome(method, status, &bytes),
+            Err(why) if (200..300).contains(&status) => Err(why),
+            // A refusal whose body cannot be read is still its status.
+            Err(_) => plain_outcome(method, status, &[]),
+        }
+    }
+
+    /// [`Api::post`] for a board call: the board classifies the answer itself,
+    /// and a 4xx body (`message is not modified`) is part of it.
+    fn board_call(&self, method: Method, body: &Value) -> Result<(u16, Vec<u8>), DeskFailure> {
+        match self.post(method, &body.render()) {
+            Ok((status, Ok(bytes))) => Ok((status, bytes)),
+            Err(SendFailure::Held(seconds)) => Err(DeskFailure::RetryAfter(seconds)),
+            Ok((_, Err(_))) | Err(_) => Err(DeskFailure::Transient),
+        }
     }
 
     /// The fields every board message call carries: the chat, the HTML parse
@@ -845,7 +923,8 @@ impl Api {
     /// reply that is accepted and names no message id is [`DeskFailure::Transient`]:
     /// the message may exist and cannot be named.
     pub(crate) fn send_html(&self, text: &str) -> Result<i64, DeskFailure> {
-        let (status, bytes) = self.board_call("sendMessage", &self.board_message(None, text))?;
+        let (status, bytes) =
+            self.board_call(Method::SendMessage, &self.board_message(None, text))?;
         let answer = board_outcome(status, &bytes, Board::Send)?;
         match answer
             .get("result")
@@ -864,8 +943,10 @@ impl Api {
     /// does not exist, and nothing else is. "Message is not modified" is
     /// [`Edited::Unchanged`], a success.
     pub(crate) fn edit_html(&self, message: i64, text: &str) -> Result<Edited, DeskFailure> {
-        let (status, bytes) =
-            self.board_call("editMessageText", &self.board_message(Some(message), text))?;
+        let (status, bytes) = self.board_call(
+            Method::EditMessageText,
+            &self.board_message(Some(message), text),
+        )?;
         match board_outcome(status, &bytes, Board::Edit) {
             Ok(_) => Ok(Edited::Applied),
             Err(DeskFailure::NotModified) => Ok(Edited::Unchanged),
@@ -885,7 +966,7 @@ impl Api {
             ("message_id", Value::Num(message)),
             ("disable_notification", Value::Bool(true)),
         ]);
-        let (status, bytes) = self.board_call("pinChatMessage", &body)?;
+        let (status, bytes) = self.board_call(Method::PinChatMessage, &body)?;
         board_outcome(status, &bytes, Board::Pin).map(|_| ())
     }
 
@@ -908,12 +989,6 @@ impl Api {
 
     /// [`Api::get_updates`] before the endpoint is attached to its failure.
     fn updates(&self, offset: i64, limit: u32, wait: Duration) -> Result<Vec<Value>, SendFailure> {
-        // The one place the token becomes part of a string, for this endpoint.
-        let url = format!(
-            "{}/bot{}/getUpdates",
-            self.egress.base(),
-            self.credentials.token.expose()
-        );
         let seconds = wait.min(LONG_POLL_MAX).as_secs();
         let body = Value::obj([
             ("offset", Value::Num(offset)),
@@ -927,18 +1002,7 @@ impl Api {
         ])
         .render();
 
-        let sent = self
-            .agent
-            .post(&url)
-            .content_type("application/json")
-            .send(body.as_str());
-        let mut response = sent.map_err(classify)?;
-        let status = response.status().as_u16();
-        let bytes = read_bounded(response.body_mut().as_reader())?;
-        if !(200..300).contains(&status) {
-            return Err(SendFailure::Status(StatusClass::of(status), status));
-        }
-        match envelope(&bytes)?.get("result") {
+        match self.plain(Method::GetUpdates, &body)?.get("result") {
             Some(Value::Arr(updates)) => Ok(updates.clone()),
             // A 200 with `ok:true` and no array to go with it is not a quiet
             // empty poll — it is a response this reader does not understand,
@@ -1004,8 +1068,96 @@ pub enum Board {
     Pin,
 }
 
-/// The longest a `retry_after` is believed.
-const MAX_RETRY_AFTER: u64 = 3600;
+/// The `parameters.retry_after` of an answer: whole seconds above zero, at most
+/// an hour.
+fn retry_after(bytes: &[u8]) -> Option<u64> {
+    let answer = parsed(bytes)?;
+    match answer.get("parameters")?.get("retry_after") {
+        Some(&Value::Num(seconds)) if seconds > 0 => {
+            u64::try_from(seconds).ok().map(|s| s.min(MAX_RETRY_AFTER))
+        }
+        _ => None,
+    }
+}
+
+fn parsed(bytes: &[u8]) -> Option<Value> {
+    std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|text| json::parse(text).ok())
+}
+
+/// The words Telegram answers a long poll with when a second one takes over.
+/// A set webhook is a 409 too, and is not a second bridge.
+const OTHER_POLLER: &str = "terminated by other getUpdates request";
+
+fn another_poll_took_over(bytes: &[u8]) -> bool {
+    parsed(bytes).is_some_and(|answer| {
+        answer.get("ok") == Some(&Value::Bool(false))
+            && answer.get("error_code") == Some(&Value::Num(409))
+            && answer
+                .get_str("description")
+                .is_some_and(|said| said.contains(OTHER_POLLER))
+    })
+}
+
+/// Classify Telegram's answer to a `sendMessage`, `getUpdates` or
+/// `setMyCommands` of the plain kind: the parsed envelope when it was accepted.
+/// The answer is untrusted network input, and this never panics.
+///
+/// # Errors
+///
+/// The [`SendFailure`] class of an answer that did not land.
+pub fn plain_outcome(method: Method, status: u16, bytes: &[u8]) -> Result<Value, SendFailure> {
+    if status == 429
+        && let Some(seconds) = retry_after(bytes)
+    {
+        return Err(SendFailure::RateLimited(seconds));
+    }
+    if method == Method::GetUpdates && status == 409 && another_poll_took_over(bytes) {
+        return Err(SendFailure::OtherPoller);
+    }
+    if !(200..300).contains(&status) {
+        return Err(SendFailure::Status(StatusClass::of(status), status));
+    }
+    envelope(bytes)
+}
+
+// ─── the second poller, for `ae telegram status` ─────────────────────────
+
+/// The file that says since when another bridge has been polling this token.
+const POLL_CONFLICT_FILE: &str = "poll-conflict";
+
+/// Room for a time and its line end, and to tell a longer file from that.
+const POLL_CONFLICT_CAP: u64 = 32;
+
+/// Read the marker: one line, the time the conflict was first seen. The file is
+/// hand-editable, so anything else is `None`.
+#[must_use]
+pub fn parse_conflict(bytes: &[u8]) -> Option<Timestamp> {
+    let line = std::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
+    Timestamp::parse(line)
+}
+
+/// What `ae telegram status` says of another poller, or nothing. Only a running
+/// bridge can say so: the marker of a dead one is its past.
+#[must_use]
+pub fn other_poller(state_dir: &Path, running: Option<bool>) -> Option<String> {
+    if running != Some(true) {
+        return None;
+    }
+    let Ok(SourceRead::Ready(bytes)) =
+        store::read_capped_in(state_dir, POLL_CONFLICT_FILE, POLL_CONFLICT_CAP)
+    else {
+        return None;
+    };
+    let since = parse_conflict(&bytes)?;
+    Some(format!("another bridge polls this token (since {since})"))
+}
+
+/// Drop the marker: the episode ended, or an earlier bridge left it.
+fn clear_other_poller(state_dir: &Path) {
+    let _ = fs::remove_file(state_dir.join(POLL_CONFLICT_FILE));
+}
 
 /// Classify one answer of a board call: the parsed envelope when Telegram
 /// accepted it, else the [`DeskFailure`] that says how to go on. The answer is
@@ -1017,29 +1169,15 @@ const MAX_RETRY_AFTER: u64 = 3600;
 ///
 /// The [`DeskFailure`] class of an answer that did not land.
 pub fn board_outcome(status: u16, bytes: &[u8], call: Board) -> Result<Value, DeskFailure> {
-    let parsed = std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|text| json::parse(text).ok());
     match status {
         200..=299 => match envelope(bytes) {
             Ok(answer) => Ok(answer),
             Err(SendFailure::Rejected) => Err(DeskFailure::Refused),
             Err(_) => Err(DeskFailure::Transient),
         },
-        429 => {
-            let asked = parsed
-                .as_ref()
-                .and_then(|answer| answer.get("parameters"))
-                .and_then(|parameters| parameters.get("retry_after"));
-            Err(DeskFailure::RetryAfter(match asked {
-                Some(&Value::Num(seconds)) if seconds > 0 => {
-                    u64::try_from(seconds).unwrap_or(0).min(MAX_RETRY_AFTER)
-                }
-                _ => 0,
-            }))
-        }
+        429 => Err(DeskFailure::RetryAfter(retry_after(bytes).unwrap_or(0))),
         400 => {
-            let Some(answer) = parsed else {
+            let Some(answer) = parsed(bytes) else {
                 return Err(DeskFailure::Transient);
             };
             let plain = answer.get("ok") == Some(&Value::Bool(false))
@@ -1093,12 +1231,7 @@ fn read_bounded(reader: impl Read) -> Result<Vec<u8>, SendFailure> {
     Ok(buffer)
 }
 
-/// Did Telegram accept it?
-fn accepted(bytes: &[u8]) -> Result<(), SendFailure> {
-    envelope(bytes).map(|_| ())
-}
-
-/// [`accepted`], keeping the parsed body for a caller that needs its `result`.
+/// The parsed body of an answer Telegram accepted: a JSON root with `ok:true`.
 fn envelope(bytes: &[u8]) -> Result<Value, SendFailure> {
     let text = std::str::from_utf8(bytes).map_err(|_| SendFailure::Malformed)?;
     let value = json::parse(text).map_err(|_| SendFailure::Malformed)?;
@@ -2063,6 +2196,7 @@ mod tests {
                 self.base.clone(),
                 Credentials::new(Token::new(FAKE_TOKEN), CHAT),
             )
+            .unpaced()
         }
 
         /// Replace the scripted replies mid-test.
@@ -4031,6 +4165,32 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o600, "the cursor is not owner-only");
+    }
+
+    #[test]
+    fn tgsend_c_status_names_only_a_valid_conflict_on_a_running_bridge() {
+        let temp = Temp::new("conflict-status");
+        let marker = temp.path().join("poll-conflict");
+        let since = "2026-12-17T15:00:00Z";
+        let live = Some(true);
+
+        assert_eq!(super::other_poller(temp.path(), live), None);
+
+        for bad in [
+            "arbitrary marker data".to_owned(),
+            format!("{since}\n{}", " ".repeat(65536)),
+        ] {
+            std::fs::write(&marker, bad).unwrap();
+            assert_eq!(super::other_poller(temp.path(), live), None);
+        }
+
+        std::fs::write(&marker, format!("{since}\n")).unwrap();
+        for running in [None, Some(false)] {
+            assert_eq!(super::other_poller(temp.path(), running), None);
+        }
+        let status = super::other_poller(temp.path(), live).expect("a running conflict is visible");
+        assert!(status.contains("another bridge polls this token"));
+        assert!(status.contains(since));
     }
 
     #[test]

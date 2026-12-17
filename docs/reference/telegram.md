@@ -23,6 +23,12 @@ A text of more than 3900 UTF-16 units goes out as numbered messages, at most 8 f
 
 Stored asks and replies can be this long (the chat reads a body up to 64 KiB). A `say` line cannot: it is cut at 3500 characters when it is written to the journal, before the bridge reads it. The kept line can still pass 3900 UTF-16 units (an emoji counts two), and then it is split like any other row.
 
+### Waits and a second poller
+
+When Telegram answers 429 with a `retry_after`, the bridge calls that method again only after the time has passed, at most an hour, whatever the session or caller. The other methods go on. A forwarded row that meets the wait stays owed and goes out after it. A reply of the bridge's own that meets the wait is not sent, and the log names it.
+
+When Telegram answers `getUpdates` that another `getUpdates` request took over, a second bridge polls the same token. The bridge log says `getUpdates: another bridge polls this token (409)` once for each episode, and `~/.ae/telegram/poll-conflict` keeps the time the episode started until a poll succeeds again. The bridge keeps polling. A webhook set on the bot is a 409 too, and is reported as a plain refusal.
+
 ## Dependencies
 
 The bridge needs **only a configured ae core** — it *is* the ae core binary, run in a background tmux session. There are no extra CLI dependencies. On a machine with no usable core, the public command refuses every operational command — `ae telegram start`, `ae <name>`, `ae list`, and `ae stop` alike — before any operational code runs, naming `ae upgrade` as the repair path. `ae upgrade` and `ae version` remain available so repair and version queries survive breakage.
@@ -203,6 +209,7 @@ There is **one** bridge implementation: the ae core binary, run in the
 | `~/.ae/telegram/backlog.log` | One line per outbound pass that held rows back: time, session, count, cutoff; no text (0600) |
 | `~/.ae/telegram/autostart-refusal` | Last autostart refusal as a fixed category, such as `settings-invalid`, `token-unreadable` or `spawn-failed`, with its UTC timestamp. The record remains after a successful start. |
 | `<session-meta>/telegram-outbound.cursor` | Per-session outbound forward cursor `(inode, byte_offset)`, written beside each session's `events.jsonl` so restarts don't replay what was sent; a clean pass checkpoints past rows it skipped. There is deliberately **no** single global outbound file — progress is per session |
+| `~/.ae/telegram/poll-conflict` | The time another bridge was first seen polling this token; removed by the next successful poll and at bridge start |
 | `~/.ae/telegram/control.lock` | Serializes `start` / `stop` / `supervise` so concurrent watchdogs across sessions don't fight |
 | `~/.config/ae/telegram-bot.token` | The Bot API token (chmod 600, owner-only) |
 
@@ -230,7 +237,7 @@ Likely causes: wrong `chat_id`, bot was blocked from the user side, network outa
 `ae telegram status` shows it not running. A startup refusal prints a single `ae: telegram: …` line to the `ae-telegram` pane before the daemon exits (missing/unreadable token file, wrong token permissions, no usable ae core, an uncreatable state dir). Autostart refusals are also persisted as a fixed redacted category and timestamp in `~/.ae/telegram/autostart-refusal`; `ae telegram status` and `ae doctor` show that last refusal even while the bridge is down. Note the pane is **not** a persistent log — it dies with the tmux session, so use the status/doctor row for the durable refusal record.
 
 **Two ae machines run the same bot**
-They'll fight over `getUpdates` (Telegram 409) and duplicate outbound messages. Use one bot per machine, or stop the daemon on the inactive host.
+They'll fight over `getUpdates` (Telegram 409) and duplicate outbound messages; the bridge log names it (see [Waits and a second poller](#waits-and-a-second-poller)). Use one bot per machine, or stop the daemon on the inactive host.
 
 **Inbound command silently ignored**
 Check `allowed_user_ids` includes your numeric id, that you're messaging the bot in a **private** chat, and that `chat_id` matches that chat. Any mismatch is dropped by design (logged in the daemon pane).

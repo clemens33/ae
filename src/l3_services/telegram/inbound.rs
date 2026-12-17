@@ -10,10 +10,11 @@ use std::time::Duration;
 use super::claim::{self, Claim};
 use super::routing::{self, Inbound, Route, RunningSession, Target, World};
 use super::{
-    Api, ApiFailure, NotRegular, append_private, backoff_delay, blocked, durable_write,
-    read_regular_file,
+    Api, ApiFailure, NotRegular, POLL_CONFLICT_FILE, SendFailure, append_private, backoff_delay,
+    blocked, clear_other_poller, durable_write, read_regular_file,
 };
 use crate::json::Value;
+use crate::time::Timestamp;
 
 /// The machine-global directory the bridge keeps its state in, under `AE_HOME`.
 pub const STATE_DIR: &str = "telegram";
@@ -432,6 +433,12 @@ pub enum CycleFailure {
     Malformed,
     /// An authorized update could not be routed.
     Undelivered(String),
+    /// Another bridge long-polls this token; `first` at the start of an
+    /// episode, which is the one time it is worth a log line.
+    OtherPoller {
+        /// Whether the episode starts here.
+        first: bool,
+    },
 }
 
 impl fmt::Display for CycleFailure {
@@ -441,6 +448,9 @@ impl fmt::Display for CycleFailure {
             Self::Offset(why) => f.write_str(why),
             Self::Malformed => f.write_str("getUpdates: a result this reader cannot frame"),
             Self::Undelivered(what) => write!(f, "undelivered: {what}"),
+            Self::OtherPoller { .. } => {
+                f.write_str("getUpdates: another bridge polls this token (409)")
+            }
         }
     }
 }
@@ -524,6 +534,9 @@ pub struct Inbox {
     /// The alarms the chat took, so a record that cannot be written down does
     /// not alarm twice.
     alarmed: BTreeSet<(String, String, i64)>,
+    /// Whether another caller took the long poll since the last one that
+    /// Telegram answered.
+    contested: bool,
 }
 
 impl Inbox {
@@ -554,6 +567,7 @@ impl Inbox {
             recovery: None,
             ahead: BTreeSet::new(),
             alarmed: BTreeSet::new(),
+            contested: false,
         }
     }
 
@@ -609,8 +623,23 @@ impl Inbox {
         let mut expected = stored.saturating_add(1);
         let updates = match api.get_updates(expected, self.knobs.limit, self.knobs.long_poll) {
             Ok(updates) => updates,
-            Err(failure) => return self.failed(CycleFailure::Api(failure)),
+            Err(failure) if failure.kind == SendFailure::OtherPoller => {
+                return self.met_other_poller(now);
+            }
+            Err(failure) => {
+                // Telegram's own wait, when it is longer than the backoff.
+                let asked = match failure.kind {
+                    SendFailure::RateLimited(seconds) | SendFailure::Held(seconds) => seconds,
+                    _ => 0,
+                };
+                let mut cycle = self.failed(CycleFailure::Api(failure));
+                cycle.retry_after = cycle.retry_after.max(Duration::from_secs(asked));
+                return cycle;
+            }
         };
+        // This poller has the token again, or never lost it.
+        self.contested = false;
+        clear_other_poller(&self.state);
 
         let mut cycle = Cycle {
             routed: 0,
@@ -1063,6 +1092,20 @@ impl Inbox {
             failure: None,
             retry_after: Duration::ZERO,
         }
+    }
+
+    /// Another caller long-polls this token. The first such answer of an
+    /// episode is marked for `ae telegram status`.
+    fn met_other_poller(&mut self, now: i64) -> Cycle {
+        let first = !self.contested;
+        self.contested = true;
+        if first {
+            let since = format!("{}\n", Timestamp::from_epoch(now));
+            // A status line only: no poll fails for it, and the log names the
+            // conflict either way.
+            let _ = durable_write(&self.state.join(POLL_CONFLICT_FILE), &since);
+        }
+        self.failed(CycleFailure::OtherPoller { first })
     }
 
     /// A cycle that failed before any update was read.

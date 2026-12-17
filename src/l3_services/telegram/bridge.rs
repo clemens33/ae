@@ -9,10 +9,12 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Duration;
 
 use super::inbound::{
-    self, Accepted, Chat, Inbox, Origin, Policy, Recover, Refusal, Submit, Submitted,
+    self, Accepted, Chat, CycleFailure, Inbox, Origin, Policy, Recover, Refusal, Submit, Submitted,
 };
 use super::routing::{RunningSession, Seat, Target, World};
-use super::{Api, Echoes, Outbound, SendFailure, Settings, Watch, split};
+use super::{
+    Api, Echoes, Outbound, PassFailure, SendFailure, Settings, Watch, clear_other_poller, split,
+};
 use crate::console::submit::Outcome;
 use crate::inventory::{self, Roots, ServerId};
 use crate::meta::{self, Meta};
@@ -415,6 +417,8 @@ fn serve(
         )?;
         return Ok(1);
     }
+    // An episode an earlier bridge marked is not this one's.
+    clear_other_poller(&paths.state());
 
     let Settings {
         credentials,
@@ -548,7 +552,10 @@ fn spawn_inbound(
                 &chat,
                 crate::time::Timestamp::now().epoch(),
             );
-            if let Some(failure) = cycle.failure {
+            // A poller conflict that goes on was already named.
+            if let Some(failure) = cycle.failure
+                && failure != (CycleFailure::OtherPoller { first: false })
+            {
                 let _ = chat.0.send(Word::Note(format!("ae: telegram: {failure}")));
             }
             if knobs.once {
@@ -761,7 +768,10 @@ fn forward(
             crate::config::RelayReplies::Shown
         };
         let pass = outbound.pump(api);
-        if let Some(failure) = pass.failure {
+        // A held send was named by the refusal that set the wait.
+        if let Some(failure) = pass.failure
+            && !matches!(failure, PassFailure::Send(SendFailure::Held(_)))
+        {
             writeln!(err, "ae: telegram: {}: {failure}", session.name)?;
         }
         if pass.stale > 0 {
