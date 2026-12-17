@@ -410,7 +410,7 @@ impl Rig {
         let body = fs::read_to_string(ask.body_file.as_deref().expect("delivered body file"))
             .expect("stored body");
         assert!(
-            body.contains(&format!("from human:chat: {text}\n\nREQUIRED:")),
+            body.contains(&format!("from human:chat: {text}\n\nReply only with: ")),
             "literal tracked delivery: {body}"
         );
         assert!(

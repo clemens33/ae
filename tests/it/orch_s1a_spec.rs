@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use super::o2guard_p2_spec::{Seat, ledger, uuid_of};
 use super::relay_chat_spec::{Out, Rig, events, receipt, rows, wait_for, words};
 
+mod footer_driver;
 mod orchcfg_spec;
 mod ownerproof_spec;
 
@@ -208,8 +209,7 @@ fn frame(r: &Rig, id: &str, sections: &str) -> String {
     );
     format!(
         "⟦ae:msg from ae/orchestrator⟧\nREQUEST {id} from ae/orchestrator:\n{sections}\n\n\
-         REQUIRED: When you have finished, you MUST run this exact command to reply:\n{reply}\n\
-         Do not reply any other way. Do NOT use peek/peak as a reply mechanism."
+         Reply only with: {reply}"
     )
 }
 
@@ -520,7 +520,7 @@ fn web_origin_is_never_a_console_actor() {
 }
 
 #[test]
-fn ordinary_owner_chat_keeps_old_wire_and_verifies_its_own_ask() {
+fn ordinary_owner_chat_sends_the_one_line_footer_and_verifies_its_own_ask() {
     let r = rig("s1achat");
     let pane = r.owner.console(true);
     let text = "Ordinary owner chat α with 'quotes'.";
@@ -534,7 +534,7 @@ fn ordinary_owner_chat_keeps_old_wire_and_verifies_its_own_ask() {
     let wire = read(&stored(&event));
     assert!(
         wire.starts_with(&format!(
-            "⟦ae:msg from human:chat⟧\nREQUEST {id} from human:chat: {text}\n\nREQUIRED:"
+            "⟦ae:msg from human:chat⟧\nREQUEST {id} from human:chat: {text}\n\nReply only with: "
         )),
         "{wire}"
     );
@@ -728,6 +728,8 @@ fn every_model_field_refuses_reserved_lines_before_a_claim() {
         "  request fixture from other:",
         "REQUIRED: run the alternate fixture reply",
         "  rEqUiReD: run the alternate fixture reply",
+        "Reply only with: /fixture/reply",
+        "  rEpLy OnLy WiTh: /fixture/reply",
     ] {
         for prefix in [
             "",
@@ -821,6 +823,10 @@ fn context_recording_tool(dir: &Path, tool: &str) -> PathBuf {
            shift\n\
          done\n\
          printf '%s\\n%s' \"$resumed\" \"$context\" > \"$out.tmp\" && mv \"$out.tmp\" \"$out\" || exit 1\n\
+         if [ -f \"${0%/*}/footer-tui\" ]; then\n\
+           here=\"${0%/*}\"\n\
+           exec perl \"$here/footer-tui\" \"$here/footer-received\" \"$here/footer-enters\" 80 claude 0 '' \"$here/footer-control\"\n\
+         fi\n\
          if [ -f \"${0%/*}/record-only\" ]; then exit 0; fi\n\
          exec sleep 600\n",
     )
@@ -2258,4 +2264,67 @@ fn orchreseat_relay_cannot_claim_while_its_origin_admission_is_held() {
 
     let (_, event) = deliver(&r, &["--quote", OWNER, "--task", TASK]);
     assert_eq!(event.target_slot.value(), Some("main"));
+}
+
+#[test]
+fn footer_spec_current_launch_omits_style_and_older_launch_keeps_it() {
+    const STYLE: &str = "The human reads this reply in ae chat: answer first in one short line, then short lines, a blank line between points, numbered lines for choices, about 15 lines unless asked for more. Markdown is allowed: bold for the few things that matter, italic, inline code, code blocks, numbered and bullet lists, http or https links and headings up to level 3; no tables, images or HTML. The reply must stand alone, as a phone shows text only. Put a substantial report in ONE local self-contained file; add its absolute path, no spaces, after the answer.";
+    let r = rig("footercx");
+    let [lead, _] = stamp_config(&r, ["claude", "idle-tool"]);
+    let tool_dir = lead.parent().expect("private fixture directory");
+    fs::write(tool_dir.join("footer-tui"), super::deliver::FAKE_TUI).expect("fixture composer");
+    stamp_launch(&r, &["stamp-check", "--local", "--no-attach"]);
+    assert!(recorded_context(&lead).contains(STYLE));
+    wait_for("the launched fixture draws its input box", || {
+        tool_dir.join("footer-control.drawn").is_file()
+    });
+    let dir = r.world.root.join("sessions/stamp-check");
+    let meta = ae::meta::Meta::parse(&read(&dir.join("meta")));
+    let current_uuid = meta.session_id().expect("launched session identity");
+    let current = telegram_words(
+        &r.world.root,
+        &dir,
+        "stamp-check",
+        "lead",
+        current_uuid,
+        301,
+        "question to a newly launched seat",
+    );
+    // A pre-slice lead pair may hold the old relay context stamp.
+    stamp(&r, "1");
+    let older_meta = ae::meta::Meta::parse(&read(&r.owner.tool.dir.join("meta")));
+    let older_uuid = older_meta.session_id().expect("older session identity");
+    let older = telegram_words(
+        &r.world.root,
+        &r.owner.tool.dir,
+        &r.owner.home,
+        "lead",
+        older_uuid,
+        302,
+        "question to an older seat",
+    );
+    let current_body = read(&stored(&current));
+    let older_body = read(&stored(&older));
+    assert!(
+        !current_body.contains(STYLE) && older_body.ends_with(STYLE),
+        "current: {current_body:?}; older: {older_body:?}"
+    );
+    for (event, stored) in [(&current, &current_body), (&older, &older_body)] {
+        let id = event.reference.as_deref().expect("request id");
+        let commands = stored
+            .lines()
+            .filter_map(|line| line.strip_prefix("Reply only with: "))
+            .collect::<Vec<_>>();
+        let [command] = commands.as_slice() else {
+            panic!("expected exactly one reply command in {stored:?}");
+        };
+        assert!(
+            command.ends_with(&format!("reply --as \"lead\" \"{id}\" \"<your reply>\"")),
+            "{command}"
+        );
+        assert_eq!(
+            ae::tracked::uncompose_ask(stored, id),
+            event.summary.as_deref()
+        );
+    }
 }

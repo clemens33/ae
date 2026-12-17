@@ -673,6 +673,7 @@ fn exec_between_facts(
         std::io::Error::other(refusal)
     } else {
         stamp_instructions(dir, slot, &plan.context_stamp, err)?;
+        stamp_chat_style(dir, slot, &plan.context_stamp, err);
         stamp_voice(dir, slot, plan, err)?;
         exec(plan)
     };
@@ -682,6 +683,7 @@ fn exec_between_facts(
     // The exec returned: this launch handed no context to anyone.
     let _ = crate::meta::set_context(dir, slot, &plan.context_stamp.launch_id, None);
     let _ = crate::meta::set_instructions(dir, slot, &plan.context_stamp.launch_id, None);
+    let _ = crate::meta::set_chat_style(dir, slot, &plan.context_stamp.launch_id, None);
     if plan.context_stamp.voice {
         let _ = crate::meta::set_voice(dir, slot, &plan.context_stamp.launch_id, false);
     }
@@ -959,6 +961,8 @@ fn build_with_snapshot(
     let handed = hands_context(seat.tool, exact).then_some(rendered);
     let (ctx, rules, rules_notice) = owner_rules_context(dir, slot, proof, ctx);
     let ctx = told_context(dir, slot, &seat, probe, ctx);
+    // What this start hands the seat, read from the very text that goes out.
+    let chat_style = handed.is_some() && ctx.contains(crate::tracked::CHAT_REPLY_STYLE);
     apply_tier(&mut seat);
     let composed = compose(dir, slot, &seat, &ctx, mode, exact)?;
     let choice = choice(&seat, slot, probe, composed.fresh.as_ref());
@@ -1002,6 +1006,7 @@ fn build_with_snapshot(
             rules,
             rules_notice,
             instructions: handed,
+            chat_style,
         },
     };
     Ok((plan, choice))
@@ -1062,6 +1067,9 @@ struct ContextStart {
     /// `instructions.<slot>`. `None` for a start that hands none, which drops
     /// the row.
     instructions: Option<String>,
+    /// The context this start hands the seat carries the chat reply style
+    /// ([`crate::tracked::CHAT_REPLY_STYLE`]): recorded as `chat_style.<slot>`.
+    chat_style: bool,
 }
 
 /// What a start of one seat proves of the relay context turn.
@@ -1298,6 +1306,30 @@ fn stamp_instructions(
         )?;
     }
     Ok(())
+}
+
+/// A chat ask's footer reads `chat_style.<slot>`, so the row says what THIS
+/// start handed the seat: the style's fingerprint and this start, or no row.
+/// Any doubt — a `ps` that cannot name this start, a row that cannot be
+/// written or cleared — keeps the footer long and never stops the start, so
+/// this returns nothing and its one line of warning is best-effort: a row left
+/// behind names a tool this exec replaces, which no reader takes for this one.
+fn stamp_chat_style(dir: &Path, slot: &str, start: &ContextStart, err: &mut impl Write) {
+    if start.launch_id.is_empty() {
+        return;
+    }
+    let row = start
+        .chat_style
+        .then(|| own_start(slot, &start.launch_id))
+        .flatten()
+        .map(|own| format!("{} {own}", crate::tracked::chat_style_fingerprint()));
+    if let Err(why) = crate::meta::set_chat_style(dir, slot, &start.launch_id, row.as_deref()) {
+        let _ = writeln!(
+            err,
+            "ae: could not record chat_style.{slot} ({}) — launching anyway; a chat ask to this seat may carry the reply style line until a later start records it",
+            why.cause()
+        );
+    }
 }
 
 /// The relay gate reads `context.<slot>`, so it says what THIS start handed
@@ -4021,6 +4053,7 @@ mod tests {
             rules: None,
             rules_notice: None,
             instructions: None,
+            chat_style: false,
         };
         let go = |start: ContextStart| {
             let mut err = Vec::new();
@@ -4084,6 +4117,7 @@ mod tests {
             rules: None,
             rules_notice: None,
             instructions: None,
+            chat_style: false,
         };
         // The meta lock is a directory, so opening it fails for any user: the
         // clear cannot happen while the meta stays readable.
@@ -4164,6 +4198,7 @@ mod tests {
             rules: None,
             rules_notice: None,
             instructions: Some(wanted.clone()),
+            chat_style: false,
         };
         std::fs::write(dir.join("meta"), base).expect("meta");
         let mut err = Vec::new();
@@ -4199,6 +4234,116 @@ mod tests {
             base
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stderr that takes nothing, and counts how often it was asked to.
+    struct Rejecting(usize);
+
+    impl Write for Rejecting {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            self.0 += 1;
+            Err(std::io::Error::other("closed"))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::Error::other("closed"))
+        }
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the fixture builds and inspects a real session directory"
+    )]
+    fn a_chat_style_row_that_cannot_be_written_or_cleared_never_stops_the_start() {
+        let dir = std::env::temp_dir().join(format!("ae-run-chat-style-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let base = "schema=2\nsession_id=11111111-1111-4111-8111-111111111111\nseat.main=lead\nlaunch_id.main=L1\n";
+        let start = |launch: &str, chat_style| ContextStart {
+            launch_id: launch.to_owned(),
+            chat_style,
+            ..ContextStart::default()
+        };
+        let meta = || std::fs::read(dir.join("meta")).expect("meta");
+        let go = |start: ContextStart| {
+            let mut err = Vec::new();
+            stamp_chat_style(&dir, "main", &start, &mut err);
+            String::from_utf8(err).expect("utf-8")
+        };
+
+        std::fs::write(dir.join("meta"), base).expect("meta");
+        assert_eq!(go(start("L1", true)), "");
+        let (style, own) = crate::meta::chat_style_proof(&meta(), "main").expect("the proof row");
+        assert_eq!(style, crate::tracked::chat_style_fingerprint());
+        assert_eq!(
+            (own.launch_id.as_str(), own.pid),
+            ("L1", std::process::id())
+        );
+        // A start a later launch replaced changes nothing; a start that hands
+        // no style takes the row away.
+        let written = meta();
+        assert_eq!(go(start("L0", false)), "");
+        assert_eq!(meta(), written);
+        assert_eq!(go(start("L1", false)), "");
+        assert_eq!(meta(), base.as_bytes());
+
+        // A meta lock that cannot be opened: said, and the start goes on,
+        // whether the row was to be written or cleared.
+        let lock = crate::store::open(&dir).meta_lock();
+        let _ = std::fs::remove_file(&lock);
+        std::fs::create_dir(&lock).expect("a lock that cannot be opened");
+        for chat_style in [true, false] {
+            let said = go(start("L1", chat_style));
+            assert!(said.contains("could not record chat_style.main"), "{said}");
+            assert!(said.contains("launching anyway"), "{said}");
+            assert_eq!(meta(), base.as_bytes());
+        }
+        // Nor does a warning that cannot be said: the step returns.
+        let mut closed = Rejecting(0);
+        stamp_chat_style(&dir, "main", &start("L1", true), &mut closed);
+        assert!(closed.0 > 0, "the warning was tried");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the fixture builds a real session directory"
+    )]
+    fn only_a_start_that_hands_a_context_with_the_chat_style_plans_its_proof() {
+        let root = std::env::temp_dir().join(format!("ae-run-chat-plan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("session");
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let cfg = root.join("config");
+        std::fs::write(
+            &cfg,
+            "[profiles]\nbase = \"claude\"\n\n[roster]\nlead = base\n\n[workspace]\nmain = lead\n",
+        )
+        .expect("a config");
+        std::fs::write(
+            dir.join("meta"),
+            format!(
+                "schema=2\nsession=chatplan\nwork_dir={}\nmode=local\nconfig={}\n\
+                 seat.main=lead\nprofile.main=base\nagent_bin.main=claude\nlaunch_id.main=L1\n\
+                 harness_session.main=11111111-1111-4111-8111-111111111111\n\
+                 seat.spawned.0=scout\nprofile.spawned.0=base\nagent_bin.spawned.0=claude\nlaunch_id.spawned.0=L2\n\
+                 harness_session.spawned.0=22222222-2222-4222-8222-222222222222\n",
+                root.display(),
+                cfg.display()
+            ),
+        )
+        .expect("a meta");
+        let planned = |slot: &str| {
+            super::build(&dir, slot)
+                .expect("the seat builds")
+                .context_stamp
+                .chat_style
+        };
+        assert!(planned("main"), "a lead's context has the chat turns block");
+        assert!(!planned("spawned.0"), "a worker's context has none");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -390,7 +390,7 @@ fn typed_text_uses_the_real_console_ask_and_marker_path() {
     );
     assert!(received.contains("independent typed request"), "{received}");
     assert!(
-        received.contains("REQUIRED:") && received.contains(" reply "),
+        received.contains("Reply only with: ") && received.contains(" reply "),
         "{received}"
     );
     let id = ask.reference.as_deref().expect("request id");

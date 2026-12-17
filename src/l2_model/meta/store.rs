@@ -7,11 +7,11 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use super::{
-    CLIENT_PREFIX, CONFIG_HOME_BASE_PREFIX, CONFIG_HOME_PREFIX, ContextStamp, ContinuationFate,
-    ContinuationPhase, ContinuationStep, Conversation, Discard, EffortProof, FILE, Fallback,
-    HARNESS_SESSION_PREFIX, HARNESS_SESSION_PRIOR_PREFIX, LAUNCH_ID_PREFIX, LAUNCH_TIME_PREFIX,
-    LAUNCHED_EFFORT_PREFIX, LAUNCHED_MODEL_PREFIX, LAUNCHED_PREFIX, Meta, MetaAgentRole,
-    OBSERVED_EFFORT_PIN_PREFIX, OBSERVED_EFFORT_PREFIX, OBSERVED_MODEL_PIN_PREFIX,
+    CHAT_STYLE_PREFIX, CLIENT_PREFIX, CONFIG_HOME_BASE_PREFIX, CONFIG_HOME_PREFIX, ContextStamp,
+    ContinuationFate, ContinuationPhase, ContinuationStep, Conversation, Discard, EffortProof,
+    FILE, Fallback, HARNESS_SESSION_PREFIX, HARNESS_SESSION_PRIOR_PREFIX, LAUNCH_ID_PREFIX,
+    LAUNCH_TIME_PREFIX, LAUNCHED_EFFORT_PREFIX, LAUNCHED_MODEL_PREFIX, LAUNCHED_PREFIX, Meta,
+    MetaAgentRole, OBSERVED_EFFORT_PIN_PREFIX, OBSERVED_EFFORT_PREFIX, OBSERVED_MODEL_PIN_PREFIX,
     OBSERVED_MODEL_PREFIX, ObservedEdit, PROFILE_PREFIX, RESEAT_CONTINUATION, RESEAT_ORIGIN,
     ROSTER_BIN_PREFIX, ReseatContinuation, RewriteError, SEAT_PREFIX, SERVER_KEY, SERVER_KIND_KEY,
     STEER_CHECK, STEER_CHECK_PREFIX, STEER_FAMILY, STEER_OFF_PREFIX, STEER_OFF_START_PREFIX,
@@ -134,6 +134,8 @@ pub(crate) fn reseated_from(
         // start measures its own.
         (format!("{VERSION_PREFIX}{slot}"), None),
         (format!("{VERSION_START_PREFIX}{slot}"), None),
+        // So does the chat style its start was handed.
+        (format!("{CHAT_STYLE_PREFIX}{slot}"), None),
     ];
     if slot == crate::watchdog::MAIN_SLOT {
         let continuation = moved_continuation(text, move_to);
@@ -1103,6 +1105,29 @@ pub(crate) fn set_voice(
     let key = format!("{VOICE_PREFIX}{slot}");
     charter_rewrite(dir, slot, launch_id, |current| {
         rewritten(current, &key, proved.then_some(launch_id))
+    })
+}
+
+/// Record (`Some`) or drop the chat style proof of launch `launch_id` in
+/// `slot`. Guarded like [`set_voice`]; every earlier claim on the row goes.
+///
+/// # Errors
+///
+/// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename
+/// failed.
+pub(crate) fn set_chat_style(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    row: Option<&str>,
+) -> Result<bool, RewriteError> {
+    let key = format!("{CHAT_STYLE_PREFIX}{slot}");
+    charter_rewrite(dir, slot, launch_id, |current| {
+        let cleared = without_claims(current, &key);
+        match row {
+            Some(row) => rewritten(&cleared, &key, Some(row)),
+            None => cleared,
+        }
     })
 }
 

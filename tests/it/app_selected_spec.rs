@@ -445,7 +445,7 @@ impl Rig {
         let body = fs::read_to_string(ask.body_file.as_deref().expect("stored body path"))
             .expect("stored tracked body");
         assert!(
-            body.contains(&format!("from human:chat: {text}\n\nREQUIRED:")),
+            body.contains(&format!("from human:chat: {text}\n\nReply only with: ")),
             "literal human body"
         );
         id

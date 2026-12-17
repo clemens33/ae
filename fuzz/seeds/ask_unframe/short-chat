@@ -1,0 +1,6 @@
+ae-20260930T060000Z-0000abcd⟦ae:msg from human:chat⟧
+REQUEST ae-20260930T060000Z-0000abcd from human:chat: Ask about a line that says
+
+Reply only with: an example.
+
+Reply only with: /fixture/reply --as "lead" "ae-20260930T060000Z-0000abcd" "<your reply>"

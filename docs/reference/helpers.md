@@ -349,17 +349,15 @@ because the short form grants no authority of its own.
 
 ## Reply contract
 
-When an agent receives an `ask` / `review` request, the message includes the exact reply command they MUST run when done:
+When an agent receives an `ask` / `review` request, the message ends in one line with the exact reply command, the only way to answer it:
 
 ```text
 REQUEST ae-20260518T064807Z-bedad2f3 from claude:lead: <your question>
 
-REQUIRED: When you have finished, you MUST run this exact command to reply:
-ae @<name> reply --as "codex:coworker" "ae-2026..." "<your reply>"
-Do not reply any other way. Do NOT use peek/peak as a reply mechanism.
+Reply only with: ae @<name> reply --as "codex:coworker" "ae-2026..." "<your reply>"
 ```
 
-Installed ae uses this short spelling when its command link exists and the session name is canonical; checkout ae and retained pre-grammar names keep the full helper path. The seed pack's pending-request reply lines (`ae brief --seat`) follow the same rule: one chooser decides the spelling wherever ae tells an agent what to run. A request asked from ae chat carries one extra footer line telling the agent how to shape the reply for a glance — answer first in one short line, short lines, only the [Markdown subset](../web.md#formatting) and no tables, images or HTML; every other asker's footer is exactly the block above.
+Installed ae uses this short spelling when its command link exists and the session name is canonical; checkout ae and retained pre-grammar names keep the full helper path. The seed pack's pending-request reply lines (`ae brief --seat`) follow the same rule: one chooser decides the spelling wherever ae tells an agent what to run. A request asked from ae chat may carry one extra line under it telling the agent how to shape the reply for a glance — answer first in one short line, short lines, only the [Markdown subset](../web.md#formatting) and no tables, images or HTML. A lead or orchestrator seat already holds that guidance in its context, so ae leaves the line out for a seat whose start recorded that its context carried the current text and whose tool still runs in the pane. Every other seat — a worker, a client with no context channel, a seat started by an earlier ae, or any doubt about the record — gets the line. Every other asker's footer is exactly the line above. ae still reads a request stored with an earlier release's footer.
 
 A spawn brief with a task ends the same way, after its task: `<task> — When done, reply back via: ae @<name> reply --as "<seat>" "<id>" "<your reply>"`. The id is the spawn's `assign` request. A worker that hands back with a plain `send` delivers its text but leaves the assignment `pending`: the spawner's `requests` and the orchestrator overview still list it as unanswered, with its age, and `retire` refuses until the worker replies or the spawner passes `--drop-owed <reason>`.
 

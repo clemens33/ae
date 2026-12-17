@@ -9,7 +9,7 @@
 //! authorized, exact `alias:name`, else a unique alias, else a unique bare name;
 //! a request id is minted (`<prefix>-<YYYYMMDDTHHMMSSZ>-<8 hex>`); the message
 //! is composed with the header, the optional review instructions and the
-//! REQUIRED reply footer whose command names the resolved target, the id and
+//! one-line reply footer whose command names the resolved target, the id and
 //! the reply label.
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -430,9 +430,9 @@ pub(crate) fn reply_footer_command(
 }
 
 /// The delivered text, before the provenance envelope `send` prepends: `<header> <id> from <sender>: <body>`, the instructions block
-/// for a review, and the REQUIRED footer. `sender` is the DISPLAY sender, so
-/// a chat ask reads as [`CONSOLE_DISPLAY`] and its footer carries one extra
-/// [`CHAT_REPLY_STYLE`] line; every other footer stays byte-identical.
+/// for a review, and the one-line reply footer. `sender` is the DISPLAY sender,
+/// so a chat ask reads as [`CONSOLE_DISPLAY`] and its footer carries one extra
+/// [`CHAT_REPLY_STYLE`] line.
 ///
 /// ```
 /// use ae::tracked::{Kind, compose};
@@ -440,40 +440,77 @@ pub(crate) fn reply_footer_command(
 /// let text = compose(Kind::Ask, "ae-1", "cl:lead", "why?", "/s/reply --as \"cl:w\" \"ae-1\" \"<your reply>\"");
 /// assert_eq!(
 ///     text,
-///     "REQUEST ae-1 from cl:lead: why?\n\nREQUIRED: When you have finished, you MUST run this exact command to reply:\n/s/reply --as \"cl:w\" \"ae-1\" \"<your reply>\"\nDo not reply any other way. Do NOT use peek/peak as a reply mechanism."
+///     "REQUEST ae-1 from cl:lead: why?\n\nReply only with: /s/reply --as \"cl:w\" \"ae-1\" \"<your reply>\""
 /// );
 /// assert!(compose(Kind::Review, "review-1", "a", "b", "c").contains("\n\nReview instructions:\n    - Focus on"));
 /// ```
 #[must_use]
 pub fn compose(kind: Kind, req_id: &str, sender: &str, body: &str, reply_cmd: &str) -> String {
+    compose_footer(kind, req_id, sender, body, reply_cmd, false)
+}
+
+/// [`compose`], for a seat whose own context is proven to carry
+/// [`CHAT_REPLY_STYLE`]: `style_in_context` leaves that one line out of a chat
+/// ask's footer. Every other message is the same bytes either way.
+#[must_use]
+pub fn compose_footer(
+    kind: Kind,
+    req_id: &str,
+    sender: &str,
+    body: &str,
+    reply_cmd: &str,
+    style_in_context: bool,
+) -> String {
     let mut text = format!("{} {req_id} from {sender}: {body}", kind.header());
     if let Some(instructions) = kind.instructions() {
         text.push_str("\n\n");
         text.push_str(instructions);
     }
-    text.push_str(REQUIRED_HEAD);
+    text.push_str(REPLY_HEAD);
     text.push_str(reply_cmd);
-    text.push_str(NO_PEEK_LINE);
-    if sender == CONSOLE_DISPLAY {
+    if sender == CONSOLE_DISPLAY && !style_in_context {
         text.push('\n');
         text.push_str(CHAT_REPLY_STYLE);
     }
     text
 }
 
-/// What opens the REQUIRED footer [`compose`] ends a message with.
+/// What opens the one-line footer [`compose`] ends a message with; the reply
+/// command follows on the same line.
+const REPLY_HEAD: &str = "\n\nReply only with: ";
+
+/// What opened the footer of an earlier release, the reply command on its own
+/// line. Read on stored messages, never written.
 const REQUIRED_HEAD: &str =
     "\n\nREQUIRED: When you have finished, you MUST run this exact command to reply:\n";
 
-/// The footer line after the reply command.
+/// The line after the reply command in that earlier footer. Read, never
+/// written.
 const NO_PEEK_LINE: &str =
     "\nDo not reply any other way. Do NOT use peek/peak as a reply mechanism.";
+
+/// Where the footer that ends `rest` starts: the one-line footer, or the
+/// earlier one, whole, with one non-empty command line and then only what
+/// `ends` admits. Only the LAST of each can end a message, so text of the body
+/// that looks like either survives.
+fn footer_at(rest: &str, ends: impl Fn(&str) -> bool) -> Option<usize> {
+    let one_line = rest.rfind(REPLY_HEAD).filter(|at| {
+        let after = &rest[at + REPLY_HEAD.len()..];
+        let (command, tail) = after.split_at(after.find('\n').unwrap_or(after.len()));
+        !command.is_empty() && ends(tail)
+    });
+    one_line.or_else(|| {
+        let at = rest.rfind(REQUIRED_HEAD)?;
+        let (command, tail) = rest[at + REQUIRED_HEAD.len()..].split_once(NO_PEEK_LINE)?;
+        (!command.is_empty() && !command.contains('\n') && ends(tail)).then_some(at)
+    })
+}
 
 /// The human's own words in the stored body of console ask `id`: what the
 /// delivery framed, with the envelope [`compose`] and the peer marker wrote
 /// taken off — nothing else. The prefix is the exact marker and `REQUEST` line
-/// for either name the console reads as, the tail is the LAST REQUIRED footer
-/// and nothing after it but one reply-command line, the fixed line and the
+/// for either name the console reads as, the tail is the LAST footer, today's
+/// or the earlier one, with its one reply command and nothing after it but the
 /// optional chat style line (any of [`ACCEPTED_CHAT_REPLY_STYLES`]), so text
 /// of the human's that looks like either survives and a file that is not that
 /// whole envelope is `None`.
@@ -487,30 +524,27 @@ pub fn uncompose_ask<'a>(framed: &'a str, id: &str) -> Option<&'a str> {
                 &format!("{} {id} from {sender}: ", Kind::Ask.header()),
             );
             let rest = framed.strip_prefix(head.as_str())?;
-            let at = rest.rfind(REQUIRED_HEAD)?;
-            let (command, after) = rest[at + REQUIRED_HEAD.len()..].split_once(NO_PEEK_LINE)?;
-            let style = after.strip_prefix('\n');
-            let ended = after.is_empty()
-                || style.is_some_and(|line| ACCEPTED_CHAT_REPLY_STYLES.contains(&line));
-            (ended && !command.contains('\n')).then(|| &rest[..at])
+            let at = footer_at(rest, |tail| {
+                tail.is_empty()
+                    || tail
+                        .strip_prefix('\n')
+                        .is_some_and(|line| ACCEPTED_CHAT_REPLY_STYLES.contains(&line))
+            })?;
+            Some(&rest[..at])
         })
 }
 
 /// The delivered text of a relay: `REQUEST <id> from ae/orchestrator:`, then
-/// the ae-rendered `sections` on the next line, then the REQUIRED footer. No
-/// chat style line: the reply lands in the target's own ledger and the
+/// the ae-rendered `sections` on the next line, then the one-line reply footer.
+/// No chat style line: the reply lands in the target's own ledger and the
 /// dispatcher reads it back through `relay --status`, so the human's chat
 /// style does not apply.
 #[must_use]
 pub(crate) fn compose_relay(req_id: &str, sections: &str, reply_cmd: &str) -> String {
-    let mut text = format!(
-        "{} {req_id} from {ORCHESTRATOR_DISPLAY}:\n{sections}",
+    format!(
+        "{} {req_id} from {ORCHESTRATOR_DISPLAY}:\n{sections}{REPLY_HEAD}{reply_cmd}",
         Kind::Ask.header()
-    );
-    text.push_str(REQUIRED_HEAD);
-    text.push_str(reply_cmd);
-    text.push_str(NO_PEEK_LINE);
-    text
+    )
 }
 
 /// The sections of relay `id` in its stored body: what [`compose_relay`] and
@@ -523,9 +557,7 @@ pub fn uncompose_relay<'a>(framed: &'a str, id: &str) -> Option<&'a str> {
         &format!("{} {id} from {ORCHESTRATOR_DISPLAY}:\n", Kind::Ask.header()),
     );
     let rest = framed.strip_prefix(head.as_str())?;
-    let at = rest.rfind(REQUIRED_HEAD)?;
-    let (command, after) = rest[at + REQUIRED_HEAD.len()..].split_once(NO_PEEK_LINE)?;
-    (after.is_empty() && !command.contains('\n')).then(|| &rest[..at])
+    footer_at(rest, str::is_empty).map(|at| &rest[..at])
 }
 
 // ---- resolution -----------------------------------------------------------
@@ -3630,7 +3662,7 @@ fn spent_owner_input(bytes: &[u8], id: &str) -> Result<Option<String>, String> {
 
 /// The DISPLAY sender and the delivered text of an ask: a relay is framed by
 /// [`compose_relay`] under the dispatcher's name, everything else by
-/// [`compose`] under [`display_sender`] of its stored sender.
+/// [`compose_footer`] under [`display_sender`] of its stored sender.
 fn framed_ask<'a>(
     kind: Kind,
     relay: Option<&RelayStamp>,
@@ -3638,6 +3670,7 @@ fn framed_ask<'a>(
     req_id: &str,
     parsed: &Parsed,
     reply_cmd: &str,
+    style_in_context: bool,
 ) -> (&'a str, String) {
     if relay.is_some() {
         return (
@@ -3648,14 +3681,74 @@ fn framed_ask<'a>(
     let rendered = display_sender(&sender.display);
     (
         rendered,
-        compose(kind, req_id, rendered, &parsed.body, reply_cmd),
+        compose_footer(
+            kind,
+            req_id,
+            rendered,
+            &parsed.body,
+            reply_cmd,
+            style_in_context,
+        ),
     )
 }
 
-/// The text a waiting owner ask `id` with `body` reaches the pane of seat
-/// `target` as, when [`run_carried`] carries it from the console of session
-/// `dir` (own session `own_session`): the provenance line, the composed ask
-/// and its reply footer. A steer measures its length before any claim.
+/// Whether the context the seat at `slot` was started with carries
+/// [`CHAT_REPLY_STYLE`]: the ONE owner of the short or the long chat footer.
+/// True only on a whole proof: the sole `chat_style.<slot>` row names today's
+/// style, its start is the seat's current launch, and that start's tool still
+/// runs in `pane`. Anything else, an unreadable record included, is false and
+/// the footer keeps the style line.
+fn seat_holds_style(meta_dir: &Path, slot: &str, server: &ServerId, pane: &str) -> bool {
+    let Ok(rows) = meta::read_bytes(meta_dir) else {
+        return false;
+    };
+    let Some((style, start)) = meta::chat_style_proof(&rows, slot) else {
+        return false;
+    };
+    style == chat_style_fingerprint()
+        && meta::sole_value(&rows, &format!("launch_id.{slot}")) == Some(start.launch_id.as_bytes())
+        && same_start(start.pid, &start.identity)
+        && runs_in_pane(server, pane, start.pid)
+}
+
+/// [`CHAT_REPLY_STYLE`] as `chat_style.<slot>` names it: its SHA-256 in
+/// lowercase hex, so any change to the text ends every earlier proof.
+#[must_use]
+pub(crate) fn chat_style_fingerprint() -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    ring::digest::digest(&ring::digest::SHA256, CHAT_REPLY_STYLE.as_bytes())
+        .as_ref()
+        .iter()
+        .flat_map(|byte| [HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 0x0f)]])
+        .map(char::from)
+        .collect()
+}
+
+/// Whether process `pid` is still the one `identity` was read from.
+fn same_start(pid: u32, identity: &str) -> bool {
+    matches!(
+        transport::run_ps_observed(&crate::procs::PsArgv::lstart_of(pid)),
+        Some((true, printed))
+            if crate::procs::start_identity(&printed).as_deref() == Some(identity)
+    )
+}
+
+/// Whether process `pid` is the root of `pane` or runs beneath it.
+fn runs_in_pane(server: &ServerId, pane: &str, pid: u32) -> bool {
+    let Some(root) = transport::observe_pane_probe(server, pane).and_then(|probe| probe.pid) else {
+        return false;
+    };
+    root == pid
+        || crate::procs::snapshot().is_some_and(|table| {
+            crate::procs::lineage(&table, root, pid) == crate::procs::Lineage::Under
+        })
+}
+
+/// The longest text a waiting owner ask `id` with `body` can reach the pane of
+/// seat `target` as, when [`run_carried`] carries it from the console of
+/// session `dir` (own session `own_session`): the provenance line, the composed
+/// ask and its reply footer with the chat style line, which the delivery to a
+/// proven seat leaves out. A steer measures its length before any claim.
 pub(crate) fn waiting_ask_framed(
     dir: &Path,
     own_session: &str,
@@ -4144,10 +4237,23 @@ fn run_pinned(
     let target_name = display_target(&parsed.target, &resolved);
     let reply_cmd =
         reply_footer_command(dir, own_session, &target_name, &req_id, kind.reply_label());
+    let meta_dir = target_meta_dir(dir, &resolved.session, own_session);
+    // Only a chat ask's footer has a line the seat's context can stand for.
+    let style_in_context = extra.relay.is_none()
+        && display_sender(&sender.display) == CONSOLE_DISPLAY
+        && seat_holds_style(&meta_dir, &resolved.slot, &server, &resolved.pane);
     // Rendered, not stored: the composed line and the envelope name the DISPLAY
     // sender, so a console ask reads as the human's; the event below keeps the
     // stored form.
-    let (rendered, message) = framed_ask(kind, extra.relay, sender, &req_id, &parsed, &reply_cmd);
+    let (rendered, message) = framed_ask(
+        kind,
+        extra.relay,
+        sender,
+        &req_id,
+        &parsed,
+        &reply_cmd,
+        style_in_context,
+    );
     // The action and ref name the recovery file the body store writes; the
     // envelope names the same verified DISPLAY sender the composed message
     // does, so a request cannot be framed as coming from someone else.
@@ -4171,7 +4277,6 @@ fn run_pinned(
     // rename during delivery must not move the request to whatever the name
     // means afterwards.
     let target_id = routing_id(dir, &resolved.slot, &resolved.session, own_session);
-    let meta_dir = target_meta_dir(dir, &resolved.session, own_session);
     let mut target_launch = launch_id_at(&meta_dir, &resolved.slot, &target_id);
     let (delivery, outcome) = across_cut(&server, &resolved.pane, &meta_dir, || {
         deliver_receipted_with(
@@ -5657,7 +5762,7 @@ mod tests {
     }
 
     #[test]
-    fn a_non_chat_asker_footer_is_byte_identical_without_the_style_line() {
+    fn a_non_chat_asker_footer_is_the_one_reply_line_without_the_style_line() {
         let text = super::compose(
             super::Kind::Ask,
             "ae-1",
@@ -5667,7 +5772,7 @@ mod tests {
         );
         assert_eq!(
             text,
-            "REQUEST ae-1 from cl:lead: why?\n\nREQUIRED: When you have finished, you MUST run this exact command to reply:\n/s/reply --as \"cl:w\" \"ae-1\" \"<your reply>\"\nDo not reply any other way. Do NOT use peek/peak as a reply mechanism."
+            "REQUEST ae-1 from cl:lead: why?\n\nReply only with: /s/reply --as \"cl:w\" \"ae-1\" \"<your reply>\""
         );
     }
 
@@ -5680,9 +5785,7 @@ mod tests {
         );
         let text = super::compose(super::Kind::Ask, "ae-1", CONSOLE_DISPLAY, "why?", "cmd");
         assert!(
-            text.ends_with(&format!(
-                "\nDo not reply any other way. Do NOT use peek/peak as a reply mechanism.\n{CHAT_REPLY_STYLE}"
-            )),
+            text.ends_with(&format!("\n\nReply only with: cmd\n{CHAT_REPLY_STYLE}")),
             "{text}"
         );
     }
@@ -5784,7 +5887,7 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "REVIEW REQUEST {id} from cl:lead: look at x\n\n{}\n\nREQUIRED: When you have finished, you MUST run this exact command to reply:\n{cmd}\nDo not reply any other way. Do NOT use peek/peak as a reply mechanism.",
+                "REVIEW REQUEST {id} from cl:lead: look at x\n\n{}\n\nReply only with: {cmd}",
                 super::REVIEW_INSTRUCTIONS
             )
         );
@@ -5828,9 +5931,7 @@ mod tests {
                 ),
             );
             assert!(
-                footer.contains(&format!(
-                    "REQUIRED: When you have finished, you MUST run this exact command to reply:\n{command}\nDo not reply any other way."
-                )),
+                footer.ends_with(&format!("\n\nReply only with: {command}")),
                 "{footer}"
             );
         }
@@ -7764,6 +7865,138 @@ mod tests {
             ] {
                 assert_eq!(class.word(), word);
             }
+        }
+    }
+
+    mod footer_spec {
+        use super::super::{Kind, compose, compose_relay, uncompose_ask, uncompose_relay};
+
+        const ID: &str = "ae-20260930T060000Z-0000abcd";
+        const REPLY: &str =
+            "/fixture/reply --as \"lead\" \"ae-20260930T060000Z-0000abcd\" \"<your reply>\"";
+        const OLD_HEAD: &str =
+            "\n\nREQUIRED: When you have finished, you MUST run this exact command to reply:\n";
+        const OLD_TAIL: &str =
+            "\nDo not reply any other way. Do NOT use peek/peak as a reply mechanism.";
+        const STYLE: [&str; 3] = [
+            "The human reads this reply in ae chat: answer first in one short line, then short lines, a blank line between points, numbered lines for choices, about 15 lines unless asked for more. Markdown is allowed: bold for the few things that matter, italic, inline code, code blocks, numbered and bullet lists, http or https links and headings up to level 3; no tables, images or HTML. The reply must stand alone, as a phone shows text only. Put a substantial report in ONE local self-contained file; add its absolute path, no spaces, after the answer.",
+            "The human reads this reply in ae chat: answer first in one short line, then short lines, a blank line between points, numbered lines for choices, no tables, headings or bold markers, about 15 lines unless asked for more. The reply must stand alone, as a phone shows text only. Put a substantial report in ONE local self-contained file; add its absolute path, no spaces, after the answer.",
+            "The human reads this reply in ae chat: answer first in one short line, then short lines, a blank line between points, numbered lines for choices, no tables, headings or bold markers, about 15 lines unless asked for more.",
+        ];
+
+        #[test]
+        fn footer_spec_waiting_chat_keeps_style_without_launch_proof() {
+            let root = super::sessions_root(
+                "footer-fallback",
+                &[(
+                    "fixture",
+                    "session=fixture\nlayout=lead-pair\nseat.main=lead\nagent_bin.main=idle-tool\nlaunch_id.main=tok-lead\nseat.spawned.0=worker\nagent_bin.spawned.0=claude\nlaunch_id.spawned.0=tok-worker\n",
+                )],
+            );
+            let dir = root.join("fixture");
+            let bodies = ["lead", "worker"].map(|target| {
+                let frame =
+                    super::super::waiting_ask_framed(&dir, "fixture", target, ID, "waiting?");
+                (target, frame)
+            });
+            let _ = std::fs::remove_dir_all(&root);
+            for (target, frame) in bodies {
+                let mut lines = frame.lines().rev();
+                assert_eq!(lines.next(), Some(STYLE[0]), "{target}: {frame}");
+                assert!(
+                    lines
+                        .next()
+                        .is_some_and(|line| line.starts_with("Reply only with: ")
+                            && line.ends_with(&format!(
+                                "reply --as \"{target}\" \"{ID}\" \"<your reply>\""
+                            ))),
+                    "{target}: {frame}"
+                );
+                assert_eq!(uncompose_ask(&frame, ID), Some("waiting?"));
+            }
+        }
+
+        #[test]
+        fn footer_spec_agent_writers_use_one_exclusive_command_line() {
+            let ask = compose(Kind::Ask, ID, "scout", "because?", REPLY);
+            assert_eq!(
+                ask,
+                format!("REQUEST {ID} from scout: because?\n\nReply only with: {REPLY}")
+            );
+            let id = "review-20260930T060000Z-0000abcd";
+            let review_reply = "ae @fixture reply --as \"scout\" \"review-20260930T060000Z-0000abcd\" \"<your review>\"";
+            let review = compose(Kind::Review, id, "lead", "look here", review_reply);
+            let instructions = "Review instructions:\n    - Focus on correctness, regressions, edge cases, missing tests, and callers/docs needing updates.\n    - Findings first. Keep summaries brief.\n    - Use severity labels: BLOCKER, IMPORTANT, NIT.\n    - If no issues are found, say \"No findings\" explicitly.";
+            assert_eq!(
+                review,
+                format!(
+                    "REVIEW REQUEST {id} from lead: look here\n\n{instructions}\n\nReply only with: {review_reply}"
+                )
+            );
+            let relay = compose_relay(ID, "TASK (fixture):\nfinish", REPLY);
+            assert_eq!(
+                relay,
+                format!(
+                    "REQUEST {ID} from ae/orchestrator:\nTASK (fixture):\nfinish\n\nReply only with: {REPLY}"
+                )
+            );
+        }
+
+        #[test]
+        fn footer_spec_all_released_chat_footers_read_back() {
+            let body = format!("Look here{OLD_HEAD}{REPLY}{OLD_TAIL}\n\nReply only with: {REPLY}");
+            for sender in ["human:chat", "console:local"] {
+                let frame = format!("⟦ae:msg from {sender}⟧\nREQUEST {ID} from {sender}: {body}");
+                for end in [
+                    String::new(),
+                    STYLE[0].to_owned(),
+                    STYLE[1].to_owned(),
+                    STYLE[2].to_owned(),
+                ] {
+                    let suffix = if end.is_empty() {
+                        end
+                    } else {
+                        format!("\n{end}")
+                    };
+                    let archived = format!("{frame}{OLD_HEAD}{REPLY}{OLD_TAIL}{suffix}");
+                    assert_eq!(
+                        uncompose_ask(&archived, ID),
+                        Some(body.as_str()),
+                        "{sender}: {suffix}"
+                    );
+                }
+            }
+            let relay = format!(
+                "⟦ae:msg from ae/orchestrator⟧\nREQUEST {ID} from ae/orchestrator:\nTASK (fixture):\nfinish{OLD_HEAD}{REPLY}{OLD_TAIL}"
+            );
+            assert_eq!(uncompose_relay(&relay, ID), Some("TASK (fixture):\nfinish"));
+        }
+
+        #[test]
+        fn footer_spec_new_chat_and_relay_footers_read_back_whole() {
+            let body = format!("μ\n\nReply only with: {REPLY}\n\n{OLD_HEAD}{REPLY}{OLD_TAIL}\n");
+            let head = format!("⟦ae:msg from human:chat⟧\nREQUEST {ID} from human:chat: {body}");
+            let plain = format!("{head}\n\nReply only with: {REPLY}");
+            let fallback = format!("{plain}\n{}", STYLE[0]);
+            for stored in [&plain, &fallback] {
+                assert_eq!(uncompose_ask(stored, ID), Some(body.as_str()));
+                assert_eq!(uncompose_ask(stored, "ae-other"), None);
+            }
+            for damaged in [
+                format!("{fallback}\nextra"),
+                format!("{plain}\n{}", STYLE[0].replace("15 lines", "16 lines")),
+                format!("{head}\n\nReply only with: /fixture/reply\n{ID}"),
+                format!("{head}\n\nReply only with:"),
+            ] {
+                assert_eq!(uncompose_ask(&damaged, ID), None, "{damaged:?}");
+            }
+            let sections = "TASK (fixture):\nfinish";
+            let relay = format!(
+                "⟦ae:msg from ae/orchestrator⟧\nREQUEST {ID} from ae/orchestrator:\n{sections}\n\nReply only with: {REPLY}"
+            );
+            assert_eq!(uncompose_relay(&relay, ID), Some(sections));
+            assert_eq!(uncompose_relay(&relay, "ae-other"), None);
+            assert_eq!(uncompose_relay(&format!("{relay}\n{}", STYLE[0]), ID), None);
         }
     }
 }

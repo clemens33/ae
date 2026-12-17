@@ -3271,7 +3271,7 @@ fn ask_composes_the_frozen_message_delivers_through_send_and_writes_the_slotted_
         &reply_cmd,
     );
     assert!(message.starts_with(&format!(
-        "REQUEST {id} from lead: the question\n\nREQUIRED:"
+        "REQUEST {id} from lead: the question\n\nReply only with: "
     )));
     // THE TARGET GOT IT, framed by the core from the pane's own stamp — the
     // envelope leads, the composed request follows, byte for byte.
@@ -3428,12 +3428,18 @@ fn review_carries_its_instructions_and_every_target_spelling_resolves_as_the_hel
     let message = pasted(&fx, "main");
     assert!(
         message.starts_with(&format!(
-            "⟦ae:msg from worker⟧\nREVIEW REQUEST {id} from worker: look at x\n\n{}\n\nREQUIRED",
+            "⟦ae:msg from worker⟧\nREVIEW REQUEST {id} from worker: look at x\n\n{}\n\nReply only with: ",
             ae::tracked::REVIEW_INSTRUCTIONS
         )),
         "{message}"
     );
-    assert!(message.ends_with(&format!("\n{}/reply --as \"lead\" \"{id}\" \"<your review>\"\nDo not reply any other way. Do NOT use peek/peak as a reply mechanism.", fx.dir.display())), "{message}");
+    assert!(
+        message.ends_with(&format!(
+            "\n\nReply only with: {}/reply --as \"lead\" \"{id}\" \"<your review>\"",
+            fx.dir.display()
+        )),
+        "{message}"
+    );
     let events = fx.events();
     assert!(
         events[0].contains(&format!("\"actor\":\"worker\",\"action\":\"review\",\"target\":\"lead\",\"ref\":\"{id}\",\"actor_slot\":\"worker.0\",\"actor_session\":\"trrev\",\"target_slot\":\"main\",\"target_session\":\"trrev\",")),

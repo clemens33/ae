@@ -6,21 +6,22 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    Anomaly, CLIENT_PREFIX, CONFIG_HOME_BASE_PREFIX, CONFIG_HOME_PREFIX, CONTEXT_PREFIX, CORE_KEY,
-    CREATED_KEY, ContextStamp, ContinuationFate, ContinuationPhase, EFFORT_SEAT_ROWS,
-    EFFORT_SESSION_ROWS, HARNESS_SESSION_PREFIX, HARNESS_SESSION_PRIOR_PREFIX, LAUNCH_ID_PREFIX,
-    LAUNCH_SETTLED_KEY, LAUNCH_TIME_PREFIX, LAUNCHED_EFFORT_PREFIX, LAUNCHED_MODEL_PREFIX,
-    LAUNCHED_PREFIX, Launched, Meta, MetaAgentRole, Metadata, OBSERVED_EFFORT_PIN_PREFIX,
-    OBSERVED_EFFORT_PREFIX, OBSERVED_FAMILY, OBSERVED_MODEL_PIN_PREFIX, OBSERVED_MODEL_PREFIX,
-    ObservedPair, PRIOR_MAX, PRIOR_TAG, PRIOR_TOOL_MAX, PROFILE_PREFIX, PendingRow, Prior,
-    RESEAT_CONTINUATION, RESEAT_ORIGIN, ROSTER_BIN_PREFIX, ROSTER_PREFIX, RecordedClient,
-    RecordedConfigHome, RecordedConfigHomeBase, RecordedWorkDir, ReseatContinuation, RosterEntry,
-    Rows, SCHEMA_KEY, SEAT_CONFIG_FILE, SEAT_PREFIX, SEAT_WORK_DIR_CONTROL,
-    SEAT_WORK_DIR_DUPLICATED, SEAT_WORK_DIR_EMPTY, SEAT_WORK_DIR_NO_VALUE, SEAT_WORK_DIR_NON_UTF8,
-    SEAT_WORK_DIR_PREFIX, SEAT_WORK_DIR_RELATIVE, SERVER_KEY, SERVER_KIND_KEY, STARTED_KEY,
-    STEER_CHECK, STEER_CHECK_PREFIX, STEER_FAMILY, STEER_OFF_PREFIX, STEER_OFF_START_PREFIX,
-    STEER_START_PREFIX, SeatProvenance, SeatTarget, Selector, ServerSelector, SlotClaim,
-    TIER_PREFIX, Tier, VERSION_PREFIX, VERSION_START_PREFIX, VOICE_PREFIX,
+    Anomaly, CHAT_STYLE_PREFIX, CLIENT_PREFIX, CONFIG_HOME_BASE_PREFIX, CONFIG_HOME_PREFIX,
+    CONTEXT_PREFIX, CORE_KEY, CREATED_KEY, ContextStamp, ContinuationFate, ContinuationPhase,
+    EFFORT_SEAT_ROWS, EFFORT_SESSION_ROWS, HARNESS_SESSION_PREFIX, HARNESS_SESSION_PRIOR_PREFIX,
+    LAUNCH_ID_PREFIX, LAUNCH_SETTLED_KEY, LAUNCH_TIME_PREFIX, LAUNCHED_EFFORT_PREFIX,
+    LAUNCHED_MODEL_PREFIX, LAUNCHED_PREFIX, Launched, Meta, MetaAgentRole, Metadata,
+    OBSERVED_EFFORT_PIN_PREFIX, OBSERVED_EFFORT_PREFIX, OBSERVED_FAMILY, OBSERVED_MODEL_PIN_PREFIX,
+    OBSERVED_MODEL_PREFIX, ObservedPair, PRIOR_MAX, PRIOR_TAG, PRIOR_TOOL_MAX, PROFILE_PREFIX,
+    PendingRow, Prior, RESEAT_CONTINUATION, RESEAT_ORIGIN, ROSTER_BIN_PREFIX, ROSTER_PREFIX,
+    RecordedClient, RecordedConfigHome, RecordedConfigHomeBase, RecordedWorkDir,
+    ReseatContinuation, RosterEntry, Rows, SCHEMA_KEY, SEAT_CONFIG_FILE, SEAT_PREFIX,
+    SEAT_WORK_DIR_CONTROL, SEAT_WORK_DIR_DUPLICATED, SEAT_WORK_DIR_EMPTY, SEAT_WORK_DIR_NO_VALUE,
+    SEAT_WORK_DIR_NON_UTF8, SEAT_WORK_DIR_PREFIX, SEAT_WORK_DIR_RELATIVE, SERVER_KEY,
+    SERVER_KIND_KEY, STARTED_KEY, STEER_CHECK, STEER_CHECK_PREFIX, STEER_FAMILY, STEER_OFF_PREFIX,
+    STEER_OFF_START_PREFIX, STEER_START_PREFIX, SeatProvenance, SeatTarget, Selector,
+    ServerSelector, SlotClaim, TIER_PREFIX, Tier, VERSION_PREFIX, VERSION_START_PREFIX,
+    VOICE_PREFIX,
 };
 
 impl RecordedWorkDir {
@@ -1960,6 +1961,17 @@ pub fn steer_off(text: &[u8], slot: &str) -> Rows<super::SteerOff> {
         }),
         None => Rows::Damaged("invalid"),
     }
+}
+
+/// The ONE reader of `chat_style.<slot>` (`<fingerprint> <start>`): the chat
+/// reply style a start's context carried, and that start. `None` for no row,
+/// a repeated or damaged one, or a start [`proven_start`] refuses: a reader
+/// that gets nothing keeps the long footer.
+#[must_use]
+pub fn chat_style_proof(text: &[u8], slot: &str) -> Option<(String, super::ProvenStart)> {
+    let rows = sole_rows(text, &[format!("{CHAT_STYLE_PREFIX}{slot}")]).ok()?;
+    let (style, start) = rows.first().copied().flatten()?.split_once(' ')?;
+    Some((style.to_owned(), proven_start(start, slot)?))
 }
 
 /// `<slot>:<launch_id>:<pid>:<identity>` for `slot`, or `None`.

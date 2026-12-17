@@ -633,8 +633,10 @@ answered once with the reply command it carries, and that text typed in their
 pane is mirrored but not threaded, so what the human must see goes out by `say`.
 The same context tells them how to shape that reply for a glance — answer first
 in one short line, short lines, numbered lines for choices, only the
-[Markdown subset](web.md#formatting) and no tables, images or HTML — and a chat
-ask's footer repeats the guidance in one line. `ae web` shows that subset; this
+[Markdown subset](web.md#formatting) and no tables, images or HTML. A chat
+ask's footer repeats the guidance in one line only when ae cannot prove that the
+seat's running tool was started with it ([reply
+contract](reference/helpers.md#reply-contract)). `ae web` shows that subset; this
 chat prints an agent's turn without its marks, and a journal summary shown for a
 missing body as it was written.
 `human:chat` is display only: the journal still records the ask as

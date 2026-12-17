@@ -82,7 +82,7 @@ fn await_evidence<T>(within: Duration, mut read: impl FnMut() -> Option<T>) -> O
 }
 
 /// The fake TUI.
-const FAKE_TUI: &str = r#"#!/usr/bin/perl
+pub(super) const FAKE_TUI: &str = r#"#!/usr/bin/perl
 use strict;
 use warnings;
 my ($out, $enters, $cols, $kind, $marker_secs, $mode, $control) = @ARGV;

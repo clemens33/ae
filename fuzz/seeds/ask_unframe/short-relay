@@ -1,0 +1,6 @@
+ae-20260930T060000Z-0000abcd⟦ae:msg from ae/orchestrator⟧
+REQUEST ae-20260930T060000Z-0000abcd from ae/orchestrator:
+TASK (fixture):
+finish
+
+Reply only with: /fixture/reply --as "lead" "ae-20260930T060000Z-0000abcd" "<your reply>"

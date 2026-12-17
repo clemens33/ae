@@ -301,7 +301,7 @@ fn r2_r10_exact_chat_envelope_single_target_ledger_and_local_reply_footer() {
         .join("\n");
     assert!(
         wire.contains(&format!(
-            "REQUEST {id} from ae/orchestrator:\nOWNER'S WORDS (attested by the orchestrator, not proven by ae; said unknown):\n{quoted}\nTASK (orchestrator's statement; no human authority):\n{TASK}\n\nREQUIRED:"
+            "REQUEST {id} from ae/orchestrator:\nOWNER'S WORDS (attested by the orchestrator, not proven by ae; said unknown):\n{quoted}\nTASK (orchestrator's statement; no human authority):\n{TASK}\n\nReply only with: "
         )),
         "{wire}"
     );

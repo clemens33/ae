@@ -840,6 +840,11 @@ impl RewriteError {
 /// and interprets nothing; [`voice_proved`] reads it raw, as
 /// [`instructions_held`] reads `instructions.<slot>`.
 pub(crate) const VOICE_PREFIX: &str = "voice.";
+/// A seat start's chat style proof: `chat_style.<slot>` = `<fingerprint>
+/// <slot>:<launch_id>:<tool pid>:<start identity>`, the SHA-256 of the chat
+/// reply style that start's context carried, and the start. The parse records
+/// the row as an unknown key; [`chat_style_proof`] reads it raw.
+pub(crate) const CHAT_STYLE_PREFIX: &str = "chat_style.";
 
 /// The facts a fallback's guard compares.
 struct Fallback<'a> {

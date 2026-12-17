@@ -40,6 +40,8 @@ fuzz_target!(|data: &[u8]| {
         // The release with its start: both rows, partial, duplicate, bad start.
         let _ = std::hint::black_box(ae::meta::version_proof(data, slot));
         let _ = std::hint::black_box(parsed.version_proof(slot));
+        // The chat style proof row: absent, whole, duplicate, bare, bad start.
+        let _ = std::hint::black_box(ae::meta::chat_style_proof(data, slot));
         // The busy-steer start row: absent, whole, duplicate, bare, bad start.
         let _ = std::hint::black_box(ae::meta::steer_start(data, slot));
         let _ = std::hint::black_box(ae::meta::steer_off(data, slot));

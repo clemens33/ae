@@ -1,0 +1,7 @@
+ae-20260930T060000Z-0000abcd⟦ae:msg from human:chat⟧
+REQUEST ae-20260930T060000Z-0000abcd from human:chat: Ask about a line that says
+
+Reply only with: an example.
+
+Reply only with: /fixture/reply --as "lead" "ae-20260930T060000Z-0000abcd" "<your reply>"
+The human reads this reply in ae chat: answer first in one short line, then short lines, a blank line between points, numbered lines for choices, about 15 lines unless asked for more. Markdown is allowed: bold for the few things that matter, italic, inline code, code blocks, numbered and bullet lists, http or https links and headings up to level 3; no tables, images or HTML. The reply must stand alone, as a phone shows text only. Put a substantial report in ONE local self-contained file; add its absolute path, no spaces, after the answer.
