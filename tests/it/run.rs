@@ -2239,7 +2239,8 @@ fn a_resume_fallback_on_a_capture_tool_publishes_a_fresh_capture_floor() {
     );
 
     // A re-run with a pending id is a no-op, byte for byte — the floor
-    // included — except the identity row written for each new tool start.
+    // included — except the two rows written for each new tool start: the
+    // identity row, and the chat style proof that names that same start.
     let (argv, _) = rig.exec();
     assert!(
         !argv.iter().any(|word| word == "resume"),
@@ -2248,14 +2249,26 @@ fn a_resume_fallback_on_a_capture_tool_publishes_a_fresh_capture_floor() {
     let again = std::fs::read_to_string(&meta).expect("the meta");
     let except_start = |text: &str| -> String {
         text.split_inclusive('\n')
-            .filter(|line| !line.starts_with("launched.main="))
+            .filter(|line| {
+                !line.starts_with("launched.main=") && !line.starts_with("chat_style.main=")
+            })
             .collect()
     };
     assert_eq!(
         except_start(&again),
         except_start(&settled),
-        "a re-run changes only its start identity row"
+        "a re-run changes only its start rows"
     );
+    let proof = |text: &str| {
+        ae::meta::chat_style_proof(text.as_bytes(), "main").expect("a lead start records its proof")
+    };
+    let ((style, before), (restyled, after)) = (proof(&settled), proof(&again));
+    assert_eq!(
+        (&restyled, &after.launch_id),
+        (&style, &before.launch_id),
+        "the proof names the same style and launch"
+    );
+    assert_ne!(after.pid, before.pid, "and the new start");
 }
 
 #[test]

@@ -4275,7 +4275,11 @@ mod tests {
         std::fs::write(dir.join("meta"), base).expect("meta");
         assert_eq!(go(start("L1", true)), "");
         let (style, own) = crate::meta::chat_style_proof(&meta(), "main").expect("the proof row");
-        assert_eq!(style, crate::tracked::chat_style_fingerprint());
+        // Judged against ae's other SHA-256, not the function that wrote it.
+        assert_eq!(
+            style,
+            crate::install::sha256_hex(crate::tracked::CHAT_REPLY_STYLE.as_bytes())
+        );
         assert_eq!(
             (own.launch_id.as_str(), own.pid),
             ("L1", std::process::id())

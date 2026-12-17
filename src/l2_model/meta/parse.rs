@@ -1963,10 +1963,11 @@ pub fn steer_off(text: &[u8], slot: &str) -> Rows<super::SteerOff> {
     }
 }
 
-/// The ONE reader of `chat_style.<slot>` (`<fingerprint> <start>`): the chat
-/// reply style a start's context carried, and that start. `None` for no row,
-/// a repeated or damaged one, or a start [`proven_start`] refuses: a reader
-/// that gets nothing keeps the long footer.
+/// The ONE reader of `chat_style.<slot>` (`<style> <start>`): the style word as
+/// written, which the caller compares with today's fingerprint, and the start
+/// that carried it. `None` for no row, a repeated one, one without a space or a
+/// start [`proven_start`] refuses: a reader that gets nothing keeps the long
+/// footer.
 #[must_use]
 pub fn chat_style_proof(text: &[u8], slot: &str) -> Option<(String, super::ProvenStart)> {
     let rows = sole_rows(text, &[format!("{CHAT_STYLE_PREFIX}{slot}")]).ok()?;

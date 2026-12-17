@@ -490,19 +490,20 @@ const NO_PEEK_LINE: &str =
     "\nDo not reply any other way. Do NOT use peek/peak as a reply mechanism.";
 
 /// Where the footer that ends `rest` starts: the one-line footer, or the
-/// earlier one, whole, with one non-empty command line and then only what
-/// `ends` admits. Only the LAST of each can end a message, so text of the body
-/// that looks like either survives.
+/// earlier one, whole, with one command line and then only what `ends` admits.
+/// The one-line footer's command is not blank and holds no CR; the earlier
+/// footer reads as its release did. Only the LAST of each can end a message, so
+/// text of the body that looks like either survives.
 fn footer_at(rest: &str, ends: impl Fn(&str) -> bool) -> Option<usize> {
     let one_line = rest.rfind(REPLY_HEAD).filter(|at| {
         let after = &rest[at + REPLY_HEAD.len()..];
         let (command, tail) = after.split_at(after.find('\n').unwrap_or(after.len()));
-        !command.is_empty() && ends(tail)
+        !command.trim().is_empty() && !command.contains('\r') && ends(tail)
     });
     one_line.or_else(|| {
         let at = rest.rfind(REQUIRED_HEAD)?;
         let (command, tail) = rest[at + REQUIRED_HEAD.len()..].split_once(NO_PEEK_LINE)?;
-        (!command.is_empty() && !command.contains('\n') && ends(tail)).then_some(at)
+        (!command.contains('\n') && ends(tail)).then_some(at)
     })
 }
 
@@ -7517,11 +7518,50 @@ mod tests {
         let torn = [
             frame("lead", "q"),
             framed.replace("/x/reply", "/x\n/reply"),
+            framed.replace("/x/reply", "/x\r/reply"),
+            framed.replace("/x/reply \"<your reply>\"", "  "),
             format!("{framed}\n{style}\nmore"),
             "⟦ae:msg from console:local⟧\nREQUEST x".to_owned(),
         ];
         for text in torn {
             assert_eq!(super::uncompose_ask(&text, id), None, "{text:?}");
+        }
+    }
+
+    /// The released footer is read as strictly as it was: a whole copy reads
+    /// back, a torn one is refused.
+    #[test]
+    fn a_torn_released_footer_is_refused() {
+        let id = "ae-20260930T060000Z-0000abcd";
+        let envelope = |actor: &str, head: &str, command: &str, after: &str| {
+            crate::provenance::first_line(
+                &crate::provenance::peer(actor),
+                &format!(
+                    "{head}{}{command}{}{after}",
+                    super::REQUIRED_HEAD,
+                    super::NO_PEEK_LINE
+                ),
+            )
+        };
+        let ask = format!("REQUEST {id} from console:local: q");
+        let relay = format!("REQUEST {id} from ae/orchestrator:\nsections");
+        for (command, after, reads) in [
+            ("/x/reply", "", true),
+            ("/x\n/reply", "", false),
+            ("/x/reply", "\nmore", false),
+        ] {
+            let framed = envelope(super::CONSOLE_SINK, &ask, command, after);
+            assert_eq!(
+                super::uncompose_ask(&framed, id),
+                reads.then_some("q"),
+                "{framed:?}"
+            );
+            let framed = envelope(super::ORCHESTRATOR_DISPLAY, &relay, command, after);
+            assert_eq!(
+                super::uncompose_relay(&framed, id),
+                reads.then_some("sections"),
+                "{framed:?}"
+            );
         }
     }
 
