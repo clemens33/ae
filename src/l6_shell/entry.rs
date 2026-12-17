@@ -172,6 +172,9 @@ gemini = "gemini"
 # refuses the launch otherwise and lists every violation. A name bound here but not seated
 # is legal: `ae <session> use <name>` starts it as main instead. Spawn on demand with:
 # spawn <name> --using <profile> [prompt].
+# The orchestrator seat: a strong model at medium effort is recommended when it decides and
+# coordinates for you; a cheaper profile, like the first-run default, only when it merely
+# shows status and passes messages on.
 lead = fable5
 colead = gpt6astra
 orchestrator = gpt56luna

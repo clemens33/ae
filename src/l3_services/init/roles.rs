@@ -9,11 +9,13 @@
 use crate::catalog::{self, Join, Request};
 use crate::tool::ToolKind;
 
-/// The two standing seats a pick is made for; `Debug` is the prompt label.
+/// The seats a pick is made for; `Debug` is the prompt label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Role {
     Lead,
     Colead,
+    /// The fleet seat. Only its default is picked: no prompt asks for its parts.
+    Orchestrator,
 }
 
 impl Role {
@@ -22,6 +24,7 @@ impl Role {
         match self {
             Self::Lead => ("claude", "high"),
             Self::Colead => ("codex", "xhigh"),
+            Self::Orchestrator => ("codex", "medium"),
         }
     }
 }
@@ -55,6 +58,9 @@ pub(super) struct Harness {
     /// Launch words up to the model flag, the model flag, the effort flag up
     /// to its value (a profile command is ONE simple command).
     launch: [&'static str; 3],
+    /// The orchestrator seat's launch words up to the model flag, and what follows the
+    /// effort: the flags of the catalog seat profiles, not the `--yolo` of a lead.
+    seat: [&'static str; 2],
     /// The first row is the default model.
     pub(super) models: &'static [Model],
 }
@@ -138,6 +144,7 @@ pub(super) static HARNESSES: [Harness; 2] = [
             "--model",
             "--effort ",
         ],
+        seat: ["claude --permission-mode bypassPermissions", ""],
         models: &[
             row("claude-opus-5-5", "opus55", CLAUDE),
             row("claude-sonnet-5-5", "sonnet55", CLAUDE),
@@ -149,6 +156,7 @@ pub(super) static HARNESSES: [Harness; 2] = [
         name: "codex",
         provider: "OpenAI",
         launch: ["codex --yolo", "-m", "-c model_reasoning_effort="],
+        seat: ["codex", " -a never"],
         models: &[
             row("gpt-6.2-sol", "sol62", CODEX),
             row("gpt-6.2-astra", "astra62", CODEX),
@@ -215,11 +223,27 @@ impl Pick {
         format!("{}-{}", self.model.code, self.effort)
     }
 
+    /// The orchestrator seat's profile name. Its launch words differ from a lead's, so
+    /// it never shares a lead or colead line.
+    pub(super) fn seat_name(&self) -> String {
+        format!("{}-orch", self.name())
+    }
+
     /// The profile's launch command, in the shape the live seat profiles use.
     pub(super) fn command(&self) -> String {
-        let [launch, model_flag, effort_flag] = self.harness.launch;
+        self.launched(self.harness.launch[0], "")
+    }
+
+    /// The orchestrator seat's launch command.
+    pub(super) fn seat_command(&self) -> String {
+        let [launch, tail] = self.harness.seat;
+        self.launched(launch, tail)
+    }
+
+    fn launched(&self, launch: &str, tail: &str) -> String {
+        let [_, model_flag, effort_flag] = self.harness.launch;
         format!(
-            "{launch} {model_flag} {} {effort_flag}{}",
+            "{launch} {model_flag} {} {effort_flag}{}{tail}",
             self.model.id, self.effort
         )
     }
@@ -250,7 +274,10 @@ mod tests {
     #[test]
     fn generated_names_are_unique_and_disjoint_from_every_catalog_and_default_profile() {
         let picks = picks();
-        let mut names: Vec<String> = picks.iter().map(Pick::name).collect();
+        let mut names: Vec<String> = picks
+            .iter()
+            .flat_map(|pick| [pick.name(), pick.seat_name()])
+            .collect();
         let total = names.len();
         names.sort();
         names.dedup();
@@ -294,7 +321,7 @@ mod tests {
                         model.id
                     );
                 }
-                for role in [Role::Lead, Role::Colead] {
+                for role in [Role::Lead, Role::Colead, Role::Orchestrator] {
                     assert!(model.efforts.contains(&role.defaults().1), "{}", model.id);
                 }
             }
@@ -327,6 +354,25 @@ mod tests {
             );
             assert!(facts.simple, "{command}");
         }
+    }
+
+    #[test]
+    fn the_orchestrator_default_keeps_the_seat_flags_at_medium_effort() {
+        // The oracle is the seeded seat profile `gpt62solx`, at medium instead of xhigh.
+        let seeded = DEFAULT_CONFIG
+            .lines()
+            .find_map(|line| line.strip_prefix("gpt62solx = \""))
+            .and_then(|rest| rest.strip_suffix('"'))
+            .expect("the seeded codex seat profile");
+        let codex = Pick::resolve(Role::Orchestrator, "codex", None, None, None).expect("codex");
+        assert_eq!(codex.seat_name(), "sol62-medium-orch");
+        assert_eq!(codex.seat_command(), seeded.replace("=xhigh", "=medium"));
+        let claude = Pick::resolve(Role::Orchestrator, "claude", None, None, None).expect("claude");
+        assert_eq!(claude.seat_name(), "opus55-medium-orch");
+        assert_eq!(
+            claude.seat_command(),
+            "claude --permission-mode bypassPermissions --model claude-opus-5-5 --effort medium"
+        );
     }
 
     #[test]

@@ -71,6 +71,35 @@ fn discovered_pair_defaults_to_opus55_high_and_sol62_xhigh() {
 }
 
 #[test]
+fn the_orchestrator_defaults_to_a_strong_model_at_medium_effort() {
+    for (name, harnesses, harness, model) in [
+        (
+            "roles-orch-both",
+            &["claude", "codex"][..],
+            "codex",
+            "gpt-6.2-sol",
+        ),
+        ("roles-orch-codex", &["codex"][..], "codex", "gpt-6.2-sol"),
+        (
+            "roles-orch-claude",
+            &["claude"][..],
+            "claude",
+            "claude-opus-5-5",
+        ),
+    ] {
+        let rig = Rig::new(name, harnesses);
+        let text = written(&rig, &["init", "--yes"]);
+        assert_role(&text, "orchestrator", harness, model, "medium");
+        let words = command(&text, "orchestrator");
+        // The codex seat keeps `-a never`; it does not take a lead's `--yolo`.
+        assert!(!words.iter().any(|word| word == "--yolo"), "{words:?}");
+        if harness == "codex" {
+            assert!(words.windows(2).any(|p| p == ["-a", "never"]), "{words:?}");
+        }
+    }
+}
+
+#[test]
 fn both_roles_select_all_three_fields_independently_and_can_swap_harnesses() {
     let rig = Rig::new("roles-swapped", &["claude", "codex"]);
     let text = written(

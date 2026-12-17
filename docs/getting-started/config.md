@@ -19,6 +19,7 @@ gpt56sol = "codex --yolo -m gpt-5.6-sol -c model_reasoning_effort=xhigh"
 fable5 = "claude --permission-mode bypassPermissions --model fable --effort xhigh"
 gpt6astra = "codex --yolo -m gpt-6-astra -c model_reasoning_effort=xhigh"
 gpt56luna = "codex -m gpt-5.6-luna -c model_reasoning_effort=xhigh -a never"
+gpt62sol-medium = "codex -m gpt-6.2-sol -c model_reasoning_effort=medium -a never"
 grok46 = "grok --always-approve -m grok-4.6 --effort high"
 muse = "muse"
 
@@ -28,7 +29,8 @@ sol_discount = gpt-5.6-sol,1.25,2.5,0.125,10
 [roster]
 lead = fable5
 colead = gpt6astra
-orchestrator = gpt56luna
+# gpt56luna instead only if the seat merely shows status and passes messages on
+orchestrator = gpt62sol-medium
 
 [workspace]
 main = lead
@@ -1016,7 +1018,11 @@ install-time defaults, not a statement of which models are current.
 
 - **STRONG DEV (build slices):** a strong build profile.
 - **BRAINPOWER (lead/colead seats, plans, rulings, hard debugging):** a judgment-tier profile.
-- **CHORES/tests/simple slices:** a chore-tier profile; it also runs the orchestrator seat.
+- **CHORES/tests/simple slices:** a chore-tier profile.
+- **Orchestrator seat:** a strong model at medium effort when it decides and
+  coordinates for you (recommended); a chore-tier profile only when it merely
+  shows status and passes messages on. The first-run config binds a
+  cheaper profile; `ae init` proposes a strong one at medium effort.
 - **REVIEWER:** a profile from a different provider than the builder (rule 11) when usage allows.
 
 **OpenCode Go seats (only if listed in workspace.md Available profiles or

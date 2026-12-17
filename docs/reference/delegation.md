@@ -1,9 +1,9 @@
 # Delegation — leads, tiers, and spawned workers
 
 The era of running the strongest model for everything is over. The pattern
-that works: **the leads (and the orchestrator) stay on frontier models; bounded
-subtasks go to spawned workers on cheaper/faster tiers; workers get retired
-when reviewed.**
+that works: **the leads stay on judgment-tier models; bounded subtasks go to
+spawned workers on cheaper/faster tiers; workers get retired when reviewed.**
+The orchestrator seat has [its own rule](#the-tiers).
 
 Under the default `lead-pair` layout the two standing seats — `lead` and
 `colead` — are **equal leadership peers**: interchangeable, same level, no
@@ -28,17 +28,21 @@ knob, not the point.
 
 ## The tiers
 
-ae needs no mechanism for this — a profile *is* a tier (see
-[Configuration](../getting-started/config.md#model-tiers-recommended-profiles)
-for the recommended `fast` / `standard` / `optimal` / `best` + `codex` /
-`codexfast` block). Role guidance:
+ae needs no mechanism for this — a profile *is* a tier. ae names roles, never
+concrete profiles (see
+[Model tiers](../getting-started/config.md#model-tiers-recommended-profiles)).
+Role guidance:
 
 | Role | Tier |
 |---|---|
-| Session leads (lead + colead), orchestrator | `optimal` / `best` |
-| Cross-model review | `codex` (different model family = different blind spots) |
-| Chores, test runners, CI/CD, scouts | `fast` / `codexfast` |
-| Scoped implementation | `standard` |
+| Session leads (lead + colead): plans, rulings, hard debugging | **BRAINPOWER:** a judgment-tier profile |
+| Build slices | **STRONG DEV:** a strong build profile |
+| Chores, test runners, CI/CD, scouts | **CHORES:** a chore-tier profile |
+| Cross-model review | **REVIEWER:** a different provider than the builder (different blind spots) |
+
+**Orchestrator seat:** a strong model at medium effort when it decides and
+coordinates for you (recommended); a chore-tier profile only when it merely
+shows status and passes messages on.
 
 **OpenCode Go seats (only if listed in workspace.md Available profiles or
 configured [profiles]):** such a profile ranks by the model it serves, not by
@@ -110,7 +114,7 @@ result the lead consumes immediately.
 ## The contracts
 
 **Naming**: name = role, profile = tier. `tests`, `callers`, `docs-sync`, `slice7`
-— never `worker`, `helper-3`. Pick the tier per spawn: `spawn tests --using chore`.
+— never `worker`, `helper-3`. Pick the tier per spawn: `spawn tests --using <chore-profile>`.
 
 **Brief** (what the spawner sends): objective; scope (files, base commit,
 absolute worktree path, expected HEAD); edit/commit/push authority; non-goals;
@@ -141,7 +145,7 @@ scope; for parallel write-heavy work use separate worktrees or sessions.
 
 ```bash
 # spawner (either peer):
-~/.ae/sessions/myfeat/spawn tests --using fast "Objective: run 'just test'; report
+~/.ae/sessions/myfeat/spawn tests --using <chore-profile> "Objective: run 'just test'; report
 failures only, format: Outcome/Verified/Risks. Read-only — no edits."
 # worker (when done): declares 'state done', replies with the summary
 # spawner: reviews, then
@@ -156,13 +160,17 @@ to name what ae already does — useful when judging how much autonomy a loop
 
 - **L0 — intent only**: a documented loop nobody runs.
 - **L1 — report**: the loop observes and reports; humans act. (Watchdog
-  alerts; orchestrator passive monitoring.)
+  alerts; orchestrator overviews.)
 - **L2 — assisted, gated**: the loop proposes concrete actions and a human
-  (or a *different* agent) verifies before anything changes. (Orchestrator
-  suggestions; the spawner→worker round-trip — the spawner is the checker.)
-- **L3 — unattended**: the loop acts without a gate. **ae ships nothing at
-  L3 by design** — the orchestrator suggests-never-dispatches, workers never
-  self-retire, nothing auto-merges.
+  (or a *different* agent) verifies before anything changes. (The
+  spawner→worker round-trip — the spawner is the checker.)
+- **L3 — unattended**: the loop acts without a gate. **ae ships no unattended
+  project work by design** — the orchestrator routes the owner's instructions
+  and spawns no worker, workers never self-retire, nothing auto-merges. It does
+  act on its own on session lifecycle: its
+  [charter](../../contrib/aeorchestrator/CHARTER.md#boundaries) lets it start a
+  session with parked work and stop a parked one, and ae refuses that stop while
+  a seat there declares `working`, `waiting-agent` or `blocked`.
 
 Two hard rules from the same playbook, already implicit in the contracts
 above, now explicit:
@@ -177,15 +185,16 @@ above, now explicit:
 Named smells when reviewing a loop/charter/config change: *"same agent
 implements and verifies"*, *"no kill switch"* (every ae loop has one:
 `watchdog stop`, `snooze`/`drop objective`, `retire`), *"notifies
-regardless of findings"* (the orchestrator's budgets/self-mute exist precisely
-against this).
+regardless of findings"* (the orchestrator gets only changed overviews, spaced
+by `sweep`, precisely against this).
 
 ## What ae deliberately does NOT do
 
 No model router or auto-selection (judgment call), no per-spawn model flags
 (profiles already encode tiers), no cost tracking, no auto-retire (destroys
 inspectability), no task queue (`events.jsonl`/`requests`/`memo` are enough),
-and the orchestrator never dispatches workers on its own — it suggests, you decide.
+and the orchestrator spawns no worker and does no project work — it routes your
+instructions and reports.
 Auto-merge allowlists, attempt-count bookkeeping, and cost tracking are
 **deliberate non-goals** (see AGENTS.md "What ae is NOT"), not gaps — agents
 and humans own those judgments.

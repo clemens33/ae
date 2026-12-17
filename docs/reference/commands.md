@@ -227,11 +227,17 @@ roster is derived from the found harnesses:
 
 | Found set | Lead | Colead | Orchestrator |
 |---|---|---|---|
-| Claude + Codex, with or without others | `claude-opus-5-5` high | `gpt-6.2-sol` xhigh | `gpt62solx` |
-| Claude, without Codex | `claude-opus-5-5` high | `claude-opus-5-5` xhigh | the default lead pick |
-| Codex, without Claude | `gpt-6.2-sol` high | `gpt-6.2-sol` xhigh | `gpt62solx` |
+| Claude + Codex, with or without others | `claude-opus-5-5` high | `gpt-6.2-sol` xhigh | `gpt-6.2-sol` medium |
+| Claude, without Codex | `claude-opus-5-5` high | `claude-opus-5-5` xhigh | `claude-opus-5-5` medium |
+| Codex, without Claude | `gpt-6.2-sol` high | `gpt-6.2-sol` xhigh | `gpt-6.2-sol` medium |
 | Neither; Grok + agy, with or without others | `grok46` | `agy` | `grok46` |
 | Neither; other combinations | first found | second found, or solo | first found |
+
+With Claude Code or Codex, the orchestrator default is a profile of its own, named
+`<model code>-medium-orch` (`sol62-medium-orch`). It keeps the flags of the catalog's seat
+profiles (Codex: `-a never`, not a lead's `--yolo`). Medium effort fits a seat that decides and
+coordinates for you; `--orchestrator <profile>` binds a chore-tier profile for a seat that only
+shows status and passes messages on.
 
 Models and the efforts each accepts are a dated table in `src/l3_services/init/roles.rs`, not a live
 probe (init runs no child). Claude: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`,

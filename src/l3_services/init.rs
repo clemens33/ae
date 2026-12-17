@@ -78,6 +78,8 @@ struct Discovery {
 enum Seat {
     Profile(String),
     Pick(Pick),
+    /// The orchestrator's default pick: its own profile name and launch words.
+    Orchestrator(Pick),
 }
 
 impl Seat {
@@ -85,20 +87,30 @@ impl Seat {
         match self {
             Self::Profile(name) => name.clone(),
             Self::Pick(pick) => pick.name(),
+            Self::Orchestrator(pick) => pick.seat_name(),
         }
     }
 
     fn pick(&self) -> Option<&Pick> {
         match self {
             Self::Pick(pick) => Some(pick),
+            Self::Profile(_) | Self::Orchestrator(_) => None,
+        }
+    }
+
+    /// The `[profiles]` line a pick renders: its name and its command.
+    fn generated(&self) -> Option<(String, String)> {
+        match self {
             Self::Profile(_) => None,
+            Self::Pick(pick) => Some((pick.name(), pick.command())),
+            Self::Orchestrator(pick) => Some((pick.seat_name(), pick.seat_command())),
         }
     }
 
     /// The executable the seat launches.
     fn harness(&self) -> &str {
         match self {
-            Self::Pick(pick) => pick.harness.name,
+            Self::Pick(pick) | Self::Orchestrator(pick) => pick.harness.name,
             Self::Profile(name) => PROFILE_CATALOG
                 .iter()
                 .find(|profile| profile.name == name)
@@ -233,11 +245,10 @@ fn default_choices(found: &[Discovery]) -> Option<Choices> {
         };
         let lead = pick(Role::Lead, if claude { "claude" } else { "codex" })?;
         let colead = pick(Role::Colead, if codex { "codex" } else { "claude" })?;
-        let orchestrator = if codex {
-            profile_seat("gpt62solx")
-        } else {
-            lead.clone()
-        };
+        let fleet = if codex { "codex" } else { "claude" };
+        let orchestrator = Pick::resolve(Role::Orchestrator, fleet, None, None, None)
+            .ok()
+            .map(Seat::Orchestrator)?;
         (lead, Some(colead), Some(orchestrator))
     } else {
         let extras: Vec<&str> = EXTRA_ORDER
@@ -308,7 +319,9 @@ fn validate_choices(choices: &Choices, found: &[Discovery]) -> Result<(), String
                 crate::config::is_agent_name(name) && profile(found, name).is_some(),
                 name.as_str(),
             ),
-            Seat::Pick(pick) => (is_found(found, pick.harness.name), pick.harness.name),
+            Seat::Pick(pick) | Seat::Orchestrator(pick) => {
+                (is_found(found, pick.harness.name), pick.harness.name)
+            }
         };
         if !usable {
             return Err(offender.to_owned());
@@ -323,7 +336,7 @@ fn validate_choices(choices: &Choices, found: &[Discovery]) -> Result<(), String
 fn provider(found: &[Discovery], seat: &Seat) -> Option<&'static str> {
     match seat {
         Seat::Profile(name) => profile(found, name).and_then(|item| item.provider),
-        Seat::Pick(pick) => Some(pick.harness.provider),
+        Seat::Pick(pick) | Seat::Orchestrator(pick) => Some(pick.harness.provider),
     }
 }
 
@@ -473,15 +486,15 @@ fn render(found: &[Discovery], choices: &Choices, now: crate::time::Timestamp) -
 /// One generated profile line per distinct pick, ahead of the catalog ones.
 fn push_picks(output: &mut String, choices: &Choices) {
     let mut seen: Vec<String> = Vec::new();
-    for pick in choices.seats().filter_map(Seat::pick) {
-        if seen.contains(&pick.name()) {
+    for (name, command) in choices.seats().filter_map(Seat::generated) {
+        if seen.contains(&name) {
             continue;
         }
         if seen.is_empty() {
             output.push_str("# ae init picks: harness, model and effort per role; edit freely.\n");
         }
-        let _ = writeln!(output, "{} = \"{}\"", pick.name(), pick.command());
-        seen.push(pick.name());
+        let _ = writeln!(output, "{name} = \"{command}\"");
+        seen.push(name);
     }
 }
 
@@ -565,7 +578,7 @@ fn prompt_all(
         };
         if answer == "none" {
             choices.orchestrator = None;
-        } else if !answer.is_empty() {
+        } else if !answer.is_empty() && answer != default {
             choices.orchestrator = Some(Seat::Profile(answer));
         }
     }
@@ -1186,15 +1199,23 @@ mod tests {
         let cases = [
             (
                 vec!["claude", "codex", "grok"],
-                ("opus55-high", Some("sol62-xhigh"), Some("gpt62solx")),
+                (
+                    "opus55-high",
+                    Some("sol62-xhigh"),
+                    Some("sol62-medium-orch"),
+                ),
             ),
             (
                 vec!["claude"],
-                ("opus55-high", Some("opus55-xhigh"), Some("opus55-high")),
+                (
+                    "opus55-high",
+                    Some("opus55-xhigh"),
+                    Some("opus55-medium-orch"),
+                ),
             ),
             (
                 vec!["codex"],
-                ("sol62-high", Some("sol62-xhigh"), Some("gpt62solx")),
+                ("sol62-high", Some("sol62-xhigh"), Some("sol62-medium-orch")),
             ),
             (vec!["grok", "agy"], ("grok46", Some("agy"), Some("grok46"))),
             (vec!["grok"], ("grok46", None, Some("grok46"))),
@@ -1240,11 +1261,9 @@ mod tests {
         assert!(text.contains("\nclaude = claude\n"));
         assert!(text.contains("\ngrok = grok\n"));
         assert!(!text.contains("\ncodex = codex\n"));
-        assert!(
-            text.contains(
-                "\nlead = opus55-high\ncolead = opus55-xhigh\norchestrator = opus55-high\n"
-            )
-        );
+        assert!(text.contains(
+            "\nlead = opus55-high\ncolead = opus55-xhigh\norchestrator = opus55-medium-orch\n"
+        ));
         assert!(text.contains("grok46 = \"grok"));
         assert!(!text.contains("astrax = \"codex"));
         assert!(text.contains("palette = darcula\n"));
@@ -1371,6 +1390,22 @@ mod tests {
             String::from_utf8_lossy(&out).into_owned(),
             accepted,
         )
+    }
+
+    #[test]
+    fn the_shown_orchestrator_default_can_be_typed() {
+        // Six defaults for the two trios, the orchestrator by its shown name, the palette.
+        let script = "\n\n\n\n\n\nsol62-medium-orch\n\n";
+        let (choices, out, accepted) = prompted(&["claude", "codex"], script);
+        assert!(accepted, "{out}");
+        assert!(
+            out.contains("Orchestrator profile [sol62-medium-orch] (or 'none'): "),
+            "{out}"
+        );
+        assert_eq!(
+            choices.orchestrator.as_ref().map(Seat::name).as_deref(),
+            Some("sol62-medium-orch")
+        );
     }
 
     /// The 2026-11-28 native `OpenAI` catalog offers low through max for these
@@ -1631,7 +1666,7 @@ mod tests {
             crate::time::Timestamp::from_epoch(1_788_825_600),
         );
         assert_eq!(text.matches("\nopus55-high = ").count(), 1);
-        assert!(text.contains("orchestrator = opus55-high\n"));
+        assert!(text.contains("orchestrator = opus55-medium-orch\n"));
 
         let args = parse(&words(&["--lead-effort", "low"])).expect("flags");
         let choices = apply_args(
@@ -1649,7 +1684,7 @@ mod tests {
         for (role, effort) in [
             ("lead", "low"),
             ("colead", "xhigh"),
-            ("orchestrator", "high"),
+            ("orchestrator", "medium"),
         ] {
             let (_, profile) = config
                 .roster
