@@ -3777,7 +3777,12 @@ fn run_say(
         writeln!(err, "ae: say: the line was not queued ({why}).")?;
         return Ok(state::EXIT_FAILED);
     }
-    write!(out, "{}", say_report(&text, bridge_liveness(dir)))?;
+    let report = if telegram_configured(dir) {
+        say_report(&text, bridge_liveness(dir))
+    } else {
+        say_local_report(&text)
+    };
+    write!(out, "{report}")?;
     Ok(0)
 }
 
@@ -3787,14 +3792,13 @@ pub(crate) fn chat_line(ts: time::Timestamp, actor: &str, actor_slot: &str, text
     tracked::chat_line_for(ts, actor, actor_slot, "", text)
 }
 
-/// The `say` report: a line that was QUEUED for the bridge, never one that was
-/// sent — only the bridge's own forward is a send — plus the one liveness
-/// reading when it names a stopped bridge. `None` (tmux did not answer, or the
-/// session records no usable server) adds nothing: unknown is not stopped.
+/// The `say` report when Telegram is configured: a line that was QUEUED for the
+/// bridge, never one that was sent — only the bridge's own forward is a send —
+/// plus the one liveness reading when it names a stopped bridge. `None` (tmux
+/// did not answer, or the session records no usable server) adds nothing:
+/// unknown is not stopped.
 fn say_report(text: &str, bridge: Option<bool>) -> String {
-    let head: String = text.chars().take(60).collect();
-    let ellipsis = if text.chars().count() > 60 { "…" } else { "" };
-    let queued = format!("Queued for Telegram bridge (chat): {head}{ellipsis}");
+    let queued = format!("Queued for Telegram bridge (chat): {}", say_head(text));
     match bridge {
         Some(false) => format!(
             "{queued}\nThe Telegram bridge is not running (tmux session {}) — nothing goes out \
@@ -3803,6 +3807,32 @@ fn say_report(text: &str, bridge: Option<bool>) -> String {
         ),
         Some(true) | None => format!("{queued}\n"),
     }
+}
+
+/// The `say` report without Telegram: the line is in the session's journal,
+/// which ae web and ae chat read. No bridge is named and none is suggested.
+fn say_local_report(text: &str) -> String {
+    format!("Recorded for ae web and ae chat: {}\n", say_head(text))
+}
+
+/// The first 60 characters of a `say` line, marked when more follow.
+fn say_head(text: &str) -> String {
+    let head: String = text.chars().take(60).collect();
+    let ellipsis = if text.chars().count() > 60 { "…" } else { "" };
+    format!("{head}{ellipsis}")
+}
+
+/// Whether this session's `say` lines are meant for Telegram: the `[telegram]`
+/// intent of the config the watchdog revives the bridge from — the one the
+/// launch recorded, else the state root's.
+fn telegram_configured(dir: &std::path::Path) -> bool {
+    meta::read_bytes(dir)
+        .ok()
+        .map(|bytes| lifecycle::meta_value(&bytes, "config"))
+        .filter(|recorded| !recorded.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| global_config_of(dir))
+        .is_some_and(|config| telegram_lifecycle::configured(&config))
 }
 
 /// Whether the bridge that forwards this session's events is running: its own

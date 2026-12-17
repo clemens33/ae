@@ -476,35 +476,27 @@ fn a_marked_word_never_becomes_a_launch() {
     }
 }
 
-/// #161: `say` reports what happened — the line was QUEUED — and names a
-/// bridge it can PROVE is stopped. A record naming no server is unknown, and
-/// unknown adds nothing: only a real `ae-telegram` session on this session's
-/// own recorded server reads as running.
-#[test]
-fn say_reports_a_queued_line_and_a_bridge_it_can_prove_stopped() {
-    let root = scratch("say-queued");
-    let demo = plant(&root, "demo");
-    let queued = "Queued for Telegram bridge (chat): hello\n";
-
-    // No recorded server: nothing can be said about the bridge.
-    let (code, stdout, stderr) = run(&root, &["@demo", "say", "hello"]);
-    assert_eq!((code, stdout.as_str()), (Some(0), queued), "{stderr}");
-
+/// A tmux server recorded as `demo`'s own, which answers and holds no
+/// Telegram bridge: the one state in which `say` can PROVE a bridge is
+/// stopped. `rows` are further meta rows; the returned closure runs tmux on
+/// that server.
+fn server_without_a_bridge(root: &Path, demo: &Path, rows: &str) -> impl Fn(&[&str]) -> bool {
     assert!(
-        super::phase2::tmux_present(&root),
+        super::phase2::tmux_present(root),
         "tmux is not runnable here, so the stopped/running split cannot be proven"
     );
     let socket = root.join("s.sock");
     let server = ae::inventory::ServerId::Selected(ae::meta::Selector::Socket(socket.clone()));
-    let row = format!(
-        "session=demo\ntmux_server_kind=socket\ntmux_server={}\n",
+    let meta = format!(
+        "session=demo\ntmux_server_kind=socket\ntmux_server={}\n{rows}",
         socket.display()
     );
     assert!(
-        fs::write(demo.join("meta"), row).is_ok(),
+        fs::write(demo.join("meta"), meta).is_ok(),
         "a recorded server"
     );
-    let tmux = |args: &[&str]| {
+    let root = root.to_path_buf();
+    let tmux = move |args: &[&str]| {
         let mut argv = ae::tmux::server_args(&server);
         argv.extend(args.iter().map(|arg| String::from(*arg)));
         super::phase2::run_tmux(&argv, &root).0
@@ -513,6 +505,36 @@ fn say_reports_a_queued_line_and_a_bridge_it_can_prove_stopped() {
         tmux(&["new-session", "-d", "-s", "elsewhere"]),
         "the fixture server must start"
     );
+    tmux
+}
+
+/// The config an `AE_HOME` of `root` reads.
+fn configure(path: &Path, body: &str) {
+    assert!(
+        fs::write(path, body).is_ok(),
+        "a config at {}",
+        path.display()
+    );
+}
+
+const TELEGRAM_ON: &str = "[telegram]\nenabled = true\n";
+
+/// #161: `say` reports what happened — the line was QUEUED — and, with Telegram
+/// configured, names a bridge it can PROVE is stopped. A record naming no
+/// server is unknown, and unknown adds nothing: only a real `ae-telegram`
+/// session on this session's own recorded server reads as running.
+#[test]
+fn say_reports_a_queued_line_and_a_bridge_it_can_prove_stopped() {
+    let root = scratch("say-queued");
+    let demo = plant(&root, "demo");
+    configure(&root.join("config"), TELEGRAM_ON);
+    let queued = "Queued for Telegram bridge (chat): hello\n";
+
+    // No recorded server: nothing can be said about the bridge.
+    let (code, stdout, stderr) = run(&root, &["@demo", "say", "hello"]);
+    assert_eq!((code, stdout.as_str()), (Some(0), queued), "{stderr}");
+
+    let tmux = server_without_a_bridge(&root, &demo, "");
 
     // A server that answers and holds no bridge: the line says so.
     let (code, stdout, stderr) = run(&root, &["@demo", "say", "hello"]);
@@ -546,6 +568,82 @@ fn say_reports_a_queued_line_and_a_bridge_it_can_prove_stopped() {
     }
 
     assert!(tmux(&["kill-server"]), "the fixture server must go");
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Without a `[telegram]` section that says `enabled = true` nothing goes to
+/// Telegram: `say` names the views that show the line, ae web and ae chat, and
+/// never a bridge or its start command — even over a server that answers and
+/// holds no bridge.
+#[test]
+fn say_names_ae_web_and_chat_alone_without_a_configured_telegram() {
+    let root = scratch("say-local");
+    let demo = plant(&root, "demo");
+    let config = root.join("config");
+    let tmux = server_without_a_bridge(&root, &demo, "");
+
+    for body in [
+        None,
+        Some("[workspace]\nchat = on\n"),
+        Some("[telegram]\nenabled = false\n"),
+        Some("[telegram]\nchat_id = 1\n"),
+        Some("[other]\nenabled = true\n"),
+    ] {
+        if let Some(body) = body {
+            configure(&config, body);
+        }
+        let (code, stdout, stderr) = run(&root, &["@demo", "say", "hello"]);
+        assert_eq!(
+            (code, stdout.as_str()),
+            (Some(0), "Recorded for ae web and ae chat: hello\n"),
+            "{body:?}: {stderr}"
+        );
+    }
+
+    // The 60-character cliff holds on this line too.
+    for (len, tail) in [(60, ""), (61, "…")] {
+        let text = "x".repeat(len);
+        let (_, stdout, _) = run(&root, &["@demo", "say", text.as_str()]);
+        assert_eq!(
+            stdout,
+            format!(
+                "Recorded for ae web and ae chat: {}{tail}\n",
+                "x".repeat(60)
+            )
+        );
+    }
+
+    assert!(tmux(&["kill-server"]), "the fixture server must go");
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// The `[telegram]` section read is the one the bridge is revived from: the
+/// config this session's launch recorded, over the state root's own.
+#[test]
+fn say_reads_the_telegram_intent_from_the_recorded_config() {
+    let root = scratch("say-config");
+    let demo = plant(&root, "demo");
+    let recorded = root.join("recorded.config");
+    let meta = format!("session=demo\nconfig={}\n", recorded.display());
+    assert!(fs::write(demo.join("meta"), meta).is_ok(), "a meta");
+
+    for (in_recorded, in_root, expected) in [
+        (
+            TELEGRAM_ON,
+            "",
+            "Queued for Telegram bridge (chat): hello\n",
+        ),
+        ("", TELEGRAM_ON, "Recorded for ae web and ae chat: hello\n"),
+    ] {
+        configure(&recorded, in_recorded);
+        configure(&root.join("config"), in_root);
+        let (code, stdout, stderr) = run(&root, &["@demo", "say", "hello"]);
+        assert_eq!(
+            (code, stdout.as_str()),
+            (Some(0), expected),
+            "recorded {in_recorded:?}, root {in_root:?}: {stderr}"
+        );
+    }
     let _ = fs::remove_dir_all(&root);
 }
 
