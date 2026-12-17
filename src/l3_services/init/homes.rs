@@ -3,8 +3,9 @@
 //!
 //! A home is eligible when `<s>` is safe as a client name, the entry is a real
 //! directory (a link could point at the default home) and it holds that tool's
-//! state: a regular file or a real directory of a known name. Only names and file
-//! types are read, without following a link, never a file's content.
+//! non-credential state: a regular file or a real directory of a known name.
+//! Only names and file types are read, without following a link, never a file's
+//! content.
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -19,12 +20,8 @@ type Marker = (
 
 /// The tools that take `config_home=`.
 const MARKERS: [Marker; 2] = [
-    (
-        "claude",
-        &[".claude.json", ".credentials.json"],
-        &["projects"],
-    ),
-    ("codex", &["auth.json"], &["sessions"]),
+    ("claude", &["history.jsonl"], &["projects"]),
+    ("codex", &["history.jsonl"], &["sessions"]),
 ];
 
 /// One offered home: its tool and its directory name under `$HOME`.

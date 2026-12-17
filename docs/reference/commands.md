@@ -269,9 +269,10 @@ step a flag settled. The palette question names its choices: `darcula`, `a` (neu
 
 On a terminal init then offers further account homes, one question each, in name order. A home is
 `~/.claude-<s>` or `~/.codex-<s>` where `<s>` is letters, digits, `_` or `-`, the entry is a real
-directory (not a link), the tool is installed and the directory holds that tool's state
-(a regular file `.claude.json` or `.credentials.json`, or a directory `projects/`; a regular file
-`auth.json` or a directory `sessions/`). A `y` adds the
+directory (not a link), the tool is installed and the directory holds non-credential state
+(a regular file `history.jsonl` or a real directory `projects/` for Claude or `sessions/` for Codex).
+A home with no such marker can be added by hand using the
+[second-account recipe](../getting-started/config.md#multiple-identities-of-one-cli). A `y` adds the
 client `claude-<s> = claude config_home=$HOME/.claude-<s>` (or the codex form); Enter or `n`
 skips it. The default homes `~/.claude` and `~/.codex` are never offered, and `--yes` or a
 non-terminal run adds none. Init reads names and file types only, never a file's content.
