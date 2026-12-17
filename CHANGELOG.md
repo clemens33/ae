@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.74] - 2026-12-17
+Release proof: hp whole receipt of 8bbe0dfb5a16e1a6142d979259532e918c94e879; repeated 3 times after one failure: Linux ae::it effort_live_spec::missing_twin_is_named_once_and_headroom_inversion_disables_new_attempts
+- Recommend a strong medium-effort model for the orchestrator seat
+
 ## [v2026.12.73] - 2026-12-17
 Release proof: hp whole receipt of 026c4864ec918f286f5c4a8c8b8374c59cf6f652
 - Show the codex busy steer line in ae app and ae web, as ae chat does
