@@ -47,6 +47,11 @@
 //! two-phase commit with a party that does not offer one. It is bounded to ONE
 //! event, and it duplicates rather than loses.
 //!
+//! A long event goes out as several messages ([`split`]). The pump remembers in
+//! memory how many Telegram accepted and resumes at the next, so a retry repeats
+//! none of them. A restart, or a ledger replaced meanwhile, sends that one
+//! event's accepted messages again.
+//!
 //! Advancing on 2xx alone would be the silent-loss bug: Telegram answers 200
 //! with `{"ok":false,"description":"chat not found"}`, and a bridge that reads
 //! only the status code marks that event delivered forever.
@@ -72,6 +77,7 @@ pub use desk::{Pin, PinStatus, Placed, encode_shown, parse_pin, parse_shown, pin
 pub mod inbound;
 pub mod routing;
 mod scope;
+mod split;
 
 // ─── the network boundary ────────────────────────────────────────────────
 
@@ -99,10 +105,6 @@ const _: () = assert!(
     LONG_POLL_MAX.as_secs() < TIMEOUT_RECV_RESPONSE.as_secs(),
     "the long poll must be answerable within the agent's receive timeout"
 );
-
-/// Telegram's own `text` limit is 4096 UTF-8 characters; a longer message is
-/// rejected with a 400.
-const MAX_TEXT_CHARS: usize = 3900;
 
 /// Where a request can be sent.
 #[derive(Debug, Clone)]
@@ -700,7 +702,8 @@ impl Api {
         self.agent.config()
     }
 
-    /// POST one message to `sendMessage`.
+    /// POST one message to `sendMessage`. Telegram refuses a text over 4096
+    /// characters, so a caller cuts a longer one with [`split::parts`].
     ///
     /// # Errors
     ///
@@ -717,7 +720,7 @@ impl Api {
         );
         let body = Value::obj([
             ("chat_id", self.credentials.chat_id_value()),
-            ("text", Value::str(truncate_chars(text, MAX_TEXT_CHARS))),
+            ("text", Value::str(text)),
         ])
         .render();
 
@@ -1107,15 +1110,6 @@ fn envelope(bytes: &[u8]) -> Result<Value, SendFailure> {
     }
 }
 
-/// Truncate to a character count, on a character boundary, marking the cut.
-fn truncate_chars(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        return text.to_owned();
-    }
-    let kept: String = text.chars().take(limit).collect();
-    format!("{kept}…(truncated)")
-}
-
 // ─── the durable cursor ──────────────────────────────────────────────────
 
 /// How far into an `events.jsonl` the bridge has been ACCEPTED.
@@ -1322,12 +1316,23 @@ const MAX_WINDOWS: usize = 64;
 /// How many accepted lines a pump remembers across a ledger replacement.
 const SENT_MEMORY: usize = 4096;
 
-/// One ledger line's identity: its bytes, hashed.
-fn line_hash(line: &[u8]) -> u64 {
-    use std::hash::{Hash as _, Hasher as _};
+/// The identity of a ledger line, or of the messages it became: hashed.
+fn hash_of(value: &(impl std::hash::Hash + ?Sized)) -> u64 {
+    use std::hash::Hasher as _;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    line.hash(&mut hasher);
+    value.hash(&mut hasher);
     hasher.finish()
+}
+
+/// How far the row whose messages were not all accepted got.
+#[derive(Debug, Clone, Copy)]
+struct Partial {
+    /// Where the row starts.
+    row: Cursor,
+    /// The messages it became, hashed: a changed row is sent from its start.
+    text: u64,
+    /// How many of them Telegram accepted.
+    accepted: usize,
 }
 
 /// Retry schedule after a failed delivery: doubling, and capped.
@@ -1433,6 +1438,8 @@ pub struct Outbound {
     /// this pump: a ledger replaced under a running pump (resume retention
     /// keeps its tail under a new inode) is not sent again line for line.
     sent: std::collections::VecDeque<u64>,
+    /// The row that stopped part way, so a retry does not repeat its parts.
+    partial: Option<Partial>,
     /// Whether the last pass stopped at its window with more to read.
     behind: bool,
     /// Whether an orchestrator's raw relay answer echo goes to the phone: drawn
@@ -1469,6 +1476,7 @@ impl Outbound {
             failures: 0,
             watch,
             sent: std::collections::VecDeque::new(),
+            partial: None,
             behind: false,
             relay_replies: crate::config::RelayReplies::Shown,
         }
@@ -1580,7 +1588,7 @@ impl Outbound {
         }
         for line in complete_lines(&window) {
             let width = as_bytes_count(line.len());
-            let text = match self.wanted(line) {
+            let messages = match self.wanted(line) {
                 Wanted::Skip => {
                     pass.skipped += 1;
                     position.offset += width;
@@ -1591,13 +1599,13 @@ impl Outbound {
                     position.offset += width;
                     continue;
                 }
-                Wanted::Send(text) => text,
+                Wanted::Send(messages) => messages,
             };
             if let Err(failure) = self.durable_before_send(position, &mut durable_at) {
                 pass.failure = Some(failure);
                 break;
             }
-            match api.send_message(&text) {
+            match self.send_row(api, position, &messages) {
                 Ok(()) => {
                     self.remember(line);
                     // THE ADVANCE IS THE CHECKPOINT, and neither happens
@@ -1642,6 +1650,28 @@ impl Outbound {
         }
         pass.retry_after = backoff_delay(self.failures);
         Ok(pass)
+    }
+
+    /// Send the messages of the row at `row` that Telegram has not accepted
+    /// yet, in order, stopping at the first it refuses.
+    fn send_row(&mut self, api: &Api, row: Cursor, messages: &[String]) -> Result<(), SendFailure> {
+        let text = hash_of(messages);
+        let done = self
+            .partial
+            .filter(|held| held.row == row && held.text == text)
+            .map_or(0, |held| held.accepted);
+        for (accepted, message) in messages.iter().enumerate().skip(done) {
+            if let Err(failure) = api.send_message(message) {
+                self.partial = Some(Partial {
+                    row,
+                    text,
+                    accepted,
+                });
+                return Err(failure);
+            }
+        }
+        self.partial = None;
+        Ok(())
     }
 
     /// Make `position` durable before a row past it is sent. NOTHING IS SENT
@@ -1741,7 +1771,7 @@ impl Outbound {
         if event.ts.epoch() < self.watch.since {
             return Wanted::Stale;
         }
-        if self.sent.contains(&line_hash(line)) {
+        if self.sent.contains(&hash_of(line)) {
             return Wanted::Skip;
         }
         // An orchestrator's raw relay answer echo stays off the phone unless
@@ -1771,18 +1801,13 @@ impl Outbound {
         if self.sent.len() >= SENT_MEMORY {
             self.sent.pop_front();
         }
-        self.sent.push_back(line_hash(line));
+        self.sent.push_back(hash_of(line));
     }
 
-    /// The message body one chat row becomes: the session label and the
-    /// speaker on the first line, the header a reply is routed back by.
-    fn render(&self, speaker: &str, body: &str) -> String {
-        let head = format!("[{}] {speaker}", self.label);
-        if body.is_empty() {
-            head
-        } else {
-            format!("{head}\n{body}")
-        }
+    /// The messages one chat row becomes: the session label and the speaker on
+    /// the first line of each, the header a reply is routed back by.
+    fn render(&self, speaker: &str, body: &str) -> Vec<String> {
+        split::parts(Some(&format!("[{}] {speaker}", self.label)), body)
     }
 }
 
@@ -1849,8 +1874,8 @@ enum Wanted {
     Skip,
     /// Older than the cutoff: kept in the ledger, never sent.
     Stale,
-    /// This message.
-    Send(String),
+    /// These messages, in order.
+    Send(Vec<String>),
 }
 
 /// Read at most [`MAX_PASS_BYTES`] of the log, starting at `from`.
@@ -1891,7 +1916,7 @@ mod tests {
     use super::{
         Api, Credentials, CredentialsError, Cursor, MAX_RESPONSE_BYTES, Outbound, PassFailure,
         SendFailure, StatusClass, Token, backoff_delay, load_credentials, load_cursor,
-        load_settings, parse_id_list, store_cursor, truncate_chars,
+        load_settings, parse_id_list, store_cursor,
     };
     use std::collections::VecDeque;
     use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -3778,19 +3803,6 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o600, "the cursor is not owner-only");
-    }
-
-    #[test]
-    fn a_long_message_is_truncated_on_a_character_boundary() {
-        let multibyte = "é".repeat(5000);
-        let truncated = truncate_chars(&multibyte, super::MAX_TEXT_CHARS);
-        assert!(truncated.ends_with("…(truncated)"));
-        assert_eq!(
-            truncated.chars().count(),
-            super::MAX_TEXT_CHARS + "…(truncated)".chars().count()
-        );
-        // Short text is untouched, marker and all.
-        assert_eq!(truncate_chars("short", super::MAX_TEXT_CHARS), "short");
     }
 
     #[test]

@@ -66,6 +66,7 @@ src/                — Rust sources. main.rs is thin (argv in, exit code out). 
                       console/deskview.rs turns it into rows for `/board`;
                       telegram/desk.rs keeps one pinned Telegram message in step with
                       it, its checkpoint and Telegram-answer readers fuzzed as `desk_pin`.
+                      telegram/split.rs cuts a text the bridge sends into numbered messages.
                       l3_services/desklive.rs is the board's live part: one fleet read
                       turned into seat states, ages, reasons and open asks to the human,
                       computed per reader at most once a minute and never stored.

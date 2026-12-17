@@ -12,7 +12,7 @@ use super::inbound::{
     self, Accepted, Chat, Inbox, Origin, Policy, Recover, Refusal, Submit, Submitted,
 };
 use super::routing::{RunningSession, Seat, Target, World};
-use super::{Api, Echoes, Outbound, Settings, Watch};
+use super::{Api, Echoes, Outbound, SendFailure, Settings, Watch, split};
 use crate::console::submit::Outcome;
 use crate::inventory::{self, Roots, ServerId};
 use crate::meta::{self, Meta};
@@ -685,17 +685,25 @@ fn drain(words: &Receiver<Word>, api: &Api, err: &mut impl Write) -> crate::erro
     }
 }
 
+/// Send a text of the bridge's own, as numbered parts when it is long,
+/// stopping at the first Telegram refuses.
+fn send_text(api: &Api, text: &str) -> Result<(), SendFailure> {
+    split::parts(None, text)
+        .iter()
+        .try_for_each(|part| api.send_message(part))
+}
+
 /// Act on one word.
 fn say(api: &Api, word: Word, err: &mut impl Write) -> crate::error::Result<()> {
     match word {
         Word::Note(text) => writeln!(err, "{text}")?,
         Word::Say(text) => {
-            if let Err(failure) = api.send_message(&text) {
+            if let Err(failure) = send_text(api, &text) {
                 writeln!(err, "ae: telegram: reply not sent: {failure}")?;
             }
         }
         Word::SayAndConfirm(text, answer) => {
-            let accepted = match api.send_message(&text) {
+            let accepted = match send_text(api, &text) {
                 Ok(()) => Accepted::Yes,
                 Err(failure) => {
                     writeln!(err, "ae: telegram: give-up notice not sent: {failure}")?;

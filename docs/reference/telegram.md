@@ -17,6 +17,12 @@
 
 See the [bridge protocol](../internals/bridge-protocol.md) for the substrate it builds on.
 
+### Long messages
+
+A text of more than 3900 UTF-16 units goes out as numbered messages, at most 8 for one text, cut at a line end or a blank where there is one. Every part of a forwarded row starts with `[session] <speaker> (i/n)`, so a Telegram reply to any part reaches the sender. A text of the bridge's own, such as a command answer, starts with `(i/n)`. A text that needs more than 8 parts ends after seven with a part that says the rest is in `ae web` or the chat. The parts go out in order: when Telegram refuses one, the later ones wait, and a retry starts at the refused part. A bridge restart in the middle of a split message sends its accepted parts again.
+
+Stored asks and replies can be this long (the chat reads a body up to 64 KiB). A `say` line cannot: it is cut at 3500 characters when it is written to the journal, before the bridge reads it.
+
 ## Dependencies
 
 The bridge needs **only a configured ae core** — it *is* the ae core binary, run in a background tmux session. There are no extra CLI dependencies. On a machine with no usable core, the public command refuses every operational command — `ae telegram start`, `ae <name>`, `ae list`, and `ae stop` alike — before any operational code runs, naming `ae upgrade` as the repair path. `ae upgrade` and `ae version` remain available so repair and version queries survive breakage.
@@ -232,5 +238,5 @@ Check `allowed_user_ids` includes your numeric id, that you're messaging the bot
 ## What it does NOT do (yet)
 
 - **Multi-platform.** Discord, Slack, etc. would be parallel commands (`ae discord ...`), not a generic bridge abstraction.
-- **Rate-limit aggregation.** Each chat row becomes one Telegram message. A noisy session can hit Telegram's 1 msg/sec per-chat soft limit. Stage 5.
+- **Rate-limit aggregation.** Each chat row becomes one Telegram message, or up to 8 parts when it is long. A noisy session can hit Telegram's 1 msg/sec per-chat soft limit. Stage 5.
 - **Multi-user / group control.** `allowed_user_ids` may list several ids, but commands are only accepted in the single configured private `chat_id`. Group chats and `allowed_chat_ids` are out of scope.

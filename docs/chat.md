@@ -715,5 +715,7 @@ replayed after a crash finds its recorded ask by its update's id and is not
 asked again. Delivery is at least once, never exactly once. Three windows can
 repeat one message: a crash before the first outbound checkpoint can echo a
 phone message back; a send Telegram accepted before its cursor was written is
-sent again after a restart; and a turn pasted into a seat before its ask was
+sent again after a restart, with every part of a
+[long message](reference/telegram.md#long-messages) that was accepted so far;
+and a turn pasted into a seat before its ask was
 journaled is asked again.
