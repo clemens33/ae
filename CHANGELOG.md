@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.70] - 2026-12-17
+Release proof: hp whole receipt of 1bbc4f616bc419b3b98d9ccc42e9a0882d6b0c67; repeated 3 times after one failure: macOS ae::it deliver::web_send_spec::busy_send_spec::recovery_spec::a_missing_body_does_not_hide_the_pause_and_a_web_ask_does_not_settle_it, ae::it gate::receipt_spec::clusterproof_spec::cluster_proof_refuses_repeats_from_the_fresh_mac_subset
+- Test that a failed release fetch names its cause and no signed address
+- Name the cause of a failed release fetch
+- Test the size cap of a release download and the refusal the product itself gives
+- List the upgrade tests as a holder of a loopback listener fixture
+
 ## [v2026.12.69] - 2026-12-16
 Release proof: hp whole receipt of 1bbb946a2c453148c97c498a427521185c956f30
 - Accept an authenticated cluster whole-suite receipt as the Linux release proof, off until activation
