@@ -1,6 +1,6 @@
 # Configuration
 
-Run `ae init` to discover supported harness executables on `PATH` and propose `~/.ae/config`, with a harness, model and effort picked for the lead and colead, plus an orchestrator profile and a palette.
+Run `ae init` to discover supported harness executables on `PATH` and propose `~/.ae/config`, with a harness, model and effort picked for the lead, colead and orchestrator, plus a palette and, on a terminal, any further account homes you confirm.
 It never runs a harness or checks login/model access. A first session launch still auto-creates
 the broad default when the file is absent. Per-project overrides go in `.ae/config` inside your
 project directory (the project file shadows the global file key by key).
@@ -19,7 +19,7 @@ opus55x = "claude --permission-mode bypassPermissions --model claude-opus-5-5 --
 astra63h = "codex --yolo -m gpt-6.3-astra -c model_reasoning_effort=high"
 sol62x = "codex --yolo -m gpt-6.2-sol -c model_reasoning_effort=xhigh"
 luna6orch = "codex -m gpt-6-luna -c model_reasoning_effort=xhigh -a never"
-sol62-medium-orch = "codex -m gpt-6.2-sol -c model_reasoning_effort=medium -a never"
+astra63-medium-orch = "codex -m gpt-6.3-astra -c model_reasoning_effort=medium -a never"
 grok47h = "grok --always-approve -m grok-4.7 --effort high"
 muse = "muse"
 
@@ -30,7 +30,7 @@ sol_discount = gpt-6.2-sol,1.25,2.5,0.125,10
 lead = fable52h
 colead = astra63h
 # luna6orch instead only if the seat merely shows status and passes messages on
-orchestrator = sol62-medium-orch
+orchestrator = astra63-medium-orch
 
 [workspace]
 main = lead

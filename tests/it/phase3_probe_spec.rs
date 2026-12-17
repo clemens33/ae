@@ -25,6 +25,7 @@ pub(super) fn expected_production_files() -> Vec<String> {
         "src/l3_services/evidence/store.rs",
         "src/l3_services/go_usage.rs",
         "src/l3_services/init.rs",
+        "src/l3_services/init/homes.rs",
         "src/l3_services/install.rs",
         "src/l2_model/inventory.rs",
         "src/lib.rs",
