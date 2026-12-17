@@ -154,6 +154,29 @@ mod tests {
     use std::os::unix::net::UnixListener;
 
     #[test]
+    fn offered_client_names_fit_the_config_label_limit() {
+        let root = std::env::temp_dir().join(format!("aeh-labels{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let mut expected = Vec::new();
+        for tool in ["claude", "codex"] {
+            let suffix = "x".repeat(64 - tool.len() - 1);
+            let valid = format!(".{tool}-{suffix}");
+            let invalid = format!("{valid}x");
+            for dir in [&valid, &invalid] {
+                fs::create_dir_all(root.join(dir)).expect("home");
+                fs::write(root.join(dir).join("history.jsonl"), "").expect("history");
+            }
+            expected.push(valid);
+        }
+        let offered: Vec<String> = candidates(&root, |_| true)
+            .into_iter()
+            .map(|home| home.dir)
+            .collect();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(offered, expected);
+    }
+
+    #[test]
     fn only_a_regular_file_or_a_real_directory_marks_a_home() {
         // A short name: a socket path has a small limit.
         let root = std::env::temp_dir().join(format!("aeh{}", std::process::id()));
