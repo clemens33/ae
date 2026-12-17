@@ -1808,9 +1808,10 @@ impl Outbound {
     }
 
     /// The message body one chat row becomes: the session label and the
-    /// speaker on the first line, the header a reply is routed back by.
+    /// speaker on the first line, the header a reply is routed back by. The
+    /// header is one line whatever the journal names the speaker.
     fn render(&self, speaker: &str, body: &str) -> String {
-        let head = format!("[{}] {speaker}", self.label);
+        let head = format!("[{}] {speaker}", self.label).replace(['\n', '\r'], " ");
         if body.is_empty() {
             head
         } else {
