@@ -6416,12 +6416,13 @@ MAC_RECEIPT := '''
         mac_repeated="$r_repeated_tests"
     }
     # A merge-gate proof and a cluster proof name no repeats, so neither takes a Mac subset that
-    # needed them.
+    # needed them. `mac_receipt_file` is set only by a lookup that found the main checkout, so
+    # the text names the receipt to remove only then.
     mac_repeats_ok() {
         [[ "$proof" != merge || -z "$mac_repeated" ]] ||
-            proof_refuse "a merge-gate proof needs a Mac subset without repeated tests, and this one repeated ${mac_repeated//;/, }: run a whole just test on the hp for this commit, or the Mac subset again after removing $mac_receipt_file"
+            proof_refuse "a merge-gate proof needs a Mac subset without repeated tests, and this one repeated ${mac_repeated//;/, }: run a whole just test on the hp for this commit, or the Mac subset again${mac_receipt_file:+ after removing $mac_receipt_file}"
         [[ "$proof" != cluster || -z "$mac_repeated" ]] ||
-            proof_refuse "a cluster proof needs a Mac subset without repeated tests, and this one repeated ${mac_repeated//;/, }: run the Mac subset again after removing $mac_receipt_file"
+            proof_refuse "a cluster proof needs a Mac subset without repeated tests, and this one repeated ${mac_repeated//;/, }: run the Mac subset again${mac_receipt_file:+ after removing $mac_receipt_file}"
     }
     mac_receipt_reuse() {
         if ! mac_receipt_match "$head" "$tree" "$reply_dir/mac-receipt"; then

@@ -59,6 +59,8 @@ mod macos_subset;
 mod macos_subset_spec;
 #[path = "gate/receipt_spec/macreceipt_spec.rs"]
 mod macreceipt_spec;
+#[path = "gate/receipt_spec/macrepeat_spec.rs"]
+mod macrepeat_spec;
 mod modtree;
 #[path = "gate/receipt_spec/parallel_spec.rs"]
 mod parallel_spec;
