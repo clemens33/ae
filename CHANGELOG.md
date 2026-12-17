@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.76] - 2026-12-17
+Release proof: hp whole receipt of a4f256d88dc493a09dc4a3e9c0333368823db373
+- Give the orchestrator seat its own model advice in the session reference
+
 ## [v2026.12.75] - 2026-12-17
 Release proof: hp whole receipt of 9fac3887f00f1680fdf3881eec1aed4e5202ae55
 - Shorten the reply footer to one line and leave the chat style to seats that hold it
