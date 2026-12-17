@@ -63,9 +63,17 @@ const CASES: &[Case] = &[
     },
     Case {
         name: "all",
-        tools: &["claude", "codex", "grok", "agy", "opencode", "gemini"],
+        tools: &[
+            "claude", "codex", "grok", "agy", "opencode", "gemini", "muse",
+        ],
         flags: &[],
         golden: include_str!("initrender/all.config"),
+    },
+    Case {
+        name: "muse",
+        tools: &["muse"],
+        flags: &[],
+        golden: include_str!("initrender/muse.config"),
     },
     Case {
         name: "fallback-pair",
@@ -132,11 +140,11 @@ const CASES: &[Case] = &[
         tools: &["claude", "codex", "grok", "agy"],
         flags: &[
             "--lead",
-            "grok46",
+            "grok47h",
             "--colead",
-            "agy",
+            "gemini4neonh",
             "--orchestrator",
-            "fablex",
+            "opus55x",
         ],
         golden: include_str!("initrender/catalog-seats.config"),
     },
@@ -151,7 +159,7 @@ const CASES: &[Case] = &[
             "--colead-effort",
             "max",
             "--orchestrator",
-            "grok46",
+            "grok47h",
         ],
         golden: include_str!("initrender/mixed-picks.config"),
     },
@@ -178,7 +186,7 @@ fn choices_for(case: &Case, found: &[Discovery]) -> Choices {
             "none is unreachable from ae init"
         );
         return Choices {
-            lead: Seat::Profile("fable5".to_owned()),
+            lead: Seat::Profile("fable52h".to_owned()),
             colead: None,
             orchestrator: None,
             palette: "darcula".to_owned(),

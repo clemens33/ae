@@ -924,6 +924,10 @@ pub fn is_direct_child_name(name: &str) -> bool {
 }
 
 #[cfg(test)]
+#[path = "entry_seeds_spec.rs"]
+mod entry_seeds_spec;
+
+#[cfg(test)]
 mod tests {
 
     #[test]

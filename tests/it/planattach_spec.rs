@@ -376,22 +376,22 @@ const SEATS: &[Case] = &[
     ),
     (
         &["--seat"],
-        "err \"Error: --seat requires <agent>=<profile> (e.g. --seat lead=solx).\"",
+        "err \"Error: --seat requires <agent>=<profile> (e.g. --seat lead=sol62h).\"",
         "unknown \"--seat\"",
     ),
     (
         &["--seat="],
-        "err \"Error: --seat requires <agent>=<profile> (e.g. --seat lead=solx).\"",
+        "err \"Error: --seat requires <agent>=<profile> (e.g. --seat lead=sol62h).\"",
         "unknown \"--seat=\"",
     ),
     (
         &["--seat", "lead"],
-        "err \"Error: --seat requires <agent>=<profile> (e.g. --seat lead=solx).\"",
+        "err \"Error: --seat requires <agent>=<profile> (e.g. --seat lead=sol62h).\"",
         "unknown \"--seat\"",
     ),
     (
         &["--seat=lead"],
-        "err \"Error: --seat requires <agent>=<profile> (e.g. --seat lead=solx).\"",
+        "err \"Error: --seat requires <agent>=<profile> (e.g. --seat lead=sol62h).\"",
         "unknown \"--seat=lead\"",
     ),
     (
@@ -411,7 +411,7 @@ const SEATS: &[Case] = &[
     ),
     (
         &["--seat", ""],
-        "err \"Error: --seat requires <agent>=<profile> (e.g. --seat lead=solx).\"",
+        "err \"Error: --seat requires <agent>=<profile> (e.g. --seat lead=sol62h).\"",
         "unknown \"--seat\"",
     ),
     (
@@ -451,7 +451,7 @@ const SEATS: &[Case] = &[
     ),
     (
         &["--seat", "x=1", "--seat", "x"],
-        "err \"Error: --seat requires <agent>=<profile> (e.g. --seat lead=solx).\"",
+        "err \"Error: --seat requires <agent>=<profile> (e.g. --seat lead=sol62h).\"",
         "unknown \"--seat\"",
     ),
     (
