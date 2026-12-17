@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "ae"
-version = "2026.12.76"
+version = "2026.12.77"
 dependencies = [
  "proc-macro2",
  "pulldown-cmark",
