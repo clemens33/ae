@@ -63,7 +63,7 @@ pub(super) fn parts(head: Option<&str>, body: &str) -> Vec<String> {
 
 /// The length of `text` as Telegram's clients count it.
 fn units(text: &str) -> usize {
-    text.chars().map(char::len_utf16).sum()
+    text.encode_utf16().count()
 }
 
 /// Where the first chunk of `text` ends, in bytes, for a chunk of at most `room`
@@ -72,7 +72,7 @@ fn units(text: &str) -> usize {
 fn cut(text: &str, room: usize) -> usize {
     let (mut used, mut line, mut blank) = (0, None, None);
     for (at, character) in text.char_indices() {
-        used += character.len_utf16();
+        used += units(&text[at..at + character.len_utf8()]);
         if used > room {
             return line.or(blank).unwrap_or_else(|| before_entity(text, at));
         }
