@@ -268,7 +268,8 @@ step a flag settled. The palette question names its choices: `darcula`, `a` (neu
 `b` (warmer neutrals).
 
 On a terminal init then offers further account homes, one question each, in name order. A home is
-`~/.claude-<s>` or `~/.codex-<s>` where `<s>` is letters, digits, `_` or `-`, the entry is a real
+`~/.claude-<s>` or `~/.codex-<s>` where `<s>` is letters, digits, `_` or `-` and the client
+label (the directory name without the dot) has at most 64 bytes. The entry is a real
 directory (not a link), the tool is installed and the directory holds non-credential state
 (a regular file `history.jsonl` or a real directory `projects/` for Claude or `sessions/` for Codex).
 A home with no such marker can be added by hand using the

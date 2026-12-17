@@ -53,12 +53,7 @@ fn marker_of(dir: &str) -> Option<Marker> {
     MARKERS.into_iter().find(|(tool, _, _)| {
         rest.strip_prefix(tool)
             .and_then(|tail| tail.strip_prefix('-'))
-            .is_some_and(|suffix| {
-                !suffix.is_empty()
-                    && suffix
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-            })
+            .is_some_and(|suffix| !suffix.is_empty() && crate::config::is_agent_name(rest))
     })
 }
 
