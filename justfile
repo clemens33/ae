@@ -5297,8 +5297,8 @@ RECEIPT := REPEAT_NAMES + '''
             receipt_fact "$key" || return 1
             out="$out$key=$fact"$'\n'
         done
-        out="$out$(receipt_repeat_lines)" || return 1
-        printf '%s' "${out%.}"
+        receipt_repeat_lines || return 1
+        printf '%s%s' "$out" "$receipt_tail"
     }
     # receipt_repeats <result> <whole or subset> <head> <tree>: the tests that this run repeated,
     # `;`-joined, in $receipt_repeated, empty for none. The result file of the run must exist and name
@@ -5327,11 +5327,13 @@ RECEIPT := REPEAT_NAMES + '''
         [[ -n "$2" && -f "$1" && ! -L "$1" ]] || return 0
         cp "$1" "$2.tmp" && mv -f "$2.tmp" "$2" || echo "note: the result of this run cannot be handed to its caller at $2" >&2
     }
-    # the two last lines of a version 2 receipt, or nothing
+    # the two last lines of a version 2 receipt in $receipt_tail, empty for none. The shell builds
+    # them itself: a command substitution would fork a child of this shell for text it already holds.
     receipt_repeat_lines() {
+        receipt_tail=""
         [[ -n "${receipt_repeated:-}" ]] || return 0
-        repeat_names_ok "$receipt_repeated" ";" || return 1
-        printf 'repeated=%s\nrepeated_tests=%s\n.' "$repeat_count" "$receipt_repeated"
+        repeat_names_ok "$receipt_repeated" ";" || { receipt_why="the repeated tests of this run have no valid names"; return 1; }
+        printf -v receipt_tail 'repeated=%s\nrepeated_tests=%s\n' "$repeat_count" "$receipt_repeated"
     }
     # UTC YYYY-MM-DDTHH:MM:SSZ to epoch seconds; nothing when it is not a real instant
     receipt_epoch() {
@@ -6352,7 +6354,7 @@ MAC_RECEIPT := '''
         mac_start_facts="$mac_facts"
     }
     mac_receipt_write() {
-        local tmp dir version tail
+        local tmp dir version step="" status=0
         mac_receipt_steady && mac_receipt_observe || return 1
         if [[ "$mac_facts" != "$mac_start_facts" ]]; then
             receipt_why="a Mac boundary fact changed during the subset run"
@@ -6365,16 +6367,26 @@ MAC_RECEIPT := '''
             receipt_why="$dir is not a writable directory"
             return 1
         fi
-        if receipt_fact version && version="$fact" && tail="$(receipt_repeat_lines)" && receipt_fact time &&
-            printf 'kind=macos-subset\nversion=%s\ntree=%s\nhead=%s\n%stime=%s\n%s' \
-                "$version" "$mac_start_tree" "$mac_start_head" "$mac_start_facts" "$fact" "${tail%.}" >"$tmp" &&
-            mac_receipt_parse "$tmp" && mac_receipt_steady && mac_receipt_path "$mac_start_tree" &&
-            [[ ! -e "$mac_receipt_file" || -f "$mac_receipt_file" ]] && mv "$tmp" "$mac_receipt_file"; then
+        # The step in progress names a failure that no earlier line explains.
+        {
+            step=version && receipt_fact version && version="$fact" &&
+                step=repeats && receipt_repeat_lines &&
+                step=time && receipt_fact time &&
+                step=write && printf 'kind=macos-subset\nversion=%s\ntree=%s\nhead=%s\n%stime=%s\n%s' \
+                    "$version" "$mac_start_tree" "$mac_start_head" "$mac_start_facts" "$fact" "$receipt_tail" >"$tmp" &&
+                step=parse && mac_receipt_parse "$tmp" &&
+                step=steady && mac_receipt_steady &&
+                step=path && mac_receipt_path "$mac_start_tree" &&
+                step=target && [[ ! -e "$mac_receipt_file" || -f "$mac_receipt_file" ]] &&
+                step=publish && mv "$tmp" "$mac_receipt_file" &&
+                step=done
+        } || status=$?
+        if [[ "$step" == done ]]; then
             receipt_note "wrote $mac_receipt_file"
             return 0
         fi
         rm -f "$tmp"
-        receipt_why="${receipt_why:-the Mac receipt could not be published}"
+        receipt_why="${receipt_why:-the $step step ended with status $status}"
         return 1
     }
     mac_receipt_match() {
