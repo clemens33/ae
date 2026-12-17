@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.73] - 2026-12-17
+Release proof: hp whole receipt of 026c4864ec918f286f5c4a8c8b8374c59cf6f652
+- Show the codex busy steer line in ae app and ae web, as ae chat does
+
 ## [v2026.12.72] - 2026-12-17
 Release proof: hp whole receipt of 720232cbc4d0a8c86bbadf18660ce6b9a6092d86
 - Refuse repeated Mac subset tests in words when the Mac receipt path is unknown
