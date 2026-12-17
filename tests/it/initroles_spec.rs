@@ -167,18 +167,18 @@ fn legacy_profile_flags_still_bind_the_requested_profiles() {
     let rig = Rig::new("roles-legacy", &["claude", "codex"]);
     let text = written(
         &rig,
-        &["init", "--yes", "--lead", "fablex", "--colead", "solx"],
+        &["init", "--yes", "--lead", "opus55x", "--colead", "sol62x"],
     );
     let config = ae::config::parse_identity(&text).expect("INI");
     assert!(
         config
             .roster
-            .contains(&("lead".to_owned(), "fablex".to_owned()))
+            .contains(&("lead".to_owned(), "opus55x".to_owned()))
     );
     assert!(
         config
             .roster
-            .contains(&("colead".to_owned(), "solx".to_owned()))
+            .contains(&("colead".to_owned(), "sol62x".to_owned()))
     );
     assert!(!command(&text, "lead").is_empty());
     assert!(!command(&text, "colead").is_empty());
@@ -199,8 +199,8 @@ fn invalid_role_values_and_conflicting_flags_leave_no_config_or_proposal() {
             "claude-opus-5-5",
         ],
         &["--colead-model", "gpt-6-luna", "--colead-effort", "ultra"],
-        &["--lead", "fablex", "--lead-effort", "low"],
-        &["--lead-effort", "low", "--lead", "fablex"],
+        &["--lead", "opus55x", "--lead-effort", "low"],
+        &["--lead-effort", "low", "--lead", "opus55x"],
         &["--solo", "--colead-harness", "codex"],
         &["--colead-harness", "codex", "--solo"],
         &["--lead-effort", "low", "--lead-effort", "high"],
@@ -382,7 +382,7 @@ fn terminal_accepts_recomputed_model_defaults_after_harness_changes() {
 #[test]
 fn terminal_can_choose_solo_and_skip_the_colead_model_and_effort() {
     let rig = Rig::new("roles-terminal-solo", &["claude", "codex"]);
-    terminal(&rig, &["--lead", "fablex"]);
+    terminal(&rig, &["--lead", "opus55x"]);
     answer(&rig, "Colead harness", "solo");
     wait_prompt(&rig, "Wrote config to");
     let text = std::fs::read_to_string(&rig.config).expect("interactive config");

@@ -260,7 +260,7 @@ fn runs(tool: ToolKind, foreground: &str, pid: u32, table: Option<&[Proc]>) -> b
 fn lab(tool: ToolKind, model: &str) -> Option<&'static str> {
     match tool.drawn_lab() {
         DrawnLab::Catalog(lab) => match crate::catalog::join(Request::Native(model)) {
-            Join::One(row) => row.lab.filter(|word| *word == lab.word()),
+            Join::One(row) => row.lab().filter(|word| *word == lab.word()),
             Join::None | Join::Several(_) => None,
         },
         DrawnLab::Label(lab) => crate::catalog::lab_named(lab.word()),

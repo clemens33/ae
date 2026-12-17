@@ -39,7 +39,8 @@ pub(crate) struct Model {
     pub(crate) kind: Kind,
     pub(crate) namespace: &'static str,
     pub(crate) id: &'static str,
-    /// A native row's provider name; a route row's canonical target's.
+    /// A native row's provider name; a route row's canonical target's. This is the source's
+    /// spelling: read it through [`Model::lab`].
     pub(crate) lab: Option<&'static str>,
     /// A route row's canonical `(namespace, id)`.
     pub(crate) canonical: Option<(&'static str, &'static str)>,
@@ -152,6 +153,17 @@ pub(crate) fn listing_in<'a>(rows: &'a [Model], request: Request<'_>) -> Listing
     }
 }
 
+/// Lab names the source spells another way than ae: its `xai` provider reads `SpaceXSI`, and
+/// declarations and the review rule say `xAI`.
+const LAB_ALIASES: &[(&str, &str)] = &[("SpaceXSI", "xAI")];
+
+impl Model {
+    /// ae's word for the lab this row names.
+    pub(crate) fn lab(&self) -> Option<&'static str> {
+        self.lab.map(|lab| alias(LAB_ALIASES, lab))
+    }
+}
+
 /// The snapshot's source day, `YYYY-MM-DD`.
 pub(crate) const SNAPSHOT_DATE: &str = snapshot::DATE;
 
@@ -216,11 +228,15 @@ fn native_in<'a>(rows: &'a [Model], namespace: Option<&str>, id: &str) -> Join<'
     }
 }
 
-/// The catalog's own spelling of the lab `word` names, in any ASCII case.
+/// ae's word for the lab `word` names, under either spelling and in any ASCII case.
 pub(crate) fn lab_named(word: &str) -> Option<&'static str> {
+    let word = LAB_ALIASES
+        .iter()
+        .find(|(from, _)| from.eq_ignore_ascii_case(word))
+        .map_or(word, |(_, to)| *to);
     snapshot::MODELS
         .iter()
-        .filter_map(|row| row.lab)
+        .filter_map(Model::lab)
         .find(|lab| lab.eq_ignore_ascii_case(word))
 }
 

@@ -6,113 +6,10 @@ use std::path::PathBuf;
 use crate::inventory::ServerId;
 use crate::meta::Selector;
 
-/// One profile `ae init` may offer, tied to the client/executable whose
-/// discovery makes it usable. Client and profile commands stay in
-/// [`DEFAULT_CONFIG`], so first-run seeding and init have one command catalog
-/// rather than two copies that can drift.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Profile {
-    /// Config key under `[profiles]`.
-    pub name: &'static str,
-    /// Executable looked up through doctor's PATH resolver.
-    pub harness: &'static str,
-    /// Model provider when the profile establishes one; `None` means an init
-    /// proposal cannot prove provider diversity from the command alone.
-    pub provider: Option<&'static str>,
-}
-
-/// The client/profile catalog shared by the seeded config and `ae init`.
-pub const PROFILE_CATALOG: &[Profile] = &[
-    Profile {
-        name: "opus5",
-        harness: "claude",
-        provider: Some("Anthropic"),
-    },
-    Profile {
-        name: "fable5",
-        harness: "claude",
-        provider: Some("Anthropic"),
-    },
-    Profile {
-        name: "fablex",
-        harness: "claude",
-        provider: Some("Anthropic"),
-    },
-    Profile {
-        name: "opusx",
-        harness: "claude",
-        provider: Some("Anthropic"),
-    },
-    Profile {
-        name: "gpt56sol",
-        harness: "codex",
-        provider: Some("OpenAI"),
-    },
-    Profile {
-        name: "gpt6astra",
-        harness: "codex",
-        provider: Some("OpenAI"),
-    },
-    Profile {
-        name: "gpt56luna",
-        harness: "codex",
-        provider: Some("OpenAI"),
-    },
-    Profile {
-        name: "gpt56terra",
-        harness: "codex",
-        provider: Some("OpenAI"),
-    },
-    Profile {
-        name: "astrax",
-        harness: "codex",
-        provider: Some("OpenAI"),
-    },
-    Profile {
-        name: "solx",
-        harness: "codex",
-        provider: Some("OpenAI"),
-    },
-    Profile {
-        name: "gpt56solx",
-        harness: "codex",
-        provider: Some("OpenAI"),
-    },
-    Profile {
-        name: "gpt61solx",
-        harness: "codex",
-        provider: Some("OpenAI"),
-    },
-    Profile {
-        name: "gpt62solx",
-        harness: "codex",
-        provider: Some("OpenAI"),
-    },
-    Profile {
-        name: "grok46",
-        harness: "grok",
-        provider: Some("xAI"),
-    },
-    Profile {
-        name: "agy",
-        harness: "agy",
-        provider: Some("Google"),
-    },
-    Profile {
-        name: "opencode",
-        harness: "opencode",
-        provider: None,
-    },
-    Profile {
-        name: "gemini",
-        harness: "gemini",
-        provider: None,
-    },
-];
-
 /// The config `ae` writes on a first run. `config.sample` in the repo is its
 /// byte-identical copy, pinned by `config_sample_is_the_seeded_config_byte_for_byte`.
-pub const DEFAULT_CONFIG: &str = r##"# ae config — auto-created on first run, yours to edit. Also mirrored in the repo as
+pub const DEFAULT_CONFIG: &str = concat!(
+    r##"# ae config — auto-created on first run, yours to edit. Also mirrored in the repo as
 # config.sample. INI-style: [section] headers, key = value, "#" starts a comment.
 # Run `ae init` to discover installed harnesses and propose a smaller starting roster.
 # New sessions read this whole file. Stopping + resuming an existing session (ae stop <name>;
@@ -133,38 +30,22 @@ grok = grok
 agy = agy
 opencode = opencode
 gemini = gemini
+muse = muse
 
 [profiles]
 # Register any CLI tool as a PROFILE: profile = "the shell command that launches it". A
 # profile is a reusable launch recipe, not an identity: an agent IS its NAME, bound to a
 # profile in [roster] below. The command must be ONE simple command (env assignments plus
 # one argv; no ; | & # redirections or $(…) outside quotes) — ae refuses anything else.
-# Model-named aliases: the prefix names the model + major, so the running model is legible at
-# a glance. STRICT pins (never --model best) — a model-named alias must not silently run a
-# different model; that would make the name lie and blind the model-drift alarm. Exact IDs
-# beat family aliases where they would drift: --model opus moved to Opus 5 the day it shipped.
-# These seeded profiles are install-time defaults, not a statement of which models are current.
-# Which profile fills which role is your spend policy (see [prompt] below); check each pin
-# against what your harnesses serve today.
-opus5 = "claude --permission-mode bypassPermissions --model claude-opus-5 --effort xhigh"
-gpt56sol = "codex --yolo -m gpt-5.6-sol -c model_reasoning_effort=xhigh"
-fable5 = "claude --permission-mode bypassPermissions --model fable --effort xhigh"
-gpt6astra = "codex --yolo -m gpt-6-astra -c model_reasoning_effort=xhigh"
-gpt56luna = "codex -m gpt-5.6-luna -c model_reasoning_effort=xhigh -a never"
-grok46 = "grok --always-approve -m grok-4.6 --effort high"
-gpt56terra = "codex --yolo -m gpt-5.6-terra -c model_reasoning_effort=xhigh"
-opencode = "opencode"
-# `ae init` uses these seat shortcuts and additional harness profiles.
-fablex = "claude --permission-mode bypassPermissions --model fable --effort xhigh"
-opusx = "claude --permission-mode bypassPermissions --model claude-opus-5 --effort xhigh"
-astrax = "codex --yolo -m gpt-6-astra -c model_reasoning_effort=xhigh"
-solx = "codex --yolo -m gpt-5.6-sol -c model_reasoning_effort=xhigh"
-gpt56solx = "codex -m gpt-5.6-sol -c model_reasoning_effort=xhigh -a never"
-gpt61solx = "codex -m gpt-6.1-sol -c model_reasoning_effort=xhigh -a never"
-gpt62solx = "codex -m gpt-6.2-sol -c model_reasoning_effort=xhigh -a never"
-agy = "agy --dangerously-skip-permissions"
-gemini = "gemini"
-
+# Most names carry the model, its version and the effort, so the running model is legible
+# at a glance. STRICT pins (never --model best, never a family alias): a named profile must
+# not silently run a different model, or the name lies and the model-drift alarm is blind.
+# These seeded profiles are the set of this release, not a promise about what your account
+# serves. Which profile fills which role is your spend policy (see [prompt] below); check
+# each pin against what your harnesses serve today.
+"##,
+    crate::seeds::seed_lines!(),
+    r##"
 [roster]
 # The agents promised to launch: name = profile. The NAME is the identity of the agent — it is
 # addressed as <name> in the session and <session>:<name> across sessions; the profile is
@@ -175,9 +56,9 @@ gemini = "gemini"
 # The orchestrator seat: a strong model at medium effort is recommended when it decides and
 # coordinates for you; a cheaper profile, like the first-run default, only when it merely
 # shows status and passes messages on.
-lead = fable5
-colead = gpt6astra
-orchestrator = gpt56luna
+lead = fable52h
+colead = astra63h
+orchestrator = luna6orch
 
 [workspace]
 # main = the standing main seat (a [roster] NAME) — under lead-pair a technical lifecycle
@@ -243,7 +124,8 @@ version_probe = on
 # SPEND POLICY: keep replies short.
 # Cite the file for every claim.
 # """
-"##;
+"##,
+);
 
 /// The text `ae compact` prints when it needs a name it cannot default.
 pub const COMPACT_USAGE: &str =
@@ -924,6 +806,10 @@ pub fn is_direct_child_name(name: &str) -> bool {
 }
 
 #[cfg(test)]
+#[path = "entry_seeds_spec.rs"]
+mod entry_seeds_spec;
+
+#[cfg(test)]
 mod tests {
 
     #[test]
@@ -1535,12 +1421,11 @@ mod tests {
         assert!(DEFAULT_CONFIG.contains("\n[workspace]\n"));
         assert!(DEFAULT_CONFIG.contains("\n[prompt]\n"));
         assert!(DEFAULT_CONFIG.contains(
-            "gpt6astra = \"codex --yolo -m gpt-6-astra -c model_reasoning_effort=xhigh\"\n"
+            "astra63h = \"codex --yolo -m gpt-6.3-astra -c model_reasoning_effort=high\"\n"
         ));
-        assert!(DEFAULT_CONFIG.contains("colead = gpt6astra\n"));
-        assert!(DEFAULT_CONFIG.contains("orchestrator = gpt56luna\n"));
+        assert!(DEFAULT_CONFIG.contains("colead = astra63h\n"));
+        assert!(DEFAULT_CONFIG.contains("orchestrator = luna6orch\n"));
         assert!(DEFAULT_CONFIG.contains("model_reasoning_effort=xhigh"));
-        assert!(!DEFAULT_CONFIG.contains("sonnet5"));
         assert!(DEFAULT_CONFIG.contains("Prefer TypeScript.\"\n"));
         assert!(DEFAULT_CONFIG.contains("# instructions = \"\"\"\n"));
         assert!(
@@ -1567,6 +1452,13 @@ mod tests {
                 "gpt6astra",
                 "gpt56luna",
                 "grok46",
+                "gpt56terra",
+                "fablex",
+                "opusx",
+                "astrax",
+                "solx",
+                "gpt61solx",
+                "gpt62solx",
                 "STRONG DEV",
                 "BRAINPOWER",
                 "CHORES",

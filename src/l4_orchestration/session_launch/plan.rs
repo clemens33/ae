@@ -303,7 +303,8 @@ impl PlanParser<'_> {
             let raw = self.value(word.strip_prefix("--seat="));
             let Some((agent, profile)) = raw.split_once('=') else {
                 return Err(
-                    "Error: --seat requires <agent>=<profile> (e.g. --seat lead=solx).".to_owned(),
+                    "Error: --seat requires <agent>=<profile> (e.g. --seat lead=sol62h)."
+                        .to_owned(),
                 );
             };
             if agent.is_empty() || profile.is_empty() {

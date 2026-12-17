@@ -35,6 +35,9 @@ use super::cli::{OwnedScratch, ae, git_in};
 use super::parity::{Invocation, capture::raw};
 use super::phase2::{run_tmux, tmux_present};
 
+#[path = "seedsentry_spec.rs"]
+mod seedsentry_spec;
+
 const IDLE_CONFIG: &str = "[profiles]\nidle = \"sleep 600\"\n\n[roster]\nlead = idle\n\n\
      [workspace]\nmain = lead\nlayout = vertical\nwatchdog = false\n";
 

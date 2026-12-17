@@ -1869,7 +1869,7 @@ fn a_fresh_home_validates_seat_profiles_against_the_default_before_seeding_it() 
     assert!(
         stderr.contains("unknown profile 'missing'")
             && stderr.contains("Known profiles:")
-            && stderr.contains("fable5"),
+            && stderr.contains("fable52h"),
         "the embedded defaults decide the refusal: {stderr}"
     );
     assert!(!rig.home.exists(), "an invalid override writes no state");
@@ -1878,7 +1878,7 @@ fn a_fresh_home_validates_seat_profiles_against_the_default_before_seeding_it() 
     let mut command = rig.launch_command_with_server(
         "socket",
         &rig.sock.display().to_string(),
-        &["--local", "lnfreshgood", "--lead", "fable5"],
+        &["--local", "lnfreshgood", "--lead", "fable52h"],
     );
     command.env(
         "PATH",
@@ -1904,7 +1904,7 @@ fn a_fresh_home_validates_seat_profiles_against_the_default_before_seeding_it() 
         "validation and seeding use the same snapshot"
     );
     assert!(
-        rig.meta("lnfreshgood").contains("profile.main=fable5\n"),
+        rig.meta("lnfreshgood").contains("profile.main=fable52h\n"),
         "the validated default override reaches meta"
     );
 }

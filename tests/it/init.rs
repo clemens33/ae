@@ -13,6 +13,9 @@ use super::cli::{OwnedScratch, ae};
 #[path = "initroles_spec.rs"]
 mod initroles_spec;
 
+#[path = "seedsinit_spec.rs"]
+mod seedsinit_spec;
+
 struct Rig {
     scratch: OwnedScratch,
     config: PathBuf,
@@ -235,7 +238,7 @@ fn force_backs_up_then_atomically_replaces_a_regular_config() {
     assert_eq!(code, Some(0), "{stdout}\n{stderr}");
     assert!(stdout.contains("Backed up config to"), "{stdout}");
     let written = std::fs::read_to_string(&rig.config).expect("new config");
-    assert!(written.contains("lead = grok46\ncolead = agy\norchestrator = grok46\n"));
+    assert!(written.contains("lead = grok47h\ncolead = gemini4neonh\norchestrator = grok47h\n"));
     let backups: Vec<PathBuf> = std::fs::read_dir(rig.config.parent().unwrap_or(Path::new(".")))
         .expect("config dir")
         .flatten()

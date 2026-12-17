@@ -14,23 +14,23 @@ codex = codex
 grok = grok
 
 [profiles]
-opus5 = "claude --permission-mode bypassPermissions --model claude-opus-5 --effort xhigh"
-gpt56sol = "codex --yolo -m gpt-5.6-sol -c model_reasoning_effort=xhigh"
-fable5 = "claude --permission-mode bypassPermissions --model fable --effort xhigh"
-gpt6astra = "codex --yolo -m gpt-6-astra -c model_reasoning_effort=xhigh"
-gpt56luna = "codex -m gpt-5.6-luna -c model_reasoning_effort=xhigh -a never"
-gpt62sol-medium = "codex -m gpt-6.2-sol -c model_reasoning_effort=medium -a never"
-grok46 = "grok --always-approve -m grok-4.6 --effort high"
+fable52h = "claude --permission-mode bypassPermissions --model claude-fable-5-2 --effort high"
+opus55x = "claude --permission-mode bypassPermissions --model claude-opus-5-5 --effort xhigh"
+astra63h = "codex --yolo -m gpt-6.3-astra -c model_reasoning_effort=high"
+sol62x = "codex --yolo -m gpt-6.2-sol -c model_reasoning_effort=xhigh"
+luna6orch = "codex -m gpt-6-luna -c model_reasoning_effort=xhigh -a never"
+sol62-medium-orch = "codex -m gpt-6.2-sol -c model_reasoning_effort=medium -a never"
+grok47h = "grok --always-approve -m grok-4.7 --effort high"
 muse = "muse"
 
 [prices]
-sol_discount = gpt-5.6-sol,1.25,2.5,0.125,10
+sol_discount = gpt-6.2-sol,1.25,2.5,0.125,10
 
 [roster]
-lead = fable5
-colead = gpt6astra
-# gpt56luna instead only if the seat merely shows status and passes messages on
-orchestrator = gpt62sol-medium
+lead = fable52h
+colead = astra63h
+# luna6orch instead only if the seat merely shows status and passes messages on
+orchestrator = sol62-medium-orch
 
 [workspace]
 main = lead

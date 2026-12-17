@@ -34,8 +34,8 @@ Discover installed agent harnesses and write the starting config:
 ae init
 ```
 
-The command resolves only the six supported harness executables (`claude`, `codex`, `grok`,
-`agy`, `opencode`, `gemini`) on `PATH`; it exits 1 when none is found. It does not run a
+The command resolves only the seven supported harness executables (`claude`, `codex`, `grok`,
+`agy`, `opencode`, `gemini`, `muse`) on `PATH`; it exits 1 when none is found. It does not run a
 harness, inspect login state, access the network, or infer model availability. It asks for the
 lead's and the colead's harness, model and effort, then an orchestrator profile and a palette
 (Enter takes each default; with Claude Code and Codex installed that is lead

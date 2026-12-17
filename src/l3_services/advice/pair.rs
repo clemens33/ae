@@ -364,6 +364,9 @@ mod tests {
             (None, None, Lab::Unknown),
             (None, Some("openai"), known("OpenAI", "openai")),
             (None, Some("OpenRouter"), Lab::Unknown),
+            // Two source names of one lab are that lab, and contradict nothing.
+            (None, Some("SpaceXSI"), known("xAI", "SpaceXSI")),
+            (Some(claim("xAI")), Some("SpaceXSI"), known("xAI", "xAI")),
             (Some(claim("OpenAI")), None, known("OpenAI", "OpenAI")),
             (
                 Some(claim("OpenAI")),
@@ -391,6 +394,25 @@ mod tests {
         ] {
             let shown = shown(claimed, declared);
             assert_eq!(Lab::of(&shown), expected, "{shown}");
+        }
+    }
+
+    #[test]
+    fn two_source_names_of_one_lab_never_make_a_cross_provider_pair() {
+        for (driver, navigator) in [
+            ("xAI", "SpaceXSI"),
+            ("SpaceXSI", "xai"),
+            ("spacexsi", "XAI"),
+        ] {
+            let text = paired(
+                shown(None, Some(driver)),
+                shown(None, Some(navigator)),
+                Class::Bounded,
+            );
+            assert!(
+                text.contains("no pair, labs are equal: 1 (d + n)\n"),
+                "{driver}/{navigator}: {text}"
+            );
         }
     }
 
