@@ -21,7 +21,7 @@ See the [bridge protocol](../internals/bridge-protocol.md) for the substrate it 
 
 A text of more than 3900 UTF-16 units goes out as numbered messages, at most 8 for one text, cut at a line end or a blank where there is one. Every part of a forwarded row starts with `[session] <speaker> (i/n)`, so a Telegram reply to any part reaches the sender. A text of the bridge's own, such as a command answer, starts with `(i/n)`. A text that needs more than 8 parts ends after seven with a part that says the rest is in `ae web` or the chat. The parts go out in order: when Telegram refuses one, the later ones wait, and a retry starts at the refused part. A bridge restart in the middle of a split message sends its accepted parts again.
 
-Stored asks and replies can be this long (the chat reads a body up to 64 KiB). A `say` line cannot: it is cut at 3500 characters when it is written to the journal, before the bridge reads it.
+Stored asks and replies can be this long (the chat reads a body up to 64 KiB). A `say` line cannot: it is cut at 3500 characters when it is written to the journal, before the bridge reads it. The kept line can still pass 3900 UTF-16 units (an emoji counts two), and then it is split like any other row.
 
 ## Dependencies
 

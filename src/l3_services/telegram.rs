@@ -47,7 +47,7 @@
 //! two-phase commit with a party that does not offer one. It is bounded to ONE
 //! event, and it duplicates rather than loses.
 //!
-//! A long event goes out as several messages ([`split`]). The pump remembers in
+//! A long event goes out as several messages (`split`). The pump remembers in
 //! memory how many Telegram accepted and resumes at the next, so a retry repeats
 //! none of them. A restart, or a ledger replaced meanwhile, sends that one
 //! event's accepted messages again.
@@ -703,7 +703,7 @@ impl Api {
     }
 
     /// POST one message to `sendMessage`. Telegram refuses a text over 4096
-    /// characters, so a caller cuts a longer one with [`split::parts`].
+    /// characters, so a caller cuts a longer one with `split::parts`.
     ///
     /// # Errors
     ///
@@ -1588,7 +1588,7 @@ impl Outbound {
         }
         for line in complete_lines(&window) {
             let width = as_bytes_count(line.len());
-            let messages = match self.wanted(line) {
+            let text = match self.wanted(line) {
                 Wanted::Skip => {
                     pass.skipped += 1;
                     position.offset += width;
@@ -1599,13 +1599,13 @@ impl Outbound {
                     position.offset += width;
                     continue;
                 }
-                Wanted::Send(messages) => messages,
+                Wanted::Send(text) => text,
             };
             if let Err(failure) = self.durable_before_send(position, &mut durable_at) {
                 pass.failure = Some(failure);
                 break;
             }
-            match self.send_row(api, position, &messages) {
+            match self.send_row(api, position, &text) {
                 Ok(()) => {
                     self.remember(line);
                     // THE ADVANCE IS THE CHECKPOINT, and neither happens
@@ -1652,10 +1652,13 @@ impl Outbound {
         Ok(pass)
     }
 
-    /// Send the messages of the row at `row` that Telegram has not accepted
-    /// yet, in order, stopping at the first it refuses.
-    fn send_row(&mut self, api: &Api, row: Cursor, messages: &[String]) -> Result<(), SendFailure> {
-        let text = hash_of(messages);
+    /// Send the chat row at `row` as the messages it takes, from the first
+    /// Telegram has not accepted, stopping at one it refuses.
+    fn send_row(&mut self, api: &Api, row: Cursor, rendered: &str) -> Result<(), SendFailure> {
+        // The first line is the header `render` wrote, which a reply is routed by.
+        let (head, body) = rendered.split_once('\n').unwrap_or((rendered, ""));
+        let messages = split::parts(Some(head), body);
+        let text = hash_of(&messages);
         let done = self
             .partial
             .filter(|held| held.row == row && held.text == text)
@@ -1804,10 +1807,15 @@ impl Outbound {
         self.sent.push_back(hash_of(line));
     }
 
-    /// The messages one chat row becomes: the session label and the speaker on
-    /// the first line of each, the header a reply is routed back by.
-    fn render(&self, speaker: &str, body: &str) -> Vec<String> {
-        split::parts(Some(&format!("[{}] {speaker}", self.label)), body)
+    /// The message body one chat row becomes: the session label and the
+    /// speaker on the first line, the header a reply is routed back by.
+    fn render(&self, speaker: &str, body: &str) -> String {
+        let head = format!("[{}] {speaker}", self.label);
+        if body.is_empty() {
+            head
+        } else {
+            format!("{head}\n{body}")
+        }
     }
 }
 
@@ -1874,8 +1882,8 @@ enum Wanted {
     Skip,
     /// Older than the cutoff: kept in the ledger, never sent.
     Stale,
-    /// These messages, in order.
-    Send(Vec<String>),
+    /// This message.
+    Send(String),
 }
 
 /// Read at most [`MAX_PASS_BYTES`] of the log, starting at `from`.
