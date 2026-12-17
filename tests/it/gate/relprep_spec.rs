@@ -162,10 +162,12 @@ impl Fixture {
         // Release-verify needs Perl. Reuse it for fixture checksums and the HEAD-move shim.
         let real_perl = passed(run_in(&f.home, &f.repo, "sh", &["-c", "command -v perl"]));
         let real_git = passed(run_in(&f.home, &f.repo, "sh", &["-c", "command -v git"]));
+        let real_mktemp = passed(run_in(&f.home, &f.repo, "sh", &["-c", "command -v mktemp"]));
         for (name, value) in [
             ("real-perl", real_perl),
             ("real-git", real_git),
             ("real-date", real_date),
+            ("real-mktemp", real_mktemp),
         ] {
             let path = value.trim().replace('\'', "'\\''");
             executable(
@@ -182,6 +184,31 @@ case "$*" in
     '-u +%s') echo 1796212800 ;;
     *) exec real-date "$@" ;;
 esac
+"#,
+        );
+        // Witness of every path that a recipe gets from `mktemp`; it sees no other creation, such as `mkdir`.
+        // macOS `mktemp -d` ignores TMPDIR and makes its folder in the per-user temporary directory, outside
+        // the fixture's registered root, so a leak there neither shows in the files of the fixture's TMPDIR
+        // nor goes with the fixture. The bare form therefore gets an explicit template under TMPDIR, which
+        // both mktemp flavours honour. The recipe's own removal stays what is under test. The shim writes
+        // down `d` (folder) or `f` (file), a blank and the absolute path of each path it returned. A record
+        // that cannot be written fails the call, so no half record can satisfy the witness.
+        executable(
+            &f.bin.join("mktemp"),
+            r#"#!/bin/sh
+if [ "$#" -eq 0 ]; then
+    set -- "$TMPDIR/tmp.XXXXXXXX"
+elif [ "$#" -eq 1 ] && [ "$1" = -d ]; then
+    set -- -d "$TMPDIR/tmp.XXXXXXXX"
+fi
+made="$(real-mktemp "$@")" || exit $?
+case "$made" in
+    /*) full="$made" ;;
+    *) full="$PWD/$made" ;;
+esac
+if [ -d "$full" ]; then kind=d; else kind=f; fi
+printf '%s %s\n' "$kind" "$full" >>"$SPEC_HOME/mktemp-made" || exit $?
+printf '%s\n' "$made"
 "#,
         );
         executable(
@@ -409,6 +436,49 @@ esac
 
     fn no_candidate(&self) {
         assert!(self.git(&["branch", "--list", BRANCH]).is_empty());
+    }
+
+    /// Forget what the `mktemp` shim wrote down, before the call that is observed.
+    fn forget_made(&self) {
+        if let Err(err) = fs::remove_file(self.home.join("mktemp-made")) {
+            assert_eq!(
+                err.kind(),
+                std::io::ErrorKind::NotFound,
+                "clear the mktemp record: {err}"
+            );
+        }
+    }
+
+    /// Every temporary file or folder that the call since `forget_made` created is gone. The record is the
+    /// shim's witness, so the check holds on every platform. A record without a folder fails too: it would
+    /// mean that nothing was observed. Only a missing path counts as gone; any other error leaves the
+    /// result unknown and fails.
+    fn made_is_gone(&self, what: &str) {
+        let record = match fs::read_to_string(self.home.join("mktemp-made")) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(err) => panic!("{what}: read the mktemp record: {err}"),
+        };
+        let made: Vec<(&str, &str)> = record
+            .lines()
+            .map(|line| {
+                line.split_once(' ')
+                    .expect("kind and path in a record line")
+            })
+            .collect();
+        assert!(
+            made.iter().any(|(kind, _)| *kind == "d"),
+            "{what}: the recipe made no temporary folder, so no cleanup was observed: {record:?}"
+        );
+        let mut left = Vec::new();
+        for (_, path) in made {
+            match fs::symlink_metadata(path) {
+                Ok(_) => left.push(path),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => panic!("{what}: cannot tell whether {path} is gone: {err}"),
+            }
+        }
+        assert!(left.is_empty(), "{what} left scratch behind: {left:?}");
     }
 
     fn one_worktree(&self) {
@@ -1181,17 +1251,21 @@ fi
     );
     let hit = f.home.join("failure-hit");
     for failure in ["fetch", "worktree", "generate", "commit"] {
+        f.forget_made();
         let response = f.prepare(&[("SPEC_FAIL", failure)]);
         assert_eq!(read(&hit), format!("{failure}\n"));
         fs::remove_file(&hit).expect("clear the tool observation");
         refused("release-prepare", failure, response);
         f.one_worktree();
+        // Every file and folder that the recipe made through mktemp.
+        f.made_is_gone(failure);
+        // Anything else in the fixture's TMPDIR, whichever tool made it.
         assert_eq!(
             fs::read_dir(f.home.join("tmp"))
                 .expect("scratch directory")
                 .count(),
             0,
-            "{failure} left scratch behind"
+            "{failure} left files in TMPDIR"
         );
         assert_eq!(f.git(&["rev-parse", "HEAD"]), f.parent);
         f.no_candidate();
