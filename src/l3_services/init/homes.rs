@@ -149,3 +149,44 @@ pub(super) fn with_rows(text: &str, homes: &[Home]) -> String {
     }
     output
 }
+
+#[cfg(test)]
+mod tests {
+    use super::candidates;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn only_a_regular_file_or_a_real_directory_marks_a_home() {
+        // A short name: a socket path has a small limit.
+        let root = std::env::temp_dir().join(format!("aeh{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for dir in [
+            ".claude-gone",
+            ".claude-link",
+            ".claude-ok",
+            ".codex-dir",
+            ".codex-ok",
+            ".codex-s",
+        ] {
+            fs::create_dir_all(root.join(dir)).expect("home");
+        }
+        // No marker: a dangling link, a link to a file, a directory, a socket.
+        symlink("nowhere", root.join(".claude-gone/.claude.json")).expect("dangling");
+        fs::write(root.join("target"), "{}").expect("target");
+        symlink("../target", root.join(".claude-link/.credentials.json")).expect("link");
+        fs::create_dir(root.join(".codex-dir/auth.json")).expect("directory");
+        let _socket = UnixListener::bind(root.join(".codex-s/auth.json")).expect("socket");
+        // Markers.
+        fs::write(root.join(".claude-ok/.claude.json"), "{}").expect("file");
+        fs::create_dir(root.join(".codex-ok/sessions")).expect("sessions");
+
+        let offered: Vec<String> = candidates(&root, |_| true)
+            .into_iter()
+            .map(|home| home.dir)
+            .collect();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(offered, [".claude-ok", ".codex-ok"]);
+    }
+}

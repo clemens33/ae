@@ -1113,7 +1113,7 @@ pub fn run(
         path,
         tail,
         &found,
-        &homes,
+        || homes,
         interactive.then(|| std::io::stdin().lock()).as_mut(),
         out,
         err,
@@ -1126,11 +1126,12 @@ fn run_with(
     path: &Path,
     tail: &[String],
     found: &[Discovery],
-    homes: &[Home],
+    homes: impl FnOnce() -> Vec<Home>,
     mut terminal: Option<&mut impl Read>,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
+    let homes = homes();
     let args = match parse(tail) {
         Ok(args) => args,
         Err(word) => {
@@ -1164,7 +1165,7 @@ fn run_with(
         && !args.yes
     {
         let confirmed = if prompt_choices(&args, &mut choices, found, input, out)? {
-            homes::confirm(homes, input, out)?
+            homes::confirm(&homes, input, out)?
         } else {
             None
         };
@@ -1588,7 +1589,7 @@ mod tests {
                 &path,
                 &[],
                 &discovered,
-                &[],
+                Vec::new,
                 Some(&mut script.as_bytes()),
                 &mut out,
                 &mut err,
@@ -1597,6 +1598,38 @@ mod tests {
             assert_eq!(code, EXIT_FAILED, "{script:?}");
             assert!(!path.exists(), "{script:?}");
             assert!(String::from_utf8_lossy(&err).contains("config was not written"));
+        }
+    }
+
+    #[test]
+    fn only_a_confirmation_at_a_terminal_lists_the_account_homes() {
+        let discovered = found(&["claude", "codex"]);
+        let scratch = Scratch::new("no-scan");
+        let path = scratch.0.join("config");
+        let enter = "\n".repeat(10);
+        let cases: [(&[&str], Option<&str>, bool); 4] = [
+            (&["--yes", "--force"], Some(&enter), false),
+            (&["--no-such-flag"], Some(&enter), false),
+            (&["--force"], None, false),
+            (&["--force"], Some(&enter), true),
+        ];
+        for (flags, script, listed) in cases {
+            let mut asked = false;
+            let mut input = script.map(str::as_bytes);
+            run_with(
+                &path,
+                &words(flags),
+                &discovered,
+                || {
+                    asked = true;
+                    Vec::new()
+                },
+                input.as_mut(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .expect("streams");
+            assert_eq!(asked, listed, "{flags:?} {script:?}");
         }
     }
 
@@ -1618,7 +1651,7 @@ mod tests {
                 &path,
                 &tail,
                 &discovered,
-                &[],
+                Vec::new,
                 Some(&mut script.as_bytes()),
                 &mut out,
                 &mut err,
@@ -1659,7 +1692,7 @@ mod tests {
                 &path,
                 &tail,
                 &discovered,
-                &[],
+                Vec::new,
                 None::<&mut &[u8]>,
                 &mut out,
                 &mut err,
