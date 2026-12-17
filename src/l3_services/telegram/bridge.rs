@@ -954,6 +954,75 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::time::Duration;
 
+    #[test]
+    fn tgsend_c_the_bridge_logs_the_named_poller_conflict_once_per_episode() {
+        use crate::telegram::tests::{CHAT, Fake, Reply};
+        use std::sync::atomic::AtomicBool;
+
+        let conflict = Reply::json(
+            409,
+            r#"{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request"}"#,
+        );
+        let quiet = Reply::json(200, r#"{"ok":true,"result":[]}"#);
+        let fake = Fake::start(vec![
+            conflict.clone(),
+            Reply::json(500, r#"{"ok":false}"#),
+            conflict.clone(),
+            quiet,
+            conflict,
+        ]);
+        let api = Arc::new(fake.api());
+        let root = std::env::temp_dir().join(format!("ae-tg-poller-log-{}", std::process::id()));
+        let paths = Paths::under(&root);
+        std::fs::create_dir_all(paths.state()).unwrap();
+        let policy = crate::telegram::inbound::Policy::new(CHAT, vec!["42".to_owned()]);
+        let stop = Arc::new(AtomicBool::new(false));
+        let (words, inbox) = std::sync::mpsc::channel();
+
+        let poller = super::spawn_inbound(
+            Arc::clone(&api),
+            policy,
+            &paths,
+            Knobs::default(),
+            &relay(),
+            words,
+            Arc::clone(&stop),
+        );
+        let logged = (0..3)
+            .map(|_| inbox.recv_timeout(Duration::from_secs(20)))
+            .collect::<Vec<_>>();
+        stop.store(true, Ordering::Relaxed);
+        poller.join().unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+
+        let mut err = Vec::new();
+        for word in logged {
+            super::say(
+                &api,
+                word.expect("the inbound poller stopped logging"),
+                &mut err,
+            )
+            .unwrap();
+        }
+        let text = String::from_utf8(err).unwrap();
+        let log = text.lines().collect::<Vec<_>>();
+        let named = "another bridge polls this token";
+        assert_eq!(log.len(), 3);
+        assert!(log[0].contains(named));
+        assert!(
+            log[1].contains("500") && !log[1].contains(named),
+            "the repeat must stay quiet"
+        );
+        assert!(
+            log[2].contains(named),
+            "the conflict after recovery must open a new episode"
+        );
+        assert!(
+            fake.requests().len() >= 5,
+            "a new episode needs a successful poll between conflicts"
+        );
+    }
+
     /// A bridge relay with no cutoff and no carried asks.
     fn relay() -> super::Relay {
         super::Relay::new(

@@ -1308,6 +1308,152 @@ mod tests {
         }]
     }
 
+    #[test]
+    fn tgsend_c_the_poll_cycle_waits_for_retry_after_and_preserves_the_offset() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::Duration;
+
+        let dir = temp("retry-after-poll");
+        let clock = Arc::new(AtomicU64::new(0));
+        let quiet = Reply::json(200, r#"{"ok":true,"result":[]}"#);
+        let fake = Fake::start(vec![
+            Reply::json(
+                429,
+                r#"{"ok":false,"error_code":429,"parameters":{"retry_after":120}}"#,
+            ),
+            quiet,
+        ]);
+        let api = crate::telegram::tests::clocked_api(&fake, &clock);
+        let recorder = Recorder::default();
+        let mut inbox = Inbox::new(&dir, Knobs::default());
+        store_offset(&inbox.offset_path(), 42).unwrap();
+
+        let limited = cycle(&mut inbox, &api, &recorder);
+        let held = cycle(&mut inbox, &api, &recorder);
+        let held_offset = load_offset(&inbox.offset_path()).unwrap();
+        let early_requests = requested_offsets(&fake);
+        clock.store(120_000, Ordering::Relaxed);
+        let released = cycle(&mut inbox, &api, &recorder);
+        let final_offset = load_offset(&inbox.offset_path()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(limited.retry_after, Duration::from_secs(120));
+        assert!(
+            held.retry_after >= Duration::from_secs(120),
+            "a held poll must wait for release"
+        );
+        assert!(
+            held.failure.is_some(),
+            "a suppressed attempt is not a successful poll"
+        );
+        assert_eq!(early_requests, [43]);
+        assert_eq!(held_offset, 42);
+        assert_eq!(released.failure, None);
+        assert_eq!(requested_offsets(&fake), [43, 43]);
+        assert_eq!(final_offset, 42);
+    }
+
+    #[test]
+    fn tgsend_c_only_a_second_poller_publishes_an_episode_until_poll_recovers() {
+        let dir = temp("poll-conflict-episode");
+        let conflict = Reply::json(
+            409,
+            r#"{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request; make sure that only one bot instance is running"}"#,
+        );
+        let fake = Fake::start(vec![
+            conflict.clone(),
+            Reply::json(500, r#"{"ok":false}"#),
+            conflict.clone(),
+            Reply::json(200, r#"{"ok":true,"result":[]}"#),
+            Reply::json(
+                409,
+                r#"{"ok":false,"error_code":409,"description":"Conflict: can't use getUpdates method while webhook is active"}"#,
+            ),
+            Reply::json(
+                409,
+                r#"{"ok":false,"error_code":409,"description":"Conflict: unknown case"}"#,
+            ),
+            Reply::json(409, "unreadable"),
+            conflict,
+        ]);
+        let api = fake.api();
+        let recorder = Recorder::default();
+        let mut inbox = Inbox::new(&dir, Knobs::default());
+        store_offset(&inbox.offset_path(), 42).unwrap();
+        let marker = dir.join("poll-conflict");
+        let polls = (0_i64..8)
+            .map(|step| {
+                let cycle = inbox.poll(&api, &policy(), &world(), &recorder, &recorder, NOW + step);
+                let failure = cycle.failure.as_ref().map(ToString::to_string);
+                (failure, std::fs::read_to_string(&marker).ok())
+            })
+            .collect::<Vec<_>>();
+        let offset = load_offset(&inbox.offset_path()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let named = "another bridge polls this token";
+        assert!(polls[0].0.as_deref().unwrap().contains(named));
+        let since = polls[0]
+            .1
+            .as_deref()
+            .expect("a conflict must publish status");
+        assert_eq!(
+            since.trim(),
+            crate::time::Timestamp::from_epoch(NOW).to_string()
+        );
+        assert_eq!(
+            polls[1].1.as_deref(),
+            Some(since),
+            "a 500 must not end the episode"
+        );
+        assert_eq!(
+            polls[2].1.as_deref(),
+            Some(since),
+            "a repeat keeps the original since time"
+        );
+        assert_eq!(
+            polls[3],
+            (None, None),
+            "a successful poll clears the episode"
+        );
+        for (failure, status) in &polls[4..7] {
+            assert!(!failure.as_deref().unwrap().contains(named));
+            assert_eq!(
+                status, &None,
+                "other 409 causes must not publish the conflict"
+            );
+        }
+        assert!(polls[7].0.as_deref().unwrap().contains(named));
+        let since_again = polls[7]
+            .1
+            .as_deref()
+            .expect("a new conflict must publish status");
+        assert_eq!(
+            since_again.trim(),
+            crate::time::Timestamp::from_epoch(NOW + 7).to_string()
+        );
+        assert_eq!(offset, 42, "a conflict must never checkpoint an update");
+    }
+
+    #[test]
+    fn tgsend_c_a_successful_poll_clears_a_previous_incarnations_conflict() {
+        let dir = temp("old-poll-conflict");
+        let marker = dir.join("poll-conflict");
+        std::fs::write(&marker, "2026-01-02T03:04:05Z\n").unwrap();
+        let fake = Fake::one(Reply::json(200, r#"{"ok":true,"result":[]}"#));
+        let mut inbox = Inbox::new(&dir, Knobs::default());
+
+        let result = cycle(&mut inbox, &fake.api(), &Recorder::default());
+        let remained = marker.exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(result.failure, None);
+        assert!(
+            !remained,
+            "a prior daemon's conflict must not outlive a good poll"
+        );
+    }
+
     // ─── the fake getUpdates server ──────────────────────────────────────
     //
     // THE PRODUCT GATE. Everything above this line tests a decision; what

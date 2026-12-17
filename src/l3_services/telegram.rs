@@ -2536,6 +2536,198 @@ mod tests {
         assert_eq!(restored, body);
     }
 
+    // The test clock is optional on the baseline, which neither exposes nor
+    // honors a deadline. An inherent Api::with_clock takes precedence once
+    // the product gains it, so the same test bytes drive both candidates.
+    #[allow(dead_code, reason = "only the tests-only baseline needs the fallback")]
+    trait BaselineClock {
+        fn with_clock(self, clock: Arc<std::sync::atomic::AtomicU64>) -> Self;
+    }
+
+    impl BaselineClock for Api {
+        fn with_clock(self, _: Arc<std::sync::atomic::AtomicU64>) -> Self {
+            self
+        }
+    }
+
+    pub(super) fn clocked_api(fake: &Fake, clock: &Arc<std::sync::atomic::AtomicU64>) -> Api {
+        fake.api().with_clock(Arc::clone(clock))
+    }
+
+    fn server_wait(seconds: u64) -> Reply {
+        Reply::json(
+            429,
+            &format!(r#"{{"ok":false,"error_code":429,"parameters":{{"retry_after":{seconds}}}}}"#),
+        )
+    }
+
+    fn capped_wait(method: &str, success: Reply, accepted: impl Fn(&Api) -> bool) {
+        let clock = Arc::new(std::sync::atomic::AtomicU64::new(1_000));
+        let fake = Fake::start(vec![server_wait(4_000), success]);
+        let api = clocked_api(&fake, &clock);
+
+        assert!(
+            !accepted(&api),
+            "{method}: the server refused the first call"
+        );
+        assert_eq!(fake.requests().len(), 1);
+        clock.store(3_600_999, Ordering::Relaxed);
+        assert!(
+            !accepted(&api),
+            "{method}: the capped deadline is still 1 ms away"
+        );
+        assert_eq!(
+            fake.requests().len(),
+            1,
+            "{method}: a held call reached the wire"
+        );
+
+        clock.store(3_601_000, Ordering::Relaxed);
+        assert!(accepted(&api), "{method}: the capped deadline has passed");
+        let on_wire = fake.requests();
+        assert_eq!(on_wire.len(), 2);
+        for request in on_wire {
+            assert!(request.path.ends_with(&format!("/{method}")));
+        }
+    }
+
+    #[test]
+    fn tgsend_c_send_message_honors_the_capped_deadline() {
+        capped_wait("sendMessage", Reply::ok(), |api| {
+            api.send_message("hello").is_ok()
+        });
+    }
+
+    #[test]
+    fn tgsend_c_edit_message_honors_the_capped_deadline() {
+        capped_wait("editMessageText", Reply::ok(), |api| {
+            api.edit_html(42, "<b>hello</b>").is_ok()
+        });
+    }
+
+    #[test]
+    fn tgsend_c_pin_message_honors_the_capped_deadline() {
+        capped_wait("pinChatMessage", Reply::ok(), |api| api.pin(42).is_ok());
+    }
+
+    #[test]
+    fn tgsend_c_get_updates_honors_the_capped_deadline() {
+        capped_wait(
+            "getUpdates",
+            Reply::json(200, r#"{"ok":true,"result":[]}"#),
+            |api| api.get_updates(1, 1, Duration::ZERO).is_ok(),
+        );
+    }
+
+    #[test]
+    fn tgsend_c_set_commands_honors_the_capped_deadline() {
+        capped_wait("setMyCommands", Reply::ok(), |api| {
+            api.set_my_commands(&[("list", "List")]).is_ok()
+        });
+    }
+
+    #[test]
+    fn tgsend_c_plain_and_html_sends_share_the_deadline_in_both_directions() {
+        for board_first in [true, false] {
+            let clock = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let fake = Fake::start(vec![server_wait(5), Reply::ok()]);
+            let api = clocked_api(&fake, &clock);
+            let send = |board| {
+                if board {
+                    api.send_html("<b>board</b>").is_ok()
+                } else {
+                    api.send_message("ordinary reply").is_ok()
+                }
+            };
+            assert!(!send(board_first));
+            assert!(
+                !send(!board_first),
+                "both formats call the held sendMessage method"
+            );
+            assert_eq!(
+                fake.requests().len(),
+                1,
+                "the second format must stay off the wire"
+            );
+
+            if !board_first {
+                assert!(matches!(
+                    api.send_html("<b>board</b>"),
+                    Err(super::DeskFailure::RetryAfter(1..=5))
+                ));
+            }
+
+            assert!(api.pin(42).is_ok(), "an independent method can still run");
+            assert_eq!(fake.requests().len(), 2);
+            clock.store(4_999, Ordering::Relaxed);
+            assert!(
+                !send(!board_first),
+                "an unrelated success must not clear the hold"
+            );
+            assert_eq!(fake.requests().len(), 2);
+            clock.store(5_000, Ordering::Relaxed);
+            assert!(send(!board_first), "both formats release together");
+            assert_eq!(fake.requests().len(), 3);
+        }
+    }
+
+    #[test]
+    fn tgsend_c_a_held_send_keeps_the_journal_row_owed_until_the_deadline() {
+        let clock = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let fake = Fake::start(vec![server_wait(5), Reply::ok()]);
+        let api = clocked_api(&fake, &clock);
+        let temp = Temp::new("retry-after-row");
+        append(temp.path(), &[chat_event("a", "still owed")]);
+        let mut outbound = Outbound::new(temp.path(), "s");
+
+        for tick in [0, 4_999] {
+            clock.store(tick, Ordering::Relaxed);
+            let held = outbound.pump(&api);
+            assert_eq!(held.delivered, 0);
+            assert_eq!(outbound.cursor().unwrap(), None);
+            assert_eq!(fake.requests().len(), 1, "retry before the deadline");
+        }
+
+        clock.store(5_000, Ordering::Relaxed);
+        assert_eq!(outbound.pump(&api).delivered, 1);
+        assert_eq!(texts(&fake), ["[s] a\nstill owed", "[s] a\nstill owed"]);
+        assert_eq!(Outbound::new(temp.path(), "s").pump(&api).delivered, 0);
+    }
+
+    #[test]
+    fn tgsend_c_the_normal_api_clock_blocks_an_immediate_wire_retry() {
+        let fake = Fake::start(vec![server_wait(120), Reply::ok()]);
+        let api = Api::loopback(
+            fake.base.clone(),
+            Credentials::new(Token::new(FAKE_TOKEN), CHAT),
+        );
+
+        assert!(api.send_message("first").is_err());
+        assert!(api.send_message("held").is_err());
+        assert_eq!(fake.requests().len(), 1);
+    }
+
+    #[test]
+    fn tgsend_c_a_failure_without_a_valid_429_wait_leaves_the_method_open() {
+        let cases = [
+            (429, r#"{"ok":false,"error_code":429}"#),
+            (429, r#"{"ok":false,"parameters":{"retry_after":0}}"#),
+            (429, r#"{"ok":false,"parameters":{"retry_after":-1}}"#),
+            (429, r#"{"ok":false,"parameters":{"retry_after":"120"}}"#),
+            (429, "not json"),
+            (500, r#"{"ok":false,"parameters":{"retry_after":120}}"#),
+        ];
+        for (status, body) in cases {
+            let fake = Fake::start(vec![Reply::json(status, body), Reply::ok()]);
+            let clock = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let api = clocked_api(&fake, &clock);
+
+            assert!(api.send_message("first").is_err(), "{status} {body}");
+            assert!(api.send_message("next").is_ok(), "{status} {body}");
+            assert_eq!(fake.requests().len(), 2, "{status} {body}");
+        }
+    }
+
     // ─── the request Telegram actually receives ──────────────────────────
 
     #[test]
