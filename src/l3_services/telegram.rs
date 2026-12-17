@@ -2245,6 +2245,236 @@ mod tests {
             .collect()
     }
 
+    fn stored_telegram_reply(meta: &Path, actor: &str, body: &str) -> String {
+        use crate::json::Value;
+
+        let id = "ae-20261128T201500Z-0000abcd";
+        let name = format!("{id}.reply.abcdef.txt");
+        let messages = meta.join("messages");
+        std::fs::create_dir_all(&messages).unwrap();
+        std::fs::write(messages.join(&name), body).unwrap();
+        Value::obj([
+            ("ts", Value::str("2026-11-28T20:15:00Z")),
+            ("actor", Value::str(actor)),
+            ("action", Value::str("reply")),
+            ("target", Value::str("console:local")),
+            ("ref", Value::str(id)),
+            ("summary", Value::str("Summary only")),
+            ("body_file", Value::str(format!("messages/{name}"))),
+        ])
+        .render()
+    }
+
+    fn multipart_chat_chunks(messages: &[String]) -> Vec<&str> {
+        assert!(messages.len() > 1, "long row was not split");
+        messages
+            .iter()
+            .enumerate()
+            .map(|(index, text)| {
+                assert!(
+                    text.encode_utf16().count() <= 4096,
+                    "part {} exceeds the Telegram text limit",
+                    index + 1
+                );
+                let (header, chunk) = text.split_once('\n').expect("part has a header");
+                assert_eq!(
+                    header,
+                    format!("[s] a ({}/{})", index + 1, messages.len()),
+                    "parts must be numbered in order"
+                );
+                assert_eq!(
+                    super::routing::parse_reply_target(text),
+                    Some(("s".to_owned(), "a".to_owned())),
+                    "a reply to any part must reach the original session and actor"
+                );
+                assert!(!chunk.is_empty());
+                chunk
+            })
+            .collect()
+    }
+
+    #[test]
+    fn tgsend_b_long_chat_rows_keep_all_text_and_prefer_readable_boundaries() {
+        let cases = [
+            ("🚀".repeat(1947), false),
+            (
+                format!("{}\n{}TAIL", "é".repeat(3600), "🚀 cobalt ".repeat(470)),
+                true,
+            ),
+            ("🚀".repeat(2500), false),
+        ];
+        for (body, readable_boundaries) in cases {
+            let temp = Temp::new("split-text");
+            append(
+                temp.path(),
+                &[stored_telegram_reply(temp.path(), "a", &body)],
+            );
+            let fake = Fake::one(Reply::ok());
+
+            let pass = Outbound::new(temp.path(), "s").pump(&fake.api());
+            assert_eq!(pass.failure, None);
+            assert_eq!(pass.delivered, 1, "delivery counts journal rows");
+            let sent = texts(&fake);
+            if body.encode_utf16().count() + "[s] a\n".len() <= 3900 {
+                assert_eq!(sent, [format!("[s] a\n{body}")]);
+                continue;
+            }
+
+            let chunks = multipart_chat_chunks(&sent);
+            assert_eq!(chunks.concat(), body, "split parts changed the source text");
+            if readable_boundaries {
+                assert!(
+                    chunks[0].ends_with('\n'),
+                    "the first part can end on a line"
+                );
+                for chunk in &chunks[1..chunks.len() - 1] {
+                    assert!(
+                        chunk.ends_with(char::is_whitespace),
+                        "the part can end on a word"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tgsend_b_retry_resumes_at_the_refused_part_before_sending_the_next_row() {
+        let body = format!("{}{}TAIL", "alpha ".repeat(800), "bravo ".repeat(800));
+        let temp = Temp::new("split-retry");
+        append(
+            temp.path(),
+            &[
+                stored_telegram_reply(temp.path(), "a", &body),
+                chat_event("a", "after the long row"),
+            ],
+        );
+        let fake = Fake::start(vec![
+            Reply::ok(),
+            Reply::json(500, r#"{"ok":false}"#),
+            Reply::ok(),
+        ]);
+        let api = fake.api();
+        let mut outbound = Outbound::new(temp.path(), "s");
+        let first = outbound.pump(&api);
+        let refused = texts(&fake);
+        assert_eq!(refused.len(), 2, "sending must stop at the refused part");
+        assert!(
+            refused[1].starts_with("[s] a (2/"),
+            "the refusal must hit part two, before the next row"
+        );
+        assert!(first.failure.is_some());
+        assert_eq!(first.delivered, 0);
+        assert_eq!(outbound.cursor().unwrap(), None);
+
+        let recovered = outbound.pump(&api);
+        assert_eq!(recovered.delivered, 2);
+        assert_eq!(recovered.failure, None);
+        let mut sent = texts(&fake);
+        assert_eq!(
+            sent[2], refused[1],
+            "the first retry replays the refused part"
+        );
+        sent.remove(1);
+        assert_eq!(sent.pop().as_deref(), Some("[s] a\nafter the long row"));
+        assert_eq!(multipart_chat_chunks(&sent).concat(), body);
+
+        assert_eq!(Outbound::new(temp.path(), "s").pump(&api).delivered, 0);
+        assert_eq!(
+            texts(&fake).len(),
+            sent.len() + 2,
+            "both rows were checkpointed"
+        );
+    }
+
+    #[test]
+    fn tgsend_b_overflow_uses_the_last_of_eight_parts_for_one_notice() {
+        let body = format!("{}TAIL_ONLY_IN_SOURCE", "lead text ".repeat(4000));
+        let temp = Temp::new("split-overflow");
+        append(
+            temp.path(),
+            &[stored_telegram_reply(temp.path(), "a", &body)],
+        );
+        let fake = Fake::one(Reply::ok());
+
+        let pass = Outbound::new(temp.path(), "s").pump(&fake.api());
+        assert_eq!(pass.delivered, 1);
+        assert_eq!(pass.failure, None);
+        let sent = texts(&fake);
+        assert_eq!(sent.len(), 8);
+        let chunks = multipart_chat_chunks(&sent);
+        let prefix = chunks[..7].concat();
+        assert!(
+            body.starts_with(&prefix),
+            "only a prefix fits before the notice"
+        );
+        assert!(prefix.len() < body.len());
+        let notice = chunks[7].to_ascii_lowercase();
+        assert!(notice.contains("rest") && (notice.contains("ae web") || notice.contains("chat")));
+    }
+
+    #[test]
+    fn tgsend_b_rotation_replays_part_one_when_the_old_row_is_only_partly_sent() {
+        let temp = Temp::new("split-rotate");
+        let body = format!("{}TAIL", "same words ".repeat(600));
+        let row = stored_telegram_reply(temp.path(), "a", &body);
+        append(temp.path(), std::slice::from_ref(&row));
+        let fake = Fake::start(vec![
+            Reply::ok(),
+            Reply::json(500, r#"{"ok":false}"#),
+            Reply::ok(),
+        ]);
+        let api = fake.api();
+        let mut outbound = Outbound::new(temp.path(), "s");
+
+        assert!(
+            outbound.pump(&api).failure.is_some(),
+            "part two was refused"
+        );
+        assert_eq!(outbound.cursor().unwrap(), None);
+        let before = texts(&fake);
+        assert_eq!(before.len(), 2);
+
+        std::fs::rename(
+            temp.path().join("events.jsonl"),
+            temp.path().join("events.jsonl.old"),
+        )
+        .unwrap();
+        append(temp.path(), &[row]);
+
+        let recovered = outbound.pump(&api);
+        assert_eq!(recovered.delivered, 1);
+        assert_eq!(recovered.failure, None);
+        let sent = texts(&fake);
+        assert_eq!(sent[2], before[0], "the new inode must start at part one");
+        assert_eq!(multipart_chat_chunks(&sent[2..]).concat(), body);
+    }
+
+    #[test]
+    fn tgsend_b_over_budget_header_from_the_journal_is_split_as_plain_text() {
+        let temp = Temp::new("split-header");
+        let actor = "a".repeat(5000);
+        let body = "reply from a damaged journal";
+        append(
+            temp.path(),
+            &[stored_telegram_reply(temp.path(), &actor, body)],
+        );
+        let fake = Fake::one(Reply::ok());
+
+        let pass = Outbound::new(temp.path(), "s").pump(&fake.api());
+        assert_eq!(pass.delivered, 1);
+        assert_eq!(pass.failure, None);
+        let sent = texts(&fake);
+        assert!((2..=8).contains(&sent.len()));
+        let mut restored = String::new();
+        for (index, text) in sent.iter().enumerate() {
+            assert!(text.encode_utf16().count() <= 4096);
+            let (number, chunk) = text.split_once('\n').expect("part has a number");
+            assert_eq!(number, format!("({}/{})", index + 1, sent.len()));
+            restored.push_str(chunk);
+        }
+        assert_eq!(restored, format!("[s] {actor}\n{body}"));
+    }
+
     // ─── the request Telegram actually receives ──────────────────────────
 
     #[test]

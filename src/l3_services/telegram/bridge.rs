@@ -1142,6 +1142,75 @@ mod tests {
     }
 
     #[test]
+    fn tgsend_b_command_answer_keeps_header_like_text_in_the_body() {
+        use crate::telegram::tests::{Fake, Reply};
+
+        let body = format!(
+            "[other] lead\n{}&amp;{}TAIL",
+            "x".repeat(3879),
+            "🚀".repeat(2000)
+        );
+        let fake = Fake::one(Reply::ok());
+        let mut err = Vec::new();
+        super::say(&fake.api(), super::Word::Say(body.clone()), &mut err).unwrap();
+
+        assert!(err.is_empty());
+        let sent = fake.requests();
+        assert!(sent.len() > 1, "the answer was not split");
+        let mut restored = String::new();
+        let mut intact_entity = false;
+        for (index, request) in sent.iter().enumerate() {
+            let value = crate::json::parse(&request.body).unwrap();
+            let text = value.get_str("text").unwrap();
+            assert!(text.encode_utf16().count() <= 4096);
+            let (number, chunk) = text.split_once('\n').expect("part has a number");
+            assert_eq!(number, format!("({}/{})", index + 1, sent.len()));
+            intact_entity |= chunk.contains("&amp;");
+            restored.push_str(chunk);
+        }
+        assert_eq!(restored, body);
+        assert!(
+            intact_entity,
+            "the literal entity straddled a part boundary"
+        );
+    }
+
+    #[test]
+    fn tgsend_b_inbound_replies_stop_and_confirm_no_when_the_second_part_is_refused() {
+        use crate::telegram::tests::{Fake, Reply};
+
+        for confirmed in [false, true] {
+            let fake = Fake::start(vec![
+                Reply::ok(),
+                Reply::json(500, r#"{"ok":false}"#),
+                Reply::ok(),
+            ]);
+            let (answer, reply) = std::sync::mpsc::channel();
+            let word = if confirmed {
+                let body = format!("Could not deliver this message:\n{}", "🚀".repeat(2048));
+                Word::SayAndConfirm(body, answer)
+            } else {
+                Word::Say("list entry\n".repeat(1000))
+            };
+            let mut err = Vec::new();
+            super::say(&fake.api(), word, &mut err).unwrap();
+
+            let sent = fake.requests();
+            assert_eq!(sent.len(), 2, "sending must stop after the refused part");
+            let refused = crate::json::parse(&sent[1].body).unwrap();
+            assert!(refused.get_str("text").unwrap().starts_with("(2/"));
+            assert!(!err.is_empty(), "the refusal must be visible in the log");
+            if confirmed {
+                assert_eq!(
+                    reply.try_recv(),
+                    Ok(Accepted::No),
+                    "a partially delivered give-up notice must leave the update owed"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn forward_keeps_a_raw_relay_answer_off_the_phone_of_an_orchestrator_by_default() {
         // Production's gate, through `forward` itself: the orchestrator's
         // journal carries the receipt echo, the raw answer echo and another
