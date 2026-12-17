@@ -172,13 +172,13 @@ mod tests {
             fs::create_dir_all(root.join(dir)).expect("home");
         }
         // No marker: a dangling link, a link to a file, a directory, a socket.
-        symlink("nowhere", root.join(".claude-gone/.claude.json")).expect("dangling");
+        symlink("nowhere", root.join(".claude-gone/history.jsonl")).expect("dangling");
         fs::write(root.join("target"), "{}").expect("target");
-        symlink("../target", root.join(".claude-link/.credentials.json")).expect("link");
-        fs::create_dir(root.join(".codex-dir/auth.json")).expect("directory");
-        let _socket = UnixListener::bind(root.join(".codex-s/auth.json")).expect("socket");
+        symlink("../target", root.join(".claude-link/history.jsonl")).expect("link");
+        fs::create_dir(root.join(".codex-dir/history.jsonl")).expect("directory");
+        let _socket = UnixListener::bind(root.join(".codex-s/history.jsonl")).expect("socket");
         // Markers.
-        fs::write(root.join(".claude-ok/.claude.json"), "{}").expect("file");
+        fs::write(root.join(".claude-ok/history.jsonl"), "{}").expect("file");
         fs::create_dir(root.join(".codex-ok/sessions")).expect("sessions");
 
         let offered: Vec<String> = candidates(&root, |_| true)

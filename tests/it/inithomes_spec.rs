@@ -1,8 +1,9 @@
 //! Acceptance: `ae init` offers further account homes, one client row each.
 //!
 //! A home is `$HOME/.claude-<s>` or `$HOME/.codex-<s>`: a real directory holding
-//! that tool's state, with `<s>` safe as a client name, for an installed tool.
-//! The default homes are never offered and nothing is added without a yes.
+//! non-credential state for an installed tool, with `<s>` safe as a client name.
+//! Default homes and homes holding only credentials are never offered.
+//! Nothing is added without a yes.
 
 #![allow(
     clippy::expect_used,
@@ -36,20 +37,23 @@ fn home_with(rig: &Rig, dir: &str, marker: &str) {
 
 /// Every kind of neighbour that must not be offered.
 fn ineligible(rig: &Rig) {
-    home_with(rig, ".claude", ".claude.json");
-    home_with(rig, ".codex", "auth.json");
+    home_with(rig, ".claude", "projects/");
+    home_with(rig, ".codex", "sessions/");
     home_with(rig, ".claude-empty", "");
-    home_with(rig, ".claude-wrong", "auth.json");
+    home_with(rig, ".claude-wrong", "config.toml");
     home_with(rig, ".codex-wrong", "projects/");
-    home_with(rig, ".claude-two.dots", ".claude.json");
-    home_with(rig, ".claude-sp ace", ".claude.json");
+    home_with(rig, ".claude-two.dots", "projects/");
+    home_with(rig, ".claude-sp ace", "history.jsonl");
+    home_with(rig, ".claude-z-account", ".claude.json");
+    home_with(rig, ".claude-z-credential", ".credentials.json");
+    home_with(rig, ".codex-z-auth", "auth.json");
     let home = rig.scratch.join("home");
     std::fs::write(home.join(".claude-file"), b"{}\n").expect("plain file");
     std::os::unix::fs::symlink(home.join(".claude"), home.join(".claude-link"))
         .expect("link to the default home");
 }
 
-const NEVER_OFFERED: [&str; 7] = [
+const NEVER_OFFERED: [&str; 10] = [
     "claude-empty",
     "claude-wrong",
     "codex-wrong",
@@ -57,6 +61,9 @@ const NEVER_OFFERED: [&str; 7] = [
     "claude-sp",
     "claude-file",
     "claude-link",
+    "claude-z-account",
+    "claude-z-credential",
+    "codex-z-auth",
 ];
 
 fn screen(rig: &Rig) -> String {
@@ -75,11 +82,11 @@ fn home_rows(text: &str) -> Vec<&str> {
 #[test]
 fn eligible_homes_are_asked_in_name_order_and_only_a_yes_adds_a_client() {
     let rig = Rig::new("homes-offer", &["claude", "codex"]);
-    home_with(&rig, ".codex-work", "auth.json");
+    home_with(&rig, ".codex-work", "history.jsonl");
     home_with(&rig, ".claude-b", "projects/");
-    home_with(&rig, ".claude-a", ".claude.json");
+    home_with(&rig, ".claude-a", "history.jsonl");
     home_with(&rig, ".codex-old", "sessions/");
-    home_with(&rig, ".claude-c", ".credentials.json");
+    home_with(&rig, ".claude-c", "projects/");
     ineligible(&rig);
 
     start_init(&rig, &ROLES_DECIDED);
@@ -133,8 +140,8 @@ fn eligible_homes_are_asked_in_name_order_and_only_a_yes_adds_a_client() {
 #[test]
 fn a_home_of_a_tool_that_is_not_installed_is_not_asked() {
     let rig = Rig::new("homes-absent-tool", &["claude"]);
-    home_with(&rig, ".claude-a", ".claude.json");
-    home_with(&rig, ".codex-work", "auth.json");
+    home_with(&rig, ".claude-a", "history.jsonl");
+    home_with(&rig, ".codex-work", "history.jsonl");
     start_init(
         &rig,
         &[
@@ -160,8 +167,8 @@ fn a_home_of_a_tool_that_is_not_installed_is_not_asked() {
 #[test]
 fn without_a_person_to_ask_no_home_is_added() {
     let rig = Rig::new("homes-yes", &["claude", "codex"]);
-    home_with(&rig, ".claude-a", ".claude.json");
-    home_with(&rig, ".codex-work", "auth.json");
+    home_with(&rig, ".claude-a", "history.jsonl");
+    home_with(&rig, ".codex-work", "history.jsonl");
 
     // No terminal and no `--yes`: a preview only, with no question and no row.
     let (code, out, err) = rig.run(&["init"]);
@@ -183,7 +190,7 @@ fn without_a_person_to_ask_no_home_is_added() {
 #[test]
 fn an_answer_that_is_neither_yes_nor_no_writes_nothing() {
     let rig = Rig::new("homes-unclear", &["claude", "codex"]);
-    home_with(&rig, ".claude-a", ".claude.json");
+    home_with(&rig, ".claude-a", "history.jsonl");
     start_init(&rig, &ROLES_DECIDED);
     answer(&rig, "claude-a", "maybe");
     wait_prompt(&rig, "config was not written");
