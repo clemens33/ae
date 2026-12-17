@@ -85,8 +85,6 @@ pub(super) const DEBT: &[Row] = &[
     ("src/l3_services/init.rs", "crate::entry::DEFAULT_CONFIG", 1),
     ("src/l3_services/init.rs", "crate::entry::EXIT_FAILED", 1),
     ("src/l3_services/init.rs", "crate::entry::EXIT_USAGE", 1),
-    ("src/l3_services/init.rs", "crate::entry::PROFILE_CATALOG", 1),
-    ("src/l3_services/init.rs", "crate::entry::Profile", 1),
     ("src/l3_services/install.rs", "crate::entry::EXIT_FAILED", 1),
     ("src/l3_services/install.rs", "crate::entry::EXIT_USAGE", 2),
     ("src/l3_services/install.rs", "crate::migrate::onto_fleet", 1),

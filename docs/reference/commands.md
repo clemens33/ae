@@ -212,7 +212,7 @@ a stopped session named `web` refuses. `webs` becomes a near-miss: creating a se
 
 ## `ae init`
 
-`ae init` resolves `claude`, `codex`, `grok`, `agy`, `opencode`, and `gemini` through the same
+`ae init` resolves `claude`, `codex`, `grok`, `agy`, `opencode`, `gemini`, and `muse` through the same
 PATH resolver as `ae doctor`. It runs no child process, performs no network or authentication
 check, and reports those limits beside each found executable. Shell aliases are not executable
 files and are therefore invisible. Its proposal includes one `[clients]` no-op alias per found
@@ -230,7 +230,7 @@ roster is derived from the found harnesses:
 | Claude + Codex, with or without others | `claude-opus-5-5` high | `gpt-6.2-sol` xhigh | `gpt-6.2-sol` medium |
 | Claude, without Codex | `claude-opus-5-5` high | `claude-opus-5-5` xhigh | `claude-opus-5-5` medium |
 | Codex, without Claude | `gpt-6.2-sol` high | `gpt-6.2-sol` xhigh | `gpt-6.2-sol` medium |
-| Neither; Grok + agy, with or without others | `grok46` | `agy` | `grok46` |
+| Neither; Grok + agy, with or without others | `grok47h` | `gemini4neonh` | `grok47h` |
 | Neither; other combinations | first found | second found, or solo | first found |
 
 With Claude Code or Codex, the orchestrator default is a profile of its own, named
@@ -244,7 +244,7 @@ probe (init runs no child). Claude: `claude-opus-5-5`, `claude-sonnet-5-5`, `cla
 `fable`, each with `low` to `max`; that is `claude --help`'s vocabulary for the harness, not a check that a given
 model accepts each level. Codex, as `codex` 0.172.0 listed its model cache: `gpt-6.2-sol`,
 `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-astra`, `gpt-6-sol` take `low` to `max`
-and `ultra`; `gpt-6-luna` stops at `max`. Grok, agy, OpenCode and Gemini have no table and keep their one catalog profile. A
+and `ultra`; `gpt-6-luna` stops at `max`. Grok, agy, OpenCode, Gemini and Muse have no table and keep their seeded profiles. A
 model not in the table is refused; write its profile by hand in the config.
 
 A prompt offers the efforts of the model's row in the models.dev catalog snapshot, as far as the
@@ -261,7 +261,7 @@ unknown or unsupported harness, model or effort, or a pair neither the table nor
 each role asks harness, model, effort in turn (a harness change recomputes the other defaults;
 answer `solo` at the colead's harness to drop it), skipping any step a flag settled.
 
-The fallback order is `grok46`, `agy`, `opencode`, `gemini`. Known xAI + Google choices satisfy
+The fallback order is `grok47h`, `gemini4neonh`, `opencode`, `gemini`, `emberx`. Known xAI + Google choices satisfy
 the provider-diversity note; OpenCode and Gemini proposals keep provider status unverified.
 With Claude or Codex alone plus a fallback harness, the standing pair remains the same-provider
 default and init names the available reviewer profile.
@@ -309,7 +309,7 @@ re-paired to another profile of the same tool kind while keeping its conversatio
 kind is refused. A running session must be stopped before any seat profile changes.
 
 Suffix a selection with `@<client>` to run that profile on another account of the SAME harness:
-`ae myproject --lead fablex@cc-work`. Both clients must resolve to the same known tool — an
+`ae myproject --lead opus55x@cc-work`. Both clients must resolve to the same known tool — an
 unrecognized binary on either side refuses, and crossing harnesses needs a duplicate profile.
 `spawn --using profile@client` takes the same spelling for a spawned seat, behind one more gate
 (see [Spawn on another account](helpers.md#spawn-on-another-account)). ae records

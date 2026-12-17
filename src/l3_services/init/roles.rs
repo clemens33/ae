@@ -122,7 +122,7 @@ pub(super) fn omits(tool: ToolKind, id: &str, effort: &str) -> bool {
 
 // Harness vocabulary: `claude --help` (Claude Code 2.1.312, 2026-10-28) lists
 // `--effort <level>` as low, medium, high, xhigh, max. That is the harness's
-// vocabulary, not per-model server eligibility; `fable` is the alias `fablex` pins.
+// vocabulary, not per-model server eligibility; `fable` is the CLI's family alias.
 const CLAUDE: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 // codex 0.172.0 `~/.codex/models_cache.json` (fetched 2026-11-27),
 // `supported_reasoning_levels` of each listed row.
@@ -252,7 +252,8 @@ impl Pick {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entry::{DEFAULT_CONFIG, PROFILE_CATALOG};
+    use crate::entry::DEFAULT_CONFIG;
+    use crate::seeds::PROFILE_CATALOG;
     use crate::tool::EffortSpec;
 
     fn picks() -> Vec<Pick> {
@@ -358,15 +359,20 @@ mod tests {
 
     #[test]
     fn the_orchestrator_default_keeps_the_seat_flags_at_medium_effort() {
-        // The oracle is the seeded seat profile `gpt62solx`, at medium instead of xhigh.
+        // The oracle is the seeded seat profile `luna6orch`, on the seat's Sol model at medium.
         let seeded = DEFAULT_CONFIG
             .lines()
-            .find_map(|line| line.strip_prefix("gpt62solx = \""))
+            .find_map(|line| line.strip_prefix("luna6orch = \""))
             .and_then(|rest| rest.strip_suffix('"'))
             .expect("the seeded codex seat profile");
         let codex = Pick::resolve(Role::Orchestrator, "codex", None, None, None).expect("codex");
         assert_eq!(codex.seat_name(), "sol62-medium-orch");
-        assert_eq!(codex.seat_command(), seeded.replace("=xhigh", "=medium"));
+        assert_eq!(
+            codex.seat_command(),
+            seeded
+                .replace("gpt-6-luna", "gpt-6.2-sol")
+                .replace("=xhigh", "=medium")
+        );
         let claude = Pick::resolve(Role::Orchestrator, "claude", None, None, None).expect("claude");
         assert_eq!(claude.seat_name(), "opus55-medium-orch");
         assert_eq!(

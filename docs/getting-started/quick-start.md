@@ -15,10 +15,10 @@ explicit, so the same directory can host distinct sessions.
 Pick another configured profile for a standing seat on this launch:
 
 ```bash
-ae mdk-rust --lead solx --colead astrax
+ae mdk-rust --lead opus55x --colead sol62x
 ```
 
-`solx` and `astrax` are ordinary rows you define under `[profiles]`. The same general form is
+`opus55x` and `sol62x` are seeded rows under `[profiles]`, and you can add your own. The same general form is
 `--seat <agent>=<profile>` and may be repeated. The selection persists when you stop and resume
 the session.
 
@@ -180,8 +180,8 @@ If you want more than one agent up immediately, list workers in config:
 
 ```toml title="~/.ae/config"
 [roster]
-lead = fable5
-reviewer = gpt6astra
+lead = fable52h
+reviewer = astra63h
 tester = opencode
 
 [workspace]

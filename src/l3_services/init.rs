@@ -11,7 +11,8 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::entry::{EXIT_FAILED, EXIT_USAGE, PROFILE_CATALOG, Profile};
+use crate::entry::{EXIT_FAILED, EXIT_USAGE};
+use crate::seeds::{PROFILE_CATALOG, Profile};
 
 mod roles;
 
@@ -23,12 +24,15 @@ pub const USAGE: &str = "Usage: ae init [--yes] \
      [--colead <profile>|--colead-harness <h> --colead-model <m> --colead-effort <e>|--solo] \
      [--orchestrator <profile>|--no-orchestrator] [--palette <darcula|a|b>] [--force]\n";
 
-const SUPPORTED: [&str; 6] = ["claude", "codex", "grok", "agy", "opencode", "gemini"];
-const EXTRA_ORDER: [(&str, &str); 4] = [
-    ("grok", "grok46"),
-    ("agy", "agy"),
+const SUPPORTED: [&str; 7] = [
+    "claude", "codex", "grok", "agy", "opencode", "gemini", "muse",
+];
+const EXTRA_ORDER: [(&str, &str); 5] = [
+    ("grok", "grok47h"),
+    ("agy", "gemini4neonh"),
     ("opencode", "opencode"),
     ("gemini", "gemini"),
+    ("muse", "emberx"),
 ];
 const MAX_ANSWER_BYTES: usize = 256;
 
@@ -414,8 +418,10 @@ fn render_profiles_line(output: &mut String, line: &str, found: &[Discovery], ch
     }
 }
 
+/// The seeded seat rows are replaced by the choices; every other line is kept.
 fn render_roster_line(output: &mut String, line: &str, choices: &Choices) {
-    if line == "lead = fable5" {
+    let key = line.split_once(" = ").map(|(key, _)| key);
+    if key == Some("lead") {
         output.push_str("lead = ");
         output.push_str(&choices.lead.name());
         output.push('\n');
@@ -431,7 +437,7 @@ fn render_roster_line(output: &mut String, line: &str, choices: &Choices) {
         }
         return;
     }
-    if line == "colead = gpt6astra" || line == "orchestrator = gpt56luna" {
+    if matches!(key, Some("colead" | "orchestrator")) {
         return;
     }
     push_line(output, line);
@@ -1217,14 +1223,18 @@ mod tests {
                 vec!["codex"],
                 ("sol62-high", Some("sol62-xhigh"), Some("sol62-medium-orch")),
             ),
-            (vec!["grok", "agy"], ("grok46", Some("agy"), Some("grok46"))),
-            (vec!["grok"], ("grok46", None, Some("grok46"))),
-            (vec!["agy"], ("agy", None, Some("agy"))),
+            (
+                vec!["grok", "agy"],
+                ("grok47h", Some("gemini4neonh"), Some("grok47h")),
+            ),
+            (vec!["grok"], ("grok47h", None, Some("grok47h"))),
+            (vec!["agy"], ("gemini4neonh", None, Some("gemini4neonh"))),
             (vec!["opencode"], ("opencode", None, Some("opencode"))),
             (vec!["gemini"], ("gemini", None, Some("gemini"))),
+            (vec!["muse"], ("emberx", None, Some("emberx"))),
             (
                 vec!["agy", "opencode"],
-                ("agy", Some("opencode"), Some("agy")),
+                ("gemini4neonh", Some("opencode"), Some("gemini4neonh")),
             ),
         ];
         for (tools, expected) in cases {
@@ -1264,8 +1274,8 @@ mod tests {
         assert!(text.contains(
             "\nlead = opus55-high\ncolead = opus55-xhigh\norchestrator = opus55-medium-orch\n"
         ));
-        assert!(text.contains("grok46 = \"grok"));
-        assert!(!text.contains("astrax = \"codex"));
+        assert!(text.contains("grok47h = \"grok"));
+        assert!(!text.contains("sol62x = \"codex"));
         assert!(text.contains("palette = darcula\n"));
         for seat in choices.seats() {
             assert!(text.contains(&format!("{} = \"", seat.name())), "{seat:?}");
@@ -1290,7 +1300,7 @@ mod tests {
     #[test]
     fn a_one_line_roster_change_has_one_removed_and_one_added_diff_line() {
         let old = crate::entry::DEFAULT_CONFIG;
-        let new = old.replacen("lead = fable5", "lead = fablex", 1);
+        let new = old.replacen("lead = fable52h", "lead = opus55x", 1);
         let diff = unified_diff(Path::new("config"), Path::new("config.proposed"), old, &new);
         let removed: Vec<&str> = diff
             .lines()
@@ -1300,8 +1310,8 @@ mod tests {
             .lines()
             .filter(|line| line.starts_with('+') && !line.starts_with("+++"))
             .collect();
-        assert_eq!(removed, vec!["-lead = fable5"]);
-        assert_eq!(added, vec!["+lead = fablex"]);
+        assert_eq!(removed, vec!["-lead = fable52h"]);
+        assert_eq!(added, vec!["+lead = opus55x"]);
         assert!(diff.lines().any(|line| line.starts_with(' ')));
         assert!(diff.lines().count() < 20, "context is not bounded:\n{diff}");
     }
@@ -1311,7 +1321,7 @@ mod tests {
         let discovered = found(&["claude", "codex", "grok"]);
         let args = parse(&[
             "--lead".to_owned(),
-            "grok46".to_owned(),
+            "grok47h".to_owned(),
             "--solo".to_owned(),
             "--no-orchestrator".to_owned(),
             "--palette".to_owned(),
@@ -1324,25 +1334,25 @@ mod tests {
             &discovered,
         )
         .expect("available override");
-        assert_eq!(choices.lead, Seat::Profile("grok46".to_owned()));
+        assert_eq!(choices.lead, Seat::Profile("grok47h".to_owned()));
         assert_eq!(choices.colead, None);
         assert_eq!(choices.orchestrator, None);
         assert_eq!(choices.palette, "b");
 
-        let unavailable = parse(&["--lead".to_owned(), "agy".to_owned()]).expect("shape");
+        let unavailable = parse(&["--lead".to_owned(), "gemini4neonh".to_owned()]).expect("shape");
         assert_eq!(
             apply_args(
                 default_choices(&discovered).expect("defaults"),
                 &unavailable,
                 &discovered
             ),
-            Err("agy".to_owned())
+            Err("gemini4neonh".to_owned())
         );
         assert!(
             parse(&[
                 "--solo".to_owned(),
                 "--colead".to_owned(),
-                "opusx".to_owned()
+                "opus55x".to_owned()
             ])
             .is_err()
         );
@@ -1359,7 +1369,7 @@ mod tests {
                 &args,
                 &mut choices,
                 &discovered,
-                &mut "grok46\n".as_bytes(),
+                &mut "grok47h\n".as_bytes(),
                 &mut out
             )
             .is_ok_and(|accepted| !accepted)

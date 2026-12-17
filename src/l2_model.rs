@@ -27,6 +27,7 @@ pub mod profile;
 pub mod profile_notes;
 pub mod requests;
 pub mod roster;
+pub mod seeds;
 pub(crate) mod session_tmux;
 pub mod state;
 pub mod store;

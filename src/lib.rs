@@ -64,6 +64,7 @@ pub use l2_model::profile;
 pub use l2_model::profile_notes;
 pub use l2_model::requests;
 pub use l2_model::roster;
+pub use l2_model::seeds;
 pub(crate) use l2_model::session_tmux;
 pub use l2_model::state;
 pub use l2_model::store;

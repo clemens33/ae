@@ -2137,8 +2137,9 @@ fn parse_claude_identity(line: &str) -> HarnessIdentity {
 /// manual choice is never followed. STANDING OBLIGATION, like a toolchain pin —
 /// add the label when a new claude model ships, or it stays silently
 /// unfollowable.
-const CLAUDE_MODELS: [&str; 8] = [
+const CLAUDE_MODELS: [&str; 9] = [
     "Fable 5.1",
+    "Fable 5.2",
     "Haiku 5.5",
     "Opus 4.8",
     "Opus 5 (1M context)",
@@ -2314,7 +2315,7 @@ const CODEX_TIERS: [&str; 1] = ["fast"];
 /// measured in a codex 0.172 pane; `gpt-6.2-astra` comes from the client catalog alone;
 /// `gpt-6.3-astra` was measured in a codex 0.177.4 pane, which launched it with `-m`
 /// (fixtures `codex-{idle,busy}-fast-wrapped-0.177.4-80x23.esc`).
-const CODEX_MODELS: [&str; 10] = [
+const CODEX_MODELS: [&str; 11] = [
     "gpt-5.6-luna",
     "gpt-5.6-sol",
     "gpt-5.6-terra",
@@ -2322,6 +2323,7 @@ const CODEX_MODELS: [&str; 10] = [
     "gpt-6-luna",
     "gpt-6-sol",
     "gpt-6.1-sol",
+    "gpt-6.1-terra",
     "gpt-6.2-astra",
     "gpt-6.2-sol",
     "gpt-6.3-astra",

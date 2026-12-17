@@ -344,4 +344,3 @@ mod worker_birth_retention_spec;
 mod worker_birth_unproved_spec;
 mod wtgc_driver;
 mod wtgc_spec;
-mod zz_catalog_capture;
