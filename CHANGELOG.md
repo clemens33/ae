@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.72] - 2026-12-17
+Release proof: hp whole receipt of 720232cbc4d0a8c86bbadf18660ce6b9a6092d86
+- Refuse repeated Mac subset tests in words when the Mac receipt path is unknown
+- Observe the real temporary folders in the release-prepare cleanup test
+
 ## [v2026.12.71] - 2026-12-17
 Release proof: hp whole receipt of 4419bd7bbee50ef2083b326350e23a0be8fd6891
 - Build the repeat lines of a receipt in the shell itself
