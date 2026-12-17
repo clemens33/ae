@@ -146,7 +146,6 @@ pub(crate) fn listing_in<'a>(rows: &'a [Model], request: Request<'_>) -> Listing
                     None | Some(Listing::None) => Listing::RoutePrice(row),
                     Some(found) => found,
                 },
-                [] => Listing::None,
                 _ => Listing::Several(route),
             }
         }

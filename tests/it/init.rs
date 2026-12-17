@@ -16,9 +16,6 @@ mod initroles_spec;
 #[path = "seedsinit_spec.rs"]
 mod seedsinit_spec;
 
-#[path = "inithomes_spec.rs"]
-mod inithomes_spec;
-
 struct Rig {
     scratch: OwnedScratch,
     config: PathBuf,

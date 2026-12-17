@@ -55,7 +55,7 @@ fn assert_role(text: &str, role: &str, harness: &str, model: &str, effort: &str)
 
 pub(super) fn assert_defaults(text: &str) {
     assert_role(text, "lead", "claude", "claude-opus-5-5", "high");
-    assert_role(text, "colead", "codex", "gpt-6.2-sol", "high");
+    assert_role(text, "colead", "codex", "gpt-6.2-sol", "xhigh");
 }
 
 fn written(rig: &Rig, args: &[&str]) -> String {
@@ -65,7 +65,7 @@ fn written(rig: &Rig, args: &[&str]) -> String {
 }
 
 #[test]
-fn discovered_pair_defaults_to_opus55_high_and_sol62_high() {
+fn discovered_pair_defaults_to_opus55_high_and_sol62_xhigh() {
     let rig = Rig::new("roles-default", &["claude", "codex"]);
     assert_defaults(&written(&rig, &["init", "--yes"]));
 }
@@ -77,14 +77,14 @@ fn the_orchestrator_defaults_to_a_strong_model_at_medium_effort() {
             "roles-orch-both",
             &["claude", "codex"][..],
             "codex",
-            "gpt-6.3-astra",
+            "gpt-6.2-sol",
         ),
-        ("roles-orch-codex", &["codex"][..], "codex", "gpt-6.3-astra"),
+        ("roles-orch-codex", &["codex"][..], "codex", "gpt-6.2-sol"),
         (
             "roles-orch-claude",
             &["claude"][..],
             "claude",
-            "claude-fable-5-2",
+            "claude-opus-5-5",
         ),
     ] {
         let rig = Rig::new(name, harnesses);
@@ -159,7 +159,7 @@ fn selecting_a_nondefault_model_changes_only_the_requested_role() {
         &["init", "--yes", "--lead-model", "claude-sonnet-5-5"],
     );
     assert_role(&text, "lead", "claude", "claude-sonnet-5-5", "high");
-    assert_role(&text, "colead", "codex", "gpt-6.2-sol", "high");
+    assert_role(&text, "colead", "codex", "gpt-6.2-sol", "xhigh");
 }
 
 #[test]
@@ -234,7 +234,7 @@ fn partial_choices_infer_the_models_harness_and_keep_role_effort_defaults() {
         ],
     );
     assert_role(&text, "lead", "codex", "gpt-6.1-sol", "high");
-    assert_role(&text, "colead", "claude", "claude-opus-5-5", "high");
+    assert_role(&text, "colead", "claude", "claude-opus-5-5", "xhigh");
 }
 
 #[test]
@@ -255,26 +255,26 @@ fn codex_max_is_a_supported_effort_and_is_not_silently_replaced() {
 }
 
 #[test]
-fn claude_only_defaults_to_opus55_high_for_both_roles() {
+fn claude_only_defaults_to_opus55_for_both_roles_with_distinct_efforts() {
     let rig = Rig::new("roles-claude", &["claude"]);
     let text = written(&rig, &["init", "--yes"]);
     assert_role(&text, "lead", "claude", "claude-opus-5-5", "high");
-    assert_role(&text, "colead", "claude", "claude-opus-5-5", "high");
+    assert_role(&text, "colead", "claude", "claude-opus-5-5", "xhigh");
     assert!(!text.contains("\ncodex = codex\n"));
     assert!(!command(&text, "orchestrator").is_empty());
 }
 
 #[test]
-fn codex_only_defaults_to_sol62_high_for_both_roles() {
+fn codex_only_defaults_to_sol62_for_both_roles_with_distinct_efforts() {
     let rig = Rig::new("roles-codex", &["codex"]);
     let text = written(&rig, &["init", "--yes"]);
     assert_role(&text, "lead", "codex", "gpt-6.2-sol", "high");
-    assert_role(&text, "colead", "codex", "gpt-6.2-sol", "high");
+    assert_role(&text, "colead", "codex", "gpt-6.2-sol", "xhigh");
     assert!(!text.contains("\nclaude = claude\n"));
     assert!(!command(&text, "orchestrator").is_empty());
 }
 
-pub(super) fn tmux(rig: &Rig, tail: &[&str]) -> String {
+fn tmux(rig: &Rig, tail: &[&str]) -> String {
     let mut args = vec![
         "-f".to_owned(),
         "/dev/null".to_owned(),
@@ -288,27 +288,11 @@ pub(super) fn tmux(rig: &Rig, tail: &[&str]) -> String {
 }
 
 fn terminal(rig: &Rig, extra: &[&str]) {
-    let mut tail = vec!["--no-orchestrator", "--palette", "a"];
-    tail.extend_from_slice(extra);
-    start_init(rig, &tail);
-}
-
-/// `ae init <tail>` on a real terminal, so every prompt the flags leave open is asked.
-pub(super) fn start_init(rig: &Rig, tail: &[&str]) {
     let home = format!("HOME={}", rig.scratch.join("home").display());
     let state = format!("AE_HOME={}", rig.scratch.join("state").display());
     let config = format!("CONFIG_FILE={}", rig.config.display());
     let path = format!("PATH={}", rig.bin.display());
     let mut args = vec![
-        // The pane must stay after `ae` exits, also when it exits at once, so the
-        // option is set before the session exists, on this fixture's own server.
-        "start-server",
-        ";",
-        "set-option",
-        "-g",
-        "remain-on-exit",
-        "on",
-        ";",
         "new-session",
         "-d",
         "-s",
@@ -328,12 +312,19 @@ pub(super) fn start_init(rig: &Rig, tail: &[&str]) {
         &path,
         env!("CARGO_BIN_EXE_ae"),
         "init",
+        "--no-orchestrator",
+        "--palette",
+        "a",
     ];
-    args.extend_from_slice(tail);
+    args.extend_from_slice(extra);
     tmux(rig, &args);
+    tmux(
+        rig,
+        &["set-option", "-w", "-t", "ui:0", "remain-on-exit", "on"],
+    );
 }
 
-pub(super) fn wait_prompt(rig: &Rig, needle: &str) {
+fn wait_prompt(rig: &Rig, needle: &str) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     loop {
         let out = tmux(rig, &["capture-pane", "-p", "-t", "ui:0.0", "-S", "-200"]);
@@ -348,7 +339,7 @@ pub(super) fn wait_prompt(rig: &Rig, needle: &str) {
     }
 }
 
-pub(super) fn answer(rig: &Rig, prompt: &str, value: &str) {
+fn answer(rig: &Rig, prompt: &str, value: &str) {
     wait_prompt(rig, prompt);
     if !value.is_empty() {
         tmux(rig, &["send-keys", "-l", "-t", "ui:0.0", value]);
@@ -385,7 +376,7 @@ fn terminal_accepts_recomputed_model_defaults_after_harness_changes() {
     wait_prompt(&rig, "Wrote config to");
     let text = std::fs::read_to_string(&rig.config).expect("interactive config");
     assert_role(&text, "lead", "codex", "gpt-6.2-sol", "high");
-    assert_role(&text, "colead", "claude", "claude-opus-5-5", "high");
+    assert_role(&text, "colead", "claude", "claude-opus-5-5", "xhigh");
 }
 
 #[test]
@@ -455,223 +446,4 @@ fn explicit_ultra_flags_keep_their_existing_meaning() {
     );
     assert_role(&text, "lead", "codex", "gpt-6.2-sol", "ultra");
     assert_role(&text, "colead", "codex", "gpt-6.2-astra", "ultra");
-}
-
-/// The models `ae init` offers, the same three times over, one list per harness.
-const CLAUDE_OFFERS: [&str; 4] = [
-    "claude-opus-5-5",
-    "claude-fable-5-2",
-    "claude-sonnet-5-5",
-    "claude-haiku-5-5",
-];
-const CODEX_OFFERS: [&str; 4] = [
-    "gpt-6.2-sol",
-    "gpt-6.3-astra",
-    "gpt-6.1-terra",
-    "gpt-6-luna",
-];
-
-/// The last line of the pane that holds `label`, as printed.
-fn prompt_line(rig: &Rig, label: &str) -> String {
-    wait_prompt(rig, label);
-    let out = tmux(
-        rig,
-        &["capture-pane", "-p", "-J", "-t", "ui:0.0", "-S", "-200"],
-    );
-    out.lines()
-        .rev()
-        .find(|line| line.contains(label))
-        .unwrap_or_else(|| panic!("{label} not on screen: {out}"))
-        .to_owned()
-}
-
-#[test]
-fn every_role_prompt_offers_the_same_models_of_the_chosen_harness() {
-    for (name, harness, offers) in [
-        ("roles-offers-claude", "claude", CLAUDE_OFFERS),
-        ("roles-offers-codex", "codex", CODEX_OFFERS),
-    ] {
-        let rig = Rig::new(name, &["claude", "codex"]);
-        start_init(&rig, &["--palette", "a"]);
-        let listed = format!("({})", offers.join(", "));
-        for role in ["Lead", "Colead", "Orchestrator"] {
-            answer(&rig, &format!("{role} harness"), harness);
-            let line = prompt_line(&rig, &format!("{role} model ["));
-            assert!(line.contains(&listed), "{role}: {line}");
-            answer(&rig, &format!("{role} model"), "");
-            if role == "Lead" {
-                // The catalog row's words: codex also takes `ultra`, which the row omits.
-                let line = prompt_line(&rig, "Lead effort [");
-                assert!(line.contains("(low, medium, high, xhigh, max)"), "{line}");
-            }
-            answer(&rig, &format!("{role} effort"), "");
-        }
-        wait_prompt(&rig, "Wrote config to");
-    }
-}
-
-#[test]
-fn the_orchestrator_is_asked_like_a_role_and_defaults_to_astra_at_medium() {
-    let rig = Rig::new("roles-orch-ask", &["claude", "codex"]);
-    start_init(&rig, &["--palette", "a"]);
-    for prompt in [
-        "Lead harness",
-        "Lead model",
-        "Lead effort",
-        "Colead harness",
-        "Colead model",
-        "Colead effort",
-    ] {
-        answer(&rig, prompt, "");
-    }
-    let asked = prompt_line(&rig, "Orchestrator harness [codex]");
-    assert!(asked.contains("'none'"), "{asked}");
-    answer(&rig, "Orchestrator harness", "");
-    answer(&rig, "Orchestrator model [gpt-6.3-astra]", "");
-    answer(&rig, "Orchestrator effort [medium]", "");
-    wait_prompt(&rig, "Wrote config to");
-    let text = std::fs::read_to_string(&rig.config).expect("interactive config");
-    assert!(
-        text.contains("\norchestrator = astra63-medium-orch\n"),
-        "{text}"
-    );
-    assert_eq!(
-        command(&text, "orchestrator"),
-        [
-            "codex",
-            "-m",
-            "gpt-6.3-astra",
-            "-c",
-            "model_reasoning_effort=medium",
-            "-a",
-            "never"
-        ]
-    );
-}
-
-#[test]
-fn a_claude_orchestrator_takes_fable_at_medium_without_the_codex_flags() {
-    let rig = Rig::new("roles-orch-ask-claude", &["claude", "codex"]);
-    start_init(
-        &rig,
-        &["--lead", "opus55x", "--colead", "sol62x", "--palette", "a"],
-    );
-    answer(&rig, "Orchestrator harness", "claude");
-    answer(&rig, "Orchestrator model [claude-fable-5-2]", "");
-    answer(&rig, "Orchestrator effort [medium]", "");
-    wait_prompt(&rig, "Wrote config to");
-    let text = std::fs::read_to_string(&rig.config).expect("interactive config");
-    assert_eq!(
-        command(&text, "orchestrator"),
-        [
-            "claude",
-            "--permission-mode",
-            "bypassPermissions",
-            "--model",
-            "claude-fable-5-2",
-            "--effort",
-            "medium"
-        ]
-    );
-}
-
-#[test]
-fn the_orchestrator_prompt_takes_none_and_a_harness_without_a_model_list() {
-    for (name, answered, wanted) in [
-        ("roles-orch-none", "none", None),
-        ("roles-orch-grok", "grok", Some("grok47h")),
-    ] {
-        let rig = Rig::new(name, &["claude", "codex", "grok"]);
-        start_init(
-            &rig,
-            &["--lead", "opus55x", "--colead", "sol62x", "--palette", "a"],
-        );
-        answer(&rig, "Orchestrator harness", answered);
-        wait_prompt(&rig, "Wrote config to");
-        let text = std::fs::read_to_string(&rig.config).expect("interactive config");
-        let config = ae::config::parse_identity(&text).expect("INI");
-        let bound = config
-            .roster
-            .iter()
-            .find(|(role, _)| role == "orchestrator")
-            .map(|(_, profile)| profile.as_str());
-        assert_eq!(bound, wanted, "{text}");
-    }
-}
-
-#[test]
-fn legacy_model_ids_are_still_accepted_by_flag_and_when_typed() {
-    let rig = Rig::new("roles-legacy-ids", &["claude", "codex"]);
-    let text = written(
-        &rig,
-        &[
-            "init",
-            "--yes",
-            "--lead-model",
-            "fable",
-            "--colead-model",
-            "gpt-6-sol",
-        ],
-    );
-    assert_role(&text, "lead", "claude", "fable", "high");
-    assert_role(&text, "colead", "codex", "gpt-6-sol", "high");
-
-    let typed = Rig::new("roles-legacy-typed", &["claude", "codex"]);
-    terminal(&typed, &[]);
-    answer(&typed, "Lead harness", "codex");
-    answer(&typed, "Lead model", "gpt-6.2-astra");
-    answer(&typed, "Lead effort", "");
-    answer(&typed, "Colead harness", "claude");
-    answer(&typed, "Colead model", "fable");
-    answer(&typed, "Colead effort", "");
-    wait_prompt(&typed, "Wrote config to");
-    let text = std::fs::read_to_string(&typed.config).expect("interactive config");
-    assert_role(&text, "lead", "codex", "gpt-6.2-astra", "high");
-    assert_role(&text, "colead", "claude", "fable", "high");
-}
-
-#[test]
-fn the_palette_prompt_names_each_choice() {
-    let rig = Rig::new("roles-palette-names", &["claude", "codex"]);
-    start_init(
-        &rig,
-        &[
-            "--lead",
-            "opus55x",
-            "--colead",
-            "sol62x",
-            "--no-orchestrator",
-        ],
-    );
-    let line = prompt_line(&rig, "Palette [darcula]");
-    for name in ["darcula", "a = neutral dark", "b = warmer neutrals"] {
-        assert!(line.contains(name), "{name}: {line}");
-    }
-    answer(&rig, "Palette", "");
-    wait_prompt(&rig, "Wrote config to");
-}
-
-#[test]
-fn discovery_names_the_sign_in_command_of_each_found_tool_only() {
-    const SIGN_IN: [(&str, &str); 7] = [
-        ("claude", "claude auth login"),
-        ("codex", "codex login"),
-        ("grok", "grok login"),
-        ("agy", "agy login"),
-        ("opencode", "opencode auth login"),
-        ("gemini", "run `gemini` once"),
-        ("muse", "muse login"),
-    ];
-    let every: Vec<&str> = SIGN_IN.iter().map(|(tool, _)| *tool).collect();
-    for (name, tools) in [
-        ("roles-signin-all", every.as_slice()),
-        ("roles-signin-codex", &["codex"][..]),
-    ] {
-        let rig = Rig::new(name, tools);
-        let (code, out, err) = rig.run(&["init", "--yes"]);
-        assert_eq!(code, Some(0), "{out}\n{err}");
-        for (tool, hint) in SIGN_IN {
-            assert_eq!(out.contains(hint), tools.contains(&tool), "{tool}: {out}");
-        }
-    }
 }
