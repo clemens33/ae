@@ -23,7 +23,7 @@ impl Role {
     pub(super) const fn defaults(self) -> (&'static str, &'static str) {
         match self {
             Self::Lead => ("claude", "high"),
-            Self::Colead => ("codex", "xhigh"),
+            Self::Colead => ("codex", "high"),
             Self::Orchestrator => ("codex", "medium"),
         }
     }
@@ -61,13 +61,43 @@ pub(super) struct Harness {
     /// The orchestrator seat's launch words up to the model flag, and what follows the
     /// effort: the flags of the catalog seat profiles, not the `--yolo` of a lead.
     seat: [&'static str; 2],
-    /// The first row is the default model.
+    /// The models a prompt offers, for every role; the first is a lead's and a colead's default.
     pub(super) models: &'static [Model],
+    /// The orchestrator seat's default model, one of `models`.
+    seat_model: &'static str,
+    /// Older ids: accepted when typed or flagged, never listed.
+    older: &'static [Model],
 }
 
 impl Harness {
     fn tool(&self) -> ToolKind {
         ToolKind::from_binary_name(self.name)
+    }
+
+    /// Every row this harness takes: the offered ones, then the older ones.
+    fn rows(&'static self) -> impl Iterator<Item = &'static Model> {
+        self.models.iter().chain(self.older)
+    }
+
+    fn model(&'static self, id: &str) -> Option<&'static Model> {
+        self.rows().find(|model| model.id == id)
+    }
+
+    fn default_model(&'static self, role: Role) -> Option<&'static Model> {
+        match role {
+            Role::Orchestrator => self.model(self.seat_model),
+            Role::Lead | Role::Colead => self.models.first(),
+        }
+    }
+
+    /// The ids a prompt lists.
+    pub(super) fn listed(&self) -> Vec<&'static str> {
+        self.models.iter().map(|model| model.id).collect()
+    }
+
+    /// The ids a prompt takes without listing them.
+    pub(super) fn unlisted(&self) -> Vec<&'static str> {
+        self.older.iter().map(|model| model.id).collect()
     }
 
     /// `model`'s exact catalog row, through the harness's own alias.
@@ -110,7 +140,7 @@ pub(super) fn omits(tool: ToolKind, id: &str, effort: &str) -> bool {
     HARNESSES
         .iter()
         .filter(|harness| harness.tool() == tool)
-        .flat_map(|harness| harness.models.iter().map(move |model| (harness, model)))
+        .flat_map(|harness| harness.rows().map(move |model| (harness, model)))
         .any(|(harness, model)| {
             model.id == id
                 && harness.accepted(model).contains(&effort)
@@ -124,8 +154,8 @@ pub(super) fn omits(tool: ToolKind, id: &str, effort: &str) -> bool {
 // `--effort <level>` as low, medium, high, xhigh, max. That is the harness's
 // vocabulary, not per-model server eligibility; `fable` is the CLI's family alias.
 const CLAUDE: &[&str] = &["low", "medium", "high", "xhigh", "max"];
-// codex 0.172.0 `~/.codex/models_cache.json` (fetched 2026-11-27),
-// `supported_reasoning_levels` of each listed row.
+// `supported_reasoning_levels` in `~/.codex/models_cache.json`: codex 0.178.0 (fetched
+// 2026-12-17) for the offered rows, codex 0.172.0 (fetched 2026-11-27) for the older ones.
 const CODEX: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
 // The same cache lists gpt-6-luna without `ultra`.
 const CODEX_LUNA: &[&str] = &["low", "medium", "high", "xhigh", "max"];
@@ -147,10 +177,12 @@ pub(super) static HARNESSES: [Harness; 2] = [
         seat: ["claude --permission-mode bypassPermissions", ""],
         models: &[
             row("claude-opus-5-5", "opus55", CLAUDE),
+            row("claude-fable-5-2", "fable52", CLAUDE),
             row("claude-sonnet-5-5", "sonnet55", CLAUDE),
             row("claude-haiku-5-5", "haiku55", CLAUDE),
-            row("fable", "fable", CLAUDE),
         ],
+        seat_model: "claude-fable-5-2",
+        older: &[row("fable", "fable", CLAUDE)],
     },
     Harness {
         name: "codex",
@@ -159,12 +191,16 @@ pub(super) static HARNESSES: [Harness; 2] = [
         seat: ["codex", " -a never"],
         models: &[
             row("gpt-6.2-sol", "sol62", CODEX),
+            row("gpt-6.3-astra", "astra63", CODEX),
+            row("gpt-6.1-terra", "terra61", CODEX),
+            row("gpt-6-luna", "luna6", CODEX_LUNA),
+        ],
+        seat_model: "gpt-6.3-astra",
+        older: &[
             row("gpt-6.2-astra", "astra62", CODEX),
             row("gpt-6.1-sol", "sol61", CODEX),
-            row("gpt-6.1-terra", "terra61", CODEX),
             row("gpt-6-astra", "astra6", CODEX),
             row("gpt-6-sol", "sol6", CODEX),
-            row("gpt-6-luna", "luna6", CODEX_LUNA),
         ],
     },
 ];
@@ -193,16 +229,12 @@ impl Pick {
         model_arg: Option<&str>,
         effort_arg: Option<&str>,
     ) -> Result<Self, String> {
-        let inferred = model_arg.and_then(|id| {
-            HARNESSES
-                .iter()
-                .find(|h| h.models.iter().any(|m| m.id == id))
-        });
+        let inferred = model_arg.and_then(|id| HARNESSES.iter().find(|h| h.model(id).is_some()));
         let wanted = harness_arg.unwrap_or_else(|| inferred.map_or(fallback, |h| h.name));
         let harness = harness(wanted).ok_or_else(|| wanted.to_owned())?;
         let model = match model_arg {
-            Some(id) => harness.models.iter().find(|m| m.id == id),
-            None => harness.models.first(),
+            Some(id) => harness.model(id),
+            None => harness.default_model(role),
         }
         .ok_or_else(|| model_arg.unwrap_or(wanted).to_owned())?;
         let effort = match effort_arg {
@@ -259,7 +291,7 @@ mod tests {
     fn picks() -> Vec<Pick> {
         let mut all = Vec::new();
         for harness in &HARNESSES {
-            for model in harness.models {
+            for model in harness.rows() {
                 for effort in model.efforts {
                     all.push(Pick {
                         harness,
@@ -296,7 +328,7 @@ mod tests {
         }
         let mut ids: Vec<&str> = HARNESSES
             .iter()
-            .flat_map(|h| h.models.iter().map(|m| m.id))
+            .flat_map(|h| h.rows().map(|m| m.id))
             .collect();
         let models = ids.len();
         ids.sort_unstable();
@@ -314,7 +346,7 @@ mod tests {
                 }
                 EffortSpec::Unsupported => panic!("{} has no effort spelling", harness.name),
             };
-            for model in harness.models {
+            for model in harness.rows() {
                 for effort in model.efforts {
                     assert!(
                         vocabulary.iter().any(|level| level.word() == *effort),
@@ -359,25 +391,25 @@ mod tests {
 
     #[test]
     fn the_orchestrator_default_keeps_the_seat_flags_at_medium_effort() {
-        // The oracle is the seeded seat profile `luna6orch`, on the seat's Sol model at medium.
+        // The oracle is the seeded seat profile `luna6orch`, on the seat's model at medium.
         let seeded = DEFAULT_CONFIG
             .lines()
             .find_map(|line| line.strip_prefix("luna6orch = \""))
             .and_then(|rest| rest.strip_suffix('"'))
             .expect("the seeded codex seat profile");
         let codex = Pick::resolve(Role::Orchestrator, "codex", None, None, None).expect("codex");
-        assert_eq!(codex.seat_name(), "sol62-medium-orch");
+        assert_eq!(codex.seat_name(), "astra63-medium-orch");
         assert_eq!(
             codex.seat_command(),
             seeded
-                .replace("gpt-6-luna", "gpt-6.2-sol")
+                .replace("gpt-6-luna", "gpt-6.3-astra")
                 .replace("=xhigh", "=medium")
         );
         let claude = Pick::resolve(Role::Orchestrator, "claude", None, None, None).expect("claude");
-        assert_eq!(claude.seat_name(), "opus55-medium-orch");
+        assert_eq!(claude.seat_name(), "fable52-medium-orch");
         assert_eq!(
             claude.seat_command(),
-            "claude --permission-mode bypassPermissions --model claude-opus-5-5 --effort medium"
+            "claude --permission-mode bypassPermissions --model claude-fable-5-2 --effort medium"
         );
     }
 
@@ -392,7 +424,7 @@ mod tests {
         let colead = Pick::resolve(Role::Colead, "codex", None, None, None).expect("colead");
         assert_eq!(
             (colead.model.id, colead.name()),
-            ("gpt-6.2-sol", "sol62-xhigh".to_owned())
+            ("gpt-6.2-sol", "sol62-high".to_owned())
         );
         let astra = ok(None, Some("gpt-6.2-astra"), Some("ultra")).expect("6.2 astra row");
         assert_eq!(

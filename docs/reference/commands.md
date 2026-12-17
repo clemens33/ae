@@ -214,52 +214,65 @@ a stopped session named `web` refuses. `webs` becomes a near-miss: creating a se
 
 `ae init` resolves `claude`, `codex`, `grok`, `agy`, `opencode`, `gemini`, and `muse` through the same
 PATH resolver as `ae doctor`. It runs no child process, performs no network or authentication
-check, and reports those limits beside each found executable. Shell aliases are not executable
+check, and reports those limits, with the tool's sign-in command, beside each found executable.
+Shell aliases are not executable
 files and are therefore invisible. Its proposal includes one `[clients]` no-op alias per found
 tool (`claude = claude`, for example), followed by the unchanged profiles available for those
 clients. Add `config_home` only to a second Claude or Codex client; see the
 [second-account recipe](../getting-started/config.md#multiple-identities-of-one-cli).
 
-The lead and the colead each choose a harness, a model of that harness and an effort of that
-model, as three separate choices; the pick renders one `[profiles]` line named
-`<model code>-<effort>` (`opus55-high`, `sol62-xhigh`) and binds the role to it. The default
+The lead, the colead and the orchestrator each choose a harness, a model of that harness and an
+effort of that model, as three separate choices; the pick renders one `[profiles]` line named
+`<model code>-<effort>` (`opus55-high`, `sol62-high`) and binds the role to it. The default
 roster is derived from the found harnesses:
 
 | Found set | Lead | Colead | Orchestrator |
 |---|---|---|---|
-| Claude + Codex, with or without others | `claude-opus-5-5` high | `gpt-6.2-sol` xhigh | `gpt-6.2-sol` medium |
-| Claude, without Codex | `claude-opus-5-5` high | `claude-opus-5-5` xhigh | `claude-opus-5-5` medium |
-| Codex, without Claude | `gpt-6.2-sol` high | `gpt-6.2-sol` xhigh | `gpt-6.2-sol` medium |
+| Claude + Codex, with or without others | `claude-opus-5-5` high | `gpt-6.2-sol` high | `gpt-6.3-astra` medium |
+| Claude, without Codex | `claude-opus-5-5` high | `claude-opus-5-5` high | `claude-fable-5-2` medium |
+| Codex, without Claude | `gpt-6.2-sol` high | `gpt-6.2-sol` high | `gpt-6.3-astra` medium |
 | Neither; Grok + agy, with or without others | `grok47h` | `gemini4neonh` | `grok47h` |
 | Neither; other combinations | first found | second found, or solo | first found |
 
 With Claude Code or Codex, the orchestrator default is a profile of its own, named
-`<model code>-medium-orch` (`sol62-medium-orch`). It keeps the flags of the catalog's seat
+`<model code>-medium-orch` (`astra63-medium-orch`). It keeps the flags of the catalog's seat
 profiles (Codex: `-a never`, not a lead's `--yolo`). Medium effort fits a seat that decides and
 coordinates for you; `--orchestrator <profile>` binds a chore-tier profile for a seat that only
 shows status and passes messages on.
 
-Models and the efforts each accepts are a dated table in `src/l3_services/init/roles.rs`, not a live
-probe (init runs no child). Claude: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`,
-`fable`, each with `low` to `max`; that is `claude --help`'s vocabulary for the harness, not a check that a given
-model accepts each level. Codex, as `codex` 0.172.0 listed its model cache: `gpt-6.2-sol`,
-`gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-astra`, `gpt-6-sol` take `low` to `max`
-and `ultra`; `gpt-6-luna` stops at `max`. Grok, agy, OpenCode, Gemini and Muse have no table and keep their seeded profiles. A
+Every role is offered the same models of a harness, by exact id. Claude: `claude-opus-5-5`,
+`claude-fable-5-2`, `claude-sonnet-5-5`, `claude-haiku-5-5`. Codex: `gpt-6.2-sol`,
+`gpt-6.3-astra`, `gpt-6.1-terra`, `gpt-6-luna`. Each has one row in the models.dev catalog
+snapshot. A few older ids are not listed but are still accepted when typed or flagged: `fable`,
+`gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`. The ids and the efforts each
+accepts are a dated table in `src/l3_services/init/roles.rs`, not a live probe (init runs no
+child): that is each harness's own vocabulary, not a check that a given model accepts each
+level. Grok, agy, OpenCode, Gemini and Muse have no table and keep their seeded profiles. A
 model not in the table is refused; write its profile by hand in the config.
 
 A prompt offers the efforts of the model's row in the models.dev catalog snapshot, as far as the
 harness's effort setting can spell them; a model without a row offers its table efforts. A table
 effort the row omits is not offered but still works when you type it or pass it as a flag:
-`gpt-6.2-sol` and `gpt-6.2-astra` offer `low` to `max`, and both still take `ultra`.
+`gpt-6.2-sol` offers `low` to `max` and still takes `ultra`.
 
 `--lead-harness/--lead-model/--lead-effort` (and `--colead-*`) set one choice each; a model
 alone names its harness, a missing model is the harness's first, a missing effort is the role's
-(lead `high`, colead `xhigh`). `--lead <profile>` and `--colead <profile>` still bind a catalog
+(lead and colead `high`). `--lead <profile>` and `--colead <profile>` still bind a catalog
 profile and cannot be combined with that role's trio; nor can `--solo` with `--colead-*`. An
 unknown or unsupported harness, model or effort, or a pair neither the table nor the offer holds
 (a Codex model on Claude, `ultra` on Claude or `gpt-6-luna`), exits 2 and writes nothing. On a terminal
 each role asks harness, model, effort in turn (a harness change recomputes the other defaults;
-answer `solo` at the colead's harness to drop it), skipping any step a flag settled.
+answer `solo` at the colead's harness to drop it, or `none` at the orchestrator's), skipping any
+step a flag settled. The palette question names its choices: `darcula`, `a` (neutral dark) and
+`b` (warmer neutrals).
+
+On a terminal init then offers further account homes, one question each, in name order. A home is
+`~/.claude-<s>` or `~/.codex-<s>` where `<s>` is letters, digits, `_` or `-`, the entry is a real
+directory (not a link), the tool is installed and the directory holds that tool's state
+(`.claude.json`, `.credentials.json` or `projects/`; `auth.json` or `sessions/`). A `y` adds the
+client `claude-<s> = claude config_home=$HOME/.claude-<s>` (or the codex form); Enter or `n`
+skips it. The default homes `~/.claude` and `~/.codex` are never offered, and `--yes` or a
+non-terminal run adds none. Init reads names and file types only, never a file's content.
 
 The fallback order is `grok47h`, `gemini4neonh`, `opencode`, `gemini`, `emberx`. Known xAI + Google choices satisfy
 the provider-diversity note; OpenCode and Gemini proposals keep provider status unverified.
@@ -643,7 +656,8 @@ addition.
 
 `background_task`, always the last member, is `true` only when a fresh `@ae_agents` v3 roster
 fact, under the same match rules as `client` below, says the watchdog proved a live job of
-the seat's tool (a command its harness runs, for example a background tool call); it is
+the seat's tool (a command its harness runs, for example a background tool call; Claude Code's
+own file watcher is none); it is
 `false` otherwise, including every v1 or v2 fact. It is the raw fact: a working seat can
 carry it too. The table appends ` +task` after the verdict cell when it is `true`.
 

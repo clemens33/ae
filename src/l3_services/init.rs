@@ -14,8 +14,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::entry::{EXIT_FAILED, EXIT_USAGE};
 use crate::seeds::{PROFILE_CATALOG, Profile};
 
+mod homes;
 mod roles;
 
+use homes::Home;
 use roles::{Pick, Role};
 
 /// Public command grammar.
@@ -524,14 +526,28 @@ fn catalog_profile_line(line: &str) -> Option<&str> {
         .then_some(name)
 }
 
+/// How each tool signs in, from its own `--help` (2026-12-17); gemini has no such command.
+fn sign_in(tool: &str) -> &'static str {
+    match tool {
+        "claude" => "claude auth login",
+        "codex" => "codex login",
+        "grok" => "grok login",
+        "agy" => "agy login",
+        "opencode" => "opencode auth login",
+        "muse" => "muse login",
+        _ => "run `gemini` once",
+    }
+}
+
 fn print_discovery(found: &[Discovery], out: &mut impl Write) -> io::Result<()> {
     for item in found {
         if let Some(path) = &item.path {
             writeln!(
                 out,
-                "{:<9} executable found: {} (login, model access and config home unverified)",
+                "{:<9} executable found: {} (login, model access and config home unverified; sign in: {})",
                 item.tool,
-                path.display()
+                path.display(),
+                sign_in(item.tool)
             )?;
         } else {
             writeln!(out, "{:<9} not on PATH", item.tool)?;
@@ -573,24 +589,22 @@ fn prompt_all(
         choices.colead = prompt_role(Role::Colead, &args.colead_parts, current, found, input, out)?;
     }
     if args.orchestrator == SeatArg::Unset {
-        let default = choices
-            .orchestrator
-            .as_ref()
-            .map_or_else(|| "none".to_owned(), Seat::name);
-        write!(out, "Orchestrator profile [{default}] (or 'none'): ")?;
-        out.flush()?;
-        let Some(answer) = read_answer(input)? else {
-            return Ok(false);
-        };
-        if answer == "none" {
-            choices.orchestrator = None;
-        } else if !answer.is_empty() && answer != default {
-            choices.orchestrator = Some(Seat::Profile(answer));
-        }
+        let current = choices.orchestrator.as_ref();
+        choices.orchestrator = prompt_role(
+            Role::Orchestrator,
+            &Parts::default(),
+            current,
+            found,
+            input,
+            out,
+        )?;
     }
     if args.palette.is_none() {
         let default = choices.palette.clone();
-        write!(out, "Palette [{default}] (darcula, a, or b): ")?;
+        write!(
+            out,
+            "Palette [{default}] (darcula, a = neutral dark, b = warmer neutrals): "
+        )?;
         out.flush()?;
         let Some(answer) = read_answer(input)? else {
             return Ok(false);
@@ -610,9 +624,9 @@ fn ask(
     default: &str,
     options: &[&str],
     unoffered: &[&str],
-    solo: bool,
+    escape: Option<&str>,
 ) -> io::Result<String> {
-    let tail = if solo { " or 'solo'" } else { "" };
+    let tail = escape.map_or_else(String::new, |word| format!(" or '{word}'"));
     write!(out, "{label} [{default}] ({}{tail}): ", options.join(", "))?;
     out.flush()?;
     let mut answer = read_answer(input)?.ok_or(io::ErrorKind::InvalidData)?;
@@ -621,7 +635,7 @@ fn ask(
     }
     if options.contains(&answer.as_str())
         || unoffered.contains(&answer.as_str())
-        || (solo && answer == "solo")
+        || escape == Some(answer.as_str())
     {
         Ok(answer)
     } else {
@@ -636,8 +650,9 @@ pub(crate) fn catalog_omits(tool: crate::tool::ToolKind, model: &str, effort: &s
 }
 
 /// A role's harness, then its model, then its effort; a flag settles its own
-/// step, and `None` is `solo`. Each default is recomputed for what was just
-/// chosen, so a harness change never carries the old model or effort across.
+/// step. `None` is a role left out: `solo` for the colead, `none` for the
+/// orchestrator. Each default is recomputed for what was just chosen, so a
+/// harness change never carries the old model or effort across.
 fn prompt_role(
     role: Role,
     parts: &Parts,
@@ -647,27 +662,33 @@ fn prompt_role(
     out: &mut impl Write,
 ) -> io::Result<Option<Seat>> {
     let kept = current.and_then(Seat::pick);
-    let mut say = |step: &str, default: &str, options: &[&str], unoffered: &[&str], solo: bool| {
-        ask(
-            input,
-            out,
-            &format!("{role:?} {step}"),
-            default,
-            options,
-            unoffered,
-            solo,
-        )
+    let escape = match role {
+        Role::Lead => None,
+        Role::Colead => Some("solo"),
+        Role::Orchestrator => Some("none"),
     };
+    let mut say =
+        |step: &str, default: &str, options: &[&str], unoffered: &[&str], escape: Option<&str>| {
+            ask(
+                input,
+                out,
+                &format!("{role:?} {step}"),
+                default,
+                options,
+                unoffered,
+                escape,
+            )
+        };
     let mut harness = parts.harness.clone();
     if harness.is_none() && parts.model.is_none() {
         let options: Vec<&str> = SUPPORTED
             .into_iter()
             .filter(|tool| is_found(found, tool))
             .collect();
-        let default = current.map_or("solo", Seat::harness);
-        let answer = say("harness", default, &options, &[], role == Role::Colead)?;
+        let default = current.map_or_else(|| escape.unwrap_or_default(), Seat::harness);
+        let answer = say("harness", default, &options, &[], escape)?;
         let extra = EXTRA_ORDER.into_iter().find(|(tool, _)| *tool == answer);
-        if answer == "solo" || extra.is_some() {
+        if escape == Some(answer.as_str()) || extra.is_some() {
             // Neither has a model or effort, so a flagged one would be dropped.
             if parts.any() {
                 return Err(io::ErrorKind::InvalidData.into());
@@ -686,8 +707,13 @@ fn prompt_role(
         let default = kept
             .filter(|pick| pick.harness == base.harness)
             .unwrap_or(&base);
-        let options: Vec<&str> = base.harness.models.iter().map(|row| row.id).collect();
-        model = Some(say("model", default.model.id, &options, &[], false)?);
+        model = Some(say(
+            "model",
+            default.model.id,
+            &base.harness.listed(),
+            &base.harness.unlisted(),
+            None,
+        )?);
     }
     let mut effort = parts.effort.clone();
     if effort.is_none() {
@@ -697,9 +723,13 @@ fn prompt_role(
             .unwrap_or(&base);
         let offered = base.harness.offered(base.model);
         let accepted = base.harness.accepted(base.model);
-        effort = Some(say("effort", default.effort, &offered, &accepted, false)?);
+        effort = Some(say("effort", default.effort, &offered, &accepted, None)?);
     }
-    resolve(model.as_deref(), effort.as_deref()).map(|pick| Some(Seat::Pick(pick)))
+    let seat = match role {
+        Role::Lead | Role::Colead => Seat::Pick,
+        Role::Orchestrator => Seat::Orchestrator,
+    };
+    resolve(model.as_deref(), effort.as_deref()).map(|pick| Some(seat(pick)))
 }
 
 fn read_answer(input: &mut impl Read) -> io::Result<Option<String>> {
@@ -1075,10 +1105,15 @@ pub fn run(
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
     let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin());
+    let found = discover();
+    let homes = crate::doors::home().map_or_else(Vec::new, |home| {
+        homes::candidates(&home, |tool| is_found(&found, tool))
+    });
     run_with(
         path,
         tail,
-        &discover(),
+        &found,
+        &homes,
         interactive.then(|| std::io::stdin().lock()).as_mut(),
         out,
         err,
@@ -1091,6 +1126,7 @@ fn run_with(
     path: &Path,
     tail: &[String],
     found: &[Discovery],
+    homes: &[Home],
     mut terminal: Option<&mut impl Read>,
     out: &mut impl Write,
     err: &mut impl Write,
@@ -1123,18 +1159,26 @@ fn run_with(
             return Ok(EXIT_USAGE);
         }
     };
+    let mut added = Vec::new();
     if let Some(input) = terminal.as_deref_mut()
         && !args.yes
-        && !prompt_choices(&args, &mut choices, found, input, out)?
     {
-        writeln!(
-            err,
-            "ae init: invalid, incomplete, or overlong answer; config was not written."
-        )?;
-        return Ok(EXIT_FAILED);
+        let confirmed = if prompt_choices(&args, &mut choices, found, input, out)? {
+            homes::confirm(homes, input, out)?
+        } else {
+            None
+        };
+        let Some(confirmed) = confirmed else {
+            writeln!(
+                err,
+                "ae init: invalid, incomplete, or overlong answer; config was not written."
+            )?;
+            return Ok(EXIT_FAILED);
+        };
+        added = confirmed;
     }
     let now = crate::time::Timestamp::now();
-    let proposal = render(found, &choices, now);
+    let proposal = homes::with_rows(&render(found, &choices, now), &added);
     for note in notes(found, &choices) {
         writeln!(out, "note: {note}")?;
     }
@@ -1207,21 +1251,25 @@ mod tests {
                 vec!["claude", "codex", "grok"],
                 (
                     "opus55-high",
-                    Some("sol62-xhigh"),
-                    Some("sol62-medium-orch"),
+                    Some("sol62-high"),
+                    Some("astra63-medium-orch"),
                 ),
             ),
             (
                 vec!["claude"],
                 (
                     "opus55-high",
-                    Some("opus55-xhigh"),
-                    Some("opus55-medium-orch"),
+                    Some("opus55-high"),
+                    Some("fable52-medium-orch"),
                 ),
             ),
             (
                 vec!["codex"],
-                ("sol62-high", Some("sol62-xhigh"), Some("sol62-medium-orch")),
+                (
+                    "sol62-high",
+                    Some("sol62-high"),
+                    Some("astra63-medium-orch"),
+                ),
             ),
             (
                 vec!["grok", "agy"],
@@ -1272,7 +1320,7 @@ mod tests {
         assert!(text.contains("\ngrok = grok\n"));
         assert!(!text.contains("\ncodex = codex\n"));
         assert!(text.contains(
-            "\nlead = opus55-high\ncolead = opus55-xhigh\norchestrator = opus55-medium-orch\n"
+            "\nlead = opus55-high\ncolead = opus55-high\norchestrator = fable52-medium-orch\n"
         ));
         assert!(text.contains("grok47h = \"grok"));
         assert!(!text.contains("sol62x = \"codex"));
@@ -1403,18 +1451,15 @@ mod tests {
     }
 
     #[test]
-    fn the_shown_orchestrator_default_can_be_typed() {
-        // Six defaults for the two trios, the orchestrator by its shown name, the palette.
-        let script = "\n\n\n\n\n\nsol62-medium-orch\n\n";
-        let (choices, out, accepted) = prompted(&["claude", "codex"], script);
+    fn enter_takes_every_default_including_the_orchestrators() {
+        // Harness, model and effort for each of the three roles, then the palette.
+        let script = "\n".repeat(10);
+        let (choices, out, accepted) = prompted(&["claude", "codex"], &script);
         assert!(accepted, "{out}");
-        assert!(
-            out.contains("Orchestrator profile [sol62-medium-orch] (or 'none'): "),
-            "{out}"
-        );
+        assert!(out.contains("Orchestrator effort [medium]"), "{out}");
         assert_eq!(
             choices.orchestrator.as_ref().map(Seat::name).as_deref(),
-            Some("sol62-medium-orch")
+            Some("astra63-medium-orch")
         );
     }
 
@@ -1470,24 +1515,24 @@ mod tests {
     #[test]
     fn a_harness_change_recomputes_the_model_and_effort_defaults() {
         let (choices, out, accepted) =
-            prompted(&["claude", "codex"], "codex\n\n\nclaude\n\n\n\n\n");
+            prompted(&["claude", "codex"], "codex\n\n\nclaude\n\n\n\n\n\n\n");
         assert!(accepted, "{out}");
         assert_eq!(choices.lead.name(), "sol62-high");
         assert_eq!(
             choices.colead.as_ref().map(Seat::name).as_deref(),
-            Some("opus55-xhigh")
+            Some("opus55-high")
         );
         assert!(out.contains("Lead model [gpt-6.2-sol]"), "{out}");
         assert!(out.contains("Colead model [claude-opus-5-5]"), "{out}");
         assert!(
-            out.contains("Colead effort [xhigh] (low, medium, high, xhigh, max)"),
+            out.contains("Colead effort [high] (low, medium, high, xhigh, max)"),
             "{out}"
         );
     }
 
     #[test]
     fn solo_skips_the_colead_model_and_effort_and_a_flag_skips_its_own_step() {
-        let (choices, out, accepted) = prompted(&["claude", "codex"], "\n\n\nsolo\n\n\n");
+        let (choices, out, accepted) = prompted(&["claude", "codex"], "\n\n\nsolo\n\n\n\n\n");
         assert!(accepted && choices.colead.is_none(), "{out}");
         assert!(
             !out.contains("Colead model") && !out.contains("Colead effort"),
@@ -1505,7 +1550,7 @@ mod tests {
         let mut choices = apply_args(default_choices(&discovered).expect("d"), &args, &discovered)
             .expect("applied");
         let mut out = Vec::new();
-        let script = "medium\n\n\n";
+        let script = "medium\n\n\n\n\n";
         assert!(
             prompt_choices(
                 &args,
@@ -1543,6 +1588,7 @@ mod tests {
                 &path,
                 &[],
                 &discovered,
+                &[],
                 Some(&mut script.as_bytes()),
                 &mut out,
                 &mut err,
@@ -1572,6 +1618,7 @@ mod tests {
                 &path,
                 &tail,
                 &discovered,
+                &[],
                 Some(&mut script.as_bytes()),
                 &mut out,
                 &mut err,
@@ -1612,6 +1659,7 @@ mod tests {
                 &path,
                 &tail,
                 &discovered,
+                &[],
                 None::<&mut &[u8]>,
                 &mut out,
                 &mut err,
@@ -1666,7 +1714,7 @@ mod tests {
             lead,
             "opus55-low = \"claude --permission-mode bypassPermissions --model claude-opus-5-5 --effort low\""
         );
-        assert!(text.contains("\nopus55-xhigh = \"claude "), "{text}");
+        assert!(text.contains("\nopus55-high = \"claude "), "{text}");
 
         let claude_only = found(&["claude"]);
         let choices = default_choices(&claude_only).expect("d");
@@ -1676,7 +1724,7 @@ mod tests {
             crate::time::Timestamp::from_epoch(1_788_825_600),
         );
         assert_eq!(text.matches("\nopus55-high = ").count(), 1);
-        assert!(text.contains("orchestrator = opus55-medium-orch\n"));
+        assert!(text.contains("orchestrator = fable52-medium-orch\n"));
 
         let args = parse(&words(&["--lead-effort", "low"])).expect("flags");
         let choices = apply_args(
@@ -1693,7 +1741,7 @@ mod tests {
         let config = crate::config::parse_identity(&text).expect("ordinary INI");
         for (role, effort) in [
             ("lead", "low"),
-            ("colead", "xhigh"),
+            ("colead", "high"),
             ("orchestrator", "medium"),
         ] {
             let (_, profile) = config

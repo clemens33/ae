@@ -166,7 +166,7 @@ const CASES: &[Case] = &[
     Case {
         name: "duplicate-picks",
         tools: &["claude"],
-        flags: &["--lead-effort", "xhigh"],
+        flags: &["--lead-effort", "xhigh", "--colead-effort", "xhigh"],
         golden: include_str!("initrender/duplicate-picks.config"),
     },
 ];
@@ -265,5 +265,28 @@ fn render_date_uses_the_supplied_timestamp() {
             pinned.replacen("2026-09-08", date, 1),
             "date {epoch}"
         );
+    }
+}
+
+#[test]
+fn every_offered_model_has_one_native_catalog_row_listing_the_role_efforts() {
+    for id in [
+        "claude-opus-5-5",
+        "claude-fable-5-2",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+        "gpt-6.2-sol",
+        "gpt-6.3-astra",
+        "gpt-6.1-terra",
+        "gpt-6-luna",
+    ] {
+        let crate::catalog::Join::One(row) =
+            crate::catalog::join(crate::catalog::Request::Native(id))
+        else {
+            panic!("{id} has no single native catalog row");
+        };
+        for effort in ["medium", "high"] {
+            assert!(row.efforts.contains(&effort), "{id} lacks {effort}");
+        }
     }
 }
