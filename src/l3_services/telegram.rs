@@ -2508,6 +2508,33 @@ mod tests {
         assert_eq!(restored, format!("[s] {actor}\n{body}"));
     }
 
+    /// The first line of a message is the whole header a reply is routed by,
+    /// so a line end in a speaker's name must not cut it in two.
+    #[test]
+    fn a_speaker_with_a_line_end_stays_on_the_header_line() {
+        let temp = Temp::new("split-speaker");
+        let body = "word ".repeat(1800);
+        append(
+            temp.path(),
+            &[stored_telegram_reply(temp.path(), "lead\nextra", &body)],
+        );
+        let fake = Fake::one(Reply::ok());
+
+        let pass = Outbound::new(temp.path(), "s").pump(&fake.api());
+        assert_eq!(pass.delivered, 1);
+        let sent = texts(&fake);
+        let mut restored = String::new();
+        for (index, text) in sent.iter().enumerate() {
+            let (head, chunk) = text.split_once('\n').expect("part has a header");
+            assert_eq!(
+                head,
+                format!("[s] lead extra ({}/{})", index + 1, sent.len())
+            );
+            restored.push_str(chunk);
+        }
+        assert_eq!(restored, body);
+    }
+
     // ─── the request Telegram actually receives ──────────────────────────
 
     #[test]
