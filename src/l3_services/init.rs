@@ -1499,7 +1499,7 @@ mod tests {
             "--lead-model",
             "claude-sonnet-5-5",
             "--colead",
-            "solx",
+            "sol62x",
         ]))
         .expect("flags");
         let mut choices = apply_args(default_choices(&discovered).expect("d"), &args, &discovered)
@@ -1560,9 +1560,9 @@ mod tests {
         let scratch = Scratch::new("flagged-then-table-less");
         let path = scratch.0.join("config");
         let cases: [(&[&str], &str); 3] = [
-            (&["--lead-effort", "low", "--colead", "solx"], "grok\n"),
-            (&["--colead-effort", "low", "--lead", "fablex"], "grok\n"),
-            (&["--colead-effort", "low", "--lead", "fablex"], "solo\n"),
+            (&["--lead-effort", "low", "--colead", "sol62x"], "grok\n"),
+            (&["--colead-effort", "low", "--lead", "fable52h"], "grok\n"),
+            (&["--colead-effort", "low", "--lead", "fable52h"], "solo\n"),
         ];
         for (flags, script) in cases {
             let mut tail = words(&["--no-orchestrator", "--palette", "a"]);
@@ -1597,8 +1597,8 @@ mod tests {
                 "gpt-6.1-sol",
             ],
             &["--lead-harness", "grok"],
-            &["--lead", "fablex", "--lead-effort", "low"],
-            &["--colead-effort", "low", "--colead", "solx"],
+            &["--lead", "fable52h", "--lead-effort", "low"],
+            &["--colead-effort", "low", "--colead", "sol62x"],
             &["--colead-model", "gpt-6.1-sol", "--solo"],
             &["--solo", "--colead-model", "gpt-6.1-sol"],
             &["--lead-model", "claude-opus-5-5", "--lead-model", "fable"],
