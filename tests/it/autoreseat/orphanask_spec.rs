@@ -157,15 +157,8 @@ fn orphanask_withdraw_succeeds_for_gone_archived_and_recreated_targets_without_d
             "{label} receipt must name gone target: {:?}",
             out.1
         );
-        assert_eq!(
-            status_of(ledger_dir, id),
-            Some(Status::Cancelled),
-            "{label}"
-        );
-        assert!(
-            !is_open_in(ledger_dir, id),
-            "{label} must no longer be open"
-        );
+        assert_eq!(status_of(ledger_dir, id), Some(Status::Cancelled), "{label}");
+        assert!(!is_open_in(ledger_dir, id), "{label} must no longer be open");
     }
 
     assert!(!gone.dir.exists(), "must not recreate gone dir");
@@ -180,11 +173,7 @@ fn orphanask_withdraw_succeeds_for_gone_archived_and_recreated_targets_without_d
         "must not deliver into replacement session pane"
     );
 
-    let again = world.run(
-        Some(&orc.pane),
-        &[WITHDRAW, &od, &id_ask_gone, "again"],
-        &[],
-    );
+    let again = world.run(Some(&orc.pane), &[WITHDRAW, &od, &id_ask_gone, "again"], &[]);
     assert_ne!(again.0, Some(0), "second withdraw must refuse: {again:?}");
 }
 
@@ -209,12 +198,7 @@ fn orphanask_withdraw_succeeds_when_target_seat_is_rebound_or_retired_in_live_se
     let id_rev = open_xs(&world, &orc, REVIEW, "wrk:wkr", "q-rebound-rev");
     let id_retired = open_xs(&world, &orc, ASK, "wrk:kid", "q-retired");
     let same_out = world.run(Some(&orc.pane), &[ASK, &od, "lkid", "q-same-rebound"], &[]);
-    assert_eq!(
-        same_out.0,
-        Some(0),
-        "setup same-session ask: {}",
-        same_out.2
-    );
+    assert_eq!(same_out.0, Some(0), "setup same-session ask: {}", same_out.2);
     let id_same = same_out.1.trim().to_owned();
 
     swap_meta(
@@ -301,12 +285,7 @@ fn orphanask_live_target_keeps_todays_withdraw_and_no_other_seat_closes_orphaned
 
     let denied_withdraws: [(&str, Option<&str>, &str, &str); 6] = [
         ("sibling-gone", Some(helper_pane.as_str()), &od, &id_gone),
-        (
-            "sibling-rebound",
-            Some(helper_pane.as_str()),
-            &od,
-            &id_rebound,
-        ),
+        ("sibling-rebound", Some(helper_pane.as_str()), &od, &id_rebound),
         ("foreign-gone", Some(wrk.pane.as_str()), &od, &id_gone),
         ("foreign-rebound", Some(wrk.pane.as_str()), &od, &id_rebound),
         ("no-tmux", None, &od, &id_gone),
@@ -408,13 +387,7 @@ fn orphanask_self_reseat_moves_past_gone_ask() {
 
     let queued = rig.run_top(
         &rig.main_pane,
-        &[
-            "reseat",
-            &rig.session,
-            seat.name,
-            "--using",
-            "fake-claude-b",
-        ],
+        &["reseat", &rig.session, seat.name, "--using", "fake-claude-b"],
     );
     assert_eq!(queued.0, Some(0), "queue self-reseat: {queued:?}");
 
