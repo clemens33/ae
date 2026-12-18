@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.81] - 2026-12-18
+Release proof: hp whole receipt of 4fd6b6be3008833d09c63f7b855c4313aec3e324
+- Ignore live request age in observation re-ask comparison
+- Assert request age column alignment before comparison
+- Test say receipt for an observed worker seat
+- Describe actual say destinations in help and receipts
+
 ## [v2026.12.80] - 2026-12-18
 Release proof: hp whole receipt of 9f89bb2d031d05f7a4abb26fd84dc49ae07e0940
 - Separate working and background seat counts
