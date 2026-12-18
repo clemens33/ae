@@ -350,6 +350,12 @@ const FAILED: &str = ae::reseat::request::FAILED_ACTION;
 const SELF_ATTEMPT: &str = ae::reseat::request::ATTEMPT_ACTION;
 const QUEUED: &str = ae::reseat::request::QUEUED_ACTION;
 
+fn calm_fixture(tag: &str, orchestrator: bool) -> SeatRig {
+    let seat = fixture(tag, orchestrator);
+    quota(&seat.rig.scratch.join("home-a"), 2);
+    seat
+}
+
 fn list_session(rig: &Rig) -> String {
     let out = super::super::super::cli::ae()
         .env("HOME", rig.scratch.join("home"))
@@ -561,7 +567,7 @@ fn orchself_list_shows_pending_reseat_until_cancelled() {
 
 #[test]
 fn orchself_open_exchange_holds_within_bound_then_expires_with_notice_naming_hold() {
-    let seat = fixture("osexchange", true);
+    let seat = calm_fixture("osexchange", true);
     let rig = &seat.rig;
     queue(&seat, DESTINATION);
     seat.append(&format!(
@@ -602,7 +608,7 @@ fn orchself_open_exchange_holds_within_bound_then_expires_with_notice_naming_hol
 
 #[test]
 fn orchself_busy_seat_holds_within_bound_expires_quietly_while_busy_then_notifies_when_idle() {
-    let seat = fixture("osbusy", true);
+    let seat = calm_fixture("osbusy", true);
     let rig = &seat.rig;
     rig.mark_busy(&rig.main_pane);
     queue(&seat, DESTINATION);
@@ -649,6 +655,7 @@ fn orchself_unknown_frame_holds_within_bound_expires_quietly_then_notifies_when_
     .expect("unknown frame fixture");
     let seat = SeatRig::with_rig(rig, true, DESTINATION);
     configure_from(&seat.rig, "off", "fake-claude-a", "fake-claude");
+    quota(&seat.rig.scratch.join("home-a"), 2);
     let rig = &seat.rig;
     queue(&seat, DESTINATION);
     fs::write(rig.scratch.join("__BUSY__"), "").expect("set unknown-frame marker");
@@ -678,7 +685,7 @@ fn orchself_unknown_frame_holds_within_bound_expires_quietly_then_notifies_when_
 
 #[test]
 fn orchself_input_grace_and_auto_move_hold_within_bound_and_expire_past_bound() {
-    let grace_seat = fixture("osgrace", true);
+    let grace_seat = calm_fixture("osgrace", true);
     attach_viewer(&grace_seat.rig);
     let (ok, clients) = grace_seat.rig.tmux(&[
         "list-clients",
@@ -708,7 +715,7 @@ fn orchself_input_grace_and_auto_move_hold_within_bound_and_expire_past_bound() 
     age_request(&grace_seat.rig, 1800);
     watch_expired_with_notice(&grace_seat, &grace_id, &["grace", "input", "typed"]);
 
-    let auto_seat = fixture("osauto", true);
+    let auto_seat = calm_fixture("osauto", true);
     queue(&auto_seat, DESTINATION);
     let auto_ts = Timestamp::from_epoch(Timestamp::now().epoch() - 1);
     for (action, extra) in [
@@ -734,7 +741,7 @@ fn orchself_input_grace_and_auto_move_hold_within_bound_and_expire_past_bound() 
 
 #[test]
 fn orchself_claimed_attempt_still_recovers_at_180_seconds() {
-    let seat = fixture("osattempt180", true);
+    let seat = calm_fixture("osattempt180", true);
     let rig = &seat.rig;
     queue(&seat, DESTINATION);
     let raw = fs::read(rig.dir.join(REQUEST)).expect("queued request");
@@ -857,6 +864,7 @@ fn orchself_unknown_frame_expiration_surfaces_in_seat_brief_before_notice() {
     .expect("unknown frame fixture");
     let seat = SeatRig::with_rig(rig, true, DESTINATION);
     configure_from(&seat.rig, "off", "fake-claude-a", "fake-claude");
+    quota(&seat.rig.scratch.join("home-a"), 2);
     let rig = &seat.rig;
 
     let before_brief = seat_brief(rig, seat.name);
