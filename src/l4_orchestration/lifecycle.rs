@@ -322,9 +322,8 @@ pub(crate) fn session_life(dir: &Path, id: &str) -> SessionLife {
     let Some(home) = crate::inventory::Roots::home_of(dir) else {
         return SessionLife::Unknown;
     };
-    let names = match census(home) {
-        Ok(Some(names)) => names,
-        Ok(None) | Err(_) => return SessionLife::Unknown,
+    let Ok(Some(names)) = census(home) else {
+        return SessionLife::Unknown;
     };
     let sessions = sessions_dir(home);
     let mut hits = 0usize;
