@@ -2243,7 +2243,7 @@ watchdog advisory reaches the lead pair as for any other client, but a Grok seat
 checkpoint ask and no throttle line, because its config home is not recorded.
 
 Antigravity, Muse Code (except with the opt-in Muse call, below), OpenCode (except OpenCode Go,
-below), and Gemini CLI, and a Grok with no readable window, have no verified reusable local
+below), the legacy Gemini CLI adapter (superseded by agy), and a Grok with no readable window, have no verified reusable local
 subscription quota source. They render `unsupported` with an operator hint
 rather than treating token or cost history as quota. For an agy profile whose command keeps the
 caller's HOME, it asks agy once per run under that HOME: `agy --version` (3 s), then on 1.1.11+ `agy

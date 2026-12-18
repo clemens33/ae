@@ -8,7 +8,7 @@ versioned Rust core binary. There is no wrapper in between.
 - [tmux](https://github.com/tmux/tmux) 3.4 or newer (Ubuntu 24.04 and Homebrew both package one that clears the floor)
 - [git](https://git-scm.com/)
 - `curl`, `tar` and `sha256sum` or `shasum`, for the installer; any bash runs it, including macOS's stock 3.2
-- At least one AI coding agent CLI on `PATH` (Claude Code, Codex, Gemini, Antigravity (`agy`), Grok Build, Muse Code, OpenCode, or any other)
+- At least one AI coding agent CLI on `PATH` (Claude Code, Codex, agy (Antigravity), Grok (Grok Build), OpenCode, Muse (Muse Code), or any other)
 
 ## One-line release install
 
@@ -34,7 +34,7 @@ Discover installed agent harnesses and write the starting config:
 ae init
 ```
 
-The command resolves only the seven supported harness executables (`claude`, `codex`, `grok`,
+The command resolves only the six supported client executables and the legacy Gemini CLI executable, superseded by agy (`claude`, `codex`, `grok`,
 `agy`, `opencode`, `gemini`, `muse`) on `PATH`; it exits 1 when none is found. It does not run a
 harness, inspect login state, access the network, or infer model availability. It asks for the
 lead's and the colead's harness, model and effort, then an orchestrator profile and a palette

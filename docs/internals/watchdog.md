@@ -905,7 +905,7 @@ equal WHOLE captures FRAME_GAP apart, checks `VIEW_GRACE`, reserves, presses Esc
 `auto-dismiss-failed`, and the episode stays spent either way. A new tool start is a new episode,
 named again.
 
-Claude login past the theme picker, Gemini CLI, Claude's accessible `Enter y/n:` branch
+Claude login past the theme picker, the legacy Gemini CLI adapter (superseded by agy), Claude's accessible `Enter y/n:` branch
 and the fresh-home bypass acceptance screen have no measured signatures. At 30×12 the
 full Claude settings variant can scroll past the short history. A folder path wrapped at
 any column other than a measured wrap still prevents an automatic trust answer. A turnless relaunch and a carried reseat

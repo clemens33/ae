@@ -24,8 +24,7 @@
 
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
 - [Codex](https://github.com/openai/codex)
-- [Gemini CLI](https://github.com/google-gemini/gemini-cli)
-- Antigravity (`agy`)
+- agy (Antigravity), the successor of Gemini CLI
 - [Grok Build](https://github.com/xai-org/grok-build)
 - Muse Code
 - [OpenCode](https://github.com/opencode-ai/opencode)

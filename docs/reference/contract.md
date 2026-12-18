@@ -312,7 +312,9 @@ Name resolution takes the exact name, `%pane-id`, or `session:agent` / `@session
 
 ## Agent tool capabilities
 
-| | Claude Code | Codex | Gemini CLI | Antigravity (`agy`) | Grok Build | Muse Code | OpenCode |
+The Gemini CLI adapter is legacy and agy supersedes it. The supported clients are Claude Code, Codex, agy (Antigravity), Grok (Grok Build), OpenCode and Muse (Muse Code).
+
+| | Claude Code | Codex | Gemini CLI (legacy) | Antigravity (`agy`) | Grok Build | Muse Code | OpenCode |
 |---|---|---|---|---|---|---|---|
 | **Prompt injection** | `--append-system-prompt` | `-c developer_instructions=` | `-i`, brief folds into the turn | none — rides `-i` as a user turn, brief folds in | none — rides positional `[PROMPT]`, brief folds in; never `--system-prompt-override` | none — rides positional `[PROMPT]`, brief folds in | `OPENCODE_CONFIG` json `instructions`, agent and model inline in `OPENCODE_CONFIG_CONTENT`; always `--standalone` (OpenCode 2); a `#…` suffix on the model value is a request ae cannot verify, but warns when a saved `model.json` preference shadows it (#310), see the OpenCode bullet in [architecture](../internals/architecture.md) |
 | **Session id at launch** | `--session-id UUID` | none | none | none | `--session-id UUID` | none | none |

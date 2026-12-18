@@ -98,7 +98,7 @@ A direction, not a plan: it schedules no work, and the open questions at the end
 
 ae is meant to work whatever harness runs the agent and whatever provider serves the model.
 A user may hold subscriptions from several providers and switch when availability or price
-changes; ae keeps working and keeps the work context across the switch. Today seven agent
+changes; ae keeps working and keeps the work context across the switch. Today six supported agent
 CLIs run side by side, `ae quota` shows each client scope's locally cached quota windows,
 and with `auto_reseat` on the watchdog can move a seat off a vendor usage limit.
 

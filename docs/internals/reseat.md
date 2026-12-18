@@ -1320,7 +1320,7 @@ records and notices are exactly what they were. Nothing is persisted: the link i
 re-read from the roster every time.
 
 A provider is proven from a resolved command alone (`tool::served_provider`):
-Claude Code is Anthropic, Codex OpenAI, Muse Meta, Grok Build xAI, Gemini CLI
+Claude Code is Anthropic, Codex OpenAI, Muse Meta, Grok Build xAI, the legacy Gemini CLI adapter (superseded by agy) is
 Google — unless the command carries an `env` prefix, a leading assignment other
 than the tool's own account variable, codex `--oss`, `--profile`, `-p` or a
 `model_provider` config pair, or muse `--provider` naming another lab.
