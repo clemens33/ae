@@ -145,6 +145,7 @@ helper tests/it/autoreseat.rs::watch_until = autoreseat::orchreseat_spec::orchpi
 helper tests/it/autoreseat.rs::watch_until_from = autoreseat::orchreseat_spec::orchreseat_watchdog_skips_a_fresh_candidate_and_carries_the_main_conversation
 helper tests/it/autoreseat.rs::watch_until_in = autoreseat::orchreseat_spec::orchreseat_watchdog_skips_a_fresh_candidate_and_carries_the_main_conversation
 helper tests/it/autoreseat/orchreseat_spec.rs::SeatRig::attempt = autoreseat::orchreseat_spec::owner_rules_reseat_spec::a_carried_orchestrator_reseat_reads_rules_written_after_the_old_launch
+helper tests/it/autoreseat/orchreseat_spec.rs::SeatRig::held = autoreseat::orchreseat_spec::orchreseat_holds_a_pending_owner_chat_request
 helper tests/it/autotrust_spec.rs::Rig::drop = autotrust_spec::v14_off_reseat_names_a_trust_prompt_fast_without_keys
 helper tests/it/autotrust_spec.rs::Rig::environment = autotrust_spec::v14_off_reseat_names_a_trust_prompt_fast_without_keys
 helper tests/it/autotrust_spec.rs::Rig::invoke = autotrust_spec::v14_off_reseat_names_a_trust_prompt_fast_without_keys

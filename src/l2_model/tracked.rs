@@ -2357,7 +2357,7 @@ pub(crate) fn asker_binding_holds(
     if is_external(&String::from_utf8_lossy(&request.from)) {
         return Ok(());
     }
-    let (_, bytes) = address_meta(dir, &crate::own_session(dir))?;
+    let bytes = meta::read_bytes(dir).map_err(|error| error.to_string())?;
     if meta::meta_agent_role(&bytes) == meta::MetaAgentRole::Absent {
         return Ok(());
     }
