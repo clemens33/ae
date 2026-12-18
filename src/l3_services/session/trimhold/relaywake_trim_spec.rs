@@ -60,8 +60,11 @@ fn terminal_echo(id: &str) -> String {
     )
 }
 
+fn refs(lines: &[String]) -> Vec<&str> {
+    lines.iter().map(String::as_str).collect()
+}
+
 fn marks(old: &[String], new: &[String], cap: usize) -> Vec<bool> {
-    let refs = |lines: &[String]| lines.iter().map(String::as_str).collect::<Vec<_>>();
     let got = hold(&refs(old), &refs(new), &[], KEY, cap);
     assert_eq!(got.marks.len(), old.len());
     assert_eq!(got.marks.iter().filter(|mark| **mark).count(), got.kept);
