@@ -322,6 +322,27 @@ mod tests {
     }
 
     #[test]
+    fn rw_an_opening_must_be_the_current_request_but_need_not_be_the_first_record() {
+        let own = [event(&claim(OWN))];
+        let unrelated = event(
+            r#"{"ts":"2026-12-18T09:59:00Z","actor":"lead","action":"chat","summary":"before relay"}"#,
+        );
+        let rows = [unrelated.clone(), event(&ask()), reply("a1b2c3", "%1")];
+        let got = unread(OWN, &own, &[target(Some(&rows))]);
+        assert_eq!(got.entries.len(), 1);
+        assert_eq!(got.entries[0].mark, "a1b2c3");
+        assert!(!got.incomplete);
+
+        let reopened = event(&format!(
+            r#"{{"ts":"2026-12-18T10:02:00Z","actor":"another","action":"ask","target":"lead","ref":"{ID}"}}"#
+        ));
+        let rows = [unrelated, event(&ask()), reply("a1b2c3", "%1"), reopened];
+        let got = unread(OWN, &own, &[target(Some(&rows))]);
+        assert!(got.entries.is_empty() && got.incomplete);
+        assert!(got.claimed_ids.contains(ID));
+    }
+
+    #[test]
     fn rw_a_held_unreadable_or_duplicated_target_is_incomplete_but_a_gone_target_is_not() {
         let own = [event(&claim(OWN))];
         let replies = [event(&ask()), reply("a1b2c3", "%1")];
