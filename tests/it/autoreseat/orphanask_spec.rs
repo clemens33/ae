@@ -437,7 +437,8 @@ fn orphanask_self_reseat_moves_past_gone_ask() {
     );
     assert!(
         watch_until_from(rig, Some(wd_pane), || {
-            rig.meta_row("profile.main") == "fake-claude-b" && !seat.records("reseat").is_empty()
+            rig.meta_row("profile.main") == "fake-claude-b"
+                && seat.records("self-reseat-done").len() == 1
         }),
         "watchdog did not move past gone ask\n{}\n{}",
         rig.events(),
