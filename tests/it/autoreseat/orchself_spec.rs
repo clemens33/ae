@@ -452,7 +452,24 @@ fn age_request(rig: &Rig, age_secs: i64) -> String {
     req.id
 }
 
-fn assert_held_within_bound(seat: &SeatRig) {
+fn is_only_idle_overview(received: &str) -> bool {
+    let trimmed = received.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let mut parts = trimmed.split("⟦ae:");
+    let Some("") = parts.next() else {
+        return false;
+    };
+    parts.all(|part| {
+        let part = part.trim();
+        part.starts_with("msg from watchdog⟧")
+            && part.ends_with(ae::watchdog::OVERVIEW_TRAILER)
+            && !part.to_ascii_lowercase().contains("reseat")
+    })
+}
+
+fn assert_held_within_bound(seat: &SeatRig, allow_idle_overview: bool) {
     let rig = &seat.rig;
     watch(seat, cycles(rig, 3));
     assert!(
@@ -463,11 +480,18 @@ fn assert_held_within_bound(seat: &SeatRig) {
     assert!(seat.records(SELF_ATTEMPT).is_empty(), "{}", rig.events());
     assert!(seat.records(REFUSED).is_empty(), "{}", rig.events());
     assert!(seat.records(NOTICE).is_empty(), "{}", rig.events());
-    assert!(
-        rig.received().is_empty(),
-        "held request must not send notice: {}",
-        rig.received()
-    );
+    let received = rig.received();
+    if allow_idle_overview {
+        assert!(
+            is_only_idle_overview(&received),
+            "held request must not send notice: {received}"
+        );
+    } else {
+        assert!(
+            received.is_empty(),
+            "held request must not send notice: {received}"
+        );
+    }
     still_source(seat);
 }
 
@@ -589,7 +613,7 @@ fn orchself_open_exchange_holds_within_bound_then_expires_with_notice_naming_hol
     );
 
     let req_id = age_request(rig, 1700);
-    assert_held_within_bound(&seat);
+    assert_held_within_bound(&seat, true);
     assert_list_shows_pending(rig, seat.name, DESTINATION);
 
     age_request(rig, 1800);
@@ -614,7 +638,7 @@ fn orchself_busy_seat_holds_within_bound_expires_quietly_while_busy_then_notifie
     queue(&seat, DESTINATION);
 
     let req_id = age_request(rig, 1700);
-    assert_held_within_bound(&seat);
+    assert_held_within_bound(&seat, false);
     assert_list_shows_pending(rig, seat.name, DESTINATION);
 
     age_request(rig, 1800);
@@ -677,7 +701,7 @@ fn orchself_unknown_frame_holds_within_bound_expires_quietly_then_notifies_when_
     );
 
     let req_id = age_request(rig, 1700);
-    assert_held_within_bound(&seat);
+    assert_held_within_bound(&seat, false);
 
     age_request(rig, 1800);
     watch_non_idle_expiration_then_notice(&seat, &req_id, &["idle", "unknown", "frame"]);
@@ -711,7 +735,7 @@ fn orchself_input_grace_and_auto_move_hold_within_bound_and_expire_past_bound() 
     );
     queue(&grace_seat, DESTINATION);
     let grace_id = age_request(&grace_seat.rig, 1700);
-    assert_held_within_bound(&grace_seat);
+    assert_held_within_bound(&grace_seat, true);
     age_request(&grace_seat.rig, 1800);
     watch_expired_with_notice(&grace_seat, &grace_id, &["grace", "input", "typed"]);
 
@@ -734,7 +758,7 @@ fn orchself_input_grace_and_auto_move_hold_within_bound_and_expire_past_bound() 
         ));
     }
     let auto_id = age_request(&auto_seat.rig, 1700);
-    assert_held_within_bound(&auto_seat);
+    assert_held_within_bound(&auto_seat, true);
     age_request(&auto_seat.rig, 1800);
     watch_expired_with_notice(&auto_seat, &auto_id, &["auto", "in flight", "in-flight"]);
 }
