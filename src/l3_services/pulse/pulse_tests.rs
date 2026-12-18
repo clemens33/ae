@@ -367,3 +367,24 @@ fn rw_a_retiring_relay_is_in_the_retired_set_even_without_own_evidence() {
         assert_eq!(sight.block(), None);
     }
 }
+
+#[test]
+fn rw_relay_summary_keeps_both_remedies_when_the_cap_mixes_item_types() {
+    use super::relay;
+    // Incoming owner requests have higher rank, so the relay and a lower-rank
+    // outgoing request both land in the omitted tail.
+    let now = (0..MAX_LINES)
+        .map(|n| to_owner("alpha", &format!("ae-{n}")).expect("request key"))
+        .chain([
+            relay("ae-r", "a1b2c3").expect("relay key"),
+            request("beta", "ae-o", Direction::FromOwner).expect("request key"),
+        ])
+        .collect();
+    let block = block(Some(&BTreeSet::new()), &now).expect("change lines");
+    assert_eq!(
+        block.lines().last(),
+        Some(
+            "+2 more in beta: run `ae brief <session>` for each and reconcile; run `ae brief` for unread relays"
+        )
+    );
+}
