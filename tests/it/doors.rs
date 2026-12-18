@@ -1418,6 +1418,79 @@ fn known_session_file_mutations_stay_with_the_store() {
     }
 }
 
+fn duplicate_project_key_shape(code: &str) -> Option<&'static str> {
+    [
+        "== '/' { '-'",
+        ".replace('/', \"-\")",
+        ".replace(\"/\", \"-\")",
+        "repeat_n('-'",
+    ]
+    .into_iter()
+    .find(|shape| code.contains(*shape))
+    .or_else(|| {
+        code.lines()
+            .any(|line| line.contains("is_ascii_alphanumeric") && line.contains("else { '-' }"))
+            .then_some("is_ascii_alphanumeric ... else { '-' }")
+    })
+    .or_else(|| {
+        // UTF-16 width is also used for ordinary text sizing. Require the
+        // alphanumeric-to-hyphen mapping in the same function.
+        (code.contains(".len_utf16()")
+            && function_bodies(code).into_iter().any(|body| {
+                body.contains(".len_utf16()")
+                    && body.contains("is_ascii_alphanumeric")
+                    && body.contains("'-'")
+            }))
+        .then_some("len_utf16 with alphanumeric-to-hyphen mapping")
+    })
+}
+
+#[test]
+fn claude_project_key_guard_ignores_standalone_utf16_sizing() {
+    let code = r"
+        fn message_units(text: &str) -> usize {
+            text.chars().map(|ch| ch.len_utf16()).sum()
+        }
+    ";
+    assert_eq!(duplicate_project_key_shape(code), None);
+}
+
+#[test]
+fn claude_project_key_guard_detects_duplicate_normalization() {
+    let code = r"
+        fn duplicate_key(work_dir: &Path) -> String {
+            let mut key = String::new();
+            for ch in work_dir.display().to_string().chars() {
+                if ch.is_ascii_alphanumeric() {
+                    key.push(ch);
+                } else {
+                    key.extend(std::iter::repeat_n('-', ch.len_utf16()));
+                }
+            }
+            key
+        }
+    ";
+    assert!(duplicate_project_key_shape(code).is_some());
+
+    // The same mapping can emit one hyphen per UTF-16 unit without repeat_n.
+    let with_loop = r"
+        fn duplicate_key(work_dir: &Path) -> String {
+            let mut key = String::new();
+            for ch in work_dir.display().to_string().chars() {
+                if ch.is_ascii_alphanumeric() {
+                    key.push(ch);
+                } else {
+                    for _ in 0..ch.len_utf16() {
+                        key.push('-');
+                    }
+                }
+            }
+            key
+        }
+    ";
+    assert!(duplicate_project_key_shape(with_loop).is_some());
+}
+
 #[test]
 fn the_claude_project_key_is_spelled_in_src_carry_alone() {
     // ONE OWNER of claude's project-folder rule: `carry::project_key`. The
@@ -1427,9 +1500,9 @@ fn the_claude_project_key_is_spelled_in_src_carry_alone() {
     // `-`, which no claude folder ever matches for a dotted work dir — so the
     // guard is: nothing outside the owner flattens a path into a key, and the
     // probe is a CALLER. A TRIPWIRE over known shapes, not a proof: the ones
-    // that have actually appeared plus the owner's own body (`len_utf16`,
-    // `repeat_n('-'`), so a copy of it is named too. The behaviour itself is
-    // pinned by the owner's unit tests.
+    // that have actually appeared plus the owner's own body, so a copy of it
+    // is named too. UTF-16 sizing alone is not a path-key shape. The behaviour
+    // itself is pinned by the owner's unit tests.
     let halves = product_halves();
     let probe = halves
         .iter()
@@ -1444,23 +1517,10 @@ fn the_claude_project_key_is_spelled_in_src_carry_alone() {
         if name == "src/l3_services/carry.rs" {
             continue;
         }
-        for shape in [
-            "== '/' { '-'",
-            ".replace('/', \"-\")",
-            ".replace(\"/\", \"-\")",
-            ".len_utf16()",
-            "repeat_n('-'",
-        ] {
-            assert!(
-                !code.contains(shape),
-                "{name} spells the claude project key itself ({shape}); call ae::carry::project_key"
-            );
-        }
+        let shape = duplicate_project_key_shape(&code);
         assert!(
-            !code
-                .lines()
-                .any(|line| line.contains("is_ascii_alphanumeric") && line.contains("else { '-' }")),
-            "{name} spells the claude project key itself; call ae::carry::project_key"
+            shape.is_none(),
+            "{name} spells the claude project key itself ({shape:?}); call ae::carry::project_key"
         );
     }
 }
