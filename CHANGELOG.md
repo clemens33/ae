@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.82] - 2026-12-18
+Release proof: hp whole receipt of b590e267035f63e3ee4353083a2c52d2a049cbfd
+- Pin init prompt stream error propagation
+- Require normalization evidence in project key guard
+- Correct supported client documentation
+
 ## [v2026.12.81] - 2026-12-18
 Release proof: hp whole receipt of 4fd6b6be3008833d09c63f7b855c4313aec3e324
 - Ignore live request age in observation re-ask comparison
