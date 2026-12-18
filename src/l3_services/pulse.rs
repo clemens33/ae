@@ -129,6 +129,8 @@ pub enum Item<'a> {
         kind: SeatKind,
         detail: &'a str,
     },
+    /// An unread relay answer or closure.
+    Relay { id: &'a str, mark: &'a str },
     /// An open request between a seat and the owner.
     Request {
         session: &'a str,
@@ -143,6 +145,7 @@ impl<'a> Item<'a> {
     pub const fn session(&self) -> &'a str {
         match self {
             Self::Seat { session, .. } | Self::Request { session, .. } => session,
+            Self::Relay { .. } => "",
         }
     }
 }
@@ -194,6 +197,12 @@ pub fn request(session: &str, id: &str, direction: Direction) -> Option<String> 
         "req{SEP}{session}{SEP}{id}{SEP}{}",
         direction.token()
     ))
+}
+
+/// A relay reply or closure item.
+#[must_use]
+pub fn relay(_id: &str, _mark: &str) -> Option<String> {
+    None
 }
 
 /// The item `key` names, or `None` for any key [`seat`] and [`request`] do
@@ -297,6 +306,20 @@ pub fn retired(
         .collect()
 }
 
+/// The orchestrator's own relay evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnRelays {
+    /// A complete own journal.
+    Fresh {
+        unread: BTreeSet<String>,
+        claimed: BTreeSet<String>,
+    },
+    /// The own journal was lost.
+    Carry,
+    /// No relay evidence supplied.
+    None,
+}
+
 /// What one cycle read of the pulse: the set last told, as the observation
 /// read it, the set read now and the told items whose session ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -322,6 +345,17 @@ impl Sighting {
             retired: retired(told.as_ref(), sights, inventory_complete),
             told,
         }
+    }
+
+    /// One cycle's sighting, including own relay evidence.
+    #[must_use]
+    pub fn read_with(
+        told: Option<BTreeSet<String>>,
+        sights: &BTreeMap<String, Sight>,
+        inventory_complete: bool,
+        _own: OwnRelays,
+    ) -> Self {
+        Self::read(told, sights, inventory_complete)
     }
 
     /// The told set a change line is measured from: the retired items left
@@ -368,6 +402,7 @@ impl Sighting {
 /// One change line's order: what needs the owner first, the `done` churn last.
 fn rank(item: &Item<'_>, entered: bool) -> u8 {
     match (item, entered) {
+        (Item::Relay { .. }, _) => 2,
         (
             Item::Seat {
                 kind: SeatKind::WaitingUser | SeatKind::Blocked | SeatKind::Ceiling,
@@ -409,6 +444,7 @@ fn rank(item: &Item<'_>, entered: bool) -> u8 {
 
 fn line(item: &Item<'_>, entered: bool) -> String {
     match item {
+        Item::Relay { .. } => String::new(),
         Item::Seat {
             session,
             agent,
@@ -523,6 +559,10 @@ fn fnv(bytes: &[u8]) -> u64 {
     }
     hash
 }
+
+#[cfg(test)]
+#[path = "pulse/relaywake_pulse_spec.rs"]
+mod relaywake_pulse_spec;
 
 #[cfg(test)]
 #[path = "pulse/pulse_tests.rs"]

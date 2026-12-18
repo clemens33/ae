@@ -2006,6 +2006,12 @@ fn refuse(
 mod reason_rows;
 
 #[cfg(test)]
+use crate::digest::{UnreadEntry, UnreadRelays};
+
+#[cfg(test)]
+mod relaywake_unread_spec;
+
+#[cfg(test)]
 #[allow(
     clippy::disallowed_methods,
     reason = "tests build and inspect isolated session metadata"

@@ -562,6 +562,28 @@ impl RenderKnowledge {
     }
 }
 
+/// One unread relay reply or closure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnreadEntry {
+    pub(crate) id: String,
+    pub(crate) session: String,
+    pub(crate) mark: String,
+}
+
+/// The unread relay evidence of the orchestrator.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct UnreadRelays {
+    pub(crate) entries: Vec<UnreadEntry>,
+    pub(crate) claimed_ids: std::collections::BTreeSet<String>,
+    pub(crate) incomplete: bool,
+}
+
+impl UnreadRelays {
+    pub(crate) fn line(&self) -> Option<String> {
+        None
+    }
+}
+
 /// One entry of the digest's `sessions[]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionEntry {

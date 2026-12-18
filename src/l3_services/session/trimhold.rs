@@ -580,4 +580,7 @@ impl<'a> Journal<'a> {
 }
 
 #[cfg(test)]
+mod relaywake_trim_spec;
+
+#[cfg(test)]
 mod tests;
