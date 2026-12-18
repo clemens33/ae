@@ -328,6 +328,46 @@ fn pending(view: &str, id: &str) -> bool {
         .any(|line| line.starts_with("pending") && line.contains(id))
 }
 
+// Request rows have a four-byte AGE cell after STATUS, TYPE and ID.
+// Keep the header and every other byte, including row order and line endings.
+fn requests_without_age(view: &str) -> String {
+    let mut lines = view.split_inclusive('\n');
+    let mut normalized = lines.next().expect("requests header").to_owned();
+    for line in lines {
+        normalized.push_str(&line[..47]);
+        normalized.push_str(&line[51..]);
+    }
+    normalized
+}
+
+#[test]
+fn requests_comparison_ignores_only_age() {
+    let header = "STATUS   TYPE     ID                           AGE  FROM                 TO                   SUMMARY\n";
+    let row = "pending  ask      ae-20261217T153524Z-743a6495 1s   lead                 colead               from the caller\n";
+    let other_row = row.replace("743a6495", "743a6496");
+    let control = format!("{header}{row}{other_row}");
+    let aged = control.replace("1s   lead", "12s  lead");
+    let expected = requests_without_age(&control);
+    assert_eq!(requests_without_age(&aged), expected);
+    for (field, changed) in [
+        ("pending ", "accepted"),
+        ("ask   ", "review"),
+        ("743a6495", "743a6497"),
+        ("lead ", "peer "),
+        ("colead", "scribe"),
+        ("from the caller", "changed body"),
+    ] {
+        assert_ne!(
+            requests_without_age(&aged.replacen(field, changed, 1)),
+            expected
+        );
+    }
+    assert_ne!(
+        requests_without_age(&format!("{header}{other_row}{row}")),
+        expected
+    );
+}
+
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
@@ -549,7 +589,10 @@ fn a_caller_read_failing_once_keeps_the_requests_mine_rows() {
         &caller(&w.main, "fail", "real"),
     );
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert_eq!(String::from_utf8_lossy(&output.stdout), control);
+    assert_eq!(
+        requests_without_age(&String::from_utf8_lossy(&output.stdout)),
+        requests_without_age(&control)
+    );
     assert_eq!(w.reads(), ["read fail", "read real"]);
 }
 
