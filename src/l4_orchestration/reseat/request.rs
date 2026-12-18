@@ -2246,6 +2246,10 @@ mod tests {
         reason = "the fixture owns its scratch dir; the boundary is about what PRODUCT code \
                   may reach, and tests/it/phase3.rs cuts at the test module"
     )]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one table of every requested-reseat display state and clearing transition"
+    )]
     fn display_tracks_pending_claimed_expired_damaged_owed_clearing_and_role_guard() {
         let dir = std::env::temp_dir().join(format!("aerequest.{}.display", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

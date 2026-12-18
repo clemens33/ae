@@ -4182,21 +4182,7 @@ pub(crate) fn seat_pack(
         // one more chance to render damage as absence.
         seatpack::Journal::Damaged => Vec::new(),
     };
-    let requested_reseat = if row.slot == watchdog::MAIN_SLOT {
-        meta::read_bytes(dir).ok().and_then(|bytes| {
-            let events = snapshot.events.as_ref().filter(|read| !read.lost_records());
-            reseat::request::display(
-                dir,
-                &bytes,
-                (&entry.name, seat),
-                events.map(|read| read.events.as_slice()),
-                now,
-            )
-            .map(|display| display.brief)
-        })
-    } else {
-        None
-    };
+    let requested_reseat = pack_reseat(entry, dir, row, snapshot.events.as_ref(), now);
     let events = snapshot.events.map(|read| read.events).unwrap_or_default();
     let agents = match journal {
         seatpack::Journal::Read => brief::agent_lines(entry, &container, now),
@@ -4266,6 +4252,29 @@ pub(crate) fn seat_pack(
         last_turns: last_turns_for(entry, dir, row, home, now),
     };
     Ok(seatpack::pack(&inputs))
+}
+
+/// The requesting seat's pending or owed outcome, using the pack's journal read.
+fn pack_reseat(
+    entry: &digest::SessionEntry,
+    dir: &std::path::Path,
+    row: &meta::RosterEntry,
+    events: Option<&session::SessionRead>,
+    now: time::Timestamp,
+) -> Option<String> {
+    if row.slot != watchdog::MAIN_SLOT {
+        return None;
+    }
+    let bytes = meta::read_bytes(dir).ok()?;
+    let events = events.filter(|read| !read.lost_records());
+    reseat::request::display(
+        dir,
+        &bytes,
+        (&entry.name, &row.name),
+        events.map(|read| read.events.as_slice()),
+        now,
+    )
+    .map(|display| display.brief)
 }
 
 /// The seat's own last turns, read live from its harness transcript.

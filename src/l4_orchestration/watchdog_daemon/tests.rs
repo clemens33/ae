@@ -13125,6 +13125,10 @@ fn clear_published_retracts_the_frozen_witness_with_the_other_pane_facts() {
     reason = "the fixture owns its scratch dir; the boundary is about what PRODUCT code \
               may reach"
 )]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one table of every self-reseat safety hold and owed-notice priority"
+)]
 fn self_reseat_book_reports_every_hold_and_prioritizes_owed_notice() {
     let dir = std::env::temp_dir().join(format!("aeselfreseat.{}.holds", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
