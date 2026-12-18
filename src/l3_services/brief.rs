@@ -388,6 +388,8 @@ pub struct Card {
     /// ([`crate::digest::StaleInstructions::brief_line`]), printed after the
     /// agents.
     pub instructions: Vec<String>,
+    /// The main seat's requested reseat, shown below its roster.
+    pub requested_reseat: Option<String>,
 }
 
 impl Card {
@@ -496,6 +498,11 @@ fn push_card(out: &mut String, card: &Card) {
     }
 
     push_instructions(out, &card.instructions, str::to_owned);
+    if let Some(reseat) = &card.requested_reseat {
+        out.push_str("  ");
+        out.push_str(&clip(Some(reseat), "", WIDTH - 2));
+        out.push('\n');
+    }
     out.push_str("  needs you:");
     if card.human_needs().next().is_none() {
         out.push_str(card.empty_section());
@@ -813,6 +820,10 @@ fn build_card(
             .iter()
             .map(|(agent, fact)| fact.brief_line(agent))
             .collect(),
+        requested_reseat: entry
+            .requested_reseat
+            .as_ref()
+            .map(|reseat| reseat.brief.clone()),
     }
 }
 
@@ -1490,6 +1501,11 @@ fn push_full_card(out: &mut String, full: &FullCard) {
     }
 
     push_instructions(out, &card.instructions, clean_text);
+    if let Some(reseat) = &card.requested_reseat {
+        out.push_str("  ");
+        out.push_str(&clean_text(reseat));
+        out.push('\n');
+    }
     out.push_str("  needs you:");
     if card.human_needs().next().is_none() {
         out.push_str(card.empty_section());
@@ -1564,6 +1580,7 @@ mod tests {
             degraded: false,
             memo_unreadable: false,
             instructions: Vec::new(),
+            requested_reseat: None,
         }
     }
 
@@ -2547,5 +2564,33 @@ mod tests {
                 .lines()
                 .any(|line| line.ends_with(reason.trim()))
         );
+    }
+
+    #[test]
+    fn a_requested_reseat_line_is_clipped_on_a_default_card_and_cleaned_whole_in_full() {
+        let tail = "w".repeat(120);
+        let raw = format!("requested reseat refused:\n\t\x1b{tail} end");
+        let clean = format!("requested reseat refused: {tail} end");
+
+        let mut short_card = card("alpha");
+        short_card.requested_reseat = Some(clean.clone());
+        let rendered = render(&[short_card]);
+        let line = rendered
+            .lines()
+            .find(|line| line.starts_with("  requested reseat refused: "))
+            .expect("the requested reseat line");
+        assert_eq!(line.chars().count(), WIDTH, "{line}");
+        assert!(line.ends_with('…'), "{line}");
+        assert!(!line.contains("end"), "{line}");
+
+        let mut wide_full = full("alpha", UUID, Declarations::Seats(Vec::new()));
+        wide_full.card.requested_reseat = Some(raw);
+        let full_rendered = render_full(&[wide_full]);
+        let full_line = full_rendered
+            .lines()
+            .find(|line| line.starts_with("  requested reseat refused: "))
+            .expect("the requested reseat line in full");
+        assert_eq!(full_line, format!("  {clean}"));
+        assert!(!full_line.contains('\x1b'));
     }
 }

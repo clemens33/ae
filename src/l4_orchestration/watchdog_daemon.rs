@@ -2986,6 +2986,7 @@ impl Cycle<'_> {
         let mut drawn_block = false;
         // Every seat whose limit latch stands after its accounting.
         let mut auto_seats: Vec<AutoSeat> = Vec::new();
+        let mut request_hold = Some("the main pane could not be observed");
         // The return each seat on an automatic chain may make (#305), by slot.
         let mut homes: Vec<(String, crate::autoreseat::leg::HomeRead)> = Vec::new();
         // The lead-pair seats the effort step judges.
@@ -3369,7 +3370,7 @@ impl Cycle<'_> {
             }
             if seen.sweep.is_some() && self.meta_agent {
                 let seat = (self.meta_dir, (self.session, agent));
-                self_reseat::book(
+                request_hold = self_reseat::book(
                     &mut booked,
                     &seen,
                     &events,
@@ -3655,6 +3656,7 @@ impl Cycle<'_> {
                 self.meta_dir,
                 self.session,
                 Timestamp::from_epoch(now),
+                request_hold,
                 err,
             )?;
         }

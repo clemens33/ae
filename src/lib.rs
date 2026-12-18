@@ -1202,7 +1202,7 @@ fn run_admitted(
         if matches!(request, cli::Request::List(args) if !args.json)
             || matches!(request, cli::Request::Brief { .. })
         {
-            enrich_instructions(&read.snapshot, &mut read.world);
+            enrich_table_and_brief(&read.snapshot, &mut read.world);
         }
         return run_with(args, Some(&read.world), out, err);
     }
@@ -1329,15 +1329,12 @@ fn enrich_list_seats(
     }
 }
 
-/// Each running seat's instructions against the render this core would hand it
-/// now, for the `ae list` table and `ae brief` alone, nothing written
-/// ([`run::instructions::judge`]): one meta read per running session, then per
-/// running seat one seat read with its config files and one render. The
-/// session is named by its proved inventory name, and the verb list decides
-/// whether a command can name it.
-fn enrich_instructions(snapshot: &liveness::Snapshot, world: &mut listing::World) {
+/// The requested reseat and each running seat's instruction currency for the
+/// `ae list` table and `ae brief`, nothing written. One meta read per session,
+/// then per running seat one seat read with its config files and one render.
+fn enrich_table_and_brief(snapshot: &liveness::Snapshot, world: &mut listing::World) {
     for (classified, entry) in snapshot.sessions.iter().zip(&mut world.sessions) {
-        if classified.candidate.name != entry.name || entry.status != digest::Status::Running {
+        if classified.candidate.name != entry.name {
             continue;
         }
         let Some(record) = classified.candidate.durable.as_ref() else {
@@ -1349,6 +1346,23 @@ fn enrich_instructions(snapshot: &liveness::Snapshot, world: &mut listing::World
         ) else {
             continue;
         };
+        if let Some(main) = entry.main_agent.as_deref() {
+            let events = record
+                .snapshot
+                .events
+                .as_ref()
+                .filter(|read| !read.lost_records());
+            entry.requested_reseat = reseat::request::display(
+                &record.path,
+                &bytes,
+                (&entry.name, main),
+                events.map(|read| read.events.as_slice()),
+                world.now,
+            );
+        }
+        if entry.status != digest::Status::Running {
+            continue;
+        }
         let name = run::instructions::Name {
             word: &entry.name,
             routed: entry::name_is_routed_verb(&entry.name),
@@ -4168,6 +4182,21 @@ pub(crate) fn seat_pack(
         // one more chance to render damage as absence.
         seatpack::Journal::Damaged => Vec::new(),
     };
+    let requested_reseat = if row.slot == watchdog::MAIN_SLOT {
+        meta::read_bytes(dir).ok().and_then(|bytes| {
+            let events = snapshot.events.as_ref().filter(|read| !read.lost_records());
+            reseat::request::display(
+                dir,
+                &bytes,
+                (&entry.name, seat),
+                events.map(|read| read.events.as_slice()),
+                now,
+            )
+            .map(|display| display.brief)
+        })
+    } else {
+        None
+    };
     let events = snapshot.events.map(|read| read.events).unwrap_or_default();
     let agents = match journal {
         seatpack::Journal::Read => brief::agent_lines(entry, &container, now),
@@ -4204,6 +4233,7 @@ pub(crate) fn seat_pack(
         seat_reference: row.reference(),
         seat_profile: row.profile.clone(),
         seat_tool: row.binary.clone(),
+        requested_reseat,
         roster: meta
             .roster()
             .iter()

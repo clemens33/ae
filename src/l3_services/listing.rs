@@ -468,6 +468,12 @@ fn push_agent_line(out: &mut String, session: &SessionEntry, agent: &AgentEntry,
     {
         out.push_str(&fact.atom());
     }
+    if session.main_agent.as_deref() == Some(agent.name.as_str())
+        && let Some(reseat) = &session.requested_reseat
+    {
+        out.push_str(" · ");
+        out.push_str(&reseat.list);
+    }
     out.push('\n');
 }
 

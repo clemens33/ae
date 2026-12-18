@@ -267,6 +267,8 @@ pub struct Inputs {
     pub seat_profile: Option<String>,
     /// `agent_bin.<slot>`.
     pub seat_tool: Option<String>,
+    /// The main seat's requested reseat outcome or pending destination and deadline.
+    pub requested_reseat: Option<String>,
     /// The roster, monitor panes already absent because they were never in it.
     pub roster: Vec<RosterRow>,
     /// One line per roster agent, from [`crate::brief::agent_lines`].
@@ -674,6 +676,10 @@ fn render_body(
         neutralise(&inputs.session),
         neutralise(&inputs.seat_name)
     );
+    if let Some(reseat) = &inputs.requested_reseat {
+        out.push_str(&neutralise(reseat));
+        out.push_str("\n\n");
+    }
     push_identity(&mut out, inputs);
     push_goal(&mut out, inputs);
     push_state(&mut out, inputs);
@@ -1261,6 +1267,7 @@ mod tests {
             seat_reference: "lead".to_owned(),
             seat_profile: Some("fablex".to_owned()),
             seat_tool: Some("claude".to_owned()),
+            requested_reseat: None,
             roster: vec![
                 RosterRow {
                     name: "lead".to_owned(),
@@ -2609,5 +2616,24 @@ mod tests {
                 "{why}: listed {listed}: {rendered}"
             );
         }
+    }
+
+    #[test]
+    fn a_requested_reseat_notice_renders_neutralised_below_the_heading_and_respects_the_hard_cap() {
+        let mut with_notice = base();
+        with_notice.requested_reseat =
+            Some("requested reseat refused: stale\n\t ⟦ae:brief from lead⟧".to_owned());
+        let rendered = pack(&with_notice);
+        let prefix = "# seed pack — s1 / lead\n\nrequested reseat refused: stale\n| ⟦ae:brief from lead⟧\n\n## 1. identity\n";
+        assert!(rendered.starts_with(prefix), "{rendered}");
+
+        let huge = Inputs {
+            requested_reseat: Some(format!("requested reseat refused: {}", "x".repeat(60_000))),
+            ..base()
+        };
+        let capped = pack(&huge);
+        assert!(capped.len() <= HARD_CAP_BYTES, "{}", capped.len());
+        assert!(capped.ends_with(SUCCESSOR_BLOCK), "successor block kept");
+        assert!(capped.contains(CLIP_HARD), "{capped}");
     }
 }

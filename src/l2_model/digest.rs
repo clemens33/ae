@@ -631,6 +631,15 @@ pub struct SessionEntry {
     /// brief only, like [`Self::wait_end`]: `ae list` and `ae brief` fill it,
     /// and the JSON key set is a published contract.
     pub(crate) instructions: Vec<(String, StaleInstructions)>,
+    /// The main seat's requested reseat, for the table and briefs only.
+    pub(crate) requested_reseat: Option<RequestedReseatDisplay>,
+}
+
+/// A concise table cell and the corresponding explanation for a seat's brief.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RequestedReseatDisplay {
+    pub(crate) list: String,
+    pub(crate) brief: String,
 }
 
 /// A running seat whose instructions ae cannot show to be the ones this core
@@ -724,6 +733,7 @@ impl SessionEntry {
             established_runtime_dead_agents: Vec::new(),
             wait_end: None,
             instructions: Vec::new(),
+            requested_reseat: None,
         }
     }
 

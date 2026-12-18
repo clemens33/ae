@@ -1177,6 +1177,9 @@ The watchdog, in a `meta_agent` session only:
    the digest of its bytes); one whose binding no longer names the seat (another
    session uuid, another agent at `main`, another launch, or a session that no
    longer records the orchestrator role) is refused as `stale request: …`. A
+   pending request reaches its deadline 1800 s after the file's `at` timestamp.
+   At or past that second the sweep refuses it, naming the bound and the hold
+   the watchdog observed, or the absence of a confirmed safe claim. A
    claimed file (`reseat-request.claimed`) never goes back to pending: an outcome
    already journaled removes it; an attempt open longer than 180 s with no leg
    holding the seat's lock is booked `self-reseat-failed`, never replayed; a
@@ -1197,7 +1200,9 @@ The watchdog, in a `meta_agent` session only:
    answers), or while an attached client typed within the auto reseat input
    grace. Then it renames the file to `reseat-request.claimed` and journals the
    attempt; the leg starts only once the journal took it. Every hold before the
-   claim leaves the request pending for a later cycle. Past both locks it starts
+   claim leaves the request pending for a later cycle within the 1800 s bound.
+   The trigger checks the deadline again under both locks before the rename;
+   an expired request cannot claim even if its hold clears. Past both locks it starts
    the detached leg `_self-reseat <dir> main <id>` (`capture::self_reseat_argv`).
    The automatic trigger yields under the same seat lock while a request is
    claimed (`request::claimed_for`, one line in `autoreseat::leg::trigger`), so
@@ -1219,7 +1224,15 @@ The watchdog, in a `meta_agent` session only:
    the watchdog never runs that request again.
 4. **Tells the seat.** A refused or failed request is owed to the seat as its next
    idle turn (`self-reseat-notice`, the ending's reference): what happened, that it
-   will not run again, and the command to queue a new one. A requested move's
+   will not run again, and the command to queue a new one. Until an idle turn
+   is proved, the seat's `ae brief <session> --seat <agent>` seed pack carries
+   the outcome and reason. `ae list` shows the pending destination and deadline,
+   a claimed request, or a refusal or failure whose notice is still owed on
+   the main seat's row; the ordinary brief also shows the reason. The status
+   clears on the notice receipt, a completed move or a withdrawal; the journal
+   retains the history. If the watchdog is absent, a lock
+   is held, or the journal cannot be read whole, an expired file remains for
+   settlement and reads as expired in the table. A requested move's
    continuation turn says it was the seat's own request: the move's publication
    writes `reseat_origin.main=requested:<launch>` beside the continuation row,
    in the same meta rewrite, and the continuation owed to that launch reads it

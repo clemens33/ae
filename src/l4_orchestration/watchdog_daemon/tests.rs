@@ -667,7 +667,7 @@ fn a_dead_pane_books_no_self_reseat_turn_even_on_an_idle_frame() {
     let claims = |seen: &Observation| {
         let mut booked = base.clone();
         booked.effects.clear();
-        super::self_reseat::book(
+        let _ = super::self_reseat::book(
             &mut booked,
             seen,
             &[],
@@ -13115,4 +13115,209 @@ fn clear_published_retracts_the_frozen_witness_with_the_other_pane_facts() {
         rig.option("-p", &rig.pane, crate::theme::OBSERVED_OPTION),
         ""
     );
+}
+
+/// Every safety hold returned by `self_reseat::book` names its exact blocker,
+/// and an un-noticed refusal books `SelfReseatNotice` instead of a new claim.
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the fixture owns its scratch dir; the boundary is about what PRODUCT code \
+              may reach"
+)]
+fn self_reseat_book_reports_every_hold_and_prioritizes_owed_notice() {
+    let dir = std::env::temp_dir().join(format!("aeselfreseat.{}.holds", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(std::fs::create_dir_all(&dir).is_ok(), "a scratch dir");
+    assert!(std::fs::write(dir.join(crate::reseat::request::FILE), b"queued").is_ok());
+
+    let idle = Observation {
+        harness: HarnessObservation {
+            frame: crate::harness_state::HarnessState::Idle,
+            ..seen().harness
+        },
+        ..seen()
+    };
+    let base = account(&PaneState::default(), &idle, &Knobs::default());
+    let run = |obs: &Observation,
+               events: &[Event],
+               settling: bool,
+               continuation: bool,
+               dead_latched: bool| {
+        let mut booked = base.clone();
+        booked.effects.clear();
+        booked.next.dead_latched = dead_latched;
+        let hold = super::self_reseat::book(
+            &mut booked,
+            obs,
+            events,
+            (&dir, ("work", "orchestrator")),
+            (settling, continuation),
+        );
+        (hold, booked.effects)
+    };
+
+    assert_eq!(
+        run(&idle, &[], true, false, false).0,
+        Some("the wake is settling")
+    );
+    assert_eq!(
+        run(&idle, &[], false, true, false).0,
+        Some("the launch's continuation turn is owed")
+    );
+    assert_eq!(
+        run(
+            &Observation {
+                capture_ok: false,
+                ..idle.clone()
+            },
+            &[],
+            false,
+            false,
+            false
+        )
+        .0,
+        Some("the main pane capture is unavailable")
+    );
+    assert_eq!(
+        run(
+            &Observation {
+                human_prompt: Some(prompt()),
+                ..idle.clone()
+            },
+            &[],
+            false,
+            false,
+            false
+        )
+        .0,
+        Some("a prompt only the human answers is on screen")
+    );
+    assert_eq!(
+        run(
+            &Observation {
+                is_dead: true,
+                ..idle.clone()
+            },
+            &[],
+            false,
+            false,
+            false
+        )
+        .0,
+        Some("the seat is dead or its death is latched")
+    );
+    assert_eq!(
+        run(&idle, &[], false, false, true).0,
+        Some("the seat is dead or its death is latched")
+    );
+    assert_eq!(
+        run(
+            &Observation {
+                harness: HarnessObservation {
+                    frame: crate::harness_state::HarnessState::Busy,
+                    ..idle.harness
+                },
+                ..idle.clone()
+            },
+            &[],
+            false,
+            false,
+            false
+        )
+        .0,
+        Some("the harness frame is busy")
+    );
+    assert_eq!(
+        run(
+            &Observation {
+                harness: HarnessObservation {
+                    frame: crate::harness_state::HarnessState::CodexServiceWait,
+                    ..idle.harness
+                },
+                ..idle.clone()
+            },
+            &[],
+            false,
+            false,
+            false
+        )
+        .0,
+        Some("the harness frame is busy")
+    );
+    assert_eq!(
+        run(
+            &Observation {
+                harness: HarnessObservation {
+                    frame: crate::harness_state::HarnessState::Unknown,
+                    ..idle.harness
+                },
+                ..idle.clone()
+            },
+            &[],
+            false,
+            false,
+            false
+        )
+        .0,
+        Some("the harness frame is unknown")
+    );
+    assert_eq!(
+        run(
+            &Observation {
+                harness: HarnessObservation {
+                    human_draft: true,
+                    ..idle.harness
+                },
+                ..idle.clone()
+            },
+            &[],
+            false,
+            false,
+            false
+        )
+        .0,
+        Some("the pane contains a human draft")
+    );
+
+    let refused = Event::parse_line(&format!(
+        r#"{{"ts":"2027-01-15T08:00:00Z","actor":"watchdog","action":"{}","target":"orchestrator","target_slot":"main","target_session":"work","ref":"req-1","summary":"expired"}}"#,
+        crate::reseat::request::REFUSED_ACTION
+    ))
+    .expect("refused event");
+    let (notice_hold, notice_effects) = run(&idle, &[refused], false, false, false);
+    assert_eq!(notice_hold, Some("an earlier reseat notice is owed"));
+    assert!(notice_effects.iter().any(|effect| matches!(
+        effect,
+        Effect::SelfReseatNotice { reference, .. } if reference == "req-1"
+    )));
+    assert!(
+        !notice_effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::SelfReseatClaim))
+    );
+
+    let auto_limit = Event::parse_line(&format!(
+        r#"{{"ts":"2027-01-15T08:00:00Z","actor":"watchdog","action":"{}","target":"orchestrator","target_slot":"main","target_session":"work","summary":"limit"}}"#,
+        crate::autoreseat::LIMIT_ACTION
+    ))
+    .expect("auto limit event");
+    let auto_attempt = Event::parse_line(&format!(
+        r#"{{"ts":"2027-01-15T08:00:05Z","actor":"watchdog","action":"{}","target":"orchestrator","target_slot":"main","target_session":"work","ref":"2027-01-15T08:00:00Z","summary":"attempt"}}"#,
+        crate::autoreseat::ATTEMPT_ACTION
+    ))
+    .expect("auto attempt event");
+    assert_eq!(
+        run(&idle, &[auto_limit, auto_attempt], false, false, false).0,
+        Some("an automatic move of the seat is in flight")
+    );
+
+    let (clear_hold, clear_effects) = run(&idle, &[], false, false, false);
+    assert_eq!(clear_hold, None);
+    assert!(
+        clear_effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::SelfReseatClaim))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -16,7 +16,8 @@
 //! it to a detached leg ([`run_leg`]) that moves the seat through the one
 //! executor the automatic move takes ([`super::run_requested`]). Every ending
 //! past the claim is journaled and terminal; a refusal or a failure is owed to
-//! the seat as its next turn ([`owed_notice`]).
+//! the seat as its next idle turn ([`owed_notice`]) or read in its seed pack.
+//! A request that waits unclaimed for 1800 s expires with a refusal.
 //!
 //! The file is hostile persisted state: [`parse`] is strict, capped and
 //! fuzzed, and a request that does not parse, or whose binding no longer
@@ -61,6 +62,8 @@ const MAGIC: &str = "ae-self-reseat v1";
 pub const CAP: u64 = 1024;
 /// The longest `to` value, in bytes.
 const TO_MAX: usize = 160;
+/// How long a request may wait unclaimed for a safe move.
+const PENDING_SECS: i64 = 1800;
 /// How long an attempt may stay open with no leg holding the seat before the
 /// watchdog books it failed: the automatic leg's own bound.
 pub(crate) const OVERDUE_SECS: i64 = 180;
@@ -97,6 +100,14 @@ pub struct Request {
 }
 
 impl Request {
+    fn expires_at(&self) -> Timestamp {
+        Timestamp::from_epoch(self.at.epoch().saturating_add(PENDING_SECS))
+    }
+
+    fn expired(&self, now: Timestamp) -> bool {
+        now >= self.expires_at()
+    }
+
     /// The seat this request is bound to.
     pub(crate) fn binding(&self) -> Binding {
         Binding {
@@ -731,6 +742,88 @@ fn outcome_of<'a>(events: &'a [Event], seat: (&str, &str), id: &str) -> Option<&
     })
 }
 
+/// The request file is the pending or claimed fact, even if its queue record
+/// was lost. The journal's terminal record wins over a file left behind.
+/// Once settled, show only a refusal or failure whose notice is still owed.
+/// This read never claims a move or changes a request.
+pub(crate) fn display(
+    dir: &Path,
+    bytes: &[u8],
+    seat: (&str, &str),
+    events: Option<&[Event]>,
+    now: Timestamp,
+) -> Option<crate::digest::RequestedReseatDisplay> {
+    if crate::meta::meta_agent_role(bytes) != crate::meta::MetaAgentRole::Role
+        || crate::meta::sole_value(bytes, "seat.main") != Some(seat.1.as_bytes())
+    {
+        return None;
+    }
+    let (found, claimed) = match read(dir, CLAIMED) {
+        Found::Absent => (read(dir, FILE), false),
+        found => (found, true),
+    };
+    match found {
+        Found::Ready(request) => {
+            if events.is_some_and(|events| outcome_of(events, seat, &request.id).is_some()) {
+                return display_owed(events?, seat);
+            }
+            let line = if claimed {
+                format!("reseat claimed to {}", request.to)
+            } else if request.expired(now) {
+                format!("reseat expired to {} (awaiting refusal)", request.to)
+            } else {
+                format!(
+                    "reseat pending to {} (expires {})",
+                    request.to,
+                    request.expires_at()
+                )
+            };
+            Some(display_line(line, None))
+        }
+        Found::Damaged(why) => Some(display_line(
+            "reseat request unreadable".to_owned(),
+            Some(&why),
+        )),
+        Found::Absent => display_owed(events?, seat),
+    }
+}
+
+fn display_owed(
+    events: &[Event],
+    seat: (&str, &str),
+) -> Option<crate::digest::RequestedReseatDisplay> {
+    let latest = events.iter().rev().find(|event| {
+        [
+            QUEUED_ACTION,
+            WITHDRAWN_ACTION,
+            ATTEMPT_ACTION,
+            DONE_ACTION,
+            REFUSED_ACTION,
+            FAILED_ACTION,
+        ]
+        .iter()
+        .any(|action| is(event, seat, action))
+    })?;
+    if !matches!(latest.action.as_str(), REFUSED_ACTION | FAILED_ACTION) {
+        return None;
+    }
+    let ending = owed_notice(events, seat)?;
+    let line = if ending.action == FAILED_ACTION {
+        "reseat failed"
+    } else {
+        "reseat refused"
+    };
+    Some(display_line(line.to_owned(), ending.summary.as_deref()))
+}
+
+fn display_line(list: String, detail: Option<&str>) -> crate::digest::RequestedReseatDisplay {
+    let brief = match detail {
+        Some(detail) => format!("{list}: {}", bounded(detail)),
+        None => list.clone(),
+    };
+    crate::digest::RequestedReseatDisplay { list, brief }
+}
+
 /// The newest attempt that has no outcome: its id and when it opened.
 fn open_attempt(events: &[Event], seat: (&str, &str)) -> Option<(String, Timestamp)> {
     let attempt = events
@@ -823,11 +916,11 @@ fn refuse_unrun(
 }
 
 /// The watchdog's cycle-level pass over the seat's request files, whatever the
-/// seat's frame: a damaged or stale pending request is refused and removed, and
-/// a claimed request is settled by the ONE rule its crash window allows. Only
-/// under the seat's lock and the lifecycle lock, neither waited for, and only
-/// over a journal read whole: a running leg holds the first lock, a queue or a
-/// move the second, and the next cycle asks again.
+/// seat's frame: a damaged, stale or expired pending request is refused and
+/// removed, and a claimed request is settled by the ONE rule its crash window
+/// allows. Only under the seat's lock and the lifecycle lock, neither waited
+/// for, and only over a journal read whole: a running leg holds the first lock,
+/// a queue or a move the second, and the next cycle asks again.
 ///
 /// # Errors
 ///
@@ -836,6 +929,7 @@ pub(crate) fn sweep(
     dir: &Path,
     session: &str,
     now: Timestamp,
+    frame_hold: Option<&str>,
     err: &mut impl Write,
 ) -> io::Result<()> {
     let pending = crate::store::source_presence(&dir.join(FILE));
@@ -876,6 +970,12 @@ pub(crate) fn sweep(
         Found::Ready(request) => {
             if let Some(why) = request.binding().changed(&bytes) {
                 let why = format!("stale request: {why}");
+                refuse_unrun(dir, seat, &events, (FILE, &request.id), &why, now, err)?;
+            } else if request.expired(now) {
+                let hold = frame_hold
+                    .map(str::to_owned)
+                    .or_else(|| expiry_hold(dir, seat, &events, &bytes, now));
+                let why = expiry_reason(&request, hold.as_deref());
                 refuse_unrun(dir, seat, &events, (FILE, &request.id), &why, now, err)?;
             }
         }
@@ -1027,8 +1127,8 @@ pub(crate) fn pending(dir: &Path) -> bool {
 /// that saw the seat idle. Under the seat's lock and the lifecycle lock, both
 /// without waiting, it reads the request and the seat again, CLAIMS the
 /// request (the rename to [`CLAIMED`]), journals the attempt, and only then,
-/// past both locks, starts the leg. Anything that holds declines with one
-/// line and writes nothing; a damaged or stale request is refused.
+/// past both locks, starts the leg. A hold before the deadline declines with
+/// one line and writes nothing; a damaged, stale or expired request is refused.
 ///
 /// # Errors
 ///
@@ -1094,19 +1194,18 @@ pub(crate) fn trigger(
         refuse_unrun(dir, seat, &events, (FILE, &request.id), why, now, err)?;
         return Ok(EXIT_FAILED);
     }
-    // An automatic move journaled but not yet holding the seat's lock wins.
-    if auto_in_flight(&events, seat) {
-        return decline(err, "an automatic move of the seat is in flight");
-    }
     // THE HOLDS, before the claim: nothing here is a refusal, and the request
-    // stays pending for a later idle cycle.
-    if let Some(what) =
-        crate::autoreseat::leg::orchestrator_in_flight(dir, (own_session, MAIN_SLOT, &agent))
-    {
-        return decline(err, &what);
+    // stays pending for a later idle cycle, within its bound. Recheck the
+    // clock after the reads, so a request cannot cross its deadline and claim.
+    let hold = preclaim_hold(dir, seat, &events, &bytes, (&server, &resolved.pane), now);
+    let now = now.max(Timestamp::now());
+    if request.expired(now) {
+        let why = expiry_reason(&request, hold.as_deref());
+        refuse_unrun(dir, seat, &events, (FILE, &request.id), &why, now, err)?;
+        return Ok(EXIT_FAILED);
     }
-    if let Some(why) = unsettled(&bytes, (&server, &resolved.pane), (dir, own_session), now) {
-        return decline(err, why);
+    if let Some(why) = hold {
+        return decline(err, &why);
     }
     // THE CLAIM, under both locks: the rename, then the attempt record, the
     // durable edge past which the request never runs again. A record the
@@ -1134,6 +1233,47 @@ pub(crate) fn trigger(
     drop(lifecycle);
     drop(seat_held);
     start_leg(dir, seat, (&request.id, &bytes), now, err)
+}
+
+/// The same holds the trigger and the expiry sweep ask under both locks.
+fn preclaim_hold(
+    dir: &Path,
+    seat: (&str, &str),
+    events: &[Event],
+    bytes: &[u8],
+    pane: (&crate::inventory::ServerId, &str),
+    now: Timestamp,
+) -> Option<String> {
+    // An automatic move journaled but not yet holding the seat's lock wins.
+    if auto_in_flight(events, seat) {
+        return Some("an automatic move of the seat is in flight".to_owned());
+    }
+    crate::autoreseat::leg::orchestrator_in_flight(dir, (seat.0, MAIN_SLOT, seat.1))
+        .or_else(|| unsettled(bytes, pane, (dir, seat.0), now).map(str::to_owned))
+}
+
+/// When the cycle saw no frame hold but the request still stands at its
+/// deadline, ask the preclaim holds again to name the reason for the refusal.
+fn expiry_hold(
+    dir: &Path,
+    seat: (&str, &str),
+    events: &[Event],
+    bytes: &[u8],
+    now: Timestamp,
+) -> Option<String> {
+    let (resolved, server) = match crate::tracked::resolve_on(seat.1, seat.0, dir) {
+        Ok(found) if found.0.session == seat.0 && found.0.slot == MAIN_SLOT => found,
+        _ => return Some("the main pane could not be resolved".to_owned()),
+    };
+    preclaim_hold(dir, seat, events, bytes, (&server, &resolved.pane), now)
+}
+
+fn expiry_reason(request: &Request, hold: Option<&str>) -> String {
+    let hold = hold.unwrap_or("no safe claim was confirmed before the deadline");
+    format!(
+        "request to {} expired after {PENDING_SECS} s: {hold}",
+        request.to
+    )
 }
 
 /// Start the detached leg of the attempt `id` just journaled, past both
@@ -1195,13 +1335,15 @@ fn unsettled(
     let sample =
         crate::autotrust::seat_sample(&seat, || crate::transport::capture_pane(server, pane));
     let Some((text, release)) = sample else {
-        return Some("the seat is not idle");
+        return Some("the main pane capture is unavailable");
     };
     if crate::harness_state::classify_seat(&text, tool, &release)
         != crate::harness_state::HarnessState::Idle
-        || crate::harness_state::has_human_draft(&text, tool)
     {
         return Some("the seat is not idle");
+    }
+    if crate::harness_state::has_human_draft(&text, tool) {
+        return Some("the pane contains a human draft");
     }
     if crate::watchdog::human_prompt_class(&text, &bin).is_some() {
         return Some("a prompt only the human answers is on screen");
@@ -1442,7 +1584,7 @@ pub(crate) fn notice_text(ending: &Event, (session, agent): (&str, &str)) -> Str
         )
     } else {
         format!(
-            "ae: your requested reseat was refused when the watchdog ran it, and it will not run \
+            "ae: your requested reseat was refused by the watchdog, and it will not run \
              again: {why}. Nothing was stopped or moved. Queue it again with {again} once the \
              cause is fixed, or give the owner the command."
         )
@@ -1653,14 +1795,14 @@ mod tests {
         assert!(std::fs::write(meta, "seat.main=orchestrator\n").is_ok());
         let now = Timestamp::from_epoch(1_800_000_000);
         let mut err = Vec::new();
-        assert!(sweep(&dir, "work", now, &mut err).is_ok());
+        assert!(sweep(&dir, "work", now, None, &mut err).is_ok());
         assert_eq!(
             ledger(&dir).map(|events| events.len()),
             Some(0),
             "untouched"
         );
         assert!(std::fs::write(dir.join(FILE), b"garbage").is_ok());
-        assert!(sweep(&dir, "work", now, &mut err).is_ok());
+        assert!(sweep(&dir, "work", now, None, &mut err).is_ok());
         assert!(
             std::fs::symlink_metadata(dir.join(FILE)).is_err(),
             "removed: {}",
@@ -2016,5 +2158,244 @@ mod tests {
             seat,
             "damaged-x"
         ));
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the fixture owns its scratch dir; the boundary is about what PRODUCT code \
+                  may reach, and tests/it/phase3.rs cuts at the test module"
+    )]
+    fn a_pending_request_expires_at_exactly_1800_seconds_and_sweep_names_the_hold() {
+        let req = request();
+        assert_eq!(PENDING_SECS, 1800);
+        assert_eq!(
+            req.expires_at(),
+            Timestamp::from_epoch(req.at.epoch() + 1800)
+        );
+        assert!(!req.expired(Timestamp::from_epoch(req.at.epoch() + 1799)));
+        assert!(req.expired(Timestamp::from_epoch(req.at.epoch() + 1800)));
+
+        let dir =
+            std::env::temp_dir().join(format!("aerequest.{}.pending_bound", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(std::fs::create_dir_all(&dir).is_ok(), "a scratch dir");
+        let meta = crate::store::open(&dir).meta_path();
+        assert!(
+            std::fs::write(
+                meta,
+                format!(
+                    "session_id={UUID}\nseat.main=orchestrator\nlaunch_id.main={LAUNCH}\nmeta_agent=true\n"
+                ),
+            )
+            .is_ok()
+        );
+        assert!(std::fs::write(dir.join(FILE), render(&req)).is_ok());
+
+        let mut err = Vec::new();
+        let before = Timestamp::from_epoch(req.at.epoch() + 1799);
+        assert!(
+            sweep(
+                &dir,
+                "work",
+                before,
+                Some("the harness frame is unknown"),
+                &mut err
+            )
+            .is_ok()
+        );
+        assert!(
+            std::fs::symlink_metadata(dir.join(FILE)).is_ok(),
+            "at 1799 s the request remains pending"
+        );
+        assert!(ledger(&dir).unwrap_or_default().is_empty());
+
+        let at_bound = Timestamp::from_epoch(req.at.epoch() + 1800);
+        assert!(
+            sweep(
+                &dir,
+                "work",
+                at_bound,
+                Some("the harness frame is unknown"),
+                &mut err
+            )
+            .is_ok()
+        );
+        assert!(
+            std::fs::symlink_metadata(dir.join(FILE)).is_err(),
+            "at 1800 s the request file is swept"
+        );
+        let events = ledger(&dir).unwrap_or_default();
+        let refusal = events
+            .iter()
+            .find(|ev| is(ev, ("work", "orchestrator"), REFUSED_ACTION))
+            .expect("sweep writes terminal refusal");
+        assert_eq!(refusal.reference.as_deref(), Some(ID));
+        let summary = refusal.summary.as_deref().unwrap_or_default();
+        assert!(summary.contains("1800 s"), "{summary}");
+        assert!(
+            summary.contains("the harness frame is unknown"),
+            "{summary}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the fixture owns its scratch dir; the boundary is about what PRODUCT code \
+                  may reach, and tests/it/phase3.rs cuts at the test module"
+    )]
+    fn display_tracks_pending_claimed_expired_damaged_owed_clearing_and_role_guard() {
+        let dir = std::env::temp_dir().join(format!("aerequest.{}.display", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(std::fs::create_dir_all(&dir).is_ok(), "a scratch dir");
+        let seat = ("s", "orchestrator");
+        let req = request();
+        let role_meta = format!(
+            "session_id={UUID}\nseat.main=orchestrator\nlaunch_id.main={LAUNCH}\nmeta_agent=true\n"
+        );
+        let worker_meta =
+            format!("session_id={UUID}\nseat.main=orchestrator\nlaunch_id.main={LAUNCH}\n");
+        assert!(std::fs::write(dir.join(FILE), render(&req)).is_ok());
+
+        // Role and main-seat guards.
+        assert_eq!(
+            display(&dir, worker_meta.as_bytes(), seat, Some(&[]), req.at),
+            None
+        );
+        assert_eq!(
+            display(
+                &dir,
+                role_meta.as_bytes(),
+                ("s", "worker"),
+                Some(&[]),
+                req.at
+            ),
+            None
+        );
+
+        // Pending before 1800 s, expired at 1800 s.
+        let pending =
+            display(&dir, role_meta.as_bytes(), seat, Some(&[]), req.at).expect("pending display");
+        assert_eq!(
+            pending.list,
+            format!(
+                "reseat pending to {} (expires {})",
+                req.to,
+                req.expires_at()
+            )
+        );
+        let expired = display(
+            &dir,
+            role_meta.as_bytes(),
+            seat,
+            Some(&[]),
+            req.expires_at(),
+        )
+        .expect("expired display");
+        assert_eq!(
+            expired.list,
+            format!("reseat expired to {} (awaiting refusal)", req.to)
+        );
+
+        // Claimed file wins over pending/expired request file.
+        assert!(std::fs::write(dir.join(CLAIMED), render(&req)).is_ok());
+        let claimed = display(
+            &dir,
+            role_meta.as_bytes(),
+            seat,
+            Some(&[]),
+            req.expires_at(),
+        )
+        .expect("claimed display");
+        assert_eq!(claimed.list, format!("reseat claimed to {}", req.to));
+
+        // Settled request file hides once its journal outcome is present and no notice is owed.
+        let done = event(DONE_ACTION, ID);
+        assert_eq!(
+            display(
+                &dir,
+                role_meta.as_bytes(),
+                seat,
+                Some(std::slice::from_ref(&done)),
+                req.at
+            ),
+            None
+        );
+
+        // Damaged file is surfaced with its parse reason.
+        let _ = std::fs::remove_file(dir.join(CLAIMED));
+        assert!(std::fs::write(dir.join(FILE), b"bad").is_ok());
+        let damaged =
+            display(&dir, role_meta.as_bytes(), seat, Some(&[]), req.at).expect("damaged display");
+        assert_eq!(damaged.list, "reseat request unreadable");
+        assert!(
+            damaged.brief.contains("does not end with a newline"),
+            "{}",
+            damaged.brief
+        );
+
+        // Absent file: show only un-noticed refusal/failure as latest reseat outcome, clearing on
+        // notice receipt, done, or withdrawal.
+        let _ = std::fs::remove_file(dir.join(FILE));
+        assert_eq!(
+            display(&dir, role_meta.as_bytes(), seat, Some(&[]), req.at),
+            None
+        );
+        let refused = event(REFUSED_ACTION, ID);
+        let owed_refused = display(
+            &dir,
+            role_meta.as_bytes(),
+            seat,
+            Some(std::slice::from_ref(&refused)),
+            req.at,
+        )
+        .expect("owed refusal");
+        assert_eq!(owed_refused.list, "reseat refused");
+        assert!(owed_refused.brief.contains("why"), "{}", owed_refused.brief);
+        assert_eq!(
+            display(
+                &dir,
+                role_meta.as_bytes(),
+                seat,
+                Some(&[refused, event(NOTICE_ACTION, ID)]),
+                req.at
+            ),
+            None
+        );
+
+        let failed = event(FAILED_ACTION, LAUNCH);
+        let owed_failed = display(
+            &dir,
+            role_meta.as_bytes(),
+            seat,
+            Some(std::slice::from_ref(&failed)),
+            req.at,
+        )
+        .expect("owed failure");
+        assert_eq!(owed_failed.list, "reseat failed");
+        assert!(owed_failed.brief.contains("why"), "{}", owed_failed.brief);
+        assert_eq!(
+            display(
+                &dir,
+                role_meta.as_bytes(),
+                seat,
+                Some(&[failed.clone(), event(DONE_ACTION, ID)]),
+                req.at
+            ),
+            None
+        );
+        assert_eq!(
+            display(
+                &dir,
+                role_meta.as_bytes(),
+                seat,
+                Some(&[failed, event(WITHDRAWN_ACTION, ID)]),
+                req.at
+            ),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

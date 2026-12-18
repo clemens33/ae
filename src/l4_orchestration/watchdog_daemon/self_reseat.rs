@@ -16,38 +16,59 @@ const PLACEHOLDER: &str = "self-reseat";
 /// positively idle frame with no draft, no prompt and no death, never while
 /// the wake settles, and never while a continuation is owed to this launch.
 /// The booked turn owns the cycle's paste: nothing else is pasted with it.
+/// Return the cycle's hold, if any, for an expired request's refusal.
 pub(super) fn book(
     booked: &mut Accounting,
     seen: &Observation,
     events: &[Event],
     (dir, seat): (&Path, (&str, &str)),
     (settling, continuation): (bool, bool),
-) {
-    if settling
-        || continuation
-        || !seen.capture_ok
-        || seen.human_prompt.is_some()
-        || seen.is_dead
-        || booked.next.dead_latched
-        || seen.harness.frame != HarnessState::Idle
-        || seen.harness.human_draft
-    {
-        return;
+) -> Option<&'static str> {
+    if settling {
+        return Some("the wake is settling");
     }
-    let effect = if let Some(ending) = request::owed_notice(events, seat) {
-        Effect::SelfReseatNotice {
-            reference: ending.reference.clone().unwrap_or_default(),
-            text: request::notice_text(&ending, seat),
+    if continuation {
+        return Some("the launch's continuation turn is owed");
+    }
+    if !seen.capture_ok {
+        return Some("the main pane capture is unavailable");
+    }
+    if seen.human_prompt.is_some() {
+        return Some("a prompt only the human answers is on screen");
+    }
+    if seen.is_dead || booked.next.dead_latched {
+        return Some("the seat is dead or its death is latched");
+    }
+    match seen.harness.frame {
+        HarnessState::Busy | HarnessState::CodexServiceWait => {
+            return Some("the harness frame is busy");
         }
-    } else if request::pending(dir) && !request::auto_in_flight(events, seat) {
-        Effect::SelfReseatClaim
+        HarnessState::Unknown => return Some("the harness frame is unknown"),
+        HarnessState::Idle => {}
+    }
+    if seen.harness.human_draft {
+        return Some("the pane contains a human draft");
+    }
+    let (effect, hold) = if let Some(ending) = request::owed_notice(events, seat) {
+        (
+            Effect::SelfReseatNotice {
+                reference: ending.reference.clone().unwrap_or_default(),
+                text: request::notice_text(&ending, seat),
+            },
+            Some("an earlier reseat notice is owed"),
+        )
+    } else if !request::pending(dir) {
+        return None;
+    } else if request::auto_in_flight(events, seat) {
+        return Some("an automatic move of the seat is in flight");
     } else {
-        return;
+        (Effect::SelfReseatClaim, None)
     };
     booked
         .effects
         .retain(|effect| !effect.held_while_settling());
     booked.effects.push(effect);
+    hold
 }
 
 impl Cycle<'_> {

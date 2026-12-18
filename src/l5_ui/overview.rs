@@ -498,6 +498,7 @@ mod tests {
             agents,
             needs: Vec::new(),
             instructions: Vec::new(),
+            requested_reseat: None,
             degraded: false,
             memo_unreadable: false,
         }
