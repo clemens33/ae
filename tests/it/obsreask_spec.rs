@@ -334,6 +334,22 @@ fn requests_without_age(view: &str) -> String {
     let mut lines = view.split_inclusive('\n');
     let mut normalized = lines.next().expect("requests header").to_owned();
     for line in lines {
+        let age = line
+            .get(47..51)
+            .unwrap_or_else(|| panic!("missing AGE cell: {line:?}"))
+            .trim_ascii();
+        let valid_age = matches!(age, "-" | ">7d")
+            || age
+                .strip_suffix(['s', 'm', 'h', 'd'])
+                .is_some_and(|digits| {
+                    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+                });
+        assert!(
+            valid_age
+                && line[..47].split_ascii_whitespace().count() == 3
+                && line.split_ascii_whitespace().nth(3) == Some(age),
+            "expected AGE at bytes 47..51: {line:?}"
+        );
         normalized.push_str(&line[..47]);
         normalized.push_str(&line[51..]);
     }
@@ -366,6 +382,13 @@ fn requests_comparison_ignores_only_age() {
         requests_without_age(&format!("{header}{other_row}{row}")),
         expected
     );
+}
+
+#[test]
+#[should_panic(expected = "expected AGE at bytes 47..51")]
+fn requests_comparison_rejects_misaligned_age() {
+    let view = "STATUS   TYPE     ID                           AGE  FROM                 TO                   SUMMARY\npending  ask      ae-20261217T153524Z-743a6495-extra 1s   lead                 colead               from the caller\n";
+    let _ = requests_without_age(view);
 }
 
 fn stderr(output: &Output) -> String {
