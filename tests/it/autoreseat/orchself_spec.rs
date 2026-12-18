@@ -801,3 +801,116 @@ fn orchself_claimed_attempt_still_recovers_at_180_seconds() {
     );
     still_source(&seat);
 }
+
+fn seat_brief(rig: &Rig, name: &str) -> String {
+    let out = super::super::super::cli::ae()
+        .env("HOME", rig.scratch.join("home"))
+        .env("AE_HOME", &rig.scratch)
+        .env("CONFIG_FILE", rig.scratch.join("config"))
+        .env("AE_TMUX_SERVER_KIND", "socket")
+        .env("AE_TMUX_SERVER", &rig.sock)
+        .env("AE_NO_AUTOSTART", "1")
+        .args(["brief", &rig.session, "--seat", name])
+        .output()
+        .expect("ae brief --seat should run");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "ae brief --seat failed: out={} err={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).expect("UTF-8")
+}
+
+#[test]
+fn orchself_unknown_frame_expiration_surfaces_in_seat_brief_before_notice() {
+    let rig = Rig::new("osunknownbrief");
+    let config_path = rig.scratch.join("config");
+    let config = fs::read_to_string(&config_path).expect("fixture config");
+    let mut profiles = String::new();
+    for line in config.lines() {
+        if let Some(command) = line.strip_prefix("fake-claude-a = ") {
+            let command = command.trim_matches('"');
+            writeln!(profiles, "fake-claude-a = \"{command} --model opus\"")
+                .expect("source profile");
+        } else if let Some(command) = line.strip_prefix("fake-claude-b = ") {
+            let command = command.trim_matches('"');
+            writeln!(profiles, "fake-claude-b = \"{command} --model sonnet\"")
+                .expect("destination profile");
+        } else {
+            writeln!(profiles, "{line}").expect("fixture config line");
+        }
+    }
+    fs::write(&config_path, profiles).expect("explicitly different model pins");
+    let script = rig.scratch.join("claude.pl");
+    let body = fs::read_to_string(&script).expect("Claude fixture");
+    assert!(body.contains("if ($busy) {"), "{body}");
+    fs::write(
+        &script,
+        body.replacen(
+            "if ($busy) {",
+            "if ($busy) { print \"initializing workspace...\\r\\n\"; drawn(\"initializing workspace\"); return; } if (0) {",
+            1,
+        ),
+    )
+    .expect("unknown frame fixture");
+    let seat = SeatRig::with_rig(rig, true, DESTINATION);
+    configure_from(&seat.rig, "off", "fake-claude-a", "fake-claude");
+    let rig = &seat.rig;
+
+    let before_brief = seat_brief(rig, seat.name);
+    let before_lower = before_brief.to_ascii_lowercase();
+    assert!(
+        !before_lower.contains("refus") && !before_lower.contains("expir"),
+        "control brief must not mention a refused reseat before expiration:\n{before_brief}"
+    );
+
+    queue(&seat, DESTINATION);
+    fs::write(rig.scratch.join("__BUSY__"), "").expect("set unknown-frame marker");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        if rig
+            .capture(&rig.main_pane)
+            .contains("initializing workspace")
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        rig.capture(&rig.main_pane)
+            .contains("initializing workspace"),
+        "pane did not draw unknown frame: {}",
+        rig.capture(&rig.main_pane)
+    );
+
+    let req_id = age_request(rig, 1800);
+    let settled_unknown = std::cell::OnceCell::new();
+    watch(&seat, || {
+        let refused = seat.records(REFUSED).len() == 1 && !rig.dir.join(REQUEST).exists();
+        refused && settled_unknown.get_or_init(|| cycles(rig, 2))()
+    });
+    assert!(
+        seat.records(NOTICE).is_empty() && rig.received().is_empty(),
+        "indefinitely unknown seat must not receive pane turn: {}",
+        rig.events()
+    );
+    let refused = seat.records(REFUSED);
+    assert_eq!(refused.len(), 1, "{}", rig.events());
+    assert_eq!(refused[0].reference.as_deref(), Some(req_id.as_str()));
+    still_source(&seat);
+
+    let after_brief = seat_brief(rig, seat.name);
+    assert_contains_any(&after_brief, &["reseat"], "seat brief self-reseat fallback");
+    assert_contains_any(
+        &after_brief,
+        &["refus", "expir", "fail", "ended", "not run"],
+        "seat brief terminal outcome",
+    );
+    assert_contains_any(
+        &after_brief,
+        &["idle", "unknown", "frame"],
+        "seat brief hold reason",
+    );
+}
