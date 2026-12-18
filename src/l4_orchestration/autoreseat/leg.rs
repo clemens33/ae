@@ -237,7 +237,11 @@ pub(crate) const NO_KEEPER: &str = "held: no candidate keeps the orchestrator's 
 /// 2. a Pending ask or review ADDRESSED TO the seat, an owner's chat request
 ///    included: the seat owes it a reply;
 /// 3. a Pending ask or review the seat OPENED, to an agent, another session or
-///    the owner: its answer is bound to the launch a move replaces;
+///    the owner: its answer is bound to the launch a move replaces. An ask or
+///    review whose target session is [`crate::lifecycle::SessionLife::Gone`]
+///    does not hold: the proof is [`crate::lifecycle::session_life`], a complete
+///    census of live session directories in which that canonical id is absent.
+///    An unknown or unreadable target stays in flight;
 /// 4. a relay the seat claimed with no `relay-result` yet, or a claim ae
 ///    cannot read. A crash between claim and result leaves such a relay
 ///    unmatched for good: the hold stays until a human settles it.
@@ -291,6 +295,24 @@ pub(crate) fn orchestrator_ledger(dir: &Path) -> Result<Vec<crate::events::Event
     Ok(events)
 }
 
+/// Whether `request` is an ask or review this seat opened whose target session
+/// is [`crate::lifecycle::SessionLife::Gone`].
+///
+/// That proof is one census ([`crate::lifecycle::session_life`]). It is what
+/// [`orchestrator_in_flight`] tells a queued self-reseat, and what the reseat
+/// reads again under the send-lock and in the orchestrator gate, because both
+/// call [`orchestrator_exchange`]. An inbound request, a relay, and any target
+/// whose session cannot be proved absent stay in flight.
+fn opened_target_is_gone(dir: &Path, request: &crate::events::Event) -> bool {
+    matches!(request.action.as_str(), "ask" | "review")
+        && request.target_session_id.value().is_some_and(|id| {
+            matches!(
+                crate::lifecycle::session_life(dir, id),
+                crate::lifecycle::SessionLife::Gone
+            )
+        })
+}
+
 /// Points 2 to 4 of [`orchestrator_in_flight`]: the journal half, read whole
 /// ([`orchestrator_ledger`]), which the move reads again while it HOLDS the
 /// chat's admission lock and once more under the pane's send-lock.
@@ -311,6 +333,9 @@ pub(crate) fn orchestrator_exchange(
             return Some(format!("request {reference} to it is pending"));
         }
         if crate::watchdog::event_is_actor_in(request, key, slot, agent) {
+            if opened_target_is_gone(dir, request) {
+                continue;
+            }
             return Some(format!("request {reference} it opened is pending"));
         }
     }

@@ -2339,6 +2339,67 @@ pub(crate) fn check_role_request(
     Ok(())
 }
 
+/// The asker's own binding for a withdrawal whose target session is gone or
+/// whose target seat no longer wears the launch the ask recorded.
+///
+/// The target half of [`check_request_binding`] is not applied: there is no
+/// live seat to deliver to, and requiring its ledger would keep the ask open.
+/// The asker's launch and, for a role session, the calling pane still have to
+/// match. An ordinary session keeps today's skip. No other seat passes.
+///
+/// # Errors
+///
+/// The asker binding does not hold, or the opening cannot be read.
+pub(crate) fn asker_binding_holds(
+    dir: &Path,
+    request: &crate::requests::Request,
+) -> Result<(), String> {
+    if is_external(&String::from_utf8_lossy(&request.from)) {
+        return Ok(());
+    }
+    let (_, bytes) = address_meta(dir, &crate::own_session(dir))?;
+    if meta::meta_agent_role(&bytes) == meta::MetaAgentRole::Absent {
+        return Ok(());
+    }
+    let (caller, _, _, uuid) = proven_caller(dir).map_err(|_| "seat binding caller unproven")?;
+    let id = std::str::from_utf8(&request.id).map_err(|_| "session damaged")?;
+    let event = newest_opening(&store::open(dir).container(), id).ok_or("missing opening")?;
+    if event.actor_session_id.value() != Some(uuid.as_str())
+        || event.actor_slot.value() != caller.slot.as_deref()
+    {
+        return Err("seat binding caller differs".to_owned());
+    }
+    let slot = event.actor_slot.value().unwrap_or("");
+    let sid = event.actor_session_id.value().unwrap_or("");
+    let token = event.actor_launch_id.value().unwrap_or("");
+    if launch_id_at(dir, slot, sid) != token {
+        return Err("seat binding changed; report through your own lead and ask again".to_owned());
+    }
+    Ok(())
+}
+
+/// The newest request opening of `id` in `dir`'s ledger.
+pub(crate) fn opening_in(dir: &Path, id: &str) -> Option<crate::events::Event> {
+    newest_opening(&store::open(dir).container(), id)
+}
+
+/// The last `ask`, `review` or assign of `id` in `bytes`.
+fn newest_opening(bytes: &[u8], id: &str) -> Option<crate::events::Event> {
+    let mut found = None;
+    for line in crate::event_text::read_lines(bytes) {
+        let Ok(text) = std::str::from_utf8(line) else {
+            continue;
+        };
+        let Ok(event) = crate::events::Event::parse_line(text) else {
+            continue;
+        };
+        if event.reference.as_deref() == Some(id) && crate::events::opens_request(&event.action) {
+            found = Some(event);
+        }
+    }
+    found
+}
+
 /// Entry routes without a resolved seat (goal/compact/spawn) use this same owner.
 pub(crate) fn refuse_role_entry(dir: &Path, err: &mut impl Write) -> io::Result<bool> {
     let session = crate::own_session(dir);

@@ -291,6 +291,76 @@ pub(crate) fn sessions_with_id(root: &Path, id: &str) -> io::Result<Vec<String>>
         .collect())
 }
 
+/// Whether the canonical session id `id` still has a live state directory
+/// under the same state root as `dir`.
+///
+/// `Gone` is the proof that the session no longer exists. `dir` must sit in an
+/// ae sessions layout ([`crate::inventory::Roots::home_of`]). Every live
+/// session directory under that root must yield exactly one canonical
+/// `session_id`, and `id` must be none of them. A removed directory and an
+/// archived session are the same proof: an archive is not a live session
+/// directory. A non-canonical id, a directory outside that layout, an
+/// unreadable sessions root, or any live directory whose id is missing,
+/// duplicated or unreadable is [`SessionLife::Unknown`]. Callers keep their
+/// hold then (fail closed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionLife {
+    /// One live session directory records `id`.
+    Live,
+    /// The census was complete and no live directory records `id`.
+    Gone,
+    /// Absence could not be proved.
+    Unknown,
+}
+
+/// [`SessionLife`] for the session `dir` belongs to and the canonical id `id`.
+#[must_use]
+pub(crate) fn session_life(dir: &Path, id: &str) -> SessionLife {
+    if !crate::archive::is_canonical_uuid(id) {
+        return SessionLife::Unknown;
+    }
+    let Some(home) = crate::inventory::Roots::home_of(dir) else {
+        return SessionLife::Unknown;
+    };
+    let names = match census(home) {
+        Ok(Some(names)) => names,
+        Ok(None) | Err(_) => return SessionLife::Unknown,
+    };
+    let sessions = sessions_dir(home);
+    let mut hits = 0usize;
+    for name in names {
+        match one_live_id(&sessions.join(name)) {
+            Ok(found) if found == id => hits += 1,
+            Ok(_) => {}
+            Err(()) => return SessionLife::Unknown,
+        }
+    }
+    match hits {
+        0 => SessionLife::Gone,
+        1 => SessionLife::Live,
+        _ => SessionLife::Unknown,
+    }
+}
+
+/// The one canonical `session_id` of the session at `dir`.
+///
+/// `Err` when the meta cannot be read or does not say exactly one canonical id.
+fn one_live_id(dir: &Path) -> Result<String, ()> {
+    let bytes = meta::read_bytes(dir).map_err(|_| ())?;
+    let Some(raw) = meta::sole_value(&bytes, "session_id") else {
+        return Err(());
+    };
+    let Ok(text) = std::str::from_utf8(raw) else {
+        return Err(());
+    };
+    let id = crate::archive::canonical_uuid(text);
+    if crate::archive::is_canonical_uuid(&id) {
+        Ok(id)
+    } else {
+        Err(())
+    }
+}
+
 /// Whether `path` is a directory, following symlinks.
 pub(crate) fn dir_exists(path: &Path) -> bool {
     #[allow(

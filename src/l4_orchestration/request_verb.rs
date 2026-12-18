@@ -156,7 +156,20 @@ pub fn run(
         (Verb::Accept, Status::Pending, Some(accepted)) => Some(accepted.line.as_slice()),
         _ => None,
     };
-    if let Err(why) =
+    // A pending withdrawal whose target session is gone, or whose target seat
+    // no longer wears the recorded launch, does not require that seat. The
+    // receipt names the target as gone. A live session still receives the
+    // ledger copy; a gone id is not written. A live matching target keeps
+    // today's check and today's receipt. Accept and reply do not take this path.
+    let exempt = verb == Verb::Withdraw
+        && request.status == Status::Pending
+        && target_unbound(dir, &request);
+    if exempt {
+        if let Err(why) = tracked::asker_binding_holds(dir, &request) {
+            tracked::refuse_address(dir, &why, err)?;
+            return Ok(EXIT_FAILED);
+        }
+    } else if let Err(why) =
         tracked::check_request_binding(dir, &request, repair_line, verb == Verb::Withdraw)
     {
         tracked::refuse_address(dir, &why, err)?;
@@ -165,7 +178,8 @@ pub fn run(
     match (verb, request.status, &request.accepted) {
         (Verb::Withdraw, Status::Pending, _) | (Verb::Accept, Status::Pending, None) => {
             let line = record(verb, &request, &id, &text, &me, dir, now);
-            write_new(verb, &ledger, key, &request, &line, mirror, out, err)
+            let note = exempt.then_some("the target was gone");
+            write_new(verb, &ledger, key, &request, &line, mirror, note, out, err)
         }
         (Verb::Withdraw, Status::Cancelled, _) => match &request.withdrawal {
             Some(original) => repair(verb, &request, original, mirror, out, err),
@@ -332,6 +346,7 @@ fn write_new(
     request: &Request,
     line: &str,
     mirror: Option<(String, PathBuf)>,
+    note: Option<&str>,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<u8> {
@@ -374,8 +389,52 @@ fn write_new(
         writeln!(err, "{word}: {id} recorded in {here}; {}", gap.says(&other))?;
         return Ok(EXIT_FAILED);
     }
-    writeln!(out, "{word}: {id} recorded{}", confirmation(verb))?;
+    let tail = note.map_or_else(
+        || confirmation(verb).to_owned(),
+        |words| format!("; {words}"),
+    );
+    writeln!(out, "{word}: {id} recorded{tail}")?;
     Ok(0)
+}
+
+/// Whether a pending withdrawal may close without the target's current seat.
+///
+/// [`crate::lifecycle::SessionLife::Gone`] is the session-directory proof: the
+/// pinned id is absent from a complete live census, which covers a removed
+/// directory, an archive, and a name that now belongs to a different id.
+/// A live session whose recorded target launch no longer matches is the same
+/// withdrawal: the seat the ask was bound to is gone. Anything ae cannot prove
+/// stays on today's binding check.
+fn target_unbound(dir: &Path, request: &Request) -> bool {
+    let crate::requests::Pin::Id(id) = request.to_session_id.pin() else {
+        return false;
+    };
+    match crate::lifecycle::session_life(dir, id) {
+        crate::lifecycle::SessionLife::Gone => true,
+        crate::lifecycle::SessionLife::Unknown => false,
+        crate::lifecycle::SessionLife::Live => !target_launch_matches(dir, request, id),
+    }
+}
+
+/// Whether the live session that still holds `id` wears the launch the opening
+/// recorded. Unprovable counts as a match so the caller keeps today's check.
+fn target_launch_matches(dir: &Path, request: &Request, id: &str) -> bool {
+    let Some(home) = crate::inventory::Roots::home_of(dir) else {
+        return true;
+    };
+    let Ok(homes) = crate::lifecycle::sessions_with_id(home, id) else {
+        return true;
+    };
+    let [name] = homes.as_slice() else {
+        return true;
+    };
+    let Some(event) = tracked::opening_in(dir, &lossy(&request.id)) else {
+        return true;
+    };
+    let slot = event.target_slot.value().unwrap_or("");
+    let token = event.target_launch_id.value().unwrap_or("");
+    let target_dir = crate::lifecycle::sessions_dir(home).join(name);
+    tracked::launch_id_at(&target_dir, slot, id) == token
 }
 
 /// Copy the ORIGINAL record into the other participant's ledger when its copy
