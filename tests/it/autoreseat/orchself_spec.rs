@@ -383,8 +383,10 @@ fn orchestrator_list_line(rig: &Rig, name: &str) -> String {
     listed
         .lines()
         .find(|line| line.trim_start().starts_with(&prefix))
-        .map(str::to_owned)
-        .unwrap_or_else(|| panic!("expected {name} line in ae list output:\n{listed}"))
+        .map_or_else(
+            || panic!("expected {name} line in ae list output:\n{listed}"),
+            str::to_owned,
+        )
 }
 
 fn assert_contains_any(text: &str, needles: &[&str], context: &str) {
