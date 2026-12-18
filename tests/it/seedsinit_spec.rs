@@ -8,7 +8,7 @@
 use super::Rig;
 
 /// Every ruled seed and the client it needs.
-const SEEDS: [(&str, &str); 19] = [
+const SEEDS: [(&str, &str); 20] = [
     ("fable52md", "claude"),
     ("fable52h", "claude"),
     ("opus55h", "claude"),
@@ -21,6 +21,7 @@ const SEEDS: [(&str, &str); 19] = [
     ("sol62h", "codex"),
     ("terra61x", "codex"),
     ("luna6x", "codex"),
+    ("sol62orch", "codex"),
     ("luna6orch", "codex"),
     ("grok47h", "grok"),
     ("gemini4neonh", "agy"),
