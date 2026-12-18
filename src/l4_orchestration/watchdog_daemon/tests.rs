@@ -13297,10 +13297,9 @@ fn self_reseat_book_reports_every_hold_and_prioritizes_owed_notice() {
             .any(|effect| matches!(effect, Effect::SelfReseatClaim))
     );
 
-    let auto_limit = Event::parse_line(&format!(
-        r#"{{"ts":"2027-01-15T08:00:00Z","actor":"watchdog","action":"{}","target":"orchestrator","target_slot":"main","target_session":"work","summary":"limit"}}"#,
-        crate::autoreseat::LIMIT_ACTION
-    ))
+    let auto_limit = Event::parse_line(
+        r#"{"ts":"2027-01-15T08:00:00Z","actor":"watchdog","action":"limit","target":"orchestrator","target_slot":"main","target_session":"work","summary":"limit"}"#,
+    )
     .expect("auto limit event");
     let auto_attempt = Event::parse_line(&format!(
         r#"{{"ts":"2027-01-15T08:00:05Z","actor":"watchdog","action":"{}","target":"orchestrator","target_slot":"main","target_session":"work","ref":"2027-01-15T08:00:00Z","summary":"attempt"}}"#,

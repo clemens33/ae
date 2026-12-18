@@ -2579,7 +2579,7 @@ mod tests {
             .lines()
             .find(|line| line.starts_with("  requested reseat refused: "))
             .expect("the requested reseat line");
-        assert_eq!(line.chars().count(), WIDTH, "{line}");
+        assert_eq!(line.chars().count(), super::WIDTH, "{line}");
         assert!(line.ends_with('…'), "{line}");
         assert!(!line.contains("end"), "{line}");
 
