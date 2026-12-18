@@ -317,3 +317,39 @@ fn the_helper_cannot_complete_a_request_after_the_launch_changes_during_input() 
     assert_eq!(observations, 2, "the first proof covers the input read");
     fixture.assert_preserved();
 }
+
+#[test]
+fn a_dry_run_rechecks_the_admitted_launch_without_taking_the_writer_lock() {
+    let fixture = Fixture::new();
+    let mut input = InputAcrossLaunch {
+        fixture: &fixture,
+        bytes: b"RUNNING\nR8 | Belongs to the original launch\n",
+        changed: false,
+    };
+    let mut observations = 0;
+    let mut observe = || {
+        observations += 1;
+        assert!(!fixture.dir.join("desk-record.lock").exists());
+        fixture.observe(&fixture.pane)
+    };
+    let argv = ["set", "--dry-run", "-"].map(str::to_owned);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = crate::deskcmd::run(
+        &fixture.dir,
+        &argv,
+        &mut observe,
+        Timestamp::from_epoch(1_795_164_800),
+        &mut input,
+        &mut out,
+        &mut err,
+    )
+    .expect("capture dry-run output");
+    assert!(input.changed);
+    assert_eq!(observations, 2);
+    assert_eq!(code, 1);
+    assert!(out.is_empty());
+    let refusal = String::from_utf8(err).expect("helper stderr text");
+    assert!(refusal.contains("the seat changed while the board was set"));
+    fixture.assert_preserved();
+    assert!(!fixture.dir.join("desk-record.lock").exists());
+}

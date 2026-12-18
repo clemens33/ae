@@ -359,3 +359,22 @@ fn desk_dry_run_validates_without_writing_and_reports_all_bad_lines() {
     );
     assert_eq!(record_and_audit(&seat.dir), published);
 }
+
+#[test]
+fn dry_run_refuses_an_irreplaceable_stored_record_without_taking_the_lock() {
+    let world = World::new("desk-dry-blocked");
+    let seat = dispatcher(&world);
+    let record = seat.dir.join("desk-record");
+    fs::create_dir(&record).expect("nonregular board record");
+    let output = stdin_set(&world, &seat, &["set", "--dry-run"], DECIDE);
+    refusal(&output, "the stored board cannot be replaced");
+    assert!(record.is_dir());
+    assert!(!seat.dir.join("desk-record.lock").exists());
+    fs::remove_dir(&record).expect("remove fixture directory");
+
+    fs::write(&record, b"damaged board").expect("repairable regular board record");
+    let before = record_and_audit(&seat.dir);
+    success(&stdin_set(&world, &seat, &["set", "--dry-run"], DECIDE));
+    assert_eq!(record_and_audit(&seat.dir), before);
+    assert!(!seat.dir.join("desk-record.lock").exists());
+}
