@@ -117,14 +117,10 @@ impl Meta {
     /// ```
     #[must_use]
     pub fn parse(text: &str) -> Self {
-        let role = meta_agent_role(text.as_bytes());
+        let (role, seat_overlay) = role_and_overlay(text.as_bytes());
         let mut meta = Self {
             role,
-            seat_overlay: if role == MetaAgentRole::Role {
-                seat_overlay(text.as_bytes())
-            } else {
-                None
-            },
+            seat_overlay,
             ..Self::default()
         };
         let mut seen: Vec<String> = Vec::new();
@@ -1690,6 +1686,17 @@ pub(crate) fn is_seat_overlay(path: &Path, home: &Path) -> bool {
 pub(crate) fn is_seat(meta: &[u8], root: &Path) -> bool {
     meta_agent_role(meta) == MetaAgentRole::Role
         && seat_overlay(meta).is_some_and(|path| is_seat_overlay(&path, root))
+}
+
+/// Capture the role and its sole local overlay in the same metadata parse.
+fn role_and_overlay(meta: &[u8]) -> (MetaAgentRole, Option<PathBuf>) {
+    let role = meta_agent_role(meta);
+    let overlay = if role == MetaAgentRole::Role {
+        seat_overlay(meta)
+    } else {
+        None
+    };
+    (role, overlay)
 }
 
 /// The sole local config path as the existing seat proof reads it.

@@ -542,7 +542,7 @@ impl<'a> Journal<'a> {
                 ATTEMPT => relays.entry(id).or_default().attempts.push(at),
                 RESULT => relays.entry(id).or_default().results.push(at),
                 _ if crate::relay::is_status_echo(event) => {
-                    relays.entry(id).or_default().echoes.push(at)
+                    relays.entry(id).or_default().echoes.push(at);
                 }
                 _ => {}
             }

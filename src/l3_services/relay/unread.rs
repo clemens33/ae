@@ -74,7 +74,7 @@ pub(crate) fn unread(origin: &str, own: &[Event], targets: &[RelayTarget<'_>]) -
         .filter(|(_, rows)| rows.claimed)
     {
         unread.claimed_ids.insert(id.to_owned());
-        let Ok(claim) = claimed_rows(rows.rows.iter().copied(), own.len(), id, origin) else {
+        let Ok(claim) = claimed_rows(&rows.rows.iter().copied(), own.len(), id, origin) else {
             unread.incomplete = true;
             continue;
         };
@@ -122,7 +122,7 @@ pub(crate) fn unread(origin: &str, own: &[Event], targets: &[RelayTarget<'_>]) -
 }
 
 /// The target request state in journal order, indexed by request id. The
-/// status reader uses the same closure and admission evidence as unread().
+/// status reader uses the same closure and admission evidence as `unread()`.
 pub(super) struct TargetRead<'a> {
     events: &'a [Event],
     openings: BTreeMap<&'a str, Vec<(usize, &'a Event)>>,
@@ -185,7 +185,7 @@ impl<'a> TargetRead<'a> {
             .closures
             .get(id)?
             .iter()
-            .find(|(_, request)| std::ptr::eq(*request, &self.events[opened]))?;
+            .find(|(_, request)| std::ptr::eq(*request, &raw const self.events[opened]))?;
         match self.events[*at].action.as_str() {
             "cancel" => Some("cancelled"),
             "retire" | crate::events::RETIRE_REQUEST => Some("retired"),

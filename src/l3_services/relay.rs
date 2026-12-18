@@ -1369,12 +1369,12 @@ fn unclaimed(id: &str, claims: usize, records: usize) -> String {
 ///
 /// No such claim, or an ambiguous one.
 pub fn claimed(events: &[Event], id: &str, origin: &str) -> Result<Claim, String> {
-    claimed_rows(events.iter(), events.len(), id, origin)
+    claimed_rows(&events.iter(), events.len(), id, origin)
 }
 
 /// The same claim proof over a stream which may already be indexed by id.
 fn claimed_rows<'a>(
-    events: impl Iterator<Item = &'a Event> + Clone,
+    events: &(impl Iterator<Item = &'a Event> + Clone),
     records: usize,
     id: &str,
     origin: &str,
