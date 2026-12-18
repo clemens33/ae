@@ -252,6 +252,7 @@ mod relay_status_spec;
 )]
 mod relaycap_spec;
 mod relayquiet_spec;
+mod relaywake_spec;
 mod renametell_notice_spec;
 mod renametell_routing_spec;
 mod renres_spec;
