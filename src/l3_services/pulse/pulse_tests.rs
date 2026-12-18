@@ -348,3 +348,22 @@ fn an_ended_session_retires_its_items_without_a_change_line() {
     assert!(partial.pending());
     assert_eq!(partial.block(), None);
 }
+
+#[test]
+fn rw_a_retiring_relay_is_in_the_retired_set_even_without_own_evidence() {
+    use super::{OwnRelays, relay};
+    let key = relay("ae-r", "a1b2c3").expect("valid relay key");
+    let told = BTreeSet::from([key]);
+    let sights = BTreeMap::new();
+    let fresh = OwnRelays::Fresh {
+        unread: BTreeSet::new(),
+        claimed: BTreeSet::new(),
+    };
+    for own in [fresh, OwnRelays::None] {
+        let sight = Sighting::read_with(Some(told.clone()), &sights, false, own);
+        assert_eq!(sight.retired, told);
+        assert!(sight.now.is_empty());
+        assert!(sight.pending());
+        assert_eq!(sight.block(), None);
+    }
+}
