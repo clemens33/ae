@@ -519,6 +519,76 @@ fn configure(path: &Path, body: &str) {
 
 const TELEGRAM_ON: &str = "[telegram]\nenabled = true\n";
 
+/// A real worker's say is recorded, but only counted in the session's chat.
+/// The receipt must direct the worker to a lead seat to reach the human.
+#[test]
+fn a_worker_say_reports_that_its_text_is_hidden() {
+    let root = scratch("say-worker");
+    let demo = plant(&root, "demo");
+    let tmux = server_without_a_bridge(
+        &root,
+        &demo,
+        "schema=2\nlayout=lead-pair\nseat.main=lead\nseat.worker.0=colead\nseat.spawned.0=scout\n",
+    );
+    assert!(tmux(&["rename-session", "-t", "elsewhere", "demo"]));
+    assert!(tmux(&[
+        "set-option",
+        "-p",
+        "-t",
+        "demo:",
+        "@ae_slot",
+        "spawned.0"
+    ]));
+    assert!(tmux(&[
+        "set-option",
+        "-p",
+        "-t",
+        "demo:",
+        "@ae_agent",
+        "scout"
+    ]));
+    let server = ae::inventory::ServerId::Selected(ae::meta::Selector::Socket(root.join("s.sock")));
+    let mut argv = ae::tmux::server_args(&server);
+    argv.extend(["display-message", "-p", "-t", "demo:", "#{pane_id}"].map(String::from));
+    let (ok, pane) = super::phase2::run_tmux(&argv, &root);
+    assert!(ok && pane.trim().starts_with('%'), "{pane:?}");
+
+    let mut outcomes = Vec::new();
+    for config in ["", TELEGRAM_ON] {
+        configure(&root.join("config"), config);
+        let out = ae()
+            .env("HOME", &root)
+            .env("AE_HOME", &root)
+            .env("TMUX", format!("{},0,0", root.join("s.sock").display()))
+            .env("TMUX_PANE", pane.trim())
+            .args(["@demo", "say", "hello"])
+            .output()
+            .expect("the worker's say should run");
+        outcomes.push(out);
+    }
+    let ledger = fs::read_to_string(demo.join("events.jsonl")).expect("the say lines");
+    assert!(tmux(&["kill-server"]), "the fixture server must go");
+    let _ = fs::remove_dir_all(&root);
+
+    assert_eq!(ledger.matches("\"actor\":\"scout\"").count(), 2, "{ledger}");
+    assert_eq!(
+        ledger.matches("\"actor_slot\":\"spawned.0\"").count(),
+        2,
+        "{ledger}"
+    );
+    for out in outcomes {
+        assert_eq!(out.status.code(), Some(0), "{:?}", out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stdout.contains("Counted in ae chat; text not shown"),
+            "{stdout}"
+        );
+        assert!(stdout.contains("send"), "{stdout}");
+        assert!(stdout.contains("lead"), "{stdout}");
+        assert!(!stdout.contains("Queued for Telegram"), "{stdout}");
+    }
+}
+
 /// #161: `say` reports what happened — the line was QUEUED — and, with Telegram
 /// configured, names a bridge it can PROVE is stopped. A record naming no
 /// server is unknown, and unknown adds nothing: only a real `ae-telegram`
