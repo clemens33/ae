@@ -352,7 +352,7 @@ pub struct Card {
     /// accepted — the digest's `unanswered`, `None` when the read was partial.
     pub unanswered: Option<usize>,
     /// The unread relay line from the fleet read, when there is one.
-    pub(crate) unread_relays: Option<String>,
+    pub unread_relays: Option<String>,
     /// The ae version the session was created under.
     pub ae_version: Option<String>,
     /// Snapshot time used for all three lifecycle ages.

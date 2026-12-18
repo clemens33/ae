@@ -791,6 +791,14 @@ pub(crate) fn answer_records(
     })
 }
 
+/// The console acceptance spec's view of admitted answers to one request.
+#[cfg(test)]
+pub(crate) fn answers(session: &str, events: &[Event], id: &str) -> Vec<(usize, String)> {
+    answer_records(session, events)
+        .filter_map(|(answered, at, seat)| (answered == id).then_some((at, seat)))
+        .collect()
+}
+
 /// Whether `/close` may withdraw console request `id`: the console's own ask
 /// in this journal, not answered by an admitted reply and not closed — read
 /// from the same fold that draws the thread.
