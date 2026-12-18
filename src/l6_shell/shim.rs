@@ -129,7 +129,7 @@ pub const HELPERS: [Helper; 29] = [
     },
     Helper {
         name: "desk",
-        usage: "Usage: desk show\n       desk set [<file>|-]\n       desk check [--all]\n       desk backlog show\n       desk backlog set [<file>|-]\nShow the orchestrator board in the form `desk set` reads, replace the whole board from a file or standard input (orchestrator seat only), or check it against what ae owes the owner (read-only). A bare desk shows it. The backlog is a second list of parked items that the board never shows: `desk backlog set` replaces it whole (orchestrator seat only). To move an item off the board, run `desk backlog set` with the item first and `desk set` without it only after that exits 0.\n",
+        usage: "Usage: desk show\n       desk set [--dry-run] [<file>|-]\n       desk check [--all]\n       desk backlog show\n       desk backlog set [<file>|-]\nShow the orchestrator board in the form `desk set` reads, replace the whole board from a file or standard input (orchestrator seat only), or check it against what ae owes the owner (read-only). Add --dry-run to set to validate without writing. A bare desk shows it. The backlog is a second list of parked items that the board never shows: `desk backlog set` replaces it whole (orchestrator seat only). To move an item off the board, run `desk backlog set` with the item first and `desk set` without it only after that exits 0.\n",
         entry: crate::cli::DESK,
         prefix: &[],
     },

@@ -306,11 +306,7 @@ fn publish_locked(
 ) -> Result<SetOutcome, SetError> {
     // Only a record that parses can equal the new items: a missing or
     // damaged one is replaced, an empty board included.
-    let stored = match read(dir) {
-        Ok(found) => found,
-        Err(ReadError::Parse(_) | ReadError::TooLarge) => None,
-        Err(blocked) => return Err(SetError::Blocked(blocked)),
-    };
+    let stored = read_replaceable_board(dir)?;
     let before: &[Item] = stored.as_ref().map_or(&[], |desk| desk.items.as_slice());
     let delta = record::diff(before, &items);
     if stored.is_some() && delta.is_empty() {
@@ -433,6 +429,27 @@ pub(crate) fn admit_caller(
     writer_grant(dir, observe().as_ref())
         .map(Admitted)
         .map_err(|why| SetError::Admission(why.to_owned()))
+}
+
+/// A board set may repair a damaged regular record, but cannot replace an
+/// unreadable record or a node of another kind.
+fn read_replaceable_board(dir: &Path) -> Result<Option<Desk>, SetError> {
+    match read(dir) {
+        Ok(found) => Ok(found),
+        Err(ReadError::Parse(_) | ReadError::TooLarge) => Ok(None),
+        Err(blocked) => Err(SetError::Blocked(blocked)),
+    }
+}
+
+/// Preflight the same caller and record checks as publication without taking
+/// a writer lock. The real set must repeat these checks under its lock.
+pub(crate) fn validate_admitted(
+    dir: &Path,
+    first: &Admitted,
+    observe: &mut impl FnMut() -> Option<Observed>,
+) -> Result<(), SetError> {
+    prove_again(dir, first, observe)?;
+    read_replaceable_board(dir).map(|_| ())
 }
 
 /// [`set`] for the helper: under the writer lock the caller is proved again,

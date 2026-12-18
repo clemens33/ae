@@ -997,7 +997,8 @@ read it. It has five sections in this order: DECIDE, COMING, RUNNING, WAITING ON
 LINKS, with items `D1` to `L99` of at most 160 characters and up to three links
 each, a web URL or an absolute path. It holds at most 16 items in all and, inside
 that total, at most 12 DECIDE, 6 COMING, 6 RUNNING, 6 WAITING ON OTHERS and 4 LINKS
-items: `desk set` refuses an input over a section's limit and names the limit it hit.
+items. `desk set` reports each refused input line with its reason. Run `desk set --dry-run`
+with the same input to validate it without writing the board.
 The board shows in two places and never in
 the chat lane: `/board` in the chat ([Chat](chat.md#what-it-shows)) and one
 pinned Telegram message ([Telegram bridge](reference/telegram.md#the-board-message)).

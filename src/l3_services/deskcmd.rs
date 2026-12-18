@@ -4,13 +4,14 @@
 //! `desk` and `desk show` print the board in the input spelling and need no
 //! proof: they read this session's own record. `desk check [--all]` compares
 //! it with what ae owes the owner, read-only and also without proof
-//! ([`crate::deskcheck`]). `desk set [<file>|-]` replaces
+//! ([`crate::deskcheck`]). `desk set [--dry-run] [<file>|-]` replaces
 //! the whole board. The caller is proved to be this session's orchestrator
 //! seat BEFORE any input is read, so an ordinary caller never has a file or
 //! its standard input touched, and again under the writer lock by
 //! [`deskstore::publish_admitted`], which carries that first proof and refuses
 //! unless the second is the same seat. Every refusal says `desk set REFUSED`, changes
-//! nothing and prints nothing on stdout.
+//! nothing and prints nothing on stdout. A dry run performs the input and
+//! caller checks without taking the writer lock or publishing.
 
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -37,6 +38,8 @@ enum Command<'a> {
     Show,
     /// Replace it from this file, or from standard input.
     Set(Option<&'a str>),
+    /// Validate the replacement without writing it.
+    DryRun(Option<&'a str>),
     /// Compare the board with the obligations of the fleet; `all` lifts the cut
     /// of the known-closed list.
     Check { all: bool },
@@ -47,12 +50,14 @@ enum Command<'a> {
 }
 
 /// Why an argv is no command: a bare `-` is standard input, every other word
-/// after `set` is a file.
+/// after `set` is a file, except the leading `--dry-run` flag.
 fn parse(tail: &[String]) -> Option<Command<'_>> {
     let words: Vec<&str> = tail.iter().map(String::as_str).collect();
     match words.as_slice() {
         [] | ["show"] => Some(Command::Show),
         ["set"] | ["set", "-"] => Some(Command::Set(None)),
+        ["set", "--dry-run"] | ["set", "--dry-run", "-"] => Some(Command::DryRun(None)),
+        ["set", "--dry-run", path] => Some(Command::DryRun(Some(path))),
         ["set", path] => Some(Command::Set(Some(path))),
         ["backlog"] | ["backlog", "show"] => Some(Command::BacklogShow),
         ["backlog", "set"] | ["backlog", "set", "-"] => Some(Command::BacklogSet(None)),
@@ -191,7 +196,8 @@ pub(crate) fn run(
         Some(Command::Show) => return show(dir, out, err),
         Some(Command::BacklogShow) => return show_backlog(dir, out, err),
         Some(Command::Check { all }) => return deskcheck::run(dir, all, out, err),
-        Some(Command::Set(source)) => set(dir, source, observe, now, stdin),
+        Some(Command::Set(source)) => set(dir, source, observe, now, stdin, false),
+        Some(Command::DryRun(source)) => set(dir, source, observe, now, stdin, true),
         Some(Command::BacklogSet(source)) => set_backlog(dir, source, observe, now, stdin),
     };
     out.write_all(rendered.stdout.as_bytes())?;
@@ -205,6 +211,7 @@ fn set(
     observe: &mut impl FnMut() -> Option<Observed>,
     now: Timestamp,
     stdin: &mut impl Read,
+    dry_run: bool,
 ) -> Rendered {
     let admitted = match deskstore::admit_caller(dir, observe) {
         Ok(admitted) => admitted,
@@ -214,11 +221,24 @@ fn set(
         Ok(bytes) => bytes,
         Err(why) => return refuse(&why),
     };
-    let items = match record::parse_input(&bytes) {
+    let items = match record::parse_input_all(&bytes) {
         Ok(items) => items,
-        Err(why) => return refuse(&grammar_refusal(&why)),
+        Err(errors) => {
+            let reasons = errors.iter().map(grammar_refusal).collect::<Vec<_>>();
+            return refuse(&reasons.join("\n"));
+        }
     };
     let total = items.len();
+    if dry_run {
+        return match deskstore::validate_admitted(dir, &admitted, observe) {
+            Ok(()) => Rendered {
+                code: 0,
+                stdout: format!("desk set --dry-run: valid ({total} items)\n"),
+                stderr: String::new(),
+            },
+            Err(denied) => render_set(&Err(denied), 0),
+        };
+    }
     render_set(
         &deskstore::publish_admitted(dir, &admitted, observe, items, now),
         total,
@@ -256,4 +276,4 @@ fn set_backlog(
 
 /// What `desk` prints for an argv it does not know. The static `--help` of the
 /// helper link (`l6_shell/shim.rs`) says the same in fewer words.
-const USAGE: &str = "Usage: desk show\n       desk set [<file>|-]\n       desk check [--all]\n       desk backlog show\n       desk backlog set [<file>|-]\nThe board replaces whole: `desk set` reads the complete board from a file or standard input.\nThe backlog is a second list, also replaced whole by `desk backlog set`, that the board never shows. To move an item off the board, run `desk backlog set` with the item first, and run `desk set` without it only after that command exits 0.";
+const USAGE: &str = "Usage: desk show\n       desk set [--dry-run] [<file>|-]\n       desk check [--all]\n       desk backlog show\n       desk backlog set [<file>|-]\nThe board replaces whole: `desk set` reads the complete board from a file or standard input. Add --dry-run to validate without writing.\nThe backlog is a second list, also replaced whole by `desk backlog set`, that the board never shows. To move an item off the board, run `desk backlog set` with the item first, and run `desk set` without it only after that command exits 0.";

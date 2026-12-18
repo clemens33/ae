@@ -335,7 +335,10 @@ fn desk_dry_run_validates_without_writing_and_reports_all_bad_lines() {
     for args in [&["set", "--dry-run", "-"][..], &["set", "-"][..]] {
         let output = stdin_set(&world, &seat, args, invalid.as_bytes());
         refusal(&output, "line 2: the text is longer than 160 characters");
-        refusal(&output, "line 4: a link is neither an http(s) URL nor an absolute path");
+        refusal(
+            &output,
+            "line 4: a link is neither an http(s) URL nor an absolute path",
+        );
         refusal(&output, "line 5: the text is longer than 160 characters");
         assert_eq!(record_and_audit(&seat.dir), before);
     }
@@ -343,8 +346,16 @@ fn desk_dry_run_validates_without_writing_and_reports_all_bad_lines() {
     success(&stdin_set(&world, &seat, &["set"], DECIDE));
     let published = record_and_audit(&seat.dir);
     fs::write(world.root.join("next.txt"), RUNNING).expect("valid replacement file");
-    success(&run(&world, &seat, Some(&seat.pane), &["set", "--dry-run", "next.txt"]));
+    success(&run(
+        &world,
+        &seat,
+        Some(&seat.pane),
+        &["set", "--dry-run", "next.txt"],
+    ));
     assert_eq!(record_and_audit(&seat.dir), published);
-    refusal(&run(&world, &seat, None, &["set", "--dry-run", "missing.txt"]), "caller");
+    refusal(
+        &run(&world, &seat, None, &["set", "--dry-run", "missing.txt"]),
+        "caller",
+    );
     assert_eq!(record_and_audit(&seat.dir), published);
 }

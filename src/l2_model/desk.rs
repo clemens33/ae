@@ -374,14 +374,24 @@ fn check_links(links: &[String]) -> Result<(), &'static str> {
 /// The first line that breaks the grammar, with its reason: nothing is
 /// partially applied.
 pub fn parse_input(bytes: &[u8]) -> Result<Vec<Item>, ParseError> {
+    parse_input_all(bytes).map_err(|mut errors| errors.remove(0))
+}
+
+/// The same input grammar, reporting the first reason for each refused line.
+///
+/// # Errors
+/// A nonempty list of errors in input order. An unreadable or oversized whole
+/// input has one error and cannot be inspected by line.
+pub fn parse_input_all(bytes: &[u8]) -> Result<Vec<Item>, Vec<ParseError>> {
     if bytes.len() > INPUT_CAP {
-        return Err(fail(0, "the input is longer than 4096 bytes"));
+        return Err(vec![fail(0, "the input is longer than 4096 bytes")]);
     }
-    let text = std::str::from_utf8(bytes).map_err(|_| fail(0, "the input is not UTF-8"))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| vec![fail(0, "the input is not UTF-8")])?;
     if text.trim().is_empty() {
-        return Err(fail(0, "the input is empty"));
+        return Err(vec![fail(0, "the input is empty")]);
     }
     let mut items: Vec<Item> = Vec::new();
+    let mut errors = Vec::new();
     let mut heading: Option<Section> = None;
     let mut opened: Option<Section> = None;
     for (index, line) in text.split('\n').enumerate() {
@@ -391,46 +401,62 @@ pub fn parse_input(bytes: &[u8]) -> Result<Vec<Item>, ParseError> {
         }
         if let Some(section) = Section::of_heading(line) {
             if opened.is_some_and(|last| section <= last) {
-                return Err(fail(number, "a heading is repeated or out of order"));
+                errors.push(fail(number, "a heading is repeated or out of order"));
+            } else {
+                opened = Some(section);
             }
-            opened = Some(section);
             heading = Some(section);
             continue;
         }
-        if line == BACKLOG_HEADING {
-            return Err(fail(number, BACKLOG_ELSEWHERE));
+        match parse_input_item(number, line, heading, &items) {
+            Ok(item) => items.push(item),
+            Err(why) => errors.push(why),
         }
-        let mut parts = line.split(" | ");
-        let Some(id) = parts.next().and_then(parse_id) else {
-            return Err(fail(number, "neither a heading nor an item id"));
-        };
-        let Some(section) = heading else {
-            return Err(fail(number, "an item stands before its heading"));
-        };
-        if id.section != section {
-            return Err(fail(number, "the id does not belong to the heading"));
-        }
-        let (text, links) = input_body(number, parts)?;
-        if items.iter().any(|item| item.id == id) {
-            return Err(fail(number, "the id is used twice"));
-        }
-        // The section's own cap first: it is the limit the writer can act on.
-        // The total is the board's, and it speaks only when no section is full.
-        if items
-            .iter()
-            .filter(|item| item.id.section == section)
-            .count()
-            == section.cap()
-        {
-            return Err(fail(number, section.over_cap()));
-        }
-        if items.len() == MAX_ITEMS {
-            return Err(fail(number, TOTAL_OVER));
-        }
-        items.push(Item { id, text, links });
+    }
+    if !errors.is_empty() {
+        return Err(errors);
     }
     items.sort_by_key(|item| item.id);
     Ok(items)
+}
+
+fn parse_input_item(
+    number: usize,
+    line: &str,
+    heading: Option<Section>,
+    items: &[Item],
+) -> Result<Item, ParseError> {
+    if line == BACKLOG_HEADING {
+        return Err(fail(number, BACKLOG_ELSEWHERE));
+    }
+    let mut parts = line.split(" | ");
+    let Some(id) = parts.next().and_then(parse_id) else {
+        return Err(fail(number, "neither a heading nor an item id"));
+    };
+    let Some(section) = heading else {
+        return Err(fail(number, "an item stands before its heading"));
+    };
+    if id.section != section {
+        return Err(fail(number, "the id does not belong to the heading"));
+    }
+    let (text, links) = input_body(number, parts)?;
+    if items.iter().any(|item| item.id == id) {
+        return Err(fail(number, "the id is used twice"));
+    }
+    // The section limit speaks first, as in a set. Keep only accepted items
+    // when counting so each excess item can receive its own reason.
+    if items
+        .iter()
+        .filter(|item| item.id.section == section)
+        .count()
+        == section.cap()
+    {
+        return Err(fail(number, section.over_cap()));
+    }
+    if items.len() == MAX_ITEMS {
+        return Err(fail(number, TOTAL_OVER));
+    }
+    Ok(Item { id, text, links })
 }
 
 fn parse_stored_item(line: &str) -> Result<Item, &'static str> {
