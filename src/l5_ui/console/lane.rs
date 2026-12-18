@@ -769,11 +769,13 @@ pub(crate) fn thread_items(events: &[Event]) -> Vec<Item> {
     console_items("", &[], events, &|_| Body::OldCore, &Via::of_grammar, gaps)
 }
 
-/// Every reply the chat admits as an answer to console request `id` in
-/// `session`, oldest first: the index of its record in `events` and the seat
-/// that answered. The same admission draws the lane; no body is read.
-#[must_use]
-pub(crate) fn answers(session: &str, events: &[Event], id: &str) -> Vec<(usize, String)> {
+/// Every admitted answer in one fold, with its request id and journal
+/// position. A fleet reader can index this once instead of folding a target
+/// lane separately for each relay.
+pub(crate) fn answer_records(
+    session: &str,
+    events: &[Event],
+) -> impl Iterator<Item = (String, usize, String)> {
     let gaps = &mut Vec::new();
     let items = console_items(
         session,
@@ -783,15 +785,10 @@ pub(crate) fn answers(session: &str, events: &[Event], id: &str) -> Vec<(usize, 
         &Via::of_grammar,
         gaps,
     );
-    items
-        .into_iter()
-        .filter_map(|item| match item.kind {
-            Kind::Answer {
-                seat, id: answered, ..
-            } if answered == id => item.record.map(|at| (at, seat)),
-            _ => None,
-        })
-        .collect()
+    items.into_iter().filter_map(|item| match item.kind {
+        Kind::Answer { seat, id, .. } => item.record.map(|at| (id, at, seat)),
+        _ => None,
+    })
 }
 
 /// Whether `/close` may withdraw console request `id`: the console's own ask
@@ -859,7 +856,7 @@ fn journal_items(
         // The raw answer echo of a relayed ask: the journal keeps its excerpt,
         // `relay --status` prints the whole answer; the lane draws the echo only
         // when asked to.
-        if hide && crate::relay::is_reply_echo(event) {
+        if hide && crate::relay::is_status_echo(event) {
             echoes += 1;
             continue;
         }

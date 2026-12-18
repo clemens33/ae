@@ -9,7 +9,8 @@
 //! * An OPEN request holds its newest opening and every reply, cancel and
 //!   accept after it. A relay is open while it has no result, or while the ask
 //!   a bound claim cites is open here; it holds its claim and its result, and
-//!   the cited ask is one unit with it, answered or not.
+//!   the cited ask is one unit with it, answered or not. A held relay claim
+//!   keeps its read echoes in the same unit.
 //! * A CLOSED request or relay is one unit: when one record its readers judge
 //!   by lies in the window, the others are held, so the status reads as before
 //!   the cut. A unit that lies whole in the dropped region may go.
@@ -93,6 +94,7 @@ impl Thread {
 struct Relay {
     attempts: Vec<usize>,
     results: Vec<usize>,
+    echoes: Vec<usize>,
 }
 
 /// The parsed journal a trim is about to cut.
@@ -539,6 +541,9 @@ impl<'a> Journal<'a> {
             match event.action.as_str() {
                 ATTEMPT => relays.entry(id).or_default().attempts.push(at),
                 RESULT => relays.entry(id).or_default().results.push(at),
+                _ if crate::relay::is_status_echo(event) => {
+                    relays.entry(id).or_default().echoes.push(at)
+                }
                 _ => {}
             }
         }
@@ -551,8 +556,8 @@ impl<'a> Journal<'a> {
                 .filter_map(|claim| claim.owner_input.as_deref())
                 .collect();
             let open = cited.iter().any(|cited| self.open.contains(cited));
-            let both = [relay.attempts.as_slice(), relay.results.as_slice()].concat();
-            if !(relay.results.is_empty() || open || self.split(&both)) {
+            let records = [relay.attempts.as_slice(), relay.results.as_slice()].concat();
+            if !(relay.results.is_empty() || open || self.split(&records)) {
                 continue;
             }
             // While the relay is open, the asks it cites go with it: its proof
@@ -574,6 +579,9 @@ impl<'a> Journal<'a> {
             }
             for at in relay.results {
                 self.keep(unit, at, true);
+            }
+            for at in relay.echoes {
+                self.keep(unit, at, false);
             }
         }
     }

@@ -886,6 +886,7 @@ fn complete_events() -> SessionRead {
         pending: Vec::new(),
         cursor: Cursor::default(),
         skipped: Vec::new(),
+        drained: true,
     }
 }
 
@@ -1174,6 +1175,7 @@ fn waits_in(events: Vec<Event>) -> Vec<Wait> {
             pending: Vec::new(),
             cursor: Cursor::default(),
             skipped: Vec::new(),
+            drained: true,
         }),
     );
     let entry = crate::session::entry_from(

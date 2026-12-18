@@ -291,6 +291,8 @@ pub struct Work {
     /// A session's liveness is unknown or a source failed to list: the seat
     /// counts are lower bounds.
     pub partial: bool,
+    /// The proved orchestrator's known unread relay count and lower-bound flag.
+    pub unread_relays: Option<(usize, bool)>,
 }
 
 impl Work {
@@ -303,6 +305,7 @@ impl Work {
             waiting: 0,
             sessions: 0,
             partial: world.losses > 0,
+            unread_relays: world.unread_relay_count(),
         };
         for entry in &world.sessions {
             match entry.status {
@@ -391,13 +394,30 @@ impl Work {
                     step.push((label, Ink::Dim));
                 }
             }
+            if let Some((count, incomplete)) = self.unread_relays {
+                let bound = if incomplete { "+?" } else { "" };
+                let label = if words {
+                    "relay replies unread"
+                } else {
+                    "relay unread"
+                };
+                if !step.is_empty() {
+                    step.push((" · ".to_owned(), Ink::Dim));
+                }
+                step.push((format!("{label}: "), Ink::Dim));
+                step.push((format!("{count}{bound}"), Ink::Text));
+            }
             step
         };
         [
             build(true, true, 3),
             build(false, true, 3),
             build(false, false, 3),
-            build(false, false, 2),
+            build(
+                false,
+                false,
+                if self.unread_relays.is_some() { 0 } else { 2 },
+            ),
         ]
     }
 }
@@ -601,6 +621,7 @@ mod tests {
             waiting: 4,
             sessions: 13,
             partial: false,
+            unread_relays: None,
         };
         assert_eq!(
             plain(&work, true),
@@ -623,12 +644,27 @@ mod tests {
     }
 
     #[test]
+    fn rw_work_header_keeps_the_unread_relay_count_at_every_width() {
+        let work = Work {
+            working: 1,
+            waiting: 2,
+            sessions: 3,
+            partial: false,
+            unread_relays: Some((4, true)),
+        };
+        let steps = plain(&work, false);
+        assert!(steps[0].contains("relay replies unread: 4+?"));
+        assert_eq!(steps[3], "relay unread: 4+?");
+    }
+
+    #[test]
     fn a_lower_bound_keeps_its_plus_and_one_session_stays_singular() {
         let work = Work {
             working: 5,
             waiting: 2,
             sessions: 1,
             partial: true,
+            unread_relays: None,
         };
         assert_eq!(
             plain(&work, true),
@@ -648,6 +684,7 @@ mod tests {
             waiting: 3,
             sessions: 2,
             partial: false,
+            unread_relays: None,
         };
         for icons in [true, false] {
             for step in work.steps(icons) {

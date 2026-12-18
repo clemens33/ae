@@ -117,7 +117,16 @@ impl Meta {
     /// ```
     #[must_use]
     pub fn parse(text: &str) -> Self {
-        let mut meta = Self::default();
+        let role = meta_agent_role(text.as_bytes());
+        let mut meta = Self {
+            role,
+            seat_overlay: if role == MetaAgentRole::Role {
+                seat_overlay(text.as_bytes())
+            } else {
+                None
+            },
+            ..Self::default()
+        };
         let mut seen: Vec<String> = Vec::new();
         for (index, raw) in text.split('\n').enumerate() {
             let line = index + 1;
@@ -231,6 +240,9 @@ impl Meta {
             meta.absorb(key, value, line);
         }
         meta.validate_config_home_pairs();
+        meta.raw_session_id_proved = meta
+            .session_id()
+            .is_some_and(|id| id == super::session_id_of(text.as_bytes()));
         meta
     }
 
@@ -793,6 +805,28 @@ impl Meta {
     #[must_use]
     pub fn session_id(&self) -> Option<&str> {
         self.session_id.as_deref().filter(|id| !id.is_empty())
+    }
+
+    /// The session id when the raw target lookup of `relay --status` also
+    /// accepts it. The public parsed id retains its ordinary CRLF handling.
+    pub(crate) fn relay_target_id(&self) -> Option<&str> {
+        self.session_id().filter(|_| self.raw_session_id_proved)
+    }
+
+    /// The orchestrator role proof from the same raw metadata this parse
+    /// read, including the state root's required local overlay.
+    pub(crate) fn role_in(&self, root: &Path) -> MetaAgentRole {
+        match self.role {
+            MetaAgentRole::Role
+                if !self
+                    .seat_overlay
+                    .as_deref()
+                    .is_some_and(|path| is_seat_overlay(path, root)) =>
+            {
+                MetaAgentRole::Damaged
+            }
+            role => role,
+        }
     }
 
     /// The ae version captured in this session's meta for the human list
@@ -1655,10 +1689,13 @@ pub(crate) fn is_seat_overlay(path: &Path, home: &Path) -> bool {
 #[must_use]
 pub(crate) fn is_seat(meta: &[u8], root: &Path) -> bool {
     meta_agent_role(meta) == MetaAgentRole::Role
-        && sole_value(meta, crate::config::LOCAL_CONFIG_KEY).is_some_and(|value| {
-            let value = String::from_utf8_lossy(value);
-            is_seat_overlay(Path::new(value.as_ref()), root)
-        })
+        && seat_overlay(meta).is_some_and(|path| is_seat_overlay(&path, root))
+}
+
+/// The sole local config path as the existing seat proof reads it.
+fn seat_overlay(meta: &[u8]) -> Option<PathBuf> {
+    sole_value(meta, crate::config::LOCAL_CONFIG_KEY)
+        .map(|value| PathBuf::from(String::from_utf8_lossy(value).as_ref()))
 }
 
 /// The dispatcher proof, the one function every S1a gate asks: whether the

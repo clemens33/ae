@@ -74,9 +74,9 @@ src/                — Rust sources. main.rs is thin (argv in, exit code out). 
                       positions, claimed in the watchdog checkpoint before its submit; that
                       checkpoint's reader is fuzzed as `watchdog_checkpoint`.
                       l3_services/pulse.rs is the orchestrator's change pulse: the set of seat
-                      states and owner requests it was last told, kept in the same checkpoint,
-                      and the `⟦ae:changes <n>⟧` block the next overview turn carries for the net
-                      change.
+                      states, owner requests and its own relay replies or closures it was last
+                      told, kept in the same checkpoint, and the `⟦ae:changes <n>⟧` block the next
+                      overview turn carries for the net change.
 src/l5_ui/app/            — `ae app`; src/l5_ui/app.rs is the coordinator (the `App` state, its
                       constants, `new`, `answer` and `absorb`). loader.rs the one
                       background reader; journals.rs its
@@ -286,6 +286,12 @@ the `refused:` summary use the 600-scalar cut. An argv refusal is `usage`, a fai
 one, the target found by its recorded session
 id (a rename followed, a replacement refused), the request state and each admitted answer whole.
 Exit 1 names a current gap. It writes nothing in the target, only missing echoes in the caller.
+A complete read acknowledges each admitted answer by its body nonce, or a terminal cancellation
+or retirement without an answer. The fleet read uses those echoes and the original relay claims
+to show `relay replies unread` in the table, brief and app/web overviews. The watchdog adds an
+unread reply or closure to its change pulse once, using the request id and nonce or terminal word.
+A told key stays while the own journal still claims that relay, so reading it cannot make a
+maintenance turn due. A resume trim that keeps a claim keeps its read echoes with it.
 
 From the orchestrator seat's proved main pane (`relay::seat_class` = `Dispatcher`), `send`, `ask`,
 `review` and `interrupt` reach `<session>:<agent>` in another session without `--cross-session`,

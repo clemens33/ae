@@ -1430,11 +1430,15 @@ function fleetLine(fleet) {
   if (partial) {
     lines.push("Some running sessions could not be read.");
   }
+  const relays = whole(fleet.unread_relays) && fleet.unread_relays > 0 ?
+    "Relay replies unread: " + fleet.unread_relays + (fleet.unread_relays_partial === true ? "+?" : "") : "";
+  if (relays) lines.push(relays + ".");
   return {
     // Each name keeps its number on one line: a narrow column breaks only at a dot.
     text: "Sessions\u00a0" + fleet.sessions + more + " · Agents\u00a0" + fleet.agents + more +
       " · Working\u00a0" + fleet.working + more +
-      (background > 0 ? " · Background\u00a0" + background + more : ""),
+      (background > 0 ? " · Background\u00a0" + background + more : "") +
+      (relays ? " · " + relays : ""),
     title: lines.join(" "),
   };
 }

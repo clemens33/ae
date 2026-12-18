@@ -261,17 +261,80 @@ pub(crate) fn world_read(
         }
     });
     let (runtimes, panes, pids) = observed_runtimes(&snapshot);
-    let world = listing::Presentation::enter(&snapshot).world_with(
+    let mut world = listing::Presentation::enter(&snapshot).world_with(
         time::Timestamp::now(),
         session::DEFAULT_UNANSWERED_SECS,
         &runtimes,
     );
+    attach_unread_relays(root, &snapshot, &mut world);
     WorldRead {
         snapshot,
         world,
         panes,
         pids,
         sockets,
+    }
+}
+
+/// Attach the one proved orchestrator's relay evidence from this very
+/// snapshot. A lost canonical census or damaged or duplicate role claims
+/// prove no holder. Legacy nested states cannot hold a relay's bound target.
+fn attach_unread_relays(
+    root: &std::path::Path,
+    snapshot: &liveness::Snapshot,
+    world: &mut listing::World,
+) {
+    use inventory::{FailedSource, Layout};
+    use meta::MetaAgentRole;
+    if snapshot
+        .incomplete
+        .iter()
+        .any(|source| matches!(source, FailedSource::CanonicalRoot(_)))
+    {
+        return;
+    }
+    let mut holder = None;
+    let mut targets = Vec::new();
+    for (at, classified) in snapshot.sessions.iter().enumerate() {
+        let Some(record) = classified
+            .candidate
+            .durable
+            .as_ref()
+            .filter(|record| record.layout == Layout::Canonical)
+        else {
+            continue;
+        };
+        let Some(meta) = record.snapshot.meta.as_ref() else {
+            return;
+        };
+        let uuid = meta.session_id();
+        let events = record
+            .snapshot
+            .events
+            .as_ref()
+            .filter(|read| read.drained && !read.lost_records())
+            .map(|read| read.events.as_slice());
+        match meta.role_in(root) {
+            MetaAgentRole::Absent => {}
+            MetaAgentRole::Role if holder.is_none() => holder = Some((at, uuid, events)),
+            MetaAgentRole::Role | MetaAgentRole::Damaged => return,
+        }
+        if let Some(uuid) = uuid {
+            targets.push(crate::relay::RelayTarget {
+                name: &record.name,
+                uuid,
+                strict: meta.relay_target_id().is_some(),
+                events,
+            });
+        }
+    }
+    if let Some((at, Some(uuid), Some(own))) = holder
+        && let Some(entry) = world
+            .sessions
+            .get_mut(at)
+            .filter(|entry| entry.name == snapshot.sessions[at].candidate.name)
+    {
+        entry.unread_relays = Some(crate::relay::unread(uuid, own, &targets));
     }
 }
 
@@ -425,6 +488,135 @@ mod world_spec;
 
 #[cfg(test)]
 mod tests {
+    fn rw_classified(
+        name: &str,
+        meta: &str,
+        events: Vec<crate::events::Event>,
+        drained: bool,
+    ) -> crate::liveness::Classified {
+        use crate::digest::Status;
+        use crate::events::{Cursor, Drain};
+        use crate::inventory::{Candidate, DurableRecord, Layout};
+        use crate::liveness::Classified;
+        use crate::meta::{Meta, ServerSelector};
+        use crate::session::{MetaRead, RecordSnapshot, SessionRead};
+        use std::path::PathBuf;
+        Classified {
+            candidate: Candidate::durable(DurableRecord {
+                path: PathBuf::from(format!("/state/sessions/{name}")),
+                name: name.to_owned(),
+                layout: Layout::Canonical,
+                server: ServerSelector::Missing,
+                meta_read: MetaRead::Parsed,
+                snapshot: RecordSnapshot {
+                    meta: Some(Meta::parse(meta)),
+                    meta_read: MetaRead::Parsed,
+                    events: Some(SessionRead::from_drain(&Drain {
+                        events,
+                        cursor: Cursor::default(),
+                        skipped: Vec::new(),
+                        drained,
+                    })),
+                    legacy_created_epoch: None,
+                },
+            }),
+            status: Status::Stopped,
+        }
+    }
+
+    #[test]
+    fn rw_the_fleet_read_requires_drained_own_and_target_journals() {
+        use crate::digest::{SessionEntry, Status};
+        use crate::events::Event;
+        use crate::liveness::Snapshot;
+        use std::path::Path;
+        const OWN: &str = "11111111-1111-4111-8111-111111111111";
+        const TARGET: &str = "22222222-2222-4222-8222-222222222222";
+        let event = |line: String| {
+            Event::parse_line(&line).unwrap_or_else(|why| panic!("fixture: {why}: {line}"))
+        };
+        let claim = event(format!(
+            r#"{{"ts":"2026-12-18T10:00:00Z","actor":"lead","action":"relay-attempt","ref":"ae-r","actor_session_id":"{OWN}","target_slot":"main","target_session_id":"{TARGET}"}}"#
+        ));
+        let ask = event(format!(
+            r#"{{"ts":"2026-12-18T10:00:00Z","actor":"console:local","action":"ask","target":"lead","ref":"ae-r","relay_origin":"{OWN}","target_slot":"main","target_session":"work","target_session_id":"{TARGET}"}}"#
+        ));
+        let retire = event(
+            r#"{"ts":"2026-12-18T10:01:00Z","actor":"ae","action":"retire","target_slot":"main"}"#
+                .to_owned(),
+        );
+        let root = Path::new("/state");
+        let stats = |own_drained, target_drained, role: &str, target_ending: &str, strict_twin| {
+            let mut snapshot = Snapshot {
+                sessions: vec![
+                    rw_classified(
+                        "orch",
+                        &format!("session_id={OWN}\n{role}"),
+                        vec![claim.clone()],
+                        own_drained,
+                    ),
+                    rw_classified(
+                        "work",
+                        &format!("session_id={TARGET}{target_ending}"),
+                        vec![ask.clone(), retire.clone()],
+                        target_drained,
+                    ),
+                ],
+                incomplete: Vec::new(),
+            };
+            if strict_twin {
+                snapshot.sessions.push(rw_classified(
+                    "twin",
+                    &format!("session_id={TARGET}\n"),
+                    vec![ask.clone(), retire.clone()],
+                    target_drained,
+                ));
+            }
+            let mut world = crate::listing::World::new(
+                crate::time::Timestamp::from_epoch(0),
+                snapshot
+                    .sessions
+                    .iter()
+                    .map(|record| SessionEntry::new(&record.candidate.name, Status::Stopped))
+                    .collect(),
+            );
+            super::attach_unread_relays(root, &snapshot, &mut world);
+            world.sessions.remove(0).unread_relays
+        };
+        let role = "meta_agent=true\nlocal_config=/state/orchestrator.config\n";
+        let complete =
+            stats(true, true, role, "\n", false).unwrap_or_else(|| panic!("proved role"));
+        assert_eq!(complete.entries.len(), 1);
+        assert_eq!(complete.entries[0].mark, "retired");
+        assert!(!complete.incomplete);
+        assert!(
+            stats(false, true, role, "\n", false).is_none(),
+            "undrained own journal carries the prior pulse"
+        );
+        let partial =
+            stats(true, false, role, "\n", false).unwrap_or_else(|| panic!("proved role"));
+        assert!(partial.entries.is_empty() && partial.incomplete);
+        assert!(partial.claimed_ids.contains("ae-r"));
+        let crlf = stats(true, true, role, "\r\n", false).unwrap_or_else(|| panic!("proved role"));
+        assert!(crlf.entries.is_empty() && crlf.incomplete);
+        let with_strict =
+            stats(true, true, role, "\r\n", true).unwrap_or_else(|| panic!("proved role"));
+        assert_eq!(with_strict.entries.len(), 1);
+        assert_eq!(with_strict.entries[0].session, "twin");
+        assert!(!with_strict.incomplete);
+        for damaged in [
+            "",
+            "meta_agent=true\n",
+            "meta_agent=true\r\nlocal_config=/state/orchestrator.config\n",
+            "meta_agent=true\nmeta_agent=true\nlocal_config=/state/orchestrator.config\n",
+        ] {
+            assert!(
+                stats(true, true, damaged, "\n", false).is_none(),
+                "{damaged:?}"
+            );
+        }
+    }
+
     #[test]
     fn live_seat_socket_proof_is_cache_only_and_unknown_never_matches() {
         use crate::{inventory::ServerId, meta::Selector};

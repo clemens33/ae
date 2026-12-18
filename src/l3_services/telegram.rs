@@ -1747,7 +1747,7 @@ impl Outbound {
         // An orchestrator's raw relay answer echo stays off the phone unless
         // `relay_replies = on`; its receipt echo and every other `ae:` row go.
         if self.relay_replies == crate::config::RelayReplies::Hidden
-            && crate::relay::is_reply_echo(&event)
+            && crate::relay::is_status_echo(&event)
         {
             return Wanted::Skip;
         }

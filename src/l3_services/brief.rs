@@ -351,6 +351,8 @@ pub struct Card {
     /// Open requests past the unanswered threshold that their target has not
     /// accepted — the digest's `unanswered`, `None` when the read was partial.
     pub unanswered: Option<usize>,
+    /// The unread relay line from the fleet read, when there is one.
+    pub(crate) unread_relays: Option<String>,
     /// The ae version the session was created under.
     pub ae_version: Option<String>,
     /// Snapshot time used for all three lifecycle ages.
@@ -537,6 +539,9 @@ fn push_header(out: &mut String, card: &Card, tidy: fn(&str) -> String) {
     // holds only seats.
     if let Some(count) = card.unanswered.filter(|count| *count > 0) {
         segments.push(format!("unanswered:{count}"));
+    }
+    if let Some(line) = &card.unread_relays {
+        segments.push(tidy(line));
     }
     if let Some(version) = card.ae_version.as_deref().filter(|v| !v.is_empty()) {
         segments.push(format!("ae {}", tidy(version)));
@@ -801,6 +806,10 @@ fn build_card(
         // printed off partial evidence.
         attention: entry.attention.filter(|_| entry.attention_is_exact()),
         unanswered: entry.unanswered,
+        unread_relays: entry
+            .unread_relays
+            .as_ref()
+            .and_then(crate::digest::UnreadRelays::line),
         ae_version: entry.ae_version.clone(),
         as_of: now,
         created_epoch: entry.created_epoch,
@@ -1565,6 +1574,7 @@ mod tests {
             main: Some("lead".to_owned()),
             attention: None,
             unanswered: None,
+            unread_relays: None,
             ae_version: Some("2026.9.5".to_owned()),
             as_of: Timestamp::from_epoch(0),
             created_epoch: None,

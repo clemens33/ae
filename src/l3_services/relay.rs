@@ -36,6 +36,7 @@ use std::path::{Path, PathBuf};
 use crate::config;
 use crate::console::{self, Console, lane::Seat, term};
 use crate::deliver;
+pub(crate) use crate::digest::{UnreadEntry, UnreadRelays};
 use crate::events::{Event, SessionKey};
 use crate::inventory::ServerId;
 use crate::meta;
@@ -768,17 +769,29 @@ fn echo_of<'a>(event: &'a Event, id: &str) -> Option<&'a str> {
     echo.then(|| event.summary.as_deref().unwrap_or(""))
 }
 
-/// Whether `event` is the raw answer echo `relay --status` journals for a
-/// relayed answer: this writer's `chat` row whose summary begins `reply <body
-/// nonce> `. The receipt echo and every other `ae:` row are not.
+/// Whether `event` is a read echo `relay --status` journals for an admitted
+/// reply or a closure without a reply. The receipt echo stays visible.
 #[must_use]
-pub(crate) fn is_reply_echo(event: &Event) -> bool {
+pub(crate) fn is_status_echo(event: &Event) -> bool {
     event.action == "chat"
         && event.actor == ECHO_ACTOR
         && event
             .summary
             .as_deref()
-            .is_some_and(|summary| echoed_nonce(summary).is_some())
+            .is_some_and(|summary| echoed_mark(summary).is_some())
+}
+
+/// The answer or closure a status echo proves read.
+fn echoed_mark(summary: &str) -> Option<&str> {
+    echoed_nonce(summary).or_else(|| {
+        let mark = summary.strip_prefix("terminal ")?;
+        terminal(mark).then_some(mark)
+    })
+}
+
+/// A terminal request state that can count without an admitted reply.
+fn terminal(mark: &str) -> bool {
+    matches!(mark, "cancelled" | "retired")
 }
 
 /// The body nonce a reply echo's summary names.
@@ -1356,17 +1369,27 @@ fn unclaimed(id: &str, claims: usize, records: usize) -> String {
 ///
 /// No such claim, or an ambiguous one.
 pub fn claimed(events: &[Event], id: &str, origin: &str) -> Result<Claim, String> {
+    claimed_rows(events.iter(), events.len(), id, origin)
+}
+
+/// The same claim proof over a stream which may already be indexed by id.
+fn claimed_rows<'a>(
+    events: impl Iterator<Item = &'a Event> + Clone,
+    records: usize,
+    id: &str,
+    origin: &str,
+) -> Result<Claim, String> {
     let of_id = |action: &'static str| {
         let of =
             move |event: &&Event| event.action == action && event.reference.as_deref() == Some(id);
-        events.iter().filter(of)
+        events.clone().filter(of)
     };
     let mut attempts = of_id(ATTEMPT).filter(|_| !id.is_empty());
     let attempt = match (attempts.next(), attempts.count()) {
         (Some(attempt), 0) => attempt,
         (found, more) => {
             let count = more + usize::from(found.is_some());
-            return Err(unclaimed(id, count, events.len()));
+            return Err(unclaimed(id, count, records));
         }
     };
     if origin.is_empty() || attempt.actor_session_id.value() != Some(origin) {
@@ -1417,7 +1440,18 @@ pub fn opening(
     origin: &str,
     claim: &Claim,
 ) -> Result<Option<usize>, String> {
-    let mut asks = events.iter().enumerate().filter(|(_, event)| {
+    opening_rows(events.iter().enumerate(), id, origin, claim)
+}
+
+/// The same opening proof, retaining the original journal positions of an
+/// indexed stream.
+fn opening_rows<'a>(
+    events: impl Iterator<Item = (usize, &'a Event)>,
+    id: &str,
+    origin: &str,
+    claim: &Claim,
+) -> Result<Option<usize>, String> {
+    let mut asks = events.filter(|(_, event)| {
         event.actor == tracked::CONSOLE_SINK
             && event.action == Kind::Ask.action()
             && event.reference.as_deref() == Some(id)
@@ -1455,6 +1489,10 @@ struct Found {
     caller: PathBuf,
     claim: Claim,
     request: &'static str,
+    /// The stable first closure of that particular opening. The request word
+    /// can change later (a withdrawal after retirement), but the echo and
+    /// unread key must agree on the first closure.
+    terminal: Option<&'static str>,
     answers: Vec<Answer>,
     gap: Option<String>,
 }
@@ -1548,6 +1586,7 @@ fn read_status(grant: &Grant, id: &str) -> Result<Found, String> {
         caller: caller.dir.clone(),
         claim,
         request: "unknown",
+        terminal: None,
         answers: Vec::new(),
         gap: None,
     };
@@ -1561,16 +1600,18 @@ fn read_target(found: &mut Found, id: &str, origin: &str) -> Result<(), String> 
     let console = bound_target(&found.caller, &found.claim.target_uuid)?;
     let (bytes, events, unfinished) =
         target_journal(&console).map_err(|why| format!("the target journal: {why}"))?;
-    if opening(&events, id, origin, &found.claim)?.is_none() {
+    let Some(opened) = opening(&events, id, origin, &found.claim)? else {
         if unfinished {
             return Err(format!("the target journal: {}", console::PARTIAL_RECORD));
         }
         found.request = "absent";
         return Ok(());
-    }
+    };
     found.request = request_in(&console, &bytes, id);
-    for (at, seat) in console::lane::answers(console.name(), &events, id) {
-        let reply = &events[at];
+    let read = unread::TargetRead::new(console.name(), console.uuid(), &events);
+    found.terminal = read.terminal_mark(id, opened);
+    for (at, seat) in read.answers(id) {
+        let reply = &events[*at];
         let body = match console::body_for(console.dir(), reply) {
             console::lane::Body::Whole(body) => body,
             gap => {
@@ -1583,7 +1624,7 @@ fn read_target(found: &mut Found, id: &str, origin: &str) -> Result<(), String> 
         };
         let (ts, nonce) = (reply.ts, nonce.to_owned());
         found.answers.push(Answer {
-            seat,
+            seat: seat.clone(),
             ts,
             nonce,
             body,
@@ -1608,8 +1649,9 @@ fn bound_target(caller_dir: &Path, uuid: &str) -> Result<Console, String> {
     Ok(Console::bound(name.clone(), dir, uuid.to_owned()))
 }
 
-/// The receipt echo, then one echo per answer keyed by its body nonce, each
-/// written only where the journal, read under its lock, has none.
+/// The receipt echo, then one echo per answer keyed by its body nonce, or
+/// the first terminal closure when no answer was admitted. Each is written
+/// only where the journal, read under its lock, has no such echo.
 fn repair(found: &Found, id: &str, outcome: &str) -> Result<(), String> {
     let journal = store::open(&found.caller);
     let claim = &found.claim;
@@ -1624,6 +1666,13 @@ fn repair(found: &Found, id: &str, outcome: &str) -> Result<(), String> {
         echo(&journal, id, line, |summary| {
             echoed_nonce(summary) == Some(nonce)
         })?;
+    }
+    if found.answers.is_empty()
+        && let Some(mark) = found.terminal
+    {
+        let summary = format!("terminal {mark}");
+        let line = crate::state::event_line(Timestamp::now(), ECHO_ACTOR, "chat", id, &summary);
+        echo(&journal, id, line, |held| held == summary)?;
     }
     Ok(())
 }
@@ -2005,8 +2054,8 @@ fn refuse(
 )]
 mod reason_rows;
 
-#[cfg(test)]
-use crate::digest::{UnreadEntry, UnreadRelays};
+mod unread;
+pub(crate) use unread::{RelayTarget, unread};
 
 #[cfg(test)]
 mod relaywake_unread_spec;

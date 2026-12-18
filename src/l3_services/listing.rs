@@ -74,6 +74,16 @@ impl World {
         self.losses == 0
     }
 
+    /// The proved orchestrator's known unread reply/closure count. The bool
+    /// marks a lower bound. Zero has no line on any overview.
+    pub(crate) fn unread_relay_count(&self) -> Option<(usize, bool)> {
+        self.sessions
+            .iter()
+            .filter_map(|entry| entry.unread_relays.as_ref())
+            .find(|unread| !unread.entries.is_empty())
+            .map(|unread| (unread.entries.len(), unread.incomplete))
+    }
+
     /// How many DISTINCT logical sources failed — human count.
     #[must_use]
     pub const fn loss_count(&self) -> usize {
@@ -348,6 +358,14 @@ fn push_markers(out: &mut String, session: &SessionEntry) {
     // Request debt, named quietly beside the marker and never as one.
     if let Some(count) = session.unanswered.filter(|count| *count > 0) {
         let _ = write!(out, "unanswered:{count} ");
+    }
+    if let Some(line) = session
+        .unread_relays
+        .as_ref()
+        .and_then(crate::digest::UnreadRelays::line)
+    {
+        out.push_str(&line);
+        out.push(' ');
     }
 }
 

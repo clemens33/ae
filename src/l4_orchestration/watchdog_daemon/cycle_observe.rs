@@ -389,7 +389,20 @@ impl Cycle<'_> {
                 )
             })
             .collect();
-        let rendered = crate::overview::render(&cards, self.session);
+        let mut rendered = crate::overview::render(&cards, self.session);
+        // Reading a reply changes this count, but never makes an overview
+        // due. Only a new unread key changes the pulse's semantic hash.
+        if let Some(line) = world
+            .sessions
+            .iter()
+            .filter(|entry| entry.name == self.session)
+            .find_map(|entry| entry.unread_relays.as_ref())
+            .and_then(crate::digest::UnreadRelays::line)
+        {
+            rendered.push('\n');
+            rendered.push_str(&line);
+            rendered.push('\n');
+        }
         let hash = crate::overview::semantic_hash(&cards, self.session);
         let checkpoint = match crate::watchdog_state::overview_heartbeat(self.meta_dir, now) {
             Ok(checkpoint) => checkpoint,
@@ -1150,7 +1163,8 @@ pub(super) struct DeskSight {
 /// degraded keeps the items last told, and so does an unknown session or, when
 /// the inventory is partial, one it did not list. A stopped session has none,
 /// and its told items retire without a change line ([`crate::pulse::retired`]).
-/// `own` is the orchestrator's own session, which never contributes.
+/// `own` contributes only the relay evidence from the same fleet snapshot;
+/// its own seat states and requests never enter the set.
 fn pulse_now(
     read: &crate::fleet_read::WorldRead,
     positions: &crate::desktick::Positions,
@@ -1197,7 +1211,26 @@ fn pulse_now(
         };
         sights.insert(entry.name.clone(), sight);
     }
-    crate::pulse::Sighting::read(told, &sights, paired && read.world.inventory_complete())
+    let own_relays = entries
+        .iter()
+        .filter(|entry| entry.name == own)
+        .find_map(|entry| entry.unread_relays.as_ref())
+        .map_or(crate::pulse::OwnRelays::Carry, |unread| {
+            crate::pulse::OwnRelays::Fresh {
+                unread: unread
+                    .entries
+                    .iter()
+                    .filter_map(|entry| crate::pulse::relay(&entry.id, &entry.mark))
+                    .collect(),
+                claimed: unread.claimed_ids.clone(),
+            }
+        });
+    crate::pulse::Sighting::read_with(
+        told,
+        &sights,
+        paired && read.world.inventory_complete(),
+        own_relays,
+    )
 }
 
 /// One running session's items: each seat that declares a tracked state or
@@ -1299,6 +1332,44 @@ mod tests {
             pids: BTreeMap::new(),
             sockets: SocketPaths::live(),
         }
+    }
+
+    #[test]
+    fn rw_watchdog_pulse_uses_the_own_relay_read_and_carries_lost_evidence() {
+        use crate::digest::{SessionEntry, Status, UnreadEntry, UnreadRelays};
+        use crate::inventory::Candidate;
+        use crate::liveness::Classified;
+        let mut read = read(Vec::new());
+        let mut own = SessionEntry::new("orch", Status::Running);
+        own.unread_relays = Some(UnreadRelays {
+            entries: vec![UnreadEntry {
+                id: "ae-r".to_owned(),
+                session: "work".to_owned(),
+                mark: "a1b2c3".to_owned(),
+            }],
+            claimed_ids: BTreeSet::from(["ae-r".to_owned()]),
+            incomplete: false,
+        });
+        read.world.sessions.push(own);
+        read.snapshot.sessions.push(Classified {
+            candidate: Candidate {
+                name: "orch".to_owned(),
+                durable: None,
+                live: None,
+            },
+            status: Status::Running,
+        });
+        let positions = crate::desktick::Positions::new();
+        let first = super::pulse_now(&read, &positions, &[], "orch", None);
+        assert!(first.pending());
+        let line = first
+            .block()
+            .unwrap_or_else(|| panic!("relay changes line"));
+        assert!(line.contains("relay --status ae-r"));
+        read.world.sessions[0].unread_relays = None;
+        let lost = super::pulse_now(&read, &positions, &[], "orch", Some(first.now.clone()));
+        assert_eq!(lost.now, first.now);
+        assert!(!lost.pending());
     }
 
     #[test]

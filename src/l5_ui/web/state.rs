@@ -387,7 +387,7 @@ pub fn render(read: Arc<Read>, version: &str, read_at: i64, key: &[u8; 32]) -> S
         Some(count) => {
             let _ = write!(
                 out,
-                "{{\"sessions\":{},\"agents\":{},\"working\":{},\"background\":{},\"needy\":{},\"partial\":{}}}",
+                "{{\"sessions\":{},\"agents\":{},\"working\":{},\"background\":{},\"needy\":{},\"partial\":{}",
                 count.sessions,
                 count.agents,
                 count.working,
@@ -395,6 +395,13 @@ pub fn render(read: Arc<Read>, version: &str, read_at: i64, key: &[u8; 32]) -> S
                 count.needy,
                 count.partial
             );
+            if let Some((unread, incomplete)) = count.unread_relays {
+                let _ = write!(
+                    out,
+                    ",\"unread_relays\":{unread},\"unread_relays_partial\":{incomplete}"
+                );
+            }
+            out.push('}');
         }
         None => out.push_str("null"),
     }
@@ -1784,6 +1791,28 @@ mod tests {
         assert!(array(row.get("tags")).is_empty(), "{text}");
     }
 
+    #[test]
+    fn rw_the_fleet_object_carries_a_known_unread_relay_count() {
+        let read = Read {
+            fleet: Some(super::fleet::Count {
+                unread_relays: Some((3, true)),
+                ..super::fleet::Count::default()
+            }),
+            ..Read::default()
+        };
+        let snapshot = render(Arc::new(read), "v", 0, &[7; 32]);
+        let text = String::from_utf8_lossy(&snapshot.body);
+        let parsed = json::parse(&text).unwrap_or_else(|error| panic!("{error}: {text}"));
+        let fleet = parsed
+            .get("fleet")
+            .unwrap_or_else(|| panic!("no fleet: {text}"));
+        assert_eq!(
+            fleet.get("unread_relays").map(Value::render).as_deref(),
+            Some("3")
+        );
+        assert_eq!(fleet.get("unread_relays_partial"), Some(&Value::Bool(true)));
+    }
+
     /// The wire keeps working and background separate, with sessions first.
     #[test]
     fn the_fleet_object_carries_the_session_count_first() {
@@ -1795,6 +1824,7 @@ mod tests {
                 background: 2,
                 needy: 2,
                 partial: true,
+                unread_relays: None,
             }),
             ..Read::default()
         };

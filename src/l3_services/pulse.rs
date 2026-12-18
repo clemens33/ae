@@ -4,14 +4,15 @@
 //! An item is one fact the orchestrator keeps its topics, its desk and the
 //! owner current about: a seat of another running session that declares
 //! `waiting-user`, `blocked` or `done`, an internal wait past its ceiling, a
-//! request a seat opened to the owner, or a request the owner opened to a seat.
+//! request a seat opened to the owner, a request the owner opened to a seat,
+//! or a reply or closure of a relay the orchestrator itself claimed.
 //! The watchdog compares the set it reads now with the set it last surfaced,
 //! the NET change (lead ruling ae-20261208T134715Z-f025b1cd): a fact that
 //! came and went between two turns leaves nothing stale and is never told.
 //!
 //! An item is a short key of fields joined by [`SEP`]. The stored set is
 //! hostile input: [`parse_item`] admits only the shapes [`seat`] and
-//! [`request`] build, and the checkpoint reader keeps a set only when every
+//! [`request`] and [`relay`] build, and the checkpoint reader keeps a set only when every
 //! item parses. Nothing here reads a clock or a file.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -140,7 +141,7 @@ pub enum Item<'a> {
 }
 
 impl<'a> Item<'a> {
-    /// The session the item belongs to.
+    /// The session the item belongs to; a relay item names none.
     #[must_use]
     pub const fn session(&self) -> &'a str {
         match self {
@@ -158,7 +159,8 @@ fn name_ok(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
-fn id_ok(id: &str) -> bool {
+/// A request or relay id safe to name in a change line.
+pub(crate) fn id_ok(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_ID_BYTES
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
@@ -201,12 +203,17 @@ pub fn request(session: &str, id: &str, direction: Direction) -> Option<String> 
 
 /// A relay reply or closure item.
 #[must_use]
-pub fn relay(_id: &str, _mark: &str) -> Option<String> {
-    None
+pub fn relay(id: &str, mark: &str) -> Option<String> {
+    (id_ok(id) && relay_mark_ok(mark)).then(|| format!("relay{SEP}{id}{SEP}{mark}"))
 }
 
-/// The item `key` names, or `None` for any key [`seat`] and [`request`] do
-/// not build.
+fn relay_mark_ok(mark: &str) -> bool {
+    matches!(mark, "cancelled" | "retired")
+        || (mark.len() == 6 && mark.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
+/// The item `key` names, or `None` for any key [`seat`], [`request`] and
+/// [`relay`] do not build.
 #[must_use]
 pub fn parse_item(key: &str) -> Option<Item<'_>> {
     if key.len() > MAX_ITEM_BYTES {
@@ -236,6 +243,9 @@ pub fn parse_item(key: &str) -> Option<Item<'_>> {
                 id,
                 direction,
             })
+        }
+        ["relay", id, mark] => {
+            (id_ok(id) && relay_mark_ok(mark)).then_some(Item::Relay { id, mark })
         }
         _ => None,
     }
@@ -271,6 +281,9 @@ pub fn current(
         let Some(item) = parse_item(key) else {
             continue;
         };
+        if matches!(item, Item::Relay { .. }) {
+            continue;
+        }
         let keep = match sights.get(item.session()) {
             Some(Sight::Carry) => true,
             Some(Sight::Fresh(_) | Sight::Gone) => false,
@@ -296,10 +309,15 @@ pub fn retired(
         .into_iter()
         .flatten()
         .filter(|key| {
-            parse_item(key).is_some_and(|item| match sights.get(item.session()) {
-                Some(Sight::Gone) => true,
-                Some(Sight::Fresh(_) | Sight::Carry) => false,
-                None => inventory_complete,
+            parse_item(key).is_some_and(|item| {
+                if matches!(item, Item::Relay { .. }) {
+                    return false;
+                }
+                match sights.get(item.session()) {
+                    Some(Sight::Gone) => true,
+                    Some(Sight::Fresh(_) | Sight::Carry) => false,
+                    None => inventory_complete,
+                }
             })
         })
         .cloned()
@@ -309,9 +327,13 @@ pub fn retired(
 /// The orchestrator's own relay evidence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OwnRelays {
-    /// A complete own journal.
+    /// A complete own journal, with the unread keys it proves now and the
+    /// ids it still claims. A told key stays while its id is claimed, even
+    /// after the answer was read or the target disappeared.
     Fresh {
+        /// Newly observed unread reply and closure keys.
         unread: BTreeSet<String>,
+        /// Every relay id whose own attempt remains in the journal.
         claimed: BTreeSet<String>,
     },
     /// The own journal was lost.
@@ -340,11 +362,7 @@ impl Sighting {
         sights: &BTreeMap<String, Sight>,
         inventory_complete: bool,
     ) -> Self {
-        Self {
-            now: current(told.as_ref(), sights, inventory_complete),
-            retired: retired(told.as_ref(), sights, inventory_complete),
-            told,
-        }
+        Self::read_with(told, sights, inventory_complete, OwnRelays::None)
     }
 
     /// One cycle's sighting, including own relay evidence.
@@ -353,9 +371,29 @@ impl Sighting {
         told: Option<BTreeSet<String>>,
         sights: &BTreeMap<String, Sight>,
         inventory_complete: bool,
-        _own: OwnRelays,
+        own: OwnRelays,
     ) -> Self {
-        Self::read(told, sights, inventory_complete)
+        let mut now = current(told.as_ref(), sights, inventory_complete);
+        let mut retired = retired(told.as_ref(), sights, inventory_complete);
+        for key in told.iter().flatten() {
+            let Some(Item::Relay { id, .. }) = parse_item(key) else {
+                continue;
+            };
+            let keep = match &own {
+                OwnRelays::Fresh { claimed, .. } => claimed.contains(id),
+                OwnRelays::Carry => true,
+                OwnRelays::None => false,
+            };
+            if keep {
+                now.insert(key.clone());
+            } else {
+                retired.insert(key.clone());
+            }
+        }
+        if let OwnRelays::Fresh { unread, .. } = own {
+            now.extend(unread);
+        }
+        Self { told, now, retired }
     }
 
     /// The told set a change line is measured from: the retired items left
@@ -423,28 +461,34 @@ fn rank(item: &Item<'_>, entered: bool) -> u8 {
                 ..
             },
             true,
-        ) => 2,
+        ) => 3,
         (
             Item::Seat {
                 kind: SeatKind::WaitingUser | SeatKind::Blocked | SeatKind::Ceiling,
                 ..
             },
             false,
-        ) => 3,
-        (Item::Request { .. }, false) => 4,
+        ) => 4,
+        (Item::Request { .. }, false) => 5,
         (
             Item::Seat {
                 kind: SeatKind::Done,
                 ..
             },
             _,
-        ) => 5,
+        ) => 6,
     }
 }
 
 fn line(item: &Item<'_>, entered: bool) -> String {
     match item {
-        Item::Relay { .. } => String::new(),
+        Item::Relay { id, mark } => {
+            let what = match *mark {
+                "cancelled" | "retired" => format!("closed {mark}"),
+                _ => "reply".to_owned(),
+            };
+            format!("relay {id} {what} unread: run relay --status {id}")
+        }
         Item::Seat {
             session,
             agent,
@@ -482,6 +526,9 @@ pub fn block(surfaced: Option<&BTreeSet<String>>, now: &BTreeSet<String>) -> Opt
             let Some(item) = parse_item(key) else {
                 continue;
             };
+            if !entered && matches!(item, Item::Relay { .. }) {
+                continue;
+            }
             changes.push((
                 rank(&item, entered),
                 item.session(),
@@ -505,21 +552,37 @@ pub fn block(surfaced: Option<&BTreeSet<String>>, now: &BTreeSet<String>) -> Opt
     let rest = &changes[MAX_LINES.min(total)..];
     if !rest.is_empty() {
         let sessions: BTreeSet<&str> = rest.iter().map(|(_, session, _, _)| *session).collect();
-        let named: Vec<&str> = sessions.iter().take(MAX_NAMED).copied().collect();
-        let others = sessions.len() - named.len();
-        lines.push(if others == 0 {
-            format!(
-                "+{} more in {}: run `ae brief <session>` for each and reconcile",
-                rest.len(),
-                named.join(", ")
-            )
+        let relays = sessions.contains("");
+        let named: Vec<&str> = sessions
+            .iter()
+            .filter(|s| !s.is_empty())
+            .take(MAX_NAMED)
+            .copied()
+            .collect();
+        let others = sessions.len() - usize::from(relays) - named.len();
+        let summary = if named.is_empty() {
+            format!("+{} more: run `ae brief` for unread relays", rest.len())
         } else {
-            format!(
-                "+{} more in {} and {others} other sessions: run `ae brief --all` and reconcile",
-                rest.len(),
-                named.join(", ")
-            )
-        });
+            let relay_remedy = if relays {
+                "; run `ae brief` for unread relays"
+            } else {
+                ""
+            };
+            if others == 0 {
+                format!(
+                    "+{} more in {}: run `ae brief <session>` for each and reconcile{relay_remedy}",
+                    rest.len(),
+                    named.join(", ")
+                )
+            } else {
+                format!(
+                    "+{} more in {} and {others} other sessions: run `ae brief --all` and reconcile{relay_remedy}",
+                    rest.len(),
+                    named.join(", ")
+                )
+            }
+        };
+        lines.push(summary);
     }
     Some(lines.join("\n"))
 }

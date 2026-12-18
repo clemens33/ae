@@ -485,6 +485,7 @@ mod tests {
             main,
             attention: None,
             unanswered: None,
+            unread_relays: None,
             ae_version: None,
             as_of: crate::time::Timestamp::from_epoch(0),
             created_epoch: None,
@@ -805,6 +806,17 @@ mod tests {
             semantic_hash(&original, "orchestrator"),
             semantic_hash(&later, "orchestrator"),
             "elapsed time alone never spends a seat turn"
+        );
+    }
+
+    #[test]
+    fn rw_the_overview_semantic_hash_ignores_the_relay_count() {
+        let original = vec![hash_card()];
+        let mut unread = original.clone();
+        unread[0].unread_relays = Some("relay replies unread: 1 (ae-r)".to_owned());
+        assert_eq!(
+            semantic_hash(&original, "orchestrator"),
+            semantic_hash(&unread, "orchestrator"),
         );
     }
 

@@ -489,6 +489,11 @@ pub struct Meta {
     work_dir: Option<String>,
     goal: Option<String>,
     session_id: Option<String>,
+    /// Whether the raw UUID reader used by a relay's bound target agrees.
+    raw_session_id_proved: bool,
+    /// The byte-exact orchestrator role claim and its sole local overlay.
+    role: MetaAgentRole,
+    seat_overlay: Option<PathBuf>,
     /// The executable version recorded when ae created the session.
     ae_version: Option<String>,
     /// The version of the core binary this session's helpers are pinned to.
@@ -799,9 +804,10 @@ pub(crate) enum ContinuationStep {
 /// This is deliberately byte-exact. `meta_agent=true\r` is not the authority
 /// token, and a bare, empty, false, malformed or repeated claim is damage
 /// rather than an ordinary session with no claim.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MetaAgentRole {
     /// No `meta_agent` claim exists.
+    #[default]
     Absent,
     /// Exactly one byte-exact `meta_agent=true` record exists.
     Role,

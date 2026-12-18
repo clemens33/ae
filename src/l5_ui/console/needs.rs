@@ -360,6 +360,7 @@ mod tests {
                     pending: Vec::new(),
                     cursor: Cursor::default(),
                     skipped: Vec::new(),
+                    drained: true,
                 }),
                 legacy_created_epoch: None,
             };

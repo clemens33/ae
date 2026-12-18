@@ -55,6 +55,8 @@ pub struct Count {
     /// A running session's seats or a non-holder session's liveness are
     /// unknown. The session, agent, working and background counts are lower bounds.
     pub partial: bool,
+    /// The proved orchestrator's known unread relay count and lower-bound flag.
+    pub unread_relays: Option<(usize, bool)>,
 }
 
 /// The [`Count`] of one fleet read, folded as the app's reader folds it: the
@@ -119,6 +121,7 @@ pub(crate) fn fold(
         background: sum.background,
         needy: sum.needy,
         partial: sum.unknown || others().any(|entry| entry.status == Status::Unknown),
+        unread_relays: world.unread_relay_count(),
     }
 }
 
@@ -401,6 +404,7 @@ mod tests {
             background: 0,
             needy: 0,
             partial: false,
+            unread_relays: None,
         };
         let watch = Watch {
             slot: Arc::new(Mutex::new(Slot {

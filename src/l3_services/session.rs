@@ -294,6 +294,8 @@ pub struct SessionRead {
     pub cursor: Cursor,
     /// Lines that were not events, kept rather than dropped.
     pub skipped: Vec<SkippedLine>,
+    /// Whether the read consumed the whole stream, with no unterminated tail.
+    pub drained: bool,
 }
 
 impl SessionRead {
@@ -375,6 +377,7 @@ impl SessionRead {
             pending: pending_requests(&drain.events, session),
             cursor: drain.cursor,
             skipped: drain.skipped.clone(),
+            drained: drain.drained,
             events: drain.events.clone(),
         }
     }

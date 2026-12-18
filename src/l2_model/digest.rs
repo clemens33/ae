@@ -565,22 +565,51 @@ impl RenderKnowledge {
 /// One unread relay reply or closure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UnreadEntry {
+    /// The relay request id.
     pub(crate) id: String,
+    /// The current name of the session holding the claimed target uuid.
     pub(crate) session: String,
+    /// A body nonce, `cancelled` or `retired`.
     pub(crate) mark: String,
 }
 
 /// The unread relay evidence of the orchestrator.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct UnreadRelays {
+    /// The replies and closures still unread, sorted by id and mark.
     pub(crate) entries: Vec<UnreadEntry>,
+    /// The ids whose own attempt still exists, even when damaged.
     pub(crate) claimed_ids: std::collections::BTreeSet<String>,
+    /// One or more targets or claimed replies could not be read as a whole.
     pub(crate) incomplete: bool,
 }
 
 impl UnreadRelays {
+    /// An overview counts replies and closures, with at most five distinct
+    /// ids and a lower-bound marker when some evidence is missing.
     pub(crate) fn line(&self) -> Option<String> {
-        None
+        if self.entries.is_empty() {
+            return None;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let distinct_ids: Vec<&str> = self
+            .entries
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .filter(|id| seen.insert(*id))
+            .collect();
+        let distinct = distinct_ids.len();
+        let mut ids: Vec<&str> = distinct_ids.into_iter().take(5).collect();
+        let more = format!("+{} more", distinct.saturating_sub(ids.len()));
+        if distinct > ids.len() {
+            ids.push(&more);
+        }
+        let partial = if self.incomplete { "+?" } else { "" };
+        Some(format!(
+            "relay replies unread: {}{partial} ({})",
+            self.entries.len(),
+            ids.join(", ")
+        ))
     }
 }
 
@@ -655,6 +684,9 @@ pub struct SessionEntry {
     pub(crate) instructions: Vec<(String, StaleInstructions)>,
     /// The main seat's requested reseat, for the table and briefs only.
     pub(crate) requested_reseat: Option<RequestedReseatDisplay>,
+    /// The proved orchestrator's own unread relay evidence from this fleet
+    /// read. The JSON key set stays the published contract.
+    pub(crate) unread_relays: Option<UnreadRelays>,
 }
 
 /// A concise table cell and the corresponding explanation for a seat's brief.
@@ -756,6 +788,7 @@ impl SessionEntry {
             wait_end: None,
             instructions: Vec::new(),
             requested_reseat: None,
+            unread_relays: None,
         }
     }
 

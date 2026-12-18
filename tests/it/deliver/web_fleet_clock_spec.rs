@@ -124,6 +124,7 @@ fn a_held_refresh_keeps_a_fresh_count_and_expires_a_stale_count() {
         background: 0,
         needy: 1,
         partial: false,
+        unread_relays: None,
     };
     let (entered, witnessed) = mpsc::channel();
     let (release, held) = mpsc::channel::<()>();
