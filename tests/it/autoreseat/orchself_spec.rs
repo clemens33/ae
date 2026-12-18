@@ -344,3 +344,460 @@ fn orchself_charter_explains_the_queued_self_reseat() {
         "the old blanket refusal conflicts with the self-reseat instruction"
     );
 }
+
+const NOTICE: &str = ae::reseat::request::NOTICE_ACTION;
+const FAILED: &str = ae::reseat::request::FAILED_ACTION;
+const SELF_ATTEMPT: &str = ae::reseat::request::ATTEMPT_ACTION;
+const QUEUED: &str = ae::reseat::request::QUEUED_ACTION;
+
+fn list_session(rig: &Rig) -> String {
+    let out = super::super::super::cli::ae()
+        .env("HOME", rig.scratch.join("home"))
+        .env("AE_HOME", &rig.scratch)
+        .env("CONFIG_FILE", rig.scratch.join("config"))
+        .env("AE_TMUX_SERVER_KIND", "socket")
+        .env("AE_TMUX_SERVER", &rig.sock)
+        .env("AE_NO_AUTOSTART", "1")
+        .args(["list"])
+        .output()
+        .expect("ae list should run");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "ae list failed: out={} err={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).expect("UTF-8")
+}
+
+fn orchestrator_list_line(rig: &Rig, name: &str) -> String {
+    let listed = list_session(rig);
+    let prefix = format!("{name} ");
+    listed
+        .lines()
+        .find(|line| line.trim_start().starts_with(&prefix))
+        .map(str::to_owned)
+        .unwrap_or_else(|| panic!("expected {name} line in ae list output:\n{listed}"))
+}
+
+fn assert_contains_any(text: &str, needles: &[&str], context: &str) {
+    let lower = text.to_ascii_lowercase();
+    assert!(
+        needles.iter().any(|needle| lower.contains(needle)),
+        "expected one of {needles:?} in {context}: {text:?}"
+    );
+}
+
+fn assert_list_shows_pending(rig: &Rig, name: &str, target: &str) {
+    let line = orchestrator_list_line(rig, name);
+    assert!(
+        line.contains(target),
+        "expected pending target {target} in ae list line: {line}"
+    );
+    assert_contains_any(
+        &line,
+        &["pending", "queued", "reseat"],
+        "pending ae list line",
+    );
+}
+
+fn assert_list_clears_pending(rig: &Rig, name: &str) {
+    let line = orchestrator_list_line(rig, name);
+    let lower = line.to_ascii_lowercase();
+    assert!(
+        !lower.contains("pending") && !lower.contains("queued"),
+        "settled request must not stay pending in ae list: {line}"
+    );
+}
+
+fn age_request(rig: &Rig, age_secs: i64) -> String {
+    let path = rig.dir.join(REQUEST);
+    let raw = fs::read(&path).expect("queued request file");
+    let mut req = ae::reseat::request::parse(&raw).expect("valid queued request");
+    let target = Timestamp::from_epoch(Timestamp::now().epoch() - age_secs);
+    req.at = target;
+    let updated = ae::reseat::request::render(&req);
+    assert_eq!(
+        ae::reseat::request::parse(updated.as_bytes()),
+        Ok(req.clone()),
+        "aged request must parse back identically"
+    );
+    fs::write(&path, updated.as_bytes()).expect("write aged request");
+    let events_path = rig.dir.join("events.jsonl");
+    if let Ok(events_raw) = fs::read_to_string(&events_path) {
+        let mut rewritten = String::new();
+        for line in events_raw.lines() {
+            if let Ok(event) = Event::parse_line(line)
+                && event.action == QUEUED
+                && event.reference.as_deref() == Some(req.id.as_str())
+            {
+                let old_ts = format!("\"ts\":\"{}\"", event.ts);
+                let new_ts = format!("\"ts\":\"{target}\"");
+                assert!(line.contains(&old_ts), "queued row ts: {line}");
+                rewritten.push_str(&line.replacen(&old_ts, &new_ts, 1));
+            } else {
+                rewritten.push_str(line);
+            }
+            rewritten.push('\n');
+        }
+        fs::write(&events_path, rewritten).expect("rewrite aged queued row");
+    }
+    req.id
+}
+
+fn assert_held_within_bound(seat: &SeatRig) {
+    let rig = &seat.rig;
+    watch(seat, cycles(rig, 3));
+    assert!(
+        rig.dir.join(REQUEST).is_file(),
+        "safety hold must preserve pending request within bound: {}",
+        rig.events()
+    );
+    assert!(seat.records(SELF_ATTEMPT).is_empty(), "{}", rig.events());
+    assert!(seat.records(REFUSED).is_empty(), "{}", rig.events());
+    assert!(seat.records(NOTICE).is_empty(), "{}", rig.events());
+    assert!(
+        rig.received().is_empty(),
+        "held request must not send notice: {}",
+        rig.received()
+    );
+    still_source(seat);
+}
+
+fn watch_expired_with_notice(seat: &SeatRig, req_id: &str, hold_needles: &[&str]) {
+    let rig = &seat.rig;
+    let after_notice = std::cell::OnceCell::new();
+    watch(seat, || {
+        let settled = seat.records(REFUSED).len() == 1
+            && !rig.dir.join(REQUEST).exists()
+            && seat.records(NOTICE).len() == 1
+            && !rig.received().is_empty();
+        settled && after_notice.get_or_init(|| cycles(rig, 2))()
+    });
+    assert!(seat.records(SELF_ATTEMPT).is_empty(), "{}", rig.events());
+    let refused = seat.records(REFUSED);
+    assert_eq!(refused.len(), 1, "{}", rig.events());
+    assert_eq!(refused[0].reference.as_deref(), Some(req_id), "{refused:?}");
+    let summary = refused[0].summary.as_deref().unwrap_or_default();
+    assert_contains_any(summary, hold_needles, "refusal summary");
+    assert_eq!(seat.records(NOTICE).len(), 1, "{}", rig.events());
+    let delivered = rig.received();
+    assert_contains_any(&delivered, &["reseat"], "delivered notice");
+    assert_contains_any(&delivered, hold_needles, "delivered notice hold");
+    still_source(seat);
+    assert_list_clears_pending(rig, seat.name);
+}
+
+fn watch_non_idle_expiration_then_notice(seat: &SeatRig, req_id: &str, hold_needles: &[&str]) {
+    let rig = &seat.rig;
+    let phase = Cell::new(0_u8);
+    let while_held_after_refusal = std::cell::OnceCell::new();
+    let after_notice = std::cell::OnceCell::new();
+    watch(seat, || {
+        if phase.get() == 0 {
+            let refused = seat.records(REFUSED).len() == 1 && !rig.dir.join(REQUEST).exists();
+            if refused && while_held_after_refusal.get_or_init(|| cycles(rig, 2))() {
+                assert!(
+                    seat.records(NOTICE).is_empty(),
+                    "non-idle seat must not receive notice yet: {}",
+                    rig.events()
+                );
+                assert!(
+                    rig.received().is_empty(),
+                    "non-idle seat must not be pasted to: {}",
+                    rig.received()
+                );
+                assert!(seat.records(SELF_ATTEMPT).is_empty(), "{}", rig.events());
+                assert_list_clears_pending(rig, seat.name);
+                let line = orchestrator_list_line(rig, seat.name);
+                assert_contains_any(
+                    &line,
+                    &["refus", "fail", "expir", "notice", "ended"],
+                    "ae list terminal outcome while non-idle",
+                );
+                fs::remove_file(rig.scratch.join("__BUSY__")).expect("clear non-idle marker");
+                phase.set(1);
+            }
+            return false;
+        }
+        let settled = seat.records(NOTICE).len() == 1 && !rig.received().is_empty();
+        settled && after_notice.get_or_init(|| cycles(rig, 2))()
+    });
+    assert_eq!(phase.get(), 1, "{}", rig.events());
+    assert!(seat.records(SELF_ATTEMPT).is_empty(), "{}", rig.events());
+    let refused = seat.records(REFUSED);
+    assert_eq!(refused.len(), 1, "{}", rig.events());
+    assert_eq!(refused[0].reference.as_deref(), Some(req_id), "{refused:?}");
+    let summary = refused[0].summary.as_deref().unwrap_or_default();
+    assert_contains_any(summary, hold_needles, "non-idle refusal summary");
+    assert_eq!(seat.records(NOTICE).len(), 1, "{}", rig.events());
+    let delivered = rig.received();
+    assert_contains_any(&delivered, &["reseat"], "delivered notice after idle");
+    assert_contains_any(&delivered, hold_needles, "delivered notice hold after idle");
+    still_source(seat);
+    assert_list_clears_pending(rig, seat.name);
+}
+
+#[test]
+fn orchself_list_shows_pending_reseat_until_cancelled() {
+    let seat = fixture("oslist", true);
+    let rig = &seat.rig;
+    let before = orchestrator_list_line(rig, seat.name);
+    assert!(before.contains("fake-claude-a"), "{before}");
+    assert!(!before.contains(DESTINATION), "{before}");
+
+    queue(&seat, DESTINATION);
+    let pending = orchestrator_list_line(rig, seat.name);
+    assert!(pending.contains("fake-claude-a"), "{pending}");
+    assert_list_shows_pending(rig, seat.name, DESTINATION);
+
+    let receipt = command(&seat, &["--cancel"]);
+    assert_eq!(receipt.0, Some(0), "{receipt:?}");
+    let after = orchestrator_list_line(rig, seat.name);
+    assert!(!after.contains(DESTINATION), "{after}");
+    assert_list_clears_pending(rig, seat.name);
+}
+
+#[test]
+fn orchself_open_exchange_holds_within_bound_then_expires_with_notice_naming_hold() {
+    let seat = fixture("osexchange", true);
+    let rig = &seat.rig;
+    queue(&seat, DESTINATION);
+    seat.append(&format!(
+        r#"{{"ts":"{}","actor":"console:local","action":"ask","target":"{}","target_slot":"main","target_session":"{}","target_session_id":"{SESSION}","target_session_uuid":"{SESSION}","target_server":"{}","target_pane":"{}","ref":"{OWNER_ASK}","summary":"Wait for this answer"}}"#,
+        Timestamp::now(),
+        seat.name,
+        rig.session,
+        rig.sock.display(),
+        rig.main_pane,
+    ));
+    assert!(
+        ae::requests::states(rig.events().as_bytes())
+            .iter()
+            .any(|request| {
+                request.id == OWNER_ASK.as_bytes()
+                    && request.status == ae::requests::Status::Pending
+            }),
+        "fixture must record a pending exchange"
+    );
+
+    let req_id = age_request(rig, 1700);
+    assert_held_within_bound(&seat);
+    assert_list_shows_pending(rig, seat.name, DESTINATION);
+
+    age_request(rig, 1800);
+    watch_expired_with_notice(
+        &seat,
+        &req_id,
+        &[
+            "request",
+            "exchange",
+            "in flight",
+            "ask",
+            "ae-20260925t100000z-deadbeef",
+        ],
+    );
+}
+
+#[test]
+fn orchself_busy_seat_holds_within_bound_expires_quietly_while_busy_then_notifies_when_idle() {
+    let seat = fixture("osbusy", true);
+    let rig = &seat.rig;
+    rig.mark_busy(&rig.main_pane);
+    queue(&seat, DESTINATION);
+
+    let req_id = age_request(rig, 1700);
+    assert_held_within_bound(&seat);
+    assert_list_shows_pending(rig, seat.name, DESTINATION);
+
+    age_request(rig, 1800);
+    watch_non_idle_expiration_then_notice(&seat, &req_id, &["idle", "busy", "turn", "frame"]);
+}
+
+#[test]
+fn orchself_unknown_frame_holds_within_bound_expires_quietly_then_notifies_when_idle() {
+    let rig = Rig::new("osunknown");
+    let config_path = rig.scratch.join("config");
+    let config = fs::read_to_string(&config_path).expect("fixture config");
+    let mut profiles = String::new();
+    for line in config.lines() {
+        if let Some(command) = line.strip_prefix("fake-claude-a = ") {
+            let command = command.trim_matches('"');
+            writeln!(profiles, "fake-claude-a = \"{command} --model opus\"")
+                .expect("source profile");
+        } else if let Some(command) = line.strip_prefix("fake-claude-b = ") {
+            let command = command.trim_matches('"');
+            writeln!(profiles, "fake-claude-b = \"{command} --model sonnet\"")
+                .expect("destination profile");
+        } else {
+            writeln!(profiles, "{line}").expect("fixture config line");
+        }
+    }
+    fs::write(&config_path, profiles).expect("explicitly different model pins");
+    let script = rig.scratch.join("claude.pl");
+    let body = fs::read_to_string(&script).expect("Claude fixture");
+    assert!(body.contains("if ($busy) {"), "{body}");
+    fs::write(
+        &script,
+        body.replacen(
+            "if ($busy) {",
+            "if ($busy) { print \"initializing workspace...\\r\\n\"; drawn(\"initializing workspace\"); return; } if (0) {",
+            1,
+        ),
+    )
+    .expect("unknown frame fixture");
+    let seat = SeatRig::with_rig(rig, true, DESTINATION);
+    configure_from(&seat.rig, "off", "fake-claude-a", "fake-claude");
+    let rig = &seat.rig;
+    queue(&seat, DESTINATION);
+    fs::write(rig.scratch.join("__BUSY__"), "").expect("set unknown-frame marker");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        if rig
+            .capture(&rig.main_pane)
+            .contains("initializing workspace")
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        rig.capture(&rig.main_pane)
+            .contains("initializing workspace"),
+        "pane did not draw unknown frame: {}",
+        rig.capture(&rig.main_pane)
+    );
+
+    let req_id = age_request(rig, 1700);
+    assert_held_within_bound(&seat);
+
+    age_request(rig, 1800);
+    watch_non_idle_expiration_then_notice(&seat, &req_id, &["idle", "unknown", "frame"]);
+}
+
+#[test]
+fn orchself_input_grace_and_auto_move_hold_within_bound_and_expire_past_bound() {
+    let grace_seat = fixture("osgrace", true);
+    attach_viewer(&grace_seat.rig);
+    let (ok, clients) = grace_seat.rig.tmux(&[
+        "list-clients",
+        "-t",
+        &format!("={}", grace_seat.rig.session),
+        "-F",
+        "#{pane_id}|#{client_activity}",
+    ]);
+    assert!(ok, "{clients}");
+    let active = clients.lines().any(|row| {
+        let Some((pane, ts)) = row.split_once('|') else {
+            return false;
+        };
+        pane == grace_seat.rig.main_pane
+            && ts
+                .trim()
+                .parse::<i64>()
+                .is_ok_and(|epoch| (Timestamp::now().epoch() - epoch).abs() < 30)
+    });
+    assert!(
+        active,
+        "attached viewer must record fresh client_activity: {clients}"
+    );
+    queue(&grace_seat, DESTINATION);
+    let grace_id = age_request(&grace_seat.rig, 1700);
+    assert_held_within_bound(&grace_seat);
+    age_request(&grace_seat.rig, 1800);
+    watch_expired_with_notice(&grace_seat, &grace_id, &["grace", "input", "typed"]);
+
+    let auto_seat = fixture("osauto", true);
+    queue(&auto_seat, DESTINATION);
+    let auto_ts = Timestamp::from_epoch(Timestamp::now().epoch() - 1);
+    for (action, extra) in [
+        (
+            "auto-reseat-headroom",
+            r#","summary":"headroom 96% weekly_all 7d""#.to_owned(),
+        ),
+        (
+            ae::autoreseat::ATTEMPT_ACTION,
+            format!(r#","ref":"{auto_ts}""#),
+        ),
+    ] {
+        auto_seat.append(&format!(
+            r#"{{"ts":"{auto_ts}","actor":"watchdog","action":"{action}","target":"{}","target_slot":"main","target_session":"{}"{extra}}}"#,
+            auto_seat.name, auto_seat.rig.session,
+        ));
+    }
+    let auto_id = age_request(&auto_seat.rig, 1700);
+    assert_held_within_bound(&auto_seat);
+    age_request(&auto_seat.rig, 1800);
+    watch_expired_with_notice(&auto_seat, &auto_id, &["auto", "in flight", "in-flight"]);
+}
+
+#[test]
+fn orchself_claimed_attempt_still_recovers_at_180_seconds() {
+    let seat = fixture("osattempt180", true);
+    let rig = &seat.rig;
+    queue(&seat, DESTINATION);
+    let raw = fs::read(rig.dir.join(REQUEST)).expect("queued request");
+    let req = ae::reseat::request::parse(&raw).expect("valid queued request");
+    fs::rename(
+        rig.dir.join(REQUEST),
+        rig.dir.join(ae::reseat::request::CLAIMED),
+    )
+    .expect("claim request");
+    let opened = Timestamp::from_epoch(Timestamp::now().epoch() - 160);
+    seat.append(&format!(
+        r#"{{"ts":"{opened}","actor":"watchdog","action":"{SELF_ATTEMPT}","target":"{}","target_slot":"main","target_session":"{}","ref":"{}","summary":"from fake-claude-a to {DESTINATION}"}}"#,
+        seat.name, rig.session, req.id,
+    ));
+
+    watch(&seat, cycles(rig, 3));
+    assert!(
+        rig.dir.join(ae::reseat::request::CLAIMED).is_file(),
+        "open attempt below 180 s must remain claimed: {}",
+        rig.events()
+    );
+    assert!(seat.records(FAILED).is_empty(), "{}", rig.events());
+    assert!(seat.records(NOTICE).is_empty(), "{}", rig.events());
+    still_source(&seat);
+
+    let overdue = Timestamp::from_epoch(Timestamp::now().epoch() - 180);
+    let events_path = rig.dir.join("events.jsonl");
+    let events_raw = fs::read_to_string(&events_path).expect("journal");
+    let old_ts = format!("\"ts\":\"{opened}\"");
+    let new_ts = format!("\"ts\":\"{overdue}\"");
+    let mut replaced = 0_usize;
+    let mut rewritten = String::new();
+    for line in events_raw.lines() {
+        if let Ok(event) = Event::parse_line(line)
+            && event.action == SELF_ATTEMPT
+            && event.reference.as_deref() == Some(req.id.as_str())
+        {
+            assert!(line.contains(&old_ts), "{line}");
+            rewritten.push_str(&line.replacen(&old_ts, &new_ts, 1));
+            replaced += 1;
+        } else {
+            rewritten.push_str(line);
+        }
+        rewritten.push('\n');
+    }
+    assert_eq!(replaced, 1, "one attempt record rewritten");
+    fs::write(&events_path, rewritten).expect("write overdue attempt");
+
+    let after_notice = std::cell::OnceCell::new();
+    watch(&seat, || {
+        let settled = seat.records(FAILED).len() == 1
+            && !rig.dir.join(ae::reseat::request::CLAIMED).exists()
+            && seat.records(NOTICE).len() == 1
+            && !rig.received().is_empty();
+        settled && after_notice.get_or_init(|| cycles(rig, 2))()
+    });
+    let failed = seat.records(FAILED);
+    assert_eq!(failed.len(), 1, "{}", rig.events());
+    assert_eq!(failed[0].reference.as_deref(), Some(req.id.as_str()));
+    assert!(
+        rig.received().to_ascii_lowercase().contains("failed"),
+        "{}",
+        rig.received()
+    );
+    still_source(&seat);
+}
