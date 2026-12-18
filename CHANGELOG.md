@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.79] - 2026-12-18
+Release proof: hp whole receipt of 10b1799296d1e38047435eedb7300f3858e34d47; repeated 3 times after one failure: macOS ae::it deliver::web_fleet_spec::web_fleet_distinguishes_a_complete_empty_read_from_a_source_failure
+- Let ae init choose the orchestrator model and add further account homes
+- Use Sol at medium effort as the first-start orchestrator
+
 ## [v2026.12.78] - 2026-12-17
 Release proof: hp whole receipt of 08fcdb22b6346a34168cfc8965629a794b2299d2
 - Seed the current models from one list and refresh the model catalog
