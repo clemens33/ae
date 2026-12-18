@@ -31,6 +31,10 @@ use super::{
 #[path = "leadfloor_spec.rs"]
 mod leadfloor_spec;
 
+#[cfg(test)]
+#[path = "orphanask_leg_spec.rs"]
+mod orphanask_leg_spec;
+
 /// The usage line.
 const USAGE: &str = "Usage: ae _auto-reseat <dir> <slot> <key>";
 

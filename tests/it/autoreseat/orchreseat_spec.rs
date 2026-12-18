@@ -1238,3 +1238,6 @@ mod owner_rules_reseat_spec;
 
 #[path = "limitmove_spec.rs"]
 mod limitmove_spec;
+
+#[path = "orphanask_spec.rs"]
+mod orphanask_spec;
