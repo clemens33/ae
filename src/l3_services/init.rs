@@ -1430,6 +1430,44 @@ mod tests {
         assert!(read_answer(&mut "partial".as_bytes()).is_ok_and(|answer| answer.is_none()));
     }
 
+    struct FailedInput;
+
+    impl Read for FailedInput {
+        fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    #[test]
+    fn prompt_stream_errors_propagate() {
+        let discovered = found(&["claude", "codex"]);
+        let args = Args::default();
+        let mut choices = default_choices(&discovered).expect("defaults");
+        let mut out = Vec::new();
+        let error = prompt_choices(&args, &mut choices, &discovered, &mut FailedInput, &mut out)
+            .expect_err("a failed terminal read");
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+
+        let scratch = Scratch::new("prompt-stream-error");
+        let path = scratch.0.join("config");
+        let result = run_with(
+            &path,
+            &[],
+            &discovered,
+            || panic!("a failed prompt must not ask about homes"),
+            Some(&mut FailedInput),
+            &mut out,
+            &mut Vec::new(),
+        );
+        // The program settles only closed stdout errors; a failed input read
+        // remains an error, which main maps to ExitCode::FAILURE.
+        assert!(matches!(
+            crate::error::settle(result),
+            Err(crate::error::Error::Io(error)) if error.kind() == io::ErrorKind::BrokenPipe
+        ));
+        assert!(!path.exists());
+    }
+
     fn words(list: &[&str]) -> Vec<String> {
         list.iter().map(|word| (*word).to_owned()).collect()
     }
