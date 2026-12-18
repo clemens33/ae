@@ -61,6 +61,8 @@ seeds! {
         "codex --yolo -m gpt-6.1-terra -c model_reasoning_effort=xhigh"),
     ("luna6x", "codex", Some("OpenAI"),
         "codex --yolo -m gpt-6-luna -c model_reasoning_effort=xhigh"),
+    ("sol62orch", "codex", Some("OpenAI"),
+        "codex -m gpt-6.2-sol -c model_reasoning_effort=medium -a never"),
     ("luna6orch", "codex", Some("OpenAI"),
         "codex -m gpt-6-luna -c model_reasoning_effort=xhigh -a never"),
     ("grok47h", "grok", Some("xAI"),

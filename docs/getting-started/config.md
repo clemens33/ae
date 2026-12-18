@@ -2,8 +2,10 @@
 
 Run `ae init` to discover supported harness executables on `PATH` and propose `~/.ae/config`, with a harness, model and effort picked for the lead, colead and orchestrator, plus a palette and, on a terminal, any further account homes you confirm.
 It never runs a harness or checks login/model access. A first session launch still auto-creates
-the broad default when the file is absent. Per-project overrides go in `.ae/config` inside your
-project directory (the project file shadows the global file key by key).
+the broad default when the file is absent. Its orchestrator profile is `sol62orch` (GPT-6.2 Sol
+at medium effort). With Codex available, `ae init` defaults to `astra63-medium-orch` (GPT-6.3
+Astra at medium effort). Per-project overrides go in `.ae/config` inside your project directory
+(the project file shadows the global file key by key).
 
 ## Example
 
@@ -18,6 +20,7 @@ fable52h = "claude --permission-mode bypassPermissions --model claude-fable-5-2 
 opus55x = "claude --permission-mode bypassPermissions --model claude-opus-5-5 --effort xhigh"
 astra63h = "codex --yolo -m gpt-6.3-astra -c model_reasoning_effort=high"
 sol62x = "codex --yolo -m gpt-6.2-sol -c model_reasoning_effort=xhigh"
+sol62orch = "codex -m gpt-6.2-sol -c model_reasoning_effort=medium -a never"
 luna6orch = "codex -m gpt-6-luna -c model_reasoning_effort=xhigh -a never"
 astra63-medium-orch = "codex -m gpt-6.3-astra -c model_reasoning_effort=medium -a never"
 grok47h = "grok --always-approve -m grok-4.7 --effort high"

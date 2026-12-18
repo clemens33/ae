@@ -40,7 +40,7 @@ macro_rules! codex {
     };
 }
 
-const SEEDS: [Seed; 19] = [
+const SEEDS: [Seed; 20] = [
     (
         "fable52md",
         claude!("claude-fable-5-2", "medium"),
@@ -124,6 +124,13 @@ const SEEDS: [Seed; 19] = [
         ToolKind::Codex,
         Some("gpt-6-luna"),
         Some("xhigh"),
+    ),
+    (
+        "sol62orch",
+        "codex -m gpt-6.2-sol -c model_reasoning_effort=medium -a never",
+        ToolKind::Codex,
+        Some("gpt-6.2-sol"),
+        Some("medium"),
     ),
     (
         "luna6orch",
@@ -270,7 +277,7 @@ fn every_seed_names_a_declared_client_and_no_local_or_twin_route() {
 }
 
 #[test]
-fn the_first_start_roster_seats_two_providers_and_a_cheap_orchestrator() {
+fn the_first_start_roster_seats_two_providers_and_a_strong_orchestrator() {
     let config = seeded();
     let roster: Vec<(&str, &str)> = config
         .roster
@@ -282,7 +289,7 @@ fn the_first_start_roster_seats_two_providers_and_a_cheap_orchestrator() {
         [
             ("lead", "fable52h"),
             ("colead", "astra63h"),
-            ("orchestrator", "luna6orch"),
+            ("orchestrator", "sol62orch"),
         ]
     );
     let lead = facts(&config, "fable52h", None, None);

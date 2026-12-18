@@ -54,11 +54,11 @@ muse = muse
 # is legal: `ae <session> use <name>` starts it as main instead. Spawn on demand with:
 # spawn <name> --using <profile> [prompt].
 # The orchestrator seat: a strong model at medium effort is recommended when it decides and
-# coordinates for you; a cheaper profile, like the first-run default, only when it merely
-# shows status and passes messages on.
+# coordinates for you, and the first-run default is one. Bind a cheaper profile only when
+# the seat merely shows status and passes messages on.
 lead = fable52h
 colead = astra63h
-orchestrator = luna6orch
+orchestrator = sol62orch
 
 [workspace]
 # main = the standing main seat (a [roster] NAME) — under lead-pair a technical lifecycle
@@ -1424,7 +1424,7 @@ mod tests {
             "astra63h = \"codex --yolo -m gpt-6.3-astra -c model_reasoning_effort=high\"\n"
         ));
         assert!(DEFAULT_CONFIG.contains("colead = astra63h\n"));
-        assert!(DEFAULT_CONFIG.contains("orchestrator = luna6orch\n"));
+        assert!(DEFAULT_CONFIG.contains("orchestrator = sol62orch\n"));
         assert!(DEFAULT_CONFIG.contains("model_reasoning_effort=xhigh"));
         assert!(DEFAULT_CONFIG.contains("Prefer TypeScript.\"\n"));
         assert!(DEFAULT_CONFIG.contains("# instructions = \"\"\"\n"));
