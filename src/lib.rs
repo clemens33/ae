@@ -3750,13 +3750,12 @@ fn run_say(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<u8> {
-    const USAGE: &str = "Usage: say <text>          # push a free-text line to the Telegram chat\n       echo \"text\" | say   # multi-line / long replies via stdin\n\nEmits a `chat` event the telegram bridge forwards. Requires the bridge running\nwith `chat` in its [telegram] include filter (see `ae telegram status`).\n";
     let text = if tail.is_empty() {
         let mut piped = String::new();
         if std::io::IsTerminal::is_terminal(&std::io::stdin())
             || std::io::Read::read_to_string(&mut std::io::stdin(), &mut piped).is_err()
         {
-            write!(err, "{USAGE}")?;
+            write!(err, "{}", shim::SAY_USAGE)?;
             return Ok(state::EXIT_USAGE);
         }
         piped
@@ -3764,7 +3763,7 @@ fn run_say(
         tail.join(" ")
     };
     if text.trim().is_empty() {
-        write!(err, "{USAGE}")?;
+        write!(err, "{}", shim::SAY_USAGE)?;
         return Ok(state::EXIT_USAGE);
     }
     let viewer = calling_viewer(dir);
@@ -3778,11 +3777,10 @@ fn run_say(
         writeln!(err, "ae: say: the line was not queued ({why}).")?;
         return Ok(state::EXIT_FAILED);
     }
-    let report = if telegram_configured(dir) {
-        say_report(&text, bridge_liveness(dir))
-    } else {
-        say_local_report(&text)
-    };
+    let (mut report, lead_pair) = say_local_report(dir, &viewer, &text);
+    if lead_pair && telegram_configured(dir) {
+        report.push_str(&say_report(&text, bridge_liveness(dir)));
+    }
     write!(out, "{report}")?;
     Ok(0)
 }
@@ -3802,7 +3800,7 @@ fn say_report(text: &str, bridge: Option<bool>) -> String {
     let queued = format!("Queued for Telegram bridge (chat): {}", say_head(text));
     match bridge {
         Some(false) => format!(
-            "{queued}\nThe Telegram bridge is not running (tmux session {}) — nothing goes out \
+            "{queued}\nThe Telegram bridge is not running (tmux session {}) — nothing goes to Telegram \
              until it starts; start it with `ae telegram start`.\n",
             telegram_lifecycle::TMUX_SESSION
         ),
@@ -3810,10 +3808,46 @@ fn say_report(text: &str, bridge: Option<bool>) -> String {
     }
 }
 
-/// The `say` report without Telegram: the line is in the session's journal,
-/// which ae web and ae chat read. No bridge is named and none is suggested.
-fn say_local_report(text: &str) -> String {
-    format!("Recorded for ae web and ae chat: {}\n", say_head(text))
+/// The journal receipt and whether the name belongs to the lead pair that
+/// Telegram's forwarder admits. Ordinary chat counts slot-only `say` rows;
+/// the orchestrator's lane also shows rows whose name and slot match its pair.
+fn say_local_report(
+    dir: &std::path::Path,
+    viewer: &requests::Viewer,
+    text: &str,
+) -> (String, bool) {
+    let head = say_head(text);
+    if !viewer.is_known() {
+        return (
+            format!(
+                "Recorded in the journal without a seat identity; no chat or Telegram delivery: {head}\n"
+            ),
+            false,
+        );
+    }
+    let bytes = meta::read_bytes(dir).unwrap_or_default();
+    let roster = meta::Meta::parse(&String::from_utf8_lossy(&bytes));
+    let pair_layout = lifecycle::meta_value(&bytes, "layout") == "lead-pair";
+    let lead = roster.roster().iter().find(|entry| {
+        entry.name == viewer.display && watchdog_daemon::in_lead_pair(&entry.slot, pair_layout)
+    });
+    let orchestrator = meta::meta_agent_role(&bytes) == meta::MetaAgentRole::Role;
+    let shown = lead
+        .is_some_and(|entry| viewer.slot.is_empty() || (orchestrator && entry.slot == viewer.slot));
+    let web = dir
+        .parent()
+        .and_then(std::path::Path::parent)
+        .is_some_and(|root| meta::is_seat(&bytes, root));
+    let surfaces = if web { "ae web and ae chat" } else { "ae chat" };
+    let mut report = if shown {
+        format!("Recorded for {surfaces}: {head}\n")
+    } else {
+        format!("Counted in {surfaces}; text not shown: {head}\n")
+    };
+    if lead.is_none() {
+        report.push_str("Use send or ask to reach your lead.\n");
+    }
+    (report, lead.is_some())
 }
 
 /// The first 60 characters of a `say` line, marked when more follow.

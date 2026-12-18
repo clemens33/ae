@@ -518,6 +518,53 @@ fn configure(path: &Path, body: &str) {
 }
 
 const TELEGRAM_ON: &str = "[telegram]\nenabled = true\n";
+const LEAD_PAIR: &str =
+    "schema=2\nlayout=lead-pair\nseat.main=lead\nseat.worker.0=colead\nseat.spawned.0=scout\n";
+
+/// Observe a pane in the fixture server, with an explicit seat stamp.
+fn say_caller(
+    root: &Path,
+    tmux: &impl Fn(&[&str]) -> bool,
+) -> impl Fn(&str, &str, &str) -> (Option<i32>, String, String) {
+    assert!(tmux(&["rename-session", "-t", "elsewhere", "demo"]));
+    let server = ae::inventory::ServerId::Selected(ae::meta::Selector::Socket(root.join("s.sock")));
+    let mut argv = ae::tmux::server_args(&server);
+    argv.extend(["display-message", "-p", "-t", "demo:", "#{pane_id}"].map(String::from));
+    let (ok, pane) = super::phase2::run_tmux(&argv, root);
+    assert!(ok && pane.trim().starts_with('%'), "{pane:?}");
+    let root = root.to_path_buf();
+    move |slot, name, text| {
+        assert!(tmux(&[
+            "set-option",
+            "-p",
+            "-t",
+            pane.trim(),
+            "@ae_slot",
+            slot
+        ]));
+        assert!(tmux(&[
+            "set-option",
+            "-p",
+            "-t",
+            pane.trim(),
+            "@ae_agent",
+            name
+        ]));
+        let out = ae()
+            .env("HOME", &root)
+            .env("AE_HOME", &root)
+            .env("TMUX", format!("{},0,0", root.join("s.sock").display()))
+            .env("TMUX_PANE", pane.trim())
+            .args(["@demo", "say", text])
+            .output()
+            .expect("the seat's say should run");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+}
 
 /// A real worker's say is recorded, but only counted in the session's chat.
 /// The receipt must direct the worker to a lead seat to reach the human.
@@ -598,22 +645,28 @@ fn say_reports_a_queued_line_and_a_bridge_it_can_prove_stopped() {
     let root = scratch("say-queued");
     let demo = plant(&root, "demo");
     configure(&root.join("config"), TELEGRAM_ON);
-    let queued = "Queued for Telegram bridge (chat): hello\n";
+    let queued =
+        "Counted in ae chat; text not shown: hello\nQueued for Telegram bridge (chat): hello\n";
+    let tmux = server_without_a_bridge(&root, &demo, LEAD_PAIR);
+    let say = say_caller(&root, &tmux);
+    let meta = fs::read_to_string(demo.join("meta")).expect("recorded server");
 
     // No recorded server: nothing can be said about the bridge.
-    let (code, stdout, stderr) = run(&root, &["@demo", "say", "hello"]);
+    assert!(fs::write(demo.join("meta"), format!("session=demo\n{LEAD_PAIR}")).is_ok());
+    let (code, stdout, stderr) = say("main", "lead", "hello");
     assert_eq!((code, stdout.as_str()), (Some(0), queued), "{stderr}");
-
-    let tmux = server_without_a_bridge(&root, &demo, "");
+    assert!(fs::write(demo.join("meta"), meta).is_ok());
 
     // A server that answers and holds no bridge: the line says so.
-    let (code, stdout, stderr) = run(&root, &["@demo", "say", "hello"]);
+    let (code, stdout, stderr) = say("main", "lead", "hello");
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(
         stdout,
-        "Queued for Telegram bridge (chat): hello\nThe Telegram bridge is not running \
-         (tmux session ae-telegram) — nothing goes out until it starts; start it with \
+        format!(
+            "{queued}The Telegram bridge is not running \
+         (tmux session ae-telegram) — nothing goes to Telegram until it starts; start it with \
          `ae telegram start`.\n"
+        )
     );
 
     // The bridge's own session, and the same line reports the queue alone.
@@ -621,18 +674,18 @@ fn say_reports_a_queued_line_and_a_bridge_it_can_prove_stopped() {
         tmux(&["new-session", "-d", "-s", "ae-telegram"]),
         "the bridge session must start"
     );
-    let (code, stdout, stderr) = run(&root, &["@demo", "say", "hello"]);
+    let (code, stdout, stderr) = say("main", "lead", "hello");
     assert_eq!((code, stdout.as_str()), (Some(0), queued), "{stderr}");
 
     // The 60-character cliff, on the queued line itself.
     for (len, tail) in [(60, ""), (61, "…")] {
         let text = "x".repeat(len);
-        let (_, stdout, _) = run(&root, &["@demo", "say", text.as_str()]);
+        let (_, stdout, _) = say("main", "lead", text.as_str());
         assert_eq!(
             stdout,
             format!(
-                "Queued for Telegram bridge (chat): {}{tail}\n",
-                "x".repeat(60)
+                "Counted in ae chat; text not shown: {head}{tail}\nQueued for Telegram bridge (chat): {head}{tail}\n",
+                head = "x".repeat(60)
             )
         );
     }
@@ -650,7 +703,12 @@ fn say_names_ae_web_and_chat_alone_without_a_configured_telegram() {
     let root = scratch("say-local");
     let demo = plant(&root, "demo");
     let config = root.join("config");
-    let tmux = server_without_a_bridge(&root, &demo, "");
+    let rows = format!(
+        "{LEAD_PAIR}meta_agent=true\nlocal_config={}\n",
+        root.join("orchestrator.config").display()
+    );
+    let tmux = server_without_a_bridge(&root, &demo, &rows);
+    let say = say_caller(&root, &tmux);
 
     for body in [
         None,
@@ -662,7 +720,7 @@ fn say_names_ae_web_and_chat_alone_without_a_configured_telegram() {
         if let Some(body) = body {
             configure(&config, body);
         }
-        let (code, stdout, stderr) = run(&root, &["@demo", "say", "hello"]);
+        let (code, stdout, stderr) = say("main", "lead", "hello");
         assert_eq!(
             (code, stdout.as_str()),
             (Some(0), "Recorded for ae web and ae chat: hello\n"),
@@ -673,7 +731,7 @@ fn say_names_ae_web_and_chat_alone_without_a_configured_telegram() {
     // The 60-character cliff holds on this line too.
     for (len, tail) in [(60, ""), (61, "…")] {
         let text = "x".repeat(len);
-        let (_, stdout, _) = run(&root, &["@demo", "say", text.as_str()]);
+        let (_, stdout, _) = say("worker.0", "colead", text.as_str());
         assert_eq!(
             stdout,
             format!(
@@ -682,6 +740,31 @@ fn say_names_ae_web_and_chat_alone_without_a_configured_telegram() {
             )
         );
     }
+
+    let (code, stdout, stderr) = say("spawned.0", "scout", "hello");
+    assert_eq!(
+        (code, stdout.as_str()),
+        (
+            Some(0),
+            "Counted in ae web and ae chat; text not shown: hello\nUse send or ask to reach your lead.\n"
+        ),
+        "{stderr}"
+    );
+
+    // worker.0 is a lead-pair seat only in that layout.
+    let vertical = fs::read_to_string(demo.join("meta"))
+        .expect("the orchestrator meta")
+        .replace("layout=lead-pair", "layout=vertical");
+    assert!(fs::write(demo.join("meta"), vertical).is_ok());
+    let (code, stdout, stderr) = say("worker.0", "colead", "hello");
+    assert_eq!(
+        (code, stdout.as_str()),
+        (
+            Some(0),
+            "Counted in ae web and ae chat; text not shown: hello\nUse send or ask to reach your lead.\n"
+        ),
+        "{stderr}"
+    );
 
     assert!(tmux(&["kill-server"]), "the fixture server must go");
     let _ = fs::remove_dir_all(&root);
@@ -694,27 +777,85 @@ fn say_reads_the_telegram_intent_from_the_recorded_config() {
     let root = scratch("say-config");
     let demo = plant(&root, "demo");
     let recorded = root.join("recorded.config");
-    let meta = format!("session=demo\nconfig={}\n", recorded.display());
+    let tmux = server_without_a_bridge(&root, &demo, LEAD_PAIR);
+    let say = say_caller(&root, &tmux);
+    let meta = format!("session=demo\n{LEAD_PAIR}config={}\n", recorded.display());
     assert!(fs::write(demo.join("meta"), meta).is_ok(), "a meta");
 
     for (in_recorded, in_root, expected) in [
         (
             TELEGRAM_ON,
             "",
-            "Queued for Telegram bridge (chat): hello\n",
+            "Counted in ae chat; text not shown: hello\nQueued for Telegram bridge (chat): hello\n",
         ),
-        ("", TELEGRAM_ON, "Recorded for ae web and ae chat: hello\n"),
+        (
+            "",
+            TELEGRAM_ON,
+            "Counted in ae chat; text not shown: hello\n",
+        ),
     ] {
         configure(&recorded, in_recorded);
         configure(&root.join("config"), in_root);
-        let (code, stdout, stderr) = run(&root, &["@demo", "say", "hello"]);
+        let (code, stdout, stderr) = say("worker.0", "colead", "hello");
         assert_eq!(
             (code, stdout.as_str()),
             (Some(0), expected),
             "recorded {in_recorded:?}, root {in_root:?}: {stderr}"
         );
     }
+    // A name without a slot is an older display-only identity, which an
+    // ordinary chat still matches by its lead-pair name.
+    let (code, stdout, stderr) = say("", "colead", "hello");
+    assert_eq!(
+        (code, stdout.as_str()),
+        (Some(0), "Recorded for ae chat: hello\n"),
+        "{stderr}"
+    );
+    assert!(tmux(&["kill-server"]), "the fixture server must go");
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_say_from_outside_a_seat_reports_an_unidentified_record() {
+    let root = scratch("say-outside");
+    let demo = plant(&root, "demo");
+    configure(&root.join("config"), TELEGRAM_ON);
+    let (code, stdout, stderr) = run(&root, &["@demo", "say", "hello"]);
+    let ledger = fs::read_to_string(demo.join("events.jsonl")).expect("the say row");
+    let _ = fs::remove_dir_all(&root);
+    assert_eq!(
+        (code, stdout.as_str()),
+        (
+            Some(0),
+            "Recorded in the journal without a seat identity; no chat or Telegram delivery: hello\n"
+        ),
+        "{stderr}"
+    );
+    assert!(ledger.contains("\"actor\":\"\""), "{ledger}");
+}
+
+#[test]
+fn say_help_and_empty_text_usage_name_the_same_destinations() {
+    let root = scratch("say-help");
+    plant(&root, "demo");
+    let (code, help, stderr) = run(&root, &["@demo", "say", "--help"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let (code, stdout, usage) = run(&root, &["@demo", "say", " "]);
+    let _ = fs::remove_dir_all(&root);
+    assert_eq!(
+        (code, stdout.as_str(), usage.as_str()),
+        (Some(2), "", help.as_str())
+    );
+    for phrase in [
+        "ae web",
+        "ae chat",
+        "chat coverage",
+        "[telegram] enabled",
+        "lead-pair",
+        "Workers",
+    ] {
+        assert!(help.contains(phrase), "{help}");
+    }
 }
 
 /// #161: a spool that FAILED is exit 1 with the reason, and nothing on stdout

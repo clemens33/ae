@@ -44,6 +44,8 @@ pub struct Helper {
 /// Goal usage shared with the legacy internal entry's usage errors.
 pub const GOAL_USAGE: &str = "Usage: goal            # show the session goal\n       goal <text>     # set it (one line)\n       goal --clear    # remove it\n";
 
+pub(crate) const SAY_USAGE: &str = "Usage: say [text…]\nRecord a line in the session journal; no arguments reads stdin.\nThe orchestrator's lead-pair lines appear in ae web and ae chat.\nOther seats and ordinary sessions count the line in chat coverage.\nA running Telegram bridge forwards lead-pair lines only with [telegram] enabled\nand chat in its include filter (see `ae telegram status`).\nWorkers can send or ask their lead to reach the human.\n";
+
 /// THE helper set — the names a session directory holds, and the only names
 /// this dispatch answers to.
 pub const HELPERS: [Helper; 29] = [
@@ -109,7 +111,7 @@ pub const HELPERS: [Helper; 29] = [
     },
     Helper {
         name: "say",
-        usage: "Usage: say [text…]\nPush text to the human's Telegram chat; no arguments reads stdin.\n",
+        usage: SAY_USAGE,
         entry: crate::cli::SAY,
         prefix: &[],
     },
