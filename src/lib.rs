@@ -4336,6 +4336,9 @@ pub(crate) fn seat_pack(
         },
         first_message: first_message_for(dir, &row.slot),
         last_turns: last_turns_for(entry, dir, row, home, now),
+        // The session's own owner words, whatever the seat: the proof of
+        // `requests --verify`, read-only, on the journal the pack already reads.
+        owner_answers: console::relay_verify::owner_answers(dir, now),
     };
     Ok(seatpack::pack(&inputs))
 }

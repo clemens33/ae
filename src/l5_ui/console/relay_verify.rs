@@ -14,14 +14,20 @@
 //! relay of an older ae, an unknown mode, an imported ask, a changed copy, an
 //! ask for another session id.
 //!
+//! [`owner_answers`] runs that one proof over the asks a session's journal holds and
+//! lists the owner words in force, for the seat pack. It adds no second proof.
+//!
 //! Nothing here writes: the journals and bodies are read, never locked.
 
+use std::cmp::Reverse;
+use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::path::Path;
 
 use super::lane::Body;
 use crate::events::Event;
 use crate::relay::{ATTEMPT, TASK_HEAD, claimed, logical_lines, opening, source_ask};
+use crate::seatpack::{OwnerAnswer, OwnerAnswers};
 use crate::state::EXIT_FAILED;
 use crate::time::Timestamp;
 use crate::tracked::{self, Kind};
@@ -183,6 +189,112 @@ fn the_opening<'a>(events: &'a [Event], id: &str) -> Result<&'a Event, String> {
     }
 }
 
+/// Why a session that records no usable `session_id` proves nothing.
+const NO_SESSION_ID: &str = "this session records no usable session id";
+
+/// An owner answer is in force for strictly fewer seconds than this: seven days.
+const FORCE_SECS: i64 = 7 * 86_400;
+
+/// How many owner answers the seat pack lists.
+const FORCE_MAX: usize = 8;
+
+/// How many asks one scan proves at most, so a journal that holds thousands of
+/// console asks that all fail the proof cannot make every pack read it that
+/// many times. The newest asks are proven first.
+const PROOFS_MAX: usize = 64;
+
+/// The owner words in force for the session at `dir` at `now`, for the seat
+/// pack: the asks that [`prove`] — the proof `requests --verify` runs — accepts
+/// as owner ingress, said strictly under seven days ago and not in the future,
+/// the newest eight, newest first. A word that fails the proof is never listed
+/// and never marked.
+///
+/// A session that records no usable `session_id`, or whose own journal cannot
+/// be read strictly, answers `Unknown` with the reason `requests --verify`
+/// gives, because no proof can run and `none` would claim what nobody read.
+pub(crate) fn owner_answers(dir: &Path, now: Timestamp) -> OwnerAnswers {
+    let own = meta::session_id_in(dir);
+    if own.is_empty() {
+        return OwnerAnswers::Unknown(NO_SESSION_ID.to_owned());
+    }
+    let events = match journal(dir) {
+        Ok(events) => events,
+        Err(why) => return OwnerAnswers::Unknown(why),
+    };
+    let mut held: Vec<OwnerAnswer> = Vec::new();
+    for (opened, id) in candidates(&events, &own, now).into_iter().take(PROOFS_MAX) {
+        if settled(&held, opened) {
+            break;
+        }
+        let Ok(proof) = prove(dir, &id) else {
+            continue;
+        };
+        if in_force(proof.said, now) {
+            hold(
+                &mut held,
+                OwnerAnswer {
+                    id,
+                    said: proof.said,
+                    words: proof.text,
+                },
+            );
+        }
+    }
+    OwnerAnswers::Held(held)
+}
+
+/// The ids of the asks in `events` that could prove as the owner's words of the
+/// session whose id is `own`, each with its opening time, newest opening first
+/// (a later record first when the times tie), one entry per id.
+///
+/// Only the cheap facts every owner-ingress shape shares are read here: a
+/// console ask addressed to this session id, with an id ae mints, opened less
+/// than seven days ago. Whether it IS owner ingress is the proof's to say.
+fn candidates(events: &[Event], own: &str, now: Timestamp) -> Vec<(Timestamp, String)> {
+    let mut asks: Vec<(Timestamp, usize, &str)> = events
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| {
+            event.action == Kind::Ask.action()
+                && event.actor == tracked::CONSOLE_SINK
+                && event.target_session_id.value() == Some(own)
+                && event.ts.seconds_until(now) < FORCE_SECS
+        })
+        .filter_map(|(at, event)| {
+            let id = event.reference.as_deref()?;
+            tracked::is_request_id(id).then_some((event.ts, at, id))
+        })
+        .collect();
+    asks.sort_by_key(|&(ts, at, _)| Reverse((ts, at)));
+    let mut seen = BTreeSet::new();
+    asks.into_iter()
+        .filter(|&(_, _, id)| seen.insert(id))
+        .map(|(ts, _, id)| (ts, id.to_owned()))
+        .collect()
+}
+
+/// Whether `said` is in force at `now`: strictly under seven days old, and not
+/// said in the future.
+fn in_force(said: Timestamp, now: Timestamp) -> bool {
+    (0..FORCE_SECS).contains(&said.seconds_until(now))
+}
+
+/// Whether no ask opened at or before `next_opening` can still enter `held`:
+/// the list is full, and an answer is never said after its ask opened, so the
+/// next ask cannot beat the eighth.
+fn settled(held: &[OwnerAnswer], next_opening: Timestamp) -> bool {
+    held.get(FORCE_MAX - 1)
+        .is_some_and(|eighth| next_opening <= eighth.said)
+}
+
+/// Put `answer` in `held`, newest first, after every answer said at the same
+/// time or later, and keep at most [`FORCE_MAX`].
+fn hold(held: &mut Vec<OwnerAnswer>, answer: OwnerAnswer) {
+    let at = held.partition_point(|kept| kept.said >= answer.said);
+    held.insert(at, answer);
+    held.truncate(FORCE_MAX);
+}
+
 /// The proof of request `id` as the session at `dir` holds it.
 ///
 /// # Errors
@@ -191,10 +303,7 @@ fn the_opening<'a>(events: &'a [Event], id: &str) -> Result<&'a Event, String> {
 pub(crate) fn prove(dir: &Path, id: &str) -> Result<Proof, Refusal> {
     let own = meta::session_id_in(dir);
     if own.is_empty() {
-        return Err(refuse(
-            Next::Identity,
-            "this session records no usable session id",
-        ));
+        return Err(refuse(Next::Identity, NO_SESSION_ID));
     }
     let session = dir
         .file_name()
@@ -434,8 +543,12 @@ fn owner_section(sections: &str) -> Result<(String, String, String), String> {
 mod tests {
     use std::path::Path;
 
-    use super::{Next, opening_step, owner_section, prove, run};
+    use super::{
+        FORCE_MAX, FORCE_SECS, Next, candidates, hold, in_force, opening_step, owner_answers,
+        owner_section, prove, run, settled,
+    };
     use crate::relay::{OwnerAsk, parse, sections};
+    use crate::seatpack::{OwnerAnswer, OwnerAnswers};
     use crate::time::Timestamp;
 
     /// The bound owner section ae renders for `text`, as one relay carries it.
@@ -544,6 +657,158 @@ mod tests {
         assert!(reason.contains("meta file"), "{reason}");
         assert!(reason.contains("exactly one session_id row"), "{reason}");
         assert!(reason.contains("verify again"), "{reason}");
+    }
+
+    /// The instant every owner-answer fixture is judged against.
+    const NOW: i64 = 1_800_000_000;
+
+    fn at(age: i64) -> Timestamp {
+        Timestamp::from_epoch(NOW - age)
+    }
+
+    /// A session whose meta names no usable `session_id` has no proof to run,
+    /// so its owner answers are `unknown` with the reason `requests --verify`
+    /// gives, never `none`: `none` would claim a store that nobody read.
+    #[test]
+    fn a_session_without_an_id_has_unknown_owner_answers_never_none() {
+        let dir = Path::new("/nonexistent/ae-relay-verify-no-session");
+        let id = "ae-20261119T120000Z-0000abcd";
+        let reason = prove(dir, id).err().expect("no session id").to_string();
+        assert_eq!(reason, "this session records no usable session id");
+        assert_eq!(
+            owner_answers(dir, at(0)),
+            OwnerAnswers::Unknown(reason),
+            "the pack and the verdict give one reason"
+        );
+    }
+
+    #[test]
+    fn an_answer_is_in_force_for_strictly_under_seven_days_and_never_in_the_future() {
+        assert!(in_force(at(0), at(0)), "said this instant");
+        assert!(in_force(at(FORCE_SECS - 1), at(0)), "a second inside");
+        assert!(!in_force(at(FORCE_SECS), at(0)), "exactly seven days");
+        assert!(!in_force(at(FORCE_SECS + 1), at(0)), "older");
+        assert!(!in_force(at(-1), at(0)), "a second in the future");
+        assert!(!in_force(at(-FORCE_SECS), at(0)), "far in the future");
+    }
+
+    fn held_at(id: &str, age: i64) -> OwnerAnswer {
+        OwnerAnswer {
+            id: id.to_owned(),
+            said: at(age),
+            words: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_list_keeps_the_newest_eight_in_order_and_a_tie_keeps_the_scan_order() {
+        let mut held = Vec::new();
+        for (id, age) in [("a", 50), ("b", 10), ("c", 30), ("d", 10), ("e", 20)] {
+            hold(&mut held, held_at(id, age));
+        }
+        let ids: Vec<&str> = held.iter().map(|answer| answer.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["b", "d", "e", "c", "a"],
+            "newest first, ties as scanned"
+        );
+        for n in 0..FORCE_MAX {
+            hold(
+                &mut held,
+                held_at(&format!("n{n}"), 100 + i64::try_from(n).unwrap_or(0)),
+            );
+        }
+        assert_eq!(held.len(), FORCE_MAX, "never more than eight");
+        assert_eq!(held[0].id, "b");
+        assert!(
+            held.iter().all(|answer| answer.id != "n7"),
+            "the oldest went"
+        );
+    }
+
+    #[test]
+    fn a_full_list_settles_for_an_ask_no_newer_than_its_eighth_answer() {
+        let mut held = Vec::new();
+        for n in 0..FORCE_MAX {
+            assert!(!settled(&held, at(0)), "{n} answers are not a full list");
+            hold(&mut held, held_at("x", 100 + i64::try_from(n).unwrap_or(0)));
+        }
+        let eighth = held[FORCE_MAX - 1].said;
+        assert_eq!(eighth, at(107));
+        assert!(
+            settled(&held, eighth),
+            "opened exactly when the eighth was said"
+        );
+        assert!(settled(&held, at(108)), "opened before it");
+        assert!(
+            !settled(&held, at(106)),
+            "opened after it can still be newer"
+        );
+    }
+
+    /// One journal line: an `action` record of request `id` by `actor`, opened
+    /// `age` seconds before `NOW`, addressed to session id `to` when it has one.
+    fn line(action: &str, actor: &str, to: Option<&str>, id: &str, age: i64) -> String {
+        let routed = to.map_or_else(String::new, |sid| {
+            format!(r#","target_session_id":"{sid}""#)
+        });
+        format!(
+            r#"{{"ts":"{}","actor":"{actor}","action":"{action}","target":"lead","ref":"{id}"{routed}}}"#,
+            at(age)
+        )
+    }
+
+    #[test]
+    fn candidates_are_the_recent_console_asks_of_this_session_newest_first_once_each() {
+        let own = "01900000-0000-4000-8000-000000000001";
+        let other = "01900000-0000-4000-8000-000000000002";
+        let id = |n: u32| format!("ae-20261219T120000Z-{n:08x}");
+        let lines = [
+            line("ask", "console:local", Some(own), &id(1), 500),
+            line("ask", "console:local", Some(own), &id(2), 100),
+            line("ask", "console:local", Some(own), &id(3), 100),
+            line("ask", "console:local", Some(own), &id(1), 400),
+            line("review", "console:local", Some(own), &id(4), 10),
+            line("ask", "lead", Some(own), &id(5), 10),
+            line("ask", "console:local", Some(other), &id(6), 10),
+            line("ask", "console:local", None, &id(7), 10),
+            line("ask", "console:local", Some(own), "ae-x; rm -rf ~", 10),
+            line("ask", "console:local", Some(own), &id(8), FORCE_SECS + 5),
+            line("ask", "console:local", Some(own), &id(9), FORCE_SECS - 5),
+        ];
+        let events: Vec<crate::events::Event> = lines
+            .iter()
+            .map(|text| crate::events::Event::parse_line(text).expect("fixture line"))
+            .collect();
+        let found = candidates(&events, own, at(0));
+        let want = [
+            (at(100), id(3)),
+            (at(100), id(2)),
+            (at(400), id(1)),
+            (at(FORCE_SECS - 5), id(9)),
+        ];
+        assert_eq!(
+            found, want,
+            "a later record first on a tie, the newer opening of a repeated id"
+        );
+    }
+
+    #[test]
+    fn a_future_opening_is_still_a_candidate_for_the_proof_to_judge() {
+        let own = "01900000-0000-4000-8000-000000000001";
+        let id = "ae-20261219T120000Z-0000000a";
+        let events = [crate::events::Event::parse_line(&line(
+            "ask",
+            "console:local",
+            Some(own),
+            id,
+            -3_600,
+        ))
+        .expect("fixture line")];
+        assert_eq!(
+            candidates(&events, own, at(0)),
+            [(at(-3_600), id.to_owned())]
+        );
     }
 
     #[test]
