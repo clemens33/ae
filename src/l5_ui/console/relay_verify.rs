@@ -20,7 +20,7 @@
 //! Nothing here writes: the journals and bodies are read, never locked.
 
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -211,19 +211,37 @@ const FORCE_MAX: usize = 8;
 /// The scan has no proof budget on purpose: a budget that stopped it early
 /// would leave the answers behind it unread, and an empty list would then say
 /// `none` about asks nobody proved. It proves the candidates newest opening
-/// first until [`settled`] or the list ends. Each proof reads the journal once,
-/// so the cost is bounded by the console asks opened in the last seven days.
+/// first until [`settled`] or the list ends.
+///
+/// Every proof judges the one snapshot of the own journal that the candidates
+/// came from, and each dispatcher's journal is read once however many relays
+/// cite it ([`Holders`]). The parse cost is therefore the own journal plus the
+/// distinct dispatcher journals, whatever the number of asks.
+///
+/// One owner input is listed once: relays that cite the same ask of the same
+/// dispatcher prove the same words, and the newest relay that proves holds the
+/// place.
 pub(crate) fn owner_answers(dir: &Path, now: Timestamp) -> OwnerAnswers {
-    let own = meta::session_id_in(dir);
-    if own.is_empty() {
+    let id = meta::session_id_in(dir);
+    if id.is_empty() {
         return OwnerAnswers::Unknown(NO_SESSION_ID.to_owned());
     }
     let events = match journal(dir) {
         Ok(events) => events,
         Err(why) => return OwnerAnswers::Unknown(why),
     };
-    OwnerAnswers::Held(scan(candidates(&events, &own, now), now, |id| {
-        prove(dir, id).ok().map(|proof| (proof.said, proof.text))
+    let own = Own {
+        dir,
+        id: &id,
+        events: &events,
+    };
+    let mut holders = Holders::default();
+    let mut listed = BTreeSet::new();
+    OwnerAnswers::Held(scan(candidates(&events, &id, now), now, |ask| {
+        let proved = proof(&own, ask, &mut holders).ok()?;
+        listed
+            .insert((proved.holding_uuid, proved.source))
+            .then_some((proved.said, proved.text))
     }))
 }
 
@@ -309,36 +327,58 @@ fn hold(held: &mut Vec<OwnerAnswer>, answer: OwnerAnswer) {
 ///
 /// Why it is not the owner's own words, and the next step.
 pub(crate) fn prove(dir: &Path, id: &str) -> Result<Proof, Refusal> {
-    let own = meta::session_id_in(dir);
-    if own.is_empty() {
+    let session_id = meta::session_id_in(dir);
+    if session_id.is_empty() {
         return Err(refuse(Next::Identity, NO_SESSION_ID));
     }
-    let session = dir
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default()
-        .to_owned();
     let events = journal(dir).map_err(|why| refuse(Next::Journal, why))?;
-    let ask = the_opening(&events, id).map_err(|why| refuse(opening_step(&events, id), why))?;
+    let own = Own {
+        dir,
+        id: &session_id,
+        events: &events,
+    };
+    proof(&own, id, &mut Holders::default())
+}
+
+/// The session whose requests are proven: its directory, its `session_id` and
+/// its journal, read strictly once for every proof that follows.
+struct Own<'a> {
+    dir: &'a Path,
+    id: &'a str,
+    events: &'a [Event],
+}
+
+/// The proof of request `id` over the snapshot `own` holds, with the
+/// dispatchers `holders` has already read. The checks and their order are the
+/// ones [`prove`] makes.
+fn proof(own: &Own<'_>, id: &str, holders: &mut Holders) -> Result<Proof, Refusal> {
+    let events = own.events;
+    let ask = the_opening(events, id).map_err(|why| refuse(opening_step(events, id), why))?;
     if ask.actor != tracked::CONSOLE_SINK {
         return Err(refuse(
-            opening_step(&events, id),
+            opening_step(events, id),
             format!("{id} was not opened by the console"),
         ));
     }
-    if ask.target_session_id.value() != Some(own.as_str()) {
+    if ask.target_session_id.value() != Some(own.id) {
         return Err(refuse(
-            opening_step(&events, id),
+            opening_step(events, id),
             format!("{id} is not addressed to this session id"),
         ));
     }
     let target = ask.target.clone().unwrap_or_default();
     let Some(origin) = ask.relay_origin.as_deref() else {
-        let owner = source_ask(dir, &events, id, &own).map_err(|why| refuse(Next::Resend, why))?;
+        let owner =
+            source_ask(own.dir, events, id, own.id).map_err(|why| refuse(Next::Resend, why))?;
         return Ok(Proof {
             origin: owner.origin,
-            holding: session,
-            holding_uuid: own,
+            holding: own
+                .dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+                .to_owned(),
+            holding_uuid: own.id.to_owned(),
             source: id.to_owned(),
             said: owner.said,
             target,
@@ -348,7 +388,7 @@ pub(crate) fn prove(dir: &Path, id: &str) -> Result<Proof, Refusal> {
     if let Some(refusal) = unproven_mode(ask, id) {
         return Err(refusal);
     }
-    bound(dir, &events, ask, id, &own, origin)
+    bound(own, ask, id, origin, holders)
 }
 
 /// The refusal of the relay opening `ask` of request `id` by its mode: none
@@ -382,16 +422,17 @@ fn unproven_mode(ask: &Event, id: &str) -> Option<Refusal> {
 }
 
 /// The proof of the bound relay `id`, whose opening `ask` this session `own`
-/// holds among `events` at `dir` and the orchestrator with session id `origin`
-/// sent: its copied words must match the ask the dispatcher's ledger stores.
+/// holds and the orchestrator with session id `origin` sent: its copied words
+/// must match the ask the dispatcher's ledger stores. The dispatcher comes from
+/// `holders`, which reads it at the first relay that gets this far.
 fn bound(
-    dir: &Path,
-    events: &[Event],
+    own: &Own<'_>,
     ask: &Event,
     id: &str,
-    own: &str,
     origin: &str,
+    holders: &mut Holders,
 ) -> Result<Proof, Refusal> {
+    let (dir, events) = (own.dir, own.events);
     let target = ask.target.clone().unwrap_or_default();
     let Some(cited) = ask.owner_input.as_deref().filter(|cited| !cited.is_empty()) else {
         return Err(refuse(
@@ -419,10 +460,9 @@ fn bound(
             format!("the relay's words cite {copy_id}, not {cited}"),
         ));
     }
-    let (holder, holder_dir) = dispatcher(dir, origin).map_err(|why| refuse(Next::Again, why))?;
-    let held = journal(&holder_dir)
-        .map_err(|why| refuse(Next::Status, format!("the dispatcher's journal: {why}")))?;
-    let claim = claimed(&held, id, origin).map_err(|why| refuse(Next::Status, why))?;
+    let holder = holders.of(dir, origin)?;
+    let held = holder.events.as_slice();
+    let claim = claimed(held, id, origin).map_err(|why| refuse(Next::Status, why))?;
     // `claimed` proved exactly one attempt of `id`: it must be a bound one
     // citing this ask, not a quote or an interim ruling that reuses the id.
     let bound_claim = held
@@ -438,7 +478,7 @@ fn bound(
             format!("the dispatcher's claim of {id} is not a bound relay citing {cited}"),
         ));
     }
-    if claim.target_uuid != own {
+    if claim.target_uuid != own.id {
         return Err(refuse(
             Next::Again,
             format!("the dispatcher claimed {id} for another session id"),
@@ -452,7 +492,7 @@ fn bound(
             format!("{id} is not the claimed relay's opening"),
         ));
     }
-    let source = source_ask(&holder_dir, &held, cited, origin)
+    let source = source_ask(&holder.dir, held, cited, origin)
         .map_err(|why| refuse(Next::Bind, format!("the dispatcher's ledger: {why}")))?;
     if source.text != copy_words {
         return Err(refuse(
@@ -468,12 +508,55 @@ fn bound(
     }
     Ok(Proof {
         origin: source.origin,
-        holding: holder,
+        holding: holder.name.clone(),
         holding_uuid: archive::canonical_uuid(origin),
         source: cited.to_owned(),
         said: source.said,
         target,
         text: source.text,
+    })
+}
+
+/// The dispatcher of a relay: the one session that holds its origin now, with
+/// its journal read strictly once.
+struct Holder {
+    /// The session's name.
+    name: String,
+    /// Its directory.
+    dir: std::path::PathBuf,
+    /// Its journal.
+    events: Vec<Event>,
+}
+
+/// The dispatchers one build of owner answers has met, by canonical origin.
+/// Each is looked up and read once, however many relays cite it. A failure is
+/// kept as the refusal it gave, so each relay that cites that origin refuses
+/// as it would alone and the damage never reaches another origin's relays.
+#[derive(Default)]
+struct Holders(BTreeMap<String, Result<Holder, Refusal>>);
+
+impl Holders {
+    /// The dispatcher of `origin` for the session at `dir`, read at the first
+    /// call that names it.
+    fn of(&mut self, dir: &Path, origin: &str) -> Result<&Holder, Refusal> {
+        self.0
+            .entry(archive::canonical_uuid(origin))
+            .or_insert_with_key(|key| read_holder(dir, key))
+            .as_ref()
+            .map_err(Refusal::clone)
+    }
+}
+
+/// The dispatcher of the canonical session id `origin` and its journal, or the
+/// refusal that each relay citing it gets.
+fn read_holder(dir: &Path, origin: &str) -> Result<Holder, Refusal> {
+    let (name, holder_dir) = dispatcher(dir, origin).map_err(|why| refuse(Next::Again, why))?;
+    let events = journal(&holder_dir)
+        .map_err(|why| refuse(Next::Status, format!("the dispatcher's journal: {why}")))?;
+    Ok(Holder {
+        name,
+        dir: holder_dir,
+        events,
     })
 }
 
@@ -548,6 +631,10 @@ fn owner_section(sections: &str) -> Result<(String, String, String), String> {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::similar_names,
+    reason = "the frozen spec keeps the bytes ownerperf-rev froze: one pedantic finding that rust-lint raised at line 201 (`sid` beside `said`)"
+)]
 #[path = "relay_verify/ownerperf_spec.rs"]
 mod ownerperf_spec;
 
