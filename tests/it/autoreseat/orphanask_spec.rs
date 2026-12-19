@@ -465,7 +465,7 @@ fn orphanask_unpinned_role_opening_is_refused_by_withdraw() {
     let journal = format!(
         "{}\n{}\n",
         row(id_absent, ""),
-        row(id_empty, r##","actor_launch_id":"""##),
+        row(id_empty, r#","actor_launch_id":"""#),
     );
     fs::write(orc.dir.join("events.jsonl"), journal).expect("write unpinned openings");
 
