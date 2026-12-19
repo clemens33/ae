@@ -846,6 +846,7 @@ mod tests {
             line("ask", "console:local", None, &id(7), 10),
             line("ask", "console:local", Some(own), "ae-x; rm -rf ~", 10),
             line("ask", "console:local", Some(own), &id(8), FORCE_SECS + 5),
+            line("ask", "console:local", Some(own), &id(10), FORCE_SECS),
             line("ask", "console:local", Some(own), &id(9), FORCE_SECS - 5),
         ];
         let events: Vec<crate::events::Event> = lines
