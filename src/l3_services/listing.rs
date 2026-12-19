@@ -84,6 +84,15 @@ impl World {
             .map(|unread| (unread.entries.len(), unread.incomplete))
     }
 
+    /// The relay overview line of this fleet read.
+    #[must_use]
+    pub fn relay_line(&self) -> Option<String> {
+        self.sessions
+            .iter()
+            .filter_map(|entry| entry.unread_relays.as_ref())
+            .find_map(crate::digest::UnreadRelays::line)
+    }
+
     /// How many DISTINCT logical sources failed — human count.
     #[must_use]
     pub const fn loss_count(&self) -> usize {
