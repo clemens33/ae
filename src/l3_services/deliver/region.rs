@@ -3343,6 +3343,27 @@ mod tests {
         );
     }
 
+    /// A style-delimited composer (codex) is drawn live only by its BOLD
+    /// prompt: read from a capture with its escapes, a busy seat with a question
+    /// in its transcript asks nothing; the same frame stripped to plain text
+    /// shows no live prompt, which is why the capture keeps its escapes.
+    #[test]
+    fn an_open_question_names_nothing_over_a_live_codex_composer() {
+        let style = InputModel::StyleDelimited;
+        let live = format!(
+            "Should I go on?\n{}",
+            codex_frame("\u{1b}[1m›\u{1b}[0m ", "")
+        );
+        assert!(composer_drawn(&live, style, Composed::NONE));
+        assert_eq!(super::open_question(&live, style, Composed::NONE), None);
+        let stripped = super::plain_text(&live);
+        assert!(!composer_drawn(&stripped, style, Composed::NONE));
+        assert_eq!(
+            super::open_question(&stripped, style, Composed::NONE).as_deref(),
+            Some("Should I go on?")
+        );
+    }
+
     #[test]
     fn an_open_question_names_nothing_over_a_drawn_composer() {
         let border = InputModel::BorderDelimited;
