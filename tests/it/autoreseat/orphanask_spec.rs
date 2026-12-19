@@ -446,3 +446,33 @@ fn orphanask_self_reseat_moves_past_gone_ask() {
     );
     assert_eq!(rig.meta_row("harness_session.main"), CARRIED);
 }
+
+/// An unpinned role opening matches `authorized` as `Identity::Routed` when
+/// the slot and session name match and the session id is absent. It must still
+/// be refused. That is the one input where `||` and `&&` in
+/// `asker_binding_holds` disagree: a missing session id is unequal, the slot
+/// matches, and `launch_id_at` of an empty id is `""`, the same as a missing
+/// launch token. `&&` would admit the withdrawal.
+#[test]
+fn orphanask_unpinned_role_opening_refuses_withdraw() {
+    let world = World::new("ow-unpinned");
+    let orc = world.session("orc", "boss", "meta_agent=true\n");
+    let id = "ae-unpinned-role";
+    let line = format!(
+        "{{\"ts\":\"2026-12-18T12:00:00Z\",\"actor\":\"boss\",\"action\":\"ask\",\
+         \"target\":\"keep\",\"ref\":\"{id}\",\"summary\":\"unpinned\",\
+         \"actor_slot\":\"main\",\"actor_session\":\"orc\",\
+         \"target_slot\":\"main\",\"target_session\":\"gone\",\
+         \"target_session_id\":\"{U_GONE}\"}}"
+    );
+    fs::write(orc.dir.join("events.jsonl"), format!("{line}\n")).expect("journal");
+    let dir = s(&orc.dir);
+    let out = world.run(Some(&orc.pane), &[WITHDRAW, &dir, id, "no"], &[]);
+    assert_ne!(out.0, Some(0), "unpinned opening withdrawn: {}", out.1);
+    assert!(
+        out.2.contains("seat binding caller differs"),
+        "stderr: {}",
+        out.2
+    );
+    assert_eq!(status_of(&orc.dir, id), Some(Status::Pending));
+}
