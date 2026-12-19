@@ -682,6 +682,20 @@ struct Facts<'a> {
     now: i64,
 }
 
+/// The give-up for a record that outlived [`AGE_BOUND_SECS`].
+const WHY_AGED: &str = "the brief went undelivered for 30 minutes";
+
+/// The give-up for a record whose attempts reached [`MAX_ATTEMPTS`].
+const WHY_TWICE: &str = "delivery was attempted twice";
+
+/// Whether a give-up for `why` is one `decide` reached only after it proved
+/// the live pane to be the record's own seat: the incarnation and pane checks
+/// come first, so the pane still holds the seat that never took the brief and
+/// what it shows is what blocked that brief.
+fn gave_up_on_own_pane(why: &str) -> bool {
+    why == WHY_AGED || why == WHY_TWICE
+}
+
 /// Weigh one record against what the cycle knows. FAIL CLOSED: every answer
 /// that is not positive proof is [`Decision::Skip`], which changes nothing.
 ///
@@ -716,10 +730,10 @@ fn decide(record: &Record, facts: &Facts<'_>) -> Decision {
         return Decision::GiveUp("the record is dated in the future");
     }
     if facts.now.saturating_sub(record.created) > AGE_BOUND_SECS {
-        return Decision::GiveUp("the brief went undelivered for 30 minutes");
+        return Decision::GiveUp(WHY_AGED);
     }
     if record.attempts >= MAX_ATTEMPTS {
-        return Decision::GiveUp("delivery was attempted twice");
+        return Decision::GiveUp(WHY_TWICE);
     }
     if facts.live_pane.is_none() {
         return Decision::Skip("no live pane carries the slot this cycle");

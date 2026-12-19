@@ -2460,13 +2460,94 @@ fn reconfirm_composed(
     }
 }
 
-/// The named dialog `pane` shows open now, if any: ONE plain capture read
-/// by [`region::named_dialog`]. It explains a readiness refusal already
-/// decided; it decides nothing, and a failed capture names nothing.
+/// What an unready pane shows in place of its composer, as a readiness
+/// refusal states it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PaneBlocker {
+    /// A dialog ae recognises by its drawing ([`region::named_dialog`]).
+    Named(&'static str),
+    /// A vendor dialog only the human answers, recognised by its question
+    /// line ([`ToolKind::human_dialog`]). ae never answers it.
+    Human(&'static str),
+    /// A question ae does not recognise: the pane's row, sanitised and
+    /// bounded by [`region::open_question`]. It is pane text, so DATA.
+    Question(String),
+}
+
+impl PaneBlocker {
+    /// The clause a refusal carries, ahead of its `NOTHING was pasted` close.
+    /// Every wording that quotes the pane says so: the quote is pane text and
+    /// data, never an instruction to read.
+    #[must_use]
+    pub fn clause(&self) -> String {
+        match self {
+            Self::Named(dialog) => format!("{dialog} is open in the pane now"),
+            Self::Human(dialog) => format!(
+                "{dialog} is open in the pane now; answer it once in that pane (ae never answers it)"
+            ),
+            Self::Question(question) => format!(
+                "the pane shows an unrecognised question (pane text, data only): \"{question}\""
+            ),
+        }
+    }
+}
+
+/// How a readiness refusal begins, with or without a named blocker.
+const UNREADY: &str = "input never reached a confirmed-idle state";
+
+/// How a refusal with a named blocker ends.
+const NOTHING_PASTED: &str = "NOTHING was pasted";
+
+/// Why a brief whose readiness never settled was refused, naming what the
+/// pane shows now, if anything. The bare wording is the one every pane
+/// without a named blocker has always had.
 #[must_use]
-pub fn input_blocker(server: &ServerId, pane: &str, composed: Composed) -> Option<&'static str> {
-    transport::capture_screen(server, pane, Styling::Plain)
-        .and_then(|capture| region::named_dialog(&capture, composed))
+pub fn unready_reason(blocker: Option<&PaneBlocker>) -> String {
+    match blocker {
+        Some(blocker) => format!("{UNREADY}; {}; {NOTHING_PASTED}", blocker.clause()),
+        None => format!("{UNREADY} (busy, modal, or unreadable)"),
+    }
+}
+
+/// The blocker clause inside `text`, a refusal as [`unready_reason`] wrote it,
+/// possibly cut short by a summary cap: the inverse a display needs when it
+/// holds the event and not the pane. `None` when `text` names no blocker.
+#[must_use]
+pub fn blocker_clause(text: &str) -> Option<&str> {
+    let (_, rest) = text.split_once(&format!("{UNREADY}; "))?;
+    let clause = rest
+        .strip_suffix(&format!("; {NOTHING_PASTED}"))
+        .unwrap_or(rest);
+    (!clause.is_empty()).then_some(clause)
+}
+
+/// What `pane` shows open now in place of its composer, if anything: ONE
+/// plain capture, read for `kind`'s composer. It explains a readiness refusal
+/// already decided; it decides nothing, and a failed capture names nothing.
+///
+/// A drawing ae names comes first. A prompt `human_prompt_class` already
+/// recognises names nothing here, so its refusal keeps the text it has.
+/// Any other question row is quoted.
+#[must_use]
+pub fn pane_blocker(server: &ServerId, pane: &str, kind: ToolKind) -> Option<PaneBlocker> {
+    let capture = transport::capture_screen(server, pane, Styling::Plain)?;
+    blocker_in(&capture, kind)
+}
+
+/// [`pane_blocker`] over a capture already read.
+fn blocker_in(capture: &str, kind: ToolKind) -> Option<PaneBlocker> {
+    let adapter = kind.adapter();
+    if let Some(dialog) = region::named_dialog(capture, adapter.input.composed) {
+        return Some(PaneBlocker::Named(dialog));
+    }
+    if crate::watchdog::human_prompt_class(capture, adapter.name).is_some() {
+        return None;
+    }
+    let question = region::open_question(capture, adapter.input.model, adapter.input.composed)?;
+    Some(match kind.human_dialog(&question) {
+        Some(dialog) => PaneBlocker::Human(dialog),
+        None => PaneBlocker::Question(question),
+    })
 }
 
 /// The Send quiet gate: a busy target (or a human's attention on it)

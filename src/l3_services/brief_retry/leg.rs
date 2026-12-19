@@ -169,11 +169,21 @@ fn run_with_wait(
     match decide(&record, &facts) {
         Decision::Skip(why) => refuse(
             err,
-            &skip_clause(name, why, ready, &server, &resolved.pane, input.composed),
+            &skip_clause(name, why, ready, &server, &resolved.pane, seat.tool),
         ),
         Decision::GiveUp(why) => {
             let witness = render(&record);
-            give_up(dir, &record, name, why, witness.as_bytes(), now, err)?;
+            // What the pane shows is said only when the give-up proved the
+            // pane to be the record's own live seat: another seat's screen is
+            // never quoted for this brief.
+            let shown = (alive && super::gave_up_on_own_pane(why))
+                .then(|| crate::deliver::pane_blocker(&server, &resolved.pane, seat.tool))
+                .flatten();
+            let why = match shown {
+                Some(blocker) => format!("{why}; {}", blocker.clause()),
+                None => why.to_owned(),
+            };
+            give_up(dir, &record, name, &why, witness.as_bytes(), now, err)?;
             writeln!(err, "ae: brief for {name} given up — {why}")?;
             Ok(EXIT_FAILED)
         }
@@ -223,16 +233,17 @@ fn skip_clause(
     ready: bool,
     server: &crate::inventory::ServerId,
     pane: &str,
-    composed: crate::tool::Composed,
+    tool: crate::tool::ToolKind,
 ) -> String {
     let shown = if ready {
         None
     } else {
-        crate::deliver::input_blocker(server, pane, composed)
+        crate::deliver::pane_blocker(server, pane, tool)
     };
     match shown {
-        Some(dialog) => format!(
-            "skipped for {name} — {why}; {dialog} is open in the pane now; NOTHING was pasted"
+        Some(blocker) => format!(
+            "skipped for {name} — {why}; {}; NOTHING was pasted",
+            blocker.clause()
         ),
         None => format!("skipped for {name} — {why}"),
     }

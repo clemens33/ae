@@ -1385,8 +1385,41 @@ fn enrich_table_and_brief(snapshot: &liveness::Snapshot, world: &mut listing::Wo
             if let Some(fact) = run::instructions::judge(&record.path, &bytes, &seat.slot, name) {
                 entry.instructions.push((agent.name.clone(), fact));
             }
+            let events = record
+                .snapshot
+                .events
+                .as_ref()
+                .filter(|read| !read.lost_records())
+                .map(|read| read.events.as_slice());
+            if let Some(clause) = pending_blocker(&record.path, (&seat.slot, &agent.name), events) {
+                entry.pending_briefs.push((agent.name.clone(), clause));
+            }
         }
     }
+}
+
+/// The pane blocker the refusal of `agent`'s undelivered brief named, while
+/// the slot still holds that brief's record: the clause as the latest
+/// `spawn-failed` event of that agent says it. A delivered or given-up brief
+/// has no record, so nothing is said. Nothing is read from a pane here: a
+/// listing may not reach the seat's tmux server, and the event is what the
+/// refusal wrote when it looked. `None` when no blocker was named.
+fn pending_blocker(
+    dir: &std::path::Path,
+    (slot, agent): (&str, &str),
+    events: Option<&[events::Event]>,
+) -> Option<String> {
+    brief_retry::read(dir, slot)?.ok()?;
+    events?
+        .iter()
+        .rev()
+        .find(|event| {
+            event.action == spawn::SPAWN_FAILED_ACTION && event.target.as_deref() == Some(agent)
+        })?
+        .summary
+        .as_deref()
+        .and_then(deliver::blocker_clause)
+        .map(str::to_owned)
 }
 
 /// Whether a parsed request needs the durable world behind `ae list`.

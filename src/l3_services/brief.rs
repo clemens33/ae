@@ -390,6 +390,10 @@ pub struct Card {
     /// ([`crate::digest::StaleInstructions::brief_line`]), printed after the
     /// agents.
     pub instructions: Vec<String>,
+    /// One line per running seat whose undelivered brief still waits on a
+    /// pane blocker its refusal named (a dialog, or a pane quote marked as
+    /// pane text), printed after the instructions.
+    pub pending_briefs: Vec<String>,
     /// The main seat's requested reseat, shown below its roster.
     pub requested_reseat: Option<String>,
 }
@@ -500,6 +504,7 @@ fn push_card(out: &mut String, card: &Card) {
     }
 
     push_instructions(out, &card.instructions, str::to_owned);
+    push_instructions(out, &card.pending_briefs, str::to_owned);
     if let Some(reseat) = &card.requested_reseat {
         out.push_str("  ");
         out.push_str(&clip(Some(reseat), "", WIDTH - 2));
@@ -523,6 +528,17 @@ fn push_instructions(out: &mut String, lines: &[String], tidy: fn(&str) -> Strin
         out.push_str(&tidy(line));
         out.push('\n');
     }
+}
+
+/// The line for one seat whose brief waits on a pane blocker: the seat, then
+/// the refusal's clause, cleaned whole. A pane quote in the clause is already
+/// marked as pane text and data.
+fn pending_line(agent: &str, clause: &str) -> String {
+    format!(
+        "  {} brief pending: {}",
+        clean_text(agent),
+        clean_text(clause)
+    )
 }
 
 /// `<name> · <status> · attn:<reason> · ae <ver> · <branch><dirty> · <path>` —
@@ -828,6 +844,11 @@ fn build_card(
             .instructions
             .iter()
             .map(|(agent, fact)| fact.brief_line(agent))
+            .collect(),
+        pending_briefs: entry
+            .pending_briefs
+            .iter()
+            .map(|(agent, clause)| pending_line(agent, clause))
             .collect(),
         requested_reseat: entry
             .requested_reseat
@@ -1510,6 +1531,7 @@ fn push_full_card(out: &mut String, full: &FullCard) {
     }
 
     push_instructions(out, &card.instructions, clean_text);
+    push_instructions(out, &card.pending_briefs, clean_text);
     if let Some(reseat) = &card.requested_reseat {
         out.push_str("  ");
         out.push_str(&clean_text(reseat));
@@ -1590,6 +1612,7 @@ mod tests {
             degraded: false,
             memo_unreadable: false,
             instructions: Vec::new(),
+            pending_briefs: Vec::new(),
             requested_reseat: None,
         }
     }

@@ -723,6 +723,12 @@ pub struct SessionEntry {
     /// brief only, like [`Self::wait_end`]: `ae list` and `ae brief` fill it,
     /// and the JSON key set is a published contract.
     pub(crate) instructions: Vec<(String, StaleInstructions)>,
+    /// Each running seat whose brief still waits on a pane blocker its refusal
+    /// named, by agent name, in roster order: the clause as the refusal
+    /// wrote it (a pane quote is marked as pane text). `ae brief` only,
+    /// filled with [`Self::instructions`]; the JSON key set is a published
+    /// contract and the table keeps its format.
+    pub(crate) pending_briefs: Vec<(String, String)>,
     /// The main seat's requested reseat, for the table and briefs only.
     pub(crate) requested_reseat: Option<RequestedReseatDisplay>,
     /// The proved orchestrator's own unread relay evidence from this fleet
@@ -828,6 +834,7 @@ impl SessionEntry {
             established_runtime_dead_agents: Vec::new(),
             wait_end: None,
             instructions: Vec::new(),
+            pending_briefs: Vec::new(),
             requested_reseat: None,
             unread_relays: None,
         }
