@@ -1,0 +1,9 @@
+────────────────────────────────────────────────────────────────────────────────
+ Turn on cloud memory for local sessions?
+
+ Claude Code can save project memory to your account across devices.
+
+ ❯ Yes
+   No
+
+ Enter to confirm · Esc to cancel
