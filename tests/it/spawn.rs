@@ -3079,6 +3079,10 @@ fn a_taskless_spawn_skips_a_slot_a_pending_assignment_reserves() {
     );
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "frozen acceptance fixtures, bounded; the spec bytes stay as gated"
+)]
 #[path = "firstrun_spec.rs"]
 mod firstrun_spec;
 #[path = "s4_spawn.rs"]
