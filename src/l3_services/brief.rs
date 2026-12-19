@@ -2600,6 +2600,33 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_brief_line_names_the_seat_and_the_blocker_in_both_cards() {
+        let line = super::pending_line(
+            "scr\tibe",
+            "the pane shows an unrecognised question (pane text, data only): \"Sync?\"\u{1b}[2K",
+        );
+        assert_eq!(
+            line,
+            "  scr ibe brief pending: the pane shows an unrecognised question (pane text, data only): \"Sync?\" [2K"
+        );
+        assert!(!line.contains('\u{1b}'));
+
+        let mut default = card("alpha");
+        default.pending_briefs = vec![line.clone()];
+        let rendered = render(&[default]);
+        let rows: Vec<&str> = rendered.lines().collect();
+        let at = rows.iter().position(|row| *row == line).expect("the line");
+        let agents = rows.iter().position(|row| row.starts_with("  agents:"));
+        let needs = rows.iter().position(|row| row.starts_with("  needs you:"));
+        assert!(agents < Some(at) && Some(at) < needs, "{rendered}");
+
+        let mut whole = full("alpha", UUID, Declarations::Seats(Vec::new()));
+        whole.card.pending_briefs = vec![line.clone()];
+        assert!(render_full(&[whole]).lines().any(|row| row == line));
+        assert!(!render(&[card("beta")]).contains("brief pending"));
+    }
+
+    #[test]
     fn a_requested_reseat_line_is_clipped_on_a_default_card_and_cleaned_whole_in_full() {
         let tail = "w".repeat(120);
         let raw = format!("requested reseat refused:\n\t\x1b{tail} end");

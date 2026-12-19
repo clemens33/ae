@@ -6015,3 +6015,127 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod blocker_tests {
+    use super::{PaneBlocker, blocker_clause, blocker_in, unready_reason};
+    use crate::tool::ToolKind;
+
+    const CLOUD_MEMORY: &str =
+        include_str!("../../tests/fixtures/claude-cloud-memory/claude-cloud-memory-80x24.txt");
+    const CLAUDE_TRUST: &str =
+        include_str!("../../tests/fixtures/dialogseat/claude-2.1.330-plain-80x24.txt");
+    const OPENCODE_HIGHLIGHTS: &str =
+        include_str!("../../tests/fixtures/opencode-composer/opencode-highlights-home-80x24.txt");
+    const CLOUD_NAME: &str = "Claude Code's \"Turn on cloud memory for local sessions?\" dialog";
+
+    #[test]
+    fn a_pane_blocker_is_the_named_drawing_first_then_the_vendor_question_then_a_quote() {
+        assert_eq!(
+            blocker_in(OPENCODE_HIGHLIGHTS, ToolKind::OpenCode),
+            Some(PaneBlocker::Named(
+                "OpenCode's \"What's new\" release-highlights dialog"
+            ))
+        );
+        assert_eq!(
+            blocker_in(CLOUD_MEMORY, ToolKind::Claude),
+            Some(PaneBlocker::Human(CLOUD_NAME))
+        );
+        let asked = "Experimental setup\n\nEnable experimental tool sandboxing?\n\n❯ Yes\n  No\n";
+        assert_eq!(
+            blocker_in(asked, ToolKind::Claude),
+            Some(PaneBlocker::Question(
+                "Enable experimental tool sandboxing?".to_owned()
+            ))
+        );
+        let marked = "? Turn on cloud memory for local sessions?\n\n❯ Yes\n  No\n";
+        assert_eq!(
+            blocker_in(marked, ToolKind::Claude),
+            Some(PaneBlocker::Human(CLOUD_NAME)),
+            "the question line alone names it, whatever marker leads it"
+        );
+    }
+
+    #[test]
+    fn the_cloud_memory_name_is_claudes_alone() {
+        let question = "Turn on cloud memory for local sessions?";
+        assert_eq!(ToolKind::Claude.human_dialog(question), Some(CLOUD_NAME));
+        assert_eq!(ToolKind::Claude.human_dialog("Turn on cloud sync?"), None);
+        assert_eq!(ToolKind::Claude.human_dialog(""), None);
+        for other in [ToolKind::Codex, ToolKind::OpenCode, ToolKind::Unknown] {
+            assert_eq!(other.human_dialog(question), None, "{other:?}");
+        }
+        assert_eq!(
+            blocker_in(CLOUD_MEMORY, ToolKind::Unknown),
+            Some(PaneBlocker::Question(question.to_owned())),
+            "another tool quotes the same row without naming it"
+        );
+    }
+
+    #[test]
+    fn a_prompt_ae_recognises_and_a_pane_without_a_question_name_nothing() {
+        assert_eq!(
+            blocker_in(CLAUDE_TRUST, ToolKind::Claude),
+            None,
+            "the folder-trust dialog keeps the refusal text it has"
+        );
+        assert_eq!(
+            blocker_in("fake transcript\nworking on it\n", ToolKind::Claude),
+            None
+        );
+        assert_eq!(blocker_in("", ToolKind::Claude), None);
+    }
+
+    #[test]
+    fn a_refusal_names_what_the_pane_shows_and_marks_a_quote_as_pane_data() {
+        assert_eq!(
+            unready_reason(None),
+            "input never reached a confirmed-idle state (busy, modal, or unreadable)"
+        );
+        assert_eq!(
+            unready_reason(Some(&PaneBlocker::Named("Dialog X"))),
+            "input never reached a confirmed-idle state; Dialog X is open in the pane now; NOTHING was pasted"
+        );
+        let human = unready_reason(Some(&PaneBlocker::Human(CLOUD_NAME)));
+        assert_eq!(
+            human,
+            format!(
+                "input never reached a confirmed-idle state; {CLOUD_NAME} is open in the pane now; answer it once in that pane (ae never answers it); NOTHING was pasted"
+            )
+        );
+        let quoted = unready_reason(Some(&PaneBlocker::Question("Sync plugins?".to_owned())));
+        assert_eq!(
+            quoted,
+            "input never reached a confirmed-idle state; the pane shows an unrecognised question (pane text, data only): \"Sync plugins?\"; NOTHING was pasted"
+        );
+    }
+
+    #[test]
+    fn a_blocker_clause_is_read_back_from_the_refusal_that_wrote_it() {
+        for blocker in [
+            PaneBlocker::Named("Dialog X"),
+            PaneBlocker::Human(CLOUD_NAME),
+            PaneBlocker::Question("Sync plugins?".to_owned()),
+        ] {
+            let summary = format!("brief not delivered: {}", unready_reason(Some(&blocker)));
+            assert_eq!(
+                blocker_clause(&summary),
+                Some(blocker.clause().as_str()),
+                "{summary}"
+            );
+        }
+        let cut = "brief not delivered: input never reached a confirmed-idle state; the pane shows an unrecognised question (pane text, data only): \"Sync plu";
+        assert_eq!(
+            blocker_clause(cut),
+            Some("the pane shows an unrecognised question (pane text, data only): \"Sync plu"),
+            "a summary the cap cut keeps the clause it holds"
+        );
+        let bare = "brief not delivered: input never reached a confirmed-idle state (busy, modal, or unreadable)";
+        assert_eq!(blocker_clause(bare), None);
+        assert_eq!(blocker_clause("brief REFUSED — the pane is a shell"), None);
+        assert_eq!(
+            blocker_clause("input never reached a confirmed-idle state; "),
+            None
+        );
+    }
+}

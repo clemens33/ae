@@ -3281,4 +3281,80 @@ mod tests {
             assert_eq!(super::content(&frame, border), None, "{shown:?}");
         }
     }
+
+    /// The reconstructed cloud-memory frame: a rule, the question, two
+    /// options and a hint, with no composer.
+    const CLOUD_MEMORY: &str =
+        include_str!("../../../tests/fixtures/claude-cloud-memory/claude-cloud-memory-80x24.txt");
+
+    fn question(frame: &str) -> Option<String> {
+        super::open_question(frame, InputModel::BorderDelimited, Composed::NONE)
+    }
+
+    #[test]
+    fn an_open_question_is_the_last_question_row_of_a_pane_without_a_composer() {
+        assert_eq!(
+            question(CLOUD_MEMORY).as_deref(),
+            Some("Turn on cloud memory for local sessions?")
+        );
+        let two = "First question?\n\nSecond question?\n\n❯ Yes\n  No\n";
+        assert_eq!(question(two).as_deref(), Some("Second question?"));
+        assert_eq!(question("nothing asked\n❯ Yes\n  No\n"), None);
+        assert_eq!(question(""), None);
+    }
+
+    #[test]
+    fn an_open_question_is_pane_text_cleaned_to_one_line() {
+        let raw = "\u{1b}[31m│ Allow \tcustom\u{7}\u{a0} hook? │\u{1b}[0m\r\n";
+        assert_eq!(question(raw).as_deref(), Some("Allow custom hook?"));
+        let osc = "\u{1b}]0;title\u{7}Really delete?\u{1b}[2K\n";
+        assert_eq!(question(osc).as_deref(), Some("Really delete?"));
+    }
+
+    #[test]
+    fn an_open_question_is_cut_to_the_cap_and_a_cut_ends_in_an_ellipsis() {
+        let at_cap = format!("{}?", "q".repeat(super::QUESTION_CAP - 1));
+        assert_eq!(at_cap.chars().count(), super::QUESTION_CAP);
+        assert_eq!(question(&at_cap), Some(at_cap.clone()));
+        let over = format!("{}?", "q".repeat(super::QUESTION_CAP));
+        let cut = question(&over).expect("a question over the cap is cut, not dropped");
+        assert_eq!(cut.chars().count(), super::QUESTION_CAP);
+        assert!(cut.ends_with('…') && cut.starts_with("qqq"), "{cut}");
+        let wide = format!("{}?", "界".repeat(super::QUESTION_CAP));
+        let cut = question(&wide).expect("a wide question is cut by characters");
+        assert_eq!(cut.chars().count(), super::QUESTION_CAP);
+    }
+
+    #[test]
+    fn an_open_question_reads_only_the_last_non_empty_rows() {
+        let after = |count: usize| {
+            let rows: Vec<String> = (0..count).map(|row| format!("row {row}")).collect();
+            format!("Old question?\n\n{}\n", rows.join("\n\n"))
+        };
+        assert_eq!(
+            question(&after(super::QUESTION_ROWS - 1)).as_deref(),
+            Some("Old question?"),
+            "the twentieth row from the bottom is read"
+        );
+        assert_eq!(
+            question(&after(super::QUESTION_ROWS)),
+            None,
+            "the twenty-first is not"
+        );
+    }
+
+    #[test]
+    fn an_open_question_names_nothing_over_a_drawn_composer() {
+        let border = InputModel::BorderDelimited;
+        let quoted = format!("Should I go on?\n{CLAUDE_IDLE_WIDE_STATUS}");
+        assert!(composer_drawn(&quoted, border, Composed::NONE));
+        assert_eq!(question(&quoted), None);
+        let opencode = ToolKind::OpenCode.adapter().input;
+        let boxed = format!("Is this fine?\n{OPENCODE_COMPOSED}");
+        assert!(composer_drawn(&boxed, opencode.model, opencode.composed));
+        assert_eq!(
+            super::open_question(&boxed, opencode.model, opencode.composed),
+            None
+        );
+    }
 }
