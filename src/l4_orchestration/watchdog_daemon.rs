@@ -67,7 +67,7 @@ use ticker::{
     tick_pane_duties, wait_between_cycles, wait_between_cycles_with,
 };
 mod quota_carry;
-pub(crate) use quota_carry::in_lead_pair;
+pub(crate) use crate::roster::in_lead_pair;
 use quota_carry::{
     GO_USAGE_FLYING, QuotaAction, QuotaCarry, QuotaDelivery, QuotaInputs, ask_receipt,
     delivered_receipts, history_clock, history_same, limit_wake_in, live_model,

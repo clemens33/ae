@@ -6,6 +6,7 @@ use super::{
     ACTOR, AtomicBool, Event, HOLD_MAX_CYCLES, Knobs, PaneState, Path, QuotaLevel, RosterEntry,
     launch_id_for, quiet_hash,
 };
+use crate::roster::in_lead_pair;
 
 /// Labels are not identity: the canonical source and vendor dimensions are.
 ///
@@ -239,12 +240,6 @@ pub(super) fn history_same(
         && a.resets_at == b.resets_at
         && a.observed_at == b.observed_at
         && a.policy == b.policy
-}
-
-/// Whether the seat at `slot` is one of the lead pair: the main seat, and
-/// worker.0 in a lead-pair layout.
-pub(crate) fn in_lead_pair(slot: &str, lead_pair: bool) -> bool {
-    slot == "main" || (lead_pair && slot == "worker.0")
 }
 
 pub(super) fn quota_recipients(roster: &[RosterEntry], lead_pair: bool) -> Vec<QuotaRecipient> {

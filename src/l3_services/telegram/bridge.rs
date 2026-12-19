@@ -351,7 +351,7 @@ fn session_facts(name: &str, dir: &Path, bytes: &[u8], last_active: Option<i64>)
 fn lead_pair(bytes: &[u8], meta: &Meta) -> Vec<String> {
     let lead_pair = crate::lifecycle::meta_value(bytes, "layout") == "lead-pair";
     let mut seats: Vec<_> = (meta.roster().iter())
-        .filter(|entry| crate::watchdog_daemon::in_lead_pair(&entry.slot, lead_pair))
+        .filter(|entry| crate::roster::in_lead_pair(&entry.slot, lead_pair))
         .collect();
     seats.sort_by_key(|entry| entry.slot != "main");
     seats.iter().map(|entry| entry.name.clone()).collect()

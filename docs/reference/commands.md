@@ -727,6 +727,7 @@ my-app · running · attn:waiting-user · ae 2026.9.5 · created 2d ago · start
 | `topics:` | the **latest** record per `memo` topic, newest topic first — see the topic convention below |
 | `agents:` | one line per roster agent: its declared state, how long ago it declared, and the reason it gave. After them, one `  instructions stale since ae <V>: <agent> · recover: <command>` (or `instructions unverified …`) line per running seat whose instructions [`ae list`](#ae-list) marks |
 | `needs you:` | one row per roster agent — main, colead, workers and spawned seats alike — whose attention reason needs you (`waiting-user`, `blocked` with an escalated `waiting-agent`, `limit`, `throttled`, `dead`): the agent, the reason, its age and the declared reason (or `no reason given`), each full reason wrapped across as many bounded lines as needed. `stale` and unanswered asks/reviews stay out; the header carries the `unanswered:<n>` count. An empty section reads `none recorded` |
+| `needs the orchestrator:` | one row per agent whose current declaration is `waiting-agent --on @orchestrator`: the agent, its age and the whole question. It is left out when there is none. A fresh one is not in `needs you:`; past its `waiting-agent` ceiling the agent is there too, as `blocked` |
 
 ### `--full` — nothing clipped, and the declaration view tokens
 
@@ -774,7 +775,7 @@ ae brief --all --full      # every running session, most actionable first
 
 #### `declarations:`
 
-After `needs you:`, one row per roster seat whose **latest** declaration is `waiting-user` or
+After `needs you:` and any `needs the orchestrator:` rows, one row per roster seat whose **latest** declaration is `waiting-user` or
 `blocked`: the owner, the state and the declaration's **view token**. The state is the one the
 `agents:` line shows, and the declaration is the one whose reason that line shows. A seat that
 has declared anything else has no row. When the world read the event journal only in part, the
