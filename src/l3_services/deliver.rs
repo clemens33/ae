@@ -4151,12 +4151,12 @@ mod chatq1_spec;
 #[cfg(test)]
 mod tests {
     use super::{
-        DeferHeld, Failure, LivenessRefusal, Occupancy, PaneLiveness, Request, Shape, Snapshot,
-        SubmitState, TargetInput, UNVERIFIED, Unproven, Unverifiable, VERIFY_POLL, Verified,
-        buffer_name, choose_input, frame, freshest_view, instant_alive, is_name_safe, judge_notice,
-        notice_budget, observed_liveness, pane_settled, pre_input_refusal, settle, settle_for,
-        staged_after_settle, staged_verdict, store_body, under_lock_refusal, unmodelled_ready,
-        unproven_line, verified,
+        DeferHeld, Failure, LivenessRefusal, Occupancy, PaneBlocker, PaneLiveness, Request, Shape,
+        Snapshot, SubmitState, TargetInput, UNVERIFIED, Unproven, Unverifiable, VERIFY_POLL,
+        Verified, blocker_clause, blocker_in, buffer_name, choose_input, frame, freshest_view,
+        instant_alive, is_name_safe, judge_notice, notice_budget, observed_liveness, pane_settled,
+        pre_input_refusal, settle, settle_for, staged_after_settle, staged_verdict, store_body,
+        under_lock_refusal, unmodelled_ready, unproven_line, unready_reason, verified,
     };
     use crate::deliver::region::Reading;
     use crate::inventory::ServerId;
@@ -6017,12 +6017,6 @@ mod tests {
             "{empty}"
         );
     }
-}
-
-#[cfg(test)]
-mod blocker_tests {
-    use super::{PaneBlocker, blocker_clause, blocker_in, unready_reason};
-    use crate::tool::ToolKind;
 
     const CLOUD_MEMORY: &str =
         include_str!("../../tests/fixtures/claude-cloud-memory/claude-cloud-memory-80x24.txt");
