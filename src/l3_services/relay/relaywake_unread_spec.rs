@@ -1,7 +1,7 @@
 //! relaywake overview-line acceptance: the overview line of the orchestrator's
 //! unread relays. N counts unread replies and closures; the ids are distinct,
-//! in entry order, at most five, then `+M more`. Nothing unread, or nothing
-//! known, prints no line.
+//! in entry order, at most five, then `+M more`. Nothing unread from a whole
+//! read prints no line; nothing proved unread from an incomplete read says so.
 
 #![allow(
     clippy::expect_used,
@@ -30,9 +30,12 @@ fn unread(entries: Vec<UnreadEntry>, incomplete: bool) -> UnreadRelays {
 }
 
 #[test]
-fn rw_o1_nothing_unread_prints_no_line_even_when_a_read_was_incomplete() {
+fn rw_o1_nothing_unread_prints_no_line_only_when_the_read_was_whole() {
     assert_eq!(unread(Vec::new(), false).line(), None);
-    assert_eq!(unread(Vec::new(), true).line(), None);
+    assert_eq!(
+        unread(Vec::new(), true).line().as_deref(),
+        Some("relay replies unread: unknown (incomplete relay evidence)")
+    );
 }
 
 #[test]

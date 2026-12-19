@@ -484,6 +484,9 @@ pub fn set_after_classify_hook(hook: Option<fn(&std::path::Path)>) {
 mod socket_spec;
 
 #[cfg(test)]
+mod relaywake_unknown_spec;
+
+#[cfg(test)]
 mod world_spec;
 
 #[cfg(test)]
