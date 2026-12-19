@@ -198,11 +198,6 @@ const FORCE_SECS: i64 = 7 * 86_400;
 /// How many owner answers the seat pack lists.
 const FORCE_MAX: usize = 8;
 
-/// How many asks one scan proves at most, so a journal that holds thousands of
-/// console asks that all fail the proof cannot make every pack read it that
-/// many times. The newest asks are proven first.
-const PROOFS_MAX: usize = 64;
-
 /// The owner words in force for the session at `dir` at `now`, for the seat
 /// pack: the asks that [`prove`] — the proof `requests --verify` runs — accepts
 /// as owner ingress, said strictly under seven days ago and not in the future,
@@ -212,6 +207,12 @@ const PROOFS_MAX: usize = 64;
 /// A session that records no usable `session_id`, or whose own journal cannot
 /// be read strictly, answers `Unknown` with the reason `requests --verify`
 /// gives, because no proof can run and `none` would claim what nobody read.
+///
+/// The scan has no proof budget on purpose: a budget that stopped it early
+/// would leave the answers behind it unread, and an empty list would then say
+/// `none` about asks nobody proved. It proves the candidates newest opening
+/// first until [`settled`] or the list ends. Each proof reads the journal once,
+/// so the cost is bounded by the console asks opened in the last seven days.
 pub(crate) fn owner_answers(dir: &Path, now: Timestamp) -> OwnerAnswers {
     let own = meta::session_id_in(dir);
     if own.is_empty() {
@@ -221,26 +222,33 @@ pub(crate) fn owner_answers(dir: &Path, now: Timestamp) -> OwnerAnswers {
         Ok(events) => events,
         Err(why) => return OwnerAnswers::Unknown(why),
     };
+    OwnerAnswers::Held(scan(candidates(&events, &own, now), now, |id| {
+        prove(dir, id).ok().map(|proof| (proof.said, proof.text))
+    }))
+}
+
+/// Prove `candidates`, newest opening first, until [`settled`] or the list
+/// ends, and hold the ones in force at `now`. `proved` answers, for one id, the
+/// time and the words of an ask that proves as owner ingress, and `None` for
+/// one that does not.
+fn scan(
+    candidates: Vec<(Timestamp, String)>,
+    now: Timestamp,
+    mut proved: impl FnMut(&str) -> Option<(Timestamp, String)>,
+) -> Vec<OwnerAnswer> {
     let mut held: Vec<OwnerAnswer> = Vec::new();
-    for (opened, id) in candidates(&events, &own, now).into_iter().take(PROOFS_MAX) {
+    for (opened, id) in candidates {
         if settled(&held, opened) {
             break;
         }
-        let Ok(proof) = prove(dir, &id) else {
+        let Some((said, words)) = proved(&id) else {
             continue;
         };
-        if in_force(proof.said, now) {
-            hold(
-                &mut held,
-                OwnerAnswer {
-                    id,
-                    said: proof.said,
-                    words: proof.text,
-                },
-            );
+        if in_force(said, now) {
+            hold(&mut held, OwnerAnswer { id, said, words });
         }
     }
-    OwnerAnswers::Held(held)
+    held
 }
 
 /// The ids of the asks in `events` that could prove as the owner's words of the
@@ -545,7 +553,7 @@ mod tests {
 
     use super::{
         FORCE_MAX, FORCE_SECS, Next, candidates, hold, in_force, opening_step, owner_answers,
-        owner_section, prove, run, settled,
+        owner_section, prove, run, scan, settled,
     };
     use crate::relay::{OwnerAsk, parse, sections};
     use crate::seatpack::{OwnerAnswer, OwnerAnswers};
@@ -744,6 +752,70 @@ mod tests {
             !settled(&held, at(106)),
             "opened after it can still be newer"
         );
+    }
+
+    /// The id whose last eight hex digits are `n`.
+    fn scan_id(n: u32) -> String {
+        format!("ae-20261219T120000Z-{n:08x}")
+    }
+
+    /// The `n` of an id that [`scan_id`] made.
+    fn scan_n(id: &str) -> u32 {
+        u32::from_str_radix(&id[id.len() - 8..], 16).unwrap_or(0)
+    }
+
+    /// A scan has no proof budget: answers behind any number of asks that fail
+    /// the proof are still found, so an empty list never says `none` about
+    /// asks that nobody proved.
+    #[test]
+    fn a_scan_proves_every_candidate_until_settled_and_finds_an_answer_behind_many_failures() {
+        let mut candidates: Vec<(Timestamp, String)> =
+            (1..=200).map(|n| (at(i64::from(n)), scan_id(n))).collect();
+        candidates.push((at(500), scan_id(500)));
+        let mut asked = 0_usize;
+        let held = scan(candidates, at(0), |id| {
+            asked += 1;
+            (scan_n(id) == 500).then(|| (at(500), "old words".to_owned()))
+        });
+        assert_eq!(asked, 201, "every candidate was proven");
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].id, scan_id(500));
+        assert_eq!(held[0].words, "old words");
+    }
+
+    #[test]
+    fn a_scan_stops_when_no_later_ask_can_beat_the_eighth_answer() {
+        let candidates: Vec<(Timestamp, String)> = (1..=12)
+            .map(|n| (at(i64::from(n) * 10), scan_id(n * 10)))
+            .collect();
+        let mut asked = Vec::new();
+        let held = scan(candidates, at(0), |id| {
+            asked.push(scan_n(id));
+            Some((at(i64::from(scan_n(id))), "w".to_owned()))
+        });
+        assert_eq!(asked, [10, 20, 30, 40, 50, 60, 70, 80], "no ninth proof");
+        let ids: Vec<u32> = held.iter().map(|answer| scan_n(&answer.id)).collect();
+        assert_eq!(ids, [10, 20, 30, 40, 50, 60, 70, 80]);
+    }
+
+    #[test]
+    fn a_scan_lists_by_the_time_said_and_leaves_out_what_is_not_in_force() {
+        // A relay opened 100 s ago that quotes an owner ask said 300 s ago, and
+        // an own-chat ask opened and said 200 s ago: the chat ask is newer.
+        let candidates = vec![
+            (at(100), scan_id(1)),
+            (at(150), scan_id(2)),
+            (at(200), scan_id(3)),
+            (at(250), scan_id(4)),
+        ];
+        let held = scan(candidates, at(0), |id| match scan_n(id) {
+            1 => Some((at(300), "relay".to_owned())),
+            2 => Some((at(-1), "future".to_owned())),
+            3 => Some((at(200), "chat".to_owned())),
+            _ => Some((at(FORCE_SECS), "a week old".to_owned())),
+        });
+        let ids: Vec<u32> = held.iter().map(|answer| scan_n(&answer.id)).collect();
+        assert_eq!(ids, [3, 1], "newest said first; future and week-old out");
     }
 
     /// One journal line: an `action` record of request `id` by `actor`, opened
