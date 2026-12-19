@@ -105,6 +105,7 @@ mod quietwake;
 mod reset_expiry;
 mod schedwake;
 mod self_reseat;
+mod stale_topics;
 
 /// The panes that are not agents: unstamped, tmux's own null, this daemon, the
 /// events pane, and the two older names a session can still carry.

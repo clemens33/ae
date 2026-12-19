@@ -397,6 +397,8 @@ impl Cycle<'_> {
             rendered.push_str(&line);
             rendered.push('\n');
         }
+        // Out of the hash as well: a stale topic alone never makes one due.
+        super::stale_topics::append(&mut rendered, self.meta_dir, self.session, world);
         let hash = crate::overview::semantic_hash(&cards, self.session);
         let checkpoint = match crate::watchdog_state::overview_heartbeat(self.meta_dir, now) {
             Ok(checkpoint) => checkpoint,

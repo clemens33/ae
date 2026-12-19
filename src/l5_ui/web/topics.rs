@@ -14,13 +14,7 @@ use crate::events::{Event, SessionKey};
 use crate::store::SourceRead;
 use crate::topic::{self, Card, Group};
 
-/// The largest `memo.tsv` a source may have, in bytes; one byte more and the
-/// source contributes nothing.
-pub const MEMO_MAX: u64 = 8 * 1024 * 1024;
-
-/// The marker the retired reserved category wrote after a DECIDE item. It is
-/// inert text now: a terminal one names no topic and is not shown.
-const LEGACY_MARKER: &str = "#reserved";
+pub use crate::topic::{MEMO_MAX, decide_tags, without_legacy_marker};
 
 /// What kind of owner action a wait is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -431,40 +425,6 @@ fn memo(
             None
         }
     }
-}
-
-/// The text before `text`'s last word when that word is exactly the legacy
-/// marker, trailing white space dropped. `None` for any other last word,
-/// including a longer one such as `#reserved-too` and a marker followed by
-/// another tag.
-fn before_legacy_marker(text: &str) -> Option<&str> {
-    let trimmed = text.trim_end();
-    let (head, last) = trimmed
-        .rsplit_once(char::is_whitespace)
-        .unwrap_or(("", trimmed));
-    (last == LEGACY_MARKER).then(|| head.trim_end())
-}
-
-/// `text` without a legacy `#reserved` that is its last word, which is how the
-/// page and the app show a DECIDE row. Only that terminal marker is inert:
-/// `#reserved` anywhere else is an ordinary tag. A text that is only the
-/// marker shows as empty.
-#[must_use]
-pub fn without_legacy_marker(text: &str) -> &str {
-    before_legacy_marker(text).unwrap_or(text)
-}
-
-/// The topics a DECIDE `text` tags: its `#slug` tags, a legacy terminal
-/// `#reserved` marker aside.
-#[must_use]
-pub fn decide_tags(text: &str) -> Vec<&str> {
-    let mut tags = topic::tags(text);
-    if let Some(head) = before_legacy_marker(text)
-        && !topic::tags(head).contains(&"reserved")
-    {
-        tags.retain(|tag| *tag != "reserved");
-    }
-    tags
 }
 
 /// Add `wait` to each slug its text tags, or to the untagged list when

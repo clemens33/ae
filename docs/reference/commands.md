@@ -2797,6 +2797,11 @@ positive values below 60 seconds are clamped to 60, one normal watchdog cycle.
 A change in the `NEEDS YOU` set does not wait for the spacing: it goes on the
 next free cycle. A stale desk record adds one `Desk stale:` line to the next
 due overview and is never a turn of its own.
+Stale topics of the orchestrator's own memo ride the next due overview in the same way,
+in one `STALE TOPICS` section of at most five topics and an `and N more` line. It names a
+`moving` topic without an update for over 6 hours, a `moving` topic while every seat
+except main is done, and a `needs` topic that no DECIDE item on the desk tags. What
+cannot be read shows as `topics: unknown (<reason>)`.
 It never escalates the orchestrator to a stale `attn:` alert (idle between changes is normal for a monitor).
 Workers/spawned agents in the same session keep the normal watchdog.
 

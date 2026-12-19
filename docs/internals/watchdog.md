@@ -359,6 +359,19 @@ acknowledgement. If a human instruction is already in progress, the seat
 finishes it before acknowledging; an overview is a notification, never a
 replacement task. The seat never runs `ae brief --all` on a timer.
 
+**Stale topics.** `watchdog_daemon/stale_topics.rs` reads the orchestrator's own `memo.tsv`
+and desk record and appends the section that the pure `topic::stale` judges and renders. A
+`moving` topic is stale when its newest record is strictly older than
+`topic::stale::MOVING_STALE_SECS` (6 hours), or while the session has a seat other than main
+and each of them declared `done`; main's own `done` only acknowledges an overview. A `needs`
+topic is stale when no DECIDE item tags its slug. `quiet`, `parked` and `closed` topics never
+show. The oldest come first, at most `MAX_LINES` (5) are named and the rest counted. A memo
+or desk that cannot be read, and a record without a readable state, show in one
+`topics: unknown (<reason>)` line. An incomplete journal or roster proves no seat done. The
+section stays out of the overview hash, as the relay line does, so a stale topic alone never
+makes an overview due. The read covers no archived memo and no other session, and writes
+nothing.
+
 **Desk-stale tick.** The same fleet read also judges the orchestrator's manual
 desk record (`desktick`), which the watchdog never writes. The desk is stale
 when it is valid, strictly older than 300 seconds, and a running session's
