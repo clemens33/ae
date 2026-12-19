@@ -556,6 +556,7 @@ fn the_charter_pins_the_watchdog_overview_turn_and_retires_the_model_sweep() {
                     login: false,
                 },
             ],
+            orchestrator_waits: Vec::new(),
             needs: vec![
                 Need::Seat {
                     owner: "lead".to_owned(),
@@ -603,6 +604,7 @@ fn the_charter_pins_the_watchdog_overview_turn_and_retires_the_model_sweep() {
                 observed_attention: None,
                 login: false,
             }],
+            orchestrator_waits: Vec::new(),
             needs: vec![Need::Unanswered {
                 kind: "ask".to_owned(),
                 reference: "ae-…-9d07aac0".to_owned(),
