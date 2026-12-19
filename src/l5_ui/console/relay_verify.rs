@@ -548,6 +548,10 @@ fn owner_section(sections: &str) -> Result<(String, String, String), String> {
 }
 
 #[cfg(test)]
+#[path = "relay_verify/ownerperf_spec.rs"]
+mod ownerperf_spec;
+
+#[cfg(test)]
 mod tests {
     use std::path::Path;
 
