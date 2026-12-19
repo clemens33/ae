@@ -226,7 +226,7 @@ fn expire_retry_and_give_up(rig: &Rig, name: &str) -> (u8, String, String) {
 }
 
 fn run_ae(rig: &Rig, args: &[&str]) -> (Option<i32>, String, String) {
-    let out = super::cli::ae()
+    let out = crate::cli::ae()
         .env("AE_HOME", &rig.scratch)
         .env("HOME", &rig.scratch)
         .env("CONFIG_FILE", rig.scratch.join("config"))
@@ -318,7 +318,7 @@ fn firstrun_unrecognised_claude_question_marks_pane_text_as_data_and_persists_to
 
 #[test]
 fn firstrun_unrecognised_question_excerpt_is_bounded_to_160_chars() {
-    if !tmux_present(&super::cli::OwnedScratch::root("sp", "probe-frbnd")) {
+    if !tmux_present(&crate::cli::OwnedScratch::root("sp", "probe-frbnd")) {
         return;
     }
     let rig = Rig::new("frbnd");
@@ -355,7 +355,7 @@ fn firstrun_unrecognised_question_excerpt_is_bounded_to_160_chars() {
 
 #[test]
 fn firstrun_unrecognised_question_strips_escapes_and_control_characters() {
-    if !tmux_present(&super::cli::OwnedScratch::root("sp", "probe-fresc")) {
+    if !tmux_present(&crate::cli::OwnedScratch::root("sp", "probe-fresc")) {
         return;
     }
     let rig = Rig::new("fresc");
@@ -471,7 +471,7 @@ fn firstrun_claude_cloud_memory_is_named_tells_human_to_answer_once_and_never_au
 
 #[test]
 fn firstrun_busy_claude_without_question_keeps_existing_unready_reason() {
-    if !tmux_present(&super::cli::OwnedScratch::root("sp", "probe-frbusy")) {
+    if !tmux_present(&crate::cli::OwnedScratch::root("sp", "probe-frbusy")) {
         return;
     }
     let rig = Rig::new("frbusy");
@@ -535,7 +535,7 @@ fn firstrun_recognised_opencode_highlights_keeps_existing_reason() {
 
 #[test]
 fn firstrun_ready_claude_with_quoted_cloud_memory_question_receives_brief() {
-    if !tmux_present(&super::cli::OwnedScratch::root("sp", "probe-frquot")) {
+    if !tmux_present(&crate::cli::OwnedScratch::root("sp", "probe-frquot")) {
         return;
     }
     let rig = Rig::new("frquot");
