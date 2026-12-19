@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.83] - 2026-12-19
+Release proof: hp whole receipt of d2feb87333b8d20f05ff6f7a6e01f47baa426929
+- Specify board dry-run validation and aggregate refusals
+- Validate desk sets without writing and report every refused line
+- Cover dry-run seat recheck and stored record validation
+- Specify bounded requested reseat outcomes
+- Specify reseat outcome in next seat brief
+- Keep quota notices out of requested reseat acceptance fixtures
+- Bound queued orchestrator reseats and show their outcome
+- Correct test fixture constant references
+- Allow unrelated idle overview in reseat hold fixture
+- Keep reseat display and fixture functions within lint rules
+- Use map_or_else in reseat list fixture
+- Pin expiry sweep resolver identity and hold reason
+
 ## [v2026.12.82] - 2026-12-18
 Release proof: hp whole receipt of b590e267035f63e3ee4353083a2c52d2a049cbfd
 - Pin init prompt stream error propagation
