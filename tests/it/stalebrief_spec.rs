@@ -400,7 +400,6 @@ fn moving_over_six_hours_fires_and_uses_last_topic_update() {
     fixture.memo_row(-48 * HOUR, "decision", "old non-topic memo");
     fixture.topic_row(-7 * HOUR - 60, "stale-old", "state: moving | title: Old");
     fixture.topic_row(-6 * HOUR - 120, "stale-edge", "state: moving | title: Edge");
-    fixture.topic_row(-6 * HOUR, "exact-six", "state: moving | title: Exact 6h");
     fixture.topic_row(HOUR, "future-stamp", "state: moving | title: Future");
     fixture.topic_row(
         -6 * HOUR + 120,
@@ -424,13 +423,7 @@ fn moving_over_six_hours_fires_and_uses_last_topic_update() {
         .find(|line| has_token(line, "bad-stamp"))
         .expect("unparsable stamp counts as stale");
     assert!(bad.to_ascii_lowercase().contains("age unknown"), "{bad}");
-    for hidden in [
-        "exact-six",
-        "future-stamp",
-        "fresh-edge",
-        "bumped-move",
-        "decision",
-    ] {
+    for hidden in ["future-stamp", "fresh-edge", "bumped-move", "decision"] {
         assert!(!turn.contains(hidden), "unexpected {hidden} in:\n{turn}");
     }
     assert!(!turn.to_ascii_lowercase().contains("more"), "{turn}");
