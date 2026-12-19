@@ -260,7 +260,7 @@ struct Web {
 
 impl Web {
     fn live(rig: &Rig, time: &Arc<TestClock>, port: u16) -> Self {
-        Self::start(rig, time, port, &Sends::live(rig.scratch.clone()))
+        Self::start(rig, time, port, Sends::live(rig.scratch.clone()))
     }
 
     fn with_hook(rig: &Rig, time: &Arc<TestClock>, hooks: Arc<dyn Hooks>) -> Self {
@@ -268,14 +268,14 @@ impl Web {
             rig,
             time,
             0,
-            &Sends {
+            Sends {
                 root: rig.scratch.clone(),
                 hooks,
             },
         )
     }
 
-    fn start(rig: &Rig, time: &Arc<TestClock>, port: u16, sends: &Sends) -> Self {
+    fn start(rig: &Rig, time: &Arc<TestClock>, port: u16, sends: Sends) -> Self {
         let run = start_listener(&rig.scratch, time, port, sends);
         let mut web = Self::login(run.addr(), &run.link());
         web.listen = Some(run);
@@ -386,7 +386,11 @@ impl Drop for Web {
 /// connect ever reaches the listener. So a listener of port 0 must answer one
 /// connect of its own before it is returned; if it does not, it is shut down
 /// and another starts, [`START_TRIES`] starts at most. A fixed port is kept.
-fn start_listener(root: &Path, time: &Arc<TestClock>, port: u16, sends: &Sends) -> Running {
+fn start_listener(root: &Path, time: &Arc<TestClock>, port: u16, sends: Sends) -> Running {
+    let Sends {
+        root: sends_root,
+        hooks,
+    } = sends;
     let mut left = START_TRIES;
     loop {
         let run = server::start_with(
@@ -399,8 +403,8 @@ fn start_listener(root: &Path, time: &Arc<TestClock>, port: u16, sends: &Sends) 
                 version: "web-send-test".to_owned(),
             },
             Sends {
-                root: sends.root.clone(),
-                hooks: Arc::clone(&sends.hooks),
+                root: sends_root.clone(),
+                hooks: Arc::clone(&hooks),
             },
         )
         .unwrap_or_else(|error| panic!("start listener: {error}"));
@@ -615,7 +619,7 @@ fn crash_listener_child() {
         &root,
         &TestClock::new(),
         0,
-        &Sends {
+        Sends {
             root: root.clone(),
             hooks,
         },
