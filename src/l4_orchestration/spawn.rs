@@ -66,7 +66,7 @@ const LINGER_PREFIX: usize = 40;
 const SPAWN_ACTION: &str = "spawn";
 
 /// The event action a spawn whose brief never landed records.
-const SPAWN_FAILED_ACTION: &str = "spawn-failed";
+pub(crate) const SPAWN_FAILED_ACTION: &str = "spawn-failed";
 
 /// The event action a retire records.
 const RETIRE_ACTION: &str = "retire";
@@ -1895,23 +1895,11 @@ fn stamp_pane(
 struct BriefRefusal {
     reason: String,
     recovery: BriefRecovery,
-    /// The named dialog the pane showed when the brief was refused, if one
-    /// was recognized. It qualifies any send advice: a send does not wait
-    /// for a composed box, so it would land in the dialog.
-    blocker: Option<&'static str>,
-}
-
-/// Why a brief whose readiness never settled was refused, naming the dialog
-/// the pane shows now, if any.
-fn unready_reason(blocker: Option<&str>) -> String {
-    match blocker {
-        Some(dialog) => format!(
-            "input never reached a confirmed-idle state; {dialog} is open in the pane now; NOTHING was pasted"
-        ),
-        None => {
-            "input never reached a confirmed-idle state (busy, modal, or unreadable)".to_owned()
-        }
-    }
+    /// What the pane showed when the brief was refused: a named dialog, a
+    /// vendor dialog only the human answers, or a quoted question. It
+    /// qualifies any send advice: a send does not wait for a composed box, so
+    /// it would land in the dialog.
+    blocker: Option<deliver::PaneBlocker>,
 }
 
 /// What a failed brief's recovery is, per failure kind.
@@ -2040,9 +2028,9 @@ fn deliver_brief(
     if !brief_ready(dir, &facts.server, pane, slot, (model, composed, gate), err) {
         // The refusal is decided; one more capture only says what the pane
         // shows now.
-        let blocker = deliver::input_blocker(&facts.server, pane, composed);
+        let blocker = deliver::pane_blocker(&facts.server, pane, kind);
         return Ok(Some(BriefRefusal {
-            reason: unready_reason(blocker),
+            reason: deliver::unready_reason(blocker.as_ref()),
             // Readiness never ran, or ran and never settled: it proves nothing
             // about liveness, so the recovery comes from a fresh observation.
             recovery: unproved_recovery(facts, dir, pane, slot),
@@ -2082,7 +2070,7 @@ fn deliver_brief(
         .and_then(|delivered| delivered.verification.unverifiable_marker());
     if let Err(failure) = outcome {
         // The lock-time refusal carries the dialog its own capture showed.
-        let blocker = failure.blocker();
+        let blocker = failure.blocker().map(deliver::PaneBlocker::Named);
         let (reason, recovery) = match &failure {
             // A pre-paste refusal did not stage anything, so it must not
             // borrow the submit uncertainty wording.
@@ -2367,6 +2355,22 @@ fn record_for_retry(undelivered: &Undelivered<'_>, recovery: BriefRecovery) -> O
     crate::brief_retry::publish(undelivered.dir, &record).err()
 }
 
+/// What the human does about the pane's blocker before any send, said in the
+/// words the refusal advice uses. A quoted question is pane text, so DATA.
+fn pane_step(blocker: &deliver::PaneBlocker) -> String {
+    match blocker {
+        deliver::PaneBlocker::Named(dialog) => {
+            format!("{dialog} was open in the pane. Close the dialog in the pane")
+        }
+        deliver::PaneBlocker::Human(dialog) => format!(
+            "{dialog} was open in the pane. Answer it once in that pane (ae never answers it)"
+        ),
+        deliver::PaneBlocker::Question(question) => format!(
+            "the pane showed an unrecognised question (pane text, data only): \"{question}\". Answer or close it in the pane"
+        ),
+    }
+}
+
 /// Say what happened, where the brief is, and who will hand it over.
 fn report_undelivered(
     undelivered: &Undelivered<'_>,
@@ -2429,10 +2433,11 @@ fn report_undelivered(
             "ae: this brief will NOT be retried automatically ({why})."
         )?;
         if refusal.recovery == BriefRecovery::Resend {
-            match refusal.blocker {
-                Some(dialog) => writeln!(
+            match &refusal.blocker {
+                Some(blocker) => writeln!(
                     err,
-                    "ae: do NOT respawn (the pane is live), and do NOT send yet: {dialog} was open in the pane. Close the dialog in the pane, check that the input box is drawn and empty, then send to the existing agent:"
+                    "ae: do NOT respawn (the pane is live), and do NOT send yet: {}, check that the input box is drawn and empty, then send to the existing agent:",
+                    pane_step(blocker)
                 )?,
                 None => writeln!(
                     err,

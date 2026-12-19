@@ -400,6 +400,15 @@ const OPENCODE_HIGHLIGHTS: NamedDialog = NamedDialog {
     ],
 };
 
+/// The question row of Claude Code's first-run cloud-memory dialog, from the
+/// 2026-12-18 incident report ("Turn on cloud memory for local sessions?"). No
+/// frame was saved and none was measured, so this row is all ae reads of it.
+const CLAUDE_CLOUD_MEMORY_QUESTION: &str = "Turn on cloud memory for local sessions?";
+
+/// How a refusal names that dialog.
+const CLAUDE_CLOUD_MEMORY: &str =
+    "Claude Code's \"Turn on cloud memory for local sessions?\" dialog";
+
 /// The whole unmodelled composed signal: the markers AND the geometry that
 /// owns them. One value so the two can never be mismatched at a call site.
 ///
@@ -2240,6 +2249,20 @@ impl ToolKind {
             .iter()
             .find(|adapter| adapter.process_name_matches(name))
             .map(|adapter| adapter.kind)
+    }
+
+    /// The vendor dialog this tool draws that only a human answers, when
+    /// `question` is its question row: how a refusal NAMES it. Matched by the
+    /// question line alone (a row may carry a leading marker), because no body
+    /// text or footer of these dialogs was measured. ae never answers one.
+    #[must_use]
+    pub fn human_dialog(self, question: &str) -> Option<&'static str> {
+        match self {
+            Self::Claude if question.ends_with(CLAUDE_CLOUD_MEMORY_QUESTION) => {
+                Some(CLAUDE_CLOUD_MEMORY)
+            }
+            _ => None,
+        }
     }
 
     /// Classify one bare binary name.

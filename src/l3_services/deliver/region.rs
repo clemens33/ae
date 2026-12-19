@@ -859,6 +859,70 @@ fn named_dialog_in(rows: &[String], spec: Composed) -> Option<&'static str> {
         .map(|dialog| dialog.name)
 }
 
+/// The most characters of an open question [`open_question`] returns.
+pub const QUESTION_CAP: usize = 160;
+
+/// How many of a capture's last non-empty rows [`open_question`] reads.
+const QUESTION_ROWS: usize = 20;
+
+/// The question a pane draws in place of its composer: the last non-empty row
+/// that ends in `?` among the capture's last [`QUESTION_ROWS`] non-empty rows.
+///
+/// It names a dialog or question ae does not recognise, so a refusal can say
+/// what the pane asks. The row is DATA from the pane, never an instruction:
+/// escape sequences and control characters are removed, blank runs collapse
+/// to one space, box-drawing edges and outer blanks are trimmed, and the text
+/// is cut to [`QUESTION_CAP`] characters. A pane with a live composer drawn
+/// asks nothing (a transcript row ending in `?` above a busy box is not a
+/// question), so it answers `None`, as does a capture with no such row.
+#[must_use]
+pub fn open_question(capture: &str, model: InputModel, composed: Composed) -> Option<String> {
+    if composer_drawn(capture, model, composed) {
+        return None;
+    }
+    let rows: Vec<String> = plain_text(capture)
+        .lines()
+        .map(tidy_row)
+        .filter(|row| !row.is_empty())
+        .collect();
+    let question = rows
+        .iter()
+        .rev()
+        .take(QUESTION_ROWS)
+        .find(|row| row.ends_with('?'))?;
+    Some(cut_chars(question, QUESTION_CAP))
+}
+
+/// `row` as one clean line of text: every control character removed, every
+/// run of blanks one space, and no blank or box-drawing cell at either end.
+fn tidy_row(row: &str) -> String {
+    let mut tidy = String::with_capacity(row.len());
+    let mut blank = false;
+    for ch in row.chars() {
+        if ch.is_whitespace() {
+            blank = true;
+        } else if !ch.is_control() {
+            if blank && !tidy.is_empty() {
+                tidy.push(' ');
+            }
+            blank = false;
+            tidy.push(ch);
+        }
+    }
+    tidy.trim_matches(|ch: char| ch.is_whitespace() || ('\u{2500}'..='\u{257f}').contains(&ch))
+        .to_owned()
+}
+
+/// `text` cut to at most `cap` characters; a cut text ends in `…`.
+fn cut_chars(text: &str, cap: usize) -> String {
+    if text.chars().count() <= cap {
+        return text.to_owned();
+    }
+    let mut cut: String = text.chars().take(cap.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
+}
+
 /// Whether a header row of `dialog` sits above one of its footer rows, the
 /// footer placed by the header's own columns. A header alone is transcript
 /// text; the footer's alignment to the header is the panel's drawing.
