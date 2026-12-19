@@ -169,11 +169,15 @@ fn run_with_wait(
     match decide(&record, &facts) {
         Decision::Skip(why) => refuse(
             err,
-            &skip_clause(name, why, ready, &server, &resolved.pane, seat.tool),
+            &skip_clause(name, why, ready, || {
+                crate::deliver::pane_blocker(&server, &resolved.pane, seat.tool)
+            }),
         ),
         Decision::GiveUp(why) => {
             let witness = render(&record);
-            let why = give_up_reason(why, alive, (&server, &resolved.pane), seat.tool);
+            let why = give_up_reason(why, alive, || {
+                crate::deliver::pane_blocker(&server, &resolved.pane, seat.tool)
+            });
             give_up(dir, &record, name, &why, witness.as_bytes(), now, err)?;
             writeln!(err, "ae: brief for {name} given up — {why}")?;
             Ok(EXIT_FAILED)
@@ -218,15 +222,15 @@ fn retry_ready(
 
 /// The reason a brief is given up for, with what the pane shows when the
 /// give-up proved the pane to be the record's own live seat: another seat's
-/// screen is never quoted for this brief.
+/// screen is never quoted for this brief. `blocker` is the one read of the
+/// pane, taken only when that proof holds.
 fn give_up_reason(
     why: &str,
     alive: bool,
-    (server, pane): (&crate::inventory::ServerId, &str),
-    tool: crate::tool::ToolKind,
+    blocker: impl FnOnce() -> Option<crate::deliver::PaneBlocker>,
 ) -> String {
     let shown = (alive && super::gave_up_on_own_pane(why))
-        .then(|| crate::deliver::pane_blocker(server, pane, tool))
+        .then(blocker)
         .flatten();
     match shown {
         Some(blocker) => format!("{why}; {}", blocker.clause()),
@@ -234,21 +238,15 @@ fn give_up_reason(
     }
 }
 
-/// The clause of a decided skip. For an unready box, one more capture only
-/// says which named dialog, if any, the pane shows now.
+/// The clause of a decided skip. For an unready box, one more read of the pane
+/// (`blocker`) says what it shows now, if anything.
 fn skip_clause(
     name: &str,
     why: &str,
     ready: bool,
-    server: &crate::inventory::ServerId,
-    pane: &str,
-    tool: crate::tool::ToolKind,
+    blocker: impl FnOnce() -> Option<crate::deliver::PaneBlocker>,
 ) -> String {
-    let shown = if ready {
-        None
-    } else {
-        crate::deliver::pane_blocker(server, pane, tool)
-    };
+    let shown = if ready { None } else { blocker() };
     match shown {
         Some(blocker) => format!(
             "skipped for {name} — {why}; {}; NOTHING was pasted",
@@ -540,10 +538,12 @@ mod tests {
     )]
 
     use super::{
-        Flight, GAVE_UP_ACTION, Outcome, give_up, outcome_of, path, read, rearm_after_prestage,
-        run, run_with_wait,
+        Flight, GAVE_UP_ACTION, Outcome, give_up, give_up_reason, outcome_of, path, read,
+        rearm_after_prestage, run, run_with_wait, skip_clause,
     };
     use crate::brief_retry::{MAX_ATTEMPTS, Phase, Record, publish, render};
+    use crate::brief_retry::{WHY_AGED, WHY_TWICE};
+    use crate::deliver::PaneBlocker;
 
     fn scratch(tag: &str) -> std::path::PathBuf {
         let dir = std::path::PathBuf::from(format!("/tmp/ae-leg.{}.{tag}", std::process::id()));
@@ -579,6 +579,78 @@ mod tests {
             composed: crate::tool::Composed::NONE,
             now: crate::time::Timestamp::from_epoch(1_789_100_600),
         }
+    }
+
+    /// What a pane read costs: a closure that counts its calls and answers a
+    /// quoted question, so a test sees both whether the pane was read and what
+    /// the line says when it was.
+    fn asked(reads: &std::cell::Cell<u32>) -> impl FnOnce() -> Option<PaneBlocker> + '_ {
+        move || {
+            reads.set(reads.get() + 1);
+            Some(PaneBlocker::Question("Sync plugins?".to_owned()))
+        }
+    }
+
+    /// A give-up quotes the pane only for the two bounds that stand on the
+    /// record's own live seat. A pane that is not a proven live agent, or a
+    /// give-up for another reason (a relaunched seat, a slot on another pane),
+    /// is never read: it may be another seat's screen.
+    #[test]
+    fn a_give_up_reads_the_pane_only_when_the_record_owns_a_live_one() {
+        let clause =
+            "the pane shows an unrecognised question (pane text, data only): \"Sync plugins?\"";
+        for why in [WHY_AGED, WHY_TWICE] {
+            let reads = std::cell::Cell::new(0);
+            assert_eq!(
+                give_up_reason(why, true, asked(&reads)),
+                format!("{why}; {clause}")
+            );
+            assert_eq!(reads.get(), 1, "{why}");
+            let reads = std::cell::Cell::new(0);
+            assert_eq!(
+                give_up_reason(why, false, asked(&reads)),
+                why,
+                "no live agent"
+            );
+            assert_eq!(
+                reads.get(),
+                0,
+                "{why}: a pane that is no live agent is not read"
+            );
+        }
+        for why in [
+            "the seat was relaunched under a new launch token",
+            "the slot moved to a different pane",
+            "paste outcome unknown",
+        ] {
+            let reads = std::cell::Cell::new(0);
+            assert_eq!(give_up_reason(why, true, asked(&reads)), why);
+            assert_eq!(reads.get(), 0, "{why}: another seat's screen is never read");
+        }
+        let blank = give_up_reason(WHY_AGED, true, || None);
+        assert_eq!(blank, WHY_AGED, "a pane that shows nothing adds nothing");
+    }
+
+    /// A skip names the pane's blocker only while the input box is not ready:
+    /// a ready box has nothing to explain and the pane is not read again.
+    #[test]
+    fn a_skip_reads_the_pane_only_for_an_unready_box() {
+        let why = "the input box is not a confirmed-idle state";
+        let reads = std::cell::Cell::new(0);
+        assert_eq!(
+            skip_clause("scribe", why, true, asked(&reads)),
+            "skipped for scribe — the input box is not a confirmed-idle state"
+        );
+        assert_eq!(reads.get(), 0);
+        assert_eq!(
+            skip_clause("scribe", why, false, asked(&reads)),
+            "skipped for scribe — the input box is not a confirmed-idle state; the pane shows an unrecognised question (pane text, data only): \"Sync plugins?\"; NOTHING was pasted"
+        );
+        assert_eq!(reads.get(), 1);
+        assert_eq!(
+            skip_clause("scribe", why, false, || None),
+            "skipped for scribe — the input box is not a confirmed-idle state"
+        );
     }
 
     /// The WHOLE event line, not two fields of it: the ledger must name the
