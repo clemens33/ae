@@ -367,6 +367,7 @@ fn wait_for_voice_spaces(rig: &Rig, pane: &str, min: usize) {
         pane_frame(rig, pane)
     );
     assert_eq!(&voice_wire(rig)[..min], vec![b' '; min]);
+    stall_once(rig);
 }
 
 fn voice_report(rig: &Rig, pane: &str, before: &str, why: &str, message: &str) -> String {
@@ -1537,4 +1538,39 @@ fn quitting_during_transcribing_reaps_the_client_and_releases_the_lock() {
     );
     assert_eq!(rig.wire(), wire, "settling and quitting send no keys");
     assert!(rig.submitted().is_empty());
+}
+
+// SCRATCH [DEBUG-fx]: a forced stall of the private tmux server, once per process.
+static STALL_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn stall_once(rig: &Rig) {
+    if !STALL_ONCE.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let pid = checked(rig, &["display-message", "-p", "#{pid}"])
+        .trim()
+        .to_owned();
+    let signal = |name: &str| {
+        let status = std::process::Command::new("/bin/kill")
+            .args([name, &pid])
+            .status()
+            .expect("kill");
+        assert!(status.success(), "kill {name} {pid}");
+    };
+    signal("-STOP");
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    signal("-CONT");
+    eprintln!("[DEBUG-fx] stalled tmux server {pid} for 700 ms");
+}
+
+#[test]
+fn flakefix_stall_empty_result() {
+    STALL_ONCE.store(true, std::sync::atomic::Ordering::SeqCst);
+    an_empty_result_reports_only_that_no_text_is_visible();
+}
+
+#[test]
+fn flakefix_stall_wrapped() {
+    STALL_ONCE.store(true, std::sync::atomic::Ordering::SeqCst);
+    a_lapsed_hold_leaves_a_wrapped_insert_unsent_in_claude();
 }
