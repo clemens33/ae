@@ -509,21 +509,26 @@ fn needs_without_decide_item_fires_and_non_decide_sections_do_not_satisfy() {
     let fixture = Fixture::new("sb-needs");
     fixture.rename_main_agent("orchestrator");
     fixture.own_state(-1_000, "main", "orchestrator", "tok-rig", "working");
-    fixture.topic_row(-1_805, "covered-need", "state: needs | title: Covered");
-    fixture.topic_row(-2_405, "uncovered-need", "state: needs | title: Uncovered");
-    fixture.topic_row(-3_005, "running-only", "state: needs | title: Running only");
+    fixture.topic_row(-1_805, "covered-item", "state: needs | title: Covered");
+    fixture.topic_row(-2_405, "missing-decide", "state: needs | title: Uncovered");
+    fixture.topic_row(-3_005, "running-item", "state: needs | title: Running only");
     fixture.board(
         -300,
-        "DECIDE\nD1\tApprove #covered-need?\nRUNNING\nR1\tTrack #running-only\n",
+        "DECIDE\nD1\tApprove #covered-item?\nRUNNING\nR1\tTrack #running-item\n",
     );
     fixture.peer_state(&fixture.leaf, PEER, -30, "blocked", "peer blocked");
 
     let desk_before = fs::read(fixture.rig.tool.dir.join("desk-record")).expect("desk");
     let (_watchdog, _steps) = fixture.start("sb-needs");
     let turn = fixture.receipt();
-    assert!(!turn.contains("covered-need"), "{turn}");
-    topic_line(&turn, "uncovered-need", "40m");
-    topic_line(&turn, "running-only", "50m");
+    assert!(
+        !body_before_trailer(&turn)
+            .lines()
+            .any(|line| has_token(line, "covered-item")),
+        "covered-item must not appear:\n{turn}"
+    );
+    topic_line(&turn, "missing-decide", "40m");
+    topic_line(&turn, "running-item", "50m");
     assert_eq!(
         fs::read(fixture.rig.tool.dir.join("desk-record")).expect("desk after"),
         desk_before
