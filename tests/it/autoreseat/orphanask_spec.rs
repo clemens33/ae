@@ -446,3 +446,42 @@ fn orphanask_self_reseat_moves_past_gone_ask() {
     );
     assert_eq!(rig.meta_row("harness_session.main"), CARRIED);
 }
+
+#[test]
+fn orphanask_unpinned_role_opening_is_refused_by_withdraw() {
+    let world = World::new("ow-unpin");
+    let orc = world.session("orc", "boss", "meta_agent=true\n");
+    let id_absent = "ae-20261218T120010Z-unpin-absent";
+    let id_empty = "ae-20261218T120011Z-unpin-empty";
+    let row = |id: &str, launch: &str| {
+        format!(
+            "{{\"ts\":\"2026-12-18T12:00:10Z\",\"actor\":\"boss\",\"action\":\"ask\",\
+             \"target\":\"keep\",\"ref\":\"{id}\",\"actor_slot\":\"main\",\
+             \"actor_session\":\"orc\"{launch},\"target_slot\":\"main\",\
+             \"target_session\":\"gone\",\"target_session_id\":\"{U_GONE}\",\
+             \"target_launch_id\":\"tok-gone\",\"summary\":\"q\"}}"
+        )
+    };
+    let journal = format!(
+        "{}\n{}\n",
+        row(id_absent, ""),
+        row(id_empty, r##","actor_launch_id":"""##),
+    );
+    fs::write(orc.dir.join("events.jsonl"), journal).expect("write unpinned openings");
+
+    let od = s(&orc.dir);
+    for (label, id) in [("absent-launch", id_absent), ("empty-launch", id_empty)] {
+        assert!(
+            ae::requests::bound_opening([ledger(&orc.dir).as_bytes(), &[]], id, None).is_err(),
+            "{label}: bound_opening must refuse"
+        );
+        let out = world.run(Some(&orc.pane), &[WITHDRAW, &od, id, "unpinned"], &[]);
+        assert_ne!(out.0, Some(0), "{label} withdraw must refuse: {out:?}");
+        assert!(
+            out.2.contains("seat binding"),
+            "{label} must fail on seat binding, got: {:?}",
+            out.2
+        );
+        assert_eq!(status_of(&orc.dir, id), Some(Status::Pending), "{label}");
+    }
+}
