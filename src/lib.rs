@@ -1360,6 +1360,15 @@ fn enrich_table_and_brief(snapshot: &liveness::Snapshot, world: &mut listing::Wo
                 world.now,
             );
         }
+        if entry.status != digest::Status::Stopped {
+            let events = record
+                .snapshot
+                .events
+                .as_ref()
+                .filter(|read| !read.lost_records())
+                .map(|read| read.events.as_slice());
+            entry.pending_briefs = pending_briefs(&record.path, &bytes, meta, entry, events);
+        }
         if entry.status != digest::Status::Running {
             continue;
         }
@@ -1385,17 +1394,38 @@ fn enrich_table_and_brief(snapshot: &liveness::Snapshot, world: &mut listing::Wo
             if let Some(fact) = run::instructions::judge(&record.path, &bytes, &seat.slot, name) {
                 entry.instructions.push((agent.name.clone(), fact));
             }
-            let events = record
-                .snapshot
-                .events
-                .as_ref()
-                .filter(|read| !read.lost_records())
-                .map(|read| read.events.as_slice());
-            if let Some(clause) = pending_blocker(&record.path, (&seat.slot, &agent.name), events) {
-                entry.pending_briefs.push((agent.name.clone(), clause));
-            }
         }
     }
+}
+
+/// Each seat of a session not known to be stopped whose undelivered brief
+/// still waits on a named pane blocker, as `(agent, clause)`. A session whose
+/// liveness `ae list` could not establish is covered: the blocker comes from
+/// the record and the event, which need no tmux server.
+fn pending_briefs(
+    dir: &std::path::Path,
+    bytes: &[u8],
+    meta: &meta::Meta,
+    entry: &digest::SessionEntry,
+    events: Option<&[events::Event]>,
+) -> Vec<(String, String)> {
+    let mut pending = Vec::new();
+    for agent in &entry.agents {
+        if agent.alive == Some(false) {
+            continue;
+        }
+        let Some(seat) = meta.roster().iter().find(|seat| seat.name == agent.name) else {
+            continue;
+        };
+        // The meta read again must still seat this agent in this slot.
+        if meta::sole_value(bytes, &format!("seat.{}", seat.slot)) != Some(agent.name.as_bytes()) {
+            continue;
+        }
+        if let Some(clause) = pending_blocker(dir, (&seat.slot, &agent.name), events) {
+            pending.push((agent.name.clone(), clause));
+        }
+    }
+    pending
 }
 
 /// The pane blocker the refusal of `agent`'s undelivered brief named, while
@@ -6357,6 +6387,69 @@ pub fn run_with(
 
 #[cfg(test)]
 mod tests {
+    /// A pending brief names the blocker its refusal wrote, from the latest
+    /// `spawn-failed` event of that agent, and only while its record stands.
+    #[test]
+    fn a_pending_brief_names_its_blocker_only_while_its_record_stands() {
+        let dir = std::path::PathBuf::from(format!("/tmp/ae-pb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("the scratch dir");
+        let failed = |agent: &str, reason: &str| {
+            let summary = format!("brief not delivered: {reason}").replace('"', "\\\"");
+            crate::events::Event::parse_line(&format!(
+                "{{\"ts\":\"2026-12-19T10:00:00Z\",\"actor\":\"lead\",\"action\":\"spawn-failed\",\"target\":\"{agent}\",\"summary\":\"{summary}\",\"schema_version\":1}}"
+            ))
+            .expect("a spawn-failed event")
+        };
+        let quoted = crate::deliver::PaneBlocker::Question("Sync?".to_owned());
+        let events = vec![failed(
+            "scribe",
+            &crate::deliver::unready_reason(Some(&quoted)),
+        )];
+        let seat = ("spawned.1", "scribe");
+        let clause = "the pane shows an unrecognised question (pane text, data only): \"Sync?\"";
+
+        assert_eq!(super::pending_blocker(&dir, seat, Some(&events)), None);
+        let record = crate::brief_retry::Record {
+            slot: "spawned.1".to_owned(),
+            reference: "spawn-spawned.1".to_owned(),
+            pane: "%5".to_owned(),
+            launch_id: "claude-1".to_owned(),
+            actor: "lead".to_owned(),
+            attempts: 0,
+            created: 1_789_105_855,
+            phase: crate::brief_retry::Phase::Armed,
+            body: "the brief".to_owned(),
+        };
+        crate::brief_retry::publish(&dir, &record).expect("the record");
+        assert_eq!(
+            super::pending_blocker(&dir, seat, Some(&events)).as_deref(),
+            Some(clause)
+        );
+        assert_eq!(
+            super::pending_blocker(&dir, ("spawned.1", "other"), Some(&events)),
+            None,
+            "another agent's refusal is not this seat's"
+        );
+        assert_eq!(super::pending_blocker(&dir, seat, None), None);
+        let later = vec![
+            events[0].clone(),
+            failed("scribe", &crate::deliver::unready_reason(None)),
+        ];
+        assert_eq!(
+            super::pending_blocker(&dir, seat, Some(&later)),
+            None,
+            "the latest refusal decides, and it named nothing"
+        );
+        crate::brief_retry::remove(&dir, "spawned.1");
+        assert_eq!(
+            super::pending_blocker(&dir, seat, Some(&events)),
+            None,
+            "a delivered or given-up brief has no record, so nothing is pending"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The bridge stops the seat under its own state root and config, so the
     /// start takes both from the bridge and neither from its environment.
     #[test]

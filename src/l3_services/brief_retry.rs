@@ -1610,4 +1610,49 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Only the two bounds that `decide` reaches after proving the live pane
+    /// to be the record's own seat let a give-up quote what that pane shows.
+    #[test]
+    fn only_the_age_and_attempt_give_ups_stand_on_the_records_own_pane() {
+        let now = 1_789_200_000;
+        let aged = Record {
+            created: now - AGE_BOUND_SECS - 1,
+            ..record()
+        };
+        let Decision::GiveUp(why) = decide(&aged, &ready(&aged, now)) else {
+            panic!("a record past the age bound must give up");
+        };
+        assert!(super::gave_up_on_own_pane(why), "{why}");
+        let spent = Record {
+            created: now - 60,
+            attempts: MAX_ATTEMPTS,
+            ..record()
+        };
+        let Decision::GiveUp(why) = decide(&spent, &ready(&spent, now)) else {
+            panic!("a record with every attempt spent must give up");
+        };
+        assert!(super::gave_up_on_own_pane(why), "{why}");
+        let crashed = Record {
+            created: now - 60,
+            phase: Phase::Pasting,
+            ..record()
+        };
+        let Decision::GiveUp(why) = decide(&crashed, &ready(&crashed, now)) else {
+            panic!("a crashed flight must give up");
+        };
+        assert!(!super::gave_up_on_own_pane(why), "{why}");
+        let moved = Record {
+            created: now - 60,
+            ..record()
+        };
+        let facts = Facts {
+            live_pane: Some("%999"),
+            ..ready(&moved, now)
+        };
+        let Decision::GiveUp(why) = decide(&moved, &facts) else {
+            panic!("a slot on another pane must give up");
+        };
+        assert!(!super::gave_up_on_own_pane(why), "{why}");
+    }
 }
