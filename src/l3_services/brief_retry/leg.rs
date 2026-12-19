@@ -173,16 +173,7 @@ fn run_with_wait(
         ),
         Decision::GiveUp(why) => {
             let witness = render(&record);
-            // What the pane shows is said only when the give-up proved the
-            // pane to be the record's own live seat: another seat's screen is
-            // never quoted for this brief.
-            let shown = (alive && super::gave_up_on_own_pane(why))
-                .then(|| crate::deliver::pane_blocker(&server, &resolved.pane, seat.tool))
-                .flatten();
-            let why = match shown {
-                Some(blocker) => format!("{why}; {}", blocker.clause()),
-                None => why.to_owned(),
-            };
+            let why = give_up_reason(why, alive, (&server, &resolved.pane), seat.tool);
             give_up(dir, &record, name, &why, witness.as_bytes(), now, err)?;
             writeln!(err, "ae: brief for {name} given up — {why}")?;
             Ok(EXIT_FAILED)
@@ -223,6 +214,24 @@ fn retry_ready(
     let input = seat.tool.adapter().input;
     let model = (input.model, input.composed);
     Ok(alive && crate::deliver::wait_input_ready(server, pane, model, gate, RETRY_READY_POLLS))
+}
+
+/// The reason a brief is given up for, with what the pane shows when the
+/// give-up proved the pane to be the record's own live seat: another seat's
+/// screen is never quoted for this brief.
+fn give_up_reason(
+    why: &str,
+    alive: bool,
+    (server, pane): (&crate::inventory::ServerId, &str),
+    tool: crate::tool::ToolKind,
+) -> String {
+    let shown = (alive && super::gave_up_on_own_pane(why))
+        .then(|| crate::deliver::pane_blocker(server, pane, tool))
+        .flatten();
+    match shown {
+        Some(blocker) => format!("{why}; {}", blocker.clause()),
+        None => why.to_owned(),
+    }
 }
 
 /// The clause of a decided skip. For an unready box, one more capture only
