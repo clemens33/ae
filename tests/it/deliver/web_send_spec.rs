@@ -24,6 +24,12 @@ use crate::cli;
 mod busy_send_spec;
 
 const SOCKET_WAIT: Duration = Duration::from_secs(15);
+/// One connect attempt to a listener that is already bound. A loopback
+/// connect that works takes microseconds, so an attempt that is still silent
+/// after this long was lost, not slow.
+const CONNECT_TRY: Duration = Duration::from_secs(2);
+/// How many listeners [`start_listener`] starts at most.
+const START_TRIES: usize = 3;
 const CARRY_WAIT: Duration = Duration::from_secs(50);
 const DAY: u64 = 86_400;
 const EPOCH: i64 = 1_795_000_000;
@@ -145,9 +151,27 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
         .unwrap_or_else(|| panic!("missing {key} in {}", value.render()))
 }
 
+/// A connection to the listener `host`, which `Running` bound before it
+/// returned, so the kernel completes every handshake. A connect that still
+/// times out lost its SYN or its SYN-ACK on the way: on a host with a
+/// per-port loopback filter, a client port in the filter's list does that.
+/// Nothing was sent then, so a fresh connect (a fresh client port) is safe;
+/// the attempts together stay within [`SOCKET_WAIT`].
+fn connect(host: SocketAddr) -> TcpStream {
+    let end = Instant::now() + SOCKET_WAIT;
+    loop {
+        match TcpStream::connect_timeout(&host, CONNECT_TRY) {
+            Ok(tcp) => return tcp,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::TimedOut
+                    && Instant::now() + CONNECT_TRY <= end => {}
+            Err(error) => panic!("connect to {host}: {error}"),
+        }
+    }
+}
+
 fn send_wire(host: SocketAddr, wire: &str) -> Reply {
-    let mut tcp = TcpStream::connect_timeout(&host, SOCKET_WAIT)
-        .unwrap_or_else(|error| panic!("connect to {host}: {error}"));
+    let mut tcp = connect(host);
     tcp.set_read_timeout(Some(SOCKET_WAIT))
         .unwrap_or_else(|error| panic!("set read deadline: {error}"));
     tcp.set_write_timeout(Some(SOCKET_WAIT))
@@ -218,7 +242,7 @@ struct Web {
 
 impl Web {
     fn live(rig: &Rig, time: &Arc<TestClock>, port: u16) -> Self {
-        Self::start(rig, time, port, Sends::live(rig.scratch.clone()))
+        Self::start(rig, time, port, &Sends::live(rig.scratch.clone()))
     }
 
     fn with_hook(rig: &Rig, time: &Arc<TestClock>, hooks: Arc<dyn Hooks>) -> Self {
@@ -226,14 +250,14 @@ impl Web {
             rig,
             time,
             0,
-            Sends {
+            &Sends {
                 root: rig.scratch.clone(),
                 hooks,
             },
         )
     }
 
-    fn start(rig: &Rig, time: &Arc<TestClock>, port: u16, sends: Sends) -> Self {
+    fn start(rig: &Rig, time: &Arc<TestClock>, port: u16, sends: &Sends) -> Self {
         let run = start_listener(&rig.scratch, time, port, sends);
         let mut web = Self::login(run.addr(), &run.link());
         web.listen = Some(run);
@@ -339,19 +363,35 @@ impl Drop for Web {
     }
 }
 
-fn start_listener(root: &Path, time: &Arc<TestClock>, port: u16, sends: Sends) -> Running {
-    server::start_with(
-        Options {
-            port,
-            clock: time.clone(),
-            source: Arc::new(LiveSource::new(root.to_path_buf(), root.join("config"))),
-            probe: Arc::new(NoProbe),
-            links: Arc::new(|_| {}),
-            version: "web-send-test".to_owned(),
-        },
-        sends,
-    )
-    .unwrap_or_else(|error| panic!("start listener: {error}"))
+/// A listener on `port`. With port 0 the system picks the port, and the host's
+/// loopback filter may refuse the one it picked (see [`connect`]): then no
+/// connect ever reaches the listener. So a listener of port 0 must answer one
+/// connect of its own before it is returned; if it does not, it is shut down
+/// and another starts, [`START_TRIES`] starts at most. A fixed port is kept.
+fn start_listener(root: &Path, time: &Arc<TestClock>, port: u16, sends: &Sends) -> Running {
+    let mut left = START_TRIES;
+    loop {
+        let run = server::start_with(
+            Options {
+                port,
+                clock: time.clone(),
+                source: Arc::new(LiveSource::new(root.to_path_buf(), root.join("config"))),
+                probe: Arc::new(NoProbe),
+                links: Arc::new(|_| {}),
+                version: "web-send-test".to_owned(),
+            },
+            Sends {
+                root: sends.root.clone(),
+                hooks: Arc::clone(&sends.hooks),
+            },
+        )
+        .unwrap_or_else(|error| panic!("start listener: {error}"));
+        left -= 1;
+        if port != 0 || left == 0 || TcpStream::connect_timeout(&run.addr(), CONNECT_TRY).is_ok() {
+            return run;
+        }
+        run.shutdown();
+    }
 }
 
 fn is_hex(word: &str, len: usize) -> bool {
@@ -551,7 +591,7 @@ fn crash_listener_child() {
         &root,
         &TestClock::new(),
         0,
-        Sends {
+        &Sends {
             root: root.clone(),
             hooks,
         },
