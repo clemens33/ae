@@ -124,7 +124,7 @@ pub(crate) fn role_wait_refusal(caller: RoleCaller<'_>) -> Option<&'static str> 
         );
     }
     (!crate::roster::in_lead_pair(caller.slot, caller.lead_pair)).then_some(
-        "ae: state not recorded: only the lead pair of a session waits on @orchestrator. Ask your owner and declare waiting-agent --on your owner.",
+        "ae: state not recorded: only the lead pair of a session waits on @orchestrator. Ask your owner and declare waiting-agent --on <owner>.",
     )
 }
 
