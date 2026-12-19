@@ -33,7 +33,7 @@ fn swap_meta(dir: &Path, from: &str, to: &str) {
 
 fn pane_in(world: &World, seat: &Seat, slot: &str, agent: &str) -> String {
     let split = "split-window -d -P -F #{pane_id} -t";
-    let (ok, pane) = world.tmux(split, &[&seat.pane, "sleep 600"]);
+    let (ok, pane) = world.tmux(split, &[&seat.pane, "exec sleep 600"]);
     assert!(ok, "setup: split pane");
     let pane = pane.trim().to_owned();
     pane_command(
