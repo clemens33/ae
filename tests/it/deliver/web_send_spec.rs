@@ -24,6 +24,12 @@ use crate::cli;
 mod busy_send_spec;
 
 const SOCKET_WAIT: Duration = Duration::from_secs(15);
+/// One connect attempt to a listener that is already bound. A loopback
+/// connect that works takes microseconds, so an attempt that is still silent
+/// after this long was lost, not slow.
+const CONNECT_TRY: Duration = Duration::from_secs(2);
+/// How many listeners [`start_listener`] starts at most.
+const START_TRIES: usize = 3;
 const CARRY_WAIT: Duration = Duration::from_secs(50);
 const DAY: u64 = 86_400;
 const EPOCH: i64 = 1_795_000_000;
@@ -145,9 +151,27 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
         .unwrap_or_else(|| panic!("missing {key} in {}", value.render()))
 }
 
+/// A connection to the listener `host`, which `Running` bound before it
+/// returned, so the kernel completes every handshake. A connect that still
+/// times out lost its SYN or its SYN-ACK on the way: on a host with a
+/// per-port loopback filter, a client port in the filter's list does that.
+/// Nothing was sent then, so a fresh connect (a fresh client port) is safe;
+/// the attempts together stay within [`SOCKET_WAIT`].
+fn connect(host: SocketAddr) -> TcpStream {
+    let end = Instant::now() + SOCKET_WAIT;
+    loop {
+        match TcpStream::connect_timeout(&host, CONNECT_TRY) {
+            Ok(tcp) => return tcp,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::TimedOut
+                    && Instant::now() + CONNECT_TRY <= end => {}
+            Err(error) => panic!("connect to {host}: {error}"),
+        }
+    }
+}
+
 fn send_wire(host: SocketAddr, wire: &str) -> Reply {
-    let mut tcp = TcpStream::connect_timeout(&host, SOCKET_WAIT)
-        .unwrap_or_else(|error| panic!("connect to {host}: {error}"));
+    let mut tcp = connect(host);
     tcp.set_read_timeout(Some(SOCKET_WAIT))
         .unwrap_or_else(|error| panic!("set read deadline: {error}"));
     tcp.set_write_timeout(Some(SOCKET_WAIT))
@@ -218,7 +242,7 @@ struct Web {
 
 impl Web {
     fn live(rig: &Rig, time: &Arc<TestClock>, port: u16) -> Self {
-        Self::start(rig, time, port, Sends::live(rig.scratch.clone()))
+        Self::start(rig, time, port, &Sends::live(rig.scratch.clone()))
     }
 
     fn with_hook(rig: &Rig, time: &Arc<TestClock>, hooks: Arc<dyn Hooks>) -> Self {
@@ -226,14 +250,14 @@ impl Web {
             rig,
             time,
             0,
-            Sends {
+            &Sends {
                 root: rig.scratch.clone(),
                 hooks,
             },
         )
     }
 
-    fn start(rig: &Rig, time: &Arc<TestClock>, port: u16, sends: Sends) -> Self {
+    fn start(rig: &Rig, time: &Arc<TestClock>, port: u16, sends: &Sends) -> Self {
         let run = start_listener(&rig.scratch, time, port, sends);
         let mut web = Self::login(run.addr(), &run.link());
         web.listen = Some(run);
@@ -339,19 +363,45 @@ impl Drop for Web {
     }
 }
 
-fn start_listener(root: &Path, time: &Arc<TestClock>, port: u16, sends: Sends) -> Running {
-    server::start_with(
-        Options {
-            port,
-            clock: time.clone(),
-            source: Arc::new(LiveSource::new(root.to_path_buf(), root.join("config"))),
-            probe: Arc::new(NoProbe),
-            links: Arc::new(|_| {}),
-            version: "web-send-test".to_owned(),
-        },
-        sends,
-    )
-    .unwrap_or_else(|error| panic!("start listener: {error}"))
+/// A listener on `port`. With port 0 the system picks the port, and the host's
+/// loopback filter may refuse the one it picked (see [`connect`]): then no
+/// connect ever reaches the listener. So a listener of port 0 must answer one
+/// connect of its own before it is returned; if it does not, it is shut down
+/// and another starts, [`START_TRIES`] starts at most. A fixed port is kept.
+fn start_listener(root: &Path, time: &Arc<TestClock>, port: u16, sends: &Sends) -> Running {
+    let mut left = START_TRIES;
+    loop {
+        let run = server::start_with(
+            Options {
+                port: if port == 0 && FORCE_BLOCKED.swap(false, Ordering::SeqCst) {
+                    eprintln!("[DEBUG-fx] first listener forced onto 55604");
+                    55604
+                } else {
+                    port
+                },
+                clock: time.clone(),
+                source: Arc::new(LiveSource::new(root.to_path_buf(), root.join("config"))),
+                probe: Arc::new(NoProbe),
+                links: Arc::new(|_| {}),
+                version: "web-send-test".to_owned(),
+            },
+            Sends {
+                root: sends.root.clone(),
+                hooks: Arc::clone(&sends.hooks),
+            },
+        )
+        .unwrap_or_else(|error| panic!("start listener: {error}"));
+        left -= 1;
+        eprintln!(
+            "[DEBUG-fx] listener on {} start {}",
+            run.addr(),
+            START_TRIES - left
+        );
+        if port != 0 || left == 0 || TcpStream::connect_timeout(&run.addr(), CONNECT_TRY).is_ok() {
+            return run;
+        }
+        run.shutdown();
+    }
 }
 
 fn is_hex(word: &str, len: usize) -> bool {
@@ -551,7 +601,7 @@ fn crash_listener_child() {
         &root,
         &TestClock::new(),
         0,
-        Sends {
+        &Sends {
             root: root.clone(),
             hooks,
         },
@@ -1252,3 +1302,123 @@ mod web_decide_spec;
 
 #[path = "web_queue_spec.rs"]
 mod web_queue_spec;
+
+// SCRATCH [DEBUG-fx]
+static FORCE_BLOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[test]
+fn flakefix_blocked_listener_restart() {
+    FORCE_BLOCKED.store(true, Ordering::SeqCst);
+    let rig = role_rig("fxblocked");
+    let web = Web::live(&rig, &TestClock::new(), 0);
+    assert_ne!(web.addr.port(), 55604, "the refused port was kept");
+    assert_eq!(web.get("/api/nonce").status, 200);
+    panic!(
+        "[DEBUG-fx] GREEN: a listener forced onto 55604 was restarted on {}",
+        web.addr
+    );
+}
+
+#[test]
+fn flakefix_census() {
+    use std::sync::atomic::{AtomicU32, AtomicUsize};
+    let mut addrs = Vec::new();
+    for _ in 0..16 {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("listener");
+        addrs.push(listener.local_addr().expect("addr"));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                drop(stream);
+            }
+        });
+    }
+    let addrs = Arc::new(addrs);
+    let total: usize = 300_000;
+    let seen: Arc<Vec<AtomicU32>> = Arc::new((0..65536).map(|_| AtomicU32::new(0)).collect());
+    let fails = Arc::new(Mutex::new(Vec::new()));
+    let next = Arc::new(AtomicUsize::new(0));
+    let started = Instant::now();
+    let workers: Vec<_> = (0..8)
+        .map(|_| {
+            let (addrs, seen, fails, next) =
+                (addrs.clone(), seen.clone(), fails.clone(), next.clone());
+            std::thread::spawn(move || {
+                loop {
+                    let i = next.fetch_add(1, Ordering::SeqCst);
+                    if i >= total {
+                        break;
+                    }
+                    let begun = Instant::now();
+                    match TcpStream::connect_timeout(&addrs[i % 16], SOCKET_WAIT) {
+                        Ok(tcp) => {
+                            if let Ok(local) = tcp.local_addr() {
+                                seen[usize::from(local.port())].fetch_add(1, Ordering::SeqCst);
+                            }
+                        }
+                        Err(error) => fails
+                            .lock()
+                            .expect("lock")
+                            .push(format!("{error} after {:?}", begun.elapsed())),
+                    }
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().expect("join");
+    }
+    let missing: Vec<usize> = (49152..=65535)
+        .filter(|port| seen[*port].load(Ordering::SeqCst) == 0)
+        .collect();
+    let counts: Vec<u32> = (49152..=65535)
+        .map(|p| seen[p].load(Ordering::SeqCst))
+        .collect();
+    eprintln!(
+        "[DEBUG-fx] CENSUS old call: {total} connects in {:?}, failed {}: {:?}; ephemeral ports never seen as a client port: {missing:?}; per-port count min {:?} max {:?}",
+        started.elapsed(),
+        fails.lock().expect("lock").len(),
+        fails.lock().expect("lock"),
+        counts.iter().filter(|c| **c > 0).min(),
+        counts.iter().max(),
+    );
+    let slow = Arc::new(Mutex::new(Vec::new()));
+    let died = Arc::new(AtomicUsize::new(0));
+    let next = Arc::new(AtomicUsize::new(0));
+    let started = Instant::now();
+    let workers: Vec<_> = (0..8)
+        .map(|_| {
+            let (addrs, slow, died, next) =
+                (addrs.clone(), slow.clone(), died.clone(), next.clone());
+            std::thread::spawn(move || {
+                loop {
+                    let i = next.fetch_add(1, Ordering::SeqCst);
+                    if i >= total {
+                        break;
+                    }
+                    let begun = Instant::now();
+                    let addr = addrs[i % 16];
+                    match std::panic::catch_unwind(|| connect(addr)) {
+                        Ok(_) => {
+                            if begun.elapsed() > Duration::from_millis(1500) {
+                                slow.lock().expect("lock").push(begun.elapsed());
+                            }
+                        }
+                        Err(_) => {
+                            died.fetch_add(1, Ordering::SeqCst);
+                        }
+                    }
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().expect("join");
+    }
+    panic!(
+        "[DEBUG-fx] CENSUS connect(): {total} connects in {:?}, panicked {}, slower than 1.5 s (a retry happened) {}: {:?}",
+        started.elapsed(),
+        died.load(Ordering::SeqCst),
+        slow.lock().expect("lock").len(),
+        slow.lock().expect("lock"),
+    );
+}
