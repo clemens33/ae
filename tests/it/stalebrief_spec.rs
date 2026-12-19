@@ -514,7 +514,7 @@ fn needs_without_decide_item_fires_and_non_decide_sections_do_not_satisfy() {
     fixture.topic_row(-3_005, "running-item", "state: needs | title: Running only");
     fixture.board(
         -300,
-        "DECIDE\nD1\tApprove #covered-item?\nRUNNING\nR1\tTrack #running-item\n",
+        "D1\tApprove #covered-item?\nR1\tTrack #running-item\n",
     );
     fixture.peer_state(&fixture.leaf, PEER, -30, "blocked", "peer blocked");
 
