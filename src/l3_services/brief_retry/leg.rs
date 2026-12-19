@@ -692,6 +692,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// WHERE THE BRIEF IS KEPT SURVIVES A LONG QUOTE. The give-up summary ends
+    /// with the path of the preserved brief, and the event cap
+    /// (`state::REASON_MAX`) cuts a summary at its END, so a clause that grew
+    /// the line past the cap would take the path first. The longest quote the
+    /// pane naming allows, and the longest fixed clause, each leave the whole
+    /// quote and the whole path in the line the ledger keeps, with a long name.
+    #[test]
+    fn a_long_pane_quote_leaves_the_preserved_path_whole_in_the_give_up_event() {
+        let name = "a-seat-with-a-long-name-0123456789-abcdef";
+        let quote = format!("{}?", "q".repeat(crate::deliver::region::QUESTION_CAP - 1));
+        assert_eq!(quote.chars().count(), crate::deliver::region::QUESTION_CAP);
+        let dialog = crate::tool::ToolKind::Claude
+            .human_dialog("Turn on cloud memory for local sessions?")
+            .unwrap_or_default();
+        for blocker in [
+            PaneBlocker::Question(quote.clone()),
+            PaneBlocker::Human(dialog),
+        ] {
+            let dir = scratch("longquote");
+            let record = record();
+            let witness = render(&record);
+            assert!(publish(&dir, &record).is_ok(), "a record to give up");
+            let why = give_up_reason(WHY_AGED, true, || Some(blocker.clone()));
+            let mut err = Vec::new();
+            assert!(
+                give_up(
+                    &dir,
+                    &record,
+                    name,
+                    &why,
+                    witness.as_bytes(),
+                    crate::time::Timestamp::from_epoch(1_789_100_600),
+                    &mut err,
+                )
+                .is_ok(),
+                "the give-up should write"
+            );
+            let line = std::fs::read_to_string(dir.join("events.jsonl")).unwrap_or_default();
+            let summary = line
+                .split_once("\"summary\":\"")
+                .and_then(|(_, rest)| rest.split_once("\",\"schema_version\""))
+                .map_or("", |(summary, _)| summary);
+            let path = format!("the brief is preserved at undelivered.{name}.txt");
+            assert!(summary.ends_with(&path), "the path ends the line: {line}");
+            assert!(
+                summary.chars().count() < crate::state::REASON_MAX,
+                "a summary at the cap loses its tail: {} characters",
+                summary.chars().count()
+            );
+            // The clause is in the line whole: an escaped quote around the
+            // question, the dialog sentence for the named one.
+            match &blocker {
+                PaneBlocker::Question(question) => assert!(
+                    summary.contains(&format!("\\\"{question}\\\"")),
+                    "the whole quote: {line}"
+                ),
+                other => assert!(summary.contains(&other.clause()), "the clause: {line}"),
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
     /// THE SILENCE IS DELIBERATE. When the compare-and-swap finds the record
     /// changed, a successor owns that name — a retire plus a re-spawn during
     /// the flight — so this flight owns nothing. It must not remove the
