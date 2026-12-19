@@ -4,7 +4,7 @@
 use super::*;
 use crate::{cli, web_run};
 use std::io::{self, Read as _, Write as _};
-use std::net::{Ipv4Addr, TcpStream};
+use std::net::Ipv4Addr;
 use std::os::unix::fs::DirBuilderExt as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::Stdio;
@@ -52,7 +52,7 @@ fn program(rig: &Rig, parent: &str) -> PathBuf {
 }
 
 fn redeem(port: u16, code: &str) -> bool {
-    let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("live listener");
+    let mut client = crate::web_run::connect((Ipv4Addr::LOCALHOST, port)).expect("live listener");
     client.set_read_timeout(Some(WAIT)).expect("read limit");
     client.set_write_timeout(Some(WAIT)).expect("write limit");
     let body = format!(r#"{{"code":"{code}"}}"#);
@@ -323,7 +323,7 @@ fn release_web_start(rig: &Rig) {
 
 #[cfg(target_os = "macos")]
 fn unauthenticated_poll(port: u16) {
-    let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("daemon listens");
+    let mut client = crate::web_run::connect((Ipv4Addr::LOCALHOST, port)).expect("daemon listens");
     client.set_read_timeout(Some(WAIT)).expect("read limit");
     client.set_write_timeout(Some(WAIT)).expect("write limit");
     write!(

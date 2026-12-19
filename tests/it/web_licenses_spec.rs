@@ -2,7 +2,6 @@
 //! immutable Preact and htm modules it accompanies.
 
 use std::io::{Read as _, Write as _};
-use std::net::TcpStream;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -40,8 +39,8 @@ impl Listener {
 
     fn get(&self, path: &str) -> (String, Vec<u8>) {
         let address = self.0.as_ref().unwrap_or_else(|| panic!("listener")).addr();
-        let mut stream = TcpStream::connect_timeout(&address, WAIT)
-            .unwrap_or_else(|error| panic!("connect: {error}"));
+        let mut stream =
+            crate::web_run::connect(address).unwrap_or_else(|error| panic!("connect: {error}"));
         stream
             .set_read_timeout(Some(WAIT))
             .unwrap_or_else(|error| panic!("set read timeout: {error}"));

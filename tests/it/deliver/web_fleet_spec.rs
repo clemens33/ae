@@ -10,7 +10,7 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, TcpListener};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::mpsc;
@@ -290,7 +290,7 @@ impl Web {
     }
 
     fn request(&self, verb: &str, path: &str, fields: &str, body: &str) -> Reply {
-        let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port))
+        let mut client = crate::web_run::connect((Ipv4Addr::LOCALHOST, self.port))
             .unwrap_or_else(|error| panic!("connect to fixture listener: {error}"));
         client
             .set_read_timeout(Some(HTTP_WAIT))
