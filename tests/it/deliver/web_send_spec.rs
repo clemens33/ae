@@ -156,18 +156,36 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 /// times out lost its SYN or its SYN-ACK on the way: on a host with a
 /// per-port loopback filter, a client port in the filter's list does that.
 /// Nothing was sent then, so a fresh connect (a fresh client port) is safe;
-/// the attempts together stay within [`SOCKET_WAIT`].
+/// the attempts together stay within [`SOCKET_WAIT`]. Each lost attempt
+/// prints one line, so the cost stays visible in the log.
 fn connect(host: SocketAddr) -> TcpStream {
     let end = Instant::now() + SOCKET_WAIT;
+    let mut attempt = 1;
     loop {
         match TcpStream::connect_timeout(&host, CONNECT_TRY) {
             Ok(tcp) => return tcp,
             Err(error)
                 if error.kind() == std::io::ErrorKind::TimedOut
-                    && Instant::now() + CONNECT_TRY <= end => {}
+                    && Instant::now() + CONNECT_TRY <= end =>
+            {
+                eprintln!(
+                    "connect lost, trying again: {}, port {}, attempt {attempt}: {error}",
+                    thread_name(),
+                    host.port()
+                );
+                attempt += 1;
+            }
             Err(error) => panic!("connect to {host}: {error}"),
         }
     }
+}
+
+/// The running test's name: nextest names each test's thread after it.
+fn thread_name() -> String {
+    std::thread::current()
+        .name()
+        .unwrap_or("an unnamed thread")
+        .to_owned()
 }
 
 fn send_wire(host: SocketAddr, wire: &str) -> Reply {
@@ -390,6 +408,12 @@ fn start_listener(root: &Path, time: &Arc<TestClock>, port: u16, sends: &Sends) 
         if port != 0 || left == 0 || TcpStream::connect_timeout(&run.addr(), CONNECT_TRY).is_ok() {
             return run;
         }
+        eprintln!(
+            "listener restarted: {}, port {} did not answer its own connect, start {} of {START_TRIES}",
+            thread_name(),
+            run.addr().port(),
+            START_TRIES - left
+        );
         run.shutdown();
     }
 }

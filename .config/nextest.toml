@@ -91,13 +91,17 @@ test-group = 'tmux-spawn-unit'
 # `deliver::d54_voice::*`: the hold circuit keeps a recording only while each read,
 # Space and acknowledgement meets a 60 to 200 ms bound, so a loaded host can end
 # a hold before the test stops it. These scenarios then start over (at most
-# three runs) and print one "hold lapsed, restarting" line each time. nextest
-# hides the output of a passing test, so a restart that ends green would leave
-# no trace in the job log: show it. This is no retry and no weaker pass: a
-# failure is reported as before, and the output is only shown, never judged.
+# three runs) and print one "hold lapsed, restarting" line each time.
+# `deliver::web_send_spec::*`: the host refuses loopback port 55604 for the job
+# account, so a connect or a listener that draws it is tried again (at most
+# 15 s, three starts) and prints one "connect lost" or "listener restarted"
+# line. nextest hides the output of a passing test, so a restart that ends
+# green would leave no trace in the job log: show it. This is no nextest retry
+# and no weaker pass: a failure is reported as before, and the output is only
+# shown, never judged.
 # The linux and mutants profiles inherit this block from the default profile.
 [[profile.default.overrides]]
-filter = 'test(/^deliver::d54_voice::/)'
+filter = 'test(/^deliver::(d54_voice|web_send_spec)::/)'
 success-output = "immediate"
 
 # The Linux container lane runs the WHOLE suite with a bound: fail-fast off, so
