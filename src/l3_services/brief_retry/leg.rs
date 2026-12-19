@@ -166,18 +166,12 @@ fn run_with_wait(
         now: now.epoch(),
     };
     let name = seat.name.as_deref().unwrap_or(target);
+    let shown = || crate::deliver::pane_blocker(&server, &resolved.pane, seat.tool);
     match decide(&record, &facts) {
-        Decision::Skip(why) => refuse(
-            err,
-            &skip_clause(name, why, ready, || {
-                crate::deliver::pane_blocker(&server, &resolved.pane, seat.tool)
-            }),
-        ),
+        Decision::Skip(why) => refuse(err, &skip_clause(name, why, ready, shown)),
         Decision::GiveUp(why) => {
             let witness = render(&record);
-            let why = give_up_reason(why, alive, || {
-                crate::deliver::pane_blocker(&server, &resolved.pane, seat.tool)
-            });
+            let why = give_up_reason(why, alive, shown);
             give_up(dir, &record, name, &why, witness.as_bytes(), now, err)?;
             writeln!(err, "ae: brief for {name} given up — {why}")?;
             Ok(EXIT_FAILED)
