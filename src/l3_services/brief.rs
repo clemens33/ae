@@ -1531,7 +1531,9 @@ fn push_full_card(out: &mut String, full: &FullCard) {
     }
 
     push_instructions(out, &card.instructions, clean_text);
-    push_instructions(out, &card.pending_briefs, clean_text);
+    push_instructions(out, &card.pending_briefs, |line| {
+        format!("  {}", clean_text(line))
+    });
     if let Some(reseat) = &card.requested_reseat {
         out.push_str("  ");
         out.push_str(&clean_text(reseat));
