@@ -5,6 +5,7 @@
 //! also a test target.
 
 mod aeinstance_p1_spec;
+mod flakefix_probe;
 mod anywin_spec;
 mod app_cli_spec;
 mod app_clip_spec;
