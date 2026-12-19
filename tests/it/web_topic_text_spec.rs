@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
-use std::net::{SocketAddr, TcpStream};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -181,8 +181,8 @@ impl Drop for Listener {
 }
 
 fn exchange(host: SocketAddr, wire: &str) -> Value {
-    let mut socket = TcpStream::connect_timeout(&host, SOCKET_WAIT)
-        .unwrap_or_else(|error| panic!("connect to {host}: {error}"));
+    let mut socket =
+        crate::web_run::connect(host).unwrap_or_else(|error| panic!("connect to {host}: {error}"));
     socket
         .set_read_timeout(Some(SOCKET_WAIT))
         .unwrap_or_else(|error| panic!("set read deadline: {error}"));

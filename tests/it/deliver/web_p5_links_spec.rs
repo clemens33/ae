@@ -7,7 +7,7 @@
 
 use std::fs;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -89,7 +89,7 @@ impl Reply {
 }
 
 fn exchange(addr: SocketAddr, request: &str) -> Reply {
-    let mut stream = TcpStream::connect_timeout(&addr, WAIT).expect("connect to file listener");
+    let mut stream = crate::web_run::connect(addr).expect("connect to file listener");
     stream.set_read_timeout(Some(WAIT)).expect("read deadline");
     stream
         .set_write_timeout(Some(WAIT))

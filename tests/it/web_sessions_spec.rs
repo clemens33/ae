@@ -4,7 +4,7 @@
 
 use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
-use std::net::{Ipv4Addr, Shutdown, TcpStream};
+use std::net::{Ipv4Addr, Shutdown};
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -165,7 +165,7 @@ pub(crate) fn request(
     }
     wire.push_str("\r\n");
     wire.push_str(body);
-    let mut socket = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+    let mut socket = crate::web_run::connect((Ipv4Addr::LOCALHOST, port))
         .unwrap_or_else(|error| panic!("connect to the fixture listener: {error}"));
     socket
         .set_read_timeout(Some(WAIT))

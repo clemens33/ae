@@ -1,8 +1,8 @@
 //! `ae web` through the built binary: a line a read worker hands over reaches
 //! the terminal while the binary's main thread owns it.
 
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
+use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -12,6 +12,50 @@ use std::time::{Duration, Instant};
 use crate::cli;
 
 pub(crate) const WAIT: Duration = Duration::from_secs(10);
+
+/// One try of [`connect`]. A loopback connect that works takes microseconds, so
+/// a try that is still silent after this long was lost, not slow.
+pub(crate) const CONNECT_TRY: Duration = Duration::from_secs(2);
+/// All the tries of [`connect`] together.
+const CONNECT_WAIT: Duration = Duration::from_secs(15);
+
+/// The running test's name: nextest names each test's thread after it.
+pub(crate) fn test_name() -> String {
+    std::thread::current()
+        .name()
+        .unwrap_or("an unnamed thread")
+        .to_owned()
+}
+
+/// A connection to a listener of the fixture's own, which was bound before the
+/// connect, so the kernel completes every handshake. A connect that times out
+/// lost its SYN or its SYN-ACK on the way: on a host with a per-port loopback
+/// filter, a client port or a listener port on the filter's list does that.
+/// Nothing was sent then, so a fresh connect (a fresh client port) is safe.
+/// Only a time-out is tried again, the tries together stay within
+/// [`CONNECT_WAIT`], and every other error comes back at once. Each lost try
+/// prints one line, so the cost stays visible in the log.
+pub(crate) fn connect(host: impl Into<SocketAddr>) -> io::Result<TcpStream> {
+    let host = host.into();
+    let end = Instant::now() + CONNECT_WAIT;
+    let mut attempt = 1;
+    loop {
+        match TcpStream::connect_timeout(&host, CONNECT_TRY) {
+            Err(error)
+                if error.kind() == io::ErrorKind::TimedOut
+                    && Instant::now() + CONNECT_TRY <= end =>
+            {
+                eprintln!(
+                    "connect lost, trying again: {}, port {}, attempt {attempt}: {error}",
+                    test_name(),
+                    host.port()
+                );
+                attempt += 1;
+            }
+            done => return done,
+        }
+    }
+}
 
 #[allow(
     clippy::disallowed_methods,
@@ -62,8 +106,8 @@ fn a_request_without_a_session_answers_401_and_the_terminal_prints_a_fresh_link(
         "ae web: open it in a browser on this machine; Ctrl-C stops it"
     );
 
-    let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-        .unwrap_or_else(|error| panic!("connect: {error}"));
+    let mut client =
+        connect((Ipv4Addr::LOCALHOST, port)).unwrap_or_else(|error| panic!("connect: {error}"));
     client
         .set_read_timeout(Some(WAIT))
         .unwrap_or_else(|error| panic!("read deadline: {error}"));
@@ -272,8 +316,8 @@ pub(crate) fn lines(stream: Option<impl std::io::Read + Send + 'static>) -> mpsc
 
 /// The whole answer to `GET /api/state` from the listener on `port`.
 fn state(port: u16) -> String {
-    let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-        .unwrap_or_else(|error| panic!("connect: {error}"));
+    let mut client =
+        connect((Ipv4Addr::LOCALHOST, port)).unwrap_or_else(|error| panic!("connect: {error}"));
     client
         .set_read_timeout(Some(WAIT))
         .unwrap_or_else(|error| panic!("read deadline: {error}"));

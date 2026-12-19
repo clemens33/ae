@@ -271,8 +271,8 @@ fn session(reply: &Reply) -> String {
 }
 
 fn connect(addr: SocketAddr) -> TcpStream {
-    let client = TcpStream::connect_timeout(&addr, WAIT)
-        .unwrap_or_else(|error| panic!("connect to {addr}: {error}"));
+    let client =
+        crate::web_run::connect(addr).unwrap_or_else(|error| panic!("connect to {addr}: {error}"));
     client
         .set_read_timeout(Some(WAIT))
         .unwrap_or_else(|error| panic!("read timeout: {error}"));

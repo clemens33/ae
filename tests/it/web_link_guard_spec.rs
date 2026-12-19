@@ -8,7 +8,7 @@
 //! guard joins them.
 
 use std::io::{Read as _, Write as _};
-use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::net::{Shutdown, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -111,7 +111,7 @@ impl Rig {
     /// The status of one whole exchange, read to the close and bounded.
     fn exchange(&self, wire: &str) -> u16 {
         let mut client =
-            TcpStream::connect(self.addr()).unwrap_or_else(|error| panic!("connect: {error}"));
+            crate::web_run::connect(self.addr()).unwrap_or_else(|error| panic!("connect: {error}"));
         client
             .set_read_timeout(Some(WAIT))
             .unwrap_or_else(|error| panic!("read bound: {error}"));

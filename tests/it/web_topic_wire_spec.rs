@@ -1,7 +1,7 @@
 //! S1b authenticated topic route and shared snapshot through the real listener.
 
 use std::io::{Read as _, Write as _};
-use std::net::{SocketAddr, TcpStream};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -102,8 +102,8 @@ impl Response {
 }
 
 fn exchange(host: SocketAddr, wire: &str) -> Response {
-    let mut socket = TcpStream::connect_timeout(&host, WAIT)
-        .unwrap_or_else(|error| panic!("connect to {host}: {error}"));
+    let mut socket =
+        crate::web_run::connect(host).unwrap_or_else(|error| panic!("connect to {host}: {error}"));
     socket
         .set_read_timeout(Some(WAIT))
         .unwrap_or_else(|error| panic!("read timeout: {error}"));

@@ -24,10 +24,7 @@ use crate::cli;
 mod busy_send_spec;
 
 const SOCKET_WAIT: Duration = Duration::from_secs(15);
-/// One connect attempt to a listener that is already bound. A loopback
-/// connect that works takes microseconds, so an attempt that is still silent
-/// after this long was lost, not slow.
-const CONNECT_TRY: Duration = Duration::from_secs(2);
+const CONNECT_TRY: Duration = crate::web_run::CONNECT_TRY;
 /// How many listeners [`start_listener`] starts at most.
 const START_TRIES: usize = 3;
 const CARRY_WAIT: Duration = Duration::from_secs(50);
@@ -152,40 +149,10 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 /// A connection to the listener `host`, which `Running` bound before it
-/// returned, so the kernel completes every handshake. A connect that still
-/// times out lost its SYN or its SYN-ACK on the way: on a host with a
-/// per-port loopback filter, a client port in the filter's list does that.
-/// Nothing was sent then, so a fresh connect (a fresh client port) is safe;
-/// the attempts together stay within [`SOCKET_WAIT`]. Each lost attempt
-/// prints one line, so the cost stays visible in the log.
+/// returned, so the kernel completes every handshake. A lost connect is tried
+/// again with a fresh socket, see [`crate::web_run::connect`].
 fn connect(host: SocketAddr) -> TcpStream {
-    let end = Instant::now() + SOCKET_WAIT;
-    let mut attempt = 1;
-    loop {
-        match TcpStream::connect_timeout(&host, CONNECT_TRY) {
-            Ok(tcp) => return tcp,
-            Err(error)
-                if error.kind() == std::io::ErrorKind::TimedOut
-                    && Instant::now() + CONNECT_TRY <= end =>
-            {
-                eprintln!(
-                    "connect lost, trying again: {}, port {}, attempt {attempt}: {error}",
-                    thread_name(),
-                    host.port()
-                );
-                attempt += 1;
-            }
-            Err(error) => panic!("connect to {host}: {error}"),
-        }
-    }
-}
-
-/// The running test's name: nextest names each test's thread after it.
-fn thread_name() -> String {
-    std::thread::current()
-        .name()
-        .unwrap_or("an unnamed thread")
-        .to_owned()
+    crate::web_run::connect(host).unwrap_or_else(|error| panic!("connect to {host}: {error}"))
 }
 
 fn send_wire(host: SocketAddr, wire: &str) -> Reply {
@@ -414,7 +381,7 @@ fn start_listener(root: &Path, time: &Arc<TestClock>, port: u16, sends: Sends) -
         }
         eprintln!(
             "listener restarted: {}, port {} did not answer its own connect, start {} of {START_TRIES}",
-            thread_name(),
+            crate::web_run::test_name(),
             run.addr().port(),
             START_TRIES - left
         );

@@ -165,7 +165,7 @@ fn exchange(
     head.push_str(&format!(
         "Content-Type: {content_type}\r\nContent-Length: {declared}\r\n\r\n"
     ));
-    let mut tcp = TcpStream::connect(addr).unwrap_or_else(|error| panic!("connect: {error}"));
+    let mut tcp = crate::web_run::connect(addr).unwrap_or_else(|error| panic!("connect: {error}"));
     tcp.set_write_timeout(Some(wait))
         .unwrap_or_else(|error| panic!("write timeout: {error}"));
     tcp.write_all(head.as_bytes())
@@ -201,7 +201,7 @@ fn exchange_len(
     head.push_str(&format!(
         "Content-Type: image/png\r\nContent-Length: {declared}\r\n\r\n"
     ));
-    let mut tcp = TcpStream::connect(addr).unwrap_or_else(|error| panic!("connect: {error}"));
+    let mut tcp = crate::web_run::connect(addr).unwrap_or_else(|error| panic!("connect: {error}"));
     tcp.set_write_timeout(Some(wait))
         .unwrap_or_else(|error| panic!("write timeout: {error}"));
     tcp.write_all(head.as_bytes())
@@ -224,7 +224,7 @@ fn cap_head(addr: SocketAddr, token: &str, origin: &str, declared: usize) -> Rep
     head.push_str(&format!(
         "Content-Type: image/png\r\nContent-Length: {declared}\r\n\r\n"
     ));
-    let mut tcp = TcpStream::connect(addr).unwrap_or_else(|error| panic!("connect: {error}"));
+    let mut tcp = crate::web_run::connect(addr).unwrap_or_else(|error| panic!("connect: {error}"));
     tcp.set_write_timeout(Some(Duration::from_secs(3)))
         .unwrap_or_else(|error| panic!("write timeout: {error}"));
     tcp.write_all(head.as_bytes())
@@ -405,7 +405,8 @@ fn drop_path(web: &Web, path: &str) -> Reply {
 }
 
 fn prove_route(web: &Web, rig: &super::Rig) {
-    let mut tcp = TcpStream::connect(web.addr).unwrap_or_else(|error| panic!("connect: {error}"));
+    let mut tcp =
+        crate::web_run::connect(web.addr).unwrap_or_else(|error| panic!("connect: {error}"));
     tcp.set_write_timeout(Some(Duration::from_secs(5)))
         .unwrap_or_else(|error| panic!("write timeout: {error}"));
     let head = format!(

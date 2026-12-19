@@ -120,8 +120,8 @@ impl Drop for Rig {
 }
 
 fn connect(addr: SocketAddr, wire: &str) -> TcpStream {
-    let mut tcp = TcpStream::connect_timeout(&addr, WAIT)
-        .unwrap_or_else(|error| panic!("connect to {addr}: {error}"));
+    let mut tcp =
+        crate::web_run::connect(addr).unwrap_or_else(|error| panic!("connect to {addr}: {error}"));
     tcp.set_read_timeout(Some(WAIT))
         .unwrap_or_else(|error| panic!("fixture read deadline: {error}"));
     tcp.set_write_timeout(Some(WAIT))
