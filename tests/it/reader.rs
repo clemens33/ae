@@ -168,7 +168,10 @@ fn stage_source(socket: &Path, dir: &Path) -> String {
 /// A real nested CLIENT: a second session whose pane runs an attach to `s`, so
 /// the terminal input the arm injects is a client's own input.
 fn stage_client(socket: &Path, dir: &Path) -> (String, String) {
-    let attach = format!("env -u TMUX tmux -u -S {} attach -t s", socket.display());
+    let attach = format!(
+        "exec env -u TMUX tmux -u -S {} attach -t s",
+        socket.display()
+    );
     assert!(
         tmux(
             socket,

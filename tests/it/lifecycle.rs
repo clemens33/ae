@@ -245,7 +245,7 @@ impl Rig {
             "the client remains attached after the target is destroyed"
         );
         let command = format!(
-            "env TMUX= tmux -S {} attach -t ={}",
+            "exec env TMUX= tmux -S {} attach -t ={}",
             self.sock.display(),
             self.name
         );

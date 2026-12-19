@@ -334,7 +334,7 @@ fn a_changing_cache_emits_each_expected_quota_advisory_once() {
         tmux(
             &socket,
             &scratch,
-            &["new-session", "-d", "-s", "quota", "cat"]
+            &["new-session", "-d", "-s", "quota", "exec cat"]
         )
         .0,
         "the watched session"
@@ -715,7 +715,7 @@ fn an_unaware_daemon_reads_no_quota() {
         tmux(
             &socket,
             &scratch,
-            &["new-session", "-d", "-s", "quota-off", "cat"]
+            &["new-session", "-d", "-s", "quota-off", "exec cat"]
         )
         .0,
         "the watched session"
@@ -1397,7 +1397,7 @@ fn the_branch_pair_is_published_on_the_session_the_daemon_watches() {
         tmux(
             &socket,
             &scratch,
-            &["new-session", "-d", "-s", "branchy", "cat"]
+            &["new-session", "-d", "-s", "branchy", "exec cat"]
         )
         .0,
         "the watched session"
@@ -1454,7 +1454,7 @@ fn a_starting_daemon_replaces_the_off_segment_a_stop_left_behind() {
         tmux(
             &socket,
             &scratch,
-            &["new-session", "-d", "-s", "wdon", "cat"]
+            &["new-session", "-d", "-s", "wdon", "exec cat"]
         )
         .0,
         "the watched session"
@@ -1873,7 +1873,7 @@ fn a_daemon_that_dies_between_publish_and_watch_takes_its_pidfile_with_it() {
         tmux(
             &socket,
             &scratch,
-            &["new-session", "-d", "-s", "raii", "cat"]
+            &["new-session", "-d", "-s", "raii", "exec cat"]
         )
         .0,
         "the watched session"
@@ -1960,7 +1960,7 @@ fn a_pending_codex_seat_is_recovered_by_the_running_watchdog() {
         tmux(
             &socket,
             &scratch,
-            &["new-session", "-d", "-s", "pending", "cat"]
+            &["new-session", "-d", "-s", "pending", "exec cat"]
         )
         .0,
         "the watched session"
@@ -2085,7 +2085,7 @@ fn a_watchdog_tick_revives_the_telegram_bridge_in_process() {
         tmux(
             &socket,
             &scratch,
-            &["new-session", "-d", "-s", "tgrev", "cat"]
+            &["new-session", "-d", "-s", "tgrev", "exec cat"]
         )
         .0,
         "the watched session"
@@ -2159,7 +2159,7 @@ fn the_window_agents_are_published_by_a_running_daemon() {
         tmux(
             &socket,
             &scratch,
-            &["new-session", "-d", "-s", "rostered", "cat"]
+            &["new-session", "-d", "-s", "rostered", "exec cat"]
         )
         .0,
         "the watched session"
@@ -2252,14 +2252,14 @@ fn a_working_verdict_pulse_changes_between_ticks() {
         tmux(
             &socket,
             &scratch,
-            &["new-session", "-d", "-s", "spinning", "sleep 120"]
+            &["new-session", "-d", "-s", "spinning", "exec sleep 120"]
         )
         .0,
         "the quiet watched session"
     );
     stamp_agent(&socket, &scratch, "spinning");
     let attach = format!(
-        "env -u TMUX tmux -S {} attach-session -t spinning",
+        "exec env -u TMUX tmux -S {} attach-session -t spinning",
         socket.display()
     );
     assert!(
@@ -2366,7 +2366,7 @@ fn plant_unlabelled(
         tmux(
             socket,
             scratch,
-            &["new-session", "-d", "-s", session, "cat"]
+            &["new-session", "-d", "-s", session, "exec cat"]
         )
         .0,
         "the watched session"
@@ -2382,7 +2382,7 @@ fn plant_unlabelled(
                 &format!("{session}:99"),
                 "-n",
                 "ae-monitor",
-                "cat"
+                "exec cat"
             ]
         )
         .0,

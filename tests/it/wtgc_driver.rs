@@ -635,7 +635,7 @@ fn retire_notes_an_unproven_fact(tag: &str, mode: &str) {
             "worker",
             "-c",
             repo.to_str().expect("UTF-8 fixture path"),
-            "sleep 120",
+            "exec sleep 120",
         ])
         .trim()
         .to_owned();

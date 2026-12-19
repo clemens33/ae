@@ -80,7 +80,7 @@ fn fixture(tag: &str) -> Fixture {
             "-P",
             "-F",
             "#{session_id} | #{session_created} | #{pane_id}",
-            "sleep 600",
+            "exec sleep 600",
         ],
     );
     assert!(made, "the real session must start");
@@ -249,7 +249,7 @@ fn a_seat_in_a_window_the_real_session_is_not_showing_still_reads_it() {
             "-P",
             "-F",
             "#{pane_id}",
-            "sleep 600",
+            "exec sleep 600",
         ],
     );
     assert!(made, "a second, non-current window");
@@ -289,7 +289,7 @@ fn a_view_naming_a_session_the_pane_is_not_in_answers_nothing() {
             "-P",
             "-F",
             "#{session_id}",
-            "sleep 600",
+            "exec sleep 600",
         ],
     );
     assert!(made, "an unrelated real session");
@@ -335,7 +335,7 @@ fn retire_during_an_attached_grouped_view_accepts_only_the_real_owner() {
                 "-P",
                 "-F",
                 "#{pane_id}",
-                "sleep 600",
+                "exec sleep 600",
             ],
         );
         assert!(made, "a spawned worker window");
@@ -511,7 +511,7 @@ fn stopping_a_viewed_session_by_id_leaves_no_view_holding_its_panes() {
             "-P",
             "-F",
             "#{pane_id}",
-            "sleep 600",
+            "exec sleep 600",
         ],
     );
     let second = second.trim().to_owned();
@@ -526,7 +526,7 @@ fn stopping_a_viewed_session_by_id_leaves_no_view_holding_its_panes() {
             "-P",
             "-F",
             "#{session_id} | #{pane_id}",
-            "sleep 600",
+            "exec sleep 600",
         ],
     );
     assert!(made, "a different live session");
@@ -597,7 +597,7 @@ fn stopping_an_unviewed_session_by_id_is_unchanged() {
     let (made, _) = tmux(
         &fixture.server,
         &fixture.scratch,
-        &["new-session", "-d", "-s", "keep", "sleep 600"],
+        &["new-session", "-d", "-s", "keep", "exec sleep 600"],
     );
     assert!(made);
     assert_eq!(
@@ -625,7 +625,7 @@ fn a_view_left_holding_a_dead_session_is_found_by_its_ae_identity() {
             "-P",
             "-F",
             "#{session_id} | #{pane_id}",
-            "sleep 600",
+            "exec sleep 600",
         ],
     );
     assert!(made);

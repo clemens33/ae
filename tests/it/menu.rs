@@ -4003,7 +4003,7 @@ fn quota_dialog_reproves_client_server_and_session_before_drawing() {
                 "80",
                 "-y",
                 "24",
-                "sleep 600"
+                "exec sleep 600"
             ]
         )
         .0
@@ -4127,7 +4127,7 @@ fn quota_dialog_reproves_client_server_and_session_before_drawing() {
                 "80",
                 "-y",
                 "24",
-                "sleep 600"
+                "exec sleep 600"
             ]
         )
         .0
@@ -4295,7 +4295,7 @@ fn quota_dialog_switched_session_refusal_says_why_on_the_invoking_client() {
             tmux(
                 &socket,
                 &scratch,
-                &["new-session", "-d", "-s", session, "sleep 600"],
+                &["new-session", "-d", "-s", session, "exec sleep 600"],
             )
             .0
         );
@@ -4363,7 +4363,7 @@ fn competing_menu_markers_never_leave_both_options_set() {
         tmux(
             &socket,
             &scratch,
-            &["new-session", "-d", "-s", "viewed", "sleep 600"]
+            &["new-session", "-d", "-s", "viewed", "exec sleep 600"]
         )
         .0
     );
@@ -5813,7 +5813,7 @@ fn stage_status_menu_target(socket: &Path, main: &Path) -> (String, String) {
         assert!(tmux(socket, main, words).0, "setting up: {words:?}");
     }
     let attach = format!(
-        "env -u TMUX tmux -u -S {} attach -t viewed",
+        "exec env -u TMUX tmux -u -S {} attach -t viewed",
         socket.display()
     );
     assert!(

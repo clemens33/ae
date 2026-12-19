@@ -852,7 +852,7 @@ fn a_seat_on_its_limit_is_moved_once_by_the_watchdog_with_no_death_between() {
 /// client, and the server's message log is where the pin reads it back.
 fn attach_viewer(rig: &Rig) {
     let attach = format!(
-        "env -u TMUX tmux -S '{}' attach-session -t '={}'",
+        "exec env -u TMUX tmux -S '{}' attach-session -t '={}'",
         rig.sock.display(),
         rig.session
     );

@@ -400,7 +400,7 @@ fn resubmit_refuses_a_pane_that_is_no_seat() {
         "#{pane_id}",
         "-t",
         &seat.rig.session,
-        "sleep 60",
+        "exec sleep 60",
     ];
     let (ok, pane) = seat.rig.tmux(&open);
     assert!(ok, "SETUP: a plain pane");

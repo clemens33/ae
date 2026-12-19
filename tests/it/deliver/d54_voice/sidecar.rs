@@ -86,7 +86,10 @@ fn the_sidecar_cannot_receive_a_bound_stop_confirmation() {
 fn the_sidecar_alone_does_not_make_an_orchestrator_view_present() {
     let rig = orchestrator("sidecar-presence", "claude", IDLE);
     let (_marked, _) = attach(&rig, ORCH, DICTATION_TERM);
-    checked(&rig, &["new-session", "-d", "-s", "a-viewer", "sleep 60"]);
+    checked(
+        &rig,
+        &["new-session", "-d", "-s", "a-viewer", "exec sleep 60"],
+    );
     let (_viewer, _) = attach(&rig, "a-viewer", VIEWER_TERM);
     let census = observe_view_census(&server(&rig)).expect("whole view census");
     assert!(
@@ -105,7 +108,10 @@ fn the_sidecar_alone_does_not_make_an_orchestrator_view_present() {
 fn the_sidecar_does_not_change_which_detached_session_ae_picks() {
     let rig = orchestrator("sidecar-choice", "claude", IDLE);
     let (_marked, _) = attach(&rig, ORCH, DICTATION_TERM);
-    checked(&rig, &["new-session", "-d", "-s", "a-viewer", "sleep 60"]);
+    checked(
+        &rig,
+        &["new-session", "-d", "-s", "a-viewer", "exec sleep 60"],
+    );
     let (_viewer, _) = attach(&rig, "a-viewer", VIEWER_TERM);
 
     assert_eq!(
@@ -119,8 +125,14 @@ fn the_sidecar_does_not_change_which_detached_session_ae_picks() {
 fn a_human_viewer_keeps_the_orchestrator_attached_beside_the_sidecar() {
     let rig = orchestrator("sidecar-viewer", "claude", IDLE);
     let (_marked, _) = attach(&rig, ORCH, DICTATION_TERM);
-    checked(&rig, &["new-session", "-d", "-s", "z-detached", "sleep 60"]);
-    checked(&rig, &["new-session", "-d", "-s", "a-viewer", "sleep 60"]);
+    checked(
+        &rig,
+        &["new-session", "-d", "-s", "z-detached", "exec sleep 60"],
+    );
+    checked(
+        &rig,
+        &["new-session", "-d", "-s", "a-viewer", "exec sleep 60"],
+    );
     let (_other, _) = attach(&rig, "a-viewer", VIEWER_TERM);
     let (_viewer, _) = attach(&rig, ORCH, VIEWER_TERM);
 

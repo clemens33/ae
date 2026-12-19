@@ -140,7 +140,7 @@ sleep 60;
 fn the_owned_sidecar_attaches_exactly_and_uses_one_child_for_a_frame_and_one_space() {
     let rig = Rig::new("d54-exact");
     let wire = Wire::start(&rig);
-    rig.must(&["new-window", "-d", "-t", "=current:", "sleep 60"]);
+    rig.must(&["new-window", "-d", "-t", "=current:", "exec sleep 60"]);
     rig.add_session("other");
     rig.must(&[
         "set-environment",
@@ -270,7 +270,7 @@ fn a_moved_pane_with_the_same_id_and_pid_cannot_be_read_or_keyed() {
     let rig = Rig::new("d54-move");
     let wire = Wire::start(&rig);
     let proven = proof(&rig);
-    rig.must(&["new-window", "-d", "-t", "=current:", "sleep 60"]);
+    rig.must(&["new-window", "-d", "-t", "=current:", "exec sleep 60"]);
     let (other, _, _) = rig.add_session("other");
     let (((read_pid, key_pid), reader, writer), events) = wait_children_during(|| {
         let mut reader = attach(&rig, &proven);
@@ -580,7 +580,7 @@ fn a_sidecar_neither_wakes_nor_focuses_the_session_but_a_terminal_viewer_does() 
         "#{window_id}",
         "-t",
         "=current:",
-        "sleep 60",
+        "exec sleep 60",
     ]);
     let other = other.trim();
     let selected = || rig.must(&["display-message", "-p", "-t", "=current:", "#{window_id}"]);
