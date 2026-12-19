@@ -156,18 +156,36 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 /// times out lost its SYN or its SYN-ACK on the way: on a host with a
 /// per-port loopback filter, a client port in the filter's list does that.
 /// Nothing was sent then, so a fresh connect (a fresh client port) is safe;
-/// the attempts together stay within [`SOCKET_WAIT`].
+/// the attempts together stay within [`SOCKET_WAIT`]. Each lost attempt
+/// prints one line, so the cost stays visible in the log.
 fn connect(host: SocketAddr) -> TcpStream {
     let end = Instant::now() + SOCKET_WAIT;
+    let mut attempt = 1;
     loop {
         match TcpStream::connect_timeout(&host, CONNECT_TRY) {
             Ok(tcp) => return tcp,
             Err(error)
                 if error.kind() == std::io::ErrorKind::TimedOut
-                    && Instant::now() + CONNECT_TRY <= end => {}
+                    && Instant::now() + CONNECT_TRY <= end =>
+            {
+                eprintln!(
+                    "connect lost, trying again: {}, port {}, attempt {attempt}: {error}",
+                    thread_name(),
+                    host.port()
+                );
+                attempt += 1;
+            }
             Err(error) => panic!("connect to {host}: {error}"),
         }
     }
+}
+
+/// The running test's name: nextest names each test's thread after it.
+fn thread_name() -> String {
+    std::thread::current()
+        .name()
+        .unwrap_or("an unnamed thread")
+        .to_owned()
 }
 
 fn send_wire(host: SocketAddr, wire: &str) -> Reply {
@@ -242,7 +260,7 @@ struct Web {
 
 impl Web {
     fn live(rig: &Rig, time: &Arc<TestClock>, port: u16) -> Self {
-        Self::start(rig, time, port, &Sends::live(rig.scratch.clone()))
+        Self::start(rig, time, port, Sends::live(rig.scratch.clone()))
     }
 
     fn with_hook(rig: &Rig, time: &Arc<TestClock>, hooks: Arc<dyn Hooks>) -> Self {
@@ -250,14 +268,14 @@ impl Web {
             rig,
             time,
             0,
-            &Sends {
+            Sends {
                 root: rig.scratch.clone(),
                 hooks,
             },
         )
     }
 
-    fn start(rig: &Rig, time: &Arc<TestClock>, port: u16, sends: &Sends) -> Self {
+    fn start(rig: &Rig, time: &Arc<TestClock>, port: u16, sends: Sends) -> Self {
         let run = start_listener(&rig.scratch, time, port, sends);
         let mut web = Self::login(run.addr(), &run.link());
         web.listen = Some(run);
@@ -368,7 +386,11 @@ impl Drop for Web {
 /// connect ever reaches the listener. So a listener of port 0 must answer one
 /// connect of its own before it is returned; if it does not, it is shut down
 /// and another starts, [`START_TRIES`] starts at most. A fixed port is kept.
-fn start_listener(root: &Path, time: &Arc<TestClock>, port: u16, sends: &Sends) -> Running {
+fn start_listener(root: &Path, time: &Arc<TestClock>, port: u16, sends: Sends) -> Running {
+    let Sends {
+        root: sends_root,
+        hooks,
+    } = sends;
     let mut left = START_TRIES;
     loop {
         let run = server::start_with(
@@ -386,8 +408,8 @@ fn start_listener(root: &Path, time: &Arc<TestClock>, port: u16, sends: &Sends) 
                 version: "web-send-test".to_owned(),
             },
             Sends {
-                root: sends.root.clone(),
-                hooks: Arc::clone(&sends.hooks),
+                root: sends_root.clone(),
+                hooks: Arc::clone(&hooks),
             },
         )
         .unwrap_or_else(|error| panic!("start listener: {error}"));
@@ -400,6 +422,12 @@ fn start_listener(root: &Path, time: &Arc<TestClock>, port: u16, sends: &Sends) 
         if port != 0 || left == 0 || TcpStream::connect_timeout(&run.addr(), CONNECT_TRY).is_ok() {
             return run;
         }
+        eprintln!(
+            "listener restarted: {}, port {} did not answer its own connect, start {} of {START_TRIES}",
+            thread_name(),
+            run.addr().port(),
+            START_TRIES - left
+        );
         run.shutdown();
     }
 }
@@ -601,7 +629,7 @@ fn crash_listener_child() {
         &root,
         &TestClock::new(),
         0,
-        &Sends {
+        Sends {
             root: root.clone(),
             hooks,
         },
