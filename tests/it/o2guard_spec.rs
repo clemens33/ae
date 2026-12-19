@@ -397,8 +397,8 @@ fn a_target_that_changes_inside_the_delivery_wait_gets_no_further_key() {
     let role = ("seat.main=tui\n", "seat.main=tui\nmeta_agent=true\n");
     for (label, (from, to), phrase, keys) in [("token", tok, "", 0), ("role", role, ROLE, 1)] {
         assert!(std::fs::write(&enters, "").is_ok());
-        let tui = format!("exec perl {r}/faketui.pl {r}/received {r}/enters 400 muse 0 staged");
-        let tui = format!("{tui} {r}/control");
+        let tui = format!("perl {r}/faketui.pl {r}/received {r}/enters 400 muse 0 staged");
+        let tui = format!("exec {tui} {r}/control");
         tmux(&chip, "respawn-pane -k -t", &[&rig.pane, &tui]);
         wait_fake_drawn(
             |args| chip.tmux_args(args),
@@ -440,8 +440,8 @@ fn escape_cell() -> Vec<String> {
     for (file, text) in [("control", idle), ("control.onescape", idle)] {
         assert!(std::fs::write(esc.root.join(file), text).is_ok());
     }
-    let tui = format!("exec perl {r}/faketui.pl {r}/received {r}/enters 400 claude 0 frame");
-    let tui = format!("{tui} {r}/control");
+    let tui = format!("perl {r}/faketui.pl {r}/received {r}/enters 400 claude 0 frame");
+    let tui = format!("exec {tui} {r}/control");
     tmux(&esc, "respawn-pane -k -t", &[&rig.pane, &tui]);
     wait_fake_drawn(
         |args| esc.tmux_args(args),
