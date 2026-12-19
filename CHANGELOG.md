@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.85] - 2026-12-19
+Release proof: hp whole receipt of 2f5a737c48b85ce62eab842af66cd78d089b4ff1
+- Specify stale topic lines in the orchestrator overview
+- Correct the covered topic check of the stale topic spec
+- Name stale topics in the orchestrator overview
+- Use the stored desk format in the stale topic spec
+- Drop the wall-clock boundary row from the stale topic spec
+
 ## [v2026.12.84] - 2026-12-19
 Release proof: hp whole receipt of 0bcddccfc570ea3420da0bf989b60382f4e1fe2e; repeated 3 times after one failure: macOS ae::it deliver::web_send_spec::web_queue_spec::a_closed_http_connection_during_the_attempt_does_not_add_a_paste
 - Add acceptance tests for an ask whose target session is gone.
