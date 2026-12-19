@@ -2402,4 +2402,115 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the fixture owns its scratch dir; the boundary is about what PRODUCT code \
+                  may reach, and tests/it/phase3.rs cuts at the test module"
+    )]
+    fn write_expiry_fixture(dir: &Path, req: &Request) {
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(std::fs::create_dir_all(dir).is_ok(), "a scratch dir");
+        let meta = crate::store::open(dir).meta_path();
+        assert!(
+            std::fs::write(
+                meta,
+                format!(
+                    "session_id={UUID}\nseat.main=orchestrator\nlaunch_id.main={LAUNCH}\nmeta_agent=true\n"
+                ),
+            )
+            .is_ok()
+        );
+        assert!(std::fs::write(dir.join(FILE), render(req)).is_ok());
+        let store = crate::store::open(dir);
+        let limit = r#"{"ts":"2027-01-15T08:00:00Z","actor":"watchdog","action":"limit","target":"orchestrator","target_slot":"main","target_session":"work","summary":"limit"}"#;
+        let attempt = format!(
+            r#"{{"ts":"2027-01-15T08:00:05Z","actor":"watchdog","action":"{}","target":"orchestrator","target_slot":"main","target_session":"work","ref":"2027-01-15T08:00:00Z","summary":"attempt"}}"#,
+            crate::autoreseat::ATTEMPT_ACTION
+        );
+        assert!(store.append_event(&format!("{limit}\n")).is_ok());
+        assert!(store.append_event(&format!("{attempt}\n")).is_ok());
+    }
+
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the fixture owns its scratch dir; the boundary is about what PRODUCT code \
+                  may reach, and tests/it/phase3.rs cuts at the test module"
+    )]
+    fn run_expiry_sweep(dir: &Path, req: &Request, expect_hold: &str) {
+        let mut err = Vec::new();
+        assert!(sweep(dir, "work", req.expires_at(), None, &mut err).is_ok());
+        assert!(
+            std::fs::symlink_metadata(dir.join(FILE)).is_err(),
+            "expired request must be removed: {}",
+            String::from_utf8_lossy(&err)
+        );
+        let events = ledger(dir).unwrap_or_default();
+        let refusal = events
+            .iter()
+            .rev()
+            .find(|ev| is(ev, ("work", "orchestrator"), REFUSED_ACTION))
+            .expect("sweep refusal");
+        assert_eq!(refusal.reference.as_deref(), Some(ID));
+        let want = format!(
+            "request to {} expired after {PENDING_SECS} s: {expect_hold}",
+            req.to
+        );
+        assert_eq!(refusal.summary.as_deref(), Some(want.as_str()));
+        crate::tracked::clear_test_hooks();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sweep_without_frame_hold_names_unresolved_or_valid_seat_preclaim_hold() {
+        let req = request();
+        let base = std::env::temp_dir().join(format!("aerequest.{}.exphold", std::process::id()));
+
+        crate::tracked::clear_test_hooks();
+        let unresolved_dir = base.with_extension("unresolved");
+        write_expiry_fixture(&unresolved_dir, &req);
+        run_expiry_sweep(&unresolved_dir, &req, "the main pane could not be resolved");
+
+        let valid_dir = base.with_extension("valid");
+        write_expiry_fixture(&valid_dir, &req);
+        crate::tracked::set_test_resolve(
+            crate::tracked::Resolved {
+                pane: "%1".to_owned(),
+                agent: "orchestrator".to_owned(),
+                slot: MAIN_SLOT.to_owned(),
+                session: "work".to_owned(),
+            },
+            crate::inventory::ServerId::Ambient,
+        );
+        run_expiry_sweep(
+            &valid_dir,
+            &req,
+            "an automatic move of the seat is in flight",
+        );
+    }
+
+    #[test]
+    fn sweep_without_frame_hold_rejects_wrong_session_or_wrong_slot_resolution() {
+        let req = request();
+        let base =
+            std::env::temp_dir().join(format!("aerequest.{}.expmismatch", std::process::id()));
+        for (tag, session, slot) in [
+            ("wrong_session", "other", MAIN_SLOT),
+            ("wrong_slot", "work", "spawned.0"),
+        ] {
+            crate::tracked::clear_test_hooks();
+            let dir = base.with_extension(tag);
+            write_expiry_fixture(&dir, &req);
+            crate::tracked::set_test_resolve(
+                crate::tracked::Resolved {
+                    pane: "%1".to_owned(),
+                    agent: "orchestrator".to_owned(),
+                    slot: slot.to_owned(),
+                    session: session.to_owned(),
+                },
+                crate::inventory::ServerId::Ambient,
+            );
+            run_expiry_sweep(&dir, &req, "the main pane could not be resolved");
+        }
+    }
 }
