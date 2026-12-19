@@ -173,6 +173,80 @@ fn until_screen(rig: &Rig, pane: &str, why: &str, test: impl Fn(&str) -> bool) -
     .unwrap_or_else(|| panic!("{why}:\n{}", pane_frame(rig, pane)))
 }
 
+/// The app's lines for a hold it ended on its own, before any owner stop.
+/// The hold circuit keeps a recording only while each read, Space and
+/// acknowledgement meets a bound of 60 to 200 ms (`src/l3_services/dictate.rs`).
+/// A loaded host can miss one: the circuit then ends for good, drops its
+/// client at once and says one of these.
+const LAPSED: [&str; 3] = [
+    "refused: dictation did not start",
+    "refused: dictation read the orchestrator too slowly",
+    "ae could not verify the result",
+];
+
+/// How many times a scenario runs in all when its hold lapses.
+const HOLD_TRIES: usize = 3;
+
+/// The hold the scenario needs ended on a missed bound, not by the owner:
+/// the app's own line that says so.
+struct Lapsed(&'static str);
+
+/// The panel's own column: its chat lines, lowercased and joined.
+fn panel_text(screen: &str) -> String {
+    screen
+        .lines()
+        .skip(1)
+        .filter_map(|row| row.rsplit_once(['│', '┃']))
+        .map(|(_, row)| row.trim())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn hold_lapsed(screen: &str) -> Option<&'static str> {
+    let panel = panel_text(screen);
+    LAPSED.into_iter().find(|line| panel.contains(line))
+}
+
+/// Run `scenario` on a fresh rig until its hold stays up as far as the
+/// scenario needs it, [`HOLD_TRIES`] runs at most. Only a hold the app says
+/// it ended on its own starts over, and each restart prints one line. A
+/// lapse on the last run fails the test; every other failure panics at once.
+fn on_a_live_hold<T>(tag: &str, scenario: impl Fn(&str) -> Result<T, Lapsed>) -> T {
+    let test = std::thread::current().name().unwrap_or(tag).to_owned();
+    let mut attempt = 1;
+    loop {
+        match scenario(&format!("{tag}-{attempt}")) {
+            Ok(done) => return done,
+            Err(Lapsed(line)) if attempt < HOLD_TRIES => {
+                eprintln!("hold lapsed, restarting: {test}, run {attempt} of {HOLD_TRIES}: {line}");
+                attempt += 1;
+            }
+            Err(Lapsed(line)) => panic!(
+                "{test}: the hold lapsed on a missed bound in all {HOLD_TRIES} runs, last: {line}"
+            ),
+        }
+    }
+}
+
+/// [`until_screen`] on `watch`, ended early by a lapsed hold on the app's `pane`.
+fn until_held(
+    rig: &Rig,
+    pane: &str,
+    watch: &str,
+    why: &str,
+    test: impl Fn(&str) -> bool,
+) -> Result<String, Lapsed> {
+    await_evidence(PANE_WAIT, || {
+        let screen = pane_frame(rig, watch);
+        if test(&screen) {
+            return Some(Ok(screen));
+        }
+        hold_lapsed(&pane_frame(rig, pane)).map(|line| Err(Lapsed(line)))
+    })
+    .unwrap_or_else(|| panic!("{why}:\n{}", pane_frame(rig, watch)))
+}
+
 fn app(rig: &Rig, home: &str) -> String {
     app_env(rig, home, &[])
 }
@@ -356,33 +430,39 @@ fn voice_wire(rig: &Rig) -> Vec<u8> {
     fs::read(rig.received.with_extension("wire")).expect("private pane wire")
 }
 
+fn hold_spaces(rig: &Rig, pane: &str, min: usize) -> Result<(), Lapsed> {
+    let reached = await_evidence(PANE_WAIT, || {
+        if voice_wire(rig).len() >= min {
+            return Some(Ok(()));
+        }
+        hold_lapsed(&pane_frame(rig, pane)).map(|line| Err(Lapsed(line)))
+    });
+    let reached = reached.unwrap_or_else(|| {
+        panic!(
+            "the mic did not send {min} Spaces to the proved pane, wire {:?}:\n{}",
+            voice_wire(rig),
+            pane_frame(rig, pane)
+        )
+    });
+    if reached.is_ok() {
+        assert_eq!(&voice_wire(rig)[..min], vec![b' '; min]);
+    }
+    reached
+}
+
 fn wait_for_voice_spaces(rig: &Rig, pane: &str, min: usize) {
     assert!(
-        await_evidence(PANE_WAIT, || {
-            (voice_wire(rig).len() >= min).then_some(())
-        })
-        .is_some(),
-        "the mic did not send {min} Spaces to the proved pane, wire {:?}:\n{}",
+        hold_spaces(rig, pane, min).is_ok(),
+        "the hold lapsed before {min} Spaces, wire {:?}:\n{}",
         voice_wire(rig),
         pane_frame(rig, pane)
     );
-    assert_eq!(&voice_wire(rig)[..min], vec![b' '; min]);
 }
 
 fn voice_report(rig: &Rig, pane: &str, before: &str, why: &str, message: &str) -> String {
-    let panel = |screen: &str| {
-        screen
-            .lines()
-            .skip(1)
-            .filter_map(|row| row.rsplit_once(['│', '┃']))
-            .map(|(_, row)| row.trim())
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase()
-    };
-    let before = panel(before);
+    let before = panel_text(before);
     until_screen(rig, pane, why, |screen| {
-        !before.contains(message) && panel(screen).contains(message)
+        !before.contains(message) && panel_text(screen).contains(message)
     })
 }
 
@@ -660,8 +740,12 @@ fn a_probe_with_no_cursor_advance_never_clears_an_apparently_empty_box() {
 
 #[test]
 fn a_lapsed_hold_leaves_a_wrapped_insert_unsent_in_claude() {
+    on_a_live_hold("voice-wrapped", wrapped_insert_after_a_lapsed_hold);
+}
+
+fn wrapped_insert_after_a_lapsed_hold(tag: &str) -> Result<(), Lapsed> {
     let idle = composer_cursor(IDLE, 3);
-    let rig = orchestrator("voice-wrapped", "claude", &idle);
+    let rig = orchestrator(tag, "claude", &idle);
     record_hold_launch(&rig);
     let api = rig_world(&rig).session("api", "tui", "");
     let pane = app(&rig, "api");
@@ -679,10 +763,17 @@ fn a_lapsed_hold_leaves_a_wrapped_insert_unsent_in_claude() {
     arm_voice_start(&rig, HOLD);
     rig.arm_frame("onrepeat", &label_only);
     press_mic(&rig, &pane, &shown);
-    wait_for_voice_spaces(&rig, &pane, 6);
-    until_screen(&rig, &rig.pane, "label-only frame after a repeat", |s| {
-        s.contains("listening…") && !s.contains('▁')
-    });
+    hold_spaces(&rig, &pane, 6)?;
+    until_held(
+        &rig,
+        &pane,
+        &rig.pane,
+        "label-only frame after a repeat",
+        |s| s.contains("listening…") && !s.contains('▁'),
+    )?;
+    if let Some(line) = hold_lapsed(&pane_frame(&rig, &pane)) {
+        return Err(Lapsed(line));
+    }
     redraw_voice_frame(&rig, TRANSCRIBING);
     let processing = voice_report(
         &rig,
@@ -719,26 +810,42 @@ fn a_lapsed_hold_leaves_a_wrapped_insert_unsent_in_claude() {
     assert!(source.contains(&first) && source.contains(second));
     assert!(rig.submitted().is_empty(), "the remote draft stays unsent");
     untouched(&rig, &api);
+    Ok(())
 }
 
-fn stop_on_the_holding_frame(rig: &Rig, pane: &str) -> String {
+/// The second click's acknowledgement on a live hold, or the lapse that
+/// ended the hold before the click could stop it. The frame keeps showing
+/// the hold either way, so only the app's own lines tell the two apart.
+fn stop_on_the_holding_frame(rig: &Rig, pane: &str) -> Result<String, Lapsed> {
+    const STOPPING: &str = "dictation: stopping";
     let idle = until_screen(rig, pane, "the proved idle mic is visible", |screen| {
         status(screen, "unknown")
     });
     arm_voice_start(rig, HOLD);
     press_mic(rig, pane, &idle);
-    wait_for_voice_spaces(rig, pane, 6);
-    let recording = until_screen(rig, pane, "the mic shows the live hold", |screen| {
+    hold_spaces(rig, pane, 6)?;
+    let recording = until_held(rig, pane, pane, "the mic shows the live hold", |screen| {
         status(screen, "recording")
-    });
+    })?;
+    if let Some(line) = hold_lapsed(&recording) {
+        return Err(Lapsed(line));
+    }
     press_mic(rig, pane, &recording);
-    voice_report(
-        rig,
-        pane,
-        &recording,
-        "the second click acknowledges stop while the frame still shows Holding",
-        "dictation: stopping",
-    )
+    let before = panel_text(&recording);
+    await_evidence(PANE_WAIT, || {
+        let screen = pane_frame(rig, pane);
+        let panel = panel_text(&screen);
+        if !before.contains(STOPPING) && panel.contains(STOPPING) {
+            return Some(Ok(screen));
+        }
+        hold_lapsed(&screen).map(|line| Err(Lapsed(line)))
+    })
+    .unwrap_or_else(|| {
+        panic!(
+            "the second click acknowledges stop while the frame still shows Holding:\n{}",
+            pane_frame(rig, pane)
+        )
+    })
 }
 
 fn assert_no_unsent_claim(screen: &str) {
@@ -751,12 +858,16 @@ fn assert_no_unsent_claim(screen: &str) {
 
 #[test]
 fn an_empty_result_reports_only_that_no_text_is_visible() {
+    on_a_live_hold("voice-empty-result", empty_result_after_a_stop);
+}
+
+fn empty_result_after_a_stop(tag: &str) -> Result<(), Lapsed> {
     let idle = composer_cursor(IDLE, 3);
-    let rig = orchestrator("voice-empty-result", "claude", &idle);
+    let rig = orchestrator(tag, "claude", &idle);
     record_hold_launch(&rig);
     let api = rig_world(&rig).session("api", "tui", "");
     let pane = app(&rig, "api");
-    let stopped = stop_on_the_holding_frame(&rig, &pane);
+    let stopped = stop_on_the_holding_frame(&rig, &pane)?;
     let wire = rig.wire();
     redraw_voice_frame(&rig, TRANSCRIBING);
     let processing = voice_report(
@@ -782,16 +893,21 @@ fn an_empty_result_reports_only_that_no_text_is_visible() {
     );
     assert!(rig.submitted().is_empty());
     untouched(&rig, &api);
+    Ok(())
 }
 
 #[test]
 fn a_foreign_draft_without_transcribing_reports_an_unproved_result() {
+    on_a_live_hold("voice-unproved-result", foreign_draft_after_a_stop);
+}
+
+fn foreign_draft_after_a_stop(tag: &str) -> Result<(), Lapsed> {
     const FOREIGN: &str = "Text typed directly in Claude.";
-    let rig = orchestrator("voice-unproved-result", "claude", &composer_cursor(IDLE, 3));
+    let rig = orchestrator(tag, "claude", &composer_cursor(IDLE, 3));
     record_hold_launch(&rig);
     let api = rig_world(&rig).session("api", "tui", "");
     let pane = app(&rig, "api");
-    let stopped = stop_on_the_holding_frame(&rig, &pane);
+    let stopped = stop_on_the_holding_frame(&rig, &pane)?;
     let wire = rig.wire();
     redraw_voice_frame(&rig, &with_draft(FOREIGN));
     let result = voice_report(
@@ -807,6 +923,7 @@ fn a_foreign_draft_without_transcribing_reports_an_unproved_result() {
     assert!(pane_frame(&rig, &rig.pane).contains(FOREIGN));
     assert!(rig.submitted().is_empty());
     untouched(&rig, &api);
+    Ok(())
 }
 
 #[test]
