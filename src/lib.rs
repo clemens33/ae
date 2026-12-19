@@ -4291,7 +4291,6 @@ pub(crate) fn seat_pack(
         .map(meta::RosterEntry::reference)
         .collect();
     let memo = store::open(dir).memo_bytes();
-    let work = entry.work_dir.as_deref().unwrap_or_default();
     let inputs = seatpack::Inputs {
         session: entry.name.clone(),
         session_id: meta::session_id_in(dir),
@@ -4322,18 +4321,7 @@ pub(crate) fn seat_pack(
         events,
         topics: brief::topic_lines(memo.as_deref().unwrap_or_default(), now, None),
         memo_readable: memo.is_ok(),
-        git: seatpack::Git {
-            work_dir: entry
-                .work_dir
-                .as_deref()
-                .map(|path| brief::short_path(path, home)),
-            branch: git::branch_head(work.as_bytes()),
-            head: git::head(work.as_bytes()),
-            dirty: git::work_tree_dirty(work.as_bytes()),
-            changed: git::tracked_changes(work.as_bytes()),
-            subjects: git::recent_subjects(work.as_bytes()),
-            tag: git::latest_tag(work.as_bytes()),
-        },
+        git: pack_git(entry, home),
         first_message: first_message_for(dir, &row.slot),
         last_turns: last_turns_for(entry, dir, row, home, now),
         // The session's own owner words, whatever the seat: the proof of
@@ -4341,6 +4329,23 @@ pub(crate) fn seat_pack(
         owner_answers: console::relay_verify::owner_answers(dir, now),
     };
     Ok(seatpack::pack(&inputs))
+}
+
+/// What git says about the seat's work tree, through the doors the pack uses.
+fn pack_git(entry: &digest::SessionEntry, home: Option<&std::path::Path>) -> seatpack::Git {
+    let work = entry.work_dir.as_deref().unwrap_or_default();
+    seatpack::Git {
+        work_dir: entry
+            .work_dir
+            .as_deref()
+            .map(|path| brief::short_path(path, home)),
+        branch: git::branch_head(work.as_bytes()),
+        head: git::head(work.as_bytes()),
+        dirty: git::work_tree_dirty(work.as_bytes()),
+        changed: git::tracked_changes(work.as_bytes()),
+        subjects: git::recent_subjects(work.as_bytes()),
+        tag: git::latest_tag(work.as_bytes()),
+    }
 }
 
 /// The requesting seat's pending or owed outcome, using the pack's journal read.
