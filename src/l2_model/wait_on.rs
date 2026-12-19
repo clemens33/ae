@@ -18,6 +18,10 @@ use crate::watchdog::{
     TARGET_MOVED_ACTION, WATCHDOG_ACTOR, ends_quiet, event_is_actor, event_is_addressed_to,
 };
 
+/// The word after `@` that names the ROLE, not a session: the session that
+/// holds the orchestrator role, whatever its name.
+const ORCHESTRATOR_WORD: &str = "orchestrator";
+
 /// A declared wait target: its spelling as declared and what it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -37,6 +41,10 @@ pub enum Kind {
     Remote { session: String, agent: String },
     /// Another session as a whole: `@<session>`.
     Session(String),
+    /// The holder of the orchestrator role: `@orchestrator`, also inside a
+    /// session of that name. A wait on the holder by its session name is an
+    /// ordinary [`Kind::Session`].
+    Orchestrator,
 }
 
 impl Target {
@@ -57,10 +65,14 @@ impl Target {
             if !is_session_name(session) {
                 return None;
             }
-            (
-                Kind::Session(session.to_owned()),
-                session == current_session,
-            )
+            if session == ORCHESTRATOR_WORD {
+                (Kind::Orchestrator, false)
+            } else {
+                (
+                    Kind::Session(session.to_owned()),
+                    session == current_session,
+                )
+            }
         } else if let Some((session, agent)) = raw.split_once(':') {
             if !is_session_name(session) || !is_agent_name(agent) {
                 return None;
@@ -89,6 +101,12 @@ impl Target {
         &self.label
     }
 
+    /// Whether the target is the orchestrator role.
+    #[must_use]
+    pub const fn is_orchestrator(&self) -> bool {
+        matches!(self.kind, Kind::Orchestrator)
+    }
+
     /// What the target names.
     #[must_use]
     pub const fn kind(&self) -> &Kind {
@@ -98,7 +116,8 @@ impl Target {
     /// Whether the target is PROVEN absent: its session off a COMPLETE
     /// `sessions` inventory, or its seat off a COMPLETE roster, which
     /// `roster_of` answers for this session (`None`) or a named one. A `None`
-    /// answer proves nothing.
+    /// answer proves nothing. The role word names no session, so no inventory
+    /// proves it absent: the declaration check and the ceiling cover that.
     #[must_use]
     pub fn missing<'r>(
         &self,
@@ -108,6 +127,7 @@ impl Target {
         let off = |names: &[String], agent: &str| !names.iter().any(|name| name == agent);
         let gone = |session: &str| sessions.is_some_and(|known| !known.contains(&session));
         match (&self.kind, self.session_elsewhere()) {
+            (Kind::Orchestrator, _) => false,
             (Kind::Seat(agent), _) => roster_of(None).is_some_and(|names| off(names, agent)),
             (Kind::Remote { session, agent }, _) => {
                 gone(session) || roster_of(Some(session)).is_some_and(|names| off(names, agent))
@@ -130,12 +150,14 @@ impl Target {
         format!("waiting on {}{gap}", self.label)
     }
 
-    /// The other session this target names, if it names one.
+    /// The other session this target names, if it names one. The role word
+    /// answers itself: its holder is never the waiting session.
     #[must_use]
     pub fn session_elsewhere(&self) -> Option<&str> {
         match &self.kind {
             Kind::Session(session) if !self.own => Some(session),
             Kind::Remote { session, .. } => Some(session),
+            Kind::Orchestrator => Some(ORCHESTRATOR_WORD),
             Kind::Seat(_) | Kind::Session(_) => None,
         }
     }
@@ -249,10 +271,18 @@ pub fn session_end(links: &[Link<'_>]) -> Option<End> {
 }
 
 /// Whether `seat`'s wait chain ends in another session — the ceiling
-/// exemption's one question.
+/// exemption's one question. A seat that waits DIRECTLY on the orchestrator
+/// role has no exemption, so an unanswered question reaches the human at the
+/// ordinary ceiling; a seat that waits on that one keeps it, so one question
+/// raises one alarm.
 #[must_use]
 pub fn ends_elsewhere(links: &[Link<'_>], seat: &str) -> bool {
-    matches!(end_from(links, seat), Some(End::External { .. }))
+    let asks_orchestrator = links
+        .iter()
+        .find(|link| link.name == seat)
+        .and_then(|link| link.on)
+        .is_some_and(Target::is_orchestrator);
+    !asks_orchestrator && matches!(end_from(links, seat), Some(End::External { .. }))
 }
 
 /// The seat a target hold may wait on (#225): `seat`'s CURRENT typed
@@ -572,4 +602,60 @@ pub fn moved(
         at,
         reason,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{End, Kind, Link, Target, end_from, ends_elsewhere, held_on};
+
+    fn on(raw: &str, session: &str) -> Target {
+        Target::parse(raw, session).unwrap()
+    }
+
+    #[test]
+    fn the_role_word_names_the_role_in_every_session() {
+        for session in ["app", "orchestrator"] {
+            let role = on("@orchestrator", session);
+            assert_eq!(role.kind(), &Kind::Orchestrator, "{session}");
+            assert!(role.is_orchestrator(), "{session}");
+            assert_eq!(role.label(), "@orchestrator");
+            assert_eq!(role.session_elsewhere(), Some("orchestrator"), "{session}");
+            assert!(!role.missing(|_| None, Some(&["app"])), "{session}");
+        }
+        for ordinary in ["@boss", "orchestrator:lead", "orchestrator"] {
+            assert!(!on(ordinary, "app").is_orchestrator(), "{ordinary}");
+        }
+        assert!(on("@boss", "app").missing(|_| None, Some(&["app"])));
+    }
+
+    #[test]
+    fn only_a_direct_wait_on_the_role_loses_the_ceiling_exemption() {
+        let (role, lead, boss) = (
+            on("@orchestrator", "app"),
+            on("lead", "app"),
+            on("@boss", "app"),
+        );
+        let link = |name, on| Link {
+            name,
+            on: Some(on),
+            waiting: true,
+            working: false,
+        };
+        let links = [
+            link("lead", &role),
+            link("worker", &lead),
+            link("aux", &boss),
+        ];
+        assert!(!ends_elsewhere(&links, "lead"));
+        assert!(ends_elsewhere(&links, "worker"));
+        assert!(ends_elsewhere(&links, "aux"));
+        assert_eq!(held_on(&links, "lead"), None);
+        assert_eq!(
+            end_from(&links, "worker"),
+            Some(End::External {
+                session: "orchestrator".to_owned(),
+                via: "lead".to_owned(),
+            })
+        );
+    }
 }

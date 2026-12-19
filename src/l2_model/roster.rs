@@ -13,6 +13,12 @@
 
 use crate::meta::{Anomaly, Meta};
 
+/// Whether the seat at `slot` is one of the lead pair: the main seat, and
+/// worker.0 in a lead-pair layout.
+pub(crate) fn in_lead_pair(slot: &str, lead_pair: bool) -> bool {
+    slot == "main" || (lead_pair && slot == "worker.0")
+}
+
 /// One seat's identity rows, ready to render.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeatLines {

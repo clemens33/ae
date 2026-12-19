@@ -3915,7 +3915,14 @@ fn run_state(
         }
         Ok(state::Command::Declare(declaration)) => declaration,
     };
-    let viewer = calling_viewer(dir);
+    let (viewer, unproven) = if declaration.waits_on_orchestrator() {
+        match admit_role_wait(dir, err)? {
+            Ok(admitted) => admitted,
+            Err(code) => return Ok(code),
+        }
+    } else {
+        (calling_viewer(dir), None)
+    };
     if viewer.is_known()
         && declaration.value == "blocked"
         && let Ok(meta) = session::read_meta(dir)
@@ -3933,7 +3940,7 @@ fn run_state(
                 let meta = session::read_meta(dir).ok()?;
                 state::unknown_wait_target_warning(&declaration, &own_session(dir), &meta)
             });
-            if let Some(warning) = warning {
+            if let Some(warning) = warning.or(unproven) {
                 writeln!(err, "{warning}")?;
             }
             Ok(0)
@@ -3946,6 +3953,83 @@ fn run_state(
             writeln!(err, "{}", failure.message())?;
             Ok(state::EXIT_FAILED)
         }
+    }
+}
+
+/// The caller of a wait on the orchestrator role, admitted before any write:
+/// the viewer to declare for, and the warning to print after the record stands
+/// when ae could not prove that the role is held and running. `Err` carries the
+/// exit code of a refusal already said. The caller check comes first, so a seat
+/// that may not ask is told so whether or not anybody holds the role; a caller
+/// with no identity goes on to the refusal [`state::declare`] owns.
+fn admit_role_wait(
+    dir: &std::path::Path,
+    err: &mut impl Write,
+) -> Result<std::result::Result<(requests::Viewer, Option<String>), u8>> {
+    let (pane, server) = match observe_calling_pane().require() {
+        Ok(Some(seen)) => seen,
+        Ok(None) => return Ok(Ok((requests::Viewer::default(), None))),
+        Err(why) => {
+            writeln!(err, "{why}")?;
+            return Ok(Err(state::EXIT_FAILED));
+        }
+    };
+    let own = own_session(dir);
+    let viewer = requests::Viewer::from_pane(&pane, &own);
+    if !viewer.is_known() {
+        return Ok(Ok((viewer, None)));
+    }
+    let home = inventory::Roots::home_of(dir);
+    let bytes = meta::read_bytes(dir).unwrap_or_default();
+    let refusal = state::role_wait_refusal(state::RoleCaller {
+        slot: &viewer.slot,
+        at_home: pane.session.as_deref() == Some(own.as_str())
+            && relay::physical_session(dir, &pane, &server).is_ok(),
+        holds_role: home.is_some_and(|home| meta::is_seat(&bytes, home)),
+        lead_pair: lifecycle::meta_value(&bytes, "layout") == "lead-pair",
+    });
+    if let Some(refusal) = refusal {
+        writeln!(err, "{refusal}")?;
+        return Ok(Err(state::EXIT_USAGE));
+    }
+    match running_orchestrator(home) {
+        Ok(true) => Ok(Ok((viewer, None))),
+        Ok(false) => {
+            writeln!(err, "{}", state::NO_ORCHESTRATOR)?;
+            Ok(Err(state::EXIT_FAILED))
+        }
+        Err(why) => Ok(Ok((
+            viewer,
+            Some(state::unproven_orchestrator_warning(&why)),
+        ))),
+    }
+}
+
+/// Whether a session under state root `home` holds the orchestrator role and
+/// runs: `Ok(false)` when none holds it or its holder is proved stopped, `Err`
+/// with the cause when the census or the holder's liveness proves nothing. A
+/// read only, on the holder's own recorded server.
+fn running_orchestrator(home: Option<&std::path::Path>) -> std::result::Result<bool, String> {
+    let home = home.ok_or("this session's directory names no state root")?;
+    let Some(name) = settings_menu::role_holder(home)? else {
+        return Ok(false);
+    };
+    let holder = lifecycle::sessions_dir(home).join(&name);
+    let bytes = meta::read_bytes(&holder)
+        .map_err(|why| format!("metadata for session '{name}' is unreadable ({why})"))?;
+    let meta::ServerSelector::Positive(selector) = lifecycle::server_of(&bytes) else {
+        return Err(format!(
+            "session '{name}' records no usable tmux server, so its liveness is unknown"
+        ));
+    };
+    let server = inventory::ServerId::Selected(selector);
+    match session_launch::resume_absence(&server, &name, &holder) {
+        (tmux::StopProbe::Present, _) => Ok(true),
+        (tmux::StopProbe::Absent, _) => Ok(false),
+        (tmux::StopProbe::Unknown, why) => Err(format!(
+            "the liveness of session '{name}' is unknown: {}",
+            why.unwrap_or_else(|| "its recorded server did not answer".to_owned())
+        )),
     }
 }
 

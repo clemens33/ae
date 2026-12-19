@@ -79,6 +79,66 @@ pub struct Declaration {
     pub until_secs: Option<u32>,
 }
 
+impl Declaration {
+    /// Whether this declares a wait on the orchestrator ROLE, which is
+    /// admitted by [`role_wait_refusal`] and the holder's liveness first.
+    #[must_use]
+    pub fn waits_on_orchestrator(&self) -> bool {
+        self.on
+            .as_deref()
+            .and_then(|raw| crate::wait_on::Target::parse(raw, ""))
+            .is_some_and(|target| target.is_orchestrator())
+    }
+}
+
+/// The refusal of a wait on the orchestrator role that nobody would read.
+pub(crate) const NO_ORCHESTRATOR: &str = "ae: state not recorded: no orchestrator is running, so nobody would read this wait. Ask the human and declare waiting-user.";
+
+/// What ONE reading says about a proven caller of a wait on the orchestrator.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RoleCaller<'a> {
+    /// The caller's routing slot, empty when its pane carries none.
+    pub(crate) slot: &'a str,
+    /// The pane is proved to be in the session the helper serves.
+    pub(crate) at_home: bool,
+    /// That session holds the orchestrator role itself.
+    pub(crate) holds_role: bool,
+    /// That session has the lead-pair layout.
+    pub(crate) lead_pair: bool,
+}
+
+/// Why `caller` may not wait on the orchestrator role, or `None` when it may:
+/// only the lead pair of an ordinary session, from its own session's helper.
+/// The orchestrator answers with a relay, and a relay reaches exactly these
+/// seats, so a wait it could not answer never starts.
+#[must_use]
+pub(crate) fn role_wait_refusal(caller: RoleCaller<'_>) -> Option<&'static str> {
+    if !caller.at_home {
+        return Some(
+            "ae: state not recorded: this pane is not proved to belong to the session this helper serves. Run the state helper of your own session.",
+        );
+    }
+    if caller.holds_role {
+        return Some(
+            "ae: state not recorded: this session holds the orchestrator role, so it cannot wait on @orchestrator.",
+        );
+    }
+    (!crate::roster::in_lead_pair(caller.slot, caller.lead_pair)).then_some(
+        "ae: state not recorded: only the lead pair of a session waits on @orchestrator. Ask your owner and declare waiting-agent --on your owner.",
+    )
+}
+
+/// The stderr line of a recorded wait on the orchestrator role when ae could
+/// not prove that the role is held and running. One line, whatever `why` holds.
+#[must_use]
+pub(crate) fn unproven_orchestrator_warning(why: &str) -> String {
+    let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!(
+        "ae: warning: --on @orchestrator: {}. The wait is recorded anyway; unanswered, it reaches the human at its ceiling.",
+        why.trim_end_matches('.')
+    )
+}
+
 /// The stderr line for a `--on` that names a seat of THIS session which the
 /// session's complete roster does not hold, or `None` when the target is held,
 /// names another session, or the roster is not complete enough to prove it
@@ -188,8 +248,13 @@ pub fn parse(tail: &[String]) -> Result<Command, Usage> {
                 return Err(Usage::BadTarget("--on needs a target".to_owned()));
             };
             if crate::wait_on::Target::parse(target, "").is_none() {
+                let role = if target == crate::tracked::ORCHESTRATOR_DISPLAY {
+                    "; the orchestrator is @orchestrator"
+                } else {
+                    ""
+                };
                 return Err(Usage::BadTarget(format!(
-                    "--on target {target:?} is not <agent>, <session>:<agent> or @<session>"
+                    "--on target {target:?} is not <agent>, <session>:<agent> or @<session>{role}"
                 )));
             }
             if after.first().is_some_and(|word| word == "--on") {
@@ -793,6 +858,84 @@ mod tests {
             ..waiting_on("x")
         };
         assert_eq!(warn(&untyped, "mac", &meta), None);
+    }
+
+    #[test]
+    fn only_the_lead_pair_of_an_ordinary_session_may_wait_on_the_orchestrator() {
+        use super::{RoleCaller, role_wait_refusal};
+        let main = RoleCaller {
+            slot: "main",
+            at_home: true,
+            holds_role: false,
+            lead_pair: false,
+        };
+        assert_eq!(role_wait_refusal(main), None);
+        let pair = RoleCaller {
+            slot: "worker.0",
+            lead_pair: true,
+            ..main
+        };
+        assert_eq!(role_wait_refusal(pair), None);
+        for (caller, names) in [
+            (
+                RoleCaller {
+                    at_home: false,
+                    ..main
+                },
+                "your own session",
+            ),
+            (
+                RoleCaller {
+                    holds_role: true,
+                    ..main
+                },
+                "holds the orchestrator role",
+            ),
+            (
+                RoleCaller {
+                    lead_pair: false,
+                    ..pair
+                },
+                "Ask your owner",
+            ),
+            (
+                RoleCaller {
+                    slot: "worker.1",
+                    ..pair
+                },
+                "Ask your owner",
+            ),
+            (RoleCaller { slot: "", ..pair }, "Ask your owner"),
+        ] {
+            let said = role_wait_refusal(caller).unwrap_or_default();
+            assert!(
+                said.starts_with("ae: state not recorded: ") && said.contains(names),
+                "{caller:?}: {said:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_role_word_waits_on_the_orchestrator() {
+        assert!(waiting_on("@orchestrator").waits_on_orchestrator());
+        for other in ["orchestrator", "@boss", "boss:lead", "orchestrator:lead"] {
+            assert!(!waiting_on(other).waits_on_orchestrator(), "{other}");
+        }
+        let usage = |target: &str| {
+            let why = parse(&words(&["waiting-agent", "--on", target, "why"]));
+            why.err().map(|usage| usage.render()).unwrap_or_default()
+        };
+        let hint = "; the orchestrator is @orchestrator\n";
+        assert!(usage("ae/orchestrator").contains(hint));
+        assert!(!usage("ae/lead").contains(hint));
+    }
+
+    #[test]
+    fn an_unproven_orchestrator_is_warned_about_in_one_line() {
+        assert_eq!(
+            super::unproven_orchestrator_warning("the census\nfailed."),
+            "ae: warning: --on @orchestrator: the census failed. The wait is recorded anyway; unanswered, it reaches the human at its ceiling."
+        );
     }
 
     #[test]

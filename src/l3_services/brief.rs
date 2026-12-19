@@ -93,6 +93,9 @@ const NEED_INDENT: usize = 4;
 /// least `5 + 11 * 48 + 96 = 629` characters: every persisted reason fits.
 const MAX_NEED_LINES: usize = 13;
 
+/// What a row says for a seat that declared no reason.
+const NO_REASON: &str = "no reason given";
+
 /// Which sessions a brief covers.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Target {
@@ -278,6 +281,17 @@ pub struct AgentLine {
     pub login: bool,
 }
 
+/// One seat that waits on the orchestrator role, off its CURRENT declaration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrchestratorWait {
+    /// The seat's name.
+    pub owner: String,
+    /// How long ago it declared the wait.
+    pub age_secs: Option<i64>,
+    /// The question it declared, whole.
+    pub question: String,
+}
+
 /// One human-needed seat or open-request fact used by brief and overview.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Need {
@@ -378,6 +392,9 @@ pub struct Card {
     /// Declared-state and open-request facts; [`Card::human_needs`] owns which
     /// ones are direct human claims.
     pub needs: Vec<Need>,
+    /// The seats that wait on the orchestrator role. Never a [`Need`]: a fresh
+    /// one claims no human, and one past its ceiling is a need by its reason.
+    pub orchestrator_waits: Vec<OrchestratorWait>,
     /// Whether the session's own record could not be fully read — the world's
     /// `degraded`. An empty section on a degraded card is `unknown`, never a
     /// claim that nothing was recorded.
@@ -514,6 +531,29 @@ fn push_card(out: &mut String, card: &Card) {
         push_need(out, need);
         out.push('\n');
     }
+    push_orchestrator_waits(out, &card.orchestrator_waits, |prefix, question| {
+        wrapped(prefix, question, NO_REASON)
+    });
+}
+
+/// The `needs the orchestrator:` section, left out when no seat waits on the
+/// role. `body` lays one cleaned question out behind its row's prefix.
+fn push_orchestrator_waits(
+    out: &mut String,
+    waits: &[OrchestratorWait],
+    body: fn(&str, &str) -> String,
+) {
+    if waits.is_empty() {
+        return;
+    }
+    out.push_str("  needs the orchestrator:\n");
+    for wait in waits {
+        let mut prefix = " ".repeat(NEED_INDENT);
+        push_padded(&mut prefix, &clean_text(&wait.owner), 14);
+        push_padded(&mut prefix, &age(wait.age_secs), 6);
+        out.push_str(&body(&prefix, &clean_text(&wait.question)));
+        out.push('\n');
+    }
 }
 
 /// One line per running seat whose instructions are not shown current, right
@@ -584,7 +624,7 @@ fn need_columns(need: &Need, tidy: fn(&str) -> String) -> (String, String, &'sta
             push_padded(&mut prefix, &tidy(owner), 14);
             push_padded(&mut prefix, reason.as_str(), 14);
             push_padded(&mut prefix, &age(*age_secs), 6);
-            (detail.as_str(), "no reason given")
+            (detail.as_str(), NO_REASON)
         }
         Need::Unanswered {
             kind,
@@ -608,25 +648,20 @@ fn need_columns(need: &Need, tidy: fn(&str) -> String) -> (String, String, &'sta
 /// One `needs you:` entry.
 fn push_need(out: &mut String, need: &Need) {
     let (prefix, detail, fallback) = need_columns(need, str::to_owned);
-    let detail = if detail.is_empty() {
-        fallback.to_owned()
-    } else {
-        detail
-    };
+    out.push_str(&wrapped(&prefix, &detail, fallback));
+}
+
+/// `detail`, or `fallback` for an empty one, wrapped behind `prefix`, each
+/// continuation line at the card's section body.
+fn wrapped(prefix: &str, detail: &str, fallback: &str) -> String {
+    let detail = if detail.is_empty() { fallback } else { detail };
     let first_width = WIDTH.saturating_sub(prefix.chars().count()).max(1);
-    let mut lines = wrap_text(&detail, first_width, WIDTH - NEED_INDENT, MAX_NEED_LINES);
+    let mut lines = wrap_text(detail, first_width, WIDTH - NEED_INDENT, MAX_NEED_LINES);
     if lines.is_empty() {
         lines.push(fallback.to_owned());
     }
-    let first = lines.remove(0);
-    out.push_str(&prefix);
-    out.push_str(&first);
-    let indent = " ".repeat(NEED_INDENT);
-    for line in lines {
-        out.push('\n');
-        out.push_str(&indent);
-        out.push_str(&line);
-    }
+    let join = format!("\n{}", " ".repeat(NEED_INDENT));
+    format!("{prefix}{}", lines.join(&join))
 }
 
 /// Clean and word-wrap free text. A non-final line consumes at least half its
@@ -822,6 +857,7 @@ fn build_card(
         topics: topic_lines(sources.memo, now, since_secs),
         memo_unreadable: sources.memo_unreadable,
         needs: sources.needs,
+        orchestrator_waits: orchestrator_waits(entry, now),
         agents: sources.agents,
         degraded: entry.degraded,
         instructions: entry
@@ -1122,6 +1158,32 @@ pub(crate) fn agent_lines_from_world(entry: &SessionEntry, now: Timestamp) -> Ve
                 observed_attention: agent.observed_attention.clone(),
                 login: entry.attention_is_exact() && agent.login,
             }
+        })
+        .collect()
+}
+
+/// The seats of `entry` whose CURRENT declaration waits on the orchestrator
+/// role. The world types a wait target only while the wait is current, so a
+/// superseded one is never read here, and an inexact state names no seat.
+fn orchestrator_waits(entry: &SessionEntry, now: Timestamp) -> Vec<OrchestratorWait> {
+    if !entry.agent_state_is_exact() {
+        return Vec::new();
+    }
+    entry
+        .agents
+        .iter()
+        .filter_map(|agent| match &agent.declaration {
+            Some(crate::digest::Declaration::Made {
+                reason,
+                at,
+                on: Some(on),
+                ..
+            }) if on.is_orchestrator() => Some(OrchestratorWait {
+                owner: agent.name.clone(),
+                age_secs: at.map(|at| Timestamp::from_epoch(at).seconds_until(now)),
+                question: reason.clone(),
+            }),
+            _ => None,
         })
         .collect()
 }
@@ -1527,6 +1589,15 @@ fn push_full_card(out: &mut String, full: &FullCard) {
         out.push('\n');
     }
 
+    push_orchestrator_waits(out, &card.orchestrator_waits, |prefix, question| {
+        let question = if question.is_empty() {
+            NO_REASON
+        } else {
+            question
+        };
+        format!("{prefix}{question}")
+    });
+
     out.push_str("  declarations:");
     match &full.declarations {
         Declarations::Unreadable(why) => {
@@ -1587,6 +1658,7 @@ mod tests {
             topics: Vec::new(),
             agents: Vec::new(),
             needs: Vec::new(),
+            orchestrator_waits: Vec::new(),
             degraded: false,
             memo_unreadable: false,
             instructions: Vec::new(),
@@ -2060,6 +2132,44 @@ mod tests {
                 .lines()
                 .all(|line| line.chars().count() <= super::WIDTH),
             "{rendered}"
+        );
+    }
+
+    #[test]
+    fn a_wait_on_the_orchestrator_has_its_own_section_and_claims_no_human() {
+        let mut waiting = card("app");
+        assert!(!super::render(&[waiting.clone()]).contains("needs the orchestrator"));
+        waiting.orchestrator_waits = vec![
+            super::OrchestratorWait {
+                owner: "lead".to_owned(),
+                age_secs: Some(180),
+                question: "keep\nslice A\u{1b} local".to_owned(),
+            },
+            super::OrchestratorWait {
+                owner: "colead".to_owned(),
+                age_secs: None,
+                question: String::new(),
+            },
+        ];
+        let rows = "  needs the orchestrator:\n\
+                    \x20   lead          3m    keep slice A local\n\
+                    \x20   colead        -     no reason given\n";
+        let default = super::render(&[waiting.clone()]);
+        assert!(default.ends_with(rows), "{default}");
+        assert!(
+            default.contains("  needs you: none recorded\n"),
+            "{default}"
+        );
+        assert_eq!(waiting.human_needs().count(), 0);
+        let full = super::render_full(&[super::FullCard {
+            card: waiting,
+            uuid: "u".to_owned(),
+            topics_note: None,
+            declarations: super::Declarations::Seats(Vec::new()),
+        }]);
+        assert!(
+            full.ends_with(&format!("{rows}  declarations: none waiting\n")),
+            "{full}"
         );
     }
 

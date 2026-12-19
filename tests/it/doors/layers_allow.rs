@@ -257,7 +257,6 @@ pub(super) const DEBT: &[Row] = &[
     ("src/l3_services/telegram/bridge.rs", "crate::console::term::External", 1),
     ("src/l3_services/telegram/bridge.rs", "crate::console::term::submit_external", 1),
     ("src/l3_services/telegram/bridge.rs", "crate::lifecycle::meta_value", 1),
-    ("src/l3_services/telegram/bridge.rs", "crate::watchdog_daemon::in_lead_pair", 1),
     ("src/l4_orchestration/telegram_lifecycle.rs", "crate::cli::TELEGRAM_RUN", 1),
     ("src/l2_model/theme.rs", "crate::orchestrator::ORCHESTRATOR_SESSION", 1),
     ("src/l2_model/theme.rs", "crate::orchestrator::terminal_cells", 1),

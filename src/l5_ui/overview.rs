@@ -498,6 +498,7 @@ mod tests {
             topics: Vec::new(),
             agents,
             needs: Vec::new(),
+            orchestrator_waits: Vec::new(),
             instructions: Vec::new(),
             requested_reseat: None,
             degraded: false,
