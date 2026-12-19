@@ -202,6 +202,11 @@ mod orchrename_driver;
 mod orchrename_end_spec;
 mod orchrename_endfix_spec;
 mod orchrename_rename_spec;
+#[allow(
+    clippy::format_push_string,
+    clippy::redundant_closure_for_method_calls,
+    reason = "the frozen spec keeps the bytes ownerpack-rev froze: three pedantic findings that rust-lint raised at lines 96, 226 and 576"
+)]
 mod ownerpack_spec;
 mod pairguard_after;
 mod pairguard_spec;
