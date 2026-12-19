@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.84] - 2026-12-19
+Release proof: hp whole receipt of 0bcddccfc570ea3420da0bf989b60382f4e1fe2e; repeated 3 times after one failure: macOS ae::it deliver::web_send_spec::web_queue_spec::a_closed_http_connection_during_the_attempt_does_not_add_a_paste
+- Add acceptance tests for an ask whose target session is gone.
+- Withdraw an ask whose target is gone and do not let it hold a move.
+- Restore the gated orphanask acceptance tests byte for byte.
+- Keep the gated rustfmt reflow of the orphanask acceptance tests.
+- Keep the snapshot test on today's withdraw receipt.
+- Wait for self-reseat-done when a gone ask no longer holds.
+- Read the asker meta in place and name the held helper in the Mac subset.
+- Write the session census check as a let-else.
+- Refuse a role withdrawal whose opening has no session id.
+- Revert "Refuse a role withdrawal whose opening has no session id."
+- Install the frozen test for an unpinned role opening.
+- Reject a role withdrawal whose asker binding is incomplete.
+- Drop the extra raw-string hash in the unpinned opening test.
+- Exec the sleep in orphanask agent panes so Linux counts them as agents
+- Specify unread relay replies and status acknowledgement
+- Specify relay pulse retention and trim integrity
+- Fix lifetime in frozen relay trim fixture
+- Surface unread relay replies in the orchestrator change pulse
+- Preserve relay answer test seam and brief card fixtures
+- Pin retirement of told relays without own evidence
+- Pin both remedies in a mixed relay pulse summary
+- Resolve relay wake lint findings
+- Cover unread relay opening order and supersession
+- Specify unread relay count when evidence is unknown
+- Expose existing relay line for the acceptance spec
+- Show why unread relay evidence is unknown
+- Apply frozen relay unknown spec lint corrections
+
 ## [v2026.12.83] - 2026-12-19
 Release proof: hp whole receipt of d2feb87333b8d20f05ff6f7a6e01f47baa426929
 - Specify board dry-run validation and aggregate refusals
