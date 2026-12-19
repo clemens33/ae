@@ -92,8 +92,8 @@ test-group = 'tmux-spawn-unit'
 # Space and acknowledgement meets a 60 to 200 ms bound, so a loaded host can end
 # a hold before the test stops it. These scenarios then start over (at most
 # three runs) and print one "hold lapsed, restarting" line each time.
-# The web fixtures (`deliver::web_send_spec`, `web_fleet_spec`, `web_paste_spec`,
-# `web_smoke::web_p5_links_spec`, `o8_panel_spec::apporch_live_spec`, and the
+# The web fixtures (`deliver::web_send_spec`, `web_fleet_spec` and `web_paste_spec`,
+# `web_p5_links_spec` under deliver, `o8_panel_spec::apporch_live_spec`, and the
 # top-level `web_run`, `web_server_spec`, `web_topic_wire_spec`,
 # `web_topic_text_spec`, `web_licenses_spec`, `web_response_spec` and
 # `web_link_guard_spec`): the host refuses some loopback ports for the job
@@ -106,7 +106,7 @@ test-group = 'tmux-spawn-unit'
 # judged.
 # The linux and mutants profiles inherit this block from the default profile.
 [[profile.default.overrides]]
-filter = 'test(/^(deliver::(d54_voice|web_send_spec|web_fleet_spec|web_paste_spec|web_smoke::web_p5_links_spec)|o8_panel_spec::apporch_live_spec|web_run|web_server_spec|web_topic_wire_spec|web_topic_text_spec|web_licenses_spec|web_response_spec|web_link_guard_spec)::/)'
+filter = 'test(/^(deliver::(d54_voice|web_send_spec|web_fleet_spec|web_paste_spec)|o8_panel_spec::apporch_live_spec|web_run|web_server_spec|web_topic_wire_spec|web_topic_text_spec|web_licenses_spec|web_response_spec|web_link_guard_spec)::|::web_p5_links_spec::/)'
 success-output = "immediate"
 
 # The Linux container lane runs the WHOLE suite with a bound: fail-fast off, so
