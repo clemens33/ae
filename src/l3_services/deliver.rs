@@ -2522,7 +2522,10 @@ pub fn blocker_clause(text: &str) -> Option<&str> {
 }
 
 /// What `pane` shows open now in place of its composer, if anything: ONE
-/// plain capture, read for `kind`'s composer. It explains a readiness refusal
+/// capture with its escapes, because a style-delimited composer (codex) is
+/// drawn live only by its bold prompt and a plain capture would hide it, so a
+/// busy seat would be quoted from its transcript. It is read for `kind`'s
+/// composer. It explains a readiness refusal
 /// already decided; it decides nothing, and a failed capture names nothing.
 ///
 /// A drawing ae names comes first. A prompt `human_prompt_class` already
@@ -2530,17 +2533,17 @@ pub fn blocker_clause(text: &str) -> Option<&str> {
 /// Any other question row is quoted.
 #[must_use]
 pub fn pane_blocker(server: &ServerId, pane: &str, kind: ToolKind) -> Option<PaneBlocker> {
-    let capture = transport::capture_screen(server, pane, Styling::Plain)?;
+    let capture = transport::capture_screen(server, pane, Styling::Escapes)?;
     blocker_in(&capture, kind)
 }
 
-/// [`pane_blocker`] over a capture already read.
+/// [`pane_blocker`] over a capture already read, with its escapes.
 fn blocker_in(capture: &str, kind: ToolKind) -> Option<PaneBlocker> {
     let adapter = kind.adapter();
     if let Some(dialog) = region::named_dialog(capture, adapter.input.composed) {
         return Some(PaneBlocker::Named(dialog));
     }
-    if crate::watchdog::human_prompt_class(capture, adapter.name).is_some() {
+    if crate::watchdog::human_prompt_class(&region::plain_text(capture), adapter.name).is_some() {
         return None;
     }
     let question = region::open_question(capture, adapter.input.model, adapter.input.composed)?;
@@ -6053,6 +6056,17 @@ mod blocker_tests {
             blocker_in(marked, ToolKind::Claude),
             Some(PaneBlocker::Human(CLOUD_NAME)),
             "the question line alone names it, whatever marker leads it"
+        );
+    }
+
+    #[test]
+    fn a_busy_codex_seat_with_a_transcript_question_is_not_quoted() {
+        let live = "Should I go on?\n\u{1b}[1;2m› \u{1b}[0man earlier, submitted line\n\u{1b}[1m›\u{1b}[0m \n\n  gpt  ~/x\n";
+        assert_eq!(blocker_in(live, ToolKind::Codex), None);
+        assert_eq!(
+            blocker_in(&crate::deliver::region::plain_text(live), ToolKind::Codex),
+            Some(PaneBlocker::Question("Should I go on?".to_owned())),
+            "stripped of its bold prompt the same pane reads as no composer"
         );
     }
 
