@@ -3079,6 +3079,8 @@ fn a_taskless_spawn_skips_a_slot_a_pending_assignment_reserves() {
     );
 }
 
+#[path = "firstrun_spec.rs"]
+mod firstrun_spec;
 #[path = "s4_spawn.rs"]
 mod s4_spawn;
 #[path = "spawntask_spec.rs"]
