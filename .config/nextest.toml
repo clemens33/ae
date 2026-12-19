@@ -88,6 +88,18 @@ max-threads = 2
 filter = 'test(/^l4_orchestration::spawn::tests::tmux_/)'
 test-group = 'tmux-spawn-unit'
 
+# `deliver::d54_voice::*`: the hold circuit keeps a recording only while each read,
+# Space and acknowledgement meets a 60 to 200 ms bound, so a loaded host can end
+# a hold before the test stops it. These scenarios then start over (at most
+# three runs) and print one "hold lapsed, restarting" line each time. nextest
+# hides the output of a passing test, so a restart that ends green would leave
+# no trace in the job log: show it. This is no retry and no weaker pass: a
+# failure is reported as before, and the output is only shown, never judged.
+# The linux and mutants profiles inherit this block from the default profile.
+[[profile.default.overrides]]
+filter = 'test(/^deliver::d54_voice::/)'
+success-output = "immediate"
+
 # The Linux container lane runs the WHOLE suite with a bound: fail-fast off, so
 # one run lists every Linux-only failure instead of hiding the ~1830 tests
 # behind the first two, and a hard terminate-after for the three menu-client

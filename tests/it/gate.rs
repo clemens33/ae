@@ -1286,13 +1286,16 @@ fn exact_selector<'a>(block: &ConfigBlock<'a>) -> Result<&'a str, String> {
 /// The only keys the committed profile and override tables use. Anything else
 /// in those tables (a retry count, a per-test thread rule, an unknown setting)
 /// is not something the timeout policy has reviewed, so it is refused before a
-/// harmless-looking or group-only block can be accepted.
-const RECOGNIZED_KEYS: [&str; 5] = [
+/// harmless-looking or group-only block can be accepted. `success-output` was
+/// reviewed: it only shows the output of a passing test and changes no verdict
+/// and no kill.
+const RECOGNIZED_KEYS: [&str; 6] = [
     "test-threads",
     "fail-fast",
     "filter",
     "test-group",
     "slow-timeout",
+    "success-output",
 ];
 
 /// Refuse every key a canonical profile or override table has not been
