@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write as _;
-use std::net::TcpStream;
 use std::time::Duration;
 
 use ae::json::Value;
@@ -13,8 +12,8 @@ use ae::web::send::Flow;
 use super::super::clear_count;
 use super::{
     CARRY_WAIT, Cut, Draft, EXPIRED, Pause, Reply, Rig, SOCKET_WAIT, TestClock, Web,
-    await_evidence, confirmed, framed_role_rig, keep_bearer_through, lookup, openings, post,
-    post_wire, send_wire, text,
+    await_evidence, confirmed, connect, framed_role_rig, keep_bearer_through, lookup, openings,
+    post, post_wire, send_wire, text,
 };
 
 const BUSY: &str = include_str!("../../fixtures/harness-state/claude-busy-167x40.txt");
@@ -158,8 +157,7 @@ fn a_closed_http_connection_during_the_attempt_does_not_add_a_paste() {
     let web = Web::with_hook(&rig, &TestClock::new(), hooks);
     let cut = pause;
     let draft = web.draft(&web.route(&rig), "one disconnected web attempt");
-    let mut connection = TcpStream::connect_timeout(&web.addr, SOCKET_WAIT)
-        .unwrap_or_else(|error| panic!("connect real client: {error}"));
+    let mut connection = connect(web.addr);
     connection
         .set_write_timeout(Some(SOCKET_WAIT))
         .unwrap_or_else(|error| panic!("bound the client write: {error}"));
