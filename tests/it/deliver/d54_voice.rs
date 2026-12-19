@@ -1684,7 +1684,6 @@ fn stall_once(rig: &Rig) {
 fn flakefix_stall_empty_result() {
     STALL_ONCE.store(true, std::sync::atomic::Ordering::SeqCst);
     an_empty_result_reports_only_that_no_text_is_visible();
-    panic!("[DEBUG-fx] GREEN: the test body passed after the restart above");
 }
 
 #[test]
