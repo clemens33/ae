@@ -55,10 +55,10 @@ fn retire() -> Event {
 }
 
 /// One canonical record; `meta: None` is a record whose meta did not read.
-fn record(name: &str, meta: Option<&str>, events: Vec<Event>, journal: Journal) -> Classified {
+fn record(name: &str, meta: Option<&str>, events: &[Event], journal: Journal) -> Classified {
     let read = |drained: bool, skipped: Vec<SkippedLine>| {
         Some(SessionRead::from_drain(&Drain {
-            events: events.clone(),
+            events: events.to_vec(),
             cursor: Cursor::default(),
             skipped,
             drained,
@@ -99,7 +99,7 @@ fn orch(name: &str, meta: &str, journal: Journal) -> Classified {
     record(
         name,
         Some(&format!("session_id={OWN}\n{meta}")),
-        vec![claim()],
+        &[claim()],
         journal,
     )
 }
@@ -108,7 +108,7 @@ fn work() -> Classified {
     record(
         "work",
         Some(&format!("session_id={TARGET}\n")),
-        vec![ask(), retire()],
+        &[ask(), retire()],
         Journal::Whole,
     )
 }
@@ -117,13 +117,13 @@ fn plain(name: &str) -> Classified {
     record(
         name,
         Some("session_id=33333333-3333-4333-8333-333333333333\n"),
-        Vec::new(),
+        &[],
         Journal::Whole,
     )
 }
 
 fn unreadable(name: &str) -> Classified {
-    record(name, None, Vec::new(), Journal::Whole)
+    record(name, None, &[], Journal::Whole)
 }
 
 /// The world's relay line, and the names of the rows that carry unread
@@ -157,8 +157,8 @@ fn read(sessions: Vec<Classified>, census_lost: bool) -> (Option<String>, Vec<St
     (world.relay_line(), holders)
 }
 
-fn unknown(reason: &str) -> Option<String> {
-    Some(format!("relay replies unread: unknown ({reason})"))
+fn unknown(reason: &str) -> String {
+    format!("relay replies unread: unknown ({reason})")
 }
 
 fn none() -> Vec<String> {
@@ -195,17 +195,17 @@ fn rw_u3_a_damaged_role_elsewhere_is_named() {
         vec![
             orch("orch", ROLE, Journal::Whole),
             work(),
-            record("broken", Some(DAMAGED), Vec::new(), Journal::Whole),
+            record("broken", Some(DAMAGED), &[], Journal::Whole),
         ],
         false,
     );
-    assert_eq!(got, (unknown("damaged role: broken"), none()));
+    assert_eq!(got, (Some(unknown("damaged role: broken")), none()));
 }
 
 #[test]
 fn rw_u3_the_orchestrators_own_damaged_role_is_named() {
     let got = read(vec![orch("orch", DAMAGED, Journal::Whole), work()], false);
-    assert_eq!(got, (unknown("damaged role: orch"), none()));
+    assert_eq!(got, (Some(unknown("damaged role: orch")), none()));
 }
 
 #[test]
@@ -218,13 +218,13 @@ fn rw_u3_an_unreadable_meta_beside_the_orchestrator_is_named() {
         ],
         false,
     );
-    assert_eq!(got, (unknown("meta unreadable: lost"), none()));
+    assert_eq!(got, (Some(unknown("meta unreadable: lost")), none()));
 }
 
 #[test]
 fn rw_u3_an_unreadable_meta_alone_is_a_plausible_orchestrator_and_is_named() {
     let got = read(vec![plain("a"), unreadable("lost")], false);
-    assert_eq!(got, (unknown("meta unreadable: lost"), none()));
+    assert_eq!(got, (Some(unknown("meta unreadable: lost")), none()));
 }
 
 #[test]
@@ -240,7 +240,7 @@ fn rw_u3_several_valid_claims_name_every_claimant_in_fleet_order() {
     assert_eq!(
         got,
         (
-            unknown("several orchestrator claims: first, second"),
+            Some(unknown("several orchestrator claims: first, second")),
             none()
         )
     );
@@ -249,16 +249,16 @@ fn rw_u3_several_valid_claims_name_every_claimant_in_fleet_order() {
 #[test]
 fn rw_u3_a_lost_census_is_named_before_any_other_reason() {
     let got = read(vec![orch("orch", ROLE, Journal::Whole), work()], true);
-    assert_eq!(got, (unknown("session census lost"), none()));
+    assert_eq!(got, (Some(unknown("session census lost")), none()));
     let both = read(
         vec![
             orch("orch", ROLE, Journal::Whole),
             work(),
-            record("broken", Some(DAMAGED), Vec::new(), Journal::Whole),
+            record("broken", Some(DAMAGED), &[], Journal::Whole),
         ],
         true,
     );
-    assert_eq!(both, (unknown("session census lost"), none()));
+    assert_eq!(both, (Some(unknown("session census lost")), none()));
 }
 
 #[test]
@@ -268,25 +268,25 @@ fn rw_u3_the_first_row_problem_in_fleet_order_is_the_one_reason() {
             orch("orch", ROLE, Journal::Whole),
             unreadable("lost"),
             work(),
-            record("broken", Some(DAMAGED), Vec::new(), Journal::Whole),
+            record("broken", Some(DAMAGED), &[], Journal::Whole),
         ],
         false,
     );
-    assert_eq!(got, (unknown("meta unreadable: lost"), none()));
+    assert_eq!(got, (Some(unknown("meta unreadable: lost")), none()));
 }
 
 #[test]
 fn rw_u3_an_unreadable_own_journal_is_named_and_carries_no_evidence() {
     for journal in [Journal::Damaged, Journal::Absent] {
         let got = read(vec![orch("orch", ROLE, journal), work()], false);
-        assert_eq!(got, (unknown("own journal unreadable"), none()));
+        assert_eq!(got, (Some(unknown("own journal unreadable")), none()));
     }
 }
 
 #[test]
 fn rw_u3_an_undrained_own_journal_is_named_incomplete_and_carries_no_evidence() {
     let got = read(vec![orch("orch", ROLE, Journal::Undrained), work()], false);
-    assert_eq!(got, (unknown("own journal incomplete"), none()));
+    assert_eq!(got, (Some(unknown("own journal incomplete")), none()));
 }
 
 #[test]
@@ -300,16 +300,16 @@ fn rw_u3_a_row_problem_outranks_several_claims_wherever_it_lies() {
         ],
         false,
     );
-    assert_eq!(got, (unknown("meta unreadable: lost"), none()));
+    assert_eq!(got, (Some(unknown("meta unreadable: lost")), none()));
     let damaged = read(
         vec![
             orch("first", ROLE, Journal::Whole),
             orch("second", ROLE, Journal::Whole),
-            record("broken", Some(DAMAGED), Vec::new(), Journal::Whole),
+            record("broken", Some(DAMAGED), &[], Journal::Whole),
         ],
         false,
     );
-    assert_eq!(damaged, (unknown("damaged role: broken"), none()));
+    assert_eq!(damaged, (Some(unknown("damaged role: broken")), none()));
 }
 
 #[test]
@@ -317,7 +317,7 @@ fn rw_u3_a_proved_read_with_nothing_proved_unread_says_its_evidence_is_incomplet
     let undrained_target = record(
         "work",
         Some(&format!("session_id={TARGET}\n")),
-        vec![ask(), retire()],
+        &[ask(), retire()],
         Journal::Undrained,
     );
     let got = read(
@@ -327,7 +327,7 @@ fn rw_u3_a_proved_read_with_nothing_proved_unread_says_its_evidence_is_incomplet
     assert_eq!(
         got,
         (
-            unknown("incomplete relay evidence"),
+            Some(unknown("incomplete relay evidence")),
             vec!["orch".to_owned()]
         ),
         "the evidence stays attached, so the pulse keeps its fresh claims"
