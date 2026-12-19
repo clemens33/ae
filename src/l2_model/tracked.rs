@@ -2364,6 +2364,22 @@ pub(crate) fn asker_binding_holds(
     let (caller, _, _, uuid) = proven_caller(dir).map_err(|_| "seat binding caller unproven")?;
     let id = std::str::from_utf8(&request.id).map_err(|_| "session damaged")?;
     let event = newest_opening(&store::open(dir).container(), id).ok_or("missing opening")?;
+    // The same emptiness rule as `bound_opening`. An absent session id still
+    // matches `authorized` as Routed. An empty launch id compares equal to
+    // `launch_id_at` of an empty id, so the checks below do not cover it.
+    if [
+        &event.actor_slot,
+        &event.actor_session_id,
+        &event.actor_launch_id,
+    ]
+    .iter()
+    .any(|field| field.value().is_none_or(str::is_empty))
+    {
+        return Err(
+            "legacy or incomplete seat binding; report through your own lead and ask again"
+                .to_owned(),
+        );
+    }
     if event.actor_session_id.value() != Some(uuid.as_str())
         || event.actor_slot.value() != caller.slot.as_deref()
     {
