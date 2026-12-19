@@ -166,7 +166,7 @@ pub(crate) struct Wait<'a> {
     pub(super) md: Option<&'a std::cell::RefCell<super::lanemd::Cache>>,
     /// The work of the whole fleet, drawn in the header of the orchestrator's
     /// column in place of the open ask; with none the header names the ask.
-    pub(crate) work: Option<super::fleet::Work>,
+    pub(crate) work: Option<&'a super::fleet::Work>,
     /// The panel header's mic, as the last voice read of the bound seat saw
     /// it; with none, no read has answered and no mic is drawn.
     pub(crate) mic: Option<Mic>,

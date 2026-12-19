@@ -104,7 +104,7 @@ pub(super) fn header(
     let segment = ctx
         .wait
         .work
-        .and_then(|work| work_step(&work, ctx.icons, &fits, (from, end)));
+        .and_then(|work| work_step(work, ctx.icons, &fits, (from, end)));
     let right = segment.as_ref().map_or(right, |(_, right)| Some(*right));
     let stop = right.map_or(end, |right| {
         put(

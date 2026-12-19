@@ -1408,10 +1408,15 @@ function Standing({ state }) {
 // missing, failed or malformed count reads `Sessions ?`, never an old number.
 function fleetLine(fleet) {
   const whole = (value) => Number.isInteger(value) && value >= 0;
+  const unknown = typeof fleet?.unread_relays_unknown === "string" && fleet.unread_relays_unknown ?
+    "Relay replies unread: unknown (" + fleet.unread_relays_unknown + ")" : "";
+  const relays = unknown || (whole(fleet?.unread_relays) && fleet.unread_relays > 0 ?
+    "Relay replies unread: " + fleet.unread_relays + (fleet.unread_relays_partial === true ? "+?" : "") : "");
   const background = fleet?.background === undefined ? 0 : fleet.background;
   if (!fleet || !whole(fleet.sessions) || !whole(fleet.agents) || !whole(fleet.working) ||
       !whole(background) || !whole(fleet.needy) || fleet.working > fleet.agents - background) {
-    return { text: "Sessions ?", title: "The fleet could not be read." };
+    return { text: "Sessions ?" + (relays ? " · " + relays : ""),
+      title: "The fleet could not be read." + (relays ? " " + relays + "." : "") };
   }
   const partial = fleet.partial === true;
   const more = partial ? "+?" : "";
@@ -1430,8 +1435,6 @@ function fleetLine(fleet) {
   if (partial) {
     lines.push("Some running sessions could not be read.");
   }
-  const relays = whole(fleet.unread_relays) && fleet.unread_relays > 0 ?
-    "Relay replies unread: " + fleet.unread_relays + (fleet.unread_relays_partial === true ? "+?" : "") : "";
   if (relays) lines.push(relays + ".");
   return {
     // Each name keeps its number on one line: a narrow column breaks only at a dot.

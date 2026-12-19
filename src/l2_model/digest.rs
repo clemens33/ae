@@ -584,12 +584,58 @@ pub(crate) struct UnreadRelays {
     pub(crate) incomplete: bool,
 }
 
+/// The fleet's unread relay count, or the reason it cannot be proved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnreadRelayCount {
+    /// A positive count; incomplete evidence makes it a lower bound.
+    Known {
+        /// The number of proved unread replies and closures.
+        count: usize,
+        /// Some relay evidence is missing.
+        incomplete: bool,
+    },
+    /// The count could not be established.
+    Unknown(String),
+}
+
+impl UnreadRelayCount {
+    /// A count or reason without the label, for the compact app header.
+    pub(crate) fn value(&self) -> String {
+        match self {
+            Self::Known { count, incomplete } => {
+                let bound = if *incomplete { "+?" } else { "" };
+                format!("{count}{bound}")
+            }
+            Self::Unknown(reason) => format!("unknown ({reason})"),
+        }
+    }
+
+    /// The fleet label with the count or reason.
+    pub(crate) fn line(&self) -> String {
+        format!("relay replies unread: {}", self.value())
+    }
+}
+
 impl UnreadRelays {
+    /// A whole zero has no display; an incomplete zero has a reason.
+    pub(crate) fn count(&self) -> Option<UnreadRelayCount> {
+        let count = self.entries.len();
+        if count > 0 {
+            Some(UnreadRelayCount::Known {
+                count,
+                incomplete: self.incomplete,
+            })
+        } else {
+            self.incomplete
+                .then(|| UnreadRelayCount::Unknown("incomplete relay evidence".to_owned()))
+        }
+    }
     /// An overview counts replies and closures, with at most five distinct
     /// ids and a lower-bound marker when some evidence is missing.
     pub(crate) fn line(&self) -> Option<String> {
+        let line = self.count()?.line();
         if self.entries.is_empty() {
-            return None;
+            return Some(line);
         }
         let mut seen = std::collections::BTreeSet::new();
         let distinct_ids: Vec<&str> = self
@@ -604,12 +650,7 @@ impl UnreadRelays {
         if distinct > ids.len() {
             ids.push(&more);
         }
-        let partial = if self.incomplete { "+?" } else { "" };
-        Some(format!(
-            "relay replies unread: {}{partial} ({})",
-            self.entries.len(),
-            ids.join(", ")
-        ))
+        Some(format!("{line} ({})", ids.join(", ")))
     }
 }
 

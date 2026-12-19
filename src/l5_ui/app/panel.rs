@@ -1828,6 +1828,7 @@ impl App {
             };
             let dest = app.destination(ORCH);
             let target = app.target(ORCH);
+            let work = fleet::Work::of(&app.world);
             let wait = draw::Wait {
                 fleet: !app.fleeted,
                 lane: app.loading,
@@ -1839,7 +1840,7 @@ impl App {
                 target: bound.then(|| (&target, app.target_look(ORCH, look.as_ref()))),
                 confirming: false,
                 md: Some(&app.md),
-                work: Some(fleet::Work::of(&app.world)),
+                work: Some(&work),
                 mic: mic.filter(|_| bound),
                 orchestrator: None,
                 topics: lent.frame().map(|frame| topics::TopicFrame {

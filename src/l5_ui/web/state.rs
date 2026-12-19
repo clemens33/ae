@@ -383,28 +383,7 @@ pub fn render(read: Arc<Read>, version: &str, read_at: i64, key: &[u8; 32]) -> S
         None => out.push_str("null"),
     }
     out.push_str(",\"fleet\":");
-    match read.fleet {
-        Some(count) => {
-            let _ = write!(
-                out,
-                "{{\"sessions\":{},\"agents\":{},\"working\":{},\"background\":{},\"needy\":{},\"partial\":{}",
-                count.sessions,
-                count.agents,
-                count.working,
-                count.background,
-                count.needy,
-                count.partial
-            );
-            if let Some((unread, incomplete)) = count.unread_relays {
-                let _ = write!(
-                    out,
-                    ",\"unread_relays\":{unread},\"unread_relays_partial\":{incomplete}"
-                );
-            }
-            out.push('}');
-        }
-        None => out.push_str("null"),
-    }
+    push_fleet(&mut out, read.fleet.as_ref());
     out.push('}');
     let body: Arc<[u8]> = out.into_bytes().into();
     let etag = etag(&body);
@@ -415,6 +394,47 @@ pub fn render(read: Arc<Read>, version: &str, read_at: i64, key: &[u8; 32]) -> S
         read,
         files,
         linked: OnceLock::new(),
+    }
+}
+
+/// Write the fleet counters and relay evidence, independently available.
+fn push_fleet(out: &mut String, fleet: Option<&fleet::Count>) {
+    use std::fmt::Write as _;
+    match fleet {
+        Some(count) => {
+            if count.unavailable {
+                out.push_str("{\"unavailable\":true");
+            } else {
+                let _ = write!(
+                    out,
+                    "{{\"sessions\":{},\"agents\":{},\"working\":{},\"background\":{},\"needy\":{},\"partial\":{}",
+                    count.sessions,
+                    count.agents,
+                    count.working,
+                    count.background,
+                    count.needy,
+                    count.partial
+                );
+            }
+            match &count.unread_relays {
+                Some(crate::digest::UnreadRelayCount::Known {
+                    count: unread,
+                    incomplete,
+                }) => {
+                    let _ = write!(
+                        out,
+                        ",\"unread_relays\":{unread},\"unread_relays_partial\":{incomplete}"
+                    );
+                }
+                Some(crate::digest::UnreadRelayCount::Unknown(reason)) => {
+                    out.push_str(",\"unread_relays_unknown\":");
+                    string(out, reason);
+                }
+                None => {}
+            }
+            out.push('}');
+        }
+        None => out.push_str("null"),
     }
 }
 
@@ -1795,7 +1815,10 @@ mod tests {
     fn rw_the_fleet_object_carries_a_known_unread_relay_count() {
         let read = Read {
             fleet: Some(super::fleet::Count {
-                unread_relays: Some((3, true)),
+                unread_relays: Some(crate::digest::UnreadRelayCount::Known {
+                    count: 3,
+                    incomplete: true,
+                }),
                 ..super::fleet::Count::default()
             }),
             ..Read::default()
@@ -1813,6 +1836,35 @@ mod tests {
         assert_eq!(fleet.get("unread_relays_partial"), Some(&Value::Bool(true)));
     }
 
+    #[test]
+    fn rw_the_fleet_wire_keeps_unknown_relay_evidence_when_ordinary_counts_are_unavailable() {
+        use crate::digest::UnreadRelayCount;
+        let reason = "meta unreadable: lost";
+        for unavailable in [false, true] {
+            let read = Read {
+                fleet: Some(super::fleet::Count {
+                    unavailable,
+                    unread_relays: Some(UnreadRelayCount::Unknown(reason.to_owned())),
+                    ..super::fleet::Count::default()
+                }),
+                ..Read::default()
+            };
+            let snapshot = render(Arc::new(read), "v", 0, &[7; 32]);
+            let text = String::from_utf8_lossy(&snapshot.body);
+            let parsed = json::parse(&text).unwrap_or_else(|error| panic!("{error}: {text}"));
+            let fleet = parsed
+                .get("fleet")
+                .unwrap_or_else(|| panic!("no fleet: {text}"));
+            assert_eq!(fleet.get_str("unread_relays_unknown"), Some(reason));
+            assert!(fleet.get("unread_relays").is_none());
+            assert_eq!(fleet.get("sessions").is_none(), unavailable);
+            assert_eq!(
+                fleet.get("unavailable"),
+                unavailable.then_some(&Value::Bool(true))
+            );
+        }
+    }
+
     /// The wire keeps working and background separate, with sessions first.
     #[test]
     fn the_fleet_object_carries_the_session_count_first() {
@@ -1824,6 +1876,7 @@ mod tests {
                 background: 2,
                 needy: 2,
                 partial: true,
+                unavailable: false,
                 unread_relays: None,
             }),
             ..Read::default()

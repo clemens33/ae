@@ -288,7 +288,10 @@ id (a rename followed, a replacement refused), the request state and each admitt
 Exit 1 names a current gap. It writes nothing in the target, only missing echoes in the caller.
 A complete read acknowledges each admitted answer by its body nonce, or a terminal cancellation
 or retirement without an answer. The fleet read uses those echoes and the original relay claims
-to show `relay replies unread` in the table, brief and app/web overviews. The watchdog adds an
+to show `relay replies unread` in the table, brief and app/web overviews. When a plausible
+orchestrator exists but its unread count cannot be proved, the overview names the reason as
+`relay replies unread: unknown (<reason>)`. Unread evidence stays attached only to a proved
+holder; a proof loss carries the previously told relay keys. The watchdog adds an
 unread reply or closure to its change pulse once, using the request id and nonce or terminal word.
 A told key stays while the own journal still claims that relay, so reading it cannot make a
 maintenance turn due. A resume trim that keeps a claim keeps its read echoes with it.

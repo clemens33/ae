@@ -4034,8 +4034,14 @@ fn run_brief(
             err,
         );
     }
+    let relay_line = named
+        .as_deref()
+        .map_or_else(|| world.relay_line(), |name| world.relay_line_for(name));
     if selected.is_empty() {
         write!(err, "{}", brief::NOTHING)?;
+        if let Some(line) = relay_line {
+            writeln!(out, "{line}")?;
+        }
         return Ok(0);
     }
     let rendered = brief_cards(
@@ -4044,8 +4050,18 @@ fn run_brief(
         sessions.sessions(),
         home.as_deref(),
         world.now,
+        if named.is_some() {
+            relay_line.as_deref()
+        } else {
+            None
+        },
     );
     write!(out, "{rendered}")?;
+    if named.is_none()
+        && let Some(line) = relay_line
+    {
+        writeln!(out, "{line}")?;
+    }
     Ok(0)
 }
 
@@ -4058,6 +4074,7 @@ fn brief_cards(
     sessions: &std::path::Path,
     home: Option<&std::path::Path>,
     now: time::Timestamp,
+    relay_line: Option<&str>,
 ) -> String {
     let dirty = |entry: &digest::SessionEntry, probe: fn(&[u8]) -> bool| {
         brief::wants_git(entry)
@@ -4067,7 +4084,7 @@ fn brief_cards(
                 .is_some_and(|dir| probe(dir.as_bytes()))
     };
     if args.full {
-        let cards = selected
+        let mut cards: Vec<_> = selected
             .iter()
             .map(|entry| {
                 brief::full_card_for(
@@ -4080,9 +4097,12 @@ fn brief_cards(
                 )
             })
             .collect();
+        if let Some(card) = cards.first_mut() {
+            card.card.unread_relays = relay_line.map(str::to_owned);
+        }
         return brief::render_full(&brief::ordered_full(cards));
     }
-    let cards = selected
+    let mut cards: Vec<_> = selected
         .iter()
         .map(|entry| {
             brief::card_for(
@@ -4095,6 +4115,9 @@ fn brief_cards(
             )
         })
         .collect();
+    if let Some(card) = cards.first_mut() {
+        card.unread_relays = relay_line.map(str::to_owned);
+    }
     brief::render(&brief::ordered(cards))
 }
 

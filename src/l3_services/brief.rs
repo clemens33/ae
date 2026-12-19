@@ -727,6 +727,9 @@ fn clip(text: Option<&str>, fallback: &str, max: usize) -> String {
 
 /// Build `entry`'s card from the session store at `dir`.
 ///
+/// The CLI fills the scoped relay line from `World::relay_line_for` after
+/// building the card. The card's session read cannot establish that scope.
+///
 /// `home` shortens the work dir to a `~` path when it is under it. `dirty` is
 /// the work-tree fact the caller observed, passed in so a card can be built
 /// without asking git anything.
@@ -806,10 +809,7 @@ fn build_card(
         // printed off partial evidence.
         attention: entry.attention.filter(|_| entry.attention_is_exact()),
         unanswered: entry.unanswered,
-        unread_relays: entry
-            .unread_relays
-            .as_ref()
-            .and_then(crate::digest::UnreadRelays::line),
+        unread_relays: None,
         ae_version: entry.ae_version.clone(),
         as_of: now,
         created_epoch: entry.created_epoch,

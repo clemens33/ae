@@ -39,7 +39,7 @@ const WAKE: Duration = Duration::from_millis(250);
 /// The fleet in numbers: the running sessions, then as the app's sidebar
 /// summary counts it the live agents of the running sessions, how many of them
 /// work, how many run background jobs and how many sessions need the human.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Count {
     /// Sessions the read proves running, the proved orchestrator not among
     /// them; each counts once, whatever its seats.
@@ -55,8 +55,10 @@ pub struct Count {
     /// A running session's seats or a non-holder session's liveness are
     /// unknown. The session, agent, working and background counts are lower bounds.
     pub partial: bool,
-    /// The proved orchestrator's known unread relay count and lower-bound flag.
-    pub unread_relays: Option<(usize, bool)>,
+    /// The fleet's ordinary counts are unavailable, but the relay read has a reason.
+    pub unavailable: bool,
+    /// The unread relay count or its proof failure.
+    pub unread_relays: Option<crate::digest::UnreadRelayCount>,
 }
 
 /// The [`Count`] of one fleet read, folded as the app's reader folds it: the
@@ -121,6 +123,7 @@ pub(crate) fn fold(
         background: sum.background,
         needy: sum.needy,
         partial: sum.unknown || others().any(|entry| entry.status == Status::Unknown),
+        unavailable: false,
         unread_relays: world.unread_relay_count(),
     }
 }
@@ -128,14 +131,14 @@ pub(crate) fn fold(
 /// The fleet under state root `root` counted now, from the reads the app's
 /// reader takes: one fleet read, the seats `server` publishes and the role
 /// census; each session's needs from that read's own records and pane
-/// listings. `None` when a source of the fleet read failed to enumerate
-/// (`World::losses`): the fleet itself is not known.
+/// listings. A lost fleet source makes the ordinary counts unavailable.
+/// The result is absent if that read has no relay count or reason to show.
 #[must_use]
 pub fn read(root: &Path, server: Option<&ServerId>) -> Option<Count> {
     let now = Timestamp::now();
     let read = crate::fleet_read::world_read(root, &mut crate::session::RecordSnapshot::read);
     if read.world.losses > 0 {
-        return None;
+        return unavailable(&read.world);
     }
     let records: BTreeMap<&Path, _> = read
         .snapshot
@@ -179,6 +182,16 @@ pub fn read(root: &Path, server: Option<&ServerId>) -> Option<Count> {
         now,
         &mut needs,
     ))
+}
+
+/// A lost fleet census rules out the ordinary counts. The relay read may
+/// still have a proved count or an explanation that must reach the page.
+fn unavailable(world: &World) -> Option<Count> {
+    world.unread_relay_count().map(|count| Count {
+        unavailable: true,
+        unread_relays: Some(count),
+        ..Count::default()
+    })
 }
 
 /// What a watch and its thread share: the newest read's count (`None` for a
@@ -242,13 +255,13 @@ impl Watch {
     #[must_use]
     pub fn count(&self) -> Option<Count> {
         let now = self.clock.now();
-        let kept = self
-            .slot
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .kept;
-        let (at, count) = kept?;
-        count.filter(|_| now.saturating_duration_since(at) < STALE)
+        let slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let (at, count) = slot.kept.as_ref()?;
+        if now.saturating_duration_since(*at) < STALE {
+            count.clone()
+        } else {
+            None
+        }
     }
 }
 
@@ -263,7 +276,8 @@ fn due(shared: &Weak<Mutex<Slot>>, clock: &dyn Clock) -> Option<bool> {
         .is_some_and(|at| now.saturating_duration_since(at) < IDLE);
     let old = slot
         .kept
-        .is_none_or(|(at, _)| now.saturating_duration_since(at) >= CADENCE);
+        .as_ref()
+        .is_none_or(|(at, _)| now.saturating_duration_since(*at) >= CADENCE);
     Some(wanted && old)
 }
 
@@ -392,6 +406,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn rw_a_lost_fleet_source_preserves_independent_relay_evidence() {
+        use crate::digest::{UnreadEntry, UnreadRelayCount, UnreadRelays};
+        use crate::inventory::FailedSource;
+        let mut entry = SessionEntry::new("orch", Status::Running);
+        entry.unread_relays = Some(UnreadRelays {
+            entries: vec![UnreadEntry {
+                id: "ae-r".to_owned(),
+                session: "work".to_owned(),
+                mark: "retired".to_owned(),
+            }],
+            ..UnreadRelays::default()
+        });
+        let mut world = World::new(Timestamp::from_epoch(0), vec![entry]).with_losses(&[
+            FailedSource::WorktreeRoot(PathBuf::from("/state/worktrees")),
+        ]);
+        assert_eq!(
+            super::unavailable(&world),
+            Some(Count {
+                unavailable: true,
+                unread_relays: Some(UnreadRelayCount::Known {
+                    count: 1,
+                    incomplete: false
+                }),
+                ..Count::default()
+            })
+        );
+        world.sessions[0].unread_relays = None;
+        world.relay_read.unknown = Some("session census lost".to_owned());
+        assert_eq!(
+            super::unavailable(&world),
+            Some(Count {
+                unavailable: true,
+                unread_relays: Some(UnreadRelayCount::Unknown("session census lost".to_owned())),
+                ..Count::default()
+            })
+        );
+        world.relay_read.unknown = None;
+        assert_eq!(super::unavailable(&world), None);
+    }
+
     /// A count is kept while it is younger than STALE, and none from then on
     /// (the plan: the newest read's count while younger than STALE, else none).
     #[test]
@@ -404,11 +459,12 @@ mod tests {
             background: 0,
             needy: 0,
             partial: false,
+            unavailable: false,
             unread_relays: None,
         };
         let watch = Watch {
             slot: Arc::new(Mutex::new(Slot {
-                kept: Some((clock.now(), Some(count))),
+                kept: Some((clock.now(), Some(count.clone()))),
                 asked: None,
             })),
             clock: Arc::clone(&clock) as Arc<dyn Clock>,

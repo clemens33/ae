@@ -98,6 +98,7 @@ fn list_with_world_but_no_root_child() {
         now: ae::time::Timestamp::now(),
         sessions: vec![],
         losses: 1,
+        relay_read: ae::listing::RelayRead::default(),
     };
     for json in [false, true] {
         let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -245,6 +246,7 @@ fn list_warnings_child() {
         now: ae::time::Timestamp::now(),
         sessions: vec![],
         losses: 1,
+        relay_read: ae::listing::RelayRead::default(),
     };
     let warning = "ae: warning: inventory incomplete — 1 logical source could not be enumerated; sessions they may hold are absent from this listing\n";
     let pending = format!(

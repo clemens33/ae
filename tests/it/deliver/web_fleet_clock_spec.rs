@@ -124,14 +124,15 @@ fn a_held_refresh_keeps_a_fresh_count_and_expires_a_stale_count() {
         background: 0,
         needy: 1,
         partial: false,
+        unavailable: false,
         unread_relays: None,
     };
     let (entered, witnessed) = mpsc::channel();
     let (release, held) = mpsc::channel::<()>();
-    let mut first = true;
+    let mut first = Some(known.clone());
     let watch = Watch::start(clock.clone(), move || {
-        if std::mem::take(&mut first) {
-            return Some(known);
+        if let Some(count) = first.take() {
+            return Some(count);
         }
         let _ = entered.send(());
         let _ = held.recv_timeout(WAIT);

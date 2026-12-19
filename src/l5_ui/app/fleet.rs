@@ -280,7 +280,7 @@ pub fn flat(step: &[(String, Ink)]) -> String {
 /// `ae list` reads, the orchestrator included. The sidebar's own `Working`
 /// counts the watchdog verdicts of this app's tmux server alone, so the two
 /// can differ.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Work {
     /// Seats whose pane is not dead and whose declared state is `working`.
     pub working: usize,
@@ -291,8 +291,8 @@ pub struct Work {
     /// A session's liveness is unknown or a source failed to list: the seat
     /// counts are lower bounds.
     pub partial: bool,
-    /// The proved orchestrator's known unread relay count and lower-bound flag.
-    pub unread_relays: Option<(usize, bool)>,
+    /// The unread relay count or its proof failure.
+    pub unread_relays: Option<crate::digest::UnreadRelayCount>,
 }
 
 impl Work {
@@ -394,8 +394,7 @@ impl Work {
                     step.push((label, Ink::Dim));
                 }
             }
-            if let Some((count, incomplete)) = self.unread_relays {
-                let bound = if incomplete { "+?" } else { "" };
+            if let Some(count) = &self.unread_relays {
                 let label = if words {
                     "relay replies unread"
                 } else {
@@ -405,7 +404,7 @@ impl Work {
                     step.push((" · ".to_owned(), Ink::Dim));
                 }
                 step.push((format!("{label}: "), Ink::Dim));
-                step.push((format!("{count}{bound}"), Ink::Text));
+                step.push((count.value(), Ink::Text));
             }
             step
         };
@@ -644,13 +643,32 @@ mod tests {
     }
 
     #[test]
+    fn rw_work_header_keeps_unknown_relay_evidence_at_every_step() {
+        let work = Work {
+            working: 1,
+            waiting: 2,
+            sessions: 3,
+            partial: false,
+            unread_relays: Some(crate::digest::UnreadRelayCount::Unknown(
+                "own journal incomplete".to_owned(),
+            )),
+        };
+        let steps = plain(&work, false);
+        assert!(steps[0].contains("relay replies unread: unknown (own journal incomplete)"));
+        assert_eq!(steps[3], "relay unread: unknown (own journal incomplete)");
+    }
+
+    #[test]
     fn rw_work_header_keeps_the_unread_relay_count_at_every_width() {
         let work = Work {
             working: 1,
             waiting: 2,
             sessions: 3,
             partial: false,
-            unread_relays: Some((4, true)),
+            unread_relays: Some(crate::digest::UnreadRelayCount::Known {
+                count: 4,
+                incomplete: true,
+            }),
         };
         let steps = plain(&work, false);
         assert!(steps[0].contains("relay replies unread: 4+?"));

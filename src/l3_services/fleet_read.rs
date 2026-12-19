@@ -286,14 +286,12 @@ fn attach_unread_relays(
 ) {
     use inventory::{FailedSource, Layout};
     use meta::MetaAgentRole;
-    if snapshot
+    let census_lost = snapshot
         .incomplete
         .iter()
-        .any(|source| matches!(source, FailedSource::CanonicalRoot(_)))
-    {
-        return;
-    }
-    let mut holder = None;
+        .any(|source| matches!(source, FailedSource::CanonicalRoot(_)));
+    let mut holders = Vec::new();
+    let mut first_problem = None;
     let mut targets = Vec::new();
     for (at, classified) in snapshot.sessions.iter().enumerate() {
         let Some(record) = classified
@@ -305,21 +303,28 @@ fn attach_unread_relays(
             continue;
         };
         let Some(meta) = record.snapshot.meta.as_ref() else {
-            return;
+            world.relay_read.plausible.insert(record.name.clone());
+            first_problem.get_or_insert_with(|| format!("meta unreadable: {}", record.name));
+            continue;
         };
-        let uuid = meta.session_id();
-        let events = record
-            .snapshot
-            .events
-            .as_ref()
-            .filter(|read| read.drained && !read.lost_records())
-            .map(|read| read.events.as_slice());
-        match meta.role_in(root) {
-            MetaAgentRole::Absent => {}
-            MetaAgentRole::Role if holder.is_none() => holder = Some((at, uuid, events)),
-            MetaAgentRole::Role | MetaAgentRole::Damaged => return,
+        let role = meta.role_in(root);
+        if role != MetaAgentRole::Absent {
+            world.relay_read.plausible.insert(record.name.clone());
         }
-        if let Some(uuid) = uuid {
+        match role {
+            MetaAgentRole::Absent => {}
+            MetaAgentRole::Role => holders.push((at, record, meta)),
+            MetaAgentRole::Damaged => {
+                first_problem.get_or_insert_with(|| format!("damaged role: {}", record.name));
+            }
+        }
+        if let Some(uuid) = meta.session_id() {
+            let events = record
+                .snapshot
+                .events
+                .as_ref()
+                .filter(|read| read.drained && !read.lost_records())
+                .map(|read| read.events.as_slice());
             targets.push(crate::relay::RelayTarget {
                 name: &record.name,
                 uuid,
@@ -328,14 +333,54 @@ fn attach_unread_relays(
             });
         }
     }
-    if let Some((at, Some(uuid), Some(own))) = holder
-        && let Some(entry) = world
-            .sessions
-            .get_mut(at)
-            .filter(|entry| entry.name == snapshot.sessions[at].candidate.name)
-    {
-        entry.unread_relays = Some(crate::relay::unread(uuid, own, &targets));
+    if world.relay_read.plausible.is_empty() {
+        return;
     }
+    world.relay_read.unknown = if census_lost {
+        Some("session census lost".to_owned())
+    } else if first_problem.is_some() {
+        first_problem
+    } else if holders.len() > 1 {
+        let names = holders
+            .iter()
+            .map(|(_, record, _)| record.name.as_str())
+            .collect::<Vec<_>>();
+        Some(format!("several orchestrator claims: {}", names.join(", ")))
+    } else {
+        None
+    };
+    if world.relay_read.unknown.is_some() {
+        return;
+    }
+    let Some((at, record, meta)) = holders.first().copied() else {
+        return;
+    };
+    let Some(uuid) = meta.session_id() else {
+        world.relay_read.unknown = Some("own session id unreadable".to_owned());
+        return;
+    };
+    let Some(journal) = record
+        .snapshot
+        .events
+        .as_ref()
+        .filter(|read| !read.lost_records())
+    else {
+        world.relay_read.unknown = Some("own journal unreadable".to_owned());
+        return;
+    };
+    if !journal.drained {
+        world.relay_read.unknown = Some("own journal incomplete".to_owned());
+        return;
+    }
+    let Some(entry) = world
+        .sessions
+        .get_mut(at)
+        .filter(|entry| entry.name == snapshot.sessions[at].candidate.name)
+    else {
+        world.relay_read.unknown = Some("session evidence unpaired".to_owned());
+        return;
+    };
+    entry.unread_relays = Some(crate::relay::unread(uuid, &journal.events, &targets));
 }
 
 /// The fleet's liveness without reading its journals, panes or runtimes.
@@ -618,6 +663,37 @@ mod tests {
                 "{damaged:?}"
             );
         }
+    }
+
+    #[test]
+    fn rw_an_unproved_own_id_or_unpaired_world_cannot_hide_a_relay_read() {
+        use crate::digest::{SessionEntry, Status};
+        use crate::liveness::Snapshot;
+        use std::path::Path;
+        let role = "meta_agent=true\nlocal_config=/state/orchestrator.config\n";
+        let root = Path::new("/state");
+        let read = |meta: &str, name: &str| {
+            let snapshot = Snapshot {
+                sessions: vec![rw_classified("orch", meta, Vec::new(), true)],
+                incomplete: Vec::new(),
+            };
+            let mut world = crate::listing::World::new(
+                crate::time::Timestamp::from_epoch(0),
+                vec![SessionEntry::new(name, Status::Stopped)],
+            );
+            super::attach_unread_relays(root, &snapshot, &mut world);
+            assert!(world.sessions[0].unread_relays.is_none());
+            world.relay_line()
+        };
+        assert_eq!(
+            read(role, "orch").as_deref(),
+            Some("relay replies unread: unknown (own session id unreadable)")
+        );
+        let meta = format!("session_id=11111111-1111-4111-8111-111111111111\n{role}");
+        assert_eq!(
+            read(&meta, "other").as_deref(),
+            Some("relay replies unread: unknown (session evidence unpaired)")
+        );
     }
 
     #[test]

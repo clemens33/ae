@@ -392,13 +392,7 @@ impl Cycle<'_> {
         let mut rendered = crate::overview::render(&cards, self.session);
         // Reading a reply changes this count, but never makes an overview
         // due. Only a new unread key changes the pulse's semantic hash.
-        if let Some(line) = world
-            .sessions
-            .iter()
-            .filter(|entry| entry.name == self.session)
-            .find_map(|entry| entry.unread_relays.as_ref())
-            .and_then(crate::digest::UnreadRelays::line)
-        {
+        if let Some(line) = world.relay_line_for(self.session) {
             rendered.push('\n');
             rendered.push_str(&line);
             rendered.push('\n');
@@ -1367,6 +1361,13 @@ mod tests {
             .unwrap_or_else(|| panic!("relay changes line"));
         assert!(line.contains("relay --status ae-r"));
         read.world.sessions[0].unread_relays = None;
+        read.world.relay_read.plausible.insert("orch".to_owned());
+        read.world.relay_read.unknown = Some("own journal incomplete".to_owned());
+        assert_eq!(
+            read.world.relay_line_for("orch").as_deref(),
+            Some("relay replies unread: unknown (own journal incomplete)")
+        );
+        assert_eq!(read.world.relay_line_for("other"), None);
         let lost = super::pulse_now(&read, &positions, &[], "orch", Some(first.now.clone()));
         assert_eq!(lost.now, first.now);
         assert!(!lost.pending());

@@ -7,13 +7,22 @@
 
 use std::fmt::Write as _;
 
-use crate::digest::{AgentEntry, Digest, SessionEntry, Status};
+use crate::digest::{AgentEntry, Digest, SessionEntry, Status, UnreadRelayCount};
 use crate::filters::{ListArgs, Scope};
 use crate::inventory::FailedSource;
 use crate::liveness::Snapshot;
 use crate::session::SessionRuntime;
 use crate::time::Timestamp;
 use crate::watchdog::{DoneProgress, WaitProgress};
+
+/// The scope and any proof failure of the fleet's relay read.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RelayRead {
+    /// Sessions whose metadata claims the role or cannot exclude it.
+    pub(crate) plausible: std::collections::BTreeSet<String>,
+    /// Why the read could not attach evidence to a proved holder.
+    pub(crate) unknown: Option<String>,
+}
 
 /// The facts a listing needs that no session directory holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +34,8 @@ pub struct World {
     pub sessions: Vec<SessionEntry>,
     /// HOW MANY distinct logical sources failed to enumerate.
     pub losses: usize,
+    /// Relay scope and proof loss from the same fleet read.
+    pub relay_read: RelayRead,
 }
 
 impl World {
@@ -35,6 +46,7 @@ impl World {
             now,
             sessions,
             losses: 0,
+            relay_read: RelayRead::default(),
         }
         .resolved()
     }
@@ -74,23 +86,37 @@ impl World {
         self.losses == 0
     }
 
-    /// The proved orchestrator's known unread reply/closure count. The bool
-    /// marks a lower bound. Zero has no line on any overview.
-    pub(crate) fn unread_relay_count(&self) -> Option<(usize, bool)> {
+    /// The relay count of this fleet read. Only a proved zero or absent role
+    /// has no line; missing evidence is explicit.
+    pub(crate) fn unread_relay_count(&self) -> Option<UnreadRelayCount> {
+        if let Some(reason) = &self.relay_read.unknown {
+            return Some(UnreadRelayCount::Unknown(reason.clone()));
+        }
         self.sessions
             .iter()
             .filter_map(|entry| entry.unread_relays.as_ref())
-            .find(|unread| !unread.entries.is_empty())
-            .map(|unread| (unread.entries.len(), unread.incomplete))
+            .find_map(crate::digest::UnreadRelays::count)
     }
 
-    /// The relay overview line of this fleet read.
+    /// The one relay overview line, with ids when known.
     #[must_use]
     pub fn relay_line(&self) -> Option<String> {
+        if let Some(reason) = &self.relay_read.unknown {
+            return Some(UnreadRelayCount::Unknown(reason.clone()).line());
+        }
         self.sessions
             .iter()
             .filter_map(|entry| entry.unread_relays.as_ref())
             .find_map(crate::digest::UnreadRelays::line)
+    }
+
+    /// The relay line scoped to a session that could hold the role.
+    pub(crate) fn relay_line_for(&self, name: &str) -> Option<String> {
+        if self.relay_read.plausible.contains(name) {
+            self.relay_line()
+        } else {
+            None
+        }
     }
 
     /// How many DISTINCT logical sources failed — human count.
@@ -175,6 +201,7 @@ impl<'a> Presentation<'a> {
             // Fact crosses as a COUNT of distinct failed sources,
             // never as the paths — see [`World::losses`].
             losses: distinct_losses(&self.snapshot.incomplete),
+            relay_read: RelayRead::default(),
         }
         .resolved()
     }
@@ -251,10 +278,16 @@ pub fn render(args: &ListArgs, world: &World) -> String {
         // which is why it is added at the boundary and not inside `Digest`.
         out.push('\n');
         out
-    } else if selected.is_empty() {
-        frozen_empty_listing(args).to_owned()
     } else {
-        table_at(&selected, world.now)
+        let mut out = if selected.is_empty() {
+            frozen_empty_listing(args).to_owned()
+        } else {
+            table_at(&selected, world.now)
+        };
+        if let Some(line) = world.relay_line() {
+            let _ = writeln!(out, "{line}");
+        }
+        out
     }
 }
 
@@ -367,14 +400,6 @@ fn push_markers(out: &mut String, session: &SessionEntry) {
     // Request debt, named quietly beside the marker and never as one.
     if let Some(count) = session.unanswered.filter(|count| *count > 0) {
         let _ = write!(out, "unanswered:{count} ");
-    }
-    if let Some(line) = session
-        .unread_relays
-        .as_ref()
-        .and_then(crate::digest::UnreadRelays::line)
-    {
-        out.push_str(&line);
-        out.push(' ');
     }
 }
 
