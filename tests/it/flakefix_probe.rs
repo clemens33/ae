@@ -58,14 +58,14 @@ fn known() -> String {
 fn dest_scan() -> String {
     let blocked = Arc::new(Mutex::new(Vec::new()));
     let used = Arc::new(Mutex::new(0_u32));
-    let handles: Vec<_> = (0..8_u16)
+    let handles: Vec<_> = (0..8_u32)
         .map(|worker| {
             let blocked = Arc::clone(&blocked);
             let used = Arc::clone(&used);
             std::thread::spawn(move || {
                 let mut port = 1024 + worker;
                 while port < 65535 {
-                    match TcpListener::bind(("127.0.0.1", port)) {
+                    match TcpListener::bind(("127.0.0.1", u16::try_from(port).expect("port"))) {
                         Err(_) => *used.lock().expect("lock") += 1,
                         Ok(listener) => {
                             let addr = listener.local_addr().expect("addr");
@@ -96,7 +96,7 @@ fn src_scan() -> String {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listener");
     let addr = listener.local_addr().expect("addr");
     let blocked = Arc::new(Mutex::new(Vec::new()));
-    let handles: Vec<_> = (0..8_u16)
+    let handles: Vec<_> = (0..8_u32)
         .map(|worker| {
             let blocked = Arc::clone(&blocked);
             std::thread::spawn(move || {
@@ -128,7 +128,10 @@ fn src_scan() -> String {
 #[test]
 fn flakefix_probe_all() {
     let a = known();
+    eprintln!("{a}");
     let b = dest_scan();
+    eprintln!("{b}");
     let c = src_scan();
+    eprintln!("{c}");
     panic!("{a}\n{b}\n{c}");
 }
