@@ -323,7 +323,7 @@ impl World {
                 "#{pane_id}",
                 "-t",
                 "s:main",
-                "sleep 600",
+                "exec sleep 600",
             ])
             .trim()
             .to_owned()

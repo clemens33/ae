@@ -498,7 +498,7 @@ fn chat_window0_uuid_mismatch_keeps_seats_and_names_chat_refusal_once() {
     let foreign_uuid = "00000000-0000-4000-8000-000000000001";
     // A real session-scoped option makes the vacant-only UUID seed hold. No
     // production fault seam: this private server owns every session here.
-    rig.tmux(&["new-session", "-d", "-s", "keepUuid", "sleep 600"]);
+    rig.tmux(&["new-session", "-d", "-s", "keepUuid", "exec sleep 600"]);
     rig.tmux(&[
         "set-hook",
         "-g",
@@ -669,7 +669,7 @@ fn chat_window0_dead_or_absent_chat_attach_falls_back_to_lead() {
         let chat = rig.chat("cwFallback");
         rig.live_chat(&chat);
         if dead {
-            rig.tmux(&["respawn-pane", "-k", "-t", &chat, "false"]);
+            rig.tmux(&["respawn-pane", "-k", "-t", &chat, "exec false"]);
             let start = Instant::now();
             loop {
                 let state = rig.tmux(&["display-message", "-p", "-t", &chat, "#{pane_dead}"]);

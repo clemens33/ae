@@ -465,7 +465,7 @@ fn daemon_names_the_hold_even_without_a_family_and_never_forecasts_a_forbidden_m
         observation(&rig, "Opus 5", true);
         std::fs::write(rig.dir.join("events.jsonl"), "").expect("real first sight");
         let attach = format!(
-            "env -u TMUX tmux -S '{}' attach-session -t '={}'",
+            "exec env -u TMUX tmux -S '{}' attach-session -t '={}'",
             rig.sock.display(),
             rig.session
         );

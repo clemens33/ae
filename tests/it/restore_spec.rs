@@ -417,7 +417,7 @@ fn a_present_non_ae_session_cannot_evict_the_crashed_cohort() {
     fleet.missing("occupied", 7200, Some(0));
     assert!(
         fleet
-            .tmux(&["new-session", "-d", "-s", "occupied", "sleep 600"])
+            .tmux(&["new-session", "-d", "-s", "occupied", "exec sleep 600"])
             .0
     );
     // Lead ruling: every Present name is outside the cohort, including a

@@ -205,7 +205,7 @@ fn a_stop_prompt_whose_reader_left_is_still_a_stop_that_did_not_happen() {
         "80",
         "-y",
         "24",
-        "sleep 600",
+        "exec sleep 600",
     ]);
     assert!(started, "a private tmux server lends a terminal");
     let (_, tty) = tmux(&["display-message", "-p", "-t", "pq", "#{pane_tty}"]);

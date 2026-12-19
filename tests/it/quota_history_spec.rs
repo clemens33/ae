@@ -1459,7 +1459,7 @@ impl World {
         )
         .expect("meta");
         assert!(
-            self.tmux(&["new-session", "-d", "-s", name, "cat"]).0,
+            self.tmux(&["new-session", "-d", "-s", name, "exec cat"]).0,
             "session {name}"
         );
         let (_, pane) = self.tmux(&["display-message", "-p", "-t", name, "#{pane_id}"]);
@@ -1790,7 +1790,9 @@ fn a_capture_that_stops_never_restamps_the_state_clock() {
     let world = World::new("gone");
     let (dir, pane) = world.watched("qhgone", &format!("session_id={}\n", INC[0]));
     assert!(
-        world.tmux(&["new-window", "-d", "-t", "qhgone", "cat"]).0,
+        world
+            .tmux(&["new-window", "-d", "-t", "qhgone", "exec cat"])
+            .0,
         "a second window keeps the session alive"
     );
     world.quota(41, 17, ae::time::Timestamp::now().epoch());

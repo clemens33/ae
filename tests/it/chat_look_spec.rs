@@ -927,7 +927,7 @@ fn open_look_composer(tool: &super::deliver::Rig, drawn: bool, body: &str) -> St
         "-P",
         "-F",
         "#{pane_id}",
-        "sleep 600",
+        "exec sleep 600",
     ]);
     let colead = colead.trim();
     tmux(&["set-option", "-p", "-t", colead, "@ae_slot", "worker.0"]);

@@ -1335,9 +1335,10 @@ fn dispatcher_relay_requires_the_recorded_main_pane_and_current_launch() {
         fs::write(&path, without).expect("missing or damaged launch token");
         refuse(&r, &argv, "REFUSED");
     }
-    let (ok, pane) = r
-        .world
-        .tmux("new-window -d -P -F #{pane_id} -t", &["orch", "sleep 600"]);
+    let (ok, pane) = r.world.tmux(
+        "new-window -d -P -F #{pane_id} -t",
+        &["orch", "exec sleep 600"],
+    );
     assert!(ok, "replacement main pane starts: {pane}");
     let pane = pane.trim();
     r.world.stamp(pane, "main", "boss");

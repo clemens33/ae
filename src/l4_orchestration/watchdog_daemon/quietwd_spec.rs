@@ -41,7 +41,7 @@ fn split_agent(rig: &Rig) -> String {
             "-P",
             "-F",
             "#{pane_id}",
-            "sleep 600",
+            "exec sleep 600",
         ])
         .trim()
         .to_owned();

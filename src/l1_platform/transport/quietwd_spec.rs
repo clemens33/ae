@@ -112,7 +112,7 @@ impl Rig {
     pub(crate) fn attach(&self, name: &str, client_number: usize) {
         let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
         let command = format!(
-            "env -u TMUX -u TMUX_PANE tmux -S {} attach-session -t {}",
+            "exec env -u TMUX -u TMUX_PANE tmux -S {} attach-session -t {}",
             quote(&self.socket.to_string_lossy()),
             quote(&format!("={name}"))
         );

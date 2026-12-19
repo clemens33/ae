@@ -263,7 +263,7 @@ fn a_second_app_on_the_same_server_focuses_the_running_pane() {
             "-P",
             "-F",
             "#{pane_id}",
-            "sleep 120",
+            "exec sleep 120",
         ])
         .trim()
         .to_owned();
@@ -427,7 +427,7 @@ fn a_stamped_chat_window_neither_writes_nor_reads_the_instance_record() {
             "-P",
             "-F",
             "#{pane_id}",
-            "sleep 120",
+            "exec sleep 120",
         ])
         .trim()
         .to_owned();

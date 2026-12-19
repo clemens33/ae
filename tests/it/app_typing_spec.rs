@@ -667,7 +667,7 @@ fn kept_draft_banner_names_target_open_keys_without_host_prefix_h() {
         .lines()
         .find_map(|line| line.strip_prefix("session_id="))
         .expect("foreign id");
-    rig.tmux(&["new-session", "-d", "-s", "zzzforeign", "sleep 600"]);
+    rig.tmux(&["new-session", "-d", "-s", "zzzforeign", "exec sleep 600"]);
     rig.tmux(&["set-option", "-t", "zzzforeign", "@ae_session_uuid", id]);
     fs::write(foreign.join("events.jsonl"), "").expect("foreign journal");
     fs::write(foreign.join("console.draft"), "KEPT-FOREIGN-DRAFT").expect("fixture draft");

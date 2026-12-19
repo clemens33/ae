@@ -669,7 +669,7 @@ fn a_dead_seat_receives_nothing_and_is_not_counted_as_a_failed_attempt() {
     n.rig
         .tmux(&["set-option", "-w", "-t", "old:main", "remain-on-exit", "on"]);
     n.rig
-        .tmux(&["respawn-pane", "-k", "-t", &n.panes[0], "true"]);
+        .tmux(&["respawn-pane", "-k", "-t", &n.panes[0], "exec true"]);
     n.until(
         || {
             n.rig

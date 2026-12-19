@@ -248,7 +248,7 @@ impl World {
             "80",
             "-y",
             "24",
-            "sleep 600",
+            "exec sleep 600",
         ]);
         self.line("=elsewhere:", PHYSICAL)
     }

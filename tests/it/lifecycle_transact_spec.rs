@@ -479,7 +479,7 @@ fn transact_a_drift_refusal_names_the_recovery_outside_sessions() {
 fn watcher(rig: &Rig) -> String {
     assert!(rig.tmux(&["set-option", "-g", "display-time", "10000"]).0);
     let attach = format!(
-        "env -u TMUX tmux -S {} attach -t =keepalive",
+        "exec env -u TMUX tmux -S {} attach -t =keepalive",
         rig.sock.display()
     );
     let start = [

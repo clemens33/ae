@@ -93,7 +93,10 @@ impl Rig {
             );
             rig.tmux(&inner, &["select-window", "-t", rig.app.trim()]);
             // tmux attach needs its TERM's terminfo, which the Linux gate image lacks for ghostty.
-            let attach = format!("env TERM=xterm-256color tmux -S {} attach", inner.display());
+            let attach = format!(
+                "exec env TERM=xterm-256color tmux -S {} attach",
+                inner.display()
+            );
             rig.term = rig.tmux(
                 &rig.outer,
                 &["new-window", "-d", "-P", "-F", "#{pane_id}", &attach],

@@ -1409,7 +1409,7 @@ fn a_frozen_modal_without_a_live_harness_or_unique_slot_never_receives_a_key() {
                     "#{pane_id}",
                     "-t",
                     "s:",
-                    "sleep 60",
+                    "exec sleep 60",
                 ]);
                 rig.tmux(&["set-option", "-p", "-t", p.trim(), "@ae_slot", "main"]);
             }

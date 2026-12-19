@@ -1047,7 +1047,7 @@ fn seat(rig: &Rig, repo: &Path, name: &str, index: usize, work: Option<&Path>) -
             name,
             "-c",
             text(repo),
-            "sleep 120",
+            "exec sleep 120",
         ])
         .trim()
         .to_owned();
