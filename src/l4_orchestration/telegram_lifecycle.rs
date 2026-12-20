@@ -1154,4 +1154,38 @@ mod tests {
         drop(other);
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn a_spawned_bridge_runs_in_the_session_its_descriptor_names() {
+        use crate::inventory::ServerId;
+        use crate::meta::Selector;
+        use crate::transport::fixture_tmux;
+        // A short path, because the private tmux socket lives in it.
+        let root = std::path::PathBuf::from(format!("/tmp/ae-tglc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let server = ServerId::Selected(Selector::Socket(root.join("s")));
+        // The daemon argv is `<core> <run_command> <ae_home> --config …`, so
+        // `sh -c <ae_home>` runs the ae_home word as the pane's command.
+        let shell = super::Lifecycle {
+            run_command: "-c",
+            ..OTHER
+        };
+        let paths = crate::telegram::bridge::Paths {
+            ae_home: std::path::PathBuf::from("exec sleep 60"),
+            config: root.join("config"),
+            home: root.clone(),
+        };
+        super::spawn_daemon_for(&shell, &paths, &server, std::path::Path::new("/bin/sh"));
+        let spawned = super::daemon_running_named(&server, "ae-other");
+        let telegram = super::daemon_running_named(&server, "ae-telegram");
+        let ended = fixture_tmux::end(&server);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(ended.ok, "private tmux cleanup: {}", ended.stderr);
+        assert_eq!(
+            (spawned, telegram),
+            (Some(true), Some(false)),
+            "the daemon runs in its descriptor's session, and only there"
+        );
+    }
 }
