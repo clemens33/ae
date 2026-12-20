@@ -484,7 +484,7 @@ fn every_read_goes_through_one_open_that_classifies_first() {
     // The two sibling readers must route through it rather than around it.
     for (reader_fn, marker) in [
         ("pub fn load_cursor(", "read_regular_file("),
-        ("fn pass(&mut self, api: &Api)", "open_regular(&self.log)"),
+        ("fn pass<D: Deliver + ?Sized>(", "open_regular(&self.log)"),
     ] {
         let Some(body) = telegram
             .split_once(reader_fn)
