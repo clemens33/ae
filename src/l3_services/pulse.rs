@@ -624,6 +624,10 @@ fn fnv(bytes: &[u8]) -> u64 {
 }
 
 #[cfg(test)]
+#[path = "pulse/needsorchb_pulse_spec.rs"]
+mod needsorchb_pulse_spec;
+
+#[cfg(test)]
 #[path = "pulse/relaywake_pulse_spec.rs"]
 mod relaywake_pulse_spec;
 

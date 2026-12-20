@@ -1401,7 +1401,7 @@ mod tests {
                 let path = scratch.0.join("orchestrator.config");
                 let current = std::fs::read_to_string(path).expect("migrated prompt");
                 assert!(current.lines().any(|line| line == sweep), "{current}");
-                assert_eq!(seat_prompt_charter(&current), 12);
+                assert_eq!(seat_prompt_charter(&current), 13);
                 assert!(
                     current.contains("Never relay a pane attestation for an act that needs proof.")
                 );
@@ -1410,6 +1410,47 @@ mod tests {
                 assert_eq!(reconcile(&scratch.0, "9.9"), None);
             }
         }
+    }
+
+    #[test]
+    fn published_v12_config_gets_v13_and_custom_v12_stays_untouched() {
+        let v12 = include_str!("../../../tests/fixtures/orchestrator/v2026.12.67.config");
+        assert_eq!(seat_prompt_charter(v12), 12);
+        let customized = v12.replace("sweep = 300", "sweep = 417");
+        assert_ne!(customized, v12, "change only a non-prompt setting");
+        for (file, before, sweep) in [
+            ("released-v12", v12, "sweep = 300"),
+            ("customized-v12", customized.as_str(), "sweep = 417"),
+        ] {
+            let scratch = root_with(file, Some(before.as_bytes()));
+            let notice = reconcile(&scratch.0, "9.9").expect("known v12 prompt migrates");
+            assert!(notice.contains("CHARTER UPDATE"), "{notice}");
+            let path = scratch.0.join("orchestrator.config");
+            let current = std::fs::read_to_string(path).expect("migrated prompt");
+            assert!(current.lines().any(|line| line == sweep), "{current}");
+            assert_eq!(seat_prompt_charter(&current), 13);
+            let backup = scratch.0.join("orchestrator.config.pre-v9.9");
+            assert_eq!(std::fs::read_to_string(backup).expect("backup"), before);
+            assert_eq!(reconcile(&scratch.0, "9.9"), None);
+        }
+
+        let (prompt, rest) = v12
+            .rsplit_once("\n\"\"\"")
+            .expect("released prompt closing line");
+        let edited = format!("{prompt}\nA fixture owner sentence.\n\"\"\"{rest}");
+        assert_eq!(seat_prompt_charter(&edited), 12);
+        let scratch = root_with("custom-v12-prompt", Some(edited.as_bytes()));
+        let notice = reconcile(&scratch.0, "9.9").expect("notice for owner-edited v12 prompt");
+        assert!(
+            notice.starts_with("left ")
+                && notice.contains(
+                    "lacks the charter sentence \"Only that change line permits exactly one relay to the seat it names.\""
+                ),
+            "{notice}"
+        );
+        let path = scratch.0.join("orchestrator.config");
+        assert_eq!(std::fs::read_to_string(path).expect("owner file"), edited);
+        assert!(!scratch.0.join("orchestrator.config.pre-v9.9").exists());
     }
 
     #[test]

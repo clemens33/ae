@@ -11317,6 +11317,102 @@ fn a_continuation_drops_its_joined_overview_when_a_delivery_landed_since_its_obs
     );
 }
 
+fn continuation_standing_case(tag: &str, move_spacing: bool) -> (String, String) {
+    use std::os::unix::fs::PermissionsExt;
+    const LAUNCH: &str = "11111111-1111-4111-8111-111111111111";
+    const FLEET: &str = "WORKING\n  alpha lead ship";
+    const STANDING: &str = "waiting on you: alpha:lead 12m";
+    let scratch = Scratch::new(tag);
+    let dir = &scratch.0;
+    std::fs::write(
+        dir.join("meta"),
+        format!(
+            "session=demo\nseat.main=orchestrator\nagent_bin.main=claude\n\
+             launch_id.main={LAUNCH}\nharness_session.main={LAUNCH}\nmeta_agent=true\n\
+             reseat_continuation.main=owed:kept:{LAUNCH}\n"
+        ),
+    )
+    .expect("an owed continuation");
+    let send = dir.join(super::HELPER_NAME);
+    std::fs::write(
+        &send,
+        "#!/bin/sh\ncd \"$(dirname \"$0\")\"\nprintf '%s' \"$2\" > body\n\
+         printf '{\"ts\":\"2026-11-23T06:00:00Z\",\"actor\":\"watchdog\",\"action\":\"%s\",\"target\":\"%s\",\"summary\":\"%s\"}\\n' \
+         \"$_AE_EVENT_ACTION\" \"$1\" \"$_AE_EVENT_SUMMARY\" >> events.jsonl\n",
+    )
+    .expect("the body-keeping helper");
+    std::fs::set_permissions(&send, std::fs::Permissions::from_mode(0o755)).expect("exec");
+    let helper = SendHelper::for_session(dir);
+    let server = ServerId::Ambient;
+    let mut cycle = demo_cycle(dir, &helper, &server);
+    cycle.launch_ids = vec![("main".to_owned(), super::SeatLaunch::Id(LAUNCH.to_owned()))];
+    let owed = cycle
+        .read_reseat_continuation()
+        .expect("the continuation is owed to this launch");
+    let reading = OverviewReading {
+        rendered: format!("{FLEET}\n{STANDING}\n"),
+        hash: "0123456789abcdef".to_owned(),
+        checkpoint: crate::watchdog_state::OverviewCheckpoint {
+            hash: None,
+            outstanding_since: None,
+            last_delivered_at: None,
+        },
+        standing: Some(STANDING.to_owned()),
+    };
+    let mut observed = seen();
+    observed.sweep = Some(SweepObservation::new(at(0), None));
+    let on = super::Acting {
+        agent: "orchestrator",
+        slot: "main",
+        pane: "%0",
+        seen: &observed,
+        events: &[],
+        overview: Some(&reading),
+    };
+    if move_spacing {
+        crate::watchdog_state::record_overview_delivery(dir, "fedcba9876543210", 5, 5)
+            .expect("another writer delivered an overview after the observation");
+    }
+    let mut err = Vec::new();
+    cycle
+        .reseat_continuation(&owed, true, false, &on, &mut PaneState::default(), &mut err)
+        .expect("the continuation turn");
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "test code reads the body its own fake helper wrote"
+    )]
+    let body = std::fs::read_to_string(dir.join("body")).expect("the continuation was sent");
+    (body, String::from_utf8_lossy(&err).into_owned())
+}
+
+/// R4: when a joined overview is dropped late after the continuation claim
+/// (`!spacing_unmoved`), the continuation still carries the standing line once;
+/// when the overview stays joined, the standing line appears once (not twice).
+#[test]
+fn a_continuation_keeps_the_standing_line_once_when_its_joined_overview_drops_late() {
+    const FLEET: &str = "WORKING\n  alpha lead ship";
+    const STANDING: &str = "waiting on you: alpha:lead 12m";
+
+    let (dropped, err) = continuation_standing_case("continuation-standing-late-drop", true);
+    assert!(dropped.contains("Restore your state first"), "{dropped}");
+    assert!(!dropped.contains(FLEET), "overview dropped late: {dropped}");
+    assert_eq!(
+        dropped.matches(STANDING).count(),
+        1,
+        "standing line once after late drop: {dropped}"
+    );
+    assert!(err.contains("held"), "{err}");
+
+    let (joined, _) = continuation_standing_case("continuation-standing-joined", false);
+    assert!(joined.contains("Restore your state first"), "{joined}");
+    assert!(joined.contains(FLEET), "overview stays joined: {joined}");
+    assert_eq!(
+        joined.matches(STANDING).count(),
+        1,
+        "standing line once inside joined overview: {joined}"
+    );
+}
+
 /// The daemon's challenge formatter, read back by the ONE grammar: what
 /// `apply` hands the helper for each kind is what the folds classify.
 #[test]

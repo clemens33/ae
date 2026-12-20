@@ -160,7 +160,7 @@ pub(crate) const SEAT_CHARTER_12_MARKER: &str =
 
 /// The charter version the seat template teaches. A running seat launched
 /// with an older one gets one charter update turn from its watchdog.
-pub(crate) const SEAT_CHARTER_VERSION: u32 = 12;
+pub(crate) const SEAT_CHARTER_VERSION: u32 = 13;
 
 /// The charter version a seat context or prompt `text` teaches: the count of
 /// the markers it carries in order, [`SEAT_CHARTER_MARKER`] (2),
@@ -3006,6 +3006,9 @@ mod desk_template_spec;
 #[path = "config/deskbl_prompt_spec.rs"]
 mod deskbl_prompt_spec;
 #[cfg(test)]
+#[path = "config/needsorchb_spec.rs"]
+mod needsorchb_spec;
+#[cfg(test)]
 #[path = "config/overlay_spec.rs"]
 mod overlay_spec;
 #[cfg(test)]
@@ -5204,7 +5207,7 @@ pub(crate) mod tests {
         let marker = "Begin every reply about one topic with that topic's `#<slug>`";
         assert!(blocks.lines().any(|line| line.contains(marker)));
         assert!(!blocks.contains("#reserved"), "the retired marker is gone");
-        assert_eq!(charter_version(&prompt), 12);
+        assert_eq!(charter_version(&prompt), 13);
     }
 
     /// Charter 7 teaches the orchestrator the two abilities of v2026.12.41: it
