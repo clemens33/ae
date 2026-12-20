@@ -344,26 +344,9 @@ pub const REPORT_ACTION: &str = "send";
 /// `report-<YYYYMMDDTHHMMSSZ>-<8 lowercase hex>`, 32 bytes.
 #[must_use]
 pub fn report_id_ok(id: &str) -> bool {
-    let Some(rest) = id
-        .strip_prefix(REPORT_PREFIX)
+    id.strip_prefix(REPORT_PREFIX)
         .and_then(|rest| rest.strip_prefix('-'))
-    else {
-        return false;
-    };
-    let bytes = rest.as_bytes();
-    let digits = |range: std::ops::Range<usize>| {
-        bytes
-            .get(range)
-            .is_some_and(|part| part.iter().all(u8::is_ascii_digit))
-    };
-    bytes.len() == 25
-        && digits(0..8)
-        && bytes.get(8) == Some(&b'T')
-        && digits(9..15)
-        && bytes.get(15..17) == Some(b"Z-")
-        && bytes
-            .get(17..)
-            .is_some_and(|hex| hex.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        .is_some_and(id_suffix_ok)
 }
 
 /// How long a report stays new: the orchestrator is told of every report of
@@ -476,12 +459,17 @@ pub fn is_request_id(text: &str) -> bool {
     let after_prefix = [Kind::Ask, Kind::Review]
         .iter()
         .find_map(|kind| text.strip_prefix(kind.id_prefix()));
-    let Some(rest) = after_prefix.and_then(|tail| tail.strip_prefix('-')) else {
-        return false;
-    };
-    // `<YYYYMMDD>T<HHMMSS>Z-<8 lowercase hex>`: 25 chars exactly, so the
-    // whole id is 28 (`ae`) or 32 (`review`) — the stated bound holds by
+    // The whole id is 28 (`ae`) or 32 (`review`): the stated bound holds by
     // construction, no separate length check.
+    after_prefix
+        .and_then(|tail| tail.strip_prefix('-'))
+        .is_some_and(id_suffix_ok)
+}
+
+/// Whether `rest` is the part of an id after its prefix and dash, as
+/// [`request_id`] mints it: `<YYYYMMDD>T<HHMMSS>Z-<8 lowercase hex>`, 25
+/// characters exactly. The request and the report grammars share it.
+fn id_suffix_ok(rest: &str) -> bool {
     let stamp = rest.as_bytes();
     if stamp.len() != 25 {
         return false;
@@ -6793,6 +6781,105 @@ mod tests {
         for bad in &cases {
             assert!(!is_request_id(bad), "rejected {bad:?} must not validate");
         }
+    }
+
+    #[test]
+    fn a_report_id_is_the_minted_report_shape_and_nothing_else() {
+        use super::{REPORT_PREFIX, report_id_ok};
+        let at = Timestamp::parse("2026-12-20T20:15:00Z").unwrap();
+        let minted = request_id(REPORT_PREFIX, at, 0x1234_5678_9abc_def0);
+        assert_eq!(minted, "report-20261220T201500Z-9abcdef0");
+        assert!(report_id_ok(&minted));
+        assert!(!is_request_id(&minted), "a report id is no request id");
+        for bad in [
+            "report-",
+            "ae-20261220T201500Z-9abcdef0",
+            "reportx-20261220T201500Z-9abcdef0",
+            "report_20261220T201500Z-9abcdef0",
+            "report-20261220T201500Z-9ABCDEF0",
+            "report-20261220T201500Z-9abcdef0x",
+            "report-20261220T201500Z9abcdef0",
+            "report-bad/evil",
+        ] {
+            assert!(!report_id_ok(bad), "{bad:?}");
+        }
+    }
+
+    fn report_event(
+        actor: &str,
+        action: &str,
+        target: &str,
+        id: &str,
+        ts: &str,
+    ) -> crate::events::Event {
+        crate::events::Event::parse_line(&format!(
+            r#"{{"ts":"{ts}","actor":"{actor}","action":"{action}","target":"{target}","ref":"{id}","body_file":"/s/messages/{id}.send.abcdef.txt"}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn report_rows_keep_the_first_row_of_each_report_id_and_nothing_else() {
+        use super::report_rows;
+        let a = "report-20261220T100000Z-0000000a";
+        let b = "report-20261220T090000Z-0000000b";
+        let to = "ae/orchestrator";
+        let events = [
+            report_event("lead", "send", to, a, "2026-12-20T10:00:00Z"),
+            report_event("colead", "send", to, a, "2026-12-20T11:00:00Z"),
+            report_event("lead", "ask", to, b, "2026-12-20T09:00:00Z"),
+            report_event(
+                "lead",
+                "send",
+                "ae/orchestratorx",
+                b,
+                "2026-12-20T09:00:00Z",
+            ),
+            report_event("ae/x", "send", to, b, "2026-12-20T09:00:00Z"),
+            report_event(
+                "lead",
+                "send",
+                to,
+                "ae-20261220T090000Z-0000000b",
+                "2026-12-20T09:00:00Z",
+            ),
+            report_event("colead", "send", to, b, "2026-12-20T09:00:00Z"),
+        ];
+        let rows = report_rows(&events);
+        let named: Vec<(&str, &str)> = rows.iter().map(|row| (row.agent, row.id)).collect();
+        assert_eq!(named, [("lead", a), ("colead", b)]);
+        assert_eq!(
+            rows[0].body_file,
+            Some("/s/messages/report-20261220T100000Z-0000000a.send.abcdef.txt")
+        );
+        assert_eq!(
+            rows[0].ts,
+            Timestamp::parse("2026-12-20T10:00:00Z").unwrap()
+        );
+    }
+
+    #[test]
+    fn the_report_window_is_the_last_day_newest_first_a_tie_by_the_later_row() {
+        use super::{ReportRow, reports_in_window};
+        let now = Timestamp::parse("2026-12-21T12:00:00Z").unwrap();
+        let row = |id, secs_ago: i64| ReportRow {
+            agent: "lead",
+            id,
+            ts: Timestamp::from_epoch(now.epoch() - secs_ago),
+            body_file: None,
+        };
+        let rows = [
+            row("day", 86_400),
+            row("edge", 86_399),
+            row("tie-first", 10),
+            row("tie-later", 10),
+            row("ahead", -5),
+        ];
+        let ids: Vec<&str> = reports_in_window(&rows, now)
+            .iter()
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(ids, ["ahead", "tie-later", "tie-first", "edge"]);
     }
 
     const UUID: &str = "1b4e28ba-2fa1-11d2-883f-0016d3cc4321";

@@ -1163,10 +1163,12 @@ pub(super) struct DeskSight {
 
 /// The change-pulse set read now from the one classified fleet read and the
 /// cards the overview renders. A running session read whole contributes its
-/// items; one whose record, journal, positions or card is missing, partial or
-/// degraded keeps the items last told, and so does an unknown session or, when
-/// the inventory is partial, one it did not list. A stopped session has none,
-/// and its told items retire without a change line ([`crate::pulse::retired`]).
+/// items, and keeps each told report whose row still stands
+/// ([`crate::pulse::kept_reports`]); one whose record, journal, positions or
+/// card is missing, partial or degraded keeps the items last told, and so
+/// does an unknown session or, when the inventory is partial, one it did not
+/// list. A stopped session has none, and its told items retire without a
+/// change line ([`crate::pulse::retired`]).
 /// `own` contributes only the relay evidence from the same fleet snapshot;
 /// its own seat states and requests never enter the set.
 fn pulse_now(
@@ -1198,13 +1200,28 @@ fn pulse_now(
                     (ends.len() == journal.events.len()).then_some(journal)
                 });
                 match (card, journal) {
-                    (Some(card), Some(journal)) => Sight::Fresh(pulse_items(
-                        card,
-                        entry,
-                        &journal.events,
-                        entry.session_uuid.as_deref().unwrap_or_default(),
-                        &lead_pair_waits(card, record),
-                    )),
+                    (Some(card), Some(journal)) => {
+                        let mut items = pulse_items(
+                            card,
+                            entry,
+                            &journal.events,
+                            entry.session_uuid.as_deref().unwrap_or_default(),
+                            &lead_pair_waits(card, record),
+                        );
+                        // A told report stays while its row stands, also once
+                        // it left the window read now.
+                        let standing: std::collections::BTreeSet<&str> =
+                            crate::tracked::report_rows(&journal.events)
+                                .iter()
+                                .map(|row| row.id)
+                                .collect();
+                        items.extend(crate::pulse::kept_reports(
+                            told.as_ref(),
+                            &entry.name,
+                            &standing,
+                        ));
+                        Sight::Fresh(items)
+                    }
                     _ => Sight::Carry,
                 }
             }
@@ -1316,7 +1333,8 @@ fn standing_line(
 /// One running session's items: each seat that declares a tracked state or
 /// waits past its ceiling, each seat of `asking` that waits on the
 /// orchestrator role, also past its ceiling, each open request a seat made to
-/// the owner and each open request the owner made in its chat.
+/// the owner, each open request the owner made in its chat, and each report
+/// to the orchestrator of the last 24 hours before the card's read.
 fn pulse_items(
     card: &crate::brief::Card,
     entry: &crate::digest::SessionEntry,
@@ -1379,6 +1397,12 @@ fn pulse_items(
             continue;
         };
         items.extend(crate::pulse::request(&card.name, id, direction));
+    }
+    // Every report of the window is its own item, so a burst between two
+    // turns is told one line each: the newest-five cap is the brief's alone.
+    let reports = crate::tracked::report_rows(events);
+    for row in crate::tracked::reports_in_window(&reports, card.as_of) {
+        items.extend(crate::pulse::report(&card.name, row.agent, row.id));
     }
     items
 }

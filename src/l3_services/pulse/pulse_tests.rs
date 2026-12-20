@@ -439,3 +439,84 @@ fn the_standing_line_is_exact_at_none_one_the_cap_and_past_it() {
         Some("waiting on you: s:w7 6m, s:w6 5m, s:w5 4m, s:w4 3m, s:w3 2m and 2 more")
     );
 }
+
+const REPORT_A: &str = "report-20261220T201500Z-0000000a";
+const REPORT_B: &str = "report-20261220T201600Z-0000000b";
+
+#[test]
+fn a_report_item_round_trips_at_its_longest_and_its_line_names_ids_only() {
+    let name = "n".repeat(128);
+    let longest = super::report(&name, &name, REPORT_A).expect("the longest names");
+    assert_eq!(longest.len(), 297);
+    assert!(longest.len() <= super::MAX_ITEM_BYTES);
+    assert_eq!(
+        parse_item(&longest),
+        Some(Item::Report {
+            session: &name,
+            agent: &name,
+            id: REPORT_A,
+        })
+    );
+    assert_eq!(super::report("bad name", "lead", REPORT_A), None);
+    assert_eq!(super::report("app", "bad/agent", REPORT_A), None);
+    assert_eq!(
+        super::report("app", "lead", "ae-20261220T201500Z-0000000a"),
+        None
+    );
+    let sep = super::SEP;
+    for key in [
+        format!("report{sep}app{sep}lead{sep}report-bad"),
+        format!("report{sep}app app{sep}lead{sep}{REPORT_A}"),
+        format!("report{sep}app{sep}le/ad{sep}{REPORT_A}"),
+        format!("report{sep}app{sep}lead"),
+    ] {
+        assert_eq!(parse_item(&key), None, "{key:?}");
+    }
+    let key = super::report("app", "lead", REPORT_A).expect("a report item");
+    assert_eq!(
+        block(Some(&BTreeSet::new()), &set(&[Some(key.clone())])).as_deref(),
+        Some(format!("⟦ae:changes 1⟧\napp:lead reported {REPORT_A}: run ae brief app").as_str())
+    );
+    assert_eq!(
+        block(Some(&set(&[Some(key)])), &BTreeSet::new()),
+        None,
+        "a report leaves without a line"
+    );
+}
+
+#[test]
+fn a_report_reads_after_the_owner_requests_and_before_the_owner_openings() {
+    let now = set(&[
+        super::report("app", "lead", REPORT_A),
+        to_owner("app", "ae-20261220T201500Z-00000001"),
+        request("app", "ae-20261220T201500Z-00000002", Direction::FromOwner),
+        waiting("app", "lead", "pick"),
+    ]);
+    let told = block(Some(&BTreeSet::new()), &now).expect("four entered items");
+    let lines: Vec<&str> = told.lines().skip(1).collect();
+    let reported = format!("app:lead reported {REPORT_A}: run ae brief app");
+    assert_eq!(
+        lines,
+        [
+            "app:lead entered waiting-user",
+            "request ae-20261220T201500Z-00000001 from app to the owner opened",
+            reported.as_str(),
+            "request ae-20261220T201500Z-00000002 from the owner to app opened",
+        ]
+    );
+}
+
+#[test]
+fn a_told_report_stays_while_its_row_stands_in_its_own_session() {
+    let a = super::report("app", "lead", REPORT_A);
+    let b = super::report("app", "lead", REPORT_B);
+    let elsewhere = super::report("web", "lead", REPORT_A);
+    let told = set(&[a.clone(), b, elsewhere, waiting("app", "lead", "pick")]);
+    let standing = BTreeSet::from([REPORT_A]);
+    assert_eq!(
+        super::kept_reports(Some(&told), "app", &standing),
+        set(&[a])
+    );
+    assert!(super::kept_reports(Some(&told), "app", &BTreeSet::new()).is_empty());
+    assert!(super::kept_reports(None, "app", &standing).is_empty());
+}
