@@ -397,6 +397,17 @@ impl Cycle<'_> {
             rendered.push_str(&line);
             rendered.push('\n');
         }
+        // Out of the hash too: the waits on the role reach the pulse, which
+        // makes a turn due; this line only names them again in every overview,
+        // so a reseated seat's continuation names them as well.
+        let standing = standing_line(&read, &cards);
+        if let Some(line) = &standing {
+            if !rendered.is_empty() && !rendered.ends_with('\n') {
+                rendered.push('\n');
+            }
+            rendered.push_str(line);
+            rendered.push('\n');
+        }
         // Out of the hash as well: a stale topic alone never makes one due.
         super::stale_topics::append(&mut rendered, self.meta_dir, self.session, world);
         let hash = crate::overview::semantic_hash(&cards, self.session);
@@ -414,6 +425,7 @@ impl Cycle<'_> {
             rendered,
             hash,
             checkpoint,
+            standing,
         };
         if charter_unresolved {
             reading = reading.with_remedy(&super::charter_remedy(self.meta_dir, self.session));
@@ -1170,8 +1182,6 @@ fn pulse_now(
 ) -> crate::pulse::Sighting {
     use crate::pulse::Sight;
     let entries = &read.world.sessions;
-    let classified = &read.snapshot.sessions;
-    let paired = entries.len() == classified.len();
     let mut sights = std::collections::BTreeMap::new();
     for (at, entry) in entries.iter().enumerate() {
         if entry.name == own {
@@ -1185,21 +1195,19 @@ fn pulse_now(
                     .iter()
                     .find(|card| card.name == entry.name)
                     .filter(|card| !card.degraded);
-                let journal = classified
-                    .get(at)
-                    .filter(|_| paired)
-                    .and_then(|classified| classified.candidate.durable.as_ref())
-                    .and_then(|record| {
-                        let journal = record.snapshot.events.as_ref()?;
-                        let ends = positions.get(&record.path)?;
-                        (ends.len() == journal.events.len()).then_some(journal)
-                    });
+                let record = paired_record(read, at);
+                let journal = record.and_then(|record| {
+                    let journal = record.snapshot.events.as_ref()?;
+                    let ends = positions.get(&record.path)?;
+                    (ends.len() == journal.events.len()).then_some(journal)
+                });
                 match (card, journal) {
                     (Some(card), Some(journal)) => Sight::Fresh(pulse_items(
                         card,
                         entry,
                         &journal.events,
                         entry.session_uuid.as_deref().unwrap_or_default(),
+                        &lead_pair_waits(card, record),
                     )),
                     _ => Sight::Carry,
                 }
@@ -1224,19 +1232,91 @@ fn pulse_now(
     crate::pulse::Sighting::read_with(
         told,
         &sights,
-        paired && read.world.inventory_complete(),
+        paired(read) && read.world.inventory_complete(),
         own_relays,
     )
 }
 
+/// Whether the classified read lists exactly the sessions the world lists, so
+/// that one index names one session on both sides.
+fn paired(read: &crate::fleet_read::WorldRead) -> bool {
+    read.world.sessions.len() == read.snapshot.sessions.len()
+}
+
+/// The durable record of the world's session at `at`, when the read is
+/// [`paired`].
+fn paired_record(
+    read: &crate::fleet_read::WorldRead,
+    at: usize,
+) -> Option<&crate::inventory::DurableRecord> {
+    read.snapshot
+        .sessions
+        .get(at)
+        .filter(|_| paired(read))
+        .and_then(|classified| classified.candidate.durable.as_ref())
+}
+
+/// The waits on the orchestrator role of `card` that the role is asked to
+/// rule on: each one the card reads off a seat's CURRENT declaration
+/// ([`crate::brief::Card::orchestrator_waits`]) whose seat holds a lead-pair
+/// slot in the meta of the same `record`. Without that meta no seat is proved
+/// one of the pair, and its wait keeps the ordinary ceiling.
+fn lead_pair_waits<'c>(
+    card: &'c crate::brief::Card,
+    record: Option<&crate::inventory::DurableRecord>,
+) -> Vec<&'c crate::brief::OrchestratorWait> {
+    let Some(meta) = record.and_then(|record| record.snapshot.meta.as_ref()) else {
+        return Vec::new();
+    };
+    let pair = meta.layout() == Some("lead-pair");
+    card.orchestrator_waits
+        .iter()
+        .filter(|wait| {
+            meta.roster().iter().any(|seat| {
+                seat.name == wait.owner && crate::roster::in_lead_pair(&seat.slot, pair)
+            })
+        })
+        .collect()
+}
+
+/// The standing line of the overview: every seat of another running session
+/// that waits on the orchestrator role and may be asked for its ruling, read
+/// as the change pulse reads it ([`lead_pair_waits`]); `None` when none waits.
+/// A degraded card names no seat here, as it gives the pulse no fresh item.
+fn standing_line(
+    read: &crate::fleet_read::WorldRead,
+    cards: &[crate::brief::Card],
+) -> Option<String> {
+    let mut waiting = Vec::new();
+    for (at, entry) in read.world.sessions.iter().enumerate() {
+        let Some(card) = cards
+            .iter()
+            .find(|card| card.name == entry.name)
+            .filter(|card| !card.degraded)
+        else {
+            continue;
+        };
+        for wait in lead_pair_waits(card, paired_record(read, at)) {
+            waiting.push(crate::pulse::Waiting {
+                session: &card.name,
+                agent: &wait.owner,
+                age_secs: wait.age_secs,
+            });
+        }
+    }
+    crate::pulse::standing(&waiting)
+}
+
 /// One running session's items: each seat that declares a tracked state or
-/// waits past its ceiling, each open request a seat made to the owner and each
-/// open request the owner made in its chat.
+/// waits past its ceiling, each seat of `asking` that waits on the
+/// orchestrator role, also past its ceiling, each open request a seat made to
+/// the owner and each open request the owner made in its chat.
 fn pulse_items(
     card: &crate::brief::Card,
     entry: &crate::digest::SessionEntry,
     events: &[Event],
     uuid: &str,
+    asking: &[&crate::brief::OrchestratorWait],
 ) -> std::collections::BTreeSet<String> {
     use crate::pulse::{Direction, SeatKind};
     let mut items = std::collections::BTreeSet::new();
@@ -1256,6 +1336,15 @@ fn pulse_items(
                 &agent.name,
                 kind,
                 &agent.reason,
+            ));
+        } else if let Some(wait) = asking.iter().find(|wait| wait.owner == agent.name) {
+            // The digest of the whole question, so a changed one is told
+            // again; the line itself names the seat only.
+            items.extend(crate::pulse::seat(
+                &card.name,
+                &agent.name,
+                SeatKind::Orchestrator,
+                &wait.question,
             ));
         } else if agent.state == "waiting-agent" && past_ceiling(&agent.name) {
             items.extend(crate::pulse::seat(

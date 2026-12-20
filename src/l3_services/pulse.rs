@@ -4,8 +4,10 @@
 //! An item is one fact the orchestrator keeps its topics, its desk and the
 //! owner current about: a seat of another running session that declares
 //! `waiting-user`, `blocked` or `done`, an internal wait past its ceiling, a
-//! request a seat opened to the owner, a request the owner opened to a seat,
-//! or a reply or closure of a relay the orchestrator itself claimed.
+//! seat of the lead pair that waits on the orchestrator role, a request a seat
+//! opened to the owner, a request the owner opened to a seat, or a reply or
+//! closure of a relay the orchestrator itself claimed. A change line names
+//! seats and ids only, never a seat's own words.
 //! The watchdog compares the set it reads now with the set it last surfaced,
 //! the NET change (lead ruling ae-20261208T134715Z-f025b1cd): a fact that
 //! came and went between two turns leaves nothing stale and is never told.
@@ -50,6 +52,9 @@ pub enum SeatKind {
     Ceiling,
     /// The seat declares `done`.
     Done,
+    /// A seat of the lead pair waits on the orchestrator role, fresh or past
+    /// its ceiling: the orchestrator is asked for a ruling.
+    Orchestrator,
 }
 
 impl SeatKind {
@@ -59,6 +64,7 @@ impl SeatKind {
             Self::Blocked => "blocked",
             Self::Ceiling => "ceiling",
             Self::Done => "done",
+            Self::Orchestrator => "needs-orchestrator",
         }
     }
 
@@ -68,18 +74,15 @@ impl SeatKind {
             "blocked" => Some(Self::Blocked),
             "ceiling" => Some(Self::Ceiling),
             "done" => Some(Self::Done),
+            "needs-orchestrator" => Some(Self::Orchestrator),
             _ => None,
         }
     }
 
-    /// The declared state a seat holds for this kind, as a change line says it.
-    const fn words(self) -> &'static str {
-        match self {
-            Self::WaitingUser => "waiting-user",
-            Self::Blocked => "blocked",
-            Self::Ceiling => "waiting-agent past its ceiling",
-            Self::Done => "done",
-        }
+    /// Whether the item carries the digest of the seat's declared reason, so
+    /// that a changed question on the same seat is a new fact.
+    const fn has_detail(self) -> bool {
+        matches!(self, Self::WaitingUser | Self::Blocked | Self::Orchestrator)
     }
 
     /// The kind a declared state stands for, when it is one the pulse tracks.
@@ -178,9 +181,10 @@ pub fn seat(session: &str, agent: &str, kind: SeatKind, reason: &str) -> Option<
     if !name_ok(session) || !name_ok(agent) {
         return None;
     }
-    let detail = match kind {
-        SeatKind::WaitingUser | SeatKind::Blocked => format!("{:016x}", fnv(reason.as_bytes())),
-        SeatKind::Ceiling | SeatKind::Done => String::new(),
+    let detail = if kind.has_detail() {
+        format!("{:016x}", fnv(reason.as_bytes()))
+    } else {
+        String::new()
     };
     Some(format!(
         "seat{SEP}{session}{SEP}{agent}{SEP}{}{SEP}{detail}",
@@ -223,9 +227,10 @@ pub fn parse_item(key: &str) -> Option<Item<'_>> {
     match fields.as_slice() {
         ["seat", session, agent, kind, detail] => {
             let kind = SeatKind::from_token(kind)?;
-            let detail_shape = match kind {
-                SeatKind::WaitingUser | SeatKind::Blocked => detail.len() == 16,
-                SeatKind::Ceiling | SeatKind::Done => detail.is_empty(),
+            let detail_shape = if kind.has_detail() {
+                detail.len() == 16
+            } else {
+                detail.is_empty()
             };
             (name_ok(session) && name_ok(agent) && detail_ok(detail) && detail_shape).then_some(
                 Item::Seat {
@@ -443,7 +448,11 @@ fn rank(item: &Item<'_>, entered: bool) -> u8 {
         (Item::Relay { .. }, _) => 2,
         (
             Item::Seat {
-                kind: SeatKind::WaitingUser | SeatKind::Blocked | SeatKind::Ceiling,
+                kind:
+                    SeatKind::WaitingUser
+                    | SeatKind::Blocked
+                    | SeatKind::Ceiling
+                    | SeatKind::Orchestrator,
                 ..
             },
             true,
@@ -464,7 +473,11 @@ fn rank(item: &Item<'_>, entered: bool) -> u8 {
         ) => 3,
         (
             Item::Seat {
-                kind: SeatKind::WaitingUser | SeatKind::Blocked | SeatKind::Ceiling,
+                kind:
+                    SeatKind::WaitingUser
+                    | SeatKind::Blocked
+                    | SeatKind::Ceiling
+                    | SeatKind::Orchestrator,
                 ..
             },
             false,
@@ -489,14 +502,31 @@ fn line(item: &Item<'_>, entered: bool) -> String {
             };
             format!("relay {id} {what} unread: run relay --status {id}")
         }
+        // The names alone, never the reason: the reason is the seat's own
+        // text. Only the entered role line carries the words the charter
+        // answers; the left one is true whether the wait ended or changed.
         Item::Seat {
             session,
             agent,
             kind,
             ..
         } => {
+            let words = match kind {
+                SeatKind::WaitingUser => "waiting-user",
+                SeatKind::Blocked => "blocked",
+                SeatKind::Ceiling => "waiting-agent past its ceiling",
+                SeatKind::Done => "done",
+                SeatKind::Orchestrator if entered => {
+                    return format!(
+                        "{session}:{agent} needs an orchestrator ruling: run ae brief {session}"
+                    );
+                }
+                SeatKind::Orchestrator => {
+                    return format!("{session}:{agent} orchestrator wait changed or ended");
+                }
+            };
             let verb = if entered { "entered" } else { "left" };
-            format!("{session}:{agent} {verb} {}", kind.words())
+            format!("{session}:{agent} {verb} {words}")
         }
         Item::Request {
             session,
@@ -585,6 +615,63 @@ pub fn block(surfaced: Option<&BTreeSet<String>>, now: &BTreeSet<String>) -> Opt
         lines.push(summary);
     }
     Some(lines.join("\n"))
+}
+
+/// The most seats the standing line names before it counts the rest.
+const MAX_STANDING: usize = 5;
+
+/// One seat that waits on the orchestrator role now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Waiting<'a> {
+    /// The seat's session.
+    pub session: &'a str,
+    /// The seat's agent name.
+    pub agent: &'a str,
+    /// How long ago it declared the wait; `None` when unknown.
+    pub age_secs: Option<i64>,
+}
+
+/// The line an overview carries while seats wait on the orchestrator:
+/// `waiting on you: <session>:<agent> <age>, …`, the longest wait first and an
+/// unknown age last, ties by name, at most [`MAX_STANDING`] seats and then
+/// ` and <n> more`. Names only, each of the shape a change line may carry;
+/// `None` when no seat waits.
+#[must_use]
+pub fn standing(waits: &[Waiting<'_>]) -> Option<String> {
+    let mut named: Vec<&Waiting<'_>> = waits
+        .iter()
+        .filter(|wait| name_ok(wait.session) && name_ok(wait.agent))
+        .collect();
+    if named.is_empty() {
+        return None;
+    }
+    named.sort_by_key(|wait| {
+        (
+            wait.age_secs.is_none(),
+            std::cmp::Reverse(wait.age_secs),
+            wait.session,
+            wait.agent,
+        )
+    });
+    let shown: Vec<String> = named
+        .iter()
+        .take(MAX_STANDING)
+        .map(|wait| {
+            format!(
+                "{}:{} {}",
+                wait.session,
+                wait.agent,
+                crate::time::age(wait.age_secs)
+            )
+        })
+        .collect();
+    let rest = named.len() - shown.len();
+    let more = if rest > 0 {
+        format!(" and {rest} more")
+    } else {
+        String::new()
+    };
+    Some(format!("waiting on you: {}{more}", shown.join(", ")))
 }
 
 /// The digest of a whole set, independent of how it was built.

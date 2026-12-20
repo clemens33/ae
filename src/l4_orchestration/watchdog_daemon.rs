@@ -2593,6 +2593,10 @@ struct OverviewReading {
     rendered: String,
     hash: String,
     checkpoint: crate::watchdog_state::OverviewCheckpoint,
+    /// The line that names the seats waiting on the orchestrator role, also
+    /// inside `rendered`: a continuation that joins no overview carries it
+    /// alone. Never part of the hash.
+    standing: Option<String>,
 }
 
 impl OverviewReading {
@@ -2634,14 +2638,15 @@ impl OverviewReading {
     }
 
     /// The form a continuation joins: `Ok` without the change block, or `Err`
-    /// with the form left to the human, which is booked and never joined.
+    /// with the form left to the human, which is booked and never joined
+    /// (boxed: a reading is too large for the error side of a `Result`).
     fn joinable(
         &self,
         events: &[Event],
         pulse: Option<&crate::pulse::Sighting>,
-    ) -> Result<Self, Self> {
+    ) -> Result<Self, Box<Self>> {
         self.left_form(events, pulse)
-            .map_or_else(|| Ok(self.plain_under(pulse)), Err)
+            .map_or_else(|| Ok(self.plain_under(pulse)), |left| Err(Box::new(left)))
     }
 
     /// This reading booked under `hash` instead of its own.

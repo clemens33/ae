@@ -146,14 +146,12 @@ impl Cycle<'_> {
         if overview.is_some() && desk.is_none() && !self.spacing_unmoved(on, err)? {
             overview = None;
         }
-        if let Some(overview) = overview {
-            body.push_str("\n\n");
-            body.push_str(&if let Some((_, _, line)) = &desk {
-                overview.body_with(line)
-            } else {
-                overview.body()
-            });
-        }
+        push_tail(
+            &mut body,
+            overview,
+            desk.as_ref().map(|(_, _, line)| line.as_str()),
+            on.overview.and_then(|it| it.standing.as_deref()),
+        );
         let mut claimed = owed.clone();
         claimed.phase = ContinuationPhase::Claimed;
         let key = overview.map(left_overview::mint);
@@ -312,6 +310,29 @@ impl Cycle<'_> {
         }
         Ok(())
     }
+}
+
+/// Appends what a continuation carries after its own text to `body`: the
+/// joined overview, with the claimed desk line when there is one, or else the
+/// standing line alone. A joined overview already names the seats that wait on
+/// the role; without one (unchanged, left to the human or dropped late) the
+/// reseated seat still learns of them, once.
+fn push_tail(
+    body: &mut String,
+    overview: Option<&super::OverviewReading>,
+    desk_line: Option<&str>,
+    standing: Option<&str>,
+) {
+    let tail = match (overview, desk_line) {
+        (Some(overview), Some(line)) => overview.body_with(line),
+        (Some(overview), None) => overview.body(),
+        (None, _) => match standing {
+            Some(line) => line.to_owned(),
+            None => return,
+        },
+    };
+    body.push_str("\n\n");
+    body.push_str(&tail);
 }
 
 /// The `ref` of the one warning about a continuation ae cannot account for.

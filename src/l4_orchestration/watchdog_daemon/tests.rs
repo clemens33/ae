@@ -11157,6 +11157,7 @@ fn the_sweep_prompt_books_its_own_action_not_the_idle_nudge() {
             outstanding_since: None,
             last_delivered_at: None,
         },
+        standing: None,
     };
     let mut observed = seen();
     observed.sweep = Some(SweepObservation::new(at(0), None));
@@ -11189,6 +11190,7 @@ fn a_legacy_overview_checkpoint_of_the_same_fleet_is_no_change_after_a_restart()
             outstanding_since: None,
             last_delivered_at: Some(0),
         },
+        standing: None,
     };
     let current = format!("{fleet}fedcba9876543210");
     assert!(!reading(fleet, &current).changed(), "the unchanged fleet");
@@ -11217,6 +11219,7 @@ fn an_overview_without_a_desk_claim_holds_when_a_delivery_landed_since_its_obser
             outstanding_since: None,
             last_delivered_at: None,
         },
+        standing: None,
     };
     let mut observed = seen();
     observed.sweep = Some(SweepObservation::new(at(0), None));
@@ -11286,6 +11289,7 @@ fn a_continuation_drops_its_joined_overview_when_a_delivery_landed_since_its_obs
             outstanding_since: None,
             last_delivered_at: None,
         },
+        standing: None,
     };
     let mut observed = seen();
     observed.sweep = Some(SweepObservation::new(at(0), None));
@@ -11482,6 +11486,7 @@ fn a_changed_overview_carries_the_rendered_text_as_the_nudge_body() {
             outstanding_since: Some(240),
             last_delivered_at: Some(300),
         },
+        standing: None,
     };
     assert!(reading.changed());
     assert_eq!(
@@ -12938,6 +12943,7 @@ fn a_joined_desk_notice_has_its_own_line_before_the_overview_trailer() {
                 outstanding_since: None,
                 last_delivered_at: None,
             },
+            standing: None,
         };
         assert_eq!(
             reading.body_with("Desk stale: refresh the record"),

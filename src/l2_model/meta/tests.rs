@@ -4487,5 +4487,23 @@ fn a_cr_ended_pending_row_of_another_launch_is_damaged_and_fails_closed() {
     );
 }
 
+#[test]
+fn the_layout_is_its_one_row_and_a_repeated_row_names_none() {
+    let layout = |text: &str| super::Meta::parse(text).layout().map(str::to_owned);
+    assert_eq!(
+        layout("session=s\nlayout=lead-pair\n").as_deref(),
+        Some("lead-pair")
+    );
+    assert_eq!(layout("layout=vertical\r\n").as_deref(), Some("vertical"));
+    assert_eq!(layout("session=s\n"), None);
+    for repeated in [
+        "layout=lead-pair\nlayout=lead-pair\n",
+        "layout=vertical\nlayout=lead-pair\n",
+        "layout=lead-pair\nlayout=vertical\nlayout=lead-pair\n",
+    ] {
+        assert_eq!(layout(repeated), None, "{repeated:?}");
+    }
+}
+
 #[path = "instructions_pending_spec.rs"]
 mod instructions_pending_spec;

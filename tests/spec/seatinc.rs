@@ -330,6 +330,7 @@ draw(); while (sysread(STDIN,my $ch,1)) {
                     outstanding_since: None,
                     last_delivered_at: None,
                 },
+                standing: None,
             };
             let mut observation = seen();
             observation.sweep = Some(SweepObservation::new(at(0), None));

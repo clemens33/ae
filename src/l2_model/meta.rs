@@ -488,6 +488,8 @@ pub struct Meta {
     origin: Option<String>,
     work_dir: Option<String>,
     goal: Option<String>,
+    /// The raw `layout=` value the session was created with.
+    layout: Option<String>,
     session_id: Option<String>,
     /// Whether the raw UUID reader used by a relay's bound target agrees.
     raw_session_id_proved: bool,

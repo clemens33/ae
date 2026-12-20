@@ -220,6 +220,7 @@ fn reading() -> OverviewReading {
             outstanding_since: None,
             last_delivered_at: None,
         },
+        standing: None,
     }
 }
 

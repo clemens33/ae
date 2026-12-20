@@ -250,6 +250,7 @@ impl Meta {
             "origin" => self.origin = None,
             "work_dir" => self.work_dir = None,
             "goal" => self.goal = None,
+            "layout" => self.layout = None,
             "session_id" => self.session_id = None,
             "ae_version" => self.ae_version = None,
             "idle_nudge_secs" => self.idle_nudge_secs = None,
@@ -334,6 +335,7 @@ impl Meta {
             "origin" => self.origin = Some(value.to_owned()),
             "work_dir" => self.work_dir = Some(value.to_owned()),
             "goal" => self.goal = Some(value.to_owned()),
+            "layout" => self.layout = Some(value.to_owned()),
             "session_id" => self.session_id = Some(crate::archive::canonical_uuid(value)),
             "ae_version" => self.ae_version = Some(value.to_owned()),
             "idle_nudge_secs" => self.idle_nudge_secs = Some(value.to_owned()),
@@ -794,6 +796,13 @@ impl Meta {
     #[must_use]
     pub fn goal(&self) -> Option<&str> {
         self.goal.as_deref()
+    }
+
+    /// The pane layout the session was created with (`lead-pair`, `vertical`,
+    /// ...), `None` when the meta names none or names it twice.
+    #[must_use]
+    pub fn layout(&self) -> Option<&str> {
+        self.layout.as_deref()
     }
 
     /// The stable `session_id`, when its one row is a UUID — lowercased, as
