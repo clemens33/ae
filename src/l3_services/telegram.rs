@@ -1663,15 +1663,8 @@ impl Outbound {
                 pass.failure = Some(failure);
                 break;
             }
-            let meta_dir = self.log.parent().unwrap_or_else(|| Path::new("."));
-            let row = Row {
-                text: &text,
-                meta_dir,
-                inode: position.inode,
-                start: position.offset,
-                end: position.offset + width,
-            };
-            match deliver.deliver(&row) {
+            let outcome = deliver.deliver(&self.row(&text, position, width));
+            match outcome {
                 Ok(()) => {
                     self.remember(line);
                     // THE ADVANCE IS THE CHECKPOINT, and neither happens
@@ -1733,6 +1726,17 @@ impl Outbound {
             *durable = Some(position);
         }
         Ok(())
+    }
+
+    /// The row `text` that starts at `position` and is `width` bytes long.
+    fn row<'a>(&'a self, text: &'a str, position: Cursor, width: u64) -> Row<'a> {
+        Row {
+            text,
+            meta_dir: self.log.parent().unwrap_or_else(|| Path::new(".")),
+            inode: position.inode,
+            start: position.offset,
+            end: position.offset + width,
+        }
     }
 
     /// A pass that did nothing because there was nothing to do.
@@ -4039,13 +4043,13 @@ mod tests {
     // ─── the Deliver seam and the named cursor ───────────────────────────
 
     /// A row as a [`super::Deliver`] saw it: text, meta dir, inode, start, end.
-    type Seen = (String, PathBuf, u64, u64, u64);
+    type SeenRow = (String, PathBuf, u64, u64, u64);
 
     /// A sink of its own failure type that records every row offered to it
     /// and refuses the rows whose text contains `refuse`.
     struct Recorder {
         refuse: Option<&'static str>,
-        seen: std::cell::RefCell<Vec<Seen>>,
+        seen: std::cell::RefCell<Vec<SeenRow>>,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4059,7 +4063,7 @@ mod tests {
             }
         }
 
-        fn seen(&self) -> Vec<Seen> {
+        fn seen(&self) -> Vec<SeenRow> {
             self.seen.borrow().clone()
         }
     }
