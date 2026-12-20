@@ -94,7 +94,8 @@ impl Declaration {
 /// The refusal of a wait on the orchestrator role that nobody would read.
 pub(crate) const NO_ORCHESTRATOR: &str = "ae: state not recorded: no orchestrator is running, so nobody would read this wait. Ask the human and declare waiting-user.";
 
-/// What ONE reading says about a proven caller of a wait on the orchestrator.
+/// What ONE reading says about a proven caller of a wait on, or a report to,
+/// the orchestrator role.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RoleCaller<'a> {
     /// The caller's routing slot, empty when its pane carries none.
@@ -111,21 +112,53 @@ pub(crate) struct RoleCaller<'a> {
 /// only the lead pair of an ordinary session, from its own session's helper.
 /// The orchestrator answers with a relay, and a relay reaches exactly these
 /// seats, so a wait it could not answer never starts.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn role_wait_refusal(caller: RoleCaller<'_>) -> Option<&'static str> {
+    role_refusal(caller).map(role_wait_refusal_words)
+}
+
+/// What a refused wait on the orchestrator role says.
+#[must_use]
+pub(crate) const fn role_wait_refusal_words(refusal: RoleRefusal) -> &'static str {
+    match refusal {
+        RoleRefusal::NotAtHome => {
+            "ae: state not recorded: this pane is not proved to belong to the session this helper serves. Run the state helper of your own session."
+        }
+        RoleRefusal::HoldsRole => {
+            "ae: state not recorded: this session holds the orchestrator role, so it cannot wait on @orchestrator."
+        }
+        RoleRefusal::NotLeadPair => {
+            "ae: state not recorded: only the lead pair of a session waits on @orchestrator. Ask your owner and declare waiting-agent --on <owner>."
+        }
+    }
+}
+
+/// Why a proven caller may not use a form addressed to the orchestrator role:
+/// the wait and the report share this one check, and each says it in its own
+/// words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RoleRefusal {
+    /// The pane is not proved to be in the session the helper serves.
+    NotAtHome,
+    /// That session holds the orchestrator role itself.
+    HoldsRole,
+    /// The seat is not one of that session's lead pair.
+    NotLeadPair,
+}
+
+/// Why `caller` may not address the orchestrator role, or `None` when it may:
+/// only the lead pair of an ordinary session, from its own session's helper.
+#[must_use]
+pub(crate) fn role_refusal(caller: RoleCaller<'_>) -> Option<RoleRefusal> {
     if !caller.at_home {
-        return Some(
-            "ae: state not recorded: this pane is not proved to belong to the session this helper serves. Run the state helper of your own session.",
-        );
+        return Some(RoleRefusal::NotAtHome);
     }
     if caller.holds_role {
-        return Some(
-            "ae: state not recorded: this session holds the orchestrator role, so it cannot wait on @orchestrator.",
-        );
+        return Some(RoleRefusal::HoldsRole);
     }
-    (!crate::roster::in_lead_pair(caller.slot, caller.lead_pair)).then_some(
-        "ae: state not recorded: only the lead pair of a session waits on @orchestrator. Ask your owner and declare waiting-agent --on <owner>.",
-    )
+    (!crate::roster::in_lead_pair(caller.slot, caller.lead_pair))
+        .then_some(RoleRefusal::NotLeadPair)
 }
 
 /// The stderr line of a recorded wait on the orchestrator role when ae could

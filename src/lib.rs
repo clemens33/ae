@@ -4019,32 +4019,43 @@ fn run_state(
     }
 }
 
-/// The caller of a wait on the orchestrator role, admitted before any write:
-/// the viewer to declare for, and the warning to print after the record stands
-/// when ae could not prove that the role is held and running. `Err` carries the
-/// exit code of a refusal already said. The caller check comes first, so a seat
-/// that may not ask is told so whether or not anybody holds the role; a caller
-/// with no identity goes on to the refusal [`state::declare`] owns.
-fn admit_role_wait(
-    dir: &std::path::Path,
-    err: &mut impl Write,
-) -> Result<std::result::Result<(requests::Viewer, Option<String>), u8>> {
+/// What one reading of the caller of a form addressed to the orchestrator role
+/// says, before any write: the wait and the report share it, and each helper
+/// says the outcome in its own words.
+enum RoleAdmission {
+    /// The calling pane names no agent: outside tmux, or a vacant pane.
+    NoIdentity(requests::Viewer),
+    /// The calling pane could not be read; the reason.
+    Unread(&'static str),
+    /// The seat may not address the role.
+    Refused(state::RoleRefusal),
+    /// No session holds the role, or its holder is proved stopped.
+    NoHolder,
+    /// Admitted, with the cause when ae could not prove that the role is held
+    /// and running.
+    Admitted {
+        viewer: requests::Viewer,
+        unproven: Option<String>,
+    },
+}
+
+/// Read the caller of a form addressed to the orchestrator role once. The
+/// caller check comes first, so a seat that may not address the role is told
+/// so whether or not anybody holds it.
+fn admit_role_caller(dir: &std::path::Path) -> RoleAdmission {
     let (pane, server) = match observe_calling_pane().require() {
         Ok(Some(seen)) => seen,
-        Ok(None) => return Ok(Ok((requests::Viewer::default(), None))),
-        Err(why) => {
-            writeln!(err, "{why}")?;
-            return Ok(Err(state::EXIT_FAILED));
-        }
+        Ok(None) => return RoleAdmission::NoIdentity(requests::Viewer::default()),
+        Err(why) => return RoleAdmission::Unread(why),
     };
     let own = own_session(dir);
     let viewer = requests::Viewer::from_pane(&pane, &own);
     if !viewer.is_known() {
-        return Ok(Ok((viewer, None)));
+        return RoleAdmission::NoIdentity(viewer);
     }
     let home = inventory::Roots::home_of(dir);
     let bytes = meta::read_bytes(dir).unwrap_or_default();
-    let refusal = state::role_wait_refusal(state::RoleCaller {
+    let refusal = state::role_refusal(state::RoleCaller {
         slot: &viewer.slot,
         at_home: pane.session.as_deref() == Some(own.as_str())
             && relay::physical_session(dir, &pane, &server).is_ok(),
@@ -4052,20 +4063,44 @@ fn admit_role_wait(
         lead_pair: lifecycle::meta_value(&bytes, "layout") == "lead-pair",
     });
     if let Some(refusal) = refusal {
-        writeln!(err, "{refusal}")?;
-        return Ok(Err(state::EXIT_USAGE));
+        return RoleAdmission::Refused(refusal);
     }
     match running_orchestrator(home) {
-        Ok(true) => Ok(Ok((viewer, None))),
-        Ok(false) => {
-            writeln!(err, "{}", state::NO_ORCHESTRATOR)?;
-            Ok(Err(state::EXIT_FAILED))
-        }
-        Err(why) => Ok(Ok((
+        Ok(true) => RoleAdmission::Admitted {
             viewer,
-            Some(state::unproven_orchestrator_warning(&why)),
-        ))),
+            unproven: None,
+        },
+        Ok(false) => RoleAdmission::NoHolder,
+        Err(why) => RoleAdmission::Admitted {
+            viewer,
+            unproven: Some(why),
+        },
     }
+}
+
+/// The caller of a wait on the orchestrator role, admitted before any write:
+/// the viewer to declare for, and the warning to print after the record stands
+/// when ae could not prove that the role is held and running. `Err` carries the
+/// exit code of a refusal already said. A caller with no identity goes on to
+/// the refusal [`state::declare`] owns.
+fn admit_role_wait(
+    dir: &std::path::Path,
+    err: &mut impl Write,
+) -> Result<std::result::Result<(requests::Viewer, Option<String>), u8>> {
+    let (said, code) = match admit_role_caller(dir) {
+        RoleAdmission::NoIdentity(viewer) => return Ok(Ok((viewer, None))),
+        RoleAdmission::Admitted { viewer, unproven } => {
+            let warning = unproven.map(|why| state::unproven_orchestrator_warning(&why));
+            return Ok(Ok((viewer, warning)));
+        }
+        RoleAdmission::Unread(why) => (why, state::EXIT_FAILED),
+        RoleAdmission::Refused(refusal) => {
+            (state::role_wait_refusal_words(refusal), state::EXIT_USAGE)
+        }
+        RoleAdmission::NoHolder => (state::NO_ORCHESTRATOR, state::EXIT_FAILED),
+    };
+    writeln!(err, "{said}")?;
+    Ok(Err(code))
 }
 
 /// Whether a session under state root `home` holds the orchestrator role and
@@ -4910,6 +4945,7 @@ fn send_env() -> send::Env {
     };
     send::Env {
         sender_override: read("AE_SENDER_OVERRIDE"),
+        sender_override_set: raw("AE_SENDER_OVERRIDE").is_some(),
         action: read("_AE_EVENT_ACTION"),
         reference: read("_AE_EVENT_REF"),
         summary: read("_AE_EVENT_SUMMARY"),
@@ -5804,8 +5840,16 @@ fn run_send(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<u8> {
-    let own_session = own_session(dir);
     let env = send_env();
+    // A report is answered first, before the override, the seat and the
+    // private legs: it reads no `_AE_EVENT_*` member and admits only the lead
+    // pair of the session this helper serves.
+    if let Ok(parsed) = send::parse(tail)
+        && send::is_report(&parsed)
+    {
+        return run_report(dir, &parsed, &env, out, err);
+    }
+    let own_session = own_session(dir);
     let viewer = if env.sender_override.is_some() {
         if let Some(code) = refuse_seat_override("send", tail, err)? {
             return Ok(code);
@@ -5875,6 +5919,49 @@ fn run_send(
         out,
         err,
     )?)
+}
+
+/// `send ae/orchestrator`: the words and the environment first, then the one
+/// caller check the wait shares, then the record in this session's own
+/// journal. A recorded report whose role holder ae could not prove says so
+/// once, after the record stands.
+fn run_report(
+    dir: &std::path::Path,
+    parsed: &send::Parsed,
+    env: &send::Env,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<u8> {
+    if let Some((said, code)) = send::report_refused_words(parsed, env) {
+        write!(err, "{said}")?;
+        return Ok(code);
+    }
+    let (said, code) = match admit_role_caller(dir) {
+        RoleAdmission::Admitted { viewer, unproven } => {
+            let code = send::report(
+                dir,
+                &viewer.display,
+                &viewer.slot,
+                &parsed.message,
+                time::Timestamp::now(),
+                entropy(),
+                out,
+                err,
+            )?;
+            if code == 0
+                && let Some(why) = unproven
+            {
+                writeln!(err, "{}", send::unproven_report_warning(&why))?;
+            }
+            return Ok(code);
+        }
+        RoleAdmission::NoIdentity(_) => (send::REPORT_NO_IDENTITY, state::EXIT_FAILED),
+        RoleAdmission::Unread(why) => (why, state::EXIT_FAILED),
+        RoleAdmission::Refused(refusal) => (send::report_refusal_words(refusal), state::EXIT_USAGE),
+        RoleAdmission::NoHolder => (send::REPORT_NO_ORCHESTRATOR, state::EXIT_FAILED),
+    };
+    writeln!(err, "{said}")?;
+    Ok(code)
 }
 
 /// `resubmit`: the presser is the observed viewer, or the proved seat.

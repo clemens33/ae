@@ -281,7 +281,9 @@ pub(crate) const HUMAN_NAMESPACE: &str = "human:";
 /// The refusals the words alone decide, before any identity or pane: a
 /// request to the console is a usage error, an empty body a failure.
 fn refused_words(action: &str, parsed: &Parsed, err: &mut impl Write) -> io::Result<Option<u8>> {
-    if let Some(refusal) = console_target_refusal(action, &parsed.target) {
+    if let Some(refusal) = console_target_refusal(action, &parsed.target)
+        .or_else(|| orchestrator_target_refusal(action, &parsed.target))
+    {
         write!(err, "{refusal}")?;
         return Ok(Some(EXIT_USAGE));
     }
@@ -304,6 +306,124 @@ pub(crate) fn console_target_refusal(verb: &str, target: &str) -> Option<String>
              `state waiting-user <reason>`.\n"
         )
     })
+}
+
+/// The refusal for a `verb` addressed to ae's own `ae/` namespace, or `None`
+/// when `target` is outside it. Only a `send` to exactly
+/// [`ORCHESTRATOR_DISPLAY`] is a report, and the shell answers it before any
+/// helper body runs, so every target here is refused: another `ae/` name is a
+/// typo, and an ask, review or interrupt would need the orchestrator to close
+/// a record in another session's ledger. The refusal names the two forms that
+/// reach it.
+#[must_use]
+pub(crate) fn orchestrator_target_refusal(verb: &str, target: &str) -> Option<String> {
+    if !target.starts_with(ORCHESTRATOR_NAMESPACE) {
+        return None;
+    }
+    Some(if verb == "send" {
+        format!(
+            "ae: send to {target} REFUSED — the one ae/ target is {ORCHESTRATOR_DISPLAY}, spelled exactly: \
+             report a result with `send {ORCHESTRATOR_DISPLAY} '<report>'`. Nothing was sent.\n"
+        )
+    } else {
+        format!(
+            "ae: {verb} to {target} REFUSED — the orchestrator takes no {verb}: report a result with \
+             `send {ORCHESTRATOR_DISPLAY} '<report>'`, or put a decision to it with \
+             `state waiting-agent --on @orchestrator '<decision>'`. Nothing was sent.\n"
+        )
+    })
+}
+
+/// The prefix of a report's fresh id ([`request_id`]).
+pub const REPORT_PREFIX: &str = "report";
+
+/// The action a report is recorded under: the `send` helper's own.
+pub const REPORT_ACTION: &str = "send";
+
+/// Whether `id` has the exact shape [`request_id`] gives a report:
+/// `report-<YYYYMMDDTHHMMSSZ>-<8 lowercase hex>`, 32 bytes.
+#[must_use]
+pub fn report_id_ok(id: &str) -> bool {
+    let Some(rest) = id
+        .strip_prefix(REPORT_PREFIX)
+        .and_then(|rest| rest.strip_prefix('-'))
+    else {
+        return false;
+    };
+    let bytes = rest.as_bytes();
+    let digits = |range: std::ops::Range<usize>| {
+        bytes
+            .get(range)
+            .is_some_and(|part| part.iter().all(u8::is_ascii_digit))
+    };
+    bytes.len() == 25
+        && digits(0..8)
+        && bytes.get(8) == Some(&b'T')
+        && digits(9..15)
+        && bytes.get(15..17) == Some(b"Z-")
+        && bytes
+            .get(17..)
+            .is_some_and(|hex| hex.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
+/// How long a report stays new: the orchestrator is told of every report of
+/// this window, and the brief shows its newest.
+pub const REPORT_WINDOW_SECS: i64 = 86_400;
+
+/// One report to the orchestrator, as its session's journal holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReportRow<'a> {
+    /// The seat that reported: the row's actor.
+    pub agent: &'a str,
+    /// The report's fresh id.
+    pub id: &'a str,
+    /// When it was recorded.
+    pub ts: crate::time::Timestamp,
+    /// Where its whole body was stored, when the row names it.
+    pub body_file: Option<&'a str>,
+}
+
+/// The reports among `events`, in journal order: each `send` row to exactly
+/// [`ORCHESTRATOR_DISPLAY`] whose ref has the report id shape and whose actor
+/// is an agent name. A repeated id keeps its first row only. The one predicate
+/// for what the orchestrator is told and what the brief shows.
+#[must_use]
+pub fn report_rows(events: &[crate::events::Event]) -> Vec<ReportRow<'_>> {
+    let mut seen = std::collections::BTreeSet::new();
+    events
+        .iter()
+        .filter(|event| {
+            event.action == REPORT_ACTION
+                && event.target.as_deref() == Some(ORCHESTRATOR_DISPLAY)
+                && crate::config::is_agent_name(&event.actor)
+        })
+        .filter_map(|event| {
+            let id = event.reference.as_deref().filter(|id| report_id_ok(id))?;
+            seen.insert(id).then_some(ReportRow {
+                agent: &event.actor,
+                id,
+                ts: event.ts,
+                body_file: event.body_file.as_deref(),
+            })
+        })
+        .collect()
+}
+
+/// The reports of `rows` recorded within [`REPORT_WINDOW_SECS`] before `now`,
+/// newest first: the latest timestamp first, a tie by the later journal row.
+#[must_use]
+pub fn reports_in_window<'a>(
+    rows: &[ReportRow<'a>],
+    now: crate::time::Timestamp,
+) -> Vec<ReportRow<'a>> {
+    let mut recent: Vec<(usize, ReportRow<'a>)> = rows
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, row)| row.ts.seconds_until(now) < REPORT_WINDOW_SECS)
+        .collect();
+    recent.sort_by_key(|(at, row)| std::cmp::Reverse((row.ts, *at)));
+    recent.into_iter().map(|(_, row)| row).collect()
 }
 
 /// `ae_make_req_id`: `<prefix>-<YYYYMMDDTHHMMSSZ>-<8 lowercase hex>`. The
