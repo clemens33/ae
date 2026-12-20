@@ -2011,4 +2011,57 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a TEST building a linked messages dir and reading back what the store wrote"
+    )]
+    fn a_report_into_a_linked_messages_dir_records_nothing() {
+        let dir = std::env::temp_dir().join(format!("ae-send-report-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        let at = Timestamp::parse("2026-12-20T20:15:00Z").unwrap();
+        let report = |text: &str| {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code =
+                super::report(&dir, "lead", "main", text, at, 10, &mut out, &mut err).unwrap();
+            (
+                code,
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            )
+        };
+        let events = || crate::store::open(&dir).complete_records();
+
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("messages")).unwrap();
+        let (code, out, err) = report("linked");
+        assert_eq!(code, crate::state::EXIT_FAILED, "{err}");
+        assert_eq!(out, "");
+        assert!(
+            err.starts_with("ae: send to ae/orchestrator not recorded: refused "),
+            "{err}"
+        );
+        assert!(events().is_empty(), "no row");
+        assert_eq!(
+            std::fs::read_dir(dir.join("real")).unwrap().count(),
+            0,
+            "no body"
+        );
+
+        std::fs::remove_file(dir.join("messages")).unwrap();
+        let (code, out, err) = report("real");
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(out, "send to ae/orchestrator: outcome: recorded\n");
+        let rows =
+            crate::events::EventLog::parse_bytes(&events(), crate::events::Cursor::default())
+                .events;
+        let rows = crate::tracked::report_rows(&rows);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "report-20261220T201500Z-0000000a");
+        let body = std::path::Path::new(rows[0].body_file.unwrap());
+        assert_eq!(body.parent(), Some(dir.join("messages").as_path()));
+        assert_eq!(std::fs::read_to_string(body).unwrap(), "real");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

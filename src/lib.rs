@@ -4291,7 +4291,7 @@ fn brief_cards(
         .iter()
         .map(|entry| {
             let dir = sessions.join(&entry.name);
-            let mut card = brief::card_for(
+            let mut card = brief::card_with_reports(
                 entry,
                 &dir,
                 home,

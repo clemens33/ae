@@ -869,6 +869,9 @@ fn clip(text: Option<&str>, fallback: &str, max: usize) -> String {
 /// brief does not open a session's meta or its event log a second time: the
 /// world it is handed was already built from that read, and a second reader is
 /// a second chance to disagree with it.
+///
+/// It holds no report to the orchestrator: the watchdog's cards never need
+/// one. [`card_with_reports`] is the `ae brief` card.
 #[must_use]
 pub fn card_for(
     entry: &SessionEntry,
@@ -877,6 +880,34 @@ pub fn card_for(
     dirty: bool,
     now: Timestamp,
     since_secs: Option<i64>,
+) -> Card {
+    card_from(entry, dir, home, dirty, now, since_secs, false)
+}
+
+/// [`card_for`] with the reports to the orchestrator of the last 24 hours,
+/// read off the same event container, their text still unread
+/// ([`read_report_bodies`]).
+#[must_use]
+pub fn card_with_reports(
+    entry: &SessionEntry,
+    dir: &Path,
+    home: Option<&Path>,
+    dirty: bool,
+    now: Timestamp,
+    since_secs: Option<i64>,
+) -> Card {
+    card_from(entry, dir, home, dirty, now, since_secs, true)
+}
+
+/// The card of [`card_for`], with the reports only when `with_reports`.
+fn card_from(
+    entry: &SessionEntry,
+    dir: &Path,
+    home: Option<&Path>,
+    dirty: bool,
+    now: Timestamp,
+    since_secs: Option<i64>,
+    with_reports: bool,
 ) -> Card {
     let store = crate::store::open(dir);
     let container = store.complete_records();
@@ -902,11 +933,18 @@ pub fn card_for(
             needs,
             memo: memo.as_deref().unwrap_or_default(),
             memo_unreadable: memo.is_err(),
-            reports: reports(
-                &crate::events::EventLog::parse_bytes(&container, crate::events::Cursor::default())
+            reports: if with_reports {
+                reports(
+                    &crate::events::EventLog::parse_bytes(
+                        &container,
+                        crate::events::Cursor::default(),
+                    )
                     .events,
-                now,
-            ),
+                    now,
+                )
+            } else {
+                Reports::default()
+            },
         },
     )
 }
@@ -1488,8 +1526,9 @@ pub fn full_card_for(
     let mut topics_note = None;
     let mut journal = Vec::new();
     if joined {
-        journal_why = whole(store.events_source()).1;
-        journal = store.complete_records();
+        // One classified read gives both the verdict and the rows: the
+        // parser leaves an incomplete tail out itself.
+        (journal, journal_why) = whole(store.events_source());
         let (bytes, why) = whole(store.memo_source());
         memo = bytes;
         topics_note = why.map(|why| format!("unreadable ({why})"));

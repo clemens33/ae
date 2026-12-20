@@ -186,7 +186,7 @@ additive keys as unknown data.
 
 | Action | Emitted by | Meaning |
 |---|---|---|
-| `send` | `send` helper | One-way message between agents (or from human / watchdog). A `send` with `target` = `ae/orchestrator` and a `report-YYYYMMDDTHHMMSSZ-<8 hex>` `ref` is a report to the orchestrator: actor = the reporting seat of the lead pair, `summary` = the text, `body_file` = its whole text, no paste. The watchdog's change pulse and `ae brief` read the first such row per `ref` of the last 24 hours (`tracked::report_rows`). |
+| `send` | `send` helper | One-way message between agents (or from human / watchdog). A `send` with `target` = `ae/orchestrator` and a `report-YYYYMMDDTHHMMSSZ-<8 hex>` `ref` is a report to the orchestrator: actor = the reporting seat of the lead pair, `summary` = the text as every summary is capped, `body_file` = its whole text, no paste. The watchdog's change pulse and `ae brief` take the first such row of each `ref` in the whole journal (`tracked::report_rows`), then keep those of the last 24 hours. |
 | `relay` | `relay` helper | A relay refused before its claim, in the caller ledger: target + full text, no `ref`. |
 | `relay-attempt` | `relay` helper | Caller ledger: the claim, durable before any target key; `ref` = the target ask's id, `body_file` the exact text. |
 | `relay-result` | `relay` helper | Caller ledger: the claim's `outcome`, and for `not-delivered` its `reason`; the target journal holds the `console:local` ask with `relay_origin` and `relay_mode`. |
