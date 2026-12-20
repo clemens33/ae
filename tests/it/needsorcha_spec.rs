@@ -526,7 +526,7 @@ fn t03_damaged_role_claim_or_unreadable_liveness_records_with_one_warning() {
         let app = world.session("app", "lead", BASE_META);
         let overlay = world.root.join("orchestrator.config");
         fs::write(&overlay, "").expect("write overlay");
-        let bad_sock = not_a_socket(&world.root);
+        let missing_sock = world.root.join("missing-tmux-socket");
         let boss_dir = world.root.join("sessions/boss");
         fs::create_dir_all(&boss_dir).expect("boss dir");
         let boss_meta = format!(
@@ -534,7 +534,7 @@ fn t03_damaged_role_claim_or_unreadable_liveness_records_with_one_warning() {
              seat.main=orch\nagent_bin.main=gemini\nlaunch_id.main=tok-boss\n\
              meta_agent=true\nlocal_config={}\n",
             uuid_of("boss"),
-            bad_sock.display(),
+            missing_sock.display(),
             overlay.display()
         );
         fs::write(boss_dir.join("meta"), boss_meta).expect("write unreachable boss meta");
