@@ -4269,14 +4269,17 @@ fn brief_cards(
         let mut cards: Vec<_> = selected
             .iter()
             .map(|entry| {
-                brief::full_card_for(
+                let dir = sessions.join(&entry.name);
+                let mut full = brief::full_card_for(
                     entry,
-                    &sessions.join(&entry.name),
+                    &dir,
                     home,
                     dirty(entry, git::work_tree_dirty_read_only),
                     now,
                     args.since_secs,
-                )
+                );
+                brief::read_report_bodies(&mut full.card, &dir);
+                full
             })
             .collect();
         if let Some(card) = cards.first_mut() {
@@ -4287,14 +4290,17 @@ fn brief_cards(
     let mut cards: Vec<_> = selected
         .iter()
         .map(|entry| {
-            brief::card_for(
+            let dir = sessions.join(&entry.name);
+            let mut card = brief::card_for(
                 entry,
-                &sessions.join(&entry.name),
+                &dir,
                 home,
                 dirty(entry, git::work_tree_dirty),
                 now,
                 args.since_secs,
-            )
+            );
+            brief::read_report_bodies(&mut card, &dir);
+            card
         })
         .collect();
     if let Some(card) = cards.first_mut() {
@@ -5842,8 +5848,8 @@ fn run_send(
 ) -> Result<u8> {
     let env = send_env();
     // A report is answered first, before the override, the seat and the
-    // private legs: it reads no `_AE_EVENT_*` member and admits only the lead
-    // pair of the session this helper serves.
+    // private legs: it ignores every `_AE_EVENT_*` member the environment
+    // names and admits only the lead pair of the session this helper serves.
     if let Ok(parsed) = send::parse(tail)
         && send::is_report(&parsed)
     {

@@ -292,6 +292,46 @@ pub struct OrchestratorWait {
     pub question: String,
 }
 
+/// The most reports the `reports to the orchestrator:` section shows.
+pub const MAX_REPORTS: usize = 5;
+
+/// A session's reports to the orchestrator of the last 24 hours, as a brief
+/// shows them: the newest [`MAX_REPORTS`], newest first, and how many more the
+/// window holds. Rows older than the window are neither shown nor counted.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Reports {
+    /// The newest reports, newest first.
+    pub shown: Vec<Report>,
+    /// How many more reports the window holds.
+    pub older: usize,
+}
+
+/// One report to the orchestrator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    /// The seat that reported.
+    pub agent: String,
+    /// The report's fresh id.
+    pub id: String,
+    /// How long ago it was recorded.
+    pub age_secs: Option<i64>,
+    /// The stored body file its row names, when it names one.
+    pub body_file: Option<String>,
+    /// Its whole text, once [`read_report_bodies`] read it.
+    pub body: ReportBody,
+}
+
+/// What a brief knows of a report's whole text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReportBody {
+    /// Not read: a card the watchdog builds never reads a report's text.
+    Unread,
+    /// The whole text.
+    Whole(String),
+    /// Why the text could not be shown.
+    Unavailable(String),
+}
+
 /// One human-needed seat or open-request fact used by brief and overview.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Need {
@@ -395,6 +435,9 @@ pub struct Card {
     /// The seats that wait on the orchestrator role. Never a [`Need`]: a fresh
     /// one claims no human, and one past its ceiling is a need by its reason.
     pub orchestrator_waits: Vec<OrchestratorWait>,
+    /// The reports to the orchestrator of the last 24 hours. Never a [`Need`],
+    /// and never in the fleet overview.
+    pub reports: Reports,
     /// Whether the session's own record could not be fully read — the world's
     /// `degraded`. An empty section on a degraded card is `unknown`, never a
     /// claim that nothing was recorded.
@@ -539,6 +582,41 @@ fn push_card(out: &mut String, card: &Card) {
     push_orchestrator_waits(out, &card.orchestrator_waits, |prefix, question| {
         wrapped(prefix, question, NO_REASON)
     });
+    push_reports(out, &card.reports);
+}
+
+/// The `reports to the orchestrator:` section, left out when the window holds
+/// no report: per report one row of seat, age and id, then its whole text
+/// wrapped at the section body, and `and <n> older` for the rest of the window.
+fn push_reports(out: &mut String, reports: &Reports) {
+    if reports.shown.is_empty() {
+        return;
+    }
+    out.push_str("  reports to the orchestrator:\n");
+    let indent = " ".repeat(NEED_INDENT);
+    for report in &reports.shown {
+        let mut row = indent.clone();
+        push_padded(&mut row, &clean_text(&report.agent), 14);
+        push_padded(&mut row, &age(report.age_secs), 6);
+        row.push_str(&clean_text(&report.id));
+        out.push_str(&row);
+        out.push('\n');
+        let text = match &report.body {
+            ReportBody::Whole(text) if !text.trim().is_empty() => text.clone(),
+            ReportBody::Whole(_) => "(empty body)".to_owned(),
+            ReportBody::Unread => "(body not read)".to_owned(),
+            ReportBody::Unavailable(why) => format!("(body {why})"),
+        };
+        let width = WIDTH - NEED_INDENT;
+        for line in wrap_text(&text, width, width, usize::MAX) {
+            out.push_str(&indent);
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    if reports.older > 0 {
+        let _ = writeln!(out, "{indent}and {} older", reports.older);
+    }
 }
 
 /// The `needs the orchestrator:` section, left out when no seat waits on the
@@ -824,6 +902,11 @@ pub fn card_for(
             needs,
             memo: memo.as_deref().unwrap_or_default(),
             memo_unreadable: memo.is_err(),
+            reports: reports(
+                &crate::events::EventLog::parse_bytes(&container, crate::events::Cursor::default())
+                    .events,
+                now,
+            ),
         },
     )
 }
@@ -840,6 +923,8 @@ struct Sources<'a> {
     memo: &'a [u8],
     /// Whether a memo file that EXISTS could not be read.
     memo_unreadable: bool,
+    /// The reports to the orchestrator, bodies unread.
+    reports: Reports,
 }
 
 /// The card for `entry` out of `sources`: every field of [`Card`], whichever
@@ -874,6 +959,7 @@ fn build_card(
         memo_unreadable: sources.memo_unreadable,
         needs: sources.needs,
         orchestrator_waits: orchestrator_waits(entry, now),
+        reports: sources.reports,
         agents: sources.agents,
         degraded: entry.degraded,
         instructions: entry
@@ -1209,6 +1295,79 @@ fn orchestrator_waits(entry: &SessionEntry, now: Timestamp) -> Vec<OrchestratorW
         .collect()
 }
 
+/// The reports to the orchestrator among `events`, as of `now`
+/// ([`crate::tracked::report_rows`], the predicate the change pulse reads
+/// too), their text unread.
+fn reports(events: &[crate::events::Event], now: Timestamp) -> Reports {
+    let rows = crate::tracked::report_rows(events);
+    let window = crate::tracked::reports_in_window(&rows, now);
+    let older = window.len().saturating_sub(MAX_REPORTS);
+    let shown = window
+        .into_iter()
+        .take(MAX_REPORTS)
+        .map(|row| Report {
+            agent: row.agent.to_owned(),
+            id: row.id.to_owned(),
+            age_secs: Some(row.ts.seconds_until(now)),
+            body_file: row.body_file.map(str::to_owned),
+            body: ReportBody::Unread,
+        })
+        .collect();
+    Reports { shown, older }
+}
+
+/// Read the whole text of each report `card` shows from the session at
+/// `dir`: only a file in its `messages/` whose name is the one
+/// [`crate::deliver::store_body`] gives that report, at most
+/// [`crate::send::REPORT_BODY_CAP`] bytes. A text that cannot be shown says
+/// why; the report itself stays. Only `ae brief` calls this: the watchdog's
+/// cards never read a report's text.
+pub fn read_report_bodies(card: &mut Card, dir: &Path) {
+    for report in &mut card.reports.shown {
+        report.body = report_body(dir, report);
+    }
+}
+
+/// One report's text, or why it cannot be shown.
+fn report_body(dir: &Path, report: &Report) -> ReportBody {
+    use crate::store::Oversized;
+    let unavailable = |why: &str| ReportBody::Unavailable(why.to_owned());
+    let Some(recorded) = report.body_file.as_deref().map(Path::new) else {
+        return unavailable("not recorded");
+    };
+    let in_messages = recorded.parent().and_then(Path::file_name) == Some("messages".as_ref());
+    let name = recorded
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| in_messages && is_report_body_name(&report.id, name));
+    let Some(name) = name else {
+        return unavailable("refused: not this report's body in this session's messages");
+    };
+    let cap = crate::send::REPORT_BODY_CAP;
+    match crate::store::read_capped_in(&dir.join("messages"), name, cap as u64) {
+        Ok(SourceRead::Ready(bytes)) => {
+            String::from_utf8(bytes).map_or_else(|_| unavailable("is not UTF-8"), ReportBody::Whole)
+        }
+        Ok(SourceRead::Absent) => unavailable("missing"),
+        Ok(SourceRead::Invalid(what)) => ReportBody::Unavailable(format!("refused: {what}")),
+        Ok(SourceRead::Unreadable(why)) => ReportBody::Unavailable(format!("unreadable: {why}")),
+        Err(Oversized) => ReportBody::Unavailable(format!("over {cap} bytes")),
+    }
+}
+
+/// Whether `name` is the body file name of report `id`:
+/// `<id>.send.<6 lowercase hex>.txt`.
+fn is_report_body_name(id: &str, name: &str) -> bool {
+    name.strip_prefix(id)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|rest| rest.strip_prefix(crate::tracked::REPORT_ACTION))
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|rest| rest.strip_suffix(".txt"))
+        .is_some_and(|hex| {
+            hex.len() == 6 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
+
 /// The cards for `entries`, most actionable first, ties broken by name.
 ///
 /// Sorting lives here rather than at the call site because "most attention
@@ -1327,8 +1486,10 @@ pub fn full_card_for(
     let mut journal_why = None;
     let mut memo = Vec::new();
     let mut topics_note = None;
+    let mut journal = Vec::new();
     if joined {
         journal_why = whole(store.events_source()).1;
+        journal = store.complete_records();
         let (bytes, why) = whole(store.memo_source());
         memo = bytes;
         topics_note = why.map(|why| format!("unreadable ({why})"));
@@ -1338,6 +1499,7 @@ pub fn full_card_for(
     }
     if !joined {
         journal_why = None;
+        journal = Vec::new();
         memo = Vec::new();
         topics_note = Some(format!("unavailable ({CHANGED})"));
     }
@@ -1354,6 +1516,11 @@ pub fn full_card_for(
             needs,
             memo: &memo,
             memo_unreadable: topics_note.is_some(),
+            reports: reports(
+                &crate::events::EventLog::parse_bytes(&journal, crate::events::Cursor::default())
+                    .events,
+                now,
+            ),
         },
     );
     let declarations = match journal_why {
@@ -1621,6 +1788,7 @@ fn push_full_card(out: &mut String, full: &FullCard) {
         };
         format!("{prefix}{question}")
     });
+    push_reports(out, &card.reports);
 
     out.push_str("  declarations:");
     match &full.declarations {
@@ -1683,6 +1851,7 @@ mod tests {
             agents: Vec::new(),
             needs: Vec::new(),
             orchestrator_waits: Vec::new(),
+            reports: super::Reports::default(),
             degraded: false,
             memo_unreadable: false,
             instructions: Vec::new(),
@@ -2158,6 +2327,110 @@ mod tests {
                 .all(|line| line.chars().count() <= super::WIDTH),
             "{rendered}"
         );
+    }
+
+    #[test]
+    fn reports_show_the_newest_five_then_the_count_and_never_a_need() {
+        let report = |id: &str, body: super::ReportBody| super::Report {
+            agent: "lead".to_owned(),
+            id: id.to_owned(),
+            age_secs: Some(180),
+            body_file: None,
+            body,
+        };
+        let mut reporting = card("app");
+        assert!(!super::render(&[reporting.clone()]).contains("reports to the orchestrator"));
+        reporting.reports = super::Reports {
+            shown: vec![
+                report(
+                    "report-20261220T201500Z-0000000a",
+                    super::ReportBody::Whole("slice\nC green\u{1b}".to_owned()),
+                ),
+                report(
+                    "report-20261220T201400Z-0000000b",
+                    super::ReportBody::Unavailable("missing".to_owned()),
+                ),
+            ],
+            older: 1,
+        };
+        let rows = "  reports to the orchestrator:\n\
+                    \x20   lead          3m    report-20261220T201500Z-0000000a\n\
+                    \x20   slice C green\n\
+                    \x20   lead          3m    report-20261220T201400Z-0000000b\n\
+                    \x20   (body missing)\n\
+                    \x20   and 1 older\n";
+        let default = super::render(&[reporting.clone()]);
+        assert!(default.ends_with(rows), "{default}");
+        assert_eq!(reporting.human_needs().count(), 0);
+        let full = super::render_full(&[super::FullCard {
+            card: reporting,
+            uuid: "u".to_owned(),
+            topics_note: None,
+            declarations: super::Declarations::Seats(Vec::new()),
+        }]);
+        assert!(
+            full.ends_with(&format!("{rows}  declarations: none waiting\n")),
+            "{full}"
+        );
+    }
+
+    #[test]
+    fn a_report_body_is_read_only_from_its_own_name_in_messages() {
+        let dir = std::env::temp_dir().join(format!("ae-brief-{}-reports", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("messages")).expect("a messages dir");
+        let id = "report-20261220T201500Z-0000000a";
+        let name = format!("{id}.send.0a1b2c.txt");
+        std::fs::write(dir.join("messages").join(&name), "whole text").expect("a body");
+        std::fs::write(dir.join("elsewhere.txt"), "not a body").expect("a stray file");
+        let read = |body_file: Option<String>| {
+            let mut reading = card("app");
+            reading.reports.shown = vec![super::Report {
+                agent: "lead".to_owned(),
+                id: id.to_owned(),
+                age_secs: None,
+                body_file,
+                body: super::ReportBody::Unread,
+            }];
+            super::read_report_bodies(&mut reading, &dir);
+            reading.reports.shown.remove(0).body
+        };
+        let path = |name: &str| Some(dir.join("messages").join(name).display().to_string());
+        assert_eq!(
+            read(path(&name)),
+            super::ReportBody::Whole("whole text".to_owned())
+        );
+        let refused = "refused: not this report's body in this session's messages";
+        for wrong in [
+            Some(dir.join("elsewhere.txt").display().to_string()),
+            path(&format!("{id}.ask.0a1b2c.txt")),
+            path("report-20261220T201500Z-0000000b.send.0a1b2c.txt"),
+            path(&format!("{id}.send.0A1B2C.txt")),
+            path(&format!("{id}.send.0a1b2.txt")),
+            path(&format!("{id}.send.0a1b2c.md")),
+        ] {
+            assert_eq!(
+                read(wrong.clone()),
+                super::ReportBody::Unavailable(refused.to_owned()),
+                "{wrong:?}"
+            );
+        }
+        assert_eq!(
+            read(path(&format!("{id}.send.ffffff.txt"))),
+            super::ReportBody::Unavailable("missing".to_owned())
+        );
+        assert_eq!(
+            read(None),
+            super::ReportBody::Unavailable("not recorded".to_owned())
+        );
+        let over = format!("{id}.send.abcdef.txt");
+        let cap = crate::send::REPORT_BODY_CAP;
+        std::fs::write(dir.join("messages").join(&over), "x".repeat(cap + 1)).expect("a long body");
+        assert_eq!(
+            read(path(&over)),
+            super::ReportBody::Unavailable(format!("over {cap} bytes"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

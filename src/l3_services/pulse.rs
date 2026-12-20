@@ -5,17 +5,18 @@
 //! owner current about: a seat of another running session that declares
 //! `waiting-user`, `blocked` or `done`, an internal wait past its ceiling, a
 //! seat of the lead pair that waits on the orchestrator role, a request a seat
-//! opened to the owner, a request the owner opened to a seat, or a reply or
-//! closure of a relay the orchestrator itself claimed. A change line names
-//! seats and ids only, never a seat's own words.
+//! opened to the owner, a request the owner opened to a seat, a reply or
+//! closure of a relay the orchestrator itself claimed, or a report a seat
+//! recorded for it. A change line names seats and ids only, never a seat's own
+//! words.
 //! The watchdog compares the set it reads now with the set it last surfaced,
 //! the NET change (lead ruling ae-20261208T134715Z-f025b1cd): a fact that
 //! came and went between two turns leaves nothing stale and is never told.
 //!
 //! An item is a short key of fields joined by [`SEP`]. The stored set is
-//! hostile input: [`parse_item`] admits only the shapes [`seat`] and
-//! [`request`] and [`relay`] build, and the checkpoint reader keeps a set only when every
-//! item parses. Nothing here reads a clock or a file.
+//! hostile input: [`parse_item`] admits only the shapes [`seat`], [`request`],
+//! [`relay`] and [`report`] build, and the checkpoint reader keeps a set only
+//! when every item parses. Nothing here reads a clock or a file.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -141,6 +142,12 @@ pub enum Item<'a> {
         id: &'a str,
         direction: Direction,
     },
+    /// A report a seat recorded for the orchestrator.
+    Report {
+        session: &'a str,
+        agent: &'a str,
+        id: &'a str,
+    },
 }
 
 impl<'a> Item<'a> {
@@ -148,7 +155,9 @@ impl<'a> Item<'a> {
     #[must_use]
     pub const fn session(&self) -> &'a str {
         match self {
-            Self::Seat { session, .. } | Self::Request { session, .. } => session,
+            Self::Seat { session, .. }
+            | Self::Request { session, .. }
+            | Self::Report { session, .. } => session,
             Self::Relay { .. } => "",
         }
     }
@@ -205,6 +214,37 @@ pub fn request(session: &str, id: &str, direction: Direction) -> Option<String> 
     ))
 }
 
+/// The item of a report, or `None` when a name is not of a shape a change
+/// line may carry or `id` is not a report id
+/// ([`crate::tracked::report_id_ok`]). At most
+/// `6 + 3 + 2 * MAX_NAME_BYTES + 32` bytes, inside [`MAX_ITEM_BYTES`].
+#[must_use]
+pub fn report(session: &str, agent: &str, id: &str) -> Option<String> {
+    (name_ok(session) && name_ok(agent) && crate::tracked::report_id_ok(id))
+        .then(|| format!("report{SEP}{session}{SEP}{agent}{SEP}{id}"))
+}
+
+/// The told report items of `session` whose id is still a report row of its
+/// journal: a report stays told while its row stands, so one that leaves the
+/// window read now moves nothing and buys no turn.
+#[must_use]
+pub fn kept_reports(
+    told: Option<&BTreeSet<String>>,
+    session: &str,
+    standing: &BTreeSet<&str>,
+) -> BTreeSet<String> {
+    told.into_iter()
+        .flatten()
+        .filter(|key| {
+            matches!(
+                parse_item(key),
+                Some(Item::Report { session: of, id, .. }) if of == session && standing.contains(id)
+            )
+        })
+        .cloned()
+        .collect()
+}
+
 /// A relay reply or closure item.
 #[must_use]
 pub fn relay(id: &str, mark: &str) -> Option<String> {
@@ -216,8 +256,8 @@ fn relay_mark_ok(mark: &str) -> bool {
         || (mark.len() == 6 && mark.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
-/// The item `key` names, or `None` for any key [`seat`], [`request`] and
-/// [`relay`] do not build.
+/// The item `key` names, or `None` for any key [`seat`], [`request`],
+/// [`relay`] and [`report`] do not build.
 #[must_use]
 pub fn parse_item(key: &str) -> Option<Item<'_>> {
     if key.len() > MAX_ITEM_BYTES {
@@ -251,6 +291,10 @@ pub fn parse_item(key: &str) -> Option<Item<'_>> {
         }
         ["relay", id, mark] => {
             (id_ok(id) && relay_mark_ok(mark)).then_some(Item::Relay { id, mark })
+        }
+        ["report", session, agent, id] => {
+            (name_ok(session) && name_ok(agent) && crate::tracked::report_id_ok(id))
+                .then_some(Item::Report { session, agent, id })
         }
         _ => None,
     }
@@ -445,7 +489,7 @@ impl Sighting {
 /// One change line's order: what needs the owner first, the `done` churn last.
 fn rank(item: &Item<'_>, entered: bool) -> u8 {
     match (item, entered) {
-        (Item::Relay { .. }, _) => 2,
+        (Item::Relay { .. } | Item::Report { .. }, _) => 2,
         (
             Item::Seat {
                 kind:
@@ -495,6 +539,11 @@ fn rank(item: &Item<'_>, entered: bool) -> u8 {
 
 fn line(item: &Item<'_>, entered: bool) -> String {
     match item {
+        // The names and the fresh id alone, never the text: it is the seat's
+        // own. A report never leaves with a line, so only this one is built.
+        Item::Report { session, agent, id } => {
+            format!("{session}:{agent} reported {id}: run ae brief {session}")
+        }
         Item::Relay { id, mark } => {
             let what = match *mark {
                 "cancelled" | "retired" => format!("closed {mark}"),
@@ -556,7 +605,7 @@ pub fn block(surfaced: Option<&BTreeSet<String>>, now: &BTreeSet<String>) -> Opt
             let Some(item) = parse_item(key) else {
                 continue;
             };
-            if !entered && matches!(item, Item::Relay { .. }) {
+            if !entered && matches!(item, Item::Relay { .. } | Item::Report { .. }) {
                 continue;
             }
             changes.push((

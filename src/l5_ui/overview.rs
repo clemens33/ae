@@ -499,6 +499,7 @@ mod tests {
             agents,
             needs: Vec::new(),
             orchestrator_waits: Vec::new(),
+            reports: crate::brief::Reports::default(),
             instructions: Vec::new(),
             pending_briefs: Vec::new(),
             requested_reseat: None,
@@ -848,6 +849,31 @@ mod tests {
             semantic_hash(&original, "orchestrator"),
             semantic_hash(&changed_body, "orchestrator"),
             "request bodies never spend a seat turn"
+        );
+    }
+
+    #[test]
+    fn a_report_to_the_orchestrator_changes_neither_the_overview_nor_its_hash() {
+        let original = vec![hash_card()];
+        let mut reporting = original.clone();
+        reporting[0].reports = crate::brief::Reports {
+            shown: vec![crate::brief::Report {
+                agent: "lead".to_owned(),
+                id: "report-20261220T201500Z-0000000a".to_owned(),
+                age_secs: Some(60),
+                body_file: None,
+                body: crate::brief::ReportBody::Whole("REPORT-SECRET".to_owned()),
+            }],
+            older: 3,
+        };
+        assert_eq!(
+            render(&original, "orchestrator"),
+            render(&reporting, "orchestrator")
+        );
+        assert_eq!(
+            semantic_hash(&original, "orchestrator"),
+            semantic_hash(&reporting, "orchestrator"),
+            "a report reaches the orchestrator through its own change line only"
         );
     }
 
