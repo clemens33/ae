@@ -402,11 +402,7 @@ impl Cycle<'_> {
         // so a reseated seat's continuation names them as well.
         let standing = standing_line(&read, &cards);
         if let Some(line) = &standing {
-            if !rendered.is_empty() && !rendered.ends_with('\n') {
-                rendered.push('\n');
-            }
-            rendered.push_str(line);
-            rendered.push('\n');
+            push_line(&mut rendered, line);
         }
         // Out of the hash as well: a stale topic alone never makes one due.
         super::stale_topics::append(&mut rendered, self.meta_dir, self.session, world);
@@ -1237,6 +1233,16 @@ fn pulse_now(
     )
 }
 
+/// Appends `line` to `rendered` as a line of its own: after a line break when
+/// `rendered` holds text that does not end in one, and with no blank line of its own.
+fn push_line(rendered: &mut String, line: &str) {
+    if !rendered.is_empty() && !rendered.ends_with('\n') {
+        rendered.push('\n');
+    }
+    rendered.push_str(line);
+    rendered.push('\n');
+}
+
 /// Whether the classified read lists exactly the sessions the world lists, so
 /// that one index names one session on both sides.
 fn paired(read: &crate::fleet_read::WorldRead) -> bool {
@@ -1494,5 +1500,54 @@ mod tests {
         );
         assert_eq!(sighting.retired, told, "its told items retire");
         assert!(sighting.pending());
+    }
+
+    #[test]
+    fn an_unpaired_read_is_never_complete_so_an_unlisted_told_item_stays() {
+        use crate::digest::{SessionEntry, Status};
+        use crate::inventory::Candidate;
+        use crate::liveness::Classified;
+        let item =
+            crate::pulse::seat("gamma", "lead", SeatKind::Blocked, "why").expect("a seat item");
+        let told: BTreeSet<String> = [item].into_iter().collect();
+        let mut unpaired = read(Vec::new());
+        unpaired
+            .world
+            .sessions
+            .push(SessionEntry::new("alpha", Status::Running));
+        assert!(unpaired.world.inventory_complete());
+        let sighting =
+            super::pulse_now(&unpaired, &BTreeMap::new(), &[], "orch", Some(told.clone()));
+        assert_eq!(
+            sighting.now, told,
+            "an unpaired read keeps what it did not list"
+        );
+        assert!(
+            sighting.retired.is_empty(),
+            "nothing retires on an unpaired read"
+        );
+        assert!(!sighting.pending());
+
+        let mut paired = unpaired;
+        paired.snapshot.sessions.push(Classified {
+            candidate: Candidate {
+                name: "alpha".to_owned(),
+                durable: None,
+                live: None,
+            },
+            status: Status::Running,
+        });
+        let sighting = super::pulse_now(&paired, &BTreeMap::new(), &[], "orch", Some(told.clone()));
+        assert_eq!(sighting.retired, told, "the same read paired drops it");
+        assert!(sighting.pending());
+    }
+
+    #[test]
+    fn a_pushed_line_stands_alone_and_never_after_a_blank_line() {
+        for (before, after) in [("", "x\n"), ("a", "a\nx\n"), ("a\n", "a\nx\n")] {
+            let mut rendered = before.to_owned();
+            super::push_line(&mut rendered, "x");
+            assert_eq!(rendered, after, "after {before:?}");
+        }
     }
 }
