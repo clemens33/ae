@@ -1418,13 +1418,16 @@ fn t17a_v12_running_orchestrator_gets_one_charter_13_update_turn() {
     steps.step();
     let delivered = fx.receipt();
     assert_eq!(delivered.matches(CHARTER_HEAD).count(), 1, "{delivered}");
-    let (_, charter_turn) = delivered
-        .split_once(CHARTER_HEAD)
+    let charter_turn = delivered
+        .lines()
+        .find(|line| line.contains(CHARTER_HEAD))
         .expect("charter turn header");
     let (_, pointer) = charter_turn
         .split_once(" B in your session dir: messages/")
         .expect("charter turn names saved body");
-    let (filename, _) = pointer.split_once(" — ").expect("saved body filename");
+    let (filename, _) = pointer
+        .split_once(" — CHARTER UPDATE (ae ")
+        .expect("saved body filename");
     let saved = fs::read_to_string(fx.rig.tool.dir.join("messages").join(filename))
         .expect("read saved charter body");
     let normalized = saved.split_whitespace().collect::<Vec<_>>().join(" ");
