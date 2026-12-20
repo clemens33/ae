@@ -733,7 +733,7 @@ mod tests {
             let summary = line
                 .split_once("\"summary\":\"")
                 .and_then(|(_, rest)| rest.split_once("\",\"schema_version\""))
-                .map_or("", |(summary, _)| summary);
+                .map_or_else(String::new, |(summary, _)| summary.replace("\\\"", "\""));
             let path = format!("the brief is preserved at undelivered.{name}.txt");
             assert!(summary.ends_with(&path), "the path ends the line: {line}");
             assert!(
@@ -741,11 +741,13 @@ mod tests {
                 "a summary at the cap loses its tail: {} characters",
                 summary.chars().count()
             );
-            // The clause is in the line whole: an escaped quote around the
-            // question, the dialog sentence for the named one.
+            // The clause is in the line whole: the quote between its quote marks,
+            // the dialog sentence for the named one. The summary is compared as
+            // text, with the JSON escapes of its quote marks undone, which is
+            // also the text the cap counts.
             match &blocker {
                 PaneBlocker::Question(question) => assert!(
-                    summary.contains(&format!("\\\"{question}\\\"")),
+                    summary.contains(&format!("\"{question}\"")),
                     "the whole quote: {line}"
                 ),
                 other => assert!(summary.contains(&other.clause()), "the clause: {line}"),
