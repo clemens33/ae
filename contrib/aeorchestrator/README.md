@@ -39,7 +39,13 @@ the overview with `state done`. An idle seat runs only that acknowledgement on
 an overview turn without a change block. A turn that opens with `⟦ae:changes <n>⟧`
 names the seat states and owner requests that changed since the last one, each
 once, and is a maintenance turn: the seat checks those seats and updates its
-topics and desk, with no owner authority. Each delivered change costs one minimal model turn; a timer
+topics and desk, with no owner authority. The one exception is the change line
+`<session>:<agent> needs an orchestrator ruling: run ae brief <session>`, which a lead
+seat earns with `state waiting-agent --on @orchestrator`: it permits exactly one
+relay to that seat, an interim ruling on a local act or a stored owner answer,
+reported to the owner and recorded in memo `rulings`. While such waits stand,
+every overview also carries a `waiting on you:` line, which is information only.
+Each delivered change costs one minimal model turn; a timer
 alone costs none. Routine overviews do not use Telegram. It stays `done`
 between changes.
 

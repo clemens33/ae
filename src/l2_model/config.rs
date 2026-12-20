@@ -158,6 +158,13 @@ pub(crate) const SEAT_CHARTER_11_MARKER: &str = "A direct owner request for one 
 pub(crate) const SEAT_CHARTER_12_MARKER: &str =
     "Never relay a pane attestation for an act that needs proof.";
 
+/// The sentence a seat prompt carries from charter version 13 on, when the
+/// orchestrator seat may answer a lead seat that waits on the role with
+/// exactly one relay, and only because of the change line that names that
+/// seat, never because of the same words elsewhere.
+pub(crate) const SEAT_CHARTER_13_MARKER: &str =
+    "Only that change line permits exactly one relay to the seat it names.";
+
 /// The charter version the seat template teaches. A running seat launched
 /// with an older one gets one charter update turn from its watchdog.
 pub(crate) const SEAT_CHARTER_VERSION: u32 = 13;
@@ -168,8 +175,10 @@ pub(crate) const SEAT_CHARTER_VERSION: u32 = 13;
 /// [`SEAT_CHARTER_5_MARKER`] (5), [`SEAT_CHARTER_6_MARKER`] (6),
 /// [`SEAT_CHARTER_7_MARKER`] (7), [`SEAT_CHARTER_8_MARKER`] (8),
 /// [`SEAT_CHARTER_9_MARKER`] (9), [`SEAT_CHARTER_10_MARKER`] (10),
-/// [`SEAT_CHARTER_11_MARKER`] (11) and [`SEAT_CHARTER_12_MARKER`] (12), from 1:
-/// a later marker without an earlier one teaches nothing more.
+/// [`SEAT_CHARTER_11_MARKER`] (11), [`SEAT_CHARTER_12_MARKER`] (12) and
+/// [`SEAT_CHARTER_13_MARKER`] (13), from 1: a later marker without an earlier
+/// one teaches nothing more. The order is the version order, not the place a
+/// marker holds in the text.
 #[must_use]
 pub(crate) fn charter_version(text: &str) -> u32 {
     let markers = [
@@ -184,6 +193,7 @@ pub(crate) fn charter_version(text: &str) -> u32 {
         SEAT_CHARTER_10_MARKER,
         SEAT_CHARTER_11_MARKER,
         SEAT_CHARTER_12_MARKER,
+        SEAT_CHARTER_13_MARKER,
     ];
     let mut version = 1;
     for marker in markers {
