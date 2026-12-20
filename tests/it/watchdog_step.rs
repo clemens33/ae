@@ -59,6 +59,17 @@ impl Stepper {
         }
     }
 
+    /// [`Stepper::with_timeout`] whose overdue done is given `grace` once a
+    /// wait's evidence holds, see [`Stepper::step_until_within`].
+    pub(super) fn with_done_grace(self, _grace: Duration) -> Self {
+        self
+    }
+
+    /// What a stalled wait leaves to read.
+    pub(super) fn stall_report(&self) -> String {
+        String::new()
+    }
+
     /// Consume the startup cycle's done. It is the origin: [`Stepper::cycles`]
     /// stays zero.
     pub(super) fn ready(&mut self) {
@@ -211,6 +222,8 @@ mod regressions {
         reason = "the regressions read and write only their own scratch fixture"
     )]
 
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     use super::super::cli::OwnedChild;
@@ -316,6 +329,92 @@ mod regressions {
             late.join().expect("late signaller"),
             "the late done was sent"
         );
+    }
+
+    /// Raise `flag` after `after`: the proof a cycle leaves behind.
+    fn raise_after(flag: &Arc<AtomicBool>, after: Duration) -> std::thread::JoinHandle<()> {
+        let flag = Arc::clone(flag);
+        std::thread::spawn(move || {
+            std::thread::sleep(after);
+            flag.store(true, Ordering::SeqCst);
+        })
+    }
+
+    #[test]
+    fn step_until_ends_on_its_evidence_when_the_done_is_lost() {
+        // No daemon: the cycle's proof is a flag and its done never comes, as when
+        // the daemon's one `wait-for -S` failed or tmux dropped a doubled signal.
+        let rig = super::super::seat_relaunch::Rig::new("steplost");
+        let flag = Arc::new(AtomicBool::new(false));
+        let raiser = raise_after(&flag, Duration::from_millis(200));
+        let mut stepper = Stepper::with_timeout(&rig.sock, "steplost", Duration::from_secs(30))
+            .with_done_grace(Duration::from_millis(600));
+        let start = Instant::now();
+        let got = stepper.step_until_within(Duration::from_secs(5), || flag.load(Ordering::SeqCst));
+        let took = start.elapsed();
+        raiser.join().expect("proof raiser");
+        assert_eq!(got, Some(1), "the step in flight is the one that was used");
+        assert!(
+            took >= Duration::from_millis(600) && took < Duration::from_secs(4),
+            "the overdue done got its grace and the wait then ended on the proof: {took:?}"
+        );
+        assert!(stepper.lost, "an unconfirmed step stops every later count");
+    }
+
+    #[test]
+    fn a_lost_done_without_evidence_still_fails_at_the_bound_and_says_where_to_look() {
+        let rig = super::super::seat_relaunch::Rig::new("stepmiss");
+        std::fs::write(
+            rig.scratch.join("watch.err"),
+            "ae: watchdog: sentinel-from-the-daemon-log\n",
+        )
+        .expect("daemon log");
+        let mut stepper = Stepper::with_timeout(&rig.sock, "stepmiss", Duration::from_secs(30))
+            .with_done_grace(Duration::from_millis(200));
+        let start = Instant::now();
+        let got = stepper.step_until_within(Duration::from_secs(2), || false);
+        let took = start.elapsed();
+        assert_eq!(got, None, "no proof: the bound decides, never the grace");
+        assert!(
+            took >= Duration::from_secs(2) && took < Duration::from_secs(6),
+            "{took:?}"
+        );
+        let report = stepper.stall_report();
+        assert!(report.contains("sentinel-from-the-daemon-log"), "{report}");
+        assert!(report.contains("no ae child process"), "{report}");
+    }
+
+    #[test]
+    fn a_done_that_follows_its_evidence_inside_the_grace_keeps_the_stepper_counting() {
+        let rig = super::super::seat_relaunch::Rig::new("stepgrace");
+        let flag = Arc::new(AtomicBool::new(false));
+        let raiser = raise_after(&flag, Duration::from_millis(100));
+        let late = {
+            let socket = rig.sock.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(700));
+                signal(&socket, "stepgrace-done")
+            })
+        };
+        let mut stepper = Stepper::with_timeout(&rig.sock, "stepgrace", Duration::from_secs(30))
+            .with_done_grace(Duration::from_secs(5));
+        let got =
+            stepper.step_until_within(Duration::from_secs(10), || flag.load(Ordering::SeqCst));
+        assert_eq!(got, Some(1));
+        assert!(!stepper.lost, "the done came: nothing was given up");
+        assert_eq!(stepper.cycles(), 1);
+        raiser.join().expect("proof raiser");
+        assert!(late.join().expect("late signaller"), "the done was sent");
+        let next = {
+            let socket = rig.sock.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                signal(&socket, "stepgrace-done")
+            })
+        };
+        stepper.step();
+        assert_eq!(stepper.cycles(), 2, "the stepper still counts exactly");
+        assert!(next.join().expect("second signaller"));
     }
 
     #[test]
