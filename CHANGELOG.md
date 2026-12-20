@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.90] - 2026-12-20
+Release proof: hp whole receipt of 7c02d7ab1f66907f5a7219ccc4fe5c801a9f2119
+- Pin the orchestrator ruling pulse, its standing line and charter 13 (frozen acceptance, RED)
+- Tell the orchestrator when a lead seat asks it for a ruling, and name the waits in the overview and the reseat continuation
+- Teach charter 13: one relay on the orchestrator ruling change line, and the standing line as information only
+- Tell a lead seat how to put a decision to the orchestrator
+- Read a waiting seat's question only in a reseat continuation; an overview keeps its done-only rule
+- Document the orchestrator ruling pulse, its standing line and charter 13, and seed the told set with two such items
+- Say which waits keep the ceiling item and that NEEDS YOU keeps the aged question
+- Find the charter pointer on the line that holds its header (frozen acceptance amendment)
+- Pin the standing line exactly at none, one, the cap and past it
+- Answer the two surviving mutants: an unpaired read is never complete, and the standing line adds no blank line
+
 ## [v2026.12.89] - 2026-12-20
 Release proof: hp whole receipt of 8648f2acd9f6837cf71dd10353768ac148d5719e
 - Name the real event summary cap in the event_line doc comment
