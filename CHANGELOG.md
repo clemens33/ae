@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.89] - 2026-12-20
+Release proof: hp whole receipt of 8648f2acd9f6837cf71dd10353768ac148d5719e
+- Name the real event summary cap in the event_line doc comment
+- Pin that a lost step done ends a wait only on its evidence (RED)
+- Go on a lost step done when its proof holds, and say what a stalled wait left behind
+- Clear the held proof when it stops holding, and document the lost step done
+- Cover the stepper helper module on the Mac: its stall report reads the process table
+
 ## [v2026.12.88] - 2026-12-20
 Release proof: hp whole receipt of e5dd3e4cd1dfebee3fd155a4daa02849df70fa78
 - Add the acceptance spec of the orchestrator wait
