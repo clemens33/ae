@@ -63,6 +63,10 @@ mod macreceipt_spec;
 mod macrepeat_spec;
 mod modtree;
 mod pane_exec;
+#[allow(
+    clippy::expect_used,
+    reason = "the frozen paneexec acceptance helper must fail with a named precondition; its bytes stay as the independent author froze them"
+)]
 mod pane_exec_spec;
 #[path = "gate/receipt_spec/parallel_spec.rs"]
 mod parallel_spec;
