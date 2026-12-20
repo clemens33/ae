@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    Direction, Item, MAX_LINES, SeatKind, Sight, Sighting, block, current, parse_item, request,
-    seat, turn_hash,
+    Direction, Item, MAX_LINES, SeatKind, Sight, Sighting, Waiting, block, current, parse_item,
+    request, seat, standing, turn_hash,
 };
 
 fn set(items: &[Option<String>]) -> BTreeSet<String> {
@@ -386,5 +386,56 @@ fn rw_relay_summary_keeps_both_remedies_when_the_cap_mixes_item_types() {
         Some(
             "+2 more in beta: run `ae brief <session>` for each and reconcile; run `ae brief` for unread relays"
         )
+    );
+}
+
+fn waits_on<'a>(session: &'a str, agent: &'a str, age_secs: Option<i64>) -> Waiting<'a> {
+    Waiting {
+        session,
+        agent,
+        age_secs,
+    }
+}
+
+#[test]
+fn the_standing_line_is_exact_at_none_one_the_cap_and_past_it() {
+    assert_eq!(standing(&[]), None);
+    assert_eq!(
+        standing(&[waits_on("aedev", "lead", Some(125))]).as_deref(),
+        Some("waiting on you: aedev:lead 2m")
+    );
+    // A seat is named only when both of its names have the change-line shape.
+    assert_eq!(
+        standing(&[
+            waits_on("bad name", "lead", Some(60)),
+            waits_on("web", "bad:agent", Some(60)),
+        ]),
+        None
+    );
+    // Exactly the cap: the longest wait first, an unknown age last, ties by name, no count.
+    assert_eq!(
+        standing(&[
+            waits_on("b", "lead", Some(60)),
+            waits_on("a", "lead", Some(60)),
+            waits_on("c", "lead", None),
+            waits_on("a", "colead", Some(600)),
+            waits_on("d", "lead", Some(60)),
+        ])
+        .as_deref(),
+        Some("waiting on you: a:colead 10m, a:lead 1m, b:lead 1m, d:lead 1m, c:lead -")
+    );
+    // Past the cap the rest is counted exactly.
+    let seven = [
+        waits_on("s", "w1", None),
+        waits_on("s", "w2", Some(60)),
+        waits_on("s", "w3", Some(120)),
+        waits_on("s", "w4", Some(180)),
+        waits_on("s", "w5", Some(240)),
+        waits_on("s", "w6", Some(300)),
+        waits_on("s", "w7", Some(360)),
+    ];
+    assert_eq!(
+        standing(&seven).as_deref(),
+        Some("waiting on you: s:w7 6m, s:w6 5m, s:w5 4m, s:w4 3m, s:w3 2m and 2 more")
     );
 }
