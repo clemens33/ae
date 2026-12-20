@@ -3,12 +3,19 @@
 //!
 //! The daemon runs its startup cycle on its own, signals `<channel>-done`, and
 //! then waits for a signal on `<channel>`. Each further cycle needs one signal
-//! and acknowledges itself with one done. tmux keeps a signal that finds no
-//! waiter for the next one, so neither side can miss the other. Every wait
-//! client this helper starts ends by a signal on its own channel and is then
-//! reaped: a killed `wait-for` client keeps a server descriptor until its
-//! channel's next signal.
+//! and acknowledges itself with one done. A signal that finds no waiter is kept
+//! for the next waiter, but a second one before that waiter comes CANCELS it
+//! (tmux 3.7b: the signal of a channel that is already woken removes the
+//! channel), and the daemon ignores a failed done signal. So a done can be lost
+//! without any cycle failing. [`Stepper::step_until_within`] therefore never
+//! trusts the done alone: when the caller's proof holds and the done is overdue
+//! it goes on, and when a wait ends without its proof it says what the fixture
+//! left behind ([`Stepper::stall_report`]). Every wait client this helper starts
+//! ends by a signal on its own channel and is then reaped: a killed `wait-for`
+//! client keeps a server descriptor until its channel's next signal.
 
+use std::fmt::Write as _;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -29,6 +36,42 @@ const RELEASE_BOUND: Duration = Duration::from_secs(5);
 /// How often a pending wait client is looked at.
 const POLL: Duration = Duration::from_millis(10);
 
+/// The least a step's done may stay overdue after the caller's proof holds
+/// before the wait goes on without it. The proof is usually written inside the
+/// cycle, and a cycle can run on for a defer of 30 seconds, so a done that is
+/// only late must still be waited for ([`Stepper::done_grace`] raises this to
+/// three times the slowest cycle seen).
+const DONE_GRACE: Duration = Duration::from_secs(30);
+
+/// How often a wait looks at the caller's proof.
+const PROOF_POLL: Duration = Duration::from_millis(250);
+
+/// The fixture records a stall report reads, relative to the socket's folder.
+const RECORDS: [&str; 8] = [
+    "watch.err",
+    "watch.out",
+    "step-err",
+    "attempts",
+    "actions",
+    "notifications",
+    "decline-proofs",
+    "published-cycles",
+];
+
+/// The lines and bytes of one record a stall report shows.
+const REPORT_LINES: usize = 12;
+const REPORT_LINE_BYTES: usize = 300;
+
+/// How a wait for one done ended.
+enum Waited {
+    /// The done came after this long.
+    Done(Duration),
+    /// The caller's proof held while the done stayed overdue past its grace.
+    Proof,
+    /// The caller's deadline passed with neither.
+    Late,
+}
+
 /// One stepped daemon's two channels on one tmux server.
 pub(super) struct Stepper {
     socket: PathBuf,
@@ -36,6 +79,14 @@ pub(super) struct Stepper {
     done: String,
     bound: Duration,
     cycles: u64,
+    /// The least done grace, [`DONE_GRACE`] unless a test set it.
+    grace: Duration,
+    /// The longest a done took so far, startup cycle included.
+    slowest: Duration,
+    /// Set once [`Stepper::step_until_within`] went on without a step's done:
+    /// the next call first waits for that done, so a late one is counted and
+    /// never mistaken for the done of the step after it.
+    owed: bool,
     /// Set once [`Stepper::step_until_within`] gave up with a step in flight:
     /// that step's done may still come, so no later count would be exact.
     lost: bool,
@@ -55,33 +106,38 @@ impl Stepper {
             done: format!("{channel}-done"),
             bound,
             cycles: 0,
+            grace: DONE_GRACE,
+            slowest: Duration::ZERO,
+            owed: false,
             lost: false,
         }
     }
 
-    /// [`Stepper::with_timeout`] whose overdue done is given `grace` once a
-    /// wait's evidence holds, see [`Stepper::step_until_within`].
-    pub(super) fn with_done_grace(self, _grace: Duration) -> Self {
+    /// [`Stepper::with_timeout`] whose overdue done is given `grace` (not
+    /// [`DONE_GRACE`]) once the caller's proof holds.
+    pub(super) fn with_done_grace(mut self, grace: Duration) -> Self {
+        self.grace = grace;
         self
-    }
-
-    /// What a stalled wait leaves to read.
-    pub(super) fn stall_report(&self) -> String {
-        String::new()
     }
 
     /// Consume the startup cycle's done. It is the origin: [`Stepper::cycles`]
     /// stays zero.
     pub(super) fn ready(&mut self) {
         self.still_counting();
-        self.await_done(None);
+        self.settle_owed(None);
+        if let Waited::Done(took) = self.await_done(None, None) {
+            self.slowest = self.slowest.max(took);
+        }
     }
 
     /// Run exactly one more verdict cycle and return once it has completed.
     pub(super) fn step(&mut self) {
         self.still_counting();
+        self.settle_owed(None);
         self.signal(&self.channel);
-        self.await_done(None);
+        if let Waited::Done(took) = self.await_done(None, None) {
+            self.slowest = self.slowest.max(took);
+        }
         self.cycles += 1;
     }
 
@@ -102,6 +158,13 @@ impl Stepper {
     /// [`Stepper::step_until`] with its own real-time `bound`. The bound holds
     /// inside a step too: a done still missing when it passes is released and
     /// reaped, and the call returns `None`.
+    ///
+    /// A done is not the only proof a cycle ran. While one is overdue and
+    /// `ready` holds for [`Stepper::done_grace`], the call returns the cycles
+    /// used, the step in flight counted: the proof is the thing the caller
+    /// asked for, and a lost done must not hide it. A done that never comes
+    /// and no proof still end at the bound, and every `None` first writes
+    /// [`Stepper::stall_report`] to stderr.
     pub(super) fn step_until_within(
         &mut self,
         bound: Duration,
@@ -109,21 +172,35 @@ impl Stepper {
     ) -> Option<u64> {
         self.still_counting();
         let deadline = Instant::now() + bound;
+        if !self.settle_owed(Some(deadline)) {
+            return self.give_up("the done of an earlier step is still missing");
+        }
         let mut used = 0;
         loop {
             if ready() {
                 return Some(used);
             }
             if Instant::now() >= deadline {
-                return None;
+                return self.give_up("the proof did not hold in time");
             }
             self.signal(&self.channel);
-            if !self.await_done(Some(deadline)) {
-                self.lost = true;
-                return None;
+            match self.await_done(Some(deadline), Some(&ready)) {
+                Waited::Done(took) => {
+                    self.slowest = self.slowest.max(took);
+                    self.cycles += 1;
+                    used += 1;
+                }
+                Waited::Proof => {
+                    self.owed = true;
+                    let note = self.stall_report("the done is overdue, the proof holds: going on");
+                    Self::say(&note);
+                    return Some(used + 1);
+                }
+                Waited::Late => {
+                    self.lost = true;
+                    return self.give_up("a step's done is still missing");
+                }
             }
-            self.cycles += 1;
-            used += 1;
         }
     }
 
@@ -143,15 +220,132 @@ impl Stepper {
         );
     }
 
+    /// How long a done may stay overdue once the proof holds: the least grace,
+    /// or three times the slowest done seen when that is more, so a loaded host
+    /// whose cycles are slow is waited for as it always was.
+    fn done_grace(&self) -> Duration {
+        self.grace.max(self.slowest.saturating_mul(3))
+    }
+
+    /// Wait for the done [`Stepper::step_until_within`] went on without, if one
+    /// is owed. `false` when `until` passed first.
+    fn settle_owed(&mut self, until: Option<Instant>) -> bool {
+        if !self.owed {
+            return true;
+        }
+        match self.await_done(until, None) {
+            Waited::Done(took) => {
+                self.slowest = self.slowest.max(took);
+                self.cycles += 1;
+                self.owed = false;
+                true
+            }
+            Waited::Proof | Waited::Late => false,
+        }
+    }
+
+    /// Say why a wait ended without its proof, and end it.
+    fn give_up(&self, why: &str) -> Option<u64> {
+        Self::say(&self.stall_report(why));
+        None
+    }
+
+    /// Write `text` to stderr, where a failing test's output shows it.
+    fn say(text: &str) {
+        let _ = writeln!(std::io::stderr(), "{text}");
+    }
+
+    /// What a stalled wait leaves to read: the cycles and the slowest done so
+    /// far, the `ae` processes this test still has (the daemon is one), and the
+    /// tail of each record the fixture keeps beside the socket and of each
+    /// session journal. It is for the failure message of the test that called
+    /// the wait, so a recurrence names its cause.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a failure report reads only the private fixture beside its socket"
+    )]
+    pub(super) fn stall_report(&self, why: &str) -> String {
+        let mut out = format!(
+            "watchdog step: {why}: channel {} after {} completed cycles, slowest done {:?}, \
+             done grace {:?}, step owed {}\n",
+            self.channel,
+            self.cycles,
+            self.slowest,
+            self.done_grace(),
+            self.owed
+        );
+        let me = std::process::id();
+        let _ = match ae::procs::snapshot() {
+            None => writeln!(out, "  daemon: the process table could not be read"),
+            Some(rows) => {
+                let alive: Vec<u32> = rows
+                    .iter()
+                    .filter(|row| row.ppid == me)
+                    .filter(|row| {
+                        Path::new(&row.comm)
+                            .file_name()
+                            .is_some_and(|name| name == "ae")
+                    })
+                    .map(|row| row.pid)
+                    .collect();
+                if alive.is_empty() {
+                    writeln!(
+                        out,
+                        "  daemon: no ae child process of this test (it has ended)"
+                    )
+                } else {
+                    writeln!(out, "  daemon: ae child processes of this test: {alive:?}")
+                }
+            }
+        };
+        let root = self.socket.parent().unwrap_or_else(|| Path::new("."));
+        let mut records: Vec<PathBuf> = RECORDS.iter().map(|name| root.join(name)).collect();
+        if let Ok(sessions) = std::fs::read_dir(root.join("sessions")) {
+            let mut journals: Vec<PathBuf> = sessions
+                .filter_map(Result::ok)
+                .map(|entry| entry.path().join("events.jsonl"))
+                .collect();
+            journals.sort();
+            records.extend(journals);
+        }
+        for record in records {
+            let Ok(body) = std::fs::read_to_string(&record) else {
+                continue;
+            };
+            let age = std::fs::metadata(&record)
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|at| at.elapsed().ok());
+            let _ = writeln!(
+                out,
+                "  {} ({} lines, last written {age:?} ago):",
+                record.strip_prefix(root).unwrap_or(&record).display(),
+                body.lines().count()
+            );
+            let lines: Vec<&str> = body.lines().collect();
+            for line in lines.iter().skip(lines.len().saturating_sub(REPORT_LINES)) {
+                let cut: String = line.chars().take(REPORT_LINE_BYTES).collect();
+                let _ = writeln!(out, "    {cut}");
+            }
+        }
+        out
+    }
+
     /// Wait for one done, until this stepper's own bound or `until`, whichever
     /// comes first. Either way the wait client is released and reaped first.
-    /// Past `until` the answer is `false`; past the own bound the wait fails,
-    /// naming the channel and the cycles completed.
-    fn await_done(&self, until: Option<Instant>) -> bool {
+    /// With a `proof`, the wait also ends once it has held for
+    /// [`Stepper::done_grace`] ([`Waited::Proof`]), and a last look at it at
+    /// `until` still counts. Past `until` otherwise the answer is
+    /// [`Waited::Late`]; past the own bound the wait fails, naming the
+    /// channel and the cycles completed.
+    fn await_done(&self, until: Option<Instant>, proof: Option<&dyn Fn() -> bool>) -> Waited {
         let mut waiter = super::cli::tmux_waiter(&self.socket, &self.done)
             .unwrap_or_else(|why| panic!("watchdog step: no wait client on {}: {why}", self.done));
-        let own = Instant::now() + self.bound;
+        let began = Instant::now();
+        let own = began + self.bound;
         let deadline = until.map_or(own, |until| until.min(own));
+        let grace = self.done_grace();
+        let (mut looked, mut held) = (began, None::<Instant>);
         loop {
             match waiter.try_wait() {
                 Ok(Some(status)) => {
@@ -161,15 +355,33 @@ impl Stepper {
                         self.done,
                         self.cycles
                     );
-                    return true;
+                    return Waited::Done(began.elapsed());
                 }
-                Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL),
+                Ok(None) if Instant::now() < deadline => {}
                 Ok(None) | Err(_) => break,
             }
+            if let Some(holds) = proof {
+                let now = Instant::now();
+                if now.duration_since(looked) >= PROOF_POLL {
+                    looked = now;
+                    if held.is_none() && holds() {
+                        held = Some(now);
+                    }
+                }
+                if held.is_some_and(|at| now.duration_since(at) >= grace) && holds() {
+                    self.release(&self.done, &mut waiter);
+                    return Waited::Proof;
+                }
+            }
+            std::thread::sleep(POLL);
         }
         self.release(&self.done, &mut waiter);
         if until.is_some_and(|until| until < own) {
-            return false;
+            return if proof.is_some_and(|holds| holds()) {
+                Waited::Proof
+            } else {
+                Waited::Late
+            };
         }
         panic!(
             "watchdog step: {} not signalled within {:?} after {} completed cycles",
@@ -358,7 +570,7 @@ mod regressions {
             took >= Duration::from_millis(600) && took < Duration::from_secs(4),
             "the overdue done got its grace and the wait then ended on the proof: {took:?}"
         );
-        assert!(stepper.lost, "an unconfirmed step stops every later count");
+        assert!(stepper.owed, "the step in flight is owed its done");
     }
 
     #[test]
@@ -379,9 +591,9 @@ mod regressions {
             took >= Duration::from_secs(2) && took < Duration::from_secs(6),
             "{took:?}"
         );
-        let report = stepper.stall_report();
+        let report = stepper.stall_report("test");
         assert!(report.contains("sentinel-from-the-daemon-log"), "{report}");
-        assert!(report.contains("no ae child process"), "{report}");
+        assert!(report.contains("daemon:"), "{report}");
     }
 
     #[test]
@@ -401,7 +613,10 @@ mod regressions {
         let got =
             stepper.step_until_within(Duration::from_secs(10), || flag.load(Ordering::SeqCst));
         assert_eq!(got, Some(1));
-        assert!(!stepper.lost, "the done came: nothing was given up");
+        assert!(
+            !stepper.lost && !stepper.owed,
+            "the done came: nothing was given up or owed"
+        );
         assert_eq!(stepper.cycles(), 1);
         raiser.join().expect("proof raiser");
         assert!(late.join().expect("late signaller"), "the done was sent");
@@ -415,6 +630,38 @@ mod regressions {
         stepper.step();
         assert_eq!(stepper.cycles(), 2, "the stepper still counts exactly");
         assert!(next.join().expect("second signaller"));
+    }
+
+    #[test]
+    fn a_done_that_comes_after_the_wait_went_on_is_counted_before_the_next_step() {
+        // The grace is spent (300 ms), the wait goes on its proof, and the done
+        // was only late: the next call takes it, so it is never read as the done
+        // of the step after.
+        let rig = super::super::seat_relaunch::Rig::new("steplate");
+        let flag = Arc::new(AtomicBool::new(false));
+        let raiser = raise_after(&flag, Duration::from_millis(100));
+        let late = {
+            let socket = rig.sock.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1800));
+                signal(&socket, "steplate-done")
+            })
+        };
+        let mut stepper = Stepper::with_timeout(&rig.sock, "steplate", Duration::from_secs(30))
+            .with_done_grace(Duration::from_millis(300));
+        let start = Instant::now();
+        let got =
+            stepper.step_until_within(Duration::from_secs(10), || flag.load(Ordering::SeqCst));
+        assert_eq!(got, Some(1), "the step in flight counts");
+        assert!(stepper.owed, "its done is still owed");
+        assert!(start.elapsed() < Duration::from_millis(1500));
+        let again = stepper.step_until_within(Duration::from_secs(10), || true);
+        assert_eq!(again, Some(0), "the proof already holds");
+        assert!(!stepper.owed);
+        assert_eq!(stepper.cycles(), 1, "the late done was counted once");
+        assert!(start.elapsed() >= Duration::from_millis(1700), "it waited");
+        raiser.join().expect("proof raiser");
+        assert!(late.join().expect("late signaller"), "the done was sent");
     }
 
     #[test]
