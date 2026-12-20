@@ -555,3 +555,34 @@ fn only_a_bare_decision_and_one_number_is_a_choice() {
         assert_eq!(choice_of(text), None, "{text:?}");
     }
 }
+
+#[test]
+fn the_opening_is_the_newest_audit_that_adds_the_id() {
+    let events = [
+        audit(100, "+D1"),
+        audit(110, "~D1"),
+        audit(120, "-D1"),
+        audit(130, "+D1 +D2"),
+        audit(140, "backlog +D1"),
+    ];
+    let all = super::audits(&events);
+    assert_eq!(all.len(), 4, "a backlog change is no board audit");
+    let opened = super::opening(&all, d1()).expect("an opening");
+    assert_eq!((opened.at, opened.ts), (3, at(130)));
+
+    // Before the re-add, the first addition opens it; the removal does not move it.
+    let earlier = super::audits(&events[..3]);
+    let first = super::opening(&earlier, d1()).expect("the first opening");
+    assert_eq!((first.at, first.ts), (0, at(100)));
+    assert_eq!(earlier[2].removed, vec![d1()]);
+
+    // A change alone opens nothing.
+    assert_eq!(
+        super::opening(&super::audits(&[audit(100, "~D1")]), d1()),
+        None
+    );
+
+    // The record is explained by its newest audit, by time, as the fold reads it.
+    assert_eq!(super::unexplained(&board(TEXT, 131), &all), None);
+    assert!(super::unexplained(&board(TEXT, 200), &all).is_some());
+}

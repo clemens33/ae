@@ -81,12 +81,18 @@ pub(super) struct Pick {
 }
 
 /// What one board audit event says of the board.
-struct Audit {
-    at: usize,
-    ts: Timestamp,
-    added: Vec<Id>,
-    removed: Vec<Id>,
-    changed: Vec<Id>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Audit {
+    /// Where the event sits in the journal.
+    pub(crate) at: usize,
+    /// When it was written.
+    pub(crate) ts: Timestamp,
+    /// The ids it added (`+D1`).
+    pub(crate) added: Vec<Id>,
+    /// The ids it removed (`-D1`).
+    pub(crate) removed: Vec<Id>,
+    /// The ids it changed (`~D1`).
+    pub(crate) changed: Vec<Id>,
 }
 
 /// What a relay of a board answer reads as.
@@ -150,7 +156,7 @@ pub(super) fn picks(dir: &Path, events: &[Event], uuid: &str) -> Vec<Pick> {
 
 /// The board audit events in journal order. A backlog change is no board
 /// change.
-fn audits(events: &[Event]) -> Vec<Audit> {
+pub(crate) fn audits(events: &[Event]) -> Vec<Audit> {
     events
         .iter()
         .enumerate()
@@ -187,13 +193,21 @@ fn audits(events: &[Event]) -> Vec<Audit> {
 
 /// Why the newest board audit event does not explain the record, when it does
 /// not: the record is stamped the event's second, or the next.
-fn unexplained(board: &Desk, audits: &[Audit]) -> Option<&'static str> {
+pub(crate) fn unexplained(board: &Desk, audits: &[Audit]) -> Option<&'static str> {
     let Some(newest) = audits.last() else {
         return Some("the journal holds no board audit event");
     };
     let behind = board.updated.epoch().saturating_sub(newest.ts.epoch());
     (!(0..=1).contains(&behind))
         .then_some("the board changed without an audit event, so no item is tied to its history")
+}
+
+/// The audit that opens the present incarnation of `id`: the newest that adds
+/// it. A later removal or change does not move it; a caller that needs the
+/// item to stand reads those itself.
+#[must_use]
+pub(crate) fn opening(audits: &[Audit], id: Id) -> Option<&Audit> {
+    audits.iter().rev().find(|audit| audit.added.contains(&id))
 }
 
 /// The claimed relays whose task opens as a board answer, in journal order.
@@ -325,7 +339,7 @@ fn judge(
     if let Some(why) = broken {
         return unknown(why.to_owned());
     }
-    let Some(opened) = audits.iter().rev().find(|audit| audit.added.contains(&id)) else {
+    let Some(opened) = opening(audits, id) else {
         return unknown("no board audit event opens it".to_owned());
     };
     if audits

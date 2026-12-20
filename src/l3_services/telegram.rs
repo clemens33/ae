@@ -1356,9 +1356,52 @@ pub fn backoff_delay(failures: u32) -> Duration {
     Duration::from_secs(seconds.min(BACKOFF_MAX.as_secs()))
 }
 
+/// One human-facing row the pump offers its [`Deliver`], with the identity of
+/// the log bytes it came from: enough for a sink that settles a row later to
+/// name it exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Row<'a> {
+    /// The rendered message.
+    pub text: &'a str,
+    /// The session meta directory whose `events.jsonl` holds the row.
+    pub meta_dir: &'a Path,
+    /// The inode of that log.
+    pub inode: u64,
+    /// The byte offset the row starts at: the cursor while it is owed.
+    pub start: u64,
+    /// The byte offset just past the row: the cursor once it is accepted.
+    pub end: u64,
+}
+
+/// The outbound send seam: where the pump hands one row.
+///
+/// `Ok` means the far side ACCEPTED the row, and only then does the pump
+/// advance and checkpoint the cursor past it. Any `Err` leaves the row owed,
+/// ends the pass and feeds the backoff; what a failure means beyond that is
+/// the sink's own business.
+pub trait Deliver {
+    /// Why a row was not accepted.
+    type Failure;
+
+    /// Send one row.
+    ///
+    /// # Errors
+    ///
+    /// The sink's failure; the row stays owed.
+    fn deliver(&self, row: &Row<'_>) -> Result<(), Self::Failure>;
+}
+
+impl Deliver for Api {
+    type Failure = SendFailure;
+
+    fn deliver(&self, row: &Row<'_>) -> Result<(), SendFailure> {
+        self.send_message(row.text)
+    }
+}
+
 /// What one pass of the pump did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pass {
+pub struct Pass<F = SendFailure> {
     /// Chat events Telegram accepted, and whose cursor advance is durable.
     pub delivered: usize,
     /// Events skipped because they are not human-facing chat rows.
@@ -1366,7 +1409,7 @@ pub struct Pass {
     /// Records older than the cutoff: kept in the ledger, never forwarded.
     pub stale: usize,
     /// The failure that ended the pass, if one did.
-    pub failure: Option<PassFailure>,
+    pub failure: Option<PassFailure<F>>,
     /// How long to wait before the next pass, given the failure streak so far.
     pub retry_after: Duration,
 }
@@ -1374,16 +1417,16 @@ pub struct Pass {
 /// Why a pass stopped early.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum PassFailure {
+pub enum PassFailure<F = SendFailure> {
     /// Telegram did not accept an event.
-    Send(SendFailure),
+    Send(F),
     /// The cursor could not be read, or a checkpoint could not be made durable.
     Cursor(String),
     /// The log could not be opened or read.
     Log(String),
 }
 
-impl fmt::Display for PassFailure {
+impl<F: fmt::Display> fmt::Display for PassFailure<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Send(failure) => write!(f, "{failure}"),
@@ -1459,9 +1502,23 @@ impl Outbound {
     /// passes.
     #[must_use]
     pub fn watching(meta: &Path, label: impl Into<String>, watch: Watch) -> Self {
+        Self::named(meta, label, watch, CURSOR_FILE)
+    }
+
+    /// Bind a bridge to a session's meta directory with its own cursor file
+    /// `cursor_file` there, forwarding what `watch` passes. The name is a
+    /// compiled-in constant, never configured text, and it is bound once: a
+    /// pump's scan, sent memory and failure streak belong to that one cursor.
+    #[must_use]
+    pub fn named(
+        meta: &Path,
+        label: impl Into<String>,
+        watch: Watch,
+        cursor_file: &'static str,
+    ) -> Self {
         Self {
             log: meta.join(crate::store::EVENTS),
-            cursor_path: meta.join(CURSOR_FILE),
+            cursor_path: meta.join(cursor_file),
             label: label.into(),
             session_id: String::new(),
             replies_only: false,
@@ -1490,6 +1547,12 @@ impl Outbound {
     /// up to [`MAX_WINDOWS`] windows, so an old backlog the cutoff steps over
     /// cannot hold a fresh record back for a pass interval per megabyte.
     pub fn pump(&mut self, api: &Api) -> Pass {
+        self.pump_with(api)
+    }
+
+    /// [`Self::pump`] into any [`Deliver`]: the same windows, order and
+    /// checkpoints, with the sink's own failure type.
+    pub fn pump_with<D: Deliver + ?Sized>(&mut self, deliver: &D) -> Pass<D::Failure> {
         let mut total = Pass {
             delivered: 0,
             skipped: 0,
@@ -1498,7 +1561,7 @@ impl Outbound {
             retry_after: Duration::ZERO,
         };
         for _ in 0..MAX_WINDOWS {
-            let pass = match self.pass(api) {
+            let pass = match self.pass(deliver) {
                 Ok(pass) => pass,
                 Err(failure) => {
                     self.failures = self.failures.saturating_add(1);
@@ -1524,7 +1587,10 @@ impl Outbound {
     }
 
     /// The body of a pass.
-    fn pass(&mut self, api: &Api) -> Result<Pass, PassFailure> {
+    fn pass<D: Deliver + ?Sized>(
+        &mut self,
+        deliver: &D,
+    ) -> Result<Pass<D::Failure>, PassFailure<D::Failure>> {
         // ONE OPEN, and everything about the file comes off THAT descriptor.
         let (mut file, metadata) = match open_regular(&self.log) {
             Ok(opened) => opened,
@@ -1597,7 +1663,15 @@ impl Outbound {
                 pass.failure = Some(failure);
                 break;
             }
-            match api.send_message(&text) {
+            let meta_dir = self.log.parent().unwrap_or_else(|| Path::new("."));
+            let row = Row {
+                text: &text,
+                meta_dir,
+                inode: position.inode,
+                start: position.offset,
+                end: position.offset + width,
+            };
+            match deliver.deliver(&row) {
                 Ok(()) => {
                     self.remember(line);
                     // THE ADVANCE IS THE CHECKPOINT, and neither happens
@@ -1648,11 +1722,11 @@ impl Outbound {
     /// PAST A SCAN THAT IS NOT DURABLE: a row already sent is skipped from
     /// memory, so without this a checkpoint that keeps failing would let the
     /// scan run on and send every later row, each owed again after a restart.
-    fn durable_before_send(
+    fn durable_before_send<F>(
         &self,
         position: Cursor,
         durable: &mut Option<Cursor>,
-    ) -> Result<(), PassFailure> {
+    ) -> Result<(), PassFailure<F>> {
         if position.offset > 0 && *durable != Some(position) {
             store_cursor(&self.cursor_path, &position)
                 .map_err(|why| PassFailure::Cursor(why.to_string()))?;
@@ -1662,7 +1736,7 @@ impl Outbound {
     }
 
     /// A pass that did nothing because there was nothing to do.
-    fn quiet_pass(&mut self) -> Pass {
+    fn quiet_pass<F>(&mut self) -> Pass<F> {
         self.failures = 0;
         self.behind = false;
         Pass {
@@ -3960,5 +4034,175 @@ mod tests {
         let sent = texts(&fake);
         assert_eq!(sent.len(), 1);
         assert!(sent[0].contains("fresh app turn"));
+    }
+
+    // ─── the Deliver seam and the named cursor ───────────────────────────
+
+    /// A row as a [`super::Deliver`] saw it: text, meta dir, inode, start, end.
+    type Seen = (String, PathBuf, u64, u64, u64);
+
+    /// A sink of its own failure type that records every row offered to it
+    /// and refuses the rows whose text contains `refuse`.
+    struct Recorder {
+        refuse: Option<&'static str>,
+        seen: std::cell::RefCell<Vec<Seen>>,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Refused;
+
+    impl Recorder {
+        fn new(refuse: Option<&'static str>) -> Self {
+            Self {
+                refuse,
+                seen: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+
+        fn seen(&self) -> Vec<Seen> {
+            self.seen.borrow().clone()
+        }
+    }
+
+    impl super::Deliver for Recorder {
+        type Failure = Refused;
+
+        fn deliver(&self, row: &super::Row<'_>) -> Result<(), Refused> {
+            self.seen.borrow_mut().push((
+                row.text.to_owned(),
+                row.meta_dir.to_path_buf(),
+                row.inode,
+                row.start,
+                row.end,
+            ));
+            match self.refuse {
+                Some(word) if row.text.contains(word) => Err(Refused),
+                _ => Ok(()),
+            }
+        }
+    }
+
+    fn width(line: &str) -> u64 {
+        u64::try_from(line.len()).unwrap() + 1
+    }
+
+    fn log_inode(meta: &Path) -> u64 {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::metadata(meta.join("events.jsonl")).unwrap().ino()
+    }
+
+    fn quiet_watch() -> super::Watch {
+        super::Watch {
+            pair: Vec::new(),
+            since: i64::MIN,
+            echoes: super::Echoes::default(),
+        }
+    }
+
+    #[test]
+    fn a_deliver_sees_each_rows_exact_log_identity() {
+        let temp = Temp::new("seam-rows");
+        let skip = other_event("x");
+        let one = chat_event("a", "one");
+        let two = chat_event("a", "two");
+        append(temp.path(), &[skip.clone(), one.clone(), two.clone()]);
+        let inode = log_inode(temp.path());
+        let sink = Recorder::new(None);
+
+        let mut outbound = Outbound::new(temp.path(), "s");
+        let pass = outbound.pump_with(&sink);
+
+        assert_eq!((pass.delivered, pass.skipped, pass.failure), (2, 1, None));
+        let first_start = width(&skip);
+        let second_start = first_start + width(&one);
+        let end = second_start + width(&two);
+        let meta = temp.path().to_path_buf();
+        assert_eq!(
+            sink.seen(),
+            vec![
+                (
+                    "[s] a\none".to_owned(),
+                    meta.clone(),
+                    inode,
+                    first_start,
+                    second_start
+                ),
+                ("[s] a\ntwo".to_owned(), meta, inode, second_start, end),
+            ]
+        );
+        assert_eq!(
+            outbound.cursor().unwrap(),
+            Some(Cursor { inode, offset: end })
+        );
+    }
+
+    #[test]
+    fn a_refused_row_stays_owed_with_the_sinks_own_failure() {
+        let temp = Temp::new("seam-owed");
+        let skip = other_event("x");
+        let one = chat_event("a", "one");
+        let two = chat_event("a", "two");
+        append(temp.path(), &[skip.clone(), one.clone(), two]);
+        let inode = log_inode(temp.path());
+        let owed_at = width(&skip) + width(&one);
+
+        let mut outbound = Outbound::new(temp.path(), "s");
+        let refusing = Recorder::new(Some("two"));
+        let pass = outbound.pump_with(&refusing);
+        assert_eq!(pass.delivered, 1);
+        assert_eq!(pass.failure, Some(PassFailure::Send(Refused)));
+        assert!(
+            pass.retry_after > Duration::ZERO,
+            "a refusal feeds the backoff"
+        );
+        // The skip may be checkpointed; the owed row is not consumed.
+        let durable = outbound.cursor().unwrap().unwrap();
+        assert_eq!(durable.inode, inode);
+        assert!(durable.offset <= owed_at, "the refused row was consumed");
+
+        // The next pass offers exactly the owed row again, and nothing before it.
+        let accepting = Recorder::new(None);
+        let again = outbound.pump_with(&accepting);
+        assert_eq!((again.delivered, again.failure), (1, None));
+        let seen = accepting.seen();
+        assert_eq!(seen.len(), 1);
+        assert_eq!((seen[0].0.as_str(), seen[0].3), ("[s] a\ntwo", owed_at));
+    }
+
+    #[test]
+    fn two_named_cursors_on_one_meta_dir_advance_apart() {
+        assert_eq!(super::CURSOR_FILE, "telegram-outbound.cursor");
+        let temp = Temp::new("seam-named");
+        append(temp.path(), &[chat_event("a", "one")]);
+        let first_path = temp.path().join("first.cursor");
+        let second_path = temp.path().join("second.cursor");
+        let sink = Recorder::new(None);
+
+        let mut first = Outbound::named(temp.path(), "s", quiet_watch(), "first.cursor");
+        assert_eq!(first.pump_with(&sink).delivered, 1);
+        let first_bytes = std::fs::read_to_string(&first_path).unwrap();
+        assert!(first_bytes.starts_with("ae-telegram-outbound-v1 "));
+        assert!(
+            !second_path.exists(),
+            "advancing one cursor wrote the other"
+        );
+        assert!(!temp.path().join(super::CURSOR_FILE).exists());
+
+        // The second cursor owes the same row: nothing it reads came from the first.
+        let mut second = Outbound::named(temp.path(), "s", quiet_watch(), "second.cursor");
+        assert_eq!(second.pump_with(&sink).delivered, 1);
+        assert_eq!(std::fs::read_to_string(&first_path).unwrap(), first_bytes);
+        let second_bytes = std::fs::read_to_string(&second_path).unwrap();
+        assert_eq!(second_bytes, first_bytes, "same row, same tag and offset");
+
+        append(temp.path(), &[chat_event("a", "two")]);
+        assert_eq!(first.pump_with(&sink).delivered, 1);
+        assert_eq!(std::fs::read_to_string(&second_path).unwrap(), second_bytes);
+        assert_ne!(std::fs::read_to_string(&first_path).unwrap(), first_bytes);
+
+        // The default constructors keep the Telegram name.
+        let mut default = Outbound::new(temp.path(), "s");
+        assert_eq!(default.pump_with(&sink).delivered, 2);
+        assert!(temp.path().join(super::CURSOR_FILE).exists());
     }
 }

@@ -38,6 +38,33 @@ const CONTROL_WAIT: Duration = Duration::from_secs(5);
 /// The two state files `status` reports on, in order.
 const STATE_FILES: [&str; 2] = ["tg_offset", "current_target"];
 
+/// The names and paths one machine-global bridge's lifecycle runs under: its
+/// tmux session, its state directory under `<ae-home>`, its config section,
+/// its control lock inside that directory and the hidden subcommand its daemon
+/// runs as. Every field is a compiled-in constant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Lifecycle {
+    /// The tmux session the daemon runs in.
+    pub(crate) tmux_session: &'static str,
+    /// The state directory's name under `<ae-home>`.
+    pub(crate) state_dir: &'static str,
+    /// The config section the intent flag lives in.
+    pub(crate) section: &'static str,
+    /// The control lock's name inside the state directory.
+    pub(crate) control_lock: &'static str,
+    /// The hidden subcommand the daemon is started as.
+    pub(crate) run_command: &'static str,
+}
+
+/// The Telegram bridge's lifecycle.
+pub(crate) const TELEGRAM: Lifecycle = Lifecycle {
+    tmux_session: TMUX_SESSION,
+    state_dir: STATE_DIR,
+    section: SECTION,
+    control_lock: CONTROL_LOCK,
+    run_command: crate::cli::TELEGRAM_RUN,
+};
+
 /// What the argv asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
@@ -406,13 +433,27 @@ pub fn autostart(
 /// on. A config that is absent or unreadable asks for nothing.
 #[must_use]
 pub fn configured(config: &Path) -> bool {
-    read_config(config).as_deref().is_some_and(enabled_in)
+    configured_in(config, TELEGRAM.section)
+}
+
+/// [`configured`] for the bridge whose config section is `section`.
+#[must_use]
+pub(crate) fn configured_in(config: &Path, section: &str) -> bool {
+    read_config(config)
+        .as_deref()
+        .is_some_and(|text| enabled_in_section(text, section))
 }
 
 /// Whether the bridge's tmux session is live — `None` when tmux did not answer.
 #[must_use]
 pub fn daemon_running(server: &ServerId) -> Option<bool> {
-    match transport::verify_session_absent(server, TMUX_SESSION) {
+    daemon_running_named(server, TELEGRAM.tmux_session)
+}
+
+/// [`daemon_running`] for the bridge whose tmux session is `session`.
+#[must_use]
+pub(crate) fn daemon_running_named(server: &ServerId, session: &str) -> Option<bool> {
+    match transport::verify_session_absent(server, session) {
         crate::tmux::StopProbe::Present => Some(true),
         crate::tmux::StopProbe::Absent => Some(false),
         crate::tmux::StopProbe::Unknown => None,
@@ -482,9 +523,15 @@ fn spawn_daemon(paths: &Paths, server: &ServerId) {
 /// [`spawn_daemon`] with the core NAMED — the upgrade knows which binary it
 /// wants the bridge on, and it is not the one this process is running.
 fn spawn_daemon_on(paths: &Paths, server: &ServerId, core: &Path) {
+    spawn_daemon_for(&TELEGRAM, paths, server, core);
+}
+
+/// [`spawn_daemon_on`] for the bridge `life` names: its subcommand, in its tmux
+/// session.
+pub(crate) fn spawn_daemon_for(life: &Lifecycle, paths: &Paths, server: &ServerId, core: &Path) {
     let command = vec![
         core.display().to_string(),
-        crate::cli::TELEGRAM_RUN.to_owned(),
+        life.run_command.to_owned(),
         paths.ae_home.display().to_string(),
         "--config".to_owned(),
         paths.config.display().to_string(),
@@ -495,7 +542,7 @@ fn spawn_daemon_on(paths: &Paths, server: &ServerId, core: &Path) {
     let (succeeded, _) = transport::run_tmux_op(&argv(
         server,
         &Op::NewDaemonSession {
-            name: TMUX_SESSION,
+            name: life.tmux_session,
             work_dir: &work_dir,
             command: &command,
         },
@@ -504,17 +551,26 @@ fn spawn_daemon_on(paths: &Paths, server: &ServerId, core: &Path) {
         return;
     }
     // Cosmetic only — these may fail without the bridge being any less started.
-    if let Some(id) = transport::observe_session_id(server, TMUX_SESSION) {
+    if let Some(id) = transport::observe_session_id(server, life.tmux_session) {
         let _ = transport::publish_option(server, tmux::OptionScope::Session, &id, "status", "off");
-        let _ = transport::rename_window(server, &id, TMUX_SESSION);
+        let _ = transport::rename_window(server, &id, life.tmux_session);
     }
 }
 
 /// Take the machine-global control lock, waiting at most `wait`.
 fn control_lock(ae_home: &Path, wait: Duration) -> io::Result<std::fs::File> {
-    let dir = ae_home.join(STATE_DIR);
+    control_lock_for(&TELEGRAM, ae_home, wait)
+}
+
+/// [`control_lock`] of the bridge `life` names, in its own state directory.
+pub(crate) fn control_lock_for(
+    life: &Lifecycle,
+    ae_home: &Path,
+    wait: Duration,
+) -> io::Result<std::fs::File> {
+    let dir = ae_home.join(life.state_dir);
     std::fs::create_dir_all(&dir)?;
-    crate::store::lock(&dir.join(CONTROL_LOCK), wait)
+    crate::store::lock(&dir.join(life.control_lock), wait)
 }
 
 /// Persist one refusal category, and mirror it into the launching session's
@@ -598,8 +654,14 @@ fn timestamp_shaped(text: &str) -> bool {
 /// Whether `[telegram] enabled` in this config text is a config-affirmative.
 #[must_use]
 pub fn enabled_in(config: &str) -> bool {
+    enabled_in_section(config, TELEGRAM.section)
+}
+
+/// [`enabled_in`] for the config section `section`.
+#[must_use]
+pub(crate) fn enabled_in_section(config: &str, section: &str) -> bool {
     matches!(
-        section_value(config, "enabled")
+        section_value_in(config, section, "enabled")
             .unwrap_or_default()
             .to_ascii_lowercase()
             .as_str(),
@@ -610,6 +672,12 @@ pub fn enabled_in(config: &str) -> bool {
 /// One `[telegram]` key's value, last assignment winning.
 #[must_use]
 pub fn section_value(config: &str, key: &str) -> Option<String> {
+    section_value_in(config, TELEGRAM.section, key)
+}
+
+/// [`section_value`] in the config section `section`.
+#[must_use]
+pub(crate) fn section_value_in(config: &str, section: &str, key: &str) -> Option<String> {
     let mut found = None;
     let mut in_section = false;
     for raw in config.lines() {
@@ -618,7 +686,7 @@ pub fn section_value(config: &str, key: &str) -> Option<String> {
             continue;
         }
         if let Some(inner) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            in_section = inner.trim() == SECTION;
+            in_section = inner.trim() == section;
             continue;
         }
         if !in_section {
@@ -655,27 +723,42 @@ pub fn section_value(config: &str, key: &str) -> Option<String> {
 ///
 /// The read or the atomic publish failing.
 pub fn persist_intent(config: &Path, value: bool) -> io::Result<()> {
+    persist_intent_in(config, TELEGRAM.section, value)
+}
+
+/// [`persist_intent`] into the config section `section`.
+///
+/// # Errors
+///
+/// The read or the atomic publish failing.
+pub(crate) fn persist_intent_in(config: &Path, section: &str, value: bool) -> io::Result<()> {
     let current = read_config(config);
     let mode = current.as_ref().map_or(0o600, |_| config_mode(config));
-    let next = rewritten(current.as_deref(), value);
+    let next = rewritten_in(current.as_deref(), section, value);
     publish(config, next.as_bytes(), mode)
 }
 
 /// The config text with `[telegram] enabled` set.
 #[must_use]
 pub fn rewritten(current: Option<&str>, value: bool) -> String {
+    rewritten_in(current, TELEGRAM.section, value)
+}
+
+/// [`rewritten`] with `enabled` set in the config section `section`.
+#[must_use]
+pub(crate) fn rewritten_in(current: Option<&str>, section: &str, value: bool) -> String {
     let value = if value { "true" } else { "false" };
     let Some(current) = current else {
-        return format!("[{SECTION}]\nenabled = {value}\n");
+        return format!("[{section}]\nenabled = {value}\n");
     };
-    let header = format!("[{SECTION}]");
+    let header = format!("[{section}]");
     if !current.lines().any(|line| line.trim() == header) {
         let separator = if current.is_empty() || current.ends_with('\n') {
             ""
         } else {
             "\n"
         };
-        return format!("{current}{separator}\n[{SECTION}]\nenabled = {value}\n");
+        return format!("{current}{separator}\n[{section}]\nenabled = {value}\n");
     }
     let mut out = String::with_capacity(current.len() + 32);
     let setting = format!("enabled = {value}\n");
@@ -959,6 +1042,112 @@ mod tests {
         let mirrored = (event.action.as_str(), event.summary.as_deref());
         let want = ("telegram_autostart_refused", Some("category=spawn-failed"));
         assert_eq!(mirrored, want);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ─── the lifecycle descriptor ────────────────────────────────────────
+
+    /// A second bridge's descriptor, for the seam tests only.
+    const OTHER: super::Lifecycle = super::Lifecycle {
+        tmux_session: "ae-other",
+        state_dir: "other",
+        section: "other",
+        control_lock: "control.lock",
+        run_command: "_other-run",
+    };
+
+    #[test]
+    fn the_telegram_descriptor_keeps_every_old_name() {
+        let want = super::Lifecycle {
+            tmux_session: "ae-telegram",
+            state_dir: "telegram",
+            section: "telegram",
+            control_lock: "control.lock",
+            run_command: "_telegram-run",
+        };
+        assert_eq!(super::TELEGRAM, want);
+        assert_eq!(super::TMUX_SESSION, "ae-telegram");
+    }
+
+    #[test]
+    fn another_section_is_read_and_rewritten_apart_from_telegram() {
+        let config = "[telegram]\nenabled = true\ntoken_file = t\n\n[other]\nenabled = off\n";
+        assert_eq!(
+            super::section_value_in(config, "other", "enabled").as_deref(),
+            Some("off")
+        );
+        assert!(!super::enabled_in_section(config, "other"));
+        assert!(super::enabled_in_section(config, "telegram"));
+        assert_eq!(super::section_value_in(config, "other", "token_file"), None);
+
+        let other_on = super::rewritten_in(Some(config), "other", true);
+        assert_eq!(
+            other_on,
+            "[telegram]\nenabled = true\ntoken_file = t\n\n[other]\nenabled = true\n"
+        );
+        let telegram_only = "[telegram]\nenabled = true\n";
+        assert_eq!(
+            super::rewritten_in(Some(telegram_only), "other", false),
+            "[telegram]\nenabled = true\n\n[other]\nenabled = false\n"
+        );
+        assert_eq!(
+            super::rewritten_in(None, "other", true),
+            "[other]\nenabled = true\n"
+        );
+    }
+
+    #[test]
+    fn the_telegram_wrappers_are_the_generic_calls_on_telegram() {
+        let configs = [
+            "",
+            "[telegram]\nenabled = yes # on\nenabled = \"off\"\n",
+            "[ telegram ]\n; c\nenabled=1\n[other]\nenabled = true\n",
+            "[other]\nenabled = true\n",
+        ];
+        for config in configs {
+            for key in ["enabled", "token_file"] {
+                assert_eq!(
+                    section_value(config, key),
+                    super::section_value_in(config, "telegram", key)
+                );
+            }
+            assert_eq!(
+                enabled_in(config),
+                super::enabled_in_section(config, "telegram")
+            );
+            for value in [true, false] {
+                assert_eq!(
+                    rewritten(Some(config), value),
+                    super::rewritten_in(Some(config), "telegram", value)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn each_bridge_takes_its_own_control_lock() {
+        let root = std::env::temp_dir().join(format!("ae-tg-lifelock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let zero = std::time::Duration::ZERO;
+
+        let telegram = super::control_lock_for(&super::TELEGRAM, &root, zero).unwrap();
+        assert!(super::lifecycle::path_exists(
+            &root.join("telegram").join("control.lock")
+        ));
+        assert!(
+            super::control_lock(&root, zero).is_err(),
+            "the same lock twice"
+        );
+        let other = super::control_lock_for(&OTHER, &root, zero);
+        assert!(other.is_ok(), "another bridge's lock is not Telegram's");
+        assert!(super::lifecycle::path_exists(
+            &root.join("other").join("control.lock")
+        ));
+        assert!(super::control_lock_for(&OTHER, &root, zero).is_err());
+        drop(telegram);
+        assert!(super::control_lock(&root, zero).is_ok());
+        drop(other);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

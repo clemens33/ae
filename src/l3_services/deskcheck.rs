@@ -67,7 +67,7 @@ use crate::time::Timestamp;
 use crate::tracked;
 
 #[path = "desk/answered.rs"]
-mod answered;
+pub(crate) mod answered;
 #[cfg(test)]
 #[path = "desk/check_tests.rs"]
 mod check_tests;
