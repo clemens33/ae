@@ -318,9 +318,11 @@ fn exact_body(len: usize, start: &str, end: &str) -> String {
         text.push_str(chunk);
     }
     let rem = len - text.len() - 1 - end.len();
-    if rem > 0 {
+    if rem > 1 {
         text.push(' ');
         text.push_str(&"y".repeat(rem - 1));
+    } else if rem == 1 {
+        text.push('x');
     }
     text.push(' ');
     text.push_str(end);
