@@ -178,6 +178,7 @@ mod moveback_spec;
 mod nativeview_alias;
 mod needsorcha_spec;
 mod needsorchb_spec;
+mod needsorchc_spec;
 mod o2guard_p2_spec;
 mod o2guard_spec;
 mod o4jump_pure_spec;
