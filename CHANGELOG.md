@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.87] - 2026-12-20
+Release proof: hp whole receipt of e980d279d4b078fb2ff0c5fa65cf64551aa8b12c
+- Specify owner answers in the seat pack
+- List the owner answers a seat pack carries
+- Move the seat pack git facts into a helper
+- Allow the three pedantic lints in the frozen owner answers spec
+- Scan every owner answer candidate until the list settles
+- Pin that an ask opened exactly seven days ago is no owner answer candidate
+- Specify one shared journal snapshot for the owner answers of a seat pack
+- Share one journal snapshot across the owner answers of a seat pack
+- Install the frozen pane exec census spec with a stub scanner
+- Add the pane exec census scanner
+- Start the non-spec pane fixtures with exec so Linux sh keeps no shell parent
+- Start the spec pane fixtures with exec so Linux sh keeps no shell parent
+- Move exec to the outer format of the o2guard fake tui panes
+- Allow the frozen pane exec spec its named-precondition expect
+
 ## [v2026.12.86] - 2026-12-20
 Release proof: hp whole receipt of 2c1abaf70d824689420dcc2a8c31d6afa5fd43bd
 - Specify named and quoted pane blockers for an undelivered brief
