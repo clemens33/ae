@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.88] - 2026-12-20
+Release proof: hp whole receipt of e5dd3e4cd1dfebee3fd155a4daa02849df70fa78
+- Add the acceptance spec of the orchestrator wait
+- Admit a wait on the orchestrator role, show it in the brief and let it escalate
+- Give the monitor card fixtures the orchestrator waits field
+- Spell the owner as a placeholder in the orchestrator wait refusal
+- Pin that only a wait on the orchestrator role is listed as needing it
+- Make the needsorcha t03b boss socket path portable to Linux tmux
+
 ## [v2026.12.87] - 2026-12-20
 Release proof: hp whole receipt of e980d279d4b078fb2ff0c5fa65cf64551aa8b12c
 - Specify owner answers in the seat pack
