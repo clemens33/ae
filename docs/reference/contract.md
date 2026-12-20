@@ -74,9 +74,10 @@ src/                — Rust sources. main.rs is thin (argv in, exit code out). 
                       positions, claimed in the watchdog checkpoint before its submit; that
                       checkpoint's reader is fuzzed as `watchdog_checkpoint`.
                       l3_services/pulse.rs is the orchestrator's change pulse: the set of seat
-                      states, owner requests and its own relay replies or closures it was last
-                      told, kept in the same checkpoint, and the `⟦ae:changes <n>⟧` block the next
-                      overview turn carries for the net change.
+                      states, lead-pair waits on the orchestrator role, owner requests and its own
+                      relay replies or closures it was last told, kept in the same checkpoint, the
+                      `⟦ae:changes <n>⟧` block the next overview turn carries for the net change,
+                      and the overview's `waiting on you:` line.
 src/l5_ui/app/            — `ae app`; src/l5_ui/app.rs is the coordinator (the `App` state, its
                       constants, `new`, `answer` and `absorb`). loader.rs the one
                       background reader; journals.rs its
