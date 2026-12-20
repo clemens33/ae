@@ -4015,6 +4015,10 @@ fn buffer_name(pane: &str) -> String {
 /// # Errors
 ///
 /// The directory, the temporary, its mode or its publication — each named.
+/// A `messages` that is not a real directory (a link, a file) is refused
+/// before anything is written, because every reader refuses it too: a body
+/// written through it could never be read back. A replacement between the
+/// proof and the write is the named same-user race, as for every reader.
 pub fn store_body(
     dir: &Path,
     reference: &str,
@@ -4024,6 +4028,8 @@ pub fn store_body(
     let messages = dir.join("messages");
     std::fs::create_dir_all(&messages)
         .map_err(|why| format!("could not create {} ({why})", messages.display()))?;
+    crate::store::prove_real_directory(&messages)
+        .map_err(|why| format!("refused {} ({why})", messages.display()))?;
     let stem = if is_name_safe(reference) {
         reference.to_owned()
     } else {
@@ -5182,6 +5188,14 @@ mod tests {
             "a ref that is not a name is stamped instead, and the action falls back: {name}"
         );
         assert_eq!(hostile.parent(), Some(dir.join("messages").as_path()));
+        // A `messages` that is a link is refused and nothing lands behind it.
+        let real = dir.join("real");
+        std::fs::rename(dir.join("messages"), &real).unwrap();
+        std::os::unix::fs::symlink(&real, dir.join("messages")).unwrap();
+        let before = std::fs::read_dir(&real).unwrap().count();
+        let refused = store_body(&dir, "ae-2", "send", "body").unwrap_err();
+        assert!(refused.starts_with("refused "), "{refused}");
+        assert_eq!(std::fs::read_dir(&real).unwrap().count(), before);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
