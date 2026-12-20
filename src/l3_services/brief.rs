@@ -2496,6 +2496,38 @@ mod tests {
     }
 
     #[test]
+    fn only_a_wait_on_the_role_is_listed_as_needing_the_orchestrator() {
+        let mut entry = SessionEntry::new("s", Status::Running);
+        entry.agents = [
+            ("lead", Some("@orchestrator")),
+            ("colead", Some("lead")),
+            ("scribe", Some("@other")),
+            ("critic", Some("other:lead")),
+            ("quiet", None),
+        ]
+        .iter()
+        .map(|(name, on)| {
+            let mut declaration = made("which slice first?", Some(AT));
+            if let crate::digest::Declaration::Made { on: target, .. } = &mut declaration {
+                *target = on.map(|raw| crate::wait_on::Target::parse(raw, "s").expect(raw));
+            }
+            AgentEntry {
+                declaration: Some(declaration),
+                ..seat(name, name, Some("waiting-agent"))
+            }
+        })
+        .collect();
+        assert_eq!(
+            super::orchestrator_waits(&entry, Timestamp::from_epoch(AT + 180)),
+            [super::OrchestratorWait {
+                owner: "lead".to_owned(),
+                age_secs: Some(180),
+                question: "which slice first?".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
     fn only_a_seat_the_world_calls_waiting_or_blocked_makes_a_row_off_the_worlds_own_declaration() {
         let mut entry = SessionEntry::new("s", Status::Running);
         entry.session_uuid = Some(UUID.to_owned());
