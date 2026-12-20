@@ -1367,9 +1367,9 @@ pub struct Row<'a> {
     pub meta_dir: &'a Path,
     /// The inode of that log.
     pub inode: u64,
-    /// The byte offset the row starts at: the cursor while it is owed.
+    /// The byte offset in that log where the row starts.
     pub start: u64,
-    /// The byte offset just past the row: the cursor once it is accepted.
+    /// The byte offset in that log just past the row.
     pub end: u64,
 }
 
@@ -4155,14 +4155,22 @@ mod tests {
             pass.retry_after > Duration::ZERO,
             "a refusal feeds the backoff"
         );
-        // The skip may be checkpointed; the owed row is not consumed.
-        let durable = outbound.cursor().unwrap().unwrap();
-        assert_eq!(durable.inode, inode);
-        assert!(durable.offset <= owed_at, "the refused row was consumed");
+        // The accepted row is checkpointed; the refused one is not consumed.
+        let durable = outbound.cursor().unwrap();
+        assert_eq!(
+            durable,
+            Some(Cursor {
+                inode,
+                offset: owed_at
+            })
+        );
+        drop(outbound);
 
-        // The next pass offers exactly the owed row again, and nothing before it.
+        // After a restart, which has lost the scan and the sent memory, the
+        // next pass offers exactly the owed row again, and nothing before it.
+        let mut restarted = Outbound::new(temp.path(), "s");
         let accepting = Recorder::new(None);
-        let again = outbound.pump_with(&accepting);
+        let again = restarted.pump_with(&accepting);
         assert_eq!((again.delivered, again.failure), (1, None));
         let seen = accepting.seen();
         assert_eq!(seen.len(), 1);

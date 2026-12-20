@@ -1052,7 +1052,7 @@ mod tests {
         tmux_session: "ae-other",
         state_dir: "other",
         section: "other",
-        control_lock: "control.lock",
+        control_lock: "other.lock",
         run_command: "_other-run",
     };
 
@@ -1141,7 +1141,11 @@ mod tests {
         );
         let other = super::control_lock_for(&OTHER, &root, zero);
         assert!(other.is_ok(), "another bridge's lock is not Telegram's");
+        // Its own directory AND its own lock name, both from the descriptor.
         assert!(super::lifecycle::path_exists(
+            &root.join("other").join("other.lock")
+        ));
+        assert!(!super::lifecycle::path_exists(
             &root.join("other").join("control.lock")
         ));
         assert!(super::control_lock_for(&OTHER, &root, zero).is_err());
