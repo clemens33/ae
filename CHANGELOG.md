@@ -2,6 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.86] - 2026-12-20
+Release proof: hp whole receipt of 2c1abaf70d824689420dcc2a8c31d6afa5fd43bd
+- Specify named and quoted pane blockers for an undelivered brief
+- Resolve the cli helpers through the crate root in the firstrun spec
+- Name what the pane shows when a spawn brief cannot be delivered
+- Show a pending brief blocker for a session whose liveness is unknown, and pin the new pane logic
+- Keep the indent of a pending brief line in the full brief card
+- Move the give-up reason of a retried brief into its own function
+- Allow expect in the frozen firstrun spec at its mod line
+- Capture the pane with its escapes when naming what blocks a brief
+- Pin when the retry leg reads the pane for a skip or a give-up
+- Keep the blocker tests inside the existing tests module of deliver
+- Share one pane read between the skip and give-up paths of the retry leg
+- Pin that a long pane quote leaves the preserved path whole in the give-up event, and correct the summary cap in the contract
+- Compare the give-up summary of the long-quote pin as text, not as escaped JSON
+- Restart a d54 voice scenario whose hold lapsed on a missed bound
+- Show the output of passing d54 voice tests so a restart appears in the log
+- Try a timed out loopback connect again with a fresh socket and restart a refused listener
+- Print every lost connect and restarted listener of the web send tests and show it for passing tests
+- Keep the start_listener signature and rebuild the sends on each start
+- Share one loopback connect that tries a timed out connect again, and use it at every web fixture connect
+- Name web_p5_links_spec without the smoke module path in the nextest override filter
+
 ## [v2026.12.85] - 2026-12-19
 Release proof: hp whole receipt of 2f5a737c48b85ce62eab842af66cd78d089b4ff1
 - Specify stale topic lines in the orchestrator overview
