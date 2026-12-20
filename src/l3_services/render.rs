@@ -436,9 +436,9 @@ const PEER_ROLE: &str = r" LEADERSHIP PEER: you are one of two EQUAL leads. Lead
 const LEAD_ROLE: &str = r" LEAD ROLE: keep triage, rulings, gates, adjudication and the human interface. Never delegate these. Delegate the rest by default under rule 9: implementation, tests, docs, chores, research, scoping, reproduction, evidence, and the reading of logs, transcripts, large files and long diffs, except the diff you are gating, which you read yourself. Ten lines of spec is what a brief needs, not a bar to clear before delegating, and a question a worker can answer in ten lines never earns a file in your own context.";
 
 /// How a lead seat puts the decision of item (2) of the console turns to the
-/// orchestrator, after those turns and never in them: the orchestrator's own
+/// orchestrator, and reports a result that needs none, after those turns and never in them: the orchestrator's own
 /// card shares them, and its own seat may not wait on the role.
-const ORCHESTRATOR_WAIT: &str = r" Put such a decision to the orchestrator with `state waiting-agent --on @orchestrator '<decision, numbered options, recommendation, path to detail>'`. Its interim-ruling relay ends the wait; an unanswered one reaches the human at the ordinary ceiling.";
+const ORCHESTRATOR_WAIT: &str = r" Put such a decision to the orchestrator with `state waiting-agent --on @orchestrator '<decision, numbered options, recommendation, path to detail>'`. Its interim-ruling relay ends the wait; an unanswered one reaches the human at the ordinary ceiling. Report a result that needs no decision with `send ae/orchestrator '<text>'`.";
 
 /// The dispatcher's role block, in the place of `LEAD_ROLE`: it routes and
 /// reports, and its charter (`[prompt] instructions`) says when each helper

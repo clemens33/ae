@@ -98,6 +98,10 @@ pub fn run(
         write!(err, "{USAGE}")?;
         return Ok(EXIT_USAGE);
     };
+    if let Some(refusal) = tracked::orchestrator_target_refusal(ACTION, &parsed.target) {
+        write!(err, "{refusal}")?;
+        return Ok(EXIT_USAGE);
+    }
     let caller_session = if caller_session.is_empty() {
         own_session
     } else {

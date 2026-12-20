@@ -144,6 +144,9 @@ pub fn parse(tail: &[String]) -> Result<Parsed, Usage> {
 pub struct Env {
     /// `AE_SENDER_OVERRIDE`.
     pub sender_override: Option<String>,
+    /// Whether `AE_SENDER_OVERRIDE` is set at all, empty or not UTF-8 included:
+    /// a report to the orchestrator refuses every override.
+    pub sender_override_set: bool,
     /// `_AE_EVENT_ACTION`.
     pub action: Option<String>,
     /// `_AE_EVENT_REF`.
@@ -424,7 +427,9 @@ pub(crate) fn run_with_seat(
         write!(err, "{USAGE}")?;
         return Ok(EXIT_USAGE);
     };
-    if let Some(refusal) = tracked::console_target_refusal(ACTION, &parsed.target) {
+    if let Some(refusal) = tracked::console_target_refusal(ACTION, &parsed.target)
+        .or_else(|| tracked::orchestrator_target_refusal(ACTION, &parsed.target))
+    {
         write!(err, "{refusal}")?;
         return Ok(EXIT_USAGE);
     }
@@ -568,6 +573,156 @@ pub(crate) fn run_with_seat(
         receipt_line(out, &action, &target_name, Some(&resolved.pane), outcome);
     }
     Ok(code)
+}
+
+// ---- the report to the orchestrator ----------------------------------------
+
+/// The most a report's body may hold: the bound a console body already keeps
+/// ([`crate::reply::CONSOLE_BODY_CAP`]), so `ae brief` reads every report
+/// whole.
+pub const REPORT_BODY_CAP: usize = 65_536;
+
+/// Whether `parsed` is a report: a send to exactly
+/// [`tracked::ORCHESTRATOR_DISPLAY`], answered by the shell before any other
+/// leg of the send helper.
+#[must_use]
+pub fn is_report(parsed: &Parsed) -> bool {
+    parsed.target == tracked::ORCHESTRATOR_DISPLAY
+}
+
+/// The refusal of a report that its words and the environment alone decide,
+/// before any pane is read: the text and the exit status. A report names its
+/// sender by its own pane, so every `AE_SENDER_OVERRIDE` is refused; it goes to
+/// the orchestrator of this ae home, so it takes no `--cross-session`.
+#[must_use]
+pub fn report_refused_words(parsed: &Parsed, env: &Env) -> Option<(String, u8)> {
+    let target = tracked::ORCHESTRATOR_DISPLAY;
+    if env.sender_override_set {
+        return Some((
+            format!(
+                "ae: send to {target} REFUSED — a report names its sender by its own pane, so AE_SENDER_OVERRIDE is refused. Nothing was recorded.\n"
+            ),
+            EXIT_USAGE,
+        ));
+    }
+    if parsed.cross_session {
+        return Some((
+            format!(
+                "ae: send to {target} REFUSED — a report goes to the orchestrator of this ae home and takes no --cross-session. Nothing was recorded.\n"
+            ),
+            EXIT_USAGE,
+        ));
+    }
+    if tracked::is_blank(&parsed.message) {
+        return Some((tracked::refusal(ACTION), EXIT_FAILED));
+    }
+    let size = parsed.message.len();
+    (size > REPORT_BODY_CAP).then(|| {
+        (
+            format!(
+                "ae: send to {target} REFUSED — a report holds at most {REPORT_BODY_CAP} bytes, this one {size}. Nothing was recorded.\n"
+            ),
+            EXIT_FAILED,
+        )
+    })
+}
+
+/// What a report says when its caller is refused, by the reason of the one
+/// check the wait shares ([`crate::state::role_refusal`]).
+#[must_use]
+pub(crate) const fn report_refusal_words(refusal: crate::state::RoleRefusal) -> &'static str {
+    use crate::state::RoleRefusal;
+    match refusal {
+        RoleRefusal::NotAtHome => {
+            "ae: send to ae/orchestrator not recorded: this pane is not proved to belong to the session this helper serves. Run the send helper of your own session."
+        }
+        RoleRefusal::HoldsRole => {
+            "ae: send to ae/orchestrator not recorded: this session holds the orchestrator role, so it does not report to itself."
+        }
+        RoleRefusal::NotLeadPair => {
+            "ae: send to ae/orchestrator not recorded: only the lead pair of a session reports to the orchestrator. Send the result to your owner instead."
+        }
+    }
+}
+
+/// What a report says when the calling pane names no proven seat.
+pub const REPORT_NO_IDENTITY: &str = "ae: send to ae/orchestrator not recorded: this pane is not a proved ae seat. Report from your own ae pane.";
+
+/// What a report says when no orchestrator runs to read it.
+pub const REPORT_NO_ORCHESTRATOR: &str = "ae: send to ae/orchestrator not recorded: no orchestrator is running, so nobody would read this report. Tell the human with say.";
+
+/// The stderr line of a recorded report when ae could not prove that the role
+/// is held and running. One line, whatever `why` holds.
+#[must_use]
+pub fn unproven_report_warning(why: &str) -> String {
+    let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!(
+        "ae: warning: send to ae/orchestrator: {}. The report is recorded; the orchestrator reads it only while it runs.",
+        why.trim_end_matches('.')
+    )
+}
+
+/// Record a report of the admitted seat `agent` at `slot`: its whole body in
+/// this session's `messages/`, then ONE `send` row to
+/// [`tracked::ORCHESTRATOR_DISPLAY`] in this session's own journal, under a
+/// fresh `report-` id. Nothing is resolved or pasted and no other journal is
+/// touched: the orchestrator's watchdog reads the row. No `_AE_EVENT_*` member
+/// is read.
+///
+/// # Errors
+///
+/// Only a failure to write `out` or `err`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the admitted seat, the words, the clock and the entropy, spelled out"
+)]
+pub fn report(
+    dir: &Path,
+    agent: &str,
+    slot: &str,
+    message: &str,
+    now: Timestamp,
+    entropy: u64,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<u8> {
+    let target = tracked::ORCHESTRATOR_DISPLAY;
+    let id = tracked::request_id(tracked::REPORT_PREFIX, now, entropy);
+    let body_file = match deliver::store_body(dir, &id, ACTION, message) {
+        Ok(path) => path.to_string_lossy().into_owned(),
+        Err(why) => {
+            writeln!(err, "ae: send to {target} not recorded: {why}")?;
+            return Ok(EXIT_FAILED);
+        }
+    };
+    let event = EventFields {
+        ts: now,
+        actor: agent,
+        action: ACTION,
+        target,
+        reference: &id,
+        actor_slot: slot,
+        actor_session: "",
+        target_slot: "",
+        target_session: "",
+        actor_session_id: "",
+        target_session_id: "",
+        target_server: "",
+        target_pane: "",
+        target_session_uuid: "",
+        caller_server: "",
+        caller_pane: "",
+        caller_session_uuid: "",
+        identity_gap: "",
+        summary: message,
+        body_file: &body_file,
+    };
+    if let Err(why) = store::open(dir).append_event(&tracked::event_line(&event)) {
+        writeln!(err, "ae: send to {target} not recorded: {why}")?;
+        return Ok(EXIT_FAILED);
+    }
+    receipt_line(out, ACTION, target, None, "recorded");
+    Ok(0)
 }
 
 fn retryable_delivery(delivery: &Result<deliver::Delivered, deliver::Failure>) -> bool {
