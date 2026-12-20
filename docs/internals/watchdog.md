@@ -181,7 +181,12 @@ signal too, but a 1-second backstop kills and reaps one that has not exited by t
 that wait reports `Failed`. A 600-second backstop ends a wait that nobody steps. `--interval` keeps every arithmetic role,
 and a rebind of the recorded server stops a stepped daemon with exit 1. `ae watchdog start
 <name> -- <flags>` refuses the flag with its usage. The integration rigs drive it through
-`tests/it/watchdog_step.rs`.
+`tests/it/watchdog_step.rs`. A done can be lost without any cycle failing: a signal that finds no
+waiter is kept for the next waiter, but a second one before that waiter comes cancels it (tmux
+3.7b), and the daemon ignores a failed done signal. So `Stepper::step_until_within` goes on when
+the caller's proof holds while a done stays overdue (30 seconds, or three times the slowest done
+seen), and a wait that ends without its proof writes the daemon's and the fixture's records to
+stderr.
 
 For the orchestrator only, launch persists `[workspace] sweep` as `sweep_sec`;
 that session fact outranks `AE_WATCHDOG_SWEEP_SEC`, which outranks 300. A

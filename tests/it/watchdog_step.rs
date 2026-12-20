@@ -364,11 +364,9 @@ impl Stepper {
                 let now = Instant::now();
                 if now.duration_since(looked) >= PROOF_POLL {
                     looked = now;
-                    if held.is_none() && holds() {
-                        held = Some(now);
-                    }
+                    held = if holds() { held.or(Some(now)) } else { None };
                 }
-                if held.is_some_and(|at| now.duration_since(at) >= grace) && holds() {
+                if held.is_some_and(|at| now.duration_since(at) >= grace) {
                     self.release(&self.done, &mut waiter);
                     return Waited::Proof;
                 }
