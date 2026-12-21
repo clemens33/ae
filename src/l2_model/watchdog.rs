@@ -6374,6 +6374,42 @@ mod tests {
         }
     }
 
+    /// The December stop joins only its own deeper wrap row, and the selection
+    /// counts only on a row that opens `N. `: digits without the dot, or the
+    /// dot without digits, open no option.
+    #[test]
+    fn the_december_stop_and_selection_need_their_own_numbered_rows() {
+        let Some(menu) = super::menu_for("claude") else {
+            panic!("claude has a limit menu");
+        };
+        let rows: Vec<&str> = DECEMBER_LIMIT_MENU.lines().collect();
+        assert!(rows[6].trim_start().starts_with("❯ 1. Stop and wait"));
+        assert_eq!(rows[7].trim(), "reset");
+        assert_eq!(rows[10].trim(), "12am");
+        let with = |edits: &[(usize, &'static str)]| {
+            let mut changed: Vec<&str> = rows.clone();
+            for &(at, row) in edits {
+                changed[at] = row;
+            }
+            changed.join("\n")
+        };
+        assert!(super::limit_menu(DECEMBER_LIMIT_MENU, menu).is_some());
+        let unselected = "    1. Stop and wait for limit to";
+        for (edits, why) in [
+            (vec![(7, "  reset")], "a wrap row no deeper than its option"),
+            (
+                vec![(6, unselected), (10, "     ❯ 12am")],
+                "the glyph on digits without the dot",
+            ),
+            (
+                vec![(6, unselected), (10, "     ❯ . 12am")],
+                "the glyph on the dot without digits",
+            ),
+        ] {
+            assert!(super::limit_menu(&with(&edits), menu).is_none(), "{why}");
+        }
+    }
+
     /// The account prompt is named only under its own title: the same rule,
     /// options and hint under another heading are no prompt ae measured.
     #[test]
