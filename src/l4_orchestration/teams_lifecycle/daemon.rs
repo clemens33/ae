@@ -227,7 +227,7 @@ pub fn daemon(tail: &[String], census: Census, err: &mut impl Write) -> crate::e
     if let Some(code) = admitted(&args.paths, err)? {
         return Ok(code);
     }
-    if let Err(why) = owner::write(&state, &record) {
+    if let Err(why) = acknowledge(&state, &record) {
         writeln!(err, "teams: cannot write the owner record ({why})")?;
         return Ok(EXIT_FAILED);
     }
@@ -328,6 +328,15 @@ pub(super) fn turn(
         }
         pass.next_due
     })
+}
+
+/// Void the spawn reservation, then write the owner record. This daemon holds
+/// the owner lock, so the reservation has done its work. The void comes first:
+/// a launch that saw the record may kill this daemon and must not wait the
+/// reservation out. A failed void only keeps the short reservation, as before.
+fn acknowledge(state: &Path, record: &Owner) -> std::io::Result<()> {
+    let _ = source::void_spawning(state);
+    owner::write(state, record)
 }
 
 /// Sleep in [`SLICE`]s (`nap`) until `clock` reaches `wake`, or until it
@@ -496,7 +505,7 @@ mod tests {
             doctor_verdict, identity_of, one_pane_is, owner, probe_owner, prove, restart_on, run,
             source, start_with, stop, write_halts,
         };
-        use super::super::{Admission, admission, daemon};
+        use super::super::{Admission, acknowledge, admission, daemon};
 
         /// A private tmux server, ended on drop.
         struct Server(ServerId);
@@ -971,6 +980,62 @@ mod tests {
                 source::write_spawning(&state, at).expect("reserve");
                 assert_eq!(revive(), Autostart::Refused(source::Told::Settings));
             }
+            assert!(!scratch.root.join("s").exists());
+        }
+
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code reads and probes its fixtures directly"
+        )]
+        #[test]
+        fn an_acknowledged_daemon_voids_the_reservation_so_a_launch_after_its_death_goes_on() {
+            let scratch = ScratchDir::new("drv-ack");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
+            // Settings that refuse past the reservation: the revive tells
+            // whether the reservation held it, and spawns nothing.
+            let broken = fs::read_to_string(&paths.config)
+                .expect("config")
+                .replace("account_id =", "wrong_account_setting =");
+            fs::write(&paths.config, broken).expect("break settings past the reservation");
+            let state = record(&paths.ae_home, &paths.config, &paths.home);
+            let server = ServerId::Selected(Selector::Socket(scratch.root.join("s")));
+            let revive = || autostart_on(&paths.ae_home, &server, Path::new("/bin/false"), false);
+            source::write_spawning(&state, crate::time::Timestamp::now().epoch()).expect("reserve");
+            assert_eq!(revive(), Autostart::Held, "the daemon is not up yet");
+            let daemon_record = owner::Owner {
+                socket: scratch.root.join("s").display().to_string(),
+                server_pid: 1,
+                server_start: 1,
+                pid: 2,
+                identity: "x".to_owned(),
+                stamp: STAMP.to_owned(),
+                version: "1".to_owned(),
+            };
+            // The void comes before the record: a record that cannot be
+            // published still finds the reservation void.
+            let outside = owner::Owner {
+                pid: 0,
+                ..daemon_record.clone()
+            };
+            assert!(acknowledge(&state, &outside).is_err());
+            assert_eq!(owner::read(&state), owner::Record::Absent);
+            assert_eq!(
+                source::read_spawning(&state),
+                None,
+                "void before the record"
+            );
+            source::write_spawning(&state, crate::time::Timestamp::now().epoch()).expect("reserve");
+            assert_eq!(revive(), Autostart::Held, "reserved again");
+            acknowledge(&state, &daemon_record).expect("acknowledge");
+            assert_eq!(owner::read(&state), owner::Record::Parsed(daemon_record));
+            assert_eq!(
+                source::read_spawning(&state),
+                None,
+                "the reservation is void"
+            );
+            // The daemon died: its owner lock is free, and the next launch
+            // is not held by the reservation of the spawn that started it.
+            assert_eq!(revive(), Autostart::Refused(source::Told::Settings));
             assert!(!scratch.root.join("s").exists());
         }
 

@@ -262,7 +262,7 @@ impl Worker {
                 self.save_halt()?;
             }
             Some(halt) => self.set_halt(halt, now, out)?,
-            None => self.unhalting(failure.kind, now, out)?,
+            None => self.unhalting(failure, now, out)?,
         }
         Ok(())
     }
@@ -287,11 +287,15 @@ impl Worker {
 
     /// A failure without a halt: a streak told after ten minutes, or an
     /// episode told at once.
-    fn unhalting(&mut self, kind: FailureKind, now: i64, out: &mut Cycle) -> Step {
+    fn unhalting(&mut self, failure: Failure, now: i64, out: &mut Cycle) -> Step {
+        let kind = failure.kind;
         if let Some(class) = streak_class(kind) {
             // The same failures open the one connectivity episode, durable
-            // with the streak below.
-            self.reach_lost(now);
+            // with the streak below; a send that may have reached the
+            // gateway stays its owner's ambiguity and opens none.
+            if failure.is_not_sent() {
+                self.reach_lost(now);
+            }
             let index = self
                 .halt
                 .streaks

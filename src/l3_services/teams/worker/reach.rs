@@ -1,7 +1,9 @@
 //! One durable connectivity episode: a connect, timeout, transport or 5xx
-//! failure opens it, the first successful permitted list or profile closes it
-//! in one halt write and owes the recovery post when it lasted ten minutes,
-//! and the orchestrator seat gets one local row while it is open.
+//! failure opens it, unless it is a send that may have reached the gateway
+//! (that one stays its owner's ambiguity), the first successful permitted list
+//! or profile closes it in one halt write and owes the recovery post when it
+//! lasted ten minutes, and the orchestrator seat gets one local row while it
+//! is open.
 //!
 //! While it is open, and while its recovery post is owed, no ordinary send
 //! goes out: ledger roots, other episodes and the outbound rows wait.
@@ -154,7 +156,7 @@ impl Worker {
     }
 
     /// Test only: a connectivity failure of a call outside the cycle at
-    /// `now`, as a failed send of the outbound pass records it.
+    /// `now`, as a send of the outbound pass that could not connect records it.
     #[cfg(test)]
     pub(crate) fn lose_reach(&mut self, now: i64) {
         self.backoff = self.backoff.max(1);
@@ -536,5 +538,44 @@ mod tests {
                 if text == "ae bridge was unreachable from 11:48Z to 12:00Z; catching up"))
         );
         let _ = fs::remove_dir_all(root);
+    }
+
+    /// Plan-r4 §2 amendment (lead ruling 2026-12-21): a send failure that may
+    /// have reached the gateway keeps its owner's ambiguity and the streak, and
+    /// opens no episode; a send connect failure and every profile or list
+    /// failure of a connectivity class open it.
+    #[test]
+    fn only_a_failure_proven_not_sent_opens_the_episode() {
+        use crate::teams::{Failure, FailureKind, Op};
+        let opens = |kind: FailureKind, phase: Op| {
+            let root = scratch(&format!("opens-{kind:?}-{phase:?}"));
+            let mut worker = worker(&root);
+            let mut out = Cycle::default();
+            worker
+                .failed(Failure { kind, phase }, NOW, &mut out)
+                .expect("the failure policy");
+            let state = halt(&root);
+            let _ = fs::remove_dir_all(root);
+            assert_eq!(
+                state.streaks.len(),
+                1,
+                "the streak counts {kind:?} {phase:?}"
+            );
+            state.reach.map(|reach| reach.start)
+        };
+        for kind in [
+            FailureKind::Timeout,
+            FailureKind::Transport,
+            FailureKind::Http(503),
+        ] {
+            assert_eq!(opens(kind, Op::Send), None, "an ambiguous send {kind:?}");
+            assert_eq!(opens(kind, Op::List), Some(NOW), "a list {kind:?}");
+            assert_eq!(opens(kind, Op::Profile), Some(NOW), "a profile {kind:?}");
+        }
+        assert_eq!(
+            opens(FailureKind::Connect, Op::Send),
+            Some(NOW),
+            "a send that never connected"
+        );
     }
 }

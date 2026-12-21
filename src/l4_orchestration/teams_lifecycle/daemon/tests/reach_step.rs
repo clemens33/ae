@@ -215,7 +215,7 @@ fn an_episode_the_outbound_pass_opens_is_proved_by_the_profile_per_backoff_step(
     let mut worker = Worker::open(Client::new(settings), &state, T).expect("worker");
     let mut timers = Timers::new(T, Duration::from_mins(1));
     let wake = timers.step(&mut worker, T, &Nobody, &Nobody, &mut |worker, now| {
-        // A send of the pass finds the gateway gone.
+        // A send of the pass cannot connect: the gateway is gone.
         gateway.set_down(true);
         worker.lose_reach(now);
         // The pass is due again before the second proof.
