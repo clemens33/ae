@@ -802,19 +802,37 @@ fn telegram_tail(preamble: &Preamble, tail: &[String]) -> Vec<String> {
     words
 }
 
-/// `ae teams`'s argv: the selected config and the resolved server FIRST, so a
-/// flag the human typed after them wins (the lifecycle reads the last one), and
-/// no `--home`: the bridge expands `~` against the user's own home, which the
-/// lifecycle derives from the state root.
+/// `ae teams`'s argv: the selected config FIRST, so a `--config` the human
+/// typed after it wins (the lifecycle reads the last one); the resolved server
+/// only when the human typed neither server flag, so a lone typed half is still
+/// refused as an incomplete pair; and no `--home`: the bridge expands `~`
+/// against the user's own home, which the lifecycle derives from the state
+/// root.
 fn teams_tail(preamble: &Preamble, tail: &[String]) -> Vec<String> {
     let mut words = Vec::new();
     if let Some(global) = &preamble.global {
         words.push("--config".to_owned());
         words.push(global.to_string_lossy().into_owned());
     }
-    words.extend(preamble.server_argv());
+    if !typed_server_flag(tail) {
+        words.extend(preamble.server_argv());
+    }
     words.extend_from_slice(tail);
     words
+}
+
+/// Whether `tail` names `--server` or `--server-kind` in a flag position: the
+/// value after any of the lifecycle's four flags is skipped, as it parses.
+fn typed_server_flag(tail: &[String]) -> bool {
+    let mut rest = tail;
+    while let [word, after @ ..] = rest {
+        match word.as_str() {
+            "--server" | "--server-kind" => return true,
+            "--config" | "--home" => rest = after.get(1..).unwrap_or_default(),
+            _ => rest = after,
+        }
+    }
+    false
 }
 
 /// Whether `name` could be a DIRECT CHILD of the sessions root, by pure string

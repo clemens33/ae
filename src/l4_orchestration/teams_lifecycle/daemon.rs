@@ -149,6 +149,10 @@ pub fn daemon(tail: &[String], census: Census, err: &mut impl Write) -> crate::e
         writeln!(err, "teams: cannot create {} ({why})", state.display())?;
         return Ok(EXIT_FAILED);
     }
+    if store::prove_real_directory(&state).is_err() {
+        writeln!(err, "teams: {} is not a real directory", state.display())?;
+        return Ok(EXIT_FAILED);
+    }
     // A short wait: a status or start probe holds a free lock for an instant.
     let _owner = match store::lock(&state.join(OWNER_LOCK), OWNER_WAIT) {
         Ok(file) => file,

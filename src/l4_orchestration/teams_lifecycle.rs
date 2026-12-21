@@ -94,6 +94,15 @@ pub(crate) enum OwnerLock {
 
 /// Probe the owner lock in `state_dir` without creating anything.
 pub(crate) fn probe_owner(state_dir: &Path) -> OwnerLock {
+    // Nothing is opened through a state path that is not a real directory: a
+    // link to another root would hand us that root's owner.
+    if !matches!(
+        store::source_presence(state_dir),
+        store::SourcePresence::Absent
+    ) && store::prove_real_directory(state_dir).is_err()
+    {
+        return OwnerLock::Unprobed;
+    }
     let path = state_dir.join(OWNER_LOCK);
     match store::source_presence(&path) {
         store::SourcePresence::Absent => OwnerLock::Absent,
@@ -373,6 +382,19 @@ pub(crate) fn start_with(
     if settings_of(paths, err)?.is_none() {
         return Ok(EXIT_FAILED);
     }
+    let state = state_dir(paths);
+    if !matches!(
+        store::source_presence(&state),
+        store::SourcePresence::Absent
+    ) && store::prove_real_directory(&state).is_err()
+    {
+        writeln!(
+            err,
+            "ae teams: state unknown ({} is not a real directory); nothing was started",
+            state.display()
+        )?;
+        return Ok(EXIT_FAILED);
+    }
     let Ok(_control) = control_lock_for(&TEAMS, &paths.ae_home, CONTROL_WAIT) else {
         writeln!(err, "ae teams: busy (start/stop in progress) — try again")?;
         return Ok(EXIT_FAILED);
@@ -381,7 +403,6 @@ pub(crate) fn start_with(
     let Some(settings) = settings_of(paths, err)? else {
         return Ok(EXIT_FAILED);
     };
-    let state = state_dir(paths);
     let lock = match probe_owner(&state) {
         OwnerLock::Held => return held_start(paths, &state, out, err),
         OwnerLock::Unprobed => {
