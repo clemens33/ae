@@ -6088,6 +6088,50 @@ mod tests {
     }
 
     #[test]
+    fn the_december_menu_requires_a_numbered_stop_with_its_own_continuation() {
+        // Remove the independent limit notice above the rule.
+        let dialog = DECEMBER_LIMIT_MENU
+            .lines()
+            .skip(3)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let other_selected = dialog
+            .replace("  ❯ 1. Stop", "    1. Stop")
+            .replace("    2. Wait", "  ❯ 2. Wait");
+        let continuation_only = other_selected
+            .replace(
+                "    1. Stop and wait for limit to",
+                "    1. Resume the session",
+            )
+            .replace(
+                "       reset",
+                "       Stop and wait for limit to\n       reset",
+            );
+        let same_indent = other_selected.replace("       reset", "    reset");
+        let orphan_selection = dialog
+            .replace("  ❯ 1. Stop", "    1. Stop")
+            .replace("       automatically", "  ❯    automatically");
+        for (frame, why) in [
+            (
+                continuation_only,
+                "the text is a continuation of an unrelated option",
+            ),
+            (
+                same_indent,
+                "the second row is not indented deeper than the option",
+            ),
+            (
+                orphan_selection,
+                "the selection glyph is not on a numbered option",
+            ),
+        ] {
+            assert_ne!(frame, dialog, "{why}: changed specimen");
+            assert_eq!(limit_notice(&frame, "claude"), None, "{why}\n{frame}");
+            assert!(!super::limit_menu_idle(&frame, "claude"), "{why}\n{frame}");
+        }
+    }
+
+    #[test]
     fn the_december_menu_rule_does_not_change_other_prompt_readers() {
         let trust = claude_frame("claude-trust/claude-trust-modal-80x24.txt");
         assert!(claude(&trust).is_some());
@@ -6192,6 +6236,26 @@ mod tests {
         let foreign = frame.replace("  🧠", "  agent output rather than model row 🧠");
         assert_ne!(foreign, frame);
         no_limit(&foreign, "no positively recognized footer");
+    }
+
+    #[test]
+    fn the_december_answered_footer_cannot_hide_a_running_turn_behind_work() {
+        let busy = claude_frame("harness-state/claude-busy-167x40.txt");
+        let spinner = busy
+            .lines()
+            .find(|row| row.starts_with("✻ Enchanting"))
+            .unwrap_or_default();
+        assert!(!spinner.is_empty());
+        let rule = "─".repeat(99);
+        let running = DECEMBER_ANSWERED_LIMIT.replacen(
+            &rule,
+            &format!("{spinner}\n  ⎿  preparing response\n{rule}"),
+            1,
+        );
+        assert_ne!(running, DECEMBER_ANSWERED_LIMIT);
+        assert_eq!(limit_notice(&running, "claude"), None, "{running}");
+        assert_eq!(throttle_class(&running, "claude"), None, "{running}");
+        assert_eq!(super::limit_rows(&running, "claude"), None, "{running}");
     }
 
     /// The menu counts only as the live bottom of the tool's own frame:
