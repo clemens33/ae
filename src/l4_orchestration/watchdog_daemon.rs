@@ -1589,7 +1589,8 @@ fn run_paced(
         meta_dir,
         Some(crate::lifecycle::meta_value(&bytes, "config").as_str()),
         knobs.tg_supervise_secs,
-    );
+    )
+    .teams_suppressed(crate::doors::no_autostart());
 
     let mut stepped = step.map(|channel| StepPace::new(server.clone(), channel));
     let code = watch(

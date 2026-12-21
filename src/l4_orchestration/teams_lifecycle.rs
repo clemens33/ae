@@ -27,6 +27,7 @@ use crate::{tmux, transport};
 mod daemon;
 pub(crate) mod intent;
 pub mod owner;
+pub mod source;
 
 #[cfg(test)]
 pub(crate) use crate::telegram_lifecycle::config_write_lock;
@@ -36,6 +37,7 @@ pub use daemon::daemon;
 
 use intent::Intent;
 use owner::{Owner, Record};
+use source::{Source, SourceRead, Told};
 
 /// The usage line, plus the two path and two server flags.
 pub const USAGE: &str = "Usage: ae teams <start|stop|status> [--config <file>] [--home <dir>] [--server-kind <kind>] [--server <value>]";
@@ -249,22 +251,23 @@ pub fn run(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
-    let mut paths = Paths::under(ae_home);
+    let mut typed = Typed::default();
     let mut action = None;
     let (mut kind, mut value) = (String::new(), String::new());
     let mut rest = tail;
     while let [word, after @ ..] = rest {
         rest = after;
         match word.as_str() {
-            "--config" | "--home" | "--server-kind" | "--server" => {
+            "--config" | "--home" | "--preamble-config" | "--server-kind" | "--server" => {
                 let Some((given, tail)) = rest.split_first() else {
                     writeln!(err, "{USAGE}")?;
                     return Ok(EXIT_USAGE);
                 };
                 match word.as_str() {
                     // Absolute before the daemon runs in another directory.
-                    "--config" => paths.config = crate::doors::cwd().join(given),
-                    "--home" => paths.home = crate::doors::cwd().join(given),
+                    "--config" => typed.config = Some(crate::doors::cwd().join(given)),
+                    "--home" => typed.home = Some(crate::doors::cwd().join(given)),
+                    "--preamble-config" => typed.preamble = Some(crate::doors::cwd().join(given)),
                     "--server-kind" => given.clone_into(&mut kind),
                     _ => given.clone_into(&mut value),
                 }
@@ -284,18 +287,124 @@ pub fn run(
             return Ok(EXIT_USAGE);
         }
     };
-    match action.as_deref() {
-        Some("start") => {
-            if let Some(core) = crate::shape::resolved_exe() {
-                start_with(&paths, &server, &core, ACK_WAIT, out, err)
+    match action.as_deref().unwrap_or("status") {
+        "start" => {
+            if let Some(core) = own_core() {
+                start_typed(ae_home, &typed, &server, &core, ACK_WAIT, out, err)
             } else {
                 writeln!(err, "ae teams: this process cannot name its own binary")?;
                 Ok(EXIT_FAILED)
             }
         }
-        Some("stop") => stop(&paths, out, err),
+        "stop" => stop(ae_home, &typed, out, err),
         // A bare `ae teams` is `status`.
-        _ => status(&paths, out),
+        _ => status_typed(ae_home, &typed, out, err),
+    }
+}
+
+/// This binary, as a start and a revive spawn it: the one self-resolution
+/// site. The upgrade restart spawns the core it is handed instead.
+fn own_core() -> Option<PathBuf> {
+    crate::shape::resolved_exe()
+}
+
+/// The paths one command was handed: the typed `--config` and `--home`, and
+/// the global config the CLI preamble passed (`--preamble-config`).
+#[derive(Default)]
+struct Typed {
+    config: Option<PathBuf>,
+    home: Option<PathBuf>,
+    preamble: Option<PathBuf>,
+}
+
+/// The paths a command acts on.
+enum Resolved {
+    /// The recorded source, or with none recorded the typed flags, else the
+    /// preamble, else the defaults.
+    Same(Paths),
+    /// A typed flag that differs from the recorded source (first), and the
+    /// paths it names: a move for `start`, a refusal for `stop` and `status`.
+    Differs(Source, Paths),
+    /// The source file is there and unreadable.
+    Damaged,
+}
+
+impl Typed {
+    /// Both paths of `paths`, as if typed.
+    #[cfg(test)]
+    fn explicit(paths: &Paths) -> Self {
+        Self {
+            config: Some(paths.config.clone()),
+            home: Some(paths.home.clone()),
+            preamble: None,
+        }
+    }
+
+    /// Resolve against the source recorded under `ae_home` now. The preamble
+    /// never moves a recorded source: only a typed flag does. A start and a
+    /// stop resolve again under the control lock, so a move that won the lock
+    /// first is what they act on.
+    fn resolve(&self, ae_home: &Path) -> Resolved {
+        let mut paths = Paths::under(ae_home);
+        match source::read(&paths.ae_home.join(TEAMS.state_dir)) {
+            SourceRead::Damaged => Resolved::Damaged,
+            SourceRead::Recorded(recorded) => {
+                let differs = self.config.as_ref().is_some_and(|c| *c != recorded.config)
+                    || self.home.as_ref().is_some_and(|h| *h != recorded.home);
+                paths.config = self
+                    .config
+                    .clone()
+                    .unwrap_or_else(|| recorded.config.clone());
+                paths.home = self.home.clone().unwrap_or_else(|| recorded.home.clone());
+                if differs {
+                    Resolved::Differs(recorded, paths)
+                } else {
+                    Resolved::Same(paths)
+                }
+            }
+            SourceRead::Absent => {
+                if let Some(config) = self.config.clone().or_else(|| self.preamble.clone()) {
+                    paths.config = config;
+                }
+                if let Some(home) = self.home.clone() {
+                    paths.home = home;
+                }
+                Resolved::Same(paths)
+            }
+        }
+    }
+
+    /// The paths a `start` (a move allowed) or a `stop` acts on now, or
+    /// `None` with the refusal written.
+    fn admitted(
+        &self,
+        ae_home: &Path,
+        moves: bool,
+        err: &mut impl Write,
+    ) -> crate::error::Result<Option<Paths>> {
+        match self.resolve(ae_home) {
+            Resolved::Damaged => {
+                writeln!(
+                    err,
+                    "ae teams: the bridge source is unreadable ({}); nothing was changed",
+                    ae_home
+                        .join(TEAMS.state_dir)
+                        .join(source::SOURCE_FILE)
+                        .display()
+                )?;
+                Ok(None)
+            }
+            Resolved::Differs(recorded, _) if !moves => {
+                writeln!(
+                    err,
+                    "ae teams: the bridge runs from {} (home {}); a different --config or --home would not stop it; nothing was stopped",
+                    recorded.config.display(),
+                    recorded.home.display()
+                )?;
+                Ok(None)
+            }
+            Resolved::Same(paths) | Resolved::Differs(_, paths) => Ok(Some(paths)),
+        }
     }
 }
 
@@ -365,11 +474,13 @@ fn record_enabled(paths: &Paths, err: &mut impl Write) -> crate::error::Result<b
     }
 }
 
-/// The start path with the core and the acknowledgement bound named.
+/// The start path with the core and the acknowledgement bound named, for
+/// `paths` as if both were typed: a move when they differ from the record.
 ///
 /// # Errors
 ///
 /// Only writing to `out`/`err`.
+#[cfg(test)]
 pub(crate) fn start_with(
     paths: &Paths,
     server: &ServerId,
@@ -378,9 +489,38 @@ pub(crate) fn start_with(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
-    // BEFORE the lock: a start that cannot work leaves nothing behind.
-    if settings_of(paths, err)?.is_none() {
-        return Ok(EXIT_FAILED);
+    start_typed(
+        &paths.ae_home,
+        &Typed::explicit(paths),
+        server,
+        core,
+        ack_wait,
+        out,
+        err,
+    )
+}
+
+/// The source a start of `paths` records.
+fn wanted_of(paths: &Paths) -> Source {
+    Source {
+        config: paths.config.clone(),
+        home: paths.home.clone(),
+    }
+}
+
+/// Every check a start makes before it may create anything, and again under
+/// the control lock: the settings load, the source would record and the state
+/// path is a real directory or absent. `None` with the refusal written.
+fn start_checks(paths: &Paths, err: &mut impl Write) -> crate::error::Result<Option<Settings>> {
+    let Some(settings) = settings_of(paths, err)? else {
+        return Ok(None);
+    };
+    if source::render(&wanted_of(paths)).is_none() {
+        writeln!(
+            err,
+            "ae teams: could not record the bridge source (a path is not absolute UTF-8 of at most 1024 bytes without control characters); nothing was changed"
+        )?;
+        return Ok(None);
     }
     let state = state_dir(paths);
     if !matches!(
@@ -393,22 +533,76 @@ pub(crate) fn start_with(
             "ae teams: state unknown ({} is not a real directory); nothing was started",
             state.display()
         )?;
+        return Ok(None);
+    }
+    Ok(Some(settings))
+}
+
+/// `teams start`: the typed paths resolved before the control lock and again
+/// under it.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the start order of docs/reference/teams.md, one step per paragraph"
+)]
+fn start_typed(
+    ae_home: &Path,
+    typed: &Typed,
+    server: &ServerId,
+    core: &Path,
+    ack_wait: Duration,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
+    // BEFORE the lock: a start that cannot work leaves nothing behind.
+    let Some(paths) = typed.admitted(ae_home, true, err)? else {
+        return Ok(EXIT_FAILED);
+    };
+    if start_checks(&paths, err)?.is_none() {
         return Ok(EXIT_FAILED);
     }
-    let Ok(_control) = control_lock_for(&TEAMS, &paths.ae_home, CONTROL_WAIT) else {
+    let Ok(_control) = control_lock_for(&TEAMS, ae_home, CONTROL_WAIT) else {
         writeln!(err, "ae teams: busy (start/stop in progress) — try again")?;
         return Ok(EXIT_FAILED);
     };
-    // Again under the lock: the config may have changed while it waited.
-    let Some(settings) = settings_of(paths, err)? else {
+    // Again under the lock: a move or a config edit may have won it first.
+    let Some(paths) = typed.admitted(ae_home, true, err)? else {
         return Ok(EXIT_FAILED);
     };
+    let paths = &paths;
+    let Some(settings) = start_checks(paths, err)? else {
+        return Ok(EXIT_FAILED);
+    };
+    let state = state_dir(paths);
+    let wanted = wanted_of(paths);
+    let recorded = match source::read(&state) {
+        SourceRead::Damaged => {
+            writeln!(
+                err,
+                "ae teams: the bridge source is unreadable; nothing was started"
+            )?;
+            return Ok(EXIT_FAILED);
+        }
+        SourceRead::Absent => None,
+        SourceRead::Recorded(recorded) => Some(recorded),
+    };
+    let same_source = recorded.as_ref() == Some(&wanted);
     let lock = match probe_owner(&state) {
-        OwnerLock::Held => return held_start(paths, &state, out, err),
+        OwnerLock::Held if same_source => return held_start(paths, &state, out, err),
+        OwnerLock::Held => {
+            writeln!(
+                err,
+                "ae teams: state unknown (the owner lock is held and the bridge may run from {}); run ae teams stop first; nothing was started",
+                recorded.as_ref().map_or_else(
+                    || "unrecorded paths".to_owned(),
+                    |recorded| recorded.config.display().to_string()
+                )
+            )?;
+            return Ok(EXIT_FAILED);
+        }
         OwnerLock::Unprobed => {
             writeln!(
                 err,
-                "ae teams: state unknown (the owner lock could not be probed); nothing was started"
+                "ae teams: state unknown (the owner lock could not be probed); run ae teams stop first; nothing was started"
             )?;
             return Ok(EXIT_FAILED);
         }
@@ -424,6 +618,34 @@ pub(crate) fn start_with(
             file
         }
     };
+    // Recorded under the held owner lock, before the state opens: autostart,
+    // revive and the upgrade restart only ever act on this record.
+    // The same source is synced again: a retry after a rename whose sync
+    // failed makes that record durable before anything starts.
+    let recorded = if same_source {
+        source::sync_dir(&state).map_err(source::WriteFailed::Unsynced)
+    } else {
+        source::write(&state, &wanted)
+    };
+    match recorded {
+        Ok(()) => {}
+        Err(source::WriteFailed::Unwritten(why)) => {
+            writeln!(
+                err,
+                "ae teams: could not record the bridge source ({why}); nothing was changed"
+            )?;
+            return Ok(EXIT_FAILED);
+        }
+        // The rename may stand after a crash: say so, and start nothing on a
+        // record that is not durable.
+        Err(unsynced @ source::WriteFailed::Unsynced(_)) => {
+            writeln!(
+                err,
+                "ae teams: {unsynced}; the new source may or may not be recorded; nothing was enabled or started"
+            )?;
+            return Ok(EXIT_FAILED);
+        }
+    }
     let now = crate::time::Timestamp::now().epoch();
     let released = Worker::open(Client::new(settings), &state, now)
         .map_err(|why| format!("cannot open the bridge state ({why:?})"))
@@ -436,12 +658,29 @@ pub(crate) fn start_with(
         Ok(halts) if halts.is_empty() => {}
         Ok(halts) => writeln!(out, "ae teams: released halts: {}", halt_names(&halts))?,
         Err(why) => {
-            writeln!(err, "ae teams: {why}; nothing was started")?;
+            writeln!(
+                err,
+                "ae teams: the source was recorded; {why}; nothing was enabled or started"
+            )?;
             return Ok(EXIT_FAILED);
         }
     }
-    if !record_enabled(paths, err)? {
-        return Ok(EXIT_FAILED);
+    match intent::persist(&paths.config, true, INTENT_WAIT) {
+        Ok(Intent::Section { enabled: true }) => {}
+        Ok(_) => {
+            writeln!(
+                err,
+                "ae teams: the source was recorded, the intent was not written (the [teams] section is gone); nothing started"
+            )?;
+            return Ok(EXIT_FAILED);
+        }
+        Err(why) => {
+            writeln!(
+                err,
+                "ae teams: the source was recorded, the intent was not written (could not record teams.enabled: {why:?}); nothing started"
+            )?;
+            return Ok(EXIT_FAILED);
+        }
     }
     drop(lock);
     spawn_and_wait(paths, server, core, ack_wait, out, err)
@@ -574,9 +813,19 @@ fn acknowledged(state: &Path, server: &ServerId, stamp: &str, wait: Duration) ->
     }
 }
 
-/// `teams stop` — disable first, then kill the proven daemon only.
-fn stop(paths: &Paths, out: &mut impl Write, err: &mut impl Write) -> crate::error::Result<u8> {
-    let state = state_dir(paths);
+/// `teams stop` — disable first, then kill the proven daemon only. The typed
+/// paths resolve before the control lock and again under it, so a move that
+/// won the lock first is the bridge this stop disables and kills.
+fn stop(
+    ae_home: &Path,
+    typed: &Typed,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
+    let Some(paths) = typed.admitted(ae_home, false, err)? else {
+        return Ok(EXIT_FAILED);
+    };
+    let state = state_dir(&paths);
     match intent::read(&paths.config) {
         Err(why) => {
             writeln!(
@@ -610,8 +859,11 @@ fn stop(paths: &Paths, out: &mut impl Write, err: &mut impl Write) -> crate::err
         )?;
         return Ok(EXIT_FAILED);
     }
-    let Ok(_control) = control_lock_for(&TEAMS, &paths.ae_home, CONTROL_WAIT) else {
+    let Ok(_control) = control_lock_for(&TEAMS, ae_home, CONTROL_WAIT) else {
         writeln!(err, "ae teams: busy (start/stop in progress) — try again")?;
+        return Ok(EXIT_FAILED);
+    };
+    let Some(paths) = typed.admitted(ae_home, false, err)? else {
         return Ok(EXIT_FAILED);
     };
     if let Err(why) = intent::persist(&paths.config, false, INTENT_WAIT) {
@@ -633,29 +885,9 @@ fn stop(paths: &Paths, out: &mut impl Write, err: &mut impl Write) -> crate::err
         Runtime::Running(proven) => {
             let (record, stamp) = *proven;
             let _ = transport::stop_views_fenced(&record_server(&record), &stamp);
-            // Only a lock that is free (or gone) proves the daemon ended.
-            let started = Instant::now();
-            loop {
-                match probe_owner(&state) {
-                    OwnerLock::Absent | OwnerLock::Free(_) => break,
-                    OwnerLock::Unprobed => {
-                        writeln!(
-                            err,
-                            "ae teams: stop sent, but the owner lock could not be probed; pid {} may still run",
-                            record.pid
-                        )?;
-                        return Ok(EXIT_FAILED);
-                    }
-                    OwnerLock::Held if started.elapsed() >= STOP_WAIT => {
-                        writeln!(
-                            err,
-                            "ae teams: stop sent, but pid {} still holds the owner lock",
-                            record.pid
-                        )?;
-                        return Ok(EXIT_FAILED);
-                    }
-                    OwnerLock::Held => std::thread::sleep(POLL),
-                }
+            if let Err(why) = owner_freed(&state, record.pid) {
+                writeln!(err, "ae teams: stop sent, but {why}")?;
+                return Ok(EXIT_FAILED);
             }
             writeln!(out, "ae teams: stopped")?;
             Ok(0)
@@ -663,23 +895,70 @@ fn stop(paths: &Paths, out: &mut impl Write, err: &mut impl Write) -> crate::err
     }
 }
 
+/// Wait up to [`STOP_WAIT`] for the killed daemon `pid` to free the owner
+/// lock: only a lock that is free (or gone) proves the daemon ended.
+fn owner_freed(state: &Path, pid: u32) -> Result<(), String> {
+    let started = Instant::now();
+    loop {
+        match probe_owner(state) {
+            OwnerLock::Absent | OwnerLock::Free(_) => return Ok(()),
+            OwnerLock::Unprobed => {
+                return Err(format!(
+                    "the owner lock could not be probed; pid {pid} may still run"
+                ));
+            }
+            OwnerLock::Held if started.elapsed() >= STOP_WAIT => {
+                return Err(format!("pid {pid} still holds the owner lock"));
+            }
+            OwnerLock::Held => std::thread::sleep(POLL),
+        }
+    }
+}
+
+/// `teams status` for the typed paths: a typed path that differs from the
+/// recorded source is refused, since it names a bridge that does not run; a
+/// damaged source shows the runtime with the intent unknown.
+fn status_typed(
+    ae_home: &Path,
+    typed: &Typed,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
+    match typed.resolve(ae_home) {
+        Resolved::Same(paths) => status(&paths, true, out),
+        Resolved::Damaged => status(&Paths::under(ae_home), false, out),
+        Resolved::Differs(recorded, _) => {
+            writeln!(
+                err,
+                "ae teams: the bridge runs from {} (home {}); a different --config or --home names no bridge here; nothing was read",
+                recorded.config.display(),
+                recorded.home.display()
+            )?;
+            Ok(EXIT_FAILED)
+        }
+    }
+}
+
 /// `teams status` — intent, runtime and halts; it writes and creates nothing.
-fn status(paths: &Paths, out: &mut impl Write) -> crate::error::Result<u8> {
+/// Without a readable source (`sourced` false) the intent is unknown: the
+/// default paths say nothing about the bridge.
+fn status(paths: &Paths, sourced: bool, out: &mut impl Write) -> crate::error::Result<u8> {
     let state = state_dir(paths);
     writeln!(out, "ae teams:")?;
-    let intent = intent::read(&paths.config);
-    match intent {
-        Ok(Intent::Section { enabled }) => writeln!(
+    let intent = sourced.then(|| intent::read(&paths.config));
+    match &intent {
+        None => writeln!(out, "  intent:  unknown (the bridge source is unreadable)")?,
+        Some(Ok(Intent::Section { enabled })) => writeln!(
             out,
             "  intent:  enabled={enabled} (in {})",
             paths.config.display()
         )?,
-        Ok(Intent::NoConfig | Intent::NoSection) => writeln!(
+        Some(Ok(Intent::NoConfig | Intent::NoSection)) => writeln!(
             out,
             "  intent:  not configured (no [teams] section in {})",
             paths.config.display()
         )?,
-        Err(why) => writeln!(
+        Some(Err(why)) => writeln!(
             out,
             "  intent:  unreadable ({why:?} in {})",
             paths.config.display()
@@ -687,7 +966,7 @@ fn status(paths: &Paths, out: &mut impl Write) -> crate::error::Result<u8> {
     }
     // The daemon's own loader: a status that says OK is a start that will not
     // refuse on settings.
-    if matches!(intent, Ok(Intent::Section { .. })) {
+    if matches!(intent, Some(Ok(Intent::Section { .. }))) {
         match load_settings(&paths.config, &paths.home) {
             Ok(Some(_)) => writeln!(out, "  config:  OK")?,
             Ok(None) => {}
@@ -703,9 +982,402 @@ fn status(paths: &Paths, out: &mut impl Write) -> crate::error::Result<u8> {
         )?,
         Runtime::Unknown(why) => writeln!(out, "  runtime: unknown ({why})")?,
     }
+    match source::read(&state) {
+        SourceRead::Recorded(recorded) => writeln!(
+            out,
+            "  source:  {} (home {})",
+            recorded.config.display(),
+            recorded.home.display()
+        )?,
+        SourceRead::Absent => writeln!(out, "  source:  none recorded")?,
+        SourceRead::Damaged => writeln!(out, "  source:  unreadable")?,
+    }
     write_halts(&state, out)?;
+    writeln!(out, "  {}", reach_text(&state))?;
     writeln!(out, "  alerts:  {}", state.join("alerts").display())?;
     Ok(0)
+}
+
+/// What one autostart or revive did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Autostart {
+    /// `AE_NO_AUTOSTART=1` or the launch's `--no-autostart`.
+    Suppressed,
+    /// No recorded source: no human ever started the bridge here (Q8).
+    NoSource,
+    /// The source file is there and unreadable.
+    SourceDamaged,
+    /// The recorded config has no `[teams]` section, or it is disabled.
+    Off,
+    /// The recorded config's `[teams]` intent cannot be read (told once).
+    IntentUnreadable,
+    /// The state path exists and is not a real directory.
+    Irregular,
+    /// A start, stop or another revive holds the control lock.
+    Busy,
+    /// The owner lock is held, or a revive spawned a daemon moments ago: a
+    /// daemon is up or coming up.
+    Held,
+    /// The owner lock could not be probed (told once).
+    Unprobed,
+    /// The recorded settings do not load (told once).
+    Refused(Told),
+    /// The daemon session was started; nothing waits for its record.
+    Spawned,
+    /// tmux could not start the session, or no binary could be named (told
+    /// once).
+    SpawnFailed,
+}
+
+impl Autostart {
+    /// What a launch tells its human about this verdict, or `None` when it
+    /// needs no word. Only the launch reports here: the revive's lasting
+    /// refusals are told once in the alerts file, and a source or a state
+    /// path that cannot be used is shown by `ae teams status` and doctor.
+    pub(crate) const fn problem(&self) -> Option<&'static str> {
+        match self {
+            Self::SourceDamaged => Some("the bridge source is unreadable; see ae teams status"),
+            Self::IntentUnreadable => Some("the recorded config's [teams] intent cannot be read"),
+            Self::Irregular => Some("the teams state path is not a real directory"),
+            Self::Unprobed => Some("the owner lock could not be probed"),
+            Self::Refused(_) => Some("the recorded settings do not load; see ae teams status"),
+            Self::SpawnFailed => Some("the bridge session could not be started"),
+            Self::Suppressed
+            | Self::NoSource
+            | Self::Off
+            | Self::Busy
+            | Self::Held
+            | Self::Spawned => None,
+        }
+    }
+}
+
+/// How long a revive's spawn holds off another revive while its daemon takes
+/// the owner lock. A reservation from the future (a clock set back) holds
+/// nothing, so it can never hold the bridge off for longer than this.
+const SPAWN_RESERVE_SECS: i64 = 10;
+
+/// The recorded source's paths under `root`, or the verdict that ends an
+/// autostart: no source, a damaged one, or a state path that is not a real
+/// directory. It reads only.
+fn recorded_source(root: &Path) -> Result<Paths, Autostart> {
+    let mut paths = Paths::under(root);
+    let state = state_dir(&paths);
+    match store::source_presence(&state) {
+        store::SourcePresence::Absent => return Err(Autostart::NoSource),
+        _ if store::prove_real_directory(&state).is_err() => return Err(Autostart::Irregular),
+        _ => {}
+    }
+    match source::read(&state) {
+        SourceRead::Absent => Err(Autostart::NoSource),
+        SourceRead::Damaged => Err(Autostart::SourceDamaged),
+        SourceRead::Recorded(recorded) => {
+            paths.config = recorded.config;
+            paths.home = recorded.home;
+            Ok(paths)
+        }
+    }
+}
+
+/// The recorded source's paths when its config enables the bridge; `Off`
+/// for no section or a disabled one, `IntentUnreadable` when the intent
+/// cannot be read.
+fn recorded_paths(root: &Path) -> Result<Paths, Autostart> {
+    let paths = recorded_source(root)?;
+    match intent::read(&paths.config) {
+        Ok(Intent::Section { enabled: true }) => Ok(paths),
+        Ok(_) => Err(Autostart::Off),
+        Err(_) => Err(Autostart::IntentUnreadable),
+    }
+}
+
+/// Launch and revive entry: start the bridge on `server` with `core` from the
+/// recorded source when it is enabled and no daemon owns the state root.
+///
+/// It never performs a first activation, never waits on the control lock,
+/// never waits for the daemon's record and never releases a halt. A lasting
+/// refusal is told once, in the alerts file, until a proven daemon runs.
+pub(crate) fn autostart_on(
+    root: &Path,
+    server: &ServerId,
+    core: &Path,
+    no_autostart: bool,
+) -> Autostart {
+    if no_autostart {
+        return Autostart::Suppressed;
+    }
+    // Before any lock and with no filesystem effect: no source, a damaged
+    // one, an irregular state path or an intent that is off ends here. An
+    // unreadable intent goes on to the lock, to be told.
+    match recorded_paths(root) {
+        Ok(_) | Err(Autostart::IntentUnreadable) => {}
+        Err(verdict) => return verdict,
+    }
+    let Ok(_control) = control_lock_for(&TEAMS, root, Duration::ZERO) else {
+        return Autostart::Busy;
+    };
+    // Again under the lock: a start or stop may have changed both.
+    let paths = match recorded_paths(root) {
+        Ok(paths) => paths,
+        Err(Autostart::IntentUnreadable) => {
+            tell_once(&root.join(TEAMS.state_dir), Told::Intent);
+            return Autostart::IntentUnreadable;
+        }
+        Err(verdict) => return verdict,
+    };
+    let state = state_dir(&paths);
+    match probe_owner(&state) {
+        OwnerLock::Held => {
+            let told = !source::read_told(&state).is_empty();
+            if told && matches!(runtime(&state), Runtime::Running(_)) {
+                let _ = source::write_told(&state, &[]);
+            }
+            return Autostart::Held;
+        }
+        OwnerLock::Unprobed => {
+            tell_once(&state, Told::Unprobed);
+            return Autostart::Unprobed;
+        }
+        // The probe's handle drops here: the daemon takes the lock itself.
+        OwnerLock::Free(_) | OwnerLock::Absent => {}
+    }
+    // The control lock ends with this call, before the spawned daemon can
+    // take the owner lock: the reservation closes that window for the next
+    // revive, on any server.
+    let now = crate::time::Timestamp::now().epoch();
+    if source::read_spawning(&state)
+        .is_some_and(|at| (0..SPAWN_RESERVE_SECS).contains(&now.saturating_sub(at)))
+    {
+        return Autostart::Held;
+    }
+    match load_settings(&paths.config, &paths.home) {
+        Ok(Some(settings)) if settings.enabled() => {}
+        Ok(_) => return Autostart::Off,
+        Err(_) => {
+            tell_once(&state, Told::Settings);
+            return Autostart::Refused(Told::Settings);
+        }
+    }
+    // The reservation and the recorded source are durable before the spawn.
+    if source::write_spawning(&state, now).is_ok()
+        && source::sync_dir(&state).is_ok()
+        && spawn(&paths, server, core, &crate::launch::generate_uuid())
+    {
+        return Autostart::Spawned;
+    }
+    tell_once(&state, Told::Spawn);
+    Autostart::SpawnFailed
+}
+
+/// Write `told`'s one alert line and then record it in the revive dedupe,
+/// unless it was told already: a line that could not be appended is not
+/// marked told, so the next tick tries again. Called only under the control
+/// lock, in the real state directory.
+fn tell_once(state: &Path, told: Told) {
+    let mut already = source::read_told(state);
+    if already.contains(&told) {
+        return;
+    }
+    let line = format!(
+        "{} ReviveRefused({told:?}): the teams bridge was not started; see ae teams status\n",
+        crate::time::Timestamp::now()
+    );
+    if crate::telegram::append_private(&state.join("alerts"), &line).is_err() {
+        return;
+    }
+    already.push(told);
+    let _ = source::write_told(state, &already);
+}
+
+/// [`autostart_on`] with this binary as the core.
+pub(crate) fn autostart(root: &Path, server: &ServerId, no_autostart: bool) -> Autostart {
+    if no_autostart {
+        return Autostart::Suppressed;
+    }
+    match own_core() {
+        Some(core) => autostart_on(root, server, &core, no_autostart),
+        None => Autostart::SpawnFailed,
+    }
+}
+
+/// What every upgrade note that did not restart the bridge starts with.
+const NO_RESTART: &str = "teams: did not restart the teams bridge";
+
+/// The upgrade note for a state root with no recorded source (Q8).
+const NO_SOURCE_NOTE: &str =
+    "teams: no recorded bridge source; run ae teams stop, then ae teams start once to record it";
+
+/// Why the upgrade restart did nothing, as its note: `None` when there is
+/// nothing to say.
+fn restart_refusal(verdict: &Autostart, never: bool) -> Option<String> {
+    match verdict {
+        Autostart::NoSource if never => None,
+        Autostart::NoSource => Some(NO_SOURCE_NOTE.to_owned()),
+        Autostart::SourceDamaged => Some(format!("{NO_RESTART}: the bridge source is unreadable")),
+        Autostart::IntentUnreadable => Some(format!(
+            "{NO_RESTART}: the recorded config's [teams] intent cannot be read"
+        )),
+        Autostart::Irregular => Some(format!(
+            "{NO_RESTART}: the state path is not a real directory"
+        )),
+        _ => None,
+    }
+}
+
+/// The upgrade restart, once per state root after the session sweep: a
+/// proven daemon of an enabled, recorded bridge is replaced by one on `core`,
+/// on its recorded server, from the recorded source. Halts stay. Recorded
+/// settings that do not load keep the running bridge: its replacement could
+/// not start.
+///
+/// `None` when there was nothing to do and nothing to say.
+#[must_use]
+pub fn restart_on(root: &Path, core: &Path) -> Option<String> {
+    let state = root.join(TEAMS.state_dir);
+    // Every check before the control lock, which creates the state directory.
+    let never = store::source_presence(&state) == store::SourcePresence::Absent;
+    if let Err(verdict) = recorded_paths(root) {
+        return restart_refusal(&verdict, never);
+    }
+    let Ok(_control) = control_lock_for(&TEAMS, root, CONTROL_WAIT) else {
+        return Some(format!("{NO_RESTART}: a start or stop is in progress"));
+    };
+    let paths = match recorded_paths(root) {
+        Ok(paths) => paths,
+        Err(verdict) => return restart_refusal(&verdict, false),
+    };
+    match runtime(&state) {
+        Runtime::Stopped => None,
+        Runtime::Unknown(why) => Some(format!("{NO_RESTART}: {why}")),
+        Runtime::Running(proven) => {
+            match load_settings(&paths.config, &paths.home) {
+                Ok(Some(settings)) if settings.enabled() => {}
+                Ok(_) => return Some(format!("{NO_RESTART}: the recorded config disables it")),
+                Err(why) => {
+                    return Some(format!(
+                        "{NO_RESTART}: the recorded settings do not load ({why}); the running bridge stays"
+                    ));
+                }
+            }
+            // The recorded source must be durable before the running bridge
+            // is stopped: a revive of the replacement reads it.
+            if let Err(why) = source::sync_dir(&state) {
+                return Some(format!(
+                    "{NO_RESTART}: the recorded source cannot be synced ({why}); the running bridge stays"
+                ));
+            }
+            let (record, stamp) = *proven;
+            let server = record_server(&record);
+            let _ = transport::stop_views_fenced(&server, &stamp);
+            if let Err(why) = owner_freed(&state, record.pid) {
+                return Some(format!("{NO_RESTART}: {why}"));
+            }
+            let stamp = crate::launch::generate_uuid();
+            Some(if !spawn(&paths, &server, core, &stamp) {
+                "teams: stopped the teams bridge; tmux could not start it again, the next revive retries"
+                    .to_owned()
+            } else if acknowledged(&state, &server, &stamp, ACK_WAIT) {
+                "teams: restarted the teams bridge on the new core".to_owned()
+            } else {
+                "teams: restarted the teams bridge; it did not acknowledge in time".to_owned()
+            })
+        }
+    }
+}
+
+/// The doctor's one `teams:` row: runtime, source, halts and reach. It reads
+/// only and creates nothing.
+#[cfg(test)]
+pub(crate) fn doctor_row(root: &Path) -> String {
+    doctor_verdict(root).1
+}
+
+/// The doctor's `teams:` row and whether it warns. The warning comes from the
+/// state read, never from the row's words: a state path that is not a real
+/// directory, a missing or damaged source beside existing state, an
+/// unreadable intent, a runtime that does not prove, a stopped bridge whose
+/// intent is enabled, or halts that cannot be read.
+pub(crate) fn doctor_verdict(root: &Path) -> (bool, String) {
+    let paths = Paths::under(root);
+    let state = state_dir(&paths);
+    if store::source_presence(&state) == store::SourcePresence::Absent {
+        return (false, "teams: off (never started here)".to_owned());
+    }
+    if store::prove_real_directory(&state).is_err() {
+        return (
+            true,
+            format!(
+                "teams: unknown ({} is not a real directory)",
+                state.display()
+            ),
+        );
+    }
+    // The intent of the recorded config: `Some(enabled)`, `None` unreadable.
+    let (source, intent, mut warns) = match source::read(&state) {
+        SourceRead::Recorded(recorded) => {
+            // An unreadable intent warns whatever the runtime: a running
+            // daemon does not make it healthy.
+            match intent::read(&recorded.config) {
+                Ok(Intent::Section { enabled }) => (
+                    format!("source {}", recorded.config.display()),
+                    Some(enabled),
+                    false,
+                ),
+                Ok(Intent::NoConfig | Intent::NoSection) => (
+                    format!("source {}", recorded.config.display()),
+                    Some(false),
+                    false,
+                ),
+                Err(_) => (
+                    format!("source {} (intent unreadable)", recorded.config.display()),
+                    None,
+                    true,
+                ),
+            }
+        }
+        SourceRead::Absent => (
+            "source none (run ae teams stop, then ae teams start)".to_owned(),
+            Some(false),
+            true,
+        ),
+        SourceRead::Damaged => ("source unreadable".to_owned(), None, true),
+    };
+    let runtime = match (runtime(&state), intent) {
+        (Runtime::Running(proven), _) => {
+            format!("running (pid {} on {})", proven.0.pid, proven.0.socket)
+        }
+        (Runtime::Stopped, Some(true)) => {
+            warns = true;
+            "stopped while enabled".to_owned()
+        }
+        (Runtime::Stopped, Some(false)) => "off".to_owned(),
+        // The source or its intent is unreadable: already a warning.
+        (Runtime::Stopped, None) => "stopped".to_owned(),
+        (Runtime::Unknown(why), _) => {
+            warns = true;
+            format!("unknown ({why})")
+        }
+    };
+    let halts = match read_halts(&state) {
+        Ok(halts) if halts.is_empty() => "none".to_owned(),
+        Ok(halts) => halt_names(&halts),
+        Err(_) => {
+            warns = true;
+            "unreadable".to_owned()
+        }
+    };
+    (
+        warns,
+        format!(
+            "teams: {runtime}; {source}; halts {halts}; {}",
+            reach_text(&state)
+        ),
+    )
+}
+
+/// The reach row's text for the state directory.
+fn reach_text(_state: &Path) -> String {
+    "reach: unknown".to_owned()
 }
 
 #[cfg(test)]

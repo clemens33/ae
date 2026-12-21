@@ -1679,6 +1679,12 @@ fn build(
     // by a bridge that is not.
     if !env.no_autostart {
         autostart_telegram(env, shape, &dir, &server, err);
+        // The Teams bridge only from its recorded source: never a first
+        // activation, never a wait. A refusal is told to the launching human.
+        let teams = crate::teams_lifecycle::autostart(&env.home, &server, env.no_autostart);
+        if let Some(why) = teams.problem() {
+            let _ = writeln!(err, "ae teams: skipped autostart — {why}");
+        }
     }
 
     let _ = transport::run_tmux_op(&argv(&server, &Op::SelectPane { pane: &main_pane }));

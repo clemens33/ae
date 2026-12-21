@@ -103,6 +103,7 @@ pub(crate) fn hold_retained_sources(dir: &Path) -> crate::error::Result<SourceGu
         ".goal-setter.lock",
         ".console-draft-mutation.lock",
         "telegram-outbound.cursor.lock",
+        "teams-outbound.cursor.lock",
     ] {
         let path = dir.join(name);
         activities.push(

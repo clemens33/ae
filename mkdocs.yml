@@ -54,6 +54,7 @@ nav:
   - Session helpers: reference/helpers.md
   - Delegation: reference/delegation.md
   - Telegram bridge: reference/telegram.md
+  - Teams bridge: reference/teams.md
   - Internals:
       - Architecture: internals/architecture.md
       - Watchdog: internals/watchdog.md

@@ -3109,8 +3109,15 @@ same-name session elsewhere is never touched. A held lock that no record proves 
 A start on a running daemon releases nothing: it prints the halts and the remedy
 (`ae teams stop`, then `ae teams start` releases Send, Target and Account halts). A
 fresh start releases those three halts before it spawns and leaves an Auth halt and a
-rate hold in place. Autostart, revival and upgrade restarts are not part of this
-command yet.
+rate hold in place.
+
+A start records the config and home it ran from in `<ae-home>/teams/source`. Only a
+start writes it, and only a typed `--config` or `--home` moves it: the global config of
+the command line never does. `stop` and `status` act on the recorded source, and a
+typed path that differs makes `stop` refuse. Session launches, the watchdog and
+`ae upgrade` start or restart the bridge only from that record, and never perform the
+first activation. Details, the outage report and the trip notes:
+[Teams bridge](teams.md).
 
 ## `ae rename [old] <new>`
 

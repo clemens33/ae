@@ -337,6 +337,13 @@ impl Worker {
         done.map_err(|_| ResolveError::Io)
     }
 
+    /// Whether a durable write failed: a dead worker makes no further call,
+    /// and its daemon exits so the next revive reopens the state.
+    #[must_use]
+    pub const fn is_dead(&self) -> bool {
+        self.dead
+    }
+
     /// The read-only projection of the bridge state.
     #[must_use]
     pub fn status(&self) -> Status {

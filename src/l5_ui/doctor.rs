@@ -1600,12 +1600,23 @@ pub fn run(
     variant_rows(&facts.profiles, &mut document);
     append_autoupgrade_status(crate::shape::current(), &mut document);
     report_pending_renames(root, &mut document);
+    teams_row(root, &mut document);
     if let Some(target) = &args.refresh {
         refresh(root, target, args.global.as_deref(), &mut document);
     }
     let code = document.exit_code();
     crate::error::with_status(code, write!(out, "{}", document.render()))?;
     Ok(code)
+}
+
+/// The one `teams` row: off, or runtime, recorded source, halts and reach.
+/// The level comes from the state the row reads, never from its words: a
+/// bridge that should run and does not, or whose state cannot be read, warns.
+fn teams_row(root: &Path, document: &mut Report) {
+    let (warns, row) = crate::teams_lifecycle::doctor_verdict(root);
+    let detail = row.strip_prefix("teams: ").unwrap_or(&row);
+    let level = if warns { Level::Warn } else { Level::Ok };
+    document.push(level, "teams", detail);
 }
 
 /// Pending rename transactions, if any: each names its phase and the proved
