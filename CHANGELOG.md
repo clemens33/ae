@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.93] - 2026-12-21
+Release proof: hp whole receipt of 90ffbc3ef55eb6cd6afb1881799fca275da11d70
+- Freeze Teams inbound acceptance specification
+- Install the gated AT1 fixture amendment r1 of the T3 specification
+- Implement the Teams inbound worker
+- Kill the Teams worker mutant survivors with driver tests
+- Freeze Teams lifecycle acceptance specification
+- Release the Send, Target and Account halts on a fresh Teams start
+- Run the Teams bridge under one owner per state root
+- Review the Teams lifecycle self-invocation into the census
+- Answer the Teams lifecycle review and the layer guards
+- Refuse a linked Teams state directory and a lone typed server flag
+- Test the Teams daemon sleep against a scripted clock
+- Kill the Teams lifecycle mutant survivors with driver tests
+- Pin the Teams intent rewrite and scan with exact unit tests
+- Pin the owner record's canonical decimal
+- Freeze Teams outbound acceptance specification
+- Pin the Teams inbound cycle oracle to the T3 poll baseline
+- Implement the Teams gateway outbound rows and DECIDE openings and run them in the daemon loop
+
 ## [v2026.12.92] - 2026-12-21
 Release proof: hp whole receipt of a3e91e44a1ccf9c8ca57b4d53db5be41d8ca6662
 - Freeze Teams gateway acceptance specification
