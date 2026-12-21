@@ -2021,7 +2021,7 @@ pub(crate) fn claude_chrome(line: &str) -> bool {
 /// The two rows Claude Code 2.1.296 draws BELOW the box on a usage limit (measured):
 /// footer only — above the box they are transcript and prove nothing idle.
 fn claude_limit_footer(line: &str) -> bool {
-    line.starts_with("⚠ Usage limit reached") || line.starts_with(CLAUDE_AUTO_CONTINUE)
+    line.starts_with(CLAUDE_LIMIT_FOOTER) || line.starts_with(CLAUDE_AUTO_CONTINUE)
 }
 
 /// Whether the tool's OWN resume is armed on this frame: Claude Code, at a
@@ -2046,6 +2046,31 @@ pub fn auto_continue_armed(capture: &str, tool: ToolKind) -> bool {
             .iter()
             .any(|line| line.starts_with(CLAUDE_AUTO_CONTINUE))
 }
+
+/// Whether the tool's LIVE footer draws its `⚠ Usage limit reached` row — the
+/// limit Claude Code 2.1.353 still draws after its `/rate-limit-options` dialog
+/// was answered, when the transcript above the box carries no limit row of its
+/// own (measured 2026-12-21). The anchors are
+/// [`auto_continue_armed`]'s: the bare prompt between its two rules, then
+/// footer furniture only, so the same words above the box, a box with text and
+/// a footer with no box never read. A running turn is the caller's to refuse.
+#[must_use]
+pub fn claude_limit_footer_live(capture: &str, tool: ToolKind) -> bool {
+    if tool.input_model() != InputModel::BorderDelimited || !observable(tool) {
+        return false;
+    }
+    let lines = clean_lines(capture);
+    let Some(prompt_index) = lines.iter().rposition(|line| *line == "❯") else {
+        return false;
+    };
+    claude_input_frame(&lines, prompt_index)
+        && lines[prompt_index + 1..]
+            .iter()
+            .any(|line| line.starts_with(CLAUDE_LIMIT_FOOTER))
+}
+
+/// The live footer's limit row, as Claude Code 2.1.296 to 2.1.353 draw it.
+pub(crate) const CLAUDE_LIMIT_FOOTER: &str = "⚠ Usage limit reached";
 
 /// The armed resume's footer row, as Claude Code 2.1.296 and 2.1.317 draw it.
 const CLAUDE_AUTO_CONTINUE: &str = "Continuing automatically at ";
