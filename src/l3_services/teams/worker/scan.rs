@@ -10,7 +10,7 @@ use super::store::{
 };
 use super::{Crash, Cycle, Notice, Step, Stop, Worker, texts};
 use crate::json::Value;
-use crate::teams::{Failure, FailureKind, Halt, Op};
+use crate::teams::{Failure, FailureKind, Halt, LIST_TOPS, Op};
 use crate::telegram::routing::{self, Inbound, Route, Sticky, Target};
 use crate::time::Timestamp;
 
@@ -103,7 +103,7 @@ impl Worker {
                 return Err(Stop::Calls);
             }
             let cursor = self.scan.cursor.clone();
-            let page = match self.client.list(cursor.as_deref()) {
+            let page = match self.client.list_top(cursor.as_deref(), self.scan.top) {
                 Ok(page) => page,
                 Err(failure) => {
                     self.list_failed(failure, cursor.is_some(), cx.now, out)?;
@@ -128,7 +128,8 @@ impl Worker {
     }
 
     /// R-T3-1: a refused first page or a refused cursor halts the target; a
-    /// refused continuation restarts the window once.
+    /// refused continuation restarts the window once. A cut page restarts it
+    /// at a smaller page size.
     fn list_failed(
         &mut self,
         failure: Failure,
@@ -136,6 +137,9 @@ impl Worker {
         now: i64,
         out: &mut Cycle,
     ) -> Step {
+        if failure.kind == FailureKind::Cut {
+            return self.cut_page(now, out);
+        }
         let refused = failure.kind == FailureKind::InvalidArgument && failure.phase == Op::List;
         if !refused && failure.kind != FailureKind::HostileCursor {
             self.failed(failure, now, out)?;
@@ -151,6 +155,26 @@ impl Worker {
         }
         self.set_halt(Halt::Target, now, out)?;
         Err(Stop::Calls)
+    }
+
+    /// A page the gateway cut: the window restarts at page one at the next
+    /// smaller page size, durable before the next call, and keeps its
+    /// `restart_used` bound. A root that does not fit a page alone halts the
+    /// target: the window never completes past it.
+    fn cut_page(&mut self, now: i64, out: &mut Cycle) -> Step {
+        let restarts = self.scan.cut_restarts.saturating_add(1);
+        let Some(&top) = LIST_TOPS.get(usize::from(restarts)) else {
+            self.set_halt(Halt::Target, now, out)?;
+            let note = texts::ROOT_TOO_LARGE;
+            self.notice(Notice::RootTooLarge { note }, now, out);
+            return Err(Stop::Calls);
+        };
+        self.scan.cursor = None;
+        self.scan.pages = 0;
+        self.scan.top = top;
+        self.scan.cut_restarts = restarts;
+        self.scan.candidates.clear();
+        self.save_scan()
     }
 
     /// Dispose one page, then checkpoint it.
@@ -571,6 +595,8 @@ impl Worker {
         self.scan.cursor = None;
         self.scan.pages = 0;
         self.scan.restart_used = false;
+        self.scan.top = LIST_TOPS[0];
+        self.scan.cut_restarts = 0;
         self.scan.candidates.clear();
         self.scan.classes.clear();
         self.save_scan()

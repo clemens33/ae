@@ -16,6 +16,9 @@ const HELP: &str = "ae teams — each root post in this channel is asked in a se
      /quota — cached quota by account\n\
      /session <name|id-prefix> ask <seat> <msg>";
 
+/// The local alert of a root that does not fit a list page alone.
+pub(super) const ROOT_TOO_LARGE: &str = "a channel root is too large to read";
+
 /// Translate one answer routing rendered for Telegram.
 pub(super) fn translate(text: &str) -> String {
     if text == routing::HELP {

@@ -1,0 +1,1 @@
+{"scan":2,"cursor":"cursor-p1","pages":1,"restart_used":true,"candidates":[{"nonce":"abcdefgh-b","ids":["root-0009"]}],"horizon":1767225000,"last_now":1767225600,"inflight":["root-0010"],"classes":["stale"],"top":5,"cut_restarts":1}

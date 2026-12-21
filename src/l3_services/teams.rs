@@ -34,9 +34,12 @@ use std::time::Instant;
 
 use crate::json::Value;
 use settings::Key;
-use wire::{RESPONSE_CAP, result_id, result_page, tool_result};
+use wire::{RESPONSE_CAP, list_result, result_id, result_page, tool_result};
 
 const PROOF_TTL: Duration = Duration::from_hours(6);
+/// The list page sizes of one window: the first, then the size after each
+/// page the gateway cut. Each cut halves the size, down to one root.
+pub(crate) const LIST_TOPS: [u8; 4] = [10, 5, 2, 1];
 const TIMEOUT_CONNECT: Duration = Duration::from_secs(10);
 const TIMEOUT_RESPONSE: Duration = Duration::from_secs(45);
 const TIMEOUT_GLOBAL: Duration = Duration::from_secs(75);
@@ -56,6 +59,9 @@ pub enum FailureKind {
     Timeout,
     Transport,
     Malformed,
+    /// A list page whose inner text ended before it was complete: the
+    /// gateway cut it.
+    Cut,
     TooLarge,
     Rpc,
     Http(u16),
@@ -169,7 +175,7 @@ impl fmt::Debug for Client {
 
 #[derive(Clone, Copy)]
 enum TargetCall<'a> {
-    List(Option<&'a str>),
+    List(Option<&'a str>, u8),
     Send(&'a str),
 }
 
@@ -205,12 +211,22 @@ impl Client {
         self.prove_account(key).map(drop)
     }
 
-    /// List one page of the configured channel. Inbound must be enabled by
-    /// the allow-list, and each continuation must match the configured pair.
+    /// List one page of the configured channel at the first page size.
     ///
     /// # Errors
-    /// A local refusal, failed account proof or list response.
+    /// As [`Client::list_top`].
     pub fn list(&mut self, cursor: Option<&str>) -> Result<Page, Failure> {
+        self.list_top(cursor, LIST_TOPS[0])
+    }
+
+    /// List one page of at most `top` roots of the configured channel.
+    /// Inbound must be enabled by the allow-list, and each continuation must
+    /// match the configured pair.
+    ///
+    /// # Errors
+    /// A local refusal, failed account proof or list response. A page whose
+    /// inner text the gateway cut is [`FailureKind::Cut`].
+    pub(crate) fn list_top(&mut self, cursor: Option<&str>, top: u8) -> Result<Page, Failure> {
         let tool = self
             .settings
             .list_tool
@@ -237,7 +253,7 @@ impl Client {
         let value = self.call(
             &key,
             &tool,
-            self.target_args(TargetCall::List(cursor)),
+            self.target_args(TargetCall::List(cursor, top)),
             context,
             Op::List,
         )?;
@@ -275,8 +291,8 @@ impl Client {
             ("channel_id".to_owned(), Value::str(&self.settings.channel)),
         ];
         match operation {
-            TargetCall::List(cursor) => {
-                args.push(("top".to_owned(), Value::Num(50)));
+            TargetCall::List(cursor, top) => {
+                args.push(("top".to_owned(), Value::Num(i64::from(top))));
                 if let Some(cursor) = cursor {
                     args.push(("cursor".to_owned(), Value::str(cursor)));
                 }
@@ -365,9 +381,15 @@ impl Client {
         phase: Op,
     ) -> Result<Value, Failure> {
         let request = self.request(tool, args, context).render();
+        // Only a list page can be cut and read again at a smaller size.
+        let decode = if phase == Op::List {
+            list_result
+        } else {
+            tool_result
+        };
         let result = self
             .exchange(key, &request)
-            .and_then(|text| tool_result(&text, tool));
+            .and_then(|text| decode(&text, tool));
         result.map_err(|kind| Failure { kind, phase })
     }
 
