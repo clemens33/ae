@@ -322,6 +322,29 @@ mod tests {
     }
 
     #[test]
+    fn envelope_needs_both_the_version_and_the_request_id() {
+        let ok = br#"{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"ok"}]}}"#;
+        assert_eq!(read_envelope(ok, false), Ok("ok".to_owned()));
+        let only_version_wrong =
+            br#"{"jsonrpc":"1.0","id":1,"result":{"content":[{"type":"text","text":"ok"}]}}"#;
+        assert_eq!(
+            read_envelope(only_version_wrong, false),
+            Err(FailureKind::Malformed)
+        );
+        let only_id_wrong =
+            br#"{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"ok"}]}}"#;
+        assert_eq!(
+            read_envelope(only_id_wrong, false),
+            Err(FailureKind::Malformed)
+        );
+        let only_keys_repeated = br#"{"jsonrpc":"2.0","id":1,"id":1,"result":{"content":[{"type":"text","text":"ok"}]}}"#;
+        assert_eq!(
+            read_envelope(only_keys_repeated, false),
+            Err(FailureKind::Malformed)
+        );
+    }
+
+    #[test]
     fn envelope_refuses_duplicate_keys_inside_content_array() {
         let valid =
             br#"{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"ok"}]}}"#;
