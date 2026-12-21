@@ -1,0 +1,13 @@
+✻ Sautéed for 2s · done 12:11 PM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  This session belongs to another account
+
+  Started as    another account
+  Logged in as  user@example.com
+
+  ❯ Exit Claude Code
+    Change login
+    Copy to user@example.com and continue
+
+
+  enter to confirm · esc to exit
