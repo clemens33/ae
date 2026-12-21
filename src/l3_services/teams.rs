@@ -1,10 +1,16 @@
 //! The gateway client for one configured Teams channel. It has only three
 //! operations: prove the account, list roots, and create a root message.
 
+mod decide;
+mod outbound;
 mod settings;
 mod wire;
 mod worker;
 
+pub use outbound::{
+    CURSOR_FILE, OutboundError, OutboundNotice, OutboundPass, OutboundStatus, Pumps, TOLD_FILE,
+    rebaseline,
+};
 pub use settings::{Settings, SettingsError, load_settings, parse_target};
 pub use wire::{cursor_matches, read_envelope};
 pub use worker::{
