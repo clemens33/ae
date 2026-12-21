@@ -222,22 +222,27 @@ pub fn daemon(tail: &[String], census: Census, err: &mut impl Write) -> crate::e
         // The outbound pass joins here when it lands; until then only the
         // inbound cycle runs.
         let wake = timers.step(&mut worker, now, &world, &effects, &mut |_, _| None);
-        sleep_until(wake, now);
+        sleep_until(
+            wake,
+            now,
+            &mut || crate::time::Timestamp::now().epoch(),
+            &mut || std::thread::sleep(SLICE),
+        );
     }
 }
 
-/// Sleep in one-second slices until the clock reaches `wake`, or until it
-/// reads earlier than the last slice: a clock set back ends the sleep so the
-/// schedules can re-bound themselves.
-fn sleep_until(wake: i64, from: i64) {
+/// Sleep in [`SLICE`]s (`nap`) until `clock` reaches `wake`, or until it
+/// reads earlier than the last reading: a clock set back ends the sleep so the
+/// schedules can re-bound themselves. Returns the reading that ended it.
+fn sleep_until(wake: i64, from: i64, clock: &mut dyn FnMut() -> i64, nap: &mut dyn FnMut()) -> i64 {
     let mut last = from;
     loop {
-        let now = crate::time::Timestamp::now().epoch();
+        let now = clock();
         if now >= wake || now < last {
-            return;
+            return now;
         }
         last = now;
-        std::thread::sleep(SLICE);
+        nap();
     }
 }
 
@@ -292,4 +297,41 @@ fn prove_self(given: &ServerId, stamp: &str) -> Option<Owner> {
         version: crate::shape::VERSION.to_owned(),
     };
     owner::render(&record).map(|_| record)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sleep_until;
+
+    /// Run `sleep_until` over scripted clock readings; the naps taken and
+    /// the reading that ended the sleep.
+    fn slept(wake: i64, from: i64, readings: &[i64]) -> (usize, i64) {
+        let mut readings = readings.iter().copied();
+        let mut naps = 0;
+        let ended = sleep_until(
+            wake,
+            from,
+            &mut || readings.next().unwrap_or(i64::MAX),
+            &mut || naps += 1,
+        );
+        (naps, ended)
+    }
+
+    #[test]
+    fn a_due_wake_takes_no_nap() {
+        assert_eq!(slept(100, 100, &[100]), (0, 100));
+        assert_eq!(slept(100, 90, &[105]), (0, 105));
+    }
+
+    #[test]
+    fn it_naps_one_slice_per_reading_until_the_wake() {
+        // A reading equal to the last one is not a clock set back.
+        assert_eq!(slept(103, 100, &[100, 101, 101, 102, 103]), (4, 103));
+    }
+
+    #[test]
+    fn a_clock_set_back_ends_the_sleep_early() {
+        assert_eq!(slept(200, 100, &[100, 150, 149, 160]), (2, 149));
+        assert_eq!(slept(200, 100, &[99]), (0, 99));
+    }
 }
