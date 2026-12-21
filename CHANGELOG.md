@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.92] - 2026-12-21
+Release proof: hp whole receipt of a3e91e44a1ccf9c8ca57b4d53db5be41d8ca6662
+- Freeze Teams gateway acceptance specification
+- Implement the single-channel Teams gateway client
+
 ## [v2026.12.91] - 2026-12-21
 Release proof: hp whole receipt of df777f7a807254b1c6aa85b31727605c5244257e
 - Pin the report to the orchestrator (frozen acceptance, RED)
