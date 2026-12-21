@@ -249,7 +249,7 @@ impl fmt::Display for CredentialsError {
 }
 
 /// **THE ONLY `File::open` IN THIS MODULE.**
-fn open_regular(path: &Path) -> Result<(fs::File, fs::Metadata), NotRegular> {
+pub(crate) fn open_regular(path: &Path) -> Result<(fs::File, fs::Metadata), NotRegular> {
     #[allow(
         clippy::disallowed_methods,
         reason = "a door: classifying a path before opening it — see clippy.toml"
@@ -289,7 +289,7 @@ fn read_regular_file(path: &Path) -> Result<(String, u32), NotRegular> {
 }
 
 /// Why [`open_regular`] gave up.
-enum NotRegular {
+pub(crate) enum NotRegular {
     /// Nothing at that path.
     Absent,
     /// Something is there, and it is not a regular file.
@@ -1531,6 +1531,22 @@ impl Outbound {
         }
     }
 
+    /// Set what a second bridge that borrows this bridge as its row classifier
+    /// feeds it each pass: the lead pair, the session incarnation and whether
+    /// only answers to carried asks pass.
+    pub(crate) fn tune(
+        &mut self,
+        pair: &[String],
+        session_id: &str,
+        replies_only: bool,
+        relay_replies: crate::config::RelayReplies,
+    ) {
+        self.watch.pair = pair.to_vec();
+        self.session_id = session_id.to_ascii_lowercase();
+        self.replies_only = replies_only;
+        self.relay_replies = relay_replies;
+    }
+
     /// The durable cursor, as it is on disk right now.
     ///
     /// # Errors
@@ -1802,7 +1818,7 @@ impl Outbound {
 
     /// What one raw log line asks of the pass: the message a human-facing
     /// chat row this bridge has not sent becomes.
-    fn wanted(&self, line: &[u8]) -> Wanted {
+    pub(crate) fn wanted(&self, line: &[u8]) -> Wanted {
         // A line that is not UTF-8 is not an event this reader can frame.
         let Ok(text) = std::str::from_utf8(line) else {
             return Wanted::Skip;
@@ -1922,7 +1938,7 @@ fn human_facing<'a>(
 }
 
 /// What one line asks of the pass.
-enum Wanted {
+pub(crate) enum Wanted {
     /// Not a human-facing chat row, or one this bridge already sent.
     Skip,
     /// Older than the cutoff: kept in the ledger, never sent.

@@ -614,7 +614,7 @@ impl Worker {
             .values()
             .filter_map(|intent| match &intent.owner {
                 Owner::Ledger(id) => Some(id.clone()),
-                Owner::Episode(_) => None,
+                Owner::Episode(_) | Owner::Row { .. } | Owner::Decide { .. } => None,
             })
             .collect();
         let prune: Vec<String> = self

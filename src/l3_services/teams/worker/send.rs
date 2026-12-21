@@ -2,10 +2,15 @@
 //! burned seq, a prepared intent, the owner bound to its nonce, the intent
 //! dispatched, the call, the created id, the settlement, the closed intent.
 
+use super::super::decide::{DecideSettled, is_key, settle_decide};
+use super::super::outbound::{
+    PostOutcome, PostRequest, RowSettled, RowSettlement, Settlement, settle_row,
+};
 use super::cycle::Call;
 use super::store::{Intent, IntentState, Owner, Post, SentRow, render_intent, render_sent_ids};
 use super::{Crash, Cycle, Notice, Step, Stop, Worker};
 use crate::teams::{FailureKind, Halt, Op};
+use std::path::Path;
 
 /// The most characters of a post's text; a longer one is cut with a marker.
 const POST_CHARS: usize = 4000;
@@ -28,7 +33,7 @@ impl Worker {
     /// holds sends only, or a refused post.
     pub(super) fn post_owed(&mut self, now: i64, out: &mut Cycle) -> Step<bool> {
         for owner in self.owed_owners(now) {
-            if !self.gate(now, Call::Send)? || !self.post(&owner, now, out)? {
+            if !self.gate(now, Call::Send)? || !self.post_owner(&owner, now, out)? {
                 return Ok(false);
             }
         }
@@ -75,6 +80,8 @@ impl Worker {
                 .iter()
                 .find(|episode| &episode.key == key)
                 .map(|episode| &episode.post),
+            // The outbound pumps own these posts: no ledger holds them.
+            Owner::Row { .. } | Owner::Decide { .. } => None,
         };
         let Some(Post::Owed { nonces, .. }) = post else {
             return false;
@@ -96,10 +103,15 @@ impl Worker {
 
     /// Steps s1 to s8 for one owner. `Ok(false)` when the posts of this
     /// cycle end and its scan may go on.
-    fn post(&mut self, owner: &Owner, now: i64, out: &mut Cycle) -> Step<bool> {
+    fn post_owner(&mut self, owner: &Owner, now: i64, out: &mut Cycle) -> Step<bool> {
         let Some(Post::Owed { text, .. }) = self.owner_post(owner).cloned() else {
             return Ok(true);
         };
+        self.dispatch(owner, &text, now, out)
+    }
+
+    /// Steps s1 to s8 for the content `text` of `owner`.
+    fn dispatch(&mut self, owner: &Owner, text: &str, now: i64, out: &mut Cycle) -> Step<bool> {
         let Some(seq) = self.nonce.next() else {
             return Err(self.die());
         };
@@ -108,7 +120,7 @@ impl Worker {
         // From here the seq is reserved: its intent is written, then the seq
         // is recorded open, so every later intent record is required.
         let nonce = self.nonce.nonce(seq);
-        let body = content(&nonce, &text);
+        let body = content(&nonce, text);
         let intent = Intent {
             nonce: nonce.clone(),
             hash: crate::install::sha256_hex(body.as_bytes()),
@@ -253,6 +265,15 @@ impl Worker {
             }
             self.save_owner(&intent.owner)?;
         }
+        // An owner settled through another nonce has nothing left to settle.
+        if !intent.owner.is_done() {
+            if !self.settle_outbound(&intent.owner)? {
+                // The created id is durable but the settlement is not proved:
+                // the intent stays unresolved and the settlement is retried.
+                return Ok(());
+            }
+            self.finish_owner(seq, &intent.owner)?;
+        }
         self.at(Crash::Settled)?;
         self.close_intent(seq, IntentState::Sent)
     }
@@ -300,6 +321,205 @@ impl Worker {
             .find(|(_, intent)| intent.nonce == nonce)
             .map(|(seq, _)| *seq);
         seq.map_or(Ok(()), |seq| self.settle(seq))
+    }
+}
+
+// ─── the outbound pumps' entry ──────────────────────────────────────────
+
+/// How long an outbound-only bridge waits for an unresolved post of an owner
+/// before it posts again under a new nonce.
+const RESEND_SECS: i64 = 3600;
+
+/// The owner of one request, when its identity can be persisted: an
+/// absolute UTF-8 directory, positions that fit the intent file, a digest of
+/// the line and a generation, or a key the told set accepts.
+fn owner_of(settlement: Settlement) -> Option<Owner> {
+    const MAX: u64 = i64::MAX as u64;
+    match settlement {
+        Settlement::Row(row) => {
+            let place = &row.occurrence;
+            let sound = place
+                .meta_dir
+                .to_str()
+                .is_some_and(|dir| dir.starts_with('/'))
+                && !place.session_id.is_empty()
+                && (1..=MAX).contains(&place.generation)
+                && place.inode <= MAX
+                && place.start < place.end
+                && place.end <= MAX
+                && row.line_hash.len() == 64
+                && row
+                    .line_hash
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase());
+            sound.then_some(Owner::Row { row, done: false })
+        }
+        Settlement::Decide { key, generation } => (is_key(&key) && (1..=MAX).contains(&generation))
+            .then_some(Owner::Decide {
+                key,
+                generation,
+                done: false,
+            }),
+    }
+}
+
+impl Worker {
+    /// Append one local notice of the outbound pass to the alerts file, the
+    /// way the inbound cycle does: best effort, the pass never waits on it.
+    pub(crate) fn alert_outbound(&self, now: i64, notice: &super::super::OutboundNotice) {
+        let line = format!("{} {notice:?}\n", crate::time::Timestamp::from_epoch(now));
+        let _ = super::store::append_log(&self.paths.file("alerts"), &line);
+    }
+
+    /// Whether this worker keeps the bridge state `root` of the target
+    /// `digest`.
+    pub(crate) fn serves(&self, root: &Path, digest: &str) -> bool {
+        self.paths.root == root && self.client.settings().binding_digest() == digest
+    }
+
+    /// Post one row or DECIDE opening for the outbound pumps: one intent, one
+    /// call, the owner settled once the created id is durable. A request
+    /// whose owner has an unresolved intent waits, and an outbound-only
+    /// bridge posts it again under a new nonce after an hour.
+    pub(crate) fn post(&mut self, now: i64, request: PostRequest) -> PostOutcome {
+        let Some(owner) = owner_of(request.settlement) else {
+            return PostOutcome::NotSent;
+        };
+        if self.dead {
+            return PostOutcome::Blocked { retry_in: None };
+        }
+        // A post whose created id is durable and whose settlement was not
+        // proved is finished first: posting again would repeat it. While a
+        // created id is unwritten the send gate holds, and nothing settles on
+        // an id that is not durable.
+        if self.unwritten.is_none()
+            && let Some(seq) = self.unsettled_seq(&owner)
+        {
+            let settled = self.settle(seq);
+            return if self.dead {
+                PostOutcome::Blocked { retry_in: None }
+            } else if settled.is_ok() && !self.unresolved_of(&owner) {
+                PostOutcome::Created
+            } else {
+                PostOutcome::Ambiguous
+            };
+        }
+        if !matches!(self.gate(now, Call::Send), Ok(true)) {
+            let retry_in = self
+                .halt
+                .not_before
+                .filter(|until| *until > now)
+                .and_then(|until| u64::try_from(until - now).ok());
+            return PostOutcome::Blocked { retry_in };
+        }
+        if let Some(waiting) = self.waiting(&owner, now) {
+            return waiting;
+        }
+        let mut out = Cycle::default();
+        let done = self.dispatch(&owner, &request.text, now, &mut out);
+        if self.dead {
+            return PostOutcome::Blocked { retry_in: None };
+        }
+        match done {
+            Ok(true) if out.posted > 0 && !self.unresolved_of(&owner) => PostOutcome::Created,
+            _ if self.unresolved_of(&owner) => PostOutcome::Ambiguous,
+            _ => PostOutcome::NotSent,
+        }
+    }
+
+    /// The unresolved intents that hold `owner`: sent through some nonce they
+    /// are not, and an owner settled through another nonce holds nothing.
+    fn holding<'a>(&'a self, owner: &'a Owner) -> impl Iterator<Item = (&'a u64, &'a Intent)> {
+        self.intents.iter().filter(move |(_, intent)| {
+            intent.state == IntentState::Dispatched
+                && !intent.owner.is_done()
+                && intent.owner.same(owner)
+        })
+    }
+
+    fn unresolved_of(&self, owner: &Owner) -> bool {
+        self.holding(owner).next().is_some()
+    }
+
+    /// The seq of an unresolved intent of `owner` whose created id is durable.
+    fn unsettled_seq(&self, owner: &Owner) -> Option<u64> {
+        self.holding(owner)
+            .find(|(_, intent)| self.sent.iter().any(|row| row.nonce == intent.nonce))
+            .map(|(seq, _)| *seq)
+    }
+
+    /// `Some` while an unresolved intent of `owner` holds a new post.
+    fn waiting(&self, owner: &Owner, now: i64) -> Option<PostOutcome> {
+        let latest = self.holding(owner).map(|(_, intent)| intent.at).max()?;
+        if self.inbound {
+            return Some(PostOutcome::Waiting { resend_in: None });
+        }
+        let waited = now.saturating_sub(latest);
+        (waited < RESEND_SECS).then(|| PostOutcome::Waiting {
+            resend_in: u64::try_from(RESEND_SECS - waited).ok(),
+        })
+    }
+
+    /// The unresolved row posts of the session `session_id` at `dir`.
+    pub(crate) fn row_owners(&self, dir: &Path, session_id: &str) -> Vec<RowSettlement> {
+        self.intents
+            .values()
+            .filter(|intent| intent.state == IntentState::Dispatched && !intent.owner.is_done())
+            .filter_map(|intent| match &intent.owner {
+                Owner::Row { row, .. }
+                    if row.occurrence.meta_dir == dir
+                        && row.occurrence.session_id == session_id =>
+                {
+                    Some(row.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Settle a row or an opening against the outbound state. `Ok(false)`
+    /// when the state cannot prove the settlement yet; the worker ends when
+    /// that state cannot be written.
+    fn settle_outbound(&mut self, owner: &Owner) -> Step<bool> {
+        let root = self.paths.root.clone();
+        let digest = self.client.settings().binding_digest();
+        let proven = match owner {
+            Owner::Row { row, .. } => {
+                settle_row(&root, &digest, row).map(|done| done != RowSettled::Retry)
+            }
+            Owner::Decide {
+                key, generation, ..
+            } => settle_decide(&root, &digest, key, *generation)
+                .map(|done| done != DecideSettled::Retry),
+            Owner::Ledger(_) | Owner::Episode(_) => return Ok(true),
+        };
+        proven.map_err(|_| self.die())
+    }
+
+    /// The owner is settled: its other unresolved intents hold nothing and
+    /// settle nothing, whatever becomes of their nonces.
+    fn finish_owner(&mut self, seq: u64, owner: &Owner) -> Step {
+        if !matches!(owner, Owner::Row { .. } | Owner::Decide { .. }) {
+            return Ok(());
+        }
+        let others: Vec<u64> = self
+            .intents
+            .iter()
+            .filter(|(other, intent)| {
+                **other != seq
+                    && intent.state == IntentState::Dispatched
+                    && !intent.owner.is_done()
+                    && intent.owner.same(owner)
+            })
+            .map(|(other, _)| *other)
+            .collect();
+        for other in others {
+            if let Some(intent) = self.intents.get_mut(&other) {
+                intent.owner = intent.owner.settled();
+            }
+            self.save_intent(other)?;
+        }
+        Ok(())
     }
 }
 

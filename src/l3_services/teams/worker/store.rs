@@ -7,6 +7,7 @@ use std::io;
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 
+use super::super::outbound::{RowOccurrence, RowSettlement};
 use crate::json::{self, Value};
 use crate::store::{self, SourceRead};
 
@@ -572,6 +573,55 @@ fn post_to(post: &Post) -> Value {
 pub enum Owner {
     Ledger(String),
     Episode(String),
+    /// One log line of a running session's chat, mirrored as one post. `done`
+    /// holds once some nonce of the owner was settled.
+    Row {
+        row: RowSettlement,
+        done: bool,
+    },
+    /// One DECIDE opening of the orchestrator's board, posted once.
+    Decide {
+        key: String,
+        generation: u64,
+        done: bool,
+    },
+}
+
+impl Owner {
+    /// Whether the owner was settled through some nonce: any other nonce of it
+    /// that stays unresolved holds nothing.
+    #[must_use]
+    pub fn is_done(&self) -> bool {
+        matches!(
+            self,
+            Self::Row { done: true, .. } | Self::Decide { done: true, .. }
+        )
+    }
+
+    /// The same owner, marked settled.
+    #[must_use]
+    pub fn settled(&self) -> Self {
+        match self {
+            Self::Row { row, .. } => Self::Row {
+                row: row.clone(),
+                done: true,
+            },
+            Self::Decide {
+                key, generation, ..
+            } => Self::Decide {
+                key: key.clone(),
+                generation: *generation,
+                done: true,
+            },
+            other => other.clone(),
+        }
+    }
+
+    /// Whether both name the same post, settled or not.
+    #[must_use]
+    pub fn same(&self, other: &Self) -> bool {
+        self.settled() == other.settled()
+    }
 }
 
 // ─── intents ─────────────────────────────────────────────────────────────
@@ -608,8 +658,21 @@ fn intent_from(value: &Value) -> Option<Intent> {
     let owner = match value.get_str("kind")? {
         "ledger" => Owner::Ledger(key),
         "episode" => Owner::Episode(key),
+        "row" => Owner::Row {
+            row: row_from(value, key)?,
+            done: flag(value, "done")?,
+        },
+        "decide" => Owner::Decide {
+            key: Some(key).filter(|key| super::super::decide::is_key(key))?,
+            generation: count(value, "gen").filter(|generation| *generation >= 1)?,
+            done: flag(value, "done")?,
+        },
         _ => return None,
     };
+    // A prepared intent is written before any sibling can settle: never done.
+    if state == IntentState::Prepared && owner.is_done() {
+        return None;
+    }
     Some(Intent {
         nonce: text(value, "nonce").filter(|n| valid_nonce(n))?,
         hash: text(value, "hash").filter(|h| is_digest(h))?,
@@ -627,17 +690,104 @@ fn intent_to(intent: &Intent) -> Value {
         IntentState::NotSent => "not-sent",
     };
     let (kind, key) = match &intent.owner {
-        Owner::Ledger(id) => ("ledger", id),
-        Owner::Episode(key) => ("episode", key),
+        Owner::Ledger(id) => ("ledger", id.as_str()),
+        Owner::Episode(key) => ("episode", key.as_str()),
+        Owner::Row { row, .. } => ("row", row.line_hash.as_str()),
+        Owner::Decide { key, .. } => ("decide", key.as_str()),
     };
-    Value::obj([
+    let mut fields = vec![
         ("nonce", Value::str(intent.nonce.as_str())),
         ("hash", Value::str(intent.hash.as_str())),
         ("state", Value::str(state)),
         ("kind", Value::str(kind)),
-        ("owner", Value::str(key.as_str())),
+        ("owner", Value::str(key)),
         ("at", Value::Num(intent.at)),
-    ])
+    ];
+    match &intent.owner {
+        Owner::Ledger(_) | Owner::Episode(_) => {}
+        Owner::Row { row, done } => {
+            let place = &row.occurrence;
+            fields.extend([
+                (
+                    "dir",
+                    Value::str(place.meta_dir.to_string_lossy().into_owned()),
+                ),
+                ("sid", Value::str(place.session_id.as_str())),
+                ("gen", num_u(place.generation)),
+                ("inode", num_u(place.inode)),
+                ("start", num_u(place.start)),
+                ("end", num_u(place.end)),
+                ("done", Value::Bool(*done)),
+            ]);
+        }
+        Owner::Decide {
+            generation, done, ..
+        } => fields.extend([("gen", num_u(*generation)), ("done", Value::Bool(*done))]),
+    }
+    Value::obj(fields)
+}
+
+/// Whether the target `digest` under the bridge state `root` ever held a row
+/// or DECIDE intent, closed or open: the intent records are read through as
+/// the worker's own load reads them, each under its own nonce. `Some(false)`
+/// when the target has no store yet, `None` when a store that exists cannot
+/// be read through.
+pub(in crate::l3_services::teams) fn outbound_history(root: &Path, digest: &str) -> Option<bool> {
+    let paths = Paths::new(root, digest);
+    let manifest = match read_with(&paths.store_file("nonce"), parse_nonce) {
+        Ok(Some(manifest)) => manifest,
+        // A store that exists was bootstrapped with its manifest: a missing
+        // one is damage, not a store without history.
+        Ok(None) => {
+            return if is_dir(&paths.store) {
+                None
+            } else {
+                Some(false)
+            };
+        }
+        Err(Damage) => return None,
+    };
+    let outbound = |seq: u64| match read_with(&paths.intent(&manifest.nonce(seq)), parse_intent) {
+        Ok(Some(intent)) if intent.nonce == manifest.nonce(seq) => Some(matches!(
+            intent.owner,
+            Owner::Row { .. } | Owner::Decide { .. }
+        )),
+        _ => None,
+    };
+    for seq in manifest.expected() {
+        if outbound(seq)? {
+            return Some(true);
+        }
+    }
+    // The reserved seq may or may not have its record.
+    if let Some(seq) = manifest.reserved
+        && let Some(intent) = read_with(&paths.intent(&manifest.nonce(seq)), parse_intent).ok()?
+    {
+        if intent.nonce != manifest.nonce(seq) {
+            return None;
+        }
+        if matches!(intent.owner, Owner::Row { .. } | Owner::Decide { .. }) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// The row an intent names: its line hash is the intent's owner key.
+fn row_from(value: &Value, line_hash: String) -> Option<RowSettlement> {
+    let start = count(value, "start")?;
+    let occurrence = RowOccurrence {
+        meta_dir: PathBuf::from(text(value, "dir").filter(|dir| dir.starts_with('/'))?),
+        session_id: text(value, "sid").filter(|sid| !sid.is_empty())?,
+        generation: count(value, "gen").filter(|generation| *generation >= 1)?,
+        inode: count(value, "inode")?,
+        start,
+        end: count(value, "end").filter(|end| *end > start)?,
+    };
+    is_digest(&line_hash).then_some(RowSettlement {
+        occurrence,
+        line_hash,
+    })
 }
 
 /// One intent file.
@@ -1198,6 +1348,88 @@ mod tests {
     use super::*;
 
     const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn outbound_owners() -> [Owner; 2] {
+        let place = RowOccurrence {
+            meta_dir: PathBuf::from("/tmp/example/sessions/alpha"),
+            session_id: "0199c0de-2222-4890-abcd-ef0123456789".to_owned(),
+            generation: 1,
+            inode: 77,
+            start: 0,
+            end: 120,
+        };
+        [
+            Owner::Row {
+                row: RowSettlement {
+                    occurrence: place,
+                    line_hash: DIGEST.to_owned(),
+                },
+                done: false,
+            },
+            Owner::Decide {
+                key: "0199c0de-1111-4890-abcd-ef0123456789:D1:1767225600:0123456789abcdef:0"
+                    .to_owned(),
+                generation: 2,
+                done: false,
+            },
+        ]
+    }
+
+    fn intent_of(owner: Owner) -> Intent {
+        Intent {
+            nonce: "abcdefgh-e".to_owned(),
+            hash: DIGEST.to_owned(),
+            state: IntentState::Dispatched,
+            owner,
+            at: 1_767_225_600,
+        }
+    }
+
+    #[test]
+    fn a_row_or_decide_intent_reads_back_with_its_done_flag() {
+        for owner in outbound_owners() {
+            for owner in [owner.clone(), owner.settled()] {
+                let intent = intent_of(owner);
+                assert_eq!(parse_intent(&render_intent(&intent)), Some(intent));
+            }
+        }
+    }
+
+    #[test]
+    fn a_prepared_intent_is_never_done() {
+        for owner in outbound_owners() {
+            let mut intent = intent_of(owner.settled());
+            intent.state = IntentState::Prepared;
+            assert_eq!(parse_intent(&render_intent(&intent)), None);
+            intent.owner = owner;
+            assert_eq!(parse_intent(&render_intent(&intent)), Some(intent));
+        }
+    }
+
+    #[test]
+    fn a_decide_intent_with_a_key_the_told_set_refuses_is_damage() {
+        let bad = Owner::Decide {
+            key: "not a key".to_owned(),
+            generation: 2,
+            done: false,
+        };
+        assert_eq!(parse_intent(&render_intent(&intent_of(bad))), None);
+    }
+
+    #[test]
+    fn a_settled_owner_is_the_same_owner_and_a_ledger_owner_never_settles() {
+        for owner in outbound_owners() {
+            assert!(!owner.is_done());
+            assert!(owner.settled().is_done());
+            assert!(owner.same(&owner.settled()));
+            assert_ne!(owner, owner.settled());
+        }
+        let [row, decide] = outbound_owners();
+        assert!(!row.same(&decide));
+        let ledger = Owner::Ledger("a".to_owned());
+        assert!(!ledger.settled().is_done());
+        assert_eq!(ledger.settled(), ledger);
+    }
 
     #[test]
     fn binding_is_exactly_one_lowercase_digest_line() {

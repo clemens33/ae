@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::store::{
-    self, Damage, Effect, Intent, IntentState, Pinned, Record, parse_halt, parse_held,
+    self, Damage, Effect, Intent, IntentState, Owner, Pinned, Record, parse_halt, parse_held,
     parse_intent, parse_nonce, parse_record, parse_scan, parse_seen, parse_sent_ids, read_with,
 };
 use super::{Step, Worker};
@@ -51,9 +51,19 @@ impl Worker {
             *rows.entry(row.nonce.clone()).or_default() += 1;
         }
         let manifest = self.nonce.clone();
+        // What proves a done owner: another record of it with a created id.
+        let mut done: Vec<Owner> = Vec::new();
+        let mut proofs: Vec<Owner> = Vec::new();
         for seq in manifest.expected() {
             let intent = self.read_intent(seq)?.ok_or(Damage)?;
             let sent = rows.remove(&intent.nonce).unwrap_or(0);
+            if matches!(intent.owner, Owner::Row { .. } | Owner::Decide { .. }) {
+                if intent.owner.is_done() {
+                    done.push(intent.owner.settled());
+                } else if sent == 1 {
+                    proofs.push(intent.owner.settled());
+                }
+            }
             let agrees = match intent.state {
                 IntentState::Sent => sent == 1,
                 IntentState::Dispatched => sent <= 1,
@@ -78,6 +88,11 @@ impl Worker {
                 return Err(Damage);
             }
             self.intents.insert(seq, intent);
+        }
+        // A done owner without a sibling that holds a created id would
+        // suppress every settlement of its post without proof.
+        if done.iter().any(|owner| !proofs.contains(owner)) {
+            return Err(Damage);
         }
         if rows.is_empty() { Ok(()) } else { Err(Damage) }
     }
@@ -197,7 +212,9 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use super::super::super::outbound::{RowOccurrence, RowSettlement};
     use super::super::cycle::Ctx;
+    use super::super::outbound_history;
     use super::super::store::{
         Effect, Episode, Intent, IntentState, NonceState, Owner, Pinned, Post, Record, ScanState,
         SentRow, parse_halt, parse_intent, parse_nonce, parse_seen, record_name, render_intent,
@@ -1068,5 +1085,169 @@ mod tests {
         let manifest = s.manifest();
         assert_eq!((manifest.reserved, manifest.open), (None, vec![2]));
         assert_eq!(s.intent(&nonce(&epoch, 4)).state, IntentState::NotSent);
+    }
+
+    fn row_owner(line_hash: &str, done: bool) -> Owner {
+        Owner::Row {
+            row: RowSettlement {
+                occurrence: RowOccurrence {
+                    meta_dir: PathBuf::from("/tmp/example/sessions/alpha"),
+                    session_id: "0199c0de-2222-4890-abcd-ef0123456789".to_owned(),
+                    generation: 1,
+                    inode: 7,
+                    start: 0,
+                    end: 10,
+                },
+                line_hash: line_hash.to_owned(),
+            },
+            done,
+        }
+    }
+
+    /// Replace the intent of `seq` with one of `owner`.
+    fn own(s: &Scratch, epoch: &str, seq: u64, state: IntentState, owner: Owner) {
+        let intent = Intent {
+            nonce: nonce(epoch, seq),
+            hash: HASH.to_owned(),
+            state,
+            owner,
+            at: STARTED,
+        };
+        private(
+            &s.store().join("intents").join(&intent.nonce),
+            &render_intent(&intent),
+        );
+    }
+
+    #[test]
+    fn a_done_owner_needs_a_sibling_that_holds_a_created_id() {
+        let s = Scratch::new("done-proof");
+        drop(s.open().expect("fresh store"));
+        let epoch = s.epoch();
+        let other = HASH.replace('0', "1");
+
+        // Seq 1 is sent with its created id, seq 2 is open and done: proved.
+        plant(&s, &epoch, &whole());
+        own(&s, &epoch, 1, IntentState::Sent, row_owner(HASH, false));
+        own(
+            &s,
+            &epoch,
+            2,
+            IntentState::Dispatched,
+            row_owner(HASH, true),
+        );
+        let worker = s
+            .open()
+            .expect("a done owner with its settled sibling opens");
+        assert_eq!(worker.status().unresolved, vec![nonce(&epoch, 2)]);
+        drop(worker);
+
+        // The sibling is another owner's: nothing proves the done flag.
+        plant(&s, &epoch, &whole());
+        own(&s, &epoch, 1, IntentState::Sent, row_owner(&other, false));
+        own(
+            &s,
+            &epoch,
+            2,
+            IntentState::Dispatched,
+            row_owner(HASH, true),
+        );
+        assert_eq!(s.open().err(), Some(OpenError::Damaged), "foreign sibling");
+
+        // The sibling holds no created id: it proves nothing either.
+        let mut unsent = whole();
+        unsent.sent.clear();
+        unsent.intents = vec![(1, IntentState::NotSent), (2, IntentState::Dispatched)];
+        plant(&s, &epoch, &unsent);
+        own(&s, &epoch, 1, IntentState::NotSent, row_owner(HASH, false));
+        own(
+            &s,
+            &epoch,
+            2,
+            IntentState::Dispatched,
+            row_owner(HASH, true),
+        );
+        assert_eq!(s.open().err(), Some(OpenError::Damaged), "no created id");
+    }
+
+    #[test]
+    fn outbound_history_reads_every_intent_record_closed_ones_included() {
+        let s = Scratch::new("history");
+        drop(s.open().expect("fresh store"));
+        let epoch = s.epoch();
+        let root = s.root.join("teams");
+        let digest = s.client().settings().binding_digest();
+        assert_eq!(outbound_history(&root, &digest), Some(false), "fresh store");
+
+        plant(&s, &epoch, &whole());
+        assert_eq!(outbound_history(&root, &digest), Some(false), "ledger only");
+
+        own(&s, &epoch, 1, IntentState::Sent, row_owner(HASH, false));
+        assert_eq!(outbound_history(&root, &digest), Some(true), "closed row");
+
+        plant(&s, &epoch, &whole());
+        own(
+            &s,
+            &epoch,
+            2,
+            IntentState::Dispatched,
+            row_owner(HASH, false),
+        );
+        assert_eq!(outbound_history(&root, &digest), Some(true), "open row");
+
+        plant(&s, &epoch, &whole());
+        fs::remove_file(s.store().join("intents").join(nonce(&epoch, 1))).expect("remove");
+        assert_eq!(
+            outbound_history(&root, &digest),
+            None,
+            "a record is missing"
+        );
+
+        plant(&s, &epoch, &whole());
+        fs::remove_file(s.store().join("nonce")).expect("remove manifest");
+        assert_eq!(
+            outbound_history(&root, &digest),
+            None,
+            "a store without its manifest"
+        );
+    }
+
+    #[test]
+    fn the_pumps_refuse_to_start_on_intent_history_without_a_generation() {
+        use super::super::super::outbound::Pumps;
+
+        let s = Scratch::new("pumps-history");
+        drop(s.open().expect("fresh store"));
+        let epoch = s.epoch();
+        let root = s.root.join("teams");
+        let settings = s.client().settings().clone();
+        assert!(
+            Pumps::new(&root, &settings, 0).is_ok(),
+            "a fresh store has no history"
+        );
+
+        plant(&s, &epoch, &whole());
+        assert!(
+            Pumps::new(&root, &settings, 0).is_ok(),
+            "ledger intents are not outbound history"
+        );
+
+        own(&s, &epoch, 1, IntentState::Sent, row_owner(HASH, false));
+        assert!(
+            Pumps::new(&root, &settings, 0).is_err(),
+            "a closed row intent with no generation file: its numbers may be reused"
+        );
+
+        fs::write(
+            root.join("targets")
+                .join(settings.binding_digest())
+                .join("outbound-gen"),
+            "ae-teams-outbound-gen-v1 1\n",
+        )
+        .expect("write generation");
+        assert!(
+            Pumps::new(&root, &settings, 0).is_ok(),
+            "the generation file covers the history"
+        );
     }
 }

@@ -18,6 +18,7 @@ use std::time::Duration;
 
 pub use carried::{Carried, Carry};
 pub use live::{Live, journal_claimed, journal_replayed};
+pub(super) use store::outbound_history;
 #[doc(hidden)]
 pub use store::{
     parse_binding, parse_halt, parse_held, parse_intent, parse_nonce, parse_record, parse_scan,
@@ -451,6 +452,7 @@ impl Worker {
     fn owner_post(&mut self, owner: &Owner) -> Option<&mut Post> {
         match owner {
             Owner::Ledger(id) => self.records.get_mut(id).map(|record| &mut record.post),
+            Owner::Row { .. } | Owner::Decide { .. } => None,
             Owner::Episode(key) => self
                 .halt
                 .episodes
@@ -464,6 +466,7 @@ impl Worker {
         match owner {
             Owner::Ledger(id) => self.save_record(&id.clone()),
             Owner::Episode(_) => self.save_halt(),
+            Owner::Row { .. } | Owner::Decide { .. } => Ok(()),
         }
     }
 

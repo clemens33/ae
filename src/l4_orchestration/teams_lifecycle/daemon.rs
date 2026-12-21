@@ -9,7 +9,7 @@ use crate::inventory::ServerId;
 use crate::meta::Selector;
 use crate::state::{EXIT_FAILED, EXIT_USAGE};
 use crate::store;
-use crate::teams::{Client, Effects, Live, Worker, load_settings};
+use crate::teams::{Client, Effects, Live, Pumps, Worker, load_settings};
 use crate::telegram::bridge::{Census, Machine, Paths};
 use crate::telegram::routing::World;
 use crate::transport;
@@ -26,6 +26,10 @@ const OWNER_WAIT: Duration = Duration::from_secs(2);
 
 /// The daemon's sleep slice: the clock is re-read at least this often.
 const SLICE: Duration = Duration::from_secs(1);
+
+/// How far back from the start a chat row still counts as new: the outbound
+/// cutoff, as the Telegram bridge keeps it.
+const OUTBOUND_BACKLOG_SECS: i64 = 600;
 
 /// What `_teams-run` was handed.
 struct Args {
@@ -189,12 +193,17 @@ pub fn daemon(tail: &[String], census: Census, err: &mut impl Write) -> crate::e
     };
     let poll = Duration::from_secs(settings.poll_secs());
     let now = crate::time::Timestamp::now().epoch();
-    let mut worker = match Worker::open(Client::new(settings), &state, now) {
+    let mut worker = match Worker::open(Client::new(settings.clone()), &state, now) {
         Ok(worker) => worker,
         Err(why) => {
             writeln!(err, "teams: cannot open the bridge state ({why:?})")?;
             return Ok(EXIT_FAILED);
         }
+    };
+    let since = now.saturating_sub(OUTBOUND_BACKLOG_SECS);
+    let Ok(mut pumps) = Pumps::new(&state, &settings, since) else {
+        writeln!(err, "teams: the outbound state is damaged")?;
+        return Ok(EXIT_FAILED);
     };
     // The last look before start can see us: a stop that recorded
     // enabled = false while the state opened wins, and no record is written.
@@ -216,12 +225,32 @@ pub fn daemon(tail: &[String], census: Census, err: &mut impl Write) -> crate::e
         args.paths.home.clone(),
         args.paths.config.clone(),
     );
-    let mut timers = Timers::new(now, poll);
+    let timers = Timers::new(now, poll);
+    serve(
+        timers,
+        (&mut worker, &mut pumps),
+        (&world, &effects, &args.paths.config),
+        err,
+    )
+}
+
+/// The poll loop: a turn, then a sleep until the earlier due time, until the
+/// process is killed.
+fn serve(
+    mut timers: Timers,
+    (worker, pumps): (&mut Worker, &mut Pumps),
+    (world, effects, config): (&dyn World, &dyn Effects, &Path),
+    err: &mut impl Write,
+) -> ! {
     loop {
         let now = crate::time::Timestamp::now().epoch();
-        // The outbound pass joins here when it lands; until then only the
-        // inbound cycle runs.
-        let wake = timers.step(&mut worker, now, &world, &effects, &mut |_, _| None);
+        let wake = turn(
+            &mut timers,
+            (&mut *worker, &mut *pumps),
+            now,
+            (world, effects, config),
+            err,
+        );
         sleep_until(
             wake,
             now,
@@ -229,6 +258,27 @@ pub fn daemon(tail: &[String], census: Census, err: &mut impl Write) -> crate::e
             &mut || std::thread::sleep(SLICE),
         );
     }
+}
+
+/// One turn of the loop: what is due runs at `now`, the worker cycle first and
+/// then the outbound pass on the same worker. Returns when to wake next.
+pub(super) fn turn(
+    timers: &mut Timers,
+    (worker, pumps): (&mut Worker, &mut Pumps),
+    now: i64,
+    (world, effects, config): (&dyn World, &dyn Effects, &Path),
+    err: &mut impl Write,
+) -> i64 {
+    timers.step(worker, now, world, effects, &mut |worker, now| {
+        let pass = pumps.pass(worker, now, world, config);
+        // Local only: the alerts file feeds status and doctor, the pane shows
+        // what the pass could not do. A lasting condition is told once.
+        for notice in pumps.fresh(&pass.notices) {
+            worker.alert_outbound(now, &notice);
+            let _ = writeln!(err, "teams: {notice:?}");
+        }
+        pass.next_due
+    })
 }
 
 /// Sleep in [`SLICE`]s (`nap`) until `clock` reaches `wake`, or until it

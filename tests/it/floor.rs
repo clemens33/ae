@@ -453,6 +453,8 @@ fn no_tmux_format_literal_in_src_carries_a_control_character() {
             "src/l3_services/session/trimhold/tests.rs",
             "src/l3_services/taskstats/tests.rs",
             // The Teams fixture files are registered only under cfg(test).
+            "src/l3_services/teams/decide/tests.rs",
+            "src/l3_services/teams/outbound/tests.rs",
             "src/l3_services/teams/settings/tests.rs",
             "src/l3_services/teams/tests.rs",
             "src/l3_services/teams/worker/tests.rs",
