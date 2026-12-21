@@ -299,6 +299,7 @@ mod support;
 mod support_spec;
 mod teamst2_spec;
 mod teamst3_spec;
+mod teamst4_spec;
 mod teamst5a_spec;
 mod teardown;
 mod telegram;

@@ -46,6 +46,7 @@ module reseat  # OsConditional
 module scratch  # Recipe
 module seat_relaunch  # ProcessTable
 module spawn  # ProcessTable
+module teamst4_spec
 module telegram  # Fsync
 module vendorblock_spec  # ProcessTable
 module waithold_spec  # ProcessTable
