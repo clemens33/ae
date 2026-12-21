@@ -13,8 +13,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod lifecycle_spec;
+mod outage_turn_spec;
 mod outbound_wiring_spec;
 mod owner_intent_spec;
+mod source_spec;
 mod timers_halts_spec;
 
 static SCRATCH_SEQ: AtomicUsize = AtomicUsize::new(0);

@@ -16,6 +16,7 @@ use super::Crash;
 
 mod fixture;
 mod inbound_spec;
+mod outage_spec;
 mod routes_failures_spec;
 mod scan_spec;
 mod self_hold_spec;
