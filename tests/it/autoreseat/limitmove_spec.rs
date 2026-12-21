@@ -147,6 +147,64 @@ fn limitmove_dispatcher_moves_a_limited_main_and_attributes_it_in_the_target_jou
 }
 
 #[test]
+fn limitmove_dispatcher_moves_the_answered_december_limit_with_auto_continue_armed() {
+    let mut target = target("lm-answer-dec");
+    let rig = &target.rig;
+    configure_from(rig, "off", SOURCE, DESTINATION);
+    let script = rig.scratch.join("claude.pl");
+    let original = fs::read(&script).expect("ordinary successor harness");
+    rig.kill_tools(&rig.main_pane);
+    // The source is the measured playback; the destination runs the ordinary
+    // fake again, through the real carry and resume path.
+    super::super::prepare_limitstop_playback(
+        rig,
+        "claude",
+        super::super::DECEMBER_ANSWERED_LIMIT_FRAME,
+    );
+    assert!(
+        rig.tmux(&[
+            "resize-window",
+            "-t",
+            &rig.main_pane,
+            "-x",
+            "200",
+            "-y",
+            "60"
+        ])
+        .0
+    );
+    rig.start(&rig.main_pane, "main", "claude");
+    fs::write(script, original).expect("restore future launches only");
+    target.pid = rig
+        .tool_pid(&rig.main_pane, "claude")
+        .expect("limited tool");
+    assert!(ae::harness_state::auto_continue_armed(
+        &rig.capture(&rig.main_pane),
+        ae::tool::ToolKind::Claude
+    ));
+    let dispatcher = caller(&target, true);
+
+    let out = reseat(&target, Some(&dispatcher.pane), &[]);
+    assert_eq!(out.0, Some(0), "{out:?}");
+    assert_ne!(
+        rig.tool_pid(&rig.main_pane, "claude").expect("replacement"),
+        target.pid
+    );
+    assert_eq!(rig.meta_row("profile.main"), DESTINATION);
+    assert_eq!(rig.meta_row("harness_session.main"), CARRIED);
+    assert_eq!(
+        fs::read_to_string(&target.other_store).expect("carried transcript"),
+        FACT
+    );
+    let receipt =
+        fs::read(rig.scratch.join("limitstop-playback-received")).expect("source receipt");
+    assert!(
+        receipt.is_empty(),
+        "the orchestrator never answers the wait footer"
+    );
+}
+
+#[test]
 fn limitmove_dispatcher_refuses_idle_without_a_limit_but_owner_can_move_it() {
     let target = target("lm-idle");
     let reason = refused(&target, &[]);

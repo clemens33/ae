@@ -1,0 +1,11 @@
+❯ /rate-limit-options                                                                              
+  ⎿  Claude Code will continue automatically at Dec 23 at 12am. Keep this session open; it may
+     still pause for permission prompts.             
+
+───────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+───────────────────────────────────────────────────────────────────────────────────────────────────
+  ⚠ Usage limit reached · limit resets Dec 23 at 12am          
+    Continuing automatically at Dec 23 at 12am · esc to cancel · /usage-credits to continue now
+  🧠 Opus 5.5 (high)  📁 project  ctx 41%  $4.10  7d 100%
+  ⏵⏵ bypass permissions on (shift+tab to cycle)       

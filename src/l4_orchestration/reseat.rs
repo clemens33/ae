@@ -5698,6 +5698,47 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_december_answered_limit_proves_a_dispatched_stop_on_both_readings() {
+        const FRAME: &str = include_str!(
+            "../../tests/fixtures/claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt"
+        );
+        let tool = super::ToolKind::Claude;
+        let read = |frame: &str| {
+            (
+                crate::harness_state::classify(frame, tool),
+                super::limit_proven(frame, "claude", tool),
+            )
+        };
+        let live = read(FRAME);
+        assert!(live.1, "the positively anchored footer proves the limit");
+        assert!(crate::harness_state::auto_continue_armed(FRAME, tool));
+        assert!(super::may_stop(live, live, super::StopPolicy::Limit));
+        assert!(super::may_stop(live, live, super::StopPolicy::Proven));
+        let draft = FRAME.replace("❯\u{a0}\n", "❯ unfinished draft\n");
+        let rows: Vec<&str> = FRAME.lines().collect();
+        let no_box = rows[7..].join("\n");
+        let historical = format!(
+            "{}\n{}\n{}",
+            rows[7..9].join("\n"),
+            rows[..7].join("\n"),
+            rows[9..].join("\n")
+        );
+        let spinner = include_str!("../../tests/fixtures/harness-state/claude-busy-167x40.txt")
+            .lines()
+            .find(|row| row.starts_with("✻ Enchanting"))
+            .unwrap_or_default();
+        assert!(!spinner.is_empty());
+        let rule = "─".repeat(99);
+        let running = FRAME.replacen(&rule, &format!("{spinner}\n{rule}"), 1);
+        for frame in [draft, no_box, historical, running] {
+            let unproven = read(&frame);
+            assert!(!unproven.1, "{frame}");
+            assert!(!super::may_stop(live, unproven, super::StopPolicy::Limit));
+            assert!(!super::may_stop(unproven, live, super::StopPolicy::Limit));
+        }
+    }
+
     fn limitstop_shell_probe(
         clean: bool,
     ) -> (
