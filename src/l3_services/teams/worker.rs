@@ -7,6 +7,7 @@ mod carried;
 mod cycle;
 mod live;
 mod load;
+mod reach;
 mod scan;
 mod send;
 mod store;
@@ -18,6 +19,7 @@ use std::time::Duration;
 
 pub use carried::{Carried, Carry};
 pub use live::{Live, journal_claimed, journal_replayed};
+pub use reach::{LocalOutcome, ReachView, reach_line, read_reach};
 pub(super) use store::outbound_history;
 #[doc(hidden)]
 pub use store::{
@@ -27,10 +29,10 @@ pub use store::{
 };
 
 use super::{Client, FailureKind, Halt};
-use crate::telegram::inbound::Submit;
+use crate::telegram::inbound::{Refusal, Submit, Submitted};
 use store::{
-    Damage, HaltState, Intent, IntentState, NonceState, Owner, Paths, Post, Record, ScanState,
-    SentRow, read_with,
+    Damage, HaltState, Intent, IntentState, LocalTarget, NonceState, Owner, Paths, Post, Record,
+    ScanState, SentRow, read_with,
 };
 
 /// The inbound engine of one configured channel. Its `Debug` shows counts
@@ -58,6 +60,9 @@ pub struct Worker {
     dead: bool,
     /// The backoff after failed calls, in seconds: 0, or 1 to 60.
     backoff: u64,
+    /// The time of a connectivity failure in this cycle, if one fell: the
+    /// tick on which the local outage row moves.
+    lost_at: Option<i64>,
     /// The step after which a test ends the process; always `None` outside
     /// the tests.
     crash: Option<Crash>,
@@ -139,13 +144,28 @@ pub enum Notice {
     Collision,
     MintUnreadable,
     CursorRestart,
-    RootTooLarge { note: &'static str },
-    Growth { pages: usize },
-    Held { nonce: String, count: usize },
-    DuplicateNonce { nonce: String },
+    RootTooLarge {
+        note: &'static str,
+    },
+    Growth {
+        pages: usize,
+    },
+    Held {
+        nonce: String,
+        count: usize,
+    },
+    DuplicateNonce {
+        nonce: String,
+    },
     ClockBack,
     SentIdsUnwritten,
     PostSkipped,
+    /// A connectivity episode open since `since` reached ten minutes.
+    Outage {
+        since: i64,
+    },
+    /// What became of the episode's local row, when it was not delivered.
+    OutageDelivery(LocalOutcome),
 }
 
 /// The read-only projection of the bridge state.
@@ -161,6 +181,10 @@ pub struct Status {
     pub not_before: Option<i64>,
     /// Whether the clock runs behind the persisted clock.
     pub clock_held: bool,
+    /// The start of the open connectivity episode, epoch seconds.
+    pub reach: Option<i64>,
+    /// The last successful worker operation, epoch seconds.
+    pub last_ok: Option<i64>,
 }
 
 /// The effects beside the wire.
@@ -179,6 +203,26 @@ pub trait Effects: Submit {
 
     /// The quota answer as rendered at `now`.
     fn quota(&self, now: i64) -> String;
+
+    /// Deliver the local outage row `text` to `target`'s seat as a tracked
+    /// `send` with the reference `id`. The default delivers nothing.
+    fn notify(&self, _target: &LocalTarget, _text: &str, _id: &str) -> Submitted {
+        Submitted::No(Refusal::Hard, String::new())
+    }
+
+    /// Whether `target`'s journal holds the strict `send` record `id` of its
+    /// incarnation.
+    ///
+    /// # Errors
+    /// The journal cannot be read strictly; the default never reads one.
+    fn notified(&self, _target: &LocalTarget, _id: &str) -> Result<bool, Unreadable> {
+        Err(Unreadable)
+    }
+
+    /// A fresh request id for the local row.
+    fn mint(&self) -> String {
+        crate::launch::generate_uuid()
+    }
 }
 
 /// A journal that cannot be read strictly.
@@ -250,6 +294,7 @@ impl Worker {
             clock_held: false,
             dead: false,
             backoff: 0,
+            lost_at: None,
             crash: None,
         };
         worker.load().map_err(|Damage| OpenError::Damaged)?;
@@ -357,6 +402,8 @@ impl Worker {
                 .collect(),
             not_before: self.halt.not_before,
             clock_held: self.clock_held,
+            reach: self.halt.reach.as_ref().map(|reach| reach.start),
+            last_ok: self.halt.last_ok,
         }
     }
 
@@ -509,6 +556,8 @@ pub(crate) enum Crash {
     Answered,
     PageDisposed,
     PageCheckpointed,
+    /// An outage close told its local diagnostic and wrote nothing yet.
+    OutageTold,
 }
 
 /// The durable halts of the state directory `state`, in status order, read

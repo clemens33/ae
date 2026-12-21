@@ -112,6 +112,7 @@ impl Worker {
                 }
             };
             self.succeeded()?;
+            self.proved(cx.now, cx.effects, out)?;
             let next = page.cursor.filter(|_| page.truncated);
             self.page(&page.items, next, cx, out)?;
             if self.scan.cursor.is_none() {

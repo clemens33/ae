@@ -1376,8 +1376,8 @@ pub(crate) fn doctor_verdict(root: &Path) -> (bool, String) {
 }
 
 /// The reach row's text for the state directory.
-fn reach_text(_state: &Path) -> String {
-    "reach: unknown".to_owned()
+fn reach_text(state: &Path) -> String {
+    crate::teams::reach_line(&crate::teams::read_reach(state))
 }
 
 #[cfg(test)]

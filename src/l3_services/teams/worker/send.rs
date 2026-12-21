@@ -30,10 +30,23 @@ pub(super) fn content(nonce: &str, text: &str) -> String {
 impl Worker {
     /// Send every owed post the halts allow, oldest owner first. `Ok(false)`
     /// when the posts of this cycle end but its scan may go on: a halt that
-    /// holds sends only, or a refused post.
+    /// holds sends only, or a refused post. The recovery post goes first;
+    /// while an episode is open, or its recovery post is owed, no other post
+    /// goes, and the scan after it may change that.
     pub(super) fn post_owed(&mut self, now: i64, out: &mut Cycle) -> Step<bool> {
+        if self.halt.reach.is_some() {
+            return Ok(true);
+        }
         for owner in self.owed_owners(now) {
-            if !self.gate(now, Call::Send)? || !self.post_owner(&owner, now, out)? {
+            if !self.gate(now, Call::Send)? {
+                return Ok(false);
+            }
+            // Read again before each owner: a recovery post that stayed owed
+            // holds the rest.
+            if !is_outage_owner(&owner) && self.sends_held() {
+                return Ok(true);
+            }
+            if !self.post_owner(&owner, now, out)? {
                 return Ok(false);
             }
         }
@@ -61,8 +74,15 @@ impl Worker {
             .map(|episode| (episode_seq(&episode.key), episode.key.clone()))
             .collect();
         episodes.sort();
-        ledger
-            .chain(episodes.into_iter().map(|(_, key)| Owner::Episode(key)))
+        // The recovery post goes before every other owner.
+        let (outages, others): (Vec<Owner>, Vec<Owner>) = episodes
+            .into_iter()
+            .map(|(_, key)| Owner::Episode(key))
+            .partition(is_outage_owner);
+        outages
+            .into_iter()
+            .chain(ledger)
+            .chain(others)
             .filter(|owner| self.may_send(owner, now))
             .collect()
     }
@@ -151,6 +171,7 @@ impl Worker {
                 // The created id is the proof: durable before anything else.
                 let posted = self.created(seq, created)?;
                 self.succeeded()?;
+                self.worked(now)?;
                 if posted {
                     out.posted += 1;
                 }
@@ -404,7 +425,8 @@ impl Worker {
                 PostOutcome::Ambiguous
             };
         }
-        if !matches!(self.gate(now, Call::Send), Ok(true)) {
+        // An open episode, or its owed recovery post, holds every row.
+        if !matches!(self.gate(now, Call::Send), Ok(true)) || self.sends_held() {
             let retry_in = self
                 .halt
                 .not_before
@@ -521,6 +543,11 @@ impl Worker {
         }
         Ok(())
     }
+}
+
+/// Whether `owner` is a recovery post's episode.
+fn is_outage_owner(owner: &Owner) -> bool {
+    matches!(owner, Owner::Episode(key) if super::reach::is_outage(key))
 }
 
 /// The seq of an episode key `<class>#<seq>`.

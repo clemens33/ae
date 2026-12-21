@@ -68,12 +68,16 @@ impl Args {
     }
 }
 
-/// The loop's two independent due times, in epoch seconds.
+/// The loop's two independent due times, in epoch seconds, and the proof of
+/// an open connectivity episode.
 ///
 /// Inbound runs the worker cycle and is next due after the larger of the poll
 /// and the cycle's own retry; outbound runs the outbound pass and is next due
-/// after the smaller of the poll and the pass's own due time. A clock that
-/// went back holds neither schedule past its last bound from now.
+/// after the smaller of the poll and the pass's own due time. While an
+/// episode is open, whichever schedule opened it, the proof cycle runs one
+/// backoff step after the last call: it proves with the profile check and
+/// never moves the inbound list's own due time. A clock that went back holds
+/// no schedule past its last bound from now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Timers {
     pub(crate) inbound_due: i64,
@@ -81,6 +85,8 @@ pub(crate) struct Timers {
     pub(crate) poll: Duration,
     /// The inbound wait the last cycle set: the bound a backwards clock keeps.
     inbound_wait: i64,
+    /// When the open episode's proof cycle is due; `None` while none is open.
+    proof_due: Option<i64>,
 }
 
 /// Whole seconds as epoch arithmetic, saturating.
@@ -96,11 +102,12 @@ impl Timers {
             outbound_due: now,
             poll,
             inbound_wait: secs(poll),
+            proof_due: None,
         }
     }
 
-    /// Run whatever is due at `now` — the worker cycle first, then the
-    /// outbound pass — and return when to wake next.
+    /// Run whatever is due at `now` — the worker cycle first, or else the
+    /// proof cycle, then the outbound pass — and return when to wake next.
     pub(crate) fn step(
         &mut self,
         worker: &mut Worker,
@@ -112,16 +119,33 @@ impl Timers {
         let poll = secs(self.poll);
         self.inbound_due = self.inbound_due.min(now.saturating_add(self.inbound_wait));
         self.outbound_due = self.outbound_due.min(now.saturating_add(poll));
+        self.proof_due = self.proof_due.map(|due| due.min(now.saturating_add(poll)));
+        let mut cycled = false;
         if now >= self.inbound_due {
             let cycle = worker.cycle(now, world, effects);
             self.inbound_wait = poll.max(secs(cycle.retry_after));
             self.inbound_due = now.saturating_add(self.inbound_wait);
+            cycled = true;
+        } else if self.proof_due.is_some_and(|due| now >= due) {
+            let _ = worker.proof_cycle(now, world, effects);
+            cycled = true;
         }
         if now >= self.outbound_due {
             let next = outbound(worker, now).map_or(poll, |due| secs(due).min(poll));
             self.outbound_due = now.saturating_add(next);
         }
-        self.inbound_due
+        // The next proof is one backoff step after a cycle, or after the
+        // pass call that opened the episode. Any other step keeps the due
+        // time: while an episode is open the pass is held and calls nothing.
+        self.proof_due = match worker.reach_retry() {
+            None => None,
+            Some(retry) if cycled || self.proof_due.is_none() => {
+                Some(now.saturating_add(secs(retry)))
+            }
+            Some(_) => self.proof_due,
+        };
+        self.proof_due
+            .map_or(self.inbound_due, |due| due.min(self.inbound_due))
             .min(self.outbound_due)
             .min(now.saturating_add(poll))
     }
@@ -290,7 +314,9 @@ pub(super) fn turn(
     err: &mut impl Write,
 ) -> i64 {
     timers.step(worker, now, world, effects, &mut |worker, now| {
-        if worker.is_dead() {
+        // An open connectivity episode, or its owed recovery post, holds the
+        // whole pass: the rows wait for the recovery post.
+        if worker.is_dead() || worker.sends_held() {
             return None;
         }
         let pass = pumps.pass(worker, now, world, config);
@@ -446,6 +472,277 @@ mod tests {
     fn a_clock_set_back_ends_the_sleep_early() {
         assert_eq!(slept(200, 100, &[100, 150, 149, 160]), (2, 149));
         assert_eq!(slept(200, 100, &[99]), (0, 99));
+    }
+
+    /// The schedule of an open connectivity episode.
+    mod reach_step {
+        #![allow(
+            clippy::disallowed_methods,
+            reason = "test code serves a loopback gateway and plants scratch state"
+        )]
+
+        use std::fs;
+        use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+        use std::net::{TcpListener, TcpStream};
+        use std::path::Path;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+        use std::thread::JoinHandle;
+        use std::time::Duration;
+
+        use super::super::super::tests::{
+            FAKE_ACCOUNT, LIST_TOOL, ScratchDir, plant_settings_files,
+        };
+        use super::super::Timers;
+        use crate::json::{self, Value};
+        use crate::teams::{Client, Effects, Unreadable, Worker, load_settings};
+        use crate::telegram::inbound::{Origin, Submit, Submitted};
+        use crate::telegram::routing::{RunningSession, Seat, Target, World};
+
+        const T: i64 = 1_797_768_000;
+        const PROFILE_TOOL: &str = "example__profile__me";
+
+        struct Nobody;
+
+        impl World for Nobody {
+            fn running(&self) -> Vec<RunningSession> {
+                Vec::new()
+            }
+
+            fn seat(&self) -> Seat {
+                Seat::Vacant
+            }
+        }
+
+        impl Submit for Nobody {
+            fn submit(&self, _target: &Target, _text: &str, _origin: &Origin) -> Submitted {
+                panic!("nothing is routed: no message is listed")
+            }
+        }
+
+        impl Effects for Nobody {
+            fn replayed(&self, _dir: &Path, _sid: &str, _id: &str) -> Result<bool, Unreadable> {
+                Ok(false)
+            }
+
+            fn claimed(&self, _dir: &Path, _id: &str) -> Result<bool, Unreadable> {
+                Ok(false)
+            }
+
+            fn quota(&self, _now: i64) -> String {
+                String::new()
+            }
+        }
+
+        /// A loopback gateway that answers the profile and an empty list, or
+        /// 503 to every call while it is down, and records each call's tool.
+        struct Gateway {
+            endpoint: String,
+            seen: Arc<Mutex<Vec<String>>>,
+            down: Arc<AtomicBool>,
+            stop: Arc<AtomicBool>,
+            handle: Option<JoinHandle<()>>,
+        }
+
+        impl Gateway {
+            fn new() -> Self {
+                let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+                listener.set_nonblocking(true).expect("nonblocking");
+                let port = listener.local_addr().expect("address").port();
+                let seen = Arc::new(Mutex::new(Vec::new()));
+                let down = Arc::new(AtomicBool::new(false));
+                let stop = Arc::new(AtomicBool::new(false));
+                let (seen_bg, down_bg, stop_bg) =
+                    (Arc::clone(&seen), Arc::clone(&down), Arc::clone(&stop));
+                let handle = std::thread::spawn(move || {
+                    while !stop_bg.load(Ordering::Relaxed) {
+                        match listener.accept() {
+                            Ok((stream, _)) => {
+                                let _ = stream.set_nonblocking(false);
+                                let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+                                answer(stream, &seen_bg, down_bg.load(Ordering::Relaxed));
+                            }
+                            Err(why) if why.kind() == std::io::ErrorKind::WouldBlock => {
+                                std::thread::sleep(Duration::from_millis(2));
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                });
+                Self {
+                    endpoint: format!("http://127.0.0.1:{port}/mcp"),
+                    seen,
+                    down,
+                    stop,
+                    handle: Some(handle),
+                }
+            }
+
+            fn seen(&self) -> Vec<String> {
+                self.seen.lock().expect("seen").clone()
+            }
+
+            fn set_down(&self, down: bool) {
+                self.down.store(down, Ordering::Relaxed);
+            }
+        }
+
+        impl Drop for Gateway {
+            fn drop(&mut self) {
+                self.stop.store(true, Ordering::Relaxed);
+                if let Some(handle) = self.handle.take() {
+                    let _ = handle.join();
+                }
+            }
+        }
+
+        fn answer(mut stream: TcpStream, seen: &Mutex<Vec<String>>, down: bool) {
+            let Ok(cloned) = stream.try_clone() else {
+                return;
+            };
+            let mut reader = BufReader::new(cloned);
+            let mut line = String::new();
+            let mut len = 0_usize;
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    return;
+                }
+                let header = line.trim_end_matches(['\r', '\n']);
+                if header.is_empty() {
+                    break;
+                }
+                if let Some((key, value)) = header.split_once(':')
+                    && key.trim().eq_ignore_ascii_case("content-length")
+                {
+                    len = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0_u8; len];
+            if reader.read_exact(&mut body).is_err() {
+                return;
+            }
+            let request = json::parse(&String::from_utf8_lossy(&body)).ok();
+            let tool = request
+                .as_ref()
+                .and_then(|v| v.get("params")?.get("arguments")?.get_str("tool"))
+                .unwrap_or("")
+                .to_owned();
+            let id = match request.as_ref().and_then(|v| v.get("id")) {
+                Some(Value::Num(id)) => *id,
+                _ => 1,
+            };
+            seen.lock().expect("seen").push(tool.clone());
+            let head = |status: &str, kind: &str, len: usize| {
+                format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nConnection: close\r\nContent-Length: {len}\r\n\r\n"
+                )
+            };
+            if down {
+                let _ =
+                    stream.write_all(head("503 Service Unavailable", "text/plain", 0).as_bytes());
+                return;
+            }
+            let text = if tool == LIST_TOOL {
+                Value::obj([
+                    ("items", Value::Arr(Vec::new())),
+                    ("truncated", Value::Bool(false)),
+                    ("cursor", Value::Null),
+                ])
+                .render()
+            } else {
+                Value::obj([("id", Value::str(FAKE_ACCOUNT))]).render()
+            };
+            let payload = Value::obj([
+                ("jsonrpc", Value::str("2.0")),
+                ("id", Value::Num(id)),
+                (
+                    "result",
+                    Value::obj([
+                        (
+                            "content",
+                            Value::Arr(vec![Value::obj([
+                                ("type", Value::str("text")),
+                                ("text", Value::str(&text)),
+                            ])]),
+                        ),
+                        ("isError", Value::Bool(false)),
+                        (
+                            "structuredContent",
+                            Value::obj([("result", Value::str(&text))]),
+                        ),
+                    ]),
+                ),
+            ])
+            .render();
+            let reply = format!("event: message\ndata: {payload}\n\n");
+            let _ = stream.write_all(head("200 OK", "text/event-stream", reply.len()).as_bytes());
+            let _ = stream.write_all(reply.as_bytes());
+        }
+
+        #[test]
+        fn an_episode_the_outbound_pass_opens_is_proved_by_the_profile_per_backoff_step() {
+            let gateway = Gateway::new();
+            let scratch = ScratchDir::new("drv-reach-step");
+            let paths = plant_settings_files(&scratch.root, &gateway.endpoint, true);
+            let state = paths.ae_home.join("teams");
+            fs::create_dir_all(&state).expect("state");
+            let settings = load_settings(&paths.config, &paths.home)
+                .expect("settings")
+                .expect("present");
+            let mut worker = Worker::open(Client::new(settings), &state, T).expect("worker");
+            let mut timers = Timers::new(T, Duration::from_mins(1));
+            let wake = timers.step(&mut worker, T, &Nobody, &Nobody, &mut |worker, now| {
+                // A send of the pass finds the gateway gone.
+                gateway.set_down(true);
+                worker.lose_reach(now);
+                // The pass is due again before the second proof.
+                Some(Duration::from_secs(2))
+            });
+            let healthy = gateway.seen();
+            assert!(
+                healthy.last().is_some_and(|tool| tool == LIST_TOOL),
+                "the inbound cycle listed first: {healthy:?}"
+            );
+            assert_eq!(worker.reach_retry(), Some(Duration::from_secs(1)));
+            assert_eq!(wake, T + 1, "the proof is due one backoff step on");
+            assert_eq!(
+                timers.inbound_due,
+                T + 60,
+                "the list keeps its own due time"
+            );
+            let mut passes = Vec::new();
+            // The pass is held while the episode is open: it calls nothing.
+            let mut held = |_: &mut Worker, now: i64| -> Option<Duration> {
+                passes.push(now);
+                None
+            };
+            let wake = timers.step(&mut worker, T + 1, &Nobody, &Nobody, &mut held);
+            assert_eq!(wake, T + 2, "the pass is due first");
+            let wake = timers.step(&mut worker, T + 2, &Nobody, &Nobody, &mut held);
+            assert_eq!(
+                wake,
+                T + 3,
+                "a held pass keeps the proof one backoff step after the last call"
+            );
+            let mut no_pass = |_: &mut Worker, _: i64| -> Option<Duration> {
+                panic!("the outbound pass is not due")
+            };
+            let wake = timers.step(&mut worker, T + 3, &Nobody, &Nobody, &mut no_pass);
+            assert_eq!(wake, T + 7);
+            gateway.set_down(false);
+            let wake = timers.step(&mut worker, T + 7, &Nobody, &Nobody, &mut no_pass);
+            assert_eq!(worker.reach_retry(), None, "the profile proved the gateway");
+            assert_eq!(wake, T + 60, "no proof is due once the episode closed");
+            assert_eq!(timers.inbound_due, T + 60);
+            assert_eq!(passes, vec![T + 2], "the pass ran once between the proofs");
+            let seen = gateway.seen();
+            assert_eq!(
+                seen[healthy.len()..],
+                [PROFILE_TOOL, PROFILE_TOOL, PROFILE_TOOL],
+                "each proof was the profile, never the list: {seen:?}"
+            );
+        }
     }
 
     /// Driver tests of the lifecycle itself, the parent module: its own test
