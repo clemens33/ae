@@ -984,8 +984,9 @@ pub fn limit_notice(buf: &str, agent_bin: &str) -> Option<String> {
 /// ([`answered_above_box`]), and a running turn is refused wherever its row is
 /// drawn: a work row under the spinner would hide it from the frame's verdict.
 fn footer_row<'a>(buf: &'a str, agent_bin: &str) -> Option<&'a str> {
+    // Measured for claude alone, gated by binary like [`menu_for`].
     let tool = crate::tool::ToolKind::from_binary_name(agent_bin);
-    if tool != crate::tool::ToolKind::Claude
+    if agent_bin != "claude"
         || !crate::harness_state::claude_limit_footer_live(buf, tool)
         || !answered_above_box(buf)
         || crate::harness_state::read_frame(buf, tool).is_some_and(|frame| frame.state.is_busy())
