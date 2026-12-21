@@ -5818,6 +5818,117 @@ mod tests {
         assert!(limit_notice(&format!("{frame}\n\n\n"), "claude").is_some());
     }
 
+    const DECEMBER_LIMIT_MENU: &str = include_str!(
+        "../../tests/fixtures/claude-limit-menu/claude-limit-menu-2026-12-21-39col.txt"
+    );
+
+    #[test]
+    fn the_december_limit_menu_proves_the_limit_over_an_empty_dialog() {
+        let notice = limit_notice(DECEMBER_LIMIT_MENU, "claude").unwrap_or_default();
+        assert!(
+            notice.contains("resets Dec 23 at 12am (Europe/Vienna)"),
+            "{notice}"
+        );
+        assert_eq!(
+            throttle_class(DECEMBER_LIMIT_MENU, "claude"),
+            Some(Throttle::LimitReached)
+        );
+        assert!(super::limit_menu_idle(DECEMBER_LIMIT_MENU, "claude"));
+        assert_eq!(claude(DECEMBER_LIMIT_MENU), None);
+
+        let october = claude_frame("claude-limit-menu/claude-limit-menu-39col.txt");
+        assert!(super::limit_menu_idle(&october, "claude"));
+
+        // The vendor notice is an independent reader. Remove it to prove the
+        // new dialog itself still books the limit, including its wrapped stop.
+        let dialog = DECEMBER_LIMIT_MENU
+            .lines()
+            .skip(3)
+            .collect::<Vec<_>>()
+            .join("\n");
+        const OPTIONS: &str = "1. Stop and wait for limit to reset 2. Wait here, then continue \
+            automatically at Dec 23 at 12am 3. Switch to usage credits";
+        assert_eq!(limit_notice(&dialog, "claude").as_deref(), Some(OPTIONS));
+        assert!(super::limit_menu_idle(&dialog, "claude"));
+        let moved = dialog
+            .replace("  ❯ 1. Stop", "    1. Stop")
+            .replace("    3. Switch", "  ❯ 3. Switch");
+        // Selection changes neither the limit nor its stop proof. A caller
+        // that answers the dialog must independently prove its selection.
+        assert_eq!(limit_notice(&moved, "claude").as_deref(), Some(OPTIONS));
+        assert!(super::limit_menu_idle(&moved, "claude"));
+        for bin in ["codex", "muse", "opencode", "agy"] {
+            assert!(!super::limit_menu_idle(DECEMBER_LIMIT_MENU, bin), "{bin}");
+        }
+    }
+
+    #[test]
+    fn the_december_limit_dialog_still_requires_its_own_complete_frame() {
+        let no_proof = |frame: &str, why: &str| {
+            assert!(!super::limit_menu_idle(frame, "claude"), "{why}");
+        };
+        let spinner = claude_frame("harness-state/claude-busy-167x40.txt");
+        let busy = spinner
+            .lines()
+            .find(|row| row.starts_with("✻ Enchanting"))
+            .unwrap_or_default();
+        assert!(!busy.is_empty());
+        no_proof(&format!("{busy}\n{DECEMBER_LIMIT_MENU}"), "running turn");
+        no_proof(
+            &DECEMBER_LIMIT_MENU.replace("What do you want to do?", "Which model should answer?"),
+            "different title",
+        );
+        no_proof(
+            &DECEMBER_LIMIT_MENU.replace("enter to confirm · esc to cancel", "esc to cancel"),
+            "different hint",
+        );
+        no_proof(&DECEMBER_LIMIT_MENU.replace("❯", " "), "missing selection");
+        no_proof(
+            &DECEMBER_LIMIT_MENU.replace("       reset", "       later"),
+            "different continuation",
+        );
+        no_proof(
+            &DECEMBER_LIMIT_MENU.replace("       reset", "    2. reset"),
+            "the next numbered option cannot complete option 1",
+        );
+        no_proof(
+            &DECEMBER_LIMIT_MENU.replace(&"▔".repeat(39), &"▔".repeat(20)),
+            "short rule",
+        );
+        no_proof(
+            &DECEMBER_LIMIT_MENU.replacen('▔', "─", 1),
+            "mixed rule glyphs",
+        );
+        no_proof(&DECEMBER_LIMIT_MENU.replace('▔', "-"), "ASCII rule");
+        let quote = DECEMBER_LIMIT_MENU
+            .lines()
+            .map(|row| format!("⏺ {row}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let transcript = format!("{quote}\n{CLAUDE_CHROME}\n");
+        no_proof(&transcript, "quoted dialog above a composer");
+        assert_eq!(limit_notice(&transcript, "claude"), None);
+        let dismissed = DECEMBER_LIMIT_MENU
+            .lines()
+            .take(3)
+            .collect::<Vec<_>>()
+            .join("\n");
+        no_proof(&dismissed, "notice remains but the dialog is gone");
+        no_proof(
+            &format!("{DECEMBER_LIMIT_MENU}\n{CLAUDE_CHROME}"),
+            "dialog in history",
+        );
+    }
+
+    #[test]
+    fn the_december_menu_rule_does_not_change_other_prompt_readers() {
+        let trust = claude_frame("claude-trust/claude-trust-modal-80x24.txt");
+        assert!(claude(&trust).is_some());
+        let other_rule = trust.replace('─', "▔");
+        assert_eq!(claude(&other_rule), None);
+        assert!(!super::limit_menu_idle(&other_rule, "claude"));
+    }
+
     /// The menu counts only as the live bottom of the tool's own frame:
     /// anything that quotes it, draws it under another frame, or is another
     /// menu books nothing.
