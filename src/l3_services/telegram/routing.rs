@@ -278,7 +278,7 @@ pub fn decide(
 }
 
 /// The `/help` body.
-const HELP: &str = "ae telegram — each message is asked in a session's shared chat:\n\
+pub(crate) const HELP: &str = "ae telegram — each message is asked in a session's shared chat:\n\
      • Plain text → the orchestrator, unless a session is selected.\n\
      • /use <session> → select a session; plain messages go to its chat. /use clear returns to the orchestrator.\n\
      • @session <msg> (or @session:seat <msg>) → ask that session's chat once.\n\
@@ -292,11 +292,11 @@ const HELP: &str = "ae telegram — each message is asked in a session's shared 
 const RESTART_COMMAND: &str = "/orchestrator";
 
 /// What a `/orchestrator` that is not the order is answered.
-const RESTART_USAGE: &str = "Usage: /orchestrator restart — it restarts a stuck orchestrator or \
+pub(crate) const RESTART_USAGE: &str = "Usage: /orchestrator restart — it restarts a stuck orchestrator or \
      starts a stopped one. It takes nothing else.";
 
 /// What a notice about a blocked or stopped target adds: the way out that works from the phone.
-pub(super) const RECOVERY_HINT: &str = "/orchestrator restart restarts a stuck orchestrator, or \
+pub(crate) const RECOVERY_HINT: &str = "/orchestrator restart restarts a stuck orchestrator, or \
      starts a stopped one. It restarts nothing else, and an unsent draft in its composer is lost.";
 
 /// Whether `text` is exactly the restart order: `/orchestrator restart`, or

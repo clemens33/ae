@@ -1,0 +1,504 @@
+//! The inbound engine of one configured Teams channel: it turns owner roots
+//! into owner requests exactly once, answers routes with Teams roots under a
+//! durable send protocol, and keeps every halt, hold and horizon across a
+//! restart.
+
+mod carried;
+mod cycle;
+mod live;
+mod load;
+mod scan;
+mod send;
+mod store;
+mod texts;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::time::Duration;
+
+pub use carried::{Carried, Carry};
+pub use live::{Live, journal_claimed, journal_replayed};
+#[doc(hidden)]
+pub use store::{
+    parse_binding, parse_halt, parse_held, parse_intent, parse_nonce, parse_record, parse_scan,
+    parse_seen, parse_selection, parse_sent_ids, render_binding, render_halt, render_held,
+    render_intent, render_nonce, render_record, render_scan, render_seen, render_sent_ids,
+};
+
+use super::{Client, FailureKind, Halt};
+use crate::telegram::inbound::Submit;
+use store::{
+    Damage, HaltState, Intent, IntentState, NonceState, Owner, Paths, Post, Record, ScanState,
+    SentRow, read_with,
+};
+
+/// The inbound engine of one configured channel. Its `Debug` shows counts
+/// only: ids, bodies and owed texts stay out of every log.
+pub struct Worker {
+    client: Client,
+    paths: Paths,
+    started: i64,
+    inbound: bool,
+    nonce: NonceState,
+    intents: BTreeMap<u64, Intent>,
+    sent: Vec<SentRow>,
+    sent_ids: BTreeSet<String>,
+    /// The nonce whose created id could not be written, and whether that
+    /// was told.
+    unwritten: Option<(String, bool)>,
+    held: Vec<String>,
+    scan: ScanState,
+    seen: BTreeMap<String, i64>,
+    records: BTreeMap<String, Record>,
+    names: BTreeMap<String, String>,
+    minted: BTreeSet<String>,
+    halt: HaltState,
+    clock_held: bool,
+    dead: bool,
+    /// The backoff after failed calls, in seconds: 0, or 1 to 60.
+    backoff: u64,
+    /// The step after which a test ends the process; always `None` outside
+    /// the tests.
+    crash: Option<Crash>,
+}
+
+impl std::fmt::Debug for Worker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Worker")
+            .field("client", &self.client)
+            .field("inbound", &self.inbound)
+            .field("unresolved", &self.unresolved().count())
+            .field("records", &self.records.len())
+            .field("seen", &self.seen.len())
+            .field("held", &self.held.len())
+            .field("dead", &self.dead)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why the bridge state cannot be opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenError {
+    /// The state is bound to another endpoint, account, team or channel.
+    Bound,
+    /// The binding names a provenance store that is not there.
+    StoreMissing,
+    /// Progress exists without a binding.
+    Unbound,
+    /// A state file is not what its writer writes.
+    Damaged,
+    /// A state file could not be written.
+    Io,
+}
+
+/// The owner's local resolution of one unresolved send intent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resolution {
+    /// The post exists in Teams under this created id.
+    Sent(String),
+    /// The post does not exist.
+    NotSent,
+}
+
+/// Why a resolution was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolveError {
+    /// No unresolved intent has this nonce.
+    NotUnresolved,
+    /// The id is already a known created id.
+    KnownId,
+    /// The resolution could not be written.
+    Io,
+}
+
+/// What one cycle did.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Cycle {
+    /// Owner roots carried into a session's chat.
+    pub asked: usize,
+    /// Eligible roots held behind an unresolved send intent.
+    pub held: usize,
+    /// Teams roots created.
+    pub posted: usize,
+    /// Local notices, already appended to the alerts file.
+    pub notices: Vec<Notice>,
+    /// When the next cycle should run at the earliest.
+    pub retry_after: Duration,
+}
+
+/// A local notice: never a Teams post and never a journal row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notice {
+    Halt(Halt),
+    Failure(FailureKind),
+    Stale,
+    Foreign,
+    Application,
+    Malformed,
+    Collision,
+    MintUnreadable,
+    CursorRestart,
+    Growth { pages: usize },
+    Held { nonce: String, count: usize },
+    DuplicateNonce { nonce: String },
+    ClockBack,
+    SentIdsUnwritten,
+    PostSkipped,
+}
+
+/// The read-only projection of the bridge state.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Status {
+    /// Nonces of send intents whose outcome is unknown, oldest first.
+    pub unresolved: Vec<String>,
+    /// Roots the current scan holds.
+    pub held: usize,
+    /// Active durable halts.
+    pub halts: Vec<Halt>,
+    /// The rate hold, epoch seconds.
+    pub not_before: Option<i64>,
+    /// Whether the clock runs behind the persisted clock.
+    pub clock_held: bool,
+}
+
+/// The effects beside the wire.
+pub trait Effects: Submit {
+    /// Whether the journal holds the console ask `id` of incarnation `session_id`.
+    ///
+    /// # Errors
+    /// The journal cannot be read strictly.
+    fn replayed(&self, dir: &Path, session_id: &str, id: &str) -> Result<bool, Unreadable>;
+
+    /// Whether any opening in the journal has reference `id`.
+    ///
+    /// # Errors
+    /// The journal cannot be read strictly.
+    fn claimed(&self, dir: &Path, id: &str) -> Result<bool, Unreadable>;
+
+    /// The quota answer as rendered at `now`.
+    fn quota(&self, now: i64) -> String;
+}
+
+/// A journal that cannot be read strictly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unreadable;
+
+/// Why a step ended the rest of its cycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    /// No further call this cycle: a failure, a halt or a hold.
+    Calls,
+    /// A durable write failed or a test crash point was reached: the worker
+    /// does nothing more until it is opened again.
+    Dead,
+}
+
+type Step<T = ()> = Result<T, Stop>;
+
+const HALT_ORDER: [(&str, Halt); 4] = [
+    ("auth", Halt::Auth),
+    ("send", Halt::Send),
+    ("target", Halt::Target),
+    ("account", Halt::Account),
+];
+
+impl Worker {
+    /// Open the bridge state for `client`'s channel, deciding before any call
+    /// whether the state is this channel's, and recovering every interrupted
+    /// send and selection.
+    ///
+    /// # Errors
+    /// The state is bound elsewhere, has progress without a binding, misses
+    /// its provenance store, is damaged, or cannot be written.
+    pub fn open(client: Client, state: &Path, started: i64) -> Result<Self, OpenError> {
+        let digest = client.settings().binding_digest();
+        let paths = Paths::new(state, &digest);
+        store::make_dir(state).map_err(|_| OpenError::Io)?;
+        // Every state directory is a real one or absent, checked from the
+        // root down so each status read stands on a proven parent: a link is
+        // never followed.
+        let dirs = [
+            paths.root.join("targets"),
+            paths.store.clone(),
+            paths.store_file("intents"),
+            paths.ingress_dir(),
+        ];
+        if !store::is_dir(state) || !dirs.iter().all(|dir| store::absent_or_dir(dir)) {
+            return Err(OpenError::Damaged);
+        }
+        let unbound = Self::bind(&paths, &digest)?;
+        let inbound = !client.settings().allowed_user_ids().is_empty();
+        let mut worker = Self {
+            client,
+            paths,
+            started,
+            inbound,
+            nonce: NonceState::fresh(),
+            intents: BTreeMap::new(),
+            sent: Vec::new(),
+            sent_ids: BTreeSet::new(),
+            unwritten: None,
+            held: Vec::new(),
+            scan: ScanState::default(),
+            seen: BTreeMap::new(),
+            records: BTreeMap::new(),
+            names: BTreeMap::new(),
+            minted: BTreeSet::new(),
+            halt: HaltState::default(),
+            clock_held: false,
+            dead: false,
+            backoff: 0,
+            crash: None,
+        };
+        worker.load().map_err(|Damage| OpenError::Damaged)?;
+        // A store is bound only after it loaded whole.
+        if unbound {
+            store::write(&worker.paths.file("binding"), &render_binding(&digest))
+                .map_err(|_| OpenError::Io)?;
+        }
+        worker.recover().map_err(|_| OpenError::Io)?;
+        Ok(worker)
+    }
+
+    /// The four ordered binding cases. `Ok(true)` when the state is not bound yet and the store for `digest`
+    /// is there, newly built or reused: the caller binds it once it loaded.
+    fn bind(paths: &Paths, digest: &str) -> Result<bool, OpenError> {
+        let binding = read_with(&paths.file("binding"), parse_binding)
+            .map_err(|Damage| OpenError::Damaged)?;
+        let store_there = store::is_dir(&paths.store);
+        match binding {
+            Some(bound) if bound != digest => Err(OpenError::Bound),
+            Some(_) if !store_there => Err(OpenError::StoreMissing),
+            Some(_) => Ok(false),
+            None => {
+                let progress = ["scan", "seen", "halt", "current_target", "ingress"]
+                    .iter()
+                    .any(|name| store::occupied(&paths.file(name)));
+                if progress {
+                    return Err(OpenError::Unbound);
+                }
+                if !store_there {
+                    Self::bootstrap(paths, digest).map_err(|_| OpenError::Io)?;
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    /// Build a provenance store whole beside its final name, then rename it.
+    fn bootstrap(paths: &Paths, digest: &str) -> std::io::Result<()> {
+        let targets = paths.root.join("targets");
+        store::make_dir(&targets)?;
+        let staging = targets.join(format!(".new-{digest}-{}", std::process::id()));
+        if store::occupied(&staging) {
+            std::fs::remove_dir_all(&staging)?;
+        }
+        store::make_dir(&staging.join("intents"))?;
+        store::write(&staging.join("nonce"), &render_nonce(&NonceState::fresh()))?;
+        store::write(&staging.join("sent-ids"), "")?;
+        store::write(&staging.join("held"), "")?;
+        store::sync_dir(&staging.join("intents"))?;
+        store::sync_dir(&staging)?;
+        std::fs::rename(&staging, &paths.store)?;
+        store::sync_dir(&targets)
+    }
+
+    /// Resolve one unresolved intent by the owner's word.
+    ///
+    /// # Errors
+    /// The nonce is not unresolved, the id is already known, or the
+    /// resolution could not be written.
+    pub fn resolve(&mut self, nonce: &str, resolution: Resolution) -> Result<(), ResolveError> {
+        if self.dead {
+            return Err(ResolveError::Io);
+        }
+        // A created id the bridge already holds is proof: it is written and
+        // settled before the owner's word is weighed.
+        if self.unwritten.is_some() && self.flush_unwritten().is_err() {
+            return Err(ResolveError::Io);
+        }
+        let seq = self
+            .intents
+            .iter()
+            .find(|(_, intent)| intent.nonce == nonce && intent.state == IntentState::Dispatched)
+            .map(|(seq, _)| *seq)
+            .ok_or(ResolveError::NotUnresolved)?;
+        let done = match resolution {
+            Resolution::Sent(id) => {
+                if id.is_empty() || self.sent_ids.contains(&id) {
+                    return Err(ResolveError::KnownId);
+                }
+                self.created(seq, id).map(drop)
+            }
+            Resolution::NotSent => self.close_intent(seq, IntentState::NotSent),
+        };
+        done.map_err(|_| ResolveError::Io)
+    }
+
+    /// The read-only projection of the bridge state.
+    #[must_use]
+    pub fn status(&self) -> Status {
+        Status {
+            unresolved: self.unresolved().map(|(_, nonce)| nonce).collect(),
+            held: self.held.len(),
+            halts: HALT_ORDER
+                .iter()
+                .filter(|(kind, _)| self.halted(kind))
+                .map(|(_, halt)| *halt)
+                .collect(),
+            not_before: self.halt.not_before,
+            clock_held: self.clock_held,
+        }
+    }
+
+    /// The asks this bridge carried, or may have carried, into a session's
+    /// chat, oldest root first.
+    #[must_use]
+    pub fn carried(&self) -> Vec<Carried> {
+        carried::project(self.records.values())
+    }
+
+    /// The unresolved intents, oldest first.
+    fn unresolved(&self) -> impl Iterator<Item = (u64, String)> + '_ {
+        self.intents
+            .iter()
+            .filter(|(_, intent)| intent.state == IntentState::Dispatched)
+            .map(|(seq, intent)| (*seq, intent.nonce.clone()))
+    }
+
+    fn halted(&self, kind: &str) -> bool {
+        self.halt.halts.iter().any(|row| row.kind == kind)
+    }
+
+    /// Persist `text` at `path`, or end the worker.
+    fn persist(&mut self, path: &Path, text: &str) -> Step {
+        store::write(path, text).map_err(|_| self.die())
+    }
+
+    fn die(&mut self) -> Stop {
+        self.dead = true;
+        Stop::Dead
+    }
+
+    fn save_halt(&mut self) -> Step {
+        let text = render_halt(&self.halt);
+        let path = self.paths.file("halt");
+        self.persist(&path, &text)
+    }
+
+    fn save_scan(&mut self) -> Step {
+        let text = render_scan(&self.scan);
+        let path = self.paths.file("scan");
+        self.persist(&path, &text)
+    }
+
+    fn save_nonce(&mut self) -> Step {
+        let text = render_nonce(&self.nonce);
+        let path = self.paths.store_file("nonce");
+        self.persist(&path, &text)
+    }
+
+    fn save_record(&mut self, id: &str) -> Step {
+        let Some(record) = self.records.get(id) else {
+            return Ok(());
+        };
+        let text = render_record(record);
+        let dir = self.paths.ingress_dir();
+        if !store::is_dir(&dir) && store::make_one_dir(&dir).is_err() {
+            return Err(self.die());
+        }
+        let path = self.paths.record(id);
+        self.persist(&path, &text)
+    }
+
+    fn save_intent(&mut self, seq: u64) -> Step {
+        let Some(intent) = self.intents.get(&seq) else {
+            return Ok(());
+        };
+        let text = render_intent(intent);
+        let path = self.paths.intent(&intent.nonce);
+        self.persist(&path, &text)
+    }
+
+    /// Whether a local episode or notice key was already told.
+    fn told(&self, key: &str) -> bool {
+        self.halt.told.iter().any(|told| told == key)
+    }
+
+    /// Mark `key` told; true when it was not told before.
+    fn tell(&mut self, key: &str) -> bool {
+        if self.told(key) {
+            return false;
+        }
+        self.halt.told.push(key.to_owned());
+        true
+    }
+
+    fn untell(&mut self, key: &str) -> bool {
+        let before = self.halt.told.len();
+        self.halt.told.retain(|told| told != key);
+        before != self.halt.told.len()
+    }
+
+    /// Emit one local notice: the alerts file and the cycle report.
+    fn notice(&self, notice: Notice, now: i64, out: &mut Cycle) {
+        let line = format!("{} {notice:?}\n", crate::time::Timestamp::from_epoch(now));
+        let _ = store::append_log(&self.paths.file("alerts"), &line);
+        out.notices.push(notice);
+    }
+
+    /// Owner kind of a post.
+    fn owner_post(&mut self, owner: &Owner) -> Option<&mut Post> {
+        match owner {
+            Owner::Ledger(id) => self.records.get_mut(id).map(|record| &mut record.post),
+            Owner::Episode(key) => self
+                .halt
+                .episodes
+                .iter_mut()
+                .find(|episode| &episode.key == key)
+                .map(|episode| &mut episode.post),
+        }
+    }
+
+    fn save_owner(&mut self, owner: &Owner) -> Step {
+        match owner {
+            Owner::Ledger(id) => self.save_record(&id.clone()),
+            Owner::Episode(_) => self.save_halt(),
+        }
+    }
+
+    /// Test only: simulate a dead process right after `point` is durable.
+    #[cfg(test)]
+    pub(crate) fn crash_at(&mut self, point: Crash) {
+        self.crash = Some(point);
+    }
+
+    /// After a durable step: a test may end the process here.
+    fn at(&mut self, point: Crash) -> Step {
+        if self.crash == Some(point) {
+            return Err(self.die());
+        }
+        Ok(())
+    }
+}
+
+/// A durable step after which a test simulates a dead process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Crash {
+    Seq,
+    Prepared,
+    Bound,
+    Dispatched,
+    SentId,
+    Settled,
+    ChatPinned,
+    ChatOutcome,
+    SelectionPinned,
+    SelectionWritten,
+    Answered,
+    PageDisposed,
+    PageCheckpointed,
+}
+
+#[cfg(test)]
+mod tests;

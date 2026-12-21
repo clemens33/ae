@@ -692,3 +692,73 @@ path = "fuzz_targets/teams_cursor.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "teams_binding"
+path = "fuzz_targets/teams_binding.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "teams_sticky"
+path = "fuzz_targets/teams_sticky.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "teams_seen"
+path = "fuzz_targets/teams_seen.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "teams_sent_ids"
+path = "fuzz_targets/teams_sent_ids.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "teams_held"
+path = "fuzz_targets/teams_held.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "teams_nonce"
+path = "fuzz_targets/teams_nonce.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "teams_intent"
+path = "fuzz_targets/teams_intent.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "teams_ledger"
+path = "fuzz_targets/teams_ledger.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "teams_halt"
+path = "fuzz_targets/teams_halt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "teams_scan"
+path = "fuzz_targets/teams_scan.rs"
+test = false
+doc = false
+bench = false

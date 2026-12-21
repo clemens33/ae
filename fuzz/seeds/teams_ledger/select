@@ -1,0 +1,1 @@
+{"id":"root-0002","created":1767225600000000,"body":"/use demo","pinned":{"kind":"select","session":"demo","agent":"*"},"effect":{"state":"selection-pending"},"post":{"state":"owed","text":"Selected: demo.","nonces":["abcdefgh-b"],"invalid":0}}
