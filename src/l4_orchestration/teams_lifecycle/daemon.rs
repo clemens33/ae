@@ -334,4 +334,279 @@ mod tests {
         assert_eq!(slept(200, 100, &[100, 150, 149, 160]), (2, 149));
         assert_eq!(slept(200, 100, &[99]), (0, 99));
     }
+
+    /// Driver tests of the lifecycle itself, the parent module: its own test
+    /// module is the frozen acceptance specification.
+    mod lifecycle {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::path::Path;
+        use std::time::Duration;
+
+        use crate::inventory::ServerId;
+        use crate::meta::Selector;
+        use crate::session_tmux::{Op, argv};
+        use crate::state::EXIT_USAGE;
+        use crate::transport::{self, fixture_tmux};
+
+        use super::super::super::tests::{ScratchDir, plant_settings_files};
+        use super::super::super::{
+            OWNER_LOCK, OwnerLock, TMUX_SESSION, configured, identity_of, one_pane_is, owner,
+            probe_owner, prove, run, start_with, stop, write_halts,
+        };
+
+        /// A private tmux server, ended on drop.
+        struct Server(ServerId);
+
+        impl Drop for Server {
+            fn drop(&mut self) {
+                let _ = fixture_tmux::end(&self.0);
+            }
+        }
+
+        /// A private server under `root` with one sleeping `ae-teams` pane.
+        fn sleeping_teams_session(root: &Path) -> Server {
+            let server = Server(ServerId::Selected(Selector::Socket(root.join("s"))));
+            let command = vec!["exec sleep 60".to_owned()];
+            let (ok, _) = transport::run_tmux_op(&argv(
+                &server.0,
+                &Op::NewDaemonSession {
+                    name: TMUX_SESSION,
+                    work_dir: &root.display().to_string(),
+                    command: &command,
+                },
+            ));
+            assert!(ok, "start the ae-teams session");
+            server
+        }
+
+        fn pane_pid(server: &ServerId) -> u32 {
+            transport::observe_watch_panes(server, TMUX_SESSION).expect("panes")[0]
+                .pane_pid
+                .expect("pane pid")
+        }
+
+        fn words(words: &[&str]) -> Vec<String> {
+            words.iter().map(|word| (*word).to_owned()).collect()
+        }
+
+        #[test]
+        fn an_owner_lock_that_cannot_be_opened_is_unprobed_not_held() {
+            let scratch = ScratchDir::new("drv-perm");
+            let state = scratch.root.join("teams");
+            fs::create_dir_all(&state).expect("state directory");
+            let lock = state.join(OWNER_LOCK);
+            fs::write(&lock, "").expect("owner lock file");
+            fs::set_permissions(&lock, fs::Permissions::from_mode(0o000)).expect("chmod 000");
+            assert!(matches!(probe_owner(&state), OwnerLock::Unprobed));
+        }
+
+        #[test]
+        fn one_pane_is_names_only_the_session_pane_pid() {
+            let scratch = ScratchDir::new("drv-pane");
+            let server = sleeping_teams_session(&scratch.root);
+            let pid = pane_pid(&server.0);
+            assert!(one_pane_is(&server.0, pid));
+            assert!(!one_pane_is(&server.0, pid.wrapping_add(1)));
+        }
+
+        #[test]
+        fn a_record_of_another_server_pid_or_start_is_another_incarnation() {
+            let scratch = ScratchDir::new("drv-inc");
+            let server = sleeping_teams_session(&scratch.root);
+            let identity = transport::observe_server_identity(&server.0).expect("identity");
+            let server_pid: u32 = identity.pid.parse().expect("server pid");
+            let server_start: u64 = identity.start.parse().expect("server start");
+            let record = owner::Owner {
+                socket: transport::observe_socket_path(&server.0).expect("socket"),
+                server_pid,
+                server_start: server_start + 1,
+                pid: pane_pid(&server.0),
+                identity: "x".to_owned(),
+                stamp: "0199c0de-1111-4890-abcd-ef0123456789".to_owned(),
+                version: "1".to_owned(),
+            };
+            let other = "the recorded tmux server is another incarnation";
+            assert_eq!(prove(&record).err(), Some(other), "another start");
+            let record = owner::Owner {
+                server_pid: server_pid + 1,
+                server_start,
+                ..record
+            };
+            assert_eq!(prove(&record).err(), Some(other), "another pid");
+        }
+
+        #[test]
+        fn a_state_directory_without_halts_says_none() {
+            let scratch = ScratchDir::new("drv-halts");
+            let mut out = Vec::new();
+            write_halts(&scratch.root, &mut out).expect("write halts");
+            assert_eq!(String::from_utf8(out).expect("utf8"), "  halts:   none\n");
+        }
+
+        #[test]
+        fn run_takes_one_verb_and_reads_config_and_home_as_flags() {
+            let scratch = ScratchDir::new("drv-run");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", false);
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = run(
+                &paths.ae_home,
+                &words(&["status", "stop"]),
+                &mut out,
+                &mut err,
+            );
+            assert_eq!(code.expect("run"), EXIT_USAGE, "a second verb is usage");
+            let config = paths.config.display().to_string();
+            let home = paths.home.display().to_string();
+            let tail = words(&["--config", &config, "--home", &home, "status"]);
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = run(&paths.ae_home, &tail, &mut out, &mut err);
+            assert_eq!(code.expect("run"), 0, "{}", String::from_utf8_lossy(&err));
+            let text = String::from_utf8(out).expect("utf8");
+            assert!(text.contains(&format!("(in {config})")), "{text}");
+        }
+
+        #[test]
+        fn configured_refuses_a_config_without_a_teams_section() {
+            let scratch = ScratchDir::new("drv-cfg");
+            let mut paths = crate::telegram::bridge::Paths::under(scratch.root.join("ae"));
+            paths.config = scratch.root.join("config");
+            fs::write(&paths.config, "[workspace]\nmain = lead\n").expect("config");
+            let mut err = Vec::new();
+            assert!(!configured(&paths, &mut err).expect("configured"));
+            let text = String::from_utf8(err).expect("utf8");
+            assert!(text.contains("no [teams] section"), "{text}");
+        }
+
+        const STAMP: &str = "0199c0de-1111-4890-abcd-ef0123456789";
+
+        /// A proven running daemon: the stamped `ae-teams` session under
+        /// `root`, its owner record in `state` and the owner lock, held by a
+        /// thread as a daemon would: until its session is gone when
+        /// `dies_with_session`, else for a minute.
+        fn running_daemon(root: &Path, state: &Path, dies_with_session: bool) -> Server {
+            let server = sleeping_teams_session(root);
+            let session = transport::observe_session_id(&server.0, TMUX_SESSION).expect("session");
+            assert!(transport::publish_option(
+                &server.0,
+                crate::tmux::OptionScope::Session,
+                &session,
+                "@ae_session_uuid",
+                STAMP
+            ));
+            let identity = transport::observe_server_identity(&server.0).expect("identity");
+            let pid = pane_pid(&server.0);
+            let record = owner::Owner {
+                socket: transport::observe_socket_path(&server.0).expect("socket"),
+                server_pid: identity.pid.parse().expect("server pid"),
+                server_start: identity.start.parse().expect("server start"),
+                pid,
+                identity: identity_of(pid).expect("pane identity"),
+                stamp: STAMP.to_owned(),
+                version: "1".to_owned(),
+            };
+            fs::create_dir_all(state).expect("state directory");
+            owner::write(state, &record).expect("owner record");
+            let lock = crate::store::lock(&state.join(OWNER_LOCK), Duration::ZERO).expect("lock");
+            let watched = server.0.clone();
+            std::thread::spawn(move || {
+                for _ in 0..1200 {
+                    std::thread::sleep(Duration::from_millis(50));
+                    if dies_with_session
+                        && transport::observe_session_id(&watched, TMUX_SESSION).is_none()
+                    {
+                        break;
+                    }
+                }
+                drop(lock);
+            });
+            server
+        }
+
+        #[test]
+        fn stop_waits_for_the_owner_lock_to_come_free() {
+            let scratch = ScratchDir::new("drv-stop");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
+            let state = paths.ae_home.join("teams");
+            let _server = running_daemon(&scratch.root, &state, true);
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = stop(&paths, &mut out, &mut err).expect("stop");
+            assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+            assert!(
+                String::from_utf8(out)
+                    .expect("utf8")
+                    .contains("ae teams: stopped")
+            );
+        }
+
+        #[test]
+        fn stop_gives_up_on_a_lock_that_stays_held() {
+            let scratch = ScratchDir::new("drv-stuck");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
+            let state = paths.ae_home.join("teams");
+            let _server = running_daemon(&scratch.root, &state, false);
+            let started = std::time::Instant::now();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = stop(&paths, &mut out, &mut err).expect("stop");
+            assert_eq!(code, crate::state::EXIT_FAILED);
+            let text = String::from_utf8(err).expect("utf8");
+            assert!(text.contains("still holds the owner lock"), "{text}");
+            assert!(started.elapsed() >= super::super::super::STOP_WAIT);
+        }
+
+        #[test]
+        fn stop_kills_a_proven_daemon_even_when_the_section_is_gone() {
+            let scratch = ScratchDir::new("drv-nosect");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
+            let state = paths.ae_home.join("teams");
+            let _server = running_daemon(&scratch.root, &state, true);
+            fs::write(&paths.config, "[workspace]\nmain = lead\n").expect("config");
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = stop(&paths, &mut out, &mut err).expect("stop");
+            assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+            assert!(
+                String::from_utf8(out)
+                    .expect("utf8")
+                    .contains("ae teams: stopped")
+            );
+        }
+
+        #[test]
+        fn stop_of_a_configured_bridge_that_never_started_was_not_running() {
+            let scratch = ScratchDir::new("drv-never");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = stop(&paths, &mut out, &mut err).expect("stop");
+            assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+            assert_eq!(
+                String::from_utf8(out).expect("utf8"),
+                "ae teams: was not running\n"
+            );
+        }
+
+        #[test]
+        fn a_fresh_start_with_no_halts_reports_no_release() {
+            let scratch = ScratchDir::new("drv-fresh");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", false);
+            let server = Server(ServerId::Selected(Selector::Socket(scratch.root.join("s"))));
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let _ = start_with(
+                &paths,
+                &server.0,
+                Path::new("/bin/false"),
+                Duration::from_millis(200),
+                &mut out,
+                &mut err,
+            )
+            .expect("start");
+            let text = String::from_utf8(out).expect("utf8");
+            assert!(!text.contains("released halts"), "{text}");
+            assert!(
+                String::from_utf8(err)
+                    .expect("utf8")
+                    .contains("start not acknowledged"),
+                "the start went as far as the spawn"
+            );
+        }
+    }
 }
