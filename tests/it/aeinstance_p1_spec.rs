@@ -114,7 +114,7 @@ const NEEDLES: [&str; 6] = [
     "run_autoupgrade_detached",
     "spawn_detached(",
 ];
-const CENSUS: [(&str, [usize; 6]); 26] = [
+const CENSUS: [(&str, [usize; 6]); 27] = [
     ("src/l2_model/archive/retained.rs", [0, 1, 0, 0, 0, 0]),
     ("src/l4_orchestration/autoreseat/leg.rs", [1, 0, 0, 0, 0, 1]),
     ("src/l3_services/autoupgrade.rs", [0, 0, 2, 0, 2, 0]),
@@ -146,6 +146,11 @@ const CENSUS: [(&str, [usize; 6]); 26] = [
     ("src/l2_model/session_tmux.rs", [0, 1, 0, 0, 0, 0]),
     ("src/l1_platform/shape.rs", [2, 1, 0, 0, 0, 0]),
     ("src/l4_orchestration/spawn.rs", [1, 0, 0, 0, 0, 0]),
+    // Reviewed: Teams carries root, config, home, server pair and stamp to the same server.
+    (
+        "src/l4_orchestration/teams_lifecycle.rs",
+        [1, 0, 0, 0, 0, 0],
+    ),
     (
         "src/l4_orchestration/telegram_lifecycle.rs",
         [2, 0, 0, 0, 0, 0],
