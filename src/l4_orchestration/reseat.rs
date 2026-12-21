@@ -1148,6 +1148,9 @@ fn stop_timeout_advice(probe: Option<&ObservedPaneProbe>) -> (String, &'static s
 /// A tool that draws its limit as a MENU in place of the box has no box to
 /// read: the menu as the capture's live bottom, with no turn drawn above it
 /// (`watchdog::limit_menu_idle`), is the proof, and nothing is answered in it.
+/// Once that menu is answered, Claude Code 2.1.353 draws the limit only in the
+/// live footer under its empty box (`watchdog::limit_footer_idle`), and that
+/// footer with no running turn is the proof.
 ///
 /// Muse's frame is no frame of the grammar above (it classifies unknown), so its
 /// stop is proven by `watchdog::limit_standing` alone: the usage-limit block as
@@ -1156,7 +1159,9 @@ fn stop_timeout_advice(probe: Option<&ObservedPaneProbe>) -> (String, &'static s
 /// the same way and ONLY the limit's: the `⚠` row, its `Error ID:` row and
 /// exactly the measured empty composer, nothing else (`watchdog::agy_limit_standing`).
 fn limit_proven(capture: &str, agent_bin: &str, tool: ToolKind) -> bool {
-    if crate::watchdog::limit_menu_idle(capture, agent_bin) {
+    if crate::watchdog::limit_menu_idle(capture, agent_bin)
+        || crate::watchdog::limit_footer_idle(capture, agent_bin)
+    {
         return true;
     }
     // Muse draws a frame claude's grammar does not read (`classify` says unknown

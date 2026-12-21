@@ -220,17 +220,20 @@ const CODEX_ERROR: Banner = Banner {
 
 /// How a tool draws its usage-limit MENU — a dialog drawn INSTEAD of its input
 /// box, not a row in its transcript — data only; the one reader is
-/// [`limit_menu`]. The dialog sits under a full-width rule of `─` on its
-/// `title` row, one option is the limit's own (`stop`), one option row starts
-/// with the `selected` glyph, and the `hint` row is the capture's last
-/// non-blank row. The other options are the account's (credits, an upgrade)
-/// and are neither required nor matched. A tool without a measured menu has
-/// no `Menu` and books nothing of this shape.
+/// [`limit_menu`]. The dialog sits under a full-width rule drawn in ONE of its
+/// `rules` glyphs on its `title` row, one option is the limit's own (`stop`,
+/// read across the option's own wrapped rows), one option row starts with the
+/// `selected` glyph, and the `hint` row, read without ASCII case, is the
+/// capture's last non-blank row. The other options are the account's
+/// (credits, an upgrade) and are neither required nor matched. A tool without
+/// a measured menu has no `Menu` and books nothing of this shape.
 struct Menu {
     title: &'static str,
     stop: &'static str,
     selected: char,
     hint: &'static str,
+    /// The glyphs one rule may be drawn in, one glyph per rule.
+    rules: &'static [char],
     /// Rows up from the last non-blank row the whole dialog must sit inside.
     window: usize,
     /// Whether a row above the dialog's rule draws a running turn.
@@ -241,14 +244,48 @@ struct Menu {
 /// weekly limit (`tests/fixtures/claude-limit-menu/`): the box is replaced by
 /// a rule, the title, three numbered options and the hint, eight rows at 39
 /// columns and one fewer where option 2 does not wrap; 16 leaves room for a
-/// narrower wrap and the rows above.
+/// narrower wrap and the rows above. Claude Code 2.1.353 (2026-12-21) draws the
+/// rule in `▔`, a blank row under the title, option 1 wrapped at 39 columns and
+/// the hint in lower case: 14 rows with its notice, inside the same window.
 const CLAUDE_LIMIT_MENU: Menu = Menu {
     title: "What do you want to do?",
     stop: "Stop and wait for limit to reset",
     selected: '❯',
     hint: "Enter to confirm · Esc to cancel",
+    rules: &['─', '▔'],
     window: 16,
     turn: crate::harness_state::claude_spinner,
+};
+
+/// How a tool asks what to do with a resumed conversation another account
+/// started — data only; the one reader is [`account_prompt`]. The `title` sits
+/// under a full-width rule of ONE of its `rules` glyphs, the `options` (each a
+/// prefix, the account's address follows one) are the last option rows in
+/// their order with exactly one `selected`, and the `hint`, read without ASCII
+/// case, is the capture's last non-blank row. It is only ever NAMED: ae
+/// answers none of its options.
+struct AccountPrompt {
+    title: &'static str,
+    rules: &'static [char],
+    selected: char,
+    options: &'static [&'static str],
+    hint: &'static str,
+    /// Rows up from the last non-blank row the whole prompt must sit inside.
+    window: usize,
+}
+
+/// Claude Code 2.1.353's prompt on a conversation carried to another account
+/// (`tests/fixtures/claude-copy-session/`, 80 columns, measured 2026-12-21):
+/// a `▔` rule, the title, the two accounts, three options with `Exit Claude
+/// Code` selected, two blank rows and the hint — 12 rows; 16 leaves room for a
+/// narrower wrap.
+const CLAUDE_ACCOUNT_PROMPT: AccountPrompt = AccountPrompt {
+    title: "This session belongs to another account",
+    rules: &['▔'],
+    selected: '❯',
+    options: &["Exit Claude Code", "Change login", "Copy to "],
+    hint: "enter to confirm · esc to exit",
+    window: 16,
 };
 
 /// The widest a notice is quoted in a journal summary or a Notify line.
@@ -286,6 +323,9 @@ pub enum DialogKind {
     Login,
     /// The harness shows a measured information panel.
     InformationPanel,
+    /// The harness asks what to do with a conversation another account
+    /// started: exit, change login or copy it over.
+    AccountSession,
 }
 
 impl DialogKind {
@@ -296,6 +336,7 @@ impl DialogKind {
             Self::FolderTrust => "folder trust",
             Self::Login => "login",
             Self::InformationPanel => "information panel",
+            Self::AccountSession => "account session",
         }
     }
 
@@ -306,6 +347,7 @@ impl DialogKind {
             Self::FolderTrust => "attach to review and answer",
             Self::Login => "attach to complete sign-in",
             Self::InformationPanel => "attach to review the panel",
+            Self::AccountSession => "attach to choose how the session continues",
         }
     }
 }
@@ -429,7 +471,9 @@ impl TrustSighting {
 #[must_use]
 pub fn human_prompt_class(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
     let adapter = crate::tool::ToolKind::from_known_binary_name(agent_bin)?.adapter();
-    startup::read(buf, adapter).or_else(|| legacy_prompt(buf, adapter))
+    startup::read(buf, adapter)
+        .or_else(|| legacy_prompt(buf, adapter))
+        .or_else(|| account_prompt(buf, agent_bin))
 }
 
 /// The observation the answer sequence reads, including its post-key clear
@@ -924,7 +968,38 @@ fn newest_row<'a>(buf: &'a str, banner: &Banner) -> Option<(Vec<&'a str>, usize,
 pub fn limit_notice(buf: &str, agent_bin: &str) -> Option<String> {
     row_notice(buf, agent_bin)
         .or_else(|| menu_notice(buf, agent_bin))
+        .or_else(|| {
+            footer_row(buf, agent_bin)
+                .map(|row| crate::event_text::display_column(row.trim(), NOTICE_CELLS))
+        })
         .or_else(|| blocked::notice(buf, agent_bin))
+}
+
+/// The live limit footer row of `buf`, as drawn, when Claude draws it under an
+/// empty box with no running turn
+/// ([`crate::harness_state::claude_limit_footer_live`]) — the limit a seat
+/// shows once its limit dialog was answered — or `None`.
+fn footer_row<'a>(buf: &'a str, agent_bin: &str) -> Option<&'a str> {
+    let tool = crate::tool::ToolKind::from_binary_name(agent_bin);
+    if tool != crate::tool::ToolKind::Claude
+        || !crate::harness_state::claude_limit_footer_live(buf, tool)
+        || crate::harness_state::read_frame(buf, tool).is_some_and(|frame| frame.state.is_busy())
+    {
+        return None;
+    }
+    buf.lines().rev().find(|drawn| {
+        drawn
+            .trim_start()
+            .starts_with(crate::harness_state::CLAUDE_LIMIT_FOOTER)
+    })
+}
+
+/// Whether `buf` shows the live limit footer under an empty box with no running
+/// turn — the stop proof of a seat whose limit dialog was answered
+/// (`reseat::limit_proven`).
+#[must_use]
+pub fn limit_footer_idle(buf: &str, agent_bin: &str) -> bool {
+    footer_row(buf, agent_bin).is_some()
 }
 
 fn row_notice(buf: &str, agent_bin: &str) -> Option<String> {
@@ -959,6 +1034,7 @@ pub fn limit_rows<'a>(buf: &'a str, agent_bin: &str) -> Option<Vec<&'a str>> {
             let dialog = limit_menu(buf, menu_for(agent_bin)?)?;
             Some(dialog.rows[dialog.title..dialog.hint].to_vec())
         })
+        .or_else(|| footer_row(buf, agent_bin).map(|row| vec![row]))
         .or_else(|| blocked::rows(buf, agent_bin))
 }
 
@@ -1451,6 +1527,59 @@ fn menu_for(agent_bin: &str) -> Option<&'static Menu> {
     }
 }
 
+/// The measured account-session prompt of the tool whose binary is `agent_bin`.
+fn account_for(agent_bin: &str) -> Option<&'static AccountPrompt> {
+    match agent_bin {
+        "claude" => Some(&CLAUDE_ACCOUNT_PROMPT),
+        _ => None,
+    }
+}
+
+/// The account-session prompt the BOTTOM of `buf` draws, as a human prompt to
+/// name, or `None`: the hint the last non-blank row, the title under the
+/// prompt's own rule, and the measured options as the last option rows above
+/// the hint, in order, exactly one selected — whichever one it is. A prompt
+/// scrolled into history, or quoted above another frame, has another last row.
+fn account_prompt(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
+    let spec = account_for(agent_bin)?;
+    let rows = bottom_window(buf, spec.window)?;
+    let hint = rows.len().checked_sub(1)?;
+    if !rows[hint].trim().eq_ignore_ascii_case(spec.hint) {
+        return None;
+    }
+    let title = (1..hint).find(|&at| {
+        rows[at].trim() == spec.title && menu_rule(rows[at - 1], &rows[at..], spec.rules)
+    })?;
+    let drawn: Vec<&str> = rows[title + 1..hint]
+        .iter()
+        .map(|row| row.trim())
+        .filter(|row| !row.is_empty())
+        .collect();
+    let options = drawn.get(drawn.len().checked_sub(spec.options.len())?..)?;
+    let mut selected = 0;
+    for (row, option) in options.iter().zip(spec.options) {
+        let text = match row.strip_prefix(spec.selected) {
+            Some(text) => {
+                selected += 1;
+                text.trim_start()
+            }
+            None => row,
+        };
+        if !text.starts_with(option) {
+            return None;
+        }
+    }
+    (selected == 1).then(|| HumanPrompt {
+        kind: DialogKind::AccountSession,
+        warnings: Vec::new(),
+        question: spec.title.to_owned(),
+        keys: rows[hint].trim().to_owned(),
+        trust: None,
+        dismiss: false,
+        differs: None,
+    })
+}
+
 /// A usage-limit menu as the live bottom of a capture draws it.
 struct Dialog<'a> {
     /// The capture's bottom window, ending at the hint row.
@@ -1471,18 +1600,56 @@ struct Dialog<'a> {
 fn limit_menu<'a>(buf: &'a str, menu: &Menu) -> Option<Dialog<'a>> {
     let rows = bottom_window(buf, menu.window)?;
     let hint = rows.len().checked_sub(1)?;
-    if rows[hint].trim() != menu.hint {
+    if !rows[hint].trim().eq_ignore_ascii_case(menu.hint) {
         return None;
     }
-    let title = title_at(&rows, hint, menu.title)?;
+    let title = (1..hint).find(|&at| {
+        rows[at].trim_start().starts_with(menu.title)
+            && menu_rule(rows[at - 1], &rows[at..], menu.rules)
+    })?;
     let options = &rows[title + 1..hint];
-    let stops = options
-        .iter()
-        .any(|row| option_text(row, menu.selected).starts_with(menu.stop));
+    let stops = (0..options.len()).any(|at| wrapped_option(options, at, menu));
     let chosen = options
         .iter()
         .any(|row| row.trim_start().starts_with(menu.selected));
     (stops && chosen).then_some(Dialog { rows, title, hint })
+}
+
+/// Whether `rule` is the dialog's own rule: one glyph of `glyphs`, the SAME
+/// glyph throughout, at least as wide as every row of `body`. The menu's own
+/// copy of [`title_at`]'s rule, so the glyphs it adds reach no other prompt.
+fn menu_rule(rule: &str, body: &[&str], glyphs: &[char]) -> bool {
+    let mut cells = rule.chars();
+    let Some(glyph) = cells.next() else {
+        return false;
+    };
+    let width = rule.chars().count();
+    glyphs.contains(&glyph)
+        && cells.all(|ch| ch == glyph)
+        && body.iter().all(|row| row.chars().count() <= width)
+}
+
+/// Whether the option at `at` is the menu's stop: its text, joined with the
+/// option's own wrapped rows — non-blank rows that open no `N. ` option of
+/// their own — starts with `menu.stop`. The join stops once it is as long as
+/// the stop, so a later option is never read into it.
+fn wrapped_option(options: &[&str], at: usize, menu: &Menu) -> bool {
+    let mut text = option_text(options[at], menu.selected).to_owned();
+    for row in options[at + 1..].iter().map(|row| row.trim()) {
+        if text.len() >= menu.stop.len() || row.is_empty() || numbered(row, menu.selected) {
+            break;
+        }
+        text.push(' ');
+        text.push_str(row);
+    }
+    text.starts_with(menu.stop)
+}
+
+/// Whether a trimmed row opens a numbered option, selected or not.
+fn numbered(row: &str, selected: char) -> bool {
+    let row = row.strip_prefix(selected).unwrap_or(row).trim_start();
+    let rest = row.trim_start_matches(|ch: char| ch.is_ascii_digit());
+    rest.len() < row.len() && rest.starts_with(". ")
 }
 
 /// An option row's text past its selection glyph and its `N. ` number.
