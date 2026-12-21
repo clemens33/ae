@@ -624,7 +624,8 @@ pub fn supervise_due(every_secs: u64, last: Option<SystemTime>, now: SystemTime)
     now.duration_since(last).unwrap_or(Duration::ZERO).as_secs() >= every_secs
 }
 
-/// The one deferred concern the cycle still owns: the Telegram bridge revive.
+/// The one deferred concern the cycle still owns: the Telegram bridge revive,
+/// and the Teams bridge revive from its recorded source.
 #[derive(Debug, Clone)]
 pub struct Deferred {
     /// The ae home this session's state lives under, and the config the
@@ -636,6 +637,8 @@ pub struct Deferred {
     /// Seconds between supervise ticks; `0` disables.
     every_secs: u64,
     last: Option<SystemTime>,
+    /// `AE_NO_AUTOSTART=1` for this watchdog: no Teams revive.
+    teams_suppressed: bool,
 }
 
 impl Deferred {
@@ -654,10 +657,19 @@ impl Deferred {
             dir: meta_dir.to_path_buf(),
             every_secs,
             last: None,
+            teams_suppressed: false,
         }
     }
 
-    /// Revive the Telegram bridge if the throttle allows it this cycle.
+    /// Suppress the Teams revive (`AE_NO_AUTOSTART=1`).
+    #[must_use]
+    pub const fn teams_suppressed(mut self, yes: bool) -> Self {
+        self.teams_suppressed = yes;
+        self
+    }
+
+    /// Revive the Telegram and the Teams bridge if the throttle allows it
+    /// this cycle.
     pub fn supervise(
         &mut self,
         server: &crate::inventory::ServerId,
@@ -678,6 +690,10 @@ impl Deferred {
             &self.dir,
             &mut std::io::sink(),
         );
+        // No human watches this tick: a lasting refusal is told once in the
+        // bridge's alerts file, and a source or state path that cannot be
+        // used shows in ae teams status, doctor and the next launch.
+        let _ = crate::teams_lifecycle::autostart(&paths.ae_home, server, self.teams_suppressed);
         true
     }
 }

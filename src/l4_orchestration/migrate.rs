@@ -1292,6 +1292,12 @@ fn sweep(
             crate::instance::instance_of(root),
         ));
     }
+    // The Teams bridge is one per state root, whatever server it runs on:
+    // restarted once per state root, default or named, after the sweep, and
+    // also with no session relinked.
+    if let Some(note) = crate::teams_lifecycle::restart_on(root, core) {
+        notes.push(note);
+    }
     if stamped > 0 {
         notes.insert(
             0,
@@ -1826,8 +1832,12 @@ pub(crate) fn onto_fleet(
                 held.push(label);
                 continue;
             }
-            // No sessions directory: nothing to move and nothing pinned.
+            // No sessions directory: nothing to move and nothing pinned, but
+            // its Teams bridge still restarts once.
             NamedRoot::Ready(planned) if planned.is_empty() => {
+                if let Some(note) = crate::teams_lifecycle::restart_on(&root, core) {
+                    notes.push(format!("{label}: {note}"));
+                }
                 settled.push(root);
                 continue;
             }

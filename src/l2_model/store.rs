@@ -88,9 +88,15 @@ pub(crate) fn registration_file(name: &str) -> bool {
         LAUNCH_ATTEMPT,
     ]
     .contains(&name)
-        || [META, MEMO, EVENTS, crate::telegram::CURSOR_FILE]
-            .iter()
-            .any(|file| lock_path(Path::new(file)).as_os_str() == name)
+        || [
+            META,
+            MEMO,
+            EVENTS,
+            crate::telegram::CURSOR_FILE,
+            crate::teams::CURSOR_FILE,
+        ]
+        .iter()
+        .any(|file| lock_path(Path::new(file)).as_os_str() == name)
     {
         return true;
     }

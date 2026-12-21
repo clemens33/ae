@@ -802,16 +802,17 @@ fn telegram_tail(preamble: &Preamble, tail: &[String]) -> Vec<String> {
     words
 }
 
-/// `ae teams`'s argv: the selected config FIRST, so a `--config` the human
-/// typed after it wins (the lifecycle reads the last one); the resolved server
-/// only when the human typed neither server flag, so a lone typed half is still
+/// `ae teams`'s argv: the selected config as `--preamble-config`, so the
+/// lifecycle tells it from a `--config` the human typed (only a typed flag
+/// moves a recorded bridge source); the resolved server only when the human
+/// typed neither server flag, so a lone typed half is still
 /// refused as an incomplete pair; and no `--home`: the bridge expands `~`
 /// against the user's own home, which the lifecycle derives from the state
 /// root.
 fn teams_tail(preamble: &Preamble, tail: &[String]) -> Vec<String> {
     let mut words = Vec::new();
     if let Some(global) = &preamble.global {
-        words.push("--config".to_owned());
+        words.push("--preamble-config".to_owned());
         words.push(global.to_string_lossy().into_owned());
     }
     if !typed_server_flag(tail) {

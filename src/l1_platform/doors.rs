@@ -270,7 +270,8 @@ pub fn claude_config_dir() -> Option<std::ffi::OsString> {
     std::env::var_os("CLAUDE_CONFIG_DIR")
 }
 
-/// `AE_NO_AUTOSTART=1`: start NEITHER companion.
+/// `AE_NO_AUTOSTART=1`: start no companion: neither the watchdog nor the
+/// Telegram bridge, and no Teams bridge autostart or watchdog revive.
 #[must_use]
 pub fn no_autostart() -> bool {
     #[allow(

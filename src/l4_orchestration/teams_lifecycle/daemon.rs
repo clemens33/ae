@@ -16,6 +16,7 @@ use crate::transport;
 
 use super::intent::{self, Intent};
 use super::owner::{self, Owner};
+use super::source::{self, SourceRead};
 use super::{OWNER_LOCK, STAMP_OPTION, TEAMS, TMUX_SESSION, one_pane_is};
 
 /// The daemon's usage line.
@@ -140,13 +141,8 @@ pub fn daemon(tail: &[String], census: Census, err: &mut impl Write) -> crate::e
         writeln!(err, "{RUN_USAGE}")?;
         return Ok(EXIT_USAGE);
     };
-    match enabled(&args.paths.config) {
-        Ok(true) => {}
-        Ok(false) => return Ok(0),
-        Err(()) => {
-            writeln!(err, "teams: cannot read the [teams] intent")?;
-            return Ok(EXIT_FAILED);
-        }
+    if let Some(code) = admitted(&args.paths, err)? {
+        return Ok(code);
     }
     let state = args.paths.ae_home.join(TEAMS.state_dir);
     if let Err(why) = std::fs::create_dir_all(&state) {
@@ -169,14 +165,10 @@ pub fn daemon(tail: &[String], census: Census, err: &mut impl Write) -> crate::e
             return Ok(EXIT_FAILED);
         }
     };
-    // Re-read under the lock: a stop between the spawn and here wins.
-    match enabled(&args.paths.config) {
-        Ok(true) => {}
-        Ok(false) => return Ok(0),
-        Err(()) => {
-            writeln!(err, "teams: cannot read the [teams] intent")?;
-            return Ok(EXIT_FAILED);
-        }
+    // Re-read under the lock: a stop or a move between the spawn and here
+    // wins, before any worker or gateway operation.
+    if let Some(code) = admitted(&args.paths, err)? {
+        return Ok(code);
     }
     let Some(record) = prove_self(&args.server, &args.stamp) else {
         writeln!(err, "teams: cannot prove own tmux pane")?;
@@ -206,18 +198,19 @@ pub fn daemon(tail: &[String], census: Census, err: &mut impl Write) -> crate::e
         return Ok(EXIT_FAILED);
     };
     // The last look before start can see us: a stop that recorded
-    // enabled = false while the state opened wins, and no record is written.
-    match enabled(&args.paths.config) {
-        Ok(true) => {}
-        Ok(false) => return Ok(0),
-        Err(()) => {
-            writeln!(err, "teams: cannot read the [teams] intent")?;
-            return Ok(EXIT_FAILED);
-        }
+    // enabled = false, or a move that recorded another source, while the
+    // state opened wins, and no record is written.
+    if let Some(code) = admitted(&args.paths, err)? {
+        return Ok(code);
     }
     if let Err(why) = owner::write(&state, &record) {
         writeln!(err, "teams: cannot write the owner record ({why})")?;
         return Ok(EXIT_FAILED);
+    }
+    // A stop or a move while the record was written wins: it saw the lock
+    // held without a record and killed nothing.
+    if let Some(code) = admitted(&args.paths, err)? {
+        return Ok(code);
     }
     let world = Machine::under(args.paths.roots()).with_census(census);
     let effects = Live::new(
@@ -226,42 +219,69 @@ pub fn daemon(tail: &[String], census: Census, err: &mut impl Write) -> crate::e
         args.paths.config.clone(),
     );
     let timers = Timers::new(now, poll);
-    serve(
+    Ok(serve(
         timers,
         (&mut worker, &mut pumps),
-        (&world, &effects, &args.paths.config),
+        (&world, &effects, &args.paths),
         err,
-    )
+    ))
 }
 
-/// The poll loop: a turn, then a sleep until the earlier due time, until the
-/// process is killed.
+/// The poll loop: the admission, a turn, then a sleep until the earlier due
+/// time. Before every turn the recorded intent and source are read again: a
+/// disabled intent ends it with 0, an unreadable intent or another recorded
+/// source with [`EXIT_FAILED`], and so does a dead worker. The sleep re-reads
+/// them each slice, so a stop is seen within one.
 fn serve(
     mut timers: Timers,
     (worker, pumps): (&mut Worker, &mut Pumps),
-    (world, effects, config): (&dyn World, &dyn Effects, &Path),
+    (world, effects, paths): (&dyn World, &dyn Effects, &Paths),
     err: &mut impl Write,
-) -> ! {
+) -> u8 {
+    let stale = std::cell::Cell::new(false);
     loop {
+        match admission(paths) {
+            Admission::Go => {}
+            Admission::Quit => return 0,
+            Admission::Refuse(why) => {
+                let _ = writeln!(err, "teams: {why}; exiting");
+                return EXIT_FAILED;
+            }
+        }
         let now = crate::time::Timestamp::now().epoch();
         let wake = turn(
             &mut timers,
             (&mut *worker, &mut *pumps),
             now,
-            (world, effects, config),
+            (world, effects, &paths.config),
             err,
         );
+        if worker.is_dead() {
+            let _ = writeln!(err, "teams: the bridge state cannot be written; exiting");
+            return EXIT_FAILED;
+        }
+        stale.set(false);
         sleep_until(
             wake,
             now,
-            &mut || crate::time::Timestamp::now().epoch(),
-            &mut || std::thread::sleep(SLICE),
+            &mut || {
+                if stale.get() {
+                    i64::MAX
+                } else {
+                    crate::time::Timestamp::now().epoch()
+                }
+            },
+            &mut || {
+                std::thread::sleep(SLICE);
+                stale.set(!matches!(admission(paths), Admission::Go));
+            },
         );
     }
 }
 
 /// One turn of the loop: what is due runs at `now`, the worker cycle first and
-/// then the outbound pass on the same worker. Returns when to wake next.
+/// then the outbound pass on the same worker. Returns when to wake next. A
+/// worker the cycle left dead runs no outbound pass.
 pub(super) fn turn(
     timers: &mut Timers,
     (worker, pumps): (&mut Worker, &mut Pumps),
@@ -270,6 +290,9 @@ pub(super) fn turn(
     err: &mut impl Write,
 ) -> i64 {
     timers.step(worker, now, world, effects, &mut |worker, now| {
+        if worker.is_dead() {
+            return None;
+        }
         let pass = pumps.pass(worker, now, world, config);
         // Local only: the alerts file feeds status and doctor, the pane shows
         // what the pass could not do. A lasting condition is told once.
@@ -296,12 +319,52 @@ fn sleep_until(wake: i64, from: i64, clock: &mut dyn FnMut() -> i64, nap: &mut d
     }
 }
 
-/// Whether the config enables the bridge; `Err` when it cannot be read.
-fn enabled(config: &Path) -> Result<bool, ()> {
-    match intent::read(config) {
-        Ok(Intent::Section { enabled }) => Ok(enabled),
-        Ok(Intent::NoConfig | Intent::NoSection) => Ok(false),
-        Err(_) => Err(()),
+/// What the recorded intent and source say about this daemon running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Admission {
+    /// The intent is enabled, and the source is this daemon's or none.
+    Go,
+    /// The intent is off: a stop won.
+    Quit,
+    /// The intent cannot be read, or the recorded source is damaged or names
+    /// other paths: a move won, or nothing proves which bridge should run.
+    Refuse(&'static str),
+}
+
+/// Read the intent of `paths`' config and the source recorded under its state
+/// root. A root with no source is a bridge started before sources were
+/// recorded: only its intent counts.
+fn admission(paths: &Paths) -> Admission {
+    match intent::read(&paths.config) {
+        Ok(Intent::Section { enabled: true }) => {}
+        Ok(Intent::Section { enabled: false } | Intent::NoConfig | Intent::NoSection) => {
+            return Admission::Quit;
+        }
+        Err(_) => return Admission::Refuse("cannot read the [teams] intent"),
+    }
+    match source::read(&paths.ae_home.join(TEAMS.state_dir)) {
+        SourceRead::Absent => Admission::Go,
+        SourceRead::Recorded(recorded)
+            if recorded.config == paths.config && recorded.home == paths.home =>
+        {
+            Admission::Go
+        }
+        SourceRead::Recorded(_) => {
+            Admission::Refuse("the recorded bridge source names another config or home")
+        }
+        SourceRead::Damaged => Admission::Refuse("the bridge source is unreadable"),
+    }
+}
+
+/// `None` when the daemon may go on; else the exit code, the refusal written.
+fn admitted(paths: &Paths, err: &mut impl Write) -> crate::error::Result<Option<u8>> {
+    match admission(paths) {
+        Admission::Go => Ok(None),
+        Admission::Quit => Ok(Some(0)),
+        Admission::Refuse(why) => {
+            writeln!(err, "teams: {why}")?;
+            Ok(Some(EXIT_FAILED))
+        }
     }
 }
 
@@ -401,9 +464,11 @@ mod tests {
 
         use super::super::super::tests::{ScratchDir, plant_settings_files};
         use super::super::super::{
-            OWNER_LOCK, OwnerLock, TMUX_SESSION, configured, identity_of, one_pane_is, owner,
-            probe_owner, prove, run, start_with, stop, write_halts,
+            Autostart, OWNER_LOCK, OwnerLock, TEAMS, TMUX_SESSION, Typed, autostart_on, configured,
+            doctor_verdict, identity_of, one_pane_is, owner, probe_owner, prove, restart_on, run,
+            source, start_with, stop, write_halts,
         };
+        use super::super::{Admission, admission, daemon};
 
         /// A private tmux server, ended on drop.
         struct Server(ServerId);
@@ -580,7 +645,8 @@ mod tests {
             let state = paths.ae_home.join("teams");
             let _server = running_daemon(&scratch.root, &state, true);
             let (mut out, mut err) = (Vec::new(), Vec::new());
-            let code = stop(&paths, &mut out, &mut err).expect("stop");
+            let code =
+                stop(&paths.ae_home, &Typed::explicit(&paths), &mut out, &mut err).expect("stop");
             assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
             assert!(
                 String::from_utf8(out)
@@ -597,7 +663,8 @@ mod tests {
             let _server = running_daemon(&scratch.root, &state, false);
             let started = std::time::Instant::now();
             let (mut out, mut err) = (Vec::new(), Vec::new());
-            let code = stop(&paths, &mut out, &mut err).expect("stop");
+            let code =
+                stop(&paths.ae_home, &Typed::explicit(&paths), &mut out, &mut err).expect("stop");
             assert_eq!(code, crate::state::EXIT_FAILED);
             let text = String::from_utf8(err).expect("utf8");
             assert!(text.contains("still holds the owner lock"), "{text}");
@@ -612,7 +679,8 @@ mod tests {
             let _server = running_daemon(&scratch.root, &state, true);
             fs::write(&paths.config, "[workspace]\nmain = lead\n").expect("config");
             let (mut out, mut err) = (Vec::new(), Vec::new());
-            let code = stop(&paths, &mut out, &mut err).expect("stop");
+            let code =
+                stop(&paths.ae_home, &Typed::explicit(&paths), &mut out, &mut err).expect("stop");
             assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
             assert!(
                 String::from_utf8(out)
@@ -626,7 +694,8 @@ mod tests {
             let scratch = ScratchDir::new("drv-never");
             let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
             let (mut out, mut err) = (Vec::new(), Vec::new());
-            let code = stop(&paths, &mut out, &mut err).expect("stop");
+            let code =
+                stop(&paths.ae_home, &Typed::explicit(&paths), &mut out, &mut err).expect("stop");
             assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
             assert_eq!(
                 String::from_utf8(out).expect("utf8"),
@@ -657,6 +726,373 @@ mod tests {
                     .contains("start not acknowledged"),
                 "the start went as far as the spawn"
             );
+        }
+
+        /// Record `config` and `home` as the bridge source under `ae_home`.
+        fn record(ae_home: &Path, config: &Path, home: &Path) -> std::path::PathBuf {
+            let state = ae_home.join("teams");
+            fs::create_dir_all(&state).expect("state dir");
+            let recorded = source::Source {
+                config: config.to_path_buf(),
+                home: home.to_path_buf(),
+            };
+            source::write(&state, &recorded).expect("record source");
+            state
+        }
+
+        /// A second config beside `config` with the same settings and the
+        /// intent `enabled`.
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code reads and probes its fixtures directly"
+        )]
+        fn other_config(config: &Path, enabled: bool) -> std::path::PathBuf {
+            let text = fs::read_to_string(config).expect("config");
+            let other = config.with_file_name("other-config");
+            let text = text
+                .replace("enabled = true", "enabled = false")
+                .replace("enabled = false", &format!("enabled = {enabled}"));
+            fs::write(&other, text).expect("other config");
+            other
+        }
+
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code reads and probes its fixtures directly"
+        )]
+        fn enabled_in(config: &Path) -> bool {
+            fs::read_to_string(config)
+                .expect("config")
+                .contains("enabled = true")
+        }
+
+        #[allow(
+            clippy::unnecessary_wraps,
+            reason = "the shape of the census the machine world takes"
+        )]
+        fn no_census(_root: &Path) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code reads and probes its fixtures directly"
+        )]
+        #[test]
+        fn a_stop_waiting_on_the_control_lock_acts_on_the_move_that_won_it() {
+            let scratch = ScratchDir::new("drv-stop-move");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
+            let moved = other_config(&paths.config, true);
+            let state = record(&paths.ae_home, &paths.config, &paths.home);
+            let control =
+                crate::telegram_lifecycle::control_lock_for(&TEAMS, &paths.ae_home, Duration::ZERO)
+                    .expect("hold control");
+            let stopping = std::thread::spawn({
+                let ae_home = paths.ae_home.clone();
+                move || {
+                    let (mut out, mut err) = (Vec::new(), Vec::new());
+                    let code = stop(&ae_home, &Typed::default(), &mut out, &mut err);
+                    (
+                        code.expect("stop"),
+                        String::from_utf8_lossy(&err).into_owned(),
+                    )
+                }
+            });
+            std::thread::sleep(Duration::from_millis(300));
+            let _ = record(&paths.ae_home, &moved, &paths.home);
+            drop(control);
+            let (code, err) = stopping.join().expect("stop thread");
+            assert_eq!(code, 0, "{err}");
+            assert!(!enabled_in(&moved), "the moved bridge is disabled");
+            assert!(enabled_in(&paths.config), "the old source is untouched");
+            assert_eq!(
+                source::read(&state),
+                source::SourceRead::Recorded(source::Source {
+                    config: moved,
+                    home: paths.home.clone(),
+                })
+            );
+        }
+
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code reads and probes its fixtures directly"
+        )]
+        #[test]
+        fn an_implicit_start_waiting_on_the_control_lock_starts_the_move_that_won_it() {
+            let scratch = ScratchDir::new("drv-start-move");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", false);
+            let moved = other_config(&paths.config, false);
+            let state = record(&paths.ae_home, &paths.config, &paths.home);
+            let server = Server(ServerId::Selected(Selector::Socket(scratch.root.join("s"))));
+            let control =
+                crate::telegram_lifecycle::control_lock_for(&TEAMS, &paths.ae_home, Duration::ZERO)
+                    .expect("hold control");
+            let starting = std::thread::spawn({
+                let (ae_home, server) = (paths.ae_home.clone(), server.0.clone());
+                move || {
+                    let (mut out, mut err) = (Vec::new(), Vec::new());
+                    let code = super::super::super::start_typed(
+                        &ae_home,
+                        &Typed::default(),
+                        &server,
+                        Path::new("/bin/false"),
+                        Duration::from_millis(200),
+                        &mut out,
+                        &mut err,
+                    );
+                    (
+                        code.expect("start"),
+                        String::from_utf8_lossy(&err).into_owned(),
+                    )
+                }
+            });
+            std::thread::sleep(Duration::from_millis(300));
+            let _ = record(&paths.ae_home, &moved, &paths.home);
+            drop(control);
+            let (_, err) = starting.join().expect("start thread");
+            assert!(err.contains("start not acknowledged"), "{err}");
+            assert!(enabled_in(&moved), "the moved bridge is the one enabled");
+            assert!(!enabled_in(&paths.config), "the old source stays off");
+            assert_eq!(
+                source::read(&state),
+                source::SourceRead::Recorded(source::Source {
+                    config: moved,
+                    home: paths.home.clone(),
+                })
+            );
+        }
+
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code reads and probes its fixtures directly"
+        )]
+        #[test]
+        fn the_daemon_admits_only_its_own_recorded_source_and_an_enabled_intent() {
+            let scratch = ScratchDir::new("drv-admission");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
+            assert_eq!(
+                admission(&paths),
+                Admission::Go,
+                "no source: the intent counts"
+            );
+            let state = record(&paths.ae_home, &paths.config, &paths.home);
+            assert_eq!(admission(&paths), Admission::Go);
+            let moved = other_config(&paths.config, true);
+            let _ = record(&paths.ae_home, &moved, &paths.home);
+            assert!(matches!(admission(&paths), Admission::Refuse(_)));
+            fs::write(state.join("source"), "damaged\n").expect("damage source");
+            assert!(matches!(admission(&paths), Admission::Refuse(_)));
+            let _ = record(&paths.ae_home, &paths.config, &paths.home);
+            let off = fs::read_to_string(&paths.config)
+                .expect("config")
+                .replace("enabled = true", "enabled = false");
+            fs::write(&paths.config, off).expect("disable");
+            assert_eq!(admission(&paths), Admission::Quit);
+        }
+
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code reads and probes its fixtures directly"
+        )]
+        #[test]
+        fn a_delayed_spawn_of_the_old_source_refuses_before_any_worker_operation() {
+            let scratch = ScratchDir::new("drv-delayed");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
+            let moved = other_config(&paths.config, true);
+            let state = record(&paths.ae_home, &moved, &paths.home);
+            let tail = words(&[
+                &paths.ae_home.display().to_string(),
+                "--config",
+                &paths.config.display().to_string(),
+                "--home",
+                &paths.home.display().to_string(),
+                "--stamp",
+                STAMP,
+            ]);
+            let mut err = Vec::new();
+            let code = daemon(&tail, no_census, &mut err).expect("daemon");
+            let text = String::from_utf8(err).expect("utf8");
+            assert_eq!(code, crate::state::EXIT_FAILED, "{text}");
+            assert!(text.contains("another config or home"), "{text}");
+            assert!(matches!(owner::read(&state), owner::Record::Absent));
+            assert!(!state.join("owner.lock").exists());
+            assert!(!state.join("halt").exists());
+        }
+
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code reads and probes its fixtures directly"
+        )]
+        #[test]
+        fn a_fresh_spawn_reservation_holds_the_next_revive_and_an_old_or_future_one_does_not() {
+            let scratch = ScratchDir::new("drv-reserve");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
+            let broken = fs::read_to_string(&paths.config)
+                .expect("config")
+                .replace("account_id =", "wrong_account_setting =");
+            fs::write(&paths.config, broken).expect("break settings past the reservation");
+            let state = record(&paths.ae_home, &paths.config, &paths.home);
+            let server = ServerId::Selected(Selector::Socket(scratch.root.join("s")));
+            let now = crate::time::Timestamp::now().epoch();
+            let revive = || autostart_on(&paths.ae_home, &server, Path::new("/bin/false"), false);
+            source::write_spawning(&state, now).expect("reserve");
+            assert_eq!(revive(), Autostart::Held);
+            assert!(!state.join(source::REVIVE_TOLD_FILE).exists());
+            for at in [now - 20, now + 100] {
+                source::write_spawning(&state, at).expect("reserve");
+                assert_eq!(revive(), Autostart::Refused(source::Told::Settings));
+            }
+            assert!(!scratch.root.join("s").exists());
+        }
+
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code reads and probes its fixtures directly"
+        )]
+        #[test]
+        fn a_refusal_whose_alert_cannot_be_appended_is_not_marked_told() {
+            let scratch = ScratchDir::new("drv-told");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
+            let broken = fs::read_to_string(&paths.config)
+                .expect("config")
+                .replace("account_id =", "wrong_account_setting =");
+            fs::write(&paths.config, broken).expect("break settings");
+            let state = record(&paths.ae_home, &paths.config, &paths.home);
+            fs::create_dir(state.join("alerts")).expect("obstruct the alerts file");
+            let server = ServerId::Selected(Selector::Socket(scratch.root.join("s")));
+            let revive = || autostart_on(&paths.ae_home, &server, Path::new("/bin/false"), false);
+            assert_eq!(revive(), Autostart::Refused(source::Told::Settings));
+            assert!(!state.join(source::REVIVE_TOLD_FILE).exists());
+            fs::remove_dir(state.join("alerts")).expect("clear the obstruction");
+            assert_eq!(revive(), Autostart::Refused(source::Told::Settings));
+            assert_eq!(source::read_told(&state), vec![source::Told::Settings]);
+            let alerts = fs::read_to_string(state.join("alerts")).expect("alerts");
+            assert_eq!(alerts.lines().count(), 1, "{alerts}");
+        }
+
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code reads and probes its fixtures directly"
+        )]
+        #[test]
+        fn status_refuses_a_conflicting_path_and_shows_a_damaged_source_intent_unknown() {
+            let scratch = ScratchDir::new("drv-status");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
+            let moved = other_config(&paths.config, true);
+            let state = record(&paths.ae_home, &paths.config, &paths.home);
+            let tail = words(&["status", "--config", &moved.display().to_string()]);
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = run(&paths.ae_home, &tail, &mut out, &mut err).expect("status");
+            assert_eq!(code, crate::state::EXIT_FAILED);
+            assert!(out.is_empty());
+            let text = String::from_utf8(err).expect("utf8");
+            assert!(text.contains("names no bridge here"), "{text}");
+            fs::write(state.join("source"), "damaged\n").expect("damage source");
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = run(&paths.ae_home, &words(&["status"]), &mut out, &mut err);
+            assert_eq!(code.expect("status"), 0);
+            let text = String::from_utf8(out).expect("utf8");
+            assert!(text.contains("intent:  unknown"), "{text}");
+            assert!(!text.contains("enabled="), "{text}");
+            assert!(text.contains("source:  unreadable"), "{text}");
+        }
+
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code reads and probes its fixtures directly"
+        )]
+        #[test]
+        fn an_upgrade_keeps_a_running_bridge_whose_recorded_settings_do_not_load() {
+            let scratch = ScratchDir::new("drv-upgrade-bad");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
+            let state = paths.ae_home.join("teams");
+            let server = running_daemon(&scratch.root, &state, true);
+            let _ = record(&paths.ae_home, &paths.config, &paths.home);
+            let broken = fs::read_to_string(&paths.config)
+                .expect("config")
+                .replace("account_id =", "wrong_account_setting =");
+            fs::write(&paths.config, broken).expect("break settings");
+            let session = transport::observe_session_id(&server.0, TMUX_SESSION);
+            let note = restart_on(&paths.ae_home, Path::new("/bin/false")).expect("a note");
+            assert!(note.contains("recorded settings do not load"), "{note}");
+            assert_eq!(
+                transport::observe_session_id(&server.0, TMUX_SESSION),
+                session,
+                "the running bridge was not killed"
+            );
+            // A running daemon does not hide an unreadable intent.
+            fs::write(&paths.config, "[teams]\nenabled = true\nenabled = true\n")
+                .expect("an intent the grammar refuses");
+            let (warns, row) = doctor_verdict(&paths.ae_home);
+            assert!(
+                warns && row.contains("running") && row.contains("intent unreadable"),
+                "{row}"
+            );
+        }
+
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code plants its fixtures and permissions directly"
+        )]
+        #[test]
+        fn an_upgrade_keeps_a_running_bridge_whose_source_cannot_be_synced() {
+            let scratch = ScratchDir::new("drv-upgrade-unsynced");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
+            let state = paths.ae_home.join("teams");
+            let server = running_daemon(&scratch.root, &state, true);
+            let _ = record(&paths.ae_home, &paths.config, &paths.home);
+            let session = transport::observe_session_id(&server.0, TMUX_SESSION);
+            // Searchable but not readable: every file opens, the directory
+            // itself does not, so its sync fails.
+            fs::set_permissions(&state, fs::Permissions::from_mode(0o300)).expect("chmod state");
+            let note = restart_on(&paths.ae_home, Path::new("/bin/false"));
+            fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).expect("restore state");
+            let note = note.expect("a note");
+            assert!(
+                note.contains("cannot be synced") && note.contains("the running bridge stays"),
+                "{note}"
+            );
+            assert!(!note.contains("tmux"), "no spawn was tried: {note}");
+            assert_eq!(
+                transport::observe_session_id(&server.0, TMUX_SESSION),
+                session,
+                "the running bridge was not killed"
+            );
+        }
+
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code reads and probes its fixtures directly"
+        )]
+        #[test]
+        fn the_doctor_level_comes_from_the_state_not_the_row_words() {
+            let scratch = ScratchDir::new("drv-doctor");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", false);
+            let (warns, row) = doctor_verdict(&paths.ae_home);
+            assert!(!warns, "{row}");
+            assert_eq!(row, "teams: off (never started here)");
+            // A config path that reads like a warning does not warn.
+            let tricky = paths
+                .config
+                .with_file_name("unknown unreadable stopped while enabled source none");
+            fs::copy(&paths.config, &tricky).expect("tricky config");
+            let state = record(&paths.ae_home, &tricky, &paths.home);
+            let (warns, row) = doctor_verdict(&paths.ae_home);
+            assert!(!warns, "{row}");
+            let on = fs::read_to_string(&tricky)
+                .expect("config")
+                .replace("enabled = false", "enabled = true");
+            fs::write(&tricky, on).expect("enable");
+            let (warns, row) = doctor_verdict(&paths.ae_home);
+            assert!(warns && row.contains("stopped while enabled"), "{row}");
+            fs::write(&tricky, "[teams]\nenabled = true\nenabled = true\n")
+                .expect("an intent the grammar refuses");
+            let (warns, row) = doctor_verdict(&paths.ae_home);
+            assert!(warns && row.contains("intent unreadable"), "{row}");
+            fs::remove_file(state.join("source")).expect("legacy root");
+            let (warns, row) = doctor_verdict(&paths.ae_home);
+            assert!(warns && row.contains("source none"), "{row}");
         }
     }
 }
