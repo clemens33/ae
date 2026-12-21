@@ -1308,14 +1308,14 @@ fn t_single_id_pins_exact_wrapper_and_inner_arg_key_sets_and_clean_context() {
     );
     assert_eq!(p1.get_str("team_id"), Some(FAKE_TEAM));
     assert_eq!(p1.get_str("channel_id"), Some(FAKE_CHANNEL));
-    assert_eq!(p1.get("top"), Some(&Value::Num(50)));
+    assert_eq!(p1.get("top"), Some(&Value::Num(10)));
 
     let p2 = seen[2].inner_args().expect("list page 2");
     assert_eq!(
         object_keys(p2),
         BTreeSet::from(["channel_id", "cursor", "team_id", "top"])
     );
-    assert_eq!(p2.get("top"), Some(&Value::Num(50)));
+    assert_eq!(p2.get("top"), Some(&Value::Num(10)));
     assert_eq!(p2.get_str("cursor"), Some(valid_cursor.as_str()));
 
     let send_inner = seen[3].inner_args().expect("send args");
