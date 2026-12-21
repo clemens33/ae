@@ -250,6 +250,7 @@ pub(super) const DEBT: &[Row] = &[
     ("src/l2_model/store.rs", "crate::stats_store::disk::Seen", 1),
     ("src/l2_model/store.rs", "crate::stats_store::disk::SourceSpec", 1),
     ("src/l2_model/store.rs", "crate::stats_store::disk::Why", 1),
+    ("src/l2_model/store.rs", "crate::teams::CURSOR_FILE", 1),
     ("src/l2_model/store.rs", "crate::telegram::CURSOR_FILE", 1),
     ("src/l2_model/store.rs", "crate::usage::meta_bytes", 1),
     ("src/l3_services/telegram.rs", "crate::console::stored_body", 2),

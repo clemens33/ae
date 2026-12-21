@@ -235,7 +235,7 @@ fn notify_seat(root: &Path, target: &LocalTarget, text: &str, id: &str) -> Submi
         deliver::DeliveryVerification::Verified
     );
     let bound = matches!(guard.check_at(deliver::Stage::Entered, &mut said), Ok(true));
-    if !verified || !bound || row.record(&delivered).is_err() {
+    if !verified || !bound || !row.record(delivered) {
         return Submitted::Unconfirmed {
             id: id.to_owned(),
             seat,
@@ -278,9 +278,10 @@ struct Row<'a> {
 }
 
 impl Row<'_> {
-    /// Append the `send` row that proves the delivery to the pinned
-    /// incarnation.
-    fn record(&self, delivered: &deliver::Delivered) -> Result<(), store::Error> {
+    /// Record the `send` row that proves the delivery to the pinned
+    /// incarnation, through the one recorder of tracked deliveries; whether
+    /// it is durable.
+    fn record(&self, delivered: deliver::Delivered) -> bool {
         let fields = tracked::EventFields {
             ts: crate::time::Timestamp::now(),
             actor: ACTOR,
@@ -301,10 +302,13 @@ impl Row<'_> {
             caller_session_uuid: "",
             identity_gap: "",
             summary: self.text,
-            body_file: &delivered.body_file,
+            body_file: "",
         };
-        let line = tracked::delivery_event_line(&fields, delivered.verification, false);
-        store::open(self.dir).append_event(&line)
+        let mut said = Vec::new();
+        matches!(
+            tracked::record_tracked_delivery(self.dir, &fields, Ok(delivered), None, &mut said),
+            Ok(0)
+        )
     }
 }
 
