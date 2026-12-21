@@ -5654,6 +5654,50 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_december_claude_limit_menu_proves_both_readings_of_a_dispatched_stop() {
+        const MENU: &str = include_str!(
+            "../../tests/fixtures/claude-limit-menu/claude-limit-menu-2026-12-21-39col.txt"
+        );
+        let tool = super::ToolKind::Claude;
+        let read = |frame: &str| {
+            (
+                crate::harness_state::classify(frame, tool),
+                super::limit_proven(frame, "claude", tool),
+            )
+        };
+        let live = read(MENU);
+        assert_eq!(live, (super::HarnessState::Unknown, true));
+        assert!(super::may_stop(live, live, super::StopPolicy::Limit));
+        assert!(super::may_stop(live, live, super::StopPolicy::Proven));
+
+        let other_title = MENU.replace("What do you want to do?", "Which model should answer?");
+        let spinner = include_str!("../../tests/fixtures/harness-state/claude-busy-167x40.txt")
+            .lines()
+            .find(|row| row.starts_with("✻ Enchanting"))
+            .unwrap_or_default();
+        assert!(!spinner.is_empty());
+        let running = format!("{spinner}\n{MENU}");
+        let quote = MENU
+            .lines()
+            .map(|row| format!("⏺ {row}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let idle = include_str!("../../tests/fixtures/harness-state/claude-idle-167x40.txt");
+        let quoted = format!("{quote}\n{idle}");
+        for frame in [
+            other_title.as_str(),
+            running.as_str(),
+            quoted.as_str(),
+            idle,
+        ] {
+            let unproven = read(frame);
+            assert!(!unproven.1, "{frame}");
+            assert!(!super::may_stop(live, unproven, super::StopPolicy::Limit));
+            assert!(!super::may_stop(unproven, live, super::StopPolicy::Limit));
+        }
+    }
+
     fn limitstop_shell_probe(
         clean: bool,
     ) -> (

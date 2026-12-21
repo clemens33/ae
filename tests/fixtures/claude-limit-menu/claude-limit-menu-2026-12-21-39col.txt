@@ -1,0 +1,14 @@
+  ⎿  You've hit your weekly limit ·    
+     resets Dec 23 at 12am             
+     (Europe/Vienna)       
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  What do you want to do?
+
+  ❯ 1. Stop and wait for limit to  
+       reset                           
+    2. Wait here, then continue      
+       automatically at Dec 23 at      
+       12am                          
+    3. Switch to usage credits         
+                                     
+  enter to confirm · esc to cancel    
