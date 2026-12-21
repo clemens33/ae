@@ -12,7 +12,7 @@ use crate::json::{self, Value};
 use crate::store::{self, SourceRead};
 
 /// The most bytes a single state file may hold before it is damage.
-const FILE_CAP: u64 = 64 * 1024 * 1024;
+pub(super) const FILE_CAP: u64 = 64 * 1024 * 1024;
 
 /// A state file that exists and is not what its writer writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1081,8 +1081,8 @@ pub struct Streak {
     pub told: bool,
 }
 
-/// The halt file: halts, the rate hold, streaks, told local episodes, and
-/// the episodes that owe a Teams root.
+/// The halt file: halts, the rate hold, streaks, told local episodes, the
+/// episodes that owe a Teams root, the open outage and the last success.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HaltState {
     pub halts: Vec<HaltRow>,
@@ -1092,6 +1092,10 @@ pub struct HaltState {
     pub episode_seq: u64,
     pub episodes: Vec<Episode>,
     pub growth_step: u64,
+    /// The open connectivity episode, if any.
+    pub reach: Option<Reach>,
+    /// The time of the last successful worker operation.
+    pub last_ok: Option<i64>,
 }
 
 const HALT_KINDS: [&str; 4] = ["auth", "send", "target", "account"];
@@ -1144,6 +1148,148 @@ fn episode_to(episode: &Episode) -> Value {
     ])
 }
 
+/// The orchestrator seat an outage row is pinned to when it is reserved: the
+/// session's directory and incarnation, and the seat. It is never retargeted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalTarget {
+    pub session_dir: PathBuf,
+    pub session_id: String,
+    pub seat: String,
+}
+
+/// The phase of the one local outage row of an open episode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Local {
+    /// Not due yet, or no seat was proven.
+    None,
+    /// Pinned, and no input can have happened: `attempt` (1 to 3) is next.
+    Reserved {
+        id: String,
+        target: LocalTarget,
+        attempt: u32,
+    },
+    /// Input may have happened from here on: only the journal proves it.
+    Delivering {
+        id: String,
+        target: LocalTarget,
+        attempt: u32,
+    },
+    /// Delivered.
+    Done,
+    /// It may or may not have been delivered.
+    Uncertain,
+    /// The episode closed before it was delivered.
+    Undelivered,
+}
+
+/// One open connectivity episode: its start and its local row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reach {
+    pub start: i64,
+    /// True exactly when `local` is not [`Local::None`].
+    pub told_local: bool,
+    pub local: Local,
+}
+
+/// The most attempts of one local row.
+pub(super) const LOCAL_ATTEMPTS: u32 = 3;
+
+fn local_target_from(value: &Value) -> Option<LocalTarget> {
+    let dir = text(value, "session_dir").filter(|dir| dir.starts_with('/'))?;
+    Some(LocalTarget {
+        session_dir: PathBuf::from(dir),
+        session_id: text(value, "session_id").filter(|id| !id.is_empty())?,
+        seat: text(value, "seat").filter(|seat| !seat.is_empty())?,
+    })
+}
+
+fn local_from(value: &Value) -> Option<Local> {
+    let phase = value.get_str("phase")?;
+    let pinned = || -> Option<(String, LocalTarget, u32)> {
+        let id = text(value, "id").filter(|id| !id.is_empty())?;
+        let attempt = u32::try_from(count(value, "attempt")?).ok()?;
+        (1..=LOCAL_ATTEMPTS)
+            .contains(&attempt)
+            .then_some((id, local_target_from(value)?, attempt))
+    };
+    match phase {
+        "none" => Some(Local::None),
+        "reserved" => pinned().map(|(id, target, attempt)| Local::Reserved {
+            id,
+            target,
+            attempt,
+        }),
+        "delivering" => pinned().map(|(id, target, attempt)| Local::Delivering {
+            id,
+            target,
+            attempt,
+        }),
+        "done" => Some(Local::Done),
+        "uncertain" => Some(Local::Uncertain),
+        "undelivered" => Some(Local::Undelivered),
+        _ => None,
+    }
+}
+
+fn local_to(local: &Local) -> Value {
+    let pinned = |phase: &str, id: &str, target: &LocalTarget, attempt: u32| {
+        Value::obj([
+            ("phase", Value::str(phase)),
+            ("id", Value::str(id)),
+            (
+                "session_dir",
+                Value::str(target.session_dir.to_string_lossy().into_owned()),
+            ),
+            ("session_id", Value::str(target.session_id.as_str())),
+            ("seat", Value::str(target.seat.as_str())),
+            ("attempt", Value::Num(i64::from(attempt))),
+        ])
+    };
+    match local {
+        Local::None => Value::obj([("phase", Value::str("none"))]),
+        Local::Reserved {
+            id,
+            target,
+            attempt,
+        } => pinned("reserved", id, target, *attempt),
+        Local::Delivering {
+            id,
+            target,
+            attempt,
+        } => pinned("delivering", id, target, *attempt),
+        Local::Done => Value::obj([("phase", Value::str("done"))]),
+        Local::Uncertain => Value::obj([("phase", Value::str("uncertain"))]),
+        Local::Undelivered => Value::obj([("phase", Value::str("undelivered"))]),
+    }
+}
+
+fn reach_from(value: &Value) -> Option<Reach> {
+    let reach = Reach {
+        start: num(value, "start")?,
+        told_local: flag(value, "told_local")?,
+        local: local_from(value.get("local")?)?,
+    };
+    (reach.told_local == (reach.local != Local::None)).then_some(reach)
+}
+
+fn reach_to(reach: &Reach) -> Value {
+    Value::obj([
+        ("start", Value::Num(reach.start)),
+        ("told_local", Value::Bool(reach.told_local)),
+        ("local", local_to(&reach.local)),
+    ])
+}
+
+/// Whether `key` is `<class>#<seq>` of an episode class, with a canonical
+/// seq in `1..=seq_max`.
+fn episode_key(key: &str, seq_max: u64) -> bool {
+    ["nonplain#", "outage#"].iter().any(|class| {
+        key.strip_prefix(class)
+            .and_then(|seq| seq.parse::<u64>().ok())
+            .is_some_and(|seq| (1..=seq_max).contains(&seq) && key == format!("{class}{seq}"))
+    })
+}
+
 fn rows<T>(value: &Value, key: &str, from: fn(&Value) -> Option<T>) -> Option<Vec<T>> {
     match value.get(key)? {
         Value::Arr(items) => items.iter().map(from).collect(),
@@ -1160,16 +1306,21 @@ fn halt_from(value: &Value) -> Option<HaltState> {
         episode_seq: count(value, "episode_seq")?,
         episodes: rows(value, "episodes", episode_from)?,
         growth_step: count(value, "growth_step")?,
+        // Each is absent or whole: `null` and a wrong type are damage.
+        reach: match value.get("reach") {
+            None => None,
+            Some(reach) => Some(reach_from(reach)?),
+        },
+        last_ok: match value.get("last_ok") {
+            None => None,
+            Some(Value::Num(at)) => Some(*at),
+            Some(_) => return None,
+        },
     };
-    let keyed = state.episodes.iter().all(|episode| {
-        episode
-            .key
-            .strip_prefix("nonplain#")
-            .and_then(|seq| seq.parse::<u64>().ok())
-            .is_some_and(|seq| {
-                (1..=state.episode_seq).contains(&seq) && episode.key == format!("nonplain#{seq}")
-            })
-    });
+    let keyed = state
+        .episodes
+        .iter()
+        .all(|episode| episode_key(&episode.key, state.episode_seq));
     let distinct = keyed
         && unique(state.halts.iter().map(|h| h.kind.as_str()))
         && unique(state.streaks.iter().map(|s| s.class.as_str()))
@@ -1179,7 +1330,7 @@ fn halt_from(value: &Value) -> Option<HaltState> {
 }
 
 fn halt_to(state: &HaltState) -> Value {
-    Value::obj([
+    let mut fields = vec![
         (
             "halts",
             Value::Arr(state.halts.iter().map(halt_row_to).collect()),
@@ -1199,7 +1350,16 @@ fn halt_to(state: &HaltState) -> Value {
             Value::Arr(state.episodes.iter().map(episode_to).collect()),
         ),
         ("growth_step", num_u(state.growth_step)),
-    ])
+    ];
+    // Absent in the shape before outages were recorded, so it renders the
+    // same bytes.
+    if let Some(reach) = &state.reach {
+        fields.push(("reach", reach_to(reach)));
+    }
+    if let Some(at) = state.last_ok {
+        fields.push(("last_ok", Value::Num(at)));
+    }
+    Value::obj(fields)
 }
 
 /// The halt file.
@@ -1856,6 +2016,8 @@ mod tests {
                 post: Post::Done,
             }],
             growth_step: 2,
+            reach: None,
+            last_ok: None,
         };
         let text = render_halt(&state);
         assert_eq!(parse_halt(&text), Some(state.clone()));

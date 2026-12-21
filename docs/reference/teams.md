@@ -45,12 +45,13 @@ A daemon carries owner messages that are newer than its start time minus 10 minu
 
 ## Outages
 
-The bridge keeps one connectivity episode across connect failures, timeouts, transport errors and server errors.
+The bridge keeps one connectivity episode across connect failures, timeouts, transport errors and server errors. The episode starts at the first such failure, a failed send included, and it survives a restart of the daemon.
 
-- While the episode is open, the bridge sends no ordinary post. Only a successful list or profile call closes the episode.
-- When the episode closes after 10 minutes or more, the bridge posts "ae bridge was unreachable from hh:mmZ to hh:mmZ; catching up" before any other post. Times are UTC.
-- The orchestrator seat gets one local row "Teams gateway unreachable since hh:mmZ" as a tracked send. When no seat is proven, the row waits.
-- `ae teams status` and `ae doctor` show a `reach` line with the episode start and the last successful call.
+- While the episode is open, the bridge sends no ordinary post, and the outbound pass waits. Only a successful list or profile call closes the episode. A 401, a refused call or a rate answer does not close it. In outbound-only mode the profile call is the proof.
+- When the episode closes after 10 minutes or more, the bridge posts "ae bridge was unreachable from hh:mmZ to hh:mmZ; catching up" before any other post. Times are UTC. A shorter episode owes no post. The post is owed even when no failure fell after the 10 minutes, so it can come without a local row.
+- Every ordinary post and every outbound row waits until that post is done. A post the gateway refuses twice as invalid is skipped with one alerts line, and then the rows go. An ambiguous post waits until a scan finds it, or, in outbound-only mode, for one hour, then it goes again under a new nonce.
+- The orchestrator seat gets one local row "Teams gateway unreachable since hh:mmZ" at the first failure 10 minutes or more after the start. ae delivers it the way the watchdog tells a seat, never as owner input, and pins the seat's session incarnation. A refusal before any input is tried again, at most three times. When the delivery cannot be proven, alerts say so once. When no seat is proven, alerts say so once and the row waits for the next failure. An episode that closes first never delivers a late row.
+- `ae teams status` and `ae doctor` show a `reach` line: `reach: ok (last ok hh:mmZ)`, `reach: unreachable since hh:mmZ (last ok hh:mmZ|never)`, or `reach: unknown`. The last ok time is the last successful worker operation: a list, a profile check or a send. A profile check inside a list or a send is not a separate operation.
 
 ## Trip notes
 

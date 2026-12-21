@@ -2164,6 +2164,15 @@ impl<'a> AddressGuard<'a> {
         Ok(uuid)
     }
 
+    /// Whether this guard's snapshot correlates the pane's live session and
+    /// its record on exactly `uuid`, binding every later check to that
+    /// agreement as [`Self::audited_uuid`] does. It reads and narrows only:
+    /// no mode, no authority. A `uuid` that is not canonical binds nothing.
+    pub(crate) fn bound_to(&self, uuid: &str) -> bool {
+        let want = crate::archive::canonical_uuid(uuid);
+        !want.is_empty() && self.audited_uuid().is_ok_and(|proved| proved == want)
+    }
+
     /// The actor a refusal is audited as when no caller pane is proven.
     pub(crate) const fn acting(mut self, actor: &'a str) -> Self {
         self.actor = actor;
@@ -5799,6 +5808,63 @@ mod tests {
             result,
             Err(super::Refusal::Role(why)) if why == "confirmed orchestrator target changed before delivery"
         ));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_guard_binds_only_to_the_uuid_its_snapshot_correlates() {
+        let name = "bound-to";
+        let sessions = sessions_root("bound-to", &[(name, "")]);
+        let root = sessions.parent().unwrap();
+        let dir = sessions.join(name);
+        std::fs::write(
+            dir.join("meta"),
+            format!("session={name}\nsession_id={UUID}\nseat.main=lead\n"),
+        )
+        .unwrap();
+        let server = ServerId::Ambient;
+        let target = Resolved {
+            pane: "%7".into(),
+            agent: "lead".into(),
+            slot: "main".into(),
+            session: name.into(),
+        };
+        let admitted = || {
+            super::set_test_address_observation(
+                crate::tmux::ObservedViewer {
+                    session: Some(name.into()),
+                    session_uuid: crate::tmux::OptionReading::Set(UUID.into()),
+                    slot: Some("main".into()),
+                    agent: Some("lead".into()),
+                    ..crate::tmux::ObservedViewer::default()
+                },
+                crate::tmux::SessionIdentity {
+                    id: "$0".into(),
+                    created: "1".into(),
+                },
+            );
+            let guard = super::admit(
+                &dir,
+                &server,
+                &target,
+                super::AddressMode::Initiate,
+                None,
+                (None, None),
+            );
+            super::clear_test_hooks();
+            guard.unwrap()
+        };
+        assert!(admitted().bound_to(UUID), "the correlated uuid binds");
+        assert!(
+            admitted().bound_to(&UUID.to_ascii_uppercase()),
+            "compared in canonical form"
+        );
+        assert!(!admitted().bound_to(UUID_B), "another uuid does not bind");
+        assert!(
+            !admitted().bound_to("not-a-uuid"),
+            "a non-uuid binds nothing"
+        );
+        assert!(!admitted().bound_to(""), "an empty uuid binds nothing");
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -602,6 +602,18 @@ pub fn prove_real_directory(dir: &Path) -> io::Result<()> {
     })
 }
 
+/// [`prove_real_directory`]'s verdict with its reason kept: `Ok` for a real
+/// directory, [`SourceRead::Absent`], [`SourceRead::Invalid`] for a link or a
+/// non-directory, and [`SourceRead::Unreadable`] when its metadata cannot be
+/// read, which proves nothing either way.
+///
+/// # Errors
+///
+/// Every verdict but a real directory.
+pub(crate) fn classify_directory(dir: &Path) -> Result<(), SourceRead> {
+    body_directory(dir)
+}
+
 /// Prove a file can be created in the real directory `dir` and leave nothing
 /// behind: the permission [`publish_private_in`] needs, shown BEFORE a caller
 /// does something it could not afford to repeat. A name another writer holds

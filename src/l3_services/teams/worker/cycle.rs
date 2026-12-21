@@ -52,11 +52,37 @@ impl Ctx<'_> {
 impl Worker {
     /// One poll cycle at `now`.
     pub fn cycle(&mut self, now: i64, world: &dyn World, effects: &dyn Effects) -> Cycle {
+        self.cycle_as(now, world, effects, true)
+    }
+
+    /// The proof cycle of an open episode at `now`, between two inbound
+    /// cycles: everything a cycle does but the carries and lists, so the
+    /// profile check is the proof. Nothing runs while no episode is open.
+    pub fn proof_cycle(&mut self, now: i64, world: &dyn World, effects: &dyn Effects) -> Cycle {
+        if self.halt.reach.is_none() {
+            return Cycle::default();
+        }
+        self.cycle_as(now, world, effects, false)
+    }
+
+    /// A cycle at `now`; `list` says whether ingress may run.
+    fn cycle_as(
+        &mut self,
+        now: i64,
+        world: &dyn World,
+        effects: &dyn Effects,
+        list: bool,
+    ) -> Cycle {
         let mut out = Cycle::default();
         if self.dead {
             return out;
         }
-        let _ = self.run(now, world, effects, &mut out);
+        self.lost_at = None;
+        let _ = self.run(now, (world, effects), list, &mut out);
+        // The failure tick of an open episode moves its local row once.
+        if !self.dead && self.lost_at == Some(now) {
+            let _ = self.outage_tick(now, world, effects, &mut out);
+        }
         if let Some((_, told)) = &mut self.unwritten
             && !*told
         {
@@ -76,9 +102,17 @@ impl Worker {
         out
     }
 
-    fn run(&mut self, now: i64, world: &dyn World, effects: &dyn Effects, out: &mut Cycle) -> Step {
+    fn run(
+        &mut self,
+        now: i64,
+        (world, effects): (&dyn World, &dyn Effects),
+        list: bool,
+        out: &mut Cycle,
+    ) -> Step {
         self.reload_halt()?;
         self.judge_recovered(effects)?;
+        // Whatever holds the calls below, a delivering local row is proved.
+        self.prove_delivering(now, effects, out)?;
         self.flush_unwritten()?;
         let clock = self.clock_hold(now, out)?;
         let horizon = self.horizon(now);
@@ -91,7 +125,7 @@ impl Worker {
         if self.halted("target") || self.halted("account") {
             return Ok(());
         }
-        self.auth_gate(now, out)?;
+        self.auth_gate(now, effects, out)?;
         let cx = Ctx {
             now,
             horizon,
@@ -100,7 +134,10 @@ impl Worker {
         };
         // A clock behind the persisted one holds ingress only: carries and
         // lists. Owed posts still go out.
-        let ingress = self.inbound && !clock;
+        let ingress = list && self.inbound && !clock;
+        if !ingress {
+            self.prove_reach(now, effects, out)?;
+        }
         if ingress {
             self.retry_owed(cx, out)?;
         }
@@ -172,7 +209,7 @@ impl Worker {
 
     /// An auth halt allows one profile check every ten minutes, which clears
     /// it on a matching account.
-    fn auth_gate(&mut self, now: i64, out: &mut Cycle) -> Step {
+    fn auth_gate(&mut self, now: i64, effects: &dyn Effects, out: &mut Cycle) -> Step {
         let Some(row) = self.halt.halts.iter_mut().find(|row| row.kind == "auth") else {
             return Ok(());
         };
@@ -188,7 +225,8 @@ impl Worker {
             Ok(()) => {
                 self.halt.halts.retain(|row| row.kind != "auth");
                 self.save_halt()?;
-                self.succeeded()
+                self.succeeded()?;
+                self.proved(now, effects, out)
             }
             Err(failure) => {
                 self.failed(failure, now, out)?;
@@ -251,6 +289,9 @@ impl Worker {
     /// episode told at once.
     fn unhalting(&mut self, kind: FailureKind, now: i64, out: &mut Cycle) -> Step {
         if let Some(class) = streak_class(kind) {
+            // The same failures open the one connectivity episode, durable
+            // with the streak below.
+            self.reach_lost(now);
             let index = self
                 .halt
                 .streaks

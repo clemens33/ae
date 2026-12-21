@@ -13,11 +13,11 @@ pub use outbound::{
 };
 pub use settings::{Settings, SettingsError, load_settings, parse_target};
 pub use wire::{cursor_matches, read_envelope};
-pub use worker::read_halts;
 pub use worker::{
     Carried, Carry, Cycle, Effects, Live, Notice, OpenError, Resolution, ResolveError, Status,
     Unreadable, Worker, journal_claimed, journal_replayed,
 };
+pub use worker::{ReachView, reach_line, read_halts, read_reach};
 #[doc(hidden)]
 pub use worker::{
     parse_binding, parse_halt, parse_held, parse_intent, parse_nonce, parse_record, parse_scan,

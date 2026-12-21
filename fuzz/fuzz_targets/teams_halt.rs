@@ -4,7 +4,8 @@ use ae::teams::{parse_halt, render_halt};
 use libfuzzer_sys::fuzz_target;
 
 // Hostile persisted state of the Teams bridge: the halt file: durable halts,
-// the rate hold, streaks, told keys and episodes.
+// the rate hold, streaks, told keys, episodes, the open outage and the last
+// success.
 // An accepted text is exactly what its writer writes, so a hand edit or a
 // torn write never reads as different state.
 fuzz_target!(|data: &[u8]| {
