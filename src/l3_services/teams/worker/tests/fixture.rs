@@ -421,6 +421,9 @@ pub(super) enum ScriptedReply {
         hook: Box<dyn FnOnce() + Send>,
         reply: Box<Self>,
     },
+    WithRequest {
+        reply: Box<dyn FnOnce(&RecordedRequest) -> Self + Send>,
+    },
 }
 
 pub(super) fn reply_profile(account_id: &str) -> ScriptedReply {
@@ -671,11 +674,19 @@ fn write_http(stream: &mut TcpStream, status: u16, reason: &str, content_type: &
     let _ = stream.flush();
 }
 
-fn dispatch_reply(stream: &mut TcpStream, req_id: i64, reply: ScriptedReply) {
+fn dispatch_reply(
+    stream: &mut TcpStream,
+    req: &RecordedRequest,
+    req_id: i64,
+    reply: ScriptedReply,
+) {
     match reply {
         ScriptedReply::WithHook { hook, reply } => {
             hook();
-            dispatch_reply(stream, req_id, *reply);
+            dispatch_reply(stream, req, req_id, *reply);
+        }
+        ScriptedReply::WithRequest { reply } => {
+            dispatch_reply(stream, req, req_id, reply(req));
         }
         ScriptedReply::SseResult { text } => {
             let payload = Value::obj([
@@ -745,7 +756,7 @@ fn serve_one(
         })
         .unwrap_or(1);
     let tool = req.inner_tool().map(ToOwned::to_owned);
-    seen.lock().expect("record request").push(req);
+    seen.lock().expect("record request").push(req.clone());
     let next = match &mut *replies.lock().expect("pop reply") {
         GatewayReplies::Fifo(queue) => queue.pop_front(),
         GatewayReplies::ByTool {
@@ -760,7 +771,7 @@ fn serve_one(
         },
     };
     if let Some(reply) = next {
-        dispatch_reply(&mut stream, req_id, reply);
+        dispatch_reply(&mut stream, &req, req_id, reply);
     }
 }
 
