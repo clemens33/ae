@@ -11,6 +11,7 @@ use crate::telegram::routing::{RunningSession, Seat, Target, World};
 
 use super::super::Timers;
 use super::super::daemon::turn;
+use super::timers_halts_spec::FakeGateway;
 use super::{BASE_TIME, ScratchDir, plant_settings_files, read_text};
 
 /// A machine with no running session and no seat: the pass has nothing to post.
@@ -73,11 +74,15 @@ struct Bridge {
     pumps: Pumps,
 }
 
-/// A bridge state with an opened worker and its pumps; no network is reached
-/// because the inbound cycle is never due in these tests.
+/// A bridge for tests that run before the inbound cycle is due.
 fn bridge(tag: &str) -> Bridge {
+    bridge_at(tag, "http://127.0.0.1:9/mcp")
+}
+
+/// A bridge state with an opened worker and its pumps at `endpoint`.
+fn bridge_at(tag: &str, endpoint: &str) -> Bridge {
     let scratch = ScratchDir::new(tag);
-    let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
+    let paths = plant_settings_files(&scratch.root, endpoint, true);
     let state = paths.ae_home.join("teams");
     fs::create_dir_all(&state).expect("create teams state");
     let settings = load_settings(&paths.config, &paths.home)
@@ -187,7 +192,10 @@ impl World for OneSession {
 
 #[test]
 fn a_notice_of_the_pass_reaches_the_alerts_file_once_while_it_lasts() {
-    let mut bridge = bridge("wire-alerts");
+    // These three polls also run the inbound cycle. Keep the gateway reachable
+    // so the cursor refusal, rather than an outage, is what the pass observes.
+    let gateway = FakeGateway::empty_polls(3);
+    let mut bridge = bridge_at("wire-alerts", &gateway.endpoint);
     let dir = bridge.scratch.root.join("sessions").join("alpha");
     fs::create_dir_all(&dir).expect("create session dir");
     // A cursor that is not this bridge's: the session is refused, and said so.
