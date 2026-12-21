@@ -292,3 +292,13 @@ pub fn read_spawning(state_dir: &Path) -> Option<i64> {
 pub fn write_spawning(state_dir: &Path, at: i64) -> std::io::Result<()> {
     store::publish_private_in(state_dir, SPAWNING_FILE, render_spawning(at).as_bytes())
 }
+
+/// Void the reservation under the real directory `state_dir`: an empty row,
+/// which reserves nothing.
+///
+/// # Errors
+///
+/// The publish.
+pub fn void_spawning(state_dir: &Path) -> std::io::Result<()> {
+    store::publish_private_in(state_dir, SPAWNING_FILE, b"")
+}

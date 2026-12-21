@@ -45,7 +45,7 @@ A daemon carries owner messages that are newer than its start time minus 10 minu
 
 ## Outages
 
-The bridge keeps one connectivity episode across connect failures, timeouts, transport errors and server errors. The episode starts at the first such failure, a failed send included, and it survives a restart of the daemon.
+The bridge keeps one connectivity episode across connect failures, timeouts, transport errors and server errors. The episode starts at the first such failure, and it survives a restart of the daemon. A send that could not connect opens it. A send that failed after its request may have left does not open it: that post stays ambiguous, waits as below, and the next list or profile call shows a real outage.
 
 - While the episode is open, the bridge sends no ordinary post, and the outbound pass waits. Only a successful list or profile call closes the episode. A 401, a refused call or a rate answer does not close it. In outbound-only mode the profile call is the proof.
 - When the episode closes after 10 minutes or more, the bridge posts "ae bridge was unreachable from hh:mmZ to hh:mmZ; catching up" before any other post. Times are UTC. A shorter episode owes no post. The post is owed even when no failure fell after the 10 minutes, so it can come without a local row.
