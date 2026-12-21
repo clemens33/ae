@@ -32,16 +32,15 @@ fn setup_real_session(root: &Path, name: &str, sid: &str) -> (PathBuf, PathBuf) 
     let dir = root.join("sessions").join(name);
     fs::create_dir_all(dir.join("messages")).expect("create session dir");
     let socket = root.join(format!("{name}-socket"));
-    let cfg = root.join("orchestrator.config");
-    fs::write(&cfg, "[workspace]\norchestrator = true\n").expect("write orch config");
+    // The test world supplies the default route. The tracked delivery fixture is
+    // an ordinary session, so it needs no live orchestrator socket proof.
     fs::write(
         dir.join("meta"),
         format!(
             "schema=2\nsession={name}\nsession_id={sid}\nlayout=lead-pair\n\
              seat.main=lead\nseat.worker.0=colead\nlaunch_id.main=fixture-launch\n\
-             tmux_server_kind=socket\ntmux_server={}\nmeta_agent=true\nlocal_config={}\n",
-            socket.display(),
-            cfg.display()
+             tmux_server_kind=socket\ntmux_server={}\n",
+            socket.display()
         ),
     )
     .expect("write session meta");
