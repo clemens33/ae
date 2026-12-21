@@ -555,6 +555,12 @@ fn u8_command_wiring_status_and_held_start_preserve_halts_and_fresh_start_releas
         vec![Reply::Sse("approval needed".to_owned())],
     );
     let (scratch, paths, state) = plant_send_and_target_halts("u8cmd1", &gw.endpoint);
+    // This fixture represents a running bridge after an explicit T5b start.
+    fs::write(
+        state.join("source"),
+        format!("v1\t{}\t{}\n", paths.config.display(), paths.home.display()),
+    )
+    .expect("record the matching bridge source");
 
     let sock = scratch.root.join("s");
     let server = ServerId::Selected(Selector::Socket(sock.clone()));
