@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.91] - 2026-12-21
+Release proof: hp whole receipt of df777f7a807254b1c6aa85b31727605c5244257e
+- Pin the report to the orchestrator (frozen acceptance, RED)
+- Report a result to the orchestrator: one caller check for the wait and the report, the report row in the own journal, and the refusals of every other ae/ target
+- Tell the orchestrator of each report by id and show the reports whole in ae brief
+- Prove the messages directory real before a body is stored, read the brief journal once, and collect reports for ae brief only
+- Keep the exact-size report body free of a double space (frozen acceptance amendment)
+- Pin the report section exactly: a blank body says so, a long body wraps at 96 columns, and no older line shows at zero
+- Give the Telegram bridge seams a second bridge can reuse: a Deliver trait, a named cursor, a lifecycle descriptor and crate-visible desk audits
+- Make the seam tests fail on a lost checkpoint and on an ignored lock name
+- Keep the pass under the line limit and give the seam test row its own name
+- Point the hardened-open census at the generic pass the Deliver seam introduced
+- Prove a spawned bridge runs in the tmux session its descriptor names
+
 ## [v2026.12.90] - 2026-12-20
 Release proof: hp whole receipt of 7c02d7ab1f66907f5a7219ccc4fe5c801a9f2119
 - Pin the orchestrator ruling pulse, its standing line and charter 13 (frozen acceptance, RED)
