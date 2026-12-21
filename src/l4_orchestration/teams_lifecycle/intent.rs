@@ -209,3 +209,63 @@ fn value_span(raw: &str) -> Option<(usize, usize)> {
     let bare = value.split('#').next().unwrap_or_default().trim_end();
     Some((from, from + bare.len()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Intent, IntentError, read_text, rewritten};
+
+    fn rewrite(text: &str) -> String {
+        rewritten(text, true)
+            .expect("rewrite")
+            .expect("a teams section")
+    }
+
+    #[test]
+    fn a_bare_value_is_replaced_where_it_stands() {
+        assert_eq!(
+            rewrite("[teams]\nenabled = false\n"),
+            "[teams]\nenabled = true\n"
+        );
+        assert_eq!(
+            rewrite("[teams]\nenabled =  false\n"),
+            "[teams]\nenabled =  true\n"
+        );
+        assert_eq!(
+            rewrite("[teams]\nenabled = false#x\n"),
+            "[teams]\nenabled = true#x\n"
+        );
+    }
+
+    #[test]
+    fn an_empty_value_is_filled_in_place() {
+        assert_eq!(rewrite("[teams]\nenabled =\n"), "[teams]\nenabled =true\n");
+        assert_eq!(
+            rewrite("[teams]\nenabled = # note\n"),
+            "[teams]\nenabled = true # note\n"
+        );
+    }
+
+    #[test]
+    fn only_a_value_quoted_to_its_end_is_replaced_whole() {
+        assert_eq!(
+            rewrite("[teams]\nenabled = \"fa#lse\"\n"),
+            "[teams]\nenabled = true\n"
+        );
+        assert_eq!(
+            rewrite("[teams]\nenabled = \"a#b\n"),
+            "[teams]\nenabled = true#b\n"
+        );
+    }
+
+    #[test]
+    fn only_an_empty_enabled_row_is_claimed_beside_the_grammar() {
+        assert_eq!(
+            read_text("[teams]\nother =\nenabled = true\n"),
+            Ok(Intent::Section { enabled: true })
+        );
+        assert_eq!(
+            read_text("[teams]\nenabled =\nenabled = true\n"),
+            Err(IntentError::DuplicateKey)
+        );
+    }
+}
