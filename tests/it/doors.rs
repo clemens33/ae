@@ -303,7 +303,8 @@ fn the_listener_door_has_exactly_one_product_site() {
         sorted(vec![
             "src/l3_services/evidence/fetch/driver_tests.rs".to_owned(),
             "src/l3_services/go_usage.rs".to_owned(),
-            // The Teams lifecycle binds only its cfg(test) loopback gateway.
+            // The Teams lifecycle binds only its cfg(test) loopback gateways.
+            "src/l4_orchestration/teams_lifecycle/daemon/tests/reach_step.rs".to_owned(),
             "src/l4_orchestration/teams_lifecycle/tests/timers_halts_spec.rs".to_owned(),
             // The Teams gateway binds only its cfg(test) loopback fixtures.
             "src/l3_services/teams/decide/tests/fixture.rs".to_owned(),
