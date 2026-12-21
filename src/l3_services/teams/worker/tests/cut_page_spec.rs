@@ -326,7 +326,7 @@ fn noncut_malformed_list_responses_keep_the_original_failure_policy() {
         assert_eq!(list_wire(&gateway), vec![(10, None)], "{tag}");
         assert!(worker.status().halts.is_empty(), "{tag}");
         let success = worker.cycle(BASE_TIME + 65, &world, &effects);
-        assert_eq!(success.retry_after, Duration::from_secs(60), "{tag}");
+        assert_eq!(success.retry_after, Duration::from_mins(1), "{tag}");
         assert_eq!(list_wire(&gateway), vec![(10, None), (10, None)], "{tag}");
         assert!(!scratch.alerts_text().contains(BIG_ROOT_NOTE), "{tag}");
         assert!(effects.asks().is_empty(), "{tag}");
