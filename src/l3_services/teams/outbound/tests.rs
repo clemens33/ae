@@ -18,4 +18,5 @@ mod barrier_echo_scope_spec;
 mod fixture;
 mod generation_spec;
 mod ownership_spec;
+mod post_spec;
 mod rows_spec;
