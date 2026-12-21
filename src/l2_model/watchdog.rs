@@ -6374,6 +6374,17 @@ mod tests {
         }
     }
 
+    /// The account prompt is named only under its own title: the same rule,
+    /// options and hint under another heading are no prompt ae measured.
+    #[test]
+    fn the_account_prompt_needs_its_own_title_under_its_rule() {
+        let heading = "  This session belongs to another account";
+        assert!(DECEMBER_COPY_SESSION.contains(heading));
+        assert!(super::human_prompt_class(DECEMBER_COPY_SESSION, "claude").is_some());
+        let other = DECEMBER_COPY_SESSION.replace(heading, "  This session needs a new login");
+        assert!(super::human_prompt_class(&other, "claude").is_none());
+    }
+
     /// The menu counts only as the live bottom of the tool's own frame:
     /// anything that quotes it, draws it under another frame, or is another
     /// menu books nothing.
