@@ -2414,6 +2414,37 @@ mod tests {
     }
 
     #[test]
+    fn a_blank_body_says_so_a_long_one_wraps_at_96_and_no_older_line_shows_at_zero() {
+        let report = |id: &str, text: String| super::Report {
+            agent: "lead".to_owned(),
+            id: id.to_owned(),
+            age_secs: Some(180),
+            body_file: None,
+            body: super::ReportBody::Whole(text),
+        };
+        let long = format!("{} {}", "a".repeat(96), "b".repeat(5));
+        let mut reporting = card("app");
+        reporting.reports = super::Reports {
+            shown: vec![
+                report("report-20261220T201500Z-0000000a", " \n\t ".to_owned()),
+                report("report-20261220T201400Z-0000000b", long),
+            ],
+            older: 0,
+        };
+        let rows = format!(
+            "  reports to the orchestrator:\n\
+             \x20   lead          3m    report-20261220T201500Z-0000000a\n\
+             \x20   (empty body)\n\
+             \x20   lead          3m    report-20261220T201400Z-0000000b\n\
+             \x20   {}\n\
+             \x20   bbbbb\n",
+            "a".repeat(96)
+        );
+        let rendered = super::render(&[reporting]);
+        assert!(rendered.ends_with(&rows), "{rendered}");
+    }
+
+    #[test]
     fn a_report_body_is_read_only_from_its_own_name_in_messages() {
         let dir = std::env::temp_dir().join(format!("ae-brief-{}-reports", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
