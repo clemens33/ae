@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.94] - 2026-12-21
+Release proof: hp whole receipt of a1b3be4bbefdd5e5d35f85715df341f372f72d4f
+- Freeze acceptance tests for the December Claude limit dialog
+- Freeze the watchdog move test for a working seat at the December limit dialog
+- Move a frozen test constant before its first statement
+- Freeze acceptance tests for the answered December limit footer
+- Freeze acceptance tests for the Claude copy-session prompt
+- Read the December Claude limit dialog, its answered footer and the copy-session prompt
+- Freeze negatives for the stop anchor and a running turn above the answered footer
+- Anchor the limit stop option, and prove the answered footer by its own cell with no running turn
+- Gate the answered footer reader by binary name, not by tool kind
+- Describe the December limit dialog, its answered footer and the copy-session prompt in the contract
+- Pin the answered footer to its own cell, a retained spinner and the claude reader
+- Pin the account prompt to its own title
+- Pin the December stop wrap and the numbered selection
+- Freeze the cut Teams list page acceptance specification
+- Amend the cut Teams list page specification for the duration lint
+- Restart a cut Teams list window at a smaller page size
+- Check the legacy Teams scan migration field by field in its fuzz target
+
 ## [v2026.12.93] - 2026-12-21
 Release proof: hp whole receipt of 90ffbc3ef55eb6cd6afb1881799fca275da11d70
 - Freeze Teams inbound acceptance specification
