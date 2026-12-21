@@ -669,7 +669,7 @@ impl Worker {
         let records = &self.records;
         self.seen
             .retain(|id, created| *created >= floor || records.contains_key(id));
-        if before != self.seen.len() || !prune.is_empty() {
+        if before != self.seen.len() {
             self.save_seen()?;
         }
         if !prune.is_empty() && sync_dir(&self.paths.ingress_dir()).is_err() {
