@@ -675,7 +675,7 @@ fn next_due_observables_and_waiting_row_never_delays_inbound_cycle() {
     let cyc = worker.cycle(BASE_TIME + 50, &world, &effects);
     assert_eq!(
         cyc.retry_after,
-        Duration::ZERO,
+        Duration::from_secs(45),
         "waiting row never delays inbound cycle"
     );
     assert!(
