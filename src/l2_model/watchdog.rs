@@ -5929,6 +5929,77 @@ mod tests {
         assert!(!super::limit_menu_idle(&other_rule, "claude"));
     }
 
+    const DECEMBER_ANSWERED_LIMIT: &str = include_str!(
+        "../../tests/fixtures/claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt"
+    );
+
+    #[test]
+    fn the_december_answered_limit_books_the_live_footer_below_its_empty_box() {
+        let tool = crate::tool::ToolKind::Claude;
+        assert!(crate::harness_state::read_frame(DECEMBER_ANSWERED_LIMIT, tool).is_some());
+        assert!(crate::harness_state::auto_continue_armed(
+            DECEMBER_ANSWERED_LIMIT,
+            tool
+        ));
+        let notice = limit_notice(DECEMBER_ANSWERED_LIMIT, "claude").unwrap_or_default();
+        assert!(notice.contains("Usage limit reached"), "{notice}");
+        assert!(notice.contains("Dec 23 at 12am"), "{notice}");
+        assert_eq!(
+            throttle_class(DECEMBER_ANSWERED_LIMIT, "claude"),
+            Some(Throttle::LimitReached)
+        );
+        let rows = super::limit_rows(DECEMBER_ANSWERED_LIMIT, "claude").unwrap_or_default();
+        assert!(
+            rows.iter()
+                .any(|row| row.trim_start().starts_with("⚠ Usage limit reached"))
+        );
+        assert_eq!(claude(DECEMBER_ANSWERED_LIMIT), None);
+        for bin in ["codex", "muse", "opencode", "agy"] {
+            assert_eq!(limit_notice(DECEMBER_ANSWERED_LIMIT, bin), None, "{bin}");
+        }
+    }
+
+    #[test]
+    fn the_december_answered_limit_requires_its_live_empty_box_and_no_running_turn() {
+        let frame = DECEMBER_ANSWERED_LIMIT;
+        let no_limit = |text: &str, why: &str| {
+            assert_eq!(limit_notice(text, "claude"), None, "{why}");
+            assert_eq!(throttle_class(text, "claude"), None, "{why}");
+        };
+        let rule = "─".repeat(99);
+        assert!(frame.contains(&rule));
+        let rows: Vec<&str> = frame.lines().collect();
+        let old = format!(
+            "{}\n{}\n{}",
+            rows[7..9].join("\n"),
+            rows[..7].join("\n"),
+            rows[9..].join("\n")
+        );
+        no_limit(
+            &old,
+            "the warning and armed rows were in history, above the box",
+        );
+        let draft = frame.replace("❯\u{a0}\n", "❯ unfinished draft\n");
+        assert_ne!(draft, frame);
+        no_limit(&draft, "there is text in the box");
+        let busy = claude_frame("harness-state/claude-busy-167x40.txt");
+        let spinner = busy
+            .lines()
+            .find(|row| row.starts_with("✻ Enchanting"))
+            .unwrap_or_default();
+        assert!(!spinner.is_empty());
+        let running = frame.replacen(&rule, &format!("{spinner}\n{rule}"), 1);
+        assert_eq!(
+            crate::harness_state::classify(&running, crate::tool::ToolKind::Claude),
+            crate::harness_state::HarnessState::Busy
+        );
+        no_limit(&running, "a turn is running above the box");
+        no_limit(&rows[7..].join("\n"), "footer words alone without any box");
+        let foreign = frame.replace("  🧠", "  agent output rather than model row 🧠");
+        assert_ne!(foreign, frame);
+        no_limit(&foreign, "no positively recognized footer");
+    }
+
     /// The menu counts only as the live bottom of the tool's own frame:
     /// anything that quotes it, draws it under another frame, or is another
     /// menu books nothing.

@@ -1266,7 +1266,7 @@ fn limitstop_playback(rig: &Rig, tool: &str, frame: &str) -> String {
     limitstop_playback_as(rig, tool, frame, "scout")
 }
 
-fn limitstop_playback_as(rig: &Rig, tool: &str, frame: &str, agent: &str) -> String {
+fn prepare_limitstop_playback(rig: &Rig, tool: &str, frame: &str) {
     let frame_path = rig.scratch.join("limitstop-frame.txt");
     assert!(std::fs::write(&frame_path, frame).is_ok(), "playback frame");
     // The marker is a string the drawn frame contains: the product's own words
@@ -1310,6 +1310,10 @@ fn limitstop_playback_as(rig: &Rig, tool: &str, frame: &str, agent: &str) -> Str
         std::fs::write(rig.scratch.join(format!("{tool}.pl")), body).is_ok(),
         "playback harness"
     );
+}
+
+fn limitstop_playback_as(rig: &Rig, tool: &str, frame: &str, agent: &str) -> String {
+    prepare_limitstop_playback(rig, tool, frame);
     rig.seat_rows("spawned.0", agent, tool, tool);
     let pane = rig.new_pane("spawned.0", agent);
     assert!(
@@ -1513,6 +1517,34 @@ fn limitmenu_december_the_watchdog_moves_a_working_seat_after_the_dialog_appears
         receipt.is_ok_and(|bytes| bytes.is_empty()),
         "no key into the dialog"
     );
+}
+
+const DECEMBER_ANSWERED_LIMIT_FRAME: &str =
+    include_str!("../fixtures/claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt");
+
+#[test]
+fn limitmenu_december_the_watchdog_moves_an_answered_limit_with_auto_continue_armed() {
+    let rig = Rig::new("autoanswer-dec");
+    configure(
+        &rig,
+        "all\nauto_reseat_grace_secs = 0\nauto_reseat_at = 95",
+        "fake-opencode",
+    );
+    let pane = limitstop_playback(&rig, "claude", DECEMBER_ANSWERED_LIMIT_FRAME);
+    assert!(ae::harness_state::auto_continue_armed(
+        &rig.capture(&pane),
+        ae::tool::ToolKind::Claude
+    ));
+    let moved = watch_until(&rig, || booked(&rig, DONE_ACTION) == 1);
+    assert!(moved, "no move: {}\n{}", rig.events(), daemon_err(&rig));
+    assert_eq!(booked(&rig, "limit"), 1, "{}", rig.events());
+    assert_eq!(booked(&rig, ATTEMPT_ACTION), 1, "one attempt");
+    assert_eq!(rig.meta_row("profile.spawned.0"), "fake-opencode");
+    assert!(rig.tool_pid(&pane, "claude").is_none());
+    assert!(rig.tool_pid(&pane, "opencode").is_some());
+    // The automatic continuation is still armed, but no key is sent to it.
+    let receipt = std::fs::read(rig.scratch.join("limitstop-playback-received"));
+    assert!(receipt.is_ok_and(|bytes| bytes.is_empty()));
 }
 
 #[test]
