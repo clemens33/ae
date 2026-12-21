@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use super::super::outbound::{RowOccurrence, RowSettlement};
 use crate::json::{self, Value};
 use crate::store::{self, SourceRead};
+use crate::teams::LIST_TOPS;
 
 /// The most bytes a single state file may hold before it is damage.
 const FILE_CAP: u64 = 64 * 1024 * 1024;
@@ -1219,17 +1220,39 @@ pub fn render_halt(state: &HaltState) -> String {
 // ─── scan ────────────────────────────────────────────────────────────────
 
 /// The open scan window and the horizon and clock it persisted.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanState {
     pub scan: u64,
     pub cursor: Option<String>,
     pub pages: u64,
     pub restart_used: bool,
+    /// The window's list page size: `LIST_TOPS[cut_restarts]`.
+    pub top: u8,
+    /// How often the gateway cut a page of this window.
+    pub cut_restarts: u8,
     pub candidates: Vec<(String, Vec<String>)>,
     pub horizon: i64,
     pub last_now: i64,
     pub inflight: Vec<String>,
     pub classes: Vec<String>,
+}
+
+impl Default for ScanState {
+    fn default() -> Self {
+        Self {
+            scan: 0,
+            cursor: None,
+            pages: 0,
+            restart_used: false,
+            top: LIST_TOPS[0],
+            cut_restarts: 0,
+            candidates: Vec::new(),
+            horizon: 0,
+            last_now: 0,
+            inflight: Vec::new(),
+            classes: Vec::new(),
+        }
+    }
 }
 
 fn candidate_from(value: &Value) -> Option<(String, Vec<String>)> {
@@ -1245,12 +1268,40 @@ fn candidate_to(row: &(String, Vec<String>)) -> Value {
     ])
 }
 
+fn small(value: &Value, key: &str) -> Option<u8> {
+    u8::try_from(count(value, key)?).ok()
+}
+
 fn scan_from(value: &Value) -> Option<ScanState> {
+    let top = small(value, "top")?;
+    let cut_restarts = small(value, "cut_restarts")?;
+    let state = ScanState {
+        top,
+        cut_restarts,
+        ..legacy_from(value)?
+    };
+    (LIST_TOPS.get(usize::from(cut_restarts)) == Some(&top)).then_some(state)
+}
+
+fn scan_to(state: &ScanState) -> Value {
+    let mut value = legacy_to(state);
+    if let Value::Obj(fields) = &mut value {
+        fields.push(("top".to_owned(), num_u(u64::from(state.top))));
+        let restarts = num_u(u64::from(state.cut_restarts));
+        fields.push(("cut_restarts".to_owned(), restarts));
+    }
+    value
+}
+
+/// The scan file as v2026.12.93 wrote it, without the page size.
+fn legacy_from(value: &Value) -> Option<ScanState> {
     let state = ScanState {
         scan: count(value, "scan")?,
         cursor: opt_text(value, "cursor").ok()?,
         pages: count(value, "pages")?,
         restart_used: flag(value, "restart_used")?,
+        top: LIST_TOPS[0],
+        cut_restarts: 0,
         candidates: rows(value, "candidates", candidate_from)?,
         horizon: num(value, "horizon")?,
         last_now: num(value, "last_now")?,
@@ -1262,7 +1313,7 @@ fn scan_from(value: &Value) -> Option<ScanState> {
     distinct.then_some(state)
 }
 
-fn scan_to(state: &ScanState) -> Value {
+fn legacy_to(state: &ScanState) -> Value {
     Value::obj([
         ("scan", num_u(state.scan)),
         ("cursor", opt_str(state.cursor.as_deref())),
@@ -1279,11 +1330,24 @@ fn scan_to(state: &ScanState) -> Value {
     ])
 }
 
-/// The scan file.
+/// A window the v2026.12.93 scan file left open was listed at another page
+/// size, so its continuation is not resumed: the same window restarts at page
+/// one and drops the candidates it collected. The restart bound, the
+/// in-flight page, the horizon and the clock stay.
+fn legacy_restarted(mut state: ScanState) -> ScanState {
+    if state.cursor.take().is_some() {
+        state.pages = 0;
+        state.candidates.clear();
+    }
+    state
+}
+
+/// The scan file, or exactly the scan file of v2026.12.93.
 #[doc(hidden)]
 #[must_use]
 pub fn parse_scan(text: &str) -> Option<ScanState> {
     one_object(text, scan_from, scan_to)
+        .or_else(|| one_object(text, legacy_from, legacy_to).map(legacy_restarted))
 }
 
 /// The scan file's text.
@@ -1898,6 +1962,8 @@ mod tests {
             cursor: Some("cursor-1".to_owned()),
             pages: 1,
             restart_used: true,
+            top: 5,
+            cut_restarts: 1,
             candidates: vec![(
                 "abcdefgh-b".to_owned(),
                 vec!["r-1".to_owned(), "r-2".to_owned()],

@@ -139,6 +139,7 @@ pub enum Notice {
     Collision,
     MintUnreadable,
     CursorRestart,
+    RootTooLarge { note: &'static str },
     Growth { pages: usize },
     Held { nonce: String, count: usize },
     DuplicateNonce { nonce: String },

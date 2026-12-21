@@ -156,6 +156,61 @@ pub(super) fn tool_result(text: &str, tool: &str) -> Result<Value, FailureKind> 
     }
 }
 
+/// The inner text of a list page, read as [`tool_result`] reads it, except
+/// that a text the strict parser refused only because it ended is a cut page.
+pub(super) fn list_result(text: &str, tool: &str) -> Result<Value, FailureKind> {
+    match tool_result(text, tool) {
+        Err(FailureKind::Malformed) if cut(text) => Err(FailureKind::Cut),
+        other => other,
+    }
+}
+
+/// Whether `text` fails the strict parse because the input ended: every
+/// byte before the end was valid, and the parser wanted more. A text that is
+/// wrong before its end, also one that ends there too, is not cut.
+fn cut(text: &str) -> bool {
+    let Err(error) = json::parse(text) else {
+        return false;
+    };
+    let rest = text.as_bytes().get(error.at..).unwrap_or_default();
+    match error.wanted {
+        "a closing quote"
+        | "an escape character"
+        | "a json value"
+        | "a string"
+        | "a colon"
+        | "a comma or a closing brace"
+        | "a comma or a closing bracket"
+        | "a low surrogate escape"
+        | "a digit"
+        | "a digit after the decimal point"
+        | "a digit in the exponent" => rest.is_empty(),
+        // Only a `\uXXXX` escape slices past the end of a valid UTF-8 text.
+        "more input" => rest.len() < 4 && rest.iter().all(u8::is_ascii_hexdigit),
+        "a json literal" => ["true", "false", "null"]
+            .iter()
+            .any(|word| word.len() > rest.len() && word.as_bytes().starts_with(rest)),
+        // A raw control inside a string that never closes before the end.
+        "an escaped control character" => unclosed(rest),
+        _ => false,
+    }
+}
+
+/// Whether no unescaped quote closes the string that `rest` continues.
+fn unclosed(rest: &[u8]) -> bool {
+    let mut bytes = rest.iter();
+    while let Some(&byte) = bytes.next() {
+        match byte {
+            b'"' => return false,
+            b'\\' => {
+                bytes.next();
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
 pub(super) fn result_id(value: &Value) -> Result<String, FailureKind> {
     value
         .get_str("id")
@@ -308,5 +363,86 @@ mod tests {
         assert!(cursor_matches(&cursor, "example-team", "example-channel"));
         cursor.push('x');
         assert!(!cursor_matches(&cursor, "example-team", "example-channel"));
+    }
+
+    #[test]
+    fn a_text_is_cut_only_when_the_strict_parser_wanted_more_input() {
+        // The parser's own words are pinned here, so a reworded json.rs error
+        // fails this test rather than silently changing the classification.
+        let deep = format!("{{\"items\":{}", "[".repeat(64));
+        for (text, wanted, is_cut) in [
+            (r#"{"items":["text"#, "a closing quote", true),
+            (r#"{"items":["a\"#, "an escape character", true),
+            (r#"{"items":["#, "a json value", true),
+            (r#"{"items":[],"#, "a string", true),
+            (r#"{"items""#, "a colon", true),
+            (r#"{"items":[]"#, "a comma or a closing brace", true),
+            (r#"{"items":[1"#, "a comma or a closing bracket", true),
+            (r#"{"items":["\ud83d"#, "a low surrogate escape", true),
+            (r#"{"items":["\ud83d\"#, "a low surrogate escape", true),
+            (r#"{"items":[-"#, "a digit", true),
+            (r#"{"items":[1."#, "a digit after the decimal point", true),
+            (r#"{"items":[1e+"#, "a digit in the exponent", true),
+            (r#"{"items":["\u"#, "more input", true),
+            (r#"{"items":["\u12"#, "more input", true),
+            (r#"{"items":["\ud83d\udc"#, "more input", true),
+            (r#"{"items":[],"truncated":fal"#, "a json literal", true),
+            (r#"{"items":[t"#, "a json literal", true),
+            (r#"{"items":[nul"#, "a json literal", true),
+            ("{\"items\":[\"a\nb", "an escaped control character", true),
+            (
+                "{\"items\":[\"a\nb\\\"c\\",
+                "an escaped control character",
+                true,
+            ),
+            (r#"{"items":[!"#, "a json value", false),
+            (r#"{"items":[}"#, "a json value", false),
+            (
+                "{\"items\":[\"a\nb\"",
+                "an escaped control character",
+                false,
+            ),
+            (r#"{"items":["\uZ"#, "more input", false),
+            (r#"{"items":["\u12G"#, "more input", false),
+            (r#"{"items":["\udc00"#, "a valid unicode escape", false),
+            (r#"{"items":["\ud83d\u0041"#, "a low surrogate", false),
+            (deep.as_str(), "less deeply nested json", false),
+            (r#"{"items":[fx"#, "a json literal", false),
+            (r#"{"items":[01"#, "no leading zero", false),
+            (r#"{"items":["\q"#, "a known escape character", false),
+            (r#"{"items":["\u12G4"]}"#, "four hex digits", false),
+            ("{} x", "end of input", false),
+        ] {
+            let error = json::parse(text).expect_err(text);
+            assert_eq!(error.wanted, wanted, "{text}");
+            assert_eq!(cut(text), is_cut, "{text}");
+        }
+        assert!(!cut(r#"{"items":[],"truncated":false}"#));
+    }
+
+    #[test]
+    fn only_a_parse_that_ran_out_of_input_reads_as_a_cut_list_page() {
+        let tool = "example__channel__list";
+        assert_eq!(
+            list_result(r#"{"items":["text"#, tool),
+            Err(FailureKind::Cut)
+        );
+        // A cut text is cut before any key of it is checked.
+        assert_eq!(
+            list_result(r#"{"items":[],"items":[]"#, tool),
+            Err(FailureKind::Cut)
+        );
+        for damaged in [r#"{"items":[!"#, r#"{"a":1,"a":2}"#] {
+            assert_eq!(list_result(damaged, tool), Err(FailureKind::Malformed));
+        }
+        assert_eq!(
+            list_result("unexpected plain refusal", tool),
+            Err(FailureKind::RefusedUnknown)
+        );
+        assert_eq!(list_result("{}", tool), Ok(Value::Obj(Vec::new())));
+        assert_eq!(
+            tool_result(r#"{"items":["text"#, tool),
+            Err(FailureKind::Malformed)
+        );
     }
 }
