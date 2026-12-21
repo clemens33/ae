@@ -108,7 +108,7 @@ fn the_locked_agent_has_exactly_one_construction_site() {
     // Sorted: `read_dir` order is a filesystem fact, not a contract (measured:
     // the two lanes disagree on it).
     sites.sort();
-    // FOUR SITES. `src/l3_services/upgrade.rs` builds an agent with the same lock except
+    // FIVE SITES. `src/l3_services/upgrade.rs` builds an agent with the same lock except
     // for `max_redirects`, because a GitHub release download answers with a
     // 302 to its object store and there is no token in that URL to leak to it.
     // What keeps the difference honest is the SHA-256 proof of the downloaded
@@ -121,12 +121,32 @@ fn the_locked_agent_has_exactly_one_construction_site() {
     // timeouts of 5 s, 15 s and 20 s, shorter than telegram's 10 s, 20 s and 30 s. It also
     // sets two things telegram does not: a 4xx/5xx comes back as a response
     // (`http_status_as_error(false)`, as in go_usage), so a 429 keeps its `Retry-After`;
-    // and name resolution has its own 5 s bound. A fifth agent is a line in a review, not
-    // a diff nobody read.
+    // and name resolution has its own 5 s bound. `teams.rs` is the fifth: same TLS,
+    // HTTPS, proxy and redirect lock, with zero idle connections and a 45 s response
+    // bound above the connector's 30 s. It reads non-2xx as responses for classification.
     assert_eq!(
         sites,
-        vec!["fetch.rs", "go_usage.rs", "telegram.rs", "upgrade.rs"],
+        vec![
+            "fetch.rs",
+            "go_usage.rs",
+            "teams.rs",
+            "telegram.rs",
+            "upgrade.rs"
+        ],
         "the locked ureq Agent is built somewhere this test does not name"
+    );
+
+    // Production always enables the HTTPS-only lock, independently of the
+    // test-only loopback exception and the loader's endpoint validation.
+    let teams = crate::support::source_view::product()
+        .files
+        .iter()
+        .find(|file| file.path == "src/l3_services/teams.rs")
+        .expect("Teams production module");
+    let compact: String = teams.text.split_whitespace().collect();
+    assert!(
+        compact.contains("#[cfg(not(test))]constfnhttps_only(_:&Settings)->bool{true}"),
+        "Teams production agent must enable the HTTPS-only lock"
     );
 
     let telegram = product("telegram.rs");

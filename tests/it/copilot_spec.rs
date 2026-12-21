@@ -1174,6 +1174,8 @@ fn no_new_agent_and_no_foreign_auth_store() {
             ("src/l3_services/telegram.rs", 1),
             ("src/l3_services/upgrade.rs", 1),
             ("src/l3_services/go_usage.rs", 1),
+            // The Teams client has its own locked agent, with no idle pool.
+            ("src/l3_services/teams.rs", 1),
             (FETCH, 1),
         ]),
         "review every change to the ureq Agent locations"

@@ -8,7 +8,7 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use super::{Failed, PrivateDir, Refusal, TEMP, custody, fault};
+use super::{Failed, FileMode, PrivateDir, Refusal, TEMP, fault, prove_file};
 
 /// A state root of this test with a `web` directory; removed when it drops.
 struct Root(PathBuf);
@@ -198,10 +198,22 @@ fn a_file_of_another_user_is_refused_and_the_owners_is_read() {
     root.plant(b"x", 0o600);
     let mut dir = root.open();
     let meta = fs::metadata(root.file()).unwrap();
-    assert_eq!(custody(&meta, meta.uid()), None, "control");
     assert_eq!(
-        custody(&meta, meta.uid().wrapping_add(1)).as_deref(),
-        Some("is owned by another user")
+        prove_file(&root.file(), &meta, meta.uid(), FileMode::ReadWrite),
+        Ok(()),
+        "control"
+    );
+    assert_eq!(
+        words(
+            &prove_file(
+                &root.file(),
+                &meta,
+                meta.uid().wrapping_add(1),
+                FileMode::ReadWrite
+            )
+            .unwrap_err()
+        ),
+        "is owned by another user"
     );
     dir.owner = dir.owner.wrapping_add(1);
     assert_eq!(

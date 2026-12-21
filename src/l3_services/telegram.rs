@@ -71,7 +71,7 @@ mod desk;
 pub use desk::{Pin, PinStatus, Placed, encode_shown, parse_pin, parse_shown, pin_status};
 pub mod inbound;
 pub mod routing;
-mod scope;
+pub(super) mod scope;
 
 // ─── the network boundary ────────────────────────────────────────────────
 
@@ -452,7 +452,7 @@ fn parse_settings(config: &Path, text: &str) -> Result<ParsedSettings, Credentia
 }
 
 /// Split an `allowed_user_ids` value on commas AND spaces, discarding empties.
-fn parse_id_list(value: &str) -> Vec<String> {
+pub(super) fn parse_id_list(value: &str) -> Vec<String> {
     value
         .split([',', ' ', '\t'])
         .map(str::trim)
@@ -489,7 +489,7 @@ fn setting(line: &str) -> Option<(String, String)> {
 }
 
 /// Expand a leading `~` against the supplied home.
-fn expand_home(value: &str, home: &Path) -> PathBuf {
+pub(super) fn expand_home(value: &str, home: &Path) -> PathBuf {
     if value == "~" {
         return home.to_owned();
     }

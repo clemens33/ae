@@ -174,9 +174,9 @@ A file may name its own layer and the layers below it. A `crate::` path that nam
   `archive`, `digest`, `filters`, `memo`, `goal`, `wait_on`, `birth`, `model_drift`, `liveness`,
   `conversation`, `topic`, `watchdog`, `vendorblock`, `toolversion`, `codex_config`, `successors`, `taskrec`, `seeds`.
 - **3 services** — one capability each over that state: delivery and the helper verbs, the board,
-  usage and Statistics reads, Telegram, launch builders, install and upgrade. Modules: `deliver`,
+  usage and Statistics reads, Telegram and Teams, launch builders, install and upgrade. Modules: `deliver`,
   `send`, `reply`, `relay`, `brief`, `brief_retry`, `board`, `deskcheck`, `deskcmd`, `desklive`, `deskstore`, `desktick`, `dictate`, `pulse`, `quota`, `advice`, `evidence`, `usage`, `watchdog_state`,
-  `go_usage`, `muse_usage`, `stats`, `stats_store`, `taskstats`, `tool_stats`, `telegram`, `render`, `listing`, `fleet_read`, `fleetfeed`,
+  `go_usage`, `muse_usage`, `stats`, `stats_store`, `taskstats`, `tool_stats`, `teams`, `telegram`, `render`, `listing`, `fleet_read`, `fleetfeed`,
   `session`, `launch`, `run`, `install`, `upgrade`, `autoupgrade`, `init`, `compact`, `carry`,
   `opencode_variant`, `owner_rules`.
 - **4 seat and session orchestration** — operations on a live session or seat: launch, spawn,

@@ -671,3 +671,24 @@ path = "fuzz_targets/codex_config.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "teams_target"
+path = "fuzz_targets/teams_target.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "teams_envelope"
+path = "fuzz_targets/teams_envelope.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "teams_cursor"
+path = "fuzz_targets/teams_cursor.rs"
+test = false
+doc = false
+bench = false

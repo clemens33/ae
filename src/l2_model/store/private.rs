@@ -20,7 +20,7 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{HOLD_FLAGS, node_meta, nonregular_leg, open_held};
+use super::{HOLD_FLAGS, Identity, node_meta, nonregular_leg, open_held};
 
 /// The exact mode of a private file.
 const FILE_MODE: u32 = 0o600;
@@ -192,40 +192,9 @@ impl PrivateDir {
     }
 
     fn read_in(&self, path: &Path, cap: u64) -> Result<Option<Vec<u8>>, Refusal> {
-        let Some(flags) = HOLD_FLAGS else {
-            return Err(unopenable(path));
-        };
-        let node = match node_meta(path) {
-            Ok(node) => node,
-            Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(why) => return Err(unreadable(path, &why)),
-        };
-        if let Some(what) = nonregular_leg(node.file_type()) {
-            return Err(Refusal::new(path, format!("is {what}")));
-        }
-        if let Some(why) = custody(&node, self.owner) {
-            return Err(Refusal::new(path, why));
-        }
-        #[cfg(test)]
-        {
-            super::classified_hook::run(path);
-        }
-        let file = open_held(path, flags).map_err(|why| unreadable(path, &why))?;
-        let held = file.metadata().map_err(|why| unreadable(path, &why))?;
-        if let Some(what) = nonregular_leg(held.file_type()) {
-            return Err(Refusal::new(path, format!("is {what}")));
-        }
-        if let Some(why) = custody(&held, self.owner) {
-            return Err(Refusal::new(path, why));
-        }
-        let mut body = Vec::new();
-        file.take(cap.saturating_add(1))
-            .read_to_end(&mut body)
-            .map_err(|why| unreadable(path, &why))?;
-        if body.len() as u64 > cap {
-            return Err(Refusal::new(path, format!("is over {cap} bytes")));
-        }
-        Ok(Some(body))
+        hold_file(path, self.owner, FileMode::ReadWrite)?
+            .map(|(file, _)| read_capped(&file, path, cap))
+            .transpose()
     }
 
     /// Publish `bytes` at `name`, mode 0600, whole or not at all, and make it
@@ -366,13 +335,93 @@ fn fill(file: &mut File, temp: &Path, bytes: &[u8]) -> Result<(), Failed> {
         .map_err(|why| Failed::new("write", temp, why))
 }
 
-/// Why a regular file is not the private file of `owner`.
-fn custody(meta: &Metadata, owner: u32) -> Option<String> {
-    let mode = meta.mode() & MODE_BITS;
-    if mode != FILE_MODE {
-        return Some(format!("its mode is {mode:04o}, not 0600"));
+/// Custody of a regular file. Only a read-only credential may also be 0400.
+#[derive(Clone, Copy)]
+pub(crate) enum FileMode {
+    ReadWrite,
+    Credential,
+}
+
+fn prove_file(path: &Path, meta: &Metadata, owner: u32, mode: FileMode) -> Result<(), Refusal> {
+    if let Some(what) = nonregular_leg(meta.file_type()) {
+        return Err(Refusal::new(path, format!("is {what}")));
     }
-    (meta.uid() != owner).then(|| "is owned by another user".to_owned())
+    let bits = meta.mode() & MODE_BITS;
+    match (mode, bits) {
+        (_, FILE_MODE) | (FileMode::Credential, 0o400) => {}
+        (FileMode::ReadWrite, _) => {
+            return Err(Refusal::new(
+                path,
+                format!("its mode is {bits:04o}, not 0600"),
+            ));
+        }
+        (FileMode::Credential, _) => {
+            return Err(Refusal::new(path, "its mode must be 0400 or 0600"));
+        }
+    }
+    if meta.uid() != owner {
+        return Err(Refusal::new(path, "is owned by another user"));
+    }
+    Ok(())
+}
+
+fn hold_file(path: &Path, owner: u32, mode: FileMode) -> Result<Option<(File, Metadata)>, Refusal> {
+    let Some(flags) = HOLD_FLAGS else {
+        return Err(unopenable(path));
+    };
+    let node = match node_meta(path) {
+        Ok(node) => node,
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(why) => return Err(unreadable(path, &why)),
+    };
+    prove_file(path, &node, owner, mode)?;
+    #[cfg(test)]
+    {
+        super::classified_hook::run(path);
+    }
+    let file = open_held(path, flags).map_err(|why| unreadable(path, &why))?;
+    let held = file.metadata().map_err(|why| unreadable(path, &why))?;
+    prove_file(path, &held, owner, mode)?;
+    Ok(Some((file, held)))
+}
+
+fn read_capped(file: &File, path: &Path, cap: u64) -> Result<Vec<u8>, Refusal> {
+    let mut body = Vec::new();
+    file.take(cap.saturating_add(1))
+        .read_to_end(&mut body)
+        .map_err(|why| unreadable(path, &why))?;
+    if body.len() as u64 > cap {
+        return Err(Refusal::new(path, format!("is over {cap} bytes")));
+    }
+    Ok(body)
+}
+
+/// Read a configured private file under the custody of the real home owner's
+/// UID. The bytes and identity come from the same held file. No directory is
+/// created or chmodded; a changed file during the read is refused.
+pub(crate) fn read_owned_file(
+    home: &Path,
+    path: &Path,
+    mode: FileMode,
+    cap: u64,
+) -> Result<(Vec<u8>, Identity), Refusal> {
+    let flags = HOLD_FLAGS.ok_or_else(|| unopenable(home))?;
+    let root = open_held(&home.join("."), flags).map_err(|why| unreadable(home, &why))?;
+    let owner = root.metadata().map_err(|why| unreadable(home, &why))?.uid();
+    let (file, held) =
+        hold_file(path, owner, mode)?.ok_or_else(|| Refusal::new(path, "is absent"))?;
+    let identity =
+        Identity::from_meta(&held).ok_or_else(|| Refusal::new(path, "is not regular"))?;
+    let bytes = read_capped(&file, path, cap)?;
+    let after = file.metadata().map_err(|why| unreadable(path, &why))?;
+    let named = node_meta(path).map_err(|why| unreadable(path, &why))?;
+    for meta in [&after, &named] {
+        prove_file(path, meta, owner, mode)?;
+        if Identity::from_meta(meta) != Some(identity) {
+            return Err(Refusal::new(path, "changed during the read"));
+        }
+    }
+    Ok((bytes, identity))
 }
 
 /// For a target without a spelled flag pair ([`HOLD_FLAGS`]).

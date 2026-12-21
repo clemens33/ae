@@ -6,14 +6,14 @@ use std::path::{Path, PathBuf};
 use super::routing::{RunningSession, Seat, World};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Mode {
+pub(in crate::l3_services) enum Mode {
     #[default]
     Orchestrator,
     All,
 }
 
 impl Mode {
-    pub(super) fn parse(value: &str) -> Option<Self> {
+    pub(in crate::l3_services) fn parse(value: &str) -> Option<Self> {
         match value {
             "orchestrator" => Some(Self::Orchestrator),
             "all" => Some(Self::All),
@@ -23,13 +23,13 @@ impl Mode {
 }
 
 #[derive(Clone, Debug)]
-pub(super) enum Selector {
+pub(in crate::l3_services) enum Selector {
     Id(String),
     Name(String),
 }
 
 impl Selector {
-    pub(super) fn list(value: &str) -> Option<Vec<Self>> {
+    pub(in crate::l3_services) fn list(value: &str) -> Option<Vec<Self>> {
         if value.trim().is_empty() {
             return Some(Vec::new());
         }

@@ -117,6 +117,7 @@ pub use l3_services::stats;
 pub(crate) use l3_services::stats_fixture;
 pub use l3_services::stats_store;
 pub use l3_services::taskstats;
+pub use l3_services::teams;
 pub use l3_services::telegram;
 pub use l3_services::tool_stats;
 #[cfg(test)]
