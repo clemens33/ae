@@ -5929,6 +5929,33 @@ mod tests {
         assert!(!super::limit_menu_idle(&other_rule, "claude"));
     }
 
+    const DECEMBER_COPY_SESSION: &str = include_str!(
+        "../../tests/fixtures/claude-copy-session/claude-copy-session-account-2026-12-21-80col.txt"
+    );
+
+    #[test]
+    fn the_december_account_copy_prompt_requires_a_human_for_either_selection() {
+        let copy_selected = DECEMBER_COPY_SESSION
+            .replace("❯ Exit Claude Code", "  Exit Claude Code")
+            .replace("  Copy to user@example.com", "❯ Copy to user@example.com");
+        for frame in [DECEMBER_COPY_SESSION, &copy_selected] {
+            let prompt = claude(frame).expect("the account-copy choice needs the human");
+            assert_eq!(prompt.question, "This session belongs to another account");
+            assert_eq!(prompt.keys, "enter to confirm · esc to exit");
+            assert!(prompt.trust.is_none(), "not an automatic trust answer");
+            assert!(!prompt.dismiss, "not an automatically dismissed panel");
+            assert_eq!(limit_notice(frame, "claude"), None);
+        }
+        let history = format!("{DECEMBER_COPY_SESSION}\n{CLAUDE_CHROME}");
+        assert!(claude(&history).is_none(), "the copy choice is in history");
+        for bin in ["codex", "muse", "opencode", "agy"] {
+            assert!(
+                super::human_prompt_class(DECEMBER_COPY_SESSION, bin).is_none(),
+                "{bin}"
+            );
+        }
+    }
+
     const DECEMBER_ANSWERED_LIMIT: &str = include_str!(
         "../../tests/fixtures/claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt"
     );

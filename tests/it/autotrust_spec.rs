@@ -4291,3 +4291,107 @@ fn trusthome2_claude_leaving_home_between_keys_gets_no_enter() {
     assert_eq!(rig.count("auto-trust"), 0, "no completion");
     assert_eq!(rig.count("auto-trust-reserved"), 1, "the start is spent");
 }
+
+// Claude Code 2.1.353, 80 columns, measured after a carried account move.
+// The default is Exit Claude Code; a single key would be unsafe in part A.
+const COPY_SESSION_ACCOUNT: &str = include_str!(
+    "../fixtures/claude-copy-session/claude-copy-session-account-2026-12-21-80col.txt"
+);
+
+#[test]
+fn limitmenu_copy_session_defers_ordinary_and_continuation_delivery_without_keys() {
+    let rig = Rig::new("copy-send", "claude", "normal");
+    rig.repaint(COPY_SESSION_ACCOUNT);
+    let ordinary = rig
+        .environment()
+        .env("AE_SEND_DEFER_SEC", "0")
+        .arg("@s")
+        .arg("send")
+        .arg("lead")
+        .arg("ordinary delivery after reseat");
+    // The leg's actual action and expected seat identify the carried turn.
+    let continuation = rig
+        .command(ae::cli::SEND)
+        .env("AE_SEND_DEFER_SEC", "0")
+        .env("AE_SENDER_OVERRIDE", "watchdog")
+        .env("_AE_EVENT_ACTION", "auto-reseat-notice")
+        .env("_AE_EVENT_SUMMARY", "continuation turn after an automatic carried reseat")
+        .env("_AE_EXPECT_SLOT", "main")
+        .env("_AE_EXPECT_LAUNCH", "start-one")
+        .arg("lead")
+        .arg("auto reseat moved you to another account of the same tool, and your conversation came with you. Restore your state first.");
+    let before = rig.events().len();
+    for (tag, command) in [("ordinary", ordinary), ("continuation", continuation)] {
+        let (code, out, err) = rig.invoke(command, tag);
+        assert_eq!(code, 1, "{tag}: {out}\n{err}");
+        // The existing empty-composer refusal is sufficient as well as a
+        // named human-only refusal; an unrelated identity failure is not.
+        assert!(
+            err.contains("human-only prompt")
+                || err.contains("composer unreadable")
+                || err.contains("composer occupied"),
+            "{tag}: the prompt held delivery: {err}"
+        );
+        if tag == "continuation" {
+            assert!(out.contains("ae-send: retryable-before-submit"), "{out}");
+        }
+        assert!(rig.wire().is_empty(), "{tag}: zero bytes, including Enter");
+    }
+    assert!(
+        rig.events()[before..]
+            .iter()
+            .all(|event| { event.action != "send" && event.action != "auto-reseat-notice" }),
+        "neither deferred delivery was recorded as submitted"
+    );
+}
+
+#[test]
+fn limitmenu_copy_session_is_named_as_attention_without_an_automatic_answer() {
+    let mut rig = Rig::new("copy-attention", "claude", "normal");
+    rig.repaint(COPY_SESSION_ACCOUNT);
+    // Rig has auto_trust = on, and an OS-proven live Claude process.
+    rig.start_stepped();
+    rig.prompt_cycle_closed();
+    rig.named();
+    rig.wait_five_cycles();
+    assert_eq!(
+        rig.count("human-prompt"),
+        1,
+        "name the standing question once"
+    );
+    let naming = rig
+        .events()
+        .into_iter()
+        .find(|event| event.action == "human-prompt")
+        .expect("named human prompt");
+    let summary = naming.summary.unwrap_or_default();
+    assert!(
+        summary.contains("This session belongs to another account"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("enter to confirm · esc to exit"),
+        "{summary}"
+    );
+    for action in [
+        "auto-trust-reserved",
+        "auto-trust",
+        "auto-dismiss-reserved",
+        "auto-dismiss",
+    ] {
+        assert_eq!(
+            rig.count(action),
+            0,
+            "{action}: do not automate the account choice"
+        );
+    }
+    assert!(
+        rig.wire().is_empty(),
+        "Exit is selected; no key may be sent"
+    );
+    assert!(
+        rig.tmux(&["capture-pane", "-p", "-t", &rig.pane])
+            .contains("❯ Exit Claude Code")
+    );
+    rig.stop();
+}
