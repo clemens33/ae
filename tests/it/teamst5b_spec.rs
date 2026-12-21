@@ -18,7 +18,7 @@ use super::phase2::run_tmux;
 
 const CORE: &str = env!("CARGO_BIN_EXE_ae");
 const WAIT: Duration = Duration::from_secs(15);
-const CONFIG: &str = "[profiles]\nidle = \"sleep 600\"\n\n[roster]\nlead = idle\n\n[workspace]\nmain = lead\nlayout = vertical\nwatchdog = false\n\n[teams]\nenabled = true\nendpoint = http://127.0.0.1:9/mcp\nkey_file = ~/gateway.key\ntarget_file = ~/teams-target.env\naccount_id = acct-00000000-0000-0000-0000-000000000001\nallowed_user_ids = acct-00000000-0000-0000-0000-000000000001\ncall_tool = example__call_tool\ntool_arg = tool\nargs_arg = args\nquery_arg = query_note\ncontext_arg = call_note\nprofile_tool = example__profile__me\nlist_tool = example__channel__list\nsend_tool = example__channel__post\nself_marker = [example-bridge-marker]\npoll_secs = 30\nscope = orchestrator\n";
+const CONFIG: &str = "[profiles]\nidle = \"sleep 600\"\n\n[roster]\nlead = idle\n\n[workspace]\nmain = lead\nlayout = vertical\nwatchdog = false\n\n[teams]\nenabled = true\nendpoint = https://127.0.0.1:9/mcp\nkey_file = ~/gateway.key\ntarget_file = ~/teams-target.env\naccount_id = acct-00000000-0000-0000-0000-000000000001\nallowed_user_ids = acct-00000000-0000-0000-0000-000000000001\ncall_tool = example__call_tool\ntool_arg = tool\nargs_arg = args\nquery_arg = query_note\ncontext_arg = call_note\nprofile_tool = example__profile__me\nlist_tool = example__channel__list\nsend_tool = example__channel__post\nself_marker = [example-bridge-marker]\npoll_secs = 30\nscope = orchestrator\n";
 
 struct Rig {
     scratch: OwnedScratch,
