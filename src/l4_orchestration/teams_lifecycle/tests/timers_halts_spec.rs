@@ -135,14 +135,23 @@ fn root_msg(id: &str, body: &str) -> Value {
     ])
 }
 
-struct FakeGateway {
-    endpoint: String,
+pub(super) struct FakeGateway {
+    pub(super) endpoint: String,
     seen: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
 
 impl FakeGateway {
+    /// A reachable gateway for tests that exercise the lifecycle across polls.
+    pub(super) fn empty_polls(polls: usize) -> Self {
+        Self::new(
+            vec![reply_profile(FAKE_ACCOUNT); polls],
+            vec![reply_list(vec![]); polls],
+            vec![],
+        )
+    }
+
     fn new(profile: Vec<Reply>, list: Vec<Reply>, send: Vec<Reply>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
         let port = listener.local_addr().expect("addr").port();
