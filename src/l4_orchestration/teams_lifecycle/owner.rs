@@ -180,3 +180,18 @@ fn decimal<T: std::str::FromStr>(text: &str) -> Option<T> {
         && (text == "0" || !text.starts_with('0'));
     canonical.then(|| text.parse().ok()).flatten()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::decimal;
+
+    #[test]
+    fn a_decimal_is_canonical_digits_only() {
+        assert_eq!(decimal::<u32>("0"), Some(0));
+        assert_eq!(decimal::<u32>("120"), Some(120));
+        assert_eq!(decimal::<u32>("05"), None, "a leading zero");
+        assert_eq!(decimal::<u32>("+5"), None, "a sign parse would take");
+        assert_eq!(decimal::<u32>(""), None);
+        assert_eq!(decimal::<u32>("4294967296"), None, "beyond the type");
+    }
+}
