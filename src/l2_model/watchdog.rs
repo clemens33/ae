@@ -6317,6 +6317,63 @@ mod tests {
         assert_eq!(super::limit_rows(&running, "claude"), None, "{running}");
     }
 
+    /// The answered footer is a stop proof only under the answer's own cell:
+    /// past blank rows, indented wrap rows, then its `⎿` head. A blank break,
+    /// prose at column 0 or a marked row in between is another block, a spinner
+    /// retained anywhere refuses even where the frame reads no verdict, and the
+    /// live footer reader is claude's alone.
+    #[test]
+    fn the_answered_footer_proves_a_stop_only_under_its_own_cell() {
+        let frame = DECEMBER_ANSWERED_LIMIT;
+        assert!(super::answered_above_box(frame));
+        assert!(super::limit_footer_idle(frame, "claude"));
+        let rows: Vec<&str> = frame.lines().collect();
+        let with = |at: usize, row: &str| {
+            let mut changed = rows.clone();
+            changed.insert(at, row);
+            changed.join("\n")
+        };
+        for (at, row, why) in [
+            (2, "     ", "a blank break inside the cell"),
+            (
+                3,
+                "prose at column zero",
+                "prose between the cell and the box",
+            ),
+            (
+                3,
+                "⏺ Running a tool",
+                "a marked row between the cell and the box",
+            ),
+        ] {
+            let changed = with(at, row);
+            assert!(!super::answered_above_box(&changed), "{why}");
+            assert!(!super::limit_footer_idle(&changed, "claude"), "{why}");
+        }
+        let busy = claude_frame("harness-state/claude-busy-167x40.txt");
+        let spinner = busy
+            .lines()
+            .find(|row| row.starts_with("✻ Enchanting"))
+            .unwrap_or_default();
+        assert!(!spinner.is_empty());
+        let retained = format!("{spinner}\n{frame}");
+        let tool = crate::tool::ToolKind::Claude;
+        assert!(super::answered_above_box(&retained));
+        assert!(
+            !crate::harness_state::read_frame(&retained, tool)
+                .is_some_and(|reading| reading.state.is_busy()),
+            "the frame itself reads no running turn"
+        );
+        assert!(!super::limit_footer_idle(&retained, "claude"));
+        assert!(crate::harness_state::claude_limit_footer_live(frame, tool));
+        for other in [crate::tool::ToolKind::Codex, crate::tool::ToolKind::Muse] {
+            assert!(
+                !crate::harness_state::claude_limit_footer_live(frame, other),
+                "{other:?}"
+            );
+        }
+    }
+
     /// The menu counts only as the live bottom of the tool's own frame:
     /// anything that quotes it, draws it under another frame, or is another
     /// menu books nothing.
