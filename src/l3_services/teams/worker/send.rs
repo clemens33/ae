@@ -1,0 +1,311 @@
+//! The one send path of every Teams root ae posts, in its durable order: a
+//! burned seq, a prepared intent, the owner bound to its nonce, the intent
+//! dispatched, the call, the created id, the settlement, the closed intent.
+
+use super::cycle::Call;
+use super::store::{Intent, IntentState, Owner, Post, SentRow, render_intent, render_sent_ids};
+use super::{Crash, Cycle, Notice, Step, Stop, Worker};
+use crate::teams::{FailureKind, Halt, Op};
+
+/// The most characters of a post's text; a longer one is cut with a marker.
+const POST_CHARS: usize = 4000;
+
+/// The content of one post: its nonce label, then its text.
+pub(super) fn content(nonce: &str, text: &str) -> String {
+    let body = if text.chars().count() > POST_CHARS {
+        let mut cut: String = text.chars().take(POST_CHARS - 1).collect();
+        cut.push('…');
+        cut
+    } else {
+        text.to_owned()
+    };
+    format!("[ae {nonce}] {body}")
+}
+
+impl Worker {
+    /// Send every owed post the halts allow, oldest owner first. `Ok(false)`
+    /// when the posts of this cycle end but its scan may go on: a halt that
+    /// holds sends only, or a refused post.
+    pub(super) fn post_owed(&mut self, now: i64, out: &mut Cycle) -> Step<bool> {
+        for owner in self.owed_owners(now) {
+            if !self.gate(now, Call::Send)? || !self.post(&owner, now, out)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The owners with an owed post that may be sent now.
+    fn owed_owners(&self, now: i64) -> Vec<Owner> {
+        let mut records: Vec<(&i64, &String)> = self
+            .records
+            .values()
+            .filter(|record| {
+                record.effect != super::store::Effect::SelectionPending
+                    && matches!(record.post, Post::Owed { .. })
+            })
+            .map(|record| (&record.created, &record.id))
+            .collect();
+        records.sort();
+        let ledger = records.into_iter().map(|(_, id)| Owner::Ledger(id.clone()));
+        let mut episodes: Vec<(u64, String)> = self
+            .halt
+            .episodes
+            .iter()
+            .filter(|episode| matches!(episode.post, Post::Owed { .. }))
+            .map(|episode| (episode_seq(&episode.key), episode.key.clone()))
+            .collect();
+        episodes.sort();
+        ledger
+            .chain(episodes.into_iter().map(|(_, key)| Owner::Episode(key)))
+            .filter(|owner| self.may_send(owner, now))
+            .collect()
+    }
+
+    /// A post bound to an unresolved intent waits for its resolution; an
+    /// outbound-only bridge re-sends it under a new nonce after one hour. The
+    /// binding is the post's own nonce list, so an orphan intent of an owner
+    /// key an earlier state used never holds a new post.
+    fn may_send(&self, owner: &Owner, now: i64) -> bool {
+        let post = match owner {
+            Owner::Ledger(id) => self.records.get(id).map(|record| &record.post),
+            Owner::Episode(key) => self
+                .halt
+                .episodes
+                .iter()
+                .find(|episode| &episode.key == key)
+                .map(|episode| &episode.post),
+        };
+        let Some(Post::Owed { nonces, .. }) = post else {
+            return false;
+        };
+        let latest = self
+            .intents
+            .values()
+            .filter(|intent| {
+                intent.state == IntentState::Dispatched && nonces.contains(&intent.nonce)
+            })
+            .map(|intent| intent.at)
+            .max();
+        match latest {
+            None => true,
+            Some(_) if self.inbound => false,
+            Some(at) => now.saturating_sub(at) >= 3600,
+        }
+    }
+
+    /// Steps s1 to s8 for one owner. `Ok(false)` when the posts of this
+    /// cycle end and its scan may go on.
+    fn post(&mut self, owner: &Owner, now: i64, out: &mut Cycle) -> Step<bool> {
+        let Some(Post::Owed { text, .. }) = self.owner_post(owner).cloned() else {
+            return Ok(true);
+        };
+        let Some(seq) = self.nonce.next() else {
+            return Err(self.die());
+        };
+        self.save_nonce()?;
+        self.at(Crash::Seq)?;
+        // From here the seq is reserved: its intent is written, then the seq
+        // is recorded open, so every later intent record is required.
+        let nonce = self.nonce.nonce(seq);
+        let body = content(&nonce, &text);
+        let intent = Intent {
+            nonce: nonce.clone(),
+            hash: crate::install::sha256_hex(body.as_bytes()),
+            state: IntentState::Prepared,
+            owner: owner.clone(),
+            at: now,
+        };
+        if super::store::create_new(&self.paths.intent(&nonce), &render_intent(&intent)).is_err() {
+            return Err(self.die());
+        }
+        self.intents.insert(seq, intent);
+        self.at(Crash::Prepared)?;
+        self.nonce.prepared();
+        self.save_nonce()?;
+        if let Some(Post::Owed { nonces, .. }) = self.owner_post(owner) {
+            nonces.push(nonce.clone());
+        }
+        self.save_owner(owner)?;
+        self.at(Crash::Bound)?;
+        if let Some(intent) = self.intents.get_mut(&seq) {
+            intent.state = IntentState::Dispatched;
+            intent.at = now;
+        }
+        self.save_intent(seq)?;
+        self.at(Crash::Dispatched)?;
+        match self.client.send(&body) {
+            Ok(created) => {
+                // The created id is the proof: durable before anything else.
+                let posted = self.created(seq, created)?;
+                self.succeeded()?;
+                if posted {
+                    out.posted += 1;
+                }
+                Ok(true)
+            }
+            Err(failure) => {
+                let not_sent = failure.is_not_sent();
+                let refused = not_sent
+                    && failure.kind == FailureKind::InvalidArgument
+                    && failure.phase == Op::Send;
+                let sends_only = failure.halt_for() == Some(Halt::Send);
+                // The policy (retry count, rate deadline, halt) is durable
+                // before the intent closes: a crash between them leaves the
+                // intent unresolved, which holds instead of retrying early.
+                if refused {
+                    self.refused_post(owner, now, out)?;
+                } else {
+                    self.failed(failure, now, out)?;
+                }
+                if not_sent {
+                    self.close_intent(seq, IntentState::NotSent)?;
+                }
+                if refused || sends_only {
+                    return Ok(false);
+                }
+                Err(Stop::Calls)
+            }
+        }
+    }
+
+    /// A send the gateway refused as an invalid argument: one retry under a
+    /// new nonce, then the post is skipped.
+    fn refused_post(&mut self, owner: &Owner, now: i64, out: &mut Cycle) -> Step {
+        let skip = match self.owner_post(owner) {
+            Some(Post::Owed { invalid, .. }) => {
+                *invalid = invalid.saturating_add(1);
+                *invalid >= 2
+            }
+            _ => false,
+        };
+        if skip && let Some(post) = self.owner_post(owner) {
+            *post = Post::Skipped;
+        }
+        self.save_owner(owner)?;
+        if skip {
+            self.notice(Notice::PostSkipped, now, out);
+        }
+        Ok(())
+    }
+
+    /// Steps s6 to s8: record the created id, settle, close the intent.
+    /// `Ok(false)` when the id is already known under another nonce, or the
+    /// nonce already has another id: such a response proves nothing, so the
+    /// intent stays unresolved. A nonce never has two created ids.
+    pub(super) fn created(&mut self, seq: u64, id: String) -> Step<bool> {
+        let Some(nonce) = self.intents.get(&seq).map(|intent| intent.nonce.clone()) else {
+            return Ok(false);
+        };
+        if self
+            .sent
+            .iter()
+            .any(|row| row.nonce == nonce && row.id != id)
+        {
+            return Ok(false);
+        }
+        match self.sent.iter().find(|row| row.id == id) {
+            Some(row) if row.nonce != nonce => return Ok(false),
+            Some(_) => {}
+            None => {
+                self.sent_ids.insert(id.clone());
+                self.sent.push(SentRow {
+                    id,
+                    nonce: nonce.clone(),
+                });
+                if self.write_sent_ids().is_err() {
+                    self.unwritten = Some((nonce, false));
+                    return Err(Stop::Calls);
+                }
+            }
+        }
+        self.at(Crash::SentId)?;
+        self.settle(seq)?;
+        Ok(true)
+    }
+
+    /// Rewrite the provenance store's created ids.
+    pub(super) fn write_sent_ids(&self) -> std::io::Result<()> {
+        super::store::write(
+            &self.paths.store_file("sent-ids"),
+            &render_sent_ids(&self.sent),
+        )
+    }
+
+    /// Steps s7 and s8 for an intent whose created id is durable.
+    pub(super) fn settle(&mut self, seq: u64) -> Step {
+        let Some(intent) = self.intents.get(&seq).cloned() else {
+            return Ok(());
+        };
+        let settles = matches!(
+            self.owner_post(&intent.owner),
+            Some(Post::Owed { nonces, .. }) if nonces.contains(&intent.nonce)
+        );
+        if settles {
+            if let Some(post) = self.owner_post(&intent.owner) {
+                *post = Post::Done;
+            }
+            if let super::store::Owner::Episode(key) = &intent.owner {
+                let key = key.clone();
+                self.halt
+                    .episodes
+                    .retain(|episode| episode.key != key || episode.open);
+            }
+            self.save_owner(&intent.owner)?;
+        }
+        self.at(Crash::Settled)?;
+        self.close_intent(seq, IntentState::Sent)
+    }
+
+    /// Close an intent: write its final state, then drop its seq.
+    pub(super) fn close_intent(&mut self, seq: u64, state: IntentState) -> Step {
+        let nonce = match self.intents.get_mut(&seq) {
+            Some(intent) => {
+                intent.state = state;
+                intent.nonce.clone()
+            }
+            None => return self.close_seq(seq),
+        };
+        self.save_intent(seq)?;
+        let told = self.untell(&format!("held:{nonce}")) | self.untell(&format!("dup:{nonce}"));
+        if told {
+            self.save_halt()?;
+        }
+        self.close_seq(seq)
+    }
+
+    /// Drop a seq from the open set.
+    pub(super) fn close_seq(&mut self, seq: u64) -> Step {
+        self.intents.remove(&seq);
+        let before = self.nonce.open.len();
+        self.nonce.open.retain(|open| *open != seq);
+        if before == self.nonce.open.len() {
+            return Ok(());
+        }
+        self.save_nonce()
+    }
+
+    /// Write the created id an earlier cycle could not write.
+    pub(super) fn flush_unwritten(&mut self) -> Step {
+        let Some((nonce, _)) = self.unwritten.clone() else {
+            return Ok(());
+        };
+        if self.write_sent_ids().is_err() {
+            return Err(Stop::Calls);
+        }
+        self.unwritten = None;
+        let seq = self
+            .intents
+            .iter()
+            .find(|(_, intent)| intent.nonce == nonce)
+            .map(|(seq, _)| *seq);
+        seq.map_or(Ok(()), |seq| self.settle(seq))
+    }
+}
+
+/// The seq of an episode key `<class>#<seq>`.
+fn episode_seq(key: &str) -> u64 {
+    key.rsplit_once('#')
+        .and_then(|(_, seq)| seq.parse().ok())
+        .unwrap_or(0)
+}

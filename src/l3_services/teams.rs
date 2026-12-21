@@ -3,9 +3,20 @@
 
 mod settings;
 mod wire;
+mod worker;
 
 pub use settings::{Settings, SettingsError, load_settings, parse_target};
 pub use wire::{cursor_matches, read_envelope};
+pub use worker::{
+    Carried, Carry, Cycle, Effects, Live, Notice, OpenError, Resolution, ResolveError, Status,
+    Unreadable, Worker, journal_claimed, journal_replayed,
+};
+#[doc(hidden)]
+pub use worker::{
+    parse_binding, parse_halt, parse_held, parse_intent, parse_nonce, parse_record, parse_scan,
+    parse_seen, parse_selection, parse_sent_ids, render_binding, render_halt, render_held,
+    render_intent, render_nonce, render_record, render_scan, render_seen, render_sent_ids,
+};
 
 use std::fmt;
 use std::io::{self, Read as _};

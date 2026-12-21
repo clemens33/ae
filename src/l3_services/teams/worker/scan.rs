@@ -1,0 +1,654 @@
+//! The scan: pages in created order, every root disposed once or held, the
+//! horizon, the self filter, the nonce reconciliation and the episodes.
+
+use std::collections::BTreeSet;
+
+use super::cycle::{Call, Ctx, owed};
+use super::store::{
+    Damage, Effect, Episode, MINT_TRIES, Owner, Pinned, Post, Record, SeenRow, append_log, mint_id,
+    occupied, parse_selection, read_with, record_name, render_held, render_seen, sync_dir,
+};
+use super::{Crash, Cycle, Notice, Step, Stop, Worker, texts};
+use crate::json::Value;
+use crate::teams::{Failure, FailureKind, Halt, Op};
+use crate::telegram::routing::{self, Inbound, Route, Sticky, Target};
+use crate::time::Timestamp;
+
+/// List calls one cycle may make.
+const PAGE_BUDGET: u64 = 20;
+/// A body at or above this many characters is refused.
+const BODY_CHARS: usize = 20_000;
+/// The local classes a scan tells once per episode.
+const CLASSES: [&str; 7] = [
+    "stale",
+    "foreign",
+    "application",
+    "malformed",
+    "mint",
+    "cursor",
+    "collision",
+];
+
+/// One listed item, as far as disposal reads it.
+struct Item {
+    id: String,
+    created: Option<i64>,
+    /// A root of type `message`: the only kind ae may ask.
+    message_root: bool,
+    app: bool,
+    sender: Option<String>,
+    body: Option<String>,
+    extras: bool,
+}
+
+impl Item {
+    fn read(value: &Value) -> Option<Self> {
+        let id = value.get_str("id").filter(|id| !id.is_empty())?.to_owned();
+        let from = value.get("from");
+        let present = |field: Option<&Value>| !matches!(field, None | Some(Value::Null));
+        let nonempty = |key: &str| match value.get(key) {
+            None | Some(Value::Null) => false,
+            Some(Value::Arr(items)) => !items.is_empty(),
+            Some(_) => true,
+        };
+        Some(Self {
+            id,
+            created: value
+                .get_str("createdDateTime")
+                .and_then(Timestamp::parse_micros),
+            message_root: !present(value.get("replyToId"))
+                && value.get_str("messageType") == Some("message"),
+            app: present(from.and_then(|from| from.get("application"))),
+            sender: from
+                .and_then(|from| from.get("user"))
+                .and_then(|user| user.get_str("id"))
+                .map(ToOwned::to_owned),
+            body: value.get_str("body").map(ToOwned::to_owned),
+            extras: nonempty("attachments")
+                || nonempty("hostedContents")
+                || nonempty("grafanaAlerts")
+                || !matches!(
+                    value.get("grafanaAlertsTruncated"),
+                    None | Some(Value::Null | Value::Bool(false))
+                ),
+        })
+    }
+
+    fn nonplain(&self, body: &str) -> bool {
+        self.extras
+            || body.contains(['\n', '\r'])
+            || body.chars().count() >= BODY_CHARS
+            || body.trim().is_empty()
+    }
+}
+
+/// What disposing one item did.
+enum Disposal {
+    /// Disposed: the id joins the seen set.
+    Seen,
+    /// Held behind an unresolved intent, or not disposable yet.
+    Kept,
+}
+
+impl Worker {
+    /// Read pages until the scan completes or the budget is spent.
+    pub(super) fn scan_pages(&mut self, cx: Ctx<'_>, out: &mut Cycle) -> Step {
+        // A window whose last page was checkpointed before its completion
+        // completes first, with the candidates it collected.
+        if self.scan.cursor.is_none() && self.scan.pages > 0 {
+            self.complete_scan(cx, out)?;
+        }
+        for _ in 0..PAGE_BUDGET {
+            if !self.gate(cx.now, Call::List)? {
+                return Err(Stop::Calls);
+            }
+            let cursor = self.scan.cursor.clone();
+            let page = match self.client.list(cursor.as_deref()) {
+                Ok(page) => page,
+                Err(failure) => {
+                    self.list_failed(failure, cursor.is_some(), cx.now, out)?;
+                    continue;
+                }
+            };
+            self.succeeded()?;
+            let next = page.cursor.filter(|_| page.truncated);
+            self.page(&page.items, next, cx, out)?;
+            if self.scan.cursor.is_none() {
+                return self.complete_scan(cx, out);
+            }
+        }
+        let step = self.scan.pages / PAGE_BUDGET;
+        if step > self.halt.growth_step {
+            self.halt.growth_step = step;
+            self.save_halt()?;
+            let pages = usize::try_from(self.scan.pages).unwrap_or(usize::MAX);
+            self.notice(Notice::Growth { pages }, cx.now, out);
+        }
+        Ok(())
+    }
+
+    /// R-T3-1: a refused first page or a refused cursor halts the target; a
+    /// refused continuation restarts the window once.
+    fn list_failed(
+        &mut self,
+        failure: Failure,
+        continuation: bool,
+        now: i64,
+        out: &mut Cycle,
+    ) -> Step {
+        let refused = failure.kind == FailureKind::InvalidArgument && failure.phase == Op::List;
+        if !refused && failure.kind != FailureKind::HostileCursor {
+            self.failed(failure, now, out)?;
+            return Err(Stop::Calls);
+        }
+        if refused && continuation && !self.scan.restart_used {
+            self.scan.cursor = None;
+            self.scan.pages = 0;
+            self.scan.restart_used = true;
+            self.scan.candidates.clear();
+            self.class("cursor", now, out)?;
+            return self.save_scan();
+        }
+        self.set_halt(Halt::Target, now, out)?;
+        Err(Stop::Calls)
+    }
+
+    /// Dispose one page, then checkpoint it.
+    fn page(
+        &mut self,
+        values: &[Value],
+        next: Option<String>,
+        cx: Ctx<'_>,
+        out: &mut Cycle,
+    ) -> Step {
+        // The held file keeps the latest window's roots: the last complete
+        // window's until the first page of the next one replaces them.
+        if self.scan.pages == 0 {
+            self.held.clear();
+        }
+        let mut items: Vec<Item> = Vec::new();
+        for value in values {
+            match Item::read(value) {
+                Some(item) => items.push(item),
+                None => self.class("malformed", cx.now, out)?,
+            }
+        }
+        items.sort_by(|a, b| (a.created, &a.id).cmp(&(b.created, &b.id)));
+        self.scan.inflight = items.iter().map(|item| item.id.clone()).collect();
+        self.save_scan()?;
+        let mut disposed = Vec::new();
+        for item in &items {
+            self.candidate(item);
+            if let Disposal::Seen = self.dispose(item, cx, out)? {
+                disposed.push((item.id.clone(), item.created));
+            }
+        }
+        self.at(Crash::PageDisposed)?;
+        let fallback = cx.now.saturating_mul(1_000_000);
+        for (id, created) in disposed {
+            self.seen.insert(id, created.unwrap_or(fallback));
+        }
+        self.save_seen()?;
+        let held = render_held(&self.held);
+        let path = self.paths.store_file("held");
+        self.persist(&path, &held)?;
+        self.scan.pages = self.scan.pages.saturating_add(1);
+        self.scan.cursor = next;
+        self.scan.inflight.clear();
+        self.save_scan()?;
+        self.at(Crash::PageCheckpointed)?;
+        Ok(())
+    }
+
+    pub(super) fn save_seen(&mut self) -> Step {
+        let rows: Vec<SeenRow> = self
+            .seen
+            .iter()
+            .map(|(id, created)| SeenRow {
+                id: id.clone(),
+                created: *created,
+            })
+            .collect();
+        let text = render_seen(&rows);
+        let path = self.paths.file("seen");
+        self.persist(&path, &text)
+    }
+
+    /// A root that carries an unresolved nonce from the bridge's own account
+    /// is a candidate for that nonce, unless its id is already known.
+    fn candidate(&mut self, item: &Item) {
+        if !item.message_root
+            || item.app
+            || item.sender.as_deref() != Some(self.client.settings().account_id())
+            || self.sent_ids.contains(&item.id)
+        {
+            return;
+        }
+        let Some(body) = &item.body else { return };
+        let unresolved: Vec<String> = self.unresolved().map(|(_, nonce)| nonce).collect();
+        for nonce in unresolved {
+            if !body.starts_with(&format!("[ae {nonce}]")) {
+                continue;
+            }
+            match self.scan.candidates.iter_mut().find(|(n, _)| *n == nonce) {
+                Some((_, ids)) => {
+                    if !ids.contains(&item.id) {
+                        ids.push(item.id.clone());
+                    }
+                }
+                None => self.scan.candidates.push((nonce, vec![item.id.clone()])),
+            }
+        }
+    }
+
+    /// Dispose one item once, or keep it for a later scan.
+    fn dispose(&mut self, item: &Item, cx: Ctx<'_>, out: &mut Cycle) -> Step<Disposal> {
+        if self.seen.contains_key(&item.id) {
+            return Ok(Disposal::Kept);
+        }
+        let (Some(created), Some(body)) = (item.created, item.body.as_deref()) else {
+            self.class("malformed", cx.now, out)?;
+            return Ok(Disposal::Seen);
+        };
+        if !item.message_root || self.sent_ids.contains(&item.id) {
+            return Ok(Disposal::Seen);
+        }
+        if self.known(&item.id).map_err(|Damage| self.die())? {
+            return Ok(Disposal::Seen);
+        }
+        if self.names.contains_key(&record_name(&item.id)) {
+            self.class("collision", cx.now, out)?;
+            self.hold(&item.id, out);
+            return Ok(Disposal::Kept);
+        }
+        if let Some(class) = self.ineligible(item, body) {
+            if class != "self" {
+                self.class(class, cx.now, out)?;
+            }
+            return Ok(Disposal::Seen);
+        }
+        if created < cx.floor() {
+            let line = Value::obj([
+                ("id", Value::str(item.id.as_str())),
+                ("created", Value::Num(created)),
+            ])
+            .render();
+            let path = self.paths.file("stale-inbound.jsonl");
+            let _ = append_log(&path, &format!("{line}\n"));
+            self.class("stale", cx.now, out)?;
+            return Ok(Disposal::Seen);
+        }
+        if self.unresolved().next().is_some() {
+            self.hold(&item.id, out);
+            return Ok(Disposal::Kept);
+        }
+        if item.nonplain(body) {
+            self.nonplain(item, created, body)?;
+            return Ok(Disposal::Seen);
+        }
+        self.route(item, created, body, cx, out)
+    }
+
+    /// Count a root this scan keeps undisposed.
+    fn hold(&mut self, id: &str, out: &mut Cycle) {
+        if !self.held.iter().any(|held| held == id) {
+            self.held.push(id.to_owned());
+        }
+        out.held += 1;
+    }
+
+    /// Whether `id` already has a ledger record, loading one an interrupted
+    /// page left.
+    fn known(&mut self, id: &str) -> Result<bool, Damage> {
+        if self.records.contains_key(id) {
+            return Ok(true);
+        }
+        self.load_record(id)?;
+        Ok(self.records.contains_key(id))
+    }
+
+    /// The class of an item that is not an owner's root, if any.
+    fn ineligible(&self, item: &Item, body: &str) -> Option<&'static str> {
+        let settings = self.client.settings();
+        if item.app {
+            return Some("application");
+        }
+        let allowed = item
+            .sender
+            .as_deref()
+            .is_some_and(|sender| settings.allowed_user_ids().iter().any(|id| id == sender));
+        if !allowed {
+            return Some("foreign");
+        }
+        let marked = settings
+            .self_marker()
+            .is_some_and(|marker| body.trim_end().ends_with(marker));
+        (marked || body.starts_with("[ae ")).then_some("self")
+    }
+
+    /// A local scan class: told once per episode, kept open by this scan.
+    fn class(&mut self, class: &str, now: i64, out: &mut Cycle) -> Step {
+        if !self.scan.classes.iter().any(|known| known == class) {
+            self.scan.classes.push(class.to_owned());
+        }
+        if self.tell(class) {
+            self.save_halt()?;
+            let notice = match class {
+                "stale" => Notice::Stale,
+                "foreign" => Notice::Foreign,
+                "application" => Notice::Application,
+                "collision" => Notice::Collision,
+                "mint" => Notice::MintUnreadable,
+                "cursor" => Notice::CursorRestart,
+                _ => Notice::Malformed,
+            };
+            self.notice(notice, now, out);
+        }
+        Ok(())
+    }
+
+    /// A body ae refuses: one record, and one Teams root per episode.
+    fn nonplain(&mut self, item: &Item, created: i64, body: &str) -> Step {
+        if !self.scan.classes.iter().any(|known| known == "nonplain") {
+            self.scan.classes.push("nonplain".to_owned());
+        }
+        let open = self
+            .halt
+            .episodes
+            .iter()
+            .any(|episode| episode.open && episode.key.starts_with("nonplain#"));
+        if !open {
+            self.halt.episode_seq = self.halt.episode_seq.saturating_add(1);
+            self.halt.episodes.push(Episode {
+                key: format!("nonplain#{}", self.halt.episode_seq),
+                open: true,
+                post: owed(texts::nonplain()),
+            });
+            self.save_halt()?;
+        }
+        self.pin(Record {
+            id: item.id.clone(),
+            created,
+            body: body.to_owned(),
+            pinned: Pinned::Nonplain,
+            effect: Effect::Nonplain,
+            post: Post::None,
+        })
+    }
+
+    /// Write a new record and index it.
+    fn pin(&mut self, record: Record) -> Step {
+        let id = record.id.clone();
+        if self.index(record).is_err() {
+            return Err(self.die());
+        }
+        self.save_record(&id)
+    }
+
+    /// Decide and perform one owner root's route.
+    fn route(
+        &mut self,
+        item: &Item,
+        created: i64,
+        body: &str,
+        cx: Ctx<'_>,
+        out: &mut Cycle,
+    ) -> Step<Disposal> {
+        let sticky = match read_with(&self.paths.file("current_target"), parse_selection) {
+            Ok(None) => Sticky::Unset,
+            Ok(Some((session, agent))) => Sticky::Set { session, agent },
+            Err(Damage) => Sticky::Corrupt,
+        };
+        let inbound = Inbound {
+            text: body,
+            reply_to: None,
+        };
+        let route = routing::decide(
+            inbound,
+            &cx.world.running(),
+            &sticky,
+            &cx.world.seat(),
+            cx.now,
+        );
+        let record = |pinned, effect, text: String| Record {
+            id: item.id.clone(),
+            created,
+            body: body.to_owned(),
+            pinned,
+            effect,
+            post: owed(text),
+        };
+        let reply = match route {
+            Route::Chat { target, text, .. } => {
+                return self.chat(item, created, (body, &text), &target, cx, out);
+            }
+            Route::Use { session, agent } => {
+                let text = texts::selected(&session, &agent);
+                let pinned = Pinned::Select(Some((session, agent)));
+                return self.select(record(pinned, Effect::SelectionPending, text));
+            }
+            Route::Unuse => {
+                let pinned = Pinned::Select(None);
+                return self.select(record(pinned, Effect::SelectionPending, texts::cleared()));
+            }
+            Route::Quota => cx.effects.quota(cx.now),
+            Route::Answer(text) | Route::Refused { notice: text, .. } => texts::translate(&text),
+            Route::Restart => texts::RESTART.to_owned(),
+        };
+        self.pin(record(Pinned::Reply, Effect::Answered, reply))?;
+        Ok(Disposal::Seen)
+    }
+
+    /// Steps n1 to n3 of a selection.
+    fn select(&mut self, record: Record) -> Step<Disposal> {
+        let id = record.id.clone();
+        self.pin(record)?;
+        self.at(Crash::SelectionPinned)?;
+        self.apply_selection(&id)?;
+        Ok(Disposal::Seen)
+    }
+
+    /// Steps n2 and n3: write the pinned selection, then mark it answered.
+    pub(super) fn apply_selection(&mut self, id: &str) -> Step {
+        let Some(Pinned::Select(selection)) =
+            self.records.get(id).map(|record| record.pinned.clone())
+        else {
+            return Ok(());
+        };
+        let path = self.paths.file("current_target");
+        match &selection {
+            Some((session, agent)) => {
+                self.persist(&path, &routing::render_sticky(session, agent))?;
+            }
+            None if occupied(&path) => {
+                let root = self.paths.root.clone();
+                if std::fs::remove_file(&path)
+                    .and_then(|()| sync_dir(&root))
+                    .is_err()
+                {
+                    return Err(self.die());
+                }
+            }
+            None => {}
+        }
+        self.at(Crash::SelectionWritten)?;
+        if let Some(record) = self.records.get_mut(id) {
+            record.effect = Effect::Answered;
+        }
+        self.save_record(id)?;
+        self.at(Crash::Answered)?;
+        Ok(())
+    }
+
+    /// Step 1 of a Chat route: mint a stable request id, pin the record,
+    /// then carry it.
+    fn chat(
+        &mut self,
+        item: &Item,
+        created: i64,
+        (body, text): (&str, &str),
+        target: &Target,
+        cx: Ctx<'_>,
+        out: &mut Cycle,
+    ) -> Step<Disposal> {
+        let Some(dir) = target.dir.to_str().map(ToOwned::to_owned) else {
+            return Ok(Disposal::Kept);
+        };
+        let mut minted = None;
+        for mint in 0..MINT_TRIES {
+            let candidate = mint_id(&item.id, created, mint);
+            if self.minted.contains(&candidate) {
+                continue;
+            }
+            match cx.effects.claimed(&target.dir, &candidate) {
+                Ok(true) => {}
+                Ok(false) => {
+                    minted = Some((candidate, mint));
+                    break;
+                }
+                Err(_) => {
+                    self.class("mint", cx.now, out)?;
+                    return Ok(Disposal::Kept);
+                }
+            }
+        }
+        let Some((minted, mint)) = minted else {
+            self.class("collision", cx.now, out)?;
+            return Ok(Disposal::Kept);
+        };
+        self.pin(Record {
+            id: item.id.clone(),
+            created,
+            body: body.to_owned(),
+            pinned: Pinned::Chat {
+                session: target.session.clone(),
+                dir,
+                session_id: target.session_id.clone(),
+                pair: target.pair.clone(),
+                seat: target.seat.clone(),
+                minted,
+                mint,
+                text: text.to_owned(),
+            },
+            effect: Effect::Pending {
+                transient: 0,
+                hard: 0,
+            },
+            post: Post::None,
+        })?;
+        self.at(Crash::ChatPinned)?;
+        self.submit_pinned(&item.id, cx.effects, out)?;
+        Ok(Disposal::Seen)
+    }
+
+    /// A complete scan: reconcile nonces, tell holds, close episodes, evict
+    /// below the horizon, and open the next window.
+    fn complete_scan(&mut self, cx: Ctx<'_>, out: &mut Cycle) -> Step {
+        self.reconcile(cx.now, out)?;
+        let classes: BTreeSet<String> = self.scan.classes.iter().cloned().collect();
+        let mut changed = false;
+        for class in CLASSES {
+            if !classes.contains(class) {
+                changed |= self.untell(class);
+            }
+        }
+        if !classes.contains("nonplain") {
+            for episode in &mut self.halt.episodes {
+                if episode.open && episode.key.starts_with("nonplain#") {
+                    episode.open = false;
+                    changed = true;
+                }
+            }
+            self.halt
+                .episodes
+                .retain(|episode| episode.open || matches!(episode.post, Post::Owed { .. }));
+        }
+        if changed {
+            self.save_halt()?;
+        }
+        self.evict(cx.floor())?;
+        self.scan.scan = self.scan.scan.saturating_add(1);
+        self.scan.cursor = None;
+        self.scan.pages = 0;
+        self.scan.restart_used = false;
+        self.scan.candidates.clear();
+        self.scan.classes.clear();
+        self.save_scan()
+    }
+
+    /// Exactly one distinct candidate settles its nonce; two or more are told.
+    fn reconcile(&mut self, now: i64, out: &mut Cycle) -> Step {
+        let unresolved: Vec<(u64, String)> = self.unresolved().collect();
+        let held = self.held.len();
+        for (seq, nonce) in unresolved {
+            let fresh: Vec<String> = self
+                .scan
+                .candidates
+                .iter()
+                .filter(|(candidate, _)| *candidate == nonce)
+                .flat_map(|(_, ids)| ids.iter())
+                .filter(|id| !self.sent_ids.contains(*id))
+                .cloned()
+                .collect();
+            if let [id] = fresh.as_slice() {
+                self.created(seq, id.clone())?;
+                continue;
+            }
+            if fresh.len() > 1 && self.tell(&format!("dup:{nonce}")) {
+                self.save_halt()?;
+                let nonce = nonce.clone();
+                self.notice(Notice::DuplicateNonce { nonce }, now, out);
+            }
+            if self.tell(&format!("held:{nonce}")) {
+                self.save_halt()?;
+                self.notice(Notice::Held { nonce, count: held }, now, out);
+            }
+        }
+        Ok(())
+    }
+
+    /// Evict seen ids and prune ledger records that fell below the horizon.
+    fn evict(&mut self, floor: i64) -> Step {
+        let named: BTreeSet<String> = self
+            .intents
+            .values()
+            .filter_map(|intent| match &intent.owner {
+                Owner::Ledger(id) => Some(id.clone()),
+                Owner::Episode(_) => None,
+            })
+            .collect();
+        let prune: Vec<String> = self
+            .records
+            .values()
+            .filter(|record| {
+                record.created < floor
+                    && record.effect.is_final()
+                    && matches!(record.post, Post::None | Post::Done | Post::Skipped)
+                    && !named.contains(&record.id)
+            })
+            .map(|record| record.id.clone())
+            .collect();
+        for id in &prune {
+            if let Some(record) = self.records.remove(id) {
+                self.names.remove(&record_name(id));
+                if let Pinned::Chat { minted, .. } = &record.pinned {
+                    self.minted.remove(minted);
+                }
+            }
+            if std::fs::remove_file(self.paths.record(id)).is_err() {
+                return Err(self.die());
+            }
+        }
+        let before = self.seen.len();
+        let records = &self.records;
+        self.seen
+            .retain(|id, created| *created >= floor || records.contains_key(id));
+        if before != self.seen.len() || !prune.is_empty() {
+            self.save_seen()?;
+        }
+        if !prune.is_empty() && sync_dir(&self.paths.ingress_dir()).is_err() {
+            return Err(self.die());
+        }
+        Ok(())
+    }
+}

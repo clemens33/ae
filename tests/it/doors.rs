@@ -306,6 +306,7 @@ fn the_listener_door_has_exactly_one_product_site() {
             // The Teams gateway binds only its cfg(test) loopback fixtures.
             "src/l3_services/teams/settings/tests.rs".to_owned(),
             "src/l3_services/teams/tests.rs".to_owned(),
+            "src/l3_services/teams/worker/tests/fixture.rs".to_owned(),
             "src/l3_services/telegram.rs".to_owned(),
             "src/l3_services/upgrade.rs".to_owned(),
             "src/l5_ui/app/tests/apporch_web_spec.rs".to_owned(),
