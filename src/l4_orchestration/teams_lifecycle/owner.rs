@@ -139,11 +139,14 @@ fn valid(owner: &Owner) -> bool {
         && version_ok(&owner.version)
 }
 
-/// An absolute path of printable, non-space bytes, at most [`SOCKET_MAX`].
-fn socket_ok(socket: &str) -> bool {
+/// An absolute path of printable ASCII bytes, the space included (the record
+/// separates fields with tabs), at most [`SOCKET_MAX`].
+pub(crate) fn socket_ok(socket: &str) -> bool {
     socket.starts_with('/')
         && socket.len() <= SOCKET_MAX
-        && socket.bytes().all(|byte| byte.is_ascii_graphic())
+        && socket
+            .bytes()
+            .all(|byte| byte == b' ' || byte.is_ascii_graphic())
 }
 
 /// One to [`crate::procs::START_IDENTITY_MAX`] ASCII letters and digits.

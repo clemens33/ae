@@ -175,8 +175,9 @@ pub fn daemon(tail: &[String], census: Census, err: &mut impl Write) -> crate::e
         return Ok(EXIT_FAILED);
     };
     let settings = match load_settings(&args.paths.config, &args.paths.home) {
-        Ok(Some(settings)) => settings,
-        Ok(None) => return Ok(0),
+        Ok(Some(settings)) if settings.enabled() => settings,
+        // A stop that ran since the intent read wins.
+        Ok(_) => return Ok(0),
         Err(why) => {
             writeln!(err, "teams: {why}")?;
             return Ok(EXIT_FAILED);
@@ -191,6 +192,16 @@ pub fn daemon(tail: &[String], census: Census, err: &mut impl Write) -> crate::e
             return Ok(EXIT_FAILED);
         }
     };
+    // The last look before start can see us: a stop that recorded
+    // enabled = false while the state opened wins, and no record is written.
+    match enabled(&args.paths.config) {
+        Ok(true) => {}
+        Ok(false) => return Ok(0),
+        Err(()) => {
+            writeln!(err, "teams: cannot read the [teams] intent")?;
+            return Ok(EXIT_FAILED);
+        }
+    }
     if let Err(why) = owner::write(&state, &record) {
         writeln!(err, "teams: cannot write the owner record ({why})")?;
         return Ok(EXIT_FAILED);
@@ -245,7 +256,7 @@ fn prove_self(given: &ServerId, stamp: &str) -> Option<Owner> {
     let me = std::process::id();
     // Every later read and the guarded write address the PHYSICAL socket the
     // given server answered with, so the record names exactly what was proven.
-    let socket = transport::observe_socket_path(given)?;
+    let socket = transport::observe_socket_path(given).filter(|socket| owner::socket_ok(socket))?;
     let physical = ServerId::Selected(Selector::Socket(PathBuf::from(&socket)));
     let server = &physical;
     let identity = transport::observe_server_identity(server)?;

@@ -43,13 +43,16 @@ pub const USAGE: &str = "Usage: ae teams <start|stop|status> [--config <file>] [
 /// The tmux session the bridge runs in.
 pub const TMUX_SESSION: &str = "ae-teams";
 
+/// The daemon body's internal verb; the CLI shell parses it from here.
+pub const RUN_COMMAND: &str = "_teams-run";
+
 /// The Teams bridge's lifecycle.
 pub(crate) const TEAMS: Lifecycle = Lifecycle {
     tmux_session: TMUX_SESSION,
     state_dir: "teams",
     section: "teams",
     control_lock: "control.lock",
-    run_command: crate::cli::TEAMS_RUN,
+    run_command: RUN_COMMAND,
 };
 
 /// The owner lock's name inside the state directory.
@@ -250,8 +253,9 @@ pub fn run(
                     return Ok(EXIT_USAGE);
                 };
                 match word.as_str() {
-                    "--config" => paths.config = given.into(),
-                    "--home" => paths.home = given.into(),
+                    // Absolute before the daemon runs in another directory.
+                    "--config" => paths.config = crate::doors::cwd().join(given),
+                    "--home" => paths.home = crate::doors::cwd().join(given),
                     "--server-kind" => given.clone_into(&mut kind),
                     _ => given.clone_into(&mut value),
                 }
@@ -333,6 +337,25 @@ fn settings_of(paths: &Paths, err: &mut impl Write) -> crate::error::Result<Opti
     }
 }
 
+/// Record `enabled = true`; `false` with the refusal written when the write
+/// failed or the `[teams]` section is gone.
+fn record_enabled(paths: &Paths, err: &mut impl Write) -> crate::error::Result<bool> {
+    match intent::persist(&paths.config, true, INTENT_WAIT) {
+        Ok(Intent::Section { enabled: true }) => Ok(true),
+        Ok(_) => {
+            writeln!(
+                err,
+                "ae teams: not configured (the [teams] section is gone); nothing was started"
+            )?;
+            Ok(false)
+        }
+        Err(why) => {
+            writeln!(err, "ae teams: could not record teams.enabled ({why:?})")?;
+            Ok(false)
+        }
+    }
+}
+
 /// The start path with the core and the acknowledgement bound named.
 ///
 /// # Errors
@@ -396,19 +419,8 @@ pub(crate) fn start_with(
             return Ok(EXIT_FAILED);
         }
     }
-    match intent::persist(&paths.config, true, INTENT_WAIT) {
-        Ok(Intent::Section { enabled: true }) => {}
-        Ok(_) => {
-            writeln!(
-                err,
-                "ae teams: not configured (the [teams] section is gone); nothing was started"
-            )?;
-            return Ok(EXIT_FAILED);
-        }
-        Err(why) => {
-            writeln!(err, "ae teams: could not record teams.enabled ({why:?})")?;
-            return Ok(EXIT_FAILED);
-        }
+    if !record_enabled(paths, err)? {
+        return Ok(EXIT_FAILED);
     }
     drop(lock);
     spawn_and_wait(paths, server, core, ack_wait, out, err)
@@ -454,8 +466,7 @@ fn held_start(
     match runtime(state) {
         Runtime::Running(proven) => {
             let (record, _) = *proven;
-            if let Err(why) = intent::persist(&paths.config, true, INTENT_WAIT) {
-                writeln!(err, "ae teams: could not record teams.enabled ({why:?})")?;
+            if !record_enabled(paths, err)? {
                 return Ok(EXIT_FAILED);
             }
             writeln!(
@@ -554,13 +565,29 @@ fn stop(paths: &Paths, out: &mut impl Write, err: &mut impl Write) -> crate::err
             )?;
             return Ok(EXIT_FAILED);
         }
+        // Default off: no section and no state directory at all.
         Ok(Intent::NoConfig | Intent::NoSection)
-            if store::prove_real_directory(&state).is_err() =>
+            if matches!(
+                store::source_presence(&state),
+                store::SourcePresence::Absent
+            ) =>
         {
             writeln!(out, "ae teams: was not running")?;
             return Ok(0);
         }
         Ok(_) => {}
+    }
+    if !matches!(
+        store::source_presence(&state),
+        store::SourcePresence::Absent
+    ) && store::prove_real_directory(&state).is_err()
+    {
+        writeln!(
+            err,
+            "ae teams: no kill: {} is not a real directory; nothing was stopped",
+            state.display()
+        )?;
+        return Ok(EXIT_FAILED);
     }
     let Ok(_control) = control_lock_for(&TEAMS, &paths.ae_home, CONTROL_WAIT) else {
         writeln!(err, "ae teams: busy (start/stop in progress) — try again")?;

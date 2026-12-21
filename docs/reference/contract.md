@@ -183,7 +183,7 @@ A file may name its own layer and the layers below it. A `crate::` path that nam
   reseat, rename, lifecycle, teardown, the watchdog daemon. Modules: `session_launch`,
   `request_verb`, `effort`, `migrate`, `lifecycle`, `spawn`, `reseat`, `seat_relaunch`, `rename`,
   `autoreseat`, `autotrust`, `watchdog_daemon`, `watchdog_glue`, `watchdog_lifecycle`,
-  `telegram_lifecycle`, `orchestrator`, `orchestrator_autostart`, `seatpack`, `seatcompact`, `seatcompact_run`, `restore`,
+  `telegram_lifecycle`, `teams_lifecycle`, `orchestrator`, `orchestrator_autostart`, `seatpack`, `seatcompact`, `seatcompact_run`, `restore`,
   `teardown`, `interrupt`, `resubmit`, `session_notice`, `worktrees`.
 - **5 terminal UI** — what the human sees and presses: `ae chat`, `ae app`, the menus, the overview,
   the monitor, the reader, `ae doctor`. Modules: `console`, `clipboard`, `doctor`, `app`,

@@ -134,7 +134,7 @@ pub const TELEGRAM: &str = "_telegram";
 
 /// The Teams bridge daemon's surface — `_teams-run <ae-home> [--config <p>]
 /// [--home <p>] [--server-kind <k> --server <v>] --stamp <uuid>`.
-pub const TEAMS_RUN: &str = "_teams-run";
+pub const TEAMS_RUN: &str = crate::teams_lifecycle::RUN_COMMAND;
 
 /// The Teams bridge's LIFECYCLE: `_teams <start|stop|status> [--config <f>]
 /// [--home <d>]`. The body is [`TEAMS_RUN`]; this starts and stops it.

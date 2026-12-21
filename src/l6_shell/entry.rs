@@ -234,6 +234,8 @@ Usage:
                          Toggle the stale-agent watchdog for a session
   ae telegram <start|stop|status>
                          Machine-global Telegram bridge (forwards events to a chat)
+  ae teams <start|stop|status>
+                         Teams bridge, one daemon per state root (off by default)
   ae stop [name]         Pause session, keep ae + agent conversation state for resume
                          (or 'ae stop all')
   ae compact [name]
@@ -710,10 +712,7 @@ pub fn route(preamble: &Preamble, argv: &[String], pane: Option<&str>) -> Route 
             crate::cli::TELEGRAM,
             &telegram_tail(preamble, &tail()),
         )),
-        Some("teams") => Route::Core(with_head(
-            crate::cli::TEAMS,
-            &telegram_tail(preamble, &tail()),
-        )),
+        Some("teams") => Route::Core(with_head(crate::cli::TEAMS, &teams_tail(preamble, &tail()))),
         Some("end") => Route::Core(with_head(crate::cli::END, &tail())),
         // The same end; the marker keeps the word the user typed for refusals.
         Some("rm") => {
@@ -800,6 +799,21 @@ fn telegram_tail(preamble: &Preamble, tail: &[String]) -> Vec<String> {
     words.push("--home".to_owned());
     words.push(preamble.home.to_string_lossy().into_owned());
     words.extend(preamble.server_argv());
+    words
+}
+
+/// `ae teams`'s argv: the selected config and the resolved server FIRST, so a
+/// flag the human typed after them wins (the lifecycle reads the last one), and
+/// no `--home`: the bridge expands `~` against the user's own home, which the
+/// lifecycle derives from the state root.
+fn teams_tail(preamble: &Preamble, tail: &[String]) -> Vec<String> {
+    let mut words = Vec::new();
+    if let Some(global) = &preamble.global {
+        words.push("--config".to_owned());
+        words.push(global.to_string_lossy().into_owned());
+    }
+    words.extend(preamble.server_argv());
+    words.extend_from_slice(tail);
     words
 }
 
