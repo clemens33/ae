@@ -500,5 +500,57 @@ pub(crate) enum Crash {
     PageCheckpointed,
 }
 
+/// The durable halts of the state directory `state`, in status order, read
+/// without opening the worker; none when nothing was ever halted.
+///
+/// # Errors
+/// The halt file is there and cannot be read or parsed strictly.
+pub fn read_halts(state: &Path) -> Result<Vec<Halt>, Unreadable> {
+    let halt = read_with(&state.join("halt"), store::parse_halt).map_err(|Damage| Unreadable)?;
+    let rows = halt.map(|halt| halt.halts).unwrap_or_default();
+    Ok(HALT_ORDER
+        .iter()
+        .filter(|(kind, _)| rows.iter().any(|row| row.kind == *kind))
+        .map(|(_, halt)| *halt)
+        .collect())
+}
+
+/// The halts an owner's `ae teams start` releases: everything but `Auth`,
+/// which the worker re-checks by itself, and the rate hold, which is time.
+const RELEASABLE: [Halt; 3] = [Halt::Send, Halt::Target, Halt::Account];
+
+impl Worker {
+    /// Release the `Send`, `Target` and `Account` halts by the owner's word,
+    /// with no gateway call: the rows go durably, `Auth` and the rate hold
+    /// stay, and each released halt leaves one local line in the alerts file.
+    /// Returns the released halts in status order.
+    ///
+    /// # Errors
+    /// The worker is dead, or the halt file could not be written.
+    pub fn release_halts(&mut self) -> Result<Vec<Halt>, ResolveError> {
+        if self.dead {
+            return Err(ResolveError::Io);
+        }
+        let released: Vec<(&str, Halt)> = HALT_ORDER
+            .iter()
+            .filter(|(kind, halt)| RELEASABLE.contains(halt) && self.halted(kind))
+            .copied()
+            .collect();
+        if released.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.halt
+            .halts
+            .retain(|row| !released.iter().any(|(kind, _)| row.kind == *kind));
+        self.save_halt().map_err(|_| ResolveError::Io)?;
+        let now = crate::time::Timestamp::now();
+        for (_, halt) in &released {
+            let line = format!("{now} Released({halt:?})\n");
+            let _ = store::append_log(&self.paths.file("alerts"), &line);
+        }
+        Ok(released.into_iter().map(|(_, halt)| halt).collect())
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -7,6 +7,7 @@ mod worker;
 
 pub use settings::{Settings, SettingsError, load_settings, parse_target};
 pub use wire::{cursor_matches, read_envelope};
+pub use worker::read_halts;
 pub use worker::{
     Carried, Carry, Cycle, Effects, Live, Notice, OpenError, Resolution, ResolveError, Status,
     Unreadable, Worker, journal_claimed, journal_replayed,
