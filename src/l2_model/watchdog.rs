@@ -978,12 +978,20 @@ pub fn limit_notice(buf: &str, agent_bin: &str) -> Option<String> {
 /// The live limit footer row of `buf`, as drawn, when Claude draws it under an
 /// empty box with no running turn
 /// ([`crate::harness_state::claude_limit_footer_live`]) — the limit a seat
-/// shows once its limit dialog was answered — or `None`.
+/// shows once its limit dialog was answered — or `None`. The footer alone is
+/// no proof: 2.1.317 draws it under work that followed its limit row too. So
+/// the newest block above the box must be the answer's own cell
+/// ([`answered_above_box`]), and a running turn is refused wherever its row is
+/// drawn: a work row under the spinner would hide it from the frame's verdict.
 fn footer_row<'a>(buf: &'a str, agent_bin: &str) -> Option<&'a str> {
     let tool = crate::tool::ToolKind::from_binary_name(agent_bin);
     if tool != crate::tool::ToolKind::Claude
         || !crate::harness_state::claude_limit_footer_live(buf, tool)
+        || !answered_above_box(buf)
         || crate::harness_state::read_frame(buf, tool).is_some_and(|frame| frame.state.is_busy())
+        || buf
+            .lines()
+            .any(|row| crate::harness_state::claude_spinner(row.trim()))
     {
         return None;
     }
@@ -992,6 +1000,45 @@ fn footer_row<'a>(buf: &'a str, agent_bin: &str) -> Option<&'a str> {
             .trim_start()
             .starts_with(crate::harness_state::CLAUDE_LIMIT_FOOTER)
     })
+}
+
+/// The head of the cell Claude Code 2.1.353 draws when its limit dialog was
+/// answered with a wait (measured 2026-12-21), after the `⎿`.
+const CLAUDE_ANSWERED_HEAD: &str = "Claude Code will continue automatically at ";
+
+/// Whether the newest block above the bottom-most bare `❯` box is the answered
+/// limit's own cell: past blank rows, only that cell's indented wrap rows, then
+/// its `⎿` head. Any other row first — a turn's row, an echo, prose at column 0
+/// — is no such cell.
+fn answered_above_box(buf: &str) -> bool {
+    let rows: Vec<&str> = buf.lines().collect();
+    let Some(prompt) = rows
+        .iter()
+        .rposition(|row| row.trim_matches([' ', '\u{a0}']) == "❯")
+    else {
+        return false;
+    };
+    // The row above the prompt is the box's own top rule.
+    let above = rows[..prompt.saturating_sub(1)]
+        .iter()
+        .rev()
+        .skip_while(|row| row.trim().is_empty());
+    for row in above {
+        let text = row.trim_start_matches([' ', '\u{a0}']);
+        if let Some(head) = text.strip_prefix('⎿') {
+            return head
+                .trim_start_matches([' ', '\u{a0}'])
+                .starts_with(CLAUDE_ANSWERED_HEAD);
+        }
+        let wrapped = text.len() < row.len()
+            && !text.is_empty()
+            && !text.starts_with(CLAUDE_ROW_MARKS)
+            && !text.starts_with('❯');
+        if !wrapped {
+            return false;
+        }
+    }
+    false
 }
 
 /// Whether `buf` shows the live limit footer under an empty box with no running
@@ -1609,9 +1656,9 @@ fn limit_menu<'a>(buf: &'a str, menu: &Menu) -> Option<Dialog<'a>> {
     })?;
     let options = &rows[title + 1..hint];
     let stops = (0..options.len()).any(|at| wrapped_option(options, at, menu));
-    let chosen = options
-        .iter()
-        .any(|row| row.trim_start().starts_with(menu.selected));
+    let chosen = options.iter().any(|row| {
+        row.trim_start().starts_with(menu.selected) && numbered(row.trim(), menu.selected)
+    });
     (stops && chosen).then_some(Dialog { rows, title, hint })
 }
 
@@ -1629,18 +1676,29 @@ fn menu_rule(rule: &str, body: &[&str], glyphs: &[char]) -> bool {
         && body.iter().all(|row| row.chars().count() <= width)
 }
 
-/// Whether the option at `at` is the menu's stop: its text, joined with the
-/// option's own wrapped rows — non-blank rows that open no `N. ` option of
+/// Whether the option at `at` is the menu's stop: a row that opens a numbered
+/// option, whose text, joined with the option's own wrapped rows — non-blank
+/// rows indented deeper than the option row that open no `N. ` option of
 /// their own — starts with `menu.stop`. The join stops once it is as long as
 /// the stop, so a later option is never read into it.
 fn wrapped_option(options: &[&str], at: usize, menu: &Menu) -> bool {
-    let mut text = option_text(options[at], menu.selected).to_owned();
-    for row in options[at + 1..].iter().map(|row| row.trim()) {
-        if text.len() >= menu.stop.len() || row.is_empty() || numbered(row, menu.selected) {
+    let anchor = options[at];
+    if !numbered(anchor.trim(), menu.selected) {
+        return false;
+    }
+    let indent = |row: &str| row.len() - row.trim_start().len();
+    let mut text = option_text(anchor, menu.selected).to_owned();
+    for row in &options[at + 1..] {
+        let wrapped = row.trim();
+        if text.len() >= menu.stop.len()
+            || wrapped.is_empty()
+            || indent(row) <= indent(anchor)
+            || numbered(wrapped, menu.selected)
+        {
             break;
         }
         text.push(' ');
-        text.push_str(row);
+        text.push_str(wrapped);
     }
     text.starts_with(menu.stop)
 }
