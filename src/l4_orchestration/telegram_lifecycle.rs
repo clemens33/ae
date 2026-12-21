@@ -730,8 +730,10 @@ pub fn persist_intent(config: &Path, value: bool) -> io::Result<()> {
 ///
 /// # Errors
 ///
-/// The read or the atomic publish failing.
+/// The shared config-write lock staying held, or the read or the atomic
+/// publish failing.
 pub(crate) fn persist_intent_in(config: &Path, section: &str, value: bool) -> io::Result<()> {
+    let _held = config_write_lock(config, CONFIG_WRITE_WAIT)?;
     let current = read_config(config);
     let mode = current.as_ref().map_or(0o600, |_| config_mode(config));
     let next = rewritten_in(current.as_deref(), section, value);
@@ -800,6 +802,38 @@ pub(crate) fn rewritten_in(current: Option<&str>, section: &str, value: bool) ->
         out.push_str(&setting);
     }
     out
+}
+
+/// How long a config writer waits for the shared config-write lock.
+const CONFIG_WRITE_WAIT: Duration = Duration::from_secs(2);
+
+/// Take the config-write lock every intent writer shares for `config`, waiting
+/// at most `wait`. Telegram and Teams rewrite the same file, so each
+/// read-modify-publish runs under it. The lock is `.<name>.write.lock` beside
+/// the config.
+///
+/// # Errors
+///
+/// The lock path being refused, or the lock still held at `wait`.
+pub(crate) fn config_write_lock(config: &Path, wait: Duration) -> io::Result<std::fs::File> {
+    let directory = config
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = config
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or("config");
+    crate::store::lock(&directory.join(format!(".{name}.write.lock")), wait)
+}
+
+/// Publish a whole config text at `config`, keeping the file's own mode.
+///
+/// # Errors
+///
+/// The atomic publish failing.
+pub(crate) fn publish_config(config: &Path, bytes: &[u8]) -> io::Result<()> {
+    publish(config, bytes, config_mode(config))
 }
 
 /// Publish `bytes` at `path` atomically: a temp beside it, the mode set on the

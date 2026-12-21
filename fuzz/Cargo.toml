@@ -762,3 +762,10 @@ path = "fuzz_targets/teams_scan.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "teams_owner"
+path = "fuzz_targets/teams_owner.rs"
+test = false
+doc = false
+bench = false

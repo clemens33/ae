@@ -145,6 +145,7 @@ pub use l4_orchestration::seatpack;
 pub use l4_orchestration::session_launch;
 pub use l4_orchestration::session_notice;
 pub use l4_orchestration::spawn;
+pub use l4_orchestration::teams_lifecycle;
 pub use l4_orchestration::teardown;
 pub use l4_orchestration::telegram_lifecycle;
 pub use l4_orchestration::watchdog_daemon;
@@ -6503,6 +6504,12 @@ pub fn run_with(
         cli::Request::Telegram { tail } => with_state_root(err, |root, err| {
             telegram_lifecycle::run(root, tail, out, err)
         })?,
+        cli::Request::Teams { tail } => {
+            with_state_root(err, |root, err| teams_lifecycle::run(root, tail, out, err))?
+        }
+        cli::Request::TeamsRun { tail } => {
+            teams_lifecycle::daemon(tail, settings_menu::role_holder, err)?
+        }
         cli::Request::WatchdogRun {
             dir,
             knobs,

@@ -384,6 +384,7 @@ pub const ROUTED_VERBS: &[&str] = &[
     "stats",
     "status",
     "stop",
+    "teams",
     "telegram",
     "transfer",
     "upgrade",
@@ -707,6 +708,10 @@ pub fn route(preamble: &Preamble, argv: &[String], pane: Option<&str>) -> Route 
         )),
         Some("telegram") => Route::Core(with_head(
             crate::cli::TELEGRAM,
+            &telegram_tail(preamble, &tail()),
+        )),
+        Some("teams") => Route::Core(with_head(
+            crate::cli::TEAMS,
             &telegram_tail(preamble, &tail()),
         )),
         Some("end") => Route::Core(with_head(crate::cli::END, &tail())),

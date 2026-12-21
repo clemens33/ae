@@ -21,6 +21,7 @@ pub mod seatpack;
 pub mod session_launch;
 pub mod session_notice;
 pub mod spawn;
+pub mod teams_lifecycle;
 pub mod teardown;
 pub mod telegram_lifecycle;
 pub mod watchdog_daemon;

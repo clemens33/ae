@@ -132,6 +132,14 @@ pub const WATCHDOG: &str = "_watchdog";
 /// <f>] [--home <d>]`. The body is [`TELEGRAM_RUN`]; this starts and stops it.
 pub const TELEGRAM: &str = "_telegram";
 
+/// The Teams bridge daemon's surface — `_teams-run <ae-home> [--config <p>]
+/// [--home <p>] [--server-kind <k> --server <v>] --stamp <uuid>`.
+pub const TEAMS_RUN: &str = "_teams-run";
+
+/// The Teams bridge's LIFECYCLE: `_teams <start|stop|status> [--config <f>]
+/// [--home <d>]`. The body is [`TEAMS_RUN`]; this starts and stops it.
+pub const TEAMS: &str = "_teams";
+
 /// The spawn operation: `_spawn <meta-dir> <name> --using <profile> [--]
 /// [prompt]`.
 pub const SPAWN: &str = "_spawn";
@@ -370,6 +378,18 @@ pub enum Request {
     /// `_telegram <start|stop|status> [--config <f>] [--home <d>]` — validated
     /// by [`crate::telegram_lifecycle::run`].
     Telegram {
+        /// Everything after the subcommand, as typed.
+        tail: Vec<String>,
+    },
+    /// `_teams <start|stop|status> [--config <f>] [--home <d>]` — validated by
+    /// [`crate::teams_lifecycle::run`].
+    Teams {
+        /// Everything after the subcommand, as typed.
+        tail: Vec<String>,
+    },
+    /// `_teams-run <ae-home> [flags] --stamp <uuid>` — validated and run by
+    /// [`crate::teams_lifecycle::daemon`].
+    TeamsRun {
         /// Everything after the subcommand, as typed.
         tail: Vec<String>,
     },
@@ -1052,6 +1072,12 @@ impl Request {
             TELEGRAM => Self::Telegram {
                 tail: tail.to_vec(),
             },
+            TEAMS => Self::Teams {
+                tail: tail.to_vec(),
+            },
+            TEAMS_RUN => Self::TeamsRun {
+                tail: tail.to_vec(),
+            },
             MONITOR => Self::parse_monitor(tail),
             NET_PROBE => Self::parse_net_probe(tail),
             COMPACT_FREEZE => Self::parse_compact_freeze(tail),
@@ -1625,8 +1651,10 @@ impl Request {
             | Self::EndNonlocalTeardown { .. }
             | Self::WatchdogRun { .. }
             | Self::TelegramRun { .. }
+            | Self::TeamsRun { .. }
             | Self::Watchdog { .. }
             | Self::Telegram { .. }
+            | Self::Teams { .. }
             | Self::Monitor { .. }
             | Self::NetProbe { .. }
             | Self::CompactFreeze { .. }
@@ -1723,8 +1751,10 @@ impl Request {
             | Self::Launch { .. }
             | Self::Watchdog { .. }
             | Self::Telegram { .. }
+            | Self::Teams { .. }
             | Self::ArchiveFromPreflight { .. }
             | Self::TelegramRun { .. }
+            | Self::TeamsRun { .. }
             | Self::LaunchPlan { .. }
             | Self::End { .. }
             | Self::Stop { .. }

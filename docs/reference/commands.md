@@ -107,6 +107,8 @@ ae watchdog <start|stop|status> [name]
                        Toggle the stale-agent watchdog (per-session, persists across resume)
 ae telegram <start|stop|status>
                        Machine-global Telegram bridge — see Telegram bridge reference
+ae teams <start|stop|status>
+                       Teams bridge, one daemon per state root, off by default — see ae teams
 ae stop [name] [--reason <text>]
                        Pause session, keep ae + agent conversation state for resume;
                        the reason (one line, at most 200 characters) shows in the
@@ -3084,6 +3086,31 @@ preamble. Slice Z3 deleted the wrapper and each of those facts became an env DOO
 reads directly (`CONFIG_FILE`, `AE_HOME`, `AE_TMUX_SERVER` with its kind). See the
 [Telegram bridge](telegram.md) page for setup, config schema, inbound trust boundary, and
 lifecycle.
+
+## `ae teams`
+
+```bash
+ae teams start       # persist enabled=true, spawn the daemon, wait for its owner record
+ae teams stop        # persist enabled=false first, then kill the proven daemon only
+ae teams status      # intent, runtime, halts and the alerts file; writes nothing
+```
+
+The Teams bridge is off by default: without a `[teams]` section `start` refuses with
+`not configured`, and `stop` and `status` report that nothing runs. One daemon serves
+one state root, whatever tmux server it runs on. It holds `<ae-home>/teams/owner.lock`
+and writes `<ae-home>/teams/owner` once it has proven its own pane on the server
+`start` named and opened its state. That record (socket, server identity, pid, start
+identity, session stamp, version) is the acknowledgement `start` waits for, up to 10
+seconds, and the only kill target `stop` accepts. `stop` kills the `ae-teams` session
+on the recorded server, fenced to that server and session incarnation and stamp, so a
+same-name session elsewhere is never touched. A held lock that no record proves reads
+`unknown`: `start` refuses with `state unknown` and `stop` refuses with `no kill:`.
+
+A start on a running daemon releases nothing: it prints the halts and the remedy
+(`ae teams stop`, then `ae teams start` releases Send, Target and Account halts). A
+fresh start releases those three halts before it spawns and leaves an Auth halt and a
+rate hold in place. Autostart, revival and upgrade restarts are not part of this
+command yet.
 
 ## `ae rename [old] <new>`
 
