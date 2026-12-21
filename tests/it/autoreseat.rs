@@ -1229,19 +1229,21 @@ binmode(STDOUT, ':raw');
 $| = 1;
 my $last = '';
 while (1) {
-    my $state = -e "__CLEAR__" ? 'clear' : 'limit';
+    my $state = -e "__CLEAR__" ? 'clear' : -e "__BEFORE__" ? 'before' : 'limit';
     if ($last ne $state) {
         print "\e[H\e[2J";
         if ($state eq 'clear') {
             print "\r\n" x 50;
             print "Usage restored\r\n";
         } else {
-            open(my $frame, '<', "__FRAME__") or die;
+            my $path = $state eq 'before' ? "__BEFORE__" : "__FRAME__";
+            open(my $frame, '<', $path) or die;
             while (my $row = <$frame>) { $row =~ s/\n\z//; print "$row\r\n"; }
             close($frame);
         }
         open(my $drawn, '>', "__DRAWN__.$$") or die;
-        print $drawn $state eq 'limit' ? "__MARK__" : "done (0s)";
+        print $drawn $state eq 'limit' ? "__MARK__"
+            : $state eq 'before' ? "still thinking with xhigh effort" : "done (0s)";
         close($drawn);
         $last = $state;
     }
@@ -1253,6 +1255,9 @@ while (1) {
         open(my $received, '>>', "__RECEIVED__") or die;
         print $received $chunk;
         close($received);
+        open(my $playback, '>>', "__PLAYBACK_RECEIVED__") or die;
+        print $playback $chunk;
+        close($playback);
     }
 }
 "#;
@@ -1273,8 +1278,21 @@ fn limitstop_playback_as(rig: &Rig, tool: &str, frame: &str, agent: &str) -> Str
     .into_iter()
     .find(|row| frame.contains(row))
     .unwrap_or("What do you want to do?");
+    let receipt = rig.scratch.join("limitstop-playback-received");
+    assert!(
+        std::fs::write(&receipt, b"").is_ok(),
+        "empty playback receipt"
+    );
     let body = LIMITSTOP_PLAYBACK
         .replace("__FRAME__", &frame_path.display().to_string())
+        .replace(
+            "__BEFORE__",
+            &rig.scratch
+                .join("limitstop-before.txt")
+                .display()
+                .to_string(),
+        )
+        .replace("__PLAYBACK_RECEIVED__", &receipt.display().to_string())
         .replace("__MARK__", mark)
         .replace(
             "__CLEAR__",
@@ -1402,6 +1420,98 @@ fn a_seat_on_the_limit_menu_is_booked_once_and_moved_by_the_watchdog() {
     assert!(
         limit.contains("1. Stop and wait for limit to reset 2. Wait here"),
         "the record quotes the menu: {limit}"
+    );
+}
+
+const DECEMBER_LIMIT_MENU_FRAME: &str =
+    include_str!("../fixtures/claude-limit-menu/claude-limit-menu-2026-12-21-39col.txt");
+
+#[test]
+fn limitmenu_december_the_watchdog_moves_a_working_seat_after_the_dialog_appears() {
+    let rig = Rig::new("automenu-dec");
+    configure(
+        &rig,
+        "all\nauto_reseat_grace_secs = 0\nauto_reseat_at = 95",
+        "fake-opencode",
+    );
+    let before = rig.scratch.join("limitstop-before.txt");
+    assert!(
+        std::fs::write(
+            &before,
+            include_str!("../fixtures/harness-state/claude-busy-167x40.txt")
+        )
+        .is_ok()
+    );
+    let pane = limitstop_playback(&rig, "claude", DECEMBER_LIMIT_MENU_FRAME);
+    let pid = rig.tool_pid(&pane, "claude").expect("running source");
+    assert_eq!(
+        ae::harness_state::classify(&rig.capture(&pane), ae::tool::ToolKind::Claude),
+        ae::harness_state::HarnessState::Busy
+    );
+    let working = format!(
+        r#"{{"ts":"{}","actor":"scout","actor_slot":"spawned.0","actor_session":"{}","action":"state","ref":"working","summary":"working before the limit"}}"#,
+        Timestamp::now(),
+        rig.session
+    );
+    assert!(
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(rig.dir.join("events.jsonl"))
+            .and_then(|mut file| writeln!(file, "{working}"))
+            .is_ok()
+    );
+    let journal = records(&rig);
+    let declaration =
+        ae::watchdog::latest_relevant_event(&journal, &rig.session, "spawned.0", "scout")
+            .expect("the seat has a current declaration before the limit");
+    assert_eq!(declaration.event.declared_state(), Some("working"));
+    assert!(ae::watchdog::declaration_current(&declaration));
+    assert_eq!(booked(&rig, "limit"), 0);
+
+    assert!(
+        std::fs::remove_file(before).is_ok(),
+        "draw the measured dialog"
+    );
+    let deadline = Instant::now() + BUDGET;
+    while Instant::now() < deadline
+        && !rig
+            .capture(&pane)
+            .contains("enter to confirm · esc to cancel")
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let capture = rig.capture(&pane);
+    assert!(
+        capture.contains("enter to confirm · esc to cancel"),
+        "{capture}"
+    );
+    assert_eq!(
+        rig.tool_pid(&pane, "claude"),
+        Some(pid),
+        "the same tool reached its limit"
+    );
+    assert!(rig.tmux(&["clear-history", "-t", &pane]).0);
+
+    let moved = watch_until(&rig, || booked(&rig, DONE_ACTION) == 1);
+    assert!(moved, "no move: {}\n{}", rig.events(), daemon_err(&rig));
+    assert_eq!(booked(&rig, "limit"), 1, "{}", rig.events());
+    assert_eq!(booked(&rig, ATTEMPT_ACTION), 1, "one attempt");
+    assert_eq!(rig.meta_row("profile.spawned.0"), "fake-opencode");
+    assert!(
+        rig.tool_pid(&pane, "claude").is_none(),
+        "predecessor stopped"
+    );
+    assert!(
+        rig.tool_pid(&pane, "opencode").is_some(),
+        "successor in place"
+    );
+    // The global received log also contains the successor's seed. This log
+    // is only the measured playback tool's own raw stdin, before its stop.
+    let receipt = std::fs::read(rig.scratch.join("limitstop-playback-received"));
+    assert!(
+        receipt.is_ok_and(|bytes| bytes.is_empty()),
+        "no key into the dialog"
     );
 }
 
