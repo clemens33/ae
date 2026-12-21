@@ -154,7 +154,7 @@ impl Worker {
     }
 
     /// Dispose one page, then checkpoint it.
-    fn page(
+    pub(super) fn page(
         &mut self,
         values: &[Value],
         next: Option<String>,
@@ -299,7 +299,7 @@ impl Worker {
 
     /// Whether `id` already has a ledger record, loading one an interrupted
     /// page left.
-    fn known(&mut self, id: &str) -> Result<bool, Damage> {
+    pub(super) fn known(&mut self, id: &str) -> Result<bool, Damage> {
         if self.records.contains_key(id) {
             return Ok(true);
         }
@@ -608,7 +608,7 @@ impl Worker {
     }
 
     /// Evict seen ids and prune ledger records that fell below the horizon.
-    fn evict(&mut self, floor: i64) -> Step {
+    pub(super) fn evict(&mut self, floor: i64) -> Step {
         let named: BTreeSet<String> = self
             .intents
             .values()

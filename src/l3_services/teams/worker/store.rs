@@ -1324,6 +1324,8 @@ mod tests {
         let good =
             "{\"epoch\":\"abcdefgh\",\"seq\":3,\"reserved\":null,\"open\":[1,3],\"gaps\":[2]}\n";
         assert!(parse_nonce(good).is_some());
+        let free = "{\"epoch\":\"abcdefgh\",\"seq\":4,\"reserved\":4,\"open\":[1],\"gaps\":[2]}\n";
+        assert!(parse_nonce(free).is_some(), "seq 3 closed, seq 4 reserved");
         for bad in [
             good.replace("[1,3]", "[3,1]"),
             good.replace("[1,3]", "[1,1]"),
@@ -1341,6 +1343,12 @@ mod tests {
             good.replace("abcdefgh", "abcdefg1"),
             good.replace("[1,3]", "{}"),
             good.replace("[1,3]", "[\"1\"]"),
+            // A reservation is the counter's own seq, never a closed seq
+            // below it, one beyond it or seq 0.
+            free.replace("\"reserved\":4", "\"reserved\":3"),
+            free.replace("\"reserved\":4", "\"reserved\":5"),
+            "{\"epoch\":\"abcdefgh\",\"seq\":0,\"reserved\":0,\"open\":[],\"gaps\":[]}\n"
+                .to_owned(),
         ] {
             assert_eq!(parse_nonce(&bad), None, "{bad:?}");
         }

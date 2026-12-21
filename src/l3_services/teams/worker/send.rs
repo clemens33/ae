@@ -36,7 +36,7 @@ impl Worker {
     }
 
     /// The owners with an owed post that may be sent now.
-    fn owed_owners(&self, now: i64) -> Vec<Owner> {
+    pub(super) fn owed_owners(&self, now: i64) -> Vec<Owner> {
         let mut records: Vec<(&i64, &String)> = self
             .records
             .values()
@@ -308,4 +308,21 @@ fn episode_seq(key: &str) -> u64 {
     key.rsplit_once('#')
         .and_then(|(_, seq)| seq.parse().ok())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::content;
+
+    #[test]
+    fn a_post_keeps_its_limit_and_a_longer_one_is_cut_with_a_marker() {
+        // The limit counts characters, not bytes: each "é" is two bytes.
+        let at_limit = "é".repeat(4000);
+        assert_eq!(content("n-1", &at_limit), format!("[ae n-1] {at_limit}"));
+        let over = "é".repeat(4001);
+        let cut = content("n-1", &over);
+        let body = cut.strip_prefix("[ae n-1] ").expect("label");
+        assert_eq!(body.chars().count(), 4000, "cut to the limit");
+        assert_eq!(body, format!("{}…", "é".repeat(3999)));
+    }
 }

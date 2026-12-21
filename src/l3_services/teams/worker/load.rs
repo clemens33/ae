@@ -197,13 +197,16 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use super::super::cycle::Ctx;
     use super::super::store::{
-        Effect, Intent, IntentState, NonceState, Owner, Pinned, Post, Record, ScanState, SentRow,
-        parse_intent, parse_nonce, parse_seen, record_name, render_intent, render_nonce,
-        render_record, render_scan, render_sent_ids,
+        Effect, Episode, Intent, IntentState, NonceState, Owner, Pinned, Post, Record, ScanState,
+        SentRow, parse_halt, parse_intent, parse_nonce, parse_seen, record_name, render_intent,
+        render_nonce, render_record, render_scan, render_sent_ids,
     };
-    use super::super::{OpenError, Worker};
+    use super::super::{Cycle, Effects, OpenError, Unreadable, Worker};
     use crate::teams::{Client, load_settings};
+    use crate::telegram::inbound::{Origin, Submit, Submitted};
+    use crate::telegram::routing::{RunningSession, Seat, Target, World};
 
     const ACCOUNT: &str = "acct-00000000-0000-0000-0000-000000000042";
     const HASH: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
@@ -473,6 +476,484 @@ mod tests {
             Some(OpenError::Damaged),
             "intents is a file"
         );
+    }
+
+    #[test]
+    fn an_intent_file_holds_the_intent_of_its_own_nonce() {
+        let s = Scratch::new("foreign");
+        drop(s.open().expect("fresh store"));
+        let epoch = s.epoch();
+        let settled = Plant {
+            intents: vec![(1, IntentState::NotSent), (2, IntentState::Dispatched)],
+            sent: Vec::new(),
+            ..whole()
+        };
+        plant(&s, &epoch, &settled);
+        drop(s.open().expect("the settled store opens"));
+        plant(&s, &epoch, &settled);
+        let foreign = Intent {
+            nonce: nonce(&epoch, 3),
+            hash: HASH.to_owned(),
+            state: IntentState::NotSent,
+            owner: Owner::Ledger("root-1".to_owned()),
+            at: STARTED,
+        };
+        private(
+            &s.store().join("intents").join(nonce(&epoch, 1)),
+            &render_intent(&foreign),
+        );
+        assert_eq!(
+            s.open().err(),
+            Some(OpenError::Damaged),
+            "an intent named for another nonce"
+        );
+    }
+
+    fn chat(id: &str, minted: &str) -> Record {
+        Record {
+            id: id.to_owned(),
+            created: STARTED * 1_000_000,
+            body: "hello".to_owned(),
+            pinned: Pinned::Chat {
+                session: "work".to_owned(),
+                dir: "/tmp/work".to_owned(),
+                session_id: "sid-1".to_owned(),
+                pair: Vec::new(),
+                seat: None,
+                minted: minted.to_owned(),
+                mint: 0,
+                text: "hello".to_owned(),
+            },
+            effect: Effect::Sent,
+            post: Post::None,
+        }
+    }
+
+    fn owed(id: &str, second: i64, pinned: Pinned, effect: Effect, nonces: &[&str]) -> Record {
+        Record {
+            id: id.to_owned(),
+            created: (STARTED + second) * 1_000_000,
+            body: "/list".to_owned(),
+            pinned,
+            effect,
+            post: Post::Owed {
+                text: "answer".to_owned(),
+                nonces: nonces.iter().map(|nonce| (*nonce).to_owned()).collect(),
+                invalid: 0,
+            },
+        }
+    }
+
+    #[test]
+    fn an_owed_post_waits_for_its_selection_and_its_unresolved_intent() {
+        let s = Scratch::new("owed");
+        let mut worker = s.open().expect("fresh store");
+        let epoch = s.epoch();
+        let bound = nonce(&epoch, 7);
+        for record in [
+            owed("root-answer", 1, Pinned::Reply, Effect::Answered, &[]),
+            owed(
+                "root-select",
+                2,
+                Pinned::Select(None),
+                Effect::SelectionPending,
+                &[],
+            ),
+            owed("root-bound", 3, Pinned::Reply, Effect::Answered, &[&bound]),
+        ] {
+            worker.records.insert(record.id.clone(), record);
+        }
+        let intent = Intent {
+            nonce: bound,
+            hash: HASH.to_owned(),
+            state: IntentState::Dispatched,
+            owner: Owner::Ledger("root-bound".to_owned()),
+            at: STARTED,
+        };
+        worker.intents.insert(7, intent);
+        let ledger = |ids: &[&str]| -> Vec<Owner> {
+            ids.iter()
+                .map(|id| Owner::Ledger((*id).to_owned()))
+                .collect()
+        };
+        // An inbound bridge never re-sends past an unresolved intent, and a
+        // selection's answer waits until the selection is written.
+        assert_eq!(worker.owed_owners(STARTED + 7200), ledger(&["root-answer"]));
+        // An outbound-only bridge re-sends after one hour.
+        worker.inbound = false;
+        assert_eq!(worker.owed_owners(STARTED + 3599), ledger(&["root-answer"]));
+        assert_eq!(
+            worker.owed_owners(STARTED + 3600),
+            ledger(&["root-answer", "root-bound"])
+        );
+        // The written selection's answer is owed like any other.
+        if let Some(record) = worker.records.get_mut("root-select") {
+            record.effect = Effect::Answered;
+        }
+        assert_eq!(
+            worker.owed_owners(STARTED + 3600),
+            ledger(&["root-answer", "root-select", "root-bound"])
+        );
+    }
+
+    /// A world with no running session and effects no test here reaches.
+    struct Idle;
+
+    impl World for Idle {
+        fn running(&self) -> Vec<RunningSession> {
+            Vec::new()
+        }
+
+        fn seat(&self) -> Seat {
+            Seat::Vacant
+        }
+    }
+
+    impl Submit for Idle {
+        fn submit(&self, _: &Target, _: &str, _: &Origin) -> Submitted {
+            panic!("no page of these tests submits")
+        }
+    }
+
+    impl Effects for Idle {
+        fn replayed(&self, _: &Path, _: &str, _: &str) -> Result<bool, Unreadable> {
+            panic!("no page of these tests reads a journal")
+        }
+
+        fn claimed(&self, _: &Path, _: &str) -> Result<bool, Unreadable> {
+            panic!("no page of these tests reads a journal")
+        }
+
+        fn quota(&self, _: i64) -> String {
+            panic!("no page of these tests answers /quota")
+        }
+    }
+
+    fn final_record(id: &str, created: i64) -> Record {
+        Record {
+            id: id.to_owned(),
+            created,
+            body: "/list".to_owned(),
+            pinned: Pinned::Reply,
+            effect: Effect::Answered,
+            post: Post::Done,
+        }
+    }
+
+    fn seen_file(s: &Scratch) -> Vec<(String, i64)> {
+        let text = fs::read_to_string(s.root.join("teams").join("seen")).expect("seen");
+        parse_seen(&text)
+            .expect("seen parses")
+            .into_iter()
+            .map(|row| (row.id, row.created))
+            .collect()
+    }
+
+    #[test]
+    fn the_first_page_of_a_window_replaces_the_held_roots() {
+        let s = Scratch::new("held");
+        let mut worker = s.open().expect("fresh store");
+        let idle = Idle;
+        let cx = Ctx {
+            now: STARTED,
+            horizon: STARTED - 3600,
+            world: &idle,
+            effects: &idle,
+        };
+        let mut out = Cycle::default();
+        worker.held = vec!["root-last-window".to_owned()];
+        worker
+            .page(&[], Some("c-1".to_owned()), cx, &mut out)
+            .expect("first page");
+        assert!(
+            worker.held.is_empty(),
+            "the first page drops the last window's roots"
+        );
+        worker.held = vec!["root-this-window".to_owned()];
+        worker.page(&[], None, cx, &mut out).expect("second page");
+        assert_eq!(
+            worker.held,
+            vec!["root-this-window".to_owned()],
+            "a later page keeps them"
+        );
+    }
+
+    #[test]
+    fn a_ledger_record_on_disk_is_known_before_it_is_loaded() {
+        let s = Scratch::new("known");
+        let mut worker = s.open().expect("fresh store");
+        let record = final_record("root-on-disk", STARTED * 1_000_000);
+        let ingress = s.root.join("teams").join("ingress");
+        fs::create_dir(&ingress).expect("ingress");
+        private(
+            &ingress.join(record_name(&record.id)),
+            &render_record(&record),
+        );
+        assert_eq!(worker.known("root-absent"), Ok(false));
+        assert_eq!(worker.known("root-on-disk"), Ok(true));
+        assert!(worker.records.contains_key("root-on-disk"), "now indexed");
+    }
+
+    #[test]
+    fn eviction_drops_exactly_what_fell_below_the_horizon_and_persists_it() {
+        let s = Scratch::new("evict");
+        let mut worker = s.open().expect("fresh store");
+        let floor = STARTED * 1_000_000;
+        let ingress = s.root.join("teams").join("ingress");
+        fs::create_dir(&ingress).expect("ingress");
+        let mut owed = final_record("below-owed", floor - 1);
+        owed.post = Post::Owed {
+            text: "answer".to_owned(),
+            nonces: Vec::new(),
+            invalid: 0,
+        };
+        for record in [
+            final_record("below-final", floor - 1),
+            final_record("at-floor", floor),
+            final_record("below-named", floor - 1),
+            owed,
+        ] {
+            private(
+                &ingress.join(record_name(&record.id)),
+                &render_record(&record),
+            );
+            worker.seen.insert(record.id.clone(), record.created);
+            worker.index(record).expect("index");
+        }
+        worker.seen.insert("seen-below".to_owned(), floor - 1);
+        worker.seen.insert("seen-at".to_owned(), floor);
+        worker.save_seen().expect("seen saved");
+        let intent = Intent {
+            nonce: nonce(&s.epoch(), 9),
+            hash: HASH.to_owned(),
+            state: IntentState::Dispatched,
+            owner: Owner::Ledger("below-named".to_owned()),
+            at: STARTED,
+        };
+        worker.intents.insert(9, intent);
+
+        worker.evict(floor).expect("evict");
+        let records: Vec<&str> = worker.records.keys().map(String::as_str).collect();
+        assert_eq!(records, vec!["at-floor", "below-named", "below-owed"]);
+        assert!(
+            !ingress.join(record_name("below-final")).exists(),
+            "pruned on disk"
+        );
+        assert!(ingress.join(record_name("at-floor")).exists());
+        let seen = vec![
+            ("at-floor".to_owned(), floor),
+            ("below-named".to_owned(), floor - 1),
+            ("below-owed".to_owned(), floor - 1),
+            ("seen-at".to_owned(), floor),
+        ];
+        assert_eq!(
+            seen_file(&s),
+            seen,
+            "the seen file holds what is still indexed or recent"
+        );
+
+        // A seen id below the horizon is dropped from the seen file also
+        // when no record is pruned with it.
+        worker.seen.insert("seen-later".to_owned(), floor - 1);
+        worker.save_seen().expect("seen saved");
+        worker.evict(floor).expect("evict again");
+        assert_eq!(worker.records.len(), 3, "nothing more to prune");
+        assert_eq!(seen_file(&s), seen, "the seen file is rewritten");
+    }
+
+    /// Bind a dispatched intent of `owner` at `seq`; returns its nonce.
+    fn dispatched(s: &Scratch, worker: &mut Worker, seq: u64, owner: Owner) -> String {
+        let intent = Intent {
+            nonce: nonce(&s.epoch(), seq),
+            hash: HASH.to_owned(),
+            state: IntentState::Dispatched,
+            owner,
+            at: STARTED,
+        };
+        let bound = intent.nonce.clone();
+        worker.intents.insert(seq, intent);
+        bound
+    }
+
+    fn post_of<'a>(worker: &'a Worker, id: &str) -> &'a Post {
+        &worker.records.get(id).expect("record").post
+    }
+
+    #[test]
+    fn a_created_id_settles_only_its_own_nonce_once() {
+        let s = Scratch::new("created");
+        let mut worker = s.open().expect("fresh store");
+        let n5 = dispatched(&s, &mut worker, 5, Owner::Ledger("r5".to_owned()));
+        let n6 = dispatched(&s, &mut worker, 6, Owner::Ledger("r6".to_owned()));
+        for record in [
+            owed("r5", 1, Pinned::Reply, Effect::Answered, &[&n5]),
+            owed("r6", 2, Pinned::Reply, Effect::Answered, &[&n6]),
+        ] {
+            worker.records.insert(record.id.clone(), record);
+        }
+        worker.sent.push(SentRow {
+            id: "id-1".to_owned(),
+            nonce: n5,
+        });
+        assert_eq!(
+            worker.created(5, "id-2".to_owned()),
+            Ok(false),
+            "a second id"
+        );
+        assert_eq!(worker.sent.len(), 1);
+        assert!(worker.intents.contains_key(&5), "unresolved");
+        assert_eq!(
+            worker.created(6, "id-1".to_owned()),
+            Ok(false),
+            "another nonce's id"
+        );
+        assert!(worker.intents.contains_key(&6), "unresolved");
+        assert_eq!(
+            worker.created(5, "id-1".to_owned()),
+            Ok(true),
+            "its own id again"
+        );
+        assert_eq!(post_of(&worker, "r5"), &Post::Done);
+        assert!(!worker.intents.contains_key(&5), "closed");
+        assert_eq!(worker.created(6, "id-6".to_owned()), Ok(true), "a fresh id");
+        assert_eq!(worker.sent.len(), 2);
+        assert_eq!(post_of(&worker, "r6"), &Post::Done);
+    }
+
+    #[test]
+    fn a_flushed_created_id_settles_the_intent_of_its_own_nonce() {
+        let s = Scratch::new("flush");
+        let mut worker = s.open().expect("fresh store");
+        let n5 = dispatched(&s, &mut worker, 5, Owner::Ledger("r5".to_owned()));
+        let n6 = dispatched(&s, &mut worker, 6, Owner::Ledger("r6".to_owned()));
+        for record in [
+            owed("r5", 1, Pinned::Reply, Effect::Answered, &[&n5]),
+            owed("r6", 2, Pinned::Reply, Effect::Answered, &[&n6]),
+        ] {
+            worker.records.insert(record.id.clone(), record);
+        }
+        worker.sent.push(SentRow {
+            id: "id-5".to_owned(),
+            nonce: n5.clone(),
+        });
+        worker.unwritten = Some((n5, false));
+        worker.flush_unwritten().expect("flush");
+        assert_eq!(worker.unwritten, None);
+        assert_eq!(post_of(&worker, "r5"), &Post::Done);
+        assert!(!worker.intents.contains_key(&5));
+        assert!(worker.intents.contains_key(&6), "another nonce stays");
+        assert!(matches!(post_of(&worker, "r6"), Post::Owed { .. }));
+    }
+
+    #[test]
+    fn a_settled_episode_removes_only_its_own_closed_entry() {
+        let s = Scratch::new("episode");
+        let mut worker = s.open().expect("fresh store");
+        let n7 = dispatched(&s, &mut worker, 7, Owner::Episode("nonplain#1".to_owned()));
+        worker.halt.episode_seq = 3;
+        worker.halt.episodes = vec![
+            Episode {
+                key: "nonplain#1".to_owned(),
+                open: false,
+                post: Post::Owed {
+                    text: "notice".to_owned(),
+                    nonces: vec![n7],
+                    invalid: 0,
+                },
+            },
+            Episode {
+                key: "nonplain#2".to_owned(),
+                open: false,
+                post: Post::Skipped,
+            },
+            Episode {
+                key: "nonplain#3".to_owned(),
+                open: true,
+                post: Post::Done,
+            },
+        ];
+        worker.settle(7).expect("settle");
+        let keys: Vec<&str> = worker
+            .halt
+            .episodes
+            .iter()
+            .map(|episode| episode.key.as_str())
+            .collect();
+        assert_eq!(keys, vec!["nonplain#2", "nonplain#3"]);
+        assert!(!worker.intents.contains_key(&7));
+    }
+
+    #[test]
+    fn owed_episodes_go_out_in_episode_order() {
+        let s = Scratch::new("order");
+        let mut worker = s.open().expect("fresh store");
+        let episode = |key: &str| Episode {
+            key: key.to_owned(),
+            open: false,
+            post: Post::Owed {
+                text: "notice".to_owned(),
+                nonces: Vec::new(),
+                invalid: 0,
+            },
+        };
+        worker.halt.episode_seq = 10;
+        worker.halt.episodes = vec![episode("nonplain#10"), episode("nonplain#9")];
+        assert_eq!(
+            worker.owed_owners(STARTED),
+            vec![
+                Owner::Episode("nonplain#9".to_owned()),
+                Owner::Episode("nonplain#10".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn closing_an_intent_forgets_both_its_notices_durably() {
+        let s = Scratch::new("untell");
+        let mut worker = s.open().expect("fresh store");
+        let n5 = dispatched(&s, &mut worker, 5, Owner::Ledger("r5".to_owned()));
+        let n6 = dispatched(&s, &mut worker, 6, Owner::Ledger("r6".to_owned()));
+        let told = |s: &Scratch| {
+            let text = fs::read_to_string(s.root.join("teams").join("halt")).expect("halt");
+            parse_halt(&text).expect("halt parses").told
+        };
+        worker.halt.told = vec![format!("held:{n5}")];
+        worker.save_halt().expect("halt saved");
+        worker
+            .close_intent(5, IntentState::NotSent)
+            .expect("close 5");
+        assert_eq!(told(&s), Vec::<String>::new(), "one notice told");
+        worker.halt.told = vec![format!("held:{n6}"), format!("dup:{n6}")];
+        worker.save_halt().expect("halt saved");
+        worker
+            .close_intent(6, IntentState::NotSent)
+            .expect("close 6");
+        assert_eq!(told(&s), Vec::<String>::new(), "both notices told");
+    }
+
+    #[test]
+    fn index_holds_one_id_per_file_name_and_per_minted_request_id() {
+        let s = Scratch::new("index");
+        let mut worker = s.open().expect("fresh store");
+        let minted = "ae-20270115T080000Z-0000aaaa";
+        worker.index(chat("root-a", minted)).expect("first record");
+        worker
+            .index(chat("root-a", minted))
+            .expect("the same record again is no conflict");
+        assert_eq!(
+            worker.index(chat("root-b", minted)),
+            Err(super::Damage),
+            "a second id claims the minted request id"
+        );
+        worker
+            .names
+            .insert(record_name("root-c"), "root-a".to_owned());
+        assert_eq!(
+            worker.index(chat("root-c", "ae-20270115T080000Z-0000cccc")),
+            Err(super::Damage),
+            "a second id holds the file name"
+        );
+        assert_eq!(worker.records.len(), 1);
     }
 
     #[test]
