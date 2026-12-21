@@ -5824,6 +5824,8 @@ mod tests {
 
     #[test]
     fn the_december_limit_menu_proves_the_limit_over_an_empty_dialog() {
+        const OPTIONS: &str = "1. Stop and wait for limit to reset 2. Wait here, then continue \
+            automatically at Dec 23 at 12am 3. Switch to usage credits";
         let notice = limit_notice(DECEMBER_LIMIT_MENU, "claude").unwrap_or_default();
         assert!(
             notice.contains("resets Dec 23 at 12am (Europe/Vienna)"),
@@ -5846,8 +5848,6 @@ mod tests {
             .skip(3)
             .collect::<Vec<_>>()
             .join("\n");
-        const OPTIONS: &str = "1. Stop and wait for limit to reset 2. Wait here, then continue \
-            automatically at Dec 23 at 12am 3. Switch to usage credits";
         assert_eq!(limit_notice(&dialog, "claude").as_deref(), Some(OPTIONS));
         assert!(super::limit_menu_idle(&dialog, "claude"));
         let moved = dialog
