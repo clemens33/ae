@@ -5736,7 +5736,12 @@ mod tests {
         assert!(!spinner.is_empty());
         let rule = "─".repeat(99);
         let running = FRAME.replacen(&rule, &format!("{spinner}\n{rule}"), 1);
-        for frame in [draft, no_box, historical, running] {
+        let running_with_work = FRAME.replacen(
+            &rule,
+            &format!("{spinner}\n  ⎿  preparing response\n{rule}"),
+            1,
+        );
+        for frame in [draft, no_box, historical, running, running_with_work] {
             let unproven = read(&frame);
             assert!(!unproven.1, "{frame}");
             assert!(!super::may_stop(live, unproven, super::StopPolicy::Limit));
