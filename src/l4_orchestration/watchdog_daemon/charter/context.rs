@@ -191,8 +191,9 @@ fn attempt<W: Write>(
     // the start the proof names is read before the claim and compared just before the paste.
     let start = crate::policy::files::proved_start(journal.meta_dir, seat.slot);
     let attempt = attempt_id();
+    let owner = (attempt.as_str(), start.as_deref());
     let claimed =
-        crate::meta::claim_exposed(journal.meta_dir, seat.slot, &seat.launch, &wanted, &attempt);
+        crate::meta::claim_exposed(journal.meta_dir, (seat.slot, &seat.launch), &wanted, owner);
     match claimed {
         Ok(true) => {}
         Ok(false) => return Ok(false),
@@ -218,13 +219,7 @@ fn attempt<W: Write>(
             .flatten()
     };
     let receipt = deliver(&reference, &compose, err)?;
-    if let Err(why) = settle_exposed(
-        journal.meta_dir,
-        seat,
-        &wanted,
-        (&attempt, start.as_deref()),
-        receipt,
-    ) {
+    if let Err(why) = settle_exposed(journal.meta_dir, seat, &wanted, owner, receipt) {
         writeln!(
             err,
             "ae: watchdog: {}, but its claim could not be settled ({why}); it is not sent again",
@@ -272,11 +267,10 @@ fn settle_exposed(
         return crate::meta::release_exposed(meta_dir, (seat.slot, &seat.launch), wanted, attempt)
             .map_err(cause)?;
     }
-    let kept = crate::meta::keep_exposed(meta_dir, seat.slot, wanted);
-    if receipt == Receipt::Landed {
-        crate::meta::land_sent(meta_dir, seat.slot, &seat.launch, wanted).map_err(cause)?;
-    }
-    kept
+    let landed = receipt == Receipt::Landed;
+    let (_, start) = attempt;
+    crate::meta::settle_pasted(meta_dir, (seat.slot, &seat.launch), wanted, start, landed)
+        .map_err(cause)?
 }
 
 #[cfg(test)]

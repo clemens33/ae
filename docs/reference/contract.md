@@ -400,8 +400,10 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
   the debt step. A start that can neither write nor remove its proof file warns on stderr, writes
   one `instructions-proof` journal row and goes on. `instructions_sent.<slot>` names the render
   the last landed update turn brought to the launch; every start clears it. A proved process
-  counts only as the root process of the seat's pane or below it. A tool that a human starts by
-  hand in that pane, while the proved one is only suspended there, is not told apart.
+  counts only as the root process of the seat's pane or below it; without a known pane, or with a
+  gap in its ancestry, the seat reads `unknown (process not readable)`. A tool that a
+  human starts by hand in that pane, while the proved one is only suspended there, is not told
+  apart.
 - Meta v2 roster: `seat.<slot>` / `profile.<slot>` / `agent_bin.<slot>` / `harness_session.<slot>`,
   plus `harness_session_prior.<slot>` — up to four abandoned predecessor conversations, oldest
   first, with the current row cleared to `pending` when a resume falls back. Each element is

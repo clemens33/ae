@@ -35,6 +35,15 @@ pub(super) struct Start {
     pub(super) handed: Handed,
 }
 
+impl Start {
+    /// Whether launch `launch_id` can leave a proof at all.
+    fn proves(&self, launch_id: &str) -> bool {
+        Channel::of(self.tool) == Channel::Measured
+            && !launch_id.is_empty()
+            && self.conversation != Conversation::Unnamed
+    }
+}
+
 /// What [`record`] wrote, for [`undo`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Written {
@@ -53,9 +62,8 @@ pub(super) enum Written {
 
 /// Record what `start` hands its conversation. No failure stops the start: the
 /// proof of an earlier start that cannot be replaced is removed, so a later
-/// resume finds no origin, and one that cannot be removed either is said and
-/// journaled, because a later resume of the first text could then read as
-/// current.
+/// resume finds no origin. One that has to stay is said and journaled, because a
+/// later resume of the first text could then read as current.
 ///
 /// # Errors
 ///
@@ -67,64 +75,86 @@ pub(super) fn record(
     start: &Start,
     err: &mut impl Write,
 ) -> io::Result<Written> {
-    let seen = files::proved_start(dir, slot);
-    record_after(dir, slot, launch_id, start, seen.as_deref(), err)
+    let before = files::read_proof(dir, slot);
+    if !start.proves(launch_id) && before == OnDisk::Absent {
+        return Ok(Written::Nothing);
+    }
+    record_after(dir, slot, launch_id, start, &before, err)
 }
 
-/// [`record`] for a start that found the proof of start `seen` when it began.
-/// The write and the removal in its place share one hold of the meta lock, and
-/// a proof that another start wrote since is never removed.
+/// [`record`] for a start that found `before` when it began. The write and the
+/// removal in its place share one hold of the meta lock. Without that hold, and
+/// when another start wrote since, the file stays as it is.
 fn record_after(
     dir: &Path,
     slot: &str,
     launch_id: &str,
     start: &Start,
-    seen: Option<&str>,
+    before: &OnDisk,
     err: &mut impl Write,
 ) -> io::Result<Written> {
     let own = super::own_start(slot, launch_id);
-    let clear = || {
-        if files::proved_start(dir, slot).as_deref() == seen {
-            remove(dir, slot)
-        } else {
-            Ok(())
-        }
-    };
     let held = crate::meta::lock(dir);
-    let published = match &held {
-        Ok(_) => publish(dir, slot, launch_id, start, own),
-        Err(why) => Err(io::Error::other(format!("the meta lock: {why}"))),
-    };
-    let why = match published {
-        Ok(Some(written)) => return Ok(written),
-        Ok(None) => None,
-        Err(why) => Some(why),
-    };
-    let cleared = clear();
-    drop(held);
-    let why = match (why, &cleared) {
-        (None, Ok(())) => return Ok(Written::Nothing),
-        (None, Err(_)) => "this start has no proof to put in its place".to_owned(),
-        (Some(why), _) => why.to_string(),
-    };
-    let name = format!("{}{slot}", crate::policy::PROOF_PREFIX);
-    match cleared {
-        Ok(()) => writeln!(
-            err,
-            "ae: could not record {name} ({why}) — launching anyway; ae list shows this seat's instructions as not proved until a fresh conversation"
-        )?,
-        Err(stuck) => {
-            let summary = format!(
-                "could not record {name} ({why}) and could not remove it ({stuck}); do not trust it for a later resume"
-            );
-            writeln!(err, "ae: {summary} — launching anyway")?;
-            if let Err(why) = journal(dir, slot, start, &summary) {
-                writeln!(err, "ae: could not journal that warning ({why})")?;
+    let (why, stays) = match &held {
+        Err(why) => (
+            format!("the meta lock: {why}"),
+            (files::read_proof(dir, slot) != OnDisk::Absent)
+                .then(|| "that needs the lock too".to_owned()),
+        ),
+        Ok(_) if started(&files::read_proof(dir, slot)) != started(before) => (
+            "another start wrote it since".to_owned(),
+            Some("it is that start's".to_owned()),
+        ),
+        Ok(_) => {
+            // A claim made since this start stamped its texts looked at the
+            // start before it, and only this hold can tell.
+            if let Err(why) = crate::meta::drop_claims_held(dir, slot, launch_id) {
+                writeln!(
+                    err,
+                    "ae: could not clear the open instruction turns of {slot} ({}) — launching anyway",
+                    why.cause()
+                )?;
+            }
+            let why = match publish(dir, slot, launch_id, start, own) {
+                Ok(Some(written)) => return Ok(written),
+                Ok(None) => None,
+                Err(why) => Some(why.to_string()),
+            };
+            match (why, files::remove_proof(dir, slot)) {
+                (None, Ok(())) => return Ok(Written::Nothing),
+                (why, removed) => (
+                    why.unwrap_or_else(|| "this start proves nothing".to_owned()),
+                    removed.err().map(|why| why.to_string()),
+                ),
             }
         }
+    };
+    drop(held);
+    let name = format!("{}{slot}", crate::policy::PROOF_PREFIX);
+    if let Some(stays) = stays {
+        let summary = format!(
+            "could not record {name} ({why}) and did not remove it ({stays}); do not trust it for a later resume"
+        );
+        writeln!(err, "ae: {summary} — launching anyway")?;
+        if let Err(why) = journal(dir, slot, start, &summary) {
+            writeln!(err, "ae: could not journal that warning ({why})")?;
+        }
+    } else {
+        writeln!(
+            err,
+            "ae: could not record {name} ({why}) — launching anyway; ae list shows this seat's instructions as not proved until a fresh conversation"
+        )?;
     }
     err.flush()?;
     Ok(Written::Nothing)
+}
+
+/// The start a proof file names.
+fn started(held: &OnDisk) -> Option<&str> {
+    match held {
+        OnDisk::Proof(proof) => Some(&proof.binding.start),
+        _ => None,
+    }
 }
 
 /// Write the proof of process `own` while the caller holds the meta lock.
@@ -136,8 +166,7 @@ fn publish(
     start: &Start,
     own: Option<String>,
 ) -> io::Result<Option<Written>> {
-    let measured = Channel::of(start.tool) == Channel::Measured;
-    if !measured || launch_id.is_empty() || start.conversation == Conversation::Unnamed {
+    if !start.proves(launch_id) {
         return Ok(None);
     }
     let own = own.ok_or_else(|| io::Error::other("ps could not name this process"))?;
@@ -231,24 +260,16 @@ fn take_back(dir: &Path, slot: &str, written: Written) -> io::Result<()> {
             proof.unresume(&before, added);
             files::write_proof(dir, slot, &proof)
         }
-        Written::Nothing | Written::Created { .. } => remove(dir, slot),
-    }
-}
-
-fn remove(dir: &Path, slot: &str) -> io::Result<()> {
-    match std::fs::remove_file(files::proof_path(dir, slot)) {
-        Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
-        _ => Ok(()),
+        Written::Nothing | Written::Created { .. } => files::remove_proof(dir, slot),
     }
 }
 
 fn journal(dir: &Path, slot: &str, start: &Start, summary: &str) -> io::Result<()> {
-    let session_id = super::meta_session_id(dir);
     let line = crate::effort::line(
         crate::time::Timestamp::now(),
         &crate::effort::DiscardSeat {
             session: &start.session,
-            session_id: &session_id,
+            session_id: &start.session_id,
             slot,
             agent: &start.agent,
         },
@@ -303,9 +324,8 @@ mod tests {
             Self(dir, store.to_owned(), ID.to_owned())
         }
 
-        fn starts(&self, conversation: Conversation, render: &str) -> (Written, String) {
-            let mut err = Vec::new();
-            let start = Start {
+        fn start(&self, conversation: Conversation, render: &str) -> Start {
+            Start {
                 tool: ToolKind::Claude,
                 session: "S".to_owned(),
                 agent: "lead".to_owned(),
@@ -317,7 +337,12 @@ mod tests {
                     render: Some(render.to_owned()),
                     spend: Some(C.to_owned()),
                 },
-            };
+            }
+        }
+
+        fn starts(&self, conversation: Conversation, render: &str) -> (Written, String) {
+            let mut err = Vec::new();
+            let start = self.start(conversation, render);
             let written = record(&self.0, "main", "tok", &start, &mut err).expect("a sink");
             (written, String::from_utf8(err).expect("text"))
         }
@@ -494,43 +519,66 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_write_never_removes_the_proof_of_a_start_since() {
+    fn a_start_touches_only_the_proof_it_found_and_only_under_the_lock() {
         let session = Session::new("since");
         let later = session.earlier(B);
-        let meta = session.0.join("meta");
-        let text = fs::read_to_string(&meta).expect("the meta");
-        // From here on this start's own proof cannot be written.
-        fs::write(&meta, text.replace("/home/x", &"/x".repeat(5_000))).expect("a long store");
-        let start = Start {
-            tool: ToolKind::Claude,
-            session: "S".to_owned(),
-            agent: "lead".to_owned(),
-            session_id: UUID.to_owned(),
-            store: "/x".repeat(5_000) + "/.claude",
-            id: ID.to_owned(),
-            conversation: Conversation::Fresh,
-            handed: Handed {
-                render: Some(A.to_owned()),
-                spend: None,
-            },
-        };
-        let after = |seen: Option<&str>| {
+        let journal = || fs::read_to_string(session.0.join("events.jsonl")).unwrap_or_default();
+        let mut older = later.clone();
+        "main:tok:7:MonDec2209".clone_into(&mut older.binding.start);
+        let fresh = session.start(Conversation::Fresh, A);
+        let after = |before: &OnDisk| {
             let mut err = Vec::new();
-            let written = record_after(&session.0, "main", "tok", &start, seen, &mut err);
-            assert_eq!(written.expect("a sink"), Written::Nothing);
-            let said = String::from_utf8(err).expect("text");
-            assert!(said.contains("could not record policy.main"), "{said}");
+            let written = record_after(&session.0, "main", "tok", &fresh, before, &mut err);
+            (
+                written.expect("a sink"),
+                String::from_utf8(err).expect("text"),
+            )
         };
-        for seen in [None, Some("main:tok:7:MonDec2209")] {
-            after(seen);
-            assert_eq!(session.proof(), OnDisk::Proof(later.clone()), "{seen:?}");
+        // It could write, but another start did so since.
+        for before in [OnDisk::Absent, OnDisk::Damaged, OnDisk::Proof(older)] {
+            let (written, said) = after(&before);
+            assert_eq!(written, Written::Nothing);
+            assert!(said.contains("another start wrote it since"), "{said}");
+            assert_eq!(session.proof(), OnDisk::Proof(later.clone()));
         }
-        after(Some(&later.binding.start));
-        assert_eq!(
-            session.proof(),
-            OnDisk::Absent,
-            "the one it began with goes"
-        );
+        assert_eq!(journal().matches("policy.main").count(), 3);
+
+        let lock = crate::store::open(&session.0).meta_lock();
+        let _ = fs::remove_file(&lock);
+        fs::create_dir_all(&lock).expect("a lock nobody can open");
+        let (written, said) = after(&OnDisk::Proof(later.clone()));
+        assert_eq!(written, Written::Nothing);
+        assert!(said.contains("the meta lock"), "{said}");
+        assert_eq!(session.proof(), OnDisk::Proof(later.clone()));
+        assert_eq!(journal().matches("policy.main").count(), 4);
+
+        fs::remove_dir(&lock).expect("the repair");
+        let (written, said) = after(&OnDisk::Proof(later));
+        assert!(matches!(written, Written::Created { .. }), "{said}");
+        assert_eq!(session.reads(A), Verdict::Current);
+    }
+
+    #[test]
+    fn a_claim_made_between_the_stamp_and_the_proof_of_a_start_goes_with_it() {
+        use crate::meta::{claim_exposed, instructions_unsettled, release_exposed};
+        let session = Session::new("between");
+        let earlier = session.earlier(A).binding.start;
+        let meta = || crate::meta::read_bytes(&session.0).expect("the meta");
+        // S2 stamped its texts; the watchdog still finds the proof of S1.
+        crate::meta::set_instructions(&session.0, "main", "tok", Some(A)).expect("S2's stamp");
+        let owner = ("w1", Some(earlier.as_str()));
+        assert!(claim_exposed(&session.0, ("main", "tok"), B, owner).expect("the claim"));
+        assert!(instructions_unsettled(&meta(), "main", "tok", B));
+        session.starts(Conversation::Fresh, A);
+        assert!(!instructions_unsettled(&meta(), "main", "tok", B));
+        release_exposed(&session.0, ("main", "tok"), B, owner)
+            .expect("W1's refusal")
+            .expect("its exposure");
+        assert_eq!(session.reads(A), Verdict::Current);
+        let start = files::proved_start(&session.0, "main");
+        let owner = ("w2", start.as_deref());
+        let again = claim_exposed(&session.0, ("main", "tok"), B, owner);
+        assert!(again.expect("the claim"), "the turn is not lost");
     }
 
     #[test]
@@ -545,7 +593,7 @@ mod tests {
         ] {
             let (written, said) = session.starts(conversation, A);
             assert_eq!(written, Written::Nothing);
-            assert!(said.contains("could not remove it"), "{said}");
+            assert!(said.contains("did not remove it"), "{said}");
         }
         let journal = fs::read_to_string(session.0.join("events.jsonl")).expect("a journal");
         assert_eq!(journal.matches("policy.main").count(), 3, "{journal}");

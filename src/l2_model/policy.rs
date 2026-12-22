@@ -23,6 +23,7 @@ const MAX_EXPOSED: usize = 16;
 pub const PENDING: &str = "pending";
 const NONE: &str = "none";
 const KEPT: &str = "kept";
+const RESUME: &str = "resume";
 const OVERFLOW: &str = "overflow";
 const VERSION: &str = "1";
 
@@ -49,6 +50,9 @@ pub struct Binding {
 enum Holder {
     /// Nobody may take it back.
     Kept,
+    /// The resume that added it by handing it on its argv, and may take it back
+    /// when its exec returns.
+    Resume,
     /// The one update attempt that added it and may take it back while it can
     /// prove that nothing was pasted.
     Attempt(String),
@@ -109,7 +113,7 @@ impl Proof {
             exposed: Exposed::Named(Vec::new()),
             handed: Handed::default(),
         };
-        proof.hand(handed);
+        proof.hand(handed, Holder::Kept);
         proof
     }
 
@@ -224,18 +228,16 @@ impl Proof {
     #[must_use]
     pub fn resumed(mut self, now: Binding, handed: Handed) -> (Self, bool) {
         self.binding = now;
-        let added = self.hand(handed);
+        let added = self.hand(handed, Holder::Resume);
         (self, added)
     }
 
-    /// Record `handed` as this start's texts and expose its render for good: an
-    /// entry that an open attempt holds is this start's too from now on, so a
-    /// refusal of that attempt may no longer take it back.
-    fn hand(&mut self, handed: Handed) -> bool {
+    /// Record `handed` as this start's texts and expose its render for `holder`.
+    fn hand(&mut self, handed: Handed, holder: Holder) -> bool {
         let added = handed
             .render
             .as_deref()
-            .is_some_and(|render| self.possibly_pasted(render));
+            .is_some_and(|render| self.share(render, holder));
         self.handed = handed;
         added
     }
@@ -246,7 +248,7 @@ impl Proof {
     /// took over from an attempt, because that attempt may have pasted since.
     pub fn unresume(&mut self, before: &Self, added: bool) {
         if added && let Some(render) = self.handed.render.take() {
-            self.drop_entry(&render, &Holder::Kept);
+            self.drop_entry(&render, &Holder::Resume);
         }
         self.binding.clone_from(&before.binding);
         self.handed.clone_from(&before.handed);
@@ -257,16 +259,7 @@ impl Proof {
     /// entry of another attempt, whose claim is gone, serves two from now on, so
     /// no refusal of either may take it back.
     pub fn attempt(&mut self, render: &str, attempt: &str) {
-        let own = Holder::Attempt(attempt.to_owned());
-        if let Exposed::Named(list) = &mut self.exposed
-            && let Some((_, holder)) = list.iter_mut().find(|(digest, _)| digest == render)
-        {
-            if *holder != own {
-                *holder = Holder::Kept;
-            }
-            return;
-        }
-        self.expose(render, own);
+        self.share(render, Holder::Attempt(attempt.to_owned()));
     }
 
     /// Take the entry of `attempt` back after a refusal that provably came
@@ -278,13 +271,31 @@ impl Proof {
     /// Record that `render` may have reached this conversation, for good.
     /// Returns whether it was named by nobody before.
     pub fn possibly_pasted(&mut self, render: &str) -> bool {
+        self.share(render, Holder::Kept)
+    }
+
+    /// Whether the proof says that the conversation may have seen `render`.
+    #[must_use]
+    pub fn names(&self, render: &str) -> bool {
+        self.origin.as_deref() == Some(render)
+            || match &self.exposed {
+                Exposed::Overflow => true,
+                Exposed::Named(list) => list.iter().any(|(digest, _)| digest == render),
+            }
+    }
+
+    /// Name `render` for `own`. An entry that somebody else holds serves two
+    /// from now on, so nobody may take it back. Returns whether it is new.
+    fn share(&mut self, render: &str, own: Holder) -> bool {
         if let Exposed::Named(list) = &mut self.exposed
             && let Some((_, holder)) = list.iter_mut().find(|(digest, _)| digest == render)
         {
-            *holder = Holder::Kept;
+            if *holder != own {
+                *holder = Holder::Kept;
+            }
             return false;
         }
-        self.expose(render, Holder::Kept)
+        self.expose(render, own)
     }
 
     /// Bind conversation `id`, which a capture for process `start` found.
@@ -345,10 +356,10 @@ impl Exposed {
             if !is_digest(digest) || !token || list.iter().any(|(held, _)| held == digest) {
                 return Err(Damaged);
             }
-            let holder = if holder == KEPT {
-                Holder::Kept
-            } else {
-                Holder::Attempt(holder.to_owned())
+            let holder = match holder {
+                KEPT => Holder::Kept,
+                RESUME => Holder::Resume,
+                attempt => Holder::Attempt(attempt.to_owned()),
             };
             list.push((digest.to_owned(), holder));
         }
@@ -365,6 +376,7 @@ impl Exposed {
                 .iter()
                 .map(|(digest, holder)| match holder {
                     Holder::Kept => format!("{digest}:{KEPT}"),
+                    Holder::Resume => format!("{digest}:{RESUME}"),
                     Holder::Attempt(attempt) => format!("{digest}:{attempt}"),
                 })
                 .collect::<Vec<_>>()
@@ -928,6 +940,23 @@ mod tests {
         let mut failed = proof;
         failed.unresume(&fresh(), added);
         assert_eq!(failed, fresh(), "nothing of the failed start is left");
+        // A turn or an attempt that names it meanwhile outlives the failed exec.
+        type Edit = fn(&mut Proof);
+        let others: [Edit; 2] = [
+            |proof| {
+                proof.possibly_pasted(&digest('b'));
+            },
+            |proof| proof.attempt(&digest('b'), "w1"),
+        ];
+        for other in others {
+            let (mut pending, added) = fresh().resumed(binding(S2, "c1"), handed('b'));
+            assert!(added);
+            other(&mut pending);
+            let text = pending.render().expect("a proof");
+            assert_eq!(Proof::parse(text.as_bytes()).as_ref(), Ok(&pending));
+            pending.unresume(&fresh(), added);
+            assert_eq!(judged(&pending, &now('a')), Verdict::Stale);
+        }
         let mut seen = fresh();
         seen.possibly_pasted(&digest('b'));
         let (mut again, added) = seen.clone().resumed(binding(S2, "c1"), handed('b'));

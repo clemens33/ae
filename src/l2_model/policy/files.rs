@@ -236,11 +236,36 @@ pub(crate) fn refused(dir: &Path, slot: &str, render: &str, attempt: &str) -> io
 ///
 /// # Errors
 ///
-/// [`change`]'s.
+/// [`change`]'s: a proof that does not name `render` then goes.
 pub(crate) fn possibly_pasted(dir: &Path, slot: &str, render: &str) -> io::Result<()> {
-    change(dir, slot, |proof| {
+    let kept = change(dir, slot, |proof| {
         proof.possibly_pasted(render);
-    })
+    });
+    named_or_gone(dir, slot, render, kept)
+}
+
+/// After the failed write `kept`, remove a proof that says nothing of `render`:
+/// it could read as current for a conversation that may have seen it.
+fn named_or_gone(dir: &Path, slot: &str, render: &str, kept: io::Result<()>) -> io::Result<()> {
+    if kept.is_err()
+        && let OnDisk::Proof(proof) = read_proof(dir, slot)
+        && !proof.names(render)
+    {
+        remove_proof(dir, slot)?;
+    }
+    kept
+}
+
+/// Remove the proof of `slot`, which then reads as not proved.
+///
+/// # Errors
+///
+/// The failed removal of a file that is there.
+pub(crate) fn remove_proof(dir: &Path, slot: &str) -> io::Result<()> {
+    match std::fs::remove_file(proof_path(dir, slot)) {
+        Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -253,8 +278,7 @@ mod tests {
     use super::super::{Channel, Handed, Now, Verdict, verdict};
     use super::*;
     use crate::meta::{
-        claim_exposed, instructions_owed, instructions_unsettled, keep_exposed, land_instructions,
-        release_exposed,
+        claim_exposed, instructions_owed, instructions_unsettled, release_exposed, settle_pasted,
     };
     use std::fs;
 
@@ -289,7 +313,15 @@ mod tests {
         }
 
         fn claim(&self, wanted: &str, attempt: &str) -> bool {
-            claim_exposed(&self.0, SLOT, LAUNCH, wanted, attempt).expect("the claim is decided")
+            let start = proved_start(&self.0, SLOT);
+            let owner = (attempt, start.as_deref());
+            claim_exposed(&self.0, (SLOT, LAUNCH), wanted, owner).expect("the claim is decided")
+        }
+
+        fn pasted(&self, start: &str, wanted: &str, landed: bool) {
+            settle_pasted(&self.0, (SLOT, LAUNCH), wanted, Some(start), landed)
+                .expect("the turn settles")
+                .expect("its exposure is kept");
         }
 
         fn release(&self, wanted: &str, attempt: &str) {
@@ -354,7 +386,7 @@ mod tests {
             .expect("nothing to release")
             .expect("nothing to settle");
         assert_eq!(seat.reads(S1, A), Verdict::Stale);
-        keep_exposed(&seat.0, SLOT, B).expect("an uncertain turn is kept");
+        seat.pasted(S1, B, false);
         seat.release(B, "w1");
         assert_eq!(seat.reads(S1, A), Verdict::Stale, "it may have been pasted");
 
@@ -382,8 +414,7 @@ mod tests {
         assert!(!seat.claim(B, "w2"), "no second paste of the same render");
         assert_eq!(seat.reads(S1, A), Verdict::Stale);
         assert!(seat.claim(C, "w2"));
-        keep_exposed(&seat.0, SLOT, C).expect("the landed turn is kept");
-        assert!(land_instructions(&seat.0, SLOT, LAUNCH, C, None).expect("the turn lands"));
+        seat.pasted(S1, C, true);
         for render in [A, B, C] {
             assert_eq!(seat.reads(S1, render), Verdict::Stale);
         }
@@ -398,7 +429,7 @@ mod tests {
         let before = seat.meta();
         fs::remove_file(&path).expect("the proof goes");
         fs::create_dir(&path).expect("a directory in its place");
-        assert!(claim_exposed(&seat.0, SLOT, LAUNCH, B, "w1").is_err());
+        assert!(claim_exposed(&seat.0, (SLOT, LAUNCH), B, ("w1", None)).is_err());
         assert_eq!(seat.meta(), before, "no claim without its exposure");
         assert_eq!(seat.reads(S1, A), Verdict::ProofDamaged);
         fs::remove_dir(&path).expect("the repair");
@@ -418,7 +449,7 @@ mod tests {
         let pasted = Seat::new("later-pasted");
         assert!(pasted.claim(B, "w1"));
         pasted.starts(&later);
-        keep_exposed(&pasted.0, SLOT, B).expect("the paste reached some start");
+        pasted.pasted(S1, B, false);
         assert_eq!(pasted.reads(S2, A), Verdict::Stale);
     }
 
@@ -479,7 +510,7 @@ mod tests {
 
     #[test]
     fn only_a_landed_turn_counts_as_sent_and_a_start_clears_it() {
-        use crate::meta::{instructions_held, instructions_sent, land_sent, set_instructions};
+        use crate::meta::{instructions_held, instructions_sent, set_instructions};
         let seat = Seat::new("sent");
         let rows = || {
             let meta = seat.meta();
@@ -491,14 +522,64 @@ mod tests {
         };
         assert_eq!(rows(), (Some(A.to_owned()), None), "an argv stamp");
         for render in [B, A] {
-            assert!(land_sent(&seat.0, SLOT, LAUNCH, render).expect("the turn lands"));
+            seat.pasted(S1, render, true);
             let landed = Some(render.to_owned());
             assert_eq!(rows(), (landed.clone(), landed), "also the argv's own text");
         }
-        assert!(!land_sent(&seat.0, SLOT, "older", B).expect("another launch"));
+        seat.pasted(S1, B, false);
+        assert_eq!(rows().1.as_deref(), Some(A), "an unconfirmed turn");
+        settle_pasted(&seat.0, (SLOT, "older"), B, Some(S1), true)
+            .expect("another launch")
+            .expect("its exposure");
         assert_eq!(rows().1.as_deref(), Some(A));
         set_instructions(&seat.0, SLOT, LAUNCH, Some(A)).expect("a new start");
         assert_eq!(rows(), (Some(A.to_owned()), None));
+    }
+
+    #[test]
+    fn a_turn_claims_and_settles_only_for_the_start_it_looked_at() {
+        let seat = Seat::new("start-moved");
+        assert!(seat.claim(C, "w1"));
+        let later = Proof::fresh(binding(S2), handed(A));
+        seat.starts(&later);
+        let before = seat.meta();
+        // W1 looked at S1, and S2 published before W1 claimed.
+        let late = claim_exposed(&seat.0, (SLOT, LAUNCH), B, ("w1", Some(S1)));
+        assert!(!late.expect("the claim is decided"));
+        assert_eq!(seat.meta(), before);
+        assert_eq!(read_proof(&seat.0, SLOT), OnDisk::Proof(later.clone()));
+        // W1's turn landed after S2 took the seat: S2 may have read it, but its
+        // claims and stamps are not W1's.
+        assert!(seat.claim(B, "w2"));
+        let claimed = seat.meta();
+        seat.pasted(S1, C, true);
+        assert_eq!(seat.meta(), claimed);
+        seat.release(B, "w1");
+        assert_eq!(seat.meta(), claimed);
+        assert_eq!(seat.reads(S2, A), Verdict::Stale);
+        // The control: S2's own turn settles them.
+        seat.pasted(S2, B, true);
+        assert_ne!(seat.meta(), claimed);
+        assert_eq!(
+            crate::meta::instructions_sent(&seat.meta(), SLOT, LAUNCH),
+            Some(B)
+        );
+    }
+
+    #[test]
+    fn a_possible_paste_that_cannot_be_recorded_leaves_no_proof_that_hides_it() {
+        let failed = || Err(io::Error::other("the disk is full"));
+        let seat = Seat::new("unrecorded");
+        assert!(seat.claim(B, "w1"));
+        // The claim's exposure still stands, so nothing is lost.
+        assert!(named_or_gone(&seat.0, SLOT, B, failed()).is_err());
+        assert_eq!(seat.reads(S1, A), Verdict::Stale);
+        // A later start's proof does not name it.
+        seat.starts(&Proof::fresh(binding(S2), handed(A)));
+        assert!(named_or_gone(&seat.0, SLOT, B, Ok(())).is_ok());
+        assert_eq!(seat.reads(S2, A), Verdict::Current);
+        assert!(named_or_gone(&seat.0, SLOT, B, failed()).is_err());
+        assert_eq!(read_proof(&seat.0, SLOT), OnDisk::Absent);
     }
 
     #[test]

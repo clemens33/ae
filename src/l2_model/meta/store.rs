@@ -945,27 +945,39 @@ pub(crate) fn claim_instructions(
     wanted: &str,
     charter_behind: bool,
 ) -> Result<bool, RewriteError> {
-    claim_with(dir, (slot, launch_id), wanted, charter_behind, || Ok(()))
+    claim_with(
+        dir,
+        (slot, launch_id),
+        wanted,
+        charter_behind,
+        || true,
+        || Ok(()),
+    )
 }
 
 /// [`claim_instructions`] for a seat whose proof file ([`crate::policy`]) must
 /// name `wanted` as possibly seen BEFORE the claim stands, in one hold of the
 /// lock: a failed exposure takes no claim. `attempt` owns the exposure when it
-/// is new.
+/// is new. No claim either once the proof names another start than `start`, the
+/// one the attempt looked at.
 ///
 /// # Errors
 ///
 /// As [`claim_instructions`], and when the exposure cannot be recorded.
 pub(crate) fn claim_exposed(
     dir: &Path,
-    slot: &str,
-    launch_id: &str,
+    (slot, launch_id): (&str, &str),
     wanted: &str,
-    attempt: &str,
+    (attempt, start): (&str, Option<&str>),
 ) -> Result<bool, RewriteError> {
-    claim_with(dir, (slot, launch_id), wanted, false, || {
-        crate::policy::files::expose(dir, slot, wanted, attempt)
-    })
+    claim_with(
+        dir,
+        (slot, launch_id),
+        wanted,
+        false,
+        || crate::policy::files::proved_start(dir, slot).as_deref() == start,
+        || crate::policy::files::expose(dir, slot, wanted, attempt),
+    )
 }
 
 fn claim_with(
@@ -973,13 +985,14 @@ fn claim_with(
     (slot, launch_id): (&str, &str),
     wanted: &str,
     charter_behind: bool,
+    owns: impl Fn() -> bool,
     expose: impl FnOnce() -> io::Result<()>,
 ) -> Result<bool, RewriteError> {
     let key = format!("{INSTRUCTIONS_PENDING_PREFIX}{slot}");
     let claimed = std::cell::Cell::new(false);
     let decide = |current: &str| {
         let bytes = current.as_bytes();
-        if !is_fingerprint(wanted.as_bytes()) || !names_launch(bytes, slot, launch_id) {
+        if !is_fingerprint(wanted.as_bytes()) || !names_launch(bytes, slot, launch_id) || !owns() {
             return None;
         }
         let open = match uncertain(bytes, slot, launch_id) {
@@ -1110,23 +1123,77 @@ pub(crate) fn land_instructions(
     wanted: &str,
     charter: Option<u32>,
 ) -> Result<bool, RewriteError> {
-    land_with(dir, (slot, launch_id), wanted, charter, false)
+    charter_rewrite(dir, slot, launch_id, |current| {
+        landed(current, (slot, launch_id), wanted, charter, false)
+    })
 }
 
-/// [`land_instructions`] for a seat with a proof: it also records in
-/// `instructions_sent.<slot>` that a TURN brought the render, which the
-/// confirmed stamp cannot tell from a start's own argv.
+/// Settle a turn of `wanted` that may have reached `slot`, in one hold of the
+/// lock. The proof that stands NOW keeps it for good, whichever start ran. A
+/// turn that `landed` is also stamped as [`land_instructions`] does, and in
+/// `instructions_sent.<slot>`, which tells a TURN from a start's own argv: only
+/// while the proof names `start`, the one the turn was claimed for, because the
+/// claims and stamps of a later start are its own. The inner result is the
+/// exposure's.
 ///
 /// # Errors
 ///
-/// As [`land_instructions`].
-pub(crate) fn land_sent(
+/// [`RewriteError::NotWritten`] when the lock, read, write, sync or rename of
+/// the meta failed.
+pub(crate) fn settle_pasted(
+    dir: &Path,
+    (slot, launch_id): (&str, &str),
+    wanted: &str,
+    start: Option<&str>,
+    has_landed: bool,
+) -> Result<io::Result<()>, RewriteError> {
+    let _held = lock(dir).map_err(RewriteError::NotWritten)?;
+    let own = crate::policy::files::proved_start(dir, slot).as_deref() == start;
+    let kept = crate::policy::files::possibly_pasted(dir, slot, wanted);
+    if has_landed && own {
+        edit_held(dir, (slot, launch_id), |current| {
+            landed(current, (slot, launch_id), wanted, None, true)
+        })?;
+    }
+    Ok(kept)
+}
+
+/// Drop every open claim of launch `launch_id`, for a start that ALREADY HOLDS
+/// [`lock`] and just took the seat: a claim made since it stamped its texts
+/// looked at the start before it, whose watchdog no longer owns it.
+///
+/// # Errors
+///
+/// As [`publish_locked`].
+pub(crate) fn drop_claims_held(
     dir: &Path,
     slot: &str,
     launch_id: &str,
-    wanted: &str,
-) -> Result<bool, RewriteError> {
-    land_with(dir, (slot, launch_id), wanted, None, true)
+) -> Result<(), RewriteError> {
+    let key = format!("{INSTRUCTIONS_PENDING_PREFIX}{slot}");
+    edit_held(dir, (slot, launch_id), |current| {
+        without_claims(current, &key)
+    })
+}
+
+/// Rewrite the meta while it names `launch_id`, for a caller that ALREADY
+/// HOLDS [`lock`].
+fn edit_held(
+    dir: &Path,
+    (slot, launch_id): (&str, &str),
+    edit: impl FnOnce(&str) -> String,
+) -> Result<(), RewriteError> {
+    let bytes = read_bytes(dir).map_err(RewriteError::NotWritten)?;
+    let current = std::str::from_utf8(&bytes)
+        .map_err(|why| RewriteError::NotWritten(io::Error::other(why)))?;
+    if !names_launch(&bytes, slot, launch_id) {
+        return Ok(());
+    }
+    let next = edit(current);
+    if next == current {
+        return Ok(());
+    }
+    publish_locked(dir, &next)
 }
 
 /// The row that names the render the last landed update turn of a launch
@@ -1144,36 +1211,34 @@ pub(crate) fn instructions_sent<'a>(
     fingerprint_of(meta, INSTRUCTIONS_SENT_PREFIX, slot, launch_id)
 }
 
-fn land_with(
-    dir: &Path,
+/// The meta `current` after a landed turn of `wanted`; `sent` says that the
+/// turn is recorded as one.
+fn landed(
+    current: &str,
     (slot, launch_id): (&str, &str),
     wanted: &str,
     charter: Option<u32>,
     sent: bool,
-) -> Result<bool, RewriteError> {
+) -> String {
     let key = format!("{INSTRUCTIONS_PREFIX}{slot}");
     let pending = format!("{INSTRUCTIONS_PENDING_PREFIX}{slot}");
-    charter_rewrite(dir, slot, launch_id, |current| {
-        let value = format!("{launch_id}:{wanted}");
-        let cleared = without_claims(&without_claims(current, &key), &pending);
-        let mut next = rewritten(&cleared, &key, Some(&value));
-        if sent {
-            let key = format!("{INSTRUCTIONS_SENT_PREFIX}{slot}");
-            next = rewritten(&without_claims(&next, &key), &key, Some(&value));
-        }
-        match charter {
-            Some(version) => {
-                let next = rewritten(
-                    &next,
-                    &format!("charter.{slot}"),
-                    Some(&version.to_string()),
-                );
-                let next = rewritten(&next, &format!("charter_launch.{slot}"), Some(launch_id));
-                rewritten(&next, &format!("charter_pending.{slot}"), None)
-            }
-            None => next,
-        }
-    })
+    let value = format!("{launch_id}:{wanted}");
+    let cleared = without_claims(&without_claims(current, &key), &pending);
+    let mut next = rewritten(&cleared, &key, Some(&value));
+    if sent {
+        let key = format!("{INSTRUCTIONS_SENT_PREFIX}{slot}");
+        next = rewritten(&without_claims(&next, &key), &key, Some(&value));
+    }
+    let Some(version) = charter else {
+        return next;
+    };
+    let next = rewritten(
+        &next,
+        &format!("charter.{slot}"),
+        Some(&version.to_string()),
+    );
+    let next = rewritten(&next, &format!("charter_launch.{slot}"), Some(launch_id));
+    rewritten(&next, &format!("charter_pending.{slot}"), None)
 }
 
 /// The fingerprint `meta` records as handed to launch `launch_id` of `slot`:
@@ -1291,17 +1356,6 @@ fn charter_rewrite_then(
     };
     rewrite_held(dir, guarded, |_| Ok(()), after)?;
     Ok(held.get())
-}
-
-/// Record, under the lock, that the turn of `wanted` may have reached `slot`:
-/// the proof that stands NOW keeps it for good.
-///
-/// # Errors
-///
-/// The lock, or a proof file that cannot be read or written.
-pub(crate) fn keep_exposed(dir: &Path, slot: &str, wanted: &str) -> io::Result<()> {
-    let _held = lock(dir)?;
-    crate::policy::files::possibly_pasted(dir, slot, wanted)
 }
 
 /// Publish a config-home row and its optional implicit-HOME base in one

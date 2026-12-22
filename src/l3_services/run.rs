@@ -971,7 +971,7 @@ fn build_with_snapshot(
         tool: seat.tool,
         session: seat.session.clone(),
         agent: seat.agent.clone(),
-        session_id: meta_session_id(dir),
+        session_id: seat.session_id.clone(),
         store: crate::policy::files::store_of(&identity.recorded),
         id: choice.0.id.clone(),
         conversation: match probe {
@@ -3005,6 +3005,8 @@ fn apply_config_home(
 /// One seat, read back out of the session's own state.
 pub(crate) struct Seat {
     session: String,
+    /// From the same byte snapshot as the rest of the seat.
+    session_id: String,
     work_dir: String,
     dir_source: crate::meta::SeatProvenance,
     config_files: Vec<PathBuf>,
@@ -3223,6 +3225,7 @@ pub(crate) fn read_seat(
     }
     Ok(Seat {
         session: value("session"),
+        session_id: crate::meta::session_id_of(&bytes),
         work_dir,
         dir_source: seat_dir_source,
         config_files,
@@ -4888,6 +4891,7 @@ mod tests {
     ) -> Seat {
         Seat {
             session: "s".to_owned(),
+            session_id: String::new(),
             work_dir: "/w".to_owned(),
             dir_source: crate::meta::SeatProvenance::Inherited,
             config_files: Vec::new(),
