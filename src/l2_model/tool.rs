@@ -1244,11 +1244,6 @@ const CLAUDE_SETTINGS_TRUST: StartupDialog = StartupDialog {
     }),
 };
 
-// MEASURED on claude 2.1.330 (2026-11-23): the home-folder block, drawn since
-// 2.1.326 for a folder that is the user's HOME. `tests/fixtures/claude-trust/`
-// holds it with the default config home (no settings rows, hooks declared or
-// not) and with `CLAUDE_CONFIG_DIR` elsewhere, where the home folder's
-// `.claude/settings.json` is project settings and draws the hooks rows.
 // MEASURED on claude 2.1.354 (2026-12-22, 120x40,
 // `tests/fixtures/claude-trust/claude-trust-modal-2.1.354-120x40.txt`): a
 // full-width rule, the question, the folder on its own row, one paragraph,
@@ -1277,6 +1272,11 @@ const CLAUDE_TRUST_2354: PromptSpec = PromptSpec {
     }),
 };
 
+// MEASURED on claude 2.1.330 (2026-11-23): the home-folder block, drawn since
+// 2.1.326 for a folder that is the user's HOME. `tests/fixtures/claude-trust/`
+// holds it with the default config home (no settings rows, hooks declared or
+// not) and with `CLAUDE_CONFIG_DIR` elsewhere, where the home folder's
+// `.claude/settings.json` is project settings and draws the hooks rows.
 const CLAUDE_HOME_TRUST: HomeTrust = HomeTrust {
     at: 1,
     access: "Claude Code'll be able to read, edit, and execute files here. This is your home \
