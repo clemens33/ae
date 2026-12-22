@@ -4612,7 +4612,18 @@ fn consent_recipient(rig: &Rig, name: &str, slot: &str, session: &str) -> (PathB
         rig.root.display(),
         root.display()
     );
-    let pane = if session != "s" {
+    let pane = if session == "s" {
+        rig.tmux(&[
+            "new-window",
+            "-d",
+            "-t",
+            "s",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            &command,
+        ])
+    } else {
         rig.tmux(&[
             "new-session",
             "-d",
@@ -4625,17 +4636,6 @@ fn consent_recipient(rig: &Rig, name: &str, slot: &str, session: &str) -> (PathB
             &command,
         ]);
         rig.tmux(&["list-panes", "-t", session, "-F", "#{pane_id}"])
-    } else {
-        rig.tmux(&[
-            "new-window",
-            "-d",
-            "-t",
-            "s",
-            "-P",
-            "-F",
-            "#{pane_id}",
-            &command,
-        ])
     };
     let pane = pane.trim().to_owned();
     rig.tmux(&["set-option", "-p", "-t", &pane, "@ae_slot", slot]);
