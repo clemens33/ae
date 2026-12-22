@@ -913,7 +913,7 @@ pub(super) fn coherent_intents(
     manifest: &NonceState,
     sent: &[SentRow],
 ) -> Result<BTreeMap<u64, Intent>, Damage> {
-    if !store::is_dir(&paths.store_file("intents")) {
+    if !is_dir(&paths.store_file("intents")) {
         return Err(Damage);
     }
     let read = |seq: u64| -> Result<Option<Intent>, Damage> {

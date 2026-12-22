@@ -41,11 +41,10 @@ struct Item {
     message_root: bool,
     /// Its `messageType`, when it names one.
     kind: Option<String>,
-    app: bool,
-    /// Well-formed proof that it is no copy of an outbound post: a reply id
-    /// that is a non-empty string, or an application sender object.
-    reply_proof: bool,
-    app_proof: bool,
+    app: App,
+    /// The id it answers, when that is a non-empty string: well-formed proof
+    /// that it is no copy of an outbound post.
+    reply_to: Option<String>,
     sender: Option<String>,
     body: Option<String>,
     extras: bool,
@@ -71,9 +70,15 @@ impl Item {
                 .and_then(Timestamp::parse_micros),
             message_root: !reply && kind.as_deref() == Some("message"),
             kind,
-            reply_proof: value.get_str("replyToId").is_some_and(|id| !id.is_empty()),
-            app_proof: matches!(application, Some(Value::Obj(_))),
-            app: present(application),
+            reply_to: value
+                .get_str("replyToId")
+                .filter(|id| !id.is_empty())
+                .map(ToOwned::to_owned),
+            app: match application {
+                None | Some(Value::Null) => App::No,
+                Some(Value::Obj(_)) => App::Object,
+                Some(_) => App::Odd,
+            },
             sender: from
                 .and_then(|from| from.get("user"))
                 .and_then(|user| user.get_str("id"))
@@ -95,6 +100,17 @@ impl Item {
             || body.chars().count() >= BODY_CHARS
             || body.trim().is_empty()
     }
+}
+
+/// What an item's `from.application` says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum App {
+    /// Absent or null: no application sent it.
+    No,
+    /// An application object.
+    Object,
+    /// Another value: an application field of the wrong shape.
+    Odd,
 }
 
 /// What disposing one item did.
@@ -347,7 +363,7 @@ impl Worker {
     /// is a candidate for that nonce, unless its id is already known.
     fn candidate(&mut self, item: &Item) {
         if !item.message_root
-            || item.app
+            || item.app != App::No
             || item.sender.as_deref() != Some(self.client.settings().account_id())
             || self.sent_ids.contains(&item.id)
         {
@@ -380,8 +396,8 @@ impl Worker {
         let other = |field: Option<&str>, own: &str| {
             field.is_some_and(|field| !field.is_empty() && field != own)
         };
-        let excluded = item.reply_proof
-            || item.app_proof
+        let excluded = item.reply_to.is_some()
+            || item.app == App::Object
             || other(item.kind.as_deref(), "message")
             || other(item.sender.as_deref(), account)
             || item
@@ -390,7 +406,7 @@ impl Worker {
                 .is_some_and(|body| !body.starts_with("[ae "))
             || self.sent_ids.contains(&item.id);
         let readable = item.message_root
-            && !item.app
+            && item.app == App::No
             && item.sender.as_deref() == Some(account)
             && item.body.is_some();
         !excluded && !readable
@@ -466,7 +482,7 @@ impl Worker {
     /// The class of an item that is not an owner's root, if any.
     fn ineligible(&self, item: &Item, body: &str) -> Option<&'static str> {
         let settings = self.client.settings();
-        if item.app {
+        if item.app != App::No {
             return Some("application");
         }
         let allowed = item
