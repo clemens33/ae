@@ -1853,7 +1853,18 @@ impl Episode {
             }
             DONE_ACTION => self.close(Outcome::Done, event.ts),
             REFUSED_ACTION if ours => self.close(Outcome::Refused, event.ts),
-            FAILED_ACTION if ours => self.close(Outcome::Failed, event.ts),
+            FAILED_ACTION if ours => {
+                self.close(Outcome::Failed, event.ts);
+                // A committed move held at the account-consent dialog is over
+                // for good: the human answers it, and no round retries it.
+                if event
+                    .summary
+                    .as_deref()
+                    .is_some_and(|summary| summary.contains(crate::seat_relaunch::CONSENT_STOP))
+                {
+                    self.rounds = MAX_ROUNDS;
+                }
+            }
             _ => {}
         }
     }
