@@ -931,20 +931,7 @@ mod tests {
     }
 
     #[test]
-    fn a_resume_never_proves_its_own_argv() {
-        let (proof, added) = fresh().resumed(binding(S2, "c1"), handed('b'));
-        assert!(added);
-        let at = |render| Now {
-            binding: Some(binding(S2, "c1")),
-            ..now(render)
-        };
-        assert_eq!(judged(&proof, &at('b')), Verdict::Stale);
-        assert_eq!(judged(&proof, &at('a')), Verdict::Stale);
-        assert_eq!(judged(&proof, &now('a')), Verdict::OtherStart);
-        let mut failed = proof;
-        failed.unresume(&fresh(), added);
-        assert_eq!(failed, fresh(), "nothing of the failed start is left");
-        // A turn or an attempt that names it meanwhile outlives the failed exec.
+    fn a_turn_or_an_attempt_that_names_the_render_of_a_resume_outlives_its_failed_exec() {
         type Edit = fn(&mut Proof);
         let others: [Edit; 2] = [
             |proof| {
@@ -961,6 +948,22 @@ mod tests {
             pending.unresume(&fresh(), added);
             assert_eq!(judged(&pending, &now('a')), Verdict::Stale);
         }
+    }
+
+    #[test]
+    fn a_resume_never_proves_its_own_argv() {
+        let (proof, added) = fresh().resumed(binding(S2, "c1"), handed('b'));
+        assert!(added);
+        let at = |render| Now {
+            binding: Some(binding(S2, "c1")),
+            ..now(render)
+        };
+        assert_eq!(judged(&proof, &at('b')), Verdict::Stale);
+        assert_eq!(judged(&proof, &at('a')), Verdict::Stale);
+        assert_eq!(judged(&proof, &now('a')), Verdict::OtherStart);
+        let mut failed = proof;
+        failed.unresume(&fresh(), added);
+        assert_eq!(failed, fresh(), "nothing of the failed start is left");
         let mut seen = fresh();
         seen.possibly_pasted(&digest('b'));
         let (mut again, added) = seen.clone().resumed(binding(S2, "c1"), handed('b'));
