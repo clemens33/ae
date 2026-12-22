@@ -107,6 +107,7 @@ fn instructions_rows_are_neutralised_wrapped_and_name_their_gaps() {
                 audience: Audience::Workers,
                 owner: Some(hostile.clone()),
                 text: hostile.clone(),
+                operating: String::new(),
             }],
             seats: vec![seat],
         })
@@ -168,6 +169,59 @@ fn instructions_rows_are_neutralised_wrapped_and_name_their_gaps() {
     tight.text.clone_from(&fit);
     let filled = lines(ready(Some(tight), Ok(&[])));
     assert!(filled.iter().any(|row| row.0 == fit));
+}
+
+/// A rule's OPERATING RULES print under its own audience heading, after its
+/// text, and a rule without any prints no such rows.
+#[test]
+fn instructions_rows_put_the_operating_rules_under_their_audience() {
+    use crate::app::settings::{InstructionsView, Protocol};
+    use crate::render::{Audience, GenericRule};
+    let rule = |audience, text: &str, operating: &str| GenericRule {
+        audience,
+        owner: None,
+        text: text.to_owned(),
+        operating: operating.to_owned(),
+    };
+    let view = InstructionsView::Ready(Protocol {
+        session: "api".to_owned(),
+        files: vec!["/g".to_owned()],
+        custom: None,
+        spawn: None,
+        rules: vec![
+            rule(Audience::Every, "core", "bridged"),
+            rule(Audience::Workers, "card", ""),
+            rule(Audience::LeadPair, "lead", "teams"),
+        ],
+        seats: Vec::new(),
+    });
+    let rows = instructions_body(&view, 80, Paint::of(None));
+    let lines: Vec<&str> = rows.iter().map(|(line, _)| line.as_str()).collect();
+    let at = |heading: &str| {
+        lines
+            .iter()
+            .position(|line| *line == heading)
+            .expect(heading)
+    };
+    let block = |from: usize, to: usize| -> Vec<&str> {
+        lines[from + 1..to]
+            .iter()
+            .copied()
+            .filter(|line| !line.is_empty())
+            .collect()
+    };
+    let (every, workers, lead, seats) = (
+        at("Rules for every seat"),
+        at("Rules for workers"),
+        at("Rules for lead pair"),
+        at("Seats"),
+    );
+    assert_eq!(
+        block(every, workers),
+        ["core", "OPERATING RULES", "bridged"]
+    );
+    assert_eq!(block(workers, lead), ["card"]);
+    assert_eq!(block(lead, seats), ["lead", "OPERATING RULES", "teams"]);
 }
 
 /// The spawn block draws only when `spawn_instructions` is in force, after

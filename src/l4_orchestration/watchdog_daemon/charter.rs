@@ -1425,6 +1425,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A customised prompt that lacks the current charter marker owes a render
+    /// too, but the step sends nothing and claims nothing: such a seat reads a
+    /// changed render, such as a new OPERATING RULES section, only at its next
+    /// launch or after the owner refreshes its charter. Pinned unchanged.
+    #[test]
+    fn a_markerless_custom_prompt_with_an_owed_render_gets_no_turn() {
+        let idle = (Some("done"), Frame::Idle);
+        let dir = scratch("custom-prompt");
+        let version = crate::config::SEAT_CHARTER_VERSION;
+        let seat = Orchestrator {
+            running: version,
+            ..seat_in(&dir)
+        };
+        std::fs::write(&seat.overlay, "[prompt]\ninstructions = my own charter\n")
+            .expect("a customised overlay");
+        let old = "0".repeat(64);
+        std::fs::write(
+            dir.join("meta"),
+            format!(
+                "session=orch\nlaunch_id.main=tok\ncharter.main={version}\ncharter_launch.main=tok\n\
+                 instructions.main=tok:{old}\n"
+            ),
+        )
+        .expect("a current-charter launch holding another render");
+        let before = meta(&dir);
+        let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
+        assert_eq!(charter, Charter::Idle);
+        assert!(pasted.is_none());
+        assert_eq!(meta(&dir), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_landed_turn_stamps_and_a_refused_one_frees_the_claim() {
         let dir = scratch("settle");

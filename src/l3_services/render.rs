@@ -1107,6 +1107,9 @@ pub(crate) struct GenericRule {
     /// The owner sentence the audience's launch fills in, when it has one.
     pub(crate) owner: Option<String>,
     pub(crate) text: String,
+    /// The OPERATING RULES this audience reads after its card, empty when it
+    /// reads none of its own: the tab prints them under the same heading.
+    pub(crate) operating: String,
 }
 
 /// The rules a launch hands each audience for the session at `dir`, from the
@@ -1143,6 +1146,7 @@ pub(crate) fn generic_rules_from(
         audience,
         owner,
         text,
+        operating: String::new(),
     };
     let mut rules = vec![
         rule(Audience::Every, None, core),
@@ -4383,5 +4387,168 @@ mod tests {
             crate::config::charter_version(instructions.as_deref().unwrap_or_default()),
             1
         );
+    }
+
+    /// The OPERATING RULES pins. The sentences are literals here, never read
+    /// back from the renderer, so a reworded rule fails a test.
+    const OPERATING_HEAD: &str = " --- OPERATING RULES: ";
+    const BRIDGED: &str = concat!(
+        "BRIDGED CHATS: only `say` and the ae bridge post into a bridged chat (Telegram, Teams). ",
+        "Never post there through any other tool, such as an MCP server, a gateway or an API client. ",
+        "Such a post bypasses the bridge ledger, can be read as the owner's words and can wedge the bridge's own reconcile. ",
+        "A `say` of a worker never reaches a bridged chat. ",
+        "A `say` of a lead-pair seat reaches it only when the bridge's scope covers its session: with a proven orchestrator, by default the orchestrator's session and the sessions the bridge settings add (`also`), or every session under scope `all`; without a proven orchestrator a Telegram bridge mirrors every session and a Teams bridge mirrors none. ",
+        "A session outside the scope reaches the chat only with the answer to an ask the bridge carried. ",
+        "When your `say` cannot reach the chat, report in your pane or to your owner, never through another tool."
+    );
+    const TEAMS: &str = concat!(
+        "UNRESOLVED TEAMS POST: when you run the Teams bridge and `ae teams status` lists an unresolved post, settle it only in this order: `ae teams status`, `ae teams stop`, then `ae teams resolve <nonce> --not-sent` or `ae teams resolve <nonce> --sent <created-id>`, then `ae teams start`. ",
+        "Use exactly one of the two words, the one the evidence supports, and never guess: `--not-sent` only after `ae teams status` shows two clean scans (the scans run only while the bridge runs, so stop it afterwards; ae also refuses `--not-sent` while an open scan has found a copy), `--sent` only with the created id read from the channel. ",
+        "When ae refuses both words because a created id is already durable, run `ae teams start`: it settles the post. ",
+        "Never stop or restart the bridge while `ae teams status` shows a post in flight unless that is the goal. ",
+        "Report each resolve to the owner channel afterwards, with `say`, or in your pane when your `say` cannot reach it."
+    );
+
+    /// A record the orchestrator proof accepts: the one role claim and the
+    /// local config recorded as the overlay of the root the record sits in.
+    fn orchestrator_record(tag: &str) -> (PathBuf, String) {
+        let home = scratch(tag);
+        let record = home.join("sessions").join("renamed");
+        std::fs::create_dir_all(&record).unwrap();
+        let meta = format!(
+            "mode=local\nlayout=vertical\nseat.main=router\nseat.worker.0=b\nmeta_agent=true\nlocal_config={}\n",
+            home.join("orchestrator.config").display()
+        );
+        write(&record, "meta", &meta);
+        (record, meta)
+    }
+
+    /// One seat of each class, as `(label, dir, slot, section)`: what the
+    /// OPERATING RULES section of that seat's launch reads.
+    fn every_role(tag: &str) -> Vec<(&'static str, PathBuf, &'static str, String)> {
+        let solo = scratch(&format!("{tag}-solo"));
+        write(
+            &solo,
+            "meta",
+            "mode=local\nseat.main=lead\nseat.spawned.4=helper\n",
+        );
+        let lone = scratch(&format!("{tag}-lone"));
+        write(
+            &lone,
+            "meta",
+            "mode=local\nseat.main=lead\nseat.worker.0=helper\n",
+        );
+        let pair = scratch(&format!("{tag}-pair"));
+        write(
+            &pair,
+            "meta",
+            "mode=local\nlayout=lead-pair\nschema=2\nseat.main=lead\nseat.worker.0=colead\nseat.worker.1=builder\n",
+        );
+        let (record, _) = orchestrator_record(&format!("{tag}-orch"));
+        let teams = format!("{BRIDGED} {TEAMS}");
+        vec![
+            ("solo lead", solo.clone(), "main", teams.clone()),
+            ("peer main", pair.clone(), "main", teams.clone()),
+            ("peer colead", pair.clone(), "worker.0", teams.clone()),
+            ("pair worker", pair, "worker.1", BRIDGED.to_owned()),
+            (
+                "spawned worker",
+                solo.clone(),
+                "spawned.4",
+                BRIDGED.to_owned(),
+            ),
+            (
+                "worker.0 outside a pair",
+                lone,
+                "worker.0",
+                BRIDGED.to_owned(),
+            ),
+            ("unplaced slot", solo, "bogus", BRIDGED.to_owned()),
+            ("orchestrator", record, "main", teams),
+        ]
+    }
+
+    /// Every seat reads its section once, after the role card and the
+    /// working-tree block, directly before the owner's instructions, and a
+    /// worker or an unplaced slot never reads the Teams rule.
+    #[test]
+    fn the_operating_rules_section_reaches_every_class_in_its_place() {
+        for (label, dir, slot, section) in every_role("op-place") {
+            let config = write(&dir, "config", "[prompt]\ninstructions = be brief\n");
+            let document = context_document(&dir, "s", "/w", slot, std::slice::from_ref(&config));
+            assert_eq!(document.matches(OPERATING_HEAD).count(), 1, "{label}");
+            assert!(
+                document.ends_with(&format!(
+                    "{OPERATING_HEAD}{section} --- Workspace instructions: be brief"
+                )),
+                "{label}: {document}"
+            );
+            let tree = document.find("WORKING TREE:").unwrap();
+            assert!(tree < document.find(OPERATING_HEAD).unwrap(), "{label}");
+            assert_eq!(
+                document.matches("ae teams resolve").count(),
+                if section == BRIDGED { 0 } else { 2 },
+                "{label}"
+            );
+        }
+    }
+
+    /// An orchestrator whose charter is the current template reads the rules
+    /// in its render, which its CHARTER UPDATE hands it whole
+    /// ([`crate::run::current_context`] calls `seat_context_parts`); the rules
+    /// teach no charter marker of their own.
+    #[test]
+    fn the_orchestrator_render_of_a_current_charter_carries_the_rules() {
+        let (record, _) = orchestrator_record("op-current");
+        let config = write(&record, "config", crate::config::SEAT_TEMPLATE);
+        let (context, instructions) = super::seat_context_parts(
+            &record,
+            "s",
+            "/w",
+            "main",
+            std::slice::from_ref(&config),
+            crate::meta::SeatProvenance::Inherited,
+        );
+        let instructions = instructions.unwrap();
+        assert_eq!(
+            crate::config::charter_version(&instructions),
+            crate::config::SEAT_CHARTER_VERSION
+        );
+        assert!(context.contains("ORCHESTRATOR ROLE:"), "{context}");
+        let section = format!("{OPERATING_HEAD}{BRIDGED} {TEAMS}");
+        assert_eq!(context.matches(&section).count(), 1, "{context}");
+        let rest = context.replace(&instructions, "");
+        assert_eq!(
+            crate::config::charter_version(&rest),
+            1,
+            "the rules and the cards teach no charter marker: {rest}"
+        );
+    }
+
+    /// The Instructions tab prints one block per audience, so the section a
+    /// seat reads is split by audience: rule 1 under every seat, rule 2 under
+    /// the lead pair and under the orchestrator, none under workers, and the
+    /// generic core and cards stay as they were.
+    #[test]
+    fn the_tab_carries_the_operating_rules_of_each_audience() {
+        let (record, meta) = orchestrator_record("op-tab");
+        let rules = super::generic_rules_from(&record, meta.as_bytes(), &[]);
+        let table: Vec<_> = rules
+            .iter()
+            .map(|rule| (rule.audience, rule.operating.as_str()))
+            .collect();
+        assert_eq!(
+            table,
+            [
+                (Audience::Every, BRIDGED),
+                (Audience::Workers, ""),
+                (Audience::LeadPair, TEAMS),
+                (Audience::Orchestrator, TEAMS),
+            ]
+        );
+        for rule in &rules {
+            assert!(!rule.text.contains("BRIDGED CHATS"), "{}", rule.text);
+            assert!(!rule.text.contains("ae teams resolve"), "{}", rule.text);
+        }
     }
 }
