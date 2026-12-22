@@ -34,7 +34,7 @@ impl Cycle<'_> {
         let Ok(meta) = crate::meta::read_bytes(self.meta_dir) else {
             return Ok(());
         };
-        let mut seats: Vec<(&str, OnDisk)> = Vec::new();
+        let mut seats: Vec<(&str, Option<u32>, OnDisk)> = Vec::new();
         for pane in observed {
             let agent = pane.agent.as_deref().unwrap_or_default();
             let Some(slot) = pane.slot.as_deref().filter(|slot| !slot.is_empty()) else {
@@ -44,28 +44,32 @@ impl Cycle<'_> {
             let descendancy = descendancy_of(table, pane.pane_pid, bin.as_deref());
             if NON_AGENT_PANES.contains(&agent)
                 || crate::watchdog::classify_dead(&pane.current_command, descendancy)
-                || seats.iter().any(|(held, _)| *held == slot)
+                || seats.iter().any(|(held, ..)| *held == slot)
                 || crate::run::instructions::is_charter_seat(self.meta_dir, slot)
             {
                 continue;
             }
-            seats.push((slot, files::read_proof(self.meta_dir, slot)));
+            let held = files::read_proof(self.meta_dir, slot);
+            seats.push((slot, pane.pane_pid, held));
         }
-        let starts = crate::run::instructions::starts(seats.iter().map(|(_, held)| held));
-        let mut steps = orphans(self.meta_dir, &meta);
-        for (slot, held) in &seats {
+        let starts = crate::run::instructions::starts(seats.iter().map(|(.., held)| held));
+        let mut steps = Vec::new();
+        for (slot, pane, held) in &seats {
             let Some(seen) = crate::run::instructions::observe(
                 self.meta_dir,
                 &meta,
-                slot,
+                (slot, *pane),
                 held,
                 starts.as_ref(),
             ) else {
                 continue;
             };
-            steps.extend(step(self.meta_dir, &meta, slot, seen.verdict.class(), now));
+            let class = seen.verdict.class();
+            if let Some(step) = step(self.meta_dir, &meta, slot, class, now) {
+                steps.push((*slot, held, step));
+            }
         }
-        if steps.is_empty() {
+        if steps.is_empty() && orphans(self.meta_dir, &meta).is_empty() {
             return Ok(());
         }
         let _held = match crate::meta::lock(self.meta_dir) {
@@ -78,7 +82,19 @@ impl Cycle<'_> {
                 return Ok(());
             }
         };
-        for (slot, step) in steps {
+        // Every writer of a proof and of the seat's rows needs this hold, so a
+        // look that still stands here stands until the debt is written.
+        let meta_now = crate::meta::read_bytes(self.meta_dir).unwrap_or_else(|_| meta.clone());
+        let left = orphans(self.meta_dir, &meta_now)
+            .into_iter()
+            .map(|slot| (slot, Step::Remove));
+        let seen = steps
+            .into_iter()
+            .filter(|(slot, held, _)| {
+                crate::run::instructions::still(self.meta_dir, &meta, slot, held)
+            })
+            .map(|(slot, _, step)| (slot.to_owned(), step));
+        for (slot, step) in left.chain(seen) {
             if let Err(why) = apply(self.meta_dir, &slot, &step) {
                 writeln!(
                     err,
@@ -92,17 +108,10 @@ impl Cycle<'_> {
 
 /// What the debt file of `slot` needs after a look that found `class`; `None`
 /// when it already says so, or when the meta names no seat a debt could be for.
-fn step(
-    dir: &Path,
-    meta: &[u8],
-    slot: &str,
-    class: Option<Class>,
-    now: i64,
-) -> Option<(String, Step)> {
+fn step(dir: &Path, meta: &[u8], slot: &str, class: Option<Class>, now: i64) -> Option<Step> {
     let held = files::read_due(dir, slot, now);
-    let step = match class {
-        None if held == files::DueOnDisk::Absent => return None,
-        None => Step::Remove,
+    match class {
+        None => (held != files::DueOnDisk::Absent).then_some(Step::Remove),
         Some(class) => {
             let seat = crate::meta::sole_value(meta, &format!("seat.{slot}"))
                 .and_then(|seat| std::str::from_utf8(seat).ok())
@@ -113,22 +122,17 @@ fn step(
             }
             let held = held.due();
             let due = Due::seen(held.clone(), &session, seat, class, now);
-            if held.as_ref() == Some(&due) {
-                return None;
-            }
-            Step::Write(due)
+            (held.as_ref() != Some(&due)).then_some(Step::Write(due))
         }
-    };
-    Some((slot.to_owned(), step))
+    }
 }
 
-/// The debt files of slots that left the roster.
-fn orphans(dir: &Path, meta: &[u8]) -> Vec<(String, Step)> {
+/// The slots with a debt file that left the roster.
+fn orphans(dir: &Path, meta: &[u8]) -> Vec<String> {
     let parsed = crate::meta::Meta::parse(&String::from_utf8_lossy(meta));
     files::due_slots(dir)
         .into_iter()
         .filter(|slot| !parsed.roster().iter().any(|seat| seat.slot == *slot))
-        .map(|slot| (slot, Step::Remove))
         .collect()
 }
 
@@ -170,8 +174,8 @@ mod tests {
         /// One look at `main` through the step's own functions; returns the
         /// debt it leaves.
         fn sees(&self, meta: &[u8], class: Option<Class>, now: i64) -> Option<Due> {
-            if let Some((slot, step)) = step(&self.0, meta, "main", class, now) {
-                apply(&self.0, &slot, &step).expect("the step is applied");
+            if let Some(step) = step(&self.0, meta, "main", class, now) {
+                apply(&self.0, "main", &step).expect("the step is applied");
             }
             files::read_due(&self.0, "main", now).due()
         }
@@ -234,10 +238,7 @@ mod tests {
         ] {
             fs::write(dir.0.join(name), "").expect("a file");
         }
-        assert_eq!(
-            orphans(&dir.0, META),
-            [("spawned.4".to_owned(), Step::Remove)]
-        );
+        assert_eq!(orphans(&dir.0, META), ["spawned.4"]);
         assert!(orphans(Path::new("/nonexistent/ae-debt"), META).is_empty());
     }
 }

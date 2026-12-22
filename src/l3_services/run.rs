@@ -960,10 +960,20 @@ fn build_with_snapshot(
     let launch = launch_baseline(&seat);
     let proof = context_proof(dir, slot, seat.tool, exact);
     let handed = hands_context(seat.tool, exact).then_some(rendered);
+    let (ctx, rules, rules_notice) = owner_rules_context(dir, slot, proof, ctx);
+    let ctx = told_context(dir, slot, &seat, probe, ctx);
+    // What this start hands the seat, read from the very text that goes out.
+    let chat_style = handed.is_some() && ctx.contains(crate::tracked::CHAT_REPLY_STYLE);
+    apply_tier(&mut seat);
+    let composed = compose(dir, slot, &seat, &ctx, mode, exact)?;
+    let choice = choice(&seat, slot, probe, composed.fresh.as_ref());
     let start = proof::Start {
         tool: seat.tool,
         session: seat.session.clone(),
         agent: seat.agent.clone(),
+        session_id: meta_session_id(dir),
+        store: crate::policy::files::store_of(&identity.recorded),
+        id: choice.0.id.clone(),
         conversation: match probe {
             Some(Probe::Found) => proof::Conversation::Found,
             Some(Probe::Unprobed) => proof::Conversation::Unnamed,
@@ -974,13 +984,6 @@ fn build_with_snapshot(
             spend,
         },
     };
-    let (ctx, rules, rules_notice) = owner_rules_context(dir, slot, proof, ctx);
-    let ctx = told_context(dir, slot, &seat, probe, ctx);
-    // What this start hands the seat, read from the very text that goes out.
-    let chat_style = handed.is_some() && ctx.contains(crate::tracked::CHAT_REPLY_STYLE);
-    apply_tier(&mut seat);
-    let composed = compose(dir, slot, &seat, &ctx, mode, exact)?;
-    let choice = choice(&seat, slot, probe, composed.fresh.as_ref());
     let resume_notice = crate::conversation::notice(slot, &choice.0, seat.tool.as_str());
     let words = crate::words::split_words(&composed.cmd, &env_lookup)?;
     let (mut prefix, mut argv) = peel_env(words)?;

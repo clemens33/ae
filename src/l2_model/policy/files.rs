@@ -93,12 +93,12 @@ pub(crate) fn due_slots(dir: &Path) -> Vec<String> {
 }
 
 /// The seats of the session at `dir`, recorded in `meta`, that owe a debt old
-/// enough to be told, in roster order.
+/// enough to be told, in roster order, as `(slot, seat, class)`.
 pub(crate) fn told_debts(
     dir: &Path,
     meta: &crate::meta::Meta,
     now: i64,
-) -> Vec<(String, super::Class)> {
+) -> Vec<(String, String, super::Class)> {
     let Some(session_id) = meta.session_id() else {
         return Vec::new();
     };
@@ -108,7 +108,7 @@ pub(crate) fn told_debts(
             let due = owed_since(dir, (session_id, &seat.slot, &seat.name), now)?;
             super::Age::Seen(now - due.since)
                 .is_told()
-                .then(|| (seat.name.clone(), due.class))
+                .then(|| (seat.slot.clone(), seat.name.clone(), due.class))
         })
         .collect()
 }
@@ -130,13 +130,7 @@ pub(crate) fn binding_of(meta: &[u8], slot: &str, process: &str) -> Option<Bindi
         tool: crate::tool::ToolKind::from_binary_name(binary)
             .as_str()
             .to_owned(),
-        store: match &entry.config_home {
-            home @ (crate::meta::RecordedConfigHome::Path(_)
-            | crate::meta::RecordedConfigHome::Implicit(_)) => {
-                home.record_value().unwrap_or_default()
-            }
-            _ => String::new(),
-        },
+        store: store_of(&entry.config_home),
         launch_id: launch.to_owned(),
         start: format!("{slot}:{launch}:{process}"),
         conversation: entry
@@ -145,6 +139,16 @@ pub(crate) fn binding_of(meta: &[u8], slot: &str, process: &str) -> Option<Bindi
             .filter(|id| !id.is_empty())
             .unwrap_or_else(|| PENDING.to_owned()),
     })
+}
+
+/// The store a binding names: empty for a record that proves no path.
+pub(crate) fn store_of(home: &crate::meta::RecordedConfigHome) -> String {
+    match home {
+        crate::meta::RecordedConfigHome::Path(_) | crate::meta::RecordedConfigHome::Implicit(_) => {
+            home.record_value().unwrap_or_default()
+        }
+        _ => String::new(),
+    }
 }
 
 /// Read the proof of `slot`.
@@ -234,7 +238,9 @@ pub(crate) fn refused(dir: &Path, slot: &str, render: &str, attempt: &str) -> io
 ///
 /// [`change`]'s.
 pub(crate) fn possibly_pasted(dir: &Path, slot: &str, render: &str) -> io::Result<()> {
-    change(dir, slot, |proof| proof.possibly_pasted(render))
+    change(dir, slot, |proof| {
+        proof.possibly_pasted(render);
+    })
 }
 
 #[cfg(test)]
@@ -287,7 +293,7 @@ mod tests {
         }
 
         fn release(&self, wanted: &str, attempt: &str) {
-            release_exposed(&self.0, SLOT, LAUNCH, wanted, attempt)
+            release_exposed(&self.0, (SLOT, LAUNCH), wanted, (attempt, Some(S1)))
                 .expect("the claim is released")
                 .expect("the exposure is settled");
         }
@@ -344,7 +350,7 @@ mod tests {
         assert_eq!(seat.reads(S1, A), Verdict::Current);
         assert!(seat.claim(B, "w1"));
         assert!(!seat.claim(B, "w2"), "one claim per render");
-        release_exposed(&seat.0, SLOT, "another-launch", B, "w2")
+        release_exposed(&seat.0, (SLOT, "another-launch"), B, ("w2", Some(S1)))
             .expect("nothing to release")
             .expect("nothing to settle");
         assert_eq!(seat.reads(S1, A), Verdict::Stale);
@@ -414,6 +420,85 @@ mod tests {
         pasted.starts(&later);
         keep_exposed(&pasted.0, SLOT, B).expect("the paste reached some start");
         assert_eq!(pasted.reads(S2, A), Verdict::Stale);
+    }
+
+    #[test]
+    fn a_late_refusal_leaves_the_claim_of_a_later_start_alone() {
+        let seat = Seat::new("later-claim");
+        assert!(seat.claim(B, "w1"));
+        // S2 resumes under the same launch: its start clears the open claims.
+        crate::meta::set_instructions(&seat.0, SLOT, LAUNCH, Some(A)).expect("S2's stamp");
+        let OnDisk::Proof(before) = read_proof(&seat.0, SLOT) else {
+            panic!("a proof")
+        };
+        seat.starts(&before.resumed(binding(S2), handed(A)).0);
+        assert!(seat.claim(B, "w2"));
+        let claimed = seat.meta();
+        seat.release(B, "w1");
+        assert_eq!(seat.meta(), claimed, "S2's claim");
+        assert_eq!(seat.reads(S2, A), Verdict::Stale, "and its exposure");
+        assert!(!seat.claim(B, "w3"), "still taken");
+        release_exposed(&seat.0, (SLOT, LAUNCH), B, ("w2", Some(S2)))
+            .expect("its own refusal")
+            .expect("its exposure");
+        assert_ne!(seat.meta(), claimed);
+        assert!(seat.claim(B, "w3"), "free again");
+        assert_eq!(seat.reads(S2, A), Verdict::Stale, "two attempts named it");
+    }
+
+    #[test]
+    fn a_resume_that_hands_a_claimed_render_keeps_it_through_the_refusal() {
+        let seat = Seat::new("resume-hands");
+        assert!(seat.claim(B, "w1"));
+        let OnDisk::Proof(before) = read_proof(&seat.0, SLOT) else {
+            panic!("a proof")
+        };
+        let (resumed, added) = before.clone().resumed(binding(S2), handed(B));
+        assert!(!added, "the attempt had named it");
+        seat.starts(&resumed);
+        seat.release(B, "w1");
+        assert_eq!(seat.reads(S2, A), Verdict::Stale, "S2 was handed B");
+
+        // The control: a resume that hands A leaves B to its attempt.
+        let control = Seat::new("resume-hands-origin");
+        assert!(control.claim(B, "w1"));
+        control.starts(&before.clone().resumed(binding(S2), handed(A)).0);
+        assert_eq!(control.reads(S2, A), Verdict::Stale);
+        control.release(B, "w1");
+        assert_eq!(control.reads(S2, A), Verdict::Current);
+
+        // A failed exec takes back what it added, never the taken entry.
+        let mut failed = resumed;
+        failed.unresume(&before, added);
+        let failing = Seat::new("resume-hands-failed");
+        assert!(failing.claim(B, "w1"));
+        failing.starts(&failed);
+        failing.release(B, "w1");
+        assert_eq!(failing.reads(S1, A), Verdict::Stale);
+    }
+
+    #[test]
+    fn only_a_landed_turn_counts_as_sent_and_a_start_clears_it() {
+        use crate::meta::{instructions_held, instructions_sent, land_sent, set_instructions};
+        let seat = Seat::new("sent");
+        let rows = || {
+            let meta = seat.meta();
+            let own = |row: Option<&str>| row.map(str::to_owned);
+            (
+                own(instructions_held(&meta, SLOT, LAUNCH)),
+                own(instructions_sent(&meta, SLOT, LAUNCH)),
+            )
+        };
+        assert_eq!(rows(), (Some(A.to_owned()), None), "an argv stamp");
+        for render in [B, A] {
+            assert!(land_sent(&seat.0, SLOT, LAUNCH, render).expect("the turn lands"));
+            let landed = Some(render.to_owned());
+            assert_eq!(rows(), (landed.clone(), landed), "also the argv's own text");
+        }
+        assert!(!land_sent(&seat.0, SLOT, "older", B).expect("another launch"));
+        assert_eq!(rows().1.as_deref(), Some(A));
+        set_instructions(&seat.0, SLOT, LAUNCH, Some(A)).expect("a new start");
+        assert_eq!(rows(), (Some(A.to_owned()), None));
     }
 
     #[test]

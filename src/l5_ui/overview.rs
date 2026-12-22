@@ -228,11 +228,12 @@ fn fleet_digest(cards: &[Card], own_session: &str) -> u64 {
             hash_field(&mut value, "login");
             hash_field(&mut value, &agent.name);
         }
-        // The names and classes, never the age, and only while one stands.
-        for (name, class) in &card.owed_instructions {
+        // Never the age, and only while one stands.
+        for seat in &card.owed_instructions {
             hash_field(&mut value, "owed-instructions");
-            hash_field(&mut value, name);
-            hash_field(&mut value, class.word());
+            hash_field(&mut value, &seat.name);
+            hash_field(&mut value, seat.class.word());
+            hash_optional(&mut value, seat.recover.as_deref());
         }
         let mut has_human_needs = false;
         for need in card.human_needs() {
@@ -804,14 +805,18 @@ mod tests {
     }
 
     #[test]
-    fn owed_instructions_get_one_line_and_move_the_hash_by_name_and_class() {
+    fn owed_instructions_get_one_line_and_move_the_hash_by_name_class_and_way_back() {
         use crate::policy::Class;
         let plain = vec![card("alpha", vec![agent("lead", "idle", 10, None)])];
         let owing = |rows: &[(&str, Class)]| {
             let mut cards = plain.clone();
             cards[0].owed_instructions = rows
                 .iter()
-                .map(|(name, class)| ((*name).to_owned(), *class))
+                .map(|(name, class)| crate::brief::OwedSeat {
+                    name: (*name).to_owned(),
+                    class: *class,
+                    recover: Some("R".to_owned()),
+                })
                 .collect();
             cards
         };
@@ -833,6 +838,12 @@ mod tests {
             plain.clone(),
         ] {
             assert_ne!(hash(&one), hash(&other));
+        }
+        for recover in [None, Some("another way".to_owned())] {
+            let mut moved = one.clone();
+            moved[0].owed_instructions[0].recover = recover;
+            assert_eq!(render(&moved, "seat"), text);
+            assert_ne!(hash(&one), hash(&moved));
         }
     }
 

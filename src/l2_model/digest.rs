@@ -796,11 +796,16 @@ fn owed_tail(age: crate::policy::Age, sent: bool, recover: Option<&str>) -> Stri
 }
 
 impl StaleInstructions {
-    /// The debt this fact tells once it is old: `None` for every other fact.
+    /// The debt this fact tells once it is old, with its way back: `None` for every other fact.
     #[must_use]
-    pub(crate) fn told_class(&self) -> Option<crate::policy::Class> {
+    pub(crate) fn told(&self) -> Option<(crate::policy::Class, Option<&str>)> {
         match self {
-            Self::Owed { verdict, age, .. } if age.is_told() => verdict.class(),
+            Self::Owed {
+                verdict,
+                age,
+                recover,
+                ..
+            } if age.is_told() => Some((verdict.class()?, recover.as_deref())),
             _ => None,
         }
     }
@@ -1859,19 +1864,19 @@ mod tests {
             stale.brief_line("lead"),
             "  instructions stale: lead · for 31m · update sent, not proved adopted · recover: R"
         );
-        assert_eq!(stale.told_class(), Some(Class::Stale));
+        assert_eq!(stale.told(), Some((Class::Stale, Some("R"))));
         let silent = owed(Verdict::NoChannel, Age::NoWatchdog, false, None);
         assert_eq!(
             silent.atom(),
             " · instructions unknown (no context channel) · age unknown (no watchdog)"
         );
-        assert_eq!(silent.told_class(), None);
+        assert_eq!(silent.told(), None);
         assert_eq!(StaleInstructions::Pointer.atom(), "");
         assert_eq!(
             StaleInstructions::Pointer.brief_line("scout"),
             "  spend policy by pointer, not verified: scout"
         );
-        assert_eq!(StaleInstructions::Pointer.told_class(), None);
+        assert_eq!(StaleInstructions::Pointer.told(), None);
     }
 
     #[test]

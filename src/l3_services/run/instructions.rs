@@ -20,9 +20,9 @@
 use super::ContextRoute;
 use crate::digest::StaleInstructions;
 use crate::policy::files::{self, OnDisk};
-use crate::policy::{Age, Channel, Now, Verdict, verdict};
+use crate::policy::{Age, Channel, Class, Now, Verdict, verdict};
+use crate::procs::Starts;
 use crate::tool::ToolKind;
-use std::collections::HashMap;
 use std::path::Path;
 
 /// The session as the shell layer can address it: the caller owns the verb
@@ -41,27 +41,22 @@ pub(crate) struct Name<'a> {
     pub(crate) grammar: bool,
 }
 
-/// The start identity of each running process that one of `proofs` names, from
-/// one process reading; `None` when it could not be read.
-pub(crate) fn starts<'a>(proofs: impl Iterator<Item = &'a OnDisk>) -> Option<HashMap<u32, String>> {
-    let pids: Vec<u32> = proofs
-        .filter_map(|held| match held {
-            OnDisk::Proof(proof) => proof.binding.pid(),
-            _ => None,
-        })
-        .collect();
-    if pids.is_empty() {
-        return Some(HashMap::new());
+/// Every running process, when one of `proofs` names one to look for; `None`
+/// when they could not be read.
+pub(crate) fn starts<'a>(mut proofs: impl Iterator<Item = &'a OnDisk>) -> Option<Starts> {
+    if proofs.any(|held| matches!(held, OnDisk::Proof(_))) {
+        crate::procs::starts()
+    } else {
+        Some(Starts::default())
     }
-    crate::procs::starts_of(&pids)
 }
 
 /// What one look at an ordinary seat shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Observed {
     pub(crate) verdict: Verdict,
-    /// The watchdog's turn of the current render landed, after a start that
-    /// handed another one.
+    /// The last update turn that landed in this launch brought the current
+    /// render.
     sent: bool,
     /// The seat was handed a pointer to a spend policy in force.
     pointer: bool,
@@ -74,15 +69,16 @@ pub(crate) fn is_charter_seat(dir: &Path, slot: &str) -> bool {
 }
 
 /// Judge `slot` of the session at `dir`, whose meta reads `meta`, by the proof
-/// `held` and the running `starts` ([`starts`]). The caller asks only of a live
-/// seat. `None` when another start took the seat during the look. Reads, never
-/// writes.
+/// `held` and the running `starts` ([`starts`]). `pane` is the root process of
+/// the seat's pane, where known: a proved process outside it is not the seat's.
+/// The caller asks only of a live seat. `None` when the proof or the seat
+/// changed during the look. Reads, never writes.
 pub(crate) fn observe(
     dir: &Path,
     meta: &[u8],
-    slot: &str,
+    (slot, pane): (&str, Option<u32>),
     held: &OnDisk,
-    starts: Option<&HashMap<u32, String>>,
+    starts: Option<&Starts>,
 ) -> Option<Observed> {
     let (process, live) = match (held, starts) {
         // Nothing names a process, so there is none to compare.
@@ -92,7 +88,7 @@ pub(crate) fn observe(
             let running = proof
                 .binding
                 .pid()
-                .and_then(|pid| Some(format!("{pid}:{}", starts.get(&pid)?)));
+                .and_then(|pid| Some(format!("{pid}:{}", starts.of(pane, pid)?)));
             let live = Some(running.is_some());
             (running.unwrap_or_default(), live)
         }
@@ -118,21 +114,26 @@ pub(crate) fn observe(
             now.worker = texts.worker;
         }
     }
-    let sent = match (held, &now.render, row(meta, "launch_id", slot)) {
-        (OnDisk::Proof(proof), Ok(render), Some(launch)) => {
-            crate::meta::instructions_held(meta, slot, launch) == Some(render.as_str())
-                && proof.handed_render() != Some(render.as_str())
-        }
-        _ => false,
-    };
+    let sent = row(meta, "launch_id", slot)
+        .and_then(|launch| crate::meta::instructions_sent(meta, slot, launch))
+        .is_some_and(|sent| now.render.as_deref() == Ok(sent));
     let observed = Observed {
         verdict: verdict(held.found(), &now),
         sent,
         pointer: now.worker && now.spend.is_some(),
     };
-    // The render read the meta again: a start that replaced this one in between
-    // would pair this look with another seat.
-    unchanged(dir, meta, slot).then_some(observed)
+    // The render was read after the proof: only when both still stand did they
+    // stand together.
+    still(dir, meta, slot, held).then_some(observed)
+}
+
+/// Whether `slot` still has the whole binding that `meta` records, and the
+/// proof `held`.
+pub(crate) fn still(dir: &Path, meta: &[u8], slot: &str, held: &OnDisk) -> bool {
+    unchanged(dir, meta, slot)
+        && files::read_proof(dir, slot) == *held
+        && crate::meta::read_bytes(dir)
+            .is_ok_and(|now| files::binding_of(&now, slot, "") == files::binding_of(meta, slot, ""))
 }
 
 /// When and by whom the age of a debt is read.
@@ -171,10 +172,9 @@ pub(crate) fn fact(
     } else {
         Age::NoWatchdog
     };
-    let tool = ToolKind::from_binary_name(row(meta, "agent_bin", slot).unwrap_or_default());
-    let recover = way_back(&verdict, &Channel::of(tool), || {
-        recovery(dir, meta, slot, super::context_route(tool), name)
-    });
+    let recover = verdict
+        .class()
+        .and_then(|class| owed_way_back(dir, meta, slot, name, class));
     Some(StaleInstructions::Owed {
         verdict,
         age,
@@ -183,15 +183,26 @@ pub(crate) fn fact(
     })
 }
 
-/// How a seat on `channel` in the state `verdict` gets its current
+/// How `slot`, which owes a debt of `class`, gets its current instructions;
+/// `None` where nothing hands them over.
+pub(crate) fn owed_way_back(
+    dir: &Path,
+    meta: &[u8],
+    slot: &str,
+    name: Name<'_>,
+    class: Class,
+) -> Option<String> {
+    let tool = ToolKind::from_binary_name(row(meta, "agent_bin", slot).unwrap_or_default());
+    way_back(class, &Channel::of(tool), || {
+        recovery(dir, meta, slot, super::context_route(tool), name)
+    })
+}
+
+/// How a seat on `channel` that owes a debt of `class` gets its current
 /// instructions, `None` where nothing hands them over. `route` is the command
 /// that [`recovery`] names.
-fn way_back(
-    verdict: &Verdict,
-    channel: &Channel,
-    route: impl FnOnce() -> String,
-) -> Option<String> {
-    if *verdict == Verdict::SpendChanged {
+fn way_back(class: Class, channel: &Channel, route: impl FnOnce() -> String) -> Option<String> {
+    if class == Class::Spend {
         return Some("the worker reads the Spawn instructions section of workspace.md again (ae cannot confirm it)".to_owned());
     }
     match channel {
@@ -407,10 +418,10 @@ mod tests {
     #[test]
     fn the_way_back_names_what_ae_can_and_cannot_prove() {
         let route = || "ae stop s; ae s --resume".to_owned();
-        let back = |verdict, channel| way_back(&verdict, &channel, route);
-        for verdict in [Verdict::NotProved, Verdict::Stale, Verdict::OtherStart] {
+        let back = |class, channel| way_back(class, &channel, route);
+        for class in [Class::Unproved, Class::Stale, Class::Unknown] {
             assert_eq!(
-                back(verdict, Channel::Measured).as_deref(),
+                back(class, Channel::Measured).as_deref(),
                 Some(
                     "a fresh conversation; or ae stop s; ae s --resume, then /compact (ae cannot confirm it)"
                 )
@@ -421,16 +432,12 @@ mod tests {
             "a fresh conversation; or rename the session first (no ae command can name it), then stop, resume and /compact (ae cannot confirm it)"
         );
         assert_eq!(
-            back(
-                Verdict::Unmeasured("gemini".to_owned()),
-                Channel::Unmeasured("gemini".to_owned())
-            )
-            .as_deref(),
+            back(Class::Unmeasured, Channel::Unmeasured("gemini".to_owned())).as_deref(),
             Some("ae stop s; ae s --resume (effect not measured)")
         );
-        assert_eq!(back(Verdict::NoChannel, Channel::None), None);
+        assert_eq!(back(Class::Unknown, Channel::None), None);
         assert_eq!(
-            back(Verdict::SpendChanged, Channel::Measured).as_deref(),
+            back(Class::Spend, Channel::Measured).as_deref(),
             Some(
                 "the worker reads the Spawn instructions section of workspace.md again (ae cannot confirm it)"
             )

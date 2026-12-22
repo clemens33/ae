@@ -1410,22 +1410,36 @@ fn told_debts(
     entry: &crate::digest::SessionEntry,
     dir: &Path,
     now: i64,
-) -> Vec<(String, crate::policy::Class)> {
+) -> Vec<crate::brief::OwedSeat> {
     if !crate::session_launch::watchdog_enabled_for_session(dir) {
         return Vec::new();
     }
-    let Ok(meta) = crate::meta::read_bytes(dir) else {
+    let Ok(bytes) = crate::meta::read_bytes(dir) else {
         return Vec::new();
     };
-    let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(&meta));
-    let mut owed = crate::policy::files::told_debts(dir, &meta, now);
-    owed.retain(|(name, _)| {
-        entry
-            .agents
-            .iter()
-            .any(|agent| agent.name == *name && agent.alive != Some(false))
-    });
-    owed
+    let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes));
+    // This layer may not read the verb list. Whether a verb takes the name
+    // follows from the name alone, which the overview compares too.
+    let session = crate::run::instructions::Name {
+        word: &entry.name,
+        routed: false,
+        orchestrator_verb: entry.name == crate::orchestrator::ORCHESTRATOR_SESSION,
+        grammar: crate::lifecycle::name_is_valid(&entry.name),
+    };
+    crate::policy::files::told_debts(dir, &meta, now)
+        .into_iter()
+        .filter(|(_, name, _)| {
+            entry
+                .agents
+                .iter()
+                .any(|agent| agent.name == *name && agent.alive != Some(false))
+        })
+        .map(|(slot, name, class)| crate::brief::OwedSeat {
+            recover: crate::run::instructions::owed_way_back(dir, &bytes, &slot, session, class),
+            name,
+            class,
+        })
+        .collect()
 }
 
 /// One classified fleet read whose reader records each journal's source
