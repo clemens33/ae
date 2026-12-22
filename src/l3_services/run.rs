@@ -759,22 +759,10 @@ fn record_choice(
     let summary = crate::conversation::said(record, agent)
         .unwrap_or_else(|| format!("{agent} start chose {}", record.id));
     let session_id = meta_session_id(dir);
-    let seat = crate::effort::DiscardSeat {
-        session,
-        session_id: &session_id,
-        slot,
-        agent,
-    };
     let action = crate::conversation::action(record.start);
     let reference = crate::conversation::reference(record);
-    let line = crate::effort::line(
-        crate::time::Timestamp::now(),
-        &seat,
-        action,
-        &reference,
-        &summary,
-    );
-    if let Err(why) = crate::store::open(dir).append_event(&format!("{line}\n")) {
+    let seat = (session.as_str(), session_id.as_str(), slot, agent.as_str());
+    if let Err(why) = journal_seat(dir, seat, (action, &reference), &summary) {
         writeln!(
             err,
             "ae: seat {slot}: could not journal the conversation decision ({why}) — launching anyway"
@@ -782,6 +770,30 @@ fn record_choice(
         err.flush()?;
     }
     Ok(())
+}
+
+/// Append one watchdog row about the seat `(session, session id, slot, agent)`.
+///
+/// # Errors
+///
+/// The failed append.
+fn journal_seat(
+    dir: &Path,
+    (session, session_id, slot, agent): (&str, &str, &str, &str),
+    (action, reference): (&str, &str),
+    summary: &str,
+) -> std::io::Result<()> {
+    let seat = crate::effort::DiscardSeat {
+        session,
+        session_id,
+        slot,
+        agent,
+    };
+    let now = crate::time::Timestamp::now();
+    let line = crate::effort::line(now, &seat, action, reference, summary);
+    crate::store::open(dir)
+        .append_event(&format!("{line}\n"))
+        .map_err(|why| std::io::Error::other(why.to_string()))
 }
 
 /// Journal one start fact of a worker's first start, as the watchdog, keyed by
