@@ -491,13 +491,22 @@ fn legacy_prompt(buf: &str, adapter: &crate::tool::ToolAdapter) -> Option<HumanP
     {
         return Some(panel);
     }
-    let spec = adapter.prompt?;
+    std::iter::successors(adapter.prompt, |spec| spec.also.copied())
+        .find_map(|spec| prompt_shown(buf, adapter.input, spec))
+}
+
+/// [`legacy_prompt`] for one measured layout of a tool's prompt.
+fn prompt_shown(
+    buf: &str,
+    input: crate::tool::InputSpec,
+    spec: crate::tool::PromptSpec,
+) -> Option<HumanPrompt> {
     let rows = bottom_window(buf, spec.window)?;
     let window = rows.as_slice();
     // Scoped to the WINDOW, not the buffer: a modal drawn BELOW a composer is
     // the case this must still catch. The inverse — a draft whose own text is
     // shaped like a modal, with the fence above the window — is accepted.
-    if has_composer(window, adapter.input) {
+    if has_composer(window, input) {
         return None;
     }
     // EVERY question row is tried, top-down, and the first COMPLETE shape wins.
@@ -649,22 +658,15 @@ fn trust_block(
     glyph: char,
 ) -> Result<TrustSighting, String> {
     let filled = |row: &&&str| !row.trim().is_empty();
-    let mut above = window[..question].iter().rev().filter(filled);
-    let row = above
-        .next()
-        .ok_or("no folder row above the question")?
-        .trim();
-    let (folder, wrapped) = if above.next().map(|row| row.trim()) == Some(spec.heading) {
-        if !row.starts_with('/') {
-            return Err("the folder row is not an absolute path".to_owned());
+    let (folder, wrapped, body) = match spec.folder {
+        crate::tool::FolderAt::UnderHeading => {
+            let (folder, wrapped) = folder_above(window, question, spec)?;
+            (folder, wrapped, question)
         }
-        (row.to_owned(), None)
-    } else {
-        let split = format!("the folder row is not one row under \"{}\"", spec.heading);
-        let Some(folder) = wrapped_block(window, question, spec) else {
-            return Err(split);
-        };
-        (folder, Some(startup::differs(spec.measured, &split)))
+        crate::tool::FolderAt::UnderQuestion => {
+            let (folder, body) = folder_below(window, question, hint, spec)?;
+            (folder, None, body)
+        }
     };
     if window[hint].trim() != spec.hint {
         return Err(format!("the hint row is not \"{}\"", spec.hint));
@@ -672,7 +674,7 @@ fn trust_block(
     if window[hint + 1..].iter().filter(filled).count() > spec.trailer {
         return Err("rows are drawn below the hint".to_owned());
     }
-    let runs: Vec<&[&str]> = window[question..hint]
+    let runs: Vec<&[&str]> = window[body..hint]
         .split(|row| row.trim().is_empty())
         .filter(|run| !run.is_empty())
         .collect();
@@ -734,6 +736,64 @@ fn trust_block(
         variant,
         block: String::new(),
     })
+}
+
+/// The folder of a block that draws it above the question, under its heading:
+/// one absolute row, or one path wrapped as measured, which is named with why.
+fn folder_above(
+    window: &[&str],
+    question: usize,
+    spec: crate::tool::TrustSpec,
+) -> Result<(String, Option<String>), String> {
+    let mut above = window[..question]
+        .iter()
+        .rev()
+        .filter(|row| !row.trim().is_empty());
+    let row = above
+        .next()
+        .ok_or("no folder row above the question")?
+        .trim();
+    if above.next().map(|row| row.trim()) == Some(spec.heading) {
+        if !row.starts_with('/') {
+            return Err("the folder row is not an absolute path".to_owned());
+        }
+        return Ok((row.to_owned(), None));
+    }
+    let split = format!("the folder row is not one row under \"{}\"", spec.heading);
+    let Some(folder) = wrapped_block(window, question, spec) else {
+        return Err(split);
+    };
+    Ok((folder, Some(startup::differs(spec.measured, &split))))
+}
+
+/// The folder of a block that draws it under its question, which is the
+/// block's heading right under its rule, and the row after it, where the
+/// paragraphs start: one absolute path on one row, and nothing else first.
+fn folder_below(
+    window: &[&str],
+    question: usize,
+    hint: usize,
+    spec: crate::tool::TrustSpec,
+) -> Result<(String, usize), String> {
+    let ruled = question.checked_sub(1).is_some_and(|rule| {
+        rule_covers(window[rule], &window[question..=hint], |row| {
+            row.chars().count()
+        })
+    });
+    if !ruled {
+        return Err("the block is not drawn right under its rule".to_owned());
+    }
+    if window[question].trim() != spec.heading {
+        return Err(format!("the question row is not \"{}\"", spec.heading));
+    }
+    let at = (question + 1..hint)
+        .find(|&at| !window[at].trim().is_empty())
+        .ok_or("no folder row under the question")?;
+    let row = window[at].trim();
+    if !row.starts_with('/') || !window[at + 1].trim().is_empty() {
+        return Err("the folder row is not one absolute path on one row".to_owned());
+    }
+    Ok((row.to_owned(), at + 1))
 }
 
 /// The folder of a block whose rows between its heading and the question at
