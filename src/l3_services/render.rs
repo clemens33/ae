@@ -4518,6 +4518,11 @@ mod tests {
         "Never stop or restart the bridge while `ae teams status` shows a post in flight unless that is the goal. Never repeat a resolve blindly: read `ae teams status` first. ",
         "Report each resolve to the owner channel afterwards, with `say`, or in your pane when your `say` cannot reach it."
     );
+    const DIALOG: &str = concat!(
+        "DIALOG STUCK: a `dialog:` change line names a seat whose screen ae cannot read. ",
+        "Inspect it with `ae @<session> peek <agent>` and hand the seat to the owner with the line's ids. ",
+        "Never type or press anything in that seat's pane; ae has no answer route for it yet."
+    );
 
     /// A record the orchestrator proof accepts: the one role claim and the
     /// local config recorded as the overlay of the root the record sits in.
@@ -4574,7 +4579,7 @@ mod tests {
                 BRIDGED.to_owned(),
             ),
             ("unplaced slot", solo, "bogus", BRIDGED.to_owned()),
-            ("orchestrator", record, "main", teams),
+            ("orchestrator", record, "main", format!("{teams} {DIALOG}")),
         ]
     }
 
@@ -4625,7 +4630,7 @@ mod tests {
             crate::config::SEAT_CHARTER_VERSION
         );
         assert!(context.contains("ORCHESTRATOR ROLE:"), "{context}");
-        let section = format!("{OPERATING_HEAD}{BRIDGED} {TEAMS}");
+        let section = format!("{OPERATING_HEAD}{BRIDGED} {TEAMS} {DIALOG}");
         assert_eq!(context.matches(&section).count(), 1, "{context}");
         let rest = context.replace(&instructions, "");
         assert_eq!(
@@ -4643,6 +4648,7 @@ mod tests {
     fn the_tab_carries_the_operating_rules_of_each_audience() {
         let (record, meta) = orchestrator_record("op-tab");
         let rules = super::generic_rules_from(&record, meta.as_bytes(), &[]);
+        let orchestrator = format!("{TEAMS} {DIALOG}");
         let table: Vec<_> = rules
             .iter()
             .map(|rule| (rule.audience, rule.operating.as_str()))
@@ -4653,12 +4659,42 @@ mod tests {
                 (Audience::Every, BRIDGED),
                 (Audience::Workers, ""),
                 (Audience::LeadPair, TEAMS),
-                (Audience::Orchestrator, TEAMS),
+                (Audience::Orchestrator, orchestrator.as_str()),
             ]
         );
         for rule in &rules {
             assert!(!rule.text.contains("BRIDGED CHATS"), "{}", rule.text);
             assert!(!rule.text.contains("ae teams resolve"), "{}", rule.text);
+        }
+    }
+
+    /// The dialog-stuck rule reaches the orchestrator alone, once, inside its
+    /// OPERATING RULES section, with the instruction never to type into the
+    /// stuck pane: no lead, worker or unplaced slot reads it.
+    #[test]
+    fn only_the_orchestrator_reads_the_dialog_stuck_rule() {
+        for (label, dir, slot, _) in every_role("op-dialog") {
+            let config = write(&dir, "config", "[prompt]\ninstructions = be brief\n");
+            let document = context_document(&dir, "s", "/w", slot, std::slice::from_ref(&config));
+            let reads = label == "orchestrator";
+            assert_eq!(
+                document.matches(DIALOG).count(),
+                usize::from(reads),
+                "{label}"
+            );
+            assert_eq!(
+                document.contains("Never type or press anything in that seat's pane"),
+                reads,
+                "{label}"
+            );
+            if reads {
+                let section = document.find(OPERATING_HEAD).expect("section");
+                let instructions = document
+                    .find(" --- Workspace instructions:")
+                    .expect("owner text");
+                let rule = document.find(DIALOG).expect("rule");
+                assert!(section < rule && rule < instructions, "{label}: {document}");
+            }
         }
     }
 }
