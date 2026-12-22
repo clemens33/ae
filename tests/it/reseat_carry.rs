@@ -1237,6 +1237,10 @@ pub(super) fn consent_on_resume(rig: &Rig) -> PathBuf {
     consent_on_resume_frame(rig, CONSENT2354, "normal")
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "fixture setup and observation failures must fail the test"
+)]
 fn consent_on_resume_frame(rig: &Rig, frame: &str, mode: &str) -> PathBuf {
     write(&rig.scratch.join("consent-frame"), frame.as_bytes());
     write(
@@ -1290,6 +1294,10 @@ fn assert_consent_successor(rig: &Rig, pane: &str, profile: &str, receipt: &Path
     assert_consent_receipt_empty(receipt);
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "fixture setup and observation failures must fail the test"
+)]
 fn consent_wire(receipt: &Path) -> Vec<u8> {
     let drained = receipt.with_extension("drained");
     let _ = std::fs::remove_file(&drained);
@@ -1429,6 +1437,10 @@ const COPY_OLD: &str = include_str!(
 
 // Client labels deliberately differ from both profile names and store names.
 // The successor resolves its client through a real [clients] config row.
+#[allow(
+    clippy::expect_used,
+    reason = "fixture setup and observation failures must fail the test"
+)]
 pub(super) fn consent_clients(rig: &Rig, allow: &str, ambiguous: bool) {
     let config = rig.scratch.join("config");
     let mut body = std::fs::read_to_string(&config).expect("fixture config");
@@ -1481,6 +1493,10 @@ fn copy_selection(frame: &str, choice: &str) -> String {
         .replace(&format!("  {choice}"), &format!("❯ {choice}"))
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "fixture setup and observation failures must fail the test"
+)]
 pub(super) fn assert_authorized_copy(
     rig: &Rig,
     (pane, slot, seat, id): (&str, &str, &str, &str),
@@ -1846,6 +1862,10 @@ if ($ours && -e "$root/consent-received" && (grep { $_ eq 'send-keys' } @ARGV)) 
 exec {$real} $real, @ARGV; die 'tmux exec';
 "#;
 
+#[allow(
+    clippy::expect_used,
+    reason = "fixture setup and observation failures must fail the test"
+)]
 fn copy_trace_reseat(rig: &Rig, pane: &str, mode: &str) -> (Option<i32>, String, String) {
     use std::os::unix::fs::PermissionsExt as _;
     let seam = rig.scratch.join("copy-seam/tmux");
