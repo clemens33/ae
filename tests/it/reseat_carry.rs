@@ -1925,8 +1925,12 @@ fn consent2354_proves_each_equal_read_pair_before_advancing_or_confirming() {
         let receipt = consent_on_resume(&rig);
         let result =
             copy_trace_reseat(&rig, &pane, if moved { "move-selection" } else { "normal" });
-        let trace =
-            std::fs::read_to_string(rig.scratch.join("copy-trace")).expect("capture and key trace");
+        let trace_path = rig.scratch.join("copy-trace");
+        assert!(
+            trace_path.is_file(),
+            "the move must read the live successor dialog before answering: {result:?}"
+        );
+        let trace = std::fs::read_to_string(trace_path).expect("capture and key trace");
         let lines: Vec<_> = trace.lines().collect();
         let keys: Vec<_> = lines
             .iter()

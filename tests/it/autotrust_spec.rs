@@ -4524,6 +4524,17 @@ const CONSENT_STOP: &str = "stopped at the account-consent dialog";
 fn consent2354_delivery_refuses_by_name_without_input() {
     let rig = Rig::new("consent-send", "claude", "normal");
     rig.repaint(CONSENT_TEAM);
+    let shown = rig.tmux(&["capture-pane", "-p", "-t", &rig.pane]);
+    for row in [
+        "This session belongs to another account",
+        "❯ Exit Claude Code",
+        "enter to confirm · esc to exit",
+    ] {
+        assert!(
+            shown.contains(row),
+            "measured dialog was repainted: {shown}"
+        );
+    }
     // The ordinary helper must refuse by the dialog's name, not merely by
     // an occupied composer. Its wire receipt is causally drained.
     let send = rig
@@ -4535,12 +4546,12 @@ fn consent2354_delivery_refuses_by_name_without_input() {
         .arg("a normal message");
     let (code, out, err) = rig.invoke(send, "consent-send");
     assert_eq!(code, 1, "{out}\n{err}");
+    assert!(rig.wire().is_empty());
+    assert_eq!(rig.count("send"), 0);
     assert!(
         err.contains("This session belongs to another account"),
         "{err}"
     );
-    assert!(rig.wire().is_empty());
-    assert_eq!(rig.count("send"), 0);
 }
 
 #[test]
@@ -4617,7 +4628,7 @@ fn consent_recipient(rig: &Rig, name: &str, slot: &str, session: &str) -> (PathB
             "new-window",
             "-d",
             "-t",
-            "s",
+            "s:",
             "-P",
             "-F",
             "#{pane_id}",
