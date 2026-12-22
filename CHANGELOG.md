@@ -2,6 +2,59 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.95] - 2026-12-22
+Release proof: hp whole receipt of 96655ad228470aa898341121cd3f6c113b704f60; repeated 3 times after one failure: macOS ae l5_ui::app::tests::flight::a_quit_waits_for_the_flight_within_its_bound_and_says_so
+- Rewrite the Teams seen file only when the seen set changed
+- Freeze the stale inbound growth acceptance specification
+- Remember the Teams roots a scan window listed and cap the stale inbound log
+- Pin that an unclassifiable stale log archive refuses the append
+- Test the Worker::post outcomes of the finish-first path, rate and halt deadlines and a repeated created id
+- Test the settlement of rows and openings, the cursor writers, the outbound pass accounting and the unexplained DECIDE board
+- Test the seam span and session directory, the linked target directory, the durable ambiguous count and the cursor text anchors
+- Freeze the Claude Code 2.1.354 folder-trust acceptance specification
+- Read the Claude Code 2.1.354 folder-trust prompt as a measured trust block
+- Freeze the acceptance pins for named fragments above the 2.1.354 trust block
+- Prefer a whole measured trust block over a named fragment above it
+- Record Claude Code 2.1.354 as the measured claude release
+- Document the Claude Code 2.1.354 folder-trust layout
+- State the whole-block priority in the human-prompt contract
+- Pin that the 2.1.354 folder row needs a blank row under it
+- Freeze Teams lifecycle and outage acceptance specification
+- Use an HTTPS loopback endpoint in the Teams lifecycle integration fixture
+- Record the matching bridge source in the Teams held-start halt fixture
+- Implement the Teams bridge lifecycle: recorded source, owner record, revive, upgrade restart and doctor row
+- Track Teams gateway reach: outage episodes, the recovery post first and the local outage row
+- Pin the Teams guard sites: cursor lock layer row, loopback test file, tracked proof row
+- Amend the Teams outbound alert test to reach a gateway that answers
+- Open a Teams reach episode only for a failure proven not sent and void the spawn reservation once the daemon owns the bridge
+- Open a Teams reach episode for a send answered 5xx and pin the list streak at 600 seconds
+- Pin the Teams outage row and the local leg delivery against their mutation survivors
+- Pin the Teams bridge source reads, the spawning row grammar and the stop during the daemon sleep against their mutation survivors
+- Pin the Teams preamble config flag against its mutation survivor
+- Pin the Teams autostart, upgrade restart, doctor halts and default effects against their mutation survivors
+- Pin the Teams recovery post owner against its mutation survivor
+- Freeze the Teams resolve verb acceptance specification
+- Scaffold the resolve verb entry point for the specification run
+- Remove the resolve specification scaffold
+- Let the owner resolve an unresolved Teams post after two clean scans
+- Pin the resolve verb against a forfeited count, a hidden copy, an incoherent store and a pending settlement
+- Forfeit clean credit on a restart or a hidden copy and share the intent checks with status
+- Count only a well-formed field as proof against a hidden copy and name owners from the inventory read
+- Use the store's own directory test and keep the listed item within three flags
+- Pin that a page keeps the held roots until they are seen
+- Pin the CLI entry's caller read, an empty agent name and the actor outside a pane
+- Pin the status view's ledger chat owner and its open-scan candidate count
+- Plant the status view test's chat records with their own mint
+- Pin excluded roots' window credit, the legacy arm on open and the linked ingress refusal
+- Pin that the last window clears a clean count
+- Pin excluded marked items' window credit and a restart that keeps an uncontradicted count
+- Pin that a window checkpointed before a dispatch earns it nothing
+- Void the clean counts of a target store taken back after a rebaseline
+- Void the clean counts of a store whose scan file is gone
+- Show a void clean count in status when the scan file is gone
+- Admit the Teams resolve source again under the control lock and document resolve in the Teams reference
+- Format the Teams resolve driver test
+
 ## [v2026.12.94] - 2026-12-21
 Release proof: hp whole receipt of a1b3be4bbefdd5e5d35f85715df341f372f72d4f
 - Freeze acceptance tests for the December Claude limit dialog
