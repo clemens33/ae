@@ -1279,7 +1279,7 @@ fn limitstop_playback(rig: &Rig, tool: &str, frame: &str) -> String {
     limitstop_playback_as(rig, tool, frame, "scout")
 }
 
-fn prepare_limitstop_playback(rig: &Rig, tool: &str, frame: &str) {
+pub(super) fn prepare_limitstop_playback(rig: &Rig, tool: &str, frame: &str) {
     let frame_path = rig.scratch.join("limitstop-frame.txt");
     assert!(std::fs::write(&frame_path, frame).is_ok(), "playback frame");
     // The marker is a string the drawn frame contains: the product's own words
