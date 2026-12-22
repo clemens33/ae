@@ -559,7 +559,8 @@ fn episode_seq(key: &str) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::content;
+    use super::super::store::Owner;
+    use super::{content, is_outage_owner};
 
     #[test]
     fn a_post_keeps_its_limit_and_a_longer_one_is_cut_with_a_marker() {
@@ -571,5 +572,12 @@ mod tests {
         let body = cut.strip_prefix("[ae n-1] ").expect("label");
         assert_eq!(body.chars().count(), 4000, "cut to the limit");
         assert_eq!(body, format!("{}…", "é".repeat(3999)));
+    }
+
+    #[test]
+    fn only_an_outage_episode_owns_the_recovery_post() {
+        assert!(is_outage_owner(&Owner::Episode("outage#1".to_owned())));
+        assert!(!is_outage_owner(&Owner::Episode("nonplain#1".to_owned())));
+        assert!(!is_outage_owner(&Owner::Ledger("outage#1".to_owned())));
     }
 }
