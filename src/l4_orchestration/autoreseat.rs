@@ -3900,6 +3900,26 @@ mod tests {
         Timestamp::parse(KEY).expect("the key parses").epoch()
     }
 
+    /// Two equal reads of a titled frame whose mode row offers the interrupt
+    /// prove no quiet seat: a running turn may draw no spinner row in view.
+    #[test]
+    fn unknownframe_a_running_mode_row_refuses_the_quiet_pair() {
+        let idle = include_str!(
+            "../../tests/fixtures/harness-state/unknownframe/A-B-idle-fullscreen-2.1.353-80x23.txt"
+        );
+        assert!(quiet_pair(Some(idle), Some(idle), "claude"));
+        let mode = idle
+            .lines()
+            .rfind(|row| row.trim_start().starts_with('⏵'))
+            .expect("mode row");
+        let active = idle.replace(mode, &format!("{} · esc to interrupt", mode.trim_end()));
+        assert_ne!(active, idle);
+        assert!(
+            !quiet_pair(Some(&active), Some(&active), "claude"),
+            "{active}"
+        );
+    }
+
     fn after_key(since: i64) -> Timestamp {
         Timestamp::from_epoch(key_epoch() + since)
     }

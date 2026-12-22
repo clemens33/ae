@@ -5749,6 +5749,56 @@ mod tests {
         }
     }
 
+    /// The measured cancelled limit wait under a composed title: at rest, and
+    /// with the measured mode suffix of a running turn.
+    fn unknownframe_cancelled_limit() -> (String, String) {
+        let frame = include_str!(
+            "../../tests/fixtures/harness-state/claude-limit-cancelled-2.1.296-180x50.txt"
+        );
+        let mut rows: Vec<_> = frame.lines().map(str::to_owned).collect();
+        let at = rows
+            .iter()
+            .rposition(|row| row.trim() == "❯")
+            .expect("prompt");
+        let suffix = " Probe title words (Branch 2) ─";
+        let width = rows[at + 1].trim_end().chars().count() - suffix.chars().count();
+        rows[at - 1] = format!("{}{suffix}", "─".repeat(width));
+        let idle = rows.join("\n");
+        let mode = rows
+            .iter_mut()
+            .rfind(|row| row.trim_start().starts_with('⏵'))
+            .expect("mode row");
+        *mode = format!("{} · esc to interrupt", mode.trim_end());
+        (idle, rows.join("\n"))
+    }
+
+    #[test]
+    fn unknownframe_a_running_mode_row_refuses_the_titled_cancelled_limit() {
+        let (idle, active) = unknownframe_cancelled_limit();
+        let proven = |frame: &str| super::limit_proven(frame, "claude", super::ToolKind::Claude);
+        assert!(proven(&idle), "{idle}");
+        assert!(!proven(&active), "{active}");
+    }
+
+    #[test]
+    fn unknownframe_a_running_mode_row_refuses_the_two_read_cancelled_stop() {
+        let (idle, active) = unknownframe_cancelled_limit();
+        let read = |frame: &str| {
+            let tool = super::ToolKind::Claude;
+            (
+                crate::harness_state::classify(frame, tool),
+                super::limit_proven(frame, "claude", tool),
+            )
+        };
+        let (idle, active) = (read(&idle), read(&active));
+        for policy in [super::StopPolicy::Limit, super::StopPolicy::Proven] {
+            assert!(super::may_stop(idle, idle, policy));
+            assert!(!super::may_stop(active, active, policy));
+            assert!(!super::may_stop(idle, active, policy));
+            assert!(!super::may_stop(active, idle, policy));
+        }
+    }
+
     #[test]
     fn unknownframe_the_title_and_counter_reach_the_real_two_read_limit_stop() {
         let frame = include_str!(

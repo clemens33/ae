@@ -5857,6 +5857,16 @@ mod tests {
         assert_ne!(limit_standing(&active, "claude"), LimitStanding::Stands);
     }
 
+    /// The refusal names no cell where the frame shows none.
+    #[test]
+    fn unknownframe_a_running_titled_frame_without_a_limit_has_no_cell() {
+        use super::{LimitStanding, limit_standing};
+        let active = unknownframe_active(include_str!(
+            "../../tests/fixtures/harness-state/unknownframe/A-B-idle-fullscreen-2.1.353-80x23.txt"
+        ));
+        assert_eq!(limit_standing(&active, "claude"), LimitStanding::NoCell);
+    }
+
     #[test]
     fn unknownframe_a_running_mode_row_refuses_the_titled_limit_footer() {
         use super::limit_footer_idle;

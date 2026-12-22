@@ -3790,6 +3790,19 @@ mod tests {
         );
     }
 
+    /// The running mode row refuses the notice wherever its prompt is found.
+    #[test]
+    fn unknownframe_an_indented_prompt_hides_no_running_mode_from_the_notice() {
+        let frame = unknownframe_capture!("C-idle-live-fullscreen-2.1.354-80x23.txt");
+        let active = unknownframe_active(frame).replace('❯', " ❯");
+        assert!(active.lines().any(|row| row.trim() == "❯"), "{active}");
+        assert_eq!(
+            classify(&active, ToolKind::Claude),
+            HarnessState::Unknown,
+            "{active}"
+        );
+    }
+
     #[test]
     fn unknownframe_a_counter_with_a_leading_zero_is_no_counter() {
         let frame = unknownframe_capture!("A-B-idle-fullscreen-2.1.353-80x23.txt");
