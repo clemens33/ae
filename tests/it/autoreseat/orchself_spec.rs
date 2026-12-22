@@ -1116,7 +1116,7 @@ fn dialoganswer_an_unknown_hold_without_a_valid_current_self_request_cannot_open
             let body = fs::read_to_string(&path).expect("queued request");
             match tag {
                 "damaged" => {
-                    fs::write(path, format!("{body}\nunexpected\n")).expect("damaged request")
+                    fs::write(path, format!("{body}\nunexpected\n")).expect("damaged request");
                 }
                 "stale" => fs::write(
                     path,
