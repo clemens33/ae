@@ -131,10 +131,9 @@ pub(crate) fn outcome(
         ),
         Ended::Refused(class) if class.transient() => (HELD_ACTION, key.to_owned(), quoted(class)),
         Ended::Refused(class) => (REFUSED_ACTION, key.to_owned(), quoted(class)),
-        Ended::Failed => (FAILED_ACTION, key.to_owned(), quoted(CauseClass::Other)),
-        // A committed move held at a human-only dialog closes its attempt: no
-        // success, and nothing retries it.
-        Ended::Held => (FAILED_ACTION, key.to_owned(), quoted(CauseClass::Other)),
+        // A committed move held at a human-only dialog closes its attempt like
+        // a failure: no success, and nothing retries it.
+        Ended::Failed | Ended::Held => (FAILED_ACTION, key.to_owned(), quoted(CauseClass::Other)),
     }
 }
 
@@ -2174,14 +2173,13 @@ pub(crate) fn run(
                 None => super::Ending::MovedEndingTasks(moved, &report.tasks),
             })
         }
-        Ended::Refused(CauseClass::LoginSuspected) => String::new(),
+        // A held move was reported where the human reads it; the held seat
+        // gets no notice to type into its dialog.
+        Ended::Refused(CauseClass::LoginSuspected) | Ended::Held => String::new(),
         Ended::Refused(class) if retold(class) => String::new(),
         Ended::Refused(class) if class.transient() => notice(super::Ending::Held(class, &summary)),
         Ended::Refused(class) => notice(super::Ending::Refused(class, &summary)),
         Ended::Failed => notice(super::Ending::Failed(CauseClass::Other, &summary)),
-        // The hold was reported where the human reads it; the held seat gets
-        // no notice to type into its dialog.
-        Ended::Held => String::new(),
     };
     // A transient hold of the orchestrator is no notice of the leg: the daemon's
     // verdict tells the owner once while it persists, with the scope and the manual
