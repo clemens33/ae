@@ -258,30 +258,34 @@ const CLAUDE_LIMIT_MENU: Menu = Menu {
 };
 
 /// How a tool asks what to do with a resumed conversation another account
-/// started — data only; the one reader is [`account_prompt`]. The `title` sits
-/// under a full-width rule of ONE of its `rules` glyphs, the `options` (each a
-/// prefix, the account's address follows one) are the last option rows in
-/// their order with exactly one `selected`, and the `hint`, read without ASCII
-/// case, is the capture's last non-blank row. It is only ever NAMED: ae
-/// answers none of its options.
+/// started — data only; the one reader is [`account_prompt`], which NAMES a live
+/// block conservatively: ae answers none of its options. The title (one of `titles`) sits under
+/// a full-width rule of ONE of its `rules` glyphs, and the `hint`, read without
+/// ASCII case, is the capture's last non-blank row.
 struct AccountPrompt {
-    title: &'static str,
+    /// The measured title first; the others name a hold only.
+    titles: &'static [&'static str],
     rules: &'static [char],
     selected: char,
+    /// The measured option heads in order; the last one is the copy.
     options: &'static [&'static str],
     hint: &'static str,
     /// Rows up from the last non-blank row the whole prompt must sit inside.
     window: usize,
 }
 
-/// Claude Code 2.1.353's prompt on a conversation carried to another account
-/// (`tests/fixtures/claude-copy-session/`, 80 columns, measured 2026-12-21):
-/// a `▔` rule, the title, the two accounts, three options with `Exit Claude
-/// Code` selected, two blank rows and the hint — 12 rows; 16 leaves room for a
-/// narrower wrap.
+/// Claude Code's prompt on a conversation carried to another account, measured
+/// on 2.1.353 (80 columns, 2026-12-21: a `▔` rule) and 2.1.354 (2026-12-22:
+/// a Max login draws `▔`, a Team login `─` and names its organization, and at
+/// 80 columns the copy option wraps its closing `continue` onto its own row):
+/// the title, the two accounts, three options with `Exit Claude Code` selected,
+/// two blank rows and the hint — 13 rows; 16 leaves room for the wrap.
 const CLAUDE_ACCOUNT_PROMPT: AccountPrompt = AccountPrompt {
-    title: "This session belongs to another account",
-    rules: &['▔'],
+    titles: &[
+        "This session belongs to another account",
+        "This session belongs to another organization",
+    ],
+    rules: &['▔', '─'],
     selected: '❯',
     options: &["Exit Claude Code", "Change login", "Copy to "],
     hint: "enter to confirm · esc to exit",
@@ -347,7 +351,10 @@ impl DialogKind {
             Self::FolderTrust => "attach to review and answer",
             Self::Login => "attach to complete sign-in",
             Self::InformationPanel => "attach to review the panel",
-            Self::AccountSession => "attach to choose how the session continues",
+            Self::AccountSession => {
+                "stopped at the account-consent dialog: attach to answer it in the pane, or undo \
+                 the move"
+            }
         }
     }
 }
@@ -1660,12 +1667,17 @@ fn account_for(agent_bin: &str) -> Option<&'static AccountPrompt> {
     }
 }
 
-/// The account-session prompt the BOTTOM of `buf` draws, as a human prompt to
-/// name, or `None`: the hint the last non-blank row, the title under the
-/// prompt's own rule, and the measured options as the last option rows above
-/// the hint, in order, exactly one selected — whichever one it is. A prompt
-/// scrolled into history, or quoted above another frame, has another last row.
-fn account_prompt(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
+/// A live account-session block at the BOTTOM of a capture: the hint the last
+/// non-blank row, a title of the spec's under the block's own rule. `drawn`
+/// holds the non-blank rows between title and hint, untrimmed.
+struct AccountBlock<'a> {
+    spec: &'static AccountPrompt,
+    title: &'a str,
+    hint: &'a str,
+    drawn: Vec<&'a str>,
+}
+
+fn account_block<'a>(buf: &'a str, agent_bin: &str) -> Option<AccountBlock<'a>> {
     let spec = account_for(agent_bin)?;
     let rows = bottom_window(buf, spec.window)?;
     let hint = rows.len().checked_sub(1)?;
@@ -1673,32 +1685,50 @@ fn account_prompt(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
         return None;
     }
     let title = (1..hint).find(|&at| {
-        rows[at].trim() == spec.title && menu_rule(rows[at - 1], &rows[at..], spec.rules)
+        spec.titles.contains(&rows[at].trim()) && menu_rule(rows[at - 1], &rows[at..], spec.rules)
     })?;
-    let drawn: Vec<&str> = rows[title + 1..hint]
-        .iter()
-        .map(|row| row.trim())
-        .filter(|row| !row.is_empty())
-        .collect();
-    let options = drawn.get(drawn.len().checked_sub(spec.options.len())?..)?;
-    let mut selected = 0;
-    for (row, option) in options.iter().zip(spec.options) {
-        let text = match row.strip_prefix(spec.selected) {
-            Some(text) => {
-                selected += 1;
-                text.trim_start()
-            }
-            None => row,
-        };
-        if !text.starts_with(option) {
-            return None;
+    Some(AccountBlock {
+        spec,
+        title: rows[title].trim(),
+        hint: rows[hint].trim(),
+        drawn: rows[title + 1..hint]
+            .iter()
+            .copied()
+            .filter(|row| !row.trim().is_empty())
+            .collect(),
+    })
+}
+
+/// An option row's text without its selection glyph, and whether it had one.
+fn account_option<'a>(row: &'a str, selected: char) -> (&'a str, bool) {
+    let row = row.trim();
+    row.strip_prefix(selected)
+        .map_or((row, false), |text| (text.trim_start(), true))
+}
+
+/// The account-session prompt the BOTTOM of `buf` draws, as a human prompt to
+/// name, or `None`. Conservative, so a live block that drifted from the
+/// measured form, or the unmeasured organization variant, still holds for the
+/// human: the title under the block's own rule, the hint the last row, and the
+/// first two measured option heads drawn in order below the title. A prompt
+/// scrolled into history, or quoted above another frame, has another last row.
+fn account_prompt(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
+    let block = account_block(buf, agent_bin)?;
+    let mut heads = block.spec.options.iter().take(2).peekable();
+    for row in &block.drawn {
+        if heads.peek().is_some_and(|head| {
+            account_option(row, block.spec.selected)
+                .0
+                .starts_with(**head)
+        }) {
+            heads.next();
         }
     }
-    (selected == 1).then(|| HumanPrompt {
+    heads.peek().is_none().then(|| HumanPrompt {
         kind: DialogKind::AccountSession,
         warnings: Vec::new(),
-        question: spec.title.to_owned(),
-        keys: rows[hint].trim().to_owned(),
+        question: block.title.to_owned(),
+        keys: block.hint.to_owned(),
         trust: None,
         dismiss: false,
         differs: None,

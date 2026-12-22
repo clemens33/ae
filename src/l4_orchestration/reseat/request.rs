@@ -1545,6 +1545,12 @@ fn ending(
             class.lead(&format!("refused: {reason}")),
             EXIT_FAILED,
         ),
+        // Committed and held at a human-only dialog: the reason is the hold.
+        Ended::Held => (
+            FAILED_ACTION,
+            format!("held: {reason}"),
+            crate::orchestrator_autostart::NEEDS_HUMAN,
+        ),
         Ended::Failed => {
             let after = crate::meta::read_bytes(dir).unwrap_or_default();
             let why = format!("failed: {reason}; ae now records {}", records_now(&after));
