@@ -612,7 +612,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_page_of_a_window_replaces_the_held_roots() {
+    fn a_page_keeps_the_held_roots_until_they_are_seen() {
         let s = Scratch::new("held");
         let mut worker = s.open().expect("fresh store");
         let idle = Idle;
@@ -623,20 +623,23 @@ mod tests {
             effects: &idle,
         };
         let mut out = Cycle::default();
-        worker.held = vec!["root-last-window".to_owned()];
+        worker.held = vec!["root-last-window".to_owned(), "root-seen".to_owned()];
+        worker
+            .seen
+            .insert("root-seen".to_owned(), STARTED * 1_000_000);
         worker
             .page(&[], Some("c-1".to_owned()), cx, &mut out)
             .expect("first page");
-        assert!(
-            worker.held.is_empty(),
-            "the first page drops the last window's roots"
+        assert_eq!(
+            worker.held,
+            vec!["root-last-window".to_owned()],
+            "the first page keeps an undisposed held root and drops a seen one"
         );
-        worker.held = vec!["root-this-window".to_owned()];
         worker.page(&[], None, cx, &mut out).expect("second page");
         assert_eq!(
             worker.held,
-            vec!["root-this-window".to_owned()],
-            "a later page keeps them"
+            vec!["root-last-window".to_owned()],
+            "a later page keeps it too"
         );
     }
 
