@@ -236,20 +236,21 @@ pub(crate) fn refused(dir: &Path, slot: &str, render: &str, attempt: &str) -> io
 ///
 /// # Errors
 ///
-/// [`change`]'s: a proof that does not name `render` then goes.
+/// [`change`]'s: a proof that does not keep `render` then goes.
 pub(crate) fn possibly_pasted(dir: &Path, slot: &str, render: &str) -> io::Result<()> {
     let kept = change(dir, slot, |proof| {
         proof.possibly_pasted(render);
     });
-    named_or_gone(dir, slot, render, kept)
+    kept_or_gone(dir, slot, render, kept)
 }
 
-/// After the failed write `kept`, remove a proof that says nothing of `render`:
-/// it could read as current for a conversation that may have seen it.
-fn named_or_gone(dir: &Path, slot: &str, render: &str, kept: io::Result<()>) -> io::Result<()> {
+/// After the failed write `kept`, remove a proof that does not keep `render`
+/// for good: it could read as current, now or once an open turn or a failed exec
+/// takes its own entry back, for a conversation that may have seen it.
+fn kept_or_gone(dir: &Path, slot: &str, render: &str, kept: io::Result<()>) -> io::Result<()> {
     if kept.is_err()
         && let OnDisk::Proof(proof) = read_proof(dir, slot)
-        && !proof.names(render)
+        && !proof.keeps(render)
     {
         remove_proof(dir, slot)?;
     }
@@ -569,17 +570,33 @@ mod tests {
     #[test]
     fn a_possible_paste_that_cannot_be_recorded_leaves_no_proof_that_hides_it() {
         let failed = || Err(io::Error::other("the disk is full"));
-        let seat = Seat::new("unrecorded");
-        assert!(seat.claim(B, "w1"));
-        // The claim's exposure still stands, so nothing is lost.
-        assert!(named_or_gone(&seat.0, SLOT, B, failed()).is_err());
-        assert_eq!(seat.reads(S1, A), Verdict::Stale);
-        // A later start's proof does not name it.
-        seat.starts(&Proof::fresh(binding(S2), handed(A)));
-        assert!(named_or_gone(&seat.0, SLOT, B, Ok(())).is_ok());
-        assert_eq!(seat.reads(S2, A), Verdict::Current);
-        assert!(named_or_gone(&seat.0, SLOT, B, failed()).is_err());
-        assert_eq!(read_proof(&seat.0, SLOT), OnDisk::Absent);
+        let later = Proof::fresh(binding(S2), handed(A));
+        let OnDisk::Proof(resumed) = read_proof(&Seat::new("unrecorded-resume").0, SLOT) else {
+            panic!("a proof")
+        };
+        let (resumed, added) = resumed.resumed(binding(S2), handed(B));
+        assert!(added);
+        let mut open = later.clone();
+        open.attempt(B, "w2");
+        // Nothing names it, or only a holder that can still take it back: W2
+        // refused before its paste, or a resume whose exec returns.
+        for proof in [later.clone(), open, resumed] {
+            let seat = Seat::new("unrecorded");
+            seat.starts(&proof);
+            assert!(kept_or_gone(&seat.0, SLOT, B, Ok(())).is_ok());
+            assert_eq!(read_proof(&seat.0, SLOT), OnDisk::Proof(proof));
+            assert!(kept_or_gone(&seat.0, SLOT, B, failed()).is_err());
+            refused(&seat.0, SLOT, B, "w2").expect("W2's refusal");
+            assert_eq!(read_proof(&seat.0, SLOT), OnDisk::Absent);
+            assert_eq!(seat.reads(S2, A), Verdict::NotProved);
+        }
+        // The control: an entry nobody can take back already says it.
+        let mut kept = later;
+        kept.possibly_pasted(B);
+        let seat = Seat::new("recorded");
+        seat.starts(&kept);
+        assert!(kept_or_gone(&seat.0, SLOT, B, failed()).is_err());
+        assert_eq!(read_proof(&seat.0, SLOT), OnDisk::Proof(kept));
     }
 
     #[test]

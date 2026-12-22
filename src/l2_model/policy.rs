@@ -274,13 +274,17 @@ impl Proof {
         self.share(render, Holder::Kept)
     }
 
-    /// Whether the proof says that the conversation may have seen `render`.
+    /// Whether the proof says for good that the conversation may have seen
+    /// `render`: an entry that a resume or an attempt can still take back does
+    /// not.
     #[must_use]
-    pub fn names(&self, render: &str) -> bool {
+    pub fn keeps(&self, render: &str) -> bool {
         self.origin.as_deref() == Some(render)
             || match &self.exposed {
                 Exposed::Overflow => true,
-                Exposed::Named(list) => list.iter().any(|(digest, _)| digest == render),
+                Exposed::Named(list) => list
+                    .iter()
+                    .any(|(digest, holder)| digest == render && *holder == Holder::Kept),
             }
     }
 
