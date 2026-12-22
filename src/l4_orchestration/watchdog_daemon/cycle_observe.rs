@@ -1407,6 +1407,7 @@ fn pulse_items(
     // Each open dialog-stuck episode, by its open row's metadata alone. The
     // orchestrator's own session is never read here, so its own seat's
     // episode takes the owner and lead route instead.
+    let key = crate::events::SessionKey::new(&card.name, uuid);
     for (_, episode) in crate::dialog::open_episodes(events, key) {
         items.extend(crate::pulse::dialog(
             &card.name,
