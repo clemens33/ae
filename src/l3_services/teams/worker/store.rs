@@ -983,7 +983,11 @@ pub(in crate::l3_services::teams) fn unresolved_view(
     let manifest = read_with(&paths.store_file("nonce"), parse_nonce)?.ok_or(Damage)?;
     let sent = read_with(&paths.store_file("sent-ids"), parse_sent_ids)?.ok_or(Damage)?;
     let held = read_with(&paths.store_file("held"), parse_held)?.ok_or(Damage)?;
-    let scan = read_with(&paths.file("scan"), parse_scan)?.unwrap_or_default();
+    let scan = read_with(&paths.file("scan"), parse_scan)?;
+    // Without the scan file every clean count is void: the next open resets
+    // it (see `Worker::open`), and status shows that already.
+    let scanless = scan.is_none();
+    let scan = scan.unwrap_or_default();
     let halt = read_with(&paths.file("halt"), parse_halt)?.unwrap_or_default();
     let mut views = Vec::new();
     for intent in coherent_intents(&paths, &manifest, &sent)?.into_values() {
@@ -1031,7 +1035,10 @@ pub(in crate::l3_services::teams) fn unresolved_view(
             .filter(|id| !sent.iter().any(|row| row.id == **id))
             .map(String::as_str)
             .collect();
-        let clean = intent.clean.map_or(0, |clean| clean.count);
+        let clean = intent
+            .clean
+            .filter(|_| !scanless)
+            .map_or(0, |clean| clean.count);
         let verdict = if sent.iter().any(|row| row.nonce == nonce) {
             Verdict::Proved
         } else if fresh.len() == 1 {

@@ -715,6 +715,10 @@ mod tests {
         drop(s.open().expect("fresh store"));
         let epoch = s.epoch();
         plant(&s, &epoch, &whole());
+        // A whole scan file, so only the legacy arm can arm the intent.
+        let scan = render_scan(&ScanState::default());
+        assert!(parse_scan(&scan).is_some(), "a whole scan state");
+        private(&s.root.join("teams").join("scan"), &scan);
         assert_eq!(s.intent(&nonce(&epoch, 2)).clean, None, "a legacy intent");
         let worker = s.open().expect("a whole store opens");
         let armed = Clean {

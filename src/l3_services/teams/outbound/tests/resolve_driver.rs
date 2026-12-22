@@ -495,7 +495,17 @@ fn a_bound_store_without_its_scan_file_voids_its_clean_count() {
     drop(worker);
     assert_eq!(bridge.row(&nonce), clean_row(2, "candidates 0"));
     fs::remove_file(bridge.scratch.state.join("scan")).expect("drop the scan file");
+    let intent = bridge.store_file("intents").join(&nonce);
+    let before = fs::read_to_string(&intent).expect("intent");
+    // Status writes nothing and already shows the void count.
+    assert_eq!(bridge.row(&nonce), clean_row(0, "no complete scan yet"));
+    assert_eq!(fs::read_to_string(&intent).expect("intent"), before);
     drop(bridge.open(BASE_TIME + 150));
+    assert_ne!(
+        fs::read_to_string(&intent).expect("intent"),
+        before,
+        "reset durably"
+    );
     assert_eq!(bridge.row(&nonce), clean_row(0, "no complete scan yet"));
 }
 
