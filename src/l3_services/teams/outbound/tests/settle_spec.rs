@@ -17,7 +17,7 @@ use crate::l3_services::teams::decide::{DecideSettled, settle_decide};
 use crate::teams::CURSOR_FILE;
 
 use super::super::state::{
-    Cursor, CursorRead, MAX_SETTLED, Settled, read_cursor, swap_cursor, write_cursor,
+    Cursor, CursorRead, MAX_SETTLED, Settled, parse_cursor, read_cursor, swap_cursor, write_cursor,
 };
 use super::super::{RowOccurrence, RowSettled, RowSettlement, Target, line_hash, settle_row};
 use super::fixture::{ALPHA_SID, BASE_TIME, Scratch, append_chat, make_session};
@@ -208,6 +208,42 @@ fn a_row_whose_bytes_changed_is_done_and_the_cursor_stays() {
 }
 
 #[test]
+fn a_row_span_past_the_end_of_the_log_is_never_a_short_read() {
+    let log = Log::new("settle-span", 1);
+    log.write_generation(1);
+    log.put(&log.cursor_at(0));
+    let before = log.cursor_text();
+    // The hash is the one of the bytes the log does hold, but the span asks for
+    // more bytes than the log has: those bytes are not the row.
+    let mut row = log.row(0);
+    row.occurrence.end += 16;
+
+    assert_eq!(log.settle(&row), RowSettled::Done);
+    assert_eq!(log.cursor_text(), before, "the cursor stays");
+}
+
+#[test]
+fn a_session_directory_that_is_gone_has_nothing_left_to_settle() {
+    let log = Log::new("settle-gone", 1);
+    log.write_generation(1);
+    let mut row = log.row(0);
+    row.occurrence.meta_dir = log.scratch.root.join("vanished");
+
+    assert_eq!(log.settle(&row), RowSettled::Done);
+}
+
+#[test]
+fn a_session_directory_that_cannot_be_looked_at_is_tried_again() {
+    let log = Log::new("settle-unlooked", 1);
+    log.write_generation(1);
+    // A path below a regular file fails with an error that is not "not found".
+    let mut row = log.row(0);
+    row.occurrence.meta_dir = log.dir.join(crate::store::EVENTS).join("below");
+
+    assert_eq!(log.settle(&row), RowSettled::Retry);
+}
+
+#[test]
 fn a_generation_that_differs_settles_nothing() {
     let log = Log::new("settle-generation", 1);
     log.write_generation(2);
@@ -292,6 +328,47 @@ fn the_settled_marks_keep_the_newest_sixteen() {
         read_cursor(&log.cursor_path(), DIGEST),
         CursorRead::Valid(cursor)
     );
+}
+
+#[test]
+fn a_cursor_text_with_a_bad_anchor_or_settled_line_is_refused() {
+    let hash = "ab".repeat(32);
+    let text = |anchor: &str, settled: &str| {
+        format!("ae-teams-outbound-v1 {DIGEST} 1 5 7 {anchor}\n{settled}")
+    };
+    let line = format!("settled {hash} 9:3\n");
+
+    let good = parse_cursor(&text(&hash, &line), DIGEST).expect("a sound cursor parses");
+    assert_eq!(
+        (good.anchor.as_deref(), good.settled.len()),
+        (Some(hash.as_str()), 1)
+    );
+    assert!(
+        parse_cursor(&text("-", ""), DIGEST).is_some(),
+        "no anchor is sound"
+    );
+
+    let upper = "AB".repeat(32);
+    let short = &hash[..63];
+    for (what, anchor) in [
+        ("a short anchor", short),
+        ("an upper-case anchor", upper.as_str()),
+        ("a word", "not-a-digest"),
+    ] {
+        assert_eq!(parse_cursor(&text(anchor, ""), DIGEST), None, "{what}");
+    }
+    let bad_lines = [
+        ("a short hash", format!("settled {short} 9:3\n")),
+        ("an upper-case hash", format!("settled {upper} 9:3\n")),
+        ("an extra word", format!("settled {hash} 9:3 more\n")),
+        (
+            "a short hash and an extra word",
+            format!("settled {short} 9:3 more\n"),
+        ),
+    ];
+    for (what, bad) in bad_lines {
+        assert_eq!(parse_cursor(&text("-", &bad), DIGEST), None, "{what}");
+    }
 }
 
 #[test]
