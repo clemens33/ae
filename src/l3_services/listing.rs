@@ -477,6 +477,17 @@ fn push_agent_line(out: &mut String, session: &SessionEntry, agent: &AgentEntry,
     push_declaration(out, agent, session.agent_state_is_exact(), now);
     out.push_str(" · observed:");
     out.push_str(agent.observed.human());
+    // The account-consent latch is named, never only counted: the human must
+    // know the committed move waits on them in the pane.
+    if agent
+        .observed_attention
+        .as_ref()
+        .and_then(|observed| observed.record.as_ref())
+        .is_some_and(|record| record.summary.contains(crate::watchdog::CONSENT_STOP))
+    {
+        out.push_str(" · ");
+        out.push_str(crate::watchdog::CONSENT_STOP);
+    }
     push_drift(out, &agent.model_drift);
     if let Some(clash) = &agent.harness_clash {
         harness_cell(clash, out);
