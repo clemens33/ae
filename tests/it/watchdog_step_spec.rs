@@ -482,3 +482,171 @@ fn server_rebind_stops_the_step_transport_without_a_false_done() {
 // This import documents that all paths used by the helper contract are Path;
 // the function also lets compilation validate the agreed constructor type.
 const _: fn(&Path, &str) -> Stepper = Stepper::new;
+
+// P1 dialog notice: the daemon observes real fake tool processes on its private
+// socket. The fake codex screen is deliberately outside every frame grammar.
+const DIALOG_SESSION: &str = "d1410a00-1111-4111-8111-111111111111";
+const DIALOG_CODEX: &str = "d1410a01-1111-4111-8111-111111111111";
+const DIALOG_AGY: &str = "d1410a02-1111-4111-8111-111111111111";
+const DIALOG_CLAUDE: &str = "d1410a03-1111-4111-8111-111111111111";
+// sha256 of the entire nonblank visible frame, "fake agent is starting".
+const DIALOG_HASH: &str = "c7264603b2c91c7091086d3191f1bbf1fb3dcd61d63fa2b042828c76ae1ad6ba";
+
+fn dialog_rig(tag: &str) -> Rig {
+    let rig = fixture(tag);
+    let meta = format!(
+        "{}session_id={DIALOG_SESSION}\nlaunch_id.spawned.0={DIALOG_CODEX}\n\
+         launch_id.spawned.1={DIALOG_AGY}\nlaunch_id.spawned.2={DIALOG_CLAUDE}\n",
+        rig.meta()
+    );
+    fs::write(rig.dir.join("meta"), meta).expect("session and launch identities");
+    assert!(
+        rig.tmux(&[
+            "set-option",
+            "-t",
+            &rig.session,
+            "@ae_session_uuid",
+            DIALOG_SESSION,
+        ])
+        .0
+    );
+    rig
+}
+
+fn dialog_rows(rig: &Rig, action: &str) -> Vec<ae::events::Event> {
+    rig.complete_events()
+        .lines()
+        .map(|line| ae::events::Event::parse_line(line).expect("complete journal row"))
+        .filter(|row| row.action == action)
+        .collect()
+}
+
+fn check_dialog_open(rig: &Rig, pane: &str, pid: u32) -> String {
+    let rows = dialog_rows(rig, "dialog-stuck");
+    let [row] = rows.as_slice() else {
+        panic!("one open for the modelled Unknown seat: {rows:?}");
+    };
+    assert_eq!(row.actor, "watchdog");
+    assert_eq!(row.target.as_deref(), Some("scout"));
+    assert_eq!(row.target_slot.value(), Some("spawned.0"));
+    assert_eq!(row.target_session.value(), Some(rig.session.as_str()));
+    assert_eq!(row.target_session_id.value(), Some(DIALOG_SESSION));
+    assert_eq!(row.target_pane.as_deref(), Some(pane));
+    let summary = row.summary.as_deref().expect("metadata-only summary");
+    for member in [
+        "cause=unknown-3".to_owned(),
+        format!("start=spawned.0:{DIALOG_CODEX}:{pid}"),
+        format!("frame={DIALOG_HASH}"),
+        "profile=fake-codex".to_owned(),
+    ] {
+        assert!(
+            summary.split_whitespace().any(|word| word == member),
+            "{summary}"
+        );
+    }
+    assert!(
+        !summary.contains("fake agent is starting"),
+        "pane words must stay out"
+    );
+    let episode = row.reference.as_deref().expect("minted episode");
+    assert!(episode.starts_with("dg-"), "{episode}");
+    episode.to_owned()
+}
+
+#[test]
+fn dialoganswer_three_unknown_observations_open_one_episode_and_restart_keeps_it() {
+    use ae::harness_state::{HarnessState, classify};
+    use ae::tool::ToolKind;
+
+    let rig = dialog_rig("dialogstreak");
+    let pane = rig.seat("spawned.0", "scout", "codex");
+    let agy = rig.seat("spawned.1", "blind", "agy");
+    super::autoreseat::prepare_limitstop_playback(
+        &rig,
+        "claude",
+        include_str!("../fixtures/claude-limit-menu/claude-limit-menu-39col.txt"),
+    );
+    let claude = rig.seat("spawned.2", "known", "claude");
+    let pid = rig.tool_pid(&pane, "codex").expect("live modelled tool");
+    assert!(rig.tool_pid(&agy, "agy").is_some());
+    assert!(rig.tool_pid(&claude, "claude").is_some());
+    assert_eq!(rig.capture(&pane).trim(), "fake agent is starting");
+    assert_eq!(
+        classify(&rig.capture(&pane), ToolKind::Codex),
+        HarnessState::Unknown
+    );
+    assert_eq!(
+        classify(&rig.capture(&agy), ToolKind::Agy),
+        HarnessState::Unknown
+    );
+    assert!(ae::watchdog::limit_menu_idle(
+        &rig.capture(&claude),
+        "claude"
+    ));
+    assert_eq!(
+        classify(&rig.capture(&claude), ToolKind::Claude),
+        HarnessState::Unknown
+    );
+
+    let mut daemon = Daemon::start(&rig, "dialogfirst");
+    let mut stepper = Stepper::new(&rig.sock, "dialogfirst");
+    stepper.ready();
+    assert!(dialog_rows(&rig, "dialog-stuck").is_empty(), "one reading");
+    stepper.step();
+    assert!(dialog_rows(&rig, "dialog-stuck").is_empty(), "two readings");
+    stepper.step();
+    let episode = check_dialog_open(&rig, &pane, pid);
+    stepper.steps(4);
+    assert_eq!(check_dialog_open(&rig, &pane, pid), episode);
+    assert!(dialog_rows(&rig, "dialog-stuck-cleared").is_empty());
+    let brief = rig.run_top(&pane, &["brief", &rig.session]);
+    assert_eq!(brief.0, Some(0), "{brief:?}");
+    assert!(brief.1.contains("dialog stuck: scout"), "{brief:?}");
+    assert!(brief.1.contains(&episode), "{brief:?}");
+    assert!(daemon.stop().success(), "a clean daemon stop");
+
+    let mut daemon = Daemon::start(&rig, "dialogsecond");
+    let mut stepper = Stepper::new(&rig.sock, "dialogsecond");
+    stepper.ready();
+    stepper.steps(3);
+    assert_eq!(check_dialog_open(&rig, &pane, pid), episode);
+    assert!(dialog_rows(&rig, "dialog-stuck-cleared").is_empty());
+    assert!(daemon.stop().success());
+}
+
+#[test]
+fn dialoganswer_a_new_tool_start_does_not_inherit_the_old_unknown_streak() {
+    let rig = dialog_rig("dialognewstart");
+    let pane = rig.seat("spawned.0", "scout", "codex");
+    let first = rig.tool_pid(&pane, "codex").expect("first start");
+    let mut daemon = Daemon::start(&rig, "dialognew");
+    let mut stepper = Stepper::new(&rig.sock, "dialognew");
+    stepper.ready();
+    stepper.step();
+    assert!(
+        dialog_rows(&rig, "dialog-stuck").is_empty(),
+        "two old readings"
+    );
+    rig.kill_tools(&pane);
+    stepper.step();
+    assert!(
+        dialog_rows(&rig, "dialog-stuck").is_empty(),
+        "no running tool"
+    );
+    rig.start(&pane, "spawned.0", "codex");
+    let second = rig.tool_pid(&pane, "codex").expect("successor start");
+    assert_ne!(first, second);
+    stepper.step();
+    assert!(
+        dialog_rows(&rig, "dialog-stuck").is_empty(),
+        "first new reading"
+    );
+    stepper.step();
+    assert!(
+        dialog_rows(&rig, "dialog-stuck").is_empty(),
+        "second new reading"
+    );
+    stepper.step();
+    check_dialog_open(&rig, &pane, second);
+    assert!(daemon.stop().success());
+}

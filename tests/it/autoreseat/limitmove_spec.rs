@@ -215,6 +215,12 @@ fn limitmove_dispatcher_refuses_idle_without_a_limit_but_owner_can_move_it() {
         "name the missing proof: {reason}"
     );
 
+    assert!(
+        records(&target.rig)
+            .iter()
+            .all(|row| row.action != "reseat-unknown-frame"),
+        "an idle-without-limit refusal is not an unknown-frame trigger"
+    );
     let out = reseat(&target, None, &[]);
     assert_eq!(
         out.0,
@@ -423,4 +429,55 @@ fn consent2354_dispatcher_and_orchestrator_seat_use_the_same_copy_gate() {
         );
         assert!(!report.contains("@example.com"));
     }
+}
+
+#[test]
+fn dialoganswer_dispatched_unknown_refusal_records_the_judged_running_start_and_frame() {
+    let mut target = target("lm-dialogunknown");
+    let rig = &target.rig;
+    rig.kill_tools(&rig.main_pane);
+    // The title is the playback rig's readiness marker, but the complete
+    // measured limit shape is absent. The actual reseat judges this frame.
+    let frame = "What do you want to do?\nUnrecognized vendor screen\n";
+    super::super::prepare_limitstop_playback(rig, "claude", frame);
+    rig.start(&rig.main_pane, "main", "claude");
+    target.pid = rig
+        .tool_pid(&rig.main_pane, "claude")
+        .expect("running source");
+    assert_eq!(
+        ae::harness_state::classify(&rig.capture(&rig.main_pane), ae::tool::ToolKind::Claude),
+        ae::harness_state::HarnessState::Unknown
+    );
+    assert!(ae::watchdog::limit_notice(&rig.capture(&rig.main_pane), "claude").is_none());
+    let _ = refused(&target, &[]);
+    let journal = records(rig);
+    let typed = journal
+        .iter()
+        .filter(|row| row.action == "reseat-unknown-frame")
+        .collect::<Vec<_>>();
+    let [row] = typed.as_slice() else {
+        panic!("one typed dispatched refusal in the target journal: {typed:?}");
+    };
+    assert_eq!(row.actor, "ae/orchestrator");
+    assert_eq!(row.target.as_deref(), Some(target.name));
+    assert_eq!(row.target_slot.value(), Some("main"));
+    assert_eq!(row.target_session.value(), Some(rig.session.as_str()));
+    assert_eq!(
+        row.target_session_id.value(),
+        Some(rig.meta_row("session_id").as_str())
+    );
+    assert_eq!(row.target_pane.as_deref(), Some(rig.main_pane.as_str()));
+    let expected_start = format!("main:{}:{}", rig.meta_row("launch_id.main"), target.pid);
+    assert_eq!(row.reference.as_deref(), Some(expected_start.as_str()));
+    let summary = row.summary.as_deref().expect("start identity and frame");
+    assert!(summary.starts_with("start_at="), "{summary}");
+    // SHA256 of fixture `frame`: both visible rows, trailing spaces and final LF removed.
+    assert!(
+        summary
+            .ends_with(" frame=32dec03ceeaa0f63ad403662dcd92509a2f6803bd24e348f699a5a2d5bf0b461"),
+        "{summary}"
+    );
+    assert!(!summary.contains("Unrecognized vendor screen"), "{summary}");
+    let received = fs::read(rig.scratch.join("limitstop-playback-received")).expect("key receipt");
+    assert!(received.is_empty(), "P1 must not press a key");
 }
