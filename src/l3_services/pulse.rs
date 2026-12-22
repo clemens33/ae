@@ -472,6 +472,16 @@ impl Sighting {
         block(Some(&self.shown()), &self.now)
     }
 
+    /// The page this sighting shows. RED stub: today's block and set.
+    #[must_use]
+    #[cfg_attr(not(test), allow(dead_code, reason = "RED stub, wired later"))]
+    pub fn page(&self) -> Page {
+        Page {
+            block: self.block(),
+            claim: self.now.clone(),
+        }
+    }
+
     /// The hash a turn that carries this pulse is booked under.
     #[must_use]
     pub fn pulse_hash(&self, plain: &str) -> String {
@@ -484,6 +494,41 @@ impl Sighting {
     pub fn plain_hash(&self, plain: &str) -> String {
         turn_hash(plain, self.told.as_ref().unwrap_or(&BTreeSet::new()))
     }
+}
+
+/// One pulse page: the change block and the set it claims as told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code, reason = "RED stub, wired later"))]
+pub struct Page {
+    /// The change block, when anything changed.
+    pub block: Option<String>,
+    /// The set this page claims as told.
+    pub claim: BTreeSet<String>,
+}
+
+/// The page from `surfaced` to `now`. RED stub: today's block and set.
+#[must_use]
+#[cfg_attr(not(test), allow(dead_code, reason = "RED stub, wired later"))]
+pub fn page(surfaced: Option<&BTreeSet<String>>, now: &BTreeSet<String>) -> Page {
+    Page {
+        block: block(surfaced, now),
+        claim: now.clone(),
+    }
+}
+
+/// A dialog-stuck item. RED stub: no item.
+#[must_use]
+#[cfg_attr(not(test), allow(dead_code, reason = "RED stub, wired later"))]
+pub fn dialog(
+    _session: &str,
+    _agent: &str,
+    _pane: &str,
+    _profile: &str,
+    _cause: &str,
+    _frame: &str,
+    _episode: &str,
+) -> Option<String> {
+    None
 }
 
 /// One change line's order: what needs the owner first, the `done` churn last.
