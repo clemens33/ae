@@ -261,6 +261,72 @@ fn r_t3_1_cursor_expiry_restarts_once_and_counter_survives_revive() {
     assert!(w2_rev.status().halts.contains(&Halt::Target));
 }
 
+/// Drive exactly one AT6 scan, allowing a short cycle to leave a continuation.
+/// A failure notice or a dead worker is still a failure, even if a later
+/// cycle could finish the scan.
+fn at6_pass(
+    worker: &mut Worker,
+    world: &FakeWorld,
+    effects: &FakeEffects,
+    gw: &FakeGateway,
+    start: i64,
+    expected_asks: usize,
+) {
+    let window = worker.scan.scan;
+    let before = gw.list_cursors().len();
+    let mut cycles = Vec::new();
+    for cycle_idx in 0..10_i64 {
+        let cycle = worker.cycle(start + cycle_idx * 60, world, effects);
+        assert!(
+            !worker.is_dead()
+                && cycle
+                    .notices
+                    .iter()
+                    .all(|n| matches!(n, Notice::Growth { .. })),
+            "AT6 window {window}, cycle {cycle_idx}: {cycle:?}; status {:?}; gateway requests {}",
+            worker.status(),
+            gw.requests().len()
+        );
+        cycles.push(cycle);
+        if worker.scan.scan != window {
+            break;
+        }
+    }
+    assert_eq!(
+        worker.scan.scan,
+        window + 1,
+        "AT6 window {window} must complete within 10 cycles: {cycles:?}; status {:?}; gateway requests {}",
+        worker.status(),
+        gw.requests().len()
+    );
+    let asked: usize = cycles.iter().map(|cycle| cycle.asked).sum();
+    assert_eq!(
+        asked,
+        expected_asks,
+        "AT6 window {window}: {cycles:?}; status {:?}; gateway requests {}",
+        worker.status(),
+        gw.requests().len()
+    );
+    // A reply lost after the FIFO consumed it must not skip a page of
+    // either pass, even if the second pass asks nothing.
+    let cursors = gw.list_cursors();
+    let expected: Vec<_> = std::iter::once(None)
+        .chain((0..99).map(|idx| {
+            Some(cursor_for(
+                FAKE_TEAM,
+                FAKE_CHANNEL,
+                &format!("p{window}-{idx}"),
+            ))
+        }))
+        .collect();
+    assert_eq!(
+        &cursors[before..],
+        expected.as_slice(),
+        "AT6 window {window}: all 100 page cursors in order; {cycles:?}; gateway requests {}",
+        gw.requests().len()
+    );
+}
+
 #[test]
 fn at6_5000_eligible_ids_deduped_and_evicted_below_horizon() {
     let scratch = Scratch::new("at6-5000");
@@ -293,23 +359,13 @@ fn at6_5000_eligible_ids_deduped_and_evicted_below_horizon() {
     let mut worker =
         Worker::open(scratch.client(&gw.endpoint), &scratch.state, BASE_TIME).expect("open worker");
 
-    let mut asked_pass1 = 0;
-    for cycle_idx in 0..5_i64 {
-        asked_pass1 += worker
-            .cycle(BASE_TIME + 5 + cycle_idx * 60, &world, &effects)
-            .asked;
-    }
-    assert_eq!(asked_pass1, 5000, "all 5000 eligible roots asked once");
+    // All 5000 eligible roots are asked once.
+    at6_pass(&mut worker, &world, &effects, &gw, BASE_TIME + 5, 5000);
     let seen_before = fs::read_to_string(scratch.state.join("seen")).expect("seen written");
     assert!(seen_before.lines().count() >= 5000);
 
-    let mut asked_pass2 = 0;
-    for cycle_idx in 0..5_i64 {
-        asked_pass2 += worker
-            .cycle(BASE_TIME + 400 + cycle_idx * 60, &world, &effects)
-            .asked;
-    }
-    assert_eq!(asked_pass2, 0, "none of the 5000 asked twice");
+    // None of the 5000 is asked twice. Start after even the longest pass 1.
+    at6_pass(&mut worker, &world, &effects, &gw, BASE_TIME + 605, 0);
 
     // Advance > 24h so H passes BASE_TIME: seen set evicts old ids; returning m-0000 is stale.
     let later = BASE_TIME + 25 * 3600;

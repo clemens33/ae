@@ -551,7 +551,15 @@ impl FakeGateway {
                     Err(why) if why.kind() == io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(2));
                     }
-                    Err(_) => break,
+                    Err(why)
+                        if matches!(
+                            why.kind(),
+                            io::ErrorKind::ConnectionAborted | io::ErrorKind::Interrupted
+                        ) => {}
+                    Err(why) => {
+                        eprintln!("fake gateway accept failed: {why}");
+                        break;
+                    }
                 }
             }
         });
@@ -668,10 +676,15 @@ fn write_http(stream: &mut TcpStream, status: u16, reason: &str, content_type: &
          Connection: close\r\nContent-Length: {}\r\n\r\n",
         body.len()
     );
-    if stream.write_all(head.as_bytes()).is_ok() {
-        let _ = stream.write_all(body);
+    // A reply may be partially written. Do not replay a consumed script:
+    // report the I/O error and let the client observe the failed response.
+    if let Err(why) = stream
+        .write_all(head.as_bytes())
+        .and_then(|()| stream.write_all(body))
+        .and_then(|()| stream.flush())
+    {
+        eprintln!("fake gateway HTTP reply write failed: {why}");
     }
-    let _ = stream.flush();
 }
 
 fn dispatch_reply(
