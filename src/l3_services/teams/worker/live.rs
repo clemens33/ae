@@ -209,7 +209,7 @@ fn notify_seat(root: &Path, target: &LocalTarget, text: &str, id: &str) -> Submi
             "the seat's live session is not the pinned incarnation".to_owned(),
         );
     }
-    let delivered = match deliver::deliver_checked(&request, Some(&guard), false, &mut said) {
+    let delivered = match deliver_leg(&request, &guard, &mut said) {
         Ok(Ok(delivered)) => delivered,
         // Input may have reached the seat: never tried again.
         Ok(Err(failure)) if input_possible(&failure) => {
@@ -246,6 +246,29 @@ fn notify_seat(root: &Path, target: &LocalTarget, text: &str, id: &str) -> Submi
         seat,
         note: None,
     }
+}
+
+/// The leg's delivery through the admitted `guard`.
+fn deliver_leg(
+    request: &deliver::Request<'_>,
+    guard: &tracked::AddressGuard<'_>,
+    said: &mut Vec<u8>,
+) -> std::io::Result<Result<deliver::Delivered, deliver::Failure>> {
+    #[cfg(test)]
+    if let Some(answer) = TEST_DELIVERY.with(|slot| slot.borrow_mut().take()) {
+        return Ok(answer());
+    }
+    deliver::deliver_checked(request, Some(guard), false, said)
+}
+
+/// A test's answer for the next leg delivery, in place of tmux.
+#[cfg(test)]
+type TestDelivery = Box<dyn FnOnce() -> Result<deliver::Delivered, deliver::Failure>>;
+
+#[cfg(test)]
+thread_local! {
+    static TEST_DELIVERY: std::cell::RefCell<Option<TestDelivery>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Whether a failed delivery may have put input into the seat's pane.
@@ -577,5 +600,307 @@ mod tests {
         proof_row(&dir, SID);
         assert_eq!(effects.notified(&target, ID), Ok(true));
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn input_is_possible_once_text_may_have_reached_the_pane() {
+        use crate::deliver::{Failure, PaneLiveness, Stage};
+        let body = || "body".to_owned();
+        let possible = [
+            Failure::Unconfirmed {
+                body_file: body(),
+                framed: body(),
+                notice: false,
+            },
+            Failure::Unproved {
+                body_file: body(),
+                framed: body(),
+            },
+            Failure::Paste { body_file: body() },
+            Failure::Steered { body_file: body() },
+            Failure::Refused {
+                body_file: body(),
+                stage: Stage::Pasted,
+            },
+            Failure::Refused {
+                body_file: body(),
+                stage: Stage::Entered,
+            },
+            Failure::Gone {
+                body_file: body(),
+                stage: Stage::Pasted,
+                liveness: PaneLiveness::Dead,
+            },
+            Failure::Gone {
+                body_file: body(),
+                stage: Stage::Entered,
+                liveness: PaneLiveness::Dead,
+            },
+        ];
+        for failure in &possible {
+            assert!(super::input_possible(failure), "{failure:?}");
+        }
+        let before_input = [
+            Failure::Unconfirmed {
+                body_file: body(),
+                framed: body(),
+                notice: true,
+            },
+            Failure::Refused {
+                body_file: body(),
+                stage: Stage::BeforeInput,
+            },
+            Failure::Gone {
+                body_file: body(),
+                stage: Stage::BeforeInput,
+                liveness: PaneLiveness::Dead,
+            },
+            Failure::Lock,
+            Failure::Storage,
+        ];
+        for failure in &before_input {
+            assert!(!super::input_possible(failure), "{failure:?}");
+        }
+    }
+
+    #[test]
+    fn a_row_its_journal_already_proves_is_replayed_without_any_seat_lookup() {
+        let root = scratch("replayed");
+        let dir = session(&root, "orch", SID);
+        proof_row(&dir, SID);
+        let target = LocalTarget {
+            session_dir: dir,
+            session_id: SID.to_owned(),
+            seat: "lead".to_owned(),
+        };
+        let outcome = live(&root).notify(&target, "row", ID);
+        let _ = fs::remove_dir_all(root);
+        assert_eq!(
+            outcome,
+            Submitted::Replayed {
+                id: ID.to_owned(),
+                seat: "lead".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_seat_that_resolves_to_another_slot_than_main_is_refused_before_input() {
+        let root = scratch("slot");
+        let dir = session(&root, "orch", SID);
+        let target = LocalTarget {
+            session_dir: dir,
+            session_id: SID.to_owned(),
+            seat: "lead".to_owned(),
+        };
+        // A server no test starts: nothing past the slot check can reach a pane.
+        let server = crate::inventory::ServerId::Selected(crate::meta::Selector::Socket(
+            root.join("no-server"),
+        ));
+        crate::tracked::set_test_resolve(
+            crate::tracked::Resolved {
+                pane: "%1".to_owned(),
+                agent: "lead".to_owned(),
+                slot: "side".to_owned(),
+                session: "orch".to_owned(),
+            },
+            server,
+        );
+        let outcome = live(&root).notify(&target, "row", ID);
+        crate::tracked::clear_test_hooks();
+        let _ = fs::remove_dir_all(root);
+        assert!(
+            matches!(&outcome, Submitted::No(Refusal::Hard, why) if why.contains("not the main seat")),
+            "{outcome:?}"
+        );
+    }
+
+    /// A session of this test, named for `tag`, that a leg can address: its meta records
+    /// `sid`, main seat `lead` with a launch, and a socket no test starts. The
+    /// seams answer tmux: the seat resolves to `%4` there, and the pane shows
+    /// live session `live`.
+    fn seat_fixture(root: &Path, tag: &str, live: &str) -> (String, LocalTarget) {
+        // A name of this test process only: no real session record shadows it.
+        let name = &format!("leg-{}-{tag}", std::process::id());
+        let dir = root.join("sessions").join(name);
+        fs::create_dir_all(&dir).expect("session dir");
+        let socket = root.join("no-server");
+        fs::write(
+            dir.join("meta"),
+            format!(
+                "schema=2\nsession={name}\nsession_id={SID}\nlayout=lead-pair\nseat.main=lead\n\
+                 launch_id.main=fixture-launch\ntmux_server_kind=socket\ntmux_server={}\n",
+                socket.display()
+            ),
+        )
+        .expect("meta");
+        crate::tracked::clear_test_hooks();
+        observe(name, &socket, live);
+        crate::tracked::set_test_resolve(
+            crate::tracked::Resolved {
+                pane: "%4".to_owned(),
+                agent: "lead".to_owned(),
+                slot: "main".to_owned(),
+                session: name.to_owned(),
+            },
+            crate::inventory::ServerId::Selected(crate::meta::Selector::Socket(socket)),
+        );
+        let target = LocalTarget {
+            session_dir: dir,
+            session_id: SID.to_owned(),
+            seat: "lead".to_owned(),
+        };
+        (name.clone(), target)
+    }
+
+    /// The pane `%4` of session `name` as tmux answers: live session `live`.
+    fn observe(name: &str, socket: &Path, live: &str) {
+        crate::tracked::set_test_address_observation(
+            crate::tmux::ObservedViewer {
+                slot: Some("main".to_owned()),
+                session: Some(name.to_owned()),
+                agent: Some("lead".to_owned()),
+                session_uuid: crate::tmux::OptionReading::Set(live.to_owned()),
+                socket_path: Some(socket.display().to_string()),
+            },
+            crate::tmux::SessionIdentity {
+                id: "$0".to_owned(),
+                created: "1797768000".to_owned(),
+            },
+        );
+    }
+
+    fn landed(verification: crate::deliver::DeliveryVerification) -> super::TestDelivery {
+        Box::new(move || {
+            Ok(crate::deliver::Delivered {
+                body_file: String::new(),
+                framed: "row".to_owned(),
+                verification,
+            })
+        })
+    }
+
+    fn answer(delivery: super::TestDelivery) {
+        super::TEST_DELIVERY.with(|slot| *slot.borrow_mut() = Some(delivery));
+    }
+
+    fn answered() -> bool {
+        super::TEST_DELIVERY.with(|slot| slot.borrow().is_none())
+    }
+
+    fn notified(effects: &Live, target: &LocalTarget) -> Result<bool, super::Unreadable> {
+        effects.notified(target, ID)
+    }
+
+    #[test]
+    fn a_verified_delivery_to_the_still_bound_seat_is_sent_with_its_proof_row() {
+        let root = scratch("leg-sent");
+        let (_, target) = seat_fixture(&root, "sent", SID);
+        answer(landed(crate::deliver::DeliveryVerification::Verified));
+        let effects = live(&root);
+        let outcome = effects.notify(&target, "row", ID);
+        let proof = notified(&effects, &target);
+        crate::tracked::clear_test_hooks();
+        let _ = fs::remove_dir_all(root);
+        assert!(answered(), "the leg was delivered");
+        assert!(matches!(outcome, Submitted::Sent { .. }), "{outcome:?}");
+        assert_eq!(proof, Ok(true), "the proof row is durable");
+    }
+
+    #[test]
+    fn a_guard_not_bound_to_the_pinned_incarnation_refuses_before_any_input() {
+        let root = scratch("leg-unbound");
+        let (_, target) = seat_fixture(&root, "unbound", OTHER);
+        answer(landed(crate::deliver::DeliveryVerification::Verified));
+        let effects = live(&root);
+        let outcome = effects.notify(&target, "row", ID);
+        let proof = notified(&effects, &target);
+        let delivered = answered();
+        crate::tracked::clear_test_hooks();
+        super::TEST_DELIVERY.with(|slot| *slot.borrow_mut() = None);
+        let _ = fs::remove_dir_all(root);
+        assert!(
+            matches!(&outcome, Submitted::No(Refusal::Hard, why) if why.contains("pinned incarnation")),
+            "{outcome:?}"
+        );
+        assert!(!delivered, "nothing was delivered");
+        assert_eq!(proof, Ok(false));
+    }
+
+    #[test]
+    fn a_guard_that_loses_its_binding_during_delivery_writes_no_proof_row() {
+        let root = scratch("leg-lost");
+        let (name, target) = seat_fixture(&root, "lost", SID);
+        let socket = root.join("no-server");
+        answer(Box::new(move || {
+            // The pane's live session changes while the row is typed.
+            observe(&name, &socket, OTHER);
+            Ok(crate::deliver::Delivered {
+                body_file: String::new(),
+                framed: "row".to_owned(),
+                verification: crate::deliver::DeliveryVerification::Verified,
+            })
+        }));
+        let effects = live(&root);
+        let outcome = effects.notify(&target, "row", ID);
+        let proof = notified(&effects, &target);
+        crate::tracked::clear_test_hooks();
+        let _ = fs::remove_dir_all(root);
+        assert!(
+            matches!(outcome, Submitted::Unconfirmed { .. }),
+            "{outcome:?}"
+        );
+        assert_eq!(proof, Ok(false), "no proof row for an unbound seat");
+    }
+
+    #[test]
+    fn an_unverified_delivery_is_unconfirmed_without_a_proof_row() {
+        let root = scratch("leg-unverified");
+        let (_, target) = seat_fixture(&root, "unverified", SID);
+        answer(landed(crate::deliver::DeliveryVerification::Unverifiable(
+            crate::deliver::Unverifiable::CaptureUnreadable,
+        )));
+        let effects = live(&root);
+        let outcome = effects.notify(&target, "row", ID);
+        let proof = notified(&effects, &target);
+        crate::tracked::clear_test_hooks();
+        let _ = fs::remove_dir_all(root);
+        assert!(
+            matches!(outcome, Submitted::Unconfirmed { .. }),
+            "{outcome:?}"
+        );
+        assert_eq!(proof, Ok(false));
+    }
+
+    #[test]
+    fn a_failed_delivery_is_unconfirmed_only_when_input_was_possible() {
+        use crate::deliver::Failure;
+        for (failure, possible) in [
+            (
+                Failure::Paste {
+                    body_file: String::new(),
+                },
+                true,
+            ),
+            (Failure::Lock, false),
+        ] {
+            let root = scratch("leg-failed");
+            let (_, target) = seat_fixture(&root, "failed", SID);
+            answer(Box::new(move || Err(failure)));
+            let outcome = live(&root).notify(&target, "row", ID);
+            crate::tracked::clear_test_hooks();
+            let _ = fs::remove_dir_all(root);
+            if possible {
+                assert!(
+                    matches!(outcome, Submitted::Unconfirmed { .. }),
+                    "{outcome:?}"
+                );
+            } else {
+                assert!(
+                    matches!(&outcome, Submitted::No(Refusal::Transient, why) if why.contains("took no input")),
+                    "{outcome:?}"
+                );
+            }
+        }
     }
 }
