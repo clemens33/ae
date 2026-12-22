@@ -20,6 +20,7 @@ mod generation_spec;
 mod ownership_spec;
 mod pass_spec;
 mod post_spec;
+mod resolve_cli_spec;
 mod rows_spec;
 mod settle_spec;
 mod target_spec;

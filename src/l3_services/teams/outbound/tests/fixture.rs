@@ -617,6 +617,10 @@ impl FakeGateway {
         }
     }
 
+    pub(super) fn push_list(&self, reply: ScriptedReply) {
+        self.queues.lock().expect("lock").list.push_back(reply);
+    }
+
     pub(super) fn push_send(&self, reply: ScriptedReply) {
         self.queues.lock().expect("lock").send.push_back(reply);
     }
