@@ -82,6 +82,19 @@ fn a_linked_log_or_archive_is_never_moved_counted_or_written() {
 }
 
 #[test]
+fn an_archive_that_cannot_be_classified_refuses_the_append() {
+    let scratch = Scratch::new("cap-name");
+    // The log has the longest name a directory entry may have, so its
+    // archive name is too long for lstat: an error other than absence.
+    let log = scratch.root.join("x".repeat(255));
+    assert!(append_capped(&log, "a\n", CAP).is_err());
+    assert!(
+        !log.exists(),
+        "nothing is written beside an unclassified archive"
+    );
+}
+
+#[test]
 fn an_older_scan_file_of_a_fresh_window_keeps_its_candidates() {
     let candidate = Value::obj([
         ("nonce", Value::str("abcdefgh-b")),
