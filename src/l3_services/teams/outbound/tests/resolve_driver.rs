@@ -93,7 +93,7 @@ impl Bridge {
         self.scratch.target_dir(&self.settings).join(name)
     }
 
-    fn command(&self, args: &[&str]) -> Output {
+    fn tail(&self, args: &[&str]) -> Vec<String> {
         let mut tail = vec![
             "--config".to_owned(),
             self.scratch.config_path().display().to_string(),
@@ -101,6 +101,11 @@ impl Bridge {
             self.scratch.home.display().to_string(),
         ];
         tail.extend(args.iter().map(|arg| (*arg).to_owned()));
+        tail
+    }
+
+    fn command(&self, args: &[&str]) -> Output {
+        let tail = self.tail(args);
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = crate::teams_lifecycle::run_with_actor(
             &self.scratch.root,
@@ -456,6 +461,50 @@ fn a_session_meta_the_inventory_refuses_proves_no_owner_name() {
 }
 
 #[test]
+fn the_cli_entry_reads_the_caller_for_resolve_only() {
+    let bridge = Bridge::new("driver-run-by", ScriptedReply::DropAfterRead);
+    let (worker, nonce) = bridge.dispatch();
+    drop(worker);
+    let asked = std::cell::Cell::new(0_u8);
+    let unknown = || -> Result<String, &'static str> {
+        asked.set(asked.get() + 1);
+        Err("caller unknown")
+    };
+    let named = || -> Result<String, &'static str> { Ok("aedev/lead".to_owned()) };
+    let run = |args: &[&str], caller: &dyn Fn() -> Result<String, &'static str>| {
+        let tail = bridge.tail(args);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code =
+            crate::teams_lifecycle::run_by(&bridge.scratch.root, &tail, caller, &mut out, &mut err)
+                .expect("lifecycle output");
+        let text = |bytes: Vec<u8>| String::from_utf8(bytes).expect("utf-8");
+        (code, text(out), text(err))
+    };
+    let (code, out, _) = run(&["status"], &unknown);
+    assert_eq!(code, 0);
+    assert!(out.contains(&nonce), "{out}");
+    assert_eq!(asked.get(), 0, "status reads no caller");
+    let (code, _, err) = run(&["resolve", &nonce, "--sent", "by-id"], &unknown);
+    assert_eq!(code, crate::state::EXIT_FAILED);
+    assert!(err.contains("caller unknown"), "{err}");
+    assert_eq!(asked.get(), 1);
+    assert!(bridge.audit().is_empty());
+    let (code, out, err) = run(&["resolve", &nonce, "--sent", "by-id"], &named);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.contains(&format!("resolved {nonce} as sent \"by-id\"")),
+        "{out}"
+    );
+    let lines = bridge.audit();
+    assert_eq!(lines.len(), 1);
+    assert!(
+        lines[0].contains("\"actor\":\"aedev/lead\""),
+        "{}",
+        lines[0]
+    );
+}
+
+#[test]
 fn the_audited_actor_is_human_or_a_fully_named_seat() {
     use crate::teams_lifecycle::actor;
     assert_eq!(actor(None, None, None).as_deref(), Ok("human"));
@@ -468,6 +517,7 @@ fn the_audited_actor_is_human_or_a_fully_named_seat() {
         Ok("aedev/lead")
     );
     for (session, agent) in [
+        (Some("aedev"), Some("")),
         (None, Some("lead")),
         (Some("aedev"), None),
         (Some(""), Some("lead")),

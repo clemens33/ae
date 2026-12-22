@@ -6593,6 +6593,17 @@ pub fn run_with(
 
 #[cfg(test)]
 mod tests {
+    /// Outside a tmux pane the audited actor of `ae teams resolve` is the
+    /// human. Inside a pane it is that pane's identity, so the pin holds only
+    /// where no pane is set, as in the gate's jobs.
+    #[test]
+    fn the_teams_caller_outside_a_pane_is_the_human() {
+        if crate::doors::calling_pane_id().is_some() {
+            return;
+        }
+        assert_eq!(super::teams_caller(), Ok("human".to_owned()));
+    }
+
     /// A pending brief names the blocker its refusal wrote, from the latest
     /// `spawn-failed` event of that agent, and only while its record stands.
     #[test]
