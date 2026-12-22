@@ -4368,12 +4368,28 @@ fn finish(
     let tool = proven.seat.tool;
     // The account-consent dialog the successor drew holds for the human
     // BEFORE any turn: no byte reaches it, and the committed move is no success.
-    if crate::seat_relaunch::consent_drawn(target, tool) {
-        let line = crate::seat_relaunch::consent_hold(target, &at.from_store, &parsed.profile);
-        record(dir, at, target, &line, Mentions::Conversation);
+    // An allow-listed copy between two global clients answers it instead.
+    let consent = crate::seat_relaunch::after_start(
+        dir,
+        target,
+        tool,
+        &at.from_store,
+        &parsed.profile,
+        if at.caller.display.is_empty() {
+            "human"
+        } else {
+            &at.caller.display
+        },
+    );
+    if let crate::seat_relaunch::Consent::Held(line) = &consent {
+        record(dir, at, target, line, Mentions::Conversation);
         writeln!(err, "{line}")?;
         return Ok(Ended::Held);
     }
+    let copied = match &consent {
+        crate::seat_relaunch::Consent::Copied(note) => note.clone(),
+        _ => String::new(),
+    };
     let seed = if at.carry == Carried::Kept
         && !resume_fell_back(dir, target, seed, at, Some(change), out, err)?
     {
@@ -4461,7 +4477,7 @@ fn finish(
         format!(", launch turn {launch_word}")
     };
     let line = format!(
-        "{MOVED}{} (pane {}, slot {}) to {}{launch_note}{seed_note}",
+        "{MOVED}{} (pane {}, slot {}) to {}{launch_note}{seed_note}{copied}",
         target.agent, target.pane, target.slot, parsed.profile
     );
     record(dir, at, target, &line, Mentions::Conversation);
