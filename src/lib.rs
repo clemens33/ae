@@ -6586,7 +6586,7 @@ pub fn run_with(
             dir,
             knobs,
             step: None,
-        } => watchdog_daemon::run(dir, *knobs, settings_menu::role_holder, out, err)?,
+        } => watchdog_daemon::run_wired(dir, *knobs, settings_menu::role_holder, out, err)?,
         cli::Request::WatchdogRun {
             dir,
             knobs,
