@@ -420,6 +420,27 @@ fn a_restart_keeps_a_count_that_no_own_copy_contradicts() {
     assert_eq!(bridge.row(&nonce), clean_row(2, "candidates 0"));
 }
 
+/// A post dispatched after a window's last page was checkpointed, but before
+/// that window completed, waits for the next window: the one that completes
+/// was listed wholly before the dispatch.
+#[test]
+fn a_window_checkpointed_before_the_dispatch_earns_it_nothing() {
+    let bridge = Bridge::new("driver-checkpointed", ScriptedReply::DropAfterRead);
+    let mut worker = bridge.open(BASE_TIME - 200);
+    worker.crash_at(Crash::PageCheckpointed);
+    bridge.scan(&mut worker, BASE_TIME - 100, reply_list(vec![]));
+    drop(worker);
+    let path = bridge.scratch.state.join("scan");
+    let text = fs::read_to_string(&path).expect("scan file");
+    let scan = crate::teams::parse_scan(&text).expect("scan parses");
+    assert!(scan.pages > 0 && scan.cursor.is_none(), "{text}");
+    assert!(scan.inflight.is_empty() && scan.listed.is_empty(), "{text}");
+    let (mut worker, nonce) = bridge.dispatch();
+    bridge.scan(&mut worker, BASE_TIME + 65, reply_list(vec![]));
+    drop(worker);
+    assert_eq!(bridge.row(&nonce), clean_row(1, "candidates 0"));
+}
+
 /// Past the last window an intent can name, a complete window clears a
 /// clean count instead of keeping it: the count fails closed.
 #[test]
