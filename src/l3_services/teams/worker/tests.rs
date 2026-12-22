@@ -16,6 +16,7 @@ use super::Crash;
 
 mod cut_page_spec;
 mod fixture;
+mod gate_bounds;
 mod inbound_spec;
 mod outage_spec;
 mod routes_failures_spec;
