@@ -673,6 +673,9 @@ impl<'a> InstructionsFixture<'a> {
     }
 
     fn transcripts(&self) -> Vec<PathBuf> {
+        use ae::meta::RecordedConfigHome;
+
+        let root = fs::canonicalize(&self.rig.world.root).expect("private fixture root");
         let meta_bytes = fs::read(self.dir.join("meta")).expect("launch meta");
         ae::meta::Meta::parse(&read(&self.dir.join("meta")))
             .roster()
@@ -681,10 +684,19 @@ impl<'a> InstructionsFixture<'a> {
                 let (cwd, _) = ae::meta::effective_seat_dir(&meta_bytes, &seat.slot)
                     .expect("recorded working directory");
                 let id = seat.harness_session.as_deref().expect("Claude's minted id");
-                let path = self
-                    .upgrade
-                    .home
-                    .join(".claude/projects")
+                // A pane inherits the private tmux server's HOME, which can
+                // differ from the upgrade client's HOME.
+                let store = match &seat.config_home {
+                    RecordedConfigHome::Implicit(home) | RecordedConfigHome::Path(home) => home,
+                    other => panic!("recorded store: {other:?}"),
+                };
+                assert!(
+                    store.starts_with(&root),
+                    "private store: {}",
+                    store.display()
+                );
+                let path = store
+                    .join("projects")
                     .join(ae::carry::project_key(Path::new(&cwd)))
                     .join(format!("{id}.jsonl"));
                 fs::create_dir_all(path.parent().expect("project store")).expect("private store");
