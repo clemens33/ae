@@ -396,6 +396,7 @@ fn a_quit_waits_for_the_flight_within_its_bound_and_says_so() {
     entered(&mut app, "one", at);
     assert!(app.deliver());
     gate.entered.recv_timeout(PROMPT).expect("the first began");
+    let first_record = kept_item(&dir, b"@lead one");
     let mut told = Vec::new();
     let begun = Instant::now();
     app.finish_flight(&mut told, Duration::from_millis(150))
@@ -416,6 +417,11 @@ fn a_quit_waits_for_the_flight_within_its_bound_and_says_so() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(admission_free(&root), "the first delivery ended");
+    assert!(pump(&mut app, sent), "the first outcome landed");
+    assert!(
+        pump(&mut app, |_| !first_record.exists()),
+        "the first record was removed"
+    );
     drop(app);
     let (mut app, _reader) = housed(&root);
     let at = writing(&mut app);
