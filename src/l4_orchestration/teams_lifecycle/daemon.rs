@@ -619,6 +619,23 @@ mod tests {
         }
 
         #[test]
+        fn run_reads_the_preamble_config_when_no_config_is_typed() {
+            let scratch = ScratchDir::new("drv-preamble");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", false);
+            // Not the default config under the ae home: only the flag names it.
+            let preamble = scratch.root.join("preamble-config");
+            fs::rename(&paths.config, &preamble).expect("move the config aside");
+            let config = preamble.display().to_string();
+            let home = paths.home.display().to_string();
+            let tail = words(&["--preamble-config", &config, "--home", &home, "status"]);
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = run(&paths.ae_home, &tail, &mut out, &mut err);
+            assert_eq!(code.expect("run"), 0, "{}", String::from_utf8_lossy(&err));
+            let text = String::from_utf8(out).expect("utf8");
+            assert!(text.contains(&format!("(in {config})")), "{text}");
+        }
+
+        #[test]
         fn configured_refuses_a_config_without_a_teams_section() {
             let scratch = ScratchDir::new("drv-cfg");
             let mut paths = crate::telegram::bridge::Paths::under(scratch.root.join("ae"));
