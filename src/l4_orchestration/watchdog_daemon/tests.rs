@@ -13492,3 +13492,46 @@ fn unknownframe_a_queued_self_reseat_and_due_limit_move_book_from_the_frame() {
         );
     }
 }
+
+#[test]
+fn dialoganswer_only_the_typed_unknown_hold_without_a_draft_arms_the_early_trigger() {
+    use super::self_reseat::Hold;
+    use crate::harness_state::HarnessState;
+    let unknown = Observation {
+        harness: HarnessObservation {
+            frame: HarnessState::Unknown,
+            human_draft: true,
+            ..seen().harness
+        },
+        human_prompt: None,
+        capture_ok: true,
+        is_dead: false,
+        ..seen()
+    };
+    let mut booked = account(&PaneState::default(), &unknown, &Knobs::default());
+    let hold = super::self_reseat::book_typed(
+        &mut booked,
+        &unknown,
+        &[],
+        (std::path::Path::new("/nowhere"), ("orchestrator", "lead")),
+        (false, false),
+    );
+    assert_eq!(hold, Some(Hold::FrameUnknown), "existing hold reason order");
+    assert!(!super::dialogwatch::held_unknown(hold, true));
+    assert!(super::dialogwatch::held_unknown(hold, false));
+    for other in [
+        None,
+        Some(Hold::Settling),
+        Some(Hold::Continuation),
+        Some(Hold::CaptureUnavailable),
+        Some(Hold::HumanPrompt),
+        Some(Hold::Dead),
+        Some(Hold::Busy),
+        Some(Hold::HumanDraft),
+        Some(Hold::OwedNotice),
+        Some(Hold::AutoInFlight),
+    ] {
+        assert!(!super::dialogwatch::held_unknown(other, false), "{other:?}");
+        assert!(!super::dialogwatch::held_unknown(other, true), "{other:?}");
+    }
+}
