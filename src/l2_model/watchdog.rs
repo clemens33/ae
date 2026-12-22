@@ -1066,6 +1066,7 @@ fn footer_row<'a>(buf: &'a str, agent_bin: &str) -> Option<&'a str> {
     if agent_bin != "claude"
         || !crate::harness_state::claude_limit_footer_live(buf, tool)
         || !answered_above_box(buf)
+        || crate::harness_state::claude_rest_refused(buf)
         || crate::harness_state::read_frame(buf, tool).is_some_and(|frame| frame.state.is_busy())
         || buf
             .lines()
@@ -1283,6 +1284,9 @@ fn agy_limit_standing(buf: &str) -> LimitStanding {
 
 fn claude_limit_standing(buf: &str, agent_bin: &str) -> LimitStanding {
     let tool = crate::tool::ToolKind::from_binary_name(agent_bin);
+    if crate::harness_state::claude_rest_refused(buf) {
+        return LimitStanding::NoBox;
+    }
     let buf = crate::harness_state::claude_rows(buf).join("\n");
     let Some((window, at, _)) = newest_row(&buf, &CLAUDE_BANNER) else {
         return LimitStanding::NoCell;

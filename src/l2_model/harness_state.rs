@@ -868,7 +868,7 @@ pub fn transcribing(capture: &str) -> bool {
     } else {
         capture
     };
-    let rows: Vec<&str> = capture.lines().collect();
+    let rows = claude_rows(capture);
     box_top(&rows)
         .and_then(|(_, top)| top.checked_sub(1))
         .and_then(|above| right_label(rows[above]))
@@ -1882,7 +1882,8 @@ pub(crate) fn claude_title_rule(row: &str, lower: &str) -> bool {
     let (row, lower) = (drawn(row), drawn(lower));
     let shaped = title_tail(row) && (row.starts_with('─') || row.ends_with("… ─"));
     shaped
-        && !claude_scroll_border(row, SCROLL_ABOVE)
+        && !row.starts_with("─── ↑")
+        && !row.starts_with("─── ↓")
         && claude_border(lower)
         && terminal_cells(row) == terminal_cells(lower)
 }
@@ -1895,8 +1896,7 @@ fn claude_counter(row: &str, lower: &str) -> bool {
     let counts = text == "auto-compact next"
         || text
             .strip_suffix("% until auto-compact")
-            .filter(|left| left.bytes().all(|byte| byte.is_ascii_digit()))
-            .and_then(|left| left.parse::<u8>().ok())
+            .and_then(canonical_decimal)
             .is_some_and(|left| left <= 100);
     counts && text.len() < row.len() && terminal_cells(row) + 2 == terminal_cells(drawn(lower))
 }
@@ -1938,6 +1938,22 @@ pub(crate) fn claude_rows(capture: &str) -> Vec<&str> {
     rows
 }
 
+/// Whether the mode row under the box of `rows` offers to interrupt a turn.
+fn claude_interruptible(rows: &[&str]) -> bool {
+    let prompt = rows.iter().rposition(|row| row.starts_with('❯'));
+    rows[prompt.unwrap_or(rows.len())..]
+        .iter()
+        .any(|row| normalized_row(row).starts_with('⏵') && row.contains("esc to interrupt"))
+}
+
+/// Whether only [`claude_rows`] admits the box of `capture` while its mode row
+/// offers to interrupt a turn: no proof of rest may stand on such a frame. What
+/// only observes (a draft, a recording, the armed resume, a spinner) still reads.
+pub(crate) fn claude_rest_refused(capture: &str) -> bool {
+    let rows = claude_rows(capture);
+    claude_interruptible(&rows) && !rows.iter().copied().eq(capture.lines())
+}
+
 /// [`clean_lines`] of [`claude_rows`].
 fn claude_lines(capture: &str) -> Vec<Cow<'_, str>> {
     claude_rows(capture)
@@ -1971,11 +1987,9 @@ fn claude_idle_compacted(rows: &[&str]) -> bool {
     text.join(" ") == CLAUDE_IDLE_COMPACTED
         && notice[1..].iter().all(|row| {
             row.strip_prefix("  ")
-                .is_some_and(|text| !text.starts_with([' ', '\u{a0}']))
+                .is_some_and(|text| !text.starts_with(char::is_whitespace))
         })
-        && !rows[prompt..]
-            .iter()
-            .any(|row| row.contains("esc to interrupt"))
+        && !claude_interruptible(rows)
 }
 
 fn read_claude(capture: &str) -> Option<FrameReading> {
@@ -1990,6 +2004,7 @@ fn read_claude(capture: &str) -> Option<FrameReading> {
         .find(|line| !claude_chrome(line));
     let state = match current {
         Some(line) if claude_spinner(line) => HarnessState::Busy,
+        _ if claude_rest_refused(capture) => HarnessState::Unknown,
         Some(line) if claude_done(line) => HarnessState::Idle,
         Some(line) if claude_compacted(line) => HarnessState::Idle,
         None => HarnessState::Idle,
@@ -2031,7 +2046,7 @@ fn claude_start_state(capture: &str) -> HarnessState {
     let Some(prompt_index) = lines.iter().rposition(|line| *line == "❯") else {
         return HarnessState::Unknown;
     };
-    if !claude_input_frame(&lines, prompt_index) {
+    if claude_rest_refused(capture) || !claude_input_frame(&lines, prompt_index) {
         return HarnessState::Unknown;
     }
     let rows: Vec<&Cow<'_, str>> = lines[..prompt_index]
@@ -2228,7 +2243,7 @@ fn codex_footer(line: &str) -> bool {
 const CODEX_PERSISTENT: &str = "persistent";
 
 fn current_claude_identity(capture: &str) -> HarnessIdentity {
-    let lines = clean_lines(capture);
+    let lines = claude_lines(capture);
     let Some(prompt_index) = lines.iter().rposition(|line| *line == "❯") else {
         return HarnessIdentity::default();
     };

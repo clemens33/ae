@@ -21,7 +21,7 @@
 
 use crate::events::{Event, SessionKey};
 use crate::harness_state::{
-    claude_border, claude_chrome, claude_done, claude_rows, claude_spinner,
+    claude_border, claude_chrome, claude_done, claude_rest_refused, claude_rows, claude_spinner,
 };
 use crate::sgr::{self, Segment};
 
@@ -152,7 +152,8 @@ pub(crate) fn candidate(capture: &str, bin: &str) -> bool {
         return false;
     };
     let rows = claude_rows(capture);
-    composer(row, &rows).is_some_and(|open| newest(row, &rows, &open).is_some())
+    !claude_rest_refused(capture)
+        && composer(row, &rows).is_some_and(|open| newest(row, &rows, &open).is_some())
 }
 
 /// Whether the styled, unjoined `capture` proves [`candidate`]: the same row and
@@ -171,7 +172,8 @@ pub(crate) fn confirmed(capture: &str, bin: &str) -> bool {
     let Some(at) = newest(row, &rows, &open) else {
         return false;
     };
-    one_colour(&segments, at)
+    !claude_rest_refused(&text)
+        && one_colour(&segments, at)
         && (held(row, &rows, &open).is_empty() || drawn_hint(row, &segments, &open))
 }
 
@@ -259,7 +261,9 @@ pub(crate) fn transcript(capture: &str, bin: &str) -> Option<Transcript> {
         .iter()
         .rposition(|line| !is_blank(line) && !line.starts_with([' ', '\u{a0}', '\t']));
     let newest = match (last, head) {
-        (Some(at), _) if at >= split && claude_done(above[at]) => Newest::Done,
+        (Some(at), _) if at >= split && claude_done(above[at]) && !claude_rest_refused(capture) => {
+            Newest::Done
+        }
         (_, Some(at)) if at >= split && claude_spinner(above[at]) => Newest::Spinner,
         _ => Newest::Other,
     };
