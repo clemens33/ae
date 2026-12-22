@@ -8,6 +8,10 @@ use std::path::{Path, PathBuf};
 
 /// One read of a proof file.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "read once for each seat and matched at once; boxing the proof buys nothing"
+)]
 pub(crate) enum OnDisk {
     Absent,
     /// A regular file outside the grammar: it proves nothing, whoever reads it.
