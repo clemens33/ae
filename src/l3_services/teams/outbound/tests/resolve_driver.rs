@@ -347,21 +347,76 @@ fn a_window_that_cannot_rule_out_a_copy_earns_no_credit() {
 }
 
 /// A root that one well-formed field excludes as a copy leaves its window
-/// its credit: another sender's root that opens with the mark, and a typeless
-/// root of the account whose body has no mark.
+/// its credit: another sender's root that opens with the mark, a typeless
+/// root of the account whose body has no mark, and marked items of the
+/// account that a reply id, an application or another type excludes.
 #[test]
 fn a_window_of_excluded_roots_earns_its_credit() {
     let bridge = Bridge::new("driver-excluded", ScriptedReply::DropAfterRead);
     let (mut worker, nonce) = bridge.dispatch();
-    let quoted = root_item("quoted", BASE_TIME + 3, "foreign-user", "[ae note] hello");
-    let typeless = with(
-        root_item("typeless-plain", BASE_TIME + 3, FAKE_ACCOUNT, "hello"),
-        "messageType",
-        None,
-    );
-    bridge.scan(&mut worker, BASE_TIME + 65, reply_list(vec![quoted]));
+    let marked = |id: &str| root_item(id, BASE_TIME + 3, FAKE_ACCOUNT, "[ae note] hello");
+    let windows = [
+        root_item("quoted", BASE_TIME + 3, "foreign-user", "[ae note] hello"),
+        with(
+            root_item("typeless-plain", BASE_TIME + 3, FAKE_ACCOUNT, "hello"),
+            "messageType",
+            None,
+        ),
+        with(marked("reply"), "replyToId", Some(Value::str("parent-1"))),
+        with(
+            marked("app"),
+            "from",
+            Some(Value::obj([
+                ("user", Value::obj([("id", Value::str(FAKE_ACCOUNT))])),
+                ("application", Value::obj([("id", Value::str("app-1"))])),
+            ])),
+        ),
+        with(
+            marked("event"),
+            "messageType",
+            Some(Value::str("systemEventMessage")),
+        ),
+    ];
+    let mut now = BASE_TIME + 5;
+    for (case, item) in windows.into_iter().enumerate() {
+        now += 60;
+        bridge.scan(&mut worker, now, reply_list(vec![item]));
+        let count = if case == 0 { 1 } else { 2 };
+        assert_eq!(
+            bridge.row(&nonce),
+            clean_row(count, "candidates 0"),
+            "case {case}"
+        );
+    }
+}
+
+/// A restart forfeits only the count of an intent whose own copy the open
+/// window holds: another nonce's candidate leaves the count standing, and
+/// the restarted window then adds its credit.
+#[test]
+fn a_restart_keeps_a_count_that_no_own_copy_contradicts() {
+    let bridge = Bridge::new("driver-restart-keeps", ScriptedReply::DropAfterRead);
+    let (mut worker, nonce) = bridge.dispatch();
+    bridge.scan(&mut worker, BASE_TIME + 65, reply_list(vec![]));
+    bridge.scan(&mut worker, BASE_TIME + 125, continuation(vec![]));
+    drop(worker);
     assert_eq!(bridge.row(&nonce), clean_row(1, "candidates 0"));
-    bridge.scan(&mut worker, BASE_TIME + 125, reply_list(vec![typeless]));
+    let (epoch, _) = nonce.split_once('-').expect("nonce epoch");
+    let path = bridge.scratch.state.join("scan");
+    let text = fs::read_to_string(&path).expect("scan file");
+    let mut scan = crate::teams::parse_scan(&text).expect("scan parses");
+    assert!(scan.pages > 0, "the window is open");
+    scan.candidates = vec![(format!("{epoch}-zz"), vec!["other-copy".to_owned()])];
+    let text = crate::teams::render_scan(&scan);
+    assert!(
+        crate::teams::parse_scan(&text).is_some(),
+        "a whole scan state"
+    );
+    fs::write(&path, text).expect("write scan");
+    let mut worker = bridge.open(BASE_TIME + 150);
+    bridge.gateway.push_list(cut());
+    bridge.scan(&mut worker, BASE_TIME + 185, reply_list(vec![]));
+    drop(worker);
     assert_eq!(bridge.row(&nonce), clean_row(2, "candidates 0"));
 }
 
