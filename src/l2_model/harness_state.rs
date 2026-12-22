@@ -1940,15 +1940,18 @@ pub(crate) fn claude_rows(capture: &str) -> Vec<&str> {
 
 /// Whether the mode row under the box of `rows` offers to interrupt a turn.
 fn claude_interruptible(rows: &[&str]) -> bool {
-    let prompt = rows.iter().rposition(|row| row.starts_with('❯'));
+    let prompt = rows
+        .iter()
+        .rposition(|row| normalized_row(row).starts_with('❯'));
     rows[prompt.unwrap_or(rows.len())..]
         .iter()
         .any(|row| normalized_row(row).starts_with('⏵') && row.contains("esc to interrupt"))
 }
 
 /// Whether only [`claude_rows`] admits the box of `capture` while its mode row
-/// offers to interrupt a turn: no proof of rest may stand on such a frame. What
-/// only observes (a draft, a recording, the armed resume, a spinner) still reads.
+/// offers to interrupt a turn. No proof of rest may stand on such a frame, so
+/// without a spinner [`read_claude`] reads none. What only observes (a draft, a
+/// recording, the armed resume, a spinner) still reads.
 pub(crate) fn claude_rest_refused(capture: &str) -> bool {
     let rows = claude_rows(capture);
     claude_interruptible(&rows) && !rows.iter().copied().eq(capture.lines())
@@ -2004,7 +2007,7 @@ fn read_claude(capture: &str) -> Option<FrameReading> {
         .find(|line| !claude_chrome(line));
     let state = match current {
         Some(line) if claude_spinner(line) => HarnessState::Busy,
-        _ if claude_rest_refused(capture) => HarnessState::Unknown,
+        _ if claude_rest_refused(capture) => return None,
         Some(line) if claude_done(line) => HarnessState::Idle,
         Some(line) if claude_compacted(line) => HarnessState::Idle,
         None => HarnessState::Idle,
