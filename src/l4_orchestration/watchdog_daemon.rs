@@ -1460,10 +1460,11 @@ fn seat_launches(bytes: &[u8]) -> Vec<(String, SeatLaunch)> {
 pub fn run(
     meta_dir: &Path,
     knobs: Knobs,
+    census: crate::telegram::bridge::Census,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
-    run_paced(meta_dir, knobs, None, out, err)
+    run_paced(meta_dir, knobs, None, census, out, err)
 }
 
 /// [`run`] driven by a test, one cycle per signal on `channel`
@@ -1481,10 +1482,11 @@ pub fn run_stepped(
     meta_dir: &Path,
     knobs: Knobs,
     channel: &str,
+    census: crate::telegram::bridge::Census,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
-    run_paced(meta_dir, knobs, Some(channel), out, err)
+    run_paced(meta_dir, knobs, Some(channel), census, out, err)
 }
 
 /// The body of [`run`] and [`run_stepped`].
@@ -1492,6 +1494,7 @@ fn run_paced(
     meta_dir: &Path,
     mut knobs: Knobs,
     step: Option<&str>,
+    census: crate::telegram::bridge::Census,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
@@ -1604,6 +1607,7 @@ fn run_paced(
         &journal,
         &mut deferred,
         &mut stepped,
+        census,
         err,
     );
     drop(stepped);
@@ -1731,9 +1735,11 @@ fn watch(
     journal: &Journal<'_>,
     deferred: &mut crate::watchdog_glue::Deferred,
     step: &mut Option<StepPace>,
+    census: crate::telegram::bridge::Census,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
     let mut carry = Carry::new();
+    carry.dialog.census = census;
     // The global config PATH is stable for this daemon's life; its CONTENT is
     // re-read every cycle below, so a config flip — quota awareness, or the
     // human's fleet order — reaches an unpinned session within one cycle.
@@ -2211,6 +2217,8 @@ struct Carry {
     /// The scheduled wake turns this daemon deferred and the refused rows it
     /// already named ([`schedwake`]). Memory only: the journal spends a slot.
     sched: schedwake::Carry,
+    /// The dialog-stuck pass: streaks and the wired role census.
+    dialog: dialogwatch::Memo,
 }
 
 /// One verdict cycle's publication while the cycle is still deciding it: every
@@ -2279,12 +2287,16 @@ impl Carry {
             refresh_owed: false,
             quiet_owed: Vec::new(),
             sched: schedwake::Carry::default(),
+            dialog: dialogwatch::Memo::default(),
         }
     }
 
     /// Drop every carry, because the server they are scoped to is being left.
+    /// The wired census is no carry: it stays.
     fn reset(&mut self) {
+        let census = self.dialog.census;
         *self = Self::new();
+        self.dialog.census = census;
     }
 }
 
@@ -3004,6 +3016,7 @@ impl Cycle<'_> {
         // ONE stamp read per cycle; every pane shares the session's grace.
         let attempt = crate::store::open(self.meta_dir).launch_attempt();
         let start_frames = std::mem::take(&mut carry.start_frames);
+        let dialog_prior = std::mem::take(&mut carry.dialog.streaks);
         let mut logins = std::mem::take(&mut carry.logins);
 
         for pane in &observed {
@@ -3378,16 +3391,39 @@ impl Cycle<'_> {
             {
                 continuation::book_from(&mut booked, &seen, owed, settling);
             }
+            let mut self_hold = None;
             if seen.sweep.is_some() && self.meta_agent {
                 let seat = (self.meta_dir, (self.session, agent));
-                request_hold = self_reseat::book(
+                self_hold = self_reseat::book_typed(
                     &mut booked,
                     &seen,
                     &events,
                     seat,
                     (settling, continuation_owed),
                 );
+                request_hold = self_hold.map(self_reseat::Hold::why);
             }
+            // The dialog-stuck pass: the same capture, frame and start, and
+            // the typed self-reseat hold of this very cycle.
+            let dialog_sight = dialogwatch::Sight {
+                slot: &slot,
+                agent,
+                pane: &pane.pane_id,
+                tool,
+                bin: agent_bin.as_deref().unwrap_or_default(),
+                events: &events,
+                key,
+                capture: (capture_ok && capture_strict).then_some(capture.as_str()),
+                frame: seen.harness.frame,
+                start: seen.start.as_deref(),
+                release: &release,
+                held: dialogwatch::held_unknown(self_hold, seen.harness.human_draft),
+            };
+            self.dialog_seat(
+                &dialog_sight,
+                (&dialog_prior, &mut carry.dialog.streaks),
+                err,
+            )?;
             // The latch this cycle started from: the carried one, or the journal's
             // standing dead alert a fresh carry was rebuilt from.
             let was_latched =
@@ -3640,7 +3676,9 @@ impl Cycle<'_> {
             self.retry_briefs(&mut carry.brief_cursor, &by_slot, &events, now, err)?;
             self.tell_seats(&by_slot, &events, now);
             self.tell_blocks((&by_slot, &observed), &events, drawn_block, now);
+            self.dialog_leads(carry.dialog.census, (&by_slot, &observed), &events);
         }
+        self.dialog_owner(carry.dialog.census, err)?;
         self.auto_note(&mut carry.auto_noted, err)?;
         self.trust_note(&mut carry.trust_noted, err)?;
         let effort = crate::effort::leg::Cycle {

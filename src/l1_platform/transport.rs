@@ -3305,6 +3305,30 @@ pub fn capture_screen(server: &ServerId, pane: &str, styling: tmux::Styling) -> 
     succeeded.then_some(stdout)
 }
 
+/// The pane's visible screen as plain text, by the one tmux call
+/// [`capture_screen`] makes with [`tmux::Styling::Plain`], and whether tmux
+/// printed it as valid UTF-8 (as [`capture_pane_checked`] reports it).
+#[must_use]
+pub fn capture_screen_checked(server: &ServerId, pane: &str) -> Option<(String, bool)> {
+    if !addressable(server) {
+        return None;
+    }
+    let output = spawn(
+        PROGRAM,
+        &tmux::capture_screen_args(server, pane, tmux::Styling::Plain),
+        &[],
+        Streams::Captured,
+        None,
+    )?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(match String::from_utf8(output.stdout) {
+        Ok(text) => (text, true),
+        Err(bad) => (String::from_utf8_lossy(bad.as_bytes()).into_owned(), false),
+    })
+}
+
 /// Stage `bytes` in `server`'s buffer `buffer`, on STDIN.
 #[must_use]
 pub fn load_buffer(server: &ServerId, buffer: &str, bytes: &[u8]) -> bool {
