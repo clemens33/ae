@@ -103,6 +103,59 @@ pub(super) fn append_log(path: &Path, line: &str) -> io::Result<()> {
     crate::telegram::append_private(path, line)
 }
 
+/// The most bytes the stale log and its one archive each hold.
+pub(super) const STALE_CAP: u64 = 64 * 1024;
+
+/// Append one line to a private log that stays within `cap` bytes, with one
+/// archive beside it. A regular log or archive already over the cap is
+/// removed first, never kept. A line longer than the cap is not written. A
+/// line that would overflow the log moves the log to `<name>.1`, replacing
+/// the archive. A link or any other node wearing either name is never
+/// followed, moved or counted as a log: an append that would need it is
+/// refused.
+pub(super) fn append_capped(path: &Path, line: &str, cap: u64) -> io::Result<()> {
+    let mut archive = path.as_os_str().to_owned();
+    archive.push(".1");
+    let archive = PathBuf::from(archive);
+    let archived = log_size(&archive)?;
+    if archived.is_some_and(|bytes| bytes > cap) {
+        fs::remove_file(&archive)?;
+    }
+    let Some(mut held) = log_size(path)? else {
+        return Err(not_a_log());
+    };
+    if held > cap {
+        fs::remove_file(path)?;
+        held = 0;
+    }
+    let len = u64::try_from(line.len()).unwrap_or(u64::MAX);
+    if len > cap {
+        return Ok(());
+    }
+    if held.saturating_add(len) > cap {
+        if archived.is_none() {
+            return Err(not_a_log());
+        }
+        fs::rename(path, &archive)?;
+    }
+    append_log(path, line)
+}
+
+/// The bytes of the regular log at `path`: 0 when nothing is there, none
+/// when another node wears the name.
+fn log_size(path: &Path) -> io::Result<Option<u64>> {
+    match store::node_meta(path) {
+        Ok(meta) if meta.file_type().is_file() => Ok(Some(meta.len())),
+        Ok(_) => Ok(None),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(Some(0)),
+        Err(why) => Err(why),
+    }
+}
+
+fn not_a_log() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "the log is not a regular file")
+}
+
 // ─── canonical JSON ──────────────────────────────────────────────────────
 
 fn one_object<T>(text: &str, from: fn(&Value) -> Option<T>, to: fn(&T) -> Value) -> Option<T> {
@@ -1235,6 +1288,9 @@ pub struct ScanState {
     pub last_now: i64,
     pub inflight: Vec<String>,
     pub classes: Vec<String>,
+    /// The distinct ids this window listed so far: a root it listed stays in
+    /// the seen set below the floor.
+    pub listed: Vec<String>,
 }
 
 impl Default for ScanState {
@@ -1251,6 +1307,7 @@ impl Default for ScanState {
             last_now: 0,
             inflight: Vec::new(),
             classes: Vec::new(),
+            listed: Vec::new(),
         }
     }
 }
@@ -1273,6 +1330,26 @@ fn small(value: &Value, key: &str) -> Option<u8> {
 }
 
 fn scan_from(value: &Value) -> Option<ScanState> {
+    let listed = texts(value, "listed")?;
+    let distinct =
+        unique(listed.iter().map(String::as_str)) && listed.iter().all(|id| !id.is_empty());
+    let state = ScanState {
+        listed,
+        ..sized_from(value)?
+    };
+    distinct.then_some(state)
+}
+
+fn scan_to(state: &ScanState) -> Value {
+    let mut value = sized_to(state);
+    if let Value::Obj(fields) = &mut value {
+        fields.push(("listed".to_owned(), str_arr(&state.listed)));
+    }
+    value
+}
+
+/// The scan file as v2026.12.94 wrote it, without the listed ids.
+fn sized_from(value: &Value) -> Option<ScanState> {
     let top = small(value, "top")?;
     let cut_restarts = small(value, "cut_restarts")?;
     let state = ScanState {
@@ -1283,7 +1360,7 @@ fn scan_from(value: &Value) -> Option<ScanState> {
     (LIST_TOPS.get(usize::from(cut_restarts)) == Some(&top)).then_some(state)
 }
 
-fn scan_to(state: &ScanState) -> Value {
+fn sized_to(state: &ScanState) -> Value {
     let mut value = legacy_to(state);
     if let Value::Obj(fields) = &mut value {
         fields.push(("top".to_owned(), num_u(u64::from(state.top))));
@@ -1307,6 +1384,7 @@ fn legacy_from(value: &Value) -> Option<ScanState> {
         last_now: num(value, "last_now")?,
         inflight: texts(value, "inflight")?,
         classes: texts(value, "classes")?,
+        listed: Vec::new(),
     };
     let distinct = unique(state.candidates.iter().map(|c| c.0.as_str()))
         && unique(state.classes.iter().map(String::as_str));
@@ -1330,23 +1408,25 @@ fn legacy_to(state: &ScanState) -> Value {
     ])
 }
 
-/// A window the v2026.12.93 scan file left open was listed at another page
-/// size, so its continuation is not resumed: the same window restarts at page
-/// one and drops the candidates it collected. The restart bound, the
-/// in-flight page, the horizon and the clock stay.
+/// An older scan file never recorded the ids its window listed, so no prefix
+/// of a window it left open completes, its last page included: the same
+/// window restarts at page one at the page size it had and drops the
+/// candidates it collected. The restart bound, the cut count, the in-flight
+/// page, the horizon and the clock stay.
 fn legacy_restarted(mut state: ScanState) -> ScanState {
-    if state.cursor.take().is_some() {
+    if state.cursor.take().is_some() || state.pages > 0 {
         state.pages = 0;
         state.candidates.clear();
     }
     state
 }
 
-/// The scan file, or exactly the scan file of v2026.12.93.
+/// The scan file, or exactly the scan file of v2026.12.94 or v2026.12.93.
 #[doc(hidden)]
 #[must_use]
 pub fn parse_scan(text: &str) -> Option<ScanState> {
     one_object(text, scan_from, scan_to)
+        .or_else(|| one_object(text, sized_from, sized_to).map(legacy_restarted))
         .or_else(|| one_object(text, legacy_from, legacy_to).map(legacy_restarted))
 }
 
@@ -1972,6 +2052,7 @@ mod tests {
             last_now: 20,
             inflight: vec!["r-3".to_owned()],
             classes: vec!["stale".to_owned()],
+            listed: vec!["r-1".to_owned()],
         };
         let text = render_scan(&state);
         assert_eq!(parse_scan(&text), Some(state.clone()));
