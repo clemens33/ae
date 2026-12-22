@@ -365,6 +365,26 @@ fn a_window_of_excluded_roots_earns_its_credit() {
     assert_eq!(bridge.row(&nonce), clean_row(2, "candidates 0"));
 }
 
+/// Past the last window an intent can name, a complete window clears a
+/// clean count instead of keeping it: the count fails closed.
+#[test]
+fn the_last_window_clears_a_clean_count() {
+    let bridge = Bridge::new("driver-last-window", ScriptedReply::DropAfterRead);
+    let (mut worker, nonce) = bridge.dispatch();
+    bridge.scan(&mut worker, BASE_TIME + 65, reply_list(vec![]));
+    assert_eq!(bridge.row(&nonce), clean_row(1, "candidates 0"));
+    drop(worker);
+    let path = bridge.scratch.state.join("scan");
+    let text = fs::read_to_string(&path).expect("scan file");
+    let mut scan = crate::teams::parse_scan(&text).expect("scan parses");
+    scan.scan = i64::MAX.unsigned_abs();
+    fs::write(&path, crate::teams::render_scan(&scan)).expect("write scan");
+    let mut worker = bridge.open(BASE_TIME + 100);
+    bridge.scan(&mut worker, BASE_TIME + 125, reply_list(vec![]));
+    drop(worker);
+    assert_eq!(bridge.row(&nonce), clean_row(0, "no complete scan yet"));
+}
+
 #[test]
 fn status_is_unreadable_where_an_open_refuses_the_intents() {
     // A sent post whose created id is gone.
