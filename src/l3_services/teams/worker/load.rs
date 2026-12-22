@@ -159,9 +159,9 @@ mod tests {
     use super::super::outbound_history;
     use super::super::store::{
         Effect, Episode, Intent, IntentState, NonceState, Owner, OwnerPlace, Paths, Pinned, Post,
-        Record, ScanState, SentRow, Verdict, parse_halt, parse_intent, parse_nonce, parse_seen,
-        record_name, render_intent, render_nonce, render_record, render_scan, render_sent_ids,
-        unresolved_view,
+        Record, ScanState, SentRow, Verdict, mint_id, parse_halt, parse_intent, parse_nonce,
+        parse_record, parse_scan, parse_seen, record_name, render_intent, render_nonce,
+        render_record, render_scan, render_sent_ids, unresolved_view,
     };
     use super::super::{Cycle, Effects, OpenError, Unreadable, Worker};
     use crate::teams::{Client, load_settings};
@@ -666,20 +666,20 @@ mod tests {
         let first = view();
         assert_eq!(first.owner, OwnerPlace::Ledger { chat: None });
         assert_eq!(first.verdict, Verdict::NotScanned);
-        private(
-            &paths.record("root-2"),
-            &render_record(&chat("root-2", "m-2")),
-        );
+        // A chat record as a scan writes it: its minted id is its own mint.
+        let ledger = |id: &str| {
+            let text = render_record(&chat(id, &mint_id(id, STARTED * 1_000_000, 0)));
+            assert!(parse_record(&text).is_some(), "{id} is a whole record");
+            text
+        };
+        private(&paths.record("root-2"), &ledger("root-2"));
         let chat_of = Some((
             "work".to_owned(),
             PathBuf::from("/tmp/work"),
             "sid-1".to_owned(),
         ));
         assert_eq!(view().owner, OwnerPlace::Ledger { chat: chat_of });
-        private(
-            &paths.record("root-2"),
-            &render_record(&chat("root-9", "m-9")),
-        );
+        private(&paths.record("root-2"), &ledger("root-9"));
         assert!(
             unresolved_view(&state, &digest).is_err(),
             "another id's record at root-2's name"
@@ -693,7 +693,9 @@ mod tests {
                 )],
                 ..ScanState::default()
             };
-            private(&paths.file("scan"), &render_scan(&scan));
+            let text = render_scan(&scan);
+            assert!(parse_scan(&text).is_some(), "{ids:?} is a whole scan state");
+            private(&paths.file("scan"), &text);
             view().verdict
         };
         assert_eq!(scan_with(&["copy-1", "copy-2"]), Verdict::OpenMany);
