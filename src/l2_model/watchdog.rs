@@ -9449,6 +9449,20 @@ tail line
         assert!(found.trust.is_some());
     }
 
+    /// The 2.1.354 folder row stands alone: a paragraph drawn right under it,
+    /// with no blank row between, could be a wrapped folder's second row, so
+    /// the block is named and never answered.
+    #[test]
+    fn the_2354_folder_row_needs_a_blank_row_under_it() {
+        let folder = "/private/tmp/scratch-dialog-0000/work";
+        let joined = TRUST2354.replacen(&format!("{folder}\n\n"), &format!("{folder}\n"), 1);
+        assert_ne!(joined, TRUST2354);
+        let named = claude(&joined).expect("the prompt shape is still named");
+        assert_eq!(named.question, "Trust this folder?");
+        assert!(named.trust.is_none());
+        assert!(claude(TRUST2354).and_then(|found| found.trust).is_some());
+    }
+
     /// The REAL claude frames at both measured sizes. The question row runs on
     /// into the next sentence wherever the width wraps it, so what is reported
     /// is the question through its `?`, the same at every width.
