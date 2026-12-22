@@ -357,3 +357,49 @@ fn dialoganswer_valid_long_profile_is_visibly_omitted_but_all_other_ids_are_kept
         .expect("shown with full ids");
     assert!(body.contains(&format!("dialog: {session}:{agent} pane %123456789012345 profile <long, see ae list> cause past-bound frame {DIALOG_FRAME} episode {episode}")), "{body}");
 }
+
+#[test]
+fn dialoganswer_rename_keeps_noticed_episode_ids_but_shows_the_owed_episode() {
+    let dialogs = (0..9).map(dialog_key).collect::<BTreeSet<_>>();
+    let first = Sighting::read(
+        None,
+        &BTreeMap::from([("target".to_owned(), Sight::Fresh(dialogs.clone()))]),
+        true,
+    )
+    .page();
+    assert_eq!(first.claim.len(), 8);
+    let owed = dialogs.difference(&first.claim).next().expect("ninth item");
+    let owed_id = owed
+        .rsplit(super::SEP)
+        .next()
+        .expect("episode id")
+        .to_owned();
+    let renamed = dialogs
+        .iter()
+        .map(|key| key.replacen("target", "renamed", 1))
+        .collect::<BTreeSet<_>>();
+    let after_rename = Sighting::read(
+        Some(first.claim),
+        &BTreeMap::from([("renamed".to_owned(), Sight::Fresh(renamed.clone()))]),
+        true,
+    );
+    let second = after_rename.page();
+    let body = second
+        .block
+        .expect("the ninth episode has not been noticed");
+    let lines = body
+        .lines()
+        .filter(|line| line.starts_with("dialog: "))
+        .collect::<Vec<_>>();
+    assert_eq!(lines.len(), 1, "{body}");
+    assert!(lines[0].starts_with("dialog: renamed:"), "{body}");
+    assert!(lines[0].contains(owed_id.as_str()), "{body}");
+    assert_eq!(second.claim, renamed);
+    let restarted = Sighting::read(
+        Some(second.claim),
+        &BTreeMap::from([("renamed".to_owned(), Sight::Fresh(renamed))]),
+        true,
+    );
+    assert!(!restarted.pending());
+    assert!(restarted.page().block.is_none());
+}

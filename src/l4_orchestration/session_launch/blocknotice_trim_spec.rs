@@ -137,3 +137,49 @@ fn dialoganswer_resume_retains_only_the_receipt_of_the_standing_or_unreadable_so
         let _ = std::fs::remove_dir_all(root);
     }
 }
+
+#[test]
+fn dialoganswer_resume_keeps_receipt_when_source_meta_cannot_prove_its_uuid() {
+    const UUID: &str = "d1410a00-1111-4111-8111-111111111111";
+    const OTHER: &str = "d1410a00-2222-4222-8222-222222222222";
+    const EPISODE: &str = "dg-20261222T060000Z-00000001";
+    let receipt = format!(
+        r#"{{"ts":"2026-12-22T06:00:00Z","actor":"watchdog","action":"dialog-stuck-notice","target":"lead","target_slot":"main","ref":"{EPISODE}#main","summary":"source={UUID} name=former agent=orch"}}"#
+    );
+    for (tag, id, keep) in [
+        ("unreadable-meta", None, true),
+        ("damaged-meta", Some("not-a-uuid"), true),
+        ("other-uuid", Some(OTHER), false),
+    ] {
+        let (root, dir, _) = fleet(&format!("dialog-{tag}"));
+        std::fs::write(
+            dir.join("meta"),
+            "session=s\nsession_id=d1410a00-3333-4333-8333-333333333333\n",
+        )
+        .expect("the recipient has a known different uuid");
+        let source = root.join("sessions/renamed");
+        std::fs::create_dir_all(&source).expect("source directory");
+        if let Some(id) = id {
+            std::fs::write(
+                source.join("meta"),
+                format!("session=renamed\nsession_id={id}\n"),
+            )
+            .expect("source meta");
+        } else {
+            std::fs::create_dir(source.join("meta")).expect("non-file meta");
+        }
+        std::fs::write(
+            source.join("events.jsonl"),
+            format!(
+                r#"{{"ts":"2026-12-22T06:00:00Z","actor":"watchdog","action":"dialog-stuck","target":"orch","target_slot":"main","target_session":"former","target_session_id":"{UUID}","target_pane":"%4","ref":"{EPISODE}","summary":"cause=unknown-3 start=main:d1410a01-1111-4111-8111-111111111111:123 start_at=TueDec220600002026 frame=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef profile=fake-codex"}}"#
+            ) + "\n",
+        )
+        .expect("the source journal still contains the open episode");
+        seed(&dir, &receipt);
+        super::trim_events(&dir);
+        let kept = journal(&dir);
+        assert_eq!(kept.contains(&receipt), keep, "{tag}");
+        assert_eq!(kept.lines().count(), super::EVENTS_KEEP + usize::from(keep));
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
