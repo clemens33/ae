@@ -1785,6 +1785,11 @@ fn build(
     // invocation that asked names it instead of reading the words back. A seat
     // held at the account-consent dialog is never reported as started.
     if reported.consent > 0 || (env.starter == Starter::Autostart && reported.prompts > 0) {
+        // The held seat is what the human sees on attach, not the chat.
+        if let Some(pane) = reported.held.as_deref() {
+            let _ = transport::run_tmux_op(&argv(&server, &Op::SelectWindow { pane }));
+            let _ = transport::run_tmux_op(&argv(&server, &Op::SelectPane { pane }));
+        }
         out.flush()?;
         return Ok(crate::orchestrator_autostart::NEEDS_HUMAN);
     }
@@ -2375,10 +2380,13 @@ const STARTUP_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// What the startup read reported: the human prompts it named, and apart from
 /// them the account-consent holds, after which the launch is not "started".
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 struct Reported {
     prompts: usize,
     consent: usize,
+    /// The pane of the first seat held at the account-consent dialog: the
+    /// one the human must see on attach, so the launch selects it last.
+    held: Option<String>,
 }
 
 fn report_startup_dialogs(
@@ -2419,6 +2427,7 @@ fn report_startup_dialogs(
                     );
                     writeln!(out, "Session '{session}' seat {hold}")?;
                     reported.consent += 1;
+                    reported.held.get_or_insert_with(|| agent.pane.clone());
                 } else if let Some(notice) = prompt.startup_notice() {
                     let notice = crate::board::terminal_text(&notice);
                     writeln!(
