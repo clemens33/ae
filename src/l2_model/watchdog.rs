@@ -9402,6 +9402,36 @@ tail line
         assert!(claude(&quote).and_then(|prompt| prompt.trust).is_none());
     }
 
+    #[test]
+    fn trust2354_a_named_fragment_cannot_hide_a_whole_measured_prompt_below_it() {
+        let old = include_str!("../../tests/fixtures/claude-trust/claude-trust-modal-200x50.txt");
+        let old_rows: Vec<&str> = old
+            .lines()
+            .skip_while(|row| !row.starts_with('─'))
+            .collect();
+        let old_fragment = old_rows[..6].join("\n");
+        assert!(old_fragment.contains("Accessing workspace:"));
+        assert!(old_fragment.contains("Quick safety check:"));
+        assert!(!old_fragment.contains("to confirm"));
+        for prefix in ["Trust this folder?", old_fragment.as_str()] {
+            let frame = format!("{prefix}\n{TRUST2354}");
+            let prompt = claude(&frame).expect("the live prompt is named");
+            assert_eq!(prompt.question, "Trust this folder?", "{prefix}");
+            let trust = prompt
+                .trust
+                .expect("the live block below the fragment is whole");
+            assert_eq!(trust.folder, "/private/tmp/scratch-dialog-0000/work");
+            assert_eq!(trust.toward_yes, Some(crate::tmux::Key::Down));
+        }
+        // Trying the new layout first cannot hide a live old one either.
+        let frame = format!("Trust this folder?\n{}", old_rows.join("\n"));
+        let old_whole = claude(old).expect("the older measured prompt");
+        let found = claude(&frame).expect("the live older prompt is named");
+        assert_eq!(found.question, old_whole.question);
+        assert_eq!(found.trust, old_whole.trust);
+        assert!(found.trust.is_some());
+    }
+
     /// The REAL claude frames at both measured sizes. The question row runs on
     /// into the next sentence wherever the width wraps it, so what is reported
     /// is the question through its `?`, the same at every width.
