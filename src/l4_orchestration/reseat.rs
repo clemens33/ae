@@ -1505,6 +1505,76 @@ fn live_start(
     crate::autotrust::start_of(table?, pid?, (&target.slot, launch), agent_bin)
 }
 
+/// Record a dispatched move refused because both readings of the running
+/// tool's frame read unknown, in the target session's own journal with the
+/// complete target route: `ref` the judged start, the summary its process
+/// start time and the hash of one checked screen (`-` when that capture fails
+/// or is not valid UTF-8), never the screen's words. A start that cannot be
+/// proved, or a session with no usable id, writes nothing: the refusal stands
+/// either way.
+fn record_unknown_frame(
+    dir: &Path,
+    target: &Target,
+    start: Option<&str>,
+    err: &mut impl Write,
+) -> io::Result<()> {
+    let Some(start) = start else {
+        return Ok(());
+    };
+    let Some(start_at) = start
+        .rsplit_once(':')
+        .and_then(|(_, pid)| pid.parse::<u32>().ok())
+        .and_then(crate::deliver::receipt::identity_of)
+    else {
+        return Ok(());
+    };
+    let frame = transport::capture_screen_checked(&target.server, &target.pane)
+        .filter(|(_, valid)| *valid)
+        .map(|(screen, _)| crate::dialog::frame_hash(&screen));
+    let session = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let session_id = crate::meta::session_id_in(dir);
+    let Some(id) = crate::events::SessionKey::new(session, &session_id).id else {
+        writeln!(
+            err,
+            "ae: reseat: the unknown-frame refusal was not recorded: the session has no usable id"
+        )?;
+        return Ok(());
+    };
+    let summary = crate::dialog::dispatched_summary(&start_at, frame.as_deref());
+    let line = tracked::event_line(&EventFields {
+        ts: Timestamp::now(),
+        actor: crate::dialog::DISPATCH_ACTOR,
+        action: crate::dialog::DISPATCHED_ACTION,
+        target: &target.agent,
+        reference: start,
+        actor_slot: "",
+        actor_session: "",
+        target_slot: &target.slot,
+        target_session: session,
+        actor_session_id: "",
+        target_session_id: id,
+        target_server: "",
+        target_pane: &target.pane,
+        target_session_uuid: "",
+        caller_server: "",
+        caller_pane: "",
+        caller_session_uuid: "",
+        identity_gap: "",
+        summary: &summary,
+        body_file: "",
+    });
+    if let Err(why) = crate::store::open(dir).append_event(&line) {
+        writeln!(
+            err,
+            "ae: reseat: the unknown-frame refusal was not recorded: {why}"
+        )?;
+    }
+    Ok(())
+}
+
 /// The one line a Busy refusal adds for a hand at the command line, without
 /// the flag, when the watchdog's fresh witness names exactly this frame, pane
 /// and tool start: the same move, `profile@client` kept, with the flag.
@@ -1776,6 +1846,15 @@ fn stop_running_tool(
         if policy == StopPolicy::Limit {
             let why = limit_why(first, second, &agent_bin, tool);
             writeln!(err, "{}", limit_refusal(&why, target))?;
+            // Both readings of the running tool read unknown: the typed row
+            // the dialog-stuck pass reads, for the start this stop judged.
+            let unknown = |(frame, _, capture): (HarnessState, bool, Option<&str>)| {
+                frame == HarnessState::Unknown && capture.is_some()
+            };
+            if parsed.route == Route::Dispatched && unknown(first) && unknown(second) {
+                let start = live_start(probe.pid, table.as_deref(), target, bytes, &agent_bin);
+                record_unknown_frame(dir, target, start.as_deref(), err)?;
+            }
             return Ok(Stop::Refused(CauseClass::UnknownFrame));
         }
         // WHY first, so the head a journal keeps names it: the first reading

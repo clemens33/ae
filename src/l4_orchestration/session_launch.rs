@@ -3525,7 +3525,8 @@ fn trim_journal(dir: &Path) -> Option<String> {
             let mut held = crate::effort::retained(dropped, window, session, &live);
             held.resize(dropped.len(), false);
             for (keep, line) in held.iter_mut().zip(dropped) {
-                *keep = *keep || standing_notice(root, line, now);
+                *keep =
+                    *keep || standing_notice(root, line, now) || dialog_receipt_stands(root, line);
             }
             let steers =
                 crate::session::trimhold::steers(dropped, window, session, copies.as_ref());
@@ -3602,6 +3603,58 @@ fn standing_notice(root: Option<&Path>, line: &str, now: i64) -> bool {
                         crate::vendorblock::notice_stands(root, reference, now)
                     }))
     })
+}
+
+/// Whether `line` is a dialog-stuck lead notice receipt whose source episode
+/// still stands, or whose source cannot be read or classified: an unreadable
+/// source proves no close. It is dropped when it is damaged, when the source
+/// journal reads and that episode is closed or absent, and when the census of
+/// names succeeds and no session records the receipt's source uuid. The
+/// source is found by its uuid, so a renamed orchestrator is still found.
+fn dialog_receipt_stands(root: Option<&Path>, line: &str) -> bool {
+    if !line.contains(crate::dialog::NOTICE_ACTION) {
+        return false;
+    }
+    let Ok(event) = crate::events::Event::parse_line(line) else {
+        return false;
+    };
+    let Some((uuid, episode)) = crate::dialog::receipt_source(&event) else {
+        return false;
+    };
+    let Some(root) = root else {
+        return true;
+    };
+    let names = match crate::lifecycle::census(root) {
+        Ok(names) => names.unwrap_or_default(),
+        Err(_) => return true,
+    };
+    let sessions = crate::lifecycle::sessions_dir(root);
+    for name in names {
+        let dir = sessions.join(&name);
+        let Ok(bytes) = crate::meta::read_bytes(&dir) else {
+            return true;
+        };
+        let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes));
+        if meta.session_id() != Some(uuid) {
+            continue;
+        }
+        let events = match crate::store::open(&dir).events_source() {
+            crate::store::SourceRead::Absent => Vec::new(),
+            crate::store::SourceRead::Ready(bytes) => crate::event_text::read_lines(&bytes)
+                .into_iter()
+                .filter_map(|line| {
+                    crate::events::Event::parse_line(&String::from_utf8_lossy(line)).ok()
+                })
+                .collect(),
+            crate::store::SourceRead::Invalid(_) | crate::store::SourceRead::Unreadable(_) => {
+                return true;
+            }
+        };
+        let key = crate::events::SessionKey::new(&name, uuid);
+        return crate::dialog::open_episode(&events, key, crate::watchdog::MAIN_SLOT)
+            .is_some_and(|open| open.id == episode);
+    }
+    false
 }
 
 /// One spawned seat recovered from a resuming session's own meta.
