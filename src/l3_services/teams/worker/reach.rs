@@ -406,7 +406,7 @@ mod tests {
     use super::LocalOutcome;
     use crate::teams::{Client, load_settings};
     use crate::telegram::inbound::{Origin, Submit, Submitted};
-    use crate::telegram::routing::Target;
+    use crate::telegram::routing::{RunningSession, Seat, Target, World};
 
     const NOW: i64 = 1_797_768_000;
 
@@ -615,5 +615,191 @@ mod tests {
             }
             let _ = fs::remove_dir_all(root);
         }
+    }
+
+    /// Effects whose local delivery answers `submitted` and whose journal
+    /// proof answers `proof`.
+    struct Scripted {
+        submitted: Submitted,
+        proof: Result<bool, Unreadable>,
+    }
+
+    impl Submit for Scripted {
+        fn submit(&self, _target: &Target, _text: &str, _origin: &Origin) -> Submitted {
+            panic!("a local row is never owner input")
+        }
+    }
+
+    impl Effects for Scripted {
+        fn replayed(&self, _dir: &Path, _sid: &str, _id: &str) -> Result<bool, Unreadable> {
+            Ok(false)
+        }
+        fn claimed(&self, _dir: &Path, _id: &str) -> Result<bool, Unreadable> {
+            Ok(false)
+        }
+        fn quota(&self, _now: i64) -> String {
+            String::new()
+        }
+        fn notify(&self, _target: &LocalTarget, _text: &str, _id: &str) -> Submitted {
+            self.submitted.clone()
+        }
+        fn notified(&self, _target: &LocalTarget, _id: &str) -> Result<bool, Unreadable> {
+            self.proof
+        }
+        fn mint(&self) -> String {
+            "0199c0de-4444-4890-abcd-ef0123456789".to_owned()
+        }
+    }
+
+    /// A world whose orchestrator seat is `seat` and that runs nothing.
+    struct SeatOnly(Seat);
+
+    impl World for SeatOnly {
+        fn running(&self) -> Vec<RunningSession> {
+            Vec::new()
+        }
+        fn seat(&self) -> Seat {
+            self.0.clone()
+        }
+    }
+
+    /// A worker over an episode open since ten minutes and more, its local
+    /// row in `local`.
+    fn open_episode(tag: &str, local: Local) -> (PathBuf, Worker) {
+        let root = scratch(tag);
+        drop(worker(&root));
+        let planted = HaltState {
+            reach: Some(Reach {
+                start: NOW - 700,
+                told_local: local != Local::None,
+                local,
+            }),
+            ..HaltState::default()
+        };
+        fs::write(root.join("teams/halt"), render_halt(&planted)).expect("plant");
+        let worker = worker(&root);
+        (root, worker)
+    }
+
+    fn reserved(root: &Path) -> Local {
+        Local::Reserved {
+            id: "0199c0de-4444-4890-abcd-ef0123456789".to_owned(),
+            target: LocalTarget {
+                session_dir: root.join("sessions/orch"),
+                session_id: "0199c0de-1111-4890-abcd-ef0123456789".to_owned(),
+                seat: "lead".to_owned(),
+            },
+            attempt: 1,
+        }
+    }
+
+    #[test]
+    fn a_vacant_and_an_unproven_seat_are_told_under_their_own_keys() {
+        for (seat, key, other) in [
+            (Seat::Vacant, "outage:vacant", "outage:unproven"),
+            (
+                Seat::Unproven("two claims".to_owned()),
+                "outage:unproven",
+                "outage:vacant",
+            ),
+        ] {
+            let (root, mut worker) = open_episode(key, Local::None);
+            let quiet = Scripted {
+                submitted: Submitted::No(crate::telegram::inbound::Refusal::Hard, String::new()),
+                proof: Ok(false),
+            };
+            let mut out = Cycle::default();
+            worker
+                .outage_tick(NOW, &SeatOnly(seat), &quiet, &mut out)
+                .expect("tick");
+            let told = halt(&root).told;
+            let _ = fs::remove_dir_all(root);
+            assert!(told.iter().any(|told| told == key), "{key}: {told:?}");
+            assert!(!told.iter().any(|told| told == other), "{key}: {told:?}");
+        }
+    }
+
+    #[test]
+    fn a_replayed_row_with_its_journal_proof_is_done_and_tells_nothing() {
+        let (root, mut worker) = open_episode("replayed-proved", Local::None);
+        let local = reserved(&root);
+        worker.set_local(local).expect("reserve");
+        let effects = Scripted {
+            submitted: Submitted::Replayed {
+                id: "0199c0de-4444-4890-abcd-ef0123456789".to_owned(),
+                seat: "lead".to_owned(),
+            },
+            proof: Ok(true),
+        };
+        let mut out = Cycle::default();
+        worker
+            .deliver_local(NOW, &effects, &mut out)
+            .expect("deliver");
+        let local = halt(&root).reach.map(|reach| reach.local);
+        let _ = fs::remove_dir_all(root);
+        assert_eq!(local, Some(Local::Done));
+        assert_eq!(out.notices, Vec::new(), "a proved row tells nothing");
+    }
+
+    #[test]
+    fn only_an_uncertain_row_is_told() {
+        let sent = Submitted::Sent {
+            id: "0199c0de-4444-4890-abcd-ef0123456789".to_owned(),
+            seat: "lead".to_owned(),
+            note: None,
+        };
+        let unconfirmed = Submitted::Unconfirmed {
+            id: "0199c0de-4444-4890-abcd-ef0123456789".to_owned(),
+            seat: "lead".to_owned(),
+        };
+        for (submitted, settled, notices) in [
+            (sent, Local::Done, Vec::new()),
+            (
+                unconfirmed,
+                Local::Uncertain,
+                vec![Notice::OutageDelivery(LocalOutcome::Uncertain)],
+            ),
+        ] {
+            let (root, mut worker) = open_episode("uncertain-told", Local::None);
+            worker.set_local(reserved(&root)).expect("reserve");
+            let effects = Scripted {
+                submitted,
+                proof: Ok(false),
+            };
+            let mut out = Cycle::default();
+            worker
+                .deliver_local(NOW, &effects, &mut out)
+                .expect("deliver");
+            let local = halt(&root).reach.map(|reach| reach.local);
+            let _ = fs::remove_dir_all(root);
+            assert_eq!(local, Some(settled.clone()));
+            assert_eq!(out.notices, notices, "{settled:?}");
+        }
+    }
+
+    #[test]
+    fn only_an_outage_episode_owes_the_recovery_post_that_holds_sends() {
+        assert!(super::is_outage("outage#1"));
+        assert!(!super::is_outage("nonplain#1"));
+        let root = scratch("other-episode");
+        drop(worker(&root));
+        let planted = HaltState {
+            episode_seq: 1,
+            episodes: vec![super::super::store::Episode {
+                key: "nonplain#1".to_owned(),
+                open: false,
+                post: Post::Owed {
+                    text: "a plain-text reply was refused".to_owned(),
+                    nonces: Vec::new(),
+                    invalid: 0,
+                },
+            }],
+            ..HaltState::default()
+        };
+        fs::write(root.join("teams/halt"), render_halt(&planted)).expect("plant");
+        let worker = worker(&root);
+        let _ = fs::remove_dir_all(root);
+        assert!(!worker.outage_owed());
+        assert!(!worker.sends_held(), "another episode holds no row");
     }
 }
