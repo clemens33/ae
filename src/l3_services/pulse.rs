@@ -517,7 +517,11 @@ impl Sighting {
     /// carries it claims as told.
     #[must_use]
     pub fn page(&self) -> Page {
-        page(Some(&self.shown()), &self.now)
+        page_from(
+            Some(&self.shown()),
+            &self.now,
+            &episodes(self.told.iter().flatten()),
+        )
     }
 
     /// The set a turn that carries this pulse claims as told: the set read
@@ -722,16 +726,38 @@ fn line(item: &Item<'_>, entered: bool) -> String {
 /// [`MAX_LINES`] change lines in their order and one summary line for the
 /// rest. `None` when nothing changed. A first turn tells every item as entered.
 #[must_use]
+#[cfg(test)]
 pub fn block(surfaced: Option<&BTreeSet<String>>, now: &BTreeSet<String>) -> Option<String> {
     page(surfaced, now).block
 }
 
 /// The page a turn carries for the move from `surfaced` to `now`: the
-/// [`block`] and the set the turn claims as told. Every item but an entered
+/// change block and the set the turn claims as told. Every item but an entered
 /// `dialog` item without a line is claimed, so a capped dialog stays owed
 /// and the next pulse names it whole.
 #[must_use]
 pub fn page(surfaced: Option<&BTreeSet<String>>, now: &BTreeSet<String>) -> Page {
+    page_from(surfaced, now, &episodes(surfaced.into_iter().flatten()))
+}
+
+/// The episode ids of the dialog items among `keys`.
+fn episodes<'a>(keys: impl IntoIterator<Item = &'a String>) -> BTreeSet<&'a str> {
+    keys.into_iter()
+        .filter_map(|key| match parse_item(key) {
+            Some(Item::Dialog { episode, .. }) => Some(episode),
+            _ => None,
+        })
+        .collect()
+}
+
+/// [`page`], where a dialog item whose episode is among `told` (the whole
+/// told set, an ended session's items included) enters with no line: the same
+/// episode under a renamed session's key is told once.
+fn page_from(
+    surfaced: Option<&BTreeSet<String>>,
+    now: &BTreeSet<String>,
+    told: &BTreeSet<&str>,
+) -> Page {
     let empty = BTreeSet::new();
     let before = surfaced.unwrap_or(&empty);
     let mut changes: Vec<(u8, &str, String, String, bool)> = Vec::new();
@@ -742,6 +768,9 @@ pub fn page(surfaced: Option<&BTreeSet<String>>, now: &BTreeSet<String>) -> Page
             };
             let dialog = matches!(item, Item::Dialog { .. });
             if !entered && (dialog || matches!(item, Item::Relay { .. } | Item::Report { .. })) {
+                continue;
+            }
+            if entered && matches!(item, Item::Dialog { episode, .. } if told.contains(episode)) {
                 continue;
             }
             changes.push((

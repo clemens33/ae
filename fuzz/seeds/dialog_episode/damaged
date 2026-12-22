@@ -1,0 +1,2 @@
+{"ts":"2026-12-22T06:00:00Z","actor":"watchdog","action":"dialog-stuck","target":"lead","target_slot":"main","target_session":"s","target_session_id":"d1410a00-1111-4111-8111-111111111111","target_pane":"%4","ref":"dg-20261222T060000Z-0000000a","summary":"cause=unknown-3 start=main:d1410a01-1111-4111-8111-111111111111:7 start_at=TueDec220600002026 frame=XYZ3456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef profile=fake-codex"}
+{"ts":"2026-12-22T06:00:00Z","actor":"watchdog","action":"dialog-stuck"

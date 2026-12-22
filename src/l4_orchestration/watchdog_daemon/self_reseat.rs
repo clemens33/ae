@@ -51,6 +51,9 @@ impl Hold {
 /// the wake settles, and never while a continuation is owed to this launch.
 /// The booked turn owns the cycle's paste: nothing else is pasted with it.
 /// Return the cycle's hold, if any, for an expired request's refusal.
+/// The daemon books through [`book_typed`]; this string form is what the
+/// hold tests read.
+#[cfg(test)]
 pub(super) fn book(
     booked: &mut Accounting,
     seen: &Observation,
