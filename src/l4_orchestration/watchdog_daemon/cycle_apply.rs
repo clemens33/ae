@@ -799,7 +799,7 @@ impl Cycle<'_> {
             self.meta_dir,
             pulse.told.as_ref(),
             overview.checkpoint.last_delivered_at,
-            &pulse.now,
+            &pulse.claim(),
         ) {
             Ok(true) => Ok(PulseClaim::Claimed(pulse)),
             Ok(false) => {
@@ -833,7 +833,11 @@ impl Cycle<'_> {
         {
             return Ok(());
         }
-        match crate::watchdog_state::restore_pulse(self.meta_dir, &pulse.now, pulse.told.as_ref()) {
+        match crate::watchdog_state::restore_pulse(
+            self.meta_dir,
+            &pulse.claim(),
+            pulse.told.as_ref(),
+        ) {
             Ok(true) => Ok(()),
             Ok(false) => Ok(writeln!(
                 err,

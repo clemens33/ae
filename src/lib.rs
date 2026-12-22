@@ -6585,12 +6585,19 @@ pub fn run_with(
             dir,
             knobs,
             step: None,
-        } => watchdog_daemon::run(dir, *knobs, out, err)?,
+        } => watchdog_daemon::run(dir, *knobs, settings_menu::role_holder, out, err)?,
         cli::Request::WatchdogRun {
             dir,
             knobs,
             step: Some(channel),
-        } => watchdog_daemon::run_stepped(dir, *knobs, channel, out, err)?,
+        } => watchdog_daemon::run_stepped(
+            dir,
+            *knobs,
+            channel,
+            settings_menu::role_holder,
+            out,
+            err,
+        )?,
         cli::Request::TelegramRun { paths, knobs } => {
             let recovery = std::sync::Arc::new(orchestrator::restart::Phone::new(
                 paths.ae_home.clone(),

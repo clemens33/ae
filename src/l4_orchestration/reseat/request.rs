@@ -104,7 +104,7 @@ impl Request {
         Timestamp::from_epoch(self.at.epoch().saturating_add(PENDING_SECS))
     }
 
-    fn expired(&self, now: Timestamp) -> bool {
+    pub(crate) fn expired(&self, now: Timestamp) -> bool {
         now >= self.expires_at()
     }
 
