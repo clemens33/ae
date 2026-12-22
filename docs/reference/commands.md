@@ -3094,7 +3094,7 @@ ae teams start       # persist enabled=true, spawn the daemon, wait for its owne
 ae teams stop        # persist enabled=false first, then kill the proven daemon only
 ae teams status      # intent, runtime, halts, unresolved posts and the alerts file; writes nothing
 ae teams resolve <nonce> --not-sent | --sent <created-id>
-                     # the owner's word on one unresolved post, while the daemon is stopped
+                     # the evidence-based word on one unresolved post, while the daemon is stopped
 ```
 
 The Teams bridge is off by default: without a `[teams]` section `start` refuses with
@@ -3146,7 +3146,9 @@ the bridge's own account, found by a scan.
   file gone, its scans start again, so every count of that target starts again at 0.
 - `unresolved: unreadable` means the bridge state is damaged. `none` means no post is unresolved.
 
-Resolve a post by the owner's word, in exactly this order, with ONE of the two resolve words:
+Resolve a post on evidence, in exactly this order, with exactly ONE of the two resolve words.
+The decision is an evidence decision of the owner or of the seat that runs the bridge (the orchestrator, or a
+lead that owns it): never a guess and never a blind repeat. A human may always resolve.
 
 ```bash
 ae teams status                          # the nonce and its clean-scan count
@@ -3157,8 +3159,9 @@ ae teams start
 ```
 
 - The verb runs only while the daemon is stopped. It takes the same locks as `start` and `stop`, and it adds no
-  caller check that they lack. It makes no gateway call. Like `stop`, it acts on the recorded bridge source, checked
-  again under the control lock ([The recorded source](teams.md#the-recorded-source)).
+  caller check that they lack: the rule that binds a seat to evidence is in the seat's launch text
+  ([Rules the seats read](teams.md#rules-the-seats-read)), and the verb does not check who calls it. It makes no
+  gateway call. Like `stop`, it acts on the recorded bridge source, checked again under the control lock ([The recorded source](teams.md#the-recorded-source)).
 - `--not-sent` refuses before 2 clean scans, and while the open scan has found a copy. `--sent` needs no count. Its
   id is opaque: 1 to 256 bytes, no control characters, and not already a known created id.
 - When a created id of the post is already durable, both words refuse: the next start settles it from that proof.

@@ -583,6 +583,10 @@ pub(super) fn instructions_body(
             out.extend(rows(owner, dim));
         }
         out.extend(rows(&rule.text, text));
+        if !rule.operating.is_empty() {
+            out.extend(rows("OPERATING RULES", dim));
+            out.extend(rows(&rule.operating, text));
+        }
     }
     out.push((String::new(), text));
     out.extend(rows("Seats", head));

@@ -463,6 +463,47 @@ fn console_turns() -> String {
     )
 }
 
+/// The heading of the section of operating rules that every seat's context
+/// carries after its role card and working-tree block and before the owner's
+/// instructions. The rules are product text: they ship with the release, not
+/// with the owner's `[prompt]` config.
+const OPERATING_RULES_HEAD: &str = " --- OPERATING RULES: ";
+
+/// Operating rule: which tools post into a bridged chat, and which `say` lines
+/// reach it. Every seat reads it.
+const RULE_BRIDGED: &str = r"BRIDGED CHATS: only `say` and the ae bridge post into a bridged chat (Telegram, Teams). Never post there through any other tool, such as an MCP server, a gateway or an API client. Such a post bypasses the bridge ledger, can be read as the owner's words and can wedge the bridge's own reconcile. A `say` of a worker never reaches a bridged chat. A `say` of a lead-pair seat reaches it only when the bridge's scope covers its session. By default the scope is the proven orchestrator's session and the sessions the bridge settings add (`also`); without a proven orchestrator a Telegram bridge then covers every session and a Teams bridge none. Under scope `all` both cover every session. A session outside the scope reaches the chat only with the answer to an ask the bridge carried. When your `say` cannot reach the chat, report in your pane or to your owner, never through another tool.";
+
+/// Operating rule: the one way to settle an unresolved Teams post. A lead and
+/// the orchestrator read it.
+const RULE_TEAMS_POST: &str = r"UNRESOLVED TEAMS POST: when you run the Teams bridge and `ae teams status` lists an unresolved post, settle it only in this order: `ae teams status`, `ae teams stop`, then `ae teams resolve <nonce> --not-sent` or `ae teams resolve <nonce> --sent <created-id>`, then `ae teams start`. Use exactly one of the two words, the one the evidence supports, and never guess: `--not-sent` only after `ae teams status` shows two clean scans (the scans run only while the bridge runs, so stop it afterwards; ae also refuses `--not-sent` while an open scan has found a copy), `--sent` only with the created id read from the channel. When ae refuses both words because a created id is already durable, run `ae teams start`: it settles the post. Never stop or restart the bridge while `ae teams status` shows a post in flight unless that is the goal. Never repeat a resolve blindly: read `ae teams status` first. Report each resolve to the owner channel afterwards, with `say`, or in your pane when your `say` cannot reach it.";
+
+/// The operating rule the audience `audience` reads, empty when it reads none
+/// of its own: what the Instructions tab shows under that audience. The seat
+/// context joins the rules of every audience a seat receives.
+fn audience_operating(audience: Audience) -> String {
+    match audience {
+        Audience::Every => RULE_BRIDGED.to_owned(),
+        Audience::Workers => String::new(),
+        Audience::LeadPair | Audience::Orchestrator => RULE_TEAMS_POST.to_owned(),
+    }
+}
+
+/// The operating rules a seat of `role` reads, in one line: the rule of every
+/// seat, then the rule of its own audience when it has one. A slot the context
+/// cannot place still reads the rule of every seat.
+fn operating_rules(role: SeatRole) -> String {
+    let own = match role {
+        SeatRole::Lead => audience_operating(Audience::LeadPair),
+        SeatRole::Orchestrator => audience_operating(Audience::Orchestrator),
+        SeatRole::Worker | SeatRole::Other => String::new(),
+    };
+    [audience_operating(Audience::Every), own]
+        .into_iter()
+        .filter(|rule| !rule.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// `mode=local` — the human's live checkout.
 const TREE_LOCAL: &str = r" WORKING TREE: you are in the human's LIVE checkout — their uncommitted work may be present. One writer per file; NO destructive git operations (no reset --hard, clean -fd, or checkout of files you did not change); never assume the tree is yours alone.";
 
@@ -1008,6 +1049,11 @@ pub(crate) fn seat_context_parts(
         }
     }
 
+    // The operating rules: product text for every seat, after the role card
+    // and the working-tree block, before the owner's instructions.
+    ctx.push_str(OPERATING_RULES_HEAD);
+    ctx.push_str(&operating_rules(class));
+
     let instructions = prompt_instructions(config_files).map(|(_, text)| text);
     if let Some(instructions) = &instructions {
         ctx.push_str(" --- Workspace instructions: ");
@@ -1146,7 +1192,7 @@ pub(crate) fn generic_rules_from(
         audience,
         owner,
         text,
-        operating: String::new(),
+        operating: audience_operating(audience),
     };
     let mut rules = vec![
         rule(Audience::Every, None, core),
@@ -4397,7 +4443,7 @@ mod tests {
         "Never post there through any other tool, such as an MCP server, a gateway or an API client. ",
         "Such a post bypasses the bridge ledger, can be read as the owner's words and can wedge the bridge's own reconcile. ",
         "A `say` of a worker never reaches a bridged chat. ",
-        "A `say` of a lead-pair seat reaches it only when the bridge's scope covers its session: with a proven orchestrator, by default the orchestrator's session and the sessions the bridge settings add (`also`), or every session under scope `all`; without a proven orchestrator a Telegram bridge mirrors every session and a Teams bridge mirrors none. ",
+        "A `say` of a lead-pair seat reaches it only when the bridge's scope covers its session. By default the scope is the proven orchestrator's session and the sessions the bridge settings add (`also`); without a proven orchestrator a Telegram bridge then covers every session and a Teams bridge none. Under scope `all` both cover every session. ",
         "A session outside the scope reaches the chat only with the answer to an ask the bridge carried. ",
         "When your `say` cannot reach the chat, report in your pane or to your owner, never through another tool."
     );
@@ -4405,7 +4451,7 @@ mod tests {
         "UNRESOLVED TEAMS POST: when you run the Teams bridge and `ae teams status` lists an unresolved post, settle it only in this order: `ae teams status`, `ae teams stop`, then `ae teams resolve <nonce> --not-sent` or `ae teams resolve <nonce> --sent <created-id>`, then `ae teams start`. ",
         "Use exactly one of the two words, the one the evidence supports, and never guess: `--not-sent` only after `ae teams status` shows two clean scans (the scans run only while the bridge runs, so stop it afterwards; ae also refuses `--not-sent` while an open scan has found a copy), `--sent` only with the created id read from the channel. ",
         "When ae refuses both words because a created id is already durable, run `ae teams start`: it settles the post. ",
-        "Never stop or restart the bridge while `ae teams status` shows a post in flight unless that is the goal. ",
+        "Never stop or restart the bridge while `ae teams status` shows a post in flight unless that is the goal. Never repeat a resolve blindly: read `ae teams status` first. ",
         "Report each resolve to the owner channel afterwards, with `say`, or in your pane when your `say` cannot reach it."
     );
 
