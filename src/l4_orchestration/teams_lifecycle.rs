@@ -521,6 +521,29 @@ impl Typed {
     }
 }
 
+/// Why a stamped seat cannot be named in an audit line.
+const SEAT_UNNAMED: &str = "the calling seat names no session or agent";
+
+/// The actor `ae teams resolve` audits for its caller: `human` for a shell
+/// or a pane ae did not stamp, `<session>/<agent>` for a stamped seat.
+///
+/// # Errors
+/// A stamped seat without both its session and its agent name.
+pub fn actor(
+    slot: Option<&str>,
+    session: Option<&str>,
+    agent: Option<&str>,
+) -> Result<String, &'static str> {
+    if slot.is_none_or(str::is_empty) {
+        return Ok("human".to_owned());
+    }
+    let named = |name: Option<&str>| name.filter(|name| !name.is_empty());
+    match (named(session), named(agent)) {
+        (Some(session), Some(agent)) => Ok(format!("{session}/{agent}")),
+        _ => Err(SEAT_UNNAMED),
+    }
+}
+
 /// The state directory under `<ae-home>`.
 fn state_dir(paths: &Paths) -> PathBuf {
     paths.ae_home.join(TEAMS.state_dir)
