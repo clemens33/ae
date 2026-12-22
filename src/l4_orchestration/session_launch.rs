@@ -1692,10 +1692,12 @@ fn build(
         let _ = transport::run_tmux_op(&argv(&server, &Op::SelectWindow { pane: chat }));
     }
     crate::autoupgrade::schedule();
-    let needs_human = report_startup_dialogs(at.server, &shape.name, &launching, out)?;
+    let reported = report_startup_dialogs(at.server, &shape.name, &launching, out)?;
     // The autostart's child carries the measured report as its status, so the
-    // invocation that asked names it instead of reading the words back.
-    if env.starter == Starter::Autostart && needs_human > 0 {
+    // invocation that asked names it instead of reading the words back. A seat
+    // held at the account-consent dialog is never reported as started.
+    if reported.consent > 0 || (env.starter == Starter::Autostart && reported.prompts > 0) {
+        out.flush()?;
         return Ok(crate::orchestrator_autostart::NEEDS_HUMAN);
     }
     if !env.attach {
@@ -2275,13 +2277,21 @@ const TRUST_WATCH: std::time::Duration = std::time::Duration::from_secs(15);
 const STARTUP_READS: u32 = 8;
 const STARTUP_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// What the startup read reported: the human prompts it named, and apart from
+/// them the account-consent holds, after which the launch is not "started".
+#[derive(Debug, Default, Clone, Copy)]
+struct Reported {
+    prompts: usize,
+    consent: usize,
+}
+
 fn report_startup_dialogs(
     server: &ServerId,
     session: &str,
     launching: &[Launching],
     out: &mut impl Write,
-) -> io::Result<usize> {
-    let mut reported = 0;
+) -> io::Result<Reported> {
+    let mut reported = Reported::default();
     let mut waiting: Vec<_> = launching
         .iter()
         .filter(|agent| !agent.pane.is_empty() && deliver::prompt_row(Some(agent.tool)))
@@ -2296,14 +2306,31 @@ fn report_startup_dialogs(
             let (capture, read) =
                 deliver::prompt_hold(server, &agent.pane, input.model, Some(agent.tool));
             if let deliver::PromptRead::Drawn(prompt) = read {
-                if let Some(notice) = prompt.startup_notice() {
+                if prompt.kind == crate::watchdog::DialogKind::AccountSession {
+                    // A resume ae made onto another login holds: named by the
+                    // store the seat recorded, never by the dialog's text.
+                    let target = crate::seat_relaunch::Target {
+                        agent: agent.name.clone(),
+                        slot: agent.slot.clone(),
+                        pane: agent.pane.clone(),
+                        server: server.clone(),
+                    };
+                    let store = agent.config_home.as_deref().unwrap_or_default();
+                    let hold = crate::seat_relaunch::consent_hold(
+                        &target,
+                        crate::seat_relaunch::recorded_store(store),
+                        &agent.profile,
+                    );
+                    writeln!(out, "Session '{session}' seat {hold}")?;
+                    reported.consent += 1;
+                } else if let Some(notice) = prompt.startup_notice() {
                     let notice = crate::board::terminal_text(&notice);
                     writeln!(
                         out,
                         "Session '{session}' seat {} ({}) needs a human — {notice}",
                         agent.name, agent.slot
                     )?;
-                    reported += 1;
+                    reported.prompts += 1;
                 }
             } else if !capture.as_deref().is_some_and(|frame| {
                 deliver::region::composer_drawn(frame, input.model, input.composed)
