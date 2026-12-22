@@ -1450,13 +1450,29 @@ fn seat_launches(bytes: &[u8]) -> Vec<(String, SeatLaunch)> {
     found
 }
 
-/// Run the watchdog for one session until its session or its state goes away.
+/// [`run_wired`] with no orchestrator role census: it proves no seat, so no
+/// dialog-stuck episode of this session takes the owner and lead route.
+///
+/// # Errors
+///
+/// As [`run_wired`].
+pub fn run(
+    meta_dir: &Path,
+    knobs: Knobs,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
+    run_wired(meta_dir, knobs, dialogwatch::unwired, out, err)
+}
+
+/// Run the watchdog for one session until its session or its state goes away,
+/// with the orchestrator role census the shell wires in.
 ///
 /// # Errors
 ///
 /// Only writing the status stream; every observation failure degrades within
 /// the cycle instead.
-pub fn run(
+pub fn run_wired(
     meta_dir: &Path,
     knobs: Knobs,
     census: crate::telegram::bridge::Census,
@@ -1466,7 +1482,7 @@ pub fn run(
     run_paced(meta_dir, knobs, None, census, out, err)
 }
 
-/// [`run`] driven by a test, one cycle per signal on `channel`
+/// [`run_wired`] driven by a test, one cycle per signal on `channel`
 /// (`_watchdog-run --step-channel <channel>`).
 ///
 /// The startup cycle runs at once. After every completed iteration the daemon
@@ -1488,7 +1504,7 @@ pub fn run_stepped(
     run_paced(meta_dir, knobs, Some(channel), census, out, err)
 }
 
-/// The body of [`run`] and [`run_stepped`].
+/// The body of [`run_wired`] and [`run_stepped`].
 fn run_paced(
     meta_dir: &Path,
     mut knobs: Knobs,
@@ -1605,8 +1621,7 @@ fn run_paced(
         &helper,
         &journal,
         &mut deferred,
-        &mut stepped,
-        census,
+        (&mut stepped, census),
         err,
     );
     drop(stepped);
@@ -1733,8 +1748,7 @@ fn watch(
     helper: &SendHelper,
     journal: &Journal<'_>,
     deferred: &mut crate::watchdog_glue::Deferred,
-    step: &mut Option<StepPace>,
-    census: crate::telegram::bridge::Census,
+    (step, census): (&mut Option<StepPace>, crate::telegram::bridge::Census),
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
     let mut carry = Carry::new();
