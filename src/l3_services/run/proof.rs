@@ -265,21 +265,14 @@ fn take_back(dir: &Path, slot: &str, written: Written) -> io::Result<()> {
 }
 
 fn journal(dir: &Path, slot: &str, start: &Start, summary: &str) -> io::Result<()> {
-    let line = crate::effort::line(
-        crate::time::Timestamp::now(),
-        &crate::effort::DiscardSeat {
-            session: &start.session,
-            session_id: &start.session_id,
-            slot,
-            agent: &start.agent,
-        },
-        crate::watchdog::INSTRUCTIONS_PROOF_ACTION,
-        "",
-        summary,
+    let seat = (
+        start.session.as_str(),
+        start.session_id.as_str(),
+        slot,
+        start.agent.as_str(),
     );
-    crate::store::open(dir)
-        .append_event(&format!("{line}\n"))
-        .map_err(|why| io::Error::other(why.to_string()))
+    let action = crate::watchdog::INSTRUCTIONS_PROOF_ACTION;
+    super::journal_seat(dir, seat, (action, ""), summary)
 }
 
 #[cfg(test)]

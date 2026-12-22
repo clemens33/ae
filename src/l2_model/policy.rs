@@ -423,14 +423,21 @@ pub enum Channel {
 }
 
 impl Channel {
-    /// How ae can judge a seat that runs `tool`.
+    /// How ae can judge a seat that runs `tool`: a text on the argv that the
+    /// tool holds as its own prompt stays with every later turn. A user turn or a
+    /// file can be summarized away or read again, so what it leaves is not
+    /// measured.
     #[must_use]
     pub fn of(tool: crate::tool::ToolKind) -> Self {
-        use crate::tool::{ContextChannel, ToolKind};
-        match tool {
-            ToolKind::Claude | ToolKind::Codex => Self::Measured,
-            _ if matches!(tool.adapter().launch.context, ContextChannel::None) => Self::None,
-            _ => Self::Unmeasured(tool.as_str().to_owned()),
+        use crate::tool::ContextChannel;
+        match tool.adapter().launch.context {
+            ContextChannel::SystemPromptFlag(_) | ContextChannel::DeveloperInstructions => {
+                Self::Measured
+            }
+            ContextChannel::None => Self::None,
+            ContextChannel::UserTurn { .. } | ContextChannel::ConfigFile => {
+                Self::Unmeasured(tool.as_str().to_owned())
+            }
         }
     }
 }
@@ -1014,6 +1021,11 @@ mod tests {
             Channel::of(ToolKind::Gemini),
             Channel::Unmeasured("gemini".to_owned())
         );
+        assert_eq!(
+            Channel::of(ToolKind::OpenCode),
+            Channel::Unmeasured("opencode".to_owned())
+        );
+        assert_eq!(Channel::of(ToolKind::Unknown), Channel::None);
     }
 
     #[test]
