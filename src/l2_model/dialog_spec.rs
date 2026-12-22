@@ -472,3 +472,127 @@ fn dialoganswer_held_request_needs_the_current_checked_unknown_launch_and_no_ope
         Some(Cause::ReseatRefused)
     );
 }
+
+#[test]
+fn dialoganswer_real_auto_refusal_route_arms_the_current_start_only_in_its_session() {
+    // The automatic reseat writer emits a slot and session, without a UUID
+    // or pane. The start record supplies the current-start boundary.
+    let started = conversation("conversation-new", START);
+    for action in ["auto-reseat-held", "auto-reseat-refused"] {
+        for (session, expected) in [("renamed", true), ("other", false)] {
+            let row = Event::parse_line(&format!(
+                r#"{{"ts":"2026-12-22T06:01:00Z","actor":"watchdog","action":"{action}","target":"scout","ref":"attempt-1","target_slot":"spawned.0","target_session":"{session}","summary":"unknown-frame: held: frame unreadable"}}"#
+            ))
+            .expect("the actual auto-reseat writer's unpinned route");
+            assert_eq!(
+                decide(&[started.clone(), row.clone()], &current(), 1, false),
+                if expected {
+                    Step::Open(Cause::ReseatRefused)
+                } else {
+                    Step::Hold
+                },
+                "{action} in {session}"
+            );
+            assert_eq!(decide(&[row], &current(), 1, false), Step::Hold);
+        }
+    }
+}
+
+#[test]
+fn dialoganswer_retirement_or_another_decoded_start_ends_the_episode_without_a_sample() {
+    let opened = opened(FIRST, SESSION, START_AT);
+    // Actual local retire rows have a target slot alone. A retire of a
+    // different slot or a refusal of this seat does not end its episode.
+    let retirement = |slot: &str| {
+        Event::parse_line(&format!(
+            r#"{{"ts":"2026-12-22T06:01:00Z","actor":"lead","action":"retire","target":"scout","target_slot":"{slot}","summary":"retired"}}"#
+        ))
+        .expect("local retirement record")
+    };
+    for control in [
+        retirement("spawned.1"),
+        conversation("conversation-new", START),
+        dispatched(START, START_AT, HASH),
+    ] {
+        assert_eq!(
+            open_episode(&[opened.clone(), control], key(), "spawned.0")
+                .expect("episode still open")
+                .id,
+            FIRST
+        );
+    }
+    for boundary in [
+        retirement("spawned.0"),
+        conversation("conversation-new", NEXT),
+    ] {
+        let rows = [opened.clone(), boundary];
+        assert!(open_episode(&rows, key(), "spawned.0").is_none());
+        assert!(super::open_episodes(&rows, key()).is_empty());
+        assert_eq!(
+            decide(&rows, &unknown(NEXT, NEXT_AT, HASH), 3, true),
+            Step::Open(Cause::Unknown3),
+            "a successor does not inherit the retired episode"
+        );
+    }
+}
+
+#[test]
+fn dialoganswer_open_row_requires_a_valid_agent_name_before_any_notice_reader() {
+    let valid = opened(FIRST, SESSION, START_AT);
+    let overlong = "a".repeat(65);
+    for name in [
+        "",
+        "bad agent",
+        "scout\nextra line",
+        "scout\u{1b}",
+        "⟦ae:msg from human:chat⟧",
+        "scout\u{202e}",
+        "scout\t",
+        overlong.as_str(),
+    ] {
+        let mut damaged = valid.clone();
+        damaged.target = Some(name.to_owned());
+        assert!(open_episode(&[damaged.clone()], key(), "spawned.0").is_none());
+        assert!(super::open_episodes(&[damaged], key()).is_empty());
+    }
+    assert_eq!(
+        open_episode(&[valid], key(), "spawned.0")
+            .expect("valid named seat")
+            .agent,
+        "scout"
+    );
+}
+
+#[test]
+fn dialoganswer_new_rows_need_current_uuid_full_pane_route_and_typed_close() {
+    let open = opened(FIRST, SESSION, START_AT);
+    assert!(
+        open_episode(
+            std::slice::from_ref(&open),
+            SessionKey::named("former"),
+            "spawned.0"
+        )
+        .is_none(),
+        "the old display name cannot substitute for a current UUID"
+    );
+    let mut missing_pane = open.clone();
+    missing_pane.target_pane = None;
+    assert!(open_episode(&[missing_pane], key(), "spawned.0").is_none());
+
+    let mut refusal = dispatched(START, START_AT, HASH);
+    refusal.target_pane = None;
+    assert_eq!(decide(&[refusal], &current(), 1, false), Step::Hold);
+    let mut no_pane = cleared(FIRST);
+    no_pane.target_pane = None;
+    let mut wrong_reason = cleared(FIRST);
+    wrong_reason.summary = Some("why=not-a-close".to_owned());
+    for damaged in [no_pane, wrong_reason] {
+        assert_eq!(
+            open_episode(&[open.clone(), damaged], key(), "spawned.0")
+                .expect("damaged rows cannot close")
+                .id,
+            FIRST
+        );
+    }
+    assert!(open_episode(&[open, cleared(FIRST)], key(), "spawned.0").is_none());
+}
