@@ -12,9 +12,9 @@ use std::path::Path;
 /// The message text the claim's private send carries; the trigger reads none.
 const PLACEHOLDER: &str = "self-reseat";
 
-/// Why the cycle held the self-reseat. RED stub: not yet produced.
+/// Why the cycle held the self-reseat: one variant per blocker, each with
+/// its exact words ([`Hold::why`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code, reason = "RED stub, wired later"))]
 pub(super) enum Hold {
     Settling,
     Continuation,
@@ -28,16 +28,22 @@ pub(super) enum Hold {
     AutoInFlight,
 }
 
-/// The typed hold of [`book`]. RED stub: no hold and no booking.
-#[cfg_attr(not(test), allow(dead_code, reason = "RED stub, wired later"))]
-pub(super) fn book_typed(
-    _booked: &mut Accounting,
-    _seen: &Observation,
-    _events: &[Event],
-    (_dir, _seat): (&Path, (&str, &str)),
-    (_settling, _continuation): (bool, bool),
-) -> Option<Hold> {
-    None
+impl Hold {
+    /// The blocker's words, as an expired request's refusal names it.
+    pub(super) const fn why(self) -> &'static str {
+        match self {
+            Self::Settling => "the wake is settling",
+            Self::Continuation => "the launch's continuation turn is owed",
+            Self::CaptureUnavailable => "the main pane capture is unavailable",
+            Self::HumanPrompt => "a prompt only the human answers is on screen",
+            Self::Dead => "the seat is dead or its death is latched",
+            Self::Busy => "the harness frame is busy",
+            Self::FrameUnknown => "the harness frame is unknown",
+            Self::HumanDraft => "the pane contains a human draft",
+            Self::OwedNotice => "an earlier reseat notice is owed",
+            Self::AutoInFlight => "an automatic move of the seat is in flight",
+        }
+    }
 }
 
 /// Book the seat's one self-reseat turn this cycle, or nothing: only at a
@@ -49,33 +55,44 @@ pub(super) fn book(
     booked: &mut Accounting,
     seen: &Observation,
     events: &[Event],
+    at: (&Path, (&str, &str)),
+    gates: (bool, bool),
+) -> Option<&'static str> {
+    book_typed(booked, seen, events, at, gates).map(Hold::why)
+}
+
+/// [`book`] with the typed hold, in the same order: the frame is judged
+/// before the draft, so a caller that needs "unknown and no draft" checks the
+/// draft itself.
+pub(super) fn book_typed(
+    booked: &mut Accounting,
+    seen: &Observation,
+    events: &[Event],
     (dir, seat): (&Path, (&str, &str)),
     (settling, continuation): (bool, bool),
-) -> Option<&'static str> {
+) -> Option<Hold> {
     if settling {
-        return Some("the wake is settling");
+        return Some(Hold::Settling);
     }
     if continuation {
-        return Some("the launch's continuation turn is owed");
+        return Some(Hold::Continuation);
     }
     if !seen.capture_ok {
-        return Some("the main pane capture is unavailable");
+        return Some(Hold::CaptureUnavailable);
     }
     if seen.human_prompt.is_some() {
-        return Some("a prompt only the human answers is on screen");
+        return Some(Hold::HumanPrompt);
     }
     if seen.is_dead || booked.next.dead_latched {
-        return Some("the seat is dead or its death is latched");
+        return Some(Hold::Dead);
     }
     match seen.harness.frame {
-        HarnessState::Busy | HarnessState::CodexServiceWait => {
-            return Some("the harness frame is busy");
-        }
-        HarnessState::Unknown => return Some("the harness frame is unknown"),
+        HarnessState::Busy | HarnessState::CodexServiceWait => return Some(Hold::Busy),
+        HarnessState::Unknown => return Some(Hold::FrameUnknown),
         HarnessState::Idle => {}
     }
     if seen.harness.human_draft {
-        return Some("the pane contains a human draft");
+        return Some(Hold::HumanDraft);
     }
     let (effect, hold) = if let Some(ending) = request::owed_notice(events, seat) {
         (
@@ -83,12 +100,12 @@ pub(super) fn book(
                 reference: ending.reference.clone().unwrap_or_default(),
                 text: request::notice_text(&ending, seat),
             },
-            Some("an earlier reseat notice is owed"),
+            Some(Hold::OwedNotice),
         )
     } else if !request::pending(dir) {
         return None;
     } else if request::auto_in_flight(events, seat) {
-        return Some("an automatic move of the seat is in flight");
+        return Some(Hold::AutoInFlight);
     } else {
         (Effect::SelfReseatClaim, None)
     };
