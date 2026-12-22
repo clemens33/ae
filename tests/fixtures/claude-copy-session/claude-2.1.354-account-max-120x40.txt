@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Fable 5.2 with high effort · Claude Max
+ ▝▝   ▝▝   ~/projects/example/consent-probe-dir
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Reply with the word ok.
+
+⏺ ok
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  This session belongs to another account
+
+  Started as    another account
+  Logged in as  personal-user-name@example.com
+
+  ❯ Exit Claude Code
+    Change login
+    Copy to personal-user-name@example.com and continue
+
+
+  enter to confirm · esc to exit
