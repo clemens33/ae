@@ -371,6 +371,7 @@ helper tests/it/orch_s1a_spec.rs::verify = orch_s1a_spec::ownerproof_spec::a_dir
 helper tests/it/orchexec_charter_spec.rs::start_watchdog = orchexec_charter_spec::owner_rules_watchdog_spec::a_charter_update_explicitly_preserves_the_owner_rules
 helper tests/it/orchrename_charter_spec.rs::declare_for = ctxpush_spec::a_changed_render_reaches_each_idle_lead_once_and_a_landed_revert_is_owed
 helper tests/it/orchrename_charter_spec.rs::start_watchdog = ctxpush_spec::a_changed_render_reaches_each_idle_lead_once_and_a_landed_revert_is_owed
+helper tests/it/orchrename_charter_spec.rs::start_watchdog_on_channel = ctxpush_spec::a_changed_render_reaches_each_idle_lead_once_and_a_landed_revert_is_owed
 helper tests/it/orchrename_charter_spec.rs::turn_fixture = orchrename_charter_spec::an_unconfirmed_charter_claim_stays_bound_to_the_running_launch
 helper tests/it/orchrename_charter_spec.rs::turn_fixture_on = ctxpush_spec::a_changed_render_reaches_each_idle_lead_once_and_a_landed_revert_is_owed
 helper tests/it/orchrename_rename_spec.rs::declare = orchrename_rename_spec::only_one_genuine_owner_input_for_rename_can_waive_a_busy_declaration
