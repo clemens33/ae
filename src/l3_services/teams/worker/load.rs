@@ -158,9 +158,10 @@ mod tests {
     use super::super::cycle::Ctx;
     use super::super::outbound_history;
     use super::super::store::{
-        Effect, Episode, Intent, IntentState, NonceState, Owner, Pinned, Post, Record, ScanState,
-        SentRow, parse_halt, parse_intent, parse_nonce, parse_seen, record_name, render_intent,
-        render_nonce, render_record, render_scan, render_sent_ids,
+        Effect, Episode, Intent, IntentState, NonceState, Owner, OwnerPlace, Paths, Pinned, Post,
+        Record, ScanState, SentRow, Verdict, parse_halt, parse_intent, parse_nonce, parse_seen,
+        record_name, render_intent, render_nonce, render_record, render_scan, render_sent_ids,
+        unresolved_view,
     };
     use super::super::{Cycle, Effects, OpenError, Unreadable, Worker};
     use crate::teams::{Client, load_settings};
@@ -640,6 +641,67 @@ mod tests {
             worker.held,
             vec!["root-last-window".to_owned()],
             "a later page keeps it too"
+        );
+    }
+
+    /// The status view of a ledger-owned intent names the chat its own record
+    /// pins, refuses a record that another id's name holds, and counts only
+    /// ids the store does not know as open-scan candidates.
+    #[test]
+    fn the_status_view_names_a_ledger_chat_and_counts_only_unknown_candidates() {
+        let s = Scratch::new("view");
+        drop(s.open().expect("fresh store"));
+        let epoch = s.epoch();
+        plant(&s, &epoch, &whole());
+        let state = s.root.join("teams");
+        let digest = s.client().settings().binding_digest();
+        let paths = Paths::new(&state, &digest);
+        fs::create_dir_all(paths.ingress_dir()).expect("ingress");
+        let view = || {
+            let (views, _) = unresolved_view(&state, &digest).expect("the store reads");
+            assert_eq!(views.len(), 1);
+            assert_eq!(views[0].nonce, nonce(&epoch, 2));
+            views[0].clone()
+        };
+        let first = view();
+        assert_eq!(first.owner, OwnerPlace::Ledger { chat: None });
+        assert_eq!(first.verdict, Verdict::NotScanned);
+        private(
+            &paths.record("root-2"),
+            &render_record(&chat("root-2", "m-2")),
+        );
+        let chat_of = Some((
+            "work".to_owned(),
+            PathBuf::from("/tmp/work"),
+            "sid-1".to_owned(),
+        ));
+        assert_eq!(view().owner, OwnerPlace::Ledger { chat: chat_of });
+        private(
+            &paths.record("root-2"),
+            &render_record(&chat("root-9", "m-9")),
+        );
+        assert!(
+            unresolved_view(&state, &digest).is_err(),
+            "another id's record at root-2's name"
+        );
+        fs::remove_file(paths.record("root-2")).expect("drop the record");
+        let scan_with = |ids: &[&str]| {
+            let scan = ScanState {
+                candidates: vec![(
+                    nonce(&epoch, 2),
+                    ids.iter().map(|id| (*id).to_owned()).collect(),
+                )],
+                ..ScanState::default()
+            };
+            private(&paths.file("scan"), &render_scan(&scan));
+            view().verdict
+        };
+        assert_eq!(scan_with(&["copy-1", "copy-2"]), Verdict::OpenMany);
+        assert_eq!(scan_with(&["copy-1"]), Verdict::OpenOne);
+        assert_eq!(
+            scan_with(&["sent-1"]),
+            Verdict::NotScanned,
+            "seq 1's created id is no candidate"
         );
     }
 
