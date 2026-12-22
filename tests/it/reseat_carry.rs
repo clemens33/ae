@@ -1513,7 +1513,18 @@ pub(super) fn assert_authorized_copy(
     assert!(!shown.contains("This session belongs to another account"));
     assert_eq!(rig.meta_row(&format!("profile.{slot}")), "fake-claude-b");
     assert_eq!(rig.meta_row(&format!("harness_session.{slot}")), id);
-    assert_eq!(rig.meta_row(&format!("client.{slot}")), COPY_TARGET);
+    assert_eq!(
+        rig.meta_row(&format!("config_home.{slot}")),
+        account(rig, "b").display().to_string(),
+        "the successor records the globally declared target store"
+    );
+    let override_prefix = format!("client.{slot}=");
+    assert!(
+        !rig.meta()
+            .lines()
+            .any(|row| row.starts_with(&override_prefix)),
+        "a bare-profile move records no explicit client override"
+    );
     assert!(rig.launched().contains(&format!("--resume {id}")));
     let pid = rig
         .tool_pid(pane, "claude")
