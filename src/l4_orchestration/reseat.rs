@@ -4306,7 +4306,14 @@ fn consent(
     } else {
         &at.caller.display
     };
-    match crate::seat_relaunch::after_start(dir, target, tool, &at.from_store, profile, actor) {
+    match crate::seat_relaunch::after_start(
+        dir,
+        target,
+        tool,
+        (at.from, &at.from_store),
+        profile,
+        actor,
+    ) {
         crate::seat_relaunch::Consent::Held(line) => {
             record(dir, at, target, &line, Mentions::Conversation);
             writeln!(err, "{line}")?;

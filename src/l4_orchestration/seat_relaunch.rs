@@ -653,7 +653,7 @@ pub(crate) fn observe_identity(target: &Target, agent_bin: &str, walk_now: bool)
 
 /// What a start that stopped at the account-consent dialog says, in its report,
 /// its journal record and the overviews.
-pub(crate) const CONSENT_STOP: &str = "stopped at the account-consent dialog";
+pub(crate) use crate::watchdog::CONSENT_STOP;
 
 /// Rounds of the read a started seat gets for the account-consent dialog. A
 /// pane that draws a composer, or any other human prompt, ends it early;
@@ -796,13 +796,13 @@ fn allowed(
 }
 
 /// The account-consent read after a start ae made, and the allow-listed copy
-/// when the global policy names both clients: `from_row` is the store row the
-/// seat recorded before the move, `to` the profile it runs now.
+/// when the global policy names both clients: `from` is the profile and the
+/// store row the seat recorded before the move, `to` the profile it runs now.
 pub(crate) fn after_start(
     dir: &Path,
     target: &Target,
     tool: crate::tool::ToolKind,
-    from_row: &str,
+    (from_profile, from_row): (&str, &str),
     to: &str,
     actor: &str,
 ) -> Consent {
@@ -814,10 +814,10 @@ pub(crate) fn after_start(
     let (source, decided) = copy_clients(dir, from_row, &row("config_home"));
     let store = recorded_store(from_row);
     let from = match (&source, store.is_empty()) {
-        (Some(label), false) => format!("client {label} ({store})"),
-        (Some(label), true) => format!("client {label}"),
-        (None, false) => format!("an unknown client ({store})"),
-        (None, true) => "an unknown client".to_owned(),
+        (Some(label), false) => format!("{from_profile} (client {label}, store {store})"),
+        (Some(label), true) => format!("{from_profile} (client {label})"),
+        (None, false) => format!("{from_profile} (an unknown client, store {store})"),
+        (None, true) => format!("{from_profile} (an unknown client)"),
     };
     let hold = |why: Option<&str>| {
         let line = consent_hold(target, &from, to);
@@ -873,7 +873,15 @@ fn finish(
         } else {
             actor.caller
         };
-        after_start(dir, target, tool, &row("config_home"), &row("profile"), who)
+        let profile = row("profile");
+        after_start(
+            dir,
+            target,
+            tool,
+            (&profile, &row("config_home")),
+            &profile,
+            who,
+        )
     };
     if let Consent::Held(line) = &consent {
         record(dir, actor, target, line);

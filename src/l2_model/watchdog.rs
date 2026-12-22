@@ -352,7 +352,8 @@ impl DialogKind {
         }
     }
 
-    /// The action the operator can take at the named seat.
+    /// The action the operator can take at the named seat. The account-consent
+    /// action leads with [`CONSENT_STOP`], the words every overview shows.
     #[must_use]
     pub const fn action(self) -> &'static str {
         match self {
@@ -1743,6 +1744,10 @@ fn account_prompt(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
     })
 }
 
+/// What a start that stopped at the account-consent dialog says, in its report,
+/// its journal record and the overviews.
+pub const CONSENT_STOP: &str = "stopped at the account-consent dialog";
+
 /// The whole measured account-session form, which alone an allow-listed move
 /// may answer: which option is selected and which one copies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1766,13 +1771,14 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
         return None;
     }
     let mut drawn = block.drawn;
+    // In terminal cells: the glyph is one cell wide, however many bytes.
     let column = |row: &str| {
         let indent = row.len() - row.trim_start().len();
         let text = row.trim_start();
         indent
-            + text.strip_prefix(spec.selected).map_or(0, |rest| {
-                spec.selected.len_utf8() + rest.len() - rest.trim_start().len()
-            })
+            + text
+                .strip_prefix(spec.selected)
+                .map_or(0, |rest| 1 + rest.len() - rest.trim_start().len())
     };
     // The wrapped copy row ends with what precedes the wrapped word: ` and`.
     let opener = spec
