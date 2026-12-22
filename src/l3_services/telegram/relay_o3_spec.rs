@@ -100,3 +100,22 @@ fn a_bridge_that_knows_no_role_forwards_a_reply_echo_as_it_always_did() {
         "`on` forwards it"
     );
 }
+
+#[test]
+fn dialoganswer_owner_chat_is_mirrored_regardless_of_relay_reply_visibility() {
+    let episode = "dg-20261222T060000Z-00000001";
+    let body = format!(
+        "dialog stuck: orch lead pane %4 profile fake-codex cause unknown-3 frame 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef episode {episode} — no orchestrator can answer it; inspect: ae @orch peek lead; never type in that pane"
+    );
+    let line = crate::tracked::chat_line_for(
+        crate::time::Timestamp::from_epoch(1_797_768_000),
+        "watchdog",
+        "",
+        episode,
+        &body,
+    );
+    let wanted = format!("[orch] watchdog\n{body}");
+    for visibility in [RelayReplies::Hidden, RelayReplies::Shown] {
+        assert_eq!(bridged_as(&line, visibility), Some(wanted.clone()));
+    }
+}
