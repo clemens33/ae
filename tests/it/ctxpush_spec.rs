@@ -809,6 +809,7 @@ fn fresh_codex(rig: &Rig) -> PathBuf {
         ),
     )
     .expect("record pending Codex launch identity");
+    rig.tmux(&["set-environment", "-t", &rig.home, "AE_SESSION", "1"]);
     overlay
 }
 

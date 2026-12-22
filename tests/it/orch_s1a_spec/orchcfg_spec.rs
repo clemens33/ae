@@ -589,7 +589,11 @@ impl<'a> InstructionsFixture<'a> {
 
     fn assert_context(&self, expected: &str) {
         for path in &self.context_files {
-            assert!(recorded_context(path).contains(expected), "{path:?}");
+            assert!(
+                recorded_context(path).contains(expected),
+                "{}",
+                path.display()
+            );
         }
     }
 
