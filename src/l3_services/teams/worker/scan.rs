@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 
 use super::cycle::{Call, Ctx, owed};
 use super::store::{
-    Damage, Effect, Episode, MINT_TRIES, Owner, Pinned, Post, Record, SeenRow, append_log, mint_id,
-    occupied, parse_selection, read_with, record_name, render_held, render_seen, sync_dir,
+    Damage, Effect, Episode, MINT_TRIES, Owner, Pinned, Post, Record, STALE_CAP, SeenRow,
+    append_capped, mint_id, occupied, parse_selection, read_with, record_name, render_held,
+    render_seen, sync_dir,
 };
 use super::{Crash, Cycle, Notice, Step, Stop, Worker, texts};
 use crate::json::Value;
@@ -150,6 +151,7 @@ impl Worker {
             self.scan.pages = 0;
             self.scan.restart_used = true;
             self.scan.candidates.clear();
+            self.scan.listed.clear();
             self.class("cursor", now, out)?;
             return self.save_scan();
         }
@@ -174,6 +176,7 @@ impl Worker {
         self.scan.top = top;
         self.scan.cut_restarts = restarts;
         self.scan.candidates.clear();
+        self.scan.listed.clear();
         self.save_scan()
     }
 
@@ -199,20 +202,34 @@ impl Worker {
         }
         items.sort_by(|a, b| (a.created, &a.id).cmp(&(b.created, &b.id)));
         self.scan.inflight = items.iter().map(|item| item.id.clone()).collect();
+        let mut listed: BTreeSet<String> = self.scan.listed.iter().cloned().collect();
+        for item in &items {
+            if listed.insert(item.id.clone()) {
+                self.scan.listed.push(item.id.clone());
+            }
+        }
         self.save_scan()?;
         let mut disposed = Vec::new();
+        let mut handled = BTreeSet::new();
         for item in &items {
             self.candidate(item);
+            // A root the page repeats was disposed with its first copy.
+            if !handled.insert(item.id.as_str()) {
+                continue;
+            }
             if let Disposal::Seen = self.dispose(item, cx, out)? {
                 disposed.push((item.id.clone(), item.created));
             }
         }
         self.at(Crash::PageDisposed)?;
         let fallback = cx.now.saturating_mul(1_000_000);
+        let changed = !disposed.is_empty();
         for (id, created) in disposed {
             self.seen.insert(id, created.unwrap_or(fallback));
         }
-        self.save_seen()?;
+        if changed {
+            self.save_seen()?;
+        }
         let held = render_held(&self.held);
         let path = self.paths.store_file("held");
         self.persist(&path, &held)?;
@@ -298,7 +315,7 @@ impl Worker {
             ])
             .render();
             let path = self.paths.file("stale-inbound.jsonl");
-            let _ = append_log(&path, &format!("{line}\n"));
+            let _ = append_capped(&path, &format!("{line}\n"), STALE_CAP);
             self.class("stale", cx.now, out)?;
             return Ok(Disposal::Seen);
         }
@@ -599,6 +616,7 @@ impl Worker {
         self.scan.cut_restarts = 0;
         self.scan.candidates.clear();
         self.scan.classes.clear();
+        self.scan.listed.clear();
         self.save_scan()
     }
 
@@ -667,8 +685,10 @@ impl Worker {
         }
         let before = self.seen.len();
         let records = &self.records;
-        self.seen
-            .retain(|id, created| *created >= floor || records.contains_key(id));
+        let listed: BTreeSet<&str> = self.scan.listed.iter().map(String::as_str).collect();
+        self.seen.retain(|id, created| {
+            *created >= floor || records.contains_key(id) || listed.contains(id.as_str())
+        });
         if before != self.seen.len() {
             self.save_seen()?;
         }
