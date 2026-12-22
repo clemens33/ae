@@ -1,9 +1,9 @@
 //! One durable connectivity episode: a connect, timeout, transport or 5xx
-//! failure opens it, unless it is a send that may have reached the gateway
-//! (that one stays its owner's ambiguity), the first successful permitted list
-//! or profile closes it in one halt write and owes the recovery post when it
-//! lasted ten minutes, and the orchestrator seat gets one local row while it
-//! is open.
+//! failure opens it, unless it is a send that got no answer and may have
+//! reached the gateway (that one stays its owner's ambiguity), the first
+//! successful permitted list or profile closes it in one halt write and owes
+//! the recovery post when it lasted ten minutes, and the orchestrator seat gets
+//! one local row while it is open.
 //!
 //! While it is open, and while its recovery post is owed, no ordinary send
 //! goes out: ledger roots, other episodes and the outbound rows wait.
@@ -540,12 +540,13 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    /// Plan-r4 §2 amendment (lead ruling 2026-12-21): a send failure that may
-    /// have reached the gateway keeps its owner's ambiguity and the streak, and
-    /// opens no episode; a send connect failure and every profile or list
+    /// Plan-r4 §2 amendment (lead ruling 2026-12-21): a send that got no answer
+    /// (a timeout or a transport error) and may have reached the gateway keeps
+    /// its owner's ambiguity and the streak, and opens no episode. A send that
+    /// could not connect, a send answered 5xx and every profile or list
     /// failure of a connectivity class open it.
     #[test]
-    fn only_a_failure_proven_not_sent_opens_the_episode() {
+    fn only_an_unanswered_send_opens_no_episode() {
         use crate::teams::{Failure, FailureKind, Op};
         let opens = |kind: FailureKind, phase: Op| {
             let root = scratch(&format!("opens-{kind:?}-{phase:?}"));
@@ -568,7 +569,9 @@ mod tests {
             FailureKind::Transport,
             FailureKind::Http(503),
         ] {
-            assert_eq!(opens(kind, Op::Send), None, "an ambiguous send {kind:?}");
+            let unanswered = kind != FailureKind::Http(503);
+            let send = opens(kind, Op::Send);
+            assert_eq!(send.is_none(), unanswered, "a send {kind:?}");
             assert_eq!(opens(kind, Op::List), Some(NOW), "a list {kind:?}");
             assert_eq!(opens(kind, Op::Profile), Some(NOW), "a profile {kind:?}");
         }
@@ -577,5 +580,40 @@ mod tests {
             Some(NOW),
             "a send that never connected"
         );
+    }
+
+    /// A list timeout or 5xx streak keeps the episode that its first failure
+    /// opened, and is told once, at ten minutes and not a second before.
+    #[test]
+    fn a_list_timeout_or_5xx_streak_holds_its_episode_and_is_told_at_600_seconds() {
+        use crate::teams::{Failure, FailureKind, Op};
+        for kind in [FailureKind::Timeout, FailureKind::Http(503)] {
+            let root = scratch(&format!("streak-{kind:?}"));
+            let mut worker = worker(&root);
+            let failure = Failure {
+                kind,
+                phase: Op::List,
+            };
+            for (at, told) in [(NOW, false), (NOW + 599, false), (NOW + 600, true)] {
+                let mut out = Cycle::default();
+                worker
+                    .failed(failure, at, &mut out)
+                    .expect("the failure policy");
+                let state = halt(&root);
+                let reach = state.reach.expect("the episode is open");
+                assert_eq!(reach.start, NOW, "{kind:?} at {at}: one episode");
+                assert_eq!(state.streaks.len(), 1, "{kind:?} at {at}");
+                let streak = state.streaks.first().expect("the streak");
+                assert_eq!(streak.start, NOW, "{kind:?} at {at}");
+                assert_eq!(streak.told, told, "{kind:?} at {at}");
+                let expected = if told {
+                    vec![Notice::Failure(kind)]
+                } else {
+                    Vec::new()
+                };
+                assert_eq!(out.notices, expected, "{kind:?} at {at}");
+            }
+            let _ = fs::remove_dir_all(root);
+        }
     }
 }
