@@ -6531,6 +6531,106 @@ mod tests {
         }
     }
 
+    const CONSENT2354_TEAM_WIDE: &str = include_str!(
+        "../../tests/fixtures/claude-copy-session/claude-2.1.354-account-team-120x40.txt"
+    );
+    const CONSENT2354_TEAM_NARROW: &str = include_str!(
+        "../../tests/fixtures/claude-copy-session/claude-2.1.354-account-team-80x24.txt"
+    );
+    const CONSENT2354_MAX: &str = include_str!(
+        "../../tests/fixtures/claude-copy-session/claude-2.1.354-account-max-120x40.txt"
+    );
+
+    #[test]
+    fn consent2354_the_measured_account_prompts_need_a_human_for_every_selection() {
+        for (name, frame) in [
+            ("Team wide", CONSENT2354_TEAM_WIDE),
+            ("Team wrapped", CONSENT2354_TEAM_NARROW),
+            ("Max", CONSENT2354_MAX),
+            ("2.1.353", DECEMBER_COPY_SESSION),
+        ] {
+            for choice in ["Exit Claude Code", "Change login", "Copy to "] {
+                let selected = frame
+                    .replace("❯ Exit Claude Code", "  Exit Claude Code")
+                    .replace(&format!("  {choice}"), &format!("❯ {choice}"));
+                assert_eq!(selected.matches('❯').count(), frame.matches('❯').count());
+                let prompt =
+                    claude(&selected).unwrap_or_else(|| panic!("{name} / {choice}: {selected}"));
+                assert_eq!(prompt.kind, super::DialogKind::AccountSession);
+                assert_eq!(prompt.question, "This session belongs to another account");
+                assert_eq!(prompt.keys, "enter to confirm · esc to exit");
+                assert!(prompt.trust.is_none(), "never trust");
+                assert!(!prompt.dismiss, "never dismiss");
+                assert!(prompt.warnings.is_empty(), "no account identity in notices");
+                assert_eq!(limit_notice(&selected, "claude"), None);
+            }
+        }
+    }
+
+    #[test]
+    fn consent2354_requires_its_own_rule_option_rows_and_live_hint() {
+        let frame = CONSENT2354_TEAM_NARROW;
+        assert!(claude(frame).is_some());
+        for (why, changed) in [
+            (
+                "title",
+                frame.replace(
+                    "This session belongs to another account",
+                    "A quoted account dialog",
+                ),
+            ),
+            ("mixed rule", frame.replacen('─', "▔", 1)),
+            (
+                "short rule",
+                frame.replace(&"─".repeat(80), &"─".repeat(12)),
+            ),
+            (
+                "missing live hint",
+                frame.replace("enter to confirm · esc to exit", "enter to confirm"),
+            ),
+            ("history", format!("{frame}\n{CLAUDE_CHROME}")),
+            (
+                "quotation",
+                frame
+                    .lines()
+                    .map(|row| format!("> {row}\n"))
+                    .collect::<String>(),
+            ),
+        ] {
+            assert_ne!(changed, frame, "{why}: changed specimen");
+            assert!(claude(&changed).is_none(), "{why}: {changed}");
+        }
+        for bin in ["codex", "agy", "muse", "opencode", "claude-other"] {
+            assert!(super::human_prompt_class(frame, bin).is_none(), "{bin}");
+        }
+        let imports = include_str!(
+            "../../tests/fixtures/claude-copy-session/claude-2.1.354-external-imports-120x40.txt"
+        );
+        assert!(
+            claude(imports).is_none_or(|prompt| prompt.kind != super::DialogKind::AccountSession)
+        );
+    }
+
+    #[test]
+    fn consent2354_live_drift_and_unmeasured_org_are_named_holds() {
+        // Negative answer-control derived from the owner-described shape, not
+        // a measured organization frame. The old account title and hint are
+        // still the only inputs needed to name a human decision.
+        let org = CONSENT2354_TEAM_WIDE
+            .replace("another account", "another organization")
+            .replace("    Change login", "    Change login\n    Continue, and don't ask again for Example Data Processing Co");
+        let drift = CONSENT2354_TEAM_NARROW.replace("    continue", "    review later");
+        for frame in [&org, &drift] {
+            let prompt = claude(frame).expect("conservative live human hold");
+            assert_eq!(prompt.kind, super::DialogKind::AccountSession);
+            assert!(prompt.trust.is_none());
+            assert!(!prompt.dismiss);
+            assert!(prompt.warnings.is_empty());
+            assert!(claude(&format!("{frame}\n{CLAUDE_CHROME}")).is_none());
+            assert!(super::human_prompt_class(frame, "codex").is_none());
+        }
+    }
+
     const DECEMBER_ANSWERED_LIMIT: &str = include_str!(
         "../../tests/fixtures/claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt"
     );

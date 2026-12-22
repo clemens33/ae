@@ -9725,3 +9725,143 @@ fn from_into_a_new_name_takes_the_archives_goal_and_says_so() {
 
 #[path = "codexfast_spec.rs"]
 mod codexfast_spec;
+
+#[test]
+fn consent2354_session_resume_reports_the_held_exact_conversation() {
+    if skip() {
+        return;
+    }
+    for listed in [false, true] {
+        consent_session_resume(listed);
+    }
+}
+
+fn consent_session_client(rig: &Rig) {
+    let store = rig.scratch.join("consent-client-home");
+    std::fs::create_dir_all(&store).expect("test-only account store");
+    let input = std::fs::read_to_string(&rig.config).expect("fixture config");
+    let command = format!("claude = \"{}\"", rig.bin.join("claude").display());
+    assert!(input.contains(&command));
+    let config = input.replace(&command, "claude = copy-same-client");
+    std::fs::write(&rig.config, format!("{config}account_copy = copy-same-client\n[clients]\ncopy-same-client = {} config_home={}\n", rig.bin.join("claude").display(), store.display())).expect("allow-listed unchanged client");
+}
+
+fn consent_session_playback(rig: &Rig) -> PathBuf {
+    let frame = rig.scratch.join("consent-frame");
+    let receipt = rig.scratch.join("consent-input");
+    std::fs::write(
+        &frame,
+        include_str!("../fixtures/claude-copy-session/claude-2.1.354-account-team-80x24.txt"),
+    )
+    .expect("measured frame");
+    let fake = rig.bin.join("claude");
+    let original = std::fs::read_to_string(&fake).expect("launch fake");
+    let draw = format!(
+        r#"if (grep {{ $_ eq '--resume' }} @ARGV) {{
+    open(my $input, '>', '{}') or die;
+    open(my $frame, '<:raw', '{}') or die;
+    print "\e[H\e[2J";
+    while (my $row = <$frame>) {{ $row =~ s/\n\z//; print "$row\r\n"; }}
+    close($frame);
+    while (1) {{
+        my $ready = ''; vec($ready, fileno(STDIN), 1) = 1;
+        if (select($ready, undef, undef, 0.05) > 0) {{
+            last unless sysread(STDIN, my $chunk, 4096);
+            syswrite($input, $chunk);
+        }}
+        if (-e '{}') {{ unlink '{}'; open(my $done, '>', '{}') or die; close($done); }}
+    }}
+    exit 0;
+}}"#,
+        receipt.display(),
+        frame.display(),
+        receipt.with_extension("drain").display(),
+        receipt.with_extension("drain").display(),
+        receipt.with_extension("drained").display(),
+    );
+    let changed = original.replacen("my $border =", &format!("{draw}\nmy $border ="), 1);
+    assert_ne!(changed, original);
+    std::fs::write(&fake, changed).expect("modal-on-exact-resume fake");
+
+    receipt
+}
+
+fn consent_session_resume(listed: bool) {
+    let rig = Rig::new(
+        if listed {
+            "consentresume-listed"
+        } else {
+            "consentresume"
+        },
+        &["claude"],
+        None,
+    );
+    if listed {
+        consent_session_client(&rig);
+    }
+    let session = "lnconsentresume";
+    let (code, out, err) = rig.launch(&["--local", session]);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    let meta = rig.meta(session);
+    let sid = meta
+        .lines()
+        .find_map(|line| line.strip_prefix("harness_session.main="))
+        .expect("recorded claude conversation");
+    let recorded_home = meta
+        .lines()
+        .find_map(|line| line.strip_prefix("config_home.main="))
+        .expect("recorded tool store");
+    let home = recorded_home
+        .strip_prefix("implicit:")
+        .unwrap_or(recorded_home);
+    let work = std::fs::canonicalize(&rig.project).expect("physical work dir");
+    let project = Path::new(home)
+        .join("projects")
+        .join(ae::carry::project_key(&work));
+    std::fs::create_dir_all(&project).expect("transcript dir");
+    std::fs::write(project.join(format!("{sid}.jsonl")), b"{}\n").expect("transcript");
+    stop(&rig, session);
+
+    let receipt = consent_session_playback(&rig);
+
+    let (code, out, err) = rig.launch(&["--local", session]);
+    let report = format!("{out}\n{err}");
+    assert_eq!(code, Some(3), "{report}");
+    for part in [
+        "stopped at the account-consent dialog",
+        "lead",
+        "claude",
+        "answer",
+        "pane",
+        "undo",
+    ] {
+        assert!(report.contains(part), "missing {part:?}: {report}");
+    }
+    assert!(
+        report.contains(home) || (listed && report.contains("copy-same-client")),
+        "recorded origin is known: {report}"
+    );
+    assert!(!report.contains("@example.com"));
+    let journal =
+        std::fs::read_to_string(rig.dir(session).join("events.jsonl")).expect("session journal");
+    assert!(!journal.contains("account-copy-reserved"));
+    assert!(!journal.contains("@example.com"));
+    assert!(!out.contains("Session 'lnconsentresume' started."), "{out}");
+    assert!(
+        rig.sessions().iter().any(|name| name == session),
+        "session remains up"
+    );
+    assert!(
+        rig.meta(session)
+            .contains(&format!("harness_session.main={sid}\n"))
+    );
+    assert!(rig.launch_argv().contains(&format!("--resume {sid}")));
+    let capture = crate::support::observe(
+        |args| rig.tmux(args),
+        &["capture-pane", "-p", "-t", session],
+        std::time::Instant::now() + crate::support::SETUP_WAIT,
+        |frame| frame.contains("This session belongs to another account"),
+    );
+    assert!(capture.contains("❯ Exit Claude Code"));
+    super::reseat_carry::assert_consent_receipt_empty(&receipt);
+}
