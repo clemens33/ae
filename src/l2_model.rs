@@ -23,6 +23,7 @@ pub mod memo;
 pub mod meta;
 pub mod model_drift;
 pub mod pairs;
+pub mod policy;
 pub mod profile;
 pub mod profile_notes;
 pub mod requests;

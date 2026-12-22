@@ -60,6 +60,7 @@ pub use l2_model::memo;
 pub use l2_model::meta;
 pub use l2_model::model_drift;
 pub use l2_model::pairs;
+pub use l2_model::policy;
 pub use l2_model::profile;
 pub use l2_model::profile_notes;
 pub use l2_model::requests;
