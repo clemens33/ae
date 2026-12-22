@@ -369,7 +369,11 @@ fn dialoganswer_rename_keeps_noticed_episode_ids_but_shows_the_owed_episode() {
     .page();
     assert_eq!(first.claim.len(), 8);
     let owed = dialogs.difference(&first.claim).next().expect("ninth item");
-    let owed_id = owed.rsplit(super::SEP).next().expect("episode id");
+    let owed_id = owed
+        .rsplit(super::SEP)
+        .next()
+        .expect("episode id")
+        .to_owned();
     let renamed = dialogs
         .iter()
         .map(|key| key.replacen("target", "renamed", 1))
@@ -389,7 +393,7 @@ fn dialoganswer_rename_keeps_noticed_episode_ids_but_shows_the_owed_episode() {
         .collect::<Vec<_>>();
     assert_eq!(lines.len(), 1, "{body}");
     assert!(lines[0].starts_with("dialog: renamed:"), "{body}");
-    assert!(lines[0].contains(owed_id), "{body}");
+    assert!(lines[0].contains(owed_id.as_str()), "{body}");
     assert_eq!(second.claim, renamed);
     let restarted = Sighting::read(
         Some(second.claim),
