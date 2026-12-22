@@ -1717,8 +1717,16 @@ mod tests {
         let document = context_document(&dir, "s", "/w", "main", &[]);
         assert!(!document.contains("${"), "{document}");
         assert!(document.contains("You are agent lead (slot main)."));
+        // The git-mode working-tree block, which ends in "branch.", is followed at
+        // once by the operating rules.
         assert!(
-            document.ends_with("branch."),
+            document.contains(&format!("branch.{OPERATING_HEAD}")),
+            "no working-tree block before the rules: {document}"
+        );
+        // The last section of a lead context without owner instructions is the
+        // operating rules of a lead, and nothing follows it, no newline either.
+        assert!(
+            document.ends_with(TEAMS) && !document.ends_with('\n'),
             "no trailing newline: {document}"
         );
     }
