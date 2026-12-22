@@ -133,7 +133,18 @@ pub(crate) fn outcome(
         Ended::Refused(class) => (REFUSED_ACTION, key.to_owned(), quoted(class)),
         // A committed move held at a human-only dialog closes its attempt like
         // a failure: no success, and nothing retries it.
-        Ended::Failed | Ended::Held => (FAILED_ACTION, key.to_owned(), quoted(CauseClass::Other)),
+        Ended::Failed => (FAILED_ACTION, key.to_owned(), quoted(CauseClass::Other)),
+        Ended::Held => (
+            FAILED_ACTION,
+            key.to_owned(),
+            bounded(
+                &CauseClass::Other.lead(
+                    err.lines()
+                        .find(|line| line.contains(crate::seat_relaunch::CONSENT_STOP))
+                        .unwrap_or(crate::seat_relaunch::CONSENT_STOP),
+                ),
+            ),
+        ),
     }
 }
 
