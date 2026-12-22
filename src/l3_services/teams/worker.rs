@@ -305,6 +305,8 @@ impl Worker {
             lost_at: None,
             crash: None,
         };
+        // A store without a scan file numbers its scans from 0 again.
+        let scanless = !store::occupied(&worker.paths.file("scan"));
         worker.load().map_err(|Damage| OpenError::Damaged)?;
         // An intent written before the clean count existed counts from the
         // first window that may still count, as if dispatched now.
@@ -314,12 +316,12 @@ impl Worker {
                 intent.clean = Some(store::Clean { count: 0, next });
             }
         }
-        // A store is bound only after it loaded whole. A store taken back
-        // after a rebaseline lost its scan file, so its scan numbers start
-        // again: the clean evidence of every unresolved intent is void and
-        // re-arms durably before the binding names the store, so a crash
-        // between the writes repeats the reset.
-        if unbound {
+        // Without its scan file (a store taken back after a rebaseline, or a
+        // bound one whose file is gone) the clean evidence of every
+        // unresolved intent names windows of numbers that start again: it is
+        // void and re-arms durably before the binding names the store, so a
+        // crash between the writes repeats the reset.
+        if scanless {
             let seqs: Vec<u64> = worker
                 .intents
                 .iter()
@@ -332,6 +334,9 @@ impl Worker {
                 }
                 worker.save_intent(seq).map_err(|_| OpenError::Io)?;
             }
+        }
+        // A store is bound only after it loaded whole.
+        if unbound {
             store::write(&worker.paths.file("binding"), &render_binding(&digest))
                 .map_err(|_| OpenError::Io)?;
         }

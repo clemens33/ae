@@ -484,6 +484,21 @@ fn a_store_taken_back_after_a_rebaseline_voids_its_clean_count() {
     assert!(bridge.audit().is_empty());
 }
 
+/// A bound store whose scan file is gone numbers its scans from 0 again: the
+/// clean count of its unresolved post is void.
+#[test]
+fn a_bound_store_without_its_scan_file_voids_its_clean_count() {
+    let bridge = Bridge::new("driver-scanless", ScriptedReply::DropAfterRead);
+    let (mut worker, nonce) = bridge.dispatch();
+    bridge.scan(&mut worker, BASE_TIME + 65, reply_list(vec![]));
+    bridge.scan(&mut worker, BASE_TIME + 125, reply_list(vec![]));
+    drop(worker);
+    assert_eq!(bridge.row(&nonce), clean_row(2, "candidates 0"));
+    fs::remove_file(bridge.scratch.state.join("scan")).expect("drop the scan file");
+    drop(bridge.open(BASE_TIME + 150));
+    assert_eq!(bridge.row(&nonce), clean_row(0, "no complete scan yet"));
+}
+
 /// Past the last window an intent can name, a complete window clears a
 /// clean count instead of keeping it: the count fails closed.
 #[test]
