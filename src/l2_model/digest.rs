@@ -766,9 +766,45 @@ pub(crate) enum StaleInstructions {
         /// What the owner types once that is fixed.
         recover: String,
     },
+    /// The seat's proof does not show its instructions current.
+    Owed {
+        verdict: crate::policy::Verdict,
+        age: crate::policy::Age,
+        /// The watchdog sent the current render as a turn, which proves no
+        /// adoption.
+        sent: bool,
+        /// What brings the seat to the current instructions, when anything
+        /// does.
+        recover: Option<String>,
+    },
+    /// A current worker, which was handed only a pointer to the spend policy:
+    /// for `ae brief` alone.
+    Pointer,
+}
+
+/// What follows the seat in both spellings of an [`StaleInstructions::Owed`].
+fn owed_tail(age: crate::policy::Age, sent: bool, recover: Option<&str>) -> String {
+    let mut tail = format!(" · {}", age.shown());
+    if sent {
+        tail.push_str(" · update sent, not proved adopted");
+    }
+    if let Some(recover) = recover {
+        tail.push_str(" · recover: ");
+        tail.push_str(recover);
+    }
+    tail
 }
 
 impl StaleInstructions {
+    /// The debt this fact tells once it is old: `None` for every other fact.
+    #[must_use]
+    pub(crate) fn told_class(&self) -> Option<crate::policy::Class> {
+        match self {
+            Self::Owed { verdict, age, .. } if age.is_told() => verdict.class(),
+            _ => None,
+        }
+    }
+
     /// The `ae list` atom for an agent line, with its leading separator.
     #[must_use]
     pub(crate) fn atom(&self) -> String {
@@ -783,6 +819,18 @@ impl StaleInstructions {
             Self::Unavailable { why, recover } => {
                 format!(" · instructions unverified: {why} · fix that first, then: {recover}")
             }
+            Self::Owed {
+                verdict,
+                age,
+                sent,
+                recover,
+            } => verdict.shown().map_or_else(String::new, |shown| {
+                format!(
+                    " · instructions {shown}{}",
+                    owed_tail(*age, *sent, recover.as_deref())
+                )
+            }),
+            Self::Pointer => String::new(),
         }
     }
 
@@ -800,6 +848,17 @@ impl StaleInstructions {
             Self::Unavailable { why, recover } => format!(
                 "  instructions unverified: {agent}: {why} · fix that first, then: {recover}"
             ),
+            Self::Owed {
+                verdict,
+                age,
+                sent,
+                recover,
+            } => format!(
+                "  instructions {}: {agent}{}",
+                verdict.shown().unwrap_or_default(),
+                owed_tail(*age, *sent, recover.as_deref())
+            ),
+            Self::Pointer => format!("  spend policy by pointer, not verified: {agent}"),
         }
     }
 }
@@ -1780,6 +1839,39 @@ mod tests {
         for key in ["alive", "state", "reason"] {
             assert_eq!(value.get(key), Some(&json::Value::Null), "{key} is null");
         }
+    }
+
+    #[test]
+    fn an_owed_seat_shows_its_state_its_age_and_its_way_back() {
+        use crate::policy::{Age, Class, Verdict};
+        let owed = |verdict, age, sent, recover: Option<&str>| StaleInstructions::Owed {
+            verdict,
+            age,
+            sent,
+            recover: recover.map(str::to_owned),
+        };
+        let stale = owed(Verdict::Stale, Age::Seen(1_860), true, Some("R"));
+        assert_eq!(
+            stale.atom(),
+            " · instructions stale · for 31m · update sent, not proved adopted · recover: R"
+        );
+        assert_eq!(
+            stale.brief_line("lead"),
+            "  instructions stale: lead · for 31m · update sent, not proved adopted · recover: R"
+        );
+        assert_eq!(stale.told_class(), Some(Class::Stale));
+        let silent = owed(Verdict::NoChannel, Age::NoWatchdog, false, None);
+        assert_eq!(
+            silent.atom(),
+            " · instructions unknown (no context channel) · age unknown (no watchdog)"
+        );
+        assert_eq!(silent.told_class(), None);
+        assert_eq!(StaleInstructions::Pointer.atom(), "");
+        assert_eq!(
+            StaleInstructions::Pointer.brief_line("scout"),
+            "  spend policy by pointer, not verified: scout"
+        );
+        assert_eq!(StaleInstructions::Pointer.told_class(), None);
     }
 
     #[test]

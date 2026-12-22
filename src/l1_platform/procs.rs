@@ -71,6 +71,19 @@ impl PsArgv {
         ])
     }
 
+    /// The argv reading the start of each listed process, one row each:
+    /// `ps -o pid=,lstart= -p <pid,…>` ([`starts_of`]).
+    #[must_use]
+    pub fn lstarts_of(pids: &[u32]) -> Self {
+        let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
+        Self(vec![
+            "-o".to_owned(),
+            "pid=,lstart=".to_owned(),
+            "-p".to_owned(),
+            pids.join(","),
+        ])
+    }
+
     /// The argv reading the argv of the listed processes, at unlimited width:
     /// `ps -ww -o pid=,ppid=,stat=,args= -p <pid,…>` ([`set_watchers_aside`]).
     #[must_use]
@@ -110,6 +123,35 @@ pub fn start_identity(printed: &str) -> Option<String> {
     (1..=START_IDENTITY_MAX)
         .contains(&identity.len())
         .then_some(identity)
+}
+
+/// The start identity of each running process of `pids`, from ONE `ps`: a pid
+/// that is gone has no row. `None` when the reading proves nothing. This very
+/// process is asked for too, because `ps` fails alike when it cannot run and
+/// when every listed pid is gone.
+#[must_use]
+pub(crate) fn starts_of(pids: &[u32]) -> Option<HashMap<u32, String>> {
+    let own = std::process::id();
+    let mut asked = vec![own];
+    asked.extend(pids);
+    asked.sort_unstable();
+    asked.dedup();
+    let (_, printed) = crate::transport::run_ps_observed(&PsArgv::lstarts_of(&asked))?;
+    let starts = parse_starts(&printed)?;
+    starts.contains_key(&own).then_some(starts)
+}
+
+/// The rows [`PsArgv::lstarts_of`] printed; `None` for any row that names no
+/// pid and start, because a dropped row would read as a process that is gone.
+fn parse_starts(printed: &str) -> Option<HashMap<u32, String>> {
+    printed
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let (pid, start) = split_first_token(line)?;
+            Some((pid.parse().ok()?, start_identity(start)?))
+        })
+        .collect()
 }
 
 /// One row of the process table: a pid, its parent, and its command name.

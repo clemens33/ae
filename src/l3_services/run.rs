@@ -14,6 +14,7 @@ use crate::tool::{ContextChannel, ResumeForm, StoreProbe, ToolKind};
 
 pub(crate) mod instructions;
 pub(crate) mod pair_judge;
+mod proof;
 pub(crate) mod steer;
 
 /// Which form of the tool command a run builds.
@@ -544,7 +545,7 @@ pub fn run(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
-    let (mut plan, mut choice) = match build_with_snapshot(dir, slot, command_snapshot) {
+    let (mut plan, mut choice, mut texts) = match build_with_snapshot(dir, slot, command_snapshot) {
         Ok(built) => built,
         Err(why) => {
             writeln!(err, "ae: {why}")?;
@@ -622,6 +623,7 @@ pub fn run(
     if plan.fresh.is_some() && recorded.is_err() {
         // No meta row holds the fresh id, so the record names none.
         launch::PENDING.clone_into(&mut choice.0.id);
+        texts.conversation = proof::Conversation::Unnamed;
     }
     let mut unnamed = false;
     if let Some(fresh) = plan.fresh.as_ref()
@@ -650,7 +652,8 @@ pub fn run(
     record_choice(dir, slot, &choice, err)?;
     record_launch(dir, slot, &plan, err)?;
     record_version(dir, slot, &mut plan, err)?;
-    let why = exec_between_facts(dir, slot, &plan, &choice.0.start_key, &marker, err)?;
+    let key = &choice.0.start_key;
+    let why = exec_between_facts(dir, slot, &plan, (key, &texts), &marker, err)?;
     writeln!(err, "ae: could not start {} ({why})", plan.argv[0])?;
     err.flush()?;
     Ok(EXIT_FAILED)
@@ -664,7 +667,7 @@ fn exec_between_facts(
     dir: &Path,
     slot: &str,
     plan: &Plan,
-    start: &str,
+    (start, texts): (&str, &proof::Start),
     marker: &Path,
     err: &mut impl Write,
 ) -> std::io::Result<std::io::Error> {
@@ -675,7 +678,10 @@ fn exec_between_facts(
         stamp_instructions(dir, slot, &plan.context_stamp, err)?;
         stamp_chat_style(dir, slot, &plan.context_stamp, err);
         stamp_voice(dir, slot, plan, err)?;
-        exec(plan)
+        let written = proof::record(dir, slot, &plan.context_stamp.launch_id, texts, err)?;
+        let why = exec(plan);
+        proof::undo(dir, slot, written, err)?;
+        why
     };
     if plan.mode == Mode::Create {
         let _ = std::fs::remove_file(marker);
@@ -897,14 +903,14 @@ fn exec_with(
 /// seat, a profile this machine does not configure, or a command line the
 /// direct exec cannot run.
 pub fn build(dir: &Path, slot: &str) -> Result<Plan, String> {
-    build_with_snapshot(dir, slot, None).map(|(plan, _)| plan)
+    build_with_snapshot(dir, slot, None).map(|(plan, ..)| plan)
 }
 
 fn build_with_snapshot(
     dir: &Path,
     slot: &str,
     command_snapshot: Option<&str>,
-) -> Result<(Plan, Choice), String> {
+) -> Result<(Plan, Choice, proof::Start), String> {
     let mut seat = read_seat(dir, slot, command_snapshot)?;
     let mode = if crate::lifecycle::path_exists(&started_marker(dir, slot)) {
         Mode::Resume
@@ -918,15 +924,10 @@ fn build_with_snapshot(
     } else {
         (None, None)
     };
-    let (ctx, instructions) = crate::render::seat_context_parts(
-        dir,
-        &seat.session,
-        &seat.work_dir,
-        slot,
-        &seat.config_files,
-        seat.dir_source,
-    );
-    let charter = seat_charter(dir, slot, instructions.as_deref());
+    let texts = seat_texts(dir, slot, &seat);
+    let spend = texts.spend_digest();
+    let charter = seat_charter(dir, slot, texts.instructions.as_deref());
+    let ctx = texts.context;
     let rendered = instructions_fingerprint(&ctx);
     let reference = spawn_reference(dir, slot, &seat);
     let current = crate::launch_cmd::config_home_resolution(&seat.command, seat.tool, &env_lookup);
@@ -959,6 +960,20 @@ fn build_with_snapshot(
     let launch = launch_baseline(&seat);
     let proof = context_proof(dir, slot, seat.tool, exact);
     let handed = hands_context(seat.tool, exact).then_some(rendered);
+    let start = proof::Start {
+        tool: seat.tool,
+        session: seat.session.clone(),
+        agent: seat.agent.clone(),
+        conversation: match probe {
+            Some(Probe::Found) => proof::Conversation::Found,
+            Some(Probe::Unprobed) => proof::Conversation::Unnamed,
+            _ => proof::Conversation::Fresh,
+        },
+        handed: crate::policy::Handed {
+            render: handed.clone(),
+            spend,
+        },
+    };
     let (ctx, rules, rules_notice) = owner_rules_context(dir, slot, proof, ctx);
     let ctx = told_context(dir, slot, &seat, probe, ctx);
     // What this start hands the seat, read from the very text that goes out.
@@ -1009,7 +1024,7 @@ fn build_with_snapshot(
             chat_style,
         },
     };
-    Ok((plan, choice))
+    Ok((plan, choice, start))
 }
 
 /// The directory an exact resume passes as `-C` beside the busy-steer pins:
@@ -1127,15 +1142,28 @@ pub(crate) fn instructions_fingerprint(context: &str) -> String {
 ///
 /// The seat read's refusal, which a start of that seat refuses with too.
 pub(crate) fn current_context(dir: &Path, slot: &str) -> Result<(String, Option<String>), String> {
-    let seat = read_seat(dir, slot, None)?;
-    Ok(crate::render::seat_context_parts(
+    current_texts(dir, slot).map(|texts| (texts.context, texts.instructions))
+}
+
+/// Every text a start of `slot` would hand its seat now, from one reading of
+/// the config.
+///
+/// # Errors
+///
+/// As [`current_context`].
+pub(crate) fn current_texts(dir: &Path, slot: &str) -> Result<crate::render::SeatTexts, String> {
+    Ok(seat_texts(dir, slot, &read_seat(dir, slot, None)?))
+}
+
+fn seat_texts(dir: &Path, slot: &str, seat: &Seat) -> crate::render::SeatTexts {
+    crate::render::seat_texts(
         dir,
         &seat.session,
         &seat.work_dir,
         slot,
         &seat.config_files,
         seat.dir_source,
-    ))
+    )
 }
 
 /// The charter version the winning `[prompt] instructions` text

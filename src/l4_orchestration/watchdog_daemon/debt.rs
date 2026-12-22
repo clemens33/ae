@@ -1,0 +1,243 @@
+//! The debt step: every cycle judges the instructions of each live seat and
+//! remembers in `policy_due.<slot>` since when ae cannot show them current. It
+//! sends nothing and proves nothing; `ae list`, `ae brief` and the fleet
+//! overview read the first sight it keeps.
+
+use super::{Cycle, NON_AGENT_PANES, Path, Write, descendancy_of, procs, tmux};
+use crate::policy::files::{self, OnDisk};
+use crate::policy::{Class, DUE_PREFIX, Due};
+
+/// What one cycle owes the debt file of a slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Step {
+    Write(Due),
+    Remove,
+}
+
+impl Cycle<'_> {
+    /// Judge each live seat of this session by the one reading `ae list` uses
+    /// ([`crate::run::instructions::observe`]) and keep its debt file true: also
+    /// in a settling cycle, because nothing is delivered. The proved
+    /// orchestrator seat is its charter step's. A pane whose tool is positively
+    /// gone holds no instructions and changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Only a failure to write `err`.
+    pub(super) fn instructions_debt(
+        &self,
+        observed: &[tmux::WatchPane],
+        table: Option<&[procs::Proc]>,
+        now: i64,
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
+        let Ok(meta) = crate::meta::read_bytes(self.meta_dir) else {
+            return Ok(());
+        };
+        let mut seats: Vec<(&str, OnDisk)> = Vec::new();
+        for pane in observed {
+            let agent = pane.agent.as_deref().unwrap_or_default();
+            let Some(slot) = pane.slot.as_deref().filter(|slot| !slot.is_empty()) else {
+                continue;
+            };
+            let bin = self.agent_bin(slot);
+            let descendancy = descendancy_of(table, pane.pane_pid, bin.as_deref());
+            if NON_AGENT_PANES.contains(&agent)
+                || crate::watchdog::classify_dead(&pane.current_command, descendancy)
+                || seats.iter().any(|(held, _)| *held == slot)
+                || crate::run::instructions::is_charter_seat(self.meta_dir, slot)
+            {
+                continue;
+            }
+            seats.push((slot, files::read_proof(self.meta_dir, slot)));
+        }
+        let starts = crate::run::instructions::starts(seats.iter().map(|(_, held)| held));
+        let mut steps = orphans(self.meta_dir, &meta);
+        for (slot, held) in &seats {
+            let Some(seen) = crate::run::instructions::observe(
+                self.meta_dir,
+                &meta,
+                slot,
+                held,
+                starts.as_ref(),
+            ) else {
+                continue;
+            };
+            steps.extend(step(self.meta_dir, &meta, slot, seen.verdict.class(), now));
+        }
+        if steps.is_empty() {
+            return Ok(());
+        }
+        let _held = match crate::meta::lock(self.meta_dir) {
+            Ok(held) => held,
+            Err(why) => {
+                writeln!(
+                    err,
+                    "ae: watchdog: could not record the instruction debts ({why}); a later cycle retries"
+                )?;
+                return Ok(());
+            }
+        };
+        for (slot, step) in steps {
+            if let Err(why) = apply(self.meta_dir, &slot, &step) {
+                writeln!(
+                    err,
+                    "ae: watchdog: could not record {DUE_PREFIX}{slot} ({why}); a later cycle retries"
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What the debt file of `slot` needs after a look that found `class`; `None`
+/// when it already says so, or when the meta names no seat a debt could be for.
+fn step(
+    dir: &Path,
+    meta: &[u8],
+    slot: &str,
+    class: Option<Class>,
+    now: i64,
+) -> Option<(String, Step)> {
+    let held = files::read_due(dir, slot, now);
+    let step = match class {
+        None if held == files::DueOnDisk::Absent => return None,
+        None => Step::Remove,
+        Some(class) => {
+            let seat = crate::meta::sole_value(meta, &format!("seat.{slot}"))
+                .and_then(|seat| std::str::from_utf8(seat).ok())
+                .filter(|seat| !seat.is_empty())?;
+            let session = crate::meta::session_id_of(meta);
+            if session.is_empty() {
+                return None;
+            }
+            let held = held.due();
+            let due = Due::seen(held.clone(), &session, seat, class, now);
+            if held.as_ref() == Some(&due) {
+                return None;
+            }
+            Step::Write(due)
+        }
+    };
+    Some((slot.to_owned(), step))
+}
+
+/// The debt files of slots that left the roster.
+fn orphans(dir: &Path, meta: &[u8]) -> Vec<(String, Step)> {
+    let parsed = crate::meta::Meta::parse(&String::from_utf8_lossy(meta));
+    files::due_slots(dir)
+        .into_iter()
+        .filter(|slot| !parsed.roster().iter().any(|seat| seat.slot == *slot))
+        .map(|slot| (slot, Step::Remove))
+        .collect()
+}
+
+fn apply(dir: &Path, slot: &str, step: &Step) -> std::io::Result<()> {
+    let path = files::due_path(dir, slot);
+    match step {
+        Step::Write(due) => crate::meta::publish_beside(dir, &path, due.render().as_bytes()),
+        Step::Remove => match std::fs::remove_file(path) {
+            Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(why),
+            _ => Ok(()),
+        },
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::expect_used,
+    reason = "each case owns a private session directory"
+)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    const OTHER: &str = "11111111-2222-4333-8444-666666666666";
+    const META: &[u8] = b"session_id=11111111-2222-4333-8444-555555555555\nseat.main=lead\nprofile.main=p\nseat.worker.0=colead\nprofile.worker.0=p\n";
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("ae-debt-{tag}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("a session directory");
+            Self(dir)
+        }
+
+        /// One look at `main` through the step's own functions; returns the
+        /// debt it leaves.
+        fn sees(&self, meta: &[u8], class: Option<Class>, now: i64) -> Option<Due> {
+            if let Some((slot, step)) = step(&self.0, meta, "main", class, now) {
+                apply(&self.0, &slot, &step).expect("the step is applied");
+            }
+            files::read_due(&self.0, "main", now).due()
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_debt_keeps_its_first_sight_until_the_seat_is_current() {
+        let dir = Scratch::new("age");
+        let since = |due: Option<Due>| due.map(|due| (due.since, due.class));
+        let first = since(dir.sees(META, Some(Class::Unproved), 100));
+        assert_eq!(first, Some((100, Class::Unproved)));
+        assert_eq!(step(&dir.0, META, "main", Some(Class::Unproved), 200), None);
+        for (now, class) in [(200, Class::Unknown), (300, Class::Stale)] {
+            assert_eq!(since(dir.sees(META, Some(class), now)), Some((100, class)));
+        }
+        assert_eq!(dir.sees(META, None, 400), None);
+        assert!(!files::due_path(&dir.0, "main").exists());
+        assert_eq!(step(&dir.0, META, "main", None, 500), None);
+        let again = since(dir.sees(META, Some(Class::Stale), 600));
+        assert_eq!(again, Some((600, Class::Stale)));
+    }
+
+    #[test]
+    fn another_seat_a_damaged_and_a_future_debt_start_now() {
+        let dir = Scratch::new("reset");
+        dir.sees(META, Some(Class::Stale), 100);
+        let renamed = String::from_utf8_lossy(META).replace("seat.main=lead", "seat.main=boss");
+        let due = dir.sees(renamed.as_bytes(), Some(Class::Stale), 200);
+        assert_eq!(
+            due.map(|due| (due.seat, due.since)),
+            Some(("boss".to_owned(), 200))
+        );
+        let moved = renamed.replace("11111111-2222-4333-8444-555555555555", OTHER);
+        let due = dir.sees(moved.as_bytes(), Some(Class::Stale), 300);
+        assert_eq!(due.map(|due| due.since), Some(300));
+        for text in [
+            "class=stale\n".to_owned(),
+            Due::seen(None, OTHER, "boss", Class::Stale, 9_000).render(),
+        ] {
+            fs::write(files::due_path(&dir.0, "main"), text).expect("a bad debt");
+            let due = dir.sees(moved.as_bytes(), Some(Class::Stale), 400);
+            assert_eq!(due.map(|due| due.since), Some(400));
+        }
+    }
+
+    #[test]
+    fn a_debt_leaves_with_its_seat_and_with_nothing_else() {
+        let dir = Scratch::new("orphan");
+        for name in [
+            "policy_due.main",
+            "policy_due.spawned.4",
+            "policy.spawned.4",
+            "policy_due.not-a-slot",
+        ] {
+            fs::write(dir.0.join(name), "").expect("a file");
+        }
+        assert_eq!(
+            orphans(&dir.0, META),
+            [("spawned.4".to_owned(), Step::Remove)]
+        );
+        assert!(orphans(Path::new("/nonexistent/ae-debt"), META).is_empty());
+    }
+}

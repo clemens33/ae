@@ -172,7 +172,7 @@ A file may name its own layer and the layers below it. A `crate::` path that nam
   `tool`, `harness_state`, `launch_cmd`, `theme`, `store`, `events`, `effort_journal`, `state`,
   `requests`, `inventory`, `tracked`, `desk`, `roster`, `pairs`, `admission`, `profile`, `profile_notes`, `catalog`, `choice`, `cluster_proof`, `tmux`, `session_tmux`,
   `archive`, `digest`, `filters`, `memo`, `goal`, `wait_on`, `birth`, `model_drift`, `liveness`,
-  `conversation`, `topic`, `watchdog`, `vendorblock`, `toolversion`, `codex_config`, `successors`, `taskrec`, `seeds`.
+  `conversation`, `topic`, `watchdog`, `policy`, `vendorblock`, `toolversion`, `codex_config`, `successors`, `taskrec`, `seeds`.
 - **3 services** — one capability each over that state: delivery and the helper verbs, the board,
   usage and Statistics reads, Telegram and Teams, launch builders, install and upgrade. Modules: `deliver`,
   `send`, `reply`, `relay`, `brief`, `brief_retry`, `board`, `deskcheck`, `deskcmd`, `desklive`, `deskstore`, `desktick`, `dictate`, `pulse`, `quota`, `advice`, `evidence`, `usage`, `watchdog_state`,
@@ -387,6 +387,18 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
   re-pinned. Damaged rows are ignored, kept and named by `ae list` and `ae doctor`. Named residuals:
   reselecting the launched pair while its baseline stands is invisible, and a tool started outside
   `_run` leaves the previous baseline. A quota-driven effort change that ae proved and recorded is replayed on the same retained seat until recovery (the watchdog makes it live under `auto_effort = on`, see the invariant row); a newer profile/model/client change or manual live effort change yields ownership. Vendor auto-fallback model following is unchanged. `model_drift::decide_pair` the watchdog table, `meta::{observed_pair,launched}` the readers, `meta::rewrite_observed` the one writer, `run::resume_pair` the resume decision, `launch_cmd::followed_pin_in`; the replay is `effort::on_resume`, written by `run::effort_on_resume`.
+- `policy.<slot>` proves which instructions the conversation of a Claude Code or Codex seat holds,
+  and `policy_due.<slot>` keeps since when ae could not show them current. Both are small
+  `key=value` files beside `meta`, belong to the running process, are never archived and are
+  hostile input (`policy_files` fuzz target). The proof has three writers, all under the meta
+  lock: the start (`run::proof`, just before its exec), the id capture
+  (`session_launch::capture`) and the lead update turn (`meta::claim_exposed`, together with its
+  claim). Only the watchdog writes the debt (`watchdog_daemon::debt`). Only a fresh start creates
+  an origin, a landed turn never clears `stale`, and any difference in the binding (session,
+  seat, tool, store, launch, process, conversation) reads unknown. `policy::verdict` is the one
+  judgement, and `run::instructions::observe` the one reading of it for `ae list`, `ae brief` and
+  the debt step. A start that can neither write nor remove its proof file warns on stderr, writes
+  one `instructions-proof` journal row and goes on.
 - Meta v2 roster: `seat.<slot>` / `profile.<slot>` / `agent_bin.<slot>` / `harness_session.<slot>`,
   plus `harness_session_prior.<slot>` — up to four abandoned predecessor conversations, oldest
   first, with the current row cleared to `pending` when a resume falls back. Each element is

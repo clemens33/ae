@@ -1333,9 +1333,12 @@ fn enrich_list_seats(
 }
 
 /// The requested reseat and each running seat's instruction currency for the
-/// `ae list` table and `ae brief`, nothing written. One meta read per session,
-/// then per running seat one seat read with its config files and one render.
+/// `ae list` table and `ae brief`, nothing written. One meta read per session
+/// and one process read for the whole listing, then per running seat one seat
+/// read with its config files and one render.
 fn enrich_table_and_brief(snapshot: &liveness::Snapshot, world: &mut listing::World) {
+    let world_now = world.now;
+    let mut looks = Vec::new();
     for (classified, entry) in snapshot.sessions.iter().zip(&mut world.sessions) {
         if classified.candidate.name != entry.name {
             continue;
@@ -1360,7 +1363,7 @@ fn enrich_table_and_brief(snapshot: &liveness::Snapshot, world: &mut listing::Wo
                 &bytes,
                 (&entry.name, main),
                 events.map(|read| read.events.as_slice()),
-                world.now,
+                world_now,
             );
         }
         if entry.status != digest::Status::Stopped {
@@ -1375,30 +1378,64 @@ fn enrich_table_and_brief(snapshot: &liveness::Snapshot, world: &mut listing::Wo
         if entry.status != digest::Status::Running {
             continue;
         }
-        let name = run::instructions::Name {
-            word: &entry.name,
-            routed: entry::name_is_routed_verb(&entry.name),
-            orchestrator_verb: entry.name == orchestrator::ORCHESTRATOR_SESSION,
-            grammar: lifecycle::name_is_valid(&entry.name),
-        };
-        for agent in &entry.agents {
-            if agent.alive == Some(false) {
-                continue;
-            }
-            let Some(seat) = meta.roster().iter().find(|seat| seat.name == agent.name) else {
-                continue;
-            };
-            // The meta read again must still seat this agent in this slot.
-            let seated = meta::sole_value(&bytes, &format!("seat.{}", seat.slot))
-                == Some(agent.name.as_bytes());
-            if !seated {
-                continue;
-            }
-            if let Some(fact) = run::instructions::judge(&record.path, &bytes, &seat.slot, name) {
-                entry.instructions.push((agent.name.clone(), fact));
-            }
-        }
+        let seats: Vec<_> = entry
+            .agents
+            .iter()
+            .filter(|agent| agent.alive != Some(false))
+            .filter_map(|agent| {
+                let seat = meta.roster().iter().find(|seat| seat.name == agent.name)?;
+                // The meta read again must still seat this agent in this slot.
+                (meta::sole_value(&bytes, &format!("seat.{}", seat.slot))
+                    == Some(agent.name.as_bytes()))
+                .then(|| policy::files::read_proof(&record.path, &seat.slot))
+                .map(|held| (agent.name.clone(), seat.slot.clone(), held))
+            })
+            .collect();
+        looks.push((entry, record.path.as_path(), bytes, seats));
     }
+    let proofs = looks.iter().flat_map(|(_, _, _, seats)| seats);
+    let starts = run::instructions::starts(proofs.map(|(_, _, held)| held));
+    for (entry, dir, bytes, seats) in looks {
+        entry.instructions = seat_facts(
+            (dir, &bytes, &entry.name),
+            seats,
+            starts.as_ref(),
+            world_now,
+        );
+    }
+}
+
+/// The instruction fact of each of `seats`, `(agent, slot, proof)`, of the
+/// running session `name` at `dir`, whose meta reads `bytes`.
+fn seat_facts(
+    (dir, bytes, name): (&std::path::Path, &[u8], &str),
+    seats: Vec<(String, String, policy::files::OnDisk)>,
+    starts: Option<&std::collections::HashMap<u32, String>>,
+    now: time::Timestamp,
+) -> Vec<(String, digest::StaleInstructions)> {
+    let name = run::instructions::Name {
+        word: name,
+        routed: entry::name_is_routed_verb(name),
+        orchestrator_verb: name == orchestrator::ORCHESTRATOR_SESSION,
+        grammar: lifecycle::name_is_valid(name),
+    };
+    let clock = run::instructions::Clock {
+        now: now.epoch(),
+        watched: session_launch::watchdog_enabled_for_session(dir),
+    };
+    seats
+        .into_iter()
+        .filter_map(|(agent, slot, held)| {
+            let fact = if run::instructions::is_charter_seat(dir, &slot) {
+                run::instructions::judge(dir, bytes, &slot, name)
+            } else {
+                run::instructions::observe(dir, bytes, &slot, &held, starts).and_then(|observed| {
+                    run::instructions::fact(dir, bytes, &slot, name, observed, clock)
+                })
+            };
+            fact.map(|fact| (agent, fact))
+        })
+        .collect()
 }
 
 /// Each seat of a session not known to be stopped whose undelivered brief

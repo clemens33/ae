@@ -972,6 +972,44 @@ pub(crate) fn seat_context_parts(
     config_files: &[PathBuf],
     provenance: crate::meta::SeatProvenance,
 ) -> (String, Option<String>) {
+    let texts = seat_texts(dir, session, work_dir, slot, config_files, provenance);
+    (texts.context, texts.instructions)
+}
+
+/// What one start hands a seat, with both `[prompt]` texts from ONE reading of
+/// the config files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SeatTexts {
+    /// The whole context, with NO trailing newline.
+    pub(crate) context: String,
+    /// The winning `[prompt] instructions`.
+    pub(crate) instructions: Option<String>,
+    /// The winning `[prompt] spawn_instructions`, `None` for the orchestrator:
+    /// a worker's context carries only a pointer to it.
+    pub(crate) spend: Option<String>,
+    /// Whether the context carries that pointer in the place of the text.
+    pub(crate) worker: bool,
+}
+
+impl SeatTexts {
+    /// The fingerprint of the spend policy.
+    pub(crate) fn spend_digest(&self) -> Option<String> {
+        self.spend
+            .as_deref()
+            .map(|text| crate::install::sha256_hex(text.as_bytes()))
+    }
+}
+
+/// The [`SeatTexts`] of one seat.
+#[must_use]
+pub(crate) fn seat_texts(
+    dir: &Path,
+    session: &str,
+    work_dir: &str,
+    slot: &str,
+    config_files: &[PathBuf],
+    provenance: crate::meta::SeatProvenance,
+) -> SeatTexts {
     let meta_bytes = meta::read_bytes(dir).unwrap_or_default();
     let mode = row(&meta_bytes, "mode");
     let origin = row(&meta_bytes, "origin");
@@ -1054,7 +1092,12 @@ pub(crate) fn seat_context_parts(
     ctx.push_str(OPERATING_RULES_HEAD);
     ctx.push_str(&operating_rules(class));
 
-    let instructions = prompt_instructions(config_files).map(|(_, text)| text);
+    let rows: Vec<_> = config_files
+        .iter()
+        .map(|file| config_entries(std::slice::from_ref(file)))
+        .collect();
+    let winner = |key| winning_prompt_row_in(rows.iter().cloned(), key).map(|(_, text)| text);
+    let instructions = winner("prompt.instructions");
     if let Some(instructions) = &instructions {
         ctx.push_str(" --- Workspace instructions: ");
         ctx.push_str(instructions);
@@ -1064,7 +1107,8 @@ pub(crate) fn seat_context_parts(
     // policy), one pointer line for a worker, none for the orchestrator, which
     // spawns no worker. `workspace.md` holds the same winning text under the
     // heading the pointer names.
-    if let Some((_, spawn)) = spawn_instructions(config_files).filter(|_| !orchestrator) {
+    let spend = winner("prompt.spawn_instructions").filter(|_| !orchestrator);
+    if let Some(spawn) = &spend {
         ctx.push_str(" --- ");
         ctx.push_str(SPAWN_HEADING);
         ctx.push_str(": ");
@@ -1075,10 +1119,15 @@ pub(crate) fn seat_context_parts(
                 dir.join("workspace.md").display()
             );
         } else {
-            ctx.push_str(&spawn);
+            ctx.push_str(spawn);
         }
     }
-    (ctx, instructions)
+    SeatTexts {
+        context: ctx,
+        instructions,
+        spend,
+        worker,
+    }
 }
 
 /// What the context treats a seat as: the one classification behind its owner

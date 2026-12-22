@@ -189,7 +189,7 @@ fn attempt<W: Write>(
     }
     // A resume keeps the launch id, so the claim alone cannot name the process:
     // the start the proof names is read before the claim and compared just before the paste.
-    let start = proved_start(journal.meta_dir, seat.slot);
+    let start = crate::policy::files::proved_start(journal.meta_dir, seat.slot);
     let attempt = attempt_id();
     let claimed =
         crate::meta::claim_exposed(journal.meta_dir, seat.slot, &seat.launch, &wanted, &attempt);
@@ -213,7 +213,7 @@ fn attempt<W: Write>(
     );
     let text = format!("{}\n\n{rendered}", head());
     let compose = || {
-        (proved_start(journal.meta_dir, seat.slot) == start)
+        (crate::policy::files::proved_start(journal.meta_dir, seat.slot) == start)
             .then(|| late_render(&render, &wanted, sight, &text))
             .flatten()
     };
@@ -235,14 +235,6 @@ fn attempt<W: Write>(
         )?;
     }
     Ok(true)
-}
-
-/// The start the proof of `slot` names now, `None` without a readable proof.
-fn proved_start(meta_dir: &Path, slot: &str) -> Option<String> {
-    match crate::policy::files::read_proof(meta_dir, slot) {
-        crate::policy::files::OnDisk::Proof(proof) => Some(proof.binding.start),
-        _ => None,
-    }
 }
 
 /// A name no other attempt of this or another watchdog has: the owner of the
