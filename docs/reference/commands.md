@@ -3157,7 +3157,8 @@ ae teams start
 ```
 
 - The verb runs only while the daemon is stopped. It takes the same locks as `start` and `stop`, and it adds no
-  caller check that they lack. It makes no gateway call.
+  caller check that they lack. It makes no gateway call. Like `stop`, it acts on the recorded bridge source, checked
+  again under the control lock ([The recorded source](teams.md#the-recorded-source)).
 - `--not-sent` refuses before 2 clean scans, and while the open scan has found a copy. `--sent` needs no count. Its
   id is opaque: 1 to 256 bytes, no control characters, and not already a known created id.
 - When a created id of the post is already durable, both words refuse: the next start settles it from that proof.

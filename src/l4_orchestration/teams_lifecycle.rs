@@ -366,7 +366,7 @@ fn run_inner(
                 return Ok(EXIT_USAGE);
             };
             match caller() {
-                Ok(actor) => resolve_typed(ae_home, &typed, &request, &actor, now, out, err),
+                Ok(actor) => resolve::resolve(ae_home, &typed, &request, &actor, now, out, err),
                 Err(why) => {
                     writeln!(err, "{why}")?;
                     Ok(EXIT_FAILED)
@@ -375,43 +375,6 @@ fn run_inner(
         }
         // A bare `ae teams` is `status`.
         _ => status_typed(ae_home, &typed, now, out, err),
-    }
-}
-
-/// `teams resolve` for the typed paths, as `status` resolves them: it acts
-/// on the recorded source, and a typed path that differs from it names no
-/// bridge here.
-fn resolve_typed(
-    ae_home: &Path,
-    typed: &Typed,
-    request: &resolve::Request,
-    actor: &str,
-    now: i64,
-    out: &mut impl Write,
-    err: &mut impl Write,
-) -> crate::error::Result<u8> {
-    match typed.resolve(ae_home) {
-        Resolved::Same(paths) => resolve::resolve(&paths, request, actor, now, out, err),
-        Resolved::Damaged => {
-            writeln!(
-                err,
-                "ae teams: the bridge source is unreadable ({}); nothing was resolved",
-                ae_home
-                    .join(TEAMS.state_dir)
-                    .join(source::SOURCE_FILE)
-                    .display()
-            )?;
-            Ok(EXIT_FAILED)
-        }
-        Resolved::Differs(recorded, _) => {
-            writeln!(
-                err,
-                "ae teams: the bridge runs from {} (home {}); a different --config or --home names no bridge here; nothing was resolved",
-                recorded.config.display(),
-                recorded.home.display()
-            )?;
-            Ok(EXIT_FAILED)
-        }
     }
 }
 

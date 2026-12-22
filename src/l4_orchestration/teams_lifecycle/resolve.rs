@@ -8,6 +8,9 @@
 //! under the same locks as `start` and `stop`. It refuses `--not-sent` until
 //! two consecutive complete scans found no copy, and it refuses every word
 //! while a created id of the post is durable. One alerts line audits it.
+//! Like `stop`, it acts on the recorded bridge source, admitted before the
+//! control lock and again under it: a move that won the lock first is what it
+//! weighs.
 
 use std::io::Write;
 use std::path::Path;
@@ -21,7 +24,9 @@ use crate::teams::{
 use crate::telegram::bridge::Paths;
 use crate::telegram_lifecycle::control_lock_for;
 
-use super::{CONTROL_WAIT, OwnerLock, TEAMS, probe_owner, settings_of, state_dir};
+use super::{
+    CONTROL_WAIT, OwnerLock, Resolved, TEAMS, Typed, probe_owner, settings_of, source, state_dir,
+};
 
 /// The most bytes an owner's created id may hold.
 pub(super) const ID_CAP: usize = 256;
@@ -191,10 +196,38 @@ fn refusal(nonce: &str, why: ResolveError) -> String {
     }
 }
 
-/// The opened worker under both locks, with the unresolved posts read
-/// before it opened.
+/// The paths the typed flags admit now, as `status` resolves them: the
+/// recorded source, or with none the typed flags, else the preamble. A
+/// damaged source, or a typed path that differs from the recorded one, is
+/// refused.
+fn admit(
+    ae_home: &Path,
+    typed: &Typed,
+    err: &mut impl Write,
+) -> crate::error::Result<Result<Paths, u8>> {
+    match typed.resolve(ae_home) {
+        Resolved::Same(paths) => Ok(Ok(paths)),
+        Resolved::Damaged => {
+            let file = ae_home.join(TEAMS.state_dir).join(source::SOURCE_FILE);
+            let why = format!("the bridge source is unreadable ({})", file.display());
+            refuse(err, &why).map(Err)
+        }
+        Resolved::Differs(recorded, _) => {
+            let why = format!(
+                "the bridge runs from {} (home {}); a different --config or --home names no bridge here",
+                recorded.config.display(),
+                recorded.home.display()
+            );
+            refuse(err, &why).map(Err)
+        }
+    }
+}
+
+/// The opened worker under both locks, the paths admitted under the control
+/// lock, and the unresolved posts read before the worker opened.
 struct Opened {
     worker: Worker,
+    paths: Paths,
     views: Vec<UnresolvedView>,
     _control: std::fs::File,
     _owner: std::fs::File,
@@ -202,8 +235,17 @@ struct Opened {
 
 /// Take the control and owner locks and open the bound store, or write the
 /// refusal. Nothing is created for a state that is not there.
-fn open(paths: &Paths, now: i64, err: &mut impl Write) -> crate::error::Result<Result<Opened, u8>> {
-    let state = state_dir(paths);
+fn open(
+    ae_home: &Path,
+    typed: &Typed,
+    now: i64,
+    err: &mut impl Write,
+) -> crate::error::Result<Result<Opened, u8>> {
+    let paths = match admit(ae_home, typed, err)? {
+        Ok(paths) => paths,
+        Err(code) => return Ok(Err(code)),
+    };
+    let state = state_dir(&paths);
     // The control lock would make the state directory: it is proved first.
     match store::source_presence(&state) {
         store::SourcePresence::Absent => return refuse(err, "no bridge state").map(Err),
@@ -213,11 +255,21 @@ fn open(paths: &Paths, now: i64, err: &mut impl Write) -> crate::error::Result<R
         }
         _ => {}
     }
-    let Some(settings) = settings_of(paths, err)? else {
+    // A bad config refuses before the lock file is made.
+    if settings_of(&paths, err)?.is_none() {
         return Ok(Err(crate::state::EXIT_FAILED));
-    };
+    }
     let Ok(control) = control_lock_for(&TEAMS, &paths.ae_home, CONTROL_WAIT) else {
         return refuse(err, "busy (start/stop in progress) — try again").map(Err);
+    };
+    // A start that won the lock first may have moved the source: the paths
+    // and their settings are taken again under the lock.
+    let paths = match admit(ae_home, typed, err)? {
+        Ok(paths) => paths,
+        Err(code) => return Ok(Err(code)),
+    };
+    let Some(settings) = settings_of(&paths, err)? else {
+        return Ok(Err(crate::state::EXIT_FAILED));
     };
     let owner = match probe_owner(&state) {
         OwnerLock::Free(file) => file,
@@ -239,6 +291,7 @@ fn open(paths: &Paths, now: i64, err: &mut impl Write) -> crate::error::Result<R
     match Worker::open(Client::new(settings), &state, now) {
         Ok(worker) => Ok(Ok(Opened {
             worker,
+            paths,
             views,
             _control: control,
             _owner: owner,
@@ -265,9 +318,11 @@ fn audit_line(nonce: &str, resolution: &Resolution, actor: &str, now: i64) -> St
     )
 }
 
-/// `teams resolve` for the caller `actor` at `now`.
+/// `teams resolve` for the caller `actor` at `now`, on the paths
+/// `typed` admits under the control lock.
 pub(super) fn resolve(
-    paths: &Paths,
+    ae_home: &Path,
+    typed: &Typed,
     request: &Request,
     actor: &str,
     now: i64,
@@ -280,7 +335,7 @@ pub(super) fn resolve(
         let why = format!("a created id is 1 to {ID_CAP} bytes without control characters");
         return refuse(err, &why);
     }
-    let mut opened = match open(paths, now, err)? {
+    let mut opened = match open(ae_home, typed, now, err)? {
         Ok(opened) => opened,
         Err(code) => return Ok(code),
     };
@@ -297,7 +352,7 @@ pub(super) fn resolve(
     };
     let line = audit_line(nonce, &request.resolution, actor, now);
     if opened.worker.append_alert(&line).is_err() {
-        let alerts = state_dir(paths).join("alerts");
+        let alerts = state_dir(&opened.paths).join("alerts");
         writeln!(
             err,
             "ae teams: resolved but not audited: {nonce} as {how} ({})",
@@ -305,7 +360,7 @@ pub(super) fn resolve(
         )?;
         return Ok(crate::state::EXIT_FAILED);
     }
-    let records = records(&paths.ae_home);
+    let records = records(&opened.paths.ae_home);
     let (kind, session) = opened
         .views
         .iter()

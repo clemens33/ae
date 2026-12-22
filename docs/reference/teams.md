@@ -14,9 +14,9 @@ v1<TAB><config><TAB><home><LF>
 
 - Each path is absolute UTF-8 of at most 1024 bytes, without a tab, a line feed or another control character. Spaces and other Unicode characters are allowed.
 - Only `ae teams start` writes the file. A typed `--config` or `--home` moves it. The global config of the command line never moves it.
-- `ae teams stop` and `ae teams status` use the recorded source. When a typed path differs from it, `stop` and `status` refuse and change no file.
-- `start` and `stop` resolve the source again after they take the control lock. When another start moved the source while they waited, they act on the moved source.
-- A source file that is damaged, a link, a directory or larger than 4096 bytes is never followed or repaired. `start` and `stop` refuse with "the bridge source is unreadable", `status` shows the intent as unknown, and nothing starts the bridge automatically. Remove the file by hand, then run `ae teams start`.
+- `ae teams stop`, `ae teams status` and `ae teams resolve` use the recorded source. When a typed path differs from it, they refuse and change no file.
+- `start`, `stop` and `resolve` resolve the source again after they take the control lock. When another start moved the source while they waited, they act on the moved source. `resolve` then loads its settings from the moved source, and a typed path that matched the old source refuses.
+- A source file that is damaged, a link, a directory or larger than 4096 bytes is never followed or repaired. `start`, `stop` and `resolve` refuse with "the bridge source is unreadable", `status` shows the intent as unknown, and nothing starts the bridge automatically. Remove the file by hand, then run `ae teams start`.
 - A daemon reads the source again before it publishes its owner record and before each turn. When the source names another config or home, or the intent cannot be read, the daemon exits before any further gateway call. When the intent is off, it exits with 0.
 
 A start writes the source while it holds the owner lock, before it opens the bridge state. The write syncs the file and its directory. If the state cannot be opened, the source stays recorded and the intent stays unchanged. If the intent cannot be written, the source stays recorded and nothing starts. The message says which step failed.
@@ -43,13 +43,15 @@ When the worker cannot write its durable state, the daemon exits with one line o
 
 A daemon carries owner messages that are newer than its start time minus 10 minutes. An older message is disposed as stale, with one notice. After an outage longer than that window, a restarted daemon does not carry older messages: ask again in the channel.
 
+One exception: an inbound root that the bridge held behind an unresolved post routes whatever its age once the post is resolved. The exemption ends for a root that a complete scan no longer lists or that it disposes of.
+
 ## Outages
 
 The bridge keeps one connectivity episode across connect failures, timeouts, transport errors and server errors. The episode starts at the first such failure, and it survives a restart of the daemon. A send that could not connect opens it, and so does a send answered with a server error. A send that got no answer after its request may have left (a timeout or a transport error) does not open it: that post stays ambiguous, waits as below, and the next list or profile call shows a real outage.
 
 - While the episode is open, the bridge sends no ordinary post, and the outbound pass waits. Only a successful list or profile call closes the episode. A 401, a refused call or a rate answer does not close it. In outbound-only mode the profile call is the proof.
 - When the episode closes after 10 minutes or more, the bridge posts "ae bridge was unreachable from hh:mmZ to hh:mmZ; catching up" before any other post. Times are UTC. A shorter episode owes no post. The post is owed even when no failure fell after the 10 minutes, so it can come without a local row.
-- Every ordinary post and every outbound row waits until that post is done. A post the gateway refuses twice as invalid is skipped with one alerts line, and then the rows go. An ambiguous post waits until a scan finds it, or, in outbound-only mode, for one hour, then it goes again under a new nonce.
+- Every ordinary post and every outbound row waits until that post is done. A post the gateway refuses twice as invalid is skipped with one alerts line, and then the rows go. An ambiguous post waits until a scan finds it, or, in outbound-only mode, for one hour, then it goes again under a new nonce. The owner can also settle it by hand with [`ae teams resolve`](commands.md#an-unresolved-post-ae-teams-resolve). A resolution does not lift an open episode or an owed recovery post: the later posts and rows still wait for both.
 - The orchestrator seat gets one local row "Teams gateway unreachable since hh:mmZ" at the first failure 10 minutes or more after the start. ae delivers it the way the watchdog tells a seat, never as owner input, and pins the seat's session incarnation. A refusal before any input is tried again, at most three times. When the delivery cannot be proven, alerts say so once. When no seat is proven, alerts say so once and the row waits for the next failure. An episode that closes first never delivers a late row.
 - `ae teams status` and `ae doctor` show a `reach` line: `reach: ok (last ok hh:mmZ)`, `reach: unreachable since hh:mmZ (last ok hh:mmZ|never)`, or `reach: unknown`. The last ok time is the last successful worker operation: a list, a profile check or a send. A profile check inside a list or a send is not a separate operation.
 

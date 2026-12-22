@@ -105,22 +105,7 @@ impl Bridge {
     }
 
     fn command(&self, args: &[&str]) -> Output {
-        let tail = self.tail(args);
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = crate::teams_lifecycle::run_with_actor(
-            &self.scratch.root,
-            &tail,
-            "orch/lead",
-            BASE_TIME + 300,
-            &mut out,
-            &mut err,
-        )
-        .expect("lifecycle output");
-        Output {
-            code,
-            out: String::from_utf8(out).expect("stdout"),
-            err: String::from_utf8(err).expect("stderr"),
-        }
+        run_at(&self.scratch.root, &self.tail(args))
     }
 
     fn resolve(&self, nonce: &str, words: &[&str]) -> Output {
@@ -159,6 +144,25 @@ struct Output {
     code: u8,
     out: String,
     err: String,
+}
+
+/// One lifecycle command under the state root `root`, with exactly `tail`.
+fn run_at(root: &Path, tail: &[String]) -> Output {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = crate::teams_lifecycle::run_with_actor(
+        root,
+        tail,
+        "orch/lead",
+        BASE_TIME + 300,
+        &mut out,
+        &mut err,
+    )
+    .expect("lifecycle output");
+    Output {
+        code,
+        out: String::from_utf8(out).expect("stdout"),
+        err: String::from_utf8(err).expect("stderr"),
+    }
 }
 
 impl Output {
@@ -707,4 +711,95 @@ fn the_audited_actor_is_human_or_a_fully_named_seat() {
     ] {
         assert!(actor(Some("spawned.1"), session, agent).is_err());
     }
+}
+
+/// Record `config` and the scratch home as the bridge source, as a start does.
+fn record_source(bridge: &Bridge, config: PathBuf) {
+    crate::teams_lifecycle::source::write(
+        &bridge.scratch.state,
+        &crate::teams_lifecycle::source::Source {
+            config,
+            home: bridge.scratch.home.clone(),
+        },
+    )
+    .expect("record the bridge source");
+}
+
+/// The words of a refusal on a source that names no bridge here.
+const DIFFERS: &str = "a different --config or --home names no bridge here; nothing was resolved";
+
+#[test]
+fn a_resolve_acts_on_the_recorded_source_over_an_unrelated_preamble() {
+    let bridge = Bridge::new("driver-source-preamble", ScriptedReply::DropAfterRead);
+    let (worker, nonce) = bridge.dispatch();
+    drop(worker);
+    record_source(&bridge, bridge.scratch.config_path());
+    // A preamble config that does not exist: only the record can name the
+    // settings this resolution loads.
+    let unrelated = bridge.scratch.root.join("unrelated-config");
+    let tail = vec![
+        "--preamble-config".to_owned(),
+        unrelated.display().to_string(),
+        "resolve".to_owned(),
+        nonce.clone(),
+        "--sent".to_owned(),
+        "by-source".to_owned(),
+    ];
+    let output = run_at(&bridge.scratch.root, &tail);
+    assert_eq!(output.code, 0, "{}\n{}", output.out, output.err);
+    assert!(output.out.contains(&format!("resolved {nonce} as sent")), "{}", output.out);
+    assert_eq!(bridge.audit().len(), 1);
+}
+
+#[test]
+fn a_damaged_or_differing_source_refuses_resolve_and_leaves_the_intent() {
+    let bridge = Bridge::new("driver-source-refusals", ScriptedReply::DropAfterRead);
+    let (worker, nonce) = bridge.dispatch();
+    drop(worker);
+    let intent = bridge.store_file("intents").join(&nonce);
+    let before = fs::read(&intent).expect("intent bytes");
+    fs::write(bridge.scratch.state.join("source"), b"bad source\n").expect("damage the source");
+    bridge
+        .resolve(&nonce, &["--sent", "by-damaged"])
+        .refused_with("the bridge source is unreadable");
+    // The same settings under another path: only the record differs.
+    let elsewhere = bridge.scratch.root.join("config-elsewhere");
+    fs::copy(bridge.scratch.config_path(), &elsewhere).expect("copy the config");
+    record_source(&bridge, elsewhere);
+    bridge
+        .resolve(&nonce, &["--sent", "by-differs"])
+        .refused_with(DIFFERS);
+    assert_eq!(fs::read(&intent).expect("intent bytes"), before);
+    assert!(bridge.audit().is_empty());
+}
+
+/// A source move that wins the control lock while a resolve waits for it is
+/// what that resolve weighs: a typed path that matched the old record names
+/// no bridge any more, and nothing is resolved.
+#[test]
+fn a_source_moved_while_resolve_waits_for_the_control_lock_refuses() {
+    let bridge = Bridge::new("driver-source-move", ScriptedReply::DropAfterRead);
+    let (worker, nonce) = bridge.dispatch();
+    drop(worker);
+    record_source(&bridge, bridge.scratch.config_path());
+    let moved = bridge.scratch.root.join("config-moved");
+    fs::copy(bridge.scratch.config_path(), &moved).expect("copy the config");
+    let intent = bridge.store_file("intents").join(&nonce);
+    let before = fs::read(&intent).expect("intent bytes");
+    let control = store::lock(&bridge.scratch.state.join("control.lock"), Duration::ZERO)
+        .expect("hold the control lock");
+    let root = bridge.scratch.root.clone();
+    let tail = bridge.tail(&["resolve", &nonce, "--sent", "by-stale-source"]);
+    let output = std::thread::scope(|scope| {
+        let waiter = scope.spawn(|| run_at(&root, &tail));
+        // The waiter reads the old record, then blocks on the control lock.
+        // Whichever it reads, the refusal is the same.
+        std::thread::sleep(Duration::from_millis(300));
+        record_source(&bridge, moved);
+        drop(control);
+        waiter.join().expect("the resolve thread")
+    });
+    output.refused_with(DIFFERS);
+    assert_eq!(fs::read(&intent).expect("intent bytes"), before);
+    assert!(bridge.audit().is_empty());
 }
