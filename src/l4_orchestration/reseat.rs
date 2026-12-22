@@ -929,6 +929,10 @@ pub(crate) enum Ended {
     /// The seat runs its new profile, and this is what became of its
     /// conversation.
     Moved { fate: Fate },
+    /// The seat runs its new profile, but its tool stopped at the
+    /// account-consent dialog only the human may answer: the move is
+    /// committed and NOT successful, and nothing retries it.
+    Held,
     /// Nothing of the seat changed, for the named cause, decided where it was
     /// refused. A transient one ([`CauseClass::transient`]) may pass on a retry.
     Refused(CauseClass),
@@ -1956,6 +1960,7 @@ pub(crate) fn run(
     Ok(
         match run_parsed(root, world, &parsed, caller, now, &mut || true, out, err)? {
             Ended::Moved { .. } => 0,
+            Ended::Held => crate::orchestrator_autostart::NEEDS_HUMAN,
             Ended::Refused(_) | Ended::Failed => EXIT_FAILED,
         },
     )
@@ -2245,6 +2250,7 @@ pub(crate) fn run_as_orchestrator(
                 writeln!(err, "The owner runs, in the owner's own terminal: {owner}")?;
                 EXIT_FAILED
             }
+            Ended::Held => crate::orchestrator_autostart::NEEDS_HUMAN,
             Ended::Failed => EXIT_FAILED,
         },
     )
@@ -2622,6 +2628,11 @@ fn move_seat(
         // all ([`Mentions`]), so no record can carry this placeholder into an
         // audit line.
         carry: Carried::No,
+        from_store: crate::seat_relaunch::recorded_store(&crate::lifecycle::meta_value(
+            &locked,
+            &format!("config_home.{}", seat.target.slot),
+        ))
+        .to_owned(),
     };
     // The orchestrator's move of another session's seat stages its strict
     // resume record at the stop's LAST WORD — past the frame proof, under every
@@ -4297,6 +4308,14 @@ fn finish(
     err: &mut impl Write,
 ) -> io::Result<Ended> {
     let tool = proven.seat.tool;
+    // The account-consent dialog the successor drew holds for the human
+    // BEFORE any turn: no byte reaches it, and the committed move is no success.
+    if crate::seat_relaunch::consent_drawn(target, tool) {
+        let line = crate::seat_relaunch::consent_hold(target, &at.from_store, &parsed.profile);
+        record(dir, at, target, &line, Mentions::Conversation);
+        writeln!(err, "{line}")?;
+        return Ok(Ended::Held);
+    }
     let seed = if at.carry == Carried::Kept
         && !resume_fell_back(dir, target, seed, at, Some(change), out, err)?
     {
@@ -4452,6 +4471,9 @@ struct Record<'a> {
     /// OWNED, because the verdict is only reached after the stop has already
     /// written its own record through this.
     carry: Carried,
+    /// The store the seat's records named BEFORE the move: the source an
+    /// account-consent hold names, never the dialog's text.
+    from_store: String,
 }
 
 /// One `reseat` record for every attempt that REACHED the pane — the seat's
