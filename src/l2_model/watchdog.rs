@@ -1283,7 +1283,8 @@ fn agy_limit_standing(buf: &str) -> LimitStanding {
 
 fn claude_limit_standing(buf: &str, agent_bin: &str) -> LimitStanding {
     let tool = crate::tool::ToolKind::from_binary_name(agent_bin);
-    let Some((window, at, _)) = newest_row(buf, &CLAUDE_BANNER) else {
+    let buf = crate::harness_state::claude_rows(buf).join("\n");
+    let Some((window, at, _)) = newest_row(&buf, &CLAUDE_BANNER) else {
         return LimitStanding::NoCell;
     };
     let end = at

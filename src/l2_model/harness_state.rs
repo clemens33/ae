@@ -9,6 +9,7 @@
 
 use std::borrow::Cow;
 
+use crate::event_text::terminal_cells;
 use crate::sgr::{Fg, Segment};
 use crate::tool::{IdentitySpec, InputModel, PersistentFooter, ToolKind};
 
@@ -561,7 +562,7 @@ pub fn has_human_draft(capture: &str, tool: ToolKind) -> bool {
                     .is_some_and(|input| !crate::deliver::region::is_furniture(input))
         }
         InputModel::BorderDelimited => {
-            let lines = clean_lines(capture);
+            let lines = claude_lines(capture);
             lines
                 .iter()
                 .rposition(|line| line.starts_with('❯'))
@@ -674,7 +675,7 @@ pub fn styled_dictation(capture: &str, tool: ToolKind) -> Dictation {
 /// [`dictation`] on the printed rows `capture`, with the styled runs they were
 /// printed from when the capture had any.
 fn printed_dictation(capture: &str, styled: Option<&[Segment]>) -> Dictation {
-    let lines = clean_lines(capture);
+    let lines = claude_lines(capture);
     let Some(top) = claude_box_anchor(&lines) else {
         return Dictation::Unread;
     };
@@ -742,7 +743,7 @@ fn printed_dictation(capture: &str, styled: Option<&[Segment]>) -> Dictation {
 ///
 /// `None` when the rows show none of these, so the footer rules decide.
 fn measured_upper(capture: &str, styled: Option<&[Segment]>) -> Option<Dictation> {
-    let rows: Vec<&str> = capture.lines().collect();
+    let rows = claude_rows(capture);
     let (prompt, top) = box_top(&rows)?;
     let bottom = rows[prompt + 1..]
         .iter()
@@ -786,7 +787,8 @@ const SCROLL_BELOW: char = '↓';
 /// Whether `line` (a normalized row) is the border Claude Code 2.1.336 and
 /// 2.1.337 draw when the box scrolls a draft taller than its visible rows:
 /// `─── ↑ 4 more ───…` above, `─── ↓ 4 more ───…` below (measured 2026-12-05,
-/// fixtures `claude-scrolled-*`).
+/// fixtures `claude-scrolled-*`). Claude Code 2.1.353 draws a session title at
+/// the end of the upper one (measured 2026-12-22, fixtures `unknownframe/`).
 pub(crate) fn claude_scroll_border(line: &str, arrow: char) -> bool {
     let Some(rest) = line
         .strip_prefix("─── ")
@@ -800,7 +802,15 @@ pub(crate) fn claude_scroll_border(line: &str, arrow: char) -> bool {
         && rest
             .get(digits..)
             .and_then(|tail| tail.strip_prefix(" more "))
-            .is_some_and(claude_border)
+            .is_some_and(|tail| claude_border(tail) || (arrow == SCROLL_ABOVE && title_tail(tail)))
+}
+
+/// Whether `tail` ends a titled rule: rule cells or none, a blank, the title,
+/// and the ` ─` that closes the row.
+fn title_tail(tail: &str) -> bool {
+    tail.strip_suffix(" ─")
+        .and_then(|head| head.trim_start_matches('─').strip_prefix(' '))
+        .is_some_and(|title| !title.trim().is_empty())
 }
 
 /// The row the current Claude box is found by: the last `❯` row, or, when the
@@ -1858,8 +1868,118 @@ fn codex_modal(line: &str) -> bool {
         || line.contains("trust this")
 }
 
+/// `row` without the blanks a capture pads it with; its leading blanks stay.
+fn drawn(row: &str) -> &str {
+    row.trim_end_matches([' ', '\t', '\r', '\u{a0}'])
+}
+
+/// Whether the physical row `row` is the session title Claude Code 2.1.353 draws
+/// into the upper rule of the box whose lower rule is `lower` (fixtures
+/// `unknownframe/`): `──── title ─`, or ` title cut… ─` on a pane narrower than
+/// the title, always exactly as wide as `lower`. Ask only the row directly above
+/// the current prompt: anywhere else the same row is transcript.
+pub(crate) fn claude_title_rule(row: &str, lower: &str) -> bool {
+    let (row, lower) = (drawn(row), drawn(lower));
+    let shaped = title_tail(row) && (row.starts_with('─') || row.ends_with("… ─"));
+    shaped
+        && !claude_scroll_border(row, SCROLL_ABOVE)
+        && claude_border(lower)
+        && terminal_cells(row) == terminal_cells(lower)
+}
+
+/// Whether the physical row `row` is Claude's auto-compact counter at the box
+/// whose lower rule is `lower`: the exact text, ending two cells before the rule.
+fn claude_counter(row: &str, lower: &str) -> bool {
+    let row = drawn(row);
+    let text = row.trim_start_matches(' ');
+    let counts = text == "auto-compact next"
+        || text
+            .strip_suffix("% until auto-compact")
+            .filter(|left| left.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|left| left.parse::<u8>().ok())
+            .is_some_and(|left| left <= 100);
+    counts && text.len() < row.len() && terminal_cells(row) + 2 == terminal_cells(drawn(lower))
+}
+
+/// The physical rows of `capture` with the measured furniture of the current
+/// Claude box read as the plain box every grammar here knows: a title rule
+/// ([`claude_title_rule`]) becomes the plain rule, and the one counter row,
+/// directly above it or last under the mode row, a blank. Every other row stays,
+/// so what proves a state is still the row that proved it before.
+pub(crate) fn claude_rows(capture: &str) -> Vec<&str> {
+    let mut rows: Vec<&str> = capture.lines().collect();
+    let Some(prompt) = rows.iter().rposition(|row| row.starts_with('❯')) else {
+        return rows;
+    };
+    let lower = rows[prompt + 1..]
+        .iter()
+        .copied()
+        .find(|row| claude_border(drawn(row)));
+    let (Some(top), Some(lower)) = (prompt.checked_sub(1), lower) else {
+        return rows;
+    };
+    if claude_title_rule(rows[top], lower) {
+        rows[top] = lower;
+    }
+    let above = top
+        .checked_sub(1)
+        .filter(|&at| claude_border(drawn(rows[top])) && claude_counter(rows[at], lower));
+    let below = rows
+        .iter()
+        .rposition(|row| !normalized_row(row).is_empty())
+        .filter(|&at| {
+            at > prompt
+                && claude_counter(rows[at], lower)
+                && normalized_row(rows[at - 1]).starts_with('⏵')
+        });
+    if let (Some(at), None) | (None, Some(at)) = (above, below) {
+        rows[at] = "";
+    }
+    rows
+}
+
+/// [`clean_lines`] of [`claude_rows`].
+fn claude_lines(capture: &str) -> Vec<Cow<'_, str>> {
+    claude_rows(capture)
+        .into_iter()
+        .map(normalized_row)
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// The notice Claude Code 2.1.353 leaves after it compacted a seat at rest.
+const CLAUDE_IDLE_COMPACTED: &str = "∷ Compacted while idle, before the prompt cache expired · \
+     turn off with \"idleCompaction\": false in settings.json";
+
+/// Whether the newest output over the empty box of `rows` is the whole
+/// [`CLAUDE_IDLE_COMPACTED`] notice, its head at the first column and its wrapped
+/// rows indented by two, while the mode row names no running turn.
+fn claude_idle_compacted(rows: &[&str]) -> bool {
+    let Some(prompt) = rows.iter().rposition(|row| normalized_row(row) == "❯") else {
+        return false;
+    };
+    let above = &rows[..prompt.saturating_sub(1)];
+    let inked = |row: &&str| !normalized_row(row).is_empty();
+    let (Some(head), Some(last)) = (
+        above.iter().rposition(|row| row.starts_with("∷ ")),
+        above.iter().rposition(inked),
+    ) else {
+        return false;
+    };
+    let notice = &above[head..=last];
+    let text: Vec<_> = notice.iter().map(|row| normalized_row(row)).collect();
+    text.join(" ") == CLAUDE_IDLE_COMPACTED
+        && notice[1..].iter().all(|row| {
+            row.strip_prefix("  ")
+                .is_some_and(|text| !text.starts_with([' ', '\u{a0}']))
+        })
+        && !rows[prompt..]
+            .iter()
+            .any(|row| row.contains("esc to interrupt"))
+}
+
 fn read_claude(capture: &str) -> Option<FrameReading> {
-    let lines = clean_lines(capture);
+    let lines = claude_lines(capture);
     let prompt_index = lines.iter().rposition(|line| *line == "❯")?;
     if !claude_input_frame(&lines, prompt_index) {
         return None;
@@ -1873,6 +1993,7 @@ fn read_claude(capture: &str) -> Option<FrameReading> {
         Some(line) if claude_done(line) => HarnessState::Idle,
         Some(line) if claude_compacted(line) => HarnessState::Idle,
         None => HarnessState::Idle,
+        _ if claude_idle_compacted(&claude_rows(capture)) => HarnessState::Idle,
         _ => HarnessState::Unknown,
     };
     Some(FrameReading {
@@ -1906,7 +2027,7 @@ pub fn dictation_start_state(capture: &str, tool: ToolKind) -> HarnessState {
 /// the measured fresh start: the three banner rows first, then the notices
 /// alone. Any other row, above the banner too, leaves the frame unknown.
 fn claude_start_state(capture: &str) -> HarnessState {
-    let lines = clean_lines(capture);
+    let lines = claude_lines(capture);
     let Some(prompt_index) = lines.iter().rposition(|line| *line == "❯") else {
         return HarnessState::Unknown;
     };
@@ -2037,7 +2158,7 @@ pub fn auto_continue_armed(capture: &str, tool: ToolKind) -> bool {
     if tool.input_model() != InputModel::BorderDelimited || !observable(tool) {
         return false;
     }
-    let lines = clean_lines(capture);
+    let lines = claude_lines(capture);
     let Some(prompt_index) = lines.iter().rposition(|line| *line == "❯") else {
         return false;
     };
@@ -2059,7 +2180,7 @@ pub fn claude_limit_footer_live(capture: &str, tool: ToolKind) -> bool {
     if tool.input_model() != InputModel::BorderDelimited || !observable(tool) {
         return false;
     }
-    let lines = clean_lines(capture);
+    let lines = claude_lines(capture);
     let Some(prompt_index) = lines.iter().rposition(|line| *line == "❯") else {
         return false;
     };

@@ -443,6 +443,12 @@ pub(crate) fn terminal_cells(text: &str) -> usize {
     text.chars().map(terminal_cell_width).sum()
 }
 
+/// The symbols below the emoji blocks that a terminal draws two cells wide: every
+/// scalar of U+2000 to U+2E7F with East Asian Width W that the ranges of
+/// [`terminal_cell_width`] do not name, measured on tmux 3.7b (2026-12-22).
+const WIDE_SYMBOLS: &str = "⌚⌛⏩⏪⏫⏬⏰⏳◽◾☔☕☰☱☲☳☴☵☶☷♈♉♊♋♌♍♎♏♐♑♒♓♿⚊⚋⚌⚍\
+     ⚎⚏⚓⚡⚪⚫⚽⚾⛄⛅⛎⛔⛪⛲⛳⛵⛺⛽✅✊✋✨❌❎❓❔❕❗➕➖➗➰➿⬛⬜⭐⭕";
+
 /// The terminal widths relevant to picker text, following the usual wcwidth
 /// split: combining marks are zero, East Asian wide/fullwidth and emoji are
 /// two, and the remaining printable scalars are one.
@@ -470,6 +476,7 @@ pub(crate) fn terminal_cell_width(character: char) -> usize {
         || (0xffe0..=0xffe6).contains(&code)
         || (0x1f000..=0x1faff).contains(&code)
         || (0x20000..=0x3fffd).contains(&code)
+        || ((0x231a..=0x2b55).contains(&code) && WIDE_SYMBOLS.contains(character))
     {
         2
     } else {

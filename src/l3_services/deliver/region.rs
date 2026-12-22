@@ -309,13 +309,9 @@ fn gather(segments: &[Segment], model: InputModel) -> Option<Gathered> {
                 .find(|seg| seg.line == end && !is_blank(&seg.text))
                 .and_then(|seg| seg.fg);
             let fenced = composer.checked_sub(1).is_some_and(|above| {
-                let row: String = segments
-                    .iter()
-                    .filter(|seg| seg.line == above)
-                    .map(|seg| seg.text.as_str())
-                    .collect();
-                let row = trim_posix(&row);
-                row.starts_with('─') && row.ends_with('─')
+                let drawn = row_text(segments, above);
+                let row = trim_posix(&drawn);
+                (row.starts_with('─') && row.ends_with('─')) || titled(segments, above, end)
             });
             let mut gathered = Gathered {
                 text: String::new(),
@@ -379,6 +375,7 @@ fn scrolled_above(segments: &[Segment]) -> Option<Gathered> {
     let fenced = |line: usize| {
         line.checked_sub(1).is_some_and(|above| {
             crate::harness_state::claude_border(trim_posix(&row_text(segments, above)))
+                || titled(segments, above, content_end(segments, line, StopAt::Border))
         })
     };
     if composer_row(segments, false, &["❯"]).is_some_and(|(line, _)| line > border && fenced(line))
@@ -402,6 +399,12 @@ fn scrolled_above(segments: &[Segment]) -> Option<Gathered> {
         gathered.push(&seg.text, seg.line);
     }
     Some(gathered)
+}
+
+/// Whether row `above` of `segments` is the titled upper rule of the Claude box
+/// that ends at row `end` ([`crate::harness_state::claude_title_rule`]).
+fn titled(segments: &[Segment], above: usize, end: usize) -> bool {
+    crate::harness_state::claude_title_rule(&row_text(segments, above), &row_text(segments, end))
 }
 
 /// Whether the live Claude box in `segments` shows only a clipped part of its

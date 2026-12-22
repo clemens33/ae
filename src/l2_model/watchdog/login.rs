@@ -20,7 +20,9 @@
 //!   alert, its clear and the seat's own activity never touch it.
 
 use crate::events::{Event, SessionKey};
-use crate::harness_state::{claude_border, claude_chrome, claude_done, claude_spinner};
+use crate::harness_state::{
+    claude_border, claude_chrome, claude_done, claude_rows, claude_spinner,
+};
 use crate::sgr::{self, Segment};
 
 /// The watchdog's record of a suspected expired login, addressed to the seat.
@@ -149,7 +151,7 @@ pub(crate) fn candidate(capture: &str, bin: &str) -> bool {
     let Some(row) = row_of(bin) else {
         return false;
     };
-    let rows: Vec<&str> = capture.lines().collect();
+    let rows = claude_rows(capture);
     composer(row, &rows).is_some_and(|open| newest(row, &rows, &open).is_some())
 }
 
@@ -162,7 +164,7 @@ pub(crate) fn confirmed(capture: &str, bin: &str) -> bool {
     };
     let segments = sgr::parse(capture);
     let text = sgr::plain_rows(&segments);
-    let rows: Vec<&str> = text.lines().collect();
+    let rows = claude_rows(&text);
     let Some(open) = composer(row, &rows) else {
         return false;
     };
@@ -241,7 +243,7 @@ impl Transcript {
 /// composer can be read: a dialog, a blank read or another client's frame.
 pub(crate) fn transcript(capture: &str, bin: &str) -> Option<Transcript> {
     let row = row_of(bin)?;
-    let rows: Vec<&str> = capture.lines().collect();
+    let rows = claude_rows(capture);
     let open = composer(row, &rows)?;
     let drafted = open.end != open.prompt + 1 || !held(row, &rows, &open).is_empty();
     let above = &rows[..open.rule];
