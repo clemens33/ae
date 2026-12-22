@@ -423,21 +423,16 @@ pub enum Channel {
 }
 
 impl Channel {
-    /// How ae can judge a seat that runs `tool`: a text on the argv that the
-    /// tool holds as its own prompt stays with every later turn. A user turn or a
-    /// file can be summarized away or read again, so what it leaves is not
-    /// measured.
+    /// How ae can judge a seat that runs `tool`.
     #[must_use]
     pub fn of(tool: crate::tool::ToolKind) -> Self {
         use crate::tool::ContextChannel;
-        match tool.adapter().launch.context {
-            ContextChannel::SystemPromptFlag(_) | ContextChannel::DeveloperInstructions => {
-                Self::Measured
-            }
-            ContextChannel::None => Self::None,
-            ContextChannel::UserTurn { .. } | ContextChannel::ConfigFile => {
-                Self::Unmeasured(tool.as_str().to_owned())
-            }
+        if tool.proves_instructions() {
+            Self::Measured
+        } else if matches!(tool.adapter().launch.context, ContextChannel::None) {
+            Self::None
+        } else {
+            Self::Unmeasured(tool.as_str().to_owned())
         }
     }
 }
@@ -1015,16 +1010,18 @@ mod tests {
     #[test]
     fn each_tool_has_one_channel() {
         use crate::tool::ToolKind;
-        assert_eq!(Channel::of(ToolKind::Claude), Channel::Measured);
-        assert_eq!(Channel::of(ToolKind::Codex), Channel::Measured);
-        assert_eq!(
-            Channel::of(ToolKind::Gemini),
-            Channel::Unmeasured("gemini".to_owned())
-        );
-        assert_eq!(
-            Channel::of(ToolKind::OpenCode),
-            Channel::Unmeasured("opencode".to_owned())
-        );
+        for tool in [ToolKind::Claude, ToolKind::Codex] {
+            assert_eq!(Channel::of(tool), Channel::Measured);
+        }
+        for (tool, name) in [
+            (ToolKind::Gemini, "gemini"),
+            (ToolKind::Agy, "agy"),
+            (ToolKind::Grok, "grok"),
+            (ToolKind::Muse, "muse"),
+            (ToolKind::OpenCode, "opencode"),
+        ] {
+            assert_eq!(Channel::of(tool), Channel::Unmeasured(name.to_owned()));
+        }
         assert_eq!(Channel::of(ToolKind::Unknown), Channel::None);
     }
 
