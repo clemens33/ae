@@ -291,9 +291,10 @@ impl Worker {
         let kind = failure.kind;
         if let Some(class) = streak_class(kind) {
             // The same failures open the one connectivity episode, durable
-            // with the streak below; a send that may have reached the
-            // gateway stays its owner's ambiguity and opens none.
-            if failure.is_not_sent() {
+            // with the streak below. A send that got no answer and may have
+            // reached the gateway stays its owner's ambiguity and opens none.
+            let unanswered = matches!(kind, FailureKind::Timeout | FailureKind::Transport);
+            if failure.is_not_sent() || !unanswered {
                 self.reach_lost(now);
             }
             let index = self
