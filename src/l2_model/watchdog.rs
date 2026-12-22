@@ -491,25 +491,41 @@ fn legacy_prompt(buf: &str, adapter: &crate::tool::ToolAdapter) -> Option<HumanP
     {
         return Some(panel);
     }
-    std::iter::successors(adapter.prompt, |spec| spec.also.copied())
-        .find_map(|spec| prompt_shown(buf, adapter.input, spec))
+    // A whole measured trust block wins over every shape that is only named,
+    // whichever layout or question row comes first: a stray question row or
+    // an older layout's clipped header above the live block pairs with its
+    // hint and selection too, and must not mask it. Otherwise the first
+    // complete shape is named.
+    let mut named = None;
+    for spec in std::iter::successors(adapter.prompt.as_ref(), |spec| spec.also) {
+        for found in prompt_shown(buf, adapter.input, spec) {
+            if found.trust.is_some() {
+                return Some(found);
+            }
+            named.get_or_insert(found);
+        }
+    }
+    named
 }
 
-/// [`legacy_prompt`] for one measured layout of a tool's prompt.
+/// Every complete shape of one measured layout of a tool's prompt, top-down,
+/// for [`legacy_prompt`] to choose from.
 fn prompt_shown(
     buf: &str,
     input: crate::tool::InputSpec,
-    spec: crate::tool::PromptSpec,
-) -> Option<HumanPrompt> {
-    let rows = bottom_window(buf, spec.window)?;
+    spec: &crate::tool::PromptSpec,
+) -> Vec<HumanPrompt> {
+    let Some(rows) = bottom_window(buf, spec.window) else {
+        return Vec::new();
+    };
     let window = rows.as_slice();
     // Scoped to the WINDOW, not the buffer: a modal drawn BELOW a composer is
     // the case this must still catch. The inverse — a draft whose own text is
     // shaped like a modal, with the fence above the window — is accepted.
     if has_composer(window, input) {
-        return None;
+        return Vec::new();
     }
-    // EVERY question row is tried, top-down, and the first COMPLETE shape wins.
+    // EVERY question row is tried, top-down, and every COMPLETE shape is kept.
     // A single-shot first match would blind the detector on its own evidence: a
     // transcript row above the modal that merely ENDS in `?`, paired with the
     // real hint row below it, encloses no selected option — and the live modal
@@ -521,7 +537,7 @@ fn prompt_shown(
         .iter()
         .enumerate()
         .filter(|(_, row)| asks(spec.question, row))
-        .find_map(|(question, _)| {
+        .filter_map(|(question, _)| {
             if spec
                 .title
                 .is_some_and(|title| !titled(window, question, title))
@@ -569,6 +585,7 @@ fn prompt_shown(
                 differs,
             })
         })
+        .collect()
 }
 
 /// The information panel [`human_prompt_class`] names for a tool that measured
