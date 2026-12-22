@@ -408,20 +408,6 @@ impl Typed {
     }
 }
 
-/// RED scaffold for the frozen resolve specification: the actor and the
-/// clock are not read yet.
-#[cfg(test)]
-pub(crate) fn run_with_actor(
-    ae_home: &Path,
-    tail: &[String],
-    _actor: &str,
-    _now: i64,
-    out: &mut impl Write,
-    err: &mut impl Write,
-) -> crate::error::Result<u8> {
-    run(ae_home, tail, out, err)
-}
-
 /// The state directory under `<ae-home>`.
 fn state_dir(paths: &Paths) -> PathBuf {
     paths.ae_home.join(TEAMS.state_dir)
