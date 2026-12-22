@@ -5093,6 +5093,23 @@ impl<T> CallerRead<T> {
     }
 }
 
+/// The actor `ae teams resolve` audits: `<session>/<agent>` for a seat, and
+/// `human` for a shell or a pane ae did not stamp. A pane whose identity
+/// cannot be read refuses.
+fn teams_caller() -> std::result::Result<String, &'static str> {
+    let Some((viewer, _)) = observe_calling_pane().require()? else {
+        return Ok("human".to_owned());
+    };
+    if viewer.slot.as_deref().is_none_or(str::is_empty) {
+        return Ok("human".to_owned());
+    }
+    Ok(format!(
+        "{}/{}",
+        viewer.session.as_deref().unwrap_or("?"),
+        viewer.agent.as_deref().unwrap_or("?")
+    ))
+}
+
 /// Observe only the caller's own server/pane pair, with #285's one re-ask.
 pub(crate) fn observe_calling_pane() -> CallerRead<(tmux::ObservedViewer, inventory::ServerId)> {
     let pane = doors::calling_pane_id();
@@ -6504,9 +6521,9 @@ pub fn run_with(
         cli::Request::Telegram { tail } => with_state_root(err, |root, err| {
             telegram_lifecycle::run(root, tail, out, err)
         })?,
-        cli::Request::Teams { tail } => {
-            with_state_root(err, |root, err| teams_lifecycle::run(root, tail, out, err))?
-        }
+        cli::Request::Teams { tail } => with_state_root(err, |root, err| {
+            teams_lifecycle::run_by(root, tail, &teams_caller, out, err)
+        })?,
         cli::Request::TeamsRun { tail } => {
             teams_lifecycle::daemon(tail, settings_menu::role_holder, err)?
         }

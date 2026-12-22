@@ -365,6 +365,7 @@ mod tests {
                 state: *state,
                 owner: Owner::Ledger(format!("root-{seq}")),
                 at: STARTED,
+                clean: None,
             };
             private(&intents.join(&intent.nonce), &render_intent(&intent));
         }
@@ -514,6 +515,7 @@ mod tests {
             state: IntentState::NotSent,
             owner: Owner::Ledger("root-1".to_owned()),
             at: STARTED,
+            clean: None,
         };
         private(
             &s.store().join("intents").join(nonce(&epoch, 1)),
@@ -586,6 +588,7 @@ mod tests {
             state: IntentState::Dispatched,
             owner: Owner::Ledger("root-bound".to_owned()),
             at: STARTED,
+            clean: None,
         };
         worker.intents.insert(7, intent);
         let ledger = |ids: &[&str]| -> Vec<Owner> {
@@ -746,6 +749,7 @@ mod tests {
             state: IntentState::Dispatched,
             owner: Owner::Ledger("below-named".to_owned()),
             at: STARTED,
+            clean: None,
         };
         worker.intents.insert(9, intent);
 
@@ -786,6 +790,7 @@ mod tests {
             state: IntentState::Dispatched,
             owner,
             at: STARTED,
+            clean: None,
         };
         let bound = intent.nonce.clone();
         worker.intents.insert(seq, intent);
@@ -1112,6 +1117,7 @@ mod tests {
             state,
             owner,
             at: STARTED,
+            clean: None,
         };
         private(
             &s.store().join("intents").join(&intent.nonce),

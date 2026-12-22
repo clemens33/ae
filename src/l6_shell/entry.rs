@@ -234,8 +234,9 @@ Usage:
                          Toggle the stale-agent watchdog for a session
   ae telegram <start|stop|status>
                          Machine-global Telegram bridge (forwards events to a chat)
-  ae teams <start|stop|status>
-                         Teams bridge, one daemon per state root (off by default)
+  ae teams <start|stop|status|resolve>
+                         Teams bridge, one daemon per state root (off by default);
+                         resolve settles one unresolved post while it is stopped
   ae stop [name]         Pause session, keep ae + agent conversation state for resume
                          (or 'ae stop all')
   ae compact [name]

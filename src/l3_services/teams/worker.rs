@@ -21,6 +21,7 @@ pub use carried::{Carried, Carry};
 pub use live::{Live, journal_claimed, journal_replayed};
 pub use reach::{LocalOutcome, ReachView, reach_line, read_reach};
 pub(super) use store::outbound_history;
+pub use store::{OwnerPlace, UnresolvedView, Verdict};
 #[doc(hidden)]
 pub use store::{
     parse_binding, parse_halt, parse_held, parse_intent, parse_nonce, parse_record, parse_scan,
@@ -113,6 +114,13 @@ pub enum ResolveError {
     NotUnresolved,
     /// The id is already a known created id.
     KnownId,
+    /// A created id of this nonce is durable: the bridge settles it, and no
+    /// owner word may contradict it.
+    Proved,
+    /// The open scan holds a candidate for this nonce.
+    OpenScanCandidate,
+    /// Fewer consecutive clean complete windows than `--not-sent` needs.
+    TooFewCleanScans { clean: u8 },
     /// The resolution could not be written.
     Io,
 }
@@ -298,6 +306,14 @@ impl Worker {
             crash: None,
         };
         worker.load().map_err(|Damage| OpenError::Damaged)?;
+        // An intent written before the clean count existed counts from the
+        // first window that may still count, as if dispatched now.
+        let next = worker.first_countable();
+        for intent in worker.intents.values_mut() {
+            if intent.state == IntentState::Dispatched && intent.clean.is_none() {
+                intent.clean = Some(store::Clean { count: 0, next });
+            }
+        }
         // A store is bound only after it loaded whole.
         if unbound {
             store::write(&worker.paths.file("binding"), &render_binding(&digest))
@@ -353,23 +369,10 @@ impl Worker {
     /// Resolve one unresolved intent by the owner's word.
     ///
     /// # Errors
-    /// The nonce is not unresolved, the id is already known, or the
-    /// resolution could not be written.
+    /// The nonce is not unresolved, a created id of it is durable, the id is
+    /// already known, or the resolution could not be written.
     pub fn resolve(&mut self, nonce: &str, resolution: Resolution) -> Result<(), ResolveError> {
-        if self.dead {
-            return Err(ResolveError::Io);
-        }
-        // A created id the bridge already holds is proof: it is written and
-        // settled before the owner's word is weighed.
-        if self.unwritten.is_some() && self.flush_unwritten().is_err() {
-            return Err(ResolveError::Io);
-        }
-        let seq = self
-            .intents
-            .iter()
-            .find(|(_, intent)| intent.nonce == nonce && intent.state == IntentState::Dispatched)
-            .map(|(seq, _)| *seq)
-            .ok_or(ResolveError::NotUnresolved)?;
+        let seq = self.unproved(nonce)?;
         let done = match resolution {
             Resolution::Sent(id) => {
                 if id.is_empty() || self.sent_ids.contains(&id) {
@@ -387,6 +390,72 @@ impl Worker {
     #[must_use]
     pub const fn is_dead(&self) -> bool {
         self.dead
+    }
+
+    /// Resolve one unresolved intent by the owner's word, under the limits
+    /// of `ae teams resolve`: a durable proof first, then for `NotSent` no
+    /// candidate in the open scan and two consecutive clean complete windows.
+    ///
+    /// # Errors
+    /// As [`Worker::resolve`], plus the open-scan candidate and the count.
+    pub fn resolve_checked(
+        &mut self,
+        nonce: &str,
+        resolution: Resolution,
+    ) -> Result<(), ResolveError> {
+        let seq = self.unproved(nonce)?;
+        if resolution == Resolution::NotSent {
+            let fresh = self
+                .scan
+                .candidates
+                .iter()
+                .filter(|(candidate, _)| candidate == nonce)
+                .flat_map(|(_, ids)| ids.iter())
+                .any(|id| !self.sent_ids.contains(id));
+            if fresh {
+                return Err(ResolveError::OpenScanCandidate);
+            }
+            let clean = self
+                .intents
+                .get(&seq)
+                .and_then(|intent| intent.clean)
+                .map_or(0, |clean| clean.count);
+            if clean < store::CLEAN_NEEDED {
+                return Err(ResolveError::TooFewCleanScans { clean });
+            }
+        }
+        self.resolve(nonce, resolution)
+    }
+
+    /// The seq of the unresolved intent `nonce` that no durable created id
+    /// proves. A created id the bridge already holds is written and settled
+    /// first; one that stays unsettled refuses every owner word.
+    fn unproved(&mut self, nonce: &str) -> Result<u64, ResolveError> {
+        if self.dead {
+            return Err(ResolveError::Io);
+        }
+        if self.unwritten.is_some() && self.flush_unwritten().is_err() {
+            return Err(ResolveError::Io);
+        }
+        let seq = self
+            .intents
+            .iter()
+            .find(|(_, intent)| intent.nonce == nonce && intent.state == IntentState::Dispatched)
+            .map(|(seq, _)| *seq)
+            .ok_or(ResolveError::NotUnresolved)?;
+        if self.sent.iter().any(|row| row.nonce == nonce) {
+            return Err(ResolveError::Proved);
+        }
+        Ok(seq)
+    }
+
+    /// Append one line to the alerts file, durably for the caller: unlike a
+    /// notice, an owner's audit line reports its failure.
+    ///
+    /// # Errors
+    /// The line could not be appended.
+    pub fn append_alert(&self, line: &str) -> std::io::Result<()> {
+        store::append_log(&self.paths.file("alerts"), line)
     }
 
     /// The read-only projection of the bridge state.
@@ -573,6 +642,50 @@ pub fn read_halts(state: &Path) -> Result<Vec<Halt>, Unreadable> {
         .filter(|(kind, _)| rows.iter().any(|row| row.kind == *kind))
         .map(|(_, halt)| *halt)
         .collect())
+}
+
+/// The unresolved intents and the held root count of the bridge state
+/// `state`, read only: `None` when nothing was ever bound and no progress
+/// exists. Binding follows [`Worker::open`]'s four cases, and every other
+/// shape is damage: no link is followed and nothing is created.
+///
+/// # Errors
+/// The state, its binding or its bound store cannot be read strictly.
+pub fn read_unresolved(
+    state: &Path,
+    digest: Option<&str>,
+) -> Result<Option<(Vec<UnresolvedView>, usize)>, Unreadable> {
+    if !store::absent_or_dir(state) {
+        return Err(Unreadable);
+    }
+    if !store::is_dir(state) {
+        return Ok(None);
+    }
+    let root = Paths::new(state, "");
+    let binding =
+        read_with(&root.file("binding"), store::parse_binding).map_err(|Damage| Unreadable)?;
+    let Some(bound) = binding else {
+        let progress = ["scan", "seen", "halt", "current_target", "ingress"]
+            .iter()
+            .any(|name| store::occupied(&root.file(name)));
+        return if progress { Err(Unreadable) } else { Ok(None) };
+    };
+    if digest.is_some_and(|digest| digest != bound) {
+        return Err(Unreadable);
+    }
+    let paths = Paths::new(state, &bound);
+    let dirs = [
+        paths.root.join("targets"),
+        paths.store.clone(),
+        paths.store_file("intents"),
+        paths.ingress_dir(),
+    ];
+    if !store::is_dir(&paths.store) || !dirs.iter().all(|dir| store::absent_or_dir(dir)) {
+        return Err(Unreadable);
+    }
+    store::unresolved_view(state, &bound)
+        .map(Some)
+        .map_err(|Damage| Unreadable)
 }
 
 /// The halts an owner's `ae teams start` releases: everything but `Auth`,

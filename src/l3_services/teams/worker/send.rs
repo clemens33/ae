@@ -7,7 +7,9 @@ use super::super::outbound::{
     PostOutcome, PostRequest, RowSettled, RowSettlement, Settlement, settle_row,
 };
 use super::cycle::Call;
-use super::store::{Intent, IntentState, Owner, Post, SentRow, render_intent, render_sent_ids};
+use super::store::{
+    Clean, Intent, IntentState, Owner, Post, SentRow, render_intent, render_sent_ids,
+};
 use super::{Crash, Cycle, Notice, Step, Stop, Worker};
 use crate::teams::{FailureKind, Halt, Op};
 use std::path::Path;
@@ -147,6 +149,7 @@ impl Worker {
             state: IntentState::Prepared,
             owner: owner.clone(),
             at: now,
+            clean: None,
         };
         if super::store::create_new(&self.paths.intent(&nonce), &render_intent(&intent)).is_err() {
             return Err(self.die());
@@ -160,9 +163,11 @@ impl Worker {
         }
         self.save_owner(owner)?;
         self.at(Crash::Bound)?;
+        let next = self.first_countable();
         if let Some(intent) = self.intents.get_mut(&seq) {
             intent.state = IntentState::Dispatched;
             intent.at = now;
+            intent.clean = Some(Clean { count: 0, next });
         }
         self.save_intent(seq)?;
         self.at(Crash::Dispatched)?;

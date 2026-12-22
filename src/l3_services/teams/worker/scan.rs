@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 
 use super::cycle::{Call, Ctx, owed};
 use super::store::{
-    Damage, Effect, Episode, MINT_TRIES, Owner, Pinned, Post, Record, STALE_CAP, SeenRow,
-    append_capped, mint_id, occupied, parse_selection, read_with, record_name, render_held,
-    render_seen, sync_dir,
+    CLEAN_NEEDED, Clean, Damage, Effect, Episode, IntentState, MINT_TRIES, Owner, Pinned, Post,
+    Record, STALE_CAP, SeenRow, append_capped, mint_id, occupied, parse_selection, read_with,
+    record_name, render_held, render_seen, sync_dir,
 };
 use super::{Crash, Cycle, Notice, Step, Stop, Worker, texts};
 use crate::json::Value;
@@ -154,7 +154,8 @@ impl Worker {
             self.scan.candidates.clear();
             self.scan.listed.clear();
             self.class("cursor", now, out)?;
-            return self.save_scan();
+            self.save_scan()?;
+            return self.restart_credit();
         }
         self.set_halt(Halt::Target, now, out)?;
         Err(Stop::Calls)
@@ -178,7 +179,46 @@ impl Worker {
         self.scan.cut_restarts = restarts;
         self.scan.candidates.clear();
         self.scan.listed.clear();
-        self.save_scan()
+        self.save_scan()?;
+        self.restart_credit()
+    }
+
+    /// A traversal restarted at page one after a dispatch inherits nothing
+    /// from before it, so its window may count for that intent. The scan is
+    /// durable first: a crash between the two writes loses the credit and
+    /// never grants one.
+    fn restart_credit(&mut self) -> Step {
+        let after = self.scan.scan.saturating_add(1);
+        let seqs: Vec<u64> = self
+            .intents
+            .iter()
+            .filter(|(_, intent)| {
+                intent.state == IntentState::Dispatched
+                    && intent.clean.is_some_and(|clean| clean.next == after)
+            })
+            .map(|(seq, _)| *seq)
+            .collect();
+        for seq in seqs {
+            if let Some(clean) = self.intents.get_mut(&seq).and_then(|i| i.clean.as_mut()) {
+                clean.next = self.scan.scan;
+            }
+            self.save_intent(seq)?;
+        }
+        Ok(())
+    }
+
+    /// The first scan whose window may count for an intent dispatched now:
+    /// the current one only while its traversal has not begun.
+    pub(super) fn first_countable(&self) -> u64 {
+        let begun = self.scan.pages > 0
+            || self.scan.cursor.is_some()
+            || !self.scan.inflight.is_empty()
+            || !self.scan.listed.is_empty();
+        if begun {
+            self.scan.scan.saturating_add(1)
+        } else {
+            self.scan.scan
+        }
     }
 
     /// Dispose one page, then checkpoint it.
@@ -189,11 +229,6 @@ impl Worker {
         cx: Ctx<'_>,
         out: &mut Cycle,
     ) -> Step {
-        // The held file keeps the latest window's roots: the last complete
-        // window's until the first page of the next one replaces them.
-        if self.scan.pages == 0 {
-            self.held.clear();
-        }
         let mut items: Vec<Item> = Vec::new();
         for value in values {
             match Item::read(value) {
@@ -231,6 +266,10 @@ impl Worker {
         if changed {
             self.save_seen()?;
         }
+        // A seen root is disposed, also one a crash left held: only an
+        // undisposed root stays held and keeps its age exemption.
+        let seen = &self.seen;
+        self.held.retain(|id| !seen.contains_key(id));
         let held = render_held(&self.held);
         let path = self.paths.store_file("held");
         self.persist(&path, &held)?;
@@ -309,7 +348,8 @@ impl Worker {
             }
             return Ok(Disposal::Seen);
         }
-        if created < cx.floor() {
+        // A root held behind an unresolved intent is never dropped for age.
+        if created < cx.floor() && !self.held.iter().any(|held| *held == item.id) {
             let line = Value::obj([
                 ("id", Value::str(item.id.as_str())),
                 ("created", Value::Num(created)),
@@ -609,6 +649,15 @@ impl Worker {
             self.save_halt()?;
         }
         self.evict(cx.floor())?;
+        // A held root this complete traversal did not list is gone.
+        let listed: BTreeSet<&str> = self.scan.listed.iter().map(String::as_str).collect();
+        let before = self.held.len();
+        self.held.retain(|id| listed.contains(id.as_str()));
+        if self.held.len() != before {
+            let held = render_held(&self.held);
+            let path = self.paths.store_file("held");
+            self.persist(&path, &held)?;
+        }
         self.scan.scan = self.scan.scan.saturating_add(1);
         self.scan.cursor = None;
         self.scan.pages = 0;
@@ -625,6 +674,8 @@ impl Worker {
     fn reconcile(&mut self, now: i64, out: &mut Cycle) -> Step {
         let unresolved: Vec<(u64, String)> = self.unresolved().collect();
         let held = self.held.len();
+        // A window with an unreadable item cannot rule out a hidden copy.
+        let malformed = self.scan.classes.iter().any(|class| class == "malformed");
         for (seq, nonce) in unresolved {
             let fresh: Vec<String> = self
                 .scan
@@ -639,6 +690,7 @@ impl Worker {
                 self.created(seq, id.clone())?;
                 continue;
             }
+            self.count_clean(seq, fresh.is_empty() && !malformed)?;
             if fresh.len() > 1 && self.tell(&format!("dup:{nonce}")) {
                 self.save_halt()?;
                 let nonce = nonce.clone();
@@ -650,6 +702,38 @@ impl Worker {
             }
         }
         Ok(())
+    }
+
+    /// Credit or reset the clean count of one unresolved intent for the
+    /// complete window `self.scan.scan`. A window counts once: a replayed
+    /// completion finds `next` past it. A legacy intent, written before the
+    /// count existed, starts its count with the next window.
+    fn count_clean(&mut self, seq: u64, clean: bool) -> Step {
+        let scan = self.scan.scan;
+        let Some(next) = scan
+            .checked_add(1)
+            .filter(|next| i64::try_from(*next).is_ok())
+        else {
+            return Ok(());
+        };
+        let Some(intent) = self.intents.get_mut(&seq) else {
+            return Ok(());
+        };
+        // A legacy intent counts from the next window on.
+        let Some(evidence) = intent.clean.as_mut() else {
+            intent.clean = Some(Clean { count: 0, next });
+            return self.save_intent(seq);
+        };
+        if scan < evidence.next {
+            return Ok(());
+        }
+        evidence.count = if clean {
+            evidence.count.saturating_add(1).min(CLEAN_NEEDED)
+        } else {
+            0
+        };
+        evidence.next = next;
+        self.save_intent(seq)
     }
 
     /// Evict seen ids and prune ledger records that fell below the horizon.

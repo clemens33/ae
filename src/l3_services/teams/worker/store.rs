@@ -689,6 +689,18 @@ pub enum IntentState {
     NotSent,
 }
 
+/// The clean complete windows an owner's `--not-sent` needs.
+pub const CLEAN_NEEDED: u8 = 2;
+
+/// The clean-scan evidence of one dispatched intent: how many consecutive
+/// complete windows found no candidate for its nonce, and the first scan
+/// number whose window may still count. A window counts once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clean {
+    pub count: u8,
+    pub next: u64,
+}
+
 /// One send intent of the provenance store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Intent {
@@ -698,6 +710,8 @@ pub struct Intent {
     pub state: IntentState,
     pub owner: Owner,
     pub at: i64,
+    /// `None` for an intent written before the count existed.
+    pub clean: Option<Clean>,
 }
 
 fn intent_from(value: &Value) -> Option<Intent> {
@@ -727,12 +741,24 @@ fn intent_from(value: &Value) -> Option<Intent> {
     if state == IntentState::Prepared && owner.is_done() {
         return None;
     }
+    // Both evidence fields or neither: a legacy intent has none.
+    let clean = match (value.get("clean"), value.get("next")) {
+        (None, None) => None,
+        (Some(_), Some(_)) => Some(Clean {
+            count: count(value, "clean")
+                .and_then(|n| u8::try_from(n).ok())
+                .filter(|n| *n <= CLEAN_NEEDED)?,
+            next: count(value, "next")?,
+        }),
+        _ => return None,
+    };
     Some(Intent {
         nonce: text(value, "nonce").filter(|n| valid_nonce(n))?,
         hash: text(value, "hash").filter(|h| is_digest(h))?,
         state,
         owner,
         at: num(value, "at")?,
+        clean,
     })
 }
 
@@ -757,6 +783,12 @@ fn intent_to(intent: &Intent) -> Value {
         ("owner", Value::str(key)),
         ("at", Value::Num(intent.at)),
     ];
+    if let Some(clean) = intent.clean {
+        fields.extend([
+            ("clean", num_u(u64::from(clean.count))),
+            ("next", num_u(clean.next)),
+        ]);
+    }
     match &intent.owner {
         Owner::Ledger(_) | Owner::Episode(_) => {}
         Owner::Row { row, done } => {
@@ -825,6 +857,126 @@ pub(in crate::l3_services::teams) fn outbound_history(root: &Path, digest: &str)
         }
     }
     Some(false)
+}
+
+/// Where the owner of one unresolved intent lives, content-free.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnerPlace {
+    /// A chat row of the session whose meta at `dir` carries `session_id`.
+    Row { dir: PathBuf, session_id: String },
+    /// A DECIDE opening of the session `session_id`.
+    Decide { session_id: String },
+    /// An inbound root's answer; a chat pin names its session.
+    Ledger {
+        chat: Option<(String, PathBuf, String)>,
+    },
+    /// A bridge notice: no session.
+    Notice,
+}
+
+/// What the scans say so far about one unresolved intent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// A created id is durable; its settlement is pending.
+    Proved,
+    /// The open scan found one candidate.
+    OpenOne,
+    /// The open scan found more than one.
+    OpenMany,
+    /// The last complete window found none.
+    Clean,
+    /// A complete window found more than one.
+    Duplicate,
+    /// No complete window after the dispatch was counted yet.
+    NotScanned,
+}
+
+/// One unresolved intent as `ae teams status` shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnresolvedView {
+    pub nonce: String,
+    pub at: i64,
+    pub owner: OwnerPlace,
+    pub clean: u8,
+    pub verdict: Verdict,
+}
+
+/// The unresolved intents of the store for `digest`, oldest seq first, and
+/// the held root count; read only, every file strictly.
+pub(in crate::l3_services::teams) fn unresolved_view(
+    root: &Path,
+    digest: &str,
+) -> Result<(Vec<UnresolvedView>, usize), Damage> {
+    let paths = Paths::new(root, digest);
+    let manifest = read_with(&paths.store_file("nonce"), parse_nonce)?.ok_or(Damage)?;
+    let sent = read_with(&paths.store_file("sent-ids"), parse_sent_ids)?.ok_or(Damage)?;
+    let held = read_with(&paths.store_file("held"), parse_held)?.ok_or(Damage)?;
+    let scan = read_with(&paths.file("scan"), parse_scan)?.unwrap_or_default();
+    let halt = read_with(&paths.file("halt"), parse_halt)?.unwrap_or_default();
+    let mut views = Vec::new();
+    for seq in manifest.expected() {
+        let nonce = manifest.nonce(seq);
+        let intent = read_with(&paths.intent(&nonce), parse_intent)?.ok_or(Damage)?;
+        if intent.nonce != nonce {
+            return Err(Damage);
+        }
+        if intent.state != IntentState::Dispatched {
+            continue;
+        }
+        let owner = match &intent.owner {
+            Owner::Row { row, .. } => OwnerPlace::Row {
+                dir: row.occurrence.meta_dir.clone(),
+                session_id: row.occurrence.session_id.clone(),
+            },
+            Owner::Decide { key, .. } => OwnerPlace::Decide {
+                session_id: key.split(':').next().unwrap_or_default().to_owned(),
+            },
+            Owner::Ledger(id) => {
+                let record = read_with(&paths.record(id), parse_record)?;
+                let chat = match record.map(|record| record.pinned) {
+                    Some(Pinned::Chat {
+                        session,
+                        dir,
+                        session_id,
+                        ..
+                    }) => Some((session, PathBuf::from(dir), session_id)),
+                    _ => None,
+                };
+                OwnerPlace::Ledger { chat }
+            }
+            Owner::Episode(_) => OwnerPlace::Notice,
+        };
+        let fresh: std::collections::BTreeSet<&str> = scan
+            .candidates
+            .iter()
+            .filter(|(candidate, _)| *candidate == nonce)
+            .flat_map(|(_, ids)| ids.iter())
+            .filter(|id| !sent.iter().any(|row| row.id == **id))
+            .map(String::as_str)
+            .collect();
+        let clean = intent.clean.map_or(0, |clean| clean.count);
+        let verdict = if sent.iter().any(|row| row.nonce == nonce) {
+            Verdict::Proved
+        } else if fresh.len() == 1 {
+            Verdict::OpenOne
+        } else if fresh.len() > 1 {
+            Verdict::OpenMany
+        } else if clean >= 1 {
+            Verdict::Clean
+        } else if halt.told.iter().any(|key| *key == format!("dup:{nonce}")) {
+            Verdict::Duplicate
+        } else {
+            Verdict::NotScanned
+        };
+        views.push(UnresolvedView {
+            nonce,
+            at: intent.at,
+            owner,
+            clean,
+            verdict,
+        });
+    }
+    Ok((views, held.len()))
 }
 
 /// The row an intent names: its line hash is the intent's owner key.
@@ -1686,6 +1838,7 @@ mod tests {
             state: IntentState::Dispatched,
             owner,
             at: 1_767_225_600,
+            clean: None,
         }
     }
 
@@ -1939,6 +2092,7 @@ mod tests {
                     state,
                     owner,
                     at: 77,
+                    clean: None,
                 };
                 let text = format!(
                     "{{\"nonce\":\"abcdefgh-c\",\"hash\":\"{HASH}\",\"state\":\"{word}\",\"kind\":\"{kind}\",\"owner\":\"{key}\",\"at\":77}}\n"

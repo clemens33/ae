@@ -1,4 +1,4 @@
-//! `teams start|stop|status` — the Teams bridge's LIFECYCLE.
+//! `teams start|stop|status|resolve` — the Teams bridge's LIFECYCLE.
 //!
 //! One daemon per state root: the owner lock `<ae-home>/teams/owner.lock`
 //! decides it, whatever tmux server the daemon runs on. The daemon
@@ -27,6 +27,7 @@ use crate::{tmux, transport};
 mod daemon;
 pub(crate) mod intent;
 pub mod owner;
+mod resolve;
 pub mod source;
 
 #[cfg(test)]
@@ -40,7 +41,10 @@ use owner::{Owner, Record};
 use source::{Source, SourceRead, Told};
 
 /// The usage line, plus the two path and two server flags.
-pub const USAGE: &str = "Usage: ae teams <start|stop|status> [--config <file>] [--home <dir>] [--server-kind <kind>] [--server <value>]";
+pub const USAGE: &str = "Usage: ae teams <start|stop|status|resolve <nonce> (--not-sent|--sent <created-id>)> [--config <file>] [--home <dir>] [--server-kind <kind>] [--server <value>]";
+
+/// Why a resolve that cannot name its caller refuses.
+const UNKNOWN_CALLER: &str = "Error: ae teams resolve could not name its caller; run it from your own ae pane or a plain shell";
 
 /// The tmux session the bridge runs in.
 pub const TMUX_SESSION: &str = "ae-teams";
@@ -239,8 +243,9 @@ fn write_halts(state_dir: &Path, out: &mut impl Write) -> crate::error::Result<(
     Ok(())
 }
 
-/// `teams <start|stop|status> [--config <file>] [--home <dir>] [--server-kind
-/// <kind>] [--server <value>]`.
+/// `teams <start|stop|status|resolve …> [--config <file>] [--home <dir>]
+/// [--server-kind <kind>] [--server <value>]`. A `resolve` from here cannot
+/// name its caller and refuses: the CLI enters through [`run_by`].
 ///
 /// # Errors
 ///
@@ -251,8 +256,53 @@ pub fn run(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
+    let now = crate::time::Timestamp::now().epoch();
+    run_inner(ae_home, tail, &|| Err(UNKNOWN_CALLER), now, out, err)
+}
+
+/// [`run`] for the CLI: `caller` names the actor of a `resolve`, and only
+/// that verb reads it, so `start`, `stop` and `status` admit every caller
+/// exactly as before.
+///
+/// # Errors
+///
+/// Only writing to `out`/`err`; every refusal is an exit code, not an `Err`.
+pub fn run_by(
+    ae_home: &Path,
+    tail: &[String],
+    caller: &dyn Fn() -> Result<String, &'static str>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
+    let now = crate::time::Timestamp::now().epoch();
+    run_inner(ae_home, tail, caller, now, out, err)
+}
+
+/// [`run`] with a fixed actor and clock, for the resolve specification.
+#[cfg(test)]
+pub(crate) fn run_with_actor(
+    ae_home: &Path,
+    tail: &[String],
+    actor: &str,
+    now: i64,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
+    run_inner(ae_home, tail, &|| Ok(actor.to_owned()), now, out, err)
+}
+
+fn run_inner(
+    ae_home: &Path,
+    tail: &[String],
+    caller: &dyn Fn() -> Result<String, &'static str>,
+    now: i64,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
     let mut typed = Typed::default();
     let mut action = None;
+    // The words of a `resolve`, its `--sent` value kept beside its flag.
+    let mut words: Vec<String> = Vec::new();
     let (mut kind, mut value) = (String::new(), String::new());
     let mut rest = tail;
     while let [word, after @ ..] = rest {
@@ -273,7 +323,20 @@ pub fn run(
                 }
                 rest = tail;
             }
-            "start" | "stop" | "status" if action.is_none() => action = Some(word.clone()),
+            "start" | "stop" | "status" | "resolve" if action.is_none() => {
+                action = Some(word.clone());
+            }
+            _ if action.as_deref() == Some("resolve") => {
+                words.push(word.clone());
+                if word == "--sent" {
+                    let Some((id, tail)) = rest.split_first() else {
+                        writeln!(err, "{USAGE}")?;
+                        return Ok(EXIT_USAGE);
+                    };
+                    words.push(id.clone());
+                    rest = tail;
+                }
+            }
             _ => {
                 writeln!(err, "{USAGE}")?;
                 return Ok(EXIT_USAGE);
@@ -297,8 +360,58 @@ pub fn run(
             }
         }
         "stop" => stop(ae_home, &typed, out, err),
+        "resolve" => {
+            let Some(request) = resolve::parse(&words) else {
+                writeln!(err, "{USAGE}")?;
+                return Ok(EXIT_USAGE);
+            };
+            match caller() {
+                Ok(actor) => resolve_typed(ae_home, &typed, &request, &actor, now, out, err),
+                Err(why) => {
+                    writeln!(err, "{why}")?;
+                    Ok(EXIT_FAILED)
+                }
+            }
+        }
         // A bare `ae teams` is `status`.
-        _ => status_typed(ae_home, &typed, out, err),
+        _ => status_typed(ae_home, &typed, now, out, err),
+    }
+}
+
+/// `teams resolve` for the typed paths, as `status` resolves them: it acts
+/// on the recorded source, and a typed path that differs from it names no
+/// bridge here.
+fn resolve_typed(
+    ae_home: &Path,
+    typed: &Typed,
+    request: &resolve::Request,
+    actor: &str,
+    now: i64,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
+    match typed.resolve(ae_home) {
+        Resolved::Same(paths) => resolve::resolve(&paths, request, actor, now, out, err),
+        Resolved::Damaged => {
+            writeln!(
+                err,
+                "ae teams: the bridge source is unreadable ({}); nothing was resolved",
+                ae_home
+                    .join(TEAMS.state_dir)
+                    .join(source::SOURCE_FILE)
+                    .display()
+            )?;
+            Ok(EXIT_FAILED)
+        }
+        Resolved::Differs(recorded, _) => {
+            writeln!(
+                err,
+                "ae teams: the bridge runs from {} (home {}); a different --config or --home names no bridge here; nothing was resolved",
+                recorded.config.display(),
+                recorded.home.display()
+            )?;
+            Ok(EXIT_FAILED)
+        }
     }
 }
 
@@ -921,12 +1034,13 @@ fn owner_freed(state: &Path, pid: u32) -> Result<(), String> {
 fn status_typed(
     ae_home: &Path,
     typed: &Typed,
+    now: i64,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
     match typed.resolve(ae_home) {
-        Resolved::Same(paths) => status(&paths, true, out),
-        Resolved::Damaged => status(&Paths::under(ae_home), false, out),
+        Resolved::Same(paths) => status(&paths, true, now, out),
+        Resolved::Damaged => status(&Paths::under(ae_home), false, now, out),
         Resolved::Differs(recorded, _) => {
             writeln!(
                 err,
@@ -939,10 +1053,15 @@ fn status_typed(
     }
 }
 
-/// `teams status` — intent, runtime and halts; it writes and creates nothing.
-/// Without a readable source (`sourced` false) the intent is unknown: the
-/// default paths say nothing about the bridge.
-fn status(paths: &Paths, sourced: bool, out: &mut impl Write) -> crate::error::Result<u8> {
+/// `teams status` — intent, runtime, halts and the unresolved posts; it
+/// writes and creates nothing. Without a readable source (`sourced` false)
+/// the intent is unknown: the default paths say nothing about the bridge.
+fn status(
+    paths: &Paths,
+    sourced: bool,
+    now: i64,
+    out: &mut impl Write,
+) -> crate::error::Result<u8> {
     let state = state_dir(paths);
     writeln!(out, "ae teams:")?;
     let intent = sourced.then(|| intent::read(&paths.config));
@@ -966,9 +1085,13 @@ fn status(paths: &Paths, sourced: bool, out: &mut impl Write) -> crate::error::R
     }
     // The daemon's own loader: a status that says OK is a start that will not
     // refuse on settings.
+    let mut digest = None;
     if matches!(intent, Some(Ok(Intent::Section { .. }))) {
         match load_settings(&paths.config, &paths.home) {
-            Ok(Some(_)) => writeln!(out, "  config:  OK")?,
+            Ok(Some(settings)) => {
+                writeln!(out, "  config:  OK")?;
+                digest = Some(settings.binding_digest());
+            }
             Ok(None) => {}
             Err(why) => writeln!(out, "  config:  ERROR — {why}")?,
         }
@@ -994,6 +1117,7 @@ fn status(paths: &Paths, sourced: bool, out: &mut impl Write) -> crate::error::R
     }
     write_halts(&state, out)?;
     writeln!(out, "  {}", reach_text(&state))?;
+    resolve::write_status(paths, digest.as_deref(), now, out)?;
     writeln!(out, "  alerts:  {}", state.join("alerts").display())?;
     Ok(0)
 }

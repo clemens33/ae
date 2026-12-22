@@ -14,8 +14,9 @@ pub use outbound::{
 pub use settings::{Settings, SettingsError, load_settings, parse_target};
 pub use wire::{cursor_matches, read_envelope};
 pub use worker::{
-    Carried, Carry, Cycle, Effects, Live, Notice, OpenError, Resolution, ResolveError, Status,
-    Unreadable, Worker, journal_claimed, journal_replayed,
+    Carried, Carry, Cycle, Effects, Live, Notice, OpenError, OwnerPlace, Resolution, ResolveError,
+    Status, Unreadable, UnresolvedView, Verdict, Worker, journal_claimed, journal_replayed,
+    read_unresolved,
 };
 pub use worker::{ReachView, reach_line, read_halts, read_reach};
 #[doc(hidden)]
