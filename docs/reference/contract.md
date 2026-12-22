@@ -303,7 +303,9 @@ A seat whose screen ae cannot read opens a dialog-stuck episode in its own journ
 episode of another session first, once per episode, as
 `dialog: <session>:<agent> pane <pane> profile <profile> cause <cause> frame <frame> episode <id> — inspect: ae @<session> peek <agent>; hand it to the owner`.
 A page shows at most its line cap of them, and the rest stay owed to the next pulse. ae sends
-no key to that pane and has no answer route for it yet. The orchestrator seat cannot hear its
+no key to that pane and has no answer route for it yet. The orchestrator reads the DIALOG STUCK rule in the
+`OPERATING RULES` section of its launch text (`src/l3_services/render.rs`): inspect the seat
+with `peek`, hand it to the owner, never type or press anything in its pane. The orchestrator seat cannot hear its
 own episode: its watchdog writes one targetless owner `chat` row per episode, which the bridges
 mirror, and the watchdog of every other session tells its own lead pair once
 (`dialog-stuck-notice`). When the role census cannot prove the one seat, that notice says
