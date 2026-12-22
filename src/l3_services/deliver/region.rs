@@ -1621,6 +1621,29 @@ mod tests {
         }
     }
 
+    /// A status row wider than the rules hides the box end from `content_end`;
+    /// the title still fences the box it is measured on.
+    #[test]
+    fn a_cut_title_fences_the_box_under_a_wider_status_row() {
+        let scrolled = include_str!(
+            "../../../tests/fixtures/harness-state/unknownframe/B-scrolled-above-fullscreen-2.1.353-80x24.txt"
+        );
+        let old = scrolled
+            .lines()
+            .find(|row| row.starts_with("─── ↑ 8 more "))
+            .expect("scroll");
+        let idle = include_str!(
+            "../../../tests/fixtures/harness-state/unknownframe/Anext-Bcut-idle-fullscreen-2.1.354-80x23.txt"
+        );
+        let wide = format!("{old}\n{}\n  {}", idle.trim_end(), "x".repeat(90));
+        let segments = parse(&wide);
+        assert!(!super::clipped(&segments), "{wide}");
+        assert!(
+            super::gather(&segments, InputModel::BorderDelimited).is_some_and(|found| found.fenced),
+            "{wide}"
+        );
+    }
+
     /// The REAL stuck composer — muse-spark-1.3 via the muse CLI, captured
     /// 2026-09-14. The harness REFUSED the pasted turn and its composer still
     /// holds the staged token; provenance is beside the file.
