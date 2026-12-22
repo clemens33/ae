@@ -1,10 +1,42 @@
 //! A seat whose screen the watchdog cannot read: the dialog-stuck episode
 //! decision, its frame hash and its notice receipts.
 //!
-//! RED stub: every function returns its neutral value; the behaviour lands
-//! with the implementation.
+//! The seat's own session journal holds the episode: a `dialog-stuck` row
+//! opens it, a `dialog-stuck-cleared` row of the same `ref` closes it. Both
+//! carry the complete target route, so a rename keeps them by the session
+//! uuid. The summary is a closed `key=value` grammar, read back here; the
+//! journal is hostile input, so a row that breaks the grammar opens nothing.
+//! Nothing here reads a clock, a file or a pane.
 
-use crate::events::{Event, SessionKey};
+use crate::conversation;
+use crate::events::{Event, Identity, SessionKey};
+use crate::watchdog::quietbound::quiet_bound;
+use crate::watchdog::{WATCHDOG_ACTOR, event_is_actor_in, event_is_addressed_to_in};
+
+/// The row that opens an episode.
+pub const OPEN_ACTION: &str = "dialog-stuck";
+/// The row that closes an episode; `ref` = its id.
+pub const CLEARED_ACTION: &str = "dialog-stuck-cleared";
+/// A dispatched reseat refused because the judged frame reads unknown.
+pub const DISPATCHED_ACTION: &str = "reseat-unknown-frame";
+/// The receipt of one lead notice; `ref` = `<episode>#<slot>`.
+pub const NOTICE_ACTION: &str = "dialog-stuck-notice";
+/// The actor of a dispatched refusal row.
+pub const DISPATCH_ACTOR: &str = "ae/orchestrator";
+/// The fixed opening of the owner row's text.
+pub const OWNER_MARK: &str = "dialog stuck: ";
+/// The prefix of a minted episode id.
+pub const EPISODE_PREFIX: &str = "dg";
+/// Consecutive unknown readings that open an episode for a modelled tool.
+pub const STREAK: u32 = 3;
+/// The longest profile key a line names whole.
+pub const MAX_PROFILE_BYTES: usize = 96;
+
+/// The automatic reseat rows (`crate::autoreseat::HELD_ACTION` and
+/// `REFUSED_ACTION`) whose class word can name an unknown frame.
+const AUTO_ACTIONS: [&str; 2] = ["auto-reseat-held", "auto-reseat-refused"];
+/// The class word an automatic reseat row writes for an unknown frame.
+const AUTO_UNKNOWN: &str = "unknown-frame";
 
 /// Why an episode opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,19 +49,53 @@ pub enum Cause {
     PastBound,
 }
 
+impl Cause {
+    /// The word rows, items and lines carry.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Unknown3 => "unknown-3",
+            Self::ReseatRefused => "reseat-refused",
+            Self::PastBound => "past-bound",
+        }
+    }
+
+    /// The cause `word` names, or `None`.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        [Self::Unknown3, Self::ReseatRefused, Self::PastBound]
+            .into_iter()
+            .find(|cause| cause.word() == word)
+    }
+}
+
 /// One tool start: `<slot>:<launch_id>:<pid>` and the process start time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Start {
     /// The start token.
     pub start: String,
-    /// The process start time (`lstart`).
+    /// The process start time (`lstart`, letters and digits).
     pub start_at: String,
+}
+
+impl Start {
+    /// The launch id of the start, when it is a start of `slot`.
+    #[must_use]
+    pub fn launch_of(&self, slot: &str) -> Option<&str> {
+        let (rest, pid) = self.start.rsplit_once(':')?;
+        let (own, launch) = rest.rsplit_once(':')?;
+        (own == slot
+            && !launch.is_empty()
+            && !pid.is_empty()
+            && pid.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(launch)
+    }
 }
 
 /// One cycle's checked reading of the seat's screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sample {
-    /// No checked screen this cycle.
+    /// No checked screen this cycle, or the two captures disagree.
     Missing,
     /// A frame the model knows.
     Known(Start),
@@ -42,17 +108,67 @@ pub enum Sample {
     },
 }
 
-/// The `profile=` value of an open row.
+/// The `profile` field of a row or an item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Profile {
-    /// A valid profile key.
+    /// A profile key a line names whole.
     Key(String),
-    /// A valid key too long to show.
+    /// A profile key too long to show.
     Long,
     /// A value that is not a profile key.
     Unreadable,
-    /// No profile.
+    /// No profile recorded.
     None,
+}
+
+impl Profile {
+    /// The field for a recorded profile, or for a field already encoded.
+    #[must_use]
+    pub fn of(raw: Option<&str>) -> Self {
+        match raw.unwrap_or_default() {
+            "" | "-" => Self::None,
+            "<long>" => Self::Long,
+            "<unreadable>" => Self::Unreadable,
+            key if crate::config::is_config_key(key) => {
+                if key.len() <= MAX_PROFILE_BYTES {
+                    Self::Key(key.to_owned())
+                } else {
+                    Self::Long
+                }
+            }
+            _ => Self::Unreadable,
+        }
+    }
+
+    /// The field as a row or an item spells it.
+    #[must_use]
+    pub fn token(&self) -> &str {
+        match self {
+            Self::Key(key) => key,
+            Self::Long => "<long>",
+            Self::Unreadable => "<unreadable>",
+            Self::None => "-",
+        }
+    }
+
+    /// The field as a line spells it.
+    #[must_use]
+    pub fn words(&self) -> &str {
+        match self {
+            Self::Key(key) => key,
+            Self::Long => "<long, see ae list>",
+            Self::Unreadable => "<unreadable, see ae list>",
+            Self::None => "none",
+        }
+    }
+
+    /// The profile a token names, or `None` when the token is no field the
+    /// writer builds.
+    #[must_use]
+    pub fn parse(token: &str) -> Option<Self> {
+        let profile = Self::of(Some(token));
+        (profile.token() == token && !token.is_empty()).then_some(profile)
+    }
 }
 
 /// One open episode, as its open row records it.
@@ -66,17 +182,18 @@ pub struct Episode {
     pub start: Start,
     /// The frame hash it opened on.
     pub frame: String,
-    /// The index of its open row.
+    /// The position of its open row in the journal.
     pub at: usize,
-    /// The target agent.
+    /// The target agent of the open row.
     pub agent: String,
-    /// The target pane.
+    /// The target pane of the open row.
     pub pane: String,
-    /// The target profile.
+    /// The profile the open row recorded.
     pub profile: Profile,
 }
 
-/// The proof that the seat's own queued reseat is current.
+/// The proof that the seat's own queued reseat is current: the launch id
+/// its request names, checked against the session's meta by the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldProof {
     /// The launch id the request names.
@@ -94,65 +211,480 @@ pub enum Step {
     Close {
         /// The episode id.
         id: String,
-        /// Why it closed.
+        /// Why it closed: `recovered` or `boundary`.
         why: &'static str,
     },
 }
 
-/// The hash of the visible rows. RED stub: empty.
+/// The hash of the visible rows: SHA-256, lowercase hex, of the rows with
+/// their trailing whitespace trimmed and the trailing blank rows dropped,
+/// joined by LF.
 #[must_use]
-pub fn frame_hash(_screen: &str) -> String {
-    String::new()
+pub fn frame_hash(screen: &str) -> String {
+    let mut rows: Vec<&str> = screen.lines().map(str::trim_end).collect();
+    while rows.last().is_some_and(|row| row.is_empty()) {
+        rows.pop();
+    }
+    let digest = ring::digest::digest(&ring::digest::SHA256, rows.join("\n").as_bytes());
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for byte in digest.as_ref() {
+        out.push(char::from(HEX[usize::from(byte >> 4)]));
+        out.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    out
 }
 
-/// The seat's open episode. RED stub: none.
+/// Whether `text` is a frame hash: 64 lowercase hex digits.
 #[must_use]
-pub fn open_episode(_events: &[Event], _session: SessionKey<'_>, _slot: &str) -> Option<Episode> {
-    None
+pub fn frame_ok(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// The decision for this cycle. RED stub: hold.
+/// Whether `id` is a minted episode id: `dg-<YYYYMMDDTHHMMSSZ>-<8 hex>`.
+#[must_use]
+pub fn episode_ok(id: &str) -> bool {
+    let Some(rest) = id.strip_prefix("dg-") else {
+        return false;
+    };
+    let Some((stamp, entropy)) = rest.split_once('-') else {
+        return false;
+    };
+    let stamp = stamp.as_bytes();
+    stamp.len() == 16
+        && stamp[..8].iter().all(u8::is_ascii_digit)
+        && stamp[8] == b'T'
+        && stamp[9..15].iter().all(u8::is_ascii_digit)
+        && stamp[15] == b'Z'
+        && entropy.len() == 8
+        && entropy
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Whether `pane` is a tmux pane id: `%` and 1 to 15 digits.
+#[must_use]
+pub fn pane_ok(pane: &str) -> bool {
+    pane.strip_prefix('%').is_some_and(|digits| {
+        (1..=15).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+/// Whether `start_at` is a process start identity: letters and digits.
+fn start_at_ok(start_at: &str) -> bool {
+    !start_at.is_empty()
+        && start_at.len() <= 64
+        && start_at.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// The summary of an open row.
+#[must_use]
+pub fn open_summary(cause: Cause, start: &Start, frame: &str, profile: &Profile) -> String {
+    format!(
+        "cause={} start={} start_at={} frame={frame} profile={}",
+        cause.word(),
+        start.start,
+        start.start_at,
+        profile.token()
+    )
+}
+
+/// The summary of a dispatched refusal row; `frame` is `-` when none.
+#[must_use]
+pub fn dispatched_summary(start_at: &str, frame: Option<&str>) -> String {
+    format!("start_at={start_at} frame={}", frame.unwrap_or("-"))
+}
+
+/// Whether the row's target route is the stable route of `slot` in
+/// `session`: an id-pinned route, never a display name or half a route.
+fn routed_to(event: &Event, session: SessionKey<'_>, slot: &str) -> bool {
+    matches!(event.target_identity(), Some(Identity::Stable { .. }))
+        && event_is_addressed_to_in(event, session, slot, "")
+}
+
+/// The fields of a closed `key=value` summary, in the order `keys` names.
+fn fields<'a, const N: usize>(summary: &'a str, keys: [&str; N]) -> Option<[&'a str; N]> {
+    let tokens: Vec<&str> = summary.split(' ').collect();
+    if tokens.len() != N {
+        return None;
+    }
+    let mut out = [""; N];
+    for ((slot, token), key) in out.iter_mut().zip(&tokens).zip(keys) {
+        *slot = token.strip_prefix(key)?.strip_prefix('=')?;
+    }
+    Some(out)
+}
+
+/// The episode an open row records, when every field is valid.
+fn opened(event: &Event, at: usize, slot: &str) -> Option<Episode> {
+    let id = event.reference.as_deref()?;
+    let [cause, start, start_at, frame, profile] = fields(
+        event.summary.as_deref()?,
+        ["cause", "start", "start_at", "frame", "profile"],
+    )?;
+    let start = Start {
+        start: start.to_owned(),
+        start_at: start_at.to_owned(),
+    };
+    let agent = event.target.as_deref()?;
+    let pane = event.target_pane.as_deref()?;
+    let valid = episode_ok(id)
+        && start.launch_of(slot).is_some()
+        && start_at_ok(&start.start_at)
+        && frame_ok(frame)
+        && pane_ok(pane)
+        && !agent.is_empty();
+    if !valid {
+        return None;
+    }
+    Some(Episode {
+        id: id.to_owned(),
+        cause: Cause::parse(cause)?,
+        start,
+        frame: frame.to_owned(),
+        at,
+        agent: agent.to_owned(),
+        pane: pane.to_owned(),
+        profile: Profile::parse(profile)?,
+    })
+}
+
+/// The open episode of `slot` in `session`: the newest valid open row whose
+/// id no later close of the watchdog names.
+#[must_use]
+pub fn open_episode(events: &[Event], session: SessionKey<'_>, slot: &str) -> Option<Episode> {
+    let mut open: Option<Episode> = None;
+    for (at, event) in events.iter().enumerate() {
+        if event.actor != WATCHDOG_ACTOR || !routed_to(event, session, slot) {
+            continue;
+        }
+        match event.action.as_str() {
+            OPEN_ACTION => {
+                if let Some(episode) = opened(event, at, slot) {
+                    open = Some(episode);
+                }
+            }
+            CLEARED_ACTION => {
+                if open
+                    .as_ref()
+                    .is_some_and(|episode| event.reference.as_deref() == Some(episode.id.as_str()))
+                {
+                    open = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    open
+}
+
+/// The position of the newest close of `slot`, any episode.
+fn last_close(events: &[Event], session: SessionKey<'_>, slot: &str) -> Option<usize> {
+    events.iter().rposition(|event| {
+        event.action == CLEARED_ACTION
+            && event.actor == WATCHDOG_ACTOR
+            && routed_to(event, session, slot)
+    })
+}
+
+/// Whether a dispatched refusal after the newest close names exactly this
+/// start, its start time and the frame judged now.
+fn dispatched(
+    events: &[Event],
+    session: SessionKey<'_>,
+    slot: &str,
+    start: &Start,
+    frame: &str,
+) -> bool {
+    let from = last_close(events, session, slot).map_or(0, |at| at + 1);
+    events.iter().skip(from).any(|event| {
+        event.action == DISPATCHED_ACTION
+            && event.actor == DISPATCH_ACTOR
+            && routed_to(event, session, slot)
+            && event.reference.as_deref() == Some(start.start.as_str())
+            && event
+                .summary
+                .as_deref()
+                .and_then(|summary| fields(summary, ["start_at", "frame"]))
+                .is_some_and(|[start_at, row_frame]| {
+                    start_at == start.start_at && row_frame == frame
+                })
+    })
+}
+
+/// Whether an automatic reseat row with the unknown-frame class follows the
+/// current start's own start record and the newest close.
+fn auto_refused(events: &[Event], session: SessionKey<'_>, slot: &str, start: &Start) -> bool {
+    let Some(record) = events.iter().rposition(|event| {
+        routed_to(event, session, slot)
+            && matches!(conversation::decode(event), Some(Ok(record)) if record.start_key == start.start)
+    }) else {
+        return false;
+    };
+    let from = last_close(events, session, slot).map_or(record, |close| close.max(record)) + 1;
+    events.iter().skip(from).any(|event| {
+        AUTO_ACTIONS.contains(&event.action.as_str())
+            && event.actor == WATCHDOG_ACTOR
+            && routed_to(event, session, slot)
+            && event
+                .summary
+                .as_deref()
+                .and_then(|summary| summary.split_once(": "))
+                .is_some_and(|(class, _)| class == AUTO_UNKNOWN)
+    })
+}
+
+/// Whether the seat's current bound came due and it wrote nothing since.
+fn past_bound(events: &[Event], session: SessionKey<'_>, slot: &str, agent: &str) -> bool {
+    let Some(receipt) = quiet_bound(events, session, slot, agent).and_then(|bound| bound.receipt)
+    else {
+        return false;
+    };
+    !events
+        .iter()
+        .skip(receipt + 1)
+        .any(|event| event_is_actor_in(event, session, slot, agent))
+}
+
+/// What one capture of a seat shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reading {
+    /// No capture, or not valid UTF-8.
+    Failed,
+    /// No frame grammar and no recognized dialog reads it.
+    Unknown,
+    /// A dialog ae recognizes: a human prompt, a limit menu, footer or
+    /// notice, or a throttle.
+    Dialog,
+    /// A frame the grammar reads: idle, busy or a service wait.
+    State,
+}
+
+/// Whether one of the recognized-dialog readers matches `text`.
+#[must_use]
+pub fn recognized(text: &str, bin: &str) -> bool {
+    crate::watchdog::human_prompt_class(text, bin).is_some()
+        || crate::watchdog::limit_menu_idle(text, bin)
+        || crate::watchdog::limit_footer_idle(text, bin)
+        || crate::watchdog::limit_notice(text, bin).is_some()
+        || crate::watchdog::throttle_class(text, bin).is_some()
+}
+
+/// The reading of one capture: `text` is `None` when the capture failed or is
+/// not valid UTF-8, and `frame` is the state the seat's frame reader gave it.
+#[must_use]
+pub fn reading(
+    text: Option<&str>,
+    frame: crate::harness_state::HarnessState,
+    bin: &str,
+) -> Reading {
+    match text {
+        None => Reading::Failed,
+        Some(text) if recognized(text, bin) => Reading::Dialog,
+        Some(_) if frame == crate::harness_state::HarnessState::Unknown => Reading::Unknown,
+        Some(_) => Reading::State,
+    }
+}
+
+/// One cycle's sample from the cycle's own capture `history` (read first)
+/// and the checked visible `screen` (read second): unknown only when both
+/// read unknown, known when both read known or the history alone shows a
+/// recognized dialog (a modal taller than the pane), missing otherwise. A
+/// seat with no proven start is missing.
+#[must_use]
+pub fn sample_of(history: Reading, screen: (Reading, &str), start: Option<Start>) -> Sample {
+    let Some(start) = start else {
+        return Sample::Missing;
+    };
+    match (history, screen.0) {
+        (Reading::Failed, _) | (_, Reading::Failed) => Sample::Missing,
+        (Reading::Unknown, Reading::Unknown) => Sample::Unknown {
+            start,
+            frame: frame_hash(screen.1),
+        },
+        (Reading::Unknown, _) | (Reading::State, Reading::Unknown) => Sample::Missing,
+        (Reading::Dialog | Reading::State, _) => Sample::Known(start),
+    }
+}
+
+/// Every slot of `session` with an open episode, each with its episode.
+#[must_use]
+pub fn open_episodes(events: &[Event], session: SessionKey<'_>) -> Vec<(String, Episode)> {
+    let mut slots: Vec<&str> = events
+        .iter()
+        .filter(|event| event.action == OPEN_ACTION && event.actor == WATCHDOG_ACTOR)
+        .filter_map(|event| event.target_slot.value())
+        .collect();
+    slots.sort_unstable();
+    slots.dedup();
+    slots
+        .into_iter()
+        .filter_map(|slot| {
+            open_episode(events, session, slot).map(|episode| (slot.to_owned(), episode))
+        })
+        .collect()
+}
+
+/// The decision for this cycle. An open episode closes on a known frame of
+/// its own start (`recovered`) or on any other start (`boundary`); missing
+/// and unknown readings of its start keep it. With none open, an unknown
+/// frame opens one when a cause holds.
 #[must_use]
 pub fn step(
-    _events: &[Event],
-    _session: SessionKey<'_>,
-    _slot: &str,
-    _agent: &str,
-    _sample: &Sample,
-    _streak: u32,
-    _modelled: bool,
+    events: &[Event],
+    session: SessionKey<'_>,
+    slot: &str,
+    agent: &str,
+    sample: &Sample,
+    streak: u32,
+    modelled: bool,
 ) -> Step {
-    Step::Hold
+    if let Some(episode) = open_episode(events, session, slot) {
+        let why = match sample {
+            Sample::Missing => return Step::Hold,
+            Sample::Known(start) if *start == episode.start => "recovered",
+            Sample::Unknown { start, .. } if *start == episode.start => return Step::Hold,
+            Sample::Known(_) | Sample::Unknown { .. } => "boundary",
+        };
+        return Step::Close {
+            id: episode.id,
+            why,
+        };
+    }
+    let Sample::Unknown { start, frame } = sample else {
+        return Step::Hold;
+    };
+    if start.launch_of(slot).is_none() || !frame_ok(frame) {
+        return Step::Hold;
+    }
+    if modelled && streak >= STREAK {
+        Step::Open(Cause::Unknown3)
+    } else if dispatched(events, session, slot, start, frame)
+        || auto_refused(events, session, slot, start)
+    {
+        Step::Open(Cause::ReseatRefused)
+    } else if past_bound(events, session, slot, agent) {
+        Step::Open(Cause::PastBound)
+    } else {
+        Step::Hold
+    }
 }
 
-/// The early open of a held self-reseat. RED stub: none.
+/// The early open of the seat's own held self-reseat: the caller passes the
+/// proof only for a typed unknown-frame hold without a draft. It opens on the
+/// first such reading of the request's own launch while no episode is open.
 #[must_use]
 pub fn held_open(
-    _events: &[Event],
-    _session: SessionKey<'_>,
-    _slot: &str,
-    _sample: &Sample,
-    _proof: Option<&HeldProof>,
+    events: &[Event],
+    session: SessionKey<'_>,
+    slot: &str,
+    sample: &Sample,
+    proof: Option<&HeldProof>,
 ) -> Option<Cause> {
-    None
+    let proof = proof?;
+    let Sample::Unknown { start, frame } = sample else {
+        return None;
+    };
+    (start.launch_of(slot) == Some(proof.launch.as_str())
+        && frame_ok(frame)
+        && open_episode(events, session, slot).is_none())
+    .then_some(Cause::ReseatRefused)
 }
 
-/// The owner notice text. RED stub: empty.
-#[must_use]
-pub fn owner_text(_name: &str, _episode: &Episode) -> String {
-    String::new()
+/// The episode's identifying fields, as both notices spell them.
+fn named(name: &str, episode: &Episode, sep: &str) -> String {
+    format!(
+        "{name}{sep}{} pane {} profile {} cause {} frame {} episode {}",
+        episode.agent,
+        episode.pane,
+        episode.profile.words(),
+        episode.cause.word(),
+        episode.frame,
+        episode.id
+    )
 }
 
-/// Whether the owner notice of this episode was written. RED stub: false.
+/// The owner row's text for the orchestrator's own stuck seat; `name` is the
+/// session's current name.
 #[must_use]
-pub fn owner_told(_events: &[Event], _episode: &str) -> bool {
-    false
+pub fn owner_text(name: &str, episode: &Episode) -> String {
+    format!(
+        "{OWNER_MARK}{} — no orchestrator can answer it; inspect: ae @{name} peek {}; never type in that pane",
+        named(name, episode, " "),
+        episode.agent
+    )
 }
 
-/// Whether the lead notice of this episode reached this slot. RED stub: false.
+/// The text a lead hears for the orchestrator's stuck seat. `unproved` names
+/// why the census could not prove one orchestrator seat; the text then asks
+/// the lead to relay it to the owner.
 #[must_use]
-pub fn lead_told(_events: &[Event], _episode: &str, _slot: &str) -> bool {
-    false
+pub fn lead_text(name: &str, episode: &Episode, unproved: Option<&str>) -> String {
+    let line = format!(
+        "dialog: {} — no orchestrator can answer it; inspect: ae @{name} peek {}; hand it to the owner; never type in that pane",
+        named(name, episode, ":"),
+        episode.agent
+    );
+    match unproved {
+        None => line,
+        Some(why) => {
+            let why: String = why.chars().filter(|c| !c.is_control()).take(120).collect();
+            format!(
+                "{line} — the orchestrator seat is not proved ({why}), so the owner channel may miss it: relay it to the owner with say"
+            )
+        }
+    }
+}
+
+/// Whether the owner row of `episode` is in the journal: a `chat` of the
+/// watchdog whose `ref` is the episode id and whose text opens with the
+/// owner mark. The current name plays no part, so a rename repeats nothing.
+#[must_use]
+pub fn owner_told(events: &[Event], episode: &str) -> bool {
+    events.iter().any(|event| {
+        event.action == "chat"
+            && event.actor == WATCHDOG_ACTOR
+            && event.reference.as_deref() == Some(episode)
+            && event
+                .summary
+                .as_deref()
+                .is_some_and(|text| text.starts_with(OWNER_MARK))
+    })
+}
+
+/// The `ref` of the lead notice receipt for `episode` at `slot`.
+#[must_use]
+pub fn notice_ref(episode: &str, slot: &str) -> String {
+    format!("{episode}#{slot}")
+}
+
+/// The summary of the lead notice receipt.
+#[must_use]
+pub fn notice_summary(source: &str, name: &str, agent: &str) -> String {
+    format!("source={source} name={name} agent={agent}")
+}
+
+/// Whether the lead notice of `episode` reached `slot`.
+#[must_use]
+pub fn lead_told(events: &[Event], episode: &str, slot: &str) -> bool {
+    let reference = notice_ref(episode, slot);
+    events.iter().any(|event| {
+        event.action == NOTICE_ACTION
+            && event.actor == WATCHDOG_ACTOR
+            && event.reference.as_deref() == Some(reference.as_str())
+    })
+}
+
+/// The source session uuid and the episode id a lead notice receipt names,
+/// or `None` for any other row and for a damaged receipt.
+#[must_use]
+pub fn receipt_source(event: &Event) -> Option<(&str, &str)> {
+    if event.action != NOTICE_ACTION || event.actor != WATCHDOG_ACTOR {
+        return None;
+    }
+    let (episode, slot) = event.reference.as_deref()?.split_once('#')?;
+    let [source, _, _] = fields(event.summary.as_deref()?, ["source", "name", "agent"])?;
+    (episode_ok(episode) && !slot.is_empty() && !source.is_empty()).then_some((source, episode))
 }
 
 #[cfg(test)]

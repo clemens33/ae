@@ -1404,6 +1404,20 @@ fn pulse_items(
     for row in crate::tracked::reports_in_window(&reports, card.as_of) {
         items.extend(crate::pulse::report(&card.name, row.agent, row.id));
     }
+    // Each open dialog-stuck episode, by its open row's metadata alone. The
+    // orchestrator's own session is never read here, so its own seat's
+    // episode takes the owner and lead route instead.
+    for (_, episode) in crate::dialog::open_episodes(events, key) {
+        items.extend(crate::pulse::dialog(
+            &card.name,
+            &episode.agent,
+            &episode.pane,
+            episode.profile.token(),
+            episode.cause.word(),
+            &episode.frame,
+            &episode.id,
+        ));
+    }
     items
 }
 
