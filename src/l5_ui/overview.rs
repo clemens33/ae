@@ -53,6 +53,7 @@ pub fn render(cards: &[Card], own_session: &str) -> String {
     let mut needs = Vec::new();
     let mut working = Vec::new();
     let mut quiet = Vec::new();
+    let mut owed = Vec::new();
     let mut order = 0_usize;
 
     for card in cards
@@ -114,6 +115,13 @@ pub fn render(cards: &[Card], own_session: &str) -> String {
             order = order.saturating_add(1);
         }
 
+        if let Some(line) = crate::brief::told(&card.owed_instructions) {
+            owed.push(Row {
+                order,
+                text: format!("{}: {line}", crate::evidence::inert(&card.name)),
+            });
+        }
+
         if !session_has_news {
             quiet.push(quiet_chunk(card));
         }
@@ -130,6 +138,7 @@ pub fn render(cards: &[Card], own_session: &str) -> String {
     let mut sections = Vec::new();
     push_need_sessions(&mut sections, &needs);
     push_rows(&mut sections, "WORKING", &working);
+    push_rows(&mut sections, "INSTRUCTIONS", &owed);
     if !quiet.is_empty() {
         let mut section = String::from("QUIET");
         for line in packed_quiet(&quiet) {
@@ -218,6 +227,12 @@ fn fleet_digest(cards: &[Card], own_session: &str) -> u64 {
         for agent in card.agents.iter().filter(|agent| agent.login) {
             hash_field(&mut value, "login");
             hash_field(&mut value, &agent.name);
+        }
+        // The names and classes, never the age, and only while one stands.
+        for (name, class) in &card.owed_instructions {
+            hash_field(&mut value, "owed-instructions");
+            hash_field(&mut value, name);
+            hash_field(&mut value, class.word());
         }
         let mut has_human_needs = false;
         for need in card.human_needs() {
@@ -501,6 +516,7 @@ mod tests {
             orchestrator_waits: Vec::new(),
             reports: crate::brief::Reports::default(),
             instructions: Vec::new(),
+            owed_instructions: Vec::new(),
             pending_briefs: Vec::new(),
             requested_reseat: None,
             degraded: false,
@@ -785,6 +801,39 @@ mod tests {
             question: "check it".to_owned(),
         });
         pending
+    }
+
+    #[test]
+    fn owed_instructions_get_one_line_and_move_the_hash_by_name_and_class() {
+        use crate::policy::Class;
+        let plain = vec![card("alpha", vec![agent("lead", "idle", 10, None)])];
+        let owing = |rows: &[(&str, Class)]| {
+            let mut cards = plain.clone();
+            cards[0].owed_instructions = rows
+                .iter()
+                .map(|(name, class)| ((*name).to_owned(), *class))
+                .collect();
+            cards
+        };
+        let one = owing(&[("lead", Class::Unproved)]);
+        let text = render(&one, "seat");
+        assert!(
+            text.contains(
+                "INSTRUCTIONS\nalpha: 1 seat holds instructions that are not proved current: lead"
+            ),
+            "{text}"
+        );
+        assert!(!render(&plain, "seat").contains("INSTRUCTIONS"));
+        let hash = |cards: &[Card]| semantic_hash(cards, "seat");
+        assert_eq!(hash(&one), hash(&owing(&[("lead", Class::Unproved)])));
+        for other in [
+            owing(&[("colead", Class::Unproved)]),
+            owing(&[("lead", Class::Stale)]),
+            owing(&[("lead", Class::Unproved), ("colead", Class::Unproved)]),
+            plain.clone(),
+        ] {
+            assert_ne!(hash(&one), hash(&other));
+        }
     }
 
     #[test]

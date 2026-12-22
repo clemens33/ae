@@ -2241,6 +2241,9 @@ pub(crate) const RULES_UPDATE_ACTION: &str = "rules-update";
 /// rendered instructions: its own, so it never reads as a charter update, a
 /// nudge or a peer message.
 pub(crate) const INSTRUCTIONS_UPDATE_ACTION: &str = "instructions-update";
+/// The action of the one record a start leaves when the seat's instructions
+/// proof could be neither written nor removed.
+pub(crate) const INSTRUCTIONS_PROOF_ACTION: &str = "instructions-proof";
 /// The action telling a `waiting-agent` seat its `--on` target moved; its `ref`
 /// is the transition's ordinal.
 pub(crate) const TARGET_MOVED_ACTION: &str = "target-moved";

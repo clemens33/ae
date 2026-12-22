@@ -100,6 +100,7 @@ mod continuation;
 mod cycle_apply;
 mod cycle_observe;
 mod cycle_publish;
+mod debt;
 mod login;
 mod quietwake;
 mod reset_expiry;
@@ -2911,6 +2912,7 @@ impl Cycle<'_> {
         if !self.meta_agent {
             self.context_update(&observed, settling, err)?;
         }
+        self.instructions_debt(&observed, table.as_deref(), now, err)?;
         let (overview, desk) = if self.meta_agent
             && self.knobs.sweep.enabled()
             && charter != charter::Charter::Attempted

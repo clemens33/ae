@@ -450,6 +450,9 @@ pub struct Card {
     /// ([`crate::digest::StaleInstructions::brief_line`]), printed after the
     /// agents.
     pub instructions: Vec<String>,
+    /// The seats, in roster order, whose instructions ae has not been able to
+    /// prove current for so long that it says so ([`told`]).
+    pub owed_instructions: Vec<(String, crate::policy::Class)>,
     /// One line per running seat whose undelivered brief still waits on a
     /// pane blocker its refusal named (a dialog, or a pane quote marked as
     /// pane text), printed after the instructions.
@@ -564,6 +567,7 @@ fn push_card(out: &mut String, card: &Card) {
     }
 
     push_instructions(out, &card.instructions, str::to_owned);
+    push_told(out, card);
     push_instructions(out, &card.pending_briefs, str::to_owned);
     if let Some(reseat) = &card.requested_reseat {
         out.push_str("  ");
@@ -644,6 +648,60 @@ fn push_orchestrator_waits(
 fn push_instructions(out: &mut String, lines: &[String], tidy: fn(&str) -> String) {
     for line in lines {
         out.push_str(&tidy(line));
+        out.push('\n');
+    }
+}
+
+/// The most seats one clause of [`told`] names.
+const MAX_NAMED: usize = 8;
+
+/// The ONE line that tells a session's old debts, `owed` in roster order, or
+/// `None` without one. Seats on a tool ae does not measure stand apart: a fresh
+/// conversation does not prove them either.
+#[must_use]
+pub(crate) fn told(owed: &[(String, crate::policy::Class)]) -> Option<String> {
+    let (unmeasured, unproved): (Vec<_>, Vec<_>) = owed
+        .iter()
+        .partition(|(_, class)| *class == crate::policy::Class::Unmeasured);
+    let clause = |seats: &[&(String, crate::policy::Class)], one: &str, many: &str| {
+        let count = seats.len();
+        let names: Vec<String> = seats
+            .iter()
+            .take(MAX_NAMED)
+            .map(|(name, _)| crate::evidence::inert(name))
+            .collect();
+        let rest = match count.saturating_sub(MAX_NAMED) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        (count > 0).then(|| {
+            let what = if count == 1 { one } else { many };
+            format!("{count} {what}: {}{rest}", names.join(", "))
+        })
+    };
+    let clauses: Vec<String> = [
+        clause(
+            &unproved,
+            "seat holds instructions that are not proved current",
+            "seats hold instructions that are not proved current",
+        ),
+        clause(
+            &unmeasured,
+            "seat runs a tool whose instructions ae cannot measure",
+            "seats run a tool whose instructions ae cannot measure",
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!clauses.is_empty()).then(|| clauses.join("; "))
+}
+
+/// The one line that tells the session's old instruction debts.
+fn push_told(out: &mut String, card: &Card) {
+    if let Some(line) = told(&card.owed_instructions) {
+        out.push_str("  ");
+        out.push_str(&line);
         out.push('\n');
     }
 }
@@ -1004,6 +1062,11 @@ fn build_card(
             .instructions
             .iter()
             .map(|(agent, fact)| fact.brief_line(agent))
+            .collect(),
+        owed_instructions: entry
+            .instructions
+            .iter()
+            .filter_map(|(agent, fact)| Some((agent.clone(), fact.told_class()?)))
             .collect(),
         pending_briefs: entry
             .pending_briefs
@@ -1799,6 +1862,7 @@ fn push_full_card(out: &mut String, full: &FullCard) {
     }
 
     push_instructions(out, &card.instructions, clean_text);
+    push_told(out, card);
     push_instructions(out, &card.pending_briefs, |line| {
         format!("  {}", clean_text(line))
     });
@@ -1894,9 +1958,47 @@ mod tests {
             degraded: false,
             memo_unreadable: false,
             instructions: Vec::new(),
+            owed_instructions: Vec::new(),
             pending_briefs: Vec::new(),
             requested_reseat: None,
         }
+    }
+
+    #[test]
+    fn one_line_tells_every_old_debt_and_keeps_unmeasured_tools_apart() {
+        use super::told;
+        use crate::policy::Class;
+        let owed = |names: &[(&str, Class)]| {
+            let rows: Vec<_> = names
+                .iter()
+                .map(|(name, class)| ((*name).to_owned(), *class))
+                .collect();
+            told(&rows)
+        };
+        assert_eq!(owed(&[]), None);
+        assert_eq!(
+            owed(&[("lead", Class::Stale), ("colead", Class::Spend)]).as_deref(),
+            Some("2 seats hold instructions that are not proved current: lead, colead")
+        );
+        assert_eq!(
+            owed(&[("scout", Class::Unmeasured), ("lead", Class::Unknown)]).as_deref(),
+            Some(
+                "1 seat holds instructions that are not proved current: lead; \
+                 1 seat runs a tool whose instructions ae cannot measure: scout"
+            )
+        );
+        let many: Vec<_> = (0..10)
+            .map(|index| (format!("w{index}"), Class::Unproved))
+            .collect();
+        assert_eq!(
+            told(&many).as_deref(),
+            Some(
+                "10 seats hold instructions that are not proved current: \
+                 w0, w1, w2, w3, w4, w5, w6, w7 and 2 more"
+            )
+        );
+        let hostile = owed(&[("a\nb", Class::Stale)]).expect("a line");
+        assert_eq!(hostile.lines().count(), 1);
     }
 
     #[test]

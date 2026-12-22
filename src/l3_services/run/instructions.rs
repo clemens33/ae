@@ -1,8 +1,13 @@
-//! Whether a running seat holds the instructions this core renders for it now:
-//! the read side of the `instructions.<slot>` row a start records
-//! ([`super::stamp_context`]). `ae list` and `ae brief` show every seat that
-//! fails the check with the exact command that hands it the current ones.
+//! Whether a running seat holds the instructions this core renders for it now.
+//! `ae list` and `ae brief` show every seat that fails the check with the exact
+//! way to the current ones.
 //!
+//! An ordinary seat is judged by its proof file ([`crate::policy`],
+//! [`observe`]), which `ae list`, `ae brief` and the watchdog's debt step read
+//! through the one function here.
+//!
+//! The orchestrator's own seat ([`judge`]) is judged by the
+//! `instructions.<slot>` row a start records ([`super::stamp_context`]).
 //! The row is the fingerprint of the context the start rendered and handed the
 //! seat, before the owner rules and conversation notices, or of the render a
 //! landed watchdog update turn handed it since. A fingerprint other than the
@@ -14,7 +19,10 @@
 
 use super::ContextRoute;
 use crate::digest::StaleInstructions;
+use crate::policy::files::{self, OnDisk};
+use crate::policy::{Age, Channel, Now, Verdict, verdict};
 use crate::tool::ToolKind;
+use std::collections::HashMap;
 use std::path::Path;
 
 /// The session as the shell layer can address it: the caller owns the verb
@@ -33,9 +41,181 @@ pub(crate) struct Name<'a> {
     pub(crate) grammar: bool,
 }
 
-/// The fact to show for `slot` of the session `name` at `dir`, whose meta
-/// reads `meta`, or `None` when there is nothing to show: the seat holds the
-/// current render, records no single launch, or runs a tool without a context
+/// The start identity of each running process that one of `proofs` names, from
+/// one process reading; `None` when it could not be read.
+pub(crate) fn starts<'a>(proofs: impl Iterator<Item = &'a OnDisk>) -> Option<HashMap<u32, String>> {
+    let pids: Vec<u32> = proofs
+        .filter_map(|held| match held {
+            OnDisk::Proof(proof) => proof.binding.pid(),
+            _ => None,
+        })
+        .collect();
+    if pids.is_empty() {
+        return Some(HashMap::new());
+    }
+    crate::procs::starts_of(&pids)
+}
+
+/// What one look at an ordinary seat shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Observed {
+    pub(crate) verdict: Verdict,
+    /// The watchdog's turn of the current render landed, after a start that
+    /// handed another one.
+    sent: bool,
+    /// The seat was handed a pointer to a spend policy in force.
+    pointer: bool,
+}
+
+/// Whether `slot` is judged by [`judge`] and never by a proof: the proved
+/// orchestrator seat, whose charter step owns its instructions.
+pub(crate) fn is_charter_seat(dir: &Path, slot: &str) -> bool {
+    super::seat_main(dir, slot)
+}
+
+/// Judge `slot` of the session at `dir`, whose meta reads `meta`, by the proof
+/// `held` and the running `starts` ([`starts`]). The caller asks only of a live
+/// seat. `None` when another start took the seat during the look. Reads, never
+/// writes.
+pub(crate) fn observe(
+    dir: &Path,
+    meta: &[u8],
+    slot: &str,
+    held: &OnDisk,
+    starts: Option<&HashMap<u32, String>>,
+) -> Option<Observed> {
+    let (process, live) = match (held, starts) {
+        // Nothing names a process, so there is none to compare.
+        (OnDisk::Absent | OnDisk::Damaged | OnDisk::Blocked(_), _) => (String::new(), Some(true)),
+        (OnDisk::Proof(_), None) => (String::new(), None),
+        (OnDisk::Proof(proof), Some(starts)) => {
+            let running = proof
+                .binding
+                .pid()
+                .and_then(|pid| Some(format!("{pid}:{}", starts.get(&pid)?)));
+            let live = Some(running.is_some());
+            (running.unwrap_or_default(), live)
+        }
+    };
+    let tool = ToolKind::from_binary_name(row(meta, "agent_bin", slot).unwrap_or_default());
+    let mut now = Now {
+        binding: files::binding_of(meta, slot, &process),
+        live,
+        channel: Channel::of(tool),
+        render: Err(String::new()),
+        spend: None,
+        worker: false,
+    };
+    match super::current_texts(dir, slot) {
+        Err(why) => {
+            now.render = Err(crate::evidence::inert(
+                why.lines().next().unwrap_or_default(),
+            ));
+        }
+        Ok(texts) => {
+            now.render = Ok(super::instructions_fingerprint(&texts.context));
+            now.spend = texts.spend_digest();
+            now.worker = texts.worker;
+        }
+    }
+    let sent = match (held, &now.render, row(meta, "launch_id", slot)) {
+        (OnDisk::Proof(proof), Ok(render), Some(launch)) => {
+            crate::meta::instructions_held(meta, slot, launch) == Some(render.as_str())
+                && proof.handed_render() != Some(render.as_str())
+        }
+        _ => false,
+    };
+    let observed = Observed {
+        verdict: verdict(held.found(), &now),
+        sent,
+        pointer: now.worker && now.spend.is_some(),
+    };
+    // The render read the meta again: a start that replaced this one in between
+    // would pair this look with another seat.
+    unchanged(dir, meta, slot).then_some(observed)
+}
+
+/// When and by whom the age of a debt is read.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Clock {
+    /// Unix seconds.
+    pub(crate) now: i64,
+    /// Whether a watchdog records debts for the session.
+    pub(crate) watched: bool,
+}
+
+/// The fact to show for the ordinary seat `slot` that `observed` describes, or
+/// `None` when there is nothing to show.
+#[must_use]
+pub(crate) fn fact(
+    dir: &Path,
+    meta: &[u8],
+    slot: &str,
+    name: Name<'_>,
+    observed: Observed,
+    clock: Clock,
+) -> Option<StaleInstructions> {
+    let Observed {
+        verdict,
+        sent,
+        pointer,
+    } = observed;
+    if verdict == Verdict::Current {
+        return pointer.then_some(StaleInstructions::Pointer);
+    }
+    let session = crate::meta::session_id_of(meta);
+    let seat = row(meta, "seat", slot).unwrap_or_default();
+    let age = if clock.watched {
+        files::owed_since(dir, (&session, slot, seat), clock.now)
+            .map_or(Age::NotRecorded, |due| Age::Seen(clock.now - due.since))
+    } else {
+        Age::NoWatchdog
+    };
+    let tool = ToolKind::from_binary_name(row(meta, "agent_bin", slot).unwrap_or_default());
+    let recover = way_back(&verdict, &Channel::of(tool), || {
+        recovery(dir, meta, slot, super::context_route(tool), name)
+    });
+    Some(StaleInstructions::Owed {
+        verdict,
+        age,
+        sent,
+        recover,
+    })
+}
+
+/// How a seat on `channel` in the state `verdict` gets its current
+/// instructions, `None` where nothing hands them over. `route` is the command
+/// that [`recovery`] names.
+fn way_back(
+    verdict: &Verdict,
+    channel: &Channel,
+    route: impl FnOnce() -> String,
+) -> Option<String> {
+    if *verdict == Verdict::SpendChanged {
+        return Some("the worker reads the Spawn instructions section of workspace.md again (ae cannot confirm it)".to_owned());
+    }
+    match channel {
+        Channel::None => None,
+        Channel::Unmeasured(_) => Some(format!("{} (effect not measured)", route())),
+        Channel::Measured => Some(measured_way_back(&route())),
+    }
+}
+
+/// The way back on a tool whose resume keeps what the conversation has read:
+/// only a fresh conversation is proved, and no reading shows what a compaction
+/// left.
+fn measured_way_back(route: &str) -> String {
+    if route == RENAME {
+        return format!(
+            "a fresh conversation; or {RENAME}, then stop, resume and /compact (ae cannot confirm it)"
+        );
+    }
+    format!("a fresh conversation; or {route}, then /compact (ae cannot confirm it)")
+}
+
+/// The fact to show for the orchestrator's own seat `slot` of the session
+/// `name` at `dir`, whose meta reads `meta`, or `None` when there is nothing to
+/// show: the seat holds the current render, records no single launch, or runs a tool without a context
 /// channel. The caller asks only of a running seat. Reads, never writes.
 #[must_use]
 pub(crate) fn judge(
@@ -222,6 +402,39 @@ mod tests {
             ..name("list")
         };
         assert_eq!(command_word(routed), None, "a routed verb");
+    }
+
+    #[test]
+    fn the_way_back_names_what_ae_can_and_cannot_prove() {
+        let route = || "ae stop s; ae s --resume".to_owned();
+        let back = |verdict, channel| way_back(&verdict, &channel, route);
+        for verdict in [Verdict::NotProved, Verdict::Stale, Verdict::OtherStart] {
+            assert_eq!(
+                back(verdict, Channel::Measured).as_deref(),
+                Some(
+                    "a fresh conversation; or ae stop s; ae s --resume, then /compact (ae cannot confirm it)"
+                )
+            );
+        }
+        assert_eq!(
+            measured_way_back(RENAME),
+            "a fresh conversation; or rename the session first (no ae command can name it), then stop, resume and /compact (ae cannot confirm it)"
+        );
+        assert_eq!(
+            back(
+                Verdict::Unmeasured("gemini".to_owned()),
+                Channel::Unmeasured("gemini".to_owned())
+            )
+            .as_deref(),
+            Some("ae stop s; ae s --resume (effect not measured)")
+        );
+        assert_eq!(back(Verdict::NoChannel, Channel::None), None);
+        assert_eq!(
+            back(Verdict::SpendChanged, Channel::Measured).as_deref(),
+            Some(
+                "the worker reads the Spawn instructions section of workspace.md again (ae cannot confirm it)"
+            )
+        );
     }
 
     #[test]

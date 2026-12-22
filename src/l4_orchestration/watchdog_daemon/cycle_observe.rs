@@ -379,14 +379,10 @@ impl Cycle<'_> {
             .iter()
             .filter(|entry| entry.status == Status::Running && entry.name != self.session)
             .map(|entry| {
-                crate::brief::card_for(
-                    entry,
-                    &sessions.sessions().join(&entry.name),
-                    None,
-                    false,
-                    world.now,
-                    None,
-                )
+                let dir = sessions.sessions().join(&entry.name);
+                let mut card = crate::brief::card_for(entry, &dir, None, false, world.now, None);
+                card.owed_instructions = told_debts(entry, &dir, now);
+                card
             })
             .collect();
         let mut rendered = crate::overview::render(&cards, self.session);
@@ -1405,6 +1401,31 @@ fn pulse_items(
         items.extend(crate::pulse::report(&card.name, row.agent, row.id));
     }
     items
+}
+
+/// The old instruction debts of the live seats of `entry` at `dir`, as that
+/// session's own watchdog recorded them; none when it has no watchdog, because
+/// nobody keeps its debt files true.
+fn told_debts(
+    entry: &crate::digest::SessionEntry,
+    dir: &Path,
+    now: i64,
+) -> Vec<(String, crate::policy::Class)> {
+    if !crate::session_launch::watchdog_enabled_for_session(dir) {
+        return Vec::new();
+    }
+    let Ok(meta) = crate::meta::read_bytes(dir) else {
+        return Vec::new();
+    };
+    let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(&meta));
+    let mut owed = crate::policy::files::told_debts(dir, &meta, now);
+    owed.retain(|(name, _)| {
+        entry
+            .agents
+            .iter()
+            .any(|agent| agent.name == *name && agent.alive != Some(false))
+    });
+    owed
 }
 
 /// One classified fleet read whose reader records each journal's source

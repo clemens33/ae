@@ -517,20 +517,42 @@ A seat on its usage limit whose auto reseat episode has an attempt open reads
 `limit · auto-reseat in flight` on its agent line; a terminal outcome — or none —
 reads plain `limit`. A headroom move is no limit and adds nothing to the line.
 
-Each start records `instructions.<slot>`: the SHA-256 of the context it rendered and handed
-the seat, before the owner rules and conversation notices, bound to that launch. A watchdog
-update turn that landed (see [Instructions update](#instructions-update)) records the render it
-pasted for that same launch. The hashed
-render holds no core version, no version directory and no clock. The human table compares the
-fingerprint of each running seat with the render the running core would hand it now, and adds one
-atom to the agent line when they differ. `<V>` is the running core's version:
+The human table and `ae brief` judge the instructions of every running seat and mark each seat
+whose instructions ae cannot show to be current. A Claude Code or Codex start writes the proof
+file `policy.<slot>`: the SHA-256 of the context it handed a fresh conversation, bound to the
+session, the seat, the tool and its store, the launch, the process and the conversation. The
+hashed render holds no core version, no version directory and no clock. Only the start of a fresh
+conversation proves instructions. A resume carries that proof on and creates none, because the
+tool keeps what the conversation has read. The check compares the proof with the render the
+running core would hand the seat now. One atom of the form
+` · instructions <state> · <age> · recover: <way>` goes to the agent line:
 
-- ` · instructions stale since ae <V> · recover: <command>`: the fingerprint differs. The
-  orchestrator seat also reads stale without a fingerprint when its launch-bound charter is
-  older than the one its current prompt teaches. While an update turn to its launch is
-  unconfirmed (`instructions_pending.<slot>`), a seat whose launch holds a fingerprint reads
-  stale even when the fingerprint matches; a seat whose launch holds none reads unverified. Either
-  lasts until a later update turn lands or the seat starts again.
+| `<state>` | Meaning |
+|---|---|
+| `not proved` | no fresh start of this conversation is on record, for example for each seat that runs across the upgrade to the core that added the proof |
+| `stale` | the render changed since the fresh start, or an update turn put another text into the conversation |
+| `spend policy changed since start, pointer not verified` | a worker reads the `Spawn instructions` section of `workspace.md` through a pointer, and that section changed since its start |
+| `unknown (<reason>)` | nothing can be compared: `no launch recorded`, `process not readable`, `cannot render: <why>`, `proof file damaged`, `proof of another start`, `no context channel`, `not measured on <tool>`, `conversation id not captured yet` |
+
+`<age>` is `for <age>` since the watchdog first saw the seat in any of these states
+(`policy_due.<slot>`, see [Instructions update](#instructions-update)), `age not recorded yet`
+before its next cycle, or `age unknown (no watchdog)` for a session without one. When the watchdog
+sent the current render as a turn, `update sent, not proved adopted` follows: a turn that landed
+does not prove that the seat follows it, so the mark stays. `ae brief` also names each current worker that
+was handed only the pointer: `spend policy by pointer, not verified: <agent>`.
+
+`<way>` is `a fresh conversation; or <command>, then /compact (ae cannot confirm it)`. Only the
+fresh conversation removes the mark. A seat on a tool whose resume ae has not measured gets
+`<command> (effect not measured)`, and a tool without a context channel gets no way at all.
+
+The orchestrator's own seat is judged by the fingerprint `instructions.<slot>` that each start and
+each landed update turn records for the launch. `<V>` is the running core's version:
+
+- ` · instructions stale since ae <V> · recover: <command>`: the fingerprint differs, or the
+  launch-bound charter is older than the one the current prompt teaches. While an update turn to
+  its launch is unconfirmed (`instructions_pending.<slot>`), a seat whose launch holds a
+  fingerprint reads stale even when the fingerprint matches; a seat whose launch holds none reads
+  unverified. Either lasts until a later update turn lands or the seat starts again.
 - ` · instructions unverified (no launch fingerprint for ae <V>) · recover: <command>`: the
   running launch recorded no fingerprint, for example a seat started by an older core.
 - ` · instructions unverified: <reason> · fix that first, then: <command>`: the current
@@ -558,8 +580,8 @@ atom to the agent line when they differ. `<V>` is the running core's version:
 
 The check only reads: it never restarts a pane and never types into one. `ae list --json`
 carries no such atom. Without a restart, the watchdog can hand a lead or orchestrator seat the
-current text in one update turn (see [Instructions update](#instructions-update)); the atom
-goes away only when that turn lands.
+current text in one update turn (see [Instructions update](#instructions-update)). When that turn
+lands, the mark of the orchestrator seat goes away and the mark of a lead seat stays.
 
 By default it shows **running sessions only** — stopped sessions are usually the
 bulk of the list and just noise for monitoring. Flags:
@@ -727,7 +749,7 @@ my-app · running · attn:waiting-user · ae 2026.9.5 · created 2d ago · start
 | header | name, liveness, the `attn:` rollup [`ae list`](#ae-list) shows, the session's ae version, its created/started/active ages, its branch (`*` when the work tree has tracked changes) and its work dir |
 | `goal:` | the session's [`goal`](helpers.md), in full, or `none` |
 | `topics:` | the **latest** record per `memo` topic, newest topic first — see the topic convention below |
-| `agents:` | one line per roster agent: its declared state, how long ago it declared, and the reason it gave. After them, one `  instructions stale since ae <V>: <agent> · recover: <command>` (or `instructions unverified …`) line per running seat whose instructions [`ae list`](#ae-list) marks |
+| `agents:` | one line per roster agent: its declared state, how long ago it declared, and the reason it gave. After them, one `  instructions <state>: <agent> · <age> · recover: <way>` line per running seat whose instructions [`ae list`](#ae-list) marks, then one line that names every seat marked for 30 minutes or longer: `2 seats hold instructions that are not proved current: lead, colead` |
 | `needs you:` | one row per roster agent — main, colead, workers and spawned seats alike — whose attention reason needs you (`waiting-user`, `blocked` with an escalated `waiting-agent`, `limit`, `throttled`, `dead`): the agent, the reason, its age and the declared reason (or `no reason given`), each full reason wrapped across as many bounded lines as needed. `stale` and unanswered asks/reviews stay out; the header carries the `unanswered:<n>` count. An empty section reads `none recorded` |
 | `needs the orchestrator:` | one row per agent whose current declaration is `waiting-agent --on @orchestrator`: the agent, its age and the whole question. It is left out when there is none. A fresh one is not in `needs you:`; past its `waiting-agent` ceiling the agent is there too, as `blocked` |
 | `reports to the orchestrator:` | the reports a seat of the lead pair sent with `send ae/orchestrator '<text>'` in the last 24 hours, newest first, at most five: per report its seat, age and id, then its whole text (at most 65536 bytes) read only from the body file its row names in the session's own `messages/`, or why it cannot be shown. `and <n> older` counts the rest of the 24 hours. It is left out when there is none, it is never a need, and the watchdog's overview never reads it |
@@ -2754,7 +2776,7 @@ The bound is read from the journal, so a restarted watchdog keeps it and never w
 When the render a running seat would get now differs from the render its launch holds, the
 watchdog can hand the seat the current text without a restart. Only the `main` seat of a lead
 session, the `worker.0` seat of a lead pair and the orchestrator seat qualify. Workers and spawned
-seats get no update turn: `ae list` marks them stale with the recovery command. The watchdog
+seats get no update turn: `ae list` marks them with the way back. The watchdog
 never restarts a pane and never pastes into a busy one. It sends a turn only when all of these
 hold:
 
@@ -2779,7 +2801,11 @@ most one update turn.
   later cycle tries again. The orchestrator journals the refusal as a `charter-update` row. The
   refusal of a lead seat writes no row.
 - A turn whose submit ae cannot confirm stays claimed in `instructions_pending.<slot>`. `ae list`
-  reads the seat stale or unverified until a later turn lands or the seat starts again.
+  reads the orchestrator seat stale or unverified until a later turn lands or the seat starts
+  again.
+- Before the claim, the watchdog notes the render in the proof file of a lead seat, because the
+  paste changes what the conversation has read. A turn refused before any paste takes the note
+  back. After a turn that may have been pasted, only a fresh conversation proves the seat again.
 
 A render that an unconfirmed turn of the launch carried is never sent again. The render the launch
 holds confirmed is sent again only as a correction: while a turn of other bytes is unconfirmed,
@@ -2787,6 +2813,15 @@ because the seat may now follow those bytes, or, for the orchestrator, while its
 charter is older than the current one. Every other render is owed one turn, for example a changed
 render or a return to an earlier render after another one landed. A damaged
 `instructions_pending.<slot>` row sends nothing to the seat until it starts again.
+
+Each cycle, also a settling one, judges every live seat of the session, workers and spawned seats
+included, except the orchestrator's own seat. `policy_due.<slot>` keeps the time when the watchdog
+first saw a seat whose instructions ae could not show to be current. The time stays while the
+state changes from one such state to another. The file goes away when the seat is proved current or leaves the
+roster. A debt of 30 minutes or longer enters `ae brief` and the orchestrator's overview as one
+line per session, and the overview becomes due when the named seats or their states change, never
+because the age grew. This step types nothing into any pane. A session without a watchdog has no
+such file and no such line.
 
 ### Meta-agent (orchestrator) overview spacing
 
@@ -2844,7 +2879,7 @@ phone (a custom `include` containing `nudge` would forward them).
 ## The orchestrator seat
 
 The **orchestrator** is an ordinary local ae session named `orchestrator`. It
-receives a watchdog-rendered `NEEDS YOU` / `WORKING` / `QUIET` overview only
+receives a watchdog-rendered `NEEDS YOU` / `WORKING` / `INSTRUCTIONS` / `QUIET` overview only
 when that text changes. `NEEDS YOU` groups seats that need the human by session.
 The first `WORKING` row shows the session's open-ask count when positive. If an
 observation moves the last worker to `NEEDS YOU`, its session heading shows the

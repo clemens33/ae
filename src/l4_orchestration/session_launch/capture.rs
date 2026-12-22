@@ -203,6 +203,7 @@ pub(crate) fn start(dir: &Path, targets: &[Target]) {
 
 /// `_capture-sid <dir> <slot> <pane>` — the detached child's whole job.
 pub fn run(dir: &Path, slot: &str, pane: &str, server: &ServerId) -> u8 {
+    let start = crate::policy::files::proved_start(dir, slot);
     let Some(facts) = facts(dir, slot) else {
         return 0;
     };
@@ -229,7 +230,7 @@ pub fn run(dir: &Path, slot: &str, pane: &str, server: &ServerId) -> u8 {
         CaptureSpec::None => None,
     };
     if let Some(captured) = captured {
-        let _ = commit(dir, slot, &captured);
+        let _ = commit(dir, slot, &captured.for_start(start));
     }
     0
 }
@@ -269,6 +270,9 @@ pub struct Captured {
     born_ms: Option<i64>,
     /// The `harness_session` value the scan's own meta snapshot recorded.
     observed: Option<String>,
+    /// The process the seat's instructions proof named before the scan: a
+    /// resume keeps the launch token, so the token alone cannot name it.
+    start: Option<String>,
 }
 
 impl Captured {
@@ -282,7 +286,13 @@ impl Captured {
             provenance: facts.provenance,
             born_ms: None,
             observed: None,
+            start: None,
         }
+    }
+
+    /// Bind this capture to the process `start` its scan was for.
+    fn for_start(self, start: Option<String>) -> Self {
+        Self { start, ..self }
     }
 
     /// Bind this capture to the `harness_session` value its scan saw.
@@ -337,13 +347,14 @@ fn is_pending(id: Option<&str>) -> bool {
 /// not that row, even when its current occupant already has a capturable id.
 #[must_use]
 pub fn attempt(dir: &Path, pending: &Pending) -> Option<Captured> {
+    let start = crate::policy::files::proved_start(dir, &pending.slot);
     let bytes = crate::meta::read_bytes(dir).ok()?;
     let facts = facts_from(&bytes, &pending.slot)?;
     if facts.agent != pending.agent || facts.tool != pending.tool {
         return None;
     }
     let home = home_dir();
-    match facts.tool.adapter().capture {
+    let found = match facts.tool.adapter().capture {
         CaptureSpec::HandshakeRolloutOrTui => codex_config_home(&facts, home.as_deref())
             .as_deref()
             .and_then(|config_home| scan_codex(config_home, &facts))
@@ -364,7 +375,8 @@ pub fn attempt(dir: &Path, pending: &Pending) -> Option<Captured> {
             born_captured(&facts, scan_opencode(&bytes, &pending.slot, &facts))
         }
         CaptureSpec::None => None,
-    }
+    };
+    found.map(|captured| captured.for_start(start))
 }
 
 // ---------------------------------------------------------------------------
@@ -631,6 +643,11 @@ fn commit_inner(dir: &Path, slot: &str, captured: &Captured, may_replace: bool) 
     if published && captured.tool.adapter().launch.initial_turn == InitialTurn::RegisterSessionId {
         let _ = std::fs::remove_file(sid_file(dir, slot));
     }
+    // After the meta, in the same hold: a crash or a failed write between the
+    // two leaves a proof of another conversation, which reads as unknown.
+    if published && let Some(start) = &captured.start {
+        let _ = crate::policy::files::captured(dir, slot, start, &captured.id);
+    }
     drop(held);
     if published && let Some(old) = replaced {
         note_replaced(dir, slot, captured, &old);
@@ -723,6 +740,7 @@ pub fn register_sid(
         writeln!(err, "{REGISTER_SID_USAGE}")?;
         return Ok(crate::state::EXIT_USAGE);
     }
+    let start = crate::policy::files::proved_start(dir, slot);
     // One snapshot feeds the facts, the recorded id the scan must respect and
     // the id the commit later insists is still there.
     let snapshot = crate::meta::read_bytes(dir).ok();
@@ -789,7 +807,9 @@ pub fn register_sid(
         writeln!(err, "Error: could not write {} ({why})", file.display())?;
         return Ok(crate::state::EXIT_FAILED);
     }
-    let captured = Captured::new(&facts, found).observing(&recorded);
+    let captured = Captured::new(&facts, found)
+        .observing(&recorded)
+        .for_start(start);
     let committed = if captured.launch_id.is_empty() {
         commit(dir, slot, &captured)
     } else {
@@ -3551,6 +3571,7 @@ mod tests {
             provenance: crate::meta::SeatProvenance::Inherited,
             born_ms: None,
             observed: None,
+            start: None,
         };
 
         assert!(
@@ -3572,6 +3593,7 @@ mod tests {
             provenance: crate::meta::SeatProvenance::Inherited,
             born_ms: None,
             observed: None,
+            start: None,
         };
         assert!(
             !commit(&dir, "spawned.0", &current),
@@ -3583,6 +3605,97 @@ mod tests {
             meta.contains("harness_session.spawned.0=bbbb2222-cccc-4ddd-8eee-ffffffffffff"),
             "{meta}"
         );
+    }
+
+    /// A codex seat whose id is `recorded`, running as process `pid` with a
+    /// fresh instructions proof.
+    fn proved_seat(tag: &str, recorded: &str, pid: u32) -> PathBuf {
+        let dir = scratch(tag);
+        write(
+            &dir.join("meta"),
+            &format!(
+                "schema=2\nsession_id=11111111-1111-4111-8111-111111111111\nwork_dir=/w\nseat.main=lead\nprofile.main=p\nagent_bin.main=codex\nharness_session.main={recorded}\nconfig_home.main=/home/x/.codex\nlaunch_id.main=tok\n"
+            ),
+        );
+        proves(&dir, pid);
+        dir
+    }
+
+    /// Process `pid` of the same launch opens a conversation with no id yet.
+    fn proves(dir: &Path, pid: u32) {
+        let mut bound = bound(dir, pid);
+        crate::policy::PENDING.clone_into(&mut bound.conversation);
+        let handed = crate::policy::Handed {
+            render: Some("a".repeat(64)),
+            spend: None,
+        };
+        let proof = crate::policy::Proof::fresh(bound, handed);
+        crate::policy::files::write_proof(dir, "main", &proof).expect("a proof");
+    }
+
+    fn bound(dir: &Path, pid: u32) -> crate::policy::Binding {
+        let meta = crate::meta::read_bytes(dir).expect("the meta");
+        crate::policy::files::binding_of(&meta, "main", &format!("{pid}:MonDec2210"))
+            .expect("a whole seat")
+    }
+
+    /// What a reader says of process `pid` against the meta of now.
+    fn judged(dir: &Path, pid: u32) -> crate::policy::Verdict {
+        let held = crate::policy::files::read_proof(dir, "main");
+        crate::policy::verdict(
+            held.found(),
+            &crate::policy::Now {
+                binding: Some(bound(dir, pid)),
+                live: Some(true),
+                channel: crate::policy::Channel::Measured,
+                render: Ok("a".repeat(64)),
+                spend: None,
+                worker: false,
+            },
+        )
+    }
+
+    const FIRST: &str = "aaaa1111-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const SECOND: &str = "bbbb2222-cccc-4ddd-8eee-ffffffffffff";
+
+    #[test]
+    fn a_capture_binds_the_id_to_the_process_it_scanned_for() {
+        use crate::policy::Verdict;
+        let dir = proved_seat("proof-capture", "pending", 11);
+        assert_eq!(judged(&dir, 11), Verdict::PendingConversation);
+        let start = crate::policy::files::proved_start(&dir, "main");
+        let scan = attempt_captured(&dir, FIRST).for_start(start);
+        assert!(commit(&dir, "main", &scan));
+        assert_eq!(judged(&dir, 11), Verdict::Current);
+
+        let late = proved_seat("proof-late", "pending", 11);
+        let start = crate::policy::files::proved_start(&late, "main");
+        let scan = attempt_captured(&late, FIRST).for_start(start);
+        proves(&late, 22);
+        let before = crate::policy::files::read_proof(&late, "main");
+        let _ = commit(&late, "main", &scan);
+        assert_eq!(crate::policy::files::read_proof(&late, "main"), before);
+        assert_eq!(judged(&late, 22), Verdict::OtherStart, "never current");
+    }
+
+    #[test]
+    fn a_replaced_id_loses_the_origin_also_when_only_the_meta_was_written() {
+        use crate::policy::Verdict;
+        let dir = proved_seat("proof-replaced", "pending", 11);
+        let start = crate::policy::files::proved_start(&dir, "main");
+        let first = attempt_captured(&dir, FIRST).for_start(start.clone());
+        assert!(commit(&dir, "main", &first));
+        assert_eq!(judged(&dir, 11), Verdict::Current);
+
+        let unbound = attempt_captured(&dir, SECOND).observing(FIRST);
+        assert!(commit_authoritative(&dir, "main", &unbound));
+        assert_eq!(judged(&dir, 11), Verdict::OtherStart, "a crash in between");
+
+        let whole = attempt_captured(&dir, SECOND)
+            .observing(SECOND)
+            .for_start(start);
+        assert!(commit_authoritative(&dir, "main", &whole));
+        assert_eq!(judged(&dir, 11), Verdict::NotProved);
     }
 
     #[test]

@@ -199,14 +199,28 @@ impl Proof {
         (Self::parse(text.as_bytes()).as_ref() == Ok(self)).then_some(text)
     }
 
-    /// The proof after an exact resume of the SAME conversation as process
-    /// `start`, which put `handed` on its argv. The caller has shown that the
-    /// tool, the store and the conversation are the bound ones and that the
+    /// Whether an exact resume bound as `now` goes on with the very
+    /// conversation this proof speaks of: the session, the tool, a recorded
+    /// store and a captured id are the same. The seat's name and its launch may
+    /// differ, because neither changes what the conversation has seen.
+    #[must_use]
+    pub fn continues(&self, now: &Binding) -> bool {
+        let held = &self.binding;
+        held.session_id == now.session_id
+            && held.tool == now.tool
+            && !now.store.is_empty()
+            && held.store == now.store
+            && now.conversation != PENDING
+            && held.conversation == now.conversation
+    }
+
+    /// The proof after an exact resume bound as `now`, which put `handed` on
+    /// its argv. The caller has shown that it [`Self::continues`] and that the
     /// conversation exists. The second value says whether its render was added,
     /// so a failed exec takes back only that.
     #[must_use]
-    pub fn resumed(mut self, start: &str, handed: Handed) -> (Self, bool) {
-        start.clone_into(&mut self.binding.start);
+    pub fn resumed(mut self, now: Binding, handed: Handed) -> (Self, bool) {
+        self.binding = now;
         let added = self.hand(handed);
         (self, added)
     }
@@ -222,13 +236,13 @@ impl Proof {
     }
 
     /// Take back what [`Self::resumed`] changed in `before` for a start whose
-    /// exec returned: the start, its texts and, when `added`, its exposure.
+    /// exec returned: the binding, its texts and, when `added`, its exposure.
     /// Whatever was recorded in between stays.
     pub fn unresume(&mut self, before: &Self, added: bool) {
         if added && let Some(render) = self.handed.render.take() {
             self.drop_entry(&render, &Holder::Kept);
         }
-        self.binding.start.clone_from(&before.binding.start);
+        self.binding.clone_from(&before.binding);
         self.handed.clone_from(&before.handed);
     }
 
@@ -271,10 +285,10 @@ impl Proof {
         true
     }
 
-    /// Whether this proof names a render a fresh start handed over.
+    /// The render the bound process has on its argv.
     #[must_use]
-    pub const fn has_origin(&self) -> bool {
-        self.origin.is_some()
+    pub fn handed_render(&self) -> Option<&str> {
+        self.handed.render.as_deref()
     }
 
     /// Name `render`, unless it is the origin's own text: a second copy of that
@@ -352,6 +366,15 @@ impl Exposed {
     }
 }
 
+impl Binding {
+    /// The pid the start names, or `None` when it is no start of this launch.
+    #[must_use]
+    pub fn pid(&self) -> Option<u32> {
+        let (_, process) = self.start.split_once(&format!(":{}:", self.launch_id))?;
+        process.split_once(':')?.0.parse().ok()
+    }
+}
+
 /// What a reader found where the proof file belongs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Found<'a> {
@@ -370,6 +393,19 @@ pub enum Channel {
     Unmeasured(String),
     /// ae has no way to hand it context.
     None,
+}
+
+impl Channel {
+    /// How ae can judge a seat that runs `tool`.
+    #[must_use]
+    pub fn of(tool: crate::tool::ToolKind) -> Self {
+        use crate::tool::{ContextChannel, ToolKind};
+        match tool {
+            ToolKind::Claude | ToolKind::Codex => Self::Measured,
+            _ if matches!(tool.adapter().launch.context, ContextChannel::None) => Self::None,
+            _ => Self::Unmeasured(tool.as_str().to_owned()),
+        }
+    }
 }
 
 /// What the caller observes of the seat now.
@@ -489,6 +525,28 @@ impl Class {
 }
 
 impl Verdict {
+    /// The words after `instructions` in `ae list` and `ae brief`; `None` for
+    /// a current seat.
+    #[must_use]
+    pub fn shown(&self) -> Option<String> {
+        Some(match self {
+            Self::NoLaunch => "unknown (no launch recorded)".to_owned(),
+            Self::ProcessUnreadable => "unknown (process not readable)".to_owned(),
+            Self::ProofDamaged => "unknown (proof file damaged)".to_owned(),
+            Self::OtherStart => "unknown (proof of another start)".to_owned(),
+            Self::NoRender(why) => format!("unknown (cannot render: {why})"),
+            Self::NoChannel => "unknown (no context channel)".to_owned(),
+            Self::Unmeasured(tool) => format!("unknown (not measured on {tool})"),
+            Self::NotProved => "not proved".to_owned(),
+            Self::PendingConversation => "unknown (conversation id not captured yet)".to_owned(),
+            Self::Stale => "stale".to_owned(),
+            Self::SpendChanged => {
+                "spend policy changed since start, pointer not verified".to_owned()
+            }
+            Self::Current => return None,
+        })
+    }
+
     /// The debt this verdict opens or keeps; `None` ends it.
     #[must_use]
     pub const fn class(&self) -> Option<Class> {
@@ -507,6 +565,38 @@ impl Verdict {
         })
     }
 }
+
+/// How long ae has seen a seat unproved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Age {
+    /// Seconds since the first sight.
+    Seen(i64),
+    /// The watchdog has not recorded this debt yet.
+    NotRecorded,
+    /// No watchdog runs for the session, so nobody records one.
+    NoWatchdog,
+}
+
+impl Age {
+    #[must_use]
+    pub fn shown(self) -> String {
+        match self {
+            Self::Seen(secs) => format!("for {}", crate::time::age(Some(secs))),
+            Self::NotRecorded => "age not recorded yet".to_owned(),
+            Self::NoWatchdog => "age unknown (no watchdog)".to_owned(),
+        }
+    }
+
+    /// Whether the debt is old enough to be told ([`TELL_AFTER_SECS`]).
+    #[must_use]
+    pub const fn is_told(self) -> bool {
+        matches!(self, Self::Seen(secs) if secs >= TELL_AFTER_SECS)
+    }
+}
+
+/// The age from which a session's debts are told to its lead and to the
+/// orchestrator.
+pub const TELL_AFTER_SECS: i64 = 30 * 60;
 
 /// One debt file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -793,7 +883,7 @@ mod tests {
 
     #[test]
     fn a_resume_never_proves_its_own_argv() {
-        let (proof, added) = fresh().resumed(S2, handed('b'));
+        let (proof, added) = fresh().resumed(binding(S2, "c1"), handed('b'));
         assert!(added);
         let at = |render| Now {
             binding: Some(binding(S2, "c1")),
@@ -807,15 +897,54 @@ mod tests {
         assert_eq!(failed, fresh(), "nothing of the failed start is left");
         let mut seen = fresh();
         seen.possibly_pasted(&digest('b'));
-        let (mut again, added) = seen.clone().resumed(S2, handed('b'));
+        let (mut again, added) = seen.clone().resumed(binding(S2, "c1"), handed('b'));
         assert!(!added, "an earlier exposure is not this start's");
         again.possibly_pasted(&digest('c'));
         again.unresume(&seen, added);
         seen.possibly_pasted(&digest('c'));
         assert_eq!(again, seen, "earlier and later exposures stay");
-        let (same, added) = fresh().resumed(S2, handed('a'));
+        let (same, added) = fresh().resumed(binding(S2, "c1"), handed('a'));
         assert!(!added);
         assert_eq!(judged(&same, &at('a')), Verdict::Current);
+    }
+
+    #[test]
+    fn a_resume_goes_on_only_with_its_own_proven_conversation() {
+        let proof = fresh();
+        let mut later = binding(S2, "c1");
+        later.seat.push('x');
+        later.launch_id.push('x');
+        assert!(proof.continues(&later), "a new name and launch");
+        let edits: [fn(&mut Binding); 6] = [
+            |bound| bound.session_id.push('x'),
+            |bound| bound.tool.push('x'),
+            |bound| bound.store.push('x'),
+            |bound| bound.store.clear(),
+            |bound| bound.conversation.push('x'),
+            |bound| PENDING.clone_into(&mut bound.conversation),
+        ];
+        for edit in edits {
+            let mut other = binding(S2, "c1");
+            edit(&mut other);
+            assert!(!proof.continues(&other), "{other:?}");
+        }
+        for edit in [edits[3], edits[5]] {
+            let mut same = binding(S1, "c1");
+            edit(&mut same);
+            let held = Proof::fresh(same.clone(), handed('a'));
+            assert!(!held.continues(&same), "an unknown fact is no match");
+        }
+    }
+
+    #[test]
+    fn each_tool_has_one_channel() {
+        use crate::tool::ToolKind;
+        assert_eq!(Channel::of(ToolKind::Claude), Channel::Measured);
+        assert_eq!(Channel::of(ToolKind::Codex), Channel::Measured);
+        assert_eq!(
+            Channel::of(ToolKind::Gemini),
+            Channel::Unmeasured("gemini".to_owned())
+        );
     }
 
     #[test]
@@ -839,7 +968,8 @@ mod tests {
             spend: Some(digest(letter)),
             ..handed('a')
         };
-        let (resumed, _) = Proof::fresh(binding(S1, "c1"), spend('c')).resumed(S2, spend('d'));
+        let (resumed, _) =
+            Proof::fresh(binding(S1, "c1"), spend('c')).resumed(binding(S2, "c1"), spend('d'));
         assert_eq!(resumed.handed, spend('d'));
         assert_eq!(resumed.spend, Some(digest('c')), "the baseline stays");
         let seat = Now {
@@ -952,6 +1082,22 @@ mod tests {
     }
 
     #[test]
+    fn a_debt_is_told_from_thirty_minutes_on() {
+        assert!(!Age::Seen(1_799).is_told());
+        assert!(Age::Seen(1_800).is_told());
+        assert!(!Age::NotRecorded.is_told() && !Age::NoWatchdog.is_told());
+        assert_eq!(Age::Seen(1_860).shown(), "for 31m");
+    }
+
+    #[test]
+    fn a_start_names_its_pid_only_for_its_own_launch() {
+        assert_eq!(binding(S1, "c1").pid(), Some(11));
+        for start in ["main:other:11:x", "main:tok:x:y", "main:tok:11", ""] {
+            assert_eq!(binding(start, "c1").pid(), None, "{start}");
+        }
+    }
+
+    #[test]
     fn only_a_current_seat_owes_nothing() {
         for (verdict, class) in [
             (Verdict::NoLaunch, Class::Unknown),
@@ -967,7 +1113,9 @@ mod tests {
             (Verdict::SpendChanged, Class::Spend),
         ] {
             assert_eq!(verdict.class(), Some(class), "{verdict:?}");
+            assert!(verdict.shown().is_some(), "{verdict:?}");
         }
         assert_eq!(Verdict::Current.class(), None);
+        assert_eq!(Verdict::Current.shown(), None);
     }
 }

@@ -1,7 +1,7 @@
 //! The proof and debt files on disk. Every function here runs while its caller
 //! holds `meta.lock`, except the plain reads of a display.
 
-use super::{Found, MAX_BYTES, PROOF_PREFIX, Proof};
+use super::{Binding, DUE_PREFIX, Due, Found, MAX_BYTES, PENDING, PROOF_PREFIX, Proof};
 use crate::store::SourceRead;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -32,6 +32,121 @@ pub(crate) fn proof_path(dir: &Path, slot: &str) -> PathBuf {
     dir.join(format!("{PROOF_PREFIX}{slot}"))
 }
 
+pub(crate) fn due_path(dir: &Path, slot: &str) -> PathBuf {
+    dir.join(format!("{DUE_PREFIX}{slot}"))
+}
+
+/// One read of a debt file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DueOnDisk {
+    Absent,
+    /// Damaged, from the future or no regular file: it tells no first sight.
+    Unusable,
+    Due(Due),
+}
+
+impl DueOnDisk {
+    pub(crate) fn due(self) -> Option<Due> {
+        match self {
+            Self::Due(due) => Some(due),
+            Self::Absent | Self::Unusable => None,
+        }
+    }
+}
+
+/// Read the debt of `slot` at `now`.
+pub(crate) fn read_due(dir: &Path, slot: &str, now: i64) -> DueOnDisk {
+    let cap = u64::try_from(MAX_BYTES).unwrap_or(u64::MAX);
+    match crate::store::read_nofollow_capped(&due_path(dir, slot), cap) {
+        Ok(SourceRead::Absent) => DueOnDisk::Absent,
+        Ok(SourceRead::Ready(bytes)) => {
+            Due::parse(&bytes, now).map_or(DueOnDisk::Unusable, DueOnDisk::Due)
+        }
+        _ => DueOnDisk::Unusable,
+    }
+}
+
+/// The first sight of `seat`'s debt in `slot`, when the watchdog recorded one
+/// for this very session and seat.
+pub(crate) fn owed_since(
+    dir: &Path,
+    (session_id, slot, seat): (&str, &str, &str),
+    now: i64,
+) -> Option<Due> {
+    read_due(dir, slot, now)
+        .due()
+        .filter(|due| due.session_id == session_id && due.seat == seat)
+}
+
+/// Every slot of `dir` that has a debt file. A directory that cannot be listed
+/// names none: a file that stays is read for no seat.
+pub(crate) fn due_slots(dir: &Path) -> Vec<String> {
+    let mut slots: Vec<String> = crate::archive::read_entries(dir)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|path| path.file_name()?.to_str()?.strip_prefix(DUE_PREFIX))
+        .filter(|slot| crate::archive::valid_slot(slot))
+        .map(str::to_owned)
+        .collect();
+    slots.sort_unstable();
+    slots
+}
+
+/// The seats of the session at `dir`, recorded in `meta`, that owe a debt old
+/// enough to be told, in roster order.
+pub(crate) fn told_debts(
+    dir: &Path,
+    meta: &crate::meta::Meta,
+    now: i64,
+) -> Vec<(String, super::Class)> {
+    let Some(session_id) = meta.session_id() else {
+        return Vec::new();
+    };
+    meta.roster()
+        .iter()
+        .filter_map(|seat| {
+            let due = owed_since(dir, (session_id, &seat.slot, &seat.name), now)?;
+            super::Age::Seen(now - due.since)
+                .is_told()
+                .then(|| (seat.name.clone(), due.class))
+        })
+        .collect()
+}
+
+/// The binding of `slot` as `meta` records it and `process`
+/// (`<pid>:<identity>`) runs it: the ONE reading a start writes and every
+/// reader compares. `None` when the meta names no single launch of a whole
+/// seat.
+pub(crate) fn binding_of(meta: &[u8], slot: &str, process: &str) -> Option<Binding> {
+    let launch = std::str::from_utf8(crate::meta::sole_value(meta, &format!("launch_id.{slot}"))?)
+        .ok()
+        .filter(|launch| !launch.is_empty())?;
+    let parsed = crate::meta::Meta::parse(&String::from_utf8_lossy(meta));
+    let entry = parsed.roster().iter().find(|entry| entry.slot == slot)?;
+    let binary = entry.binary.as_deref().filter(|name| !name.is_empty())?;
+    Some(Binding {
+        session_id: parsed.session_id().filter(|id| !id.is_empty())?.to_owned(),
+        seat: entry.name.clone(),
+        tool: crate::tool::ToolKind::from_binary_name(binary)
+            .as_str()
+            .to_owned(),
+        store: match &entry.config_home {
+            home @ (crate::meta::RecordedConfigHome::Path(_)
+            | crate::meta::RecordedConfigHome::Implicit(_)) => {
+                home.record_value().unwrap_or_default()
+            }
+            _ => String::new(),
+        },
+        launch_id: launch.to_owned(),
+        start: format!("{slot}:{launch}:{process}"),
+        conversation: entry
+            .harness_session
+            .clone()
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| PENDING.to_owned()),
+    })
+}
+
 /// Read the proof of `slot`.
 pub(crate) fn read_proof(dir: &Path, slot: &str) -> OnDisk {
     let cap = u64::try_from(MAX_BYTES).unwrap_or(u64::MAX);
@@ -40,6 +155,14 @@ pub(crate) fn read_proof(dir: &Path, slot: &str) -> OnDisk {
         Ok(SourceRead::Ready(bytes)) => Proof::parse(&bytes).map_or(OnDisk::Damaged, OnDisk::Proof),
         Ok(SourceRead::Invalid(why) | SourceRead::Unreadable(why)) => OnDisk::Blocked(why),
         Err(crate::store::Oversized) => OnDisk::Damaged,
+    }
+}
+
+/// The start the proof of `slot` names now, `None` without a readable proof.
+pub(crate) fn proved_start(dir: &Path, slot: &str) -> Option<String> {
+    match read_proof(dir, slot) {
+        OnDisk::Proof(proof) => Some(proof.binding.start),
+        _ => None,
     }
 }
 
@@ -73,6 +196,17 @@ fn change(dir: &Path, slot: &str, edit: impl FnOnce(&mut Proof)) -> io::Result<(
         return Ok(());
     }
     write_proof(dir, slot, &after)
+}
+
+/// Bind conversation `id`, which a capture for process `start` found.
+///
+/// # Errors
+///
+/// [`change`]'s: the proof then names another conversation than the meta.
+pub(crate) fn captured(dir: &Path, slot: &str, start: &str, id: &str) -> io::Result<()> {
+    change(dir, slot, |proof| {
+        proof.captured(start, id);
+    })
 }
 
 /// Name `render` as possibly seen BEFORE `attempt` takes its claim.
@@ -110,7 +244,7 @@ pub(crate) fn possibly_pasted(dir: &Path, slot: &str, render: &str) -> io::Resul
     reason = "each case owns a private session directory"
 )]
 mod tests {
-    use super::super::{Binding, Channel, Handed, Now, Verdict, verdict};
+    use super::super::{Channel, Handed, Now, Verdict, verdict};
     use super::*;
     use crate::meta::{
         claim_exposed, instructions_owed, instructions_unsettled, keep_exposed, land_instructions,
