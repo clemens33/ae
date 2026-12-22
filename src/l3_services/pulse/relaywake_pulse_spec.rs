@@ -219,3 +219,141 @@ fn rw_u2_relay_lines_past_the_cap_fold_into_one_summary_line() {
         "a relay item names no empty session: {summary}"
     );
 }
+
+const DIALOG_FRAME: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn dialog_key(n: u32) -> String {
+    super::dialog(
+        "target",
+        &format!("worker{n:02}"),
+        &format!("%{n}"),
+        "profile",
+        "unknown-3",
+        DIALOG_FRAME,
+        &format!("dg-20261222T060000Z-{n:08x}"),
+    )
+    .expect("valid dialog item")
+}
+
+#[test]
+fn dialoganswer_capped_items_are_claimed_only_when_their_line_is_shown() {
+    let dialogs = (0..11).map(dialog_key).collect::<BTreeSet<_>>();
+    let mut now = dialogs.clone();
+    let other = seat("aaa", "lead", super::SeatKind::WaitingUser, "some question")
+        .expect("existing seat item");
+    now.insert(other.clone());
+    let first = Sighting {
+        told: None,
+        now: now.clone(),
+        retired: BTreeSet::new(),
+    };
+    let page = first.page();
+    let body = page.block.as_deref().expect("first change block");
+    let shown = dialogs
+        .iter()
+        .filter(|key| {
+            let id = key.rsplit(super::SEP).next().expect("episode id");
+            body.contains(id)
+        })
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    assert_eq!(shown.len(), 8);
+    let mut expected = shown.clone();
+    expected.insert(other);
+    assert_eq!(
+        page.claim, expected,
+        "existing ordinary items keep summary semantics"
+    );
+    assert!(body.lines().any(|line| line.starts_with("+4 more")));
+    let next = Sighting {
+        told: Some(page.claim.clone()),
+        now: now.clone(),
+        retired: BTreeSet::new(),
+    };
+    assert!(
+        next.pending(),
+        "three live dialogs still owe complete lines"
+    );
+    let second = next.page();
+    let second_body = second.block.as_deref().expect("second change block");
+    for key in &dialogs {
+        let id = key.rsplit(super::SEP).next().expect("episode id");
+        assert_eq!(
+            second_body.contains(id),
+            !shown.contains(key),
+            "only owed {id}"
+        );
+    }
+    assert_eq!(second.claim, now);
+    let plain = "00112233445566778899aabbccddeeff";
+    assert_eq!(
+        first.pulse_hash(plain),
+        super::turn_hash(plain, &page.claim)
+    );
+    assert_eq!(
+        next.pulse_hash(plain),
+        super::turn_hash(plain, &second.claim)
+    );
+    assert_ne!(
+        first.pulse_hash(plain),
+        next.pulse_hash(plain),
+        "a left first page cannot hide the second"
+    );
+    let restarted = Sighting {
+        told: Some(second.claim),
+        now,
+        retired: BTreeSet::new(),
+    };
+    assert!(!restarted.pending());
+    assert!(restarted.page().block.is_none());
+}
+
+#[test]
+fn dialoganswer_unreadable_session_carries_only_claimed_items_without_repeating_them() {
+    let dialogs = (0..10).map(dialog_key).collect::<BTreeSet<_>>();
+    let first = super::page(None, &dialogs);
+    let sight = BTreeMap::from([("target".to_owned(), Sight::Carry)]);
+    let lost = Sighting::read(Some(first.claim.clone()), &sight, true);
+    assert_eq!(lost.now, first.claim);
+    assert!(!lost.pending());
+    assert!(lost.page().block.is_none());
+    let restored = Sighting::read(
+        lost.told,
+        &BTreeMap::from([("target".to_owned(), Sight::Fresh(dialogs.clone()))]),
+        true,
+    );
+    assert!(restored.pending());
+    let second = restored.page();
+    assert_eq!(second.claim, dialogs);
+    assert_eq!(
+        second
+            .block
+            .expect("the two still owed")
+            .lines()
+            .filter(|line| line.starts_with("dialog: "))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn dialoganswer_valid_long_profile_is_visibly_omitted_but_all_other_ids_are_kept() {
+    let episode = "dg-20261222T060000Z-00000077";
+    let session = "s".repeat(128);
+    let agent = "a".repeat(128);
+    let item = super::dialog(
+        &session,
+        &agent,
+        "%123456789012345",
+        &"p".repeat(97),
+        "past-bound",
+        DIALOG_FRAME,
+        episode,
+    )
+    .expect("valid dialog despite long profile");
+    assert!(parse_item(&item).is_some());
+    let body = super::page(None, &BTreeSet::from([item]))
+        .block
+        .expect("shown with full ids");
+    assert!(body.contains(&format!("dialog: {session}:{agent} pane %123456789012345 profile <long, see ae list> cause past-bound frame {DIALOG_FRAME} episode {episode}")), "{body}");
+}
