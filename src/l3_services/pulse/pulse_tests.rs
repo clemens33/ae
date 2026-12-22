@@ -520,3 +520,108 @@ fn a_told_report_stays_while_its_row_stands_in_its_own_session() {
     assert!(super::kept_reports(Some(&told), "app", &BTreeSet::new()).is_empty());
     assert!(super::kept_reports(None, "app", &standing).is_empty());
 }
+
+// P1 raw item fixtures exercise the production hostile checkpoint parser on
+// the existing API. These tests compile on the old core and fail behaviorally.
+const DIALOG_FRAME: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn dialog_item(session: &str, agent: &str, pane: &str, profile: &str, n: u32) -> String {
+    let episode = format!("dg-20261222T060000Z-{n:08x}");
+    [
+        "dialog",
+        session,
+        agent,
+        pane,
+        profile,
+        "unknown-3",
+        DIALOG_FRAME,
+        &episode,
+    ]
+    .join(&super::SEP.to_string())
+}
+
+#[test]
+fn dialoganswer_metadata_only_line_names_every_field_and_repeats_on_a_new_episode() {
+    let first = dialog_item("serving", "scout", "%21", "sol6h", 1);
+    let second = dialog_item("serving", "scout", "%21", "sol6h", 2);
+    assert!(parse_item(&first).is_some(), "valid durable dialog item");
+    let before = BTreeSet::from([first]);
+    let now = BTreeSet::from([second]);
+    let shown = block(Some(&before), &now).expect("the new episode is a new fact");
+    assert_eq!(
+        shown,
+        format!(
+            "⟦ae:changes 1⟧\ndialog: serving:scout pane %21 profile sol6h cause unknown-3 frame {DIALOG_FRAME} episode dg-20261222T060000Z-00000002 — inspect: ae @serving peek scout; hand it to the owner"
+        )
+    );
+    assert_eq!(block(Some(&now), &now), None);
+    assert_eq!(block(Some(&now), &BTreeSet::new()), None, "no closing line");
+    assert_eq!(
+        block(None, &BTreeSet::new()),
+        None,
+        "a transient episode is absent"
+    );
+}
+
+#[test]
+fn dialoganswer_checkpoint_grammar_accepts_long_valid_items_and_refuses_damaged_items() {
+    let session = "s".repeat(128);
+    let agent = "a".repeat(128);
+    let profile = "p".repeat(96);
+    let long = dialog_item(&session, &agent, "%123456789012345", &profile, 1);
+    assert!(long.len() > 320 && long.len() <= 512);
+    assert!(parse_item(&long).is_some(), "full valid ids fit");
+    let valid = dialog_item("s", "a", "%2", "p", 2);
+    assert!(parse_item(&valid).is_some());
+    for broken in [
+        valid.replace("%2", "%"),
+        valid.replace("%2", "%1234567890123456"),
+        valid.replace("%2", "2"),
+        valid.replace("unknown-3", "other"),
+        valid.replace(DIALOG_FRAME, "not-a-hash"),
+        valid.replace(DIALOG_FRAME, &DIALOG_FRAME.to_uppercase()),
+        valid.replace("dg-20261222T060000Z-00000002", "dg-not-an-episode"),
+        dialog_item("bad session", "a", "%2", "p", 3),
+        dialog_item("s", "a\nforged", "%2", "p", 3),
+        dialog_item("s", "a", "%2", "p\nforged", 3),
+        format!("{valid}{}", super::SEP),
+    ] {
+        assert!(parse_item(&broken).is_none(), "damaged item {broken:?}");
+    }
+}
+
+#[test]
+fn dialoganswer_burst_renders_eight_full_dialog_lines_and_counts_the_rest() {
+    let mut now = (0..11)
+        .map(|n| {
+            dialog_item(
+                "serving",
+                &format!("worker{n:02}"),
+                &format!("%{n}"),
+                "p",
+                n,
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    now.extend(waiting("aaa", "other", "ordinary question"));
+    let first = block(None, &now).expect("burst visible");
+    assert_eq!(
+        first
+            .lines()
+            .filter(|line| line.starts_with("dialog: "))
+            .count(),
+        8
+    );
+    assert!(
+        first.lines().any(|line| line.starts_with("+4 more")),
+        "{first}"
+    );
+    assert!(
+        first
+            .lines()
+            .filter(|line| line.starts_with("dialog: "))
+            .all(|line| {
+                line.contains(DIALOG_FRAME) && line.contains("profile p cause unknown-3")
+            })
+    );
+}
