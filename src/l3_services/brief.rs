@@ -1177,6 +1177,7 @@ fn needs(
     now: Timestamp,
 ) -> Vec<Need> {
     let mut needs = seat_needs(agents, now);
+    needs.extend(dialog_needs(container, session, now));
     for request in requests::states_in(container, session) {
         if request.status != RequestStatus::Pending {
             continue;
@@ -1193,6 +1194,33 @@ fn needs(
         });
     }
     needs
+}
+
+/// One need per open dialog-stuck episode of the session: a seat whose screen
+/// ae cannot read waits on the owner, `dialog stuck: <agent> (<cause>,
+/// episode <id>)`, aged from its open row. Only the episode's own metadata is
+/// shown, never the screen.
+fn dialog_needs(container: &[u8], session: SessionKey<'_>, now: Timestamp) -> Vec<Need> {
+    let events: Vec<crate::events::Event> = crate::event_text::read_lines(container)
+        .into_iter()
+        .filter_map(|line| crate::events::Event::parse_line(&String::from_utf8_lossy(line)).ok())
+        .collect();
+    crate::dialog::open_episodes(&events, session)
+        .into_iter()
+        .map(|(_, episode)| Need::Seat {
+            detail: format!(
+                "dialog stuck: {} ({}, episode {})",
+                episode.agent,
+                episode.cause.word(),
+                episode.id
+            ),
+            age_secs: events
+                .get(episode.at)
+                .map(|opened| opened.ts.seconds_until(now)),
+            owner: episode.agent,
+            reason: Reason::Blocked,
+        })
+        .collect()
 }
 
 /// The seats among `agents` that claim the human. A stale record alone claims
