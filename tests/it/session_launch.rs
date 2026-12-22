@@ -9736,6 +9736,10 @@ fn consent2354_session_resume_reports_the_held_exact_conversation() {
     }
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "fixture setup and observation failures must fail the test"
+)]
 fn consent_session_client(rig: &Rig) {
     let store = rig.scratch.join("consent-client-home");
     std::fs::create_dir_all(&store).expect("test-only account store");
@@ -9746,6 +9750,10 @@ fn consent_session_client(rig: &Rig) {
     std::fs::write(&rig.config, format!("{config}account_copy = copy-same-client\n[clients]\ncopy-same-client = {} config_home={}\n", rig.bin.join("claude").display(), store.display())).expect("allow-listed unchanged client");
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "fixture setup and observation failures must fail the test"
+)]
 fn consent_session_playback(rig: &Rig) -> PathBuf {
     let frame = rig.scratch.join("consent-frame");
     let receipt = rig.scratch.join("consent-input");
@@ -9786,6 +9794,10 @@ fn consent_session_playback(rig: &Rig) -> PathBuf {
     receipt
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "fixture setup and observation failures must fail the test"
+)]
 fn consent_session_resume(listed: bool) {
     let rig = Rig::new(
         if listed {
