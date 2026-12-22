@@ -9238,6 +9238,110 @@ tail line
         None => 0,
     };
 
+    const TRUST2354: &str =
+        include_str!("../../tests/fixtures/claude-trust/claude-trust-modal-2.1.354-120x40.txt");
+
+    #[test]
+    fn trust2354_the_whole_measured_prompt_names_its_folder_and_yes_selection() {
+        let yes = TRUST2354
+            .replace("❯ No, exit", "  No, exit")
+            .replace("  Yes, I trust this folder", "❯ Yes, I trust this folder");
+        assert_ne!(yes, TRUST2354);
+        for (frame, arrow) in [
+            (TRUST2354, Some(crate::tmux::Key::Down)),
+            (yes.as_str(), None),
+        ] {
+            let found = claude(frame).expect("the measured prompt is named");
+            assert_eq!(found.kind, super::DialogKind::FolderTrust);
+            assert_eq!(found.question, "Trust this folder?");
+            assert_eq!(found.keys, "enter to confirm · esc to cancel");
+            assert!(!found.dismiss);
+            assert!(found.differs.is_none());
+            let trust = found.trust.expect("the measured block is whole");
+            assert_eq!(trust.folder, "/private/tmp/scratch-dialog-0000/work");
+            assert_eq!(trust.toward_yes, arrow);
+            assert!(trust.wrapped.is_none());
+            assert!(!trust.folderless());
+            let input = crate::tool::ToolKind::Claude.adapter().input;
+            assert!(!super::has_composer(
+                &frame.lines().collect::<Vec<_>>(),
+                input
+            ));
+        }
+        for other in ["agy", "codex", "muse", "claude-2", ""] {
+            assert!(
+                super::human_prompt_class(TRUST2354, other)
+                    .and_then(|prompt| prompt.trust)
+                    .is_none(),
+                "{other}: a foreign binary cannot authorize trust"
+            );
+        }
+    }
+
+    #[test]
+    fn trust2354_only_the_whole_measured_block_authorizes_trust() {
+        let rule = TRUST2354
+            .lines()
+            .find(|row| !row.trim().is_empty())
+            .expect("measured rule");
+        let mixed = rule.replacen('─', "▔", 1);
+        for (from, to) in [
+            (rule, "─"),
+            (rule, ""),
+            (rule, mixed.as_str()),
+            ("Trust this folder?", "Trust this account?"),
+            ("/private/tmp/scratch-dialog-0000/work", "relative/work"),
+            ("/private/tmp/scratch-dialog-0000/work", "/tmp/a\n /tmp/b"),
+            (
+                "Files here can run code without asking. Learn more",
+                "Learn more",
+            ),
+            ("Learn more", "Learn more\n\n Run all scripts?"),
+            ("❯ No, exit", "  No, exit"),
+            ("  Yes, I trust this folder", "❯ Yes, I trust this folder"),
+            ("❯ No, exit", "❯ 1. No, exit"),
+            (
+                "  Yes, I trust this folder",
+                "  Yes, I trust this folder forever",
+            ),
+            (
+                "  Yes, I trust this folder",
+                "  Always trust\n   Yes, I trust this folder",
+            ),
+            (
+                "❯ No, exit\n   Yes, I trust this folder",
+                "❯ Yes, I trust this folder\n   No, exit",
+            ),
+            ("esc to cancel", "esc to cancel · a always"),
+            ("esc to cancel", "esc to cancel\n⏺ another row"),
+        ] {
+            let drifted = TRUST2354.replacen(from, to, 1);
+            assert_ne!(drifted, TRUST2354, "fixture edit must apply: {from}");
+            assert!(
+                claude(&drifted).and_then(|prompt| prompt.trust).is_none(),
+                "unmeasured block: {from:?} -> {to:?}"
+            );
+        }
+        let changed_body = TRUST2354.replace(
+            "Files here can run code without asking. Learn more",
+            "Unmeasured warning",
+        );
+        let named = claude(&changed_body).expect("the known prompt shape still names the question");
+        assert_eq!(named.question, "Trust this folder?");
+        assert!(named.trust.is_none());
+        assert!(!named.dismiss);
+        let idle = include_str!("../../tests/fixtures/harness-state/claude-idle-167x40.txt");
+        let history = format!("{}\n{idle}", TRUST2354.trim_end());
+        assert!(claude(&history).and_then(|prompt| prompt.trust).is_none());
+        let quote = TRUST2354
+            .trim_end()
+            .lines()
+            .map(|row| format!("⏺ {row}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(claude(&quote).and_then(|prompt| prompt.trust).is_none());
+    }
+
     /// The REAL claude frames at both measured sizes. The question row runs on
     /// into the next sentence wherever the width wraps it, so what is reported
     /// is the question through its `?`, the same at every width.
