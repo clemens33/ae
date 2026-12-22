@@ -1,0 +1,973 @@
+//! What ae can prove about the instructions a running seat holds, and since
+//! when it cannot: the grammars of `policy.<slot>` (the proof) and
+//! `policy_due.<slot>` (the debt), the proof's transitions and the verdict.
+//! Pure: the callers own every read, write and lock.
+//!
+//! The proof says which render a FRESH conversation was handed and which other
+//! renders it may have seen since. It is bound to one tool process and one
+//! conversation, and every reader compares that binding with what it observes
+//! now, so a crash between two writes never reads as proof. The debt proves
+//! nothing: it only remembers when the watchdog first saw a seat unproved.
+
+pub(crate) mod files;
+
+/// The first word of the proof file's name.
+pub const PROOF_PREFIX: &str = "policy.";
+/// The first word of the debt file's name.
+pub const DUE_PREFIX: &str = "policy_due.";
+/// The most bytes either file may hold.
+pub const MAX_BYTES: usize = 8 * 1024;
+/// The most other renders a proof names before it says only `overflow`.
+const MAX_EXPOSED: usize = 16;
+/// The conversation of a launch whose id is not captured yet.
+pub const PENDING: &str = "pending";
+const NONE: &str = "none";
+const KEPT: &str = "kept";
+const OVERFLOW: &str = "overflow";
+const VERSION: &str = "1";
+
+/// A file whose bytes are not exactly one document of its grammar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Damaged;
+
+/// The process and conversation a proof speaks of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binding {
+    pub session_id: String,
+    pub seat: String,
+    pub tool: String,
+    pub store: String,
+    pub launch_id: String,
+    /// `<slot>:<launch>:<pid>:<identity>`.
+    pub start: String,
+    /// The conversation id, or [`PENDING`].
+    pub conversation: String,
+}
+
+/// Who answers for one exposure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Holder {
+    /// Nobody may take it back.
+    Kept,
+    /// The one update attempt that added it and may take it back while it can
+    /// prove that nothing was pasted.
+    Attempt(String),
+}
+
+/// The other renders the conversation may have seen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Exposed {
+    Named(Vec<(String, Holder)>),
+    /// More than [`MAX_EXPOSED`]: never empty again.
+    Overflow,
+}
+
+/// One proof file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proof {
+    pub binding: Binding,
+    /// The render a fresh start handed the conversation; `None` proves nothing.
+    origin: Option<String>,
+    /// The spend policy at that start: what a worker's is compared with. It is
+    /// never text the worker was handed.
+    spend: Option<String>,
+    exposed: Exposed,
+    /// What the bound process has on its argv. No verdict reads it: it says
+    /// which text a compaction of this process brings back.
+    handed: Handed,
+}
+
+/// The texts one start put on its argv, from one config snapshot.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Handed {
+    pub render: Option<String>,
+    pub spend: Option<String>,
+}
+
+impl Proof {
+    /// The proof a fresh conversation starts with: the texts `handed` are all
+    /// it has seen.
+    #[must_use]
+    pub fn fresh(binding: Binding, handed: Handed) -> Self {
+        Self {
+            binding,
+            origin: handed.render.clone(),
+            spend: handed.spend.clone(),
+            exposed: Exposed::Named(Vec::new()),
+            handed,
+        }
+    }
+
+    /// The record of an exact resume that found no proof: it names the start
+    /// and what it handed, and proves nothing.
+    #[must_use]
+    pub fn unproved(binding: Binding, handed: Handed) -> Self {
+        let mut proof = Self {
+            binding,
+            origin: None,
+            spend: None,
+            exposed: Exposed::Named(Vec::new()),
+            handed: Handed::default(),
+        };
+        proof.hand(handed);
+        proof
+    }
+
+    /// Read one proof file.
+    ///
+    /// # Errors
+    ///
+    /// [`Damaged`] for anything but one whole document of the grammar.
+    pub fn parse(bytes: &[u8]) -> Result<Self, Damaged> {
+        const KEYS: [&str; 13] = [
+            "version",
+            "session_id",
+            "seat",
+            "tool",
+            "store",
+            "launch_id",
+            "start",
+            "conversation",
+            "origin",
+            "spend",
+            "exposed",
+            "handed",
+            "handed_spend",
+        ];
+        let [
+            version,
+            session_id,
+            seat,
+            tool,
+            store,
+            launch_id,
+            start,
+            conversation,
+            origin,
+            spend,
+            exposed,
+            handed,
+            handed_spend,
+        ] = fields(bytes, KEYS)?;
+        let named = [session_id, seat, tool, launch_id, start, conversation];
+        if version != VERSION || named.iter().any(|value| value.is_empty()) {
+            return Err(Damaged);
+        }
+        Ok(Self {
+            binding: Binding {
+                session_id: session_id.to_owned(),
+                seat: seat.to_owned(),
+                tool: tool.to_owned(),
+                store: store.to_owned(),
+                launch_id: launch_id.to_owned(),
+                start: start.to_owned(),
+                conversation: conversation.to_owned(),
+            },
+            origin: digest_or_none(origin)?,
+            spend: digest_or_none(spend)?,
+            exposed: Exposed::parse(exposed)?,
+            handed: Handed {
+                render: digest_or_none(handed)?,
+                spend: digest_or_none(handed_spend)?,
+            },
+        })
+    }
+
+    /// The file's bytes, or `None` when a value cannot be written in the
+    /// grammar: the caller then has no proof to publish.
+    #[must_use]
+    pub fn render(&self) -> Option<String> {
+        let bound = &self.binding;
+        let text = format!(
+            "version={VERSION}\nsession_id={}\nseat={}\ntool={}\nstore={}\nlaunch_id={}\n\
+             start={}\nconversation={}\norigin={}\nspend={}\nexposed={}\n\
+             handed={}\nhanded_spend={}\n",
+            bound.session_id,
+            bound.seat,
+            bound.tool,
+            bound.store,
+            bound.launch_id,
+            bound.start,
+            bound.conversation,
+            self.origin.as_deref().unwrap_or(NONE),
+            self.spend.as_deref().unwrap_or(NONE),
+            self.exposed.render(),
+            self.handed.render.as_deref().unwrap_or(NONE),
+            self.handed.spend.as_deref().unwrap_or(NONE),
+        );
+        // A line break in a store path or a name would forge a key.
+        (Self::parse(text.as_bytes()).as_ref() == Ok(self)).then_some(text)
+    }
+
+    /// The proof after an exact resume of the SAME conversation as process
+    /// `start`, which put `handed` on its argv. The caller has shown that the
+    /// tool, the store and the conversation are the bound ones and that the
+    /// conversation exists. The second value says whether its render was added,
+    /// so a failed exec takes back only that.
+    #[must_use]
+    pub fn resumed(mut self, start: &str, handed: Handed) -> (Self, bool) {
+        start.clone_into(&mut self.binding.start);
+        let added = self.hand(handed);
+        (self, added)
+    }
+
+    /// Record `handed` as this start's texts and expose its render.
+    fn hand(&mut self, handed: Handed) -> bool {
+        let added = handed
+            .render
+            .as_deref()
+            .is_some_and(|render| self.expose(render, Holder::Kept));
+        self.handed = handed;
+        added
+    }
+
+    /// Take back what [`Self::resumed`] changed in `before` for a start whose
+    /// exec returned: the start, its texts and, when `added`, its exposure.
+    /// Whatever was recorded in between stays.
+    pub fn unresume(&mut self, before: &Self, added: bool) {
+        if added && let Some(render) = self.handed.render.take() {
+            self.drop_entry(&render, &Holder::Kept);
+        }
+        self.binding.start.clone_from(&before.binding.start);
+        self.handed.clone_from(&before.handed);
+    }
+
+    /// Name `render` before update attempt `attempt` claims its turn. The
+    /// attempt owns the entry only when it was not there: an older entry keeps
+    /// its holder.
+    pub fn attempt(&mut self, render: &str, attempt: &str) {
+        self.expose(render, Holder::Attempt(attempt.to_owned()));
+    }
+
+    /// Take the entry of `attempt` back after a refusal that provably came
+    /// before any paste. An entry of any other holder stays.
+    pub fn refused(&mut self, render: &str, attempt: &str) {
+        self.drop_entry(render, &Holder::Attempt(attempt.to_owned()));
+    }
+
+    /// Record that `render` may have reached this conversation, for good.
+    pub fn possibly_pasted(&mut self, render: &str) {
+        if let Exposed::Named(list) = &mut self.exposed
+            && let Some((_, holder)) = list.iter_mut().find(|(digest, _)| digest == render)
+        {
+            *holder = Holder::Kept;
+            return;
+        }
+        self.expose(render, Holder::Kept);
+    }
+
+    /// Bind conversation `id`, which a capture for process `start` found.
+    /// Returns whether anything changed: a capture for another process changes
+    /// nothing. An id in the place of a known other one is another
+    /// conversation, so the origin goes.
+    pub fn captured(&mut self, start: &str, id: &str) -> bool {
+        if self.binding.start != start || self.binding.conversation == id {
+            return false;
+        }
+        if self.binding.conversation != PENDING {
+            self.origin = None;
+        }
+        id.clone_into(&mut self.binding.conversation);
+        true
+    }
+
+    /// Whether this proof names a render a fresh start handed over.
+    #[must_use]
+    pub const fn has_origin(&self) -> bool {
+        self.origin.is_some()
+    }
+
+    /// Name `render`, unless it is the origin's own text: a second copy of that
+    /// is no other render. Returns whether the record changed.
+    fn expose(&mut self, render: &str, holder: Holder) -> bool {
+        if self.origin.as_deref() == Some(render) {
+            return false;
+        }
+        let Exposed::Named(list) = &mut self.exposed else {
+            return false;
+        };
+        if list.iter().any(|(digest, _)| digest == render) {
+            return false;
+        }
+        if list.len() == MAX_EXPOSED {
+            self.exposed = Exposed::Overflow;
+        } else {
+            list.push((render.to_owned(), holder));
+        }
+        true
+    }
+
+    fn drop_entry(&mut self, render: &str, holder: &Holder) {
+        if let Exposed::Named(list) = &mut self.exposed {
+            list.retain(|(digest, held)| digest != render || held != holder);
+        }
+    }
+}
+
+impl Exposed {
+    fn parse(value: &str) -> Result<Self, Damaged> {
+        if value == OVERFLOW {
+            return Ok(Self::Overflow);
+        }
+        let mut list: Vec<(String, Holder)> = Vec::new();
+        for element in value.split(',').filter(|_| !value.is_empty()) {
+            let (digest, holder) = element.split_once(':').ok_or(Damaged)?;
+            let token = !holder.is_empty()
+                && holder.len() <= 64
+                && holder
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.');
+            if !is_digest(digest) || !token || list.iter().any(|(held, _)| held == digest) {
+                return Err(Damaged);
+            }
+            let holder = if holder == KEPT {
+                Holder::Kept
+            } else {
+                Holder::Attempt(holder.to_owned())
+            };
+            list.push((digest.to_owned(), holder));
+        }
+        if list.len() > MAX_EXPOSED {
+            return Err(Damaged);
+        }
+        Ok(Self::Named(list))
+    }
+
+    fn render(&self) -> String {
+        match self {
+            Self::Overflow => OVERFLOW.to_owned(),
+            Self::Named(list) => list
+                .iter()
+                .map(|(digest, holder)| match holder {
+                    Holder::Kept => format!("{digest}:{KEPT}"),
+                    Holder::Attempt(attempt) => format!("{digest}:{attempt}"),
+                })
+                .collect::<Vec<_>>()
+                .join(","),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        matches!(self, Self::Named(list) if list.is_empty())
+    }
+}
+
+/// What a reader found where the proof file belongs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Found<'a> {
+    Absent,
+    /// Unreadable, not a file, or outside the grammar.
+    Damaged,
+    Proof(&'a Proof),
+}
+
+/// How ae can judge the seat's tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Channel {
+    /// Claude Code and Codex: what an exact resume does is measured.
+    Measured,
+    /// The tool's word: ae hands it context, but what it keeps is not measured.
+    Unmeasured(String),
+    /// ae has no way to hand it context.
+    None,
+}
+
+/// What the caller observes of the seat now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Now {
+    /// The binding the meta and the live process give, `None` when the meta
+    /// records no single launch.
+    pub binding: Option<Binding>,
+    /// Whether the bound process is running as the start it is recorded as;
+    /// `None` when the process table could not be read.
+    pub live: Option<bool>,
+    pub channel: Channel,
+    /// The render this core gives the seat now, or why there is none.
+    pub render: Result<String, String>,
+    /// The digest of the winning spend policy, `None` without one.
+    pub spend: Option<String>,
+    /// Whether the seat's context carries only a pointer to that policy.
+    pub worker: bool,
+}
+
+/// What ae can say about the instructions a seat holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    NoLaunch,
+    ProcessUnreadable,
+    ProofDamaged,
+    OtherStart,
+    NoRender(String),
+    NoChannel,
+    Unmeasured(String),
+    NotProved,
+    PendingConversation,
+    Stale,
+    /// Only a worker's: its spend policy is not the one its start compared.
+    SpendChanged,
+    Current,
+}
+
+/// Judge one seat. The first matching row decides, and only the last one is
+/// current.
+#[must_use]
+pub fn verdict(found: Found<'_>, now: &Now) -> Verdict {
+    let Some(binding) = &now.binding else {
+        return Verdict::NoLaunch;
+    };
+    if now.live.is_none() {
+        return Verdict::ProcessUnreadable;
+    }
+    let render = match &now.render {
+        Ok(render) => render,
+        Err(why) => return Verdict::NoRender(why.clone()),
+    };
+    match found {
+        Found::Damaged => return Verdict::ProofDamaged,
+        Found::Proof(proof) if now.live != Some(true) || !same(&proof.binding, binding) => {
+            return Verdict::OtherStart;
+        }
+        Found::Absent | Found::Proof(_) => {}
+    }
+    match &now.channel {
+        Channel::None => return Verdict::NoChannel,
+        Channel::Unmeasured(tool) => return Verdict::Unmeasured(tool.clone()),
+        Channel::Measured => {}
+    }
+    let Found::Proof(proof) = found else {
+        return Verdict::NotProved;
+    };
+    let Some(origin) = &proof.origin else {
+        return Verdict::NotProved;
+    };
+    if proof.binding.conversation == PENDING {
+        return Verdict::PendingConversation;
+    }
+    if origin != render || !proof.exposed.is_empty() {
+        return Verdict::Stale;
+    }
+    if now.worker && proof.spend != now.spend {
+        return Verdict::SpendChanged;
+    }
+    Verdict::Current
+}
+
+/// Whether a proof bound as `bound` speaks of the seat observed as `now`.
+fn same(bound: &Binding, now: &Binding) -> bool {
+    bound == now
+}
+
+/// The one word of a debt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Class {
+    Unknown,
+    Unmeasured,
+    Unproved,
+    Stale,
+    Spend,
+}
+
+impl Class {
+    const ALL: [Self; 5] = [
+        Self::Unknown,
+        Self::Unmeasured,
+        Self::Unproved,
+        Self::Stale,
+        Self::Spend,
+    ];
+
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Unmeasured => "unmeasured",
+            Self::Unproved => "unproved",
+            Self::Stale => "stale",
+            Self::Spend => "spend",
+        }
+    }
+}
+
+impl Verdict {
+    /// The debt this verdict opens or keeps; `None` ends it.
+    #[must_use]
+    pub const fn class(&self) -> Option<Class> {
+        Some(match self {
+            Self::Current => return None,
+            Self::NoChannel | Self::Unmeasured(_) => Class::Unmeasured,
+            Self::NotProved => Class::Unproved,
+            Self::Stale => Class::Stale,
+            Self::SpendChanged => Class::Spend,
+            Self::NoLaunch
+            | Self::ProcessUnreadable
+            | Self::ProofDamaged
+            | Self::OtherStart
+            | Self::NoRender(_)
+            | Self::PendingConversation => Class::Unknown,
+        })
+    }
+}
+
+/// One debt file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Due {
+    pub session_id: String,
+    pub seat: String,
+    /// Unix seconds of the first sight.
+    pub since: i64,
+    pub class: Class,
+}
+
+impl Due {
+    /// Read one debt file at `now`.
+    ///
+    /// # Errors
+    ///
+    /// [`Damaged`] outside the grammar or for a first sight after `now`.
+    pub fn parse(bytes: &[u8], now: i64) -> Result<Self, Damaged> {
+        let [version, session_id, seat, since, class] =
+            fields(bytes, ["version", "session_id", "seat", "since", "class"])?;
+        let digits = !since.is_empty() && since.bytes().all(|byte| byte.is_ascii_digit());
+        let since: i64 = since.parse().map_err(|_| Damaged)?;
+        let class = Class::ALL
+            .into_iter()
+            .find(|known| known.word() == class)
+            .ok_or(Damaged)?;
+        if version != VERSION || !digits || since > now || session_id.is_empty() || seat.is_empty()
+        {
+            return Err(Damaged);
+        }
+        Ok(Self {
+            session_id: session_id.to_owned(),
+            seat: seat.to_owned(),
+            since,
+            class,
+        })
+    }
+
+    #[must_use]
+    pub fn render(&self) -> String {
+        format!(
+            "version={VERSION}\nsession_id={}\nseat={}\nsince={}\nclass={}\n",
+            self.session_id,
+            self.seat,
+            self.since,
+            self.class.word()
+        )
+    }
+
+    /// The debt after a cycle saw the seat in `class` at `now`. The first
+    /// sight stays while the session and the seat are the same; another seat,
+    /// or a damaged or absent file (`None`), starts at `now`.
+    #[must_use]
+    pub fn seen(held: Option<Self>, session_id: &str, seat: &str, class: Class, now: i64) -> Self {
+        let since = held
+            .filter(|held| held.session_id == session_id && held.seat == seat)
+            .map_or(now, |held| held.since);
+        Self {
+            session_id: session_id.to_owned(),
+            seat: seat.to_owned(),
+            since,
+            class,
+        }
+    }
+}
+
+/// The value of each of `keys` in one `key=value` document: every key exactly
+/// once, in any order, and nothing else.
+fn fields<'a, const N: usize>(bytes: &'a [u8], keys: [&str; N]) -> Result<[&'a str; N], Damaged> {
+    if bytes.len() > MAX_BYTES {
+        return Err(Damaged);
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| Damaged)?;
+    let body = text.strip_suffix('\n').ok_or(Damaged)?;
+    let mut found: [Option<&'a str>; N] = [None; N];
+    for line in body.split('\n') {
+        let (key, value) = line.split_once('=').ok_or(Damaged)?;
+        let index = keys.iter().position(|known| *known == key).ok_or(Damaged)?;
+        let slot = found.get_mut(index).ok_or(Damaged)?;
+        if slot.replace(value).is_some() || value.contains('\r') {
+            return Err(Damaged);
+        }
+    }
+    let mut values = [""; N];
+    for (value, found) in values.iter_mut().zip(found) {
+        *value = found.ok_or(Damaged)?;
+    }
+    Ok(values)
+}
+
+fn is_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn digest_or_none(value: &str) -> Result<Option<String>, Damaged> {
+    match value {
+        NONE => Ok(None),
+        digest if is_digest(digest) => Ok(Some(digest.to_owned())),
+        _ => Err(Damaged),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const S1: &str = "main:tok:11:MonDec2210";
+    const S2: &str = "main:tok:22:MonDec2211";
+
+    fn digest(letter: char) -> String {
+        letter.to_string().repeat(64)
+    }
+
+    fn binding(start: &str, conversation: &str) -> Binding {
+        Binding {
+            session_id: "sid".to_owned(),
+            seat: "lead".to_owned(),
+            tool: "codex".to_owned(),
+            store: "/home/x/.codex".to_owned(),
+            launch_id: "tok".to_owned(),
+            start: start.to_owned(),
+            conversation: conversation.to_owned(),
+        }
+    }
+
+    fn handed(render: char) -> Handed {
+        Handed {
+            render: Some(digest(render)),
+            spend: None,
+        }
+    }
+
+    fn fresh() -> Proof {
+        Proof::fresh(binding(S1, "c1"), handed('a'))
+    }
+
+    fn now(render: char) -> Now {
+        Now {
+            binding: Some(binding(S1, "c1")),
+            live: Some(true),
+            channel: Channel::Measured,
+            render: Ok(digest(render)),
+            spend: None,
+            worker: false,
+        }
+    }
+
+    fn judged(proof: &Proof, now: &Now) -> Verdict {
+        verdict(Found::Proof(proof), now)
+    }
+
+    #[test]
+    fn every_binding_field_outranks_an_equal_digest() {
+        let proof = fresh();
+        assert_eq!(judged(&proof, &now('a')), Verdict::Current);
+        let edits: [fn(&mut Binding); 7] = [
+            |bound| bound.session_id.push('x'),
+            |bound| bound.seat.push('x'),
+            |bound| bound.tool.push('x'),
+            |bound| bound.store.push('x'),
+            |bound| bound.launch_id.push('x'),
+            |bound| bound.start.push('x'),
+            |bound| bound.conversation.push('x'),
+        ];
+        for edit in edits {
+            let mut other = now('a');
+            edit(other.binding.as_mut().expect("the fixture binds a launch"));
+            assert_eq!(judged(&proof, &other), Verdict::OtherStart);
+        }
+        let dead = Now {
+            live: Some(false),
+            ..now('a')
+        };
+        assert_eq!(judged(&proof, &dead), Verdict::OtherStart);
+    }
+
+    #[test]
+    fn each_missing_fact_has_its_own_verdict() {
+        let proof = fresh();
+        let none = Now {
+            binding: None,
+            ..now('a')
+        };
+        assert_eq!(judged(&proof, &none), Verdict::NoLaunch);
+        let unread = Now {
+            live: None,
+            ..now('a')
+        };
+        assert_eq!(judged(&proof, &unread), Verdict::ProcessUnreadable);
+        let refused = Now {
+            render: Err("no seat".to_owned()),
+            ..now('a')
+        };
+        assert_eq!(
+            judged(&proof, &refused),
+            Verdict::NoRender("no seat".to_owned())
+        );
+        assert_eq!(verdict(Found::Damaged, &now('a')), Verdict::ProofDamaged);
+        assert_eq!(verdict(Found::Absent, &now('a')), Verdict::NotProved);
+        let silent = Now {
+            channel: Channel::None,
+            ..now('a')
+        };
+        assert_eq!(verdict(Found::Absent, &silent), Verdict::NoChannel);
+        let other = Now {
+            channel: Channel::Unmeasured("gemini".to_owned()),
+            ..now('a')
+        };
+        assert_eq!(
+            verdict(Found::Absent, &other),
+            Verdict::Unmeasured("gemini".to_owned())
+        );
+        let unproved = Proof::unproved(binding(S1, "c1"), handed('a'));
+        assert_eq!(judged(&unproved, &now('a')), Verdict::NotProved);
+        let pending = Proof::fresh(binding(S1, PENDING), handed('a'));
+        let waiting = Now {
+            binding: Some(binding(S1, PENDING)),
+            ..now('a')
+        };
+        assert_eq!(judged(&pending, &waiting), Verdict::PendingConversation);
+        assert_eq!(judged(&proof, &now('b')), Verdict::Stale);
+    }
+
+    #[test]
+    fn a_worker_owes_a_changed_spend_policy_until_it_returns() {
+        for (held, wanted) in [(Some('c'), Some('d')), (Some('c'), None), (None, Some('d'))] {
+            let proof = Proof::fresh(
+                binding(S1, "c1"),
+                Handed {
+                    spend: held.map(digest),
+                    ..handed('a')
+                },
+            );
+            let mut seat = Now {
+                worker: true,
+                spend: wanted.map(digest),
+                ..now('a')
+            };
+            assert_eq!(judged(&proof, &seat), Verdict::SpendChanged);
+            assert_eq!(
+                judged(
+                    &proof,
+                    &Now {
+                        worker: false,
+                        ..seat.clone()
+                    }
+                ),
+                Verdict::Current
+            );
+            assert_eq!(
+                judged(
+                    &proof,
+                    &Now {
+                        render: Ok(digest('b')),
+                        ..seat.clone()
+                    }
+                ),
+                Verdict::Stale
+            );
+            seat.spend = held.map(digest);
+            assert_eq!(judged(&proof, &seat), Verdict::Current);
+        }
+    }
+
+    #[test]
+    fn only_the_owning_attempt_takes_an_exposure_back() {
+        let b = digest('b');
+        let mut proof = fresh();
+        proof.attempt(&b, "w1");
+        // Another attempt finds the entry: it owns nothing and frees nothing.
+        proof.attempt(&b, "w2");
+        proof.refused(&b, "w2");
+        assert_eq!(judged(&proof, &now('a')), Verdict::Stale);
+        let mut alone = proof.clone();
+        alone.refused(&b, "w1");
+        assert_eq!(judged(&alone, &now('a')), Verdict::Current);
+        proof.possibly_pasted(&b);
+        proof.refused(&b, "w1");
+        assert_eq!(judged(&proof, &now('a')), Verdict::Stale);
+    }
+
+    #[test]
+    fn a_resume_never_proves_its_own_argv() {
+        let (proof, added) = fresh().resumed(S2, handed('b'));
+        assert!(added);
+        let at = |render| Now {
+            binding: Some(binding(S2, "c1")),
+            ..now(render)
+        };
+        assert_eq!(judged(&proof, &at('b')), Verdict::Stale);
+        assert_eq!(judged(&proof, &at('a')), Verdict::Stale);
+        assert_eq!(judged(&proof, &now('a')), Verdict::OtherStart);
+        let mut failed = proof;
+        failed.unresume(&fresh(), added);
+        assert_eq!(failed, fresh(), "nothing of the failed start is left");
+        let mut seen = fresh();
+        seen.possibly_pasted(&digest('b'));
+        let (mut again, added) = seen.clone().resumed(S2, handed('b'));
+        assert!(!added, "an earlier exposure is not this start's");
+        again.possibly_pasted(&digest('c'));
+        again.unresume(&seen, added);
+        seen.possibly_pasted(&digest('c'));
+        assert_eq!(again, seen, "earlier and later exposures stay");
+        let (same, added) = fresh().resumed(S2, handed('a'));
+        assert!(!added);
+        assert_eq!(judged(&same, &at('a')), Verdict::Current);
+    }
+
+    #[test]
+    fn a_resume_without_a_proof_records_its_start_and_proves_nothing() {
+        let proof = Proof::unproved(binding(S2, "c1"), handed('b'));
+        let text = proof.render().expect("a writable proof");
+        assert_eq!(Proof::parse(text.as_bytes()), Ok(proof.clone()));
+        assert_eq!(text.matches(&digest('b')).count(), 2, "exposed and handed");
+        for render in ['a', 'b'] {
+            let seat = Now {
+                binding: Some(binding(S2, "c1")),
+                ..now(render)
+            };
+            assert_eq!(judged(&proof, &seat), Verdict::NotProved);
+        }
+    }
+
+    #[test]
+    fn every_start_records_its_own_texts_and_no_verdict_reads_them() {
+        let spend = |letter| Handed {
+            spend: Some(digest(letter)),
+            ..handed('a')
+        };
+        let (resumed, _) = Proof::fresh(binding(S1, "c1"), spend('c')).resumed(S2, spend('d'));
+        assert_eq!(resumed.handed, spend('d'));
+        assert_eq!(resumed.spend, Some(digest('c')), "the baseline stays");
+        let seat = Now {
+            binding: Some(binding(S2, "c1")),
+            spend: Some(digest('c')),
+            worker: true,
+            ..now('a')
+        };
+        assert_eq!(judged(&resumed, &seat), Verdict::Current);
+    }
+
+    #[test]
+    fn a_capture_binds_only_its_own_start_and_a_replaced_id_loses_the_origin() {
+        let mut proof = Proof::fresh(binding(S2, PENDING), handed('a'));
+        let before = proof.clone();
+        assert!(
+            !proof.captured(S1, "c1"),
+            "a late capture of an earlier start"
+        );
+        assert_eq!(proof, before);
+        assert!(proof.captured(S2, "c1"));
+        let at = |id| Now {
+            binding: Some(binding(S2, id)),
+            ..now('a')
+        };
+        assert_eq!(judged(&proof, &at("c1")), Verdict::Current);
+        assert!(!proof.captured(S2, "c1"));
+        assert!(proof.captured(S2, "c2"));
+        assert_eq!(judged(&proof, &at("c2")), Verdict::NotProved);
+    }
+
+    #[test]
+    fn the_seventeenth_exposure_overflows_for_good() {
+        let mut proof = fresh();
+        for index in 0..=MAX_EXPOSED {
+            let other = format!("{index:064x}");
+            proof.attempt(&other, "w1");
+            let held = Proof::parse(proof.render().expect("a writable proof").as_bytes());
+            assert_eq!(held.as_ref(), Ok(&proof));
+            assert_eq!(proof.exposed == Exposed::Overflow, index == MAX_EXPOSED);
+        }
+        for index in 0..=MAX_EXPOSED {
+            proof.refused(&format!("{index:064x}"), "w1");
+        }
+        assert_eq!(judged(&proof, &now('a')), Verdict::Stale);
+    }
+
+    #[test]
+    fn a_proof_outside_the_grammar_is_damaged() {
+        let good = fresh().render().expect("a writable proof");
+        assert_eq!(Proof::parse(good.as_bytes()), Ok(fresh()));
+        let a = digest('a');
+        for bad in [
+            String::new(),
+            good.trim_end().to_owned(),
+            format!("{good}version=1\n"),
+            format!("{good}more=1\n"),
+            format!("{good}\n"),
+            good.replace("version=1", "version=2"),
+            good.replace("seat=lead", "seat="),
+            good.replace("seat=lead\n", ""),
+            good.replace("seat=lead", "seat=lead\r"),
+            good.replace(&a, &a.to_uppercase()),
+            good.replace("exposed=", &format!("exposed={a}")),
+            good.replace("exposed=", &format!("exposed={a}:")),
+            good.replace("exposed=", &format!("exposed={a}:kept,{a}:w1")),
+            good.replace("exposed=", "exposed=,"),
+            good.replace("store=", &format!("store={}", "x".repeat(MAX_BYTES))),
+        ] {
+            assert_ne!(bad, good);
+            assert_eq!(Proof::parse(bad.as_bytes()), Err(Damaged), "{bad:?}");
+        }
+        let mut forged = fresh();
+        forged.binding.store = "/x\norigin=none".to_owned();
+        assert_eq!(forged.render(), None, "a line break forges no key");
+    }
+
+    #[test]
+    fn a_debt_keeps_its_first_sight_for_one_seat() {
+        let first = Due::seen(None, "sid", "lead", Class::Unproved, 100);
+        assert_eq!(
+            Due::parse(first.render().as_bytes(), 100),
+            Ok(first.clone())
+        );
+        let later = Due::seen(Some(first.clone()), "sid", "lead", Class::Unknown, 900);
+        assert_eq!((later.since, later.class), (100, Class::Unknown));
+        assert_eq!(
+            Due::seen(Some(first.clone()), "sid", "other", Class::Stale, 900).since,
+            900
+        );
+        assert_eq!(
+            Due::seen(Some(first.clone()), "sid2", "lead", Class::Stale, 900).since,
+            900
+        );
+        let text = first.render();
+        assert_eq!(
+            Due::parse(text.as_bytes(), 99),
+            Err(Damaged),
+            "a future sight"
+        );
+        for bad in [
+            text.replace("since=100", "since=+100"),
+            text.replace("since=100", "since="),
+            text.replace("since=100", "since=99999999999999999999"),
+            text.replace("class=unproved", "class=gone"),
+            format!("{text}class=unproved\n"),
+        ] {
+            assert_eq!(Due::parse(bad.as_bytes(), 1_000), Err(Damaged), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_current_seat_owes_nothing() {
+        for (verdict, class) in [
+            (Verdict::NoLaunch, Class::Unknown),
+            (Verdict::ProcessUnreadable, Class::Unknown),
+            (Verdict::ProofDamaged, Class::Unknown),
+            (Verdict::OtherStart, Class::Unknown),
+            (Verdict::NoRender(String::new()), Class::Unknown),
+            (Verdict::PendingConversation, Class::Unknown),
+            (Verdict::NoChannel, Class::Unmeasured),
+            (Verdict::Unmeasured(String::new()), Class::Unmeasured),
+            (Verdict::NotProved, Class::Unproved),
+            (Verdict::Stale, Class::Stale),
+            (Verdict::SpendChanged, Class::Spend),
+        ] {
+            assert_eq!(verdict.class(), Some(class), "{verdict:?}");
+        }
+        assert_eq!(Verdict::Current.class(), None);
+    }
+}

@@ -943,9 +943,39 @@ pub(crate) fn claim_instructions(
     wanted: &str,
     charter_behind: bool,
 ) -> Result<bool, RewriteError> {
+    claim_with(dir, (slot, launch_id), wanted, charter_behind, || Ok(()))
+}
+
+/// [`claim_instructions`] for a seat whose proof file ([`crate::policy`]) must
+/// name `wanted` as possibly seen BEFORE the claim stands, in one hold of the
+/// lock: a failed exposure takes no claim. `attempt` owns the exposure when it
+/// is new.
+///
+/// # Errors
+///
+/// As [`claim_instructions`], and when the exposure cannot be recorded.
+pub(crate) fn claim_exposed(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    wanted: &str,
+    attempt: &str,
+) -> Result<bool, RewriteError> {
+    claim_with(dir, (slot, launch_id), wanted, false, || {
+        crate::policy::files::expose(dir, slot, wanted, attempt)
+    })
+}
+
+fn claim_with(
+    dir: &Path,
+    (slot, launch_id): (&str, &str),
+    wanted: &str,
+    charter_behind: bool,
+    expose: impl FnOnce() -> io::Result<()>,
+) -> Result<bool, RewriteError> {
     let key = format!("{INSTRUCTIONS_PENDING_PREFIX}{slot}");
     let claimed = std::cell::Cell::new(false);
-    rewrite_under_lock(dir, |current| {
+    let decide = |current: &str| {
         let bytes = current.as_bytes();
         if !is_fingerprint(wanted.as_bytes()) || !names_launch(bytes, slot, launch_id) {
             return None;
@@ -971,7 +1001,8 @@ pub(crate) fn claim_instructions(
             &key,
             Some(&format!("{launch_id}:{}", list.join(","))),
         ))
-    })?;
+    };
+    rewrite_journaled(dir, decide, |_| expose())?;
     Ok(claimed.get())
 }
 
@@ -991,8 +1022,38 @@ pub(crate) fn release_instructions(
     launch_id: &str,
     wanted: &str,
 ) -> Result<bool, RewriteError> {
+    release_with(dir, (slot, launch_id), wanted, || {})
+}
+
+/// [`release_instructions`] that then takes back, in the same hold, only the
+/// exposure `attempt` added. A failure to take it back leaves the seat stale,
+/// which is no false proof, so it is returned beside the release.
+///
+/// # Errors
+///
+/// As [`release_instructions`].
+pub(crate) fn release_exposed(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    wanted: &str,
+    attempt: &str,
+) -> Result<io::Result<()>, RewriteError> {
+    let mut taken = Ok(());
+    release_with(dir, (slot, launch_id), wanted, || {
+        taken = crate::policy::files::refused(dir, slot, wanted, attempt);
+    })?;
+    Ok(taken)
+}
+
+fn release_with(
+    dir: &Path,
+    (slot, launch_id): (&str, &str),
+    wanted: &str,
+    after: impl FnOnce(),
+) -> Result<bool, RewriteError> {
     let key = format!("{INSTRUCTIONS_PENDING_PREFIX}{slot}");
-    charter_rewrite(dir, slot, launch_id, |current| {
+    let edit = |current: &str| {
         let Uncertain::Open(open) = uncertain(current.as_bytes(), slot, launch_id) else {
             return current.to_owned();
         };
@@ -1014,7 +1075,8 @@ pub(crate) fn release_instructions(
                 Some(&format!("{launch_id}:{}", rest.join(","))),
             )
         }
-    })
+    };
+    charter_rewrite_then(dir, slot, launch_id, edit, after)
 }
 
 /// Record a landed update turn: launch `launch_id` of `slot` now holds the
@@ -1139,8 +1201,19 @@ fn charter_rewrite(
     launch_id: &str,
     edit: impl FnOnce(&str) -> String,
 ) -> Result<bool, RewriteError> {
+    charter_rewrite_then(dir, slot, launch_id, edit, || {})
+}
+
+/// [`charter_rewrite`] that runs `after` last in the same hold.
+fn charter_rewrite_then(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    edit: impl FnOnce(&str) -> String,
+    after: impl FnOnce(),
+) -> Result<bool, RewriteError> {
     let held = std::cell::Cell::new(false);
-    rewrite_under_lock(dir, |current| {
+    let guarded = |current: &str| {
         let recorded = sole_value(current.as_bytes(), &format!("launch_id.{slot}"));
         if launch_id.is_empty() || recorded != Some(launch_id.as_bytes()) {
             return None;
@@ -1148,8 +1221,20 @@ fn charter_rewrite(
         held.set(true);
         let next = edit(current);
         (next != current).then_some(next)
-    })?;
+    };
+    rewrite_held(dir, guarded, |_| Ok(()), after)?;
     Ok(held.get())
+}
+
+/// Record, under the lock, that the turn of `wanted` may have reached `slot`:
+/// the proof that stands NOW keeps it for good.
+///
+/// # Errors
+///
+/// The lock, or a proof file that cannot be read or written.
+pub(crate) fn keep_exposed(dir: &Path, slot: &str, wanted: &str) -> io::Result<()> {
+    let _held = lock(dir)?;
+    crate::policy::files::possibly_pasted(dir, slot, wanted)
 }
 
 /// Publish a config-home row and its optional implicit-HOME base in one
@@ -1473,6 +1558,17 @@ fn rewrite_journaled(
     transform: impl FnOnce(&str) -> Option<String>,
     journal: impl FnOnce(&str) -> io::Result<()>,
 ) -> Result<(), RewriteError> {
+    rewrite_held(dir, transform, journal, || {})
+}
+
+/// [`rewrite_journaled`] that runs `after` last, still under the lock, once
+/// the meta stands as `transform` wants it: published now or unchanged.
+fn rewrite_held(
+    dir: &Path,
+    transform: impl FnOnce(&str) -> Option<String>,
+    journal: impl FnOnce(&str) -> io::Result<()>,
+    after: impl FnOnce(),
+) -> Result<(), RewriteError> {
     let path = crate::store::open(dir).meta_path();
     let _held = crate::store::lock(
         &crate::store::open(dir).meta_lock(),
@@ -1490,13 +1586,28 @@ fn rewrite_journaled(
         Err(why) => return Err(RewriteError::NotWritten(why)),
     };
     let Some(next) = transform(&current) else {
+        after();
         return Ok(());
     };
     if let Some(why) = absent {
         return Err(RewriteError::NotWritten(why));
     }
     journal(&current).map_err(RewriteError::NotWritten)?;
-    publish_bytes(dir, &path, next.as_bytes())
+    publish_bytes(dir, &path, next.as_bytes())?;
+    after();
+    Ok(())
+}
+
+/// Publish `bytes` as the file `path` of the session `dir`, as the meta itself
+/// is published, for a caller that ALREADY HOLDS [`lock`].
+///
+/// # Errors
+///
+/// The failed write, sync or rename.
+pub(crate) fn publish_beside(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    publish_bytes(dir, path, bytes).map_err(|why| match why {
+        RewriteError::NotWritten(why) | RewriteError::Unknown(why) => why,
+    })
 }
 
 fn rewrite_rows(dir: &Path, rows: &[(&str, Option<&str>)]) -> Result<(), RewriteError> {

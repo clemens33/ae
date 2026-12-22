@@ -1,0 +1,298 @@
+//! The proof and debt files on disk. Every function here runs while its caller
+//! holds `meta.lock`, except the plain reads of a display.
+
+use super::{Found, MAX_BYTES, PROOF_PREFIX, Proof};
+use crate::store::SourceRead;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// One read of a proof file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OnDisk {
+    Absent,
+    /// A regular file outside the grammar: it proves nothing, whoever reads it.
+    Damaged,
+    /// No regular file, or one that cannot be read: what stands there is
+    /// unknown, so nobody may rely on a write to it.
+    Blocked(String),
+    Proof(Proof),
+}
+
+impl OnDisk {
+    pub(crate) const fn found(&self) -> Found<'_> {
+        match self {
+            Self::Absent => Found::Absent,
+            Self::Damaged | Self::Blocked(_) => Found::Damaged,
+            Self::Proof(proof) => Found::Proof(proof),
+        }
+    }
+}
+
+pub(crate) fn proof_path(dir: &Path, slot: &str) -> PathBuf {
+    dir.join(format!("{PROOF_PREFIX}{slot}"))
+}
+
+/// Read the proof of `slot`.
+pub(crate) fn read_proof(dir: &Path, slot: &str) -> OnDisk {
+    let cap = u64::try_from(MAX_BYTES).unwrap_or(u64::MAX);
+    match crate::store::read_nofollow_capped(&proof_path(dir, slot), cap) {
+        Ok(SourceRead::Absent) => OnDisk::Absent,
+        Ok(SourceRead::Ready(bytes)) => Proof::parse(&bytes).map_or(OnDisk::Damaged, OnDisk::Proof),
+        Ok(SourceRead::Invalid(why) | SourceRead::Unreadable(why)) => OnDisk::Blocked(why),
+        Err(crate::store::Oversized) => OnDisk::Damaged,
+    }
+}
+
+/// Publish `proof` as the file of `slot`.
+///
+/// # Errors
+///
+/// A value the grammar cannot hold, or the failed write.
+pub(crate) fn write_proof(dir: &Path, slot: &str, proof: &Proof) -> io::Result<()> {
+    let text = proof
+        .render()
+        .ok_or_else(|| io::Error::other("a value of the proof has no place in its grammar"))?;
+    crate::meta::publish_beside(dir, &proof_path(dir, slot), text.as_bytes())
+}
+
+/// Change the proof of `slot`, when there is one. No proof and a damaged one
+/// have no origin a reader could trust, so there is nothing to keep true.
+///
+/// # Errors
+///
+/// A file that cannot be read as a file, or a failed write.
+fn change(dir: &Path, slot: &str, edit: impl FnOnce(&mut Proof)) -> io::Result<()> {
+    let before = match read_proof(dir, slot) {
+        OnDisk::Absent | OnDisk::Damaged => return Ok(()),
+        OnDisk::Blocked(why) => return Err(io::Error::other(why)),
+        OnDisk::Proof(proof) => proof,
+    };
+    let mut after = before.clone();
+    edit(&mut after);
+    if after == before {
+        return Ok(());
+    }
+    write_proof(dir, slot, &after)
+}
+
+/// Name `render` as possibly seen BEFORE `attempt` takes its claim.
+///
+/// # Errors
+///
+/// [`change`]'s: the caller then takes no claim and pastes nothing.
+pub(crate) fn expose(dir: &Path, slot: &str, render: &str, attempt: &str) -> io::Result<()> {
+    change(dir, slot, |proof| proof.attempt(render, attempt))
+}
+
+/// Take back what `attempt` exposed, after its claim is released.
+///
+/// # Errors
+///
+/// [`change`]'s: the exposure then stays, which never reads as current.
+pub(crate) fn refused(dir: &Path, slot: &str, render: &str, attempt: &str) -> io::Result<()> {
+    change(dir, slot, |proof| proof.refused(render, attempt))
+}
+
+/// Keep `render` for good in the proof that stands now, which can be a later
+/// start's: a paste that may have happened reached whichever start ran.
+///
+/// # Errors
+///
+/// [`change`]'s.
+pub(crate) fn possibly_pasted(dir: &Path, slot: &str, render: &str) -> io::Result<()> {
+    change(dir, slot, |proof| proof.possibly_pasted(render))
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::expect_used,
+    reason = "each case owns a private session directory"
+)]
+mod tests {
+    use super::super::{Binding, Channel, Handed, Now, Verdict, verdict};
+    use super::*;
+    use crate::meta::{
+        claim_exposed, instructions_owed, instructions_unsettled, keep_exposed, land_instructions,
+        release_exposed,
+    };
+    use std::fs;
+
+    const SLOT: &str = "worker.0";
+    const LAUNCH: &str = "tok";
+    const S1: &str = "worker.0:tok:11:MonDec2210";
+    const S2: &str = "worker.0:tok:22:MonDec2211";
+    const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const C: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+
+    /// A session whose seat runs as [`S1`] with a fresh proof of [`A`].
+    struct Seat(PathBuf);
+
+    impl Seat {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("ae-policy-{tag}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("a session directory");
+            fs::write(
+                dir.join("meta"),
+                format!("session=S\nlaunch_id.{SLOT}={LAUNCH}\ninstructions.{SLOT}={LAUNCH}:{A}\n"),
+            )
+            .expect("a meta");
+            let seat = Self(dir);
+            seat.starts(&Proof::fresh(binding(S1), handed(A)));
+            seat
+        }
+
+        fn starts(&self, proof: &Proof) {
+            write_proof(&self.0, SLOT, proof).expect("a proof is written");
+        }
+
+        fn claim(&self, wanted: &str, attempt: &str) -> bool {
+            claim_exposed(&self.0, SLOT, LAUNCH, wanted, attempt).expect("the claim is decided")
+        }
+
+        fn release(&self, wanted: &str, attempt: &str) {
+            release_exposed(&self.0, SLOT, LAUNCH, wanted, attempt)
+                .expect("the claim is released")
+                .expect("the exposure is settled");
+        }
+
+        fn meta(&self) -> Vec<u8> {
+            fs::read(self.0.join("meta")).expect("the meta")
+        }
+
+        /// What a reader says of the seat as process `start` while its render
+        /// is `render`.
+        fn reads(&self, start: &str, render: &str) -> Verdict {
+            verdict(
+                read_proof(&self.0, SLOT).found(),
+                &Now {
+                    binding: Some(binding(start)),
+                    live: Some(true),
+                    channel: Channel::Measured,
+                    render: Ok(render.to_owned()),
+                    spend: None,
+                    worker: false,
+                },
+            )
+        }
+    }
+
+    impl Drop for Seat {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn binding(start: &str) -> Binding {
+        Binding {
+            session_id: "sid".to_owned(),
+            seat: "colead".to_owned(),
+            tool: "codex".to_owned(),
+            store: "/home/x/.codex".to_owned(),
+            launch_id: LAUNCH.to_owned(),
+            start: start.to_owned(),
+            conversation: "c1".to_owned(),
+        }
+    }
+
+    fn handed(render: &str) -> Handed {
+        Handed {
+            render: Some(render.to_owned()),
+            spend: None,
+        }
+    }
+
+    #[test]
+    fn a_losing_attempt_frees_nothing_and_a_refused_winner_frees_its_own() {
+        let seat = Seat::new("compete");
+        assert_eq!(seat.reads(S1, A), Verdict::Current);
+        assert!(seat.claim(B, "w1"));
+        assert!(!seat.claim(B, "w2"), "one claim per render");
+        release_exposed(&seat.0, SLOT, "another-launch", B, "w2")
+            .expect("nothing to release")
+            .expect("nothing to settle");
+        assert_eq!(seat.reads(S1, A), Verdict::Stale);
+        keep_exposed(&seat.0, SLOT, B).expect("an uncertain turn is kept");
+        seat.release(B, "w1");
+        assert_eq!(seat.reads(S1, A), Verdict::Stale, "it may have been pasted");
+
+        let alone = Seat::new("alone");
+        assert!(alone.claim(B, "w1"));
+        alone.release(B, "w1");
+        assert_eq!(alone.reads(S1, A), Verdict::Current);
+        assert!(instructions_owed(&alone.meta(), SLOT, LAUNCH, B));
+    }
+
+    #[test]
+    fn an_exposure_whose_claim_never_came_outlives_every_other_attempt() {
+        let seat = Seat::new("exposed-only");
+        expose(&seat.0, SLOT, B, "w1").expect("the exposure before the crash");
+        assert!(!instructions_unsettled(&seat.meta(), SLOT, LAUNCH, B));
+        assert!(seat.claim(B, "w2"), "the turn is still owed");
+        seat.release(B, "w2");
+        assert_eq!(seat.reads(S1, A), Verdict::Stale);
+    }
+
+    #[test]
+    fn a_claim_never_settled_is_not_repeated_and_a_later_turn_does_not_clear_it() {
+        let seat = Seat::new("unsettled");
+        assert!(seat.claim(B, "w1"));
+        assert!(!seat.claim(B, "w2"), "no second paste of the same render");
+        assert_eq!(seat.reads(S1, A), Verdict::Stale);
+        assert!(seat.claim(C, "w2"));
+        keep_exposed(&seat.0, SLOT, C).expect("the landed turn is kept");
+        assert!(land_instructions(&seat.0, SLOT, LAUNCH, C, None).expect("the turn lands"));
+        for render in [A, B, C] {
+            assert_eq!(seat.reads(S1, render), Verdict::Stale);
+        }
+        let text = fs::read_to_string(proof_path(&seat.0, SLOT)).expect("the proof");
+        assert!(text.contains(B) && text.contains(C), "{text}");
+    }
+
+    #[test]
+    fn a_blocked_proof_takes_no_claim_until_it_is_repaired() {
+        let seat = Seat::new("blocked");
+        let path = proof_path(&seat.0, SLOT);
+        let before = seat.meta();
+        fs::remove_file(&path).expect("the proof goes");
+        fs::create_dir(&path).expect("a directory in its place");
+        assert!(claim_exposed(&seat.0, SLOT, LAUNCH, B, "w1").is_err());
+        assert_eq!(seat.meta(), before, "no claim without its exposure");
+        assert_eq!(seat.reads(S1, A), Verdict::ProofDamaged);
+        fs::remove_dir(&path).expect("the repair");
+        assert!(seat.claim(B, "w2"));
+    }
+
+    #[test]
+    fn a_turn_of_an_earlier_start_leaves_the_later_one_alone_unless_it_may_have_pasted() {
+        let later = Proof::fresh(binding(S2), handed(A));
+        let seat = Seat::new("later-refused");
+        assert!(seat.claim(B, "w1"));
+        seat.starts(&later);
+        seat.release(B, "w1");
+        assert_eq!(read_proof(&seat.0, SLOT), OnDisk::Proof(later.clone()));
+        assert_eq!(seat.reads(S2, A), Verdict::Current);
+
+        let pasted = Seat::new("later-pasted");
+        assert!(pasted.claim(B, "w1"));
+        pasted.starts(&later);
+        keep_exposed(&pasted.0, SLOT, B).expect("the paste reached some start");
+        assert_eq!(pasted.reads(S2, A), Verdict::Stale);
+    }
+
+    #[test]
+    fn a_missing_or_damaged_proof_gains_nothing_from_a_turn() {
+        let seat = Seat::new("no-proof");
+        let path = proof_path(&seat.0, SLOT);
+        fs::remove_file(&path).expect("the proof goes");
+        assert!(seat.claim(B, "w1"));
+        assert_eq!(read_proof(&seat.0, SLOT), OnDisk::Absent);
+        fs::write(&path, "version=1\n").expect("a damaged proof");
+        assert!(seat.claim(C, "w1"));
+        assert_eq!(read_proof(&seat.0, SLOT), OnDisk::Damaged);
+        fs::write(&path, vec![b'x'; MAX_BYTES + 1]).expect("an oversize proof");
+        assert_eq!(read_proof(&seat.0, SLOT), OnDisk::Damaged);
+    }
+}

@@ -69,6 +69,9 @@ fn registration(name: &str) -> bool {
         ("codex.", ".sid"),
         ("launch.", ".started"),
         ("auto-reseat.", ".lock"),
+        // Bound to one running process: an ended session has nothing to prove.
+        (crate::policy::PROOF_PREFIX, ""),
+        (crate::policy::DUE_PREFIX, ""),
     ] {
         if name
             .strip_prefix(prefix)

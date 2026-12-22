@@ -187,8 +187,13 @@ fn attempt<W: Write>(
     if !owed || !admits(sight, Turn::Charter) {
         return Ok(false);
     }
-    match crate::meta::claim_instructions(journal.meta_dir, seat.slot, &seat.launch, &wanted, false)
-    {
+    // A resume keeps the launch id, so the claim alone cannot name the process:
+    // the start the proof names is read before the claim and compared just before the paste.
+    let start = proved_start(journal.meta_dir, seat.slot);
+    let attempt = attempt_id();
+    let claimed =
+        crate::meta::claim_exposed(journal.meta_dir, seat.slot, &seat.launch, &wanted, &attempt);
+    match claimed {
         Ok(true) => {}
         Ok(false) => return Ok(false),
         Err(why) => {
@@ -207,20 +212,17 @@ fn attempt<W: Write>(
         seat.launch
     );
     let text = format!("{}\n\n{rendered}", head());
-    let compose = || late_render(&render, &wanted, sight, &text);
+    let compose = || {
+        (proved_start(journal.meta_dir, seat.slot) == start)
+            .then(|| late_render(&render, &wanted, sight, &text))
+            .flatten()
+    };
     let receipt = deliver(&reference, &compose, err)?;
-    if let Err(why) = settle(
-        journal.meta_dir,
-        (seat.slot, &seat.launch),
-        &wanted,
-        None,
-        receipt,
-    ) {
+    if let Err(why) = settle_exposed(journal.meta_dir, seat, &wanted, &attempt, receipt) {
         writeln!(
             err,
-            "ae: watchdog: {}, but its claim could not be settled ({}); it is not sent again",
-            summary(receipt),
-            why.cause()
+            "ae: watchdog: {}, but its claim could not be settled ({why}); it is not sent again",
+            summary(receipt)
         )?;
     }
     if receipt != Receipt::BeforeSubmit {
@@ -233,6 +235,47 @@ fn attempt<W: Write>(
         )?;
     }
     Ok(true)
+}
+
+/// The start the proof of `slot` names now, `None` without a readable proof.
+fn proved_start(meta_dir: &Path, slot: &str) -> Option<String> {
+    match crate::policy::files::read_proof(meta_dir, slot) {
+        crate::policy::files::OnDisk::Proof(proof) => Some(proof.binding.start),
+        _ => None,
+    }
+}
+
+/// A name no other attempt of this or another watchdog has: the owner of the
+/// exposure it adds.
+fn attempt_id() -> String {
+    static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    format!(
+        "{}.{}.{}",
+        std::process::id(),
+        crate::time::Timestamp::now().epoch(),
+        NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
+}
+
+/// [`settle`] for a seat with a proof: a refusal that provably came before the
+/// paste takes back this attempt's exposure with its claim; every other
+/// receipt keeps it for good, first, because the text may have been read. A
+/// landed turn never clears the seat's debt.
+fn settle_exposed(
+    meta_dir: &Path,
+    seat: &Seat,
+    wanted: &str,
+    attempt: &str,
+    receipt: Receipt,
+) -> std::io::Result<()> {
+    let cause = |why: crate::meta::RewriteError| std::io::Error::other(why.cause().to_string());
+    if receipt == Receipt::BeforeSubmit {
+        return crate::meta::release_exposed(meta_dir, seat.slot, &seat.launch, wanted, attempt)
+            .map_err(cause)?;
+    }
+    let kept = crate::meta::keep_exposed(meta_dir, seat.slot, wanted);
+    settle(meta_dir, (seat.slot, &seat.launch), wanted, None, receipt).map_err(cause)?;
+    kept
 }
 
 #[cfg(test)]
