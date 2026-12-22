@@ -246,12 +246,16 @@ pub(crate) fn possibly_pasted(dir: &Path, slot: &str, render: &str) -> io::Resul
 
 /// After the failed write `kept`, remove a proof that does not keep `render`
 /// for good: it could read as current, now or once an open turn or a failed exec
-/// takes its own entry back, for a conversation that may have seen it.
+/// takes its own entry back, for a conversation that may have seen it. A file
+/// that cannot be read now goes too, because it may be read again later.
 fn kept_or_gone(dir: &Path, slot: &str, render: &str, kept: io::Result<()>) -> io::Result<()> {
-    if kept.is_err()
-        && let OnDisk::Proof(proof) = read_proof(dir, slot)
-        && !proof.keeps(render)
-    {
+    let hides = |found| match found {
+        OnDisk::Proof(proof) => !proof.keeps(render),
+        OnDisk::Blocked(_) => true,
+        // Neither has an origin a reader could trust.
+        OnDisk::Absent | OnDisk::Damaged => false,
+    };
+    if kept.is_err() && hides(read_proof(dir, slot)) {
         remove_proof(dir, slot)?;
     }
     kept
@@ -597,6 +601,28 @@ mod tests {
         seat.starts(&kept);
         assert!(kept_or_gone(&seat.0, SLOT, B, failed()).is_err());
         assert_eq!(read_proof(&seat.0, SLOT), OnDisk::Proof(kept));
+    }
+
+    #[test]
+    fn a_possible_paste_beside_an_unreadable_proof_leaves_none_to_read_later() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let seat = Seat::new("unreadable");
+        seat.starts(&Proof::fresh(binding(S2), handed(A)));
+        let path = proof_path(&seat.0, SLOT);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("no read");
+        if matches!(read_proof(&seat.0, SLOT), OnDisk::Proof(_)) {
+            return; // A superuser reads it anyway.
+        }
+        assert!(matches!(read_proof(&seat.0, SLOT), OnDisk::Blocked(_)));
+        let settled = settle_pasted(&seat.0, (SLOT, LAUNCH), B, Some(S1), false);
+        assert!(settled.expect("the lock").is_err(), "it is told");
+        assert_eq!(read_proof(&seat.0, SLOT), OnDisk::Absent);
+
+        // What cannot be removed stays, and the failure says so.
+        fs::create_dir(&path).expect("a directory in its place");
+        let settled = settle_pasted(&seat.0, (SLOT, LAUNCH), B, Some(S1), false);
+        assert!(settled.expect("the lock").is_err());
+        assert_eq!(seat.reads(S2, A), Verdict::ProofDamaged);
     }
 
     #[test]
