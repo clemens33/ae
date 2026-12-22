@@ -12,6 +12,34 @@ use std::path::Path;
 /// The message text the claim's private send carries; the trigger reads none.
 const PLACEHOLDER: &str = "self-reseat";
 
+/// Why the cycle held the self-reseat. RED stub: not yet produced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code, reason = "RED stub, wired later"))]
+pub(super) enum Hold {
+    Settling,
+    Continuation,
+    CaptureUnavailable,
+    HumanPrompt,
+    Dead,
+    Busy,
+    FrameUnknown,
+    HumanDraft,
+    OwedNotice,
+    AutoInFlight,
+}
+
+/// The typed hold of [`book`]. RED stub: no hold and no booking.
+#[cfg_attr(not(test), allow(dead_code, reason = "RED stub, wired later"))]
+pub(super) fn book_typed(
+    _booked: &mut Accounting,
+    _seen: &Observation,
+    _events: &[Event],
+    (_dir, _seat): (&Path, (&str, &str)),
+    (_settling, _continuation): (bool, bool),
+) -> Option<Hold> {
+    None
+}
+
 /// Book the seat's one self-reseat turn this cycle, or nothing: only at a
 /// positively idle frame with no draft, no prompt and no death, never while
 /// the wake settles, and never while a continuation is owed to this launch.
