@@ -923,6 +923,19 @@ pub(crate) struct PromptSpec {
     /// The folder-trust block this prompt can be, MEASURED whole; the only
     /// prompt `auto_trust` may answer. `None` answers nothing.
     pub(crate) trust: Option<TrustSpec>,
+    /// The same prompt as another version of the tool draws it, read when
+    /// this one is not drawn; `None` ends the list.
+    pub(crate) also: Option<&'static PromptSpec>,
+}
+
+/// Where a trust block draws its folder row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FolderAt {
+    /// Under [`TrustSpec::heading`], directly above the question.
+    UnderHeading,
+    /// On one row under the question, which is [`TrustSpec::heading`] and is
+    /// drawn directly under the block's rule; the paragraphs follow the folder.
+    UnderQuestion,
 }
 
 /// A folder-trust modal exactly as one version draws it. Wrapped rows of a
@@ -957,6 +970,8 @@ pub(crate) struct TrustSpec {
     /// The cells short of the frame width at which the tool was measured to
     /// cut a folder longer than its row; `None` joins no wrapped folder.
     pub(crate) wrap: Option<usize>,
+    /// Where the folder row is drawn.
+    pub(crate) folder: FolderAt,
 }
 
 /// The block a tool draws when the folder is the user's home folder: one
@@ -1234,6 +1249,34 @@ const CLAUDE_SETTINGS_TRUST: StartupDialog = StartupDialog {
 // holds it with the default config home (no settings rows, hooks declared or
 // not) and with `CLAUDE_CONFIG_DIR` elsewhere, where the home folder's
 // `.claude/settings.json` is project settings and draws the hooks rows.
+// MEASURED on claude 2.1.354 (2026-12-22, 120x40,
+// `tests/fixtures/claude-trust/claude-trust-modal-2.1.354-120x40.txt`): a
+// full-width rule, the question, the folder on its own row, one paragraph,
+// the options with no numbers and `❯` on "No, exit", and a lowercase hint.
+// Only that whole block is answered, by the arrow onto "Yes" and then Enter.
+const CLAUDE_TRUST_2354: PromptSpec = PromptSpec {
+    question: Question::StartsWith("Trust this folder?"),
+    title: None,
+    selected: '❯',
+    keys: &["to confirm · "],
+    window: 20,
+    hint_last: false,
+    also: None,
+    trust: Some(TrustSpec {
+        heading: "Trust this folder?",
+        paragraphs: &["Files here can run code without asking. Learn more"],
+        options: &["No, exit", "Yes, I trust this folder"],
+        yes: "Yes, I trust this folder",
+        hint: "enter to confirm · esc to cancel",
+        trailer: 0,
+        measured: "claude 2.1.354",
+        home: None,
+        compact: false,
+        wrap: None,
+        folder: FolderAt::UnderQuestion,
+    }),
+};
+
 const CLAUDE_HOME_TRUST: HomeTrust = HomeTrust {
     at: 1,
     access: "Claude Code'll be able to read, edit, and execute files here. This is your home \
@@ -1382,6 +1425,7 @@ const CLAUDE: ToolAdapter = ToolAdapter {
         keys: &["to confirm · "],
         window: 25,
         hint_last: false,
+        also: Some(&CLAUDE_TRUST_2354),
         trust: Some(TrustSpec {
             heading: "Accessing workspace:",
             paragraphs: &[
@@ -1399,6 +1443,7 @@ const CLAUDE: ToolAdapter = ToolAdapter {
             home: Some(CLAUDE_HOME_TRUST),
             compact: true,
             wrap: Some(2),
+            folder: FolderAt::UnderHeading,
         }),
     }),
     startup: Some(CLAUDE_SETTINGS_TRUST),
@@ -1497,6 +1542,7 @@ const CODEX: ToolAdapter = ToolAdapter {
         keys: &["enter continue"],
         window: 20,
         hint_last: true,
+        also: None,
         trust: Some(TrustSpec {
             heading: "Folder access",
             paragraphs: &[
@@ -1513,6 +1559,7 @@ const CODEX: ToolAdapter = ToolAdapter {
             home: None,
             compact: false,
             wrap: None,
+            folder: FolderAt::UnderHeading,
         }),
     }),
     // MEASURED on codex 0.163.0 (F2, or a click on its footer warning):
@@ -1682,6 +1729,7 @@ const AGY: ToolAdapter = ToolAdapter {
         keys: &["enter Confirm", "↑/↓ Navigate"],
         window: 15,
         hint_last: false,
+        also: None,
         trust: Some(TrustSpec {
             heading: "Accessing workspace:",
             paragraphs: &[
@@ -1696,6 +1744,7 @@ const AGY: ToolAdapter = ToolAdapter {
             home: None,
             compact: false,
             wrap: None,
+            folder: FolderAt::UnderHeading,
         }),
     }),
     startup: Some(AGY_LOGIN),
@@ -2972,6 +3021,29 @@ mod tests {
                         keys: &["to confirm · "],
                         window: 25,
                         hint_last: false,
+                        also: Some(&PromptSpec {
+                            question: Question::StartsWith("Trust this folder?"),
+                            title: None,
+                            selected: '❯',
+                            keys: &["to confirm · "],
+                            window: 20,
+                            hint_last: false,
+                            also: None,
+                            trust: Some(TrustSpec {
+                                heading: "Trust this folder?",
+                                paragraphs: &["Files here can run code without asking. \
+                                               Learn more"],
+                                options: &["No, exit", "Yes, I trust this folder"],
+                                yes: "Yes, I trust this folder",
+                                hint: "enter to confirm · esc to cancel",
+                                trailer: 0,
+                                measured: "claude 2.1.354",
+                                home: None,
+                                compact: false,
+                                wrap: None,
+                                folder: FolderAt::UnderQuestion,
+                            }),
+                        }),
                         trust: Some(TrustSpec {
                             heading: "Accessing workspace:",
                             paragraphs: &[
@@ -2997,6 +3069,7 @@ mod tests {
                             }),
                             compact: true,
                             wrap: Some(2),
+                            folder: FolderAt::UnderHeading,
                         }),
                     }),
                     startup: Some(CLAUDE_SETTINGS_TRUST),
@@ -3082,6 +3155,7 @@ mod tests {
                         keys: &["enter continue"],
                         window: 20,
                         hint_last: true,
+                        also: None,
                         trust: Some(TrustSpec {
                             heading: "Folder access",
                             paragraphs: &[
@@ -3099,6 +3173,7 @@ mod tests {
                             home: None,
                             compact: false,
                             wrap: None,
+                            folder: FolderAt::UnderHeading,
                         }),
                     }),
                     startup: Some(CODEX_LOGIN),
@@ -3248,6 +3323,7 @@ mod tests {
                         keys: &["enter Confirm", "↑/↓ Navigate"],
                         window: 15,
                         hint_last: false,
+                        also: None,
                         trust: Some(TrustSpec {
                             heading: "Accessing workspace:",
                             paragraphs: &[
@@ -3263,6 +3339,7 @@ mod tests {
                             home: None,
                             compact: false,
                             wrap: None,
+                            folder: FolderAt::UnderHeading,
                         }),
                     }),
                     startup: Some(AGY_LOGIN),
