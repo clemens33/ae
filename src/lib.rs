@@ -47,6 +47,7 @@ pub use l2_model::codex_config;
 pub use l2_model::config;
 pub use l2_model::conversation;
 pub use l2_model::desk;
+pub use l2_model::dialog;
 pub use l2_model::digest;
 pub use l2_model::effort_journal;
 pub use l2_model::events;
