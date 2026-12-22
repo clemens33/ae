@@ -3640,6 +3640,111 @@ mod tests {
         );
     }
 
+    /// The mode row of a running turn, composed onto measured idle frames: no
+    /// frame the title or counter reading admits may prove rest under it.
+    #[test]
+    fn unknownframe_a_running_mode_row_refuses_every_newly_read_rest() {
+        for frame in [
+            unknownframe_capture!("A-idle-fullscreen-2.1.353-80x23.txt"),
+            unknownframe_capture!("B-idle-classic-2.1.353-120x40.txt"),
+            unknownframe_capture!("A-B-idle-fullscreen-2.1.353-80x23.txt"),
+            unknownframe_capture!("Anext-Bcut-idle-fullscreen-2.1.354-80x23.txt"),
+            unknownframe_capture!("Afoot-B-idle-classic-2.1.354-80x24.txt"),
+        ] {
+            let mode = frame
+                .lines()
+                .rfind(|row| row.trim_start().starts_with('⏵'))
+                .expect("mode row");
+            let running = frame.replace(mode, &format!("{} · esc to interrupt", mode.trim_end()));
+            assert_ne!(running, frame);
+            assert_eq!(
+                classify(&running, ToolKind::Claude),
+                HarnessState::Unknown,
+                "{running}"
+            );
+            assert_eq!(
+                super::dictation_start_state(&running, ToolKind::Claude),
+                HarnessState::Unknown,
+                "{running}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknownframe_the_identity_of_a_titled_frame_is_read() {
+        for frame in [
+            unknownframe_capture!("A-B-idle-fullscreen-2.1.353-80x23.txt"),
+            unknownframe_capture!("A-B-busy-fullscreen-2.1.353-80x23.txt"),
+        ] {
+            let identity = super::current_identity(frame, ToolKind::Claude);
+            assert_eq!(identity.model.as_deref(), Some("Haiku 5.5"), "{frame}");
+            assert_eq!(identity.effort.as_deref(), Some("medium"), "{frame}");
+        }
+    }
+
+    #[test]
+    fn unknownframe_the_transcribing_label_is_read_over_a_titled_box() {
+        let voice = include_str!(
+            "../../tests/fixtures/harness-state/claude-voice-transcribing-2.1.332-120x41.txt"
+        );
+        assert!(super::transcribing(voice));
+        let rule = voice
+            .lines()
+            .map(str::trim_end)
+            .find(|row| super::claude_border(row))
+            .expect("upper rule");
+        let suffix = " Probe title words (Branch 2) ─";
+        let title = format!(
+            "{}{suffix}",
+            "─".repeat(rule.chars().count() - suffix.chars().count())
+        );
+        let titled = voice.replacen(rule, &title, 1);
+        assert_ne!(titled, voice);
+        assert!(super::transcribing(&titled), "{titled}");
+    }
+
+    /// Rows of the right width that miss the measured form in one detail.
+    #[test]
+    fn unknownframe_malformed_scroll_notice_and_counter_rows_prove_nothing() {
+        let frame = unknownframe_capture!("A-B-idle-fullscreen-2.1.353-80x23.txt");
+        let rows: Vec<_> = frame.lines().collect();
+        let at = unknownframe_prompt(&rows);
+        let scroll = unknownframe_capture!("B-scrolled-above-fullscreen-2.1.353-80x24.txt")
+            .lines()
+            .find(|row| row.starts_with("─── ↑ 8 more "))
+            .expect("scroll");
+        let notice = unknownframe_capture!("C-idle-live-fullscreen-2.1.354-80x23.txt");
+        let tail = notice
+            .lines()
+            .find(|row| row.contains("\"idleCompaction\""))
+            .expect("notice tail");
+        for (whole, changed) in [
+            (
+                frame,
+                frame.replace(rows[at - 1], &scroll.replacen('8', "x", 1)),
+            ),
+            (
+                notice,
+                notice.replace(tail, &format!("  \t{}", tail.trim_start())),
+            ),
+            (
+                frame,
+                frame.replace(rows[at - 2], &format!("{:>78}", "09% until auto-compact")),
+            ),
+            (
+                frame,
+                frame.replace(rows[at - 2], &format!("{:>78}", "00% until auto-compact")),
+            ),
+        ] {
+            assert_ne!(changed, whole);
+            assert_eq!(
+                classify(&changed, ToolKind::Claude),
+                HarnessState::Unknown,
+                "{changed}"
+            );
+        }
+    }
+
     #[test]
     fn unknownframe_title_width_uses_measured_cells_and_refuses_unproved_widths() {
         for (frame, expected) in [

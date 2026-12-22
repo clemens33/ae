@@ -5816,6 +5816,38 @@ mod tests {
         assert_ne!(limit_standing(&work, "claude"), LimitStanding::Stands);
     }
 
+    /// Both limit stop proofs refuse a titled frame whose mode row still offers
+    /// the interrupt.
+    #[test]
+    fn unknownframe_a_running_mode_row_refuses_the_titled_limit_stop() {
+        use super::{LimitStanding, limit_footer_idle, limit_standing};
+        let titled = |frame: &str| {
+            let mut rows: Vec<_> = frame.lines().map(str::to_owned).collect();
+            let prompt = rows
+                .iter()
+                .rposition(|row| row.trim() == "❯")
+                .expect("prompt");
+            let width = rows[prompt + 1].trim_end().chars().count();
+            let suffix = " Probe title words (Branch 2) ─";
+            rows[prompt - 1] = format!("{}{suffix}", "─".repeat(width - suffix.chars().count()));
+            let idle = rows.join("\n");
+            let mode = rows
+                .iter_mut()
+                .rfind(|row| row.trim_start().starts_with('⏵'))
+                .expect("mode row");
+            *mode = format!("{} · esc to interrupt", mode.trim_end());
+            (idle, rows.join("\n"))
+        };
+        let (idle, running) = titled(LIMITED_CLAUDE);
+        assert_eq!(limit_standing(&idle, "claude"), LimitStanding::Stands);
+        assert_ne!(limit_standing(&running, "claude"), LimitStanding::Stands);
+        let (idle, running) = titled(include_str!(
+            "../../tests/fixtures/claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt"
+        ));
+        assert!(limit_footer_idle(&idle, "claude"));
+        assert!(!limit_footer_idle(&running, "claude"));
+    }
+
     #[test]
     fn unknownframe_login_recognition_and_recovery_share_the_titled_box() {
         use super::login::{Newest, candidate, confirmed, transcript};
