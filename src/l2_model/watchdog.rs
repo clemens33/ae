@@ -259,7 +259,8 @@ const CLAUDE_LIMIT_MENU: Menu = Menu {
 
 /// How a tool asks what to do with a resumed conversation another account
 /// started — data only; the one reader is [`account_prompt`], which NAMES a live
-/// block conservatively: ae answers none of its options. The title (one of `titles`) sits under
+/// block conservatively, and [`account_form`], which proves the whole measured
+/// form an allow-listed move may answer. The title (one of `titles`) sits under
 /// a full-width rule of ONE of its `rules` glyphs, and the `hint`, read without
 /// ASCII case, is the capture's last non-blank row.
 struct AccountPrompt {
@@ -269,6 +270,11 @@ struct AccountPrompt {
     selected: char,
     /// The measured option heads in order; the last one is the copy.
     options: &'static [&'static str],
+    /// How the measured copy option's text ends.
+    copy_tail: &'static str,
+    /// The measured wrap: the copy option's last word drawn alone on the
+    /// next row, at the option text's column, when the row is too narrow.
+    wrap: &'static str,
     hint: &'static str,
     /// Rows up from the last non-blank row the whole prompt must sit inside.
     window: usize,
@@ -288,6 +294,8 @@ const CLAUDE_ACCOUNT_PROMPT: AccountPrompt = AccountPrompt {
     rules: &['▔', '─'],
     selected: '❯',
     options: &["Exit Claude Code", "Change login", "Copy to "],
+    copy_tail: " and continue",
+    wrap: "continue",
     hint: "enter to confirm · esc to exit",
     window: 16,
 };
@@ -1705,7 +1713,7 @@ fn account_block<'a>(buf: &'a str, agent_bin: &str) -> Option<AccountBlock<'a>> 
 }
 
 /// An option row's text without its selection glyph, and whether it had one.
-fn account_option<'a>(row: &'a str, selected: char) -> (&'a str, bool) {
+fn account_option(row: &str, selected: char) -> (&str, bool) {
     let row = row.trim();
     row.strip_prefix(selected)
         .map_or((row, false), |text| (text.trim_start(), true))
@@ -1737,6 +1745,82 @@ fn account_prompt(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
         trust: None,
         dismiss: false,
         differs: None,
+    })
+}
+
+/// The whole measured account-session form, which alone an allow-listed move
+/// may answer: which option is selected and which one copies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AccountForm {
+    /// The selected option's index in the measured order.
+    pub(crate) selected: usize,
+    /// The copy option's index: the last measured option.
+    pub(crate) copy: usize,
+}
+
+/// The measured form the BOTTOM of `buf` draws, or `None`: the measured title,
+/// then the measured options as the last option rows above the hint, in order,
+/// exactly one selected, the copy option ending as measured — on its own row,
+/// or with its closing word wrapped alone onto the next row at the option
+/// text's column. Any extra, missing, reworded or re-selected row is `None`.
+#[must_use]
+pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
+    let block = account_block(buf, agent_bin)?;
+    let spec = block.spec;
+    if Some(&block.title) != spec.titles.first() {
+        return None;
+    }
+    let mut drawn = block.drawn;
+    let column = |row: &str| {
+        let indent = row.len() - row.trim_start().len();
+        let text = row.trim_start();
+        indent
+            + text.strip_prefix(spec.selected).map_or(0, |rest| {
+                spec.selected.len_utf8() + rest.len() - rest.trim_start().len()
+            })
+    };
+    // The wrapped copy row ends with what precedes the wrapped word: ` and`.
+    let opener = spec
+        .copy_tail
+        .strip_suffix(spec.wrap)
+        .unwrap_or(spec.copy_tail)
+        .trim_end();
+    let mut copy = None;
+    if let [.., head, tail] = drawn.as_slice()
+        && tail.trim() == spec.wrap
+        && head.trim_end().ends_with(opener)
+        && tail.len() - tail.trim_start().len() == column(head)
+    {
+        copy = Some(format!(
+            "{} {}",
+            account_option(head, spec.selected).0,
+            spec.wrap
+        ));
+        drawn.pop();
+    }
+    let options = drawn.get(drawn.len().checked_sub(spec.options.len())?..)?;
+    let mut selected = None;
+    for (at, (row, head)) in options.iter().zip(spec.options).enumerate() {
+        let (text, chosen) = account_option(row, spec.selected);
+        if chosen {
+            if selected.is_some() {
+                return None;
+            }
+            selected = Some(at);
+        }
+        if !text.starts_with(head) {
+            return None;
+        }
+    }
+    let last = spec.options.len() - 1;
+    let copy_text =
+        copy.unwrap_or_else(|| account_option(options[last], spec.selected).0.to_owned());
+    if !copy_text.trim_end().ends_with(spec.copy_tail) {
+        return None;
+    }
+    Some(AccountForm {
+        selected: selected?,
+        copy: last,
     })
 }
 

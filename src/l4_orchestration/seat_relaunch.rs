@@ -708,6 +708,148 @@ pub(crate) fn consent_hold(target: &Target, from_store: &str, to: &str) -> Strin
     )
 }
 
+/// What the read after a start ae made concluded about the account-consent
+/// dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Consent {
+    /// No account-consent dialog was drawn.
+    Clear,
+    /// The dialog holds for the human: the report line.
+    Held(String),
+    /// The allow-listed copy answered it: the note the success line carries.
+    Copied(String),
+}
+
+/// The global client a recorded store row belongs to: the one GLOBAL
+/// `[clients]` row whose store is the same canonical path. A store no row
+/// declares, or one two rows share, has no client. A project overlay never
+/// takes part, so it cannot rebind an allowed name to another store.
+fn global_client(clients: &[(String, std::path::PathBuf)], row: &str) -> Option<String> {
+    let store = canonical(Path::new(recorded_store(row)))?;
+    let mut owners = clients.iter().filter(|(_, path)| *path == store);
+    let (label, _) = owners.next()?;
+    owners.next().is_none().then(|| label.clone())
+}
+
+fn canonical(path: &Path) -> Option<std::path::PathBuf> {
+    if !path.is_absolute() {
+        return None;
+    }
+    match crate::run::canonical_config_home(&crate::launch_cmd::Resolved::Path(path.to_path_buf()))
+    {
+        Ok(crate::launch_cmd::Resolved::Path(path)) => Some(path),
+        _ => None,
+    }
+}
+
+/// The source and target client names an allow-listed copy is between, or
+/// why the dialog holds: the global allow-list must list two DIFFERENT global
+/// clients, matched by the stores the seat's records name (the source before
+/// the move, the target the successor runs under), never by the dialog.
+fn copy_clients(
+    dir: &Path,
+    from_row: &str,
+    to_row: &str,
+) -> (Option<String>, Result<(String, String), String>) {
+    let global = crate::global_config_of(dir);
+    let clients: Vec<(String, std::path::PathBuf)> =
+        match crate::config::read_identity(global.as_deref(), None) {
+            Ok(config) => {
+                let home = crate::doors::home();
+                config
+                    .clients
+                    .iter()
+                    .filter_map(|(label, client)| {
+                        let store = crate::config::client_store(label, client, home.as_deref())?;
+                        Some((label.clone(), canonical(&store)?))
+                    })
+                    .collect()
+            }
+            Err(_) => Vec::new(),
+        };
+    let from = global_client(&clients, from_row);
+    let policy = crate::config::global_account_copy(global.as_deref());
+    let decided = allowed(&policy, from.clone(), global_client(&clients, to_row));
+    (from, decided)
+}
+
+/// The allow-list's verdict on a source and a target client.
+fn allowed(
+    policy: &crate::config::AccountCopy,
+    from: Option<String>,
+    to: Option<String>,
+) -> Result<(String, String), String> {
+    if policy.listed.is_empty() {
+        return Err("account_copy lists no client".to_owned());
+    }
+    let source = from.ok_or("the source client is unknown")?;
+    let target = to.ok_or("the target client is unknown")?;
+    if source == target {
+        return Err(format!("the client stayed {source}"));
+    }
+    if !policy.lists(&source) || !policy.lists(&target) {
+        return Err(format!(
+            "account_copy does not list both {source} and {target}"
+        ));
+    }
+    Ok((source, target))
+}
+
+/// The account-consent read after a start ae made, and the allow-listed copy
+/// when the global policy names both clients: `from_row` is the store row the
+/// seat recorded before the move, `to` the profile it runs now.
+pub(crate) fn after_start(
+    dir: &Path,
+    target: &Target,
+    tool: crate::tool::ToolKind,
+    from_row: &str,
+    to: &str,
+    actor: &str,
+) -> Consent {
+    if !consent_drawn(target, tool) {
+        return Consent::Clear;
+    }
+    let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
+    let row = |key: &str| crate::lifecycle::meta_value(&bytes, &format!("{key}.{}", target.slot));
+    let (source, decided) = copy_clients(dir, from_row, &row("config_home"));
+    let store = recorded_store(from_row);
+    let from = match (&source, store.is_empty()) {
+        (Some(label), false) => format!("client {label} ({store})"),
+        (Some(label), true) => format!("client {label}"),
+        (None, false) => format!("an unknown client ({store})"),
+        (None, true) => "an unknown client".to_owned(),
+    };
+    let hold = |why: Option<&str>| {
+        let line = consent_hold(target, &from, to);
+        Consent::Held(match why {
+            Some(why) => format!("{line} ({why})"),
+            None => line,
+        })
+    };
+    let Ok((source, destination)) = decided else {
+        return hold(None);
+    };
+    let binary = row("agent_bin");
+    let seat = crate::deliver::trust::CopySeat {
+        dir,
+        server: &target.server,
+        pane: &target.pane,
+        agent: &target.agent,
+        slot: &target.slot,
+        tool: &binary,
+        actor,
+        from: &source,
+        to: &destination,
+    };
+    match crate::deliver::trust::answer_copy(&seat) {
+        crate::deliver::trust::CopyAnswer::Copied => {
+            Consent::Copied(format!(", conversation copied ({source} -> {destination})"))
+        }
+        crate::deliver::trust::CopyAnswer::Held(why)
+        | crate::deliver::trust::CopyAnswer::Failed(why) => hold(Some(&why)),
+    }
+}
+
 /// Everything past the lock: the launch turn, the conversation the seat came
 /// back on, the post-launch capture, and the last word.
 fn finish(
@@ -722,12 +864,19 @@ fn finish(
     let tool = proven.seat.tool;
     // The account-consent dialog ae's own restart drew holds for the human
     // BEFORE any turn: no byte reaches the dialog, and the seat stays up.
-    if consent_drawn(target, tool) {
+    let consent = {
         let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
         let row =
             |key: &str| crate::lifecycle::meta_value(&bytes, &format!("{key}.{}", target.slot));
-        let line = consent_hold(target, recorded_store(&row("config_home")), &row("profile"));
-        record(dir, actor, target, &line);
+        let who = if actor.caller.is_empty() {
+            "human"
+        } else {
+            actor.caller
+        };
+        after_start(dir, target, tool, &row("config_home"), &row("profile"), who)
+    };
+    if let Consent::Held(line) = &consent {
+        record(dir, actor, target, line);
         writeln!(err, "{line}")?;
         return Ok(crate::orchestrator_autostart::NEEDS_HUMAN);
     }
@@ -783,8 +932,12 @@ fn finish(
     } else {
         format!(", turn {word}")
     };
+    let copied = match &consent {
+        Consent::Copied(note) => note.as_str(),
+        Consent::Clear | Consent::Held(_) => "",
+    };
     let line = format!(
-        "relaunched {} (pane {}, slot {}): {conversation}{turn_note}",
+        "relaunched {} (pane {}, slot {}): {conversation}{turn_note}{copied}",
         target.agent, target.pane, target.slot
     );
     record(dir, actor, target, &line);
