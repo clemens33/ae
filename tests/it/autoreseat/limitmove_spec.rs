@@ -296,3 +296,131 @@ fn limitmove_dispatcher_own_main_still_queues_while_busy() {
     );
     still_running(&seat, &before);
 }
+
+#[test]
+fn consent2354_dispatcher_reports_the_held_carried_conversation_in_the_target_session() {
+    let target = target("consent-dispatch");
+    let rig = &target.rig;
+    let dispatcher = caller(&target, true);
+    rig.mark_limited(&rig.main_pane);
+    let receipt = super::super::super::reseat_carry::consent_on_resume(rig);
+
+    let (code, out, err) = reseat(&target, Some(&dispatcher.pane), &[]);
+    let report = format!("{out}\n{err}");
+    assert_eq!(code, Some(3), "{report}");
+    for part in [
+        "stopped at the account-consent dialog",
+        target.name,
+        SOURCE,
+        DESTINATION,
+        "answer",
+        "pane",
+        "undo",
+    ] {
+        assert!(report.contains(part), "missing {part}: {report}");
+    }
+    assert!(!out.lines().any(|line| line.starts_with("reseated ")));
+    assert_ne!(
+        rig.tool_pid(&rig.main_pane, "claude").expect("successor"),
+        target.pid
+    );
+    assert_eq!(rig.meta_row("profile.main"), DESTINATION);
+    assert_eq!(rig.meta_row("harness_session.main"), CARRIED);
+    assert!(rig.launched().contains(&format!("--resume {CARRIED}")));
+    assert_eq!(
+        fs::read_to_string(&target.other_store).expect("carried transcript"),
+        FACT
+    );
+    let frame = crate::support::observe(
+        |args| rig.tmux(args),
+        &["capture-pane", "-p", "-t", &rig.main_pane],
+        std::time::Instant::now() + crate::support::SETUP_WAIT,
+        |frame| frame.contains("❯ Exit Claude Code"),
+    );
+    assert!(frame.contains("This session belongs to another account"));
+    super::super::super::reseat_carry::assert_consent_receipt_empty(&receipt);
+    let journal = records(rig);
+    assert!(
+        journal.iter().any(|row| row.actor == "ae/orchestrator"
+            && row.target.as_deref() == Some(target.name)
+            && row
+                .summary
+                .as_deref()
+                .is_some_and(|summary| summary.contains("stopped at the account-consent dialog"))),
+        "target journal: {journal:?}"
+    );
+    assert!(
+        !events(&dispatcher.dir)
+            .iter()
+            .any(|row| row.action == "reseat")
+    );
+}
+
+#[test]
+fn consent2354_dispatcher_and_orchestrator_seat_use_the_same_copy_gate() {
+    use super::super::super::reseat_carry::{
+        assert_authorized_copy, assert_consent_receipt_empty, consent_clients, consent_on_resume,
+    };
+    // The dispatcher moves a worker-session lead, and the owner moves the
+    // orchestrator itself. Both actual move entry points honor the same list.
+    for (tag, is_orchestrator, allowed) in [
+        ("copy-dispatcher", false, true),
+        ("copy-orch-hold", true, false),
+        ("copy-orch-allowed", true, true),
+    ] {
+        let target = SeatRig::new(tag, is_orchestrator, DESTINATION);
+        let rig = &target.rig;
+        configure_from(rig, "off", SOURCE, DESTINATION);
+        consent_clients(
+            rig,
+            if allowed {
+                "copy-source, copy-target"
+            } else {
+                "copy-source"
+            },
+            false,
+        );
+        rig.mark_limited(&rig.main_pane);
+        let receipt = consent_on_resume(rig);
+        let dispatcher = (!is_orchestrator).then(|| caller(&target, true));
+        let (code, out, err) = reseat(
+            &target,
+            dispatcher.as_ref().map(|seat| seat.pane.as_str()),
+            &[],
+        );
+        let report = format!("{out}\n{err}");
+        if allowed {
+            assert_eq!(code, Some(0), "{tag}: {report}");
+            assert!(
+                report.contains("conversation copied")
+                    && report.contains("copy-source")
+                    && report.contains("copy-target"),
+                "{report}"
+            );
+            assert_authorized_copy(
+                rig,
+                (&rig.main_pane, "main", target.name, CARRIED),
+                &receipt,
+                b"\x1b[B\x1b[B\r",
+                Some(target.pid),
+            );
+        } else {
+            assert_eq!(code, Some(3), "{report}");
+            assert!(
+                report.contains("stopped at the account-consent dialog")
+                    && report.contains("orchestrator"),
+                "{report}"
+            );
+            assert_eq!(rig.meta_row("profile.main"), DESTINATION);
+            assert_eq!(rig.meta_row("harness_session.main"), CARRIED);
+            assert!(rig.capture(&rig.main_pane).contains("❯ Exit Claude Code"));
+            assert_consent_receipt_empty(&receipt);
+            assert!(!rig.events().contains("account-copy-reserved"));
+        }
+        assert_eq!(
+            fs::read_to_string(&target.other_store).expect("carried transcript"),
+            FACT
+        );
+        assert!(!report.contains("@example.com"));
+    }
+}
