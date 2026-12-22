@@ -747,7 +747,11 @@ fn a_resolve_acts_on_the_recorded_source_over_an_unrelated_preamble() {
     ];
     let output = run_at(&bridge.scratch.root, &tail);
     assert_eq!(output.code, 0, "{}\n{}", output.out, output.err);
-    assert!(output.out.contains(&format!("resolved {nonce} as sent")), "{}", output.out);
+    assert!(
+        output.out.contains(&format!("resolved {nonce} as sent")),
+        "{}",
+        output.out
+    );
     assert_eq!(bridge.audit().len(), 1);
 }
 
