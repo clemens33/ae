@@ -452,7 +452,7 @@ pub struct Card {
     pub instructions: Vec<String>,
     /// The seats, in roster order, whose instructions ae has not been able to
     /// prove current for so long that it says so ([`told`]).
-    pub owed_instructions: Vec<(String, crate::policy::Class)>,
+    pub owed_instructions: Vec<OwedSeat>,
     /// One line per running seat whose undelivered brief still waits on a
     /// pane blocker its refusal named (a dialog, or a pane quote marked as
     /// pane text), printed after the instructions.
@@ -652,6 +652,15 @@ fn push_instructions(out: &mut String, lines: &[String], tidy: fn(&str) -> Strin
     }
 }
 
+/// A seat with an old instruction debt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwedSeat {
+    pub name: String,
+    pub class: crate::policy::Class,
+    /// Its way back; the overview is due again when that changes.
+    pub recover: Option<String>,
+}
+
 /// The most seats one clause of [`told`] names.
 const MAX_NAMED: usize = 8;
 
@@ -659,16 +668,16 @@ const MAX_NAMED: usize = 8;
 /// `None` without one. Seats on a tool ae does not measure stand apart: a fresh
 /// conversation does not prove them either.
 #[must_use]
-pub(crate) fn told(owed: &[(String, crate::policy::Class)]) -> Option<String> {
+pub(crate) fn told(owed: &[OwedSeat]) -> Option<String> {
     let (unmeasured, unproved): (Vec<_>, Vec<_>) = owed
         .iter()
-        .partition(|(_, class)| *class == crate::policy::Class::Unmeasured);
-    let clause = |seats: &[&(String, crate::policy::Class)], one: &str, many: &str| {
+        .partition(|seat| seat.class == crate::policy::Class::Unmeasured);
+    let clause = |seats: &[&OwedSeat], one: &str, many: &str| {
         let count = seats.len();
         let names: Vec<String> = seats
             .iter()
             .take(MAX_NAMED)
-            .map(|(name, _)| crate::evidence::inert(name))
+            .map(|seat| crate::evidence::inert(&seat.name))
             .collect();
         let rest = match count.saturating_sub(MAX_NAMED) {
             0 => String::new(),
@@ -1066,7 +1075,14 @@ fn build_card(
         owed_instructions: entry
             .instructions
             .iter()
-            .filter_map(|(agent, fact)| Some((agent.clone(), fact.told_class()?)))
+            .filter_map(|(agent, fact)| {
+                let (class, recover) = fact.told()?;
+                Some(OwedSeat {
+                    name: agent.clone(),
+                    class,
+                    recover: recover.map(str::to_owned),
+                })
+            })
             .collect(),
         pending_briefs: entry
             .pending_briefs
@@ -1966,12 +1982,17 @@ mod tests {
 
     #[test]
     fn one_line_tells_every_old_debt_and_keeps_unmeasured_tools_apart() {
-        use super::told;
+        use super::{OwedSeat, told};
         use crate::policy::Class;
+        let seat = |name: &str, class| OwedSeat {
+            name: name.to_owned(),
+            class,
+            recover: None,
+        };
         let owed = |names: &[(&str, Class)]| {
             let rows: Vec<_> = names
                 .iter()
-                .map(|(name, class)| ((*name).to_owned(), *class))
+                .map(|(name, class)| seat(name, *class))
                 .collect();
             told(&rows)
         };
@@ -1988,7 +2009,7 @@ mod tests {
             )
         );
         let many: Vec<_> = (0..10)
-            .map(|index| (format!("w{index}"), Class::Unproved))
+            .map(|index| seat(&format!("w{index}"), Class::Unproved))
             .collect();
         assert_eq!(
             told(&many).as_deref(),

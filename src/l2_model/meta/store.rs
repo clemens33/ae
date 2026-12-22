@@ -783,9 +783,11 @@ pub(crate) fn set_instructions(
 ) -> Result<bool, RewriteError> {
     let key = format!("{INSTRUCTIONS_PREFIX}{slot}");
     let pending = format!("{INSTRUCTIONS_PENDING_PREFIX}{slot}");
+    let sent = format!("{INSTRUCTIONS_SENT_PREFIX}{slot}");
     let value = held.map(|held| format!("{launch_id}:{held}"));
     charter_rewrite(dir, slot, launch_id, |current| {
         let cleared = without_claims(&without_claims(current, &key), &pending);
+        let cleared = without_claims(&cleared, &sent);
         match &value {
             Some(value) => rewritten(&cleared, &key, Some(value)),
             None => cleared,
@@ -1022,11 +1024,13 @@ pub(crate) fn release_instructions(
     launch_id: &str,
     wanted: &str,
 ) -> Result<bool, RewriteError> {
-    release_with(dir, (slot, launch_id), wanted, || {})
+    release_with(dir, (slot, launch_id), wanted, || true, || {})
 }
 
-/// [`release_instructions`] that then takes back, in the same hold, only the
-/// exposure `attempt` added. A failure to take it back leaves the seat stale,
+/// [`release_instructions`] for `attempt`, which read `start` as the process of
+/// the proof when it claimed. A resume keeps the launch and clears the claims,
+/// so a claim that stands beside another start belongs to that start and stays.
+/// Then takes back, in the same hold, only the exposure `attempt` added. A failure to take it back leaves the seat stale,
 /// which is no false proof, so it is returned beside the release.
 ///
 /// # Errors
@@ -1034,15 +1038,18 @@ pub(crate) fn release_instructions(
 /// As [`release_instructions`].
 pub(crate) fn release_exposed(
     dir: &Path,
-    slot: &str,
-    launch_id: &str,
+    (slot, launch_id): (&str, &str),
     wanted: &str,
-    attempt: &str,
+    (attempt, start): (&str, Option<&str>),
 ) -> Result<io::Result<()>, RewriteError> {
     let mut taken = Ok(());
-    release_with(dir, (slot, launch_id), wanted, || {
-        taken = crate::policy::files::refused(dir, slot, wanted, attempt);
-    })?;
+    release_with(
+        dir,
+        (slot, launch_id),
+        wanted,
+        || crate::policy::files::proved_start(dir, slot).as_deref() == start,
+        || taken = crate::policy::files::refused(dir, slot, wanted, attempt),
+    )?;
     Ok(taken)
 }
 
@@ -1050,10 +1057,14 @@ fn release_with(
     dir: &Path,
     (slot, launch_id): (&str, &str),
     wanted: &str,
+    owns: impl Fn() -> bool,
     after: impl FnOnce(),
 ) -> Result<bool, RewriteError> {
     let key = format!("{INSTRUCTIONS_PENDING_PREFIX}{slot}");
     let edit = |current: &str| {
+        if !owns() {
+            return current.to_owned();
+        }
         let Uncertain::Open(open) = uncertain(current.as_bytes(), slot, launch_id) else {
             return current.to_owned();
         };
@@ -1099,11 +1110,57 @@ pub(crate) fn land_instructions(
     wanted: &str,
     charter: Option<u32>,
 ) -> Result<bool, RewriteError> {
+    land_with(dir, (slot, launch_id), wanted, charter, false)
+}
+
+/// [`land_instructions`] for a seat with a proof: it also records in
+/// `instructions_sent.<slot>` that a TURN brought the render, which the
+/// confirmed stamp cannot tell from a start's own argv.
+///
+/// # Errors
+///
+/// As [`land_instructions`].
+pub(crate) fn land_sent(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    wanted: &str,
+) -> Result<bool, RewriteError> {
+    land_with(dir, (slot, launch_id), wanted, None, true)
+}
+
+/// The row that names the render the last landed update turn of a launch
+/// brought. Every start clears it.
+const INSTRUCTIONS_SENT_PREFIX: &str = "instructions_sent.";
+
+/// The fingerprint of the render that the last landed update turn brought to
+/// launch `launch_id` of `slot`, read as strictly as [`instructions_held`].
+#[must_use]
+pub(crate) fn instructions_sent<'a>(
+    meta: &'a [u8],
+    slot: &str,
+    launch_id: &str,
+) -> Option<&'a str> {
+    fingerprint_of(meta, INSTRUCTIONS_SENT_PREFIX, slot, launch_id)
+}
+
+fn land_with(
+    dir: &Path,
+    (slot, launch_id): (&str, &str),
+    wanted: &str,
+    charter: Option<u32>,
+    sent: bool,
+) -> Result<bool, RewriteError> {
     let key = format!("{INSTRUCTIONS_PREFIX}{slot}");
     let pending = format!("{INSTRUCTIONS_PENDING_PREFIX}{slot}");
     charter_rewrite(dir, slot, launch_id, |current| {
+        let value = format!("{launch_id}:{wanted}");
         let cleared = without_claims(&without_claims(current, &key), &pending);
-        let next = rewritten(&cleared, &key, Some(&format!("{launch_id}:{wanted}")));
+        let mut next = rewritten(&cleared, &key, Some(&value));
+        if sent {
+            let key = format!("{INSTRUCTIONS_SENT_PREFIX}{slot}");
+            next = rewritten(&without_claims(&next, &key), &key, Some(&value));
+        }
         match charter {
             Some(version) => {
                 let next = rewritten(
@@ -1127,10 +1184,20 @@ pub(crate) fn land_instructions(
 /// hold nothing.
 #[must_use]
 pub fn instructions_held<'a>(meta: &'a [u8], slot: &str, launch_id: &str) -> Option<&'a str> {
+    fingerprint_of(meta, INSTRUCTIONS_PREFIX, slot, launch_id)
+}
+
+/// The fingerprint in the one `<prefix><slot>` claim of launch `launch_id`.
+fn fingerprint_of<'a>(
+    meta: &'a [u8],
+    prefix: &str,
+    slot: &str,
+    launch_id: &str,
+) -> Option<&'a str> {
     if !names_launch(meta, slot, launch_id) {
         return None;
     }
-    let held = sole_claim(meta, &format!("{INSTRUCTIONS_PREFIX}{slot}"))?
+    let held = sole_claim(meta, &format!("{prefix}{slot}"))?
         .strip_prefix(format!("{launch_id}:").as_bytes())?;
     if !is_fingerprint(held) {
         return None;

@@ -7,7 +7,7 @@
 
 use super::{
     Cycle, Journal, Receipt, Seat, Sight, Turn, Write, admits, current_render, head_line,
-    late_render, render_or_note, settle, tmux,
+    late_render, render_or_note, tmux,
 };
 use std::path::Path;
 
@@ -218,7 +218,13 @@ fn attempt<W: Write>(
             .flatten()
     };
     let receipt = deliver(&reference, &compose, err)?;
-    if let Err(why) = settle_exposed(journal.meta_dir, seat, &wanted, &attempt, receipt) {
+    if let Err(why) = settle_exposed(
+        journal.meta_dir,
+        seat,
+        &wanted,
+        (&attempt, start.as_deref()),
+        receipt,
+    ) {
         writeln!(
             err,
             "ae: watchdog: {}, but its claim could not be settled ({why}); it is not sent again",
@@ -249,24 +255,27 @@ fn attempt_id() -> String {
     )
 }
 
-/// [`settle`] for a seat with a proof: a refusal that provably came before the
+/// [`super::settle`] for a seat with a proof: a refusal that provably came before the
 /// paste takes back this attempt's exposure with its claim; every other
-/// receipt keeps it for good, first, because the text may have been read. A
-/// landed turn never clears the seat's debt.
+/// receipt keeps it for good, first, because the text may have been read. An
+/// unconfirmed turn keeps its claim too. A landed one never clears the seat's
+/// debt.
 fn settle_exposed(
     meta_dir: &Path,
     seat: &Seat,
     wanted: &str,
-    attempt: &str,
+    attempt: (&str, Option<&str>),
     receipt: Receipt,
 ) -> std::io::Result<()> {
     let cause = |why: crate::meta::RewriteError| std::io::Error::other(why.cause().to_string());
     if receipt == Receipt::BeforeSubmit {
-        return crate::meta::release_exposed(meta_dir, seat.slot, &seat.launch, wanted, attempt)
+        return crate::meta::release_exposed(meta_dir, (seat.slot, &seat.launch), wanted, attempt)
             .map_err(cause)?;
     }
     let kept = crate::meta::keep_exposed(meta_dir, seat.slot, wanted);
-    settle(meta_dir, (seat.slot, &seat.launch), wanted, None, receipt).map_err(cause)?;
+    if receipt == Receipt::Landed {
+        crate::meta::land_sent(meta_dir, seat.slot, &seat.launch, wanted).map_err(cause)?;
+    }
     kept
 }
 

@@ -26,6 +26,11 @@ pub(super) struct Start {
     pub(super) tool: ToolKind,
     pub(super) session: String,
     pub(super) agent: String,
+    /// The session id and the store the argv was built from.
+    pub(super) session_id: String,
+    pub(super) store: String,
+    /// The conversation the argv names, or [`PENDING`].
+    pub(super) id: String,
     pub(super) conversation: Conversation,
     pub(super) handed: Handed,
 }
@@ -46,10 +51,11 @@ pub(super) enum Written {
     },
 }
 
-/// Record what `start` hands its conversation. No failure stops the start: a
-/// proof that cannot be written is removed, so a later resume finds no origin,
-/// and one that cannot be removed either is said and journaled, because a
-/// later resume of the first text could then read as current.
+/// Record what `start` hands its conversation. No failure stops the start: the
+/// proof of an earlier start that cannot be replaced is removed, so a later
+/// resume finds no origin, and one that cannot be removed either is said and
+/// journaled, because a later resume of the first text could then read as
+/// current.
 ///
 /// # Errors
 ///
@@ -61,12 +67,48 @@ pub(super) fn record(
     start: &Start,
     err: &mut impl Write,
 ) -> io::Result<Written> {
-    let why = match publish(dir, slot, launch_id, start) {
-        Ok(written) => return Ok(written),
-        Err(why) => why,
+    let seen = files::proved_start(dir, slot);
+    record_after(dir, slot, launch_id, start, seen.as_deref(), err)
+}
+
+/// [`record`] for a start that found the proof of start `seen` when it began.
+/// The write and the removal in its place share one hold of the meta lock, and
+/// a proof that another start wrote since is never removed.
+fn record_after(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    start: &Start,
+    seen: Option<&str>,
+    err: &mut impl Write,
+) -> io::Result<Written> {
+    let own = super::own_start(slot, launch_id);
+    let clear = || {
+        if files::proved_start(dir, slot).as_deref() == seen {
+            remove(dir, slot)
+        } else {
+            Ok(())
+        }
+    };
+    let held = crate::meta::lock(dir);
+    let published = match &held {
+        Ok(_) => publish(dir, slot, launch_id, start, own),
+        Err(why) => Err(io::Error::other(format!("the meta lock: {why}"))),
+    };
+    let why = match published {
+        Ok(Some(written)) => return Ok(written),
+        Ok(None) => None,
+        Err(why) => Some(why),
+    };
+    let cleared = clear();
+    drop(held);
+    let why = match (why, &cleared) {
+        (None, Ok(())) => return Ok(Written::Nothing),
+        (None, Err(_)) => "this start has no proof to put in its place".to_owned(),
+        (Some(why), _) => why.to_string(),
     };
     let name = format!("{}{slot}", crate::policy::PROOF_PREFIX);
-    match remove(dir, slot) {
+    match cleared {
         Ok(()) => writeln!(
             err,
             "ae: could not record {name} ({why}) — launching anyway; ae list shows this seat's instructions as not proved until a fresh conversation"
@@ -85,49 +127,67 @@ pub(super) fn record(
     Ok(Written::Nothing)
 }
 
-fn publish(dir: &Path, slot: &str, launch_id: &str, start: &Start) -> io::Result<Written> {
+/// Write the proof of process `own` while the caller holds the meta lock.
+/// `None` when this start proves nothing: an earlier proof has to go.
+fn publish(
+    dir: &Path,
+    slot: &str,
+    launch_id: &str,
+    start: &Start,
+    own: Option<String>,
+) -> io::Result<Option<Written>> {
     let measured = Channel::of(start.tool) == Channel::Measured;
     if !measured || launch_id.is_empty() || start.conversation == Conversation::Unnamed {
-        return remove(dir, slot).map(|()| Written::Nothing);
+        return Ok(None);
     }
-    let own = super::own_start(slot, launch_id)
-        .ok_or_else(|| io::Error::other("ps could not name this process"))?;
+    let own = own.ok_or_else(|| io::Error::other("ps could not name this process"))?;
     let process = own
         .strip_prefix(&format!("{slot}:{launch_id}:"))
         .unwrap_or_default();
-    let _held = crate::meta::lock(dir)?;
     let meta = crate::meta::read_bytes(dir)?;
     let Some(mut now) = files::binding_of(&meta, slot, process)
         .filter(|now| now.launch_id == launch_id && now.tool == start.tool.as_str())
+        .filter(|now| {
+            now.session_id == start.session_id
+                && now.seat == start.agent
+                && now.store == start.store
+        })
     else {
         // The meta does not record this start, so no reader could bind to it.
-        return remove(dir, slot).map(|()| Written::Nothing);
+        return Ok(None);
     };
     let handed = start.handed.clone();
     if start.conversation == Conversation::Fresh {
         if start.tool.adapter().capture.is_needed() {
             // The id the meta holds, if any, is an earlier conversation's.
             PENDING.clone_into(&mut now.conversation);
+        } else if now.conversation != start.id {
+            // The row changed since the argv was built: what runs is another
+            // conversation than the one a reader would bind to.
+            return Ok(None);
         }
         files::write_proof(dir, slot, &Proof::fresh(now, handed))?;
-        return Ok(Written::Created { start: own });
+        return Ok(Some(Written::Created { start: own }));
+    }
+    if now.conversation != start.id {
+        return Ok(None);
     }
     match files::read_proof(dir, slot) {
         OnDisk::Blocked(why) => Err(io::Error::other(why)),
         // It proves nothing and is not this start's to replace.
-        OnDisk::Damaged => Ok(Written::Nothing),
+        OnDisk::Damaged => Ok(Some(Written::Nothing)),
         OnDisk::Proof(before) if before.continues(&now) => {
             let (after, added) = before.clone().resumed(now, handed);
             files::write_proof(dir, slot, &after)?;
-            Ok(Written::Resumed {
+            Ok(Some(Written::Resumed {
                 start: own,
                 before: Box::new(before),
                 added,
-            })
+            }))
         }
         OnDisk::Absent | OnDisk::Proof(_) => {
             files::write_proof(dir, slot, &Proof::unproved(now, handed))?;
-            Ok(Written::Created { start: own })
+            Ok(Some(Written::Created { start: own }))
         }
     }
 }
@@ -218,7 +278,10 @@ mod tests {
     const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const C: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 
-    struct Session(PathBuf);
+    const UUID: &str = "11111111-1111-4111-8111-111111111111";
+
+    /// A session with the store and the conversation its argv is built from.
+    struct Session(PathBuf, String, String);
 
     impl Session {
         fn new(tag: &str) -> Self {
@@ -237,7 +300,7 @@ mod tests {
                 ),
             )
             .expect("a meta");
-            Self(dir)
+            Self(dir, store.to_owned(), ID.to_owned())
         }
 
         fn starts(&self, conversation: Conversation, render: &str) -> (Written, String) {
@@ -246,6 +309,9 @@ mod tests {
                 tool: ToolKind::Claude,
                 session: "S".to_owned(),
                 agent: "lead".to_owned(),
+                session_id: UUID.to_owned(),
+                store: self.1.clone(),
+                id: self.2.clone(),
                 conversation,
                 handed: Handed {
                     render: Some(render.to_owned()),
@@ -345,13 +411,14 @@ mod tests {
 
     #[test]
     fn a_resume_of_another_conversation_has_no_origin() {
-        let session = Session::new("other");
+        let mut session = Session::new("other");
         session.earlier(A);
         let meta = session.0.join("meta");
         let text = fs::read_to_string(&meta).expect("the meta");
         let other = text.replace(ID, "44444444-4444-4444-8444-444444444444");
         assert_ne!(other, text);
         fs::write(&meta, other).expect("another conversation");
+        "44444444-4444-4444-8444-444444444444".clone_into(&mut session.2);
         session.starts(Conversation::Found, A);
         assert_eq!(session.reads(A), Verdict::NotProved);
     }
@@ -399,6 +466,70 @@ mod tests {
         assert!(
             !session.0.join("events.jsonl").exists(),
             "nothing to warn of"
+        );
+    }
+
+    #[test]
+    fn a_meta_that_changed_since_the_argv_was_built_proves_nothing() {
+        for (from, to) in [
+            (ID, "44444444-4444-4444-8444-444444444444"),
+            (UUID, "22222222-1111-4111-8111-111111111111"),
+            ("/home/x/.claude", "/home/y/.claude"),
+            ("seat.main=lead", "seat.main=boss"),
+            ("agent_bin.main=claude", "agent_bin.main=codex"),
+            ("launch_id.main=tok", "launch_id.main=kot"),
+        ] {
+            for conversation in [Conversation::Fresh, Conversation::Found] {
+                let session = Session::new("snapshot");
+                session.earlier(A);
+                let meta = session.0.join("meta");
+                let text = fs::read_to_string(&meta).expect("the meta");
+                assert!(text.contains(from));
+                fs::write(&meta, text.replace(from, to)).expect("a concurrent change");
+                let (written, said) = session.starts(conversation, A);
+                assert_eq!((written, said.as_str()), (Written::Nothing, ""), "{from}");
+                assert_eq!(session.proof(), OnDisk::Absent, "{from}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_write_never_removes_the_proof_of_a_start_since() {
+        let session = Session::new("since");
+        let later = session.earlier(B);
+        let meta = session.0.join("meta");
+        let text = fs::read_to_string(&meta).expect("the meta");
+        // From here on this start's own proof cannot be written.
+        fs::write(&meta, text.replace("/home/x", &"/x".repeat(5_000))).expect("a long store");
+        let start = Start {
+            tool: ToolKind::Claude,
+            session: "S".to_owned(),
+            agent: "lead".to_owned(),
+            session_id: UUID.to_owned(),
+            store: "/x".repeat(5_000) + "/.claude",
+            id: ID.to_owned(),
+            conversation: Conversation::Fresh,
+            handed: Handed {
+                render: Some(A.to_owned()),
+                spend: None,
+            },
+        };
+        let after = |seen: Option<&str>| {
+            let mut err = Vec::new();
+            let written = record_after(&session.0, "main", "tok", &start, seen, &mut err);
+            assert_eq!(written.expect("a sink"), Written::Nothing);
+            let said = String::from_utf8(err).expect("text");
+            assert!(said.contains("could not record policy.main"), "{said}");
+        };
+        for seen in [None, Some("main:tok:7:MonDec2209")] {
+            after(seen);
+            assert_eq!(session.proof(), OnDisk::Proof(later.clone()), "{seen:?}");
+        }
+        after(Some(&later.binding.start));
+        assert_eq!(
+            session.proof(),
+            OnDisk::Absent,
+            "the one it began with goes"
         );
     }
 

@@ -71,17 +71,11 @@ impl PsArgv {
         ])
     }
 
-    /// The argv reading the start of each listed process, one row each:
-    /// `ps -o pid=,lstart= -p <pid,…>` ([`starts_of`]).
+    /// The argv reading the parent and the start of every process:
+    /// `ps -axo pid=,ppid=,lstart=` ([`starts`]).
     #[must_use]
-    pub fn lstarts_of(pids: &[u32]) -> Self {
-        let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
-        Self(vec![
-            "-o".to_owned(),
-            "pid=,lstart=".to_owned(),
-            "-p".to_owned(),
-            pids.join(","),
-        ])
+    pub fn all_starts() -> Self {
+        Self(vec!["-axo".to_owned(), "pid=,ppid=,lstart=".to_owned()])
     }
 
     /// The argv reading the argv of the listed processes, at unlimited width:
@@ -125,33 +119,50 @@ pub fn start_identity(printed: &str) -> Option<String> {
         .then_some(identity)
 }
 
-/// The start identity of each running process of `pids`, from ONE `ps`: a pid
-/// that is gone has no row. `None` when the reading proves nothing. This very
-/// process is asked for too, because `ps` fails alike when it cannot run and
-/// when every listed pid is gone.
-#[must_use]
-pub(crate) fn starts_of(pids: &[u32]) -> Option<HashMap<u32, String>> {
-    let own = std::process::id();
-    let mut asked = vec![own];
-    asked.extend(pids);
-    asked.sort_unstable();
-    asked.dedup();
-    let (_, printed) = crate::transport::run_ps_observed(&PsArgv::lstarts_of(&asked))?;
-    let starts = parse_starts(&printed)?;
-    starts.contains_key(&own).then_some(starts)
+/// Every running process with its parent and its start identity, from ONE `ps`.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Starts {
+    /// The parents, for [`lineage`]; the command names are not read.
+    procs: Vec<Proc>,
+    identities: HashMap<u32, String>,
 }
 
-/// The rows [`PsArgv::lstarts_of`] printed; `None` for any row that names no
-/// pid and start, because a dropped row would read as a process that is gone.
-fn parse_starts(printed: &str) -> Option<HashMap<u32, String>> {
-    printed
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| {
-            let (pid, start) = split_first_token(line)?;
-            Some((pid.parse().ok()?, start_identity(start)?))
-        })
-        .collect()
+impl Starts {
+    /// The start identity of `pid` while it runs as the root process of `pane`
+    /// or below it. `None` when it is gone or its whole ancestry misses the
+    /// pane. No `pane`, or an ancestry with a gap, proves no other place.
+    pub(crate) fn of(&self, pane: Option<u32>, pid: u32) -> Option<&str> {
+        let identity = self.identities.get(&pid)?;
+        let elsewhere = pane
+            .is_some_and(|root| root != pid && lineage(&self.procs, root, pid) == Lineage::Clear);
+        (!elsewhere).then_some(identity.as_str())
+    }
+
+    /// `None` for any row that names no process, parent and start, because a
+    /// dropped row would read as a process that is gone.
+    fn parse(printed: &str) -> Option<Self> {
+        let mut read = Self::default();
+        for line in printed.lines().filter(|line| !line.trim().is_empty()) {
+            let (pid, rest) = split_first_token(line)?;
+            let (ppid, start) = split_first_token(rest)?;
+            let pid = pid.parse().ok()?;
+            read.procs.push(Proc {
+                pid,
+                ppid: ppid.parse().ok()?,
+                comm: String::new(),
+            });
+            read.identities.insert(pid, start_identity(start)?);
+        }
+        Some(read)
+    }
+}
+
+/// Every running process, or `None` when the reading proves nothing: `ps` did
+/// not run, a row is damaged, or this very process is missing.
+#[must_use]
+pub(crate) fn starts() -> Option<Starts> {
+    let (_, printed) = crate::transport::run_ps_observed(&PsArgv::all_starts())?;
+    Starts::parse(&printed).filter(|read| read.identities.contains_key(&std::process::id()))
 }
 
 /// One row of the process table: a pid, its parent, and its command name.
@@ -940,8 +951,37 @@ mod statrow_tool_spec;
 #[cfg(test)]
 mod tests {
     use super::{
-        Descendancy, Proc, PsArgv, command_is_shell, descendancy, has_descendant_named, parse_table,
+        Descendancy, Proc, PsArgv, Starts, command_is_shell, descendancy, has_descendant_named,
+        parse_table,
     };
+
+    #[test]
+    fn a_started_process_counts_only_in_its_own_pane() {
+        let printed = "    1     0 Mon Dec 21 08:00:00 2026\n\
+                       \x20  10     1 Tue Dec 22 09:00:00 2026\n\
+                       \x20  11    10 Tue Dec 22 10:00:00 2026\n\
+                       \x20  12    11 Tue Dec 22 10:00:01 2026\n\
+                       \x20  30    29 Tue Dec 22 10:00:02 2026\n";
+        let read = Starts::parse(printed).expect("whole rows");
+        let start = Some("TueDec221000012026");
+        for pane in [Some(12), Some(11), Some(10), None] {
+            assert_eq!(read.of(pane, 12), start, "{pane:?}");
+        }
+        assert_eq!(read.of(Some(12), 11), None, "above the pane");
+        assert_eq!(read.of(Some(30), 12), None, "another pane");
+        assert_eq!(read.of(None, 13), None, "gone");
+        let gap = Some("TueDec221000022026");
+        assert_eq!(read.of(Some(10), 30), gap, "a gap proves no other place");
+        for damaged in ["x 1 Mon\n", "12 x Mon\n", "12 11\n", "12\n"] {
+            assert!(
+                Starts::parse(&format!("{printed}{damaged}")).is_none(),
+                "{damaged}"
+            );
+        }
+        let own = std::process::id();
+        let live = super::starts().expect("this host's processes");
+        assert!(live.of(Some(own), own).is_some());
+    }
 
     /// The cwd proof of a wrapped trust folder rests on it: only a row naming
     /// the pid as both groups, on a terminal, is a foreground leader.

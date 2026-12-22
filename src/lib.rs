@@ -1205,7 +1205,7 @@ fn run_admitted(
         if matches!(request, cli::Request::List(args) if !args.json)
             || matches!(request, cli::Request::Brief { .. })
         {
-            enrich_table_and_brief(&read.snapshot, &mut read.world);
+            enrich_table_and_brief(&read.snapshot, &mut read.world, &read.pids);
         }
         return run_with(args, Some(&read.world), out, err);
     }
@@ -1336,7 +1336,11 @@ fn enrich_list_seats(
 /// `ae list` table and `ae brief`, nothing written. One meta read per session
 /// and one process read for the whole listing, then per running seat one seat
 /// read with its config files and one render.
-fn enrich_table_and_brief(snapshot: &liveness::Snapshot, world: &mut listing::World) {
+fn enrich_table_and_brief(
+    snapshot: &liveness::Snapshot,
+    world: &mut listing::World,
+    pids: &fleet_read::SeatPids,
+) {
     let world_now = world.now;
     let mut looks = Vec::new();
     for (classified, entry) in snapshot.sessions.iter().zip(&mut world.sessions) {
@@ -1378,6 +1382,7 @@ fn enrich_table_and_brief(snapshot: &liveness::Snapshot, world: &mut listing::Wo
         if entry.status != digest::Status::Running {
             continue;
         }
+        let panes = pids.get(&record.path);
         let seats: Vec<_> = entry
             .agents
             .iter()
@@ -1387,14 +1392,18 @@ fn enrich_table_and_brief(snapshot: &liveness::Snapshot, world: &mut listing::Wo
                 // The meta read again must still seat this agent in this slot.
                 (meta::sole_value(&bytes, &format!("seat.{}", seat.slot))
                     == Some(agent.name.as_bytes()))
-                .then(|| policy::files::read_proof(&record.path, &seat.slot))
-                .map(|held| (agent.name.clone(), seat.slot.clone(), held))
+                .then(|| SeatLook {
+                    agent: agent.name.clone(),
+                    slot: seat.slot.clone(),
+                    pane: panes.and_then(|panes| panes.get(&seat.slot)?.as_ref()?.pid),
+                    held: policy::files::read_proof(&record.path, &seat.slot),
+                })
             })
             .collect();
         looks.push((entry, record.path.as_path(), bytes, seats));
     }
     let proofs = looks.iter().flat_map(|(_, _, _, seats)| seats);
-    let starts = run::instructions::starts(proofs.map(|(_, _, held)| held));
+    let starts = run::instructions::starts(proofs.map(|seat| &seat.held));
     for (entry, dir, bytes, seats) in looks {
         entry.instructions = seat_facts(
             (dir, &bytes, &entry.name),
@@ -1405,12 +1414,21 @@ fn enrich_table_and_brief(snapshot: &liveness::Snapshot, world: &mut listing::Wo
     }
 }
 
-/// The instruction fact of each of `seats`, `(agent, slot, proof)`, of the
+/// One running seat before its instructions are judged.
+struct SeatLook {
+    agent: String,
+    slot: String,
+    /// The root process of its pane, where one pane was listed.
+    pane: Option<u32>,
+    held: policy::files::OnDisk,
+}
+
+/// The instruction fact of each of `seats` of the
 /// running session `name` at `dir`, whose meta reads `bytes`.
 fn seat_facts(
     (dir, bytes, name): (&std::path::Path, &[u8], &str),
-    seats: Vec<(String, String, policy::files::OnDisk)>,
-    starts: Option<&std::collections::HashMap<u32, String>>,
+    seats: Vec<SeatLook>,
+    starts: Option<&procs::Starts>,
     now: time::Timestamp,
 ) -> Vec<(String, digest::StaleInstructions)> {
     let name = run::instructions::Name {
@@ -1425,15 +1443,17 @@ fn seat_facts(
     };
     seats
         .into_iter()
-        .filter_map(|(agent, slot, held)| {
-            let fact = if run::instructions::is_charter_seat(dir, &slot) {
-                run::instructions::judge(dir, bytes, &slot, name)
+        .filter_map(|seat| {
+            let slot = seat.slot.as_str();
+            let fact = if run::instructions::is_charter_seat(dir, slot) {
+                run::instructions::judge(dir, bytes, slot, name)
             } else {
-                run::instructions::observe(dir, bytes, &slot, &held, starts).and_then(|observed| {
-                    run::instructions::fact(dir, bytes, &slot, name, observed, clock)
-                })
+                run::instructions::observe(dir, bytes, (slot, seat.pane), &seat.held, starts)
+                    .and_then(|observed| {
+                        run::instructions::fact(dir, bytes, slot, name, observed, clock)
+                    })
             };
-            fact.map(|fact| (agent, fact))
+            fact.map(|fact| (seat.agent, fact))
         })
         .collect()
 }

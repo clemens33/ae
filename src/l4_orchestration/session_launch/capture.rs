@@ -203,7 +203,6 @@ pub(crate) fn start(dir: &Path, targets: &[Target]) {
 
 /// `_capture-sid <dir> <slot> <pane>` — the detached child's whole job.
 pub fn run(dir: &Path, slot: &str, pane: &str, server: &ServerId) -> u8 {
-    let start = crate::policy::files::proved_start(dir, slot);
     let Some(facts) = facts(dir, slot) else {
         return 0;
     };
@@ -212,7 +211,7 @@ pub fn run(dir: &Path, slot: &str, pane: &str, server: &ServerId) -> u8 {
         CaptureSpec::HandshakeRolloutOrTui => {
             let config_home = codex_config_home(&facts, home.as_deref());
             capture_codex(dir, slot, pane, server, config_home.as_deref(), &facts)
-                .map(|id| Captured::new(&facts, id))
+                .map(|(id, start)| Captured::new(&facts, id).for_start(start))
         }
         CaptureSpec::SessionList => born_captured(&facts, capture_opencode(dir, slot, &facts)),
         CaptureSpec::ChatHistory => home
@@ -230,7 +229,7 @@ pub fn run(dir: &Path, slot: &str, pane: &str, server: &ServerId) -> u8 {
         CaptureSpec::None => None,
     };
     if let Some(captured) = captured {
-        let _ = commit(dir, slot, &captured.for_start(start));
+        let _ = commit(dir, slot, &captured);
     }
     0
 }
@@ -605,6 +604,14 @@ fn commit_inner(dir: &Path, slot: &str, captured: &Captured, may_replace: bool) 
     if current_launch != captured.launch_id {
         return false;
     }
+    // A resume keeps the launch token, so on a tool whose starts leave a proof
+    // the process must be the scanned one too: an id found for an earlier start
+    // goes neither to the meta nor to the proof of a later one.
+    if crate::policy::Channel::of(captured.tool) == crate::policy::Channel::Measured
+        && crate::policy::files::proved_start(dir, slot) != captured.start
+    {
+        return false;
+    }
     if matches!(captured.tool.adapter().capture, CaptureSpec::SessionList)
         && !opencode_recheck(text.as_bytes(), slot, captured)
     {
@@ -872,10 +879,12 @@ fn capture_codex(
     server: &ServerId,
     config_home: Option<&Path>,
     facts: &Facts,
-) -> Option<String> {
+) -> Option<(String, Option<String>)> {
     let file = sid_file(dir, slot);
     for _ in 0..POLLS {
         std::thread::sleep(POLL);
+        // Before each look: this child can run before `_run` wrote its proof.
+        let start = crate::policy::files::proved_start(dir, slot);
         #[allow(
             clippy::disallowed_methods,
             reason = "a door: reads the id codex's own _register-sid handshake wrote — see clippy.toml"
@@ -887,17 +896,18 @@ fn capture_codex(
                 .and_then(|home| scan_codex(home, facts))
                 .is_some_and(|found| found == id);
             if verified {
-                return Some(id);
+                return Some((id, start));
             }
         }
         if let Some(id) = config_home.and_then(|home| scan_codex(home, facts)) {
-            return Some(id);
+            return Some((id, start));
         }
     }
     // The TUI scrape, least reliable and therefore last: codex prints
     // `session id: <uuid>` once in its header.
+    let start = crate::policy::files::proved_start(dir, slot);
     let read = crate::transport::capture_pane;
-    codex_tui_fallback(facts.provenance, &facts.launch_id, pane, server, read)
+    codex_tui_fallback(facts.provenance, &facts.launch_id, pane, server, read).map(|id| (id, start))
 }
 
 /// The codex TUI fallback behind a pane-reader seam: production passes the
@@ -3673,9 +3683,19 @@ mod tests {
         let scan = attempt_captured(&late, FIRST).for_start(start);
         proves(&late, 22);
         let before = crate::policy::files::read_proof(&late, "main");
-        let _ = commit(&late, "main", &scan);
-        assert_eq!(crate::policy::files::read_proof(&late, "main"), before);
-        assert_eq!(judged(&late, 22), Verdict::OtherStart, "never current");
+        let meta = fs::read(late.join("meta")).expect("the meta");
+        // A scan from before the first proof cannot name its process either.
+        for scan in [scan, attempt_captured(&late, FIRST)] {
+            assert!(!commit(&late, "main", &scan));
+            assert!(!commit_authoritative(&late, "main", &scan));
+            assert_eq!(crate::policy::files::read_proof(&late, "main"), before);
+            assert_eq!(fs::read(late.join("meta")).expect("the meta"), meta);
+            assert_eq!(judged(&late, 22), Verdict::PendingConversation);
+        }
+        let start = crate::policy::files::proved_start(&late, "main");
+        let own = attempt_captured(&late, SECOND).for_start(start);
+        assert!(commit(&late, "main", &own));
+        assert_eq!(judged(&late, 22), Verdict::Current);
     }
 
     #[test]
@@ -3687,8 +3707,8 @@ mod tests {
         assert!(commit(&dir, "main", &first));
         assert_eq!(judged(&dir, 11), Verdict::Current);
 
-        let unbound = attempt_captured(&dir, SECOND).observing(FIRST);
-        assert!(commit_authoritative(&dir, "main", &unbound));
+        let meta = fs::read_to_string(dir.join("meta")).expect("the meta");
+        write(&dir.join("meta"), &meta.replace(FIRST, SECOND));
         assert_eq!(judged(&dir, 11), Verdict::OtherStart, "a crash in between");
 
         let whole = attempt_captured(&dir, SECOND)

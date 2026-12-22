@@ -150,7 +150,10 @@ impl Proof {
             handed_spend,
         ] = fields(bytes, KEYS)?;
         let named = [session_id, seat, tool, launch_id, start, conversation];
-        if version != VERSION || named.iter().any(|value| value.is_empty()) {
+        if version != VERSION
+            || named.iter().any(|value| value.is_empty())
+            || !is_start(start, launch_id)
+        {
             return Err(Damaged);
         }
         Ok(Self {
@@ -225,19 +228,22 @@ impl Proof {
         (self, added)
     }
 
-    /// Record `handed` as this start's texts and expose its render.
+    /// Record `handed` as this start's texts and expose its render for good: an
+    /// entry that an open attempt holds is this start's too from now on, so a
+    /// refusal of that attempt may no longer take it back.
     fn hand(&mut self, handed: Handed) -> bool {
         let added = handed
             .render
             .as_deref()
-            .is_some_and(|render| self.expose(render, Holder::Kept));
+            .is_some_and(|render| self.possibly_pasted(render));
         self.handed = handed;
         added
     }
 
     /// Take back what [`Self::resumed`] changed in `before` for a start whose
     /// exec returned: the binding, its texts and, when `added`, its exposure.
-    /// Whatever was recorded in between stays.
+    /// Whatever was recorded in between stays, and so does an entry this start
+    /// took over from an attempt, because that attempt may have pasted since.
     pub fn unresume(&mut self, before: &Self, added: bool) {
         if added && let Some(render) = self.handed.render.take() {
             self.drop_entry(&render, &Holder::Kept);
@@ -246,11 +252,21 @@ impl Proof {
         self.handed.clone_from(&before.handed);
     }
 
-    /// Name `render` before update attempt `attempt` claims its turn. The
-    /// attempt owns the entry only when it was not there: an older entry keeps
-    /// its holder.
+    /// Name `render` before update attempt `attempt`, whose claim is granted,
+    /// takes its turn. The attempt owns the entry only when it was not there. An
+    /// entry of another attempt, whose claim is gone, serves two from now on, so
+    /// no refusal of either may take it back.
     pub fn attempt(&mut self, render: &str, attempt: &str) {
-        self.expose(render, Holder::Attempt(attempt.to_owned()));
+        let own = Holder::Attempt(attempt.to_owned());
+        if let Exposed::Named(list) = &mut self.exposed
+            && let Some((_, holder)) = list.iter_mut().find(|(digest, _)| digest == render)
+        {
+            if *holder != own {
+                *holder = Holder::Kept;
+            }
+            return;
+        }
+        self.expose(render, own);
     }
 
     /// Take the entry of `attempt` back after a refusal that provably came
@@ -260,14 +276,15 @@ impl Proof {
     }
 
     /// Record that `render` may have reached this conversation, for good.
-    pub fn possibly_pasted(&mut self, render: &str) {
+    /// Returns whether it was named by nobody before.
+    pub fn possibly_pasted(&mut self, render: &str) -> bool {
         if let Exposed::Named(list) = &mut self.exposed
             && let Some((_, holder)) = list.iter_mut().find(|(digest, _)| digest == render)
         {
             *holder = Holder::Kept;
-            return;
+            return false;
         }
-        self.expose(render, Holder::Kept);
+        self.expose(render, Holder::Kept)
     }
 
     /// Bind conversation `id`, which a capture for process `start` found.
@@ -283,12 +300,6 @@ impl Proof {
         }
         id.clone_into(&mut self.binding.conversation);
         true
-    }
-
-    /// The render the bound process has on its argv.
-    #[must_use]
-    pub fn handed_render(&self) -> Option<&str> {
-        self.handed.render.as_deref()
     }
 
     /// Name `render`, unless it is the origin's own text: a second copy of that
@@ -676,7 +687,7 @@ fn fields<'a, const N: usize>(bytes: &'a [u8], keys: [&str; N]) -> Result<[&'a s
         let (key, value) = line.split_once('=').ok_or(Damaged)?;
         let index = keys.iter().position(|known| *known == key).ok_or(Damaged)?;
         let slot = found.get_mut(index).ok_or(Damaged)?;
-        if slot.replace(value).is_some() || value.contains('\r') {
+        if slot.replace(value).is_some() || value.chars().any(char::is_control) {
             return Err(Damaged);
         }
     }
@@ -685,6 +696,21 @@ fn fields<'a, const N: usize>(bytes: &'a [u8], keys: [&str; N]) -> Result<[&'a s
         *value = found.ok_or(Damaged)?;
     }
     Ok(values)
+}
+
+/// Whether `start` is `<slot>:<launch>:<pid>:<identity>` of launch `launch`.
+fn is_start(start: &str, launch: &str) -> bool {
+    let Some((slot, process)) = start.split_once(&format!(":{launch}:")) else {
+        return false;
+    };
+    let Some((pid, identity)) = process.split_once(':') else {
+        return false;
+    };
+    crate::archive::valid_slot(slot)
+        && !pid.is_empty()
+        && pid.bytes().all(|byte| byte.is_ascii_digit())
+        && pid.parse::<u32>().is_ok_and(|pid| pid > 0)
+        && crate::procs::start_identity(identity).as_deref() == Some(identity)
 }
 
 fn is_digest(value: &str) -> bool {
@@ -869,13 +895,20 @@ mod tests {
         let b = digest('b');
         let mut proof = fresh();
         proof.attempt(&b, "w1");
-        // Another attempt finds the entry: it owns nothing and frees nothing.
-        proof.attempt(&b, "w2");
+        // An attempt that lost the claim owns nothing and frees nothing.
         proof.refused(&b, "w2");
         assert_eq!(judged(&proof, &now('a')), Verdict::Stale);
         let mut alone = proof.clone();
         alone.refused(&b, "w1");
         assert_eq!(judged(&alone, &now('a')), Verdict::Current);
+        // One that won it later, after the first claim went, shares the entry.
+        for (first, second) in [("w1", "w2"), ("w2", "w1")] {
+            let mut shared = proof.clone();
+            shared.attempt(&b, "w2");
+            shared.refused(&b, first);
+            shared.refused(&b, second);
+            assert_eq!(judged(&shared, &now('a')), Verdict::Stale);
+        }
         proof.possibly_pasted(&b);
         proof.refused(&b, "w1");
         assert_eq!(judged(&proof, &now('a')), Verdict::Stale);
@@ -1087,6 +1120,43 @@ mod tests {
         assert!(Age::Seen(1_800).is_told());
         assert!(!Age::NotRecorded.is_told() && !Age::NoWatchdog.is_told());
         assert_eq!(Age::Seen(1_860).shown(), "for 31m");
+    }
+
+    #[test]
+    fn a_proof_with_a_malformed_start_or_a_control_character_is_damaged() {
+        let text = Proof::fresh(binding(S1, "c1"), handed('a'))
+            .render()
+            .expect("a proof");
+        assert!(Proof::parse(text.as_bytes()).is_ok(), "the control");
+        for start in [
+            "main:tok",
+            "main:tok:11",
+            "main:tok::MonDec2210",
+            "main:tok:0:MonDec2210",
+            "main:tok:+11:MonDec2210",
+            "main:tok:11x:MonDec2210",
+            "main:tok:4294967296:MonDec2210",
+            "main:tok:11:",
+            "main:tok:11:Mon Dec",
+            "main:tok:11:MonDec2210:more",
+            "main:other:11:MonDec2210",
+            "nowhere:tok:11:MonDec2210",
+            ":tok:11:MonDec2210",
+        ] {
+            let bad = text.replace(S1, start);
+            assert_ne!(bad, text);
+            assert_eq!(Proof::parse(bad.as_bytes()), Err(Damaged), "{start}");
+        }
+        for control in ['\0', '\t', '\r', '\u{1b}', '\u{85}'] {
+            for value in ["seat=", "store=", "conversation="] {
+                let bad = text.replace(value, &format!("{value}{control}"));
+                assert_eq!(
+                    Proof::parse(bad.as_bytes()),
+                    Err(Damaged),
+                    "{value}{control:?}"
+                );
+            }
+        }
     }
 
     #[test]
