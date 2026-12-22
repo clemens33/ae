@@ -1546,3 +1546,429 @@ fn t17b_lead_card_and_orchestrator_card_carry_exact_slice_b_clauses() {
         "orchestrator card must not carry lead spelling sentence"
     );
 }
+
+// Reader-first: an actual peer watchdog can leave an open episode in its
+// durable journal until its next observation. Run the existing orchestrator
+// daemon and inspect its submitted turn and persisted pulse claim, not just
+// the pure item renderer. The separate writer test proves these row shapes.
+const DIALOG_PULSE_FRAME: &str = "c7264603b2c91c7091086d3191f1bbf1fb3dcd61d63fa2b042828c76ae1ad6ba";
+const DIALOG_PULSE_LAUNCH: &str = "d1410a01-1111-4111-8111-111111111111";
+
+fn dialog_pulse_row(fx: &Fixture, seat: &Seat, episode: &str, action: &str, summary: &str) {
+    let ts = Timestamp::from_epoch(fx.now - 10);
+    let uuid = uuid_of("dialogpeer");
+    let row = format!(
+        r#"{{"ts":"{ts}","actor":"watchdog","action":"{action}","target":"scout","target_slot":"main","target_session":"dialogpeer","target_session_id":"{uuid}","target_pane":"{}","ref":"{episode}","summary":"{summary}"}}"#,
+        seat.pane
+    );
+    assert!(Event::parse_line(&row).is_ok(), "fixture journal row");
+    let mut journal = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(seat.dir.join("events.jsonl"))
+        .expect("peer journal");
+    writeln!(journal, "{row}").expect("append peer dialog episode");
+}
+
+#[test]
+fn dialoganswer_open_peer_episode_reaches_the_real_orchestrator_turn_once_and_reopens() {
+    let fx = Fixture::new("dialog-pulse");
+    let peer = fx.add_modelled_peer("dialogpeer", "scout", "dialogpeer-");
+    let meta_path = peer.dir.join("meta");
+    let meta = fs::read_to_string(&meta_path).expect("peer meta").replace(
+        "launch_id.main=tok-dialogpeer",
+        &format!("launch_id.main={DIALOG_PULSE_LAUNCH}"),
+    );
+    fs::write(&meta_path, format!("{meta}profile.main=fake-codex\n"))
+        .expect("recorded peer profile and launch");
+    let (ok, pid) = fx
+        .world()
+        .tmux("display-message -p -t", &[&peer.pane, "#{pane_pid}"]);
+    assert!(ok && pid.trim().parse::<u32>().is_ok(), "live peer pane");
+    let summary = format!(
+        "cause=unknown-3 start=main:{DIALOG_PULSE_LAUNCH}:{} start_at=TueDec220600002026 frame={DIALOG_PULSE_FRAME} profile=fake-codex",
+        pid.trim()
+    );
+    let transient = "dg-20261222T060000Z-00000001";
+    let open = "dg-20261222T060000Z-00000002";
+    let reopened = "dg-20261222T060000Z-00000003";
+    dialog_pulse_row(&fx, &peer, transient, "dialog-stuck", &summary);
+    dialog_pulse_row(
+        &fx,
+        &peer,
+        transient,
+        "dialog-stuck-cleared",
+        "why=recovered",
+    );
+    dialog_pulse_row(&fx, &peer, open, "dialog-stuck", &summary);
+    let (wd, steps) = fx.start("dialogpulse1");
+    let first = fx.receipt();
+    let line = format!(
+        "dialog: dialogpeer:scout pane {} profile fake-codex cause unknown-3 frame {DIALOG_PULSE_FRAME} episode {open} — inspect: ae @dialogpeer peek scout; hand it to the owner",
+        peer.pane
+    );
+    assert!(
+        change_block(&first).lines().any(|row| row == line),
+        "{first}"
+    );
+    assert!(
+        !first.contains(transient),
+        "transient episode left nothing to answer"
+    );
+    assert!(fx.pulse_surfaced().iter().any(|item| item.ends_with(open)));
+    drop(wd);
+    drop(steps);
+
+    fx.age_overview_spacing();
+    let (wd, mut steps) = fx.start("dialogpulse2");
+    steps.step();
+    let after_restart = fx.receipt();
+    assert_eq!(
+        after_restart.matches(line.as_str()).count(),
+        1,
+        "checkpoint kept the notice"
+    );
+    drop(wd);
+    drop(steps);
+
+    dialog_pulse_row(&fx, &peer, open, "dialog-stuck-cleared", "why=recovered");
+    dialog_pulse_row(&fx, &peer, reopened, "dialog-stuck", &summary);
+    fx.age_overview_spacing();
+    let (_wd, _steps) = fx.start("dialogpulse3");
+    let later = added_turn(&after_restart, &fx.receipt());
+    let wanted = line.replace(open, reopened);
+    assert!(
+        change_block(&later).lines().any(|row| row == wanted),
+        "{later}"
+    );
+    assert!(
+        !later.contains(open),
+        "earlier episode is not retold: {later}"
+    );
+    assert!(
+        fx.pulse_surfaced()
+            .iter()
+            .any(|item| item.ends_with(reopened))
+    );
+    assert!(!fx.pulse_surfaced().iter().any(|item| item.ends_with(open)));
+}
+
+const SELF_NOTICE_FIRST: &str = "dg-20261222T060000Z-00000011";
+const SELF_NOTICE_NEXT: &str = "dg-20261222T060000Z-00000012";
+
+fn self_dialog_row(fx: &Fixture, slot: &str, uuid: &str, episode: &str, action: &str) {
+    let summary = if action == "dialog-stuck" {
+        format!(
+            "cause=unknown-3 start={slot}:{DIALOG_PULSE_LAUNCH}:123 start_at=TueDec220600002026 frame={DIALOG_PULSE_FRAME} profile=fixture"
+        )
+    } else {
+        "why=recovered".to_owned()
+    };
+    // The episode predates the rename: current name comes from the proved
+    // source directory, stable identity from the journal route.
+    let row = format!(
+        r#"{{"ts":"{}","actor":"watchdog","action":"{action}","target":"lead","target_slot":"{slot}","target_session":"former","target_session_id":"{uuid}","target_pane":"{}","ref":"{episode}","summary":"{summary}"}}"#,
+        Timestamp::from_epoch(fx.now - 1),
+        fx.rig.tool.pane
+    );
+    let mut journal = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(fx.rig.tool.dir.join("events.jsonl"))
+        .expect("source journal");
+    writeln!(journal, "{row}").expect("source episode");
+}
+
+fn self_dialog_line(fx: &Fixture, episode: &str) -> String {
+    format!(
+        "dialog: {}:lead pane {} profile fixture cause unknown-3 frame {DIALOG_PULSE_FRAME} episode {episode} — no orchestrator can answer it; inspect: ae @{} peek lead; hand it to the owner; never type in that pane",
+        fx.rig.home, fx.rig.tool.pane, fx.rig.home
+    )
+}
+
+fn recipient_watch(fx: &Fixture, peer: &Seat, channel: &str) -> (OwnedChild, Stepper) {
+    let rig = &fx.rig;
+    let name = peer
+        .dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("recipient name");
+    let watcher = rig.tmux(&[
+        "new-window",
+        "-d",
+        "-t",
+        name,
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "exec sleep 120",
+    ]);
+    let watcher = watcher.trim();
+    rig.tmux(&["set-option", "-p", "-t", watcher, "@ae_agent", "_watchdog"]);
+    let child = ae()
+        .arg(ae::cli::WATCHDOG_RUN)
+        .arg(&peer.dir)
+        .args([
+            "--interval",
+            "1",
+            "--step-channel",
+            channel,
+            "--idle-nudge-secs",
+            "0",
+            "--tg-supervise-secs",
+            "0",
+        ])
+        .env("HOME", &rig.root)
+        .env("AE_HOME", &rig.root)
+        .env("CONFIG_FILE", rig.root.join("config"))
+        .env("TMUX_TMPDIR", &rig.root)
+        .env("AE_TMUX_SERVER_KIND", "socket")
+        .env("AE_TMUX_SERVER", &rig.socket)
+        .env("TMUX", format!("{},0,0", rig.socket.display()))
+        .env("TMUX_PANE", watcher)
+        .env_remove("AE_SENDER_OVERRIDE")
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(rig.root.join(format!("{channel}.err"))).expect("recipient log"))
+        .spawn()
+        .expect("recipient watchdog");
+    let mut steps = Stepper::new(&rig.socket, channel);
+    steps.ready();
+    (child, steps)
+}
+
+fn self_notice_receipts(peer: &Seat) -> Vec<Event> {
+    fs::read_to_string(peer.dir.join("events.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| Event::parse_line(line).ok())
+        .filter(|row| row.action == "dialog-stuck-notice")
+        .collect()
+}
+
+#[test]
+fn dialoganswer_proved_renamed_source_reaches_both_leads_once_and_reopens() {
+    let fx = Fixture::new("dialog-self-leads");
+    let peer = fx.add_modelled_peer("recipient", "boss", "recipient-");
+    fx.add_seat(&peer, "worker.0", "deputy");
+    let path = peer.dir.join("meta");
+    let meta = fs::read_to_string(&path)
+        .expect("recipient meta")
+        .replace("layout=vertical", "layout=lead-pair")
+        .replace("agent_bin.worker.0=gemini", "agent_bin.worker.0=codex");
+    fs::write(&path, meta).expect("lead pair");
+    let (ok, panes) = fx.world().tmux(
+        "list-panes -s -t",
+        &["recipient", "-F", "#{pane_id} #{@ae_slot}"],
+    );
+    assert!(ok, "recipient panes");
+    let deputy = panes
+        .lines()
+        .find_map(|line| line.strip_suffix(" worker.0"))
+        .expect("deputy pane");
+    turn_fixture_on(&fx.rig, deputy, "deputy-", FOOTER, HarnessState::Idle);
+    let received = |prefix| {
+        fs::read_to_string(fx.rig.root.join(format!("{prefix}received"))).expect("lead receipt")
+    };
+    self_dialog_row(&fx, "main", &fx.uuid, SELF_NOTICE_FIRST, "dialog-stuck");
+    let (wd, mut steps) = recipient_watch(&fx, &peer, "selflead1");
+    let text = self_dialog_line(&fx, SELF_NOTICE_FIRST);
+    let rows = self_notice_receipts(&peer);
+    assert_eq!(rows.len(), 2, "both leads hear the same source only once");
+    for (slot, prefix) in [("main", "recipient-"), ("worker.0", "deputy-")] {
+        let reference = format!("{SELF_NOTICE_FIRST}#{slot}");
+        let row = rows
+            .iter()
+            .find(|row| row.reference.as_deref() == Some(reference.as_str()))
+            .expect("receipt of own lead");
+        assert_eq!(row.actor, "watchdog");
+        assert_eq!(row.target_slot.value(), Some(slot));
+        assert!(
+            row.summary
+                .as_deref()
+                .is_some_and(|s| s.contains(&format!("source={}", fx.uuid)))
+        );
+        assert_eq!(received(prefix).matches(text.as_str()).count(), 1);
+    }
+    steps.step();
+    assert_eq!(self_notice_receipts(&peer).len(), 2);
+    drop(wd);
+    drop(steps);
+    let (_wd, mut steps) = recipient_watch(&fx, &peer, "selflead2");
+    assert_eq!(
+        self_notice_receipts(&peer).len(),
+        2,
+        "recipient restart keeps receipts"
+    );
+    self_dialog_row(
+        &fx,
+        "main",
+        &fx.uuid,
+        SELF_NOTICE_FIRST,
+        "dialog-stuck-cleared",
+    );
+    steps.step();
+    assert_eq!(self_notice_receipts(&peer).len(), 2, "close sends nothing");
+    self_dialog_row(&fx, "main", &fx.uuid, SELF_NOTICE_NEXT, "dialog-stuck");
+    steps.step();
+    assert_eq!(
+        self_notice_receipts(&peer).len(),
+        4,
+        "new episode told to both leads"
+    );
+    for prefix in ["recipient-", "deputy-"] {
+        assert_eq!(received(prefix).matches(text.as_str()).count(), 1);
+        assert_eq!(
+            received(prefix)
+                .matches(self_dialog_line(&fx, SELF_NOTICE_NEXT).as_str())
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn dialoganswer_invalid_source_route_or_closed_episode_never_notifies_a_lead() {
+    for (tag, slot, wrong_uuid, closed, remove_overlay) in [
+        ("stale", "main", true, false, false),
+        ("nonmain", "worker.0", false, false, false),
+        ("closed", "main", false, true, false),
+        ("namesake", "main", false, false, true),
+    ] {
+        let fx = Fixture::new(&format!("dialog-self-{tag}"));
+        let peer = fx.add_modelled_peer("recipient", "boss", "recipient-");
+        if remove_overlay {
+            let path = fx.rig.tool.dir.join("meta");
+            let meta = fs::read_to_string(&path).expect("role meta");
+            let meta = meta
+                .lines()
+                .filter(|row| !row.starts_with("local_config="))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(path, format!("{meta}\n")).expect("claim alone has no authority");
+        }
+        let uuid = if wrong_uuid {
+            DIALOG_PULSE_LAUNCH
+        } else {
+            &fx.uuid
+        };
+        self_dialog_row(&fx, slot, uuid, SELF_NOTICE_FIRST, "dialog-stuck");
+        if closed {
+            self_dialog_row(&fx, slot, uuid, SELF_NOTICE_FIRST, "dialog-stuck-cleared");
+        }
+        let (_wd, _steps) = recipient_watch(&fx, &peer, "self-invalid");
+        assert!(self_notice_receipts(&peer).is_empty(), "{tag}");
+        let received =
+            fs::read_to_string(fx.rig.root.join("recipient-received")).expect("receipt file");
+        assert!(!received.contains(SELF_NOTICE_FIRST), "{tag}: {received}");
+    }
+}
+
+#[test]
+fn dialoganswer_unproved_duplicate_role_asks_lead_to_relay_to_owner() {
+    let fx = Fixture::new("dialog-self-duplicate");
+    let peer = fx.add_modelled_peer("recipient", "boss", "recipient-");
+    let overlay = fx.rig.root.join("orchestrator.config");
+    let _duplicate = fx.add_peer(
+        "duplicate",
+        "other",
+        &format!("meta_agent=true\nlocal_config={}\n", overlay.display()),
+    );
+    self_dialog_row(&fx, "main", &fx.uuid, SELF_NOTICE_FIRST, "dialog-stuck");
+    let (_wd, mut steps) = recipient_watch(&fx, &peer, "self-duplicate");
+    let received =
+        fs::read_to_string(fx.rig.root.join("recipient-received")).expect("receipt file");
+    assert!(
+        received.contains(&self_dialog_line(&fx, SELF_NOTICE_FIRST)),
+        "{received}"
+    );
+    assert!(received.contains("the orchestrator seat is not proved"));
+    assert!(received.contains("relay it to the owner with say"));
+    assert_eq!(self_notice_receipts(&peer).len(), 1);
+    steps.step();
+    assert_eq!(self_notice_receipts(&peer).len(), 1);
+}
+
+#[test]
+fn dialoganswer_a_lead_on_a_human_prompt_waits_then_hears_the_standing_episode() {
+    let fx = Fixture::new("dialog-self-prompt");
+    let peer = fx.add_modelled_peer("recipient", "boss", "recipient-");
+    let control = fx.rig.root.join("recipient-modal");
+    let frame = include_str!("../fixtures/codex-trust/codex-trust-modal-80x24.txt");
+    fs::write(&control, frame).expect("measured external prompt");
+    let config = fx.rig.root.join("config");
+    let old = fs::read_to_string(&config).expect("fixture config");
+    fs::write(&config, format!("{old}auto_trust = off\n")).expect("human alone answers trust");
+    let command = format!(
+        "exec perl {} {} {} 600 codex 0 resubmit-frame {}",
+        fx.rig.root.join("faketui-stock.pl").display(),
+        fx.rig.root.join("modal-received").display(),
+        fx.rig.root.join("modal-enters").display(),
+        control.display()
+    );
+    fx.rig
+        .tmux(&["respawn-pane", "-k", "-t", &peer.pane, &command]);
+    fx.rig
+        .wait(&peer.pane, "the actual prompt is visible", |screen| {
+            ae::watchdog::human_prompt_class(screen, "codex").is_some()
+        });
+    self_dialog_row(&fx, "main", &fx.uuid, SELF_NOTICE_FIRST, "dialog-stuck");
+    let (_wd, mut steps) = recipient_watch(&fx, &peer, "self-prompt");
+    assert!(
+        self_notice_receipts(&peer).is_empty(),
+        "human prompt cannot hear"
+    );
+    assert!(
+        fs::read_to_string(fx.rig.root.join("modal-received"))
+            .unwrap_or_default()
+            .is_empty()
+    );
+    turn_fixture_on(
+        &fx.rig,
+        &peer.pane,
+        "recipient-",
+        FOOTER,
+        HarnessState::Idle,
+    );
+    steps.step();
+    assert_eq!(self_notice_receipts(&peer).len(), 1);
+    let received =
+        fs::read_to_string(fx.rig.root.join("recipient-received")).expect("submitted notice");
+    assert!(
+        received.contains(&self_dialog_line(&fx, SELF_NOTICE_FIRST)),
+        "{received}"
+    );
+}
+
+#[test]
+fn dialoganswer_a_possibly_submitted_lead_notice_is_receipted_and_never_retried() {
+    let fx = Fixture::new("dialog-self-uncertain");
+    let peer = fx.add_modelled_peer("recipient", "boss", "recipient-");
+    let swallow = fx.rig.root.join("recipient-control.swallow");
+    fs::write(&swallow, []).expect("external composer swallows Enter");
+    self_dialog_row(&fx, "main", &fx.uuid, SELF_NOTICE_FIRST, "dialog-stuck");
+    let (_wd, mut steps) = recipient_watch(&fx, &peer, "self-uncertain");
+    let diagnostic =
+        fs::read_to_string(fx.rig.root.join("self-uncertain.err")).expect("delivery diagnostic");
+    assert!(
+        diagnostic.contains("submit UNCONFIRMED"),
+        "the actual submit was unconfirmed: {diagnostic}"
+    );
+    assert_eq!(
+        self_notice_receipts(&peer).len(),
+        1,
+        "possible delivery spends the receipt"
+    );
+    fs::remove_file(swallow).expect("restore normal submit");
+    fx.rig.key(&peer.pane, "C-u");
+    fx.rig.wait(&peer.pane, "empty composer", |screen| {
+        screen.contains("Ask Codex to do anything")
+    });
+    steps.step();
+    assert_eq!(self_notice_receipts(&peer).len(), 1, "no second delivery");
+    let received =
+        fs::read_to_string(fx.rig.root.join("recipient-received")).expect("submit recorder");
+    assert!(
+        !received.contains(SELF_NOTICE_FIRST),
+        "the uncertain one must not be retried: {received}"
+    );
+}

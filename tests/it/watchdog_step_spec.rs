@@ -650,3 +650,71 @@ fn dialoganswer_a_new_tool_start_does_not_inherit_the_old_unknown_streak() {
     check_dialog_open(&rig, &pane, second);
     assert!(daemon.stop().success());
 }
+
+#[test]
+fn dialoganswer_proved_role_main_notices_owner_once_and_reopens_on_new_start() {
+    let rig = dialog_rig("dialogowner");
+    let overlay = rig.scratch.join("orchestrator.config");
+    fs::write(&overlay, "[workspace]\nquota = off\n").expect("seat overlay");
+    let meta = rig
+        .meta()
+        .replace("profile.main=fake-opencode", "profile.main=fake-codex")
+        .replace("agent_bin.main=opencode", "agent_bin.main=codex");
+    fs::write(
+        rig.dir.join("meta"),
+        format!(
+            "{meta}meta_agent=true\nlocal_config={}\nlaunch_id.main={DIALOG_CODEX}\n",
+            overlay.display()
+        ),
+    )
+    .expect("proved role, not the literal session name");
+    rig.start(&rig.main_pane, "main", "codex");
+    assert_eq!(rig.capture(&rig.main_pane).trim(), "fake agent is starting");
+    let owner_rows = || {
+        dialog_rows(&rig, "chat")
+            .into_iter()
+            .filter(|row| {
+                row.summary
+                    .as_deref()
+                    .is_some_and(|text| text.starts_with("dialog stuck: "))
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut daemon = Daemon::start(&rig, "dialogowner1");
+    let mut steps = Stepper::new(&rig.sock, "dialogowner1");
+    steps.ready();
+    steps.step();
+    assert!(owner_rows().is_empty(), "two Unknown readings");
+    steps.step();
+    let opened = dialog_rows(&rig, "dialog-stuck");
+    assert_eq!(opened.len(), 1);
+    let episode = opened[0].reference.as_deref().expect("episode");
+    let text = format!(
+        "dialog stuck: {} lead pane {} profile fake-codex cause unknown-3 frame {DIALOG_HASH} episode {episode} — no orchestrator can answer it; inspect: ae @{} peek lead; never type in that pane",
+        rig.session, rig.main_pane, rig.session
+    );
+    let rows = owner_rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].actor, "watchdog");
+    assert!(rows[0].actor_slot.value().is_none());
+    assert!(rows[0].target.is_none());
+    assert_eq!(rows[0].reference.as_deref(), Some(episode));
+    assert_eq!(rows[0].summary.as_deref(), Some(text.as_str()));
+    steps.steps(2);
+    assert_eq!(owner_rows().len(), 1);
+    assert!(!rig.received().contains("dialog: "), "no self-pulse");
+    assert!(daemon.stop().success());
+    let mut daemon = Daemon::start(&rig, "dialogowner2");
+    let mut steps = Stepper::new(&rig.sock, "dialogowner2");
+    steps.ready();
+    steps.steps(3);
+    assert_eq!(owner_rows().len(), 1, "restart preserves receipt");
+    rig.kill_tools(&rig.main_pane);
+    steps.step();
+    rig.start(&rig.main_pane, "main", "codex");
+    steps.steps(5);
+    let rows = owner_rows();
+    assert_eq!(rows.len(), 2, "new episode is told again");
+    assert_ne!(rows[1].reference, rows[0].reference);
+    assert!(daemon.stop().success());
+}

@@ -557,3 +557,51 @@ fn guarded_advance_and_no_stale_scan_rollback_after_external_resolve() {
     assert_eq!(sent.len(), 2);
     assert!(sent[1].contains("row-two-follows"));
 }
+
+#[test]
+fn dialoganswer_targetless_watchdog_chat_reaches_the_owner_in_orchestrator_scope() {
+    let scratch = Scratch::new("dialog-owner");
+    let gateway = FakeGateway::by_tool(
+        vec![reply_profile(FAKE_ACCOUNT)],
+        vec![],
+        vec![reply_send("dialog-owner-1")],
+    );
+    let settings = scratch.settings_orch(&gateway.endpoint, &[]);
+    let world = FakeWorld::with_orch(&scratch.root);
+    let source = &world.sessions[0];
+    let episode = "dg-20261222T060000Z-00000001";
+    let body = format!(
+        "dialog stuck: orch lead pane %4 profile fake-codex cause unknown-3 frame 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef episode {episode} — no orchestrator can answer it; inspect: ae @orch peek lead; never type in that pane"
+    );
+    let line = crate::tracked::chat_line_for(
+        crate::time::Timestamp::from_epoch(BASE_TIME + 1),
+        "watchdog",
+        "",
+        episode,
+        &body,
+    );
+    crate::store::open(&source.dir)
+        .append_event(&line)
+        .expect("owner row");
+    let mut worker =
+        Worker::open(Scratch::client(&settings), &scratch.state, BASE_TIME).expect("open worker");
+    let mut pumps = Pumps::new(&scratch.state, &settings, BASE_TIME - 600).expect("open pumps");
+    let drained = drain_passes(
+        &mut pumps,
+        &mut worker,
+        BASE_TIME + 10,
+        &world,
+        &scratch.config_path(),
+        6,
+    );
+    assert_eq!(drained.delivered, 1, "one owner row becomes one Teams post");
+    let sent = gateway.sent_bodies();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        strip_nonce(&sent[0]),
+        Some(format!("[orch] watchdog\n{body}").as_str())
+    );
+    let pass = pumps.pass(&mut worker, BASE_TIME + 20, &world, &scratch.config_path());
+    assert_eq!(pass.delivered, 0);
+    assert_eq!(gateway.sent_bodies().len(), 1);
+}
