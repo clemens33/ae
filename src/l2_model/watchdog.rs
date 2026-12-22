@@ -5777,6 +5777,96 @@ mod tests {
         }
     }
 
+    // Compose the measured title/counter shapes with the earlier measured
+    // limit frame. The combined vendor limit view was not captured.
+    #[test]
+    fn unknownframe_the_late_limit_cell_stands_over_a_titled_box_and_counter() {
+        use super::{LimitStanding, limit_standing};
+        let mut rows: Vec<_> = LIMITED_CLAUDE.lines().map(str::to_owned).collect();
+        let prompt = rows
+            .iter()
+            .rposition(|row| row.trim() == "❯")
+            .expect("prompt");
+        let width = rows[prompt + 1].chars().count();
+        let suffix = " Probe title words (Branch 2) ─";
+        let title = format!("{}{suffix}", "─".repeat(width - suffix.chars().count()));
+        let counter = format!("{:>width$}", "9% until auto-compact");
+        assert_eq!(
+            limit_standing(LIMITED_CLAUDE, "claude"),
+            LimitStanding::Stands
+        );
+        rows[prompt - 1] = title.clone();
+        let titled = rows.join("\n");
+        assert_eq!(limit_standing(&titled, "claude"), LimitStanding::Stands);
+        rows.insert(prompt - 1, counter.clone());
+        let both = rows.join("\n");
+        assert_eq!(limit_standing(&both, "claude"), LimitStanding::Stands);
+        let invalid = both.replace(&title, &format!("─{title}"));
+        assert_eq!(limit_standing(&invalid, "claude"), LimitStanding::NoBox);
+        let wrong_counter = both.replace(&counter, &format!("{counter}x"));
+        assert_ne!(
+            limit_standing(&wrong_counter, "claude"),
+            LimitStanding::Stands
+        );
+        let work = both.replace(&counter, &format!("⏺ new work\n{counter}"));
+        assert_ne!(limit_standing(&work, "claude"), LimitStanding::Stands);
+    }
+
+    #[test]
+    fn unknownframe_login_recognition_and_recovery_share_the_titled_box() {
+        use super::login::{Newest, candidate, confirmed, transcript};
+        // The expired-login fixture is reconstructed. Compose its known error
+        // row and style with the measured title/counter shape at its rule width.
+        let styled = include_str!(
+            "../../tests/fixtures/login-expiry/claude-login-expired-reconstructed.esc"
+        );
+        let rule = "─".repeat(45);
+        let suffix = " Probe title words (Branch 2) ─";
+        let title = format!("{}{suffix}", "─".repeat(45 - suffix.chars().count()));
+        assert!(confirmed(styled, "claude"), "plain-rule control");
+        let styled = styled.replacen(&rule, &title, 1);
+        let counter = format!("{:>45}", "9% until auto-compact");
+        for (above, below) in [("", ""), (counter.as_str(), ""), ("", counter.as_str())] {
+            let frame = if above.is_empty() {
+                styled.clone()
+            } else {
+                styled.replacen("\u{1b}[38;5;244m", &format!("{above}\n\u{1b}[38;5;244m"), 1)
+            };
+            let frame = if below.is_empty() {
+                frame
+            } else {
+                format!("{}\n{below}\n", frame.trim_end())
+            };
+            let plain = crate::sgr::plain_text(&frame);
+            assert!(candidate(&plain, "claude"), "{plain}");
+            assert!(confirmed(&frame, "claude"), "{plain}");
+            let with_draft = plain.replace("❯", "❯ draft");
+            assert_ne!(plain, with_draft);
+            assert!(!candidate(&with_draft, "claude"));
+
+            let login = plain
+                .lines()
+                .find(|row| row.contains("Login reached its time limit"))
+                .expect("login");
+            let later = plain.replace(
+                login,
+                &format!("{login}\n❯ retry\n✻ Brewed for 0s · done 4:48 PM"),
+            );
+            assert!(!candidate(&later, "claude"));
+            let observed = transcript(&later, "claude").expect("recovery frame");
+            assert_eq!(observed.echo.as_deref(), Some("❯ retry"));
+            assert_eq!(observed.newest, Newest::Done);
+            assert!(observed.answered());
+            let busy = later.replace(
+                "✻ Brewed for 0s · done 4:48 PM",
+                "✢ Computing… (1s · ↓ 3 tokens)",
+            );
+            let observed = transcript(&busy, "claude").expect("running frame");
+            assert_eq!(observed.newest, Newest::Spinner);
+            assert!(!observed.answered());
+        }
+    }
+
     const LIMITED_CLAUDE: &str =
         include_str!("../../tests/fixtures/harness-state/claude-limit-2.1.296-180x50.txt");
 

@@ -13426,3 +13426,69 @@ fn self_reseat_book_reports_every_hold_and_prioritizes_owed_notice() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// A real measured finished frame reaches the same booking gates the cycle
+// calls. The pending file is only the cheap booking premise; no paste or
+// stop runs in this test.
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "scratch pending request for the booking read"
+)]
+fn unknownframe_a_queued_self_reseat_and_due_limit_move_book_from_the_frame() {
+    use crate::autoreseat::{Decision, Frame, Pane, decide, episode, frame_of};
+    use crate::harness_state::{classify, has_human_draft};
+    use crate::tool::ToolKind;
+    let scratch = Scratch::new("unknownframe-reseat");
+    std::fs::write(scratch.0.join(crate::reseat::request::FILE), b"queued").expect("pending");
+    let idle = include_str!(
+        "../../../tests/fixtures/harness-state/unknownframe/A-B-idle-fullscreen-2.1.353-80x23.txt"
+    );
+    let busy = include_str!(
+        "../../../tests/fixtures/harness-state/unknownframe/A-B-busy-fullscreen-2.1.353-80x23.txt"
+    );
+    let draft = include_str!(
+        "../../../tests/fixtures/harness-state/unknownframe/B-draft-classic-2.1.353-120x40.txt"
+    );
+    let limit = Event::parse_line(
+        r#"{"ts":"2027-01-15T08:00:00Z","actor":"watchdog","action":"limit","target":"orchestrator","target_slot":"main","target_session":"work"}"#,
+    ).expect("limit event");
+    let now = limit.ts.epoch() + 601;
+    let due = episode(&[limit], "work", "main", "orchestrator").expect("due episode");
+    for (frame, expected, claim) in [
+        (idle, Frame::Clear, true),
+        (busy, Frame::Busy, false),
+        (draft, Frame::Draft, false),
+    ] {
+        let mut observation = seen();
+        observation.outstanding_alert = None;
+        observation.harness.frame = classify(frame, ToolKind::Claude);
+        observation.harness.human_draft = has_human_draft(frame, ToolKind::Claude);
+        observation.human_prompt = crate::watchdog::human_prompt_class(frame, "claude");
+        let mut booked = account(&PaneState::default(), &observation, &Knobs::default());
+        let hold = super::self_reseat::book(
+            &mut booked,
+            &observation,
+            &[],
+            (&scratch.0, ("work", "orchestrator")),
+            (false, false),
+        );
+        assert_eq!(hold.is_none(), claim);
+        assert_eq!(booked.effects.contains(&Effect::SelfReseatClaim), claim);
+        let pane = Pane {
+            frame: frame_of(
+                true,
+                observation.harness.frame,
+                observation.harness.human_draft,
+            ),
+            human_prompt: observation.human_prompt.is_some(),
+            client_input: None,
+            login: false,
+        };
+        assert_eq!(pane.frame, expected, "{frame}");
+        assert_eq!(
+            decide(Some(&due), 600, &pane, now) == Decision::Attempt,
+            claim
+        );
+    }
+}

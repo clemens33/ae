@@ -1,0 +1,39 @@
+
+
+✻ Brewed for 0s · done 4:48 PM
+
+❯ Think carefully, then write a 500 word essay about tides. No tools.                                                                                                                                  
+
+⏺ [16:48] Tides are the rhythmic rise and fall of the sea, and they are one of the few natural processes that humans can predict with great precision. Their cause is gravity, but not simply the pull
+  of the Moon or the Sun on its own. The tide is a difference in pull. The Moon attracts the near side of Earth more strongly than the far side, and the solid planet and the oceans respond by
+  stretching slightly along the Earth-Moon line. This creates two bulges of water, one facing the Moon and one on the opposite side. As Earth rotates beneath these bulges, most coastlines pass
+  through two high tides and two low tides each lunar day, a period of about 24 hours and 50 minutes.
+
+  The Sun contributes too. It is far more massive than the Moon, but it is also about 390 times farther away, so its tidal effect is roughly 46 percent of the Moon's. When the Sun and Moon align at
+  new and full moon, their effects combine into spring tides, which bring the highest high waters and the lowest low waters. When they pull at right angles, during the quarter moons, their effects
+  partly cancel, producing neap tides, with a smaller range between high and low water. This cycle repeats about every fourteen days and explains why coastal sailors and fishermen have long planned
+  their work around the lunar calendar.
+
+  Geography complicates the simple picture. The ocean is not a single uniform bowl sloshing in step with the Moon. Basins, continental shelves and coastlines have their own natural periods of
+  oscillation, and the water in them resonates like liquid in a bathtub. This is why the Bay of Fundy in Canada sees tidal ranges above 15 meters, while parts of the Mediterranean barely move at all.
+  Narrow inlets, funnel-shaped estuaries and shallow shelves can amplify the tide dramatically. The Severn Estuary in England and the Bay of Mont-Saint-Michel in France both show the effect, with
+  tides that arrive as fast-moving walls of water in some places.
+
+  Tides also shape the Earth itself. Friction between the moving water and the seabed dissipates energy, and the Earth's rotation slowly slows as a result, lengthening the day by roughly 2.3
+  milliseconds per century. The Moon, in turn, drifts farther away each year, by about 3.8 centimeters. Over geological time, the tidal forces have locked the Moon into a synchronous orbit, so the
+  same face always points toward Earth. Some scientists think tidal heating also keeps moons such as Jupiter's Io volcanically active, because the flexing of its interior generates heat.
+
+  People have harnessed tides for centuries, from tide mills that ground grain in Europe to modern tidal barrages and turbines. These projects face hard engineering problems, including corrosion,
+  sediment and effects on fish and wildlife, so tidal power remains a small share of global electricity. Still, its great advantage is predictability. Unlike wind or sunlight, the tide arrives on
+  schedule, decades in advance, because it follows the mechanics of the sky.
+
+  Tides remind us that the Earth is connected to the heavens. The water that laps at a beach is responding to a force acting across nearly 400,000 kilometers of space. Every rising and falling sea is
+  a quiet demonstration of gravity, geometry and time working together.
+
+✻ Cogitated for 6s · done 4:48 PM
+                                                                                                                                                                                8% until auto-compact
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Probe title words (Branch 2) ─
+❯ a draft
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  🧠 Haiku 5.5 (medium)  📁 xx  🌿 main  ctx 17%  $0.01  cache warm  5h 12%  7d 33%
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

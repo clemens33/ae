@@ -1,0 +1,23 @@
+
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Haiku 5.5 with medium effort · Claude Plan
+ ▝▝   ▝▝   ~/projects/example/demo
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Reply with the word ok.                                                       
+
+⏺ [16:48] ok
+
+✻ Sautéed for 0s · done 4:48 PM
+
+❯ Think carefully, then write a 500 word essay about tides. No tools.           
+
+· Sublimating… (1s · ↓ 35 tokens · thinking)
+  ⎿  Tip: Use /feedback to report a bug or share an idea
+                                                             auto-compact next
+ A much longer probe title that says what the first message of this conversat… ─
+❯                                                                    
+────────────────────────────────────────────────────────────────────────────────
+  🧠 Haiku 5.5 (medium)  📁 xx  🌿 main  ctx 17%  $0.01  cache warm  5h 12%  …
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt

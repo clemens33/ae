@@ -534,6 +534,23 @@ mod tests {
         pad_left_aligned, read_lines, records, reversed, unterminated,
     };
 
+    #[test]
+    fn unknownframe_each_measured_wide_symbol_has_two_terminal_cells() {
+        // Both vendor title rows were measured at 160 columns in tmux 3.7b.
+        for group in [
+            "⌚⌛⏩⏪⏫⏬⏰⏳◽◾☔☕☰☱☲☳☴☵☶☷♈♉♊♋♌♍♎♏♐♑♒♓♿⚊⚋⚌⚍",
+            "⚎⚏⚓⚡⚪⚫⚽⚾⛄⛅⛎⛔⛪⛲⛳⛵⛺⛽✅✊✋✨❌❎❓❔❕❗➕➖➗➰➿⬛⬜⭐⭕",
+        ] {
+            assert_eq!(group.chars().count(), 37);
+            for symbol in group.chars() {
+                assert_eq!(super::terminal_cell_width(symbol), 2, "{symbol}");
+            }
+        }
+        for symbol in "⚠✔→…".chars() {
+            assert_eq!(super::terminal_cell_width(symbol), 1, "{symbol}");
+        }
+    }
+
     fn padded(field: &[u8], width: usize) -> Vec<u8> {
         let mut out = Vec::new();
         pad_left_aligned(&mut out, field, width);

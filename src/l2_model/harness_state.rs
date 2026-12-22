@@ -3238,6 +3238,331 @@ mod tests {
         assert_eq!(classify(capture, ToolKind::Codex), HarnessState::Idle);
     }
 
+    // unknownframe: measured vendor frames (provenance beside the fixtures).
+    macro_rules! unknownframe_capture {
+        ($name:literal) => {
+            include_str!(concat!(
+                "../../tests/fixtures/harness-state/unknownframe/",
+                $name
+            ))
+        };
+    }
+
+    fn unknownframe_prompt(rows: &[&str]) -> usize {
+        rows.iter()
+            .rposition(|row| row.trim() == "❯")
+            .expect("measured empty composer")
+    }
+
+    #[test]
+    fn unknownframe_measured_finished_frames_are_idle() {
+        for frame in [
+            unknownframe_capture!("A-idle-fullscreen-2.1.353-80x23.txt"),
+            unknownframe_capture!("B-idle-classic-2.1.353-120x40.txt"),
+            unknownframe_capture!("A-B-idle-fullscreen-2.1.353-80x23.txt"),
+            unknownframe_capture!("A-B-idle-fullscreen-2.1.353-199x39.txt"),
+            unknownframe_capture!("Anext-idle-fullscreen-2.1.354-80x23.txt"),
+            unknownframe_capture!("Anext-Bcut-idle-fullscreen-2.1.354-80x23.txt"),
+            unknownframe_capture!("Anext-B-idle-fullscreen-2.1.354-199x39.txt"),
+            unknownframe_capture!("Afoot-B-idle-classic-2.1.354-80x24.txt"),
+            unknownframe_capture!("Anextfoot-B-idle-classic-2.1.354-80x24.txt"),
+            unknownframe_capture!("Astatus-B-idle-classic-2.1.354-120x40.txt"),
+        ] {
+            assert_eq!(
+                classify(frame, ToolKind::Claude),
+                HarnessState::Idle,
+                "{frame}"
+            );
+            assert_eq!(
+                super::classify_seat(frame, ToolKind::Claude, &super::Release::Unproven),
+                HarnessState::Idle
+            );
+            assert!(!has_human_draft(frame, ToolKind::Claude));
+            assert_eq!(
+                super::dictation(frame, ToolKind::Claude),
+                super::Dictation::Clear,
+                "{frame}"
+            );
+            assert!(crate::watchdog::human_prompt_class(frame, "claude").is_none());
+        }
+    }
+
+    #[test]
+    fn unknownframe_measured_running_and_draft_frames_hold() {
+        for frame in [
+            unknownframe_capture!("A-B-busy-fullscreen-2.1.353-80x23.txt"),
+            unknownframe_capture!("B-busy-classic-2.1.353-120x40.txt"),
+            unknownframe_capture!("Anext-Bcut-busy-fullscreen-2.1.354-80x23.txt"),
+        ] {
+            assert_eq!(
+                classify(frame, ToolKind::Claude),
+                HarnessState::Busy,
+                "{frame}"
+            );
+        }
+        for frame in [
+            unknownframe_capture!("A-B-draft-fullscreen-2.1.353-199x39.txt"),
+            unknownframe_capture!("B-draft-classic-2.1.353-120x40.txt"),
+        ] {
+            assert_eq!(
+                classify(frame, ToolKind::Claude),
+                HarnessState::Unknown,
+                "{frame}"
+            );
+            assert!(has_human_draft(frame, ToolKind::Claude), "{frame}");
+        }
+    }
+
+    #[test]
+    fn unknownframe_only_the_measured_counter_in_its_slot_is_furniture() {
+        let frame = unknownframe_capture!("A-B-idle-fullscreen-2.1.353-80x23.txt");
+        let rows: Vec<_> = frame.lines().collect();
+        let prompt = unknownframe_prompt(&rows);
+        let counter = rows[prompt - 2];
+        assert_eq!(counter.trim(), "9% until auto-compact");
+        let done = rows
+            .iter()
+            .copied()
+            .find(|row| row.contains(" · done "))
+            .expect("done row");
+        let last = rows
+            .iter()
+            .rposition(|row| !row.trim().is_empty())
+            .expect("footer");
+        for changed in [
+            frame.replace(done, "unrecognized output"),
+            frame.replace(counter, "9% until auto-compact"),
+            frame.replace(counter, &format!("{:>80}", "101% until auto-compact")),
+            frame.replace(counter, &format!("{:>80}", "9% until auto-compaction")),
+            frame.replace(counter, &format!("{counter}\n{counter}")),
+            frame.replace(rows[last], &format!("{}\n{counter}", rows[last])),
+            frame.replace(counter, &format!("{counter}\nother output")),
+        ] {
+            assert_ne!(changed, frame);
+            assert_eq!(
+                classify(&changed, ToolKind::Claude),
+                HarnessState::Unknown,
+                "{changed}"
+            );
+        }
+
+        let classic = unknownframe_capture!("Afoot-B-idle-classic-2.1.354-80x24.txt");
+        let counter = classic
+            .lines()
+            .find(|row| row.contains("until auto-compact"))
+            .expect("counter");
+        let mode = classic
+            .lines()
+            .find(|row| row.contains("bypass permissions on"))
+            .expect("mode");
+        for changed in [
+            classic.replace(counter, &format!("{counter}\nextra footer")),
+            classic.replace(counter, &format!("{counter}\n{counter}")),
+            classic
+                .replace(counter, "")
+                .replace(mode, &format!("{counter}\n{mode}")),
+        ] {
+            assert_ne!(classic, changed);
+            assert_eq!(
+                classify(&changed, ToolKind::Claude),
+                HarnessState::Unknown,
+                "{changed}"
+            );
+        }
+        let hint = classic.replace(mode, "paste again to expand");
+        assert_ne!(hint, classic);
+        assert_eq!(
+            super::dictation(&hint, ToolKind::Claude),
+            super::Dictation::Unread
+        );
+    }
+
+    #[test]
+    fn unknownframe_the_title_is_only_the_measured_upper_fence() {
+        let frame = unknownframe_capture!("B-idle-classic-2.1.353-120x40.txt");
+        let rows: Vec<_> = frame.lines().collect();
+        let at = unknownframe_prompt(&rows);
+        let title = rows[at - 1];
+        let lower = rows[at + 1];
+        assert!(title.starts_with("────── ") && title.ends_with(" ─"));
+        for changed in [
+            frame.replace(title, &format!("─{title}")),
+            frame.replace(title, title.strip_prefix('─').expect("leading rule")),
+            frame.replace(title, &title.replacen(" ─", " x", 1)),
+            frame.replace(lower, title),
+            frame.replace(title, &format!("{title}\n{lower}")),
+            frame.replace(title, &format!("{title}\nother output")),
+            frame.replace(title, &format!("{title}\n\n")),
+        ] {
+            assert_ne!(frame, changed);
+            assert_eq!(
+                classify(&changed, ToolKind::Claude),
+                HarnessState::Unknown,
+                "{changed}"
+            );
+        }
+        let cut = unknownframe_capture!("Anext-Bcut-idle-fullscreen-2.1.354-80x23.txt");
+        let rows: Vec<_> = cut.lines().collect();
+        let title = rows[unknownframe_prompt(&rows) - 1];
+        assert!(title.starts_with(' ') && title.ends_with("… ─"));
+        for bad in [
+            title.trim_start().to_owned(),
+            title.replace("… ─", "x ─"),
+            title.replace("… ─", "… x"),
+        ] {
+            let frame = cut.replace(title, &bad);
+            assert_ne!(cut, frame);
+            assert_eq!(
+                classify(&frame, ToolKind::Claude),
+                HarnessState::Unknown,
+                "{frame}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknownframe_compaction_proves_idle_only_for_the_complete_measured_notice() {
+        for frame in [
+            unknownframe_capture!("C-idle-live-classic-2.1.353-80x23.txt"),
+            unknownframe_capture!("C-idle-live-fullscreen-2.1.354-80x23.txt"),
+        ] {
+            assert_eq!(
+                classify(frame, ToolKind::Claude),
+                HarnessState::Idle,
+                "{frame}"
+            );
+            let head = frame
+                .lines()
+                .find(|row| row.starts_with("∷ "))
+                .expect("notice head");
+            let tail = frame
+                .lines()
+                .find(|row| row.contains("\"idleCompaction\""))
+                .expect("notice tail");
+            let mode = frame
+                .lines()
+                .find(|row| row.contains("bypass permissions on"))
+                .expect("mode");
+            for changed in [
+                frame.replace(head, ""),
+                frame.replace(tail, ""),
+                frame.replace("while idle", "while running"),
+                frame.replace("false in settings.json", "true in settings.json"),
+                frame.replace(tail, tail.trim_start()),
+                frame.replace(tail, &format!("{tail}\nother output")),
+            ] {
+                assert_ne!(frame, changed);
+                assert_eq!(
+                    classify(&changed, ToolKind::Claude),
+                    HarnessState::Unknown,
+                    "{changed}"
+                );
+            }
+            let running = frame.replace(mode, &format!("{} · esc to interrupt", mode.trim_end()));
+            assert_ne!(classify(&running, ToolKind::Claude), HarnessState::Idle);
+
+            // Compose the measured A+B geometry with the measured C notice.
+            // All three can stand at once on a titled seat near auto-compaction.
+            let combined = unknownframe_capture!("A-B-idle-fullscreen-2.1.353-80x23.txt");
+            let box_rows: Vec<_> = combined.lines().collect();
+            let at = unknownframe_prompt(&box_rows);
+            let rows: Vec<_> = frame.lines().collect();
+            let at_c = unknownframe_prompt(&rows);
+            let all = format!(
+                "{}\n{}",
+                rows[..at_c - 1].join("\n"),
+                box_rows[at - 2..].join("\n")
+            );
+            assert_eq!(
+                classify(&all, ToolKind::Claude),
+                HarnessState::Idle,
+                "{all}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknownframe_the_titled_box_still_holds_for_dialog_background_and_voice() {
+        let idle = unknownframe_capture!("B-idle-classic-2.1.353-120x40.txt");
+        let rows: Vec<_> = idle.lines().collect();
+        let title = rows[unknownframe_prompt(&rows) - 1];
+        let voice = include_str!(
+            "../../tests/fixtures/harness-state/claude-voice-holding-2.1.332-120x41.txt"
+        );
+        let titled_voice = voice.replacen(&"─".repeat(120), title, 1);
+        assert_ne!(voice, titled_voice);
+        assert_eq!(
+            super::dictation(&titled_voice, ToolKind::Claude),
+            super::Dictation::Holding
+        );
+        assert_eq!(
+            classify(&titled_voice, ToolKind::Claude),
+            HarnessState::Busy
+        );
+
+        let dialog = include_str!("../../tests/fixtures/dialogseat/claude-2.1.330-plain-80x24.txt");
+        let below = format!("{}\n{dialog}", idle.trim_end());
+        assert_eq!(classify(&below, ToolKind::Claude), HarnessState::Unknown);
+        assert!(crate::watchdog::human_prompt_class(&below, "claude").is_some());
+
+        let background = format!(
+            "{}\n  main · ↓ to select\n  └ ◇ watching … 22m 01s\n",
+            idle.trim_end()
+        );
+        assert_eq!(
+            classify(&background, ToolKind::Claude),
+            HarnessState::Unknown
+        );
+    }
+
+    #[test]
+    fn unknownframe_title_width_uses_measured_cells_and_refuses_unproved_widths() {
+        for (frame, expected) in [
+            (
+                unknownframe_capture!("B-wide-glyphs-classic-2.1.354-120x40.txt"),
+                HarnessState::Idle,
+            ),
+            (
+                unknownframe_capture!("wide-symbols-1of2-fullscreen-2.1.354-160x40.txt"),
+                HarnessState::Idle,
+            ),
+            (
+                unknownframe_capture!("wide-symbols-2of2-fullscreen-2.1.354-160x40.txt"),
+                HarnessState::Idle,
+            ),
+            (
+                unknownframe_capture!("text-symbols-fullscreen-2.1.354-160x40.txt"),
+                HarnessState::Idle,
+            ),
+            (
+                unknownframe_capture!("vs16-warning-fullscreen-2.1.354-160x40.txt"),
+                HarnessState::Unknown,
+            ),
+            (
+                unknownframe_capture!("zwj-sequence-fullscreen-2.1.354-160x40.txt"),
+                HarnessState::Unknown,
+            ),
+            (
+                unknownframe_capture!("narrow-pictographs-fullscreen-2.1.354-160x40.txt"),
+                HarnessState::Unknown,
+            ),
+        ] {
+            // These are startup captures. Use their exact box with a measured
+            // finished row so the title, not startup notices, decides the test.
+            let rows: Vec<_> = frame.lines().collect();
+            let at = unknownframe_prompt(&rows);
+            let finished = format!(
+                "✻ Brewed for 0s · done 4:48 PM\n{}",
+                rows[at - 1..].join("\n")
+            );
+            assert_eq!(
+                classify(&finished, ToolKind::Claude),
+                expected,
+                "{finished}"
+            );
+        }
+    }
+
     #[test]
     fn a_live_claude_spinner_frame_is_busy() {
         let capture = include_str!("../../tests/fixtures/harness-state/claude-busy-280x40.txt");

@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Haiku 5.5 with medium effort · Claude Plan
+ ▝▝   ▝▝   ~/projects/example/demo
+
+  ✔ Using flicker-free rendering · if you want to go back, use /tui classic
+    · Click to move your cursor in the text input
+    · Click to expand collapsed tool results
+    · By default, text auto-copies when you select it (/config to change)
+    · Hold Shift (Option in iTerm2, Fn in Terminal.app) while selecting to use
+  your terminal's native copy instead
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Reply with the word ok.                                                       
+
+⏺ [16:47] ok                    
+
+✻ Crunched for 0s · done 4:47 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                         9% until auto-compact
+────────────────────────────────────────────────────────────────────────────────
+❯                        
+────────────────────────────────────────────────────────────────────────────────
+  🧠 Haiku 5.5 (medium)  📁 xx  🌿 main  ctx 17%  $0.01  cache warm  5h 12%  …
+  ⏵⏵ bypass permissions on (shift+tab to cycle)                               

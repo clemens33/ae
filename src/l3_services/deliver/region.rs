@@ -1534,6 +1534,90 @@ mod tests {
     use crate::deliver::tests::hint_row;
     use crate::tool::{Composed, ComposerAnchor, DialogSig, InputModel, ToolKind};
 
+    #[test]
+    fn unknownframe_titled_scrolled_drafts_never_prove_the_whole_payload() {
+        for frame in [
+            include_str!(
+                "../../../tests/fixtures/harness-state/unknownframe/B-scrolled-above-fullscreen-2.1.353-80x24.txt"
+            ),
+            include_str!(
+                "../../../tests/fixtures/harness-state/unknownframe/B-scrolled-above-fullscreen-2.1.353-80x24.esc"
+            ),
+            include_str!(
+                "../../../tests/fixtures/harness-state/unknownframe/B-scrolled-both-fullscreen-2.1.353-80x24.txt"
+            ),
+            include_str!(
+                "../../../tests/fixtures/harness-state/unknownframe/B-scrolled-both-fullscreen-2.1.353-80x24.esc"
+            ),
+            include_str!(
+                "../../../tests/fixtures/harness-state/unknownframe/Bcut-scrolled-above-fullscreen-2.1.353-80x24.txt"
+            ),
+            include_str!(
+                "../../../tests/fixtures/harness-state/unknownframe/Bcut-scrolled-above-fullscreen-2.1.353-80x24.esc"
+            ),
+        ] {
+            assert!(super::clipped(&parse(frame)), "{frame}");
+            assert_eq!(
+                occupancy(frame, InputModel::BorderDelimited),
+                Occupancy::Occupied
+            );
+            assert_eq!(super::content(frame, InputModel::BorderDelimited), None);
+        }
+
+        // Compose three draft rows on the measured scrolled geometry. A row
+        // that starts like a prompt cannot turn the clipped box into a full one.
+        let frame = include_str!(
+            "../../../tests/fixtures/harness-state/unknownframe/B-scrolled-above-fullscreen-2.1.353-80x24.txt"
+        );
+        let rows: Vec<_> = frame.lines().collect();
+        let scroll = rows
+            .iter()
+            .position(|row| row.starts_with("─── ↑ 8 more "))
+            .expect("scroll");
+        for ornament in ["❯", ">", "▌"] {
+            let row = format!("{ornament} draft");
+            let mut changed_rows = rows.clone();
+            changed_rows[scroll + 1] = &row;
+            let changed = changed_rows.join("\n");
+            assert!(super::clipped(&parse(&changed)), "{changed}");
+            assert_eq!(super::content(&changed, InputModel::BorderDelimited), None);
+            assert!(!holds_pasted(
+                &changed,
+                InputModel::BorderDelimited,
+                "draft"
+            ));
+        }
+    }
+
+    #[test]
+    fn unknownframe_a_current_titled_composer_wins_over_an_older_scroll_rule() {
+        let scrolled = include_str!(
+            "../../../tests/fixtures/harness-state/unknownframe/B-scrolled-above-fullscreen-2.1.353-80x24.txt"
+        );
+        let old = scrolled
+            .lines()
+            .find(|row| row.starts_with("─── ↑ 8 more "))
+            .expect("scroll");
+        for idle in [
+            include_str!(
+                "../../../tests/fixtures/harness-state/unknownframe/A-B-idle-fullscreen-2.1.353-80x23.txt"
+            ),
+            include_str!(
+                "../../../tests/fixtures/harness-state/unknownframe/Anext-Bcut-idle-fullscreen-2.1.354-80x23.txt"
+            ),
+        ] {
+            let current = format!("{old}\n{idle}");
+            assert!(!super::clipped(&parse(&current)));
+            assert_eq!(
+                occupancy(&current, InputModel::BorderDelimited),
+                Occupancy::Idle
+            );
+            let draft = current.replace("❯\u{a0}", "❯\u{a0}draft");
+            assert_ne!(draft, current);
+            assert!(holds_pasted(&draft, InputModel::BorderDelimited, "draft"));
+        }
+    }
+
     /// The REAL stuck composer — muse-spark-1.3 via the muse CLI, captured
     /// 2026-09-14. The harness REFUSED the pasted turn and its composer still
     /// holds the staged token; provenance is beside the file.

@@ -1,0 +1,14 @@
+✻ Crunched for 7s · done 10:27 AM                                               
+  ⎿  Referenced file src/example.rs                                             
+  ⎿  Referenced file src/example.rs
+  ⎿  Referenced file src/example.rs                                             
+  ⎿  Referenced file src/example.rs
+
+∷ Compacted while idle, before the prompt cache expired · turn off with
+  "idleCompaction": false in settings.json                                  
+
+────────────────────────────────────────────────────────────────────────────────
+❯                                                     
+────────────────────────────────────────────────────────────────────────────────
+  🧠 Opus 5.6 (xhigh)  📁 xx  🌿 main  ctx 0%  $7.31  cache cold  7d 30%      
+  ⏵⏵ bypass permissions on (shift+tab to cycle)                               

@@ -5749,6 +5749,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn unknownframe_the_title_and_counter_reach_the_real_two_read_limit_stop() {
+        let frame = include_str!(
+            "../../tests/fixtures/claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt"
+        );
+        let mut rows: Vec<_> = frame.lines().map(str::to_owned).collect();
+        let at = rows
+            .iter()
+            .rposition(|row| row.trim() == "❯")
+            .expect("prompt");
+        let width = rows[at + 1].chars().count();
+        let suffix = " Probe title words (Branch 2) ─";
+        let title = format!("{}{suffix}", "─".repeat(width - suffix.chars().count()));
+        let counter = format!("{:>width$}", "9% until auto-compact");
+        rows[at - 1] = title.clone();
+        rows.insert(at - 1, counter.clone());
+        let combined = rows.join("\n");
+        let tool = super::ToolKind::Claude;
+        let read = |frame: &str| {
+            (
+                crate::harness_state::classify(frame, tool),
+                super::limit_proven(frame, "claude", tool),
+            )
+        };
+        let live = read(&combined);
+        assert!(crate::watchdog::limit_footer_idle(&combined, "claude"));
+        assert!(crate::harness_state::auto_continue_armed(&combined, tool));
+        assert!(live.1, "the current limit must prove the stop");
+        assert!(super::may_stop(live, live, super::StopPolicy::Limit));
+
+        for bad in [
+            combined.replace(&title, &format!("─{title}")),
+            combined.replace("❯\u{a0}", "❯\u{a0}draft"),
+            combined.replace(&counter, &format!("{counter}\nunknown new output")),
+        ] {
+            assert_ne!(bad, combined);
+            let unproven = read(&bad);
+            assert!(!unproven.1, "{bad}");
+            assert!(!super::may_stop(live, unproven, super::StopPolicy::Limit));
+            assert!(!super::may_stop(unproven, live, super::StopPolicy::Limit));
+        }
+    }
+
     fn limitstop_shell_probe(
         clean: bool,
     ) -> (

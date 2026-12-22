@@ -161,6 +161,17 @@ mod tests {
     use super::{Drawing, Shown, shown, spells};
     use crate::tool::{InputModel, PasteChip};
 
+    #[test]
+    fn unknownframe_a_measured_double_cell_symbol_changes_the_payload_wrap() {
+        let model = InputModel::BorderDelimited;
+        // Six ASCII cells, a blank and the two-cell check mark need nine cells.
+        let rows = ["abcdef".to_owned(), "✅".to_owned()];
+        assert!(spells(&rows, "abcdef ✅", (model, Some(8))));
+        assert!(!spells(&rows, "abcdef ✅", (model, Some(9))));
+        assert_eq!(super::rows_needed("abcdef ✅", model, 8), 2);
+        assert_eq!(super::rows_needed("abcdef ✅", model, 9), 1);
+    }
+
     const CLAUDE: Drawing = Drawing {
         model: InputModel::BorderDelimited,
         chip: PasteChip::Breaks,

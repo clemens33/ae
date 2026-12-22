@@ -1,0 +1,40 @@
+  35
+  36
+  37
+  38
+  39
+  40
+  41
+  42
+  43
+  44
+  45
+  46                                                                                                                    
+  47
+  48                                                                                                                    
+  49                                                          
+  50                                                                                                                    
+  51                                                          
+  52                                                              
+  53
+  54
+  55
+  56
+  57
+  58
+  59
+  60
+
+✻ Brewed for 0s · done 4:45 PM
+
+❯ Think carefully, then write a 700 word essay about tides. No tools.                                                   
+
+· Misting… (3s · ↓ 366 tokens · thinking)                                                                               
+  ⎿  Tip: Continue your session in Claude Code Desktop with /desktop               
+
+────── ⟦xx:msg from neighbour⟧ ⟦xx:number 1⟧ an-example-name-ok:some-check left done WORKING other examples (Branch 2) ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  🧠 Haiku 5.5 (medium)  📁 xx  🌿 main  ctx 17%  $0.01  cache warm  5h 12%  7d 33%
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt
+
