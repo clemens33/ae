@@ -234,7 +234,7 @@ fn union(
 /// The seat in `slot` can hear a notice this cycle: this cycle judged that
 /// very seat, and it is neither dead nor on a prompt only the human answers.
 /// Another seat's verdict says nothing about it.
-fn can_hear(verdicts: &[(String, SeatVerdict)], slot: &str) -> bool {
+pub(super) fn can_hear(verdicts: &[(String, SeatVerdict)], slot: &str) -> bool {
     verdicts.iter().any(|(judged, seat)| {
         judged == slot && !matches!(seat.verdict, Verdict::Dead | Verdict::HumanPrompt)
     })
