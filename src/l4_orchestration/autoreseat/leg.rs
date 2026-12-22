@@ -132,6 +132,9 @@ pub(crate) fn outcome(
         Ended::Refused(class) if class.transient() => (HELD_ACTION, key.to_owned(), quoted(class)),
         Ended::Refused(class) => (REFUSED_ACTION, key.to_owned(), quoted(class)),
         Ended::Failed => (FAILED_ACTION, key.to_owned(), quoted(CauseClass::Other)),
+        // A committed move held at a human-only dialog closes its attempt: no
+        // success, and nothing retries it.
+        Ended::Held => (FAILED_ACTION, key.to_owned(), quoted(CauseClass::Other)),
     }
 }
 
@@ -2176,6 +2179,9 @@ pub(crate) fn run(
         Ended::Refused(class) if class.transient() => notice(super::Ending::Held(class, &summary)),
         Ended::Refused(class) => notice(super::Ending::Refused(class, &summary)),
         Ended::Failed => notice(super::Ending::Failed(CauseClass::Other, &summary)),
+        // The hold was reported where the human reads it; the held seat gets
+        // no notice to type into its dialog.
+        Ended::Held => String::new(),
     };
     // A transient hold of the orchestrator is no notice of the leg: the daemon's
     // verdict tells the owner once while it persists, with the scope and the manual
@@ -2193,10 +2199,10 @@ pub(crate) fn run(
             &super::notice(&argv.session, &agent, &ending),
         );
     }
-    Ok(if matches!(ended, Ended::Moved { .. }) {
-        0
-    } else {
-        EXIT_FAILED
+    Ok(match ended {
+        Ended::Moved { .. } => 0,
+        Ended::Held => crate::orchestrator_autostart::NEEDS_HUMAN,
+        Ended::Refused(_) | Ended::Failed => EXIT_FAILED,
     })
 }
 
