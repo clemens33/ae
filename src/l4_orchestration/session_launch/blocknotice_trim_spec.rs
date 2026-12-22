@@ -100,3 +100,40 @@ fn a_resume_trim_drops_the_receipt_of_a_cleared_or_replaced_block() {
         let _ = std::fs::remove_dir_all(root);
     }
 }
+
+#[test]
+fn dialoganswer_resume_retains_only_the_receipt_of_the_standing_or_unreadable_source() {
+    const UUID: &str = "d1410a00-1111-4111-8111-111111111111";
+    const EPISODE: &str = "dg-20261222T060000Z-00000001";
+    let receipt = format!(
+        r#"{{"ts":"2026-12-22T06:00:00Z","actor":"watchdog","action":"dialog-stuck-notice","target":"lead","target_slot":"main","ref":"{EPISODE}#main","summary":"source={UUID} name=former agent=orch"}}"#
+    );
+    for (tag, should_keep) in [("open", true), ("unreadable", true), ("closed", false)] {
+        let (root, dir, _) = fleet(&format!("dialog-{tag}"));
+        let source = root.join("sessions/renamed");
+        std::fs::create_dir_all(&source).expect("source directory");
+        std::fs::write(source.join("meta"), format!("session=renamed\nsession_id={UUID}\nseat.main=orch\nmeta_agent=true\nlocal_config={}\n", root.join("orchestrator.config").display())).expect("renamed source identity");
+        let mut rows = format!(
+            r#"{{"ts":"2026-12-22T06:00:00Z","actor":"watchdog","action":"dialog-stuck","target":"orch","target_slot":"main","target_session":"former","target_session_id":"{UUID}","target_pane":"%4","ref":"{EPISODE}","summary":"cause=unknown-3 start=main:d1410a01-1111-4111-8111-111111111111:123 start_at=TueDec220600002026 frame=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef profile=fake-codex"}}"#
+        );
+        rows.push('\n');
+        if tag == "closed" {
+            writeln!(rows, r#"{{"ts":"2026-12-22T06:01:00Z","actor":"watchdog","action":"dialog-stuck-cleared","target":"orch","target_slot":"main","target_session":"renamed","target_session_id":"{UUID}","target_pane":"%4","ref":"{EPISODE}","summary":"why=recovered"}}"#).expect("closed row");
+        }
+        if tag == "unreadable" {
+            std::fs::create_dir(source.join("events.jsonl")).expect("non-file journal");
+        } else {
+            std::fs::write(source.join("events.jsonl"), rows).expect("source journal");
+        }
+        seed(&dir, &receipt);
+        super::trim_events(&dir);
+        let kept = journal(&dir);
+        assert_eq!(kept.contains(&receipt), should_keep, "{tag}");
+        assert_eq!(
+            kept.lines().count(),
+            super::EVENTS_KEEP + usize::from(should_keep),
+            "{tag}"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

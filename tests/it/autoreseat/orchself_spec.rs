@@ -7,7 +7,10 @@ const DESTINATION: &str = "fake-claude-b";
 const REFUSED: &str = "self-reseat-refused";
 
 fn fixture(tag: &str, orchestrator: bool) -> SeatRig {
-    let rig = Rig::new(tag);
+    fixture_on(Rig::new(tag), orchestrator)
+}
+
+fn fixture_on(rig: Rig, orchestrator: bool) -> SeatRig {
     let path = rig.scratch.join("config");
     let config = fs::read_to_string(&path).expect("fixture config");
     let mut profiles = String::new();
@@ -959,4 +962,183 @@ fn orchself_unknown_frame_expiration_surfaces_in_seat_brief_before_notice() {
         &["idle", "unknown", "frame"],
         "seat brief hold reason",
     );
+}
+
+fn held_dialog_fixture(tag: &str) -> SeatRig {
+    let rig = Rig::new(tag);
+    let script = rig.scratch.join("claude.pl");
+    let body = fs::read_to_string(&script).expect("external fake harness");
+    let original = "    if ($frame) {\n        # The row directly";
+    assert!(body.contains(original));
+    let altered = body.replace(original, "    if ($frame && $busy) { print \"unrecognized self-reseat modal\\r\\n\"; drawn(\"unrecognized self-reseat modal\"); return; }\n    if ($frame) {\n        # The row directly");
+    fs::write(script, altered).expect("the same tool draws an unknown modal on demand");
+    fixture_on(rig, true)
+}
+
+fn held_dialog_unknown(seat: &SeatRig) {
+    let rig = &seat.rig;
+    fs::write(rig.scratch.join("__BUSY__"), "").expect("draw the modal");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if rig
+            .capture(&rig.main_pane)
+            .contains("unrecognized self-reseat modal")
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "modal not drawn");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(rig.tmux(&["clear-history", "-t", &rig.main_pane]).0);
+    assert_eq!(
+        rig.capture(&rig.main_pane).trim(),
+        "unrecognized self-reseat modal"
+    );
+    assert_eq!(
+        ae::harness_state::classify(&rig.capture(&rig.main_pane), ae::tool::ToolKind::Claude),
+        ae::harness_state::HarnessState::Unknown
+    );
+    still_source(seat);
+}
+
+fn held_dialog_watch(
+    seat: &SeatRig,
+) -> (
+    super::super::super::cli::OwnedChild,
+    super::super::super::watchdog_step::Stepper,
+) {
+    let rig = &seat.rig;
+    link_send(rig);
+    let (ok, pane) = rig.tmux(&[
+        "new-window",
+        "-d",
+        "-t",
+        &rig.session,
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "exec sleep 120",
+    ]);
+    assert!(ok, "{pane}");
+    let pane = pane.trim();
+    assert!(
+        rig.tmux(&["set-option", "-p", "-t", pane, "@ae_agent", "_watchdog"])
+            .0
+    );
+    let child = super::super::super::cli::ae()
+        .arg(ae::cli::WATCHDOG_RUN)
+        .arg(&rig.dir)
+        .args([
+            "--interval",
+            "1",
+            "--step-channel",
+            "self-held-dialog",
+            "--idle-nudge-secs",
+            "0",
+            "--tg-supervise-secs",
+            "0",
+        ])
+        .env("HOME", rig.scratch.join("home"))
+        .env("AE_HOME", &rig.scratch)
+        .env("CONFIG_FILE", rig.scratch.join("config"))
+        .env("TMUX", format!("{},0,0", rig.sock.display()))
+        .env("TMUX_PANE", pane)
+        .env_remove("AE_SENDER_OVERRIDE")
+        .stdout(std::process::Stdio::null())
+        .stderr(fs::File::create(rig.scratch.join("self-held.err")).expect("watchdog log"))
+        .spawn()
+        .expect("stepped self-reseat watchdog");
+    let mut steps = super::super::super::watchdog_step::Stepper::new(&rig.sock, "self-held-dialog");
+    steps.ready();
+    steps.steps(3);
+    (child, steps)
+}
+
+#[test]
+fn dialoganswer_a_current_self_reseat_held_on_unknown_opens_on_the_first_reading() {
+    let seat = held_dialog_fixture("selfhelddialog");
+    let rig = &seat.rig;
+    let (_wd, mut steps) = held_dialog_watch(&seat);
+    queue(&seat, DESTINATION);
+    let request = fs::read(rig.dir.join(REQUEST)).expect("the genuine queued request");
+    held_dialog_unknown(&seat);
+    assert!(seat.records("dialog-stuck").is_empty());
+    steps.step();
+    let rows = seat.records("dialog-stuck");
+    assert_eq!(
+        rows.len(),
+        1,
+        "first Unknown reading with a current self request"
+    );
+    // SHA256 of the single visible row "unrecognized self-reseat modal".
+    let hash = "669af138930942055eaf1cfac1884bf5bb161b6415aa32ae24912b9520ed5989";
+    let summary = rows[0].summary.as_deref().expect("opened episode metadata");
+    assert!(summary.contains("cause=reseat-refused"), "{summary}");
+    assert!(summary.contains(&format!("frame={hash}")), "{summary}");
+    let episode = rows[0].reference.as_deref().expect("episode id");
+    let owner = records(rig)
+        .into_iter()
+        .filter(|row| {
+            row.action == "chat"
+                && row.actor == "watchdog"
+                && row.reference.as_deref() == Some(episode)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(owner.len(), 1, "owner channel gets the early notice");
+    assert_eq!(
+        fs::read(rig.dir.join(REQUEST)).expect("request remains queued"),
+        request
+    );
+    steps.steps(3);
+    assert_eq!(
+        seat.records("dialog-stuck").len(),
+        1,
+        "one episode despite continued hold"
+    );
+    assert_eq!(
+        fs::read(rig.dir.join(REQUEST)).expect("still queued"),
+        request
+    );
+    assert!(seat.records(REFUSED).is_empty());
+    assert!(seat.records("self-reseat-attempt").is_empty());
+    still_source(&seat);
+}
+
+#[test]
+fn dialoganswer_an_unknown_hold_without_a_valid_current_self_request_cannot_open_early() {
+    for tag in ["absent", "damaged", "stale", "claimed", "expired"] {
+        let seat = held_dialog_fixture(&format!("selfheld-{tag}"));
+        let rig = &seat.rig;
+        let (_wd, mut steps) = held_dialog_watch(&seat);
+        if tag != "absent" {
+            queue(&seat, DESTINATION);
+            let path = rig.dir.join(REQUEST);
+            let body = fs::read_to_string(&path).expect("queued request");
+            match tag {
+                "damaged" => {
+                    fs::write(path, format!("{body}\nunexpected\n")).expect("damaged request")
+                }
+                "stale" => fs::write(
+                    path,
+                    body.replace(
+                        &format!("launch {CARRIED}"),
+                        "launch d1410a01-2222-4222-8222-222222222222",
+                    ),
+                )
+                .expect("other launch"),
+                "claimed" => fs::rename(path, rig.dir.join("reseat-request.claimed"))
+                    .expect("claimed request"),
+                "expired" => {
+                    age_request(rig, 1801);
+                }
+                _ => unreachable!(),
+            }
+        }
+        held_dialog_unknown(&seat);
+        steps.step();
+        assert!(
+            seat.records("dialog-stuck").is_empty(),
+            "{tag}: one reading is not a typed current-request hold"
+        );
+    }
 }
