@@ -3492,7 +3492,7 @@ mod tests {
                 format!("\"{link}/ask\" NAME 'question you need answered'"),
                 format!("\"{link}/review\" NAME 'review request'"),
                 format!(
-                    "Answer humans in your pane; on a bridged chat (Telegram, Teams) use \"{link}/say\" 'answer'; OPERATING RULES say where it reaches."
+                    "Answer humans in your pane; on a bridged chat use \"{link}/say\" 'answer'."
                 ),
             ] {
                 assert!(flat.contains(&line), "{slot} misses {line:?}: {document}");
