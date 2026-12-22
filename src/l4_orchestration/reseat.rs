@@ -4347,6 +4347,34 @@ fn resume_fell_back(
     Ok(true)
 }
 
+/// The account-consent dialog the successor drew holds for the human BEFORE
+/// any turn: no byte reaches it, and the committed move is no success. An
+/// allow-listed copy between two global clients answers it instead. `None` is
+/// the hold, recorded and said; otherwise the note the success line carries.
+fn consent(
+    dir: &Path,
+    target: &Target,
+    tool: ToolKind,
+    at: &Record<'_>,
+    profile: &str,
+    err: &mut impl Write,
+) -> io::Result<Option<String>> {
+    let actor = if at.caller.display.is_empty() {
+        "human"
+    } else {
+        &at.caller.display
+    };
+    match crate::seat_relaunch::after_start(dir, target, tool, &at.from_store, profile, actor) {
+        crate::seat_relaunch::Consent::Held(line) => {
+            record(dir, at, target, &line, Mentions::Conversation);
+            writeln!(err, "{line}")?;
+            Ok(None)
+        }
+        crate::seat_relaunch::Consent::Copied(note) => Ok(Some(note)),
+        crate::seat_relaunch::Consent::Clear => Ok(Some(String::new())),
+    }
+}
+
 /// Everything past the lock: the tool's own launch turn, the seed turn, the
 /// post-launch capture, the last identity check and the exit rule.
 #[allow(
@@ -4366,29 +4394,8 @@ fn finish(
     err: &mut impl Write,
 ) -> io::Result<Ended> {
     let tool = proven.seat.tool;
-    // The account-consent dialog the successor drew holds for the human
-    // BEFORE any turn: no byte reaches it, and the committed move is no success.
-    // An allow-listed copy between two global clients answers it instead.
-    let consent = crate::seat_relaunch::after_start(
-        dir,
-        target,
-        tool,
-        &at.from_store,
-        &parsed.profile,
-        if at.caller.display.is_empty() {
-            "human"
-        } else {
-            &at.caller.display
-        },
-    );
-    if let crate::seat_relaunch::Consent::Held(line) = &consent {
-        record(dir, at, target, line, Mentions::Conversation);
-        writeln!(err, "{line}")?;
+    let Some(copied) = consent(dir, target, tool, at, &parsed.profile, err)? else {
         return Ok(Ended::Held);
-    }
-    let copied = match &consent {
-        crate::seat_relaunch::Consent::Copied(note) => note.clone(),
-        _ => String::new(),
     };
     let seed = if at.carry == Carried::Kept
         && !resume_fell_back(dir, target, seed, at, Some(change), out, err)?
