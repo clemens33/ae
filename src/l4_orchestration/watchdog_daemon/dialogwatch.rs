@@ -1,12 +1,497 @@
-//! The watchdog's dialog-stuck pass over its seats.
+//! The watchdog's dialog-stuck pass: a seat whose screen no frame grammar and
+//! no recognized-dialog reader can read.
 //!
-//! RED stub: the predicate returns its neutral value.
+//! Every session's own watchdog samples its own seats ([`Cycle::dialog_seat`])
+//! and keeps the episode in its own journal ([`crate::dialog`]): it opens
+//! after three consecutive unknown readings of one start of a modelled tool,
+//! on a dispatched or automatic reseat refused for that unknown frame, past
+//! the seat's declared bound, or on the first reading when the orchestrator's
+//! own queued self-reseat is held on it. A known frame of the same start
+//! closes it (`recovered`), another start too (`boundary`).
+//!
+//! The notice is one per episode. An ordinary seat's episode reaches the
+//! orchestrator through its change pulse. The orchestrator seat itself cannot
+//! hear its own: its own watchdog writes one targetless owner row
+//! ([`Cycle::dialog_owner`]), which the bridges mirror, and every other
+//! session's watchdog tells its own lead pair once ([`Cycle::dialog_leads`],
+//! the blocknotice model). The seat proof is [`crate::meta::is_seat`]; the
+//! role census the shell wires in says whether one seat is proved. No key is
+//! ever sent to the stuck pane.
 
+use super::blocknotice::can_hear;
 use super::self_reseat::Hold;
+use super::{Cycle, SeatVerdict};
+use crate::dialog::{self, Episode, HeldProof, Reading, Sample, Start, Step};
+use crate::events::{Event, SessionKey};
+use crate::harness_state::HarnessState;
+use crate::telegram::bridge::Census;
+use crate::time::Timestamp;
+use crate::tracked::{self, EventFields};
+use crate::watchdog::MAIN_SLOT;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
-/// Whether the cycle's self-reseat hold arms the early dialog trigger.
-/// RED stub: never.
-#[cfg_attr(not(test), allow(dead_code, reason = "RED stub, wired later"))]
-pub(super) fn held_unknown(_hold: Option<Hold>, _human_draft: bool) -> bool {
-    false
+/// Whether the cycle's self-reseat hold arms the early dialog trigger: the
+/// typed unknown-frame hold, and no human draft. `book_typed` judges the frame
+/// before the draft, so the draft is checked here on its own.
+pub(super) fn held_unknown(hold: Option<Hold>, human_draft: bool) -> bool {
+    hold == Some(Hold::FrameUnknown) && !human_draft
+}
+
+/// What the daemon carries for this pass between cycles.
+pub(super) struct Memo {
+    /// Consecutive unknown readings by slot, each of one start. A seat this
+    /// cycle did not sample loses its streak.
+    pub(super) streaks: Vec<(String, Start, u32)>,
+    /// The orchestrator role census the shell wired in.
+    pub(super) census: Census,
+}
+
+impl Default for Memo {
+    fn default() -> Self {
+        Self {
+            streaks: Vec::new(),
+            census: unwired,
+        }
+    }
+}
+
+/// The census of a daemon nobody wired one into: it proves nothing.
+fn unwired(_root: &Path) -> Result<Option<String>, String> {
+    Err("the orchestrator role census is not wired".to_owned())
+}
+
+/// One seat's reading of this cycle, as the cycle loop holds it.
+pub(super) struct Sight<'a> {
+    pub(super) slot: &'a str,
+    pub(super) agent: &'a str,
+    pub(super) pane: &'a str,
+    pub(super) tool: crate::tool::ToolKind,
+    pub(super) bin: &'a str,
+    pub(super) events: &'a [Event],
+    pub(super) key: SessionKey<'a>,
+    /// The cycle's own capture, when it was taken and valid UTF-8.
+    pub(super) capture: Option<&'a str>,
+    /// The cycle's effective frame for that capture.
+    pub(super) frame: HarnessState,
+    /// The cycle's proven tool start (`<slot>:<launch>:<pid>`).
+    pub(super) start: Option<&'a str>,
+    pub(super) release: &'a crate::harness_state::Release,
+    /// [`held_unknown`] of this cycle's self-reseat hold.
+    pub(super) held: bool,
+}
+
+/// The orchestrator seat whose episodes route to the owner and the leads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Source {
+    /// The session's current name: its directory's name.
+    pub(super) name: String,
+    /// The session's current uuid.
+    pub(super) uuid: String,
+    /// The session directory.
+    pub(super) dir: PathBuf,
+    /// Why the census could not prove this one seat, when it could not.
+    pub(super) unproved: Option<String>,
+}
+
+/// The self-route source the session at `dir` is: its canonical directory
+/// under `root`, its meta proves [`crate::meta::is_seat`] and names a usable
+/// uuid. The census proves it when it names this very session; an error, or
+/// another holder while this meta still proves the seat, leaves it unproved.
+/// Anything else is no source: its episode takes the ordinary pulse route.
+pub(super) fn self_source(root: &Path, dir: &Path, census: Census) -> Option<Source> {
+    let name = dir.file_name()?.to_str()?;
+    if dir != crate::lifecycle::sessions_dir(root).join(name) {
+        return None;
+    }
+    let bytes = crate::meta::read_bytes(dir).ok()?;
+    if !crate::meta::is_seat(&bytes, root) {
+        return None;
+    }
+    let uuid = crate::meta::session_id_in(dir);
+    SessionKey::new(name, &uuid).id?;
+    let unproved = match census(root) {
+        Ok(Some(holder)) if holder == name => None,
+        Ok(Some(holder)) => Some(format!("the census names {holder}")),
+        Ok(None) => Some("the census names no holder".to_owned()),
+        Err(why) => Some(why),
+    };
+    Some(Source {
+        name: name.to_owned(),
+        uuid,
+        dir: dir.to_path_buf(),
+        unproved,
+    })
+}
+
+/// The candidate source directories under `root`: the one the census names,
+/// or on a failed census every canonical session directory whose meta proves
+/// the seat. Each still passes [`self_source`].
+fn source_dirs(root: &Path, census: Census) -> Vec<PathBuf> {
+    let sessions = crate::lifecycle::sessions_dir(root);
+    match census(root) {
+        Ok(Some(name)) => vec![sessions.join(name)],
+        Ok(None) => Vec::new(),
+        Err(_) => crate::lifecycle::census(root)
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|name| sessions.join(name))
+            .filter(|dir| {
+                crate::meta::read_bytes(dir).is_ok_and(|bytes| crate::meta::is_seat(&bytes, root))
+            })
+            .collect(),
+    }
+}
+
+/// A journal read that proves what it holds: `None` when it cannot be read
+/// or classified, so nothing then proves an episode closed or a receipt
+/// missing.
+pub(super) fn journal(dir: &Path) -> Option<Vec<Event>> {
+    match crate::store::open(dir).events_source() {
+        crate::store::SourceRead::Absent => Some(Vec::new()),
+        crate::store::SourceRead::Ready(bytes) => Some(
+            crate::event_text::read_lines(&bytes)
+                .into_iter()
+                .filter_map(|line| Event::parse_line(&String::from_utf8_lossy(line)).ok())
+                .collect(),
+        ),
+        crate::store::SourceRead::Invalid(_) | crate::store::SourceRead::Unreadable(_) => None,
+    }
+}
+
+/// The source's open main-seat episode, read again from its journal.
+fn source_episode(source: &Source) -> Option<Episode> {
+    let events = journal(&source.dir)?;
+    dialog::open_episode(
+        &events,
+        SessionKey::new(&source.name, &source.uuid),
+        MAIN_SLOT,
+    )
+}
+
+/// The process start identity of the start token's pid.
+fn start_of(token: &str) -> Option<Start> {
+    let pid = token.rsplit_once(':')?.1.parse::<u32>().ok()?;
+    Some(Start {
+        start: token.to_owned(),
+        start_at: crate::deliver::receipt::identity_of(pid)?,
+    })
+}
+
+/// Whether the tool draws a frame a grammar models: only such a tool's
+/// unknown readings count toward the streak.
+fn modelled(tool: crate::tool::ToolKind) -> bool {
+    tool.input_model() != crate::tool::InputModel::Unmodelled && !tool.limit_screen_scanned()
+}
+
+/// A minted episode id: `dg-<now>-<8 hex>`.
+fn mint(now: Timestamp) -> String {
+    use std::hash::{BuildHasher, RandomState};
+    let entropy = RandomState::new().hash_one((std::process::id(), now.epoch()));
+    tracked::request_id(dialog::EPISODE_PREFIX, now, entropy)
+}
+
+impl Cycle<'_> {
+    /// Sample one seat, carry its streak, and open or close its episode.
+    /// A seat whose cycle capture reads known and that has no open episode
+    /// costs nothing more; any other takes one checked screen capture and one
+    /// start-time read.
+    pub(super) fn dialog_seat(
+        &self,
+        sight: &Sight<'_>,
+        (prior, next): (&[(String, Start, u32)], &mut Vec<(String, Start, u32)>),
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
+        let history = dialog::reading(sight.capture, sight.frame, sight.bin);
+        let open = dialog::open_episode(sight.events, sight.key, sight.slot);
+        if history != Reading::Unknown && open.is_none() {
+            return Ok(());
+        }
+        let start = sight.start.and_then(start_of);
+        let checked = crate::transport::capture_screen_checked(self.server, sight.pane);
+        let screen = match &checked {
+            Some((text, true)) => {
+                let frame = crate::harness_state::classify_seat(text, sight.tool, sight.release);
+                (dialog::reading(Some(text), frame, sight.bin), text.as_str())
+            }
+            _ => (Reading::Failed, ""),
+        };
+        let sample = dialog::sample_of(history, screen, start);
+        let streak = match &sample {
+            Sample::Unknown { start, .. } => {
+                let count = prior
+                    .iter()
+                    .find(|(slot, held, _)| slot == sight.slot && held == start)
+                    .map_or(1, |(_, _, count)| count.saturating_add(1));
+                next.push((sight.slot.to_owned(), start.clone(), count));
+                count
+            }
+            Sample::Missing | Sample::Known(_) => 0,
+        };
+        let mut step = dialog::step(
+            sight.events,
+            sight.key,
+            sight.slot,
+            sight.agent,
+            &sample,
+            streak,
+            modelled(sight.tool),
+        );
+        if step == Step::Hold && sight.held {
+            let proof = self.held_request(sight.agent);
+            if let Some(cause) =
+                dialog::held_open(sight.events, sight.key, sight.slot, &sample, proof.as_ref())
+            {
+                step = Step::Open(cause);
+            }
+        }
+        match (step, &sample) {
+            (Step::Open(cause), Sample::Unknown { start, frame }) => {
+                let profile = dialog::Profile::of(
+                    self.roster
+                        .iter()
+                        .find(|entry| entry.slot == sight.slot)
+                        .and_then(|entry| entry.profile.as_deref()),
+                );
+                let now = Timestamp::now();
+                let summary = dialog::open_summary(cause, start, frame, &profile);
+                self.dialog_row(now, dialog::OPEN_ACTION, sight, &mint(now), &summary, err)
+            }
+            (Step::Close { id, why }, _) => self.dialog_row(
+                Timestamp::now(),
+                dialog::CLEARED_ACTION,
+                sight,
+                &id,
+                &format!("why={why}"),
+                err,
+            ),
+            _ => Ok(()),
+        }
+    }
+
+    /// The proof that this session's own queued self-reseat is current: a
+    /// ready request, not claimed, not expired, of this session's uuid, the
+    /// main seat, its agent and its current launch. Read-only.
+    fn held_request(&self, agent: &str) -> Option<HeldProof> {
+        use crate::reseat::request;
+        let request::Found::Ready(found) = request::read(self.meta_dir, request::FILE) else {
+            return None;
+        };
+        let claimed = !matches!(
+            request::read(self.meta_dir, request::CLAIMED),
+            request::Found::Absent
+        );
+        let crate::tracked::LaunchRow::Token(launch) = self.launch_row(MAIN_SLOT) else {
+            return None;
+        };
+        let current = !claimed
+            && !found.expired(Timestamp::now())
+            && found.uuid == crate::meta::session_id_in(self.meta_dir)
+            && found.slot == MAIN_SLOT
+            && found.agent == agent
+            && found.launch == launch;
+        current.then(|| HeldProof {
+            launch: found.launch,
+        })
+    }
+
+    /// Append one dialog row to the seat's own journal, with the complete
+    /// target route. A session with no usable uuid writes nothing: the next
+    /// cycle tries again.
+    fn dialog_row(
+        &self,
+        ts: Timestamp,
+        action: &str,
+        sight: &Sight<'_>,
+        reference: &str,
+        summary: &str,
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
+        let session_id = crate::meta::session_id_in(self.meta_dir);
+        let Some(id) = SessionKey::new(self.session, &session_id).id else {
+            writeln!(
+                err,
+                "ae: watchdog: {action} for {} not recorded: the session has no usable id",
+                sight.agent
+            )?;
+            return Ok(());
+        };
+        let line = tracked::event_line(&EventFields {
+            ts,
+            actor: super::ACTOR,
+            action,
+            target: sight.agent,
+            reference,
+            actor_slot: "",
+            actor_session: self.session,
+            target_slot: sight.slot,
+            target_session: self.session,
+            actor_session_id: "",
+            target_session_id: id,
+            target_server: "",
+            target_pane: sight.pane,
+            target_session_uuid: "",
+            caller_server: "",
+            caller_pane: "",
+            caller_session_uuid: "",
+            identity_gap: "",
+            summary,
+            body_file: "",
+        });
+        if let Err(why) = crate::store::open(self.meta_dir).append_event(&line) {
+            writeln!(
+                err,
+                "ae: watchdog: {action} for {} not recorded: {why}",
+                sight.agent
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The state root this session lives under.
+    fn root(&self) -> Option<&Path> {
+        self.meta_dir.parent().and_then(Path::parent)
+    }
+
+    /// R1: when this session is the orchestrator seat and its main seat's
+    /// episode stands, append one targetless owner row for it, under the
+    /// notice lock after a journal reread. The append is the delivery and the
+    /// receipt; a new episode is told again, a close tells nothing.
+    pub(super) fn dialog_owner(
+        &self,
+        census: Census,
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
+        if !self.meta_agent {
+            return Ok(());
+        }
+        let Some(source) = self
+            .root()
+            .and_then(|root| self_source(root, self.meta_dir, census))
+        else {
+            return Ok(());
+        };
+        let lock = crate::store::lock_path(&self.meta_dir.join(dialog::NOTICE_ACTION));
+        let Ok(_held) = crate::store::lock(&lock, crate::store::LOCK_WAIT) else {
+            return Ok(());
+        };
+        let Some(events) = journal(self.meta_dir) else {
+            return Ok(());
+        };
+        let key = SessionKey::new(&source.name, &source.uuid);
+        let Some(episode) = dialog::open_episode(&events, key, MAIN_SLOT) else {
+            return Ok(());
+        };
+        if dialog::owner_told(&events, &episode.id) {
+            return Ok(());
+        }
+        let line = tracked::chat_line_for(
+            Timestamp::now(),
+            super::ACTOR,
+            "",
+            &episode.id,
+            &dialog::owner_text(&source.name, &episode),
+        );
+        if let Err(why) = crate::store::open(self.meta_dir).append_event(&line) {
+            writeln!(err, "ae: watchdog: dialog owner notice not recorded: {why}")?;
+        }
+        Ok(())
+    }
+
+    /// R2: tell each lead-pair seat of this session, once per episode, about
+    /// the orchestrator seat of another session whose main seat's episode
+    /// stands. A seat that is dead or on a human prompt waits for a later
+    /// cycle; only a delivered, or possibly delivered, notice leaves a
+    /// receipt.
+    pub(super) fn dialog_leads(
+        &self,
+        census: Census,
+        (verdicts, observed): (&[(String, SeatVerdict)], &[crate::tmux::WatchPane]),
+        snapshot: &[Event],
+    ) {
+        let Some(root) = self.root() else {
+            return;
+        };
+        for dir in source_dirs(root, census) {
+            if dir.file_name() == self.meta_dir.file_name() {
+                continue;
+            }
+            let Some(source) = self_source(root, &dir, census) else {
+                continue;
+            };
+            let Some(episode) = source_episode(&source) else {
+                continue;
+            };
+            for entry in self
+                .roster
+                .iter()
+                .filter(|entry| super::in_lead_pair(&entry.slot, self.lead_pair))
+            {
+                if can_hear(verdicts, &entry.slot)
+                    && !dialog::lead_told(snapshot, &episode.id, &entry.slot)
+                {
+                    self.claim_and_tell_dialog((entry, observed), root, &source, census);
+                }
+            }
+        }
+    }
+
+    /// One lead notice under this session's notice lock, after reading the
+    /// own journal, the source proof and the source episode again.
+    fn claim_and_tell_dialog(
+        &self,
+        (entry, observed): (&crate::meta::RosterEntry, &[crate::tmux::WatchPane]),
+        root: &Path,
+        source: &Source,
+        census: Census,
+    ) {
+        let lock = crate::store::lock_path(&self.meta_dir.join(dialog::NOTICE_ACTION));
+        let Ok(_held) = crate::store::lock(&lock, crate::store::LOCK_WAIT) else {
+            return;
+        };
+        let Some(events) = journal(self.meta_dir) else {
+            return;
+        };
+        let Some(source) = self_source(root, &source.dir, census) else {
+            return;
+        };
+        let Some(episode) = source_episode(&source) else {
+            return;
+        };
+        if dialog::lead_told(&events, &episode.id, &entry.slot) {
+            return;
+        }
+        let reference = dialog::notice_ref(&episode.id, &entry.slot);
+        let text = dialog::lead_text(&source.name, &episode, source.unproved.as_deref());
+        let Some((request, launch)) = self.lead_notice_request(
+            (entry, observed),
+            (dialog::NOTICE_ACTION, &reference, &text),
+        ) else {
+            return;
+        };
+        let mut err = std::io::stderr();
+        let Ok(Some(guard)) = crate::tracked::admit_leg(&request, (&entry.slot, launch), &mut err)
+        else {
+            return;
+        };
+        let landed = matches!(
+            crate::deliver::deliver_checked(&request, Some(&guard), false, &mut err),
+            Ok(Ok(_) | Err(crate::deliver::Failure::Unconfirmed { notice: false, .. }))
+        );
+        if landed {
+            let _ = super::Journal {
+                meta_dir: self.meta_dir,
+                session: self.session,
+            }
+            .record_routed(
+                dialog::NOTICE_ACTION,
+                (&entry.name, &entry.slot),
+                &reference,
+                &dialog::notice_summary(&source.uuid, &source.name, &episode.agent),
+                &mut err,
+            );
+        }
+    }
 }
