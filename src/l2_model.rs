@@ -10,6 +10,7 @@ pub mod codex_config;
 pub mod config;
 pub mod conversation;
 pub mod desk;
+pub mod dialog;
 pub mod digest;
 pub mod effort_journal;
 pub mod events;
