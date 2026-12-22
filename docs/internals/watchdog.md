@@ -895,6 +895,15 @@ hint exactly, and at most 25 rows from rule to hint (a settings block may add it
 further rows, and the home folder's hooks block two rows at 34 to 36 columns and one at 37 and 38,
 where claude 2.1.337 wraps it taller: `SettingsShape::narrow`; one row less, with the heading directly above the question, for the home folder's hooks block that lost its folder row in a redraw: `SettingsShape::folder_row`, answered by `autotrust::nameless_home`). A block separated only in part, or whose words run on inside a row, is named.
 
+**A third layout** (claude 2.1.354, `tests/fixtures/claude-trust/claude-trust-modal-2.1.354-120x40.txt`). 2.1.354
+draws the block with no heading: the question row directly under a rule as wide as the block, the folder on one row
+under the question, one paragraph, the two options without numbers with the selection on `No, exit`, and a lowercase
+hint. Claude's `PromptSpec::also` names this layout, and `TrustSpec::folder` (`FolderAt::UnderQuestion`) reads the
+folder under the question. It is answered only whole, by the same arrow onto `Yes` and Enter. `legacy_prompt` keeps
+every complete shape of every layout and answers the first whole block, so a stray question row or a clipped older
+header above the live block cannot mask it; with no whole block the first shape is named. The adapter's measured
+release is 2.1.354 (display only).
+
 The raw warning text rides in `TrustSighting::block`, so both reads and the read after the arrow
 must show the same body. Every proof of `autotrust::due` above still holds; the config home is not consulted. A
 home-folder Yes lasts one claude session, so every new or reseated seat in `HOME` is answered
