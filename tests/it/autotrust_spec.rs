@@ -85,6 +85,124 @@ fn trustmiss_watchdog_answers_only_the_recorded_folder_and_names_off_or_foreign(
     }
 }
 
+// Claude Code 2.1.354, measured at 120x40, with No selected by default.
+const TRUST2354: &str =
+    include_str!("../fixtures/claude-trust/claude-trust-modal-2.1.354-120x40.txt");
+
+fn trust2354_frame(rig: &Rig) -> String {
+    let folder = fs::canonicalize(&rig.root).expect("fixture folder");
+    TRUST2354.replace(
+        "/private/tmp/scratch-dialog-0000/work",
+        &folder.display().to_string(),
+    )
+}
+
+#[test]
+fn trust2354_watchdog_answers_only_with_down_then_enter_or_already_selected_yes() {
+    for (tag, yes, expected) in [
+        ("no", false, b"\x1b[B\r".as_slice()),
+        ("yes", true, b"\r".as_slice()),
+    ] {
+        let mut rig = Rig::new(&format!("t354-{tag}"), "claude", "normal");
+        let mut frame = trust2354_frame(&rig);
+        if yes {
+            frame = frame
+                .replace("❯ No, exit", "  No, exit")
+                .replace("  Yes, I trust this folder", "❯ Yes, I trust this folder");
+        }
+        write(rig.root.join("frame"), &frame);
+        rig.repaint(&frame);
+        rig.start_stepped();
+        rig.stepper.borrow_mut().as_mut().expect("stepper").steps(2);
+        assert_eq!(rig.count("auto-trust"), 1, "{tag}: one landed answer");
+        rig.trusted(expected);
+        assert_eq!(rig.count("auto-trust-reserved"), 1);
+        assert_eq!(rig.count("human-prompt"), 0);
+        // A restart of the watchdog cannot authorize this tool start twice.
+        rig.stop();
+        rig.repaint(&frame);
+        rig.start_stepped();
+        rig.stepper.borrow_mut().as_mut().expect("stepper").steps(2);
+        assert_eq!(rig.count("human-prompt"), 1, "spent prompt is named");
+        assert_eq!(rig.wire(), expected, "no second answer");
+        assert_eq!(rig.count("auto-trust-reserved"), 1);
+        assert_eq!(rig.count("auto-trust"), 1);
+    }
+}
+
+#[test]
+fn trust2354_watchdog_never_confirms_no_or_a_changed_post_arrow_frame() {
+    for mode in ["stay-no", "second-no", "drift"] {
+        let mut rig = Rig::new(
+            &format!("t354-{mode}"),
+            "claude",
+            if mode == "second-no" { "normal" } else { mode },
+        );
+        let frame = trust2354_frame(&rig);
+        // second-no uses the real initial frame to oppose the second read.
+        write(rig.root.join("frame"), &frame);
+        if mode == "second-no" {
+            write(rig.root.join("wrapper"), mode);
+        }
+        rig.repaint(&frame);
+        rig.start_stepped();
+        rig.stepper.borrow_mut().as_mut().expect("stepper").steps(2);
+        assert_eq!(
+            rig.wire(),
+            b"\x1b[B",
+            "{mode}: Down only, no Enter or digit"
+        );
+        assert_eq!(rig.count("auto-trust-reserved"), 1, "{mode}");
+        assert_eq!(rig.count("auto-trust-failed"), 1, "{mode}");
+        assert_eq!(rig.count("auto-trust"), 0, "{mode}");
+        if mode == "second-no" {
+            let reads = text(rig.root.join("nav-captures"));
+            assert!(reads.trim().parse::<usize>().is_ok_and(|n| n >= 2));
+        }
+    }
+}
+
+#[test]
+fn trust2354_off_and_foreign_folder_are_named_and_delivery_types_nothing() {
+    for case in ["off", "foreign"] {
+        let mut rig = Rig::new(&format!("t354-{case}"), "claude", "normal");
+        let frame = trust2354_frame(&rig);
+        if case == "off" {
+            write(
+                rig.root.join("config"),
+                "[workspace]\nauto_trust = off\nquota = off\nauto_upgrade = off\ntheme = off\nmotion = off\n",
+            );
+        } else {
+            rig.replace_meta(
+                "work_dir.main",
+                &rig.root.join("other").display().to_string(),
+            );
+        }
+        rig.repaint(&frame);
+        let call = rig
+            .environment()
+            .env("AE_SEND_DEFER_SEC", "0")
+            .arg("@s")
+            .arg("send")
+            .arg("lead")
+            .arg("harmless trust2354 acceptance");
+        let (code, out, err) = rig.invoke(call, "trust2354-send");
+        assert_eq!(code, 1, "{case}: {out}\n{err}");
+        assert!(err.contains("Trust this folder?"), "named refusal: {err}");
+        assert!(
+            rig.wire().is_empty(),
+            "delivery types nothing, including Enter"
+        );
+        assert_eq!(rig.count("send"), 0, "no submitted delivery");
+        rig.start_stepped();
+        rig.stepper.borrow_mut().as_mut().expect("stepper").steps(2);
+        assert_eq!(rig.count("human-prompt"), 1, "{case}: prompt named");
+        assert_eq!(rig.count("auto-trust-reserved"), 0, "{case}");
+        assert_eq!(rig.count("auto-trust"), 0, "{case}");
+        assert!(rig.wire().is_empty(), "{case}: no keys");
+    }
+}
+
 // A copied native perl executable named claude/agy supplies an OS-proven tool
 // process, unlike a shebang whose comm is perl. No vendor store is opened.
 const VENDOR: &str = r#"use strict;
