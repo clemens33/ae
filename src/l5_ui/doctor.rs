@@ -1597,6 +1597,7 @@ pub fn run(
     effort_floor_rows(&global, local.as_deref(), &mut document);
     profile_successor_rows(&global, local.as_deref(), &mut document);
     orchestrator_wake_rows(root, &global, &mut document);
+    account_copy_rows(&global, &mut document);
     variant_rows(&facts.profiles, &mut document);
     append_autoupgrade_status(crate::shape::current(), &mut document);
     report_pending_renames(root, &mut document);
@@ -1607,6 +1608,42 @@ pub fn run(
     let code = document.exit_code();
     crate::error::with_status(code, write!(out, "{}", document.render()))?;
     Ok(code)
+}
+
+/// The `account-copy` rows: one WARN per `[workspace] account_copy` name no
+/// GLOBAL `[clients]` row declares, because such a name never matches and the
+/// copy the owner expects between those clients never happens. Nothing when
+/// the key lists nothing; a WARN never costs the exit code.
+fn account_copy_rows(global: &Path, out: &mut Report) {
+    const LABEL: &str = "account-copy";
+    let policy = crate::config::global_account_copy(Some(global));
+    if policy.listed.is_empty() {
+        return;
+    }
+    let clients = crate::config::read_identity(Some(global), None)
+        .map(|config| config.clients)
+        .unwrap_or_default();
+    let mut unknown = 0;
+    for name in &policy.listed {
+        if !clients.iter().any(|(label, _)| label == name) {
+            unknown += 1;
+            out.push(
+                Level::Warn,
+                LABEL,
+                &format!(
+                    "account_copy names '{name}', which no global [clients] row declares: it never \
+                     matches"
+                ),
+            );
+        }
+    }
+    if unknown == 0 {
+        out.push(
+            Level::Ok,
+            LABEL,
+            &format!("account_copy = {}", policy.listed.join(", ")),
+        );
+    }
 }
 
 /// The one `teams` row: off, or runtime, recorded source, halts and reach.
