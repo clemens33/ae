@@ -966,7 +966,7 @@ fn build_with_snapshot(
     apply_tier(&mut seat);
     let composed = compose(dir, slot, &seat, &ctx, mode, exact)?;
     let choice = choice(&seat, slot, probe, composed.fresh.as_ref());
-    let start = proof_start(
+    let start = instructions_start(
         &seat,
         session_id,
         &identity.recorded,
@@ -1030,7 +1030,7 @@ fn launch_mode(dir: &Path, slot: &str) -> Mode {
 
 /// What the start of `seat` proves: the conversation `id` its argv names, as
 /// `probe` found it, and the texts on that argv.
-fn proof_start(
+fn instructions_start(
     seat: &Seat,
     session_id: String,
     store: &crate::meta::RecordedConfigHome,
