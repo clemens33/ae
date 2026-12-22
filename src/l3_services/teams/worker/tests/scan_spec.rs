@@ -2,9 +2,10 @@
 //! and owed-no bounds.
 
 use std::fs;
+use std::time::Duration;
 
 use crate::json::Value;
-use crate::teams::{Halt, Notice, Worker};
+use crate::teams::{Cycle, Halt, Notice, Worker, parse_halt};
 use crate::telegram::inbound::{Refusal, Submitted};
 
 use super::Crash;
@@ -17,6 +18,18 @@ use super::fixture::{
 
 #[test]
 fn at5_budget_crossing_21_pages_mid_scan_revive_and_growth_notice() {
+    // A definite loopback connect failure can interrupt a cycle under load.
+    // Require one uninterrupted attempt, with a fresh gateway and store if
+    // such a failure occurs. Never retry a failed page-budget assertion.
+    if !at5_budget_crossing_attempt() {
+        assert!(
+            at5_budget_crossing_attempt(),
+            "a second Connect failure interrupted AT5"
+        );
+    }
+}
+
+fn at5_budget_crossing_attempt() -> bool {
     let scratch = Scratch::new("at5-21p");
     let mut replies = vec![reply_profile(FAKE_ACCOUNT)];
     for page in 1..=20_usize {
@@ -58,6 +71,9 @@ fn at5_budget_crossing_21_pages_mid_scan_revive_and_growth_notice() {
     let mut worker =
         Worker::open(scratch.client(&gw.endpoint), &scratch.state, BASE_TIME).expect("open worker");
     let c1 = worker.cycle(BASE_TIME + 5, &world, &effects);
+    if at5_connect_interrupted(&scratch, &worker, &c1, BASE_TIME + 5) {
+        return false;
+    }
     assert_eq!(c1.asked, 1, "page 1 root asked in cycle 1");
     assert_eq!(gw.list_cursors().len(), 20, "cycle budget caps at 20 pages");
     drop(worker);
@@ -66,6 +82,9 @@ fn at5_budget_crossing_21_pages_mid_scan_revive_and_growth_notice() {
     let mut revived = Worker::open(scratch.client(&gw.endpoint), &scratch.state, BASE_TIME + 10)
         .expect("reopen worker");
     let c2 = revived.cycle(BASE_TIME + 65, &world, &effects);
+    if at5_connect_interrupted(&scratch, &revived, &c2, BASE_TIME + 65) {
+        return false;
+    }
     assert_eq!(c2.asked, 1, "page 21 root asked after mid-scan revive");
     let expected_p21 = cursor_for(FAKE_TEAM, FAKE_CHANNEL, "p21");
     assert_eq!(
@@ -85,8 +104,14 @@ fn at5_budget_crossing_21_pages_mid_scan_revive_and_growth_notice() {
 
     // Second 21-page scan starts fresh at cursor None and does not repeat the same growth step.
     let c3 = revived.cycle(BASE_TIME + 125, &world, &effects);
+    if at5_connect_interrupted(&scratch, &revived, &c3, BASE_TIME + 125) {
+        return false;
+    }
     assert_eq!(gw.list_cursors()[21], None, "new scan starts at page 1");
     let c4 = revived.cycle(BASE_TIME + 185, &world, &effects);
+    if at5_connect_interrupted(&scratch, &revived, &c4, BASE_TIME + 185) {
+        return false;
+    }
     assert!(
         !c3.notices
             .iter()
@@ -99,6 +124,26 @@ fn at5_budget_crossing_21_pages_mid_scan_revive_and_growth_notice() {
         2,
         "both page 1 and page 21 asked once"
     );
+    true
+}
+
+fn at5_connect_interrupted(scratch: &Scratch, worker: &Worker, cycle: &Cycle, now: i64) -> bool {
+    if cycle.retry_after != Duration::from_secs(1) {
+        return false;
+    }
+    let text = fs::read_to_string(scratch.state.join("halt")).expect("failure checkpoint");
+    let halt = parse_halt(&text).expect("valid failure checkpoint");
+    let [streak] = halt.streaks.as_slice() else {
+        return false;
+    };
+    if streak.class != "connect" || streak.start != now {
+        return false;
+    }
+    assert!(!worker.dead, "Connect does not kill the worker");
+    assert!(!streak.told, "first Connect has no streak notice yet");
+    assert!(halt.halts.is_empty(), "Connect does not halt the target");
+    assert_eq!(halt.not_before, None, "Connect does not set a rate hold");
+    true
 }
 
 #[test]
