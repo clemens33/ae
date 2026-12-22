@@ -100,6 +100,7 @@ mod continuation;
 mod cycle_apply;
 mod cycle_observe;
 mod cycle_publish;
+mod dialogwatch;
 mod login;
 mod quietwake;
 mod reset_expiry;
