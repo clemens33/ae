@@ -346,6 +346,25 @@ fn a_window_that_cannot_rule_out_a_copy_earns_no_credit() {
         .refused_with("1 of 2 clean scans");
 }
 
+/// A root that one well-formed field excludes as a copy leaves its window
+/// its credit: another sender's root that opens with the mark, and a typeless
+/// root of the account whose body has no mark.
+#[test]
+fn a_window_of_excluded_roots_earns_its_credit() {
+    let bridge = Bridge::new("driver-excluded", ScriptedReply::DropAfterRead);
+    let (mut worker, nonce) = bridge.dispatch();
+    let quoted = root_item("quoted", BASE_TIME + 3, "foreign-user", "[ae note] hello");
+    let typeless = with(
+        root_item("typeless-plain", BASE_TIME + 3, FAKE_ACCOUNT, "hello"),
+        "messageType",
+        None,
+    );
+    bridge.scan(&mut worker, BASE_TIME + 65, reply_list(vec![quoted]));
+    assert_eq!(bridge.row(&nonce), clean_row(1, "candidates 0"));
+    bridge.scan(&mut worker, BASE_TIME + 125, reply_list(vec![typeless]));
+    assert_eq!(bridge.row(&nonce), clean_row(2, "candidates 0"));
+}
+
 #[test]
 fn status_is_unreadable_where_an_open_refuses_the_intents() {
     // A sent post whose created id is gone.

@@ -158,12 +158,12 @@ mod tests {
     use super::super::cycle::Ctx;
     use super::super::outbound_history;
     use super::super::store::{
-        Effect, Episode, Intent, IntentState, NonceState, Owner, OwnerPlace, Paths, Pinned, Post,
-        Record, ScanState, SentRow, Verdict, mint_id, parse_halt, parse_intent, parse_nonce,
+        Clean, Effect, Episode, Intent, IntentState, NonceState, Owner, OwnerPlace, Paths, Pinned,
+        Post, Record, ScanState, SentRow, Verdict, mint_id, parse_halt, parse_intent, parse_nonce,
         parse_record, parse_scan, parse_seen, record_name, render_intent, render_nonce,
         render_record, render_scan, render_sent_ids, unresolved_view,
     };
-    use super::super::{Cycle, Effects, OpenError, Unreadable, Worker};
+    use super::super::{Cycle, Effects, OpenError, Unreadable, Worker, read_unresolved};
     use crate::teams::{Client, load_settings};
     use crate::telegram::inbound::{Origin, Submit, Submitted};
     use crate::telegram::routing::{RunningSession, Seat, Target, World};
@@ -705,6 +705,49 @@ mod tests {
             Verdict::NotScanned,
             "seq 1's created id is no candidate"
         );
+    }
+
+    /// An intent written before the clean count existed counts from the
+    /// first window that may still count once a worker opens it.
+    #[test]
+    fn an_open_arms_a_legacy_dispatched_intent() {
+        let s = Scratch::new("legacy");
+        drop(s.open().expect("fresh store"));
+        let epoch = s.epoch();
+        plant(&s, &epoch, &whole());
+        assert_eq!(s.intent(&nonce(&epoch, 2)).clean, None, "a legacy intent");
+        let worker = s.open().expect("a whole store opens");
+        let armed = Clean {
+            count: 0,
+            next: worker.first_countable(),
+        };
+        assert_eq!(
+            worker.intents.get(&2).map(|intent| intent.clean),
+            Some(Some(armed))
+        );
+    }
+
+    /// The status read follows no link: a linked ingress directory refuses it.
+    #[test]
+    fn status_refuses_a_linked_ingress_directory() {
+        let s = Scratch::new("linked-ingress");
+        drop(s.open().expect("fresh store"));
+        let epoch = s.epoch();
+        plant(&s, &epoch, &whole());
+        let state = s.root.join("teams");
+        let digest = s.client().settings().binding_digest();
+        assert!(matches!(
+            read_unresolved(&state, Some(&digest)),
+            Ok(Some(_))
+        ));
+        let ingress = state.join("ingress");
+        if ingress.exists() {
+            fs::remove_dir_all(&ingress).expect("drop ingress");
+        }
+        let elsewhere = s.root.join("elsewhere");
+        fs::create_dir(&elsewhere).expect("elsewhere");
+        std::os::unix::fs::symlink(&elsewhere, &ingress).expect("link ingress");
+        assert!(read_unresolved(&state, Some(&digest)).is_err());
     }
 
     #[test]
