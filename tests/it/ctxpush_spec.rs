@@ -9,7 +9,8 @@
 use super::app_writer_spec::Rig;
 use super::cli::ae;
 use super::orchrename_charter_spec::{
-    declare_for, prepare_launch, start_watchdog, turn_fixture, turn_fixture_on,
+    declare_for, prepare_launch, start_watchdog, start_watchdog_on_channel, turn_fixture,
+    turn_fixture_on,
 };
 use super::relay_chat_spec::events;
 use ae::events::Event;
@@ -134,8 +135,11 @@ fn expect_stale(rig: &Rig, agents: &[&str]) {
             .lines()
             .find(|line| line.split_whitespace().next() == Some(seat.name.as_str()))
             .unwrap_or_else(|| panic!("the list must show {}: {listed}", seat.name));
-        let flagged =
-            line.contains("instructions stale") || line.contains("instructions unverified");
+        let flagged = line.contains("instructions stale")
+            || line.contains("instructions unverified")
+            || line.contains("instructions not proved")
+            || line.contains("instructions unknown")
+            || line.contains("instructions spend policy changed");
         stale += usize::from(flagged);
         assert!(
             !line.contains("fix that first"),
@@ -282,7 +286,13 @@ fn a_changed_render_reaches_each_idle_lead_once_and_a_landed_revert_is_owed() {
     assert_eq!(declared.len(), 2);
     let (_watchdog, mut stepper) = start_watchdog(&rig, &rig.root.join("config"));
     stepper.ready();
-    expect_stale(&rig, &[]);
+    assert_eq!(
+        command(&rig, &["list"])
+            .matches("instructions not proved")
+            .count(),
+        2
+    );
+    expect_stale(&rig, &["lead", "colead"]);
     assert!(rows(&rig, ACTION).is_empty());
     let empty = (String::new(), 0);
     assert_eq!(receipt(&rig, ""), empty);
@@ -316,7 +326,7 @@ fn a_changed_render_reaches_each_idle_lead_once_and_a_landed_revert_is_owed() {
     );
     submitted_render(&rig, &empty, "", HEAD, &render(&rig, "main", &overlay));
     assert_eq!(receipt(&rig, "peer-"), empty);
-    expect_stale(&rig, &["colead"]);
+    expect_stale(&rig, &["lead", "colead"]);
 
     readiness(&rig, peer, "peer-", false);
     stepper.step();
@@ -335,7 +345,7 @@ fn a_changed_render_reaches_each_idle_lead_once_and_a_landed_revert_is_owed() {
         &render(&rig, "worker.0", &overlay),
     );
     assert_eq!(declarations(&rig), declared);
-    expect_stale(&rig, &[]);
+    expect_stale(&rig, &["lead", "colead"]);
     stepper.step();
     assert_eq!(rows(&rig, ACTION), updates);
     assert_eq!(receipt(&rig, "").1, 1);
@@ -354,7 +364,7 @@ fn a_changed_render_reaches_each_idle_lead_once_and_a_landed_revert_is_owed() {
         assert_eq!(receipt(&rig, "").1, before.1 + 1);
         assert_eq!(receipt(&rig, "peer-").1, 1);
     }
-    expect_stale(&rig, &[]);
+    expect_stale(&rig, &["lead", "colead"]);
 }
 
 #[test]
@@ -379,7 +389,8 @@ fn an_uncertain_a_survives_a_refused_b_without_claiming_a_is_current() {
     let main = &rig.tool.pane;
     let (_watchdog, mut stepper) = start_watchdog(&rig, &rig.root.join("config"));
     stepper.ready();
-    expect_stale(&rig, &[]);
+    assert!(command(&rig, &["list"]).contains("instructions not proved"));
+    expect_stale(&rig, &["lead"]);
     declare_for(&rig, main, "done");
 
     write_prompt(&overlay, A);
@@ -452,7 +463,7 @@ fn an_uncertain_a_survives_a_refused_b_without_claiming_a_is_current() {
     write_prompt(&overlay, B);
     stepper.step();
     submitted_render(&rig, &before, "", HEAD, &render(&rig, "main", &overlay));
-    expect_stale(&rig, &[]);
+    expect_stale(&rig, &["lead"]);
 
     // B is confirmed. A may have landed again. Restoring B while the box
     // still holds A must not report B current from the old confirmation.
@@ -484,7 +495,7 @@ fn an_uncertain_a_survives_a_refused_b_without_claiming_a_is_current() {
     );
     stepper.step();
     submitted_render(&rig, &before, "", HEAD, &render(&rig, "main", &overlay));
-    expect_stale(&rig, &[]);
+    expect_stale(&rig, &["lead"]);
     assert_eq!(rows(&rig, ACTION).len(), count + 2);
     stepper.step();
     assert_eq!(rows(&rig, ACTION).len(), count + 2);
@@ -733,4 +744,532 @@ fn an_unconfirmed_new_charter_turn_suppresses_only_its_render() {
     assert!(read(&meta).contains(&format!("charter.main={CURRENT_CHARTER}\n")));
     stepper.step();
     assert_eq!(rows(&rig, "charter-update").len(), 2);
+}
+
+fn solo_config(rig: &Rig) -> PathBuf {
+    let overlay = lead_config(rig);
+    let meta = rig.tool.dir.join("meta");
+    let solo: String = read(&meta)
+        .split_inclusive('\n')
+        .filter(|line| !line.contains(".worker.0="))
+        .collect();
+    fs::write(&meta, solo.replace("layout=lead-pair", "layout=vertical"))
+        .expect("record a solo lead");
+    overlay
+}
+
+fn value<'a>(document: &'a str, key: &str) -> &'a str {
+    document
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix(key)
+                .and_then(|tail| tail.strip_prefix('='))
+        })
+        .unwrap_or_else(|| panic!("missing {key}: {document}"))
+}
+
+/// Use the measured terminal from the turn oracle, but enter it through _run.
+/// The executable is a private substitute for Codex, with no vendor login.
+fn fresh_codex(rig: &Rig) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    turn_fixture(rig);
+    let overlay = solo_config(rig);
+    let bin = rig.root.join("codex");
+    let quote = |path: &Path| ae::words::shell_quote(&path.to_string_lossy());
+    fs::write(
+        &bin,
+        format!(
+            "#!/bin/sh\nif [ \"${{1-}}\" = --version ]; then printf 'codex 0.179.0\\n'; exit 0; fi\nexec perl {} {} {} 600 codex 0 '' {}\n",
+            quote(&rig.root.join("faketui.pl")),
+            quote(&rig.root.join("received")),
+            quote(&rig.root.join("enters")),
+            quote(&rig.root.join("control")),
+        ),
+    )
+    .expect("private harness executable");
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("executable");
+    let config = rig.root.join("config");
+    fs::write(
+        &config,
+        read(&config).replace(
+            "fixture = \"codex\"",
+            &format!("fixture = \"{}\"", bin.display()),
+        ),
+    )
+    .expect("use private Codex executable");
+    let store = rig.root.join(".codex");
+    fs::create_dir_all(&store).expect("private Codex store");
+    let meta = rig.tool.dir.join("meta");
+    fs::write(
+        &meta,
+        format!(
+            "{}schema=2\nharness_session.main=pending\ncapture_floor.main={}\n",
+            read(&meta),
+            ae::time::Timestamp::now().epoch() - 1
+        ),
+    )
+    .expect("record pending Codex launch identity");
+    overlay
+}
+
+fn run_codex(rig: &Rig) {
+    let quote = |path: &Path| ae::words::shell_quote(&path.to_string_lossy());
+    let drawn = rig.root.join("control.drawn");
+    let _ = fs::remove_file(&drawn);
+    let launch = format!(
+        "cd {} && exec env HOME={} AE_HOME={} CONFIG_FILE={} CODEX_HOME={} {} _run {} main 2>{}",
+        quote(&rig.root.canonicalize().expect("private cwd")),
+        quote(&rig.root),
+        quote(&rig.root),
+        quote(&rig.root.join("config")),
+        quote(&rig.root.join(".codex")),
+        quote(Path::new(env!("CARGO_BIN_EXE_ae"))),
+        quote(&rig.tool.dir),
+        quote(&rig.root.join("start.err"))
+    );
+    rig.tmux(&["respawn-pane", "-k", "-t", &rig.tool.pane, &launch]);
+    rig.wait(
+        &rig.tool.pane,
+        "the fresh _run reached the harness",
+        |screen| {
+            drawn.is_file()
+                && screen.contains("Fixture finished")
+                && classify(screen, ToolKind::Codex) == HarnessState::Idle
+        },
+    );
+}
+
+const CODEX_ID: &str = "11111111-2222-4333-8444-555555555555";
+
+fn capture_codex(rig: &Rig, id: &str) -> PathBuf {
+    let born = ae::time::Timestamp::now().to_string();
+    let day = rig
+        .root
+        .join(".codex/sessions")
+        .join(born[..10].replace('-', "/"));
+    fs::create_dir_all(&day).expect("private rollout directory");
+    let cwd = ae::json::Value::str(
+        rig.root
+            .canonicalize()
+            .expect("private cwd")
+            .to_string_lossy(),
+    )
+    .render();
+    let meta = read(&rig.tool.dir.join("meta"));
+    let token = value(&meta, "launch_id.main");
+    let rollout = day.join(format!("rollout-{id}.jsonl"));
+    fs::write(
+        &rollout,
+        format!(
+            "{{\"timestamp\":\"{born}\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":{cwd}}}}}\n\
+             {{\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"developer\",\
+             \"content\":[{{\"type\":\"input_text\",\"text\":\"AE_CODEX_LAUNCH_ID={token}\"}}]}}}}\n"
+        ),
+    ).expect("fake Codex persists the developer token and conversation id");
+    command(
+        rig,
+        &["_register-sid", &rig.tool.dir.to_string_lossy(), "main", id],
+    );
+    assert_eq!(
+        value(&read(&rig.tool.dir.join("meta")), "harness_session.main"),
+        id
+    );
+    rollout
+}
+
+#[test]
+fn fresh_proof_survives_a_refusal_but_a_landed_turn_does_not_restore_it() {
+    let rig = Rig::new("ctx-fresh-proof");
+    let overlay = fresh_codex(&rig);
+    run_codex(&rig);
+    assert!(
+        command(&rig, &["list"])
+            .contains("instructions unknown (conversation id not captured yet)")
+    );
+    let _rollout = capture_codex(&rig, CODEX_ID);
+    expect_stale(&rig, &[]);
+    let main = &rig.tool.pane;
+    let (_watchdog, mut stepper) = start_watchdog(&rig, &rig.root.join("config"));
+    stepper.ready();
+    declare_for(&rig, main, "done");
+    write_prompt(&overlay, A);
+    let locks = rig.root.join("sessions/.locks");
+    fs::create_dir_all(&locks).expect("private send locks");
+    let lock = ae::store::lock(
+        &locks.join(format!("send-lock-{}", main.replace('%', "_"))),
+        Duration::ZERO,
+    )
+    .expect("refuse before paste");
+    stepper.step();
+    assert!(read(&rig.root.join("charter-watchdog.err")).contains("the target lock is held"));
+    assert_eq!(receipt(&rig, "").1, 0);
+    expect_stale(&rig, &["lead"]);
+    drop(lock);
+    write_prompt(&overlay, INITIAL);
+    stepper.step();
+    expect_stale(&rig, &[]);
+    assert_eq!(receipt(&rig, "").1, 0);
+
+    write_prompt(&overlay, A);
+    let before = receipt(&rig, "");
+    stepper.step();
+    submitted_render(&rig, &before, "", HEAD, &render(&rig, "main", &overlay));
+    assert!(command(&rig, &["list"]).contains("instructions stale"));
+    assert!(command(&rig, &["brief", &rig.home]).contains("update sent, not proved adopted"));
+    declare_for(&rig, main, "working");
+    write_prompt(&overlay, INITIAL);
+    stepper.step();
+    assert!(command(&rig, &["list"]).contains("instructions stale"));
+    assert_eq!(receipt(&rig, "").1, before.1 + 1);
+}
+
+#[test]
+fn a_failed_exposure_write_prevents_the_turn() {
+    let rig = Rig::new("ctx-proof-write");
+    let overlay = fresh_codex(&rig);
+    run_codex(&rig);
+    let _rollout = capture_codex(&rig, CODEX_ID);
+    expect_stale(&rig, &[]);
+    let (_watchdog, mut stepper) = start_watchdog(&rig, &rig.root.join("config"));
+    stepper.ready();
+    declare_for(&rig, &rig.tool.pane, "done");
+    let proof = rig.tool.dir.join("policy.main");
+    let saved = rig.root.join("saved-proof");
+    fs::rename(&proof, &saved).expect("retain the actual launch proof");
+    fs::create_dir(&proof).expect("obstruct writing the proof");
+    fs::write(proof.join("child"), "obstruction").expect("also obstruct removal");
+    write_prompt(&overlay, A);
+    stepper.step();
+    assert_eq!(receipt(&rig, "").1, 0);
+    assert!(rows(&rig, ACTION).is_empty());
+    assert!(command(&rig, &["list"]).contains("instructions unknown"));
+    fs::remove_dir_all(&proof).expect("release the fixture obstruction");
+    fs::rename(&saved, &proof).expect("restore the actual launch proof");
+    stepper.step();
+    submitted_render(
+        &rig,
+        &(String::new(), 0),
+        "",
+        HEAD,
+        &render(&rig, "main", &overlay),
+    );
+    assert!(command(&rig, &["list"]).contains("instructions stale"));
+}
+
+#[test]
+fn a_start_with_unwritable_and_unremovable_proof_warns_but_runs() {
+    let rig = Rig::new("ctx-start-warn");
+    let _overlay = fresh_codex(&rig);
+    let proof = rig.tool.dir.join("policy.main");
+    fs::create_dir(&proof).expect("a directory cannot be replaced by a proof file");
+    fs::write(proof.join("child"), "obstruction").expect("cannot remove the directory as a file");
+    let journal = rig.tool.dir.join("events.jsonl");
+    let before = read(&journal);
+    run_codex(&rig);
+    let stderr = read(&rig.root.join("start.err"));
+    assert!(
+        stderr.contains("policy.main"),
+        "missing launch warning naming the obstructed proof: {stderr}"
+    );
+    let after = read(&journal);
+    let added = after.strip_prefix(&before).expect("append-only journal");
+    assert!(
+        added.lines().any(|line| line.contains("policy.main")),
+        "missing launch warning in journal: {added}"
+    );
+    assert!(
+        proof.join("child").is_file(),
+        "do not remove unrelated files"
+    );
+}
+
+#[test]
+fn legacy_debt_ages_across_watchdog_restart_and_a_class_change() {
+    let rig = Rig::new("ctx-debt-age");
+    turn_fixture(&rig);
+    let overlay = solo_config(&rig);
+    seed_start(&rig, "main", "tok-rig", &render(&rig, "main", &overlay));
+    let due = rig.tool.dir.join("policy_due.main");
+    let (watchdog, mut stepper) = start_watchdog(&rig, &rig.root.join("config"));
+    stepper.ready();
+    let initial = read(&due);
+    assert_eq!(value(&initial, "seat"), "lead");
+    assert_eq!(value(&initial, "class"), "unproved");
+    let now = ae::time::Timestamp::now().epoch();
+    let since = value(&initial, "since").parse::<i64>().expect("Unix epoch");
+    assert!((now - 60..=now).contains(&since));
+    assert!(command(&rig, &["list"]).contains("instructions not proved"));
+    let aggregate = "instructions that are not proved current";
+    assert!(!command(&rig, &["brief", &rig.home]).contains(aggregate));
+    drop(watchdog);
+    drop(stepper);
+    let aged = now - 1801;
+    fs::write(
+        &due,
+        initial.replace(&format!("since={since}"), &format!("since={aged}")),
+    )
+    .expect("model the first observation more than 30 minutes ago");
+    let (_watchdog, mut stepper) =
+        start_watchdog_on_channel(&rig, &rig.root.join("config"), "ctx-debt-restart");
+    stepper.ready();
+    assert_eq!(value(&read(&due), "since"), aged.to_string());
+    let brief = command(&rig, &["brief", &rig.home]);
+    let lines: Vec<_> = brief
+        .lines()
+        .filter(|line| line.contains(aggregate))
+        .collect();
+    assert_eq!(lines.len(), 1, "{brief}");
+    assert!(lines[0].contains("lead"));
+    let meta = rig.tool.dir.join("meta");
+    let missing: String = read(&meta)
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("launch_id.main="))
+        .collect();
+    fs::write(&meta, missing).expect("lose only the launch identity");
+    stepper.step();
+    let changed = read(&due);
+    assert_eq!(value(&changed, "class"), "unknown");
+    assert_eq!(value(&changed, "since"), aged.to_string());
+    assert!(command(&rig, &["list"]).contains("instructions unknown (no launch recorded)"));
+}
+
+#[test]
+fn replacing_a_captured_id_drops_origin_even_with_the_same_launch_id() {
+    let rig = Rig::new("ctx-capture-replaced");
+    let _overlay = fresh_codex(&rig);
+    run_codex(&rig);
+    let rollout = capture_codex(&rig, CODEX_ID);
+    expect_stale(&rig, &[]);
+    let before = read(&rig.tool.dir.join("meta"));
+    fs::remove_file(rollout).expect("the old conversation no longer matches the scan");
+    let _new_rollout = capture_codex(&rig, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+    let after = read(&rig.tool.dir.join("meta"));
+    assert_eq!(
+        value(&before, "launch_id.main"),
+        value(&after, "launch_id.main")
+    );
+    expect_stale(&rig, &["lead"]);
+    assert!(command(&rig, &["list"]).contains("instructions not proved"));
+}
+
+#[test]
+fn damaged_or_divergent_proof_cannot_make_a_live_seat_current() {
+    let rig = Rig::new("ctx-proof-damaged");
+    let _overlay = fresh_codex(&rig);
+    run_codex(&rig);
+    let _rollout = capture_codex(&rig, CODEX_ID);
+    expect_stale(&rig, &[]);
+    let path = rig.tool.dir.join("policy.main");
+    let good = read(&path);
+    for corrupt in [
+        format!("{good}version=1\n"),
+        format!("{good}unknown=1\n"),
+        "x".repeat(8193),
+        good.replace("version=1", "version=2"),
+    ] {
+        fs::write(&path, corrupt).expect("hostile proof input");
+        let text = command(&rig, &["list"]);
+        assert!(
+            text.contains("instructions unknown (proof file damaged)"),
+            "{text}"
+        );
+    }
+    fs::write(
+        &path,
+        good.replace(
+            &format!("session_id={}", value(&good, "session_id")),
+            "session_id=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        ),
+    )
+    .expect("proof belongs to another session");
+    assert!(command(&rig, &["list"]).contains("instructions unknown (proof of another start)"));
+    fs::write(&path, good.replace("exposed=\n", "exposed=overflow\n")).expect("persisted overflow");
+    assert!(command(&rig, &["list"]).contains("instructions stale"));
+    fs::write(&path, good).expect("restore the untouched real proof");
+    expect_stale(&rig, &[]);
+}
+
+#[test]
+fn a_possible_update_in_a_crashed_watchdog_is_not_erased_by_a_later_refusal() {
+    let rig = Rig::new("ctx-crashed-exposure");
+    let overlay = fresh_codex(&rig);
+    run_codex(&rig);
+    let _rollout = capture_codex(&rig, CODEX_ID);
+    expect_stale(&rig, &[]);
+    let proof = rig.tool.dir.join("policy.main");
+    let original = read(&proof);
+    write_prompt(&overlay, A);
+    let revision = ae::install::sha256_hex(render(&rig, "main", &overlay).as_bytes());
+    // Model the durable boundary after exposure, before the claim. The actual
+    // start wrote every other field. A restarted watchdog has no rollback right.
+    fs::write(
+        &proof,
+        original.replace("exposed=\n", &format!("exposed={revision}:kept\n")),
+    )
+    .expect("persist the exposure from an earlier attempt");
+    let (_watchdog, mut stepper) = start_watchdog(&rig, &rig.root.join("config"));
+    stepper.ready();
+    declare_for(&rig, &rig.tool.pane, "done");
+    let locks = rig.root.join("sessions/.locks");
+    fs::create_dir_all(&locks).expect("private send locks");
+    let lock = ae::store::lock(
+        &locks.join(format!("send-lock-{}", rig.tool.pane.replace('%', "_"))),
+        Duration::ZERO,
+    )
+    .expect("the restarted watchdog cannot paste B");
+    stepper.step();
+    assert!(read(&rig.root.join("charter-watchdog.err")).contains("the target lock is held"));
+    assert_eq!(receipt(&rig, "").1, 0);
+    drop(lock);
+    declare_for(&rig, &rig.tool.pane, "working");
+    write_prompt(&overlay, INITIAL);
+    stepper.step();
+    assert!(command(&rig, &["list"]).contains("instructions stale"));
+    assert!(value(&read(&proof), "exposed").contains(&revision));
+}
+
+#[test]
+fn the_watchdog_repairs_damaged_debt_without_inventing_origin() {
+    let rig = Rig::new("ctx-debt-damaged");
+    turn_fixture(&rig);
+    let _overlay = solo_config(&rig);
+    let due = rig.tool.dir.join("policy_due.main");
+    let (_watchdog, mut stepper) = start_watchdog(&rig, &rig.root.join("config"));
+    stepper.ready();
+    let good = read(&due);
+    let future = ae::time::Timestamp::now().epoch() + 3600;
+    for damaged in [
+        format!("{good}class=unproved\n"),
+        good.replace(
+            &format!("since={}", value(&good, "since")),
+            &format!("since={future}"),
+        ),
+    ] {
+        fs::write(&due, damaged).expect("malformed or future debt");
+        let before = ae::time::Timestamp::now().epoch();
+        stepper.step();
+        let recovered = read(&due);
+        let epoch = value(&recovered, "since")
+            .parse::<i64>()
+            .expect("Unix epoch");
+        assert!((before..=ae::time::Timestamp::now().epoch()).contains(&epoch));
+        assert_eq!(value(&recovered, "class"), "unproved");
+        assert!(command(&rig, &["list"]).contains("instructions not proved"));
+        assert!(
+            !rig.tool.dir.join("policy.main").exists(),
+            "watchdog debt cannot create launch proof"
+        );
+    }
+}
+
+#[test]
+fn failed_fresh_exec_with_the_old_launch_id_cannot_keep_its_origin() {
+    let rig = Rig::new("ctx-failed-exec");
+    let overlay = fresh_codex(&rig);
+    run_codex(&rig);
+    let _rollout = capture_codex(&rig, CODEX_ID);
+    expect_stale(&rig, &[]);
+    let (_watchdog, mut stepper) = start_watchdog(&rig, &rig.root.join("config"));
+    stepper.ready();
+    write_prompt(&overlay, A);
+    stepper.step();
+    let due = rig.tool.dir.join("policy_due.main");
+    let original_debt = read(&due);
+    let meta = rig.tool.dir.join("meta");
+    let original_meta = read(&meta);
+    // Reuse the seat and launch token but make this a fresh start. The
+    // executable disappears between starts, so the real exec must return.
+    fs::remove_file(ae::run::started_marker(&rig.tool.dir, "main"))
+        .expect("fresh-start marker absent");
+    fs::write(
+        &meta,
+        original_meta.replace(
+            &format!("harness_session.main={CODEX_ID}"),
+            "harness_session.main=pending",
+        ),
+    )
+    .expect("record the new pending conversation");
+    fs::remove_file(rig.root.join("codex")).expect("the next exec cannot find its binary");
+    let out = ae()
+        .args(["_run", &rig.tool.dir.to_string_lossy(), "main"])
+        .env("HOME", &rig.root)
+        .env("AE_HOME", &rig.root)
+        .env("CONFIG_FILE", rig.root.join("config"))
+        .env("CODEX_HOME", rig.root.join(".codex"))
+        .env("AE_TMUX_SERVER_KIND", "socket")
+        .env("AE_TMUX_SERVER", &rig.socket)
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
+        .current_dir(rig.root.canonicalize().expect("private cwd"))
+        .output()
+        .expect("execute the failing _run");
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("could not start"),
+        "{out:?}"
+    );
+    assert_eq!(
+        value(&read(&meta), "launch_id.main"),
+        value(&original_meta, "launch_id.main")
+    );
+    assert!(
+        !rig.tool.dir.join("policy.main").exists(),
+        "the failed fresh exec left origin evidence"
+    );
+    assert_eq!(
+        read(&due),
+        original_debt,
+        "a start does not own the debt epoch"
+    );
+    write_prompt(&overlay, INITIAL);
+    stepper.step();
+    expect_stale(&rig, &["lead"]);
+    assert_eq!(value(&read(&due), "since"), value(&original_debt, "since"));
+}
+
+#[test]
+fn the_debt_step_observes_a_worker_on_an_unmeasured_tool() {
+    let rig = Rig::new("ctx-debt-worker");
+    turn_fixture(&rig);
+    let overlay = lead_config(&rig);
+    let meta = rig.tool.dir.join("meta");
+    let config = rig.root.join("config");
+    fs::write(
+        &config,
+        read(&config).replace("[profiles]\n", "[profiles]\nunmeasured = \"gemini\"\n"),
+    )
+    .expect("matching profile");
+    let record = read(&meta)
+        .replace("layout=lead-pair", "layout=vertical")
+        .replace("agent_bin.worker.0=codex", "agent_bin.worker.0=gemini")
+        .replace("profile.worker.0=fixture", "profile.worker.0=unmeasured");
+    fs::write(&meta, record).expect("a worker on an unmeasured tool");
+    let peer = rig.tmux(&[
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        &rig.home,
+        "sleep",
+        "60",
+    ]);
+    let peer = peer.trim();
+    rig.tmux(&["set-option", "-p", "-t", peer, "@ae_slot", "worker.0"]);
+    rig.tmux(&["set-option", "-p", "-t", peer, "@ae_agent", "colead"]);
+    seed_start(&rig, "main", "tok-rig", &render(&rig, "main", &overlay));
+    let (_watchdog, mut stepper) = start_watchdog(&rig, &rig.root.join("config"));
+    stepper.ready();
+    let due = read(&rig.tool.dir.join("policy_due.worker.0"));
+    assert_eq!(value(&due, "seat"), "colead");
+    assert_eq!(value(&due, "class"), "unmeasured");
+    assert!(!rig.tool.dir.join("policy.worker.0").exists());
+    let list = command(&rig, &["list"]);
+    assert!(
+        list.lines().any(|line| line.contains("colead")
+            && line.contains("instructions unknown (not measured on gemini)")),
+        "{list}"
+    );
+    assert!(receipt(&rig, "").0.is_empty());
 }
