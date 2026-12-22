@@ -736,6 +736,7 @@ pub fn block(surfaced: Option<&BTreeSet<String>>, now: &BTreeSet<String>) -> Opt
 /// `dialog` item without a line is claimed, so a capped dialog stays owed
 /// and the next pulse names it whole.
 #[must_use]
+#[cfg(test)]
 pub fn page(surfaced: Option<&BTreeSet<String>>, now: &BTreeSet<String>) -> Page {
     page_from(surfaced, now, &episodes(surfaced.into_iter().flatten()))
 }
@@ -750,9 +751,10 @@ fn episodes<'a>(keys: impl IntoIterator<Item = &'a String>) -> BTreeSet<&'a str>
         .collect()
 }
 
-/// [`page`], where a dialog item whose episode is among `told` (the whole
-/// told set, an ended session's items included) enters with no line: the same
-/// episode under a renamed session's key is told once.
+/// The page for the move from `surfaced` to `now`, where a dialog item whose
+/// episode is among `told` (the whole told set, an ended session's items
+/// included) enters with no line: the same episode under a renamed session's
+/// key is told once.
 fn page_from(
     surfaced: Option<&BTreeSet<String>>,
     now: &BTreeSet<String>,
