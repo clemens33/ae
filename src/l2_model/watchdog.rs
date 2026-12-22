@@ -6343,6 +6343,12 @@ mod tests {
     fn consent2354_requires_its_own_rule_option_rows_and_live_hint() {
         let frame = CONSENT2354_TEAM_NARROW;
         assert!(claude(frame).is_some());
+        let mut quotation = String::new();
+        for row in frame.lines() {
+            quotation.push_str("> ");
+            quotation.push_str(row);
+            quotation.push('\n');
+        }
         for (why, changed) in [
             (
                 "title",
@@ -6361,13 +6367,7 @@ mod tests {
                 frame.replace("enter to confirm · esc to exit", "enter to confirm"),
             ),
             ("history", format!("{frame}\n{CLAUDE_CHROME}")),
-            (
-                "quotation",
-                frame
-                    .lines()
-                    .map(|row| format!("> {row}\n"))
-                    .collect::<String>(),
-            ),
+            ("quotation", quotation),
         ] {
             assert_ne!(changed, frame, "{why}: changed specimen");
             assert!(claude(&changed).is_none(), "{why}: {changed}");
