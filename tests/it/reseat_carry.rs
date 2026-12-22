@@ -1137,3 +1137,941 @@ fn runparsed_a_clear_failure_says_the_carried_copy_is_inert_and_the_marker_is_ba
     assert!(rig.received().is_empty());
 }
 include!("seatinc_move_spec.rs");
+
+const CONSENT2354: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.354-account-team-80x24.txt");
+const CONSENT_STOP: &str = "stopped at the account-consent dialog";
+
+// A vendor playback starts only on an exact resume. The measured dialog is
+// its initial frame. The test fake changes the glyph alone on Down. Its
+// successful transition replays a separately measured ready composer; this
+// is not evidence of the vendor's actual post-copy transition.
+const CONSENT_PLAYBACK: &str = r#"use strict;
+use warnings;
+my $root = '__ROOT__';
+my $mode = '__MODE__';
+my $journal = '__JOURNAL__';
+my $meta = '__META__';
+my $glyph = "\xe2\x9d\xaf";
+sub read_raw { open(my $f, '<:raw', $_[0]) or die; local $/; return <$f>; }
+sub paint_consent {
+    my ($frame, $witness) = @_;
+    $frame =~ s/\r?\n/\r\n/g;
+    print "\e[H\e[2J", $frame;
+    drawn($witness);
+}
+my @rows = split(/\n/, read_raw("$root/consent-frame"), -1);
+my @options = grep { $rows[$_] =~ /^(?:    |  $glyph )(?:Exit Claude Code|Change login|Copy to )/ } 0..$#rows;
+my ($selection) = grep { $rows[$options[$_]] =~ /^  $glyph / } 0..$#options;
+die 'fixture options' unless @options == 3;
+$selection = -1 unless defined $selection;
+my $receipt = "$root/consent-received";
+open(my $input, '>', $receipt) or die;
+close($input);
+open(my $start, '>', "$root/consent-start") or die; print $start "$$\n"; close($start);
+open(my $startmeta, '>:raw', "$root/consent-meta-start") or die; print $startmeta read_raw($meta); close($startmeta);
+paint_consent(join("\n", @rows), 'This session belongs to another account');
+my $pending = '';
+my $answered = 0;
+while (1) {
+    my $ready = ''; vec($ready, fileno(STDIN), 1) = 1;
+    if (select($ready, undef, undef, 0.05) > 0) {
+        last unless sysread(STDIN, my $chunk, 4096);
+        if (!-e "$root/consent-pre-key") {
+            open(my $pre, '>:raw', "$root/consent-pre-key") or die; print $pre read_raw($journal); close($pre);
+        }
+        my $wire_path = $answered ? "$root/consent-continued" : $receipt;
+        open(my $wire, '>>:raw', $wire_path) or die;
+        print $wire $chunk; close($wire);
+        $pending .= $chunk;
+        while (length $pending) {
+            if ($pending =~ s/^\e(?:\[|O)B//) {
+                next if $answered || $mode eq 'stay';
+                $rows[$options[$selection]] =~ s/^  $glyph /    /;
+                $selection = ($selection + 1) % 3;
+                $rows[$options[$selection]] =~ s/^    /  $glyph /;
+                if ($mode eq 'drift' && $selection == 2) {
+                    $rows[$options[$selection]] =~ s/Copy to /Copy elsewhere /;
+                }
+                paint_consent(join("\n", @rows), 'This session belongs to another account');
+                next;
+            }
+            last if $pending =~ /^\e(?:\[|O)?$/;
+            if ($pending =~ s/^[\r\n]//) {
+                next if $answered;
+                if ($selection != 2 || $mode eq 'drift') { exit 44; }
+                if ($mode eq 'vanish') { paint_consent('initializing', 'initializing'); next; }
+                next if $mode eq 'remain';
+                $answered = 1;
+                if ($mode eq 'replace-start' || $mode eq 'replace-conversation') {
+                    my $changed = read_raw($meta);
+                    if ($mode eq 'replace-start') {
+                        $changed =~ s/^launch_id\.spawned\.0=.*$/launch_id.spawned.0=changed-after-key/m;
+                    } else {
+                        $changed =~ s/^harness_session\.spawned\.0=.*$/harness_session.spawned.0=33333333-3333-4333-8333-333333333333/m;
+                    }
+                    open(my $newmeta, '>:raw', $meta) or die; print $newmeta $changed; close($newmeta);
+                }
+                paint_consent(read_raw("$root/consent-idle"), 'done');
+                next;
+            }
+            substr($pending, 0, 1, '');
+        }
+    }
+    if (-e "$root/consent-repaint-exit") {
+        unlink "$root/consent-repaint-exit";
+        @rows = split(/\n/, read_raw("$root/consent-frame"), -1);
+        $selection = 0;
+        paint_consent(join("\n", @rows), 'This session belongs to another account');
+        open(my $ack, '>', "$root/consent-repainted") or die; close($ack);
+    }
+    if (-e "$root/consent-received.drain") {
+        unlink "$root/consent-received.drain";
+        open(my $done, '>', "$root/consent-received.drained") or die; close($done);
+    }
+}
+exit 0;
+"#;
+
+pub(super) fn consent_on_resume(rig: &Rig) -> PathBuf {
+    consent_on_resume_frame(rig, CONSENT2354, "normal")
+}
+
+fn consent_on_resume_frame(rig: &Rig, frame: &str, mode: &str) -> PathBuf {
+    write(&rig.scratch.join("consent-frame"), frame.as_bytes());
+    write(
+        &rig.scratch.join("consent-idle"),
+        include_bytes!("../fixtures/harness-state/claude-idle-167x40.txt"),
+    );
+    let playback = rig.scratch.join("consent-playback.pl");
+    write(
+        &playback,
+        CONSENT_PLAYBACK
+            .replace("__ROOT__", &rig.scratch.display().to_string())
+            .replace("__MODE__", mode)
+            .replace(
+                "__JOURNAL__",
+                &rig.dir.join("events.jsonl").display().to_string(),
+            )
+            .replace("__META__", &rig.dir.join("meta").display().to_string())
+            .as_bytes(),
+    );
+    let script = rig.scratch.join("claude.pl");
+    let fake = std::fs::read_to_string(&script).expect("external fake");
+    let exec = format!(
+        "if (grep {{ $_ eq '--resume' }} @ARGV) {{ do '{}'; die $@ || $!; }}",
+        playback.display()
+    );
+    let changed = fake.replacen(
+        "my $shown = busy_now();",
+        &format!("{exec}\nmy $shown = busy_now();"),
+        1,
+    );
+    assert_ne!(changed, fake, "the external fake was changed");
+    write(&script, changed.as_bytes());
+    rig.scratch.join("consent-received")
+}
+
+fn assert_consent_successor(rig: &Rig, pane: &str, profile: &str, receipt: &Path) {
+    crate::support::observe(
+        |args| rig.tmux(args),
+        &["capture-pane", "-p", "-t", pane],
+        std::time::Instant::now() + crate::support::SETUP_WAIT,
+        |frame| frame.contains("This session belongs to another account"),
+    );
+    assert_eq!(rig.meta_row("profile.spawned.0"), profile);
+    assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
+    assert!(rig.launched().contains(&format!("--resume {ID}")));
+    assert!(
+        rig.tool_pid(pane, "claude").is_some(),
+        "successor remains live"
+    );
+    assert!(rig.capture(pane).contains("❯ Exit Claude Code"));
+    assert_consent_receipt_empty(receipt);
+}
+
+fn consent_wire(receipt: &Path) -> Vec<u8> {
+    let drained = receipt.with_extension("drained");
+    let _ = std::fs::remove_file(&drained);
+    write(&receipt.with_extension("drain"), b"yes");
+    let deadline = std::time::Instant::now() + crate::support::SETUP_WAIT;
+    while !drained.is_file() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "stdin drain not acknowledged"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::fs::read(receipt).expect("successor receipt")
+}
+
+pub(super) fn assert_consent_receipt_empty(receipt: &Path) {
+    assert_eq!(consent_wire(receipt), b"", "zero bytes into the dialog");
+}
+
+fn assert_consent_report(rig: &Rig, code: Option<i32>, output: &str, target: &str) {
+    assert_eq!(code, Some(3), "{output}");
+    for part in [CONSENT_STOP, "scout", target, "answer", "pane", "undo"] {
+        assert!(output.contains(part), "missing {part:?}: {output}");
+    }
+    let old_home = account(rig, "a");
+    assert!(
+        if target == "fake-claude-a" {
+            output.contains(&*old_home.to_string_lossy())
+        } else {
+            output.contains("fake-claude-a") || output.contains(&*old_home.to_string_lossy())
+        },
+        "known origin: {output}"
+    );
+    assert!(!output.contains("a-very-long-user-name@example.com"));
+    let journal = rig.events();
+    assert!(!journal.contains("@example.com"));
+    assert!(
+        journal.contains(CONSENT_STOP),
+        "durable stopped report: {journal}"
+    );
+    assert!(
+        !journal.contains("\"action\":\"auto-reseat-done\""),
+        "no successful auto move: {journal}"
+    );
+}
+
+#[test]
+fn consent2354_reseat_reports_a_committed_move_held_for_the_human() {
+    let rig = Rig::new("consentmove");
+    let pane = dead_seat(&rig);
+    let receipt = consent_on_resume(&rig);
+    let (code, out, err) = reseat(&rig, "fake-claude-b");
+    assert_consent_successor(&rig, &pane, "fake-claude-b", &receipt);
+    assert_consent_report(&rig, code, &format!("{out}\n{err}"), "fake-claude-b");
+    assert!(
+        !out.lines().any(|line| line.starts_with("reseated ")),
+        "no success line: {out}"
+    );
+    assert_eq!(
+        std::fs::read(
+            account(&rig, "b")
+                .join("projects")
+                .join(ae::carry::project_key(&work_dir(&rig)))
+                .join(format!("{ID}.jsonl"))
+        )
+        .expect("carried file"),
+        TRANSCRIPT
+    );
+}
+
+#[test]
+fn consent2354_relaunch_reports_the_held_exact_resume() {
+    let rig = Rig::new("consentrelaunch");
+    let pane = dead_seat(&rig);
+    let receipt = consent_on_resume(&rig);
+    let (code, out, err) = rig.run("_relaunch", &["scout"]);
+    assert_consent_successor(&rig, &pane, "fake-claude-a", &receipt);
+    assert_consent_report(&rig, code, &format!("{out}\n{err}"), "fake-claude-a");
+}
+
+#[test]
+fn consent2354_automatic_move_closes_the_attempt_without_success_or_retry() {
+    let rig = Rig::new("consentauto");
+    let pane = automatic_carry(&rig, "fake-claude-b");
+    let receipt = consent_on_resume(&rig);
+    let (code, err) = automatic_leg(&rig);
+    assert_consent_successor(&rig, &pane, "fake-claude-b", &receipt);
+    assert_consent_report(&rig, code, &err, "fake-claude-b");
+    let events: Vec<_> = rig
+        .events()
+        .lines()
+        .filter_map(|line| ae::events::Event::parse_line(line).ok())
+        .collect();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.action == ae::autoreseat::ATTEMPT_ACTION)
+            .count(),
+        1
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.action == "auto-reseat-notice"
+                && event.target.as_deref() == Some("scout")),
+        "no continuation"
+    );
+    let episode = ae::autoreseat::episode(&events, &rig.session, "spawned.0", "scout");
+    let clear = ae::autoreseat::Pane {
+        frame: ae::autoreseat::Frame::Clear,
+        human_prompt: false,
+        client_input: None,
+        login: false,
+    };
+    let future = ae::time::Timestamp::now().epoch() + 86_400;
+    assert_eq!(
+        ae::autoreseat::decide(episode.as_ref(), 0, &clear, future),
+        ae::autoreseat::Decision::Rest,
+        "even after the human clears the dialog, this committed move is terminal"
+    );
+    let launched = rig.launched();
+    let _ = automatic_leg(&rig);
+    assert_eq!(rig.launched(), launched, "no second move");
+    assert_consent_receipt_empty(&receipt);
+}
+
+const COPY_SOURCE: &str = "copy-source";
+const COPY_TARGET: &str = "copy-target";
+const COPY_PAIR: &str = "copy-source, copy-target";
+const COPY_WIDE: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.354-account-team-120x40.txt");
+const COPY_MAX: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.354-account-max-120x40.txt");
+const COPY_OLD: &str = include_str!(
+    "../fixtures/claude-copy-session/claude-copy-session-account-2026-12-21-80col.txt"
+);
+
+// Client labels deliberately differ from both profile names and store names.
+// The successor resolves its client through a real [clients] config row.
+pub(super) fn consent_clients(rig: &Rig, allow: &str, ambiguous: bool) {
+    let config = rig.scratch.join("config");
+    let mut body = std::fs::read_to_string(&config).expect("fixture config");
+    let binary = rig.scratch.join("tools/claude");
+    let script = rig.scratch.join("claude.pl");
+    for (name, client) in [("a", COPY_SOURCE), ("b", COPY_TARGET)] {
+        let prefix = format!("fake-claude-{name} = ");
+        let row = body
+            .lines()
+            .find(|line| line.starts_with(&prefix))
+            .expect("fixture profile")
+            .to_owned();
+        let suffix = row
+            .split_once("claude.pl")
+            .expect("fake script in profile")
+            .1;
+        body = body.replacen(
+            &row,
+            &format!("{prefix}\"{client} {}{suffix}", script.display()),
+            1,
+        );
+        assert!(std::fs::create_dir_all(account(rig, name)).is_ok());
+    }
+    body = body.replace(
+        "[workspace]\n",
+        &format!("[workspace]\naccount_copy = {allow}\n"),
+    );
+    let _ = write!(
+        body,
+        "\n[clients]\n{COPY_SOURCE} = {} config_home={}\n{COPY_TARGET} = {} config_home={}\n",
+        binary.display(),
+        account(rig, "a").display(),
+        binary.display(),
+        account(rig, "b").display()
+    );
+    if ambiguous {
+        let _ = writeln!(
+            body,
+            "copy-alias = {} config_home={}",
+            binary.display(),
+            account(rig, "a").display()
+        );
+    }
+    write(&config, body.as_bytes());
+}
+
+fn copy_selection(frame: &str, choice: &str) -> String {
+    frame
+        .replace("❯ Exit Claude Code", "  Exit Claude Code")
+        .replace(&format!("  {choice}"), &format!("❯ {choice}"))
+}
+
+pub(super) fn assert_authorized_copy(
+    rig: &Rig,
+    (pane, slot, seat, id): (&str, &str, &str, &str),
+    receipt: &Path,
+    wire: &[u8],
+    prior_pid: Option<u32>,
+) {
+    let shown = crate::support::observe(
+        |args| rig.tmux(args),
+        &["capture-pane", "-p", "-t", pane],
+        std::time::Instant::now() + crate::support::SETUP_WAIT,
+        |frame| frame.contains("cache warm"),
+    );
+    assert!(!shown.contains("This session belongs to another account"));
+    assert_eq!(rig.meta_row(&format!("profile.{slot}")), "fake-claude-b");
+    assert_eq!(rig.meta_row(&format!("harness_session.{slot}")), id);
+    assert_eq!(rig.meta_row(&format!("client.{slot}")), COPY_TARGET);
+    assert!(rig.launched().contains(&format!("--resume {id}")));
+    let pid = rig
+        .tool_pid(pane, "claude")
+        .expect("successor remains live");
+    let drawn_pid =
+        std::fs::read_to_string(rig.scratch.join("consent-start")).expect("first drawing PID");
+    assert_eq!(drawn_pid.trim().parse::<u32>().expect("PID"), pid);
+    let start_meta = std::fs::read_to_string(rig.scratch.join("consent-meta-start"))
+        .expect("first drawing launch");
+    let prefix = format!("launch_id.{slot}=");
+    let launch = start_meta
+        .lines()
+        .find_map(|row| row.strip_prefix(&prefix))
+        .expect("the launch generation");
+    assert_eq!(rig.meta_row(&format!("launch_id.{slot}")), launch);
+    if let Some(old) = prior_pid {
+        assert_ne!(pid, old, "move replaced the predecessor");
+    }
+    assert_eq!(
+        consent_wire(receipt),
+        wire,
+        "only the measured Down keys and Enter"
+    );
+    let journal = rig.events();
+    let events: Vec<_> = journal
+        .lines()
+        .filter_map(|row| ae::events::Event::parse_line(row).ok())
+        .collect();
+    let reservations: Vec<_> = events
+        .iter()
+        .filter(|row| row.action == "account-copy-reserved")
+        .collect();
+    assert_eq!(reservations.len(), 1, "one reservation: {journal}");
+    let success: Vec<_> = events
+        .iter()
+        .filter(|row| row.action == "account-copy")
+        .collect();
+    let [success] = success.as_slice() else {
+        panic!("one successful copy: {journal}");
+    };
+    assert_eq!(success.target.as_deref(), Some(seat));
+    let summary = success.summary.as_deref().unwrap_or_default();
+    for part in [COPY_SOURCE, COPY_TARGET, "copy and continue"] {
+        assert!(summary.contains(part), "missing {part}: {summary}");
+    }
+    assert!(
+        !journal.contains("@example.com"),
+        "account identity stays out of the journal"
+    );
+    assert!(!events.iter().any(|row| row.action == "account-copy-failed"));
+    let key_events: Vec<_> = events
+        .iter()
+        .filter(|row| row.action == "account-copy-key")
+        .collect();
+    let expected_keys = wire
+        .iter()
+        .filter(|&&byte| byte == b'B' || byte == b'\r')
+        .count();
+    assert_eq!(
+        key_events.len(),
+        expected_keys,
+        "one row per actual key: {journal}"
+    );
+    let before_key = std::fs::read_to_string(rig.scratch.join("consent-pre-key"))
+        .expect("first-key journal receipt");
+    assert!(
+        before_key.contains("account-copy-reserved"),
+        "reserve before any key: {before_key}"
+    );
+    assert!(!before_key.contains("\"action\":\"account-copy\""));
+}
+
+#[test]
+fn consent2354_allowed_distinct_clients_copy_only_the_measured_option() {
+    // Each selection gives a different independent key oracle. Never Enter
+    // from Exit or Change login. The 2.1.353 fixture remains measured too.
+    for (tag, frame, selected, wire) in [
+        (
+            "copy-exit",
+            CONSENT2354,
+            "Exit Claude Code",
+            &b"\x1b[B\x1b[B\r"[..],
+        ),
+        ("copy-change", COPY_WIDE, "Change login", &b"\x1b[B\r"[..]),
+        ("copy-ready", COPY_MAX, "Copy to ", &b"\r"[..]),
+        (
+            "copy-old",
+            COPY_OLD,
+            "Exit Claude Code",
+            &b"\x1b[B\x1b[B\r"[..],
+        ),
+    ] {
+        let rig = Rig::new(tag);
+        let pane = dead_seat(&rig);
+        consent_clients(&rig, "copy-source, missing-client, copy-target", false);
+        let receipt = consent_on_resume_frame(&rig, &copy_selection(frame, selected), "normal");
+        let (code, out, err) = reseat(&rig, "fake-claude-b");
+        assert_eq!(code, Some(0), "{tag}: {out}\n{err}");
+        assert!(
+            out.contains("conversation copied")
+                && out.contains(COPY_SOURCE)
+                && out.contains(COPY_TARGET),
+            "{out}"
+        );
+        assert!(!out.contains("@example.com") && !err.contains("@example.com"));
+        assert_authorized_copy(
+            &rig,
+            (&pane, "spawned.0", "scout", ID),
+            &receipt,
+            wire,
+            None,
+        );
+    }
+}
+
+fn assert_copy_held(
+    rig: &Rig,
+    pane: &str,
+    receipt: &Path,
+    result: &(Option<i32>, String, String),
+) -> String {
+    let (code, out, err) = result;
+    let report = format!("{out}\n{err}");
+    assert_eq!(*code, Some(3), "{report}");
+    assert!(report.contains(CONSENT_STOP), "{report}");
+    assert!(report.contains("answer") && report.contains("pane") && report.contains("undo"));
+    assert!(!report.contains("@example.com"));
+    assert!(
+        rig.tool_pid(pane, "claude").is_some(),
+        "successor remains live"
+    );
+    let journal = rig.events();
+    assert!(
+        !journal.contains("\"action\":\"account-copy\""),
+        "no successful copy: {journal}"
+    );
+    assert!(!journal.contains("@example.com"));
+    assert!(receipt.is_file(), "the successor drew its dialog");
+    report
+}
+
+#[test]
+fn consent2354_account_copy_requires_both_global_clients_and_unambiguous_origin() {
+    for (tag, allow, ambiguous, overlay) in [
+        ("copy-source-only", COPY_SOURCE, false, false),
+        ("copy-target-only", COPY_TARGET, false, false),
+        ("copy-empty", "", false, false),
+        ("copy-overlay", COPY_SOURCE, false, true),
+        ("copy-ambiguous", COPY_PAIR, true, false),
+    ] {
+        let rig = Rig::new(tag);
+        let pane = dead_seat(&rig);
+        consent_clients(&rig, allow, ambiguous);
+        if overlay {
+            write(
+                &rig.scratch.join(".ae/config"),
+                format!("[workspace]\naccount_copy = {COPY_PAIR}\n").as_bytes(),
+            );
+        }
+        let receipt = consent_on_resume(&rig);
+        let report = assert_copy_held(&rig, &pane, &receipt, &reseat(&rig, "fake-claude-b"));
+        if ambiguous {
+            assert!(
+                report.contains("unknown"),
+                "ambiguous recorded store: {report}"
+            );
+        }
+        assert_consent_receipt_empty(&receipt);
+        assert!(
+            !rig.events().contains("account-copy-reserved"),
+            "unapproved move spends no reservation"
+        );
+    }
+}
+
+#[test]
+fn consent2354_an_unmapped_recorded_source_store_is_unknown_even_with_both_labels_listed() {
+    let rig = Rig::new("copy-unknown-source");
+    let pane = dead_seat(&rig);
+    consent_clients(&rig, COPY_PAIR, false);
+    let config = rig.scratch.join("config");
+    let body = std::fs::read_to_string(&config).expect("global config");
+    let old = account(&rig, "a");
+    let other = canonical_scratch(&rig).join("unrelated-source-home");
+    assert!(std::fs::create_dir_all(&other).is_ok());
+    let changed = body.replace(
+        &format!("config_home={}", old.display()),
+        &format!("config_home={}", other.display()),
+    );
+    assert_ne!(changed, body);
+    write(&config, changed.as_bytes());
+    let receipt = consent_on_resume(&rig);
+    let report = assert_copy_held(&rig, &pane, &receipt, &reseat(&rig, "fake-claude-b"));
+    assert!(
+        report.contains("unknown"),
+        "unmapped recorded source: {report}"
+    );
+    assert_consent_receipt_empty(&receipt);
+    assert!(!rig.events().contains("account-copy-reserved"));
+}
+
+#[test]
+fn consent2354_an_allowed_unchanged_client_still_needs_the_owner() {
+    let rig = Rig::new("copy-same");
+    let pane = dead_seat(&rig);
+    consent_clients(&rig, COPY_PAIR, false);
+    let receipt = consent_on_resume(&rig);
+    let result = rig.run("_relaunch", &["scout"]);
+    assert_copy_held(&rig, &pane, &receipt, &result);
+    assert_consent_receipt_empty(&receipt);
+    assert!(!rig.events().contains("account-copy-reserved"));
+    assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
+}
+
+#[test]
+fn consent2354_live_drift_and_the_unmeasured_org_shape_hold_even_when_listed() {
+    // Synthetic negative using the owner-described four-option shape. No
+    // vendor capture of the organization variant exists.
+    let org = COPY_WIDE
+        .replace("another account", "another organization")
+        .replace(
+            "    Change login",
+            "    Change login\n    Continue, and don't ask again for Example Data Processing Co",
+        );
+    for (tag, frame) in [
+        ("copy-org", org),
+        (
+            "copy-drift",
+            CONSENT2354.replace("    continue", "    review later"),
+        ),
+        (
+            "copy-no-selection",
+            CONSENT2354.replace("❯ Exit Claude Code", "  Exit Claude Code"),
+        ),
+        (
+            "copy-wrap-selection",
+            CONSENT2354
+                .replace("❯ Exit Claude Code", "  Exit Claude Code")
+                .replace("    continue", "  ❯ continue"),
+        ),
+        (
+            "copy-extra-option",
+            CONSENT2354.replace("    Change login", "    Change login\n    Don't ask again"),
+        ),
+    ] {
+        let rig = Rig::new(tag);
+        let pane = dead_seat(&rig);
+        consent_clients(&rig, COPY_PAIR, false);
+        let receipt = consent_on_resume_frame(&rig, &frame, "normal");
+        assert_copy_held(&rig, &pane, &receipt, &reseat(&rig, "fake-claude-b"));
+        assert_consent_receipt_empty(&receipt);
+        assert!(!rig.events().contains("account-copy-reserved"));
+    }
+}
+
+#[test]
+fn consent2354_failed_navigation_or_unproven_after_key_never_reports_success() {
+    for (tag, mode, wire) in [
+        ("copy-stay", "stay", &b"\x1b[B\x1b[B"[..]),
+        ("copy-changes", "drift", &b"\x1b[B\x1b[B"[..]),
+        ("copy-remains", "remain", &b"\x1b[B\x1b[B\r"[..]),
+        ("copy-vanishes", "vanish", &b"\x1b[B\x1b[B\r"[..]),
+        ("copy-start-change", "replace-start", &b"\x1b[B\x1b[B\r"[..]),
+        (
+            "copy-conversation-change",
+            "replace-conversation",
+            &b"\x1b[B\x1b[B\r"[..],
+        ),
+    ] {
+        let rig = Rig::new(tag);
+        let pane = dead_seat(&rig);
+        consent_clients(&rig, COPY_PAIR, false);
+        let receipt = consent_on_resume_frame(&rig, CONSENT2354, mode);
+        assert_copy_held(&rig, &pane, &receipt, &reseat(&rig, "fake-claude-b"));
+        let entered = consent_wire(&receipt);
+        // A fail-closed implementation may stop after the first unsuccessful
+        // Down. It may never press Enter on the wrong or drifted option.
+        if mode == "stay" {
+            assert!(entered == b"\x1b[B" || entered == wire, "{entered:?}");
+        } else {
+            assert_eq!(entered, wire, "{tag}");
+        }
+        let journal = rig.events();
+        assert!(
+            journal.contains("\"action\":\"account-copy-failed\""),
+            "{journal}"
+        );
+        assert_eq!(
+            journal
+                .matches("\"action\":\"account-copy-reserved\"")
+                .count(),
+            1
+        );
+    }
+}
+
+// Journal and capture witnesses at the external tmux boundary. All other
+// operations pass through verbatim on this test's private socket. In the
+// moved-selection case the vendor fake repaints between Copy's two reads.
+const COPY_TRACE_TMUX: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+use Time::HiRes qw(time);
+my $root = '__ROOT__'; my $pane = '__PANE__'; my $real = '__TMUX__';
+my $glyph = "\xe2\x9d\xaf";
+sub read_raw { open(my $f, '<:raw', $_[0]) or return ''; local $/; return <$f> // ''; }
+sub append { open(my $f, '>>', "$root/copy-trace") or die; print $f $_[0], "\n"; close($f); }
+sub capture {
+    open(my $p, '-|', $real, @ARGV) or die;
+    binmode($p, ':raw'); local $/; my $got = <$p> // '';
+    close($p) or exit 1; return $got;
+}
+my $owned = grep { $_ eq "$root/sock" } @ARGV;
+my $ours = $owned && (grep { $_ eq $pane } @ARGV);
+if ($owned && -e "$root/consent-received" && -e "$root/copy-client-input" && (grep { $_ eq 'list-clients' } @ARGV)) {
+    append('recent human input');
+    print '/dev/fixture-input | __SESSION__ | ', $pane, ' | ', int(time()), "\n";
+    exit 0;
+}
+if ($ours && -e "$root/consent-received" && (grep { $_ eq 'capture-pane' } @ARGV) && !(grep { $_ eq '-40' } @ARGV)) {
+    my $frame = capture();
+    if ($frame =~ /$glyph Exit Claude Code/ && -e "$root/copy-reserve-fail" && !-e "$root/copy-lock-created") {
+        mkdir '__JOURNAL__.lock' or die 'reservation failure fixture';
+        open(my $created, '>', "$root/copy-lock-created") or die; close($created);
+    }
+    if ($frame =~ /$glyph Copy to / && -e "$root/copy-move-selection" && read_raw("$root/copy-trace") =~ /^read Copy$/m) {
+        open(my $move, '>', "$root/consent-repaint-exit") or die; close($move);
+        for (1..200) { last if -e "$root/consent-repainted"; select undef, undef, undef, 0.01; }
+        die 'fixture redraw not acknowledged' unless -e "$root/consent-repainted";
+        $frame = capture();
+    }
+    if ($frame =~ /$glyph Exit Claude Code/) { append('read Exit'); }
+    elsif ($frame =~ /$glyph Change login/) { append('read Change'); }
+    elsif ($frame =~ /$glyph Copy to /) { append('read Copy'); }
+    elsif ($frame =~ /cache warm/) { append('read Idle'); }
+    print $frame; exit 0;
+}
+if ($ours && -e "$root/consent-received" && (grep { $_ eq 'send-keys' } @ARGV)) {
+    for my $key (grep { $_ eq 'Down' || $_ eq 'Enter' } @ARGV) {
+        my $journal = read_raw('__JOURNAL__');
+        my $reserved = () = $journal =~ /"action":"account-copy-reserved"/g;
+        my $prior_keys = () = $journal =~ /"action":"account-copy-key"/g;
+        append("key $key reserved=$reserved prior=$prior_keys");
+    }
+}
+exec {$real} $real, @ARGV; die 'tmux exec';
+"#;
+
+fn copy_trace_reseat(rig: &Rig, pane: &str, mode: &str) -> (Option<i32>, String, String) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let seam = rig.scratch.join("copy-seam/tmux");
+    let path = super::cli::shadowed_path();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("tmux"))
+        .find(|path| path.is_file())
+        .expect("real tmux");
+    write(
+        &seam,
+        COPY_TRACE_TMUX
+            .replace("__ROOT__", &rig.scratch.display().to_string())
+            .replace("__PANE__", pane)
+            .replace("__SESSION__", &rig.session)
+            .replace("__TMUX__", &real.display().to_string())
+            .replace(
+                "__JOURNAL__",
+                &rig.dir.join("events.jsonl").display().to_string(),
+            )
+            .as_bytes(),
+    );
+    std::fs::set_permissions(&seam, std::fs::Permissions::from_mode(0o755))
+        .expect("tmux seam executable");
+    crate::warm::script(&seam);
+    if mode != "normal" {
+        write(&rig.scratch.join(format!("copy-{mode}")), b"yes");
+    }
+    let output = super::cli::ae()
+        .env("TMUX", format!("{},0,0", rig.sock.display()))
+        .env("TMUX_PANE", &rig.main_pane)
+        .env("AE_HOME", &rig.scratch)
+        .env(
+            "PATH",
+            format!("{}:{path}", seam.parent().expect("seam dir").display()),
+        )
+        .env_remove("AE_SENDER_OVERRIDE")
+        .args(["reseat", &rig.session, "scout", "--using", "fake-claude-b"])
+        .output()
+        .expect("actual move with external capture witness");
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn consent2354_proves_each_equal_read_pair_before_advancing_or_confirming() {
+    for moved in [false, true] {
+        let rig = Rig::new(if moved {
+            "copy-second-read"
+        } else {
+            "copy-read-pairs"
+        });
+        let pane = dead_seat(&rig);
+        consent_clients(&rig, COPY_PAIR, false);
+        let receipt = consent_on_resume(&rig);
+        let result =
+            copy_trace_reseat(&rig, &pane, if moved { "move-selection" } else { "normal" });
+        let trace =
+            std::fs::read_to_string(rig.scratch.join("copy-trace")).expect("capture and key trace");
+        let lines: Vec<_> = trace.lines().collect();
+        let keys: Vec<_> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.starts_with("key "))
+            .collect();
+        let first = keys.first().expect("the first Down").0;
+        assert!(
+            lines[..first]
+                .iter()
+                .filter(|&&row| row == "read Exit")
+                .count()
+                >= 2,
+            "{trace}"
+        );
+        for (index, (_, key)) in keys.iter().enumerate() {
+            assert!(
+                key.ends_with(&format!("reserved=1 prior={index}")),
+                "{trace}"
+            );
+        }
+        if moved {
+            assert_copy_held(&rig, &pane, &receipt, &result);
+            assert_eq!(consent_wire(&receipt), b"\x1b[B\x1b[B");
+            assert!(
+                lines.contains(&"read Copy") && rig.scratch.join("consent-repainted").is_file(),
+                "{trace}"
+            );
+            assert_eq!(
+                keys.len(),
+                2,
+                "no Enter after the second read changes: {trace}"
+            );
+        } else {
+            assert_eq!(result.0, Some(0), "{result:?}");
+            assert_authorized_copy(
+                &rig,
+                (&pane, "spawned.0", "scout", ID),
+                &receipt,
+                b"\x1b[B\x1b[B\r",
+                None,
+            );
+            let [_, second, enter] = keys.as_slice() else {
+                panic!("two Down keys then Enter: {trace}");
+            };
+            assert!(
+                lines[second.0 + 1..enter.0]
+                    .iter()
+                    .filter(|&&row| row == "read Copy")
+                    .count()
+                    >= 2,
+                "{trace}"
+            );
+            assert!(
+                lines[enter.0 + 1..]
+                    .iter()
+                    .filter(|&&row| row == "read Idle")
+                    .count()
+                    >= 2,
+                "{trace}"
+            );
+        }
+    }
+}
+
+#[test]
+fn consent2354_automatic_allowed_move_answers_then_continues_the_carried_turn() {
+    let rig = Rig::new("copy-auto-allowed");
+    let pane = automatic_carry(&rig, "fake-claude-b");
+    let old = rig.tool_pid(&pane, "claude").expect("limited predecessor");
+    consent_clients(&rig, COPY_PAIR, false);
+    let receipt = consent_on_resume(&rig);
+    let (code, err) = automatic_leg(&rig);
+    assert_eq!(code, Some(0), "{err}");
+    assert_authorized_copy(
+        &rig,
+        (&pane, "spawned.0", "scout", ID),
+        &receipt,
+        b"\x1b[B\x1b[B\r",
+        Some(old),
+    );
+    let continuation = std::fs::read_to_string(rig.scratch.join("consent-continued"))
+        .expect("post-copy continuation receipt");
+    assert!(
+        continuation.contains("conversation came with you"),
+        "{continuation}"
+    );
+    assert_eq!(
+        continuation.matches("Restore your state first").count(),
+        1,
+        "one continuation after a proven copy: {continuation}"
+    );
+    let journal = rig.events();
+    assert!(
+        journal.contains("\"action\":\"auto-reseat-done\""),
+        "{journal}"
+    );
+}
+
+#[test]
+fn consent2354_overlay_cannot_rebind_an_allowed_client_to_another_store() {
+    let rig = Rig::new("copy-overlay-rebind");
+    let pane = dead_seat(&rig);
+    consent_clients(&rig, COPY_PAIR, false);
+    let redirected = canonical_scratch(&rig).join("other-home");
+    assert!(std::fs::create_dir_all(&redirected).is_ok());
+    write(
+        &rig.scratch.join(".ae/config"),
+        format!(
+            "[clients]\n{COPY_TARGET} = {} config_home={}\n",
+            rig.scratch.join("tools/claude").display(),
+            redirected.display()
+        )
+        .as_bytes(),
+    );
+    let receipt = consent_on_resume(&rig);
+    assert_copy_held(&rig, &pane, &receipt, &reseat(&rig, "fake-claude-b"));
+    assert_eq!(
+        rig.meta_row("config_home.spawned.0"),
+        redirected.display().to_string(),
+        "the overlay actually selected a different store"
+    );
+    assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
+    assert_consent_receipt_empty(&receipt);
+    assert!(!rig.events().contains("account-copy-reserved"));
+}
+
+#[test]
+fn consent2354_doctor_names_an_unknown_allow_list_client() {
+    let rig = Rig::new("copy-doctor");
+    consent_clients(&rig, "copy-source, missing-copy-client, copy-target", false);
+    let (_code, out, err) = rig.run_top(&rig.main_pane, &["doctor"]);
+    let report = format!("{out}\n{err}");
+    assert!(
+        report
+            .lines()
+            .any(|line| line.contains("account_copy") && line.contains("missing-copy-client")),
+        "{report}"
+    );
+}
+
+#[test]
+fn consent2354_unsafe_input_or_reservation_failure_sends_no_key() {
+    for mode in ["client-input", "reserve-fail"] {
+        let rig = Rig::new(mode);
+        let pane = dead_seat(&rig);
+        consent_clients(&rig, COPY_PAIR, false);
+        let receipt = consent_on_resume(&rig);
+        let (code, out, err) = copy_trace_reseat(&rig, &pane, mode);
+        // If the journal is unavailable, the move may be unable to persist
+        // its normal hold report. It must still refuse any automatic answer.
+        assert_ne!(code, Some(0), "{mode}: {out}\n{err}");
+        let trace =
+            std::fs::read_to_string(rig.scratch.join("copy-trace")).expect("capture seam ran");
+        if mode == "reserve-fail" {
+            assert!(rig.scratch.join("copy-lock-created").is_file());
+            std::fs::remove_dir(rig.dir.join("events.jsonl.lock")).expect("remove fixture lock");
+        } else {
+            assert!(trace.contains("recent human input"), "{trace}");
+        }
+        assert!(
+            !trace.lines().any(|line| line.starts_with("key ")),
+            "{trace}"
+        );
+        assert_consent_receipt_empty(&receipt);
+        assert!(rig.capture(&pane).contains("❯ Exit Claude Code"));
+    }
+}
