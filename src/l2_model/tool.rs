@@ -2512,6 +2512,15 @@ impl ToolKind {
         matches!(self, Self::Claude)
     }
 
+    /// Whether a fresh start of this harness proves which instructions its
+    /// conversation holds, and an exact resume keeps that proof
+    /// ([`crate::policy`]): only Claude and Codex are measured. The context
+    /// channel alone does not show it.
+    #[must_use]
+    pub(crate) const fn proves_instructions(self) -> bool {
+        matches!(self, Self::Claude | Self::Codex)
+    }
+
     /// Whether this tool classified to a known harness (vs the unknown
     /// fallback a bare name falls toward).
     #[must_use]
