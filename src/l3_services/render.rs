@@ -482,6 +482,10 @@ const RULE_TEAMS_POST: &str = r"UNRESOLVED TEAMS POST: when you run the Teams br
 /// every other seat.
 const RULE_REFRESH: &str = r"REFRESH OF A SEAT: `ae refresh <session> [agent] --expect-uuid <uuid>` gives one Claude or Codex seat of another session its current instructions and keeps its conversation; without an agent it means the main seat. Use it only for a seat whose line in `ae list` or `ae brief` names `ae refresh`. Read the session's `uuid` from `ae list --all --json` right before it. Run it as a background call, because it takes up to 17 minutes. A refusal names its reason and changes nothing. Never repeat it only because the seat still reads stale: report the result line to the owner first. It never takes this seat.";
 
+/// Operating rule: a seat whose screen ae cannot read. The orchestrator reads
+/// it: the change pulse names such a seat of another session.
+const RULE_DIALOG: &str = r"DIALOG STUCK: a `dialog:` change line names a seat whose screen ae cannot read. Inspect it with `ae @<session> peek <agent>` and hand the seat to the owner with the line's ids. Never type or press anything in that seat's pane; ae has no answer route for it yet.";
+
 /// The operating rule the audience `audience` reads, empty when it reads none
 /// of its own: what the Instructions tab shows under that audience. The seat
 /// context joins the rules of every audience a seat receives.
@@ -490,7 +494,7 @@ fn audience_operating(audience: Audience) -> String {
         Audience::Every => RULE_BRIDGED.to_owned(),
         Audience::Workers => String::new(),
         Audience::LeadPair => RULE_TEAMS_POST.to_owned(),
-        Audience::Orchestrator => format!("{RULE_TEAMS_POST} {RULE_REFRESH}"),
+        Audience::Orchestrator => format!("{RULE_TEAMS_POST} {RULE_REFRESH} {RULE_DIALOG}"),
     }
 }
 
