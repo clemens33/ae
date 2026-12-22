@@ -3640,32 +3640,70 @@ mod tests {
         );
     }
 
-    /// The mode row of a running turn, composed onto measured idle frames: no
-    /// frame the title or counter reading admits may prove rest under it.
+    /// `frame` with the measured mode suffix of a running turn composed onto it.
+    fn unknownframe_active(frame: &str) -> String {
+        let mode = frame
+            .lines()
+            .rfind(|row| row.trim_start().starts_with('⏵'))
+            .expect("mode row");
+        let active = frame.replace(mode, &format!("{} · esc to interrupt", mode.trim_end()));
+        assert_ne!(active, frame);
+        active
+    }
+
+    /// Five measured idle frames that only the title or counter reading admits.
+    const UNKNOWNFRAME_NEWLY_IDLE: [&str; 5] = [
+        unknownframe_capture!("A-idle-fullscreen-2.1.353-80x23.txt"),
+        unknownframe_capture!("B-idle-classic-2.1.353-120x40.txt"),
+        unknownframe_capture!("A-B-idle-fullscreen-2.1.353-80x23.txt"),
+        unknownframe_capture!("Anext-Bcut-idle-fullscreen-2.1.354-80x23.txt"),
+        unknownframe_capture!("Afoot-B-idle-classic-2.1.354-80x24.txt"),
+    ];
+
     #[test]
-    fn unknownframe_a_running_mode_row_refuses_every_newly_read_rest() {
-        for frame in [
-            unknownframe_capture!("A-idle-fullscreen-2.1.353-80x23.txt"),
-            unknownframe_capture!("B-idle-classic-2.1.353-120x40.txt"),
-            unknownframe_capture!("A-B-idle-fullscreen-2.1.353-80x23.txt"),
-            unknownframe_capture!("Anext-Bcut-idle-fullscreen-2.1.354-80x23.txt"),
-            unknownframe_capture!("Afoot-B-idle-classic-2.1.354-80x24.txt"),
-        ] {
-            let mode = frame
-                .lines()
-                .rfind(|row| row.trim_start().starts_with('⏵'))
-                .expect("mode row");
-            let running = frame.replace(mode, &format!("{} · esc to interrupt", mode.trim_end()));
-            assert_ne!(running, frame);
+    fn unknownframe_a_running_mode_row_refuses_every_newly_read_idle_frame() {
+        for frame in UNKNOWNFRAME_NEWLY_IDLE {
+            let active = unknownframe_active(frame);
             assert_eq!(
-                classify(&running, ToolKind::Claude),
+                classify(&active, ToolKind::Claude),
                 HarnessState::Unknown,
-                "{running}"
+                "{active}"
             );
+        }
+    }
+
+    #[test]
+    fn unknownframe_a_running_mode_row_refuses_every_newly_read_dictation_start() {
+        for frame in UNKNOWNFRAME_NEWLY_IDLE {
+            let active = unknownframe_active(frame);
             assert_eq!(
-                super::dictation_start_state(&running, ToolKind::Claude),
+                super::dictation_start_state(&active, ToolKind::Claude),
                 HarnessState::Unknown,
-                "{running}"
+                "{active}"
+            );
+        }
+    }
+
+    /// The vendor's own armed resume is an observation, not a proof of rest: the
+    /// limit wake forgets it on one false read, so the mode row never hides it.
+    #[test]
+    fn unknownframe_the_armed_resume_is_seen_under_a_title_in_either_mode() {
+        let frame = include_str!(
+            "../../tests/fixtures/claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt"
+        );
+        let mut rows: Vec<_> = frame.lines().map(str::to_owned).collect();
+        let at = rows
+            .iter()
+            .rposition(|row| row.trim() == "❯")
+            .expect("prompt");
+        let width = rows[at + 1].trim_end().chars().count();
+        let suffix = " Probe title words (Branch 2) ─";
+        rows[at - 1] = format!("{}{suffix}", "─".repeat(width - suffix.chars().count()));
+        let titled = rows.join("\n");
+        for seen in [unknownframe_active(&titled), titled] {
+            assert!(
+                super::auto_continue_armed(&seen, ToolKind::Claude),
+                "{seen}"
             );
         }
     }
@@ -3703,40 +3741,48 @@ mod tests {
         assert!(super::transcribing(&titled), "{titled}");
     }
 
-    /// Rows of the right width that miss the measured form in one detail.
     #[test]
-    fn unknownframe_malformed_scroll_notice_and_counter_rows_prove_nothing() {
+    fn unknownframe_a_malformed_scroll_row_is_no_title() {
         let frame = unknownframe_capture!("A-B-idle-fullscreen-2.1.353-80x23.txt");
         let rows: Vec<_> = frame.lines().collect();
-        let at = unknownframe_prompt(&rows);
+        let title = rows[unknownframe_prompt(&rows) - 1];
         let scroll = unknownframe_capture!("B-scrolled-above-fullscreen-2.1.353-80x24.txt")
             .lines()
             .find(|row| row.starts_with("─── ↑ 8 more "))
             .expect("scroll");
-        let notice = unknownframe_capture!("C-idle-live-fullscreen-2.1.354-80x23.txt");
-        let tail = notice
+        let changed = frame.replace(title, &scroll.replacen('8', "x", 1));
+        assert_ne!(changed, frame);
+        assert_eq!(
+            classify(&changed, ToolKind::Claude),
+            HarnessState::Unknown,
+            "{changed}"
+        );
+    }
+
+    #[test]
+    fn unknownframe_a_tab_in_the_notice_indentation_proves_nothing() {
+        let frame = unknownframe_capture!("C-idle-live-fullscreen-2.1.354-80x23.txt");
+        let tail = frame
             .lines()
             .find(|row| row.contains("\"idleCompaction\""))
             .expect("notice tail");
-        for (whole, changed) in [
-            (
-                frame,
-                frame.replace(rows[at - 1], &scroll.replacen('8', "x", 1)),
-            ),
-            (
-                notice,
-                notice.replace(tail, &format!("  \t{}", tail.trim_start())),
-            ),
-            (
-                frame,
-                frame.replace(rows[at - 2], &format!("{:>78}", "09% until auto-compact")),
-            ),
-            (
-                frame,
-                frame.replace(rows[at - 2], &format!("{:>78}", "00% until auto-compact")),
-            ),
-        ] {
-            assert_ne!(changed, whole);
+        let changed = frame.replace(tail, &format!("  \t{}", tail.trim_start()));
+        assert_ne!(changed, frame);
+        assert_eq!(
+            classify(&changed, ToolKind::Claude),
+            HarnessState::Unknown,
+            "{changed}"
+        );
+    }
+
+    #[test]
+    fn unknownframe_a_counter_with_a_leading_zero_is_no_counter() {
+        let frame = unknownframe_capture!("A-B-idle-fullscreen-2.1.353-80x23.txt");
+        let rows: Vec<_> = frame.lines().collect();
+        let counter = rows[unknownframe_prompt(&rows) - 2];
+        for malformed in ["09% until auto-compact", "00% until auto-compact"] {
+            let changed = frame.replace(counter, &format!("{malformed:>78}"));
+            assert_ne!(changed, frame);
             assert_eq!(
                 classify(&changed, ToolKind::Claude),
                 HarnessState::Unknown,

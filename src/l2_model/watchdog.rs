@@ -5816,36 +5816,120 @@ mod tests {
         assert_ne!(limit_standing(&work, "claude"), LimitStanding::Stands);
     }
 
-    /// Both limit stop proofs refuse a titled frame whose mode row still offers
-    /// the interrupt.
+    const UNKNOWNFRAME_TITLE: &str = " Probe title words (Branch 2) ─";
+
+    /// `frame` with a title composed into the upper rule of its empty box.
+    fn unknownframe_titled(frame: &str) -> String {
+        let mut rows: Vec<_> = frame.lines().map(str::to_owned).collect();
+        let prompt = rows
+            .iter()
+            .rposition(|row| row.trim() == "❯")
+            .expect("prompt");
+        let width = rows[prompt + 1].trim_end().chars().count();
+        rows[prompt - 1] = format!(
+            "{}{UNKNOWNFRAME_TITLE}",
+            "─".repeat(width - UNKNOWNFRAME_TITLE.chars().count())
+        );
+        rows.join("\n")
+    }
+
+    /// `frame` with the measured mode suffix of a running turn composed onto it.
+    fn unknownframe_active(frame: &str) -> String {
+        let mut rows: Vec<_> = frame.lines().map(str::to_owned).collect();
+        let mode = rows
+            .iter_mut()
+            .rfind(|row| row.contains('⏵'))
+            .expect("mode row");
+        *mode = format!("{} · esc to interrupt", mode.trim_end());
+        rows.join("\n")
+    }
+
     #[test]
-    fn unknownframe_a_running_mode_row_refuses_the_titled_limit_stop() {
-        use super::{LimitStanding, limit_footer_idle, limit_standing};
-        let titled = |frame: &str| {
-            let mut rows: Vec<_> = frame.lines().map(str::to_owned).collect();
-            let prompt = rows
-                .iter()
-                .rposition(|row| row.trim() == "❯")
-                .expect("prompt");
-            let width = rows[prompt + 1].trim_end().chars().count();
-            let suffix = " Probe title words (Branch 2) ─";
-            rows[prompt - 1] = format!("{}{suffix}", "─".repeat(width - suffix.chars().count()));
-            let idle = rows.join("\n");
-            let mode = rows
-                .iter_mut()
-                .rfind(|row| row.trim_start().starts_with('⏵'))
-                .expect("mode row");
-            *mode = format!("{} · esc to interrupt", mode.trim_end());
-            (idle, rows.join("\n"))
-        };
-        let (idle, running) = titled(LIMITED_CLAUDE);
+    fn unknownframe_a_running_mode_row_refuses_the_titled_limit_cell() {
+        use super::{LimitStanding, limit_standing};
+        let idle = unknownframe_titled(LIMITED_CLAUDE);
         assert_eq!(limit_standing(&idle, "claude"), LimitStanding::Stands);
-        assert_ne!(limit_standing(&running, "claude"), LimitStanding::Stands);
-        let (idle, running) = titled(include_str!(
+        let active = unknownframe_active(&idle);
+        assert_ne!(limit_standing(&active, "claude"), LimitStanding::Stands);
+    }
+
+    #[test]
+    fn unknownframe_a_running_mode_row_refuses_the_titled_limit_footer() {
+        use super::limit_footer_idle;
+        let frame = include_str!(
             "../../tests/fixtures/claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt"
-        ));
-        assert!(limit_footer_idle(&idle, "claude"));
-        assert!(!limit_footer_idle(&running, "claude"));
+        );
+        let rule = frame
+            .lines()
+            .map(str::trim_end)
+            .rfind(|row| crate::harness_state::claude_border(row))
+            .expect("lower rule");
+        let width = rule.chars().count() - 2;
+        let counted = format!("{}\n{:>width$}", frame.trim_end(), "9% until auto-compact");
+        for idle in [unknownframe_titled(frame), counted] {
+            assert!(limit_footer_idle(&idle, "claude"), "{idle}");
+            let active = unknownframe_active(&idle);
+            assert!(!limit_footer_idle(&active, "claude"), "{active}");
+        }
+    }
+
+    /// The reconstructed login frame under a titled rule, styled, in the mode of
+    /// a running turn.
+    fn unknownframe_active_login() -> String {
+        let styled = include_str!(
+            "../../tests/fixtures/login-expiry/claude-login-expired-reconstructed.esc"
+        );
+        let title = format!(
+            "{}{UNKNOWNFRAME_TITLE}",
+            "─".repeat(45 - UNKNOWNFRAME_TITLE.chars().count())
+        );
+        let titled = styled.replacen(&"─".repeat(45), &title, 1);
+        assert_ne!(titled, styled);
+        assert!(super::login::confirmed(&titled, "claude"), "idle control");
+        unknownframe_active(&titled)
+    }
+
+    /// The plain frame of [`unknownframe_active_login`] after a retry whose
+    /// newest row is `newest`.
+    fn unknownframe_active_retry(newest: &str) -> String {
+        let plain = crate::sgr::plain_text(&unknownframe_active_login());
+        let login = plain
+            .lines()
+            .find(|row| row.contains("Login reached its time limit"))
+            .expect("login");
+        plain.replace(login, &format!("{login}\n❯ retry\n{newest}"))
+    }
+
+    #[test]
+    fn unknownframe_a_running_mode_row_refuses_the_titled_login_candidate() {
+        let plain = crate::sgr::plain_text(&unknownframe_active_login());
+        assert!(!super::login::candidate(&plain, "claude"), "{plain}");
+    }
+
+    #[test]
+    fn unknownframe_a_running_mode_row_refuses_the_confirmed_titled_login() {
+        let styled = unknownframe_active_login();
+        assert!(!super::login::confirmed(&styled, "claude"), "{styled}");
+    }
+
+    #[test]
+    fn unknownframe_a_done_row_under_a_running_mode_row_recovers_no_login() {
+        use super::login::{Newest, transcript};
+        let frame = unknownframe_active_retry("✻ Brewed for 0s · done 4:48 PM");
+        let observed = transcript(&frame, "claude").expect("titled frame");
+        assert_ne!(observed.newest, Newest::Done, "{frame}");
+        assert!(!observed.answered());
+    }
+
+    /// Recovery follows a running turn after its login row scrolled away, so the
+    /// spinner and its echo stay readable in the running mode.
+    #[test]
+    fn unknownframe_a_running_titled_retry_keeps_its_spinner_and_echo() {
+        use super::login::{Newest, transcript};
+        let frame = unknownframe_active_retry("✢ Computing… (1s · ↓ 3 tokens)");
+        let observed = transcript(&frame, "claude").expect("titled frame");
+        assert_eq!(observed.newest, Newest::Spinner, "{frame}");
+        assert_eq!(observed.echo.as_deref(), Some("❯ retry"));
     }
 
     #[test]
