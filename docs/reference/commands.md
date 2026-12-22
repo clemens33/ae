@@ -3142,7 +3142,8 @@ the bridge's own account, found by a scan.
 - `clean scans` counts the consecutive complete scans that found no copy. Only a scan that began after the post was
   dispatched counts, and a restarted scan counts only from its fresh first page. A scan cut short counts nothing. A scan
   with a copy, or with an item it cannot read, sets the count back to 0. A scan that restarts at its first page after it
-  found a copy also sets the count back to 0.
+  found a copy also sets the count back to 0. When the bridge takes a target back after a rebaseline, its scans start
+  again, so every count of that target starts again at 0.
 - `unresolved: unreadable` means the bridge state is damaged. `none` means no post is unresolved.
 
 Resolve a post by the owner's word, in exactly this order, with ONE of the two resolve words:

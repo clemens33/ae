@@ -19,8 +19,8 @@ use crate::telegram::routing::Seat;
 use super::Crash;
 use super::fixture::{
     ALPHA_SID, BASE_TIME, FAKE_ACCOUNT, FAKE_CHANNEL, FAKE_TEAM, FakeGateway, FakeWorld, LIST_TOOL,
-    RealSensorEffects, Scratch, ScriptedReply, append_chat, extract_nonce, make_session,
-    reply_list, reply_profile, reply_send, reply_tool_error, root_item,
+    OTHER_CHANNEL, RealSensorEffects, Scratch, ScriptedReply, append_chat, extract_nonce,
+    make_session, reply_list, reply_profile, reply_send, reply_tool_error, root_item,
 };
 
 const FIRST: &str = "driver-outbound-private";
@@ -439,6 +439,49 @@ fn a_window_checkpointed_before_the_dispatch_earns_it_nothing() {
     bridge.scan(&mut worker, BASE_TIME + 65, reply_list(vec![]));
     drop(worker);
     assert_eq!(bridge.row(&nonce), clean_row(1, "candidates 0"));
+}
+
+/// A store that a rebaseline left and took back (the A-B-A path of the
+/// self-hold specification) starts its scan numbers again: the clean count
+/// of its unresolved post is void, durably, before the store is bound, and a
+/// returning window that lists two copies leaves no count standing.
+#[test]
+fn a_store_taken_back_after_a_rebaseline_voids_its_clean_count() {
+    let bridge = Bridge::new("driver-aba", ScriptedReply::DropAfterRead);
+    let (mut worker, nonce) = bridge.dispatch();
+    bridge.scan(&mut worker, BASE_TIME + 65, reply_list(vec![]));
+    bridge.scan(&mut worker, BASE_TIME + 125, reply_list(vec![]));
+    drop(worker);
+    assert_eq!(bridge.row(&nonce), clean_row(2, "candidates 0"));
+    let state = &bridge.scratch.state;
+    let rebaseline = || {
+        for name in ["binding", "scan", "seen", "halt", "current_target"] {
+            let _ = fs::remove_file(state.join(name));
+        }
+        let _ = fs::remove_dir_all(state.join("ingress"));
+    };
+    rebaseline();
+    bridge.scratch.write_target(FAKE_TEAM, OTHER_CHANNEL);
+    let other = bridge.scratch.settings_all(&bridge.gateway.endpoint);
+    let target_b = Worker::open(Scratch::client(&other), state, BASE_TIME + 150).expect("open B");
+    assert!(
+        target_b.status().unresolved.is_empty(),
+        "B has its own store"
+    );
+    drop(target_b);
+    rebaseline();
+    bridge.scratch.write_target(FAKE_TEAM, FAKE_CHANNEL);
+    drop(bridge.open(BASE_TIME + 200));
+    assert_eq!(bridge.row(&nonce), clean_row(0, "no complete scan yet"));
+    let mut worker = bridge.open(BASE_TIME + 210);
+    let copies = vec![copy_of(&nonce, "copy-1"), copy_of(&nonce, "copy-2")];
+    bridge.scan(&mut worker, BASE_TIME + 265, reply_list(copies));
+    drop(worker);
+    assert_eq!(bridge.row(&nonce), clean_row(0, "candidates many"));
+    bridge
+        .resolve(&nonce, &["--not-sent"])
+        .refused_with("0 of 2 clean scans");
+    assert!(bridge.audit().is_empty());
 }
 
 /// Past the last window an intent can name, a complete window clears a
