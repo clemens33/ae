@@ -651,6 +651,63 @@ pub(crate) fn observe_identity(target: &Target, agent_bin: &str, walk_now: bool)
     identity_proven(&probe.command, agent_bin, walk)
 }
 
+/// What a start that stopped at the account-consent dialog says, in its report,
+/// its journal record and the overviews.
+pub(crate) const CONSENT_STOP: &str = "stopped at the account-consent dialog";
+
+/// Rounds of the read a started seat gets for the account-consent dialog. A
+/// pane that draws a composer, or any other human prompt, ends it early;
+/// Claude 2.1.354 drew the dialog before its first composer in every capture.
+const CONSENT_READS: u32 = 8;
+const CONSENT_POLL: Duration = Duration::from_millis(250);
+
+/// Whether the just-started seat in `target` drew the account-consent dialog:
+/// the bounded read after a move ae made, before any turn is delivered.
+pub(crate) fn consent_drawn(target: &Target, tool: crate::tool::ToolKind) -> bool {
+    if !deliver::prompt_row(Some(tool)) {
+        return false;
+    }
+    let input = tool.adapter().input;
+    for round in 0..CONSENT_READS {
+        let (capture, read) =
+            deliver::prompt_hold(&target.server, &target.pane, input.model, Some(tool));
+        if let deliver::PromptRead::Drawn(prompt) = read {
+            return prompt.kind == crate::watchdog::DialogKind::AccountSession;
+        }
+        if capture.as_deref().is_some_and(|frame| {
+            deliver::region::composer_drawn(frame, input.model, input.composed)
+        }) {
+            return false;
+        }
+        if round + 1 < CONSENT_READS {
+            std::thread::sleep(CONSENT_POLL);
+        }
+    }
+    false
+}
+
+/// The store a recorded `config_home.<slot>` row names, without its
+/// `implicit:` grammar; empty when none is recorded.
+pub(crate) fn recorded_store(row: &str) -> &str {
+    row.strip_prefix("implicit:").unwrap_or(row)
+}
+
+/// The hold a start that stopped at the account-consent dialog reports: the
+/// seat, the store it came from (the seat's records, never the dialog's text)
+/// and the profile it runs now. No account identity.
+pub(crate) fn consent_hold(target: &Target, from_store: &str, to: &str) -> String {
+    let from = if from_store.is_empty() {
+        "an unknown store"
+    } else {
+        from_store
+    };
+    format!(
+        "{CONSENT_STOP}: {} (pane {}, slot {}) from {from} to {to}; answer it in pane {}, \
+         or undo the move",
+        target.agent, target.pane, target.slot, target.pane
+    )
+}
+
 /// Everything past the lock: the launch turn, the conversation the seat came
 /// back on, the post-launch capture, and the last word.
 fn finish(
@@ -663,6 +720,17 @@ fn finish(
     err: &mut impl Write,
 ) -> io::Result<u8> {
     let tool = proven.seat.tool;
+    // The account-consent dialog ae's own restart drew holds for the human
+    // BEFORE any turn: no byte reaches the dialog, and the seat stays up.
+    if consent_drawn(target, tool) {
+        let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
+        let row =
+            |key: &str| crate::lifecycle::meta_value(&bytes, &format!("{key}.{}", target.slot));
+        let line = consent_hold(target, recorded_store(&row("config_home")), &row("profile"));
+        record(dir, actor, target, &line);
+        writeln!(err, "{line}")?;
+        return Ok(crate::orchestrator_autostart::NEEDS_HUMAN);
+    }
     let prompt = crate::launch::initial_prompt_for(tool, dir, &target.slot);
     let turn = if prompt.is_empty()
         || !crate::session_launch::launch_turn_is_pasted(tool, resuming_seat)
