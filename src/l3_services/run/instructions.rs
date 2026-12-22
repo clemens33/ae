@@ -21,7 +21,7 @@ use super::ContextRoute;
 use crate::digest::StaleInstructions;
 use crate::policy::files::{self, OnDisk};
 use crate::policy::{Age, Channel, Class, Now, Verdict, verdict};
-use crate::procs::Starts;
+use crate::procs::{Place, Starts};
 use crate::tool::ToolKind;
 use std::path::Path;
 
@@ -70,7 +70,8 @@ pub(crate) fn is_charter_seat(dir: &Path, slot: &str) -> bool {
 
 /// Judge `slot` of the session at `dir`, whose meta reads `meta`, by the proof
 /// `held` and the running `starts` ([`starts`]). `pane` is the root process of
-/// the seat's pane, where known: a proved process outside it is not the seat's.
+/// the seat's pane: a proved process outside it is not the seat's, and one that
+/// cannot be placed is not readable.
 /// The caller asks only of a live seat. `None` when the proof or the seat
 /// changed during the look. Reads, never writes.
 pub(crate) fn observe(
@@ -84,14 +85,14 @@ pub(crate) fn observe(
         // Nothing names a process, so there is none to compare.
         (OnDisk::Absent | OnDisk::Damaged | OnDisk::Blocked(_), _) => (String::new(), Some(true)),
         (OnDisk::Proof(_), None) => (String::new(), None),
-        (OnDisk::Proof(proof), Some(starts)) => {
-            let running = proof
-                .binding
-                .pid()
-                .and_then(|pid| Some(format!("{pid}:{}", starts.of(pane, pid)?)));
-            let live = Some(running.is_some());
-            (running.unwrap_or_default(), live)
-        }
+        (OnDisk::Proof(proof), Some(starts)) => match proof.binding.pid() {
+            None => (String::new(), Some(false)),
+            Some(pid) => match starts.of(pane, pid) {
+                Place::Inside(identity) => (format!("{pid}:{identity}"), Some(true)),
+                Place::Gone => (String::new(), Some(false)),
+                Place::Unknown => (String::new(), None),
+            },
+        },
     };
     let tool = ToolKind::from_binary_name(row(meta, "agent_bin", slot).unwrap_or_default());
     let mut now = Now {

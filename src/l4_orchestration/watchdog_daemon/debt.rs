@@ -65,8 +65,8 @@ impl Cycle<'_> {
                 continue;
             };
             let class = seen.verdict.class();
-            if let Some(step) = step(self.meta_dir, &meta, slot, class, now) {
-                steps.push((*slot, held, step));
+            if step(self.meta_dir, &meta, slot, class, now).is_some() {
+                steps.push((*slot, held, class));
             }
         }
         if steps.is_empty() && orphans(self.meta_dir, &meta).is_empty() {
@@ -93,7 +93,14 @@ impl Cycle<'_> {
             .filter(|(slot, held, _)| {
                 crate::run::instructions::still(self.meta_dir, &meta, slot, held)
             })
-            .map(|(slot, _, step)| (slot.to_owned(), step));
+            // Decided again on the debt of now: another watchdog may have
+            // written the first sight since.
+            .filter_map(|(slot, _, class)| {
+                Some((
+                    slot.to_owned(),
+                    step(self.meta_dir, &meta, slot, class, now)?,
+                ))
+            });
         for (slot, step) in left.chain(seen) {
             if let Err(why) = apply(self.meta_dir, &slot, &step) {
                 writeln!(

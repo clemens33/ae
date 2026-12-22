@@ -209,9 +209,7 @@ pub fn run(dir: &Path, slot: &str, pane: &str, server: &ServerId) -> u8 {
     let home = home_dir();
     let captured = match facts.tool.adapter().capture {
         CaptureSpec::HandshakeRolloutOrTui => {
-            let config_home = codex_config_home(&facts, home.as_deref());
-            capture_codex(dir, slot, pane, server, config_home.as_deref(), &facts)
-                .map(|(id, start)| Captured::new(&facts, id).for_start(start))
+            capture_codex(dir, slot, pane, server, home.as_deref(), &facts)
         }
         CaptureSpec::SessionList => born_captured(&facts, capture_opencode(dir, slot, &facts)),
         CaptureSpec::ChatHistory => home
@@ -269,9 +267,33 @@ pub struct Captured {
     born_ms: Option<i64>,
     /// The `harness_session` value the scan's own meta snapshot recorded.
     observed: Option<String>,
-    /// The process the seat's instructions proof named before the scan: a
-    /// resume keeps the launch token, so the token alone cannot name it.
+    /// What the scan looked at, on a tool whose starts leave a proof.
+    look: Option<Look>,
+}
+
+/// The start one scan was for: a resume and a fresh fallback keep the launch
+/// token, so the token alone cannot name it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Look {
+    /// The process the seat's instructions proof named.
     start: Option<String>,
+    /// The oldest birth the scan accepted.
+    floor: i64,
+    /// The store it searched.
+    config_home: crate::meta::RecordedConfigHome,
+}
+
+impl Look {
+    /// The look of a scan with `facts`, which were read after `start`: a start
+    /// writes its facts before its proof, so the pair is never newer in the
+    /// proof than in the facts.
+    fn new(start: Option<String>, facts: &Facts) -> Self {
+        Self {
+            start,
+            floor: facts.capture_floor,
+            config_home: facts.config_home.clone(),
+        }
+    }
 }
 
 impl Captured {
@@ -285,13 +307,16 @@ impl Captured {
             provenance: facts.provenance,
             born_ms: None,
             observed: None,
-            start: None,
+            look: None,
         }
     }
 
-    /// Bind this capture to the process `start` its scan was for.
-    fn for_start(self, start: Option<String>) -> Self {
-        Self { start, ..self }
+    /// Bind this capture to what its scan looked at.
+    fn looking(self, look: Look) -> Self {
+        Self {
+            look: Some(look),
+            ..self
+        }
     }
 
     /// Bind this capture to the `harness_session` value its scan saw.
@@ -375,7 +400,8 @@ pub fn attempt(dir: &Path, pending: &Pending) -> Option<Captured> {
         }
         CaptureSpec::None => None,
     };
-    found.map(|captured| captured.for_start(start))
+    let look = Look::new(start, &facts);
+    found.map(|captured| captured.looking(look))
 }
 
 // ---------------------------------------------------------------------------
@@ -604,13 +630,19 @@ fn commit_inner(dir: &Path, slot: &str, captured: &Captured, may_replace: bool) 
     if current_launch != captured.launch_id {
         return false;
     }
-    // A resume keeps the launch token, so on a tool whose starts leave a proof
-    // the process must be the scanned one too: an id found for an earlier start
-    // goes neither to the meta nor to the proof of a later one.
-    if crate::policy::Channel::of(captured.tool) == crate::policy::Channel::Measured
-        && crate::policy::files::proved_start(dir, slot) != captured.start
-    {
-        return false;
+    // An id found for an earlier start goes neither to the meta nor to the proof
+    // of a later one, which may have the same launch token.
+    if crate::policy::Channel::of(captured.tool) == crate::policy::Channel::Measured {
+        let start = crate::policy::files::proved_start(dir, slot);
+        let same = match &captured.look {
+            Some(look) => {
+                facts_from(text.as_bytes(), slot).is_some_and(|now| Look::new(start, &now) == *look)
+            }
+            None => start.is_none(),
+        };
+        if !same {
+            return false;
+        }
     }
     if matches!(captured.tool.adapter().capture, CaptureSpec::SessionList)
         && !opencode_recheck(text.as_bytes(), slot, captured)
@@ -652,7 +684,7 @@ fn commit_inner(dir: &Path, slot: &str, captured: &Captured, may_replace: bool) 
     }
     // After the meta, in the same hold: a crash or a failed write between the
     // two leaves a proof of another conversation, which reads as unknown.
-    if published && let Some(start) = &captured.start {
+    if published && let Some(start) = captured.look.as_ref().and_then(|look| look.start.as_ref()) {
         let _ = crate::policy::files::captured(dir, slot, start, &captured.id);
     }
     drop(held);
@@ -816,7 +848,7 @@ pub fn register_sid(
     }
     let captured = Captured::new(&facts, found)
         .observing(&recorded)
-        .for_start(start);
+        .looking(Look::new(start, &facts));
     let committed = if captured.launch_id.is_empty() {
         commit(dir, slot, &captured)
     } else {
@@ -877,14 +909,25 @@ fn capture_codex(
     slot: &str,
     pane: &str,
     server: &ServerId,
-    config_home: Option<&Path>,
-    facts: &Facts,
-) -> Option<(String, Option<String>)> {
+    ambient_home: Option<&Path>,
+    first: &Facts,
+) -> Option<Captured> {
     let file = sid_file(dir, slot);
     for _ in 0..POLLS {
         std::thread::sleep(POLL);
-        // Before each look: this child can run before `_run` wrote its proof.
+        // One reading for each look, the proof first: this child can run before
+        // `_run` wrote its facts and its proof, and a later start can keep the token.
         let start = crate::policy::files::proved_start(dir, slot);
+        let Some(now) = facts(dir, slot) else {
+            continue;
+        };
+        let facts = &now;
+        if facts.launch_id != first.launch_id || facts.agent != first.agent {
+            return None;
+        }
+        let config_home = codex_config_home(facts, ambient_home);
+        let config_home = config_home.as_deref();
+        let found = |id| Captured::new(facts, id).looking(Look::new(start.clone(), facts));
         #[allow(
             clippy::disallowed_methods,
             reason = "a door: reads the id codex's own _register-sid handshake wrote — see clippy.toml"
@@ -896,18 +939,20 @@ fn capture_codex(
                 .and_then(|home| scan_codex(home, facts))
                 .is_some_and(|found| found == id);
             if verified {
-                return Some((id, start));
+                return Some(found(id));
             }
         }
         if let Some(id) = config_home.and_then(|home| scan_codex(home, facts)) {
-            return Some((id, start));
+            return Some(found(id));
         }
     }
     // The TUI scrape, least reliable and therefore last: codex prints
     // `session id: <uuid>` once in its header.
     let start = crate::policy::files::proved_start(dir, slot);
+    let facts = facts(dir, slot)?;
     let read = crate::transport::capture_pane;
-    codex_tui_fallback(facts.provenance, &facts.launch_id, pane, server, read).map(|id| (id, start))
+    let id = codex_tui_fallback(facts.provenance, &facts.launch_id, pane, server, read)?;
+    Some(Captured::new(&facts, id).looking(Look::new(start, &facts)))
 }
 
 /// The codex TUI fallback behind a pane-reader seam: production passes the
@@ -3581,7 +3626,7 @@ mod tests {
             provenance: crate::meta::SeatProvenance::Inherited,
             born_ms: None,
             observed: None,
-            start: None,
+            look: None,
         };
 
         assert!(
@@ -3603,7 +3648,7 @@ mod tests {
             provenance: crate::meta::SeatProvenance::Inherited,
             born_ms: None,
             observed: None,
-            start: None,
+            look: None,
         };
         assert!(
             !commit(&dir, "spawned.0", &current),
@@ -3649,6 +3694,13 @@ mod tests {
             .expect("a whole seat")
     }
 
+    /// A capture of `id` that looked at the seat as it stands now.
+    fn looked(dir: &Path, id: &str) -> Captured {
+        let start = crate::policy::files::proved_start(dir, "main");
+        let facts = facts(dir, "main").expect("the facts");
+        attempt_captured(dir, id).looking(Look::new(start, &facts))
+    }
+
     /// What a reader says of process `pid` against the meta of now.
     fn judged(dir: &Path, pid: u32) -> crate::policy::Verdict {
         let held = crate::policy::files::read_proof(dir, "main");
@@ -3673,14 +3725,12 @@ mod tests {
         use crate::policy::Verdict;
         let dir = proved_seat("proof-capture", "pending", 11);
         assert_eq!(judged(&dir, 11), Verdict::PendingConversation);
-        let start = crate::policy::files::proved_start(&dir, "main");
-        let scan = attempt_captured(&dir, FIRST).for_start(start);
+        let scan = looked(&dir, FIRST);
         assert!(commit(&dir, "main", &scan));
         assert_eq!(judged(&dir, 11), Verdict::Current);
 
         let late = proved_seat("proof-late", "pending", 11);
-        let start = crate::policy::files::proved_start(&late, "main");
-        let scan = attempt_captured(&late, FIRST).for_start(start);
+        let scan = looked(&late, FIRST);
         proves(&late, 22);
         let before = crate::policy::files::read_proof(&late, "main");
         let meta = fs::read(late.join("meta")).expect("the meta");
@@ -3692,18 +3742,45 @@ mod tests {
             assert_eq!(fs::read(late.join("meta")).expect("the meta"), meta);
             assert_eq!(judged(&late, 22), Verdict::PendingConversation);
         }
-        let start = crate::policy::files::proved_start(&late, "main");
-        let own = attempt_captured(&late, SECOND).for_start(start);
+        let own = looked(&late, SECOND);
         assert!(commit(&late, "main", &own));
         assert_eq!(judged(&late, 22), Verdict::Current);
+    }
+
+    #[test]
+    fn a_look_at_older_facts_never_names_the_conversation_of_a_later_start() {
+        for (row, later) in [
+            ("capture_floor.main=100", "capture_floor.main=200"),
+            (
+                "config_home.main=/home/x/.codex",
+                "config_home.main=/home/y/.codex",
+            ),
+        ] {
+            let dir = proved_seat("proof-look", "pending", 11);
+            let path = dir.join("meta");
+            let text = fs::read_to_string(&path).expect("the meta") + "capture_floor.main=100\n";
+            write(&path, &text);
+            let old = facts(&dir, "main").expect("the facts of S1");
+            write(&path, &text.replace(row, later));
+            proves(&dir, 22);
+            // The crossed pair: S1's facts beside S2's start.
+            let start = crate::policy::files::proved_start(&dir, "main");
+            let crossed = attempt_captured(&dir, FIRST).looking(Look::new(start, &old));
+            assert!(!commit(&dir, "main", &crossed), "{row}");
+            assert!(!commit_authoritative(&dir, "main", &crossed), "{row}");
+            assert_eq!(
+                judged(&dir, 22),
+                crate::policy::Verdict::PendingConversation
+            );
+            assert!(commit(&dir, "main", &looked(&dir, SECOND)), "{row}");
+        }
     }
 
     #[test]
     fn a_replaced_id_loses_the_origin_also_when_only_the_meta_was_written() {
         use crate::policy::Verdict;
         let dir = proved_seat("proof-replaced", "pending", 11);
-        let start = crate::policy::files::proved_start(&dir, "main");
-        let first = attempt_captured(&dir, FIRST).for_start(start.clone());
+        let first = looked(&dir, FIRST);
         assert!(commit(&dir, "main", &first));
         assert_eq!(judged(&dir, 11), Verdict::Current);
 
@@ -3711,9 +3788,7 @@ mod tests {
         write(&dir.join("meta"), &meta.replace(FIRST, SECOND));
         assert_eq!(judged(&dir, 11), Verdict::OtherStart, "a crash in between");
 
-        let whole = attempt_captured(&dir, SECOND)
-            .observing(SECOND)
-            .for_start(start);
+        let whole = looked(&dir, SECOND).observing(SECOND);
         assert!(commit_authoritative(&dir, "main", &whole));
         assert_eq!(judged(&dir, 11), Verdict::NotProved);
     }

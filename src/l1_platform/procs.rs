@@ -127,15 +127,34 @@ pub(crate) struct Starts {
     identities: HashMap<u32, String>,
 }
 
+/// What [`Starts`] shows of one process and a pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place<'a> {
+    /// It runs as the pane's root process or below it, with this start identity.
+    Inside(&'a str),
+    /// It does not run, or its whole ancestry misses the pane.
+    Gone,
+    /// It runs, but the pane is not known or the ancestry has a gap.
+    Unknown,
+}
+
 impl Starts {
-    /// The start identity of `pid` while it runs as the root process of `pane`
-    /// or below it. `None` when it is gone or its whole ancestry misses the
-    /// pane. No `pane`, or an ancestry with a gap, proves no other place.
-    pub(crate) fn of(&self, pane: Option<u32>, pid: u32) -> Option<&str> {
-        let identity = self.identities.get(&pid)?;
-        let elsewhere = pane
-            .is_some_and(|root| root != pid && lineage(&self.procs, root, pid) == Lineage::Clear);
-        (!elsewhere).then_some(identity.as_str())
+    /// Where `pid` is, for a seat whose pane has the root process `pane`.
+    pub(crate) fn of(&self, pane: Option<u32>, pid: u32) -> Place<'_> {
+        let Some(identity) = self.identities.get(&pid) else {
+            return Place::Gone;
+        };
+        let Some(root) = pane else {
+            return Place::Unknown;
+        };
+        if root == pid {
+            return Place::Inside(identity);
+        }
+        match lineage(&self.procs, root, pid) {
+            Lineage::Under => Place::Inside(identity),
+            Lineage::Clear => Place::Gone,
+            Lineage::Broken(_) => Place::Unknown,
+        }
     }
 
     /// `None` for any row that names no process, parent and start, because a
@@ -951,8 +970,8 @@ mod statrow_tool_spec;
 #[cfg(test)]
 mod tests {
     use super::{
-        Descendancy, Proc, PsArgv, Starts, command_is_shell, descendancy, has_descendant_named,
-        parse_table,
+        Descendancy, Place, Proc, PsArgv, Starts, command_is_shell, descendancy,
+        has_descendant_named, parse_table,
     };
 
     #[test]
@@ -963,15 +982,15 @@ mod tests {
                        \x20  12    11 Tue Dec 22 10:00:01 2026\n\
                        \x20  30    29 Tue Dec 22 10:00:02 2026\n";
         let read = Starts::parse(printed).expect("whole rows");
-        let start = Some("TueDec221000012026");
-        for pane in [Some(12), Some(11), Some(10), None] {
-            assert_eq!(read.of(pane, 12), start, "{pane:?}");
+        for pane in [12, 11, 10] {
+            let inside = Place::Inside("TueDec221000012026");
+            assert_eq!(read.of(Some(pane), 12), inside, "{pane}");
         }
-        assert_eq!(read.of(Some(12), 11), None, "above the pane");
-        assert_eq!(read.of(Some(30), 12), None, "another pane");
-        assert_eq!(read.of(None, 13), None, "gone");
-        let gap = Some("TueDec221000022026");
-        assert_eq!(read.of(Some(10), 30), gap, "a gap proves no other place");
+        assert_eq!(read.of(Some(12), 11), Place::Gone, "above the pane");
+        assert_eq!(read.of(Some(30), 12), Place::Gone, "another pane");
+        assert_eq!(read.of(None, 13), Place::Gone, "no such process");
+        assert_eq!(read.of(None, 12), Place::Unknown, "no pane is known");
+        assert_eq!(read.of(Some(10), 30), Place::Unknown, "a gap above it");
         for damaged in ["x 1 Mon\n", "12 x Mon\n", "12 11\n", "12\n"] {
             assert!(
                 Starts::parse(&format!("{printed}{damaged}")).is_none(),
@@ -980,7 +999,7 @@ mod tests {
         }
         let own = std::process::id();
         let live = super::starts().expect("this host's processes");
-        assert!(live.of(Some(own), own).is_some());
+        assert!(matches!(live.of(Some(own), own), Place::Inside(_)));
     }
 
     /// The cwd proof of a wrapped trust folder rests on it: only a row naming
