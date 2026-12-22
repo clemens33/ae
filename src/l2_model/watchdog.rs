@@ -1089,7 +1089,7 @@ const CLAUDE_ANSWERED_HEAD: &str = "Claude Code will continue automatically at "
 /// its `⎿` head. Any other row first — a turn's row, an echo, prose at column 0
 /// — is no such cell.
 fn answered_above_box(buf: &str) -> bool {
-    let rows: Vec<&str> = buf.lines().collect();
+    let rows = crate::harness_state::claude_rows(buf);
     let Some(prompt) = rows
         .iter()
         .rposition(|row| row.trim_matches([' ', '\u{a0}']) == "❯")
