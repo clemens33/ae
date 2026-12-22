@@ -284,6 +284,33 @@ fn a_window_that_cannot_rule_out_a_copy_earns_no_credit() {
             "from",
             Some(Value::Null),
         )],
+        // An empty sender id.
+        vec![with(
+            root_item("empty-sender", BASE_TIME + 3, FAKE_ACCOUNT, &marked),
+            "from",
+            Some(Value::obj([("user", Value::obj([("id", Value::str(""))]))])),
+        )],
+        // An empty type.
+        vec![with(
+            root_item("empty-type", BASE_TIME + 3, FAKE_ACCOUNT, &marked),
+            "messageType",
+            Some(Value::str("")),
+        )],
+        // A reply field of the wrong shape.
+        vec![with(
+            root_item("odd-reply", BASE_TIME + 3, FAKE_ACCOUNT, &marked),
+            "replyToId",
+            Some(Value::Bool(false)),
+        )],
+        // An application field of the wrong shape.
+        vec![with(
+            root_item("odd-app", BASE_TIME + 3, FAKE_ACCOUNT, &marked),
+            "from",
+            Some(Value::obj([
+                ("user", Value::obj([("id", Value::str(FAKE_ACCOUNT))])),
+                ("application", Value::Bool(false)),
+            ])),
+        )],
     ];
     bridge.scan(
         &mut worker,
@@ -407,6 +434,25 @@ fn an_absent_or_irregular_owner_lock_refuses_with_its_reason() {
             "ae teams: state unknown (the owner lock could not be probed); nothing was resolved",
         );
     assert!(bridge.audit().is_empty());
+}
+
+#[test]
+fn a_session_meta_the_inventory_refuses_proves_no_owner_name() {
+    let bridge = Bridge::new("driver-meta-link", ScriptedReply::DropAfterRead);
+    let (worker, nonce) = bridge.dispatch();
+    drop(worker);
+    assert!(bridge.row(&nonce).starts_with("clean scans 0/2"));
+    // The same meta bytes, reached through a link the inventory refuses.
+    let meta = bridge.dir().join("meta");
+    let elsewhere = bridge.scratch.root.join("meta-elsewhere");
+    fs::rename(&meta, &elsewhere).expect("move meta");
+    std::os::unix::fs::symlink(&elsewhere, &meta).expect("link meta");
+    let status = bridge.status();
+    assert!(
+        status.contains(&format!("{nonce}  age 4m  owner row, session ?")),
+        "{status}"
+    );
+    assert!(!status.contains("session alpha"));
 }
 
 #[test]

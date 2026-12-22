@@ -73,18 +73,28 @@ fn records(ae_home: &Path) -> Vec<DurableRecord> {
     crate::inventory::durable_meta_records(&crate::inventory::Roots::under(ae_home)).records
 }
 
-/// The inventory name of the durable session whose meta carries
-/// `session_id`; `dir`, when the owner names one, must be its directory.
-/// A former incarnation, a foreign path or an unread meta proves nothing.
+/// The inventory name of the one durable session whose meta, as the
+/// inventory read it, proves `session_id`; `dir`, when the owner names one,
+/// must be its directory. A former incarnation, a foreign path, a meta the
+/// inventory refused, an invalid name or two claimants prove nothing.
 fn proven(records: &[DurableRecord], dir: Option<&Path>, session_id: &str) -> Option<String> {
     if session_id.is_empty() {
         return None;
     }
-    records
+    let mut names = records
         .iter()
         .filter(|record| dir.is_none_or(|dir| record.path == dir))
-        .find(|record| crate::meta::session_id_in(&record.path).eq_ignore_ascii_case(session_id))
-        .map(|record| record.name.clone())
+        .filter(|record| {
+            record
+                .snapshot
+                .meta
+                .as_ref()
+                .and_then(crate::meta::Meta::relay_target_id)
+                .is_some_and(|id| id.eq_ignore_ascii_case(session_id))
+        })
+        .map(|record| record.name.as_str());
+    let name = names.next()?;
+    (names.next().is_none() && crate::config::is_session_name(name)).then(|| name.to_owned())
 }
 
 /// The owner kind and its session name: `?` unproven, `-` none.

@@ -39,11 +39,13 @@ struct Item {
     created: Option<i64>,
     /// A root of type `message`: the only kind ae may ask.
     message_root: bool,
-    /// The item answers another one.
-    reply: bool,
     /// Its `messageType`, when it names one.
     kind: Option<String>,
     app: bool,
+    /// Well-formed proof that it is no copy of an outbound post: a reply id
+    /// that is a non-empty string, or an application sender object.
+    reply_proof: bool,
+    app_proof: bool,
     sender: Option<String>,
     body: Option<String>,
     extras: bool,
@@ -61,15 +63,17 @@ impl Item {
         };
         let reply = present(value.get("replyToId"));
         let kind = value.get_str("messageType").map(ToOwned::to_owned);
+        let application = from.and_then(|from| from.get("application"));
         Some(Self {
             id,
             created: value
                 .get_str("createdDateTime")
                 .and_then(Timestamp::parse_micros),
             message_root: !reply && kind.as_deref() == Some("message"),
-            reply,
             kind,
-            app: present(from.and_then(|from| from.get("application"))),
+            reply_proof: value.get_str("replyToId").is_some_and(|id| !id.is_empty()),
+            app_proof: matches!(application, Some(Value::Obj(_))),
+            app: present(application),
             sender: from
                 .and_then(|from| from.get("user"))
                 .and_then(|user| user.get_str("id"))
@@ -367,23 +371,29 @@ impl Worker {
     }
 
     /// Whether `item` may be a copy of an outbound post that its fields do
-    /// not show: a root not proven to be another kind, sender or text whose
-    /// type, sender or body is missing.
+    /// not show. Only a well-formed field excludes a copy: a reply id, an
+    /// application object, another non-empty type or sender, a body without
+    /// the `[ae ` mark, or a known id. Everything else is either a readable
+    /// candidate shape, which [`Self::candidate`] weighs, or hides one.
     fn hides_copy(&self, item: &Item) -> bool {
         let account = self.client.settings().account_id();
-        let excluded = item.reply
-            || item.app
-            || item.kind.as_deref().is_some_and(|kind| kind != "message")
-            || item
-                .sender
-                .as_deref()
-                .is_some_and(|sender| sender != account)
+        let other = |field: Option<&str>, own: &str| {
+            field.is_some_and(|field| !field.is_empty() && field != own)
+        };
+        let excluded = item.reply_proof
+            || item.app_proof
+            || other(item.kind.as_deref(), "message")
+            || other(item.sender.as_deref(), account)
             || item
                 .body
                 .as_deref()
                 .is_some_and(|body| !body.starts_with("[ae "))
             || self.sent_ids.contains(&item.id);
-        !excluded && (item.kind.is_none() || item.sender.is_none() || item.body.is_none())
+        let readable = item.message_root
+            && !item.app
+            && item.sender.as_deref() == Some(account)
+            && item.body.is_some();
+        !excluded && !readable
     }
 
     /// Dispose one item once, or keep it for a later scan.

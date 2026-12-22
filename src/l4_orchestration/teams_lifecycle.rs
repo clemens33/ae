@@ -537,8 +537,9 @@ pub fn actor(
     if slot.is_none_or(str::is_empty) {
         return Ok("human".to_owned());
     }
-    let named = |name: Option<&str>| name.filter(|name| !name.is_empty());
-    match (named(session), named(agent)) {
+    let session = session.filter(|name| !name.is_empty());
+    let agent = agent.filter(|name| !name.is_empty());
+    match (session, agent) {
         (Some(session), Some(agent)) => Ok(format!("{session}/{agent}")),
         _ => Err(SEAT_UNNAMED),
     }
