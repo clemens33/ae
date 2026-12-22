@@ -738,4 +738,8 @@ pub fn receipt_source(event: &Event) -> Option<(&str, &str)> {
 
 #[cfg(test)]
 #[path = "dialog_spec.rs"]
+#[allow(
+    clippy::cloned_ref_to_slice_refs,
+    reason = "the frozen acceptance specs build one-row journals by clone"
+)]
 mod spec;
