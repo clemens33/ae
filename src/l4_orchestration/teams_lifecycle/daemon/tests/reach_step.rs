@@ -264,3 +264,51 @@ fn an_episode_the_outbound_pass_opens_is_proved_by_the_profile_per_backoff_step(
         "each proof was the profile, never the list: {seen:?}"
     );
 }
+
+/// A stop recorded while the loop sleeps toward a far wake ends the loop
+/// within about one slice, not at the wake.
+#[test]
+fn a_stop_during_the_sleep_ends_the_loop_within_a_slice() {
+    let gateway = Gateway::new();
+    let scratch = ScratchDir::new("drv-serve-stop");
+    let paths = plant_settings_files(&scratch.root, &gateway.endpoint, true);
+    let state = paths.ae_home.join("teams");
+    fs::create_dir_all(&state).expect("state");
+    let config = paths.config.clone();
+    let (done, finished) = std::sync::mpsc::channel();
+    let worker_loop = std::thread::spawn(move || {
+        let settings = load_settings(&paths.config, &paths.home)
+            .expect("settings")
+            .expect("present");
+        let now = crate::time::Timestamp::now().epoch();
+        let mut worker = Worker::open(Client::new(settings.clone()), &state, now).expect("worker");
+        let mut pumps = crate::teams::Pumps::new(&state, &settings, now - 600).expect("pumps");
+        // A healthy gateway: the next wake is a whole poll away.
+        let timers = Timers::new(now, Duration::from_mins(10));
+        let code = super::super::serve(
+            timers,
+            (&mut worker, &mut pumps),
+            (&Nobody, &Nobody, &paths),
+            &mut Vec::new(),
+        );
+        let _ = done.send(code);
+    });
+    // The loop passed its admission and ran a turn once the gateway saw a list.
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !gateway.seen().iter().any(|tool| tool == LIST_TOOL) {
+        assert!(std::time::Instant::now() < deadline, "the loop ran no turn");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let off = fs::read_to_string(&config)
+        .expect("config")
+        .replace("enabled = true", "enabled = false");
+    let staged = config.with_extension("stop");
+    fs::write(&staged, off).expect("stage stop");
+    fs::rename(&staged, &config).expect("publish stop");
+    assert_eq!(
+        finished.recv_timeout(Duration::from_secs(20)),
+        Ok(0),
+        "the loop ended at the next slice after the stop"
+    );
+    worker_loop.join().expect("loop joined");
+}

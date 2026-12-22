@@ -302,3 +302,68 @@ pub fn write_spawning(state_dir: &Path, at: i64) -> std::io::Result<()> {
 pub fn void_spawning(state_dir: &Path) -> std::io::Result<()> {
     store::publish_private_in(state_dir, SPAWNING_FILE, b"")
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "test code plants its scratch state directly"
+    )]
+
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    use super::{Source, SourceRead, read};
+
+    #[test]
+    fn a_state_directory_reached_through_a_link_is_damaged_not_read() {
+        let root = std::env::temp_dir().join(format!("ae-source-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let real = root.join("real");
+        fs::create_dir_all(&real).expect("real state");
+        fs::write(real.join("source"), b"v1\t/config\t/home\n").expect("valid record");
+        let state = root.join("teams");
+        symlink(&real, &state).expect("linked state");
+        let through_link = read(&state);
+        let direct = read(&real);
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(through_link, SourceRead::Damaged);
+        assert_eq!(
+            direct,
+            SourceRead::Recorded(Source {
+                config: "/config".into(),
+                home: "/home".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_failed_write_says_whether_the_row_was_renamed_into_place() {
+        let why = || std::io::Error::other("disk full");
+        assert_eq!(
+            super::WriteFailed::Unwritten(why()).to_string(),
+            "disk full"
+        );
+        assert_eq!(
+            super::WriteFailed::Unsynced(why()).to_string(),
+            "the source was renamed into place, but its directory could not be synced (disk full)"
+        );
+    }
+
+    #[test]
+    fn a_spawning_row_holds_only_a_canonical_decimal() {
+        let parse = |text: &str| super::parse_spawning(text.as_bytes());
+        assert_eq!(parse("v1\t0\n"), Some(0));
+        assert_eq!(parse("v1\t1797768000\n"), Some(1_797_768_000));
+        for damaged in [
+            "v1\t\n",
+            "v1\t00\n",
+            "v1\t012\n",
+            "v1\t-1\n",
+            "v1\t+1\n",
+            "v1\t1",
+        ] {
+            assert_eq!(parse(damaged), None, "{damaged:?}");
+        }
+    }
+}
