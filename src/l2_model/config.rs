@@ -2157,6 +2157,20 @@ fn expand_client_home(
     Ok(path.clone())
 }
 
+/// The store client `label` runs its tool under, as declared: its expanded
+/// `config_home`, or the tool's default under `home` when it declares none.
+/// `None` when ae cannot name it (no `HOME`, an unusable `config_home`, or a
+/// tool without a store).
+#[must_use]
+pub fn client_store(label: &str, client: &Client, home: Option<&Path>) -> Option<PathBuf> {
+    match &client.config_home {
+        Some(raw) => expand_client_home(None, label, raw, client.tool, home)
+            .ok()
+            .map(PathBuf::from),
+        None => Some(home?.join(client.tool.adapter().config_home_default?)),
+    }
+}
+
 /// Replace `key`'s value in place (keeping its position), else append.
 fn upsert<T>(rows: &mut Vec<(String, T)>, key: &str, value: T) {
     match rows.iter_mut().find(|(k, _)| k == key) {
@@ -2640,6 +2654,44 @@ impl AutoTrust {
     #[must_use]
     pub fn answers(&self) -> bool {
         *self == Self::On
+    }
+}
+
+/// The global `[workspace] account_copy` allow-list: the `[clients]` between
+/// which a move ae made may answer Claude's account-consent dialog with its
+/// copy option. Empty, the default, answers never.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountCopy {
+    /// The listed client names, trimmed, in their order.
+    pub listed: Vec<String>,
+}
+
+impl AccountCopy {
+    /// Whether `client` is listed.
+    #[must_use]
+    pub fn lists(&self, client: &str) -> bool {
+        self.listed.iter().any(|name| name == client)
+    }
+}
+
+/// GLOBAL ONLY, so a project `.ae/config` never votes and never widens it. A
+/// comma list of client names; an absent file or key, an empty value and every
+/// reader error list nothing, so a policy ae cannot read answers nothing.
+#[must_use]
+pub fn global_account_copy(global: Option<&Path>) -> AccountCopy {
+    let Some(file) = global else {
+        return AccountCopy::default();
+    };
+    match read_global_workspace_key(file, "account_copy") {
+        Ok(Some(value)) => AccountCopy {
+            listed: value
+                .split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        },
+        _ => AccountCopy::default(),
     }
 }
 
