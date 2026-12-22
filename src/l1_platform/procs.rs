@@ -163,11 +163,11 @@ impl Starts {
         let mut read = Self::default();
         for line in printed.lines().filter(|line| !line.trim().is_empty()) {
             let (pid, rest) = split_first_token(line)?;
-            let (ppid, start) = split_first_token(rest)?;
+            let (parent, start) = split_first_token(rest)?;
             let pid = pid.parse().ok()?;
             read.procs.push(Proc {
                 pid,
-                ppid: ppid.parse().ok()?,
+                ppid: parent.parse().ok()?,
                 comm: String::new(),
             });
             read.identities.insert(pid, start_identity(start)?);

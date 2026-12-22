@@ -911,12 +911,11 @@ fn build_with_snapshot(
     slot: &str,
     command_snapshot: Option<&str>,
 ) -> Result<(Plan, Choice, proof::Start), String> {
+    // Before the seat: an id that changes from here on differs from the one the
+    // proof's writer finds, so the texts of this seat never bind to that session.
+    let session_id = meta_session_id(dir);
     let mut seat = read_seat(dir, slot, command_snapshot)?;
-    let mode = if crate::lifecycle::path_exists(&started_marker(dir, slot)) {
-        Mode::Resume
-    } else {
-        Mode::Create
-    };
+    let mode = launch_mode(dir, slot);
     // A resumed seat honors a recorded manual model; a fresh one never does —
     // a new conversation starts from the profile, exactly as before.
     let (model_notice, refusal) = if mode == Mode::Resume {
@@ -967,23 +966,13 @@ fn build_with_snapshot(
     apply_tier(&mut seat);
     let composed = compose(dir, slot, &seat, &ctx, mode, exact)?;
     let choice = choice(&seat, slot, probe, composed.fresh.as_ref());
-    let start = proof::Start {
-        tool: seat.tool,
-        session: seat.session.clone(),
-        agent: seat.agent.clone(),
-        session_id: seat.session_id.clone(),
-        store: crate::policy::files::store_of(&identity.recorded),
-        id: choice.0.id.clone(),
-        conversation: match probe {
-            Some(Probe::Found) => proof::Conversation::Found,
-            Some(Probe::Unprobed) => proof::Conversation::Unnamed,
-            _ => proof::Conversation::Fresh,
-        },
-        handed: crate::policy::Handed {
-            render: handed.clone(),
-            spend,
-        },
-    };
+    let start = proof_start(
+        &seat,
+        session_id,
+        &identity.recorded,
+        (&choice.0.id, probe),
+        (handed.clone(), spend),
+    );
     let resume_notice = crate::conversation::notice(slot, &choice.0, seat.tool.as_str());
     let words = crate::words::split_words(&composed.cmd, &env_lookup)?;
     let (mut prefix, mut argv) = peel_env(words)?;
@@ -1028,6 +1017,40 @@ fn build_with_snapshot(
         },
     };
     Ok((plan, choice, start))
+}
+
+/// Whether this launch resumes a seat that started before.
+fn launch_mode(dir: &Path, slot: &str) -> Mode {
+    if crate::lifecycle::path_exists(&started_marker(dir, slot)) {
+        Mode::Resume
+    } else {
+        Mode::Create
+    }
+}
+
+/// What the start of `seat` proves: the conversation `id` its argv names, as
+/// `probe` found it, and the texts on that argv.
+fn proof_start(
+    seat: &Seat,
+    session_id: String,
+    store: &crate::meta::RecordedConfigHome,
+    (id, probe): (&str, Option<Probe>),
+    (render, spend): (Option<String>, Option<String>),
+) -> proof::Start {
+    proof::Start {
+        tool: seat.tool,
+        session: seat.session.clone(),
+        agent: seat.agent.clone(),
+        session_id,
+        store: crate::policy::files::store_of(store),
+        id: id.to_owned(),
+        conversation: match probe {
+            Some(Probe::Found) => proof::Conversation::Found,
+            Some(Probe::Unprobed) => proof::Conversation::Unnamed,
+            _ => proof::Conversation::Fresh,
+        },
+        handed: crate::policy::Handed { render, spend },
+    }
 }
 
 /// The directory an exact resume passes as `-C` beside the busy-steer pins:
@@ -3005,8 +3028,6 @@ fn apply_config_home(
 /// One seat, read back out of the session's own state.
 pub(crate) struct Seat {
     session: String,
-    /// From the same byte snapshot as the rest of the seat.
-    session_id: String,
     work_dir: String,
     dir_source: crate::meta::SeatProvenance,
     config_files: Vec<PathBuf>,
@@ -3225,7 +3246,6 @@ pub(crate) fn read_seat(
     }
     Ok(Seat {
         session: value("session"),
-        session_id: crate::meta::session_id_of(&bytes),
         work_dir,
         dir_source: seat_dir_source,
         config_files,
@@ -4891,7 +4911,6 @@ mod tests {
     ) -> Seat {
         Seat {
             session: "s".to_owned(),
-            session_id: String::new(),
             work_dir: "/w".to_owned(),
             dir_source: crate::meta::SeatProvenance::Inherited,
             config_files: Vec::new(),
