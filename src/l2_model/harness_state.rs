@@ -3332,8 +3332,10 @@ mod tests {
         for changed in [
             frame.replace(done, "unrecognized output"),
             frame.replace(counter, "9% until auto-compact"),
-            frame.replace(counter, &format!("{:>80}", "101% until auto-compact")),
-            frame.replace(counter, &format!("{:>80}", "9% until auto-compaction")),
+            frame.replace(counter, &format!("{:>80}", counter.trim())),
+            frame.replace(counter, &format!("{:>79}", counter.trim())),
+            frame.replace(counter, &format!("{:>78}", "101% until auto-compact")),
+            frame.replace(counter, &format!("{:>78}", "9% until auto-compaction")),
             frame.replace(counter, &format!("{counter}\n{counter}")),
             frame.replace(rows[last], &format!("{}\n{counter}", rows[last])),
             frame.replace(counter, &format!("{counter}\nother output")),
@@ -3356,6 +3358,8 @@ mod tests {
             .find(|row| row.contains("bypass permissions on"))
             .expect("mode");
         for changed in [
+            classic.replace(counter, &format!("{:>80}", counter.trim())),
+            classic.replace(counter, &format!("{:>79}", counter.trim())),
             classic.replace(counter, &format!("{counter}\nextra footer")),
             classic.replace(counter, &format!("{counter}\n{counter}")),
             classic

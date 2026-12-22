@@ -5762,7 +5762,7 @@ mod tests {
         let width = rows[at + 1].chars().count();
         let suffix = " Probe title words (Branch 2) ─";
         let title = format!("{}{suffix}", "─".repeat(width - suffix.chars().count()));
-        let counter = format!("{:>width$}", "9% until auto-compact");
+        let counter = format!("{:>width$}", "9% until auto-compact", width = width - 2);
         rows[at - 1] = title.clone();
         rows.insert(at - 1, counter.clone());
         let combined = rows.join("\n");

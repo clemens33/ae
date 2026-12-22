@@ -5790,7 +5790,7 @@ mod tests {
         let width = rows[prompt + 1].chars().count();
         let suffix = " Probe title words (Branch 2) ─";
         let title = format!("{}{suffix}", "─".repeat(width - suffix.chars().count()));
-        let counter = format!("{:>width$}", "9% until auto-compact");
+        let counter = format!("{:>width$}", "9% until auto-compact", width = width - 2);
         assert_eq!(
             limit_standing(LIMITED_CLAUDE, "claude"),
             LimitStanding::Stands
@@ -5803,7 +5803,10 @@ mod tests {
         assert_eq!(limit_standing(&both, "claude"), LimitStanding::Stands);
         let invalid = both.replace(&title, &format!("─{title}"));
         assert_eq!(limit_standing(&invalid, "claude"), LimitStanding::NoBox);
-        let wrong_counter = both.replace(&counter, &format!("{counter}x"));
+        let wrong_counter = both.replace(
+            &counter,
+            &format!("{:>width$}", "9% until auto-compaction", width = width - 2),
+        );
         assert_ne!(
             limit_standing(&wrong_counter, "claude"),
             LimitStanding::Stands
@@ -5825,7 +5828,7 @@ mod tests {
         let title = format!("{}{suffix}", "─".repeat(45 - suffix.chars().count()));
         assert!(confirmed(styled, "claude"), "plain-rule control");
         let styled = styled.replacen(&rule, &title, 1);
-        let counter = format!("{:>45}", "9% until auto-compact");
+        let counter = format!("{:>43}", "9% until auto-compact");
         for (above, below) in [("", ""), (counter.as_str(), ""), ("", counter.as_str())] {
             let frame = if above.is_empty() {
                 styled.clone()
