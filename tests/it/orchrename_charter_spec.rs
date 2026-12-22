@@ -148,7 +148,14 @@ pub(super) fn prepare_launch(rig: &Rig, global: &Path, meta: &Path) {
 }
 
 pub(super) fn start_watchdog(rig: &Rig, global: &Path) -> (OwnedChild, Stepper) {
-    let channel = "orchrename-charter-step";
+    start_watchdog_on_channel(rig, global, "orchrename-charter-step")
+}
+
+pub(super) fn start_watchdog_on_channel(
+    rig: &Rig,
+    global: &Path,
+    channel: &str,
+) -> (OwnedChild, Stepper) {
     rig.tmux(&["set-environment", "-t", &rig.home, "AE_SESSION", &rig.home]);
     let pane = rig.tmux(&[
         "new-window",

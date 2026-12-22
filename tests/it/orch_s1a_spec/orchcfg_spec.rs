@@ -524,112 +524,132 @@ fn named_instance_context_notice_routes_resume_to_that_instance() {
     }
 }
 
-#[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the fixture keeps the same panes across a real publish"
-)]
-fn publish_exposes_stale_instructions_for_each_running_seat() {
-    const SESSION: &str = "stale-instructions";
-    const BEFORE: &str = "The running fixture holds instruction A.";
-    const AFTER: &str = "The current fixture uses instruction B.";
-    let r = rig("ocinstructions");
-    let u = Upgrade::new(&r);
-    let root = u.state();
-    let config = root.join("config");
-    let seats = ["lead", "colead", "worker"];
-    let bins = seats
-        .map(|seat| context_recording_tool(&r.world.root.join(format!("stale-{seat}")), "claude"));
-    let config_text = format!(
-        "[profiles]\ninstruction-lead = \"{}\"\ninstruction-colead = \"{}\"\n\
-         instruction-worker = \"{}\"\n\n[roster]\nlead = instruction-lead\n\
-         colead = instruction-colead\nworker = instruction-worker\n\n\
-         [workspace]\nmain = lead\nworkers = colead, worker\nlayout = lead-pair\n\
-         watchdog = false\nchat = off\nauto_upgrade = off\nauto_trust = off\nquota = off\n\n\
-         [prompt]\ninstructions = \"{BEFORE}\"\n",
-        bins[0].display(),
-        bins[1].display(),
-        bins[2].display()
-    );
-    fs::write(&config, &config_text).expect("old rendered inputs in the private home");
-    let dir = launch_pair(&r, &u, &root, SESSION);
-    let context_files = bins.map(|bin| bin.with_file_name("received-context"));
-    for path in &context_files {
-        assert!(recorded_context(path).contains(BEFORE), "{path:?}");
+fn conversation_ids(dir: &Path) -> Vec<String> {
+    ae::meta::Meta::parse(&read(&dir.join("meta")))
+        .roster()
+        .iter()
+        .map(|seat| {
+            seat.harness_session
+                .clone()
+                .expect("recorded Claude conversation")
+        })
+        .collect()
+}
+
+const SESSION: &str = "stale-instructions";
+const BEFORE: &str = "The running fixture holds instruction A.";
+const AFTER: &str = "The current fixture uses instruction B.";
+const SEATS: [&str; 3] = ["lead", "colead", "worker"];
+const STALE: &str = "instructions stale";
+const UNPROVED: &str = "instructions not proved";
+
+struct InstructionsFixture<'a> {
+    rig: &'a Rig,
+    upgrade: &'a Upgrade<'a>,
+    root: PathBuf,
+    config: PathBuf,
+    config_text: String,
+    dir: PathBuf,
+    context_files: [PathBuf; 3],
+}
+
+impl<'a> InstructionsFixture<'a> {
+    fn new(rig: &'a Rig, upgrade: &'a Upgrade<'a>) -> Self {
+        let root = upgrade.state();
+        let config = root.join("config");
+        let bins = SEATS.map(|seat| {
+            context_recording_tool(&rig.world.root.join(format!("stale-{seat}")), "claude")
+        });
+        let config_text = format!(
+            "[profiles]\ninstruction-lead = \"{}\"\ninstruction-colead = \"{}\"\n\
+             instruction-worker = \"{}\"\n\n[roster]\nlead = instruction-lead\n\
+             colead = instruction-colead\nworker = instruction-worker\n\n\
+             [workspace]\nmain = lead\nworkers = colead, worker\nlayout = lead-pair\n\
+             watchdog = false\nchat = off\nauto_upgrade = off\nauto_trust = off\nquota = off\n\n\
+             [prompt]\ninstructions = \"{BEFORE}\"\nspawn_instructions = \"Worker budget A.\"\n",
+            bins[0].display(),
+            bins[1].display(),
+            bins[2].display()
+        );
+        fs::write(&config, &config_text).expect("old rendered inputs in the private home");
+        let dir = launch_pair(rig, upgrade, &root, SESSION);
+        let context_files = bins.map(|bin| bin.with_file_name("received-context"));
+        let fixture = Self {
+            rig,
+            upgrade,
+            root,
+            config,
+            config_text,
+            dir,
+            context_files,
+        };
+        fixture.assert_context(BEFORE);
+        fixture
     }
-    let panes = || {
-        let (ok, text) = r.world.tmux(
+
+    fn assert_context(&self, expected: &str) {
+        for path in &self.context_files {
+            assert!(recorded_context(path).contains(expected), "{path:?}");
+        }
+    }
+
+    fn panes(&self) -> String {
+        let (ok, text) = self.rig.world.tmux(
             "list-panes -s -t",
             &[SESSION, "-F", "#{@ae_agent} #{pane_id} #{pane_pid}"],
         );
         assert!(ok, "read the live seats: {text}");
         text
-    };
-    let before_panes = panes();
-    let view = |argv: &[&str]| {
+    }
+
+    fn view(&self, argv: &[&str]) -> String {
         let out = crate::cli::ae()
-            .env("HOME", &u.home)
-            .env("AE_HOME", &root)
-            .env("CONFIG_FILE", &config)
-            .env("TMUX_TMPDIR", &r.world.root)
+            .env("HOME", &self.upgrade.home)
+            .env("AE_HOME", &self.root)
+            .env("CONFIG_FILE", &self.config)
+            .env("TMUX_TMPDIR", &self.rig.world.root)
             .env("AE_TMUX_SERVER_KIND", "socket")
-            .env("AE_TMUX_SERVER", &r.world.sock)
+            .env("AE_TMUX_SERVER", &self.rig.world.sock)
             .env("AE_NO_AUTOSTART", "1")
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")
             .env_remove("CLAUDE_CONFIG_DIR")
-            .current_dir(&u.home)
+            .current_dir(&self.upgrade.home)
             .args(argv)
             .output()
             .expect("read the private live session");
         assert!(out.status.success(), "{argv:?}: {out:?}");
         String::from_utf8_lossy(&out.stdout).into_owned()
-    };
-    let views = || [view(&["list"]), view(&["brief", SESSION])];
-    let assert_clear = || {
-        for text in views() {
+    }
+
+    fn views(&self) -> [String; 2] {
+        [self.view(&["list"]), self.view(&["brief", SESSION])]
+    }
+
+    fn assert_clear(&self) {
+        for text in self.views() {
             assert!(text.contains(SESSION), "the session is visible: {text}");
             assert!(
-                !text.contains("instructions stale") && !text.contains("instructions unverified"),
+                !text.contains(STALE)
+                    && !text.contains("instructions unverified")
+                    && !text.contains("instructions unknown")
+                    && !text.contains(UNPROVED)
+                    && !text.contains("instructions spend policy changed"),
                 "current launch: {text}"
             );
         }
-    };
-    assert_clear();
-    let installed_before = fs::read_link(u.link()).expect("previous command link");
-    let _ = published(&u, "2026.10.59");
-    assert_ne!(
-        fs::read_link(u.link()).expect("updated command link"),
-        installed_before,
-        "the control must publish a different bundle"
-    );
-    assert_clear();
-    assert_eq!(
-        panes(),
-        before_panes,
-        "an unchanged render must keep its original seats"
-    );
-
-    // Change the shared render input while the original processes keep their old arguments.
-    fs::write(&config, config_text.replace(BEFORE, AFTER)).expect("change the resident render");
-    let _ = published(&u, VERSION);
-    assert_eq!(
-        panes(),
-        before_panes,
-        "publish must keep every original seat"
-    );
-    for path in &context_files {
-        assert!(read(path).contains(BEFORE), "{path:?}: original launch");
     }
-    let stale = format!("instructions stale since ae {VERSION}");
-    let recovery = format!("ae stop {SESSION}; ae {SESSION} --resume");
-    let unverified = format!("instructions unverified (no launch fingerprint for ae {VERSION})");
-    let assert_facts = |fact: &str, expected: &[&str]| {
-        for text in views() {
+
+    fn assert_facts(&self, fact: &str, expected: &[&str]) {
+        let recovery = format!(
+            "a fresh conversation; or ae stop {SESSION}; ae {SESSION} --resume, then /compact (ae cannot confirm it)"
+        );
+        for text in self.views() {
             let lines: Vec<_> = text.lines().filter(|line| line.contains(fact)).collect();
             for seat in expected {
                 assert!(
                     lines.iter().any(|line| line.contains(&recovery)
+                        && line.contains("age unknown (no watchdog)")
                         && line
                             .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
                             .any(|word| word == *seat)),
@@ -637,39 +657,177 @@ fn publish_exposes_stale_instructions_for_each_running_seat() {
                 );
             }
             assert_eq!(lines.len(), expected.len(), "stale facts: {text}");
+            assert!(
+                !text.contains("instructions that are not proved current"),
+                "no escalation without the watchdog: {text}"
+            );
         }
-    };
-    assert_facts(&stale, &seats);
-    assert_facts(&unverified, &[]);
+    }
+
+    fn configure(&self, text: &str) {
+        fs::write(&self.config, text).expect("change the resident render");
+    }
+
+    fn transcripts(&self) -> Vec<PathBuf> {
+        let meta_bytes = fs::read(self.dir.join("meta")).expect("launch meta");
+        ae::meta::Meta::parse(&read(&self.dir.join("meta")))
+            .roster()
+            .iter()
+            .map(|seat| {
+                let (cwd, _) = ae::meta::effective_seat_dir(&meta_bytes, &seat.slot)
+                    .expect("recorded working directory");
+                let id = seat.harness_session.as_deref().expect("Claude's minted id");
+                let path = self
+                    .upgrade
+                    .home
+                    .join(".claude/projects")
+                    .join(ae::carry::project_key(Path::new(&cwd)))
+                    .join(format!("{id}.jsonl"));
+                fs::create_dir_all(path.parent().expect("project store")).expect("private store");
+                fs::write(&path, "{}\n").expect("existing conversation");
+                path
+            })
+            .collect()
+    }
+
+    fn restart(&self, expected: &str) {
+        let _ = self.view(&["stop", SESSION]);
+        for path in &self.context_files {
+            fs::remove_file(path).expect("clear the prior context receipt");
+        }
+        let _ = self.view(&[SESSION, "--resume", "--no-attach"]);
+        self.assert_context(expected);
+    }
+
+    fn assert_spend_baseline(&self) {
+        assert!(
+            self.view(&["brief", SESSION])
+                .contains("spend policy by pointer, not verified")
+        );
+        self.configure(
+            &self
+                .config_text
+                .replace("Worker budget A.", "Worker budget B."),
+        );
+        for text in self.views() {
+            let line = one_line(&text, |line| {
+                line.contains("spend policy changed since start, pointer not verified")
+            });
+            assert!(
+                line.contains("worker")
+                    && line.contains(
+                        "Spawn instructions section of workspace.md again (ae cannot confirm it)"
+                    ),
+                "{line}"
+            );
+            assert!(line.contains("age unknown (no watchdog)"), "{line}");
+        }
+        self.configure(&self.config_text);
+        self.assert_clear();
+        assert!(
+            self.view(&["brief", SESSION])
+                .contains("spend policy by pointer, not verified")
+        );
+        self.configure(
+            &self
+                .config_text
+                .replace("spawn_instructions = \"Worker budget A.\"\n", ""),
+        );
+        self.assert_facts(STALE, &SEATS);
+        self.configure(&self.config_text);
+        self.assert_clear();
+    }
+}
+
+#[test]
+fn publish_exposes_stale_instructions_for_each_running_seat() {
+    let r = rig("ocinstructions");
+    let u = Upgrade::new(&r);
+    let fixture = InstructionsFixture::new(&r, &u);
+    let before_panes = fixture.panes();
+    fixture.assert_clear();
+    fixture.assert_spend_baseline();
+    let installed_before = fs::read_link(u.link()).expect("previous command link");
+    let _ = published(&u, "2026.10.59");
+    assert_ne!(
+        fs::read_link(u.link()).expect("updated command link"),
+        installed_before,
+        "the control must publish a different bundle"
+    );
+    fixture.assert_clear();
     assert_eq!(
-        panes(),
+        fixture.panes(),
+        before_panes,
+        "an unchanged render must keep its original seats"
+    );
+
+    // A real exact resume must find existing transcripts. The old origin can
+    // remain current when the render and the conversation are unchanged.
+    let old_ids = conversation_ids(&fixture.dir);
+    let transcripts = fixture.transcripts();
+    fixture.restart(BEFORE);
+    assert_eq!(
+        conversation_ids(&fixture.dir),
+        old_ids,
+        "the unchanged resume kept the conversations"
+    );
+    fixture.assert_clear();
+    let before_panes = fixture.panes();
+
+    let changed = fixture.config_text.replace(BEFORE, AFTER);
+    fixture.configure(&changed);
+    let _ = published(&u, VERSION);
+    assert_eq!(
+        fixture.panes(),
+        before_panes,
+        "publish must keep every original seat"
+    );
+    fixture.assert_context(BEFORE);
+    fixture.assert_facts(STALE, &SEATS);
+    fixture.assert_facts(UNPROVED, &[]);
+    assert_eq!(
+        fixture.panes(),
         before_panes,
         "both readers must leave the seats alone"
     );
 
-    // Execute the local-mode recovery printed by both views, with attachment suppressed.
-    let _ = view(&["stop", SESSION]);
-    for path in &context_files {
-        fs::remove_file(path).expect("clear the original context receipt");
-    }
-    let _ = view(&[SESSION, "--resume", "--no-attach"]);
-    for path in &context_files {
-        assert!(recorded_context(path).contains(AFTER), "{path:?}");
-    }
-    assert_clear();
-
-    // One older launch with no fingerprint must not mark the other seats stale.
-    let meta = dir.join("meta");
-    let current = read(&meta);
-    let legacy: String = current
-        .split_inclusive('\n')
-        .filter(|line| !line.starts_with("instructions.worker.1="))
-        .collect();
-    assert_ne!(
-        legacy, current,
-        "the current worker launch recorded its fingerprint"
+    // New argv with B is not evidence that the kept conversation uses B.
+    fixture.restart(AFTER);
+    assert_eq!(
+        conversation_ids(&fixture.dir),
+        old_ids,
+        "the probe kept the conversations"
     );
-    fs::write(&meta, legacy).expect("simulate a worker launched by a previous version");
-    assert_facts(&stale, &[]);
-    assert_facts(&unverified, &["worker"]);
+    fixture.assert_facts(STALE, &SEATS);
+    fixture.configure(&fixture.config_text);
+    fixture.assert_facts(STALE, &SEATS);
+
+    fixture.configure(&changed);
+    for path in transcripts {
+        fs::remove_file(path).expect("force a missing-conversation fallback");
+    }
+    fixture.restart(AFTER);
+    let fresh_ids = conversation_ids(&fixture.dir);
+    assert_eq!(fresh_ids.len(), old_ids.len());
+    for (old, fresh) in old_ids.iter().zip(&fresh_ids) {
+        assert_ne!(old, fresh, "fallback starts a fresh conversation");
+    }
+    fixture.assert_clear();
+
+    // A legacy seat keeps its old bookkeeping row, but has no proof.
+    assert!(read(&fixture.dir.join("meta")).contains("instructions.worker.1="));
+    fs::remove_file(fixture.dir.join("policy.worker.1")).expect("simulate a previous version");
+    fixture.assert_facts(STALE, &[]);
+    fixture.assert_facts(UNPROVED, &["worker"]);
+
+    // No transcript exists for the preceding fallback. A second fallback
+    // starts from a configuration without a spend key.
+    let no_spend = changed.replace("spawn_instructions = \"Worker budget A.\"\n", "");
+    fixture.configure(&no_spend);
+    fixture.restart(AFTER);
+    fixture.assert_clear();
+    fixture.configure(&changed);
+    fixture.assert_facts(STALE, &SEATS);
+    fixture.configure(&no_spend);
+    fixture.assert_clear();
 }

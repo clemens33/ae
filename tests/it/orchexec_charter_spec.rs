@@ -680,6 +680,77 @@ die "forward real tmux: $!";
     }
 
     #[test]
+    fn aged_instruction_debt_changes_the_overview_once_until_the_fact_changes() {
+        let fixture = Fixture::new("policy-debt-overview");
+        let meta = fixture.leaf.dir.join("meta");
+        let leaf = fs::read_to_string(&meta).expect("private fleet fixture");
+        fs::write(
+            &meta,
+            leaf.replace("agent_bin.main=gemini", "agent_bin.main=codex"),
+        )
+        .expect("a measured leaf tool");
+        let (watchdog, steps) = fixture.start("policy-debt-baseline");
+        let baseline = fixture.receipt();
+        let hash = fixture
+            .checkpoint()
+            .get("overview_hash")
+            .cloned()
+            .expect("baseline hash");
+        let phrase = "instructions that are not proved current";
+        assert!(!baseline.contains(phrase));
+        drop(watchdog);
+        drop(steps);
+        fixture.age_overview_spacing();
+        let due = fixture.leaf.dir.join("policy_due.main");
+        let debt = |since| {
+            format!(
+                "version=1\nsession_id={}\nseat=worker\nsince={since}\nclass=unproved\n",
+                uuid_of(PEER)
+            )
+        };
+        fs::write(&due, debt(fixture.now - 1801)).expect("an observed, aged debt");
+        let (watchdog, steps) = fixture.start("policy-debt-added");
+        let posted = fixture.receipt();
+        let added = posted
+            .strip_prefix(&baseline)
+            .expect("append-only receipts");
+        let line = added
+            .lines()
+            .find(|line| line.contains(phrase))
+            .expect("one aged session fact");
+        assert!(line.contains("worker"), "{line}");
+        assert_eq!(added.matches(phrase).count(), 1);
+        let debt_hash = fixture
+            .checkpoint()
+            .get("overview_hash")
+            .cloned()
+            .expect("debt hash");
+        assert_ne!(debt_hash, hash);
+        drop(watchdog);
+        drop(steps);
+        fixture.age_overview_spacing();
+        fs::write(&due, debt(fixture.now - 4201)).expect("forty minutes pass with the same fact");
+        let (watchdog, mut steps) = fixture.start("policy-debt-older");
+        steps.step();
+        assert_eq!(fixture.receipt(), posted);
+        assert_eq!(fixture.checkpoint().get("overview_hash"), Some(&debt_hash));
+        drop(watchdog);
+        drop(steps);
+        fixture.age_overview_spacing();
+        fs::remove_file(due).expect("the leaf watchdog settled its debt");
+        let (_watchdog, mut steps) = fixture.start("policy-debt-removed");
+        steps.step();
+        assert_eq!(fixture.checkpoint().get("overview_hash"), Some(&hash));
+        let cleared = fixture.receipt();
+        assert!(
+            !cleared
+                .strip_prefix(&posted)
+                .expect("append-only receipts")
+                .contains(phrase)
+        );
+    }
+
+    #[test]
     fn desklive_nudge_leaves_a_desk_only_edge_eligible_after_a_continuation() {
         let fixture = Fixture::new("deskcontinuation-only");
         let manual = fixture.board(-700);
