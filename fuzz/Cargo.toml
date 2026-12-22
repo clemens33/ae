@@ -470,6 +470,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "dialog_episode"
+path = "fuzz_targets/dialog_episode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "stats_disk"
 path = "fuzz_targets/stats_disk.rs"
 test = false

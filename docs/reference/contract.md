@@ -298,6 +298,17 @@ unread reply or closure to its change pulse once, using the request id and nonce
 A told key stays while the own journal still claims that relay, so reading it cannot make a
 maintenance turn due. A resume trim that keeps a claim keeps its read echoes with it.
 
+A seat whose screen ae cannot read opens a dialog-stuck episode in its own journal
+(`dialog-stuck`, [events](../internals/events.md#actions)), and the change pulse names each open
+episode of another session first, once per episode, as
+`dialog: <session>:<agent> pane <pane> profile <profile> cause <cause> frame <frame> episode <id> — inspect: ae @<session> peek <agent>; hand it to the owner`.
+A page shows at most its line cap of them, and the rest stay owed to the next pulse. ae sends
+no key to that pane and has no answer route for it yet. The orchestrator seat cannot hear its
+own episode: its watchdog writes one targetless owner `chat` row per episode, which the bridges
+mirror, and the watchdog of every other session tells its own lead pair once
+(`dialog-stuck-notice`). When the role census cannot prove the one seat, that notice says
+`the orchestrator seat is not proved` and asks the lead to relay it to the owner with `say`.
+
 From the orchestrator seat's proved main pane (`relay::seat_class` = `Dispatcher`), `send`, `ask`,
 `review` and `interrupt` reach `<session>:<agent>` in another session without `--cross-session`,
 rendered from `ae/orchestrator`. Each delivery to a pane address writes a `dispatch-request` row
