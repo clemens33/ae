@@ -477,6 +477,10 @@ const RULE_BRIDGED: &str = r"BRIDGED CHATS: only `say` and the ae bridge post in
 /// the orchestrator read it.
 const RULE_TEAMS_POST: &str = r"UNRESOLVED TEAMS POST: when you run the Teams bridge and `ae teams status` lists an unresolved post, settle it only in this order: `ae teams status`, `ae teams stop`, then `ae teams resolve <nonce> --not-sent` or `ae teams resolve <nonce> --sent <created-id>`, then `ae teams start`. Use exactly one of the two words, the one the evidence supports, and never guess: `--not-sent` only after `ae teams status` shows two clean scans (the scans run only while the bridge runs, so stop it afterwards; ae also refuses `--not-sent` while an open scan has found a copy), `--sent` only with the created id read from the channel. When ae refuses both words because a created id is already durable, run `ae teams start`: it settles the post. Never stop or restart the bridge while `ae teams status` shows a post in flight unless that is the goal. Never repeat a resolve blindly: read `ae teams status` first. Report each resolve to the owner channel afterwards, with `say`, or in your pane when your `say` cannot reach it.";
 
+/// Operating rule: a seat whose screen ae cannot read. The orchestrator reads
+/// it: the change pulse names such a seat of another session.
+const RULE_DIALOG: &str = r"DIALOG STUCK: a `dialog:` change line names a seat whose screen ae cannot read. Inspect it with `ae @<session> peek <agent>` and hand the seat to the owner with the line's ids. Never type or press anything in that seat's pane; ae has no answer route for it yet.";
+
 /// The operating rule the audience `audience` reads, empty when it reads none
 /// of its own: what the Instructions tab shows under that audience. The seat
 /// context joins the rules of every audience a seat receives.
@@ -484,7 +488,8 @@ fn audience_operating(audience: Audience) -> String {
     match audience {
         Audience::Every => RULE_BRIDGED.to_owned(),
         Audience::Workers => String::new(),
-        Audience::LeadPair | Audience::Orchestrator => RULE_TEAMS_POST.to_owned(),
+        Audience::LeadPair => RULE_TEAMS_POST.to_owned(),
+        Audience::Orchestrator => format!("{RULE_TEAMS_POST} {RULE_DIALOG}"),
     }
 }
 
