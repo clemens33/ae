@@ -419,7 +419,10 @@ fn a_quit_waits_for_the_flight_within_its_bound_and_says_so() {
     assert!(admission_free(&root), "the first delivery ended");
     assert!(pump(&mut app, sent), "the first outcome landed");
     assert!(
-        pump(&mut app, |_| !first_record.exists()),
+        pump(&mut app, |_| matches!(
+            crate::store::source_presence(&first_record),
+            crate::store::SourcePresence::Absent
+        )),
         "the first record was removed"
     );
     drop(app);
