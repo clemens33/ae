@@ -170,7 +170,7 @@ fn head() -> String {
 /// turn becomes the confirmed stamp and closes the launch's older uncertainty,
 /// an unconfirmed one keeps its claim, and a refusal before submit releases it
 /// and records nothing. Returns whether a turn reached the delivery.
-fn attempt<W: Write>(
+pub(super) fn attempt<W: Write>(
     journal: &Journal<'_>,
     seat: &Seat,
     sight: &impl Sight,
@@ -220,10 +220,21 @@ fn attempt<W: Write>(
     };
     let receipt = deliver(&reference, &compose, err)?;
     if let Err(why) = settle_exposed(journal.meta_dir, seat, &wanted, owner, receipt) {
-        writeln!(
+        let mut fault = format!(
+            "{}, but its claim could not be settled ({why}): render {wanted}, claimed for start {}",
+            summary(receipt),
+            start.as_deref().unwrap_or("none")
+        );
+        if receipt != Receipt::BeforeSubmit {
+            fault.push_str("; a start that took the seat meanwhile may read current although its conversation saw this render");
+        }
+        writeln!(err, "ae: watchdog: {}: {fault}", seat.agent)?;
+        journal.record_routed(
+            crate::watchdog::INSTRUCTIONS_PROOF_ACTION,
+            (&seat.agent, seat.slot),
+            &reference,
+            &fault,
             err,
-            "ae: watchdog: {}, but its claim could not be settled ({why}); it is not sent again",
-            summary(receipt)
         )?;
     }
     if receipt != Receipt::BeforeSubmit {

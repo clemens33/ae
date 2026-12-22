@@ -403,7 +403,11 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
   counts only as the root process of the seat's pane or below it; without a known pane, or with a
   gap in its ancestry, the seat reads `unknown (process not readable)`. A tool that a
   human starts by hand in that pane, while the proved one is only suspended there, is not told
-  apart.
+  apart. An update turn records its render in the proof right after the paste. Named residual: when
+  the seat was restarted between the last check and the paste, and the watchdog also cannot take
+  `meta.lock` or cannot change the session directory, the new start can read `current` although its
+  conversation saw that render. The watchdog prints the failure and writes one
+  `instructions-proof` row with the seat, the start and the digest.
 - Meta v2 roster: `seat.<slot>` / `profile.<slot>` / `agent_bin.<slot>` / `harness_session.<slot>`,
   plus `harness_session_prior.<slot>` — up to four abandoned predecessor conversations, oldest
   first, with the current row cleared to `pending` when a resume falls back. Each element is
