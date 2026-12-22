@@ -327,8 +327,7 @@ impl Cycle<'_> {
         let Some(id) = SessionKey::new(self.session, &session_id).id else {
             writeln!(
                 err,
-                "ae: watchdog: {action} for {} not recorded: the session has no usable id",
-                agent
+                "ae: watchdog: {action} for {agent} not recorded: the session has no usable id"
             )?;
             return Ok(());
         };
@@ -357,8 +356,7 @@ impl Cycle<'_> {
         if let Err(why) = crate::store::open(self.meta_dir).append_event(&line) {
             writeln!(
                 err,
-                "ae: watchdog: {action} for {} not recorded: {why}",
-                agent
+                "ae: watchdog: {action} for {agent} not recorded: {why}"
             )?;
         }
         Ok(())
