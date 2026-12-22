@@ -745,6 +745,66 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn an_update_turn_whose_claim_cannot_be_settled_leaves_a_row_that_names_it() {
+        const TEXT: &str = "A render.";
+        let dir = scratch("unsettled");
+        let start = "main:tok:7:TueDec221000002026";
+        let digest = crate::install::sha256_hex(TEXT.as_bytes());
+        let proof = format!(
+            "version=1\nsession_id=S\nseat=lead\ntool=claude\nstore=\nlaunch_id=tok\nstart={start}\nconversation=c\norigin={WANTED}\nspend=none\nexposed=\nhanded={WANTED}\nhanded_spend=none\n"
+        );
+        std::fs::write(crate::policy::files::proof_path(&dir, SLOT), proof).expect("a proof");
+        assert_eq!(
+            crate::policy::files::proved_start(&dir, SLOT).as_deref(),
+            Some(start)
+        );
+        let journal = Journal {
+            meta_dir: &dir,
+            session: "S",
+        };
+        let seat = Seat {
+            slot: SLOT,
+            agent: "lead".to_owned(),
+            pane: "%1".to_owned(),
+            launch: "tok".to_owned(),
+            session_id: String::new(),
+        };
+        let idle = (Some("done"), Frame::Idle);
+        let lock = crate::store::open(&dir).meta_lock();
+        let mut err = Vec::new();
+        let attempted = context::attempt(
+            &journal,
+            &seat,
+            &Scripted::new(idle, idle),
+            || Some(TEXT.to_owned()),
+            |_, compose, _| {
+                assert!(compose().is_some(), "the late gate admits the turn");
+                std::fs::remove_file(&lock).expect("the lock the claim took");
+                std::fs::create_dir(&lock).expect("a lock nobody can open");
+                Ok(Receipt::Landed)
+            },
+            &mut err,
+        );
+        assert!(attempted.expect("a sink"));
+        let said = String::from_utf8(err).expect("text");
+        let read = crate::store::read_nofollow_capped(&dir.join("events.jsonl"), 1 << 20);
+        let Ok(crate::store::SourceRead::Ready(rows)) = read else {
+            panic!("no journal")
+        };
+        let rows = String::from_utf8(rows).expect("text");
+        let rows: Vec<&str> = rows
+            .lines()
+            .filter(|row| row.contains(crate::watchdog::INSTRUCTIONS_PROOF_ACTION))
+            .collect();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        for part in ["lead", start, &digest, "could not be settled"] {
+            assert!(rows[0].contains(part), "{part} in {}", rows[0]);
+            assert!(said.contains(part), "{part} in {said}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     const TEMPLATE: &str = include_str!("../../../contrib/aeorchestrator/orchestrator.config");
     /// The measured styled Codex idle frame: a bold `›` and the DIM
     /// placeholder.

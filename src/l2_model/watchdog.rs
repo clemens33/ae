@@ -2242,7 +2242,8 @@ pub(crate) const RULES_UPDATE_ACTION: &str = "rules-update";
 /// nudge or a peer message.
 pub(crate) const INSTRUCTIONS_UPDATE_ACTION: &str = "instructions-update";
 /// The action of the one record a start leaves when the seat's instructions
-/// proof could be neither written nor removed.
+/// proof could be neither written nor removed, and the watchdog when the claim
+/// of an update turn could not be settled.
 pub(crate) const INSTRUCTIONS_PROOF_ACTION: &str = "instructions-proof";
 /// The action telling a `waiting-agent` seat its `--on` target moved; its `ref`
 /// is the transition's ordinal.
