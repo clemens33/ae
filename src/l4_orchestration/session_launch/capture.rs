@@ -574,6 +574,21 @@ fn commit_authoritative(dir: &Path, slot: &str, captured: &Captured) -> bool {
     commit_inner(dir, slot, captured, true)
 }
 
+/// Whether the start that the scan of `captured` looked at still has the seat,
+/// for a caller that holds the meta lock over `meta`. An id found for an earlier
+/// start goes neither to the meta nor to the proof of a later one, which may
+/// have the same launch token.
+fn still_looks(dir: &Path, slot: &str, meta: &[u8], captured: &Captured) -> bool {
+    if crate::policy::Channel::of(captured.tool) != crate::policy::Channel::Measured {
+        return true;
+    }
+    let start = crate::policy::files::proved_start(dir, slot);
+    match &captured.look {
+        Some(look) => facts_from(meta, slot).is_some_and(|now| Look::new(start, &now) == *look),
+        None => start.is_none(),
+    }
+}
+
 /// The launch-bound compare and write shared by ordinary and authoritative
 /// capture paths.
 fn commit_inner(dir: &Path, slot: &str, captured: &Captured, may_replace: bool) -> bool {
@@ -630,19 +645,8 @@ fn commit_inner(dir: &Path, slot: &str, captured: &Captured, may_replace: bool) 
     if current_launch != captured.launch_id {
         return false;
     }
-    // An id found for an earlier start goes neither to the meta nor to the proof
-    // of a later one, which may have the same launch token.
-    if crate::policy::Channel::of(captured.tool) == crate::policy::Channel::Measured {
-        let start = crate::policy::files::proved_start(dir, slot);
-        let same = match &captured.look {
-            Some(look) => {
-                facts_from(text.as_bytes(), slot).is_some_and(|now| Look::new(start, &now) == *look)
-            }
-            None => start.is_none(),
-        };
-        if !same {
-            return false;
-        }
+    if !still_looks(dir, slot, text.as_bytes(), captured) {
+        return false;
     }
     if matches!(captured.tool.adapter().capture, CaptureSpec::SessionList)
         && !opencode_recheck(text.as_bytes(), slot, captured)
@@ -3733,13 +3737,13 @@ mod tests {
         let scan = looked(&late, FIRST);
         proves(&late, 22);
         let before = crate::policy::files::read_proof(&late, "main");
-        let meta = fs::read(late.join("meta")).expect("the meta");
+        let meta = std::fs::read(late.join("meta")).expect("the meta");
         // A scan from before the first proof cannot name its process either.
         for scan in [scan, attempt_captured(&late, FIRST)] {
             assert!(!commit(&late, "main", &scan));
             assert!(!commit_authoritative(&late, "main", &scan));
             assert_eq!(crate::policy::files::read_proof(&late, "main"), before);
-            assert_eq!(fs::read(late.join("meta")).expect("the meta"), meta);
+            assert_eq!(std::fs::read(late.join("meta")).expect("the meta"), meta);
             assert_eq!(judged(&late, 22), Verdict::PendingConversation);
         }
         let own = looked(&late, SECOND);
@@ -3758,7 +3762,8 @@ mod tests {
         ] {
             let dir = proved_seat("proof-look", "pending", 11);
             let path = dir.join("meta");
-            let text = fs::read_to_string(&path).expect("the meta") + "capture_floor.main=100\n";
+            let text =
+                std::fs::read_to_string(&path).expect("the meta") + "capture_floor.main=100\n";
             write(&path, &text);
             let old = facts(&dir, "main").expect("the facts of S1");
             write(&path, &text.replace(row, later));
@@ -3784,7 +3789,7 @@ mod tests {
         assert!(commit(&dir, "main", &first));
         assert_eq!(judged(&dir, 11), Verdict::Current);
 
-        let meta = fs::read_to_string(dir.join("meta")).expect("the meta");
+        let meta = std::fs::read_to_string(dir.join("meta")).expect("the meta");
         write(&dir.join("meta"), &meta.replace(FIRST, SECOND));
         assert_eq!(judged(&dir, 11), Verdict::OtherStart, "a crash in between");
 
