@@ -57,7 +57,7 @@ impl Default for Memo {
 }
 
 /// The census of a daemon nobody wired one into: it proves nothing.
-fn unwired(_root: &Path) -> Result<Option<String>, String> {
+pub(super) fn unwired(_root: &Path) -> Result<Option<String>, String> {
     Err("the orchestrator role census is not wired".to_owned())
 }
 
