@@ -3136,20 +3136,22 @@ the bridge's own account, found by a scan.
   resolve: ae teams status -> ae teams stop -> ae teams resolve <nonce> --not-sent (after 2 clean scans) | --sent <created-id> -> ae teams start
 ```
 
-- The owner is a row, decide, ledger or notice. A session name prints only when that session's meta still carries the
-  owner's session id: `?` means unproven, and `-` means the owner has no session.
+- The owner is a row, decide, ledger or notice. A session name prints only for a session that ae lists under this
+  state root and whose meta still carries the owner's session id: `?` means unproven, and `-` means the owner has no
+  session.
 - `clean scans` counts the consecutive complete scans that found no copy. Only a scan that began after the post was
   dispatched counts, and a restarted scan counts only from its fresh first page. A scan cut short counts nothing. A scan
-  with a copy, or with an item it cannot read, sets the count back to 0.
+  with a copy, or with an item it cannot read, sets the count back to 0. A scan that restarts at its first page after it
+  found a copy also sets the count back to 0.
 - `unresolved: unreadable` means the bridge state is damaged. `none` means no post is unresolved.
 
-Resolve a post by the owner's word, in exactly this order:
+Resolve a post by the owner's word, in exactly this order, with ONE of the two resolve words:
 
 ```bash
 ae teams status                          # the nonce and its clean-scan count
 ae teams stop
-ae teams resolve <nonce> --not-sent      # after 2 clean scans: the post does not exist
-ae teams resolve <nonce> --sent <id>     # the post exists in Teams under this created id
+ae teams resolve <nonce> --not-sent      # EITHER: after 2 clean scans, the post does not exist
+ae teams resolve <nonce> --sent <id>     # OR: the post exists in Teams under this created id
 ae teams start
 ```
 
@@ -3158,13 +3160,19 @@ ae teams start
 - `--not-sent` refuses before 2 clean scans, and while the open scan has found a copy. `--sent` needs no count. Its
   id is opaque: 1 to 256 bytes, no control characters, and not already a known created id.
 - When a created id of the post is already durable, both words refuse: the next start settles it from that proof.
-- A shape error exits 2. A refusal exits 1 and writes nothing.
+- A shape error exits 2. A refusal exits 1 and resolves nothing. Before it decides, the verb opens the bridge state the
+  way a start does. That open finishes what an interrupted cycle left, for example a created id that was already
+  durable. A refusal changes nothing else.
 - One line in `<ae-home>/teams/alerts` audits each resolution: the time, then
   `teams resolve {"nonce":…,"resolution":"not-sent"|"sent",["id":…,]"actor":…}`. The actor is `human` outside a seat,
   or `<session>/<agent>`. If that line cannot be written after the resolution, the verb exits 1 with
   `resolved but not audited: <nonce>`. The resolution stands, and there is no second audit.
 - After `--not-sent`, the next start posts the row again under a new nonce. After `--sent`, the post counts as made.
-  Either way, the session's later rows post, and the held inbound roots route whatever their age.
+  Either way, the session's later rows post, within the backlog limit below, and the held inbound roots route whatever
+  their age.
+- A `--sent` id can be durable while its settlement must wait, for example for a missing outbound cursor. The verb
+  then prints `settlement pending`: the post stays unresolved, its later rows and the inbound roots still wait, and a
+  start settles it. A second `--sent` or `--not-sent` refuses, because the durable id is proof.
 - A start posts no chat row older than start minus 600 s (`OUTBOUND_BACKLOG_SECS`). Rows written during a long wedge
   are therefore not mirrored to Teams after it.
 

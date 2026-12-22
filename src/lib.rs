@@ -5093,21 +5093,17 @@ impl<T> CallerRead<T> {
     }
 }
 
-/// The actor `ae teams resolve` audits: `<session>/<agent>` for a seat, and
-/// `human` for a shell or a pane ae did not stamp. A pane whose identity
-/// cannot be read refuses.
+/// The actor `ae teams resolve` audits, from the caller's own pane: see
+/// [`teams_lifecycle::actor`]. A pane whose identity cannot be read refuses.
 fn teams_caller() -> std::result::Result<String, &'static str> {
     let Some((viewer, _)) = observe_calling_pane().require()? else {
         return Ok("human".to_owned());
     };
-    if viewer.slot.as_deref().is_none_or(str::is_empty) {
-        return Ok("human".to_owned());
-    }
-    Ok(format!(
-        "{}/{}",
-        viewer.session.as_deref().unwrap_or("?"),
-        viewer.agent.as_deref().unwrap_or("?")
-    ))
+    teams_lifecycle::actor(
+        viewer.slot.as_deref(),
+        viewer.session.as_deref(),
+        viewer.agent.as_deref(),
+    )
 }
 
 /// Observe only the caller's own server/pane pair, with #285's one re-ask.

@@ -12,6 +12,7 @@
 use std::io::Write;
 use std::path::Path;
 
+use crate::inventory::DurableRecord;
 use crate::json::Value;
 use crate::store;
 use crate::teams::{
@@ -67,38 +68,44 @@ fn age(now: i64, at: i64) -> String {
     }
 }
 
-/// The session `dir` names, when its meta carries `session_id`.
-fn proven(dir: &Path, session_id: &str) -> Option<String> {
-    let found = crate::meta::session_id_in(dir);
-    (!session_id.is_empty() && found.eq_ignore_ascii_case(session_id))
-        .then(|| dir.file_name()?.to_str().map(ToOwned::to_owned))
-        .flatten()
+/// The durable session records under `ae_home`, read once per command.
+fn records(ae_home: &Path) -> Vec<DurableRecord> {
+    crate::inventory::durable_meta_records(&crate::inventory::Roots::under(ae_home)).records
+}
+
+/// The inventory name of the durable session whose meta carries
+/// `session_id`; `dir`, when the owner names one, must be its directory.
+/// A former incarnation, a foreign path or an unread meta proves nothing.
+fn proven(records: &[DurableRecord], dir: Option<&Path>, session_id: &str) -> Option<String> {
+    if session_id.is_empty() {
+        return None;
+    }
+    records
+        .iter()
+        .filter(|record| dir.is_none_or(|dir| record.path == dir))
+        .find(|record| crate::meta::session_id_in(&record.path).eq_ignore_ascii_case(session_id))
+        .map(|record| record.name.clone())
 }
 
 /// The owner kind and its session name: `?` unproven, `-` none.
-fn owner_of(ae_home: &Path, place: &OwnerPlace) -> (&'static str, String) {
+fn owner_of(records: &[DurableRecord], place: &OwnerPlace) -> (&'static str, String) {
     let unknown = || "?".to_owned();
     match place {
-        OwnerPlace::Row { dir, session_id } => {
-            ("row", proven(dir, session_id).unwrap_or_else(unknown))
-        }
-        OwnerPlace::Decide { session_id } => {
-            let roots = crate::inventory::Roots::under(ae_home);
-            let name = crate::inventory::durable_meta_records(&roots)
-                .records
-                .iter()
-                .find_map(|record| proven(&record.path, session_id));
-            ("decide", name.unwrap_or_else(unknown))
-        }
-        OwnerPlace::Ledger { chat } => {
-            let name = chat
-                .as_ref()
-                .and_then(|(_, dir, session_id)| proven(dir, session_id));
-            match chat {
-                Some(_) => ("ledger", name.unwrap_or_else(unknown)),
-                None => ("ledger", "-".to_owned()),
-            }
-        }
+        OwnerPlace::Row { dir, session_id } => (
+            "row",
+            proven(records, Some(dir.as_path()), session_id).unwrap_or_else(unknown),
+        ),
+        OwnerPlace::Decide { session_id } => (
+            "decide",
+            proven(records, None, session_id).unwrap_or_else(unknown),
+        ),
+        OwnerPlace::Ledger {
+            chat: Some((_, dir, session_id)),
+        } => (
+            "ledger",
+            proven(records, Some(dir.as_path()), session_id).unwrap_or_else(unknown),
+        ),
+        OwnerPlace::Ledger { chat: None } => ("ledger", "-".to_owned()),
         OwnerPlace::Notice => ("notice", "-".to_owned()),
     }
 }
@@ -138,8 +145,9 @@ pub(super) fn write_status(
         "  unresolved: {} (inbound held: {held} roots; later posts of each owner wait)",
         views.len()
     )?;
+    let records = records(&paths.ae_home);
     for view in &views {
-        let (kind, session) = owner_of(&paths.ae_home, &view.owner);
+        let (kind, session) = owner_of(&records, &view.owner);
         writeln!(
             out,
             "    {}  age {}  owner {kind}, session {session}  clean scans {}/2  scan: {}",
@@ -287,23 +295,35 @@ pub(super) fn resolve(
         )?;
         return Ok(crate::state::EXIT_FAILED);
     }
+    let records = records(&paths.ae_home);
     let (kind, session) = opened
         .views
         .iter()
         .find(|view| view.nonce == nonce)
         .map_or(("?", "?".to_owned()), |view| {
-            owner_of(&paths.ae_home, &view.owner)
+            owner_of(&records, &view.owner)
         });
     writeln!(
         out,
         "ae teams: resolved {nonce} as {how} (owner {kind}, session {session})"
     )?;
-    let effect = match request.resolution {
-        Resolution::NotSent => "the owner posts again under a new nonce",
-        Resolution::Sent(_) => "the post counts as made; the owner's later posts follow",
-    };
-    writeln!(out, "  next start: {effect}")?;
     let status = opened.worker.status();
+    // A created id can be durable while its settlement still waits, for
+    // example on a missing outbound cursor: the intent stays unresolved.
+    if status.unresolved.iter().any(|open| open == nonce) {
+        writeln!(
+            out,
+            "  settlement pending: {nonce} stays unresolved until a start settles it; the owner's later posts wait"
+        )?;
+    } else {
+        let effect = match request.resolution {
+            Resolution::NotSent => {
+                "the owner's post goes out again under a new nonce, then its later posts"
+            }
+            Resolution::Sent(_) => "the post counts as made; the owner's later posts follow",
+        };
+        writeln!(out, "  next start: {effect}")?;
+    }
     if status.unresolved.is_empty() {
         writeln!(
             out,

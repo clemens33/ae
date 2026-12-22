@@ -2,11 +2,11 @@
 //! store checked whole against its nonce manifest, and every interrupted
 //! send and selection finished before the first call.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::store::{
-    self, Damage, Effect, Intent, IntentState, Owner, Pinned, Record, parse_halt, parse_held,
-    parse_intent, parse_nonce, parse_record, parse_scan, parse_seen, parse_sent_ids, read_with,
+    self, Damage, Effect, IntentState, Pinned, Record, parse_halt, parse_held, parse_nonce,
+    parse_record, parse_scan, parse_seen, parse_sent_ids, read_with,
 };
 use super::{Step, Worker};
 
@@ -43,67 +43,9 @@ impl Worker {
     /// dispatched one (a crash before its settlement), none for any other
     /// seq and none for a nonce the store never prepared.
     fn load_intents(&mut self) -> Result<(), Damage> {
-        if !store::is_dir(&self.paths.store_file("intents")) {
-            return Err(Damage);
-        }
-        let mut rows: BTreeMap<String, usize> = BTreeMap::new();
-        for row in &self.sent {
-            *rows.entry(row.nonce.clone()).or_default() += 1;
-        }
-        let manifest = self.nonce.clone();
-        // What proves a done owner: another record of it with a created id.
-        let mut done: Vec<Owner> = Vec::new();
-        let mut proofs: Vec<Owner> = Vec::new();
-        for seq in manifest.expected() {
-            let intent = self.read_intent(seq)?.ok_or(Damage)?;
-            let sent = rows.remove(&intent.nonce).unwrap_or(0);
-            if matches!(intent.owner, Owner::Row { .. } | Owner::Decide { .. }) {
-                if intent.owner.is_done() {
-                    done.push(intent.owner.settled());
-                } else if sent == 1 {
-                    proofs.push(intent.owner.settled());
-                }
-            }
-            let agrees = match intent.state {
-                IntentState::Sent => sent == 1,
-                IntentState::Dispatched => sent <= 1,
-                IntentState::Prepared | IntentState::NotSent => sent == 0,
-            };
-            if !agrees {
-                return Err(Damage);
-            }
-            let open = manifest.open.binary_search(&seq).is_ok();
-            let closed = matches!(intent.state, IntentState::Sent | IntentState::NotSent);
-            if open {
-                self.intents.insert(seq, intent);
-            } else if !closed {
-                return Err(Damage);
-            }
-        }
-        // The reserved seq's intent may or may not have been written.
-        if let Some(seq) = manifest.reserved
-            && let Some(intent) = self.read_intent(seq)?
-        {
-            if intent.state != IntentState::Prepared {
-                return Err(Damage);
-            }
-            self.intents.insert(seq, intent);
-        }
-        // A done owner without a sibling that holds a created id would
-        // suppress every settlement of its post without proof.
-        if done.iter().any(|owner| !proofs.contains(owner)) {
-            return Err(Damage);
-        }
-        if rows.is_empty() { Ok(()) } else { Err(Damage) }
-    }
-
-    /// The intent record of `seq`, which must name its own nonce.
-    fn read_intent(&self, seq: u64) -> Result<Option<Intent>, Damage> {
-        let nonce = self.nonce.nonce(seq);
-        match read_with(&self.paths.intent(&nonce), parse_intent)? {
-            Some(intent) if intent.nonce != nonce => Err(Damage),
-            read => Ok(read),
-        }
+        let open = store::coherent_intents(&self.paths, &self.nonce, &self.sent)?;
+        self.intents.extend(open);
+        Ok(())
     }
 
     /// Load the ledger record of `id` when it is there.

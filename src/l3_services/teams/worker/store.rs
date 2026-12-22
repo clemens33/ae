@@ -2,6 +2,7 @@
 //! write. Each reader accepts only the exact text its renderer writes, so a
 //! hand edit, a torn write or a plant is damage, never a guess.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::os::unix::fs::DirBuilderExt as _;
@@ -901,6 +902,77 @@ pub struct UnresolvedView {
     pub verdict: Verdict,
 }
 
+/// The open intents of a store, checked as an open checks them. Every
+/// expected seq holds an intent that names its own nonce, a closed seq a
+/// closed one, the reserved seq at most a prepared one. The created ids
+/// agree: one row per sent intent, at most one per dispatched one (a crash
+/// before its settlement), none for any other seq and none for a nonce the
+/// store never prepared. A done owner needs a sibling with a created id.
+pub(super) fn coherent_intents(
+    paths: &Paths,
+    manifest: &NonceState,
+    sent: &[SentRow],
+) -> Result<BTreeMap<u64, Intent>, Damage> {
+    if !store::is_dir(&paths.store_file("intents")) {
+        return Err(Damage);
+    }
+    let read = |seq: u64| -> Result<Option<Intent>, Damage> {
+        let nonce = manifest.nonce(seq);
+        match read_with(&paths.intent(&nonce), parse_intent)? {
+            Some(intent) if intent.nonce != nonce => Err(Damage),
+            read => Ok(read),
+        }
+    };
+    let mut rows: BTreeMap<&str, usize> = BTreeMap::new();
+    for row in sent {
+        *rows.entry(row.nonce.as_str()).or_default() += 1;
+    }
+    let mut open = BTreeMap::new();
+    // What proves a done owner: another record of it with a created id.
+    let mut done: Vec<Owner> = Vec::new();
+    let mut proofs: Vec<Owner> = Vec::new();
+    for seq in manifest.expected() {
+        let intent = read(seq)?.ok_or(Damage)?;
+        let count = rows.remove(intent.nonce.as_str()).unwrap_or(0);
+        if matches!(intent.owner, Owner::Row { .. } | Owner::Decide { .. }) {
+            if intent.owner.is_done() {
+                done.push(intent.owner.settled());
+            } else if count == 1 {
+                proofs.push(intent.owner.settled());
+            }
+        }
+        let agrees = match intent.state {
+            IntentState::Sent => count == 1,
+            IntentState::Dispatched => count <= 1,
+            IntentState::Prepared | IntentState::NotSent => count == 0,
+        };
+        if !agrees {
+            return Err(Damage);
+        }
+        let closed = matches!(intent.state, IntentState::Sent | IntentState::NotSent);
+        if manifest.open.binary_search(&seq).is_ok() {
+            open.insert(seq, intent);
+        } else if !closed {
+            return Err(Damage);
+        }
+    }
+    // The reserved seq's intent may or may not have been written.
+    if let Some(seq) = manifest.reserved
+        && let Some(intent) = read(seq)?
+    {
+        if intent.state != IntentState::Prepared {
+            return Err(Damage);
+        }
+        open.insert(seq, intent);
+    }
+    // A done owner without a sibling that holds a created id would
+    // suppress every settlement of its post without proof.
+    if done.iter().any(|owner| !proofs.contains(owner)) || !rows.is_empty() {
+        return Err(Damage);
+    }
+    Ok(open)
+}
+
 /// The unresolved intents of the store for `digest`, oldest seq first, and
 /// the held root count; read only, every file strictly.
 pub(in crate::l3_services::teams) fn unresolved_view(
@@ -914,15 +986,11 @@ pub(in crate::l3_services::teams) fn unresolved_view(
     let scan = read_with(&paths.file("scan"), parse_scan)?.unwrap_or_default();
     let halt = read_with(&paths.file("halt"), parse_halt)?.unwrap_or_default();
     let mut views = Vec::new();
-    for seq in manifest.expected() {
-        let nonce = manifest.nonce(seq);
-        let intent = read_with(&paths.intent(&nonce), parse_intent)?.ok_or(Damage)?;
-        if intent.nonce != nonce {
-            return Err(Damage);
-        }
+    for intent in coherent_intents(&paths, &manifest, &sent)?.into_values() {
         if intent.state != IntentState::Dispatched {
             continue;
         }
+        let nonce = intent.nonce.clone();
         let owner = match &intent.owner {
             Owner::Row { row, .. } => OwnerPlace::Row {
                 dir: row.occurrence.meta_dir.clone(),
@@ -933,7 +1001,16 @@ pub(in crate::l3_services::teams) fn unresolved_view(
             },
             Owner::Ledger(id) => {
                 let record = read_with(&paths.record(id), parse_record)?;
-                let chat = match record.map(|record| record.pinned) {
+                // The file at the id's name may hold a colliding id's record,
+                // never one copied from elsewhere; only the id's own names it.
+                if record
+                    .as_ref()
+                    .is_some_and(|record| record_name(&record.id) != record_name(id))
+                {
+                    return Err(Damage);
+                }
+                let own = record.filter(|record| record.id == *id);
+                let chat = match own.map(|record| record.pinned) {
                     Some(Pinned::Chat {
                         session,
                         dir,

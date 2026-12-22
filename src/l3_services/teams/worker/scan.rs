@@ -19,6 +19,9 @@ use crate::time::Timestamp;
 const PAGE_BUDGET: u64 = 20;
 /// A body at or above this many characters is refused.
 const BODY_CHARS: usize = 20_000;
+/// The last scan number an intent's `next` can hold: a JSON count.
+const LAST_WINDOW: u64 = i64::MAX.unsigned_abs();
+
 /// The local classes a scan tells once per episode.
 const CLASSES: [&str; 7] = [
     "stale",
@@ -36,6 +39,10 @@ struct Item {
     created: Option<i64>,
     /// A root of type `message`: the only kind ae may ask.
     message_root: bool,
+    /// The item answers another one.
+    reply: bool,
+    /// Its `messageType`, when it names one.
+    kind: Option<String>,
     app: bool,
     sender: Option<String>,
     body: Option<String>,
@@ -52,13 +59,16 @@ impl Item {
             Some(Value::Arr(items)) => !items.is_empty(),
             Some(_) => true,
         };
+        let reply = present(value.get("replyToId"));
+        let kind = value.get_str("messageType").map(ToOwned::to_owned);
         Some(Self {
             id,
             created: value
                 .get_str("createdDateTime")
                 .and_then(Timestamp::parse_micros),
-            message_root: !present(value.get("replyToId"))
-                && value.get_str("messageType") == Some("message"),
+            message_root: !reply && kind.as_deref() == Some("message"),
+            reply,
+            kind,
             app: present(from.and_then(|from| from.get("application"))),
             sender: from
                 .and_then(|from| from.get("user"))
@@ -148,6 +158,7 @@ impl Worker {
             return Err(Stop::Calls);
         }
         if refused && continuation && !self.scan.restart_used {
+            self.forfeit_open_credit()?;
             self.scan.cursor = None;
             self.scan.pages = 0;
             self.scan.restart_used = true;
@@ -173,6 +184,7 @@ impl Worker {
             self.notice(Notice::RootTooLarge { note }, now, out);
             return Err(Stop::Calls);
         };
+        self.forfeit_open_credit()?;
         self.scan.cursor = None;
         self.scan.pages = 0;
         self.scan.top = top;
@@ -181,6 +193,31 @@ impl Worker {
         self.scan.listed.clear();
         self.save_scan()?;
         self.restart_credit()
+    }
+
+    /// A restart drops the candidates of the open window: every intent with
+    /// a fresh one loses its clean count first, durably, so the evidence the
+    /// restart forgets can never leave an earlier count standing.
+    fn forfeit_open_credit(&mut self) -> Step {
+        let fresh: Vec<u64> = self
+            .intents
+            .iter()
+            .filter(|(_, intent)| {
+                intent.state == IntentState::Dispatched
+                    && intent.clean.is_some_and(|clean| clean.count > 0)
+                    && self.scan.candidates.iter().any(|(nonce, ids)| {
+                        *nonce == intent.nonce && ids.iter().any(|id| !self.sent_ids.contains(id))
+                    })
+            })
+            .map(|(seq, _)| *seq)
+            .collect();
+        for seq in fresh {
+            if let Some(clean) = self.intents.get_mut(&seq).and_then(|i| i.clean.as_mut()) {
+                clean.count = 0;
+            }
+            self.save_intent(seq)?;
+        }
+        Ok(())
     }
 
     /// A traversal restarted at page one after a dispatch inherits nothing
@@ -214,11 +251,12 @@ impl Worker {
             || self.scan.cursor.is_some()
             || !self.scan.inflight.is_empty()
             || !self.scan.listed.is_empty();
-        if begun {
+        let first = if begun {
             self.scan.scan.saturating_add(1)
         } else {
             self.scan.scan
-        }
+        };
+        first.min(LAST_WINDOW)
     }
 
     /// Dispose one page, then checkpoint it.
@@ -247,8 +285,14 @@ impl Worker {
         self.save_scan()?;
         let mut disposed = Vec::new();
         let mut handled = BTreeSet::new();
+        let watched = self.unresolved().next().is_some();
         for item in &items {
             self.candidate(item);
+            // Every copy is read for a hidden post, also a repeat or a seen
+            // id: a window that cannot rule one out earns no clean credit.
+            if watched && self.hides_copy(item) {
+                self.class("malformed", cx.now, out)?;
+            }
             // A root the page repeats was disposed with its first copy.
             if !handled.insert(item.id.as_str()) {
                 continue;
@@ -322,6 +366,26 @@ impl Worker {
         }
     }
 
+    /// Whether `item` may be a copy of an outbound post that its fields do
+    /// not show: a root not proven to be another kind, sender or text whose
+    /// type, sender or body is missing.
+    fn hides_copy(&self, item: &Item) -> bool {
+        let account = self.client.settings().account_id();
+        let excluded = item.reply
+            || item.app
+            || item.kind.as_deref().is_some_and(|kind| kind != "message")
+            || item
+                .sender
+                .as_deref()
+                .is_some_and(|sender| sender != account)
+            || item
+                .body
+                .as_deref()
+                .is_some_and(|body| !body.starts_with("[ae "))
+            || self.sent_ids.contains(&item.id);
+        !excluded && (item.kind.is_none() || item.sender.is_none() || item.body.is_none())
+    }
+
     /// Dispose one item once, or keep it for a later scan.
     fn dispose(&mut self, item: &Item, cx: Ctx<'_>, out: &mut Cycle) -> Step<Disposal> {
         if self.seen.contains_key(&item.id) {
@@ -349,7 +413,7 @@ impl Worker {
             return Ok(Disposal::Seen);
         }
         // A root held behind an unresolved intent is never dropped for age.
-        if created < cx.floor() && !self.held.iter().any(|held| *held == item.id) {
+        if created < cx.floor() && !self.held.contains(&item.id) {
             let line = Value::obj([
                 ("id", Value::str(item.id.as_str())),
                 ("created", Value::Num(created)),
@@ -710,14 +774,19 @@ impl Worker {
     /// count existed, starts its count with the next window.
     fn count_clean(&mut self, seq: u64, clean: bool) -> Step {
         let scan = self.scan.scan;
-        let Some(next) = scan
-            .checked_add(1)
-            .filter(|next| i64::try_from(*next).is_ok())
-        else {
-            return Ok(());
-        };
         let Some(intent) = self.intents.get_mut(&seq) else {
             return Ok(());
+        };
+        // Past the last window an intent can name, no window can be marked
+        // as counted: the count fails closed.
+        let Some(next) = scan.checked_add(1).filter(|next| *next <= LAST_WINDOW) else {
+            return match intent.clean.as_mut() {
+                Some(evidence) if evidence.count != 0 => {
+                    evidence.count = 0;
+                    self.save_intent(seq)
+                }
+                _ => Ok(()),
+            };
         };
         // A legacy intent counts from the next window on.
         let Some(evidence) = intent.clean.as_mut() else {
