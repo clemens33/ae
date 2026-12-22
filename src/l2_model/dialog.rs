@@ -37,6 +37,8 @@ pub const MAX_PROFILE_BYTES: usize = 96;
 const AUTO_ACTIONS: [&str; 2] = ["auto-reseat-held", "auto-reseat-refused"];
 /// The class word an automatic reseat row writes for an unknown frame.
 const AUTO_UNKNOWN: &str = "unknown-frame";
+/// The retire writer's action.
+const RETIRE_ACTION: &str = "retire";
 
 /// Why an episode opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,12 +223,12 @@ pub enum Step {
 /// joined by LF.
 #[must_use]
 pub fn frame_hash(screen: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut rows: Vec<&str> = screen.lines().map(str::trim_end).collect();
     while rows.last().is_some_and(|row| row.is_empty()) {
         rows.pop();
     }
     let digest = ring::digest::digest(&ring::digest::SHA256, rows.join("\n").as_bytes());
-    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(64);
     for byte in digest.as_ref() {
         out.push(char::from(HEX[usize::from(byte >> 4)]));
@@ -295,11 +297,52 @@ pub fn dispatched_summary(start_at: &str, frame: Option<&str>) -> String {
     format!("start_at={start_at} frame={}", frame.unwrap_or("-"))
 }
 
-/// Whether the row's target route is the stable route of `slot` in
-/// `session`: an id-pinned route, never a display name or half a route.
+/// Whether the row carries the complete stable route of `slot` in `session`,
+/// the route every dialog row is written with: an id-pinned route and a pane
+/// id, read by a reader whose own session id is proved. A reader without one
+/// would match by name alone, so it reads no episode at all.
 fn routed_to(event: &Event, session: SessionKey<'_>, slot: &str) -> bool {
-    matches!(event.target_identity(), Some(Identity::Stable { .. }))
+    session.id.is_some()
+        && matches!(event.target_identity(), Some(Identity::Stable { .. }))
+        && event.target_pane.as_deref().is_some_and(pane_ok)
         && event_is_addressed_to_in(event, session, slot, "")
+}
+
+/// Whether an older row of this journal addresses the seat in `slot`: the
+/// stable route, or the slot-and-session route the automatic reseat and the
+/// start records are written with. Never a display name or half a route.
+fn seat_row(event: &Event, session: SessionKey<'_>, slot: &str) -> bool {
+    matches!(
+        event.target_identity(),
+        Some(Identity::Routed { .. } | Identity::Stable { .. })
+    ) && event_is_addressed_to_in(event, session, slot, "")
+}
+
+/// Whether `event` ends the seat's current incarnation in this journal: its
+/// retirement (the retire writer routes it by slot alone, or by the seat's
+/// route), or a start record of another tool start in that slot.
+fn ends_start(event: &Event, session: SessionKey<'_>, slot: &str, start: &Start) -> bool {
+    if event.action == RETIRE_ACTION {
+        let bare =
+            event.target_session.value().is_none() && event.target_session_id.value().is_none();
+        return event.target_slot.value() == Some(slot) && (bare || seat_row(event, session, slot));
+    }
+    seat_row(event, session, slot)
+        && matches!(conversation::decode(event), Some(Ok(record))
+            if record.start_key != start.start
+                && Start { start: record.start_key.clone(), start_at: String::new() }
+                    .launch_of(slot)
+                    .is_some())
+}
+
+/// Whether a close row names `id` with one of the two reasons it is written
+/// with.
+fn closes(event: &Event, id: &str) -> bool {
+    event.reference.as_deref() == Some(id)
+        && matches!(
+            event.summary.as_deref(),
+            Some("why=recovered" | "why=boundary")
+        )
 }
 
 /// The fields of a closed `key=value` summary, in the order `keys` names.
@@ -333,7 +376,7 @@ fn opened(event: &Event, at: usize, slot: &str) -> Option<Episode> {
         && start_at_ok(&start.start_at)
         && frame_ok(frame)
         && pane_ok(pane)
-        && !agent.is_empty();
+        && crate::config::is_agent_name(agent);
     if !valid {
         return None;
     }
@@ -355,24 +398,26 @@ fn opened(event: &Event, at: usize, slot: &str) -> Option<Episode> {
 pub fn open_episode(events: &[Event], session: SessionKey<'_>, slot: &str) -> Option<Episode> {
     let mut open: Option<Episode> = None;
     for (at, event) in events.iter().enumerate() {
+        if open
+            .as_ref()
+            .is_some_and(|episode| ends_start(event, session, slot, &episode.start))
+        {
+            open = None;
+            continue;
+        }
         if event.actor != WATCHDOG_ACTOR || !routed_to(event, session, slot) {
             continue;
         }
-        match event.action.as_str() {
-            OPEN_ACTION => {
-                if let Some(episode) = opened(event, at, slot) {
-                    open = Some(episode);
-                }
-            }
-            CLEARED_ACTION => {
-                if open
-                    .as_ref()
-                    .is_some_and(|episode| event.reference.as_deref() == Some(episode.id.as_str()))
-                {
-                    open = None;
-                }
-            }
-            _ => {}
+        if event.action == OPEN_ACTION
+            && let Some(episode) = opened(event, at, slot)
+        {
+            open = Some(episode);
+        } else if event.action == CLEARED_ACTION
+            && open
+                .as_ref()
+                .is_some_and(|episode| closes(event, &episode.id))
+        {
+            open = None;
         }
     }
     open
@@ -384,6 +429,10 @@ fn last_close(events: &[Event], session: SessionKey<'_>, slot: &str) -> Option<u
         event.action == CLEARED_ACTION
             && event.actor == WATCHDOG_ACTOR
             && routed_to(event, session, slot)
+            && event
+                .reference
+                .as_deref()
+                .is_some_and(|id| closes(event, id))
     })
 }
 
@@ -416,7 +465,7 @@ fn dispatched(
 /// current start's own start record and the newest close.
 fn auto_refused(events: &[Event], session: SessionKey<'_>, slot: &str, start: &Start) -> bool {
     let Some(record) = events.iter().rposition(|event| {
-        routed_to(event, session, slot)
+        seat_row(event, session, slot)
             && matches!(conversation::decode(event), Some(Ok(record)) if record.start_key == start.start)
     }) else {
         return false;
@@ -425,7 +474,7 @@ fn auto_refused(events: &[Event], session: SessionKey<'_>, slot: &str, start: &S
     events.iter().skip(from).any(|event| {
         AUTO_ACTIONS.contains(&event.action.as_str())
             && event.actor == WATCHDOG_ACTOR
-            && routed_to(event, session, slot)
+            && seat_row(event, session, slot)
             && event
                 .summary
                 .as_deref()
@@ -497,13 +546,13 @@ pub fn sample_of(history: Reading, screen: (Reading, &str), start: Option<Start>
         return Sample::Missing;
     };
     match (history, screen.0) {
-        (Reading::Failed, _) | (_, Reading::Failed) => Sample::Missing,
         (Reading::Unknown, Reading::Unknown) => Sample::Unknown {
             start,
             frame: frame_hash(screen.1),
         },
-        (Reading::Unknown, _) | (Reading::State, Reading::Unknown) => Sample::Missing,
-        (Reading::Dialog | Reading::State, _) => Sample::Known(start),
+        (Reading::Dialog, Reading::Unknown | Reading::Dialog | Reading::State)
+        | (Reading::State, Reading::Dialog | Reading::State) => Sample::Known(start),
+        _ => Sample::Missing,
     }
 }
 

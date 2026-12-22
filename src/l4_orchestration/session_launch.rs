@@ -3610,7 +3610,8 @@ fn standing_notice(root: Option<&Path>, line: &str, now: i64) -> bool {
 /// source proves no close. It is dropped when it is damaged, when the source
 /// journal reads and that episode is closed or absent, and when the census of
 /// names succeeds and no session records the receipt's source uuid. The
-/// source is found by its uuid, so a renamed orchestrator is still found.
+/// source is found by its uuid, so a renamed orchestrator is still found; a
+/// session meta that cannot be read or names no usable id keeps it too.
 fn dialog_receipt_stands(root: Option<&Path>, line: &str) -> bool {
     if !line.contains(crate::dialog::NOTICE_ACTION) {
         return false;
@@ -3629,13 +3630,24 @@ fn dialog_receipt_stands(root: Option<&Path>, line: &str) -> bool {
         Err(_) => return true,
     };
     let sessions = crate::lifecycle::sessions_dir(root);
+    // A meta that cannot be read, or names no usable id, cannot prove it is
+    // not the source: without a match it keeps the receipt.
+    let mut doubt = false;
     for name in names {
         let dir = sessions.join(&name);
         let Ok(bytes) = crate::meta::read_bytes(&dir) else {
-            return true;
+            doubt = true;
+            continue;
         };
         let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes));
-        if meta.session_id() != Some(uuid) {
+        let Some(id) = meta
+            .session_id()
+            .filter(|id| crate::events::is_session_id(id))
+        else {
+            doubt = true;
+            continue;
+        };
+        if id != uuid {
             continue;
         }
         let events = match crate::store::open(&dir).events_source() {
@@ -3654,7 +3666,7 @@ fn dialog_receipt_stands(root: Option<&Path>, line: &str) -> bool {
         return crate::dialog::open_episode(&events, key, crate::watchdog::MAIN_SLOT)
             .is_some_and(|open| open.id == episode);
     }
-    false
+    doubt
 }
 
 /// One spawned seat recovered from a resuming session's own meta.
