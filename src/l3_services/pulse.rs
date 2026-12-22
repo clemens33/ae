@@ -15,8 +15,8 @@
 //!
 //! An item is a short key of fields joined by [`SEP`]. The stored set is
 //! hostile input: [`parse_item`] admits only the shapes [`seat`], [`request`],
-//! [`relay`] and [`report`] build, and the checkpoint reader keeps a set only
-//! when every item parses. Nothing here reads a clock or a file.
+//! [`relay`], [`report`] and [`dialog`] build, and the checkpoint reader keeps a set
+//! only when every item parses. Nothing here reads a clock or a file.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,6 +25,9 @@ pub const SEP: char = '\u{1f}';
 
 /// The longest item key, in bytes; a longer one is damaged.
 pub const MAX_ITEM_BYTES: usize = 320;
+
+/// The longest `dialog` item key, in bytes: its ids are always whole.
+pub const MAX_DIALOG_BYTES: usize = 512;
 
 /// The most change lines one turn shows before its summary line.
 pub const MAX_LINES: usize = 8;
@@ -148,6 +151,17 @@ pub enum Item<'a> {
         agent: &'a str,
         id: &'a str,
     },
+    /// An open dialog-stuck episode of a seat: its metadata alone, never
+    /// the pane's text. `profile` is the [`crate::dialog::Profile`] token.
+    Dialog {
+        session: &'a str,
+        agent: &'a str,
+        pane: &'a str,
+        profile: &'a str,
+        cause: &'a str,
+        frame: &'a str,
+        episode: &'a str,
+    },
 }
 
 impl<'a> Item<'a> {
@@ -157,7 +171,8 @@ impl<'a> Item<'a> {
         match self {
             Self::Seat { session, .. }
             | Self::Request { session, .. }
-            | Self::Report { session, .. } => session,
+            | Self::Report { session, .. }
+            | Self::Dialog { session, .. } => session,
             Self::Relay { .. } => "",
         }
     }
@@ -257,13 +272,39 @@ fn relay_mark_ok(mark: &str) -> bool {
 }
 
 /// The item `key` names, or `None` for any key [`seat`], [`request`],
-/// [`relay`] and [`report`] do not build.
+/// [`relay`], [`report`] and [`dialog`] do not build.
 #[must_use]
 pub fn parse_item(key: &str) -> Option<Item<'_>> {
-    if key.len() > MAX_ITEM_BYTES {
+    if key.len() > MAX_DIALOG_BYTES {
         return None;
     }
     let fields: Vec<&str> = key.split(SEP).collect();
+    if let [
+        "dialog",
+        session,
+        agent,
+        pane,
+        profile,
+        cause,
+        frame,
+        episode,
+    ] = fields.as_slice()
+    {
+        return dialog_ok(session, agent, pane, profile, cause, frame, episode).then_some(
+            Item::Dialog {
+                session,
+                agent,
+                pane,
+                profile,
+                cause,
+                frame,
+                episode,
+            },
+        );
+    }
+    if key.len() > MAX_ITEM_BYTES {
+        return None;
+    }
     match fields.as_slice() {
         ["seat", session, agent, kind, detail] => {
             let kind = SeatKind::from_token(kind)?;
@@ -469,23 +510,28 @@ impl Sighting {
     /// The change block for this sighting, when anything changed.
     #[must_use]
     pub fn block(&self) -> Option<String> {
-        block(Some(&self.shown()), &self.now)
+        self.page().block
     }
 
-    /// The page this sighting shows. RED stub: today's block and set.
+    /// The page this sighting shows: its change block and the set a turn that
+    /// carries it claims as told.
     #[must_use]
-    #[cfg_attr(not(test), allow(dead_code, reason = "RED stub, wired later"))]
     pub fn page(&self) -> Page {
-        Page {
-            block: self.block(),
-            claim: self.now.clone(),
-        }
+        page(Some(&self.shown()), &self.now)
     }
 
-    /// The hash a turn that carries this pulse is booked under.
+    /// The set a turn that carries this pulse claims as told: the set read
+    /// now, less the entered dialog items the page had no line for.
+    #[must_use]
+    pub fn claim(&self) -> BTreeSet<String> {
+        self.page().claim
+    }
+
+    /// The hash a turn that carries this pulse is booked under: the claim,
+    /// so two pages of one capped set hash apart.
     #[must_use]
     pub fn pulse_hash(&self, plain: &str) -> String {
-        turn_hash(plain, &self.now)
+        turn_hash(plain, &self.claim())
     }
 
     /// The hash a turn without the block is booked under: it reflects the
@@ -498,7 +544,6 @@ impl Sighting {
 
 /// One pulse page: the change block and the set it claims as told.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code, reason = "RED stub, wired later"))]
 pub struct Page {
     /// The change block, when anything changed.
     pub block: Option<String>,
@@ -506,35 +551,54 @@ pub struct Page {
     pub claim: BTreeSet<String>,
 }
 
-/// The page from `surfaced` to `now`. RED stub: today's block and set.
+/// The item of an open dialog-stuck episode, or `None` when a field is not of
+/// a shape a change line may carry. `profile` is the recorded profile or its
+/// [`crate::dialog::Profile`] token; a key too long or unreadable is named so.
 #[must_use]
-#[cfg_attr(not(test), allow(dead_code, reason = "RED stub, wired later"))]
-pub fn page(surfaced: Option<&BTreeSet<String>>, now: &BTreeSet<String>) -> Page {
-    Page {
-        block: block(surfaced, now),
-        claim: now.clone(),
-    }
-}
-
-/// A dialog-stuck item. RED stub: no item.
-#[must_use]
-#[cfg_attr(not(test), allow(dead_code, reason = "RED stub, wired later"))]
 pub fn dialog(
-    _session: &str,
-    _agent: &str,
-    _pane: &str,
-    _profile: &str,
-    _cause: &str,
-    _frame: &str,
-    _episode: &str,
+    session: &str,
+    agent: &str,
+    pane: &str,
+    profile: &str,
+    cause: &str,
+    frame: &str,
+    episode: &str,
 ) -> Option<String> {
-    None
+    let profile = crate::dialog::Profile::of(Some(profile));
+    let profile = profile.token();
+    dialog_ok(session, agent, pane, profile, cause, frame, episode).then(|| {
+        [
+            "dialog", session, agent, pane, profile, cause, frame, episode,
+        ]
+        .join(&SEP.to_string())
+    })
 }
 
-/// One change line's order: what needs the owner first, the `done` churn last.
+/// Whether every field of a `dialog` item is of its one shape.
+fn dialog_ok(
+    session: &str,
+    agent: &str,
+    pane: &str,
+    profile: &str,
+    cause: &str,
+    frame: &str,
+    episode: &str,
+) -> bool {
+    name_ok(session)
+        && name_ok(agent)
+        && crate::dialog::pane_ok(pane)
+        && crate::dialog::Profile::parse(profile).is_some()
+        && crate::dialog::Cause::parse(cause).is_some()
+        && crate::dialog::frame_ok(frame)
+        && crate::dialog::episode_ok(episode)
+}
+
+/// One change line's order: a seat nobody can read first, then what needs the
+/// owner, the `done` churn last.
 fn rank(item: &Item<'_>, entered: bool) -> u8 {
     match (item, entered) {
-        (Item::Relay { .. } | Item::Report { .. }, _) => 2,
+        (Item::Dialog { .. }, _) => 0,
+        (Item::Relay { .. } | Item::Report { .. }, _) => 3,
         (
             Item::Seat {
                 kind:
@@ -545,21 +609,21 @@ fn rank(item: &Item<'_>, entered: bool) -> u8 {
                 ..
             },
             true,
-        ) => 0,
+        ) => 1,
         (
             Item::Request {
                 direction: Direction::ToOwner,
                 ..
             },
             true,
-        ) => 1,
+        ) => 2,
         (
             Item::Request {
                 direction: Direction::FromOwner,
                 ..
             },
             true,
-        ) => 3,
+        ) => 4,
         (
             Item::Seat {
                 kind:
@@ -570,15 +634,15 @@ fn rank(item: &Item<'_>, entered: bool) -> u8 {
                 ..
             },
             false,
-        ) => 4,
-        (Item::Request { .. }, false) => 5,
+        ) => 5,
+        (Item::Request { .. }, false) => 6,
         (
             Item::Seat {
                 kind: SeatKind::Done,
                 ..
             },
             _,
-        ) => 6,
+        ) => 7,
     }
 }
 
@@ -633,6 +697,23 @@ fn line(item: &Item<'_>, entered: bool) -> String {
                 Direction::FromOwner => format!("request {id} from the owner to {session} {fate}"),
             }
         }
+        // The metadata alone, never the pane's text, and only on entry: a
+        // closed episode has no line.
+        Item::Dialog {
+            session,
+            agent,
+            pane,
+            profile,
+            cause,
+            frame,
+            episode,
+        } => {
+            let profile = crate::dialog::Profile::of(Some(profile));
+            format!(
+                "dialog: {session}:{agent} pane {pane} profile {} cause {cause} frame {frame} episode {episode} — inspect: ae @{session} peek {agent}; hand it to the owner",
+                profile.words()
+            )
+        }
     }
 }
 
@@ -642,15 +723,25 @@ fn line(item: &Item<'_>, entered: bool) -> String {
 /// rest. `None` when nothing changed. A first turn tells every item as entered.
 #[must_use]
 pub fn block(surfaced: Option<&BTreeSet<String>>, now: &BTreeSet<String>) -> Option<String> {
+    page(surfaced, now).block
+}
+
+/// The page a turn carries for the move from `surfaced` to `now`: the
+/// [`block`] and the set the turn claims as told. Every item but an entered
+/// `dialog` item without a line is claimed, so a capped dialog stays owed
+/// and the next pulse names it whole.
+#[must_use]
+pub fn page(surfaced: Option<&BTreeSet<String>>, now: &BTreeSet<String>) -> Page {
     let empty = BTreeSet::new();
     let before = surfaced.unwrap_or(&empty);
-    let mut changes: Vec<(u8, &str, String, String)> = Vec::new();
+    let mut changes: Vec<(u8, &str, String, String, bool)> = Vec::new();
     for (set, other, entered) in [(now, before, true), (before, now, false)] {
         for key in set.difference(other) {
             let Some(item) = parse_item(key) else {
                 continue;
             };
-            if !entered && matches!(item, Item::Relay { .. } | Item::Report { .. }) {
+            let dialog = matches!(item, Item::Dialog { .. });
+            if !entered && (dialog || matches!(item, Item::Relay { .. } | Item::Report { .. })) {
                 continue;
             }
             changes.push((
@@ -658,24 +749,39 @@ pub fn block(surfaced: Option<&BTreeSet<String>>, now: &BTreeSet<String>) -> Opt
                 item.session(),
                 key.clone(),
                 line(&item, entered),
+                dialog && entered,
             ));
         }
     }
+    let mut claim = now.clone();
     if changes.is_empty() {
-        return None;
+        return Page { block: None, claim };
     }
     changes.sort();
+    for (_, _, key, _, owed) in changes.iter().skip(MAX_LINES) {
+        if *owed {
+            claim.remove(key);
+        }
+    }
+    Page {
+        block: Some(render(&changes)),
+        claim,
+    }
+}
+
+/// The marker line, the shown change lines and the summary of the rest.
+fn render(changes: &[(u8, &str, String, String, bool)]) -> String {
     let total = changes.len();
     let mut lines = vec![format!("{TAG_OPEN}{total}⟧")];
     lines.extend(
         changes
             .iter()
             .take(MAX_LINES)
-            .map(|(_, _, _, text)| text.clone()),
+            .map(|(_, _, _, text, _)| text.clone()),
     );
     let rest = &changes[MAX_LINES.min(total)..];
     if !rest.is_empty() {
-        let sessions: BTreeSet<&str> = rest.iter().map(|(_, session, _, _)| *session).collect();
+        let sessions: BTreeSet<&str> = rest.iter().map(|(_, session, _, _, _)| *session).collect();
         let relays = sessions.contains("");
         let named: Vec<&str> = sessions
             .iter()
@@ -708,7 +814,7 @@ pub fn block(surfaced: Option<&BTreeSet<String>>, now: &BTreeSet<String>) -> Opt
         };
         lines.push(summary);
     }
-    Some(lines.join("\n"))
+    lines.join("\n")
 }
 
 /// The most seats the standing line names before it counts the rest.
