@@ -4513,3 +4513,441 @@ fn limitmenu_copy_session_is_named_as_attention_without_an_automatic_answer() {
     );
     rig.stop();
 }
+
+const CONSENT_TEAM: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.354-account-team-80x24.txt");
+const CONSENT_MAX: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.354-account-max-120x40.txt");
+const CONSENT_STOP: &str = "stopped at the account-consent dialog";
+
+#[test]
+fn consent2354_delivery_refuses_by_name_without_input() {
+    let rig = Rig::new("consent-send", "claude", "normal");
+    rig.repaint(CONSENT_TEAM);
+    // The ordinary helper must refuse by the dialog's name, not merely by
+    // an occupied composer. Its wire receipt is causally drained.
+    let send = rig
+        .environment()
+        .env("AE_SEND_DEFER_SEC", "0")
+        .arg("@s")
+        .arg("send")
+        .arg("lead")
+        .arg("a normal message");
+    let (code, out, err) = rig.invoke(send, "consent-send");
+    assert_eq!(code, 1, "{out}\n{err}");
+    assert!(
+        err.contains("This session belongs to another account"),
+        "{err}"
+    );
+    assert!(rig.wire().is_empty());
+    assert_eq!(rig.count("send"), 0);
+}
+
+#[test]
+fn consent2354_never_answers_and_names_the_hold_in_both_overviews() {
+    let mut rig = Rig::new("consent-overview", "claude", "normal");
+    rig.repaint(CONSENT_MAX);
+    rig.start_stepped();
+    rig.prompt_cycle_closed();
+    rig.wait_five_cycles();
+    assert_eq!(rig.count("human-prompt"), 1);
+    for action in [
+        "auto-trust-reserved",
+        "auto-trust-key",
+        "auto-dismiss-reserved",
+        "auto-dismiss-key",
+    ] {
+        assert_eq!(rig.count(action), 0, "{action}");
+    }
+    assert!(rig.wire().is_empty(), "Exit remains selected: zero input");
+    assert!(
+        rig.tmux(&["capture-pane", "-p", "-t", &rig.pane])
+            .contains("❯ Exit Claude Code")
+    );
+    consent_overviews(&rig, true);
+    rig.stop();
+    rig.start_stepped();
+    rig.wait_five_cycles();
+    assert!(rig.wire().is_empty(), "restart must not authorize any key");
+    consent_overviews(&rig, true);
+    rig.repaint(CLAUDE_IDLE);
+    rig.until("consent cleared", || rig.count("human-prompt-cleared") > 0);
+    consent_overviews(&rig, false);
+}
+
+fn consent_overviews(rig: &Rig, standing: bool) {
+    for (tag, command) in [
+        ("consent-brief", rig.environment().arg("brief").arg("s")),
+        ("consent-list", rig.environment().arg("list")),
+    ] {
+        let (code, out, err) = rig.invoke(command, tag);
+        assert_eq!(code, 0, "{tag}: {out}\n{err}");
+        let text = out.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(text.contains(CONSENT_STOP), standing, "{tag}: {out}");
+        assert!(
+            !text.contains("@example.com"),
+            "no account address in overview"
+        );
+    }
+}
+
+// A responsive external vendor in a separate pane, with a separate wire file.
+// This helper creates no product journal receipts and performs no delivery.
+fn consent_recipient(rig: &Rig, name: &str, slot: &str, session: &str) -> (PathBuf, String) {
+    let root = rig.root.join(format!("recipient-{session}-{name}"));
+    fs::create_dir_all(&root).expect("recipient files");
+    for (file, body) in [
+        ("frame", CLAUDE_IDLE),
+        ("idle", CLAUDE_IDLE),
+        ("mode", "normal"),
+        ("tool", "claude"),
+        ("wire", ""),
+    ] {
+        write(root.join(file), body);
+    }
+    write(root.join("session-dir"), rig.dir.display().to_string());
+    let command = format!(
+        "exec {}/bin/claude {}/vendor.pl {}",
+        rig.root.display(),
+        rig.root.display(),
+        root.display()
+    );
+    let pane = if session != "s" {
+        rig.tmux(&[
+            "new-session",
+            "-d",
+            "-x",
+            "200",
+            "-y",
+            "50",
+            "-s",
+            session,
+            &command,
+        ]);
+        rig.tmux(&["list-panes", "-t", session, "-F", "#{pane_id}"])
+    } else {
+        rig.tmux(&[
+            "new-window",
+            "-d",
+            "-t",
+            "s",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            &command,
+        ])
+    };
+    let pane = pane.trim().to_owned();
+    rig.tmux(&["set-option", "-p", "-t", &pane, "@ae_slot", slot]);
+    rig.tmux(&["set-option", "-p", "-t", &pane, "@ae_agent", name]);
+    wait_for("recipient vendor ready", || root.join("ready").is_file());
+    (root, pane)
+}
+
+fn consent_notice_recipients(rig: &Rig) -> (PathBuf, PathBuf, PathBuf) {
+    const ORCH_UUID: &str = "0199c0de-bbbb-4890-abcd-ef0123456789";
+    // The consent seat is a spawned worker. Its spawner is named from a real
+    // spawn-shaped journal row, not taken from the vendor display.
+    rig.tmux(&["set-option", "-p", "-t", &rig.pane, "@ae_slot", "spawned.0"]);
+    rig.tmux(&["set-option", "-p", "-t", &rig.pane, "@ae_agent", "scout"]);
+    let (lead, lead_pane) = consent_recipient(rig, "lead", "main", "s");
+    let (scribe, _) = consent_recipient(rig, "scribe", "spawned.1", "s");
+    for (key, value) in [
+        ("seat.spawned.0", "scout"),
+        ("agent_bin.spawned.0", "claude"),
+        ("profile.spawned.0", "fake"),
+        ("launch_id.spawned.0", "moved-start"),
+        ("seat.spawned.1", "scribe"),
+        ("agent_bin.spawned.1", "claude"),
+        ("profile.spawned.1", "fake"),
+        ("launch_id.spawned.1", "scribe-start"),
+        ("launch_id.main", "lead-start"),
+        ("main_pane", lead_pane.as_str()),
+        (
+            "work_dir.spawned.0",
+            rig.root.to_str().expect("fixture path"),
+        ),
+        (
+            "work_dir.spawned.1",
+            rig.root.to_str().expect("fixture path"),
+        ),
+    ] {
+        rig.replace_meta(key, value);
+    }
+    let mut events = fs::OpenOptions::new()
+        .append(true)
+        .open(rig.dir.join("events.jsonl"))
+        .expect("journal");
+    writeln!(events, r#"{{"ts":"2026-10-11T00:00:01Z","actor":"scribe","actor_slot":"spawned.1","actor_session":"s","action":"spawn","target":"scout","target_slot":"spawned.0","target_session":"s"}}"#).expect("spawn provenance");
+    let orch_dir = rig.root.join("sessions/orchestrator");
+    fs::create_dir_all(&orch_dir).expect("orchestrator session dir");
+    let (orch, pane) = consent_recipient(rig, "orchestrator", "main", "orchestrator");
+    rig.tmux(&[
+        "set-option",
+        "-t",
+        "orchestrator",
+        "@ae_session_uuid",
+        ORCH_UUID,
+    ]);
+    rig.tmux(&[
+        "set-environment",
+        "-t",
+        "orchestrator",
+        "AE_SESSION",
+        "orchestrator",
+    ]);
+    write(
+        orch_dir.join("meta"),
+        format!(
+            "schema=2\nsession=orchestrator\nsession_id={ORCH_UUID}\nmeta_agent=true\nmode=local\nlayout=vertical\ntmux_server_kind=socket\ntmux_server={}/sock\nseat.main=orchestrator\nprofile.main=fake\nagent_bin.main=claude\nlaunch_id.main=orch-start\nmain_pane={pane}\nwork_dir={}\nwork_dir.main={}\nconfig={}\nquota_aware=off\nidle_nudge_secs=0\n",
+            rig.root.display(),
+            orch.display(),
+            orch.display(),
+            rig.root.join("config").display()
+        ),
+    );
+    assert!(symlink(env!("CARGO_BIN_EXE_ae"), orch_dir.join("send")).is_ok());
+    (lead, orch, scribe)
+}
+
+fn consent_notice_count(recipient: &Path) -> usize {
+    let _ = fs::remove_file(recipient.join("drained"));
+    write(recipient.join("drain"), "yes");
+    wait_for("recipient stdin drained", || {
+        recipient.join("drained").is_file()
+    });
+    text(recipient.join("wire")).matches(CONSENT_STOP).count()
+}
+
+#[test]
+fn consent2354_notices_reach_lead_and_orchestrator_once_per_episode() {
+    let mut rig = Rig::new("consent-notices", "claude", "normal");
+    rig.repaint(CONSENT_MAX);
+    let (lead, orchestrator, scribe) = consent_notice_recipients(&rig);
+    rig.start_stepped();
+    rig.wait_five_cycles();
+    for recipient in [&lead, &orchestrator] {
+        assert_eq!(
+            consent_notice_count(recipient),
+            1,
+            "{}: {}",
+            recipient.display(),
+            text(recipient.join("wire"))
+        );
+        let notice = text(recipient.join("wire"));
+        for part in ["scout", "scribe", "answer", "pane", "unknown"] {
+            assert!(notice.contains(part), "missing {part}: {notice}");
+        }
+        assert!(!notice.contains("@example.com"));
+    }
+    assert!(rig.wire().is_empty(), "the consent seat receives no key");
+    assert_eq!(
+        consent_notice_count(&scribe),
+        0,
+        "spawner named, not separately notified"
+    );
+    for recipient in [&lead, &orchestrator] {
+        assert!(
+            text(recipient.join("pre-key")).contains("account-consent-notice"),
+            "reservation is durable before {} receives a byte",
+            recipient.display()
+        );
+    }
+    assert_eq!(
+        rig.count("account-consent-notice"),
+        1,
+        "reservation for the first episode"
+    );
+    rig.stop();
+    rig.start_stepped();
+    rig.wait_five_cycles();
+    assert_eq!(consent_notice_count(&lead), 1);
+    assert_eq!(consent_notice_count(&orchestrator), 1);
+    assert_eq!(rig.count("account-consent-notice"), 1);
+    rig.repaint(CLAUDE_IDLE);
+    rig.until("a successful clear read", || {
+        rig.count("human-prompt-cleared") > 0
+    });
+    rig.repaint(CONSENT_MAX);
+    rig.wait_five_cycles();
+    assert_eq!(consent_notice_count(&lead), 2);
+    assert_eq!(consent_notice_count(&orchestrator), 2);
+    assert_eq!(
+        rig.count("account-consent-notice"),
+        2,
+        "new episode on same start"
+    );
+    assert!(rig.wire().is_empty(), "no answer on either episode");
+    assert_eq!(consent_notice_count(&scribe), 0);
+}
+
+#[test]
+fn consent2354_a_deferred_notice_is_booked_and_not_retried_in_the_same_episode() {
+    let mut rig = Rig::new("consent-defer", "claude", "normal");
+    rig.repaint(CONSENT_MAX);
+    let (lead, orchestrator, _) = consent_notice_recipients(&rig);
+    let draft = CLAUDE_IDLE.replace("❯\u{a0}", "❯\u{a0}human draft");
+    assert_ne!(draft, CLAUDE_IDLE);
+    write(lead.join("repaint"), draft);
+    wait_for("lead draft drawn", || lead.join("repainted").is_file());
+    let command = rig.watchdog("0").env("AE_SEND_DEFER_SEC", "0");
+    rig.spawn_stepped(command);
+    rig.wait_five_cycles();
+    assert_eq!(consent_notice_count(&lead), 0);
+    assert_eq!(consent_notice_count(&orchestrator), 1);
+    assert_eq!(rig.count("account-consent-notice"), 1);
+    let rows = rig.events();
+    assert!(
+        rows.iter().any(|row| row.target.as_deref() == Some("lead")
+            && [row.summary.as_deref(), row.reason.as_deref()]
+                .into_iter()
+                .flatten()
+                .any(|why| why.contains("composer occupied"))),
+        "the refused recipient and reason are durable: {rows:?}"
+    );
+    let _ = fs::remove_file(lead.join("repainted"));
+    write(lead.join("repaint"), CLAUDE_IDLE);
+    wait_for("lead now ready", || lead.join("repainted").is_file());
+    rig.stop();
+    rig.start_stepped();
+    rig.wait_five_cycles();
+    assert_eq!(
+        consent_notice_count(&lead),
+        0,
+        "no retry after the recipient becomes ready"
+    );
+    assert_eq!(consent_notice_count(&orchestrator), 1);
+    assert_eq!(rig.count("account-consent-notice"), 1);
+    assert!(rig.wire().is_empty());
+}
+
+#[test]
+fn consent2354_allow_list_alone_does_not_authorize_a_dialog_ae_did_not_cause() {
+    let mut rig = Rig::new("copy-no-move", "claude", "normal");
+    let binary = rig.root.join("bin/claude");
+    let source = rig.root.join("copy-a");
+    let target = rig.root.join("copy-b");
+    for home in [&source, &target] {
+        fs::create_dir_all(home).expect("test-only account store");
+    }
+    let config = text(rig.root.join("config"));
+    write(
+        rig.root.join("config"),
+        format!(
+            "{config}account_copy = copy-source, copy-target\n[clients]\ncopy-source = {} config_home={}\ncopy-target = {} config_home={}\n[profiles]\nfake = copy-target\n",
+            binary.display(),
+            source.display(),
+            binary.display(),
+            target.display()
+        ),
+    );
+    rig.replace_meta("client.main", "copy-target");
+    rig.replace_meta("config_home.main", &source.display().to_string());
+    rig.replace_meta(
+        "harness_session.main",
+        "22222222-2222-4222-8222-222222222222",
+    );
+    rig.repaint(CONSENT_MAX);
+    // A real live tool draws the measured menu, but no ae move is in flight.
+    rig.start_stepped();
+    rig.prompt_cycle_closed();
+    rig.wait_five_cycles();
+    assert!(rig.wire().is_empty());
+    assert_eq!(rig.count("account-copy-reserved"), 0);
+    assert_eq!(rig.count("account-copy-key"), 0);
+    assert_eq!(rig.count("account-copy"), 0);
+    consent_overviews(&rig, true);
+}
+
+fn consent_other_lead(rig: &Rig, session: &str) -> PathBuf {
+    let uuid = super::o2guard_p2_spec::uuid_of(session);
+    let dir = rig.root.join("sessions").join(session);
+    fs::create_dir_all(&dir).expect("session dir");
+    let (root, pane) = consent_recipient(rig, "lead", "main", session);
+    rig.tmux(&["set-option", "-t", session, "@ae_session_uuid", &uuid]);
+    rig.tmux(&["set-environment", "-t", session, "AE_SESSION", session]);
+    write(
+        dir.join("meta"),
+        format!(
+            "schema=2\nsession={session}\nsession_id={uuid}\nmode=local\nlayout=vertical\ntmux_server_kind=socket\ntmux_server={}/sock\nseat.main=lead\nprofile.main=fake\nagent_bin.main=claude\nlaunch_id.main={session}-start\nmain_pane={pane}\nwork_dir={}\nwork_dir.main={}\nconfig={}\nquota_aware=off\nidle_nudge_secs=0\n",
+            rig.root.display(),
+            root.display(),
+            root.display(),
+            rig.root.join("config").display()
+        ),
+    );
+    assert!(symlink(env!("CARGO_BIN_EXE_ae"), dir.join("send")).is_ok());
+    root
+}
+
+#[test]
+fn consent2354_held_orchestrator_tells_each_reachable_lead_and_the_owner_channel_once() {
+    let mut rig = Rig::new("copy-orch-notice", "claude", "normal");
+    rig.tmux(&[
+        "set-option",
+        "-p",
+        "-t",
+        &rig.pane,
+        "@ae_agent",
+        "orchestrator",
+    ]);
+    rig.replace_meta("seat.main", "orchestrator");
+    rig.replace_meta("meta_agent", "true");
+    let first = consent_other_lead(&rig, "project-one");
+    let second = consent_other_lead(&rig, "project-two");
+    rig.repaint(CONSENT_MAX);
+    rig.start_stepped();
+    rig.prompt_cycle_closed();
+    rig.wait_five_cycles();
+    for lead in [&first, &second] {
+        assert_eq!(consent_notice_count(lead), 1, "{}", lead.display());
+        let notice = text(lead.join("wire"));
+        assert!(
+            notice.contains("orchestrator") && notice.contains("answer") && notice.contains("pane"),
+            "{notice}"
+        );
+        assert!(!notice.contains("@example.com"));
+    }
+    let owner_notices = || {
+        rig.events()
+            .into_iter()
+            .filter(|row| {
+                row.action == "chat"
+                    && row.target.as_deref().is_none_or(str::is_empty)
+                    && row.summary.as_deref().is_some_and(|summary| {
+                        summary.contains(CONSENT_STOP) && summary.contains("orchestrator")
+                    })
+            })
+            .count()
+    };
+    assert_eq!(
+        owner_notices(),
+        1,
+        "owner-channel say receipt: {:?}",
+        rig.events()
+    );
+    assert!(
+        rig.wire().is_empty(),
+        "the held orchestrator receives no key or self-delivery"
+    );
+    assert_eq!(rig.count("account-copy-reserved"), 0);
+    rig.stop();
+    rig.start_stepped();
+    rig.wait_five_cycles();
+    assert_eq!(consent_notice_count(&first), 1);
+    assert_eq!(consent_notice_count(&second), 1);
+    assert_eq!(
+        rig.events()
+            .iter()
+            .filter(|row| row.action == "chat"
+                && row.target.as_deref().is_none_or(str::is_empty)
+                && row
+                    .summary
+                    .as_deref()
+                    .is_some_and(|summary| summary.contains(CONSENT_STOP)
+                        && summary.contains("orchestrator")))
+            .count(),
+        1
+    );
+    assert!(rig.wire().is_empty());
+}
