@@ -1081,6 +1081,98 @@ mod tests {
             assert_eq!(alerts.lines().count(), 1, "{alerts}");
         }
 
+        /// A launch tells its human each lasting refusal in its own words and
+        /// nothing for a verdict that needs none.
+        #[test]
+        fn a_launch_is_told_each_refusal_and_nothing_else() {
+            let told = [
+                (
+                    Autostart::SourceDamaged,
+                    "the bridge source is unreadable; see ae teams status",
+                ),
+                (
+                    Autostart::IntentUnreadable,
+                    "the recorded config's [teams] intent cannot be read",
+                ),
+                (
+                    Autostart::Irregular,
+                    "the teams state path is not a real directory",
+                ),
+                (Autostart::Unprobed, "the owner lock could not be probed"),
+                (
+                    Autostart::Refused(source::Told::Settings),
+                    "the recorded settings do not load; see ae teams status",
+                ),
+                (
+                    Autostart::SpawnFailed,
+                    "the bridge session could not be started",
+                ),
+            ];
+            for (verdict, words) in told {
+                assert_eq!(verdict.problem(), Some(words), "{verdict:?}");
+            }
+            for quiet in [
+                Autostart::Suppressed,
+                Autostart::NoSource,
+                Autostart::Off,
+                Autostart::Busy,
+                Autostart::Held,
+                Autostart::Spawned,
+            ] {
+                assert_eq!(quiet.problem(), None, "{quiet:?}");
+            }
+        }
+
+        /// A state path reached through a link is irregular before its source
+        /// is read, not a damaged source.
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code plants its fixtures directly"
+        )]
+        #[test]
+        fn a_linked_state_path_is_irregular_not_a_damaged_source() {
+            let scratch = ScratchDir::new("drv-irregular");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
+            let state = record(&paths.ae_home, &paths.config, &paths.home);
+            let real = scratch.root.join("real-teams");
+            fs::rename(&state, &real).expect("move the state aside");
+            std::os::unix::fs::symlink(&real, &state).expect("link the state path");
+            let server = ServerId::Selected(Selector::Socket(scratch.root.join("s")));
+            assert_eq!(
+                autostart_on(&paths.ae_home, &server, Path::new("/bin/false"), false),
+                Autostart::Irregular
+            );
+        }
+
+        /// A held owner lock clears the told refusals only once a proven
+        /// daemon runs; a lock nothing proves keeps them.
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code reads and probes its fixtures directly"
+        )]
+        #[test]
+        fn a_held_lock_clears_the_told_refusals_only_for_a_proven_daemon() {
+            let scratch = ScratchDir::new("drv-held-told");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", true);
+            let state = record(&paths.ae_home, &paths.config, &paths.home);
+            let server = ServerId::Selected(Selector::Socket(scratch.root.join("s")));
+            let revive = || autostart_on(&paths.ae_home, &server, Path::new("/bin/false"), false);
+            source::write_told(&state, &[source::Told::Settings]).expect("told");
+            {
+                let _lock = crate::store::lock(&state.join(OWNER_LOCK), Duration::ZERO)
+                    .expect("hold the owner lock");
+                assert_eq!(revive(), Autostart::Held);
+                assert_eq!(
+                    source::read_told(&state),
+                    vec![source::Told::Settings],
+                    "nothing proves who holds the lock"
+                );
+            }
+            let _server = running_daemon(&scratch.root, &state, true);
+            assert_eq!(revive(), Autostart::Held);
+            assert!(source::read_told(&state).is_empty(), "a proven daemon runs");
+        }
+
         #[allow(
             clippy::disallowed_methods,
             reason = "test code reads and probes its fixtures directly"
@@ -1203,6 +1295,61 @@ mod tests {
             fs::remove_file(state.join("source")).expect("legacy root");
             let (warns, row) = doctor_verdict(&paths.ae_home);
             assert!(warns && row.contains("source none"), "{row}");
+        }
+
+        /// The doctor row says none for no halts and names a halt that stands.
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code plants its fixtures directly"
+        )]
+        #[test]
+        fn the_doctor_row_names_the_halts_that_stand() {
+            let scratch = ScratchDir::new("drv-doctor-halts");
+            let paths = plant_settings_files(&scratch.root, "http://127.0.0.1:9/mcp", false);
+            let state = record(&paths.ae_home, &paths.config, &paths.home);
+            let (_, row) = doctor_verdict(&paths.ae_home);
+            assert!(row.contains("; halts none;"), "{row}");
+            let halt = state.join("halt");
+            fs::write(
+                &halt,
+                "{\"halts\":[{\"kind\":\"send\",\"at\":1797768000,\"checked\":1797768000}],\
+                 \"not_before\":null,\"streaks\":[],\"told\":[],\"episode_seq\":0,\
+                 \"episodes\":[],\"growth_step\":0}\n",
+            )
+            .expect("plant a send halt");
+            fs::set_permissions(&halt, fs::Permissions::from_mode(0o600)).expect("chmod halt");
+            let (_, row) = doctor_verdict(&paths.ae_home);
+            assert!(row.contains("; halts Send;"), "{row}");
+        }
+
+        /// The upgrade note for each verdict that stops a restart, and none
+        /// for a root that never had a bridge or a verdict that needs none.
+        #[test]
+        fn an_upgrade_names_why_it_did_not_restart_the_bridge() {
+            use super::super::super::{NO_RESTART, NO_SOURCE_NOTE, restart_refusal};
+            assert_eq!(restart_refusal(&Autostart::NoSource, true), None);
+            assert_eq!(
+                restart_refusal(&Autostart::NoSource, false),
+                Some(NO_SOURCE_NOTE.to_owned())
+            );
+            for (verdict, why) in [
+                (Autostart::SourceDamaged, "the bridge source is unreadable"),
+                (
+                    Autostart::IntentUnreadable,
+                    "the recorded config's [teams] intent cannot be read",
+                ),
+                (
+                    Autostart::Irregular,
+                    "the state path is not a real directory",
+                ),
+            ] {
+                assert_eq!(
+                    restart_refusal(&verdict, false),
+                    Some(format!("{NO_RESTART}: {why}")),
+                    "{verdict:?}"
+                );
+            }
+            assert_eq!(restart_refusal(&Autostart::Off, false), None);
         }
     }
 }

@@ -802,4 +802,30 @@ mod tests {
         assert!(!worker.outage_owed());
         assert!(!worker.sends_held(), "another episode holds no row");
     }
+
+    /// The defaults of a bridge's effects: a local row is delivered nowhere
+    /// and proved by no journal, and each row gets a request id of its own.
+    #[test]
+    fn the_default_effects_deliver_no_local_row_and_mint_a_fresh_request_id() {
+        let target = LocalTarget {
+            session_dir: PathBuf::from("/nowhere"),
+            session_id: "0199c0de-1111-4890-abcd-ef0123456789".to_owned(),
+            seat: "lead".to_owned(),
+        };
+        assert_eq!(
+            Quiet.notify(&target, "row", "id"),
+            Submitted::No(crate::telegram::inbound::Refusal::Hard, String::new())
+        );
+        assert_eq!(Quiet.notified(&target, "id"), Err(Unreadable));
+        let (first, second) = (Quiet.mint(), Quiet.mint());
+        let uuid = |id: &str| {
+            id.len() == 36
+                && id.char_indices().all(|(at, c)| match at {
+                    8 | 13 | 18 | 23 => c == '-',
+                    _ => c.is_ascii_hexdigit() && !c.is_ascii_uppercase(),
+                })
+        };
+        assert!(uuid(&first), "{first}");
+        assert_ne!(first, second, "each row has its own id");
+    }
 }
