@@ -38,11 +38,15 @@ pub(super) fn held_unknown(hold: Option<Hold>, human_draft: bool) -> bool {
     hold == Some(Hold::FrameUnknown) && !human_draft
 }
 
+/// One seat's run of consecutive unknown readings: its slot, the one start
+/// they all read, and how many.
+pub(super) type Streak = (String, Start, u32);
+
 /// What the daemon carries for this pass between cycles.
 pub(super) struct Memo {
     /// Consecutive unknown readings by slot, each of one start. A seat this
     /// cycle did not sample loses its streak.
-    pub(super) streaks: Vec<(String, Start, u32)>,
+    pub(super) streaks: Vec<Streak>,
     /// The orchestrator role census the shell wired in.
     pub(super) census: Census,
 }
@@ -57,7 +61,7 @@ impl Default for Memo {
 }
 
 /// The census of a daemon nobody wired one into: it proves nothing.
-fn unwired(_root: &Path) -> Result<Option<String>, String> {
+pub(super) fn unwired(_root: &Path) -> Result<Option<String>, String> {
     Err("the orchestrator role census is not wired".to_owned())
 }
 
@@ -101,6 +105,9 @@ pub(super) struct Source {
 /// Anything else is no source: its episode takes the ordinary pulse route.
 pub(super) fn self_source(root: &Path, dir: &Path, census: Census) -> Option<Source> {
     let name = dir.file_name()?.to_str()?;
+    if !crate::config::is_session_name(name) {
+        return None;
+    }
     if dir != crate::lifecycle::sessions_dir(root).join(name) {
         return None;
     }
@@ -201,7 +208,7 @@ impl Cycle<'_> {
     pub(super) fn dialog_seat(
         &self,
         sight: &Sight<'_>,
-        (prior, next): (&[(String, Start, u32)], &mut Vec<(String, Start, u32)>),
+        (prior, next): (&[Streak], &mut Vec<Streak>),
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
         let history = dialog::reading(sight.capture, sight.frame, sight.bin);
@@ -257,12 +264,19 @@ impl Cycle<'_> {
                 );
                 let now = Timestamp::now();
                 let summary = dialog::open_summary(cause, start, frame, &profile);
-                self.dialog_row(now, dialog::OPEN_ACTION, sight, &mint(now), &summary, err)
+                self.dialog_row(
+                    now,
+                    dialog::OPEN_ACTION,
+                    (sight.agent, sight.slot, sight.pane),
+                    &mint(now),
+                    &summary,
+                    err,
+                )
             }
             (Step::Close { id, why }, _) => self.dialog_row(
                 Timestamp::now(),
                 dialog::CLEARED_ACTION,
-                sight,
+                (sight.agent, sight.slot, sight.pane),
                 &id,
                 &format!("why={why}"),
                 err,
@@ -292,19 +306,19 @@ impl Cycle<'_> {
             && found.slot == MAIN_SLOT
             && found.agent == agent
             && found.launch == launch;
-        current.then(|| HeldProof {
+        current.then_some(HeldProof {
             launch: found.launch,
         })
     }
 
-    /// Append one dialog row to the seat's own journal, with the complete
-    /// target route. A session with no usable uuid writes nothing: the next
-    /// cycle tries again.
+    /// Append one dialog row to this session's own journal, with the complete
+    /// target route of the seat `(agent, slot, pane)`. A session with no
+    /// usable uuid writes nothing: the next cycle tries again.
     fn dialog_row(
         &self,
         ts: Timestamp,
         action: &str,
-        sight: &Sight<'_>,
+        (agent, slot, pane): (&str, &str, &str),
         reference: &str,
         summary: &str,
         err: &mut impl Write,
@@ -314,7 +328,7 @@ impl Cycle<'_> {
             writeln!(
                 err,
                 "ae: watchdog: {action} for {} not recorded: the session has no usable id",
-                sight.agent
+                agent
             )?;
             return Ok(());
         };
@@ -322,16 +336,16 @@ impl Cycle<'_> {
             ts,
             actor: super::ACTOR,
             action,
-            target: sight.agent,
+            target: agent,
             reference,
             actor_slot: "",
             actor_session: self.session,
-            target_slot: sight.slot,
+            target_slot: slot,
             target_session: self.session,
             actor_session_id: "",
             target_session_id: id,
             target_server: "",
-            target_pane: sight.pane,
+            target_pane: pane,
             target_session_uuid: "",
             caller_server: "",
             caller_pane: "",
@@ -344,7 +358,7 @@ impl Cycle<'_> {
             writeln!(
                 err,
                 "ae: watchdog: {action} for {} not recorded: {why}",
-                sight.agent
+                agent
             )?;
         }
         Ok(())
@@ -404,14 +418,16 @@ impl Cycle<'_> {
     /// the orchestrator seat of another session whose main seat's episode
     /// stands. A seat that is dead or on a human prompt waits for a later
     /// cycle; only a delivered, or possibly delivered, notice leaves a
-    /// receipt.
+    /// receipt. A session with no usable uuid could not record that receipt,
+    /// so it tells nothing.
     pub(super) fn dialog_leads(
         &self,
         census: Census,
         (verdicts, observed): (&[(String, SeatVerdict)], &[crate::tmux::WatchPane]),
         snapshot: &[Event],
     ) {
-        let Some(root) = self.root() else {
+        let own = crate::meta::session_id_in(self.meta_dir);
+        let (Some(root), Some(_)) = (self.root(), SessionKey::new(self.session, &own).id) else {
             return;
         };
         for dir in source_dirs(root, census) {
@@ -481,13 +497,10 @@ impl Cycle<'_> {
             Ok(Ok(_) | Err(crate::deliver::Failure::Unconfirmed { notice: false, .. }))
         );
         if landed {
-            let _ = super::Journal {
-                meta_dir: self.meta_dir,
-                session: self.session,
-            }
-            .record_routed(
+            let _ = self.dialog_row(
+                Timestamp::now(),
                 dialog::NOTICE_ACTION,
-                (&entry.name, &entry.slot),
+                (&entry.name, &entry.slot, request.pane),
                 &reference,
                 &dialog::notice_summary(&source.uuid, &source.name, &episode.agent),
                 &mut err,
