@@ -17,4 +17,5 @@ use super::super::worker::Crash;
 
 mod decide_spec;
 mod fixture;
+mod stamp_spec;
 mod trim_generation_spec;
