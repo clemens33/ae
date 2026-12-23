@@ -88,9 +88,8 @@ impl Cycle<'_> {
             return;
         };
         if self.meta_agent && on.slot == "main" {
-            for (dir, _, lead) in self.other_sessions(false) {
-                let vars = told_vars(&text);
-                let _ = crate::transport::deliver(&dir.join("send"), &lead, &text, false, &vars);
+            for (dir, session, lead) in self.other_sessions(false) {
+                self.tell_main(&dir, &session, &lead, &text, err);
             }
             let events = super::read_events(self.meta_dir);
             if !owner_told(&events, self.session, on.slot, on.agent) {
@@ -115,7 +114,7 @@ impl Cycle<'_> {
             );
         }
         for (dir, session, agent) in self.other_sessions(true) {
-            self.tell_orchestrator(&dir, &session, &agent, &text, err);
+            self.tell_main(&dir, &session, &agent, &text, err);
         }
     }
 
@@ -195,9 +194,10 @@ impl Cycle<'_> {
             .collect()
     }
 
-    /// The notice to an orchestrator's main seat, as ae's own leg: its public
-    /// send refuses the role's main seat, whose initiation it cannot prove.
-    fn tell_orchestrator(
+    /// The notice to the main seat of another session, as ae's own leg: the
+    /// public send refuses an orchestrator's main seat, whose initiation it
+    /// cannot prove, and another session's helper cannot prove this sender.
+    fn tell_main(
         &self,
         dir: &std::path::Path,
         session: &str,
@@ -239,11 +239,3 @@ impl Cycle<'_> {
     }
 }
 
-/// The send helper's environment for one delivery of the notice.
-fn told_vars(text: &str) -> [(&'static str, &str); 3] {
-    [
-        ("AE_SENDER_OVERRIDE", ACTOR),
-        ("_AE_EVENT_ACTION", TOLD_ACTION),
-        ("_AE_EVENT_SUMMARY", text),
-    ]
-}
