@@ -258,4 +258,88 @@ mod tests {
         assert_eq!(orphans(&dir.0, META), ["spawned.4"]);
         assert!(orphans(Path::new("/nonexistent/ae-debt"), META).is_empty());
     }
+
+    /// Whether one whole look at the pane of `main` leaves a debt: `meta` is the
+    /// session's, `agent` the pane's name and `command` its foreground. The
+    /// process table shows the seat's tool in the pane only when `runs`.
+    fn owes(tag: &str, meta: &str, (agent, command, runs): (&str, &str, bool)) -> bool {
+        let dir = Scratch::new(tag);
+        fs::write(dir.0.join("meta"), meta).expect("a meta");
+        let helper = super::super::SendHelper::for_session(&dir.0);
+        let server = crate::inventory::ServerId::Ambient;
+        let cycle = Cycle {
+            knobs: super::super::Knobs::default(),
+            meta_dir: &dir.0,
+            helper: &helper,
+            server: &server,
+            session: "S",
+            goal: None,
+            roster: crate::meta::Meta::parse(meta).roster().to_vec(),
+            local_config: None,
+            lead_pair: false,
+            fleet_order: crate::theme::FleetOrder::EMPTY,
+            auto: crate::autoreseat::settings(None),
+            auto_trust: crate::config::AutoTrust::Off,
+            meta_agent: false,
+            launch_ids: Vec::new(),
+            started: None,
+            settled: None,
+        };
+        let pane = tmux::WatchPane {
+            pane_id: "%1".to_owned(),
+            slot: Some("main".to_owned()),
+            agent: Some(agent.to_owned()),
+            current_command: command.to_owned(),
+            pane_pid: Some(10),
+            observed: String::new(),
+            window: None,
+        };
+        let process = |pid, ppid, comm: &str| procs::Proc {
+            pid,
+            ppid,
+            comm: comm.to_owned(),
+        };
+        let mut table = vec![process(1, 0, "init"), process(10, 1, "zsh")];
+        if runs {
+            table.push(process(11, 10, "claude"));
+        }
+        let mut err = Vec::new();
+        cycle
+            .instructions_debt(&[pane], Some(&table), 100, &mut err)
+            .expect("a sink");
+        assert_eq!(String::from_utf8(err).expect("text"), "", "{tag}");
+        files::due_path(&dir.0, "main").exists()
+    }
+
+    /// A seat without a proof owes one, so each pane that leaves no debt here
+    /// was passed over and not judged.
+    #[test]
+    fn only_the_pane_of_a_seat_that_runs_and_that_no_charter_step_owns_is_judged() {
+        let seat = format!("{}agent_bin.main=claude\n", String::from_utf8_lossy(META));
+        let running = ("lead", "claude", true);
+        assert!(owes("running", &seat, running));
+        assert!(
+            owes("shell", &seat, ("lead", "zsh", true)),
+            "a tool below a shell"
+        );
+        assert!(
+            !owes("dead", &seat, ("lead", "zsh", false)),
+            "the tool is gone"
+        );
+        assert!(!owes("service", &seat, ("_watchdog", "claude", true)));
+
+        let root = crate::doors::state_root(crate::shape::current()).expect("a state root");
+        for (tag, home, judged) in [
+            ("charter", root.as_path(), false),
+            ("foreign", Path::new("/nonexistent/ae-debt"), true),
+        ] {
+            let overlay = home.join(crate::meta::SEAT_CONFIG_FILE);
+            let meta = format!(
+                "{seat}meta_agent=true\n{}={}\n",
+                crate::config::LOCAL_CONFIG_KEY,
+                overlay.display()
+            );
+            assert_eq!(owes(tag, &meta, running), judged, "{tag}");
+        }
+    }
 }
