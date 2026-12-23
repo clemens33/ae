@@ -93,7 +93,13 @@ impl Cycle<'_> {
             }
             let events = super::read_events(self.meta_dir);
             if !owner_told(&events, self.session, on.slot, on.agent) {
-                let line = crate::chat_line(crate::time::Timestamp::now(), ACTOR, "", &text);
+                let line = crate::tracked::chat_line_for(
+                    crate::time::Timestamp::now(),
+                    ACTOR,
+                    "",
+                    "",
+                    &text,
+                );
                 let _ = crate::store::open(self.meta_dir).append_event(&line);
             }
             return;
