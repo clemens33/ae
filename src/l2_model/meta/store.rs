@@ -1211,6 +1211,27 @@ pub(crate) fn instructions_sent<'a>(
     fingerprint_of(meta, INSTRUCTIONS_SENT_PREFIX, slot, launch_id)
 }
 
+/// What the update turns of launch `launch_id` of `slot` left in `meta`: the
+/// render it holds and the one its last landed turn brought. `None` while a
+/// turn is claimed and not settled, or the claims are damaged. A turn that may
+/// have reached the seat changes this until the next start clears it, whichever
+/// watchdog sent it and whether or not that watchdog still runs.
+pub(crate) fn instructions_turns(
+    meta: &[u8],
+    slot: &str,
+    launch_id: &str,
+) -> Option<[Option<String>; 2]> {
+    let settled = names_launch(meta, slot, launch_id)
+        && matches!(uncertain(meta, slot, launch_id), Uncertain::Clear);
+    settled.then(|| {
+        [
+            instructions_held(meta, slot, launch_id),
+            instructions_sent(meta, slot, launch_id),
+        ]
+        .map(|render| render.map(str::to_owned))
+    })
+}
+
 /// The meta `current` after a landed turn of `wanted`; `sent` says that the
 /// turn is recorded as one.
 fn landed(

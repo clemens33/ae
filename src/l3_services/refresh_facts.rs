@@ -559,8 +559,8 @@ impl Footer {
             return Self::Background;
         }
         let mut modes = 0;
-        for row in &below {
-            if row.starts_with('🧠') {
+        for (at, row) in below.iter().enumerate() {
+            if at == 0 && claude_status(row) {
                 continue;
             }
             let parts = parts(row);
@@ -581,8 +581,7 @@ impl Footer {
     }
 
     /// Codex draws its status line, wrapped on a narrow pane, and one row of
-    /// hints. The status line holds the owner's own words (a path, a branch, a
-    /// title), so only its head is compared and only a cut is refused.
+    /// hints.
     fn codex(screen: &str) -> Self {
         let Some(prompt) = harness_state::codex_prompt_line(screen) else {
             return Self::NoBox;
@@ -610,15 +609,76 @@ impl Footer {
         if !hints.starts_with(['←', '?']) || !whole(hints) {
             return Self::Unknown((*hints).to_owned());
         }
-        let head = status.first().copied().unwrap_or_default();
-        if !harness_state::codex_footer(head) {
-            return Self::Unknown(head.to_owned());
-        }
-        match status.iter().find(|row| row.contains('…')) {
-            Some(cut) => Self::Unknown((*cut).to_owned()),
-            None => Self::Measured,
+        if codex_status(status) {
+            Self::Measured
+        } else {
+            Self::Unknown(status.join(" "))
         }
     }
+}
+
+/// Whether `text` is `head`, a whole percentage and `tail`.
+fn percent(text: &str, head: &str, tail: &str) -> bool {
+    text.strip_prefix(head)
+        .and_then(|rest| rest.strip_suffix(tail))
+        .is_some_and(|count| !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// Whether `row` is the status line the owner's script draws for Claude: its
+/// cells in their order, all but the first two optional. Only the model, the
+/// directory and the branch are free words, and a cut row is none.
+fn claude_status(row: &str) -> bool {
+    let free = |cell: &str, mark: &str| {
+        cell.strip_prefix(mark)
+            .is_some_and(|word| !word.trim().is_empty())
+    };
+    let cost = |cell: &str| {
+        cell.strip_prefix('$').is_some_and(|sum| {
+            sum.starts_with(|first: char| first.is_ascii_digit())
+                && sum
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || byte == b'.')
+        })
+    };
+    let mut cells = row
+        .split("  ")
+        .map(str::trim)
+        .filter(|cell| !cell.is_empty())
+        .peekable();
+    let opened = cells.next_if(|cell| free(cell, "🧠 ")).is_some()
+        && cells.next_if(|cell| free(cell, "📁 ")).is_some();
+    let _ = cells.next_if(|cell| free(cell, "🌿 "));
+    let _ = cells.next_if(|cell| percent(cell, "ctx ", "%"));
+    let _ = cells.next_if(|cell| cost(cell));
+    let _ = cells.next_if(|cell| matches!(*cell, "cache warm" | "cache cold"));
+    let _ = cells.next_if(|cell| percent(cell, "5h ", "%"));
+    let _ = cells.next_if(|cell| percent(cell, "7d ", "%"));
+    opened && cells.next().is_none() && !row.contains('…')
+}
+
+/// Whether `rows` are Codex's status line: the model, the directory, at most
+/// one branch and its two measured counts. A narrow pane wraps it after a `/`
+/// of the directory or beside a `·` (measured 2026-12-22, 0.179.0), so a row
+/// that joins anywhere else is another one.
+fn codex_status(rows: &[&str]) -> bool {
+    let mut line = String::new();
+    for row in rows {
+        if line.ends_with('·') || !line.is_empty() && row.starts_with('·') {
+            line.push(' ');
+        } else if !line.is_empty() && !line.ends_with('/') {
+            return false;
+        }
+        line.push_str(row);
+    }
+    let word = |part: &str| !part.is_empty() && !part.contains(char::is_whitespace);
+    let mut parts = line.split(" · ").skip(1).peekable();
+    let placed = parts
+        .next()
+        .is_some_and(|dir| dir.starts_with(['~', '/']) && word(dir));
+    let _ = parts.next_if(|part| word(part));
+    let _ = parts.next_if(|part| percent(part, "Context ", "% used"));
+    let _ = parts.next_if(|part| percent(part, "weekly ", "% left"));
+    harness_state::codex_footer(&line) && placed && parts.next().is_none() && !line.contains('…')
 }
 
 /// Codex's count of start warnings: `⚠ 2 warnings`, or `⚠ 2` on a narrow pane.
@@ -675,6 +735,28 @@ impl Baseline {
     ///
     /// Why the file is not the one this baseline describes.
     pub(crate) fn compacted(&self, tool: ToolKind, id: &str, path: &Path) -> Result<bool, String> {
+        let (file, len) = self.grown(tool, id, path)?;
+        if len - self.offset > APPENDED {
+            return Err("the conversation file grew past what ae reads".to_owned());
+        }
+        Ok(proves_compaction(
+            tool,
+            id,
+            &range(&file, self.offset, len)?,
+        ))
+    }
+
+    /// The file and its length, when it is this baseline's own and only grew.
+    ///
+    /// # Errors
+    ///
+    /// Why it is not.
+    pub(crate) fn grown(
+        &self,
+        tool: ToolKind,
+        id: &str,
+        path: &Path,
+    ) -> Result<(File, u64), String> {
         if path != self.path {
             return Err("the conversation file moved".to_owned());
         }
@@ -686,14 +768,7 @@ impl Baseline {
             return Err("the conversation file was rewritten".to_owned());
         }
         names(tool, id, &file, len)?;
-        if len - self.offset > APPENDED {
-            return Err("the conversation file grew past what ae reads".to_owned());
-        }
-        Ok(proves_compaction(
-            tool,
-            id,
-            &range(&file, self.offset, len)?,
-        ))
+        Ok((file, len))
     }
 }
 

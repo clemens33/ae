@@ -923,12 +923,14 @@ fn turn_lock_known(
     alive: impl FnOnce(u32) -> Option<bool>,
     stamped: impl FnOnce(u32) -> bool,
 ) -> Result<(), TurnLockGap> {
-    match look {
-        PaneLook::Absent => return Ok(()),
-        PaneLook::Unanswered => return Err(TurnLockGap::NoAnswer),
-        PaneLook::Present(_) => {}
-    }
-    let pid = pid.ok_or(TurnLockGap::NoPid)?;
+    let pid = match (look, pid) {
+        (PaneLook::Unanswered, _) => return Err(TurnLockGap::NoAnswer),
+        (PaneLook::Absent, None) => return Ok(()),
+        (PaneLook::Present(_), None) => return Err(TurnLockGap::NoPid),
+        // A daemon outlives the stamp of its pane, so a missing pane does not
+        // answer for the process that its file names.
+        (_, Some(pid)) => pid,
+    };
     match alive(pid) {
         None => Err(TurnLockGap::NoTable),
         Some(true) if !stamped(pid) => Err(TurnLockGap::Older),
@@ -985,7 +987,20 @@ mod tests {
         assert_eq!(known(&PaneLook::Absent, None, None, false), Ok(()));
         assert_eq!(known(&present, Some(7), Some(true), true), Ok(()));
         assert_eq!(known(&present, Some(7), Some(false), false), Ok(()));
+        assert_eq!(known(&PaneLook::Absent, Some(7), Some(true), true), Ok(()));
+        assert_eq!(
+            known(&PaneLook::Absent, Some(7), Some(false), false),
+            Ok(())
+        );
         for (look, pid, alive, stamped, gap) in [
+            (
+                &PaneLook::Absent,
+                Some(7),
+                Some(true),
+                false,
+                TurnLockGap::Older,
+            ),
+            (&PaneLook::Absent, Some(7), None, true, TurnLockGap::NoTable),
             (
                 &PaneLook::Unanswered,
                 Some(7),

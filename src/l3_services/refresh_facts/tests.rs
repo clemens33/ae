@@ -6,7 +6,8 @@ use crate::tmux::ObservedClient;
 
 const ID: &str = "11111111-1111-4111-8111-111111111111";
 const OTHER: &str = "22222222-2222-4222-8222-222222222222";
-const STATUS: &str = "🧠 fable-5.2 | ~/fixture | git:main | 42% context left";
+const STATUS: &str =
+    "🧠 Opus 5.6 (xhigh)  📁 ae  🌿 main  ctx 41%  $7.31  cache warm  5h 3%  7d 60%";
 
 fn claude_frame(newest: &str, input: &str, below: &str) -> String {
     let rule = "─".repeat(80);
@@ -68,6 +69,8 @@ fn a_refusal_is_one_line_with_a_category_and_a_detail() {
 fn a_measured_claude_footer_is_at_rest_and_every_other_one_is_named() {
     for below in [
         format!("  {STATUS}\n  {MODE}"),
+        format!("  🧠 Opus 5.6  📁 ae\n  {MODE}"),
+        format!("  🧠 Opus 5.6  📁 ae  $0.00  7d 60%\n  {MODE}"),
         format!("  {MODE}"),
         "  ⏵⏵ auto mode on (shift+tab to cycle)".to_owned(),
         "  ⏸ manual mode on · ? for shortcuts · ← for agents".to_owned(),
@@ -100,6 +103,26 @@ fn a_measured_claude_footer_is_at_rest_and_every_other_one_is_named() {
     ] {
         assert_eq!(why(quiet(&claude(below))), Some(refusal), "{below}");
     }
+    for status in [
+        "🧠 Opus 5.6",
+        "🧠 anything a vendor may draw here",
+        "🧠 Opus 5.6  📁 ae  ctx 41%  5h …",
+        "🧠 Opus 5.6  📁 a…",
+        "🧠 Opus 5.6  📁 ae  ctx 41%  a new cell",
+        "🧠 Opus 5.6  📁 ae  $7.31  ctx 41%",
+        "🧠 Opus 5.6  📁 ae  $x",
+    ] {
+        let below = format!("  {status}\n  {MODE}");
+        assert_eq!(
+            why(quiet(&claude(&below))),
+            Some(Refusal::Footer),
+            "{status}"
+        );
+    }
+    let twice = format!("  {STATUS}\n  {STATUS}\n  {MODE}");
+    assert_eq!(why(quiet(&claude(&twice))), Some(Refusal::Footer));
+    let below = format!("  {MODE}\n  {STATUS}");
+    assert_eq!(why(quiet(&claude(&below))), Some(Refusal::Footer));
 }
 
 #[test]
@@ -125,6 +148,8 @@ fn a_codex_footer_is_measured_whole() {
     for footer in [
         "  GPT-6.2-Sol high · /a/path/which/continues/\n  here · Context 2% used\n  ← for agents · ? for shortcuts  ⚠ 2 warnings · f2 to view",
         "  GPT-6.2-Sol high · ~/fixture\n  ? for shortcuts  ⚠ 1",
+        "  GPT-6.2-Sol high · ~/fixture · main\n  · Context 2% used · weekly 70% left\n  ? for shortcuts",
+        "  GPT-6.2-Sol high · ~/fixture ·\n  Context 2% used · weekly 70% left\n  ? for shortcuts",
     ] {
         assert_eq!(quiet(&codex("", footer)), Ok(()), "{footer}");
     }
@@ -133,6 +158,11 @@ fn a_codex_footer_is_measured_whole() {
         "  GPT-6.2-Sol high · ~/fixture\n  ← for agents · 2 jobs",
         "  GPT-6.2-Sol high · ~/fixture",
         "  something else · ~/fixture\n  ← for agents · ? for shortcuts",
+        "  GPT-6.2-Sol high · ~/fixture\n  a row of its own\n  ? for shortcuts",
+        "  GPT-6.2-Sol high · ~/fixture/\n  a row of its own\n  ? for shortcuts",
+        "  GPT-6.2-Sol high · ~/fixture · main · a new cell\n  ? for shortcuts",
+        "  GPT-6.2-Sol high · ~/fixture · Context 2% used ·\n  ? for shortcuts",
+        "  GPT-6.2-Sol high · no directory\n  ? for shortcuts",
     ] {
         assert_eq!(
             why(quiet(&codex("", footer))),

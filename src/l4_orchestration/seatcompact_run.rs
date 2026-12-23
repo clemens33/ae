@@ -171,18 +171,31 @@ pub(crate) enum OneSeat {
     Watched(Observation),
 }
 
-/// Checkpoint and compact the one seat `slot` for the refresh `run`, spawned or
-/// not. `last_word` judges the seat under the pane's send-lock and the
-/// lifecycle lock, right before the paste: `false` pastes nothing. The caller
-/// holds [`LOCK_NAME`].
+/// The one seat a refresh compacts, and what the refresh asks about it.
+pub(crate) struct One<'a> {
+    pub(crate) slot: &'a str,
+    /// The pane and the launch that the checkpoint request and the command
+    /// must both go to.
+    pub(crate) pane: &'a str,
+    pub(crate) launch: &'a str,
+    /// Whether the start that the refresh resumed still runs: asked right
+    /// before the checkpoint request goes in and again before it is recorded.
+    pub(crate) alive: &'a mut dyn FnMut() -> bool,
+    /// Judges the seat under the pane's send-lock and the lifecycle lock, right
+    /// before the paste of the command: `false` pastes nothing.
+    pub(crate) last_word: &'a mut dyn FnMut() -> bool,
+}
+
+/// Checkpoint and compact the seat `one` for the refresh `run`, spawned or not.
+/// The caller holds [`LOCK_NAME`].
 pub(crate) fn run_one(
     root: &Path,
     name: &str,
-    slot: &str,
     run: &str,
-    last_word: &mut dyn FnMut() -> bool,
+    one: One<'_>,
     err: &mut impl Write,
 ) -> Result<OneSeat> {
+    let slot = one.slot;
     let dir = crate::inventory::Roots::under(root).sessions().join(name);
     let bytes = meta::read_bytes(&dir).unwrap_or_default();
     let parsed = Meta::parse(&String::from_utf8_lossy(&bytes));
@@ -196,7 +209,7 @@ pub(crate) fn run_one(
         dir: &dir,
         actor: &actor,
     };
-    let mut seat = run_seat(who, None, entry, Some(last_word), err)?;
+    let mut seat = run_seat(who, None, entry, Some(one), err)?;
     if settle_seat(&store::open(&dir), who, run, &mut seat)? {
         let seen = seat
             .observation
@@ -263,7 +276,7 @@ fn run_seat(
     who: Who<'_>,
     caller: Option<&tracked::IdentityTriple>,
     entry: &meta::RosterEntry,
-    mut last_word: Option<&mut dyn FnMut() -> bool>,
+    mut one: Option<One<'_>>,
     err: &mut impl Write,
 ) -> Result<SeatOutcome> {
     let Who {
@@ -280,7 +293,7 @@ fn run_seat(
         spec,
         adapter.input.model,
         // A refresh names its one seat, so a spawned one is meant.
-        last_word.is_none() && entry.slot.starts_with("spawned."),
+        one.is_none() && entry.slot.starts_with("spawned."),
     );
     let mut seat = SeatOutcome {
         slot: entry.slot.clone(),
@@ -304,6 +317,13 @@ fn run_seat(
         seat.outcome = Outcome::identity_gap(GapLeg::Unreadable);
         return Ok(seat);
     };
+    if one
+        .as_ref()
+        .is_some_and(|one| one.pane != resolved.pane || one.slot != resolved.slot)
+    {
+        seat.outcome = Outcome::identity_gap(GapLeg::Mismatch);
+        return Ok(seat);
+    }
     let triple = match tracked::observe_triple(&server, &resolved.pane, dir) {
         Ok(triple) => triple,
         Err(gap) => {
@@ -346,7 +366,26 @@ fn run_seat(
         session: String::new(),
     };
     let mut sink = Vec::new();
-    let code = tracked::run(
+    // A refresh proves its start on both sides of the paste, so the request
+    // went to that start, and one that did not is never recorded as asked.
+    let expect = one.as_ref().map(|one| (one.slot, one.launch));
+    let gone = std::cell::Cell::new(false);
+    let mut alive = one.as_mut().map(|one| {
+        let gone = &gone;
+        move || {
+            gone.set(!(one.alive)());
+            if gone.get() {
+                Err(std::io::Error::other("the seat's start changed"))
+            } else {
+                Ok(())
+            }
+        }
+    });
+    if alive.as_mut().is_some_and(|alive| alive().is_err()) {
+        seat.outcome = Outcome::identity_gap(GapLeg::Mismatch);
+        return Ok(seat);
+    }
+    let asked = tracked::run_carried(
         tracked::Kind::Ask,
         dir,
         &[entry.name.clone(), body],
@@ -355,10 +394,22 @@ fn run_seat(
         now,
         entropy,
         Duration::ZERO,
+        tracked::Extra::default(),
+        tracked::Carried {
+            expect: Ok(expect),
+            after_carry: alive
+                .as_mut()
+                .map(|alive| alive as &mut dyn FnMut() -> std::io::Result<()>),
+            ..tracked::Carried::default()
+        },
         &mut sink,
         err,
-    )?;
-    if code != 0 {
+    );
+    if gone.get() {
+        seat.outcome = Outcome::identity_gap(GapLeg::Mismatch);
+        return Ok(seat);
+    }
+    if asked? != 0 {
         // The pane was resolvable moments ago; a refusal past that is
         // occupancy unless liveness now proves death.
         seat.outcome =
@@ -438,7 +489,7 @@ fn run_seat(
         if !reread {
             taken.rows = Err(RowGap::Unreadable);
         }
-        if last_word.as_mut().is_some_and(|word| !word()) {
+        if one.as_mut().is_some_and(|one| !(one.last_word)()) {
             return Err(deliver::Leg::Mismatch);
         }
         pre = Some(taken);
