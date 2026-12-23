@@ -2429,7 +2429,44 @@ fn append_locked(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     let lock_path = lock_path(path);
     let _held = lock(&lock_path, LOCK_WAIT)
         .map_err(|why| Error::Lock(lock_path.display().to_string(), why))?;
-    append(path, bytes).map_err(|why| Error::Append(path.display().to_string(), why))
+    let result = append(path, bytes).map_err(|why| Error::Append(path.display().to_string(), why));
+    #[cfg(test)]
+    if let Some(observer) = APPEND_OBSERVER.with(std::cell::RefCell::take) {
+        let mut observer = observer;
+        observer(path, result.is_ok());
+        APPEND_OBSERVER.with(|slot| *slot.borrow_mut() = Some(observer));
+    }
+    result
+}
+
+// A scoped observation of the real append, after sync and while its journal
+// guard still lives. The callback never replaces or delays the append.
+#[cfg(test)]
+type AppendObserver = Box<dyn FnMut(&Path, bool)>;
+
+#[cfg(test)]
+thread_local! {
+    static APPEND_OBSERVER: std::cell::RefCell<Option<AppendObserver>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn observe_appends<T>(
+    observer: impl FnMut(&Path, bool) + 'static,
+    run: impl FnOnce() -> T,
+) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            APPEND_OBSERVER.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
+    let _reset = Reset;
+    APPEND_OBSERVER.with(|slot| {
+        assert!(slot.borrow().is_none());
+        *slot.borrow_mut() = Some(Box::new(observer));
+    });
+    run()
 }
 
 /// Refuse a lock path whose OWN node is not absent or a regular file, BEFORE

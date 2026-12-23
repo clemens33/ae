@@ -5260,6 +5260,7 @@ mod failed_carry {
 #[cfg(test)]
 mod tests {
     mod chatq1_spec;
+    mod deliverfence_spec;
 
     mod steer {
         use super::super::{
