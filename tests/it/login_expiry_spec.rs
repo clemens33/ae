@@ -1065,6 +1065,7 @@ fn overview_hash_tracks_the_login_even_when_attention_is_already_blocked() {
     seat.draw(&raw_frame(&format!("{row}\n{ECHO}\n{DONE}")));
     step.step();
     seat.counts(1, 1, 1);
+    eprintln!("WDSTDERR\n{}", read(seat.rig.scratch.join("watchdog-stderr")));
     assert_eq!(sample(), before, "only the login detail changed");
 }
 
