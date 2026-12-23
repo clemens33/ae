@@ -657,17 +657,27 @@ fn claude_status(row: &str) -> bool {
 
 /// Whether `rows` are Codex's status line: the model, the directory, at most
 /// one branch and its two measured counts. A narrow pane wraps it after a `/`
-/// or a `-` of the directory or beside a `·` (measured 2026-12-22, 0.179.0, and
-/// 2026-12-23, 0.180.0), so a row that joins anywhere else is another one.
+/// or a `-` of the directory, beside a `·` or at a space of a count (measured
+/// 2026-12-22, 0.179.0, and 2026-12-23, 0.179.0 and 0.180.0), so a row that
+/// joins anywhere else is another one.
 fn codex_status(rows: &[&str]) -> bool {
     let in_path = |line: &str| {
         line.split_once(" · ")
             .is_some_and(|(_, dir)| dir.starts_with(['~', '/']) && !dir.contains(" · "))
     };
+    let context = |part: &str| percent(part, "Context ", "% used");
+    let weekly = |part: &str| percent(part, "weekly ", "% left");
+    let in_count = |line: &str, row: &str| {
+        let head = line.rsplit('·').next().unwrap_or_default().trim();
+        let tail = row.split('·').next().unwrap_or_default().trim();
+        let joined = format!("{head} {tail}");
+        context(&joined) || weekly(&joined)
+    };
     let mut line = String::new();
     for row in rows {
         let joins = line.is_empty() || line.ends_with('/') || line.ends_with('-') && in_path(&line);
-        if line.ends_with('·') || !line.is_empty() && row.starts_with('·') {
+        if line.ends_with('·') || !line.is_empty() && row.starts_with('·') || in_count(&line, row)
+        {
             line.push(' ');
         } else if !joins {
             return false;
@@ -680,8 +690,8 @@ fn codex_status(rows: &[&str]) -> bool {
         .next()
         .is_some_and(|dir| dir.starts_with(['~', '/']) && word(dir));
     let _ = parts.next_if(|part| word(part));
-    let _ = parts.next_if(|part| percent(part, "Context ", "% used"));
-    let _ = parts.next_if(|part| percent(part, "weekly ", "% left"));
+    let _ = parts.next_if(|part| context(part));
+    let _ = parts.next_if(|part| weekly(part));
     harness_state::codex_footer(&line) && placed && parts.next().is_none() && !line.contains('…')
 }
 
