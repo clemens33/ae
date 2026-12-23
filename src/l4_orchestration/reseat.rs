@@ -1484,6 +1484,15 @@ fn live_start(
     crate::autotrust::start_of(table?, pid?, (&target.slot, launch), agent_bin)
 }
 
+/// Whether a stop refused at the limit leaves the typed unknown-frame row:
+/// only the orchestrator's dispatched move of a seat of another session, and
+/// only when both readings of the running tool read unknown with a capture.
+fn unknown_frame_due(route: Route, first: Reading<'_>, second: Reading<'_>) -> bool {
+    let unknown =
+        |(frame, _, capture): Reading<'_>| frame == HarnessState::Unknown && capture.is_some();
+    route == Route::Dispatched && unknown(first) && unknown(second)
+}
+
 /// Record a dispatched move refused because both readings of the running
 /// tool's frame read unknown, in the target session's own journal with the
 /// complete target route: `ref` the judged start, the summary its process
@@ -1827,10 +1836,7 @@ fn stop_running_tool(
             writeln!(err, "{}", limit_refusal(&why, target))?;
             // Both readings of the running tool read unknown: the typed row
             // the dialog-stuck pass reads, for the start this stop judged.
-            let unknown = |(frame, _, capture): (HarnessState, bool, Option<&str>)| {
-                frame == HarnessState::Unknown && capture.is_some()
-            };
-            if parsed.route == Route::Dispatched && unknown(first) && unknown(second) {
+            if unknown_frame_due(parsed.route, first, second) {
                 let start = live_start(probe.pid, table.as_deref(), target, bytes, &agent_bin);
                 record_unknown_frame(dir, target, start.as_deref(), err)?;
             }
@@ -4674,6 +4680,35 @@ mod tier_guard_tests;
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    /// The typed unknown-frame row is due only for the dispatched route with
+    /// both readings unknown and captured: every other route, a known or an
+    /// uncaptured reading in either place, leaves no row.
+    #[test]
+    fn only_a_dispatched_stop_with_two_captured_unknown_readings_leaves_the_unknown_frame_row() {
+        use super::{HarnessState, Route, unknown_frame_due};
+        let unknown = (HarnessState::Unknown, false, Some("screen"));
+        let uncaptured = (HarnessState::Unknown, false, None);
+        let known = (HarnessState::Busy, false, Some("screen"));
+        assert!(unknown_frame_due(Route::Dispatched, unknown, unknown));
+        for (first, second) in [
+            (unknown, known),
+            (known, unknown),
+            (known, known),
+            (uncaptured, unknown),
+            (unknown, uncaptured),
+        ] {
+            assert!(
+                !unknown_frame_due(Route::Dispatched, first, second),
+                "{first:?} {second:?}"
+            );
+        }
+        for route in [Route::Manual, Route::Automatic, Route::Requested] {
+            assert!(!unknown_frame_due(route, unknown, unknown), "{route:?}");
+            assert!(!unknown_frame_due(route, unknown, known), "{route:?}");
+            assert!(!unknown_frame_due(route, known, unknown), "{route:?}");
+        }
+    }
 
     #[test]
     #[allow(
