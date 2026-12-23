@@ -1073,6 +1073,8 @@ mod tests {
     use crate::tmux::ObservedClient;
     use crate::tool::ToolKind;
 
+    mod shellmark_spec;
+
     /// The fixture vendors' measured idle frames (`tests/it/effort_live_spec.rs`).
     fn frame(tool: ToolKind, model: &str) -> String {
         let bar = "─".repeat(60);
