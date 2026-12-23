@@ -1203,6 +1203,18 @@ fn sweep(
                 },
             }
         }
+        // Before the first write of this session, and until its watchdog runs on
+        // the new core: an `ae refresh` relies on the helpers and the watchdog
+        // that it found. Before the meta lock, in the order of a watchdog start
+        // and of `ae doctor --refresh`, which write the meta under it.
+        let wait = crate::watchdog_lifecycle::BRIEF_LOCK_WAIT;
+        let starts = crate::watchdog_lifecycle::hold_starts(&dir, wait).map_err(|why| {
+            format!(
+                "session {name:?} is busy (an ae refresh or a watchdog start works on it: {why}); \
+                 retry the upgrade when it is done.{}",
+                already(scope, &repointed, version)
+            )
+        })?;
         // ONE meta lock, held from the deciding read through the one publish:
         // a writer that takes only `meta.lock` cannot change the bytes this
         // decision was made on. The recheck here is the authoritative one.
@@ -1247,17 +1259,6 @@ fn sweep(
                 ));
             }
         };
-        // Before the first write of this session, and until its watchdog runs on
-        // the new core: an `ae refresh` relies on the helpers and the watchdog
-        // that it found.
-        let wait = crate::watchdog_lifecycle::BRIEF_LOCK_WAIT;
-        let starts = crate::watchdog_lifecycle::hold_starts(&dir, wait).map_err(|why| {
-            format!(
-                "session {name:?} is busy (an ae refresh or a watchdog start works on it: {why}); \
-                 retry the upgrade when it is done.{}",
-                already(scope, &repointed, version)
-            )
-        })?;
         let published = with_core_rows(&migrated, core, version);
         crate::meta::publish_locked(&dir, &published).map_err(|why| {
             format!(
