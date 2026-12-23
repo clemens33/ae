@@ -69,42 +69,25 @@ fn ledger(dir: &std::path::Path) -> Option<Vec<Event>> {
     crate::autotrust::ledger(crate::store::open(dir).events_source().complete()).ok()
 }
 
-/// Whether the owner channel already carries THIS episode's line, folded in
-/// append order from the seat's newest boundary: this notice's own line
-/// carries the episode as its reference; the sweep's line, which names the
-/// dialog once per clear, counts only when no reservation of another start
-/// follows it (that start's line, or none, was told then, not this one's).
-/// Another episode's own line never counts.
-fn owner_told(events: &[Event], seat: (&str, &str, &str), episode: &str) -> bool {
-    let (_, _, agent) = seat;
+/// Whether the owner channel already carries THIS episode's line, after the
+/// seat's newest boundary in append order: a watchdog chat line whose
+/// reference is exactly this notice's episode, or exactly the sweep's own
+/// reference for this naming (slot, launch, start and dialog). No other line
+/// counts, whatever its words.
+fn owner_told(events: &[Event], seat: (&str, &str, &str), references: [&str; 2]) -> bool {
     let from = events
         .iter()
         .rposition(|event| boundary(event, seat))
         .map_or(0, |at| at + 1);
-    let mut told = false;
-    for event in &events[from..] {
-        let reference = event.reference.as_deref().unwrap_or_default();
-        if event.action == NOTICE_ACTION
-            && crate::watchdog::event_is_addressed_to(event, seat.0, seat.1, agent)
-            && reference != episode
-        {
-            told = false;
-        } else if event.actor == ACTOR
+    events[from..].iter().any(|event| {
+        event.actor == ACTOR
             && event.action == "chat"
             && event.target.as_deref().is_none_or(str::is_empty)
-            && event.summary.as_deref().is_some_and(|summary| {
-                summary.contains(crate::watchdog::CONSENT_STOP) && summary.contains(agent)
-            })
-        {
-            if reference == episode {
-                return true;
-            }
-            if !reference.starts_with(&format!("{}:", seat.1)) {
-                told = true;
-            }
-        }
-    }
-    told
+            && event
+                .reference
+                .as_deref()
+                .is_some_and(|reference| !reference.is_empty() && references.contains(&reference))
+    })
 }
 
 impl Cycle<'_> {
@@ -129,7 +112,19 @@ impl Cycle<'_> {
             let Some(events) = ledger(self.meta_dir) else {
                 return self.untold(("owner channel", on.slot), "the journal is unreadable", err);
             };
-            if !owner_told(&events, (self.session, on.slot, on.agent), &reference) {
+            let sweep = on
+                .seen
+                .human_prompt
+                .as_ref()
+                .map_or_else(String::new, |prompt| {
+                    self.held_prompt_reference(on, super::accounting::prompt_identity(prompt))
+                        .1
+                });
+            if !owner_told(
+                &events,
+                (self.session, on.slot, on.agent),
+                [&reference, &sweep],
+            ) {
                 let line = crate::tracked::chat_line_for(
                     crate::time::Timestamp::now(),
                     ACTOR,
