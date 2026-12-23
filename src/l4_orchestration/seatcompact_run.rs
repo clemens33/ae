@@ -1145,6 +1145,22 @@ mod tests {
     fn a_seat_that_is_no_longer_the_refreshed_one_gets_no_byte_of_the_request() {
         let rig = crate::transport::quietwd_spec::Rig::new("runone");
         let (_, _, pane) = rig.add_session("runone");
+        // A Linux sh would stay as the parent, and a shell gets no request.
+        rig.must(&["respawn-pane", "-k", "-t", &pane, "exec sleep 600"]);
+        let began = std::time::Instant::now();
+        let runs = || {
+            rig.must(&[
+                "display-message",
+                "-p",
+                "-t",
+                &pane,
+                "#{pane_current_command}",
+            ])
+        };
+        while runs().trim() != "sleep" {
+            assert!(began.elapsed().as_secs() < 20, "the pane runs {}", runs());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         for (name, value) in [
             ("@ae_agent", "lead"),
             ("@ae_slot", "main"),
