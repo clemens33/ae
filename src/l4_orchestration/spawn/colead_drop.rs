@@ -5,7 +5,8 @@
 //! [`prepare`] runs BEFORE the lock: it proves the roster may lose its colead,
 //! classifies the caller, reads what the colead owes and how idle it is, asks
 //! whoever has to be asked, and arms one drop on the identity it saw (the
-//! session, the colead's launch, its pane and the server). [`execute`] runs
+//! session, the live tmux session, the colead's launch, its pane and the
+//! server). [`execute`] runs
 //! UNDER the lock: it takes the colead pane's delivery lock, proves everything
 //! again on what it now reads, kills exactly the pane it was armed with and
 //! removes the rows in the fenced hold the retire machinery already uses. A
@@ -30,9 +31,12 @@
 //!   that lists them, and `-y` never covers it; under the delivery lock the
 //!   closures the removal would write must be among the ones the human saw
 //!   ([`prepare`], [`execute`]);
-//! - a drop is made only on an observation that is whole: a tmux server that
-//!   cannot be read, two panes in the colead slot or a pane stamped for
-//!   another agent refuse ([`observe_pane`]).
+//! - a drop is made only on an observation that is whole: the record names
+//!   exactly the requested session and a positive tmux server, a running tmux
+//!   session of that name carries the recorded session uuid, a session counts
+//!   as stopped only by the verdict a resume crosses, and a tmux server that
+//!   cannot be read, two panes in the colead slot or a pane stamped for another
+//!   agent refuse ([`observe_live`]).
 
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
@@ -49,7 +53,7 @@ use crate::lifecycle::ClientPrompt;
 use crate::meta;
 use crate::state::EXIT_FAILED;
 use crate::time::Timestamp;
-use crate::tmux::{ObservedSlot, StopProbe};
+use crate::tmux::{ObservedSlot, SessionStamp, StopProbe};
 use crate::transport;
 use crate::watchdog_glue;
 
@@ -135,9 +139,9 @@ enum PaneState {
     Held(Pane),
 }
 
-/// The identity one drop is about: the session, the colead's incarnation, its
-/// pane and the server. Two readings that differ in any member are two
-/// different drops.
+/// The identity one drop is about: the session, the live tmux session that
+/// proved to be it, the colead's incarnation, its pane and the server. Two
+/// readings that differ in any member are two different drops.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Seen {
     session_id: String,
@@ -145,12 +149,17 @@ struct Seen {
     proven: ProvenSeat,
     pane: PaneState,
     server: ServerId,
+    /// The live tmux session as one isolated read proved it (server and
+    /// session incarnation and the `@ae_session_uuid` stamp), or `None` when
+    /// the session is verified stopped.
+    stamp: Option<SessionStamp>,
 }
 
 impl Seen {
     /// The word a client prompt's continuation carries: `<session id>:<launch
-    /// id>:<pane number, `s` for a stopped session, `n` for no pane>:<server
-    /// digest>`, or `None` when a member cannot travel as one argv word.
+    /// id>:<pane number, `s` for a stopped session, `n` for no pane>:<digest of
+    /// the server and the live session incarnation>`, or `None` when a member
+    /// cannot travel as one argv word.
     fn token(&self) -> Option<String> {
         let launch = self.proven.launch_id.as_deref()?;
         let pane = match &self.pane {
@@ -158,8 +167,9 @@ impl Seen {
             PaneState::Missing => "n",
             PaneState::Held(pane) => pane.id.trim_start_matches('%'),
         };
-        let server = crate::install::sha256_hex(format!("{:?}", self.server).as_bytes());
-        let token = format!("{}:{launch}:{pane}:{}", self.session_id, &server[..16]);
+        let live =
+            crate::install::sha256_hex(format!("{:?}|{:?}", self.server, self.stamp).as_bytes());
+        let token = format!("{}:{launch}:{pane}:{}", self.session_id, &live[..16]);
         let travels = |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ':' | '-');
         (!self.session_id.is_empty() && token.chars().all(travels)).then_some(token)
     }
@@ -235,20 +245,25 @@ fn owed_asks(
                 .to_owned(),
         );
     }
-    let cell = |text: &[u8]| crate::event_text::sanitize_menu_text(&String::from_utf8_lossy(text));
     Ok(
         crate::requests::states_in(crate::event_text::complete_prefix(&bytes), key)
             .into_iter()
             .filter(|request| request.owed_by(key, slot))
-            .map(|request| OwedAsk {
-                age: Timestamp::parse(&String::from_utf8_lossy(&request.at))
-                    .map_or(0, |sent| sent.seconds_until(now).max(0)),
-                kind: cell(&request.kind),
-                from: cell(&request.from),
-                id: request.id,
-            })
+            .map(|request| ask_of(request, now))
             .collect(),
     )
+}
+
+/// One request as a prompt or a refusal lists it.
+fn ask_of(request: crate::requests::Request, now: Timestamp) -> OwedAsk {
+    let cell = |text: &[u8]| crate::event_text::sanitize_menu_text(&String::from_utf8_lossy(text));
+    OwedAsk {
+        age: Timestamp::parse(&String::from_utf8_lossy(&request.at))
+            .map_or(0, |sent| sent.seconds_until(now).max(0)),
+        kind: cell(&request.kind),
+        from: cell(&request.from),
+        id: request.id,
+    }
 }
 
 /// The one pane that holds the colead slot, or none, from one whole
@@ -285,24 +300,51 @@ fn pick_pane(rows: Vec<ObservedSlot>, name: &str) -> Result<PaneState, String> {
     }))
 }
 
-/// The colead's pane on the session's recorded server: stopped when the
-/// session is VERIFIED stopped, an error when ae cannot tell.
-fn observe_pane(facts: &Facts, session: &str, name: &str) -> Result<PaneState, String> {
-    match transport::verify_session_absent(&facts.server, &facts.session) {
-        StopProbe::Absent => return Ok(PaneState::Stopped),
-        StopProbe::Unknown => {
-            return Err(format!(
-                "ae cannot verify whether '{session}' runs on its server"
-            ));
-        }
-        StopProbe::Present => {}
+/// The live session and the colead's pane, from the session's recorded
+/// server and from nowhere else. A session that runs must be the tmux session
+/// of EXACTLY this name whose `@ae_session_uuid` stamp is the recorded session
+/// uuid: pane numbers and stamps of a same-name session born later prove
+/// nothing. A session is stopped only by the verdict a resume crosses. The
+/// stamp is read again after the panes, and a session that changed between the
+/// two reads is refused.
+fn observe_live(
+    dir: &Path,
+    facts: &Facts,
+    (session, recorded, name): (&str, &str, &str),
+) -> Result<(Option<SessionStamp>, PaneState), String> {
+    let Some(stamp) = transport::observe_session_stamp(&facts.server, session) else {
+        return match crate::session_launch::resume_absence(&facts.server, session, dir) {
+            (StopProbe::Absent, _) => Ok((None, PaneState::Stopped)),
+            (_, reason) => Err(reason.unwrap_or_else(|| {
+                format!("ae cannot read session '{session}' on its recorded tmux server")
+            })),
+        };
+    };
+    if stamp.uuid.is_empty() {
+        return Err(format!(
+            "the tmux session '{session}' ({}) carries no ae session uuid, so ae cannot prove it is session {recorded}",
+            stamp.session.id
+        ));
     }
-    let Some(rows) = transport::observe_slots(&facts.server, &facts.session) else {
+    if stamp.uuid != recorded {
+        return Err(format!(
+            "the tmux session '{session}' ({}) is session {}, not the recorded {recorded}",
+            stamp.session.id,
+            stamp.uuid.escape_debug()
+        ));
+    }
+    let Some(rows) = transport::observe_slots(&facts.server, session) else {
         return Err(format!(
             "ae could not enumerate the panes of '{session}', so it cannot tell whether its colead runs"
         ));
     };
-    pick_pane(rows, name)
+    let pane = pick_pane(rows, name)?;
+    if transport::observe_session_stamp(&facts.server, session).as_ref() != Some(&stamp) {
+        return Err(format!(
+            "the tmux session '{session}' changed while ae read its panes"
+        ));
+    }
+    Ok((Some(stamp), pane))
 }
 
 /// Everything one reading of the session says about its colead.
@@ -312,17 +354,35 @@ struct Read {
     owed: Vec<OwedAsk>,
 }
 
-/// Read the colead's identity, its pane and what it owes, or say why ae
-/// cannot prove them.
+/// Read the colead's identity, its live session and pane and what it owes,
+/// or say why ae cannot prove them. The record must name exactly the requested
+/// session and a positive tmux server; a doubtful server never falls back to
+/// the ambient one.
 fn read(dir: &Path, session: &str, now: Timestamp) -> Result<Read, String> {
     let (name, proven) = crate::identity::prove_colead(dir)
         .map_err(|why| format!("'{session}' cannot drop its colead: {why}"))?;
     let facts = facts(dir)?;
-    let session_id = meta::session_id_in(dir);
-    if session_id.is_empty() {
-        return Err(format!("'{session}' records no session id"));
+    if facts.session != session {
+        return Err(format!(
+            "the record in '{session}' names the session '{}'",
+            facts.session
+        ));
     }
-    let pane = observe_pane(&facts, session, &name)?;
+    let session_id = meta::session_id_in(dir);
+    let recorded = crate::archive::canonical_uuid(&session_id);
+    if recorded.is_empty() {
+        return Err(format!("'{session}' records no canonical session uuid"));
+    }
+    let server = match crate::meta::Meta::parse(&meta_text(dir)?).server_selector() {
+        crate::meta::ServerSelector::Positive(selector) => ServerId::Selected(selector),
+        _ => {
+            return Err(format!(
+                "'{session}' has no positive server record, so ae cannot tell which tmux server owns it"
+            ));
+        }
+    };
+    let facts = Facts { server, ..facts };
+    let (stamp, pane) = observe_live(dir, &facts, (session, &recorded, &name))?;
     let owed = owed_asks(
         dir,
         SessionKey::new(&facts.session, &session_id),
@@ -336,10 +396,18 @@ fn read(dir: &Path, session: &str, now: Timestamp) -> Result<Read, String> {
             proven,
             pane,
             server: facts.server.clone(),
+            stamp,
         },
         facts,
         owed,
     })
+}
+
+/// The session meta as text, or why it cannot be read.
+fn meta_text(dir: &Path) -> Result<String, String> {
+    meta::read_bytes(dir)
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .map_err(|why| format!("cannot read the meta: {why}"))
 }
 
 /// How the colead reads to the idle rule: a dead pane, or the declaration and
@@ -811,12 +879,15 @@ pub(crate) fn execute(
     else {
         return Ok(EXIT_FAILED);
     };
-    // The closures the removal will write are the ones the human saw.
-    if owed
+    // The closures the removal will write are the ones the human saw; the
+    // refusal names the requests the guard found, not an earlier reading.
+    let late: Vec<OwedAsk> = owed
         .iter()
-        .any(|reply| !armed.accepted.contains(&reply.request.id))
-    {
-        writeln!(err, "{}", owed_refusal(name, &now.owed))?;
+        .filter(|reply| !armed.accepted.contains(&reply.request.id))
+        .map(|reply| ask_of(reply.request.clone(), req.now))
+        .collect();
+    if !late.is_empty() {
+        writeln!(err, "{}", owed_refusal(name, &late))?;
         return Ok(EXIT_FAILED);
     }
     let pane_gone = match take_pane(&now.facts, session, armed, err)? {
@@ -912,8 +983,8 @@ fn remove_rows(
 mod tests {
     use super::{
         Idle, ObservedSlot, OwedAsk, Pane, PaneState, ProvenSeat, RemovalRefusal, Request,
-        RoutingMember, Seen, ServerId, Verdict, client_prompt, currency, owed_refusal, pick_pane,
-        prepare, removal_exit, removal_failure, terminal_question,
+        RoutingMember, Seen, ServerId, SessionStamp, Verdict, client_prompt, currency,
+        owed_refusal, pick_pane, prepare, removal_exit, removal_failure, terminal_question,
     };
     use crate::state::EXIT_FAILED;
 
@@ -951,6 +1022,21 @@ mod tests {
             },
             pane,
             server: ServerId::Ambient,
+            stamp: None,
+        }
+    }
+
+    fn stamp(session: &str, uuid: &str) -> SessionStamp {
+        SessionStamp {
+            server: crate::tmux::ServerIdentity {
+                pid: "4242".to_owned(),
+                start: "1800000000".to_owned(),
+            },
+            session: crate::tmux::SessionIdentity {
+                id: session.to_owned(),
+                created: "1800000001".to_owned(),
+            },
+            uuid: uuid.to_owned(),
         }
     }
 
@@ -1155,7 +1241,24 @@ mod tests {
         assert_ne!(stopped, missing);
         let mut elsewhere = seen(Some("tok-co"), held("%12"));
         elsewhere.server = ServerId::Selected(crate::meta::Selector::Name("other".to_owned()));
-        assert_ne!(Some(token), elsewhere.token(), "another server");
+        assert_ne!(Some(token.clone()), elsewhere.token(), "another server");
+        let uuid = "0199c0de-1111-4111-8111-111111111111";
+        let mut live = seen(Some("tok-co"), held("%12"));
+        live.stamp = Some(stamp("$3", uuid));
+        let first = live.token().expect("a token");
+        assert_ne!(
+            Some(token),
+            live.token(),
+            "a live stamp is part of the identity"
+        );
+        live.stamp = Some(stamp("$4", uuid));
+        assert_ne!(
+            Some(first.clone()),
+            live.token(),
+            "a reborn session of the same name"
+        );
+        live.stamp = Some(stamp("$3", "0199c0de-2222-4222-8222-222222222222"));
+        assert_ne!(Some(first), live.token(), "another session uuid");
         assert_eq!(seen(None, held("%12")).token(), None, "no launch id");
         assert_eq!(
             seen(Some("tok co"), held("%12")).token(),

@@ -1252,7 +1252,7 @@ pub fn prove_colead(dir: &Path) -> Result<(String, ProvenSeat), String> {
         .find(|entry| entry.slot == slot)
         .map(|entry| entry.name.clone())
         .unwrap_or_default();
-    let Some(launch_id) = launch_id_in(&text, &slot) else {
+    let Some(launch_id) = launch_id_in(&text, &slot).filter(|id| !id.trim().is_empty()) else {
         return Err(format!(
             "the colead '{name}' records no single launch id, so its incarnation is not proved"
         ));
@@ -1278,7 +1278,11 @@ pub fn remove_proven_colead(
     proven: &ProvenSeat,
     cleanup: impl FnOnce(),
 ) -> Result<String, RemovalRefusal> {
-    if proven.launch_id.is_none() {
+    if proven
+        .launch_id
+        .as_deref()
+        .is_none_or(|id| id.trim().is_empty())
+    {
         return Err(RemovalRefusal::Refused(
             "the proven colead names no launch id, so its incarnation is not fenced".to_owned(),
         ));
@@ -2776,6 +2780,54 @@ mod tests {
         format!(
             r#"{{"ts":"2026-09-01T10:00:00Z","actor":"lead","action":"{action}","target":"lost","ref":"{id}","actor_slot":"main","actor_session":"{session}","target_slot":"{target_slot}","target_session":"{session}","summary":"lost brief"}}"#
         )
+    }
+
+    /// A colead is proved only by ONE usable launch id of its own: a missing,
+    /// empty, blank or repeated row names no incarnation, and a drop on it is
+    /// refused both by the proof and by the removal fence.
+    #[test]
+    fn a_colead_is_proved_only_by_one_usable_launch_id() {
+        let pair = |launch: &str| {
+            format!(
+                "schema=2\nlayout=lead-pair\nseat.main=lead\nlaunch_id.main=tok-m\nseat.worker.0=colead\n{launch}"
+            )
+        };
+        let prove = |tag: &str, launch: &str| {
+            let scratch = Scratch::new(tag);
+            scratch.file("meta", &pair(launch));
+            super::prove_colead(scratch.dir())
+        };
+        let (name, proven) = prove("one", "launch_id.worker.0=tok-co\n").expect("one id");
+        assert_eq!(name, "colead");
+        assert_eq!(proven.slot, "worker.0");
+        assert_eq!(proven.launch_id.as_deref(), Some("tok-co"));
+        for (tag, launch) in [
+            ("none", ""),
+            ("empty", "launch_id.worker.0=\n"),
+            ("blank", "launch_id.worker.0=  \n"),
+            (
+                "twice",
+                "launch_id.worker.0=tok-a\nlaunch_id.worker.0=tok-b\n",
+            ),
+        ] {
+            let refused = prove(tag, launch).expect_err(tag);
+            assert!(refused.contains("launch id"), "{tag}: {refused}");
+        }
+        let scratch = Scratch::new("fence");
+        scratch.file("meta", &pair("launch_id.worker.0=tok-co\n"));
+        for bad in [None, Some(String::new()), Some(" ".to_owned())] {
+            let seat = super::ProvenSeat {
+                slot: "worker.0".to_owned(),
+                launch_id: bad,
+            };
+            let refusal = super::remove_proven_colead(scratch.dir(), "colead", &seat, || {})
+                .expect_err("an unusable launch id fences nothing");
+            assert!(matches!(refusal, super::RemovalRefusal::Refused(_)));
+        }
+        assert!(
+            scratch.meta().contains("seat.worker.0=colead"),
+            "the refused removals left the colead"
+        );
     }
 
     fn scratch_session(scratch: &Scratch) -> String {
