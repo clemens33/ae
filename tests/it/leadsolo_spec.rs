@@ -1791,12 +1791,15 @@ fn drop_outside_idle_off_diagonals_and_y_bypass_on_live_fixture() {
                 "waiting-agent",
                 "--on",
                 "lead",
-                "waiting on lead for review",
+                "waiting on lead to complete the review of the session plan and confirm the next handoff step",
             ],
             (false, false, false),
         ),
         (
-            &["blocked", "blocked on external service check in test"],
+            &[
+                "blocked",
+                "blocked on external CI service availability check recorded in the session fixture status file",
+            ],
             (false, false, false),
         ),
         (&["done", "finished"], (false, true, false)),
@@ -1876,7 +1879,14 @@ fn drop_outside_stale_done_refuses_and_waiting_user_drops() {
     assert!(rig.pane_alive(&co2));
     assert_eq!(rig.meta("dropstale"), before);
 
-    rig.declare_as("dropstale", &co2, &["waiting-user", "awaiting user"]);
+    rig.declare_as(
+        "dropstale",
+        &co2,
+        &[
+            "waiting-user",
+            "waiting on the user to review the confirmation prompt and choose whether to proceed with drop",
+        ],
+    );
     let (ok_c, ok_out, ok_err) = rig.run(&["dropstale", "--solo", "--no-attach"]);
     assert_eq!(ok_c, Some(0), "{ok_out}\n{ok_err}");
     assert!(!rig.pane_alive(&co2));
