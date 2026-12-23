@@ -848,10 +848,59 @@ mod tests {
         let said = String::from_utf8(err).expect("text");
         let rows = rows_of(&dir, crate::watchdog::INSTRUCTIONS_PROOF_ACTION);
         assert_eq!(rows.len(), 1, "{rows:?}");
-        for part in ["lead", FIRST, &digest, "could not be settled"] {
+        for part in [
+            "lead",
+            FIRST,
+            &digest,
+            "could not be settled",
+            "may read current",
+        ] {
             assert!(rows[0].contains(part), "{part} in {}", rows[0]);
             assert!(said.contains(part), "{part} in {said}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_refused_turn_whose_claim_cannot_be_released_warns_of_no_conversation_that_saw_it() {
+        let dir = scratch("unreleased");
+        let refused = || {
+            break_the_lock(&dir);
+            Ok(Receipt::BeforeSubmit)
+        };
+        let mut err = Vec::new();
+        assert!(update_turn(&dir, refused, &mut err).expect("a sink"));
+        let rows = rows_of(&dir, crate::watchdog::INSTRUCTIONS_PROOF_ACTION);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].contains("could not be settled"), "{}", rows[0]);
+        assert!(!rows[0].contains("may read current"), "{}", rows[0]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A refusal takes back only its own attempt's exposure, so no two attempts
+    /// may share the name they expose a render under.
+    #[test]
+    fn each_attempt_exposes_the_render_under_a_name_of_its_own() {
+        let dir = scratch("owners");
+        let digest = crate::install::sha256_hex(TEXT.as_bytes());
+        let exposed = || {
+            let proof = text_of(&crate::policy::files::proof_path(&dir, SLOT));
+            let row = proof.lines().find_map(|row| row.strip_prefix("exposed="));
+            row.expect("the exposures").to_owned()
+        };
+        let mut names = Vec::new();
+        for _ in 0..2 {
+            let refused = || {
+                names.push(exposed());
+                Ok(Receipt::BeforeSubmit)
+            };
+            assert!(update_turn(&dir, refused, &mut Vec::new()).expect("a sink"));
+            assert_eq!(exposed(), "", "the refusal took its exposure back");
+        }
+        for name in &names {
+            assert!(name.starts_with(&format!("{digest}:")), "{name}");
+        }
+        assert_ne!(names[0], names[1]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
