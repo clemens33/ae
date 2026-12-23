@@ -3345,8 +3345,11 @@ session proves under the lifecycle lock that the old name is still the seat's ow
 Give ONE seat its current instructions and keep its conversation. Without an agent the verb means the
 seat in the `main` slot. It takes a Claude Code or Codex seat whose instructions read `stale` or
 `not proved` in `ae list`, and only while the seat is idle. It runs in the foreground for up to about
-16 minutes. In that time `ae watchdog start` of the session defers, `ae rename` of it refuses, and
-`ae upgrade` leaves the session's watchdog on the old core and prints how to restart it.
+16 minutes. In that time `ae watchdog start` of the session defers, `ae rename` and
+`ae doctor --refresh` of it refuse, and `ae upgrade` stops at the session as busy. Retry when the
+refresh is done. Do not run an older ae binary by hand on the session in that time: it takes none of
+these locks. ae finds a helper that it wrote, but not always a watchdog that it started and that
+ended again.
 
 Run it from a shell outside every seat. The proved orchestrator seat may run it for a seat of another
 session and must pass the session's uuid with `--expect-uuid`; its journal gets the

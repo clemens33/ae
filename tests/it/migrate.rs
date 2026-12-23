@@ -2045,6 +2045,47 @@ fn a_publish_starts_a_missing_watchdog_on_the_new_core() {
 }
 
 #[test]
+fn a_publish_against_held_watchdog_starts_changes_nothing_of_the_session() {
+    let scratch = tmux_scratch("heldstart");
+    assert!(
+        tmux(&scratch.join("s"), &scratch, &["-V"]).0,
+        "tmux is needed for a running session"
+    );
+    let socket = scratch.join("s");
+    let _cleanup = Cleanup {
+        socket: socket.clone(),
+        scratch: scratch.clone(),
+    };
+    let root = scratch.join("home");
+    let (old_core, new_core) = (scratch.join("old-core"), scratch.join("new-core"));
+    write_exec(&old_core, FAKE_CORE);
+    write_exec(&new_core, FAKE_CORE);
+    let dir = plant_running(&scratch, &socket, &root, "heldstart", &old_core);
+    let pid = ae::watchdog_glue::read_pid(&dir).expect("a pidfile");
+    let (meta, helper) = (meta_of(&dir), std::fs::read_link(dir.join("watchdog")).ok());
+    let lock = ae::store::lock(
+        &dir.join(".watchdog.start.lock"),
+        std::time::Duration::from_secs(5),
+    )
+    .expect("the starts of the session");
+    let why = ae::migrate::onto(&root, &new_core, "2026.9.9").expect_err("a busy session");
+    assert!(
+        why.contains("\"heldstart\" is busy (an ae refresh or a watchdog start"),
+        "{why}"
+    );
+    assert_eq!(meta_of(&dir), meta);
+    assert_eq!(std::fs::read_link(dir.join("watchdog")).ok(), helper);
+    assert_eq!(ae::watchdog_glue::read_pid(&dir), Some(pid));
+    drop(lock);
+    let notes = ae::migrate::onto(&root, &new_core, "2026.9.9").expect("the sweep");
+    assert_ne!(ae::watchdog_glue::read_pid(&dir), Some(pid), "{notes:?}");
+    assert_eq!(
+        std::fs::read_link(dir.join("watchdog")).ok(),
+        Some(new_core)
+    );
+}
+
+#[test]
 fn a_v3_meta_steps_to_v4_with_every_row_preserved() {
     let rig = Rig::new("v3-to-v4");
     let dir = rig.session("v3sess", "/nowhere/ae-core", Some(3));

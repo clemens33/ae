@@ -512,7 +512,7 @@ fn start(
         || hold_starts(meta_dir, START_LOCK_WAIT).map(Some),
         |_| Ok(None),
     );
-    let Ok(_own) = own else {
+    let Ok(own) = own else {
         writeln!(
             err,
             "Watchdog start deferred: could not acquire the start lock (another start in progress)."
@@ -521,6 +521,7 @@ fn start(
         caller.audit(meta_dir, outcome, err);
         return Ok(0);
     };
+    let held = held.or(own.as_ref());
     match presence(server, session, meta_dir) {
         Presence::Running(pid) => {
             // Idempotent: confirm the meta flag and leave the live daemon's
@@ -548,6 +549,9 @@ fn start(
             return abort_start(meta_dir, caller, err, &err_line, &format!("refused: {gap}"));
         }
         Presence::Stopped => {}
+    }
+    if other_session(held, session, meta_dir, err)? {
+        return Ok(EXIT_FAILED);
     }
     // The ae-monitor window with the `_events` pane must exist first: the
     // watchdog pane is split ABOVE it, so the visual order stays
@@ -949,7 +953,9 @@ pub(crate) fn hold_starts(meta_dir: &Path, wait: Duration) -> std::io::Result<St
 /// A launch or a rename of an ae from before they took that lock can still be
 /// about to open the watchdog's pane. It opens it by the session's own helper,
 /// which it wrote before its lifecycle lock was free, so the helper has to be
-/// this core or absent.
+/// this core or absent. The answer is that helper's node, `None` without one: a
+/// caller that asks twice sees by it whether an older ae, which takes no lock,
+/// wrote the helper in between.
 ///
 /// # Errors
 ///
@@ -958,7 +964,7 @@ pub(crate) fn knows_turn_lock(
     server: &ServerId,
     session: &str,
     meta_dir: &Path,
-) -> Result<(), String> {
+) -> Result<Option<crate::store::NodeId>, String> {
     let panes = transport::observe_agents(server, session);
     let watchers = panes.as_deref().map(|panes| Watchers {
         current: panes
@@ -977,11 +983,9 @@ pub(crate) fn knows_turn_lock(
         crate::policy::files::takes_turn_locks(meta_dir, process)
     })
     .and_then(|()| {
-        if crate::shape::resolved_exe().is_some_and(|core| opens_core(meta_dir, &core)) {
-            Ok(())
-        } else {
-            Err(TurnLockGap::Helper)
-        }
+        crate::shape::resolved_exe()
+            .and_then(|core| opens_core(meta_dir, &core))
+            .ok_or(TurnLockGap::Helper)
     })
     .map_err(|why| match why {
         TurnLockGap::Older => format!(
@@ -1029,12 +1033,16 @@ struct Watchers {
     legacy: bool,
 }
 
-/// Whether a watchdog that the helper in `meta_dir` starts is `core`, or there
-/// is no helper to start one.
-fn opens_core(meta_dir: &Path, core: &Path) -> bool {
+/// The helper in `meta_dir` when the watchdog it starts is `core`, `Some(None)`
+/// when there is no helper to start one, and `None` for any other.
+fn opens_core(meta_dir: &Path, core: &Path) -> Option<Option<crate::store::NodeId>> {
     let helper = meta_dir.join(HELPER);
-    crate::store::source_presence(&helper) == crate::store::SourcePresence::Absent
-        || crate::doors::same_path(&helper, core)
+    if crate::store::source_presence(&helper) == crate::store::SourcePresence::Absent {
+        return Some(None);
+    }
+    let node = crate::store::node_id(&helper)?;
+    let same = crate::doors::same_path(&helper, core);
+    (same && crate::store::node_id(&helper) == Some(node)).then_some(Some(node))
 }
 
 /// PURE: [`knows_turn_lock`] of what was read.
@@ -1191,12 +1199,21 @@ mod tests {
         let (own, old) = (dir.join("own-core"), dir.join("old-core"));
         std::fs::write(&own, "own").expect("a core");
         std::fs::write(&old, "old").expect("a core");
-        assert!(opens_core(&dir, &own), "no helper starts nothing");
-        for (target, opens) in [(&own, true), (&old, false), (&dir.join("gone"), false)] {
-            let _ = std::fs::remove_file(dir.join(HELPER));
-            std::os::unix::fs::symlink(target, dir.join(HELPER)).expect("a helper");
-            assert_eq!(opens_core(&dir, &own), opens, "{}", target.display());
-        }
+        assert_eq!(opens_core(&dir, &own), Some(None), "it starts nothing");
+        let link = |target: &std::path::Path| {
+            let temp = dir.join("temp");
+            std::os::unix::fs::symlink(target, &temp).expect("a helper");
+            std::fs::rename(&temp, dir.join(HELPER)).expect("its publication");
+            opens_core(&dir, &own)
+        };
+        let first = link(&own);
+        assert!(matches!(first, Some(Some(_))));
+        assert_eq!(opens_core(&dir, &own), first, "nobody wrote it");
+        assert_eq!(link(&old), None);
+        assert_eq!(link(&dir.join("gone")), None);
+        let back = link(&own);
+        assert!(matches!(back, Some(Some(_))));
+        assert_ne!(back, first, "away and back is another helper");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

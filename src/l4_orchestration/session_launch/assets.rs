@@ -11,6 +11,7 @@
 //! the previous artifact whole rather than a half-made one a session would then
 //! run.
 
+use crate::watchdog_lifecycle::Starts;
 use std::io;
 use std::path::Path;
 
@@ -67,14 +68,23 @@ fn link(dest: &Path, core: &Path) -> io::Result<()> {
     }
 }
 
-/// Link every helper of a session into `dir`, pointing at `core`.
+/// Link every helper of a session into `dir`, pointing at `core`. The caller
+/// holds the session's watchdog `starts`: a watchdog that starts late runs what
+/// its helper names then, and an `ae refresh` relies on that.
 ///
 /// # Errors
 ///
 /// The first artifact that could not be published, with its path — a session
 /// missing a helper is not a session, so the caller rolls back rather than
-/// starting agents that cannot talk to each other.
-pub(crate) fn write_helpers(dir: &Path, core: &Path) -> Result<(), String> {
+/// starting agents that cannot talk to each other. Or `starts` is not that of
+/// the session at `dir`.
+pub(crate) fn write_helpers(dir: &Path, core: &Path, starts: &Starts) -> Result<(), String> {
+    if !starts.cover(dir) {
+        return Err(format!(
+            "could not link the helpers in {} (another session took its place)",
+            dir.display()
+        ));
+    }
     for helper in crate::shim::HELPERS {
         let dest = dir.join(helper.name);
         link(&dest, core).map_err(|why| format!("could not link {} ({why})", dest.display()))?;
@@ -96,7 +106,7 @@ mod tests {
         let dir = tempdir();
         let core = dir.join("ae-core");
         std::fs::write(&core, b"#!/bin/sh\n").unwrap();
-        write_helpers(&dir, &core).unwrap();
+        write_helpers(&dir, &core, &starts(&dir)).unwrap();
         for helper in crate::shim::HELPERS {
             let path = dir.join(helper.name);
             let meta = std::fs::symlink_metadata(&path)
@@ -116,8 +126,8 @@ mod tests {
         let dir = tempdir();
         let old = dir.join("old-core");
         let new = dir.join("new-core");
-        write_helpers(&dir, &old).unwrap();
-        write_helpers(&dir, &new).unwrap();
+        write_helpers(&dir, &old, &starts(&dir)).unwrap();
+        write_helpers(&dir, &new, &starts(&dir)).unwrap();
         assert_eq!(std::fs::read_link(dir.join("send")).unwrap(), new);
         assert!(
             std::fs::read_dir(&dir)
@@ -133,9 +143,23 @@ mod tests {
         let dir = tempdir();
         std::fs::create_dir(dir.join("peek")).unwrap();
         std::fs::write(dir.join("peek").join("occupied"), b"x").unwrap();
-        let why =
-            write_helpers(&dir, Path::new("/c")).expect_err("a non-empty dir cannot be replaced");
+        let why = write_helpers(&dir, Path::new("/c"), &starts(&dir))
+            .expect_err("a non-empty dir cannot be replaced");
         assert!(why.contains("peek"), "{why}");
+    }
+
+    #[test]
+    fn the_starts_of_another_session_link_nothing() {
+        let (dir, other) = (tempdir(), tempdir());
+        let own = starts(&dir);
+        let why = write_helpers(&dir, Path::new("/c"), &starts(&other)).expect_err("not its own");
+        assert!(why.contains("another session"), "{why}");
+        assert!(!dir.join("send").is_symlink());
+        drop(own);
+    }
+
+    fn starts(dir: &Path) -> Starts {
+        crate::watchdog_lifecycle::hold_starts(dir, std::time::Duration::ZERO).unwrap()
     }
 
     fn tempdir() -> PathBuf {

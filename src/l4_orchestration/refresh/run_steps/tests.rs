@@ -208,9 +208,9 @@ impl Site for Scripted {
             .map_err(|why| Refused::new(Refusal::Store, why))
     }
 
-    fn watchdog_keeps_away(&self) -> Result<(), String> {
+    fn watchdog_keeps_away(&self) -> Result<Option<store::NodeId>, String> {
         if self.watched.get() {
-            Ok(())
+            Ok(store::node_id(&self.seat.dir.join("watchdog")))
         } else {
             Err("the watchdog runs an older ae".to_owned())
         }
@@ -449,6 +449,24 @@ fn the_wait_for_the_seat_holds_its_own_locks_and_no_lifecycle_lock() {
 }
 
 #[test]
+fn helpers_written_again_during_the_run_leave_the_seat_stale() {
+    let mut site = Scripted::new("helpers");
+    let link = |site: &Scripted| {
+        let (temp, helper) = (site.seat.dir.join("temp"), site.seat.dir.join("watchdog"));
+        std::os::unix::fs::symlink("/own-core", &temp).expect("a helper");
+        std::fs::rename(&temp, helper).expect("its publication");
+    };
+    link(&site);
+    // The same core again: what ran in between is not known.
+    site.asked = Some(Box::new(link));
+    let ended = site.run().1;
+    let (why, _, after) = failed(ended);
+    assert_eq!((why, after), (Fault::Drift, After::Resumed));
+    let resumed = Some(site.proof(NEW, TEXT));
+    assert_eq!(site.held(), resumed, "no compaction was published");
+}
+
+#[test]
 fn a_name_that_leads_to_another_pane_gets_no_request() {
     let mut site = Scripted::new("pane");
     site.pane = "%7";
@@ -673,6 +691,7 @@ fn a_record_that_vanishes_before_the_publication_proves_nothing() {
         start: NEW.to_owned(),
         proof: site.proof(NEW, TEXT),
         turns: site.seat.turns().expect("no open turn"),
+        helper: None,
     };
     site.write(&live.proof);
     site.live.replace(Some(NEW.to_owned()));

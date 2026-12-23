@@ -1715,7 +1715,7 @@ fn build(
     if let Some(proof) = parent {
         announce_inherited_goal(&dir, &env.home.join("archive"), &proof.id, &shape.name, err);
     }
-    if let Err(line) = write_assets(at, env, shape, &main_pane) {
+    if let Err(line) = write_assets(at, env, shape, &main_pane, &starts) {
         return rollback_launch(shape, &dir, &server, &line, err);
     }
 
@@ -2252,13 +2252,14 @@ fn write_assets(
     env: &Env,
     shape: &Session,
     main_pane: &str,
+    starts: &crate::watchdog_lifecycle::Starts,
 ) -> Result<(), String> {
     // RESOLVED, not as invoked: the helper links published below must name the
     // immutable core, not `~/.local/bin/ae`. macOS answers `current_exe()` with
     // the path this process was exec'd BY, so on an installed machine the raw
     // answer is the command symlink — and a session whose helpers pointed at it
     // would follow the next `ae upgrade` to a core it was never built against.
-    assets::write_helpers(at.dir, at.core).map_err(|why| format!("Error: {why}"))?;
+    assets::write_helpers(at.dir, at.core, starts).map_err(|why| format!("Error: {why}"))?;
     let manifest = crate::render::manifest_document(
         at.dir,
         &shape.name,

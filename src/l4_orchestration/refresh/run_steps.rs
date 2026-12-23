@@ -99,6 +99,9 @@ struct Live {
     proof: Proof,
     /// What update turns had left in the records then.
     turns: [Option<String>; 2],
+    /// The helper that would start the session's watchdog, as the admission
+    /// proved it.
+    helper: Option<crate::store::NodeId>,
 }
 
 impl Live {
@@ -256,7 +259,8 @@ fn restarted(
             format!("another lifecycle operation holds the session ({why})"),
         )
     })?;
-    site.watchdog_keeps_away()
+    let helper = site
+        .watchdog_keeps_away()
         .map_err(|why| Refused::new(Refusal::Watchdog, why))?;
     let preflight = site.admit()?;
     site.quiet()?;
@@ -304,7 +308,7 @@ fn restarted(
         Err(why) => return Err(dead(Failed::new(Fault::StartRefused, why.to_string()))),
     }
     let since = staged.map_or(usize::MAX, |(_, since)| since);
-    let live = resumed(site, old, since).map_err(|(new, failed)| {
+    let live = resumed(site, old, since, helper).map_err(|(new, failed)| {
         let facts = Facts {
             start: new.as_deref(),
             ..Facts::default()
@@ -453,7 +457,12 @@ impl Strict {
 
 /// Wait for the start that follows `old` and the proof it left past the first
 /// `since` bytes of the journal.
-fn resumed(site: &impl Site, old: &str, since: usize) -> Result<Live, (Option<String>, Failed)> {
+fn resumed(
+    site: &impl Site,
+    old: &str,
+    since: usize,
+    helper: Option<crate::store::NodeId>,
+) -> Result<Live, (Option<String>, Failed)> {
     let seat = site.seat();
     let not = |why: &str| Failed::new(Fault::NotResumed, why);
     let mut last = (None, not("ae cannot name the new start"));
@@ -478,6 +487,7 @@ fn resumed(site: &impl Site, old: &str, since: usize) -> Result<Live, (Option<St
                     start,
                     proof,
                     turns,
+                    helper,
                 });
             }
             Err(failed) => {
@@ -630,7 +640,12 @@ fn publish(
     let drift = |why: String| fail(Fault::Drift, why);
     let _lifecycle = crate::lifecycle::lock(root, &seat.session)
         .map_err(|why| fail(Fault::ProofWrite, why.to_string()))?;
-    site.watchdog_keeps_away().map_err(drift)?;
+    if site.watchdog_keeps_away().map_err(drift)? != live.helper {
+        return Err(drift(
+            "the session's helpers were written again, so an older watchdog may have run"
+                .to_owned(),
+        ));
+    }
     let _meta = meta::lock(&seat.dir).map_err(|why| fail(Fault::ProofWrite, why.to_string()))?;
     site.still(&live.start).map_err(drift)?;
     let slot = seat.target.slot.as_str();

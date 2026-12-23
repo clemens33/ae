@@ -2617,6 +2617,28 @@ pub(crate) fn names_file(path: &Path, file: &File) -> io::Result<bool> {
     Ok(observed.is_file() && (observed.dev(), observed.ino()) == (held.dev(), held.ino()))
 }
 
+/// The node at a path itself, a link included: every publication by a rename
+/// makes another one, also when it brings an earlier target back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NodeId {
+    file: (u64, u64),
+    changed: (i64, i64),
+}
+
+/// The node at `path`, never followed; `None` when there is none or its
+/// metadata cannot be read.
+pub(crate) fn node_id(path: &Path) -> Option<NodeId> {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a door: identifies a helper link itself without following it — see clippy.toml"
+    )]
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    Some(NodeId {
+        file: (meta.dev(), meta.ino()),
+        changed: (meta.ctime(), meta.ctime_nsec()),
+    })
+}
+
 /// The last counted append's split on this thread (`cfg(test)` only, for the
 /// profile): the journal append (lock, write, sync) and the count it added.
 #[cfg(test)]

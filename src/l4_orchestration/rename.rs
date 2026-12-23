@@ -3063,7 +3063,10 @@ fn do_assets(root: &Path, intent: &Intent) -> Result<(), String> {
         let core = helper_core(&dir).ok_or_else(|| {
             "a helper link is wrong and no core can be proven to repair it".to_owned()
         })?;
-        crate::session_launch::assets::write_helpers(&dir, &core)
+        let wait = crate::watchdog_lifecycle::BRIEF_LOCK_WAIT;
+        crate::watchdog_lifecycle::hold_starts(&dir, wait)
+            .map_err(|why| why.to_string())
+            .and_then(|starts| crate::session_launch::assets::write_helpers(&dir, &core, &starts))
             .map_err(|why| format!("could not repair helper links ({why})"))?;
     }
     // Generated provider context from the seat-tool plan: required pairs

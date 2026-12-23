@@ -158,8 +158,9 @@ impl Seat {
         })
     }
 
-    /// Whether every watchdog of the session keeps away from a held turn lock.
-    pub(super) fn watchdog_keeps_away(&self) -> Result<(), String> {
+    /// Whether every watchdog of the session keeps away from a held turn lock,
+    /// by the helper that would start one.
+    pub(super) fn watchdog_keeps_away(&self) -> Result<Option<store::NodeId>, String> {
         crate::watchdog_lifecycle::knows_turn_lock(&self.target.server, &self.session, &self.dir)
     }
 
