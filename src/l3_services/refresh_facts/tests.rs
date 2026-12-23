@@ -147,6 +147,7 @@ fn a_background_terminal_counts_only_directly_over_the_codex_box() {
 fn a_codex_footer_is_measured_whole() {
     for footer in [
         "  GPT-6.2-Sol high · /a/path/which/continues/\n  here · Context 2% used\n  ← for agents · ? for shortcuts  ⚠ 2 warnings · f2 to view",
+        "  GPT-6.2-Sol high · /private/tmp/probe-0000/s/000000000000/scratchpad/pa-codex-\n  work · Context 3% used · weekly 56% left\n  ← for agents · ? for shortcuts                      ⚠ 2 warnings · f2 to view",
         "  GPT-6.2-Sol high · ~/fixture\n  ? for shortcuts  ⚠ 1",
         "  GPT-6.2-Sol high · ~/fixture · main\n  · Context 2% used · weekly 70% left\n  ? for shortcuts",
         "  GPT-6.2-Sol high · ~/fixture ·\n  Context 2% used · weekly 70% left\n  ? for shortcuts",
@@ -160,6 +161,9 @@ fn a_codex_footer_is_measured_whole() {
         "  something else · ~/fixture\n  ← for agents · ? for shortcuts",
         "  GPT-6.2-Sol high · ~/fixture\n  a row of its own\n  ? for shortcuts",
         "  GPT-6.2-Sol high · ~/fixture/\n  a row of its own\n  ? for shortcuts",
+        "  GPT-6.2-Sol high · ~/fixture-\n  a row of its own\n  ? for shortcuts",
+        "  GPT-6.2-\n  Sol high · ~/fixture\n  ? for shortcuts",
+        "  GPT-6.2-Sol high · ~/fixture · main-\n  line · Context 2% used\n  ? for shortcuts",
         "  GPT-6.2-Sol high · ~/fixture · main · a new cell\n  ? for shortcuts",
         "  GPT-6.2-Sol high · ~/fixture · Context 2% used ·\n  ? for shortcuts",
         "  GPT-6.2-Sol high · no directory\n  ? for shortcuts",
