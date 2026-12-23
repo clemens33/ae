@@ -2,6 +2,34 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.96] - 2026-12-23
+Release proof: hp whole receipt of 506c7c2d128b59cc5df08c7dd52c8480aa333a42
+- Pin the OPERATING RULES section and the Teams post settlement order for every seat class
+- Ship the bridged chat and Teams post settlement rules as OPERATING RULES in every seat's launch text
+- Pin the end of a lead context at its operating rules
+- Pin the bridged-chat wording of the say line in the core text, its goldens and its byte hash
+- Name both bridged chats in the say line of the core text
+- Pin the shorter bridged-chat wording of the say line, its goldens and its byte hash
+- Say bridged chat instead of Telegram in the say line of the core text
+- Amend the AT6 scan specification to finish each window within ten cycles and keep the fake gateway alive on an aborted accept
+- Pin the gateway envelope version and request id each on its own
+- Amend the AT5 budget crossing specification for one loopback connect failure
+- Pin the send gate's not_before hold, a cycle's rate wait and the target hold before the auth check
+- Freeze the titled Claude composer and auto-compact row acceptance specification
+- Pin the auto-compact counter two cells before the edge in the frozen specification
+- Read the titled Claude composer, the auto-compact counter and the idle compaction notice
+- Read the answered limit cell over the plain Claude box rows
+- Pin the cut title fence under a wider status row
+- Find the lower rule of a titled box under a wider status row
+- Pin the refusals and readers the review of the titled Claude box named
+- Split the review pins and keep the armed resume and the login spinner visible
+- Refuse a proof of rest under a running mode row and share the titled box rows
+- Pin the stop decision, the quiet pair and the notice under a running mode row
+- Read no frame where a titled Claude box proves no rest
+- Pin the blank a measured auto-compact counter has before it
+- Wait for the first delivery record before re-housing
+- Use the presence door in the flight test
+
 ## [v2026.12.95] - 2026-12-22
 Release proof: hp whole receipt of 96655ad228470aa898341121cd3f6c113b704f60; repeated 3 times after one failure: macOS ae l5_ui::app::tests::flight::a_quit_waits_for_the_flight_within_its_bound_and_says_so
 - Rewrite the Teams seen file only when the seen set changed
