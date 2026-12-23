@@ -1102,4 +1102,40 @@ mod tests {
             .collect();
         assert_eq!(listed, [("spawned.0", EPISODE)]);
     }
+
+    #[test]
+    fn probe_login_frames() {
+        use crate::harness_state::{Release, classify_seat};
+        use crate::tool::ToolKind;
+        const FRAME: &str = include_str!(
+            "../../tests/fixtures/login-expiry/claude-login-expired-reconstructed.esc"
+        );
+        const DONE: &str = "\u{273b} Fake \u{b7} done (0s)";
+        const ECHO: &str = "\x1b[48;5;237m\u{276f} \x1b[38;5;231mTest recovery turn\x1b[0m";
+        let visible = |frame: &str| {
+            let mut rows: Vec<String> = Vec::new();
+            for segment in crate::sgr::parse(frame) {
+                rows.resize_with(rows.len().max(segment.line + 1), String::new);
+                rows[segment.line].push_str(&segment.text);
+            }
+            rows.join("\n")
+        };
+        let rest = FRAME.split_once('\n').map_or("", |(_, rest)| rest);
+        let row = FRAME.lines().next().unwrap_or_default();
+        let frames = [
+            ("raw_frame(DONE)", format!("{DONE}\n{rest}")),
+            ("FRAME", FRAME.to_owned()),
+            (
+                "recovered",
+                format!("{DONE}\n{rest}").replacen(DONE, &format!("{row}\n{ECHO}\n{DONE}"), 1),
+            ),
+        ];
+        let mut out = String::new();
+        for (name, frame) in &frames {
+            let text = visible(frame);
+            let state = classify_seat(&text, ToolKind::Claude, &Release::Unproven);
+            out.push_str(&format!("{name}: classify_seat={state:?} reading={:?} recognized={} login_candidate={}\n---\n{text}\n---\n", super::reading(Some(&text), state, "claude"), super::recognized(&text, "claude"), crate::watchdog::login::candidate(&text, "claude")));
+        }
+        panic!("PROBE\n{out}");
+    }
 }

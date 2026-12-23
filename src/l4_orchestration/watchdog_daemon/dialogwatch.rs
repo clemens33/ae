@@ -241,6 +241,12 @@ impl Cycle<'_> {
     ) -> crate::error::Result<()> {
         let history = dialog::reading(sight.capture, sight.frame, sight.bin);
         let open = dialog::open_episode(sight.events, sight.key, sight.slot);
+        eprintln!(
+            "dialogprobe slot={} frame={:?} history={history:?} open={}",
+            sight.slot,
+            sight.frame,
+            open.is_some()
+        );
         if history != Reading::Unknown && open.is_none() {
             return Ok(());
         }
@@ -279,6 +285,12 @@ impl Cycle<'_> {
                 step = Step::Open(cause);
             }
         }
+        eprintln!(
+            "dialogprobe slot={} screen={:?} sample={sample:?} streak={streak} modelled={} step={step:?}",
+            sight.slot,
+            screen.0,
+            modelled(sight.tool)
+        );
         match (step, &sample) {
             (Step::Open(cause), Sample::Unknown { start, frame }) => {
                 let profile = dialog::Profile::of(
