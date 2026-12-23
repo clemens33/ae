@@ -276,6 +276,11 @@ struct AccountPrompt {
     /// next row, at the option text's column, when the row is too narrow.
     wrap: &'static str,
     hint: &'static str,
+    /// The measured indent of every row of the block but the options' text.
+    indent: &'static str,
+    /// The measured account rows' labels, each with its padding.
+    started: &'static str,
+    logged: &'static str,
     /// Rows up from the last non-blank row the whole prompt must sit inside.
     window: usize,
 }
@@ -297,6 +302,9 @@ const CLAUDE_ACCOUNT_PROMPT: AccountPrompt = AccountPrompt {
     copy_tail: " and continue",
     wrap: "continue",
     hint: "enter to confirm · esc to exit",
+    indent: "  ",
+    started: "Started as    ",
+    logged: "Logged in as  ",
     window: 16,
 };
 
@@ -1684,6 +1692,8 @@ struct AccountBlock<'a> {
     title: &'a str,
     hint: &'a str,
     drawn: Vec<&'a str>,
+    /// Every row from the title to the hint, blank rows included.
+    rows: Vec<&'a str>,
 }
 
 fn account_block<'a>(buf: &'a str, agent_bin: &str) -> Option<AccountBlock<'a>> {
@@ -1705,6 +1715,7 @@ fn account_block<'a>(buf: &'a str, agent_bin: &str) -> Option<AccountBlock<'a>> 
             .copied()
             .filter(|row| !row.trim().is_empty())
             .collect(),
+        rows: rows[title..=hint].to_vec(),
     })
 }
 
@@ -1749,20 +1760,27 @@ fn account_prompt(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
 pub const CONSENT_STOP: &str = "stopped at the account-consent dialog";
 
 /// The whole measured account-session form, which alone an allow-listed move
-/// may answer: which option is selected and which one copies.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// may answer: which option is selected, which one copies, and the whole block
+/// with the selection glyph blanked, so two reads of one form compare equal
+/// whatever option they show selected.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AccountForm {
     /// The selected option's index in the measured order.
     pub(crate) selected: usize,
     /// The copy option's index: the last measured option.
     pub(crate) copy: usize,
+    /// Every row from the title to the hint, blank rows included, with the
+    /// one selection glyph replaced by a space.
+    pub(crate) body: String,
 }
 
-/// The measured form the BOTTOM of `buf` draws, or `None`: the measured title,
-/// then the measured options as the last option rows above the hint, in order,
-/// exactly one selected, the copy option ending as measured — on its own row,
-/// or with its closing word wrapped alone onto the next row at the option
-/// text's column. Any extra, missing, reworded or re-selected row is `None`.
+/// The measured form the BOTTOM of `buf` draws, or `None`: under its rule the
+/// measured title, the `Started as` and `Logged in as` rows, the three options
+/// in order with exactly one selected, the copy option naming the logged-in
+/// account and ending as measured — on its own row, or with its closing word
+/// wrapped alone onto the next row at the option text's column — and the
+/// hint, every row at its measured indent. Any extra, missing, reworded,
+/// re-indented or re-selected row is `None`.
 #[must_use]
 pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
     let block = account_block(buf, agent_bin)?;
@@ -1770,58 +1788,83 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
     if Some(&block.title) != spec.titles.first() {
         return None;
     }
-    let mut drawn = block.drawn;
-    // In terminal cells: the glyph is one cell wide, however many bytes.
-    let column = |row: &str| {
-        let indent = row.len() - row.trim_start().len();
-        let text = row.trim_start();
-        indent
-            + text
-                .strip_prefix(spec.selected)
-                .map_or(0, |rest| 1 + rest.len() - rest.trim_start().len())
+    let at = |row: &str| {
+        row.trim_end()
+            .strip_prefix(spec.indent)
+            .filter(|rest| !rest.starts_with(' '))
     };
-    // The wrapped copy row ends with what precedes the wrapped word: ` and`.
-    let opener = spec
-        .copy_tail
-        .strip_suffix(spec.wrap)
-        .unwrap_or(spec.copy_tail)
-        .trim_end();
-    let mut copy = None;
-    if let [.., head, tail] = drawn.as_slice()
-        && tail.trim() == spec.wrap
-        && head.trim_end().ends_with(opener)
-        && tail.len() - tail.trim_start().len() == column(head)
-    {
-        copy = Some(format!(
-            "{} {}",
-            account_option(head, spec.selected).0,
-            spec.wrap
-        ));
-        drawn.pop();
+    let rows = block.rows;
+    let (title, hint) = (rows.first()?, rows.last()?);
+    if at(title) != Some(block.title) || at(hint) != Some(block.hint) {
+        return None;
     }
-    let options = drawn.get(drawn.len().checked_sub(spec.options.len())?..)?;
+    let mut drawn = rows[1..rows.len() - 1]
+        .iter()
+        .copied()
+        .filter(|row| !row.trim().is_empty());
+    let started = at(drawn.next()?)?.strip_prefix(spec.started)?;
+    let logged = at(drawn.next()?)?.strip_prefix(spec.logged)?;
+    if started.trim().is_empty()
+        || started.starts_with(' ')
+        || logged.trim().is_empty()
+        || logged.starts_with(' ')
+    {
+        return None;
+    }
+    let copy_text = format!(
+        "{}{logged}{}",
+        spec.options[spec.options.len() - 1],
+        spec.copy_tail
+    );
+    let (opener, _) = copy_text.rsplit_once(' ')?;
+    let selected_mark = format!("{} ", spec.selected);
     let mut selected = None;
-    for (at, (row, head)) in options.iter().zip(spec.options).enumerate() {
-        let (text, chosen) = account_option(row, spec.selected);
-        if chosen {
-            if selected.is_some() {
+    for (index, head) in spec.options.iter().enumerate() {
+        let row = at(drawn.next()?)?;
+        let text = if let Some(text) = row.strip_prefix(selected_mark.as_str()) {
+            if selected.replace(index).is_some() {
                 return None;
             }
-            selected = Some(at);
+            text
+        } else {
+            row.strip_prefix("  ")?
+        };
+        let last = index + 1 == spec.options.len();
+        let whole = if last { copy_text.as_str() } else { head };
+        if text == whole {
+            continue;
         }
-        if !text.starts_with(head) {
+        // The measured wrap: the copy option's closing word alone on the next
+        // row, at the option text's column.
+        let wrapped = drawn.next()?;
+        if !(last
+            && text == opener
+            && wrapped
+                .trim_end()
+                .strip_prefix(spec.indent)?
+                .strip_prefix("  ")
+                == Some(spec.wrap))
+        {
             return None;
         }
     }
-    let last = spec.options.len() - 1;
-    let copy_text =
-        copy.unwrap_or_else(|| account_option(options[last], spec.selected).0.to_owned());
-    if !copy_text.trim_end().ends_with(spec.copy_tail) {
+    if drawn.next().is_some() {
         return None;
     }
+    let body = rows
+        .iter()
+        .map(
+            |row| match at(row).and_then(|rest| rest.strip_prefix(spec.selected)) {
+                Some(rest) => format!("{} {rest}", spec.indent),
+                None => (*row).to_owned(),
+            },
+        )
+        .collect::<Vec<_>>()
+        .join("\n");
     Some(AccountForm {
         selected: selected?,
-        copy: last,
+        copy: spec.options.len() - 1,
+        body,
     })
 }
 

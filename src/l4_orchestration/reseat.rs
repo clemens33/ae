@@ -4313,6 +4313,7 @@ fn consent(
         (at.from, &at.from_store),
         profile,
         actor,
+        matches!(at.carry, Carried::Yes | Carried::Archived { .. }).then_some(at.prior),
     ) {
         crate::seat_relaunch::Consent::Held(line) => {
             record(dir, at, target, &line, Mentions::Conversation);
