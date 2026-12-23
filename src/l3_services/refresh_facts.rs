@@ -314,8 +314,7 @@ pub(crate) fn chose_resume(events: &[u8], start: &str, id: &str) -> bool {
         .lines()
         .filter_map(|line| crate::events::Event::parse_line(line).ok())
         .filter_map(|event| crate::conversation::decode(&event)?.ok())
-        .filter(|record| record.start_key == key)
-        .next_back()
+        .rfind(|record| record.start_key == key)
         .is_some_and(|record| {
             record.start == crate::conversation::Start::Resumed && record.id == id
         })

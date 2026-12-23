@@ -4456,10 +4456,10 @@ mod tests {
     fn a_session_whose_watchdog_starts_are_held_is_not_renamed() {
         let dir = std::env::temp_dir().join(format!("ae-renameheld-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a session directory");
-        let hold = || hold_watchdog_starts(&dir, "s", std::time::Duration::ZERO);
-        let held = hold().ok().expect("a free lock");
-        let Refusal(refused) = hold().expect_err("one holder");
-        drop(held);
+        let take = || hold_watchdog_starts(&dir, "s", std::time::Duration::ZERO);
+        let first = take().ok().expect("a free lock");
+        let Refusal(refused) = take().expect_err("one holder");
+        drop(first);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(refused.contains("works on 's'"), "{refused}");
         assert!(refused.ends_with("Nothing was renamed."), "{refused}");
