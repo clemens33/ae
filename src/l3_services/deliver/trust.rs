@@ -249,6 +249,11 @@ pub(crate) struct CopySeat<'a> {
     pub(crate) to: &'a str,
     /// The conversation the move carried and resumed: the start must record it.
     pub(crate) conversation: &'a str,
+    /// The launch generation the move minted: the start must be that one.
+    pub(crate) launch: &'a str,
+    /// The store row the move's successor recorded, which the target client
+    /// was matched by: it must stay recorded.
+    pub(crate) store: &'a str,
 }
 
 impl CopySeat<'_> {
@@ -289,25 +294,61 @@ const COPY_SETTLE_READS: usize = 4;
 
 /// The start an answer is bound to, proven positively: the seat proof
 /// [`autotrust::start`] gives (recorded server and binary, the pane stamped as
-/// this slot of this session incarnation, one live tool process under it,
-/// the launch generation) and the conversation the move carried, recorded as
-/// the slot's conversation. Two bounds of one start are EQUAL.
-fn bound(seat: &CopySeat<'_>) -> Result<Proof, String> {
+/// this slot of this session incarnation and the only pane of the slot, one
+/// live tool process under it), the pane's own process and the session
+/// incarnation it was proven against, the launch generation the MOVE minted,
+/// the store the move's successor recorded and the conversation it carried.
+/// Two bounds of one start are EQUAL; another start, even on the same
+/// conversation, never inherits this move's authorization.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Bound {
+    proof: Proof,
+    pane_pid: u32,
+    session_id: String,
+}
+
+impl Bound {
+    fn episode(&self) -> &str {
+        self.proof.episode()
+    }
+}
+
+fn bound(seat: &CopySeat<'_>) -> Result<Bound, String> {
     if seat.conversation.is_empty() || seat.conversation == crate::launch::PENDING {
         return Err("the move carried no conversation".to_owned());
     }
-    let (_, proof) = autotrust::start(&seat.trust())?;
+    if seat.launch.is_empty() || seat.store.is_empty() {
+        return Err("the move named no launch or store".to_owned());
+    }
+    let (meta, proof) = autotrust::start(&seat.trust())?;
+    if meta.launch_id(seat.slot) != Some(seat.launch)
+        || !proof
+            .episode()
+            .starts_with(&format!("{}:{}:", seat.slot, seat.launch))
+    {
+        return Err("the seat runs another launch than the move's".to_owned());
+    }
+    let session_id = meta.session_id().ok_or("the session has no id")?.to_owned();
+    let pane_pid = crate::transport::observe_pane_probe(seat.server, seat.pane)
+        .and_then(|probe| probe.pid)
+        .ok_or("pane pid unreadable")?;
     let bytes = crate::meta::read_bytes(seat.dir).map_err(|why| format!("meta: {why}"))?;
-    let recorded = crate::meta::first_value(&bytes, &format!("harness_session.{}", seat.slot))
-        .ok_or("the seat records no conversation")?;
-    if recorded != seat.conversation.as_bytes() {
+    let row = |key: &str| crate::meta::first_value(&bytes, &format!("{key}.{}", seat.slot));
+    if row("harness_session") != Some(seat.conversation.as_bytes()) {
         return Err("the seat records another conversation".to_owned());
     }
-    Ok(proof)
+    if row("config_home") != Some(seat.store.as_bytes()) {
+        return Err("the seat records another store".to_owned());
+    }
+    Ok(Bound {
+        proof,
+        pane_pid,
+        session_id,
+    })
 }
 
 /// Prove the start again: equal to `start`, or why not.
-fn same_start(seat: &CopySeat<'_>, start: &Proof) -> Result<(), String> {
+fn same_start(seat: &CopySeat<'_>, start: &Bound) -> Result<(), String> {
     match bound(seat) {
         Ok(now) if now == *start => Ok(()),
         Ok(_) => Err("the start or the conversation changed".to_owned()),
@@ -353,7 +394,7 @@ fn copy_step(
 
 /// Append one copy row for `seat` under the start's reference. `Err` when the
 /// journal refused it.
-fn copy_row(seat: &CopySeat<'_>, start: &Proof, action: &str, summary: &str) -> Result<(), String> {
+fn copy_row(seat: &CopySeat<'_>, start: &Bound, action: &str, summary: &str) -> Result<(), String> {
     crate::store::open(seat.dir)
         .append_event(&crate::tracked::event_line(&copy_fields(
             seat,
@@ -398,7 +439,7 @@ fn copy_fields<'a>(
 /// journal's lock from the journal read strictly ([`autotrust::ledger`]), so a
 /// second attempt on the same start finds the first and sends nothing, then
 /// read back strictly to exactly one committed reservation. Any doubt holds.
-fn reserve_copy(seat: &CopySeat<'_>, start: &Proof) -> Result<(), String> {
+fn reserve_copy(seat: &CopySeat<'_>, start: &Bound) -> Result<(), String> {
     let reference = start.episode();
     let mine = |events: &[crate::events::Event]| {
         events
@@ -493,7 +534,7 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
 
 /// Prove the start unchanged, re-check client input, press `key`, and journal
 /// it before anything else.
-fn copy_key(seat: &CopySeat<'_>, start: &Proof, key: Key) -> Result<(), String> {
+fn copy_key(seat: &CopySeat<'_>, start: &Bound, key: Key) -> Result<(), String> {
     same_start(seat, start)?;
     if let Some(why) = held(super::recently_viewed(seat.server, seat.pane)) {
         return Err(why);
