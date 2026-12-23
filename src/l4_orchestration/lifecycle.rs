@@ -1365,19 +1365,19 @@ pub(crate) fn drop_colead_argv(name: &str, token: &str) -> Option<DetachedArgv> 
     )
 }
 
-/// This binary, with `lead` before it and `args` after it, as the argv of one
-/// detached job of `origin`: the one place a job of the lifecycle names its
-/// own executable.
+/// This binary, with the words `before` it and the words `after` it, as the
+/// argv of one detached job of `origin`: the one place a job of the lifecycle
+/// names its own executable.
 fn own_argv<const N: usize>(
-    lead: &[&str],
-    args: [&str; N],
+    before: &[&str],
+    after: [&str; N],
     origin: Origin,
 ) -> Option<DetachedArgv> {
     let own = crate::shape::resolved_exe()?;
-    let mut argv: Vec<String> = lead.iter().map(|word| (*word).to_owned()).collect();
-    argv.push(own.to_string_lossy().into_owned());
-    argv.extend(args.into_iter().map(str::to_owned));
-    Some(DetachedArgv(argv, origin))
+    let mut words: Vec<String> = before.iter().map(|word| (*word).to_owned()).collect();
+    words.push(own.to_string_lossy().into_owned());
+    words.extend(after.into_iter().map(str::to_owned));
+    Some(DetachedArgv(words, origin))
 }
 
 impl DetachedArgv {
