@@ -7,6 +7,12 @@
 //! older watchdog still understands. The dual emit stays until every running
 //! watchdog has restarted.
 //!
+//! A declaration made by a seat of the session it is written into also names
+//! the launch that made it, as `actor_launch_id`: the seat's `launch_id.<slot>`
+//! row at the moment of the call. Both lines of a `done` carry it. A row
+//! without the member is an older declaration, and every reader judges it by
+//! the launch baseline as before.
+//!
 //! The no-argument READ form is here too: the newest `{`-prefixed line in the
 //! container whose `actor` is the caller and whose `action` is `state` or a
 //! bare `done`, rendered as `<actor> state: <value>[ — <reason>]  (since
@@ -612,17 +618,17 @@ pub fn event_line(
     reference: &str,
     summary: &str,
 ) -> String {
-    line_with(ts, actor, action, reference, summary, None)
+    line_with(ts, actor, action, reference, summary, &[])
 }
 
-/// [`event_line`] with one optional trailing `(key, value)` member.
+/// [`event_line`] with trailing `(key, value)` members, in the order given.
 fn line_with(
     ts: Timestamp,
     actor: &str,
     action: &str,
     reference: &str,
     summary: &str,
-    extra: Option<(&str, &str)>,
+    extra: &[(&str, &str)],
 ) -> String {
     let mut fields = vec![
         ("ts".to_owned(), Value::Str(ts.to_string())),
@@ -635,8 +641,8 @@ fn line_with(
     if !summary.is_empty() {
         fields.push(("summary".to_owned(), Value::Str(summary.to_owned())));
     }
-    if let Some((key, value)) = extra {
-        fields.push((key.to_owned(), Value::Str(value.to_owned())));
+    for (key, value) in extra {
+        fields.push(((*key).to_owned(), Value::Str((*value).to_owned())));
     }
     let mut line = Value::Obj(fields).render();
     line.push('\n');
@@ -646,21 +652,58 @@ fn line_with(
 /// The bytes one declaration appends: the `state` line, carrying `wait_on`
 /// only when typed and a `working --until`'s absolute `quiet_until` deadline
 /// (`ts` plus the duration) only when typed, plus the bare `done` line for
-/// `done`.
+/// `done`. It names no launch: [`event_body_of`] does.
 #[must_use]
 pub fn event_body(ts: Timestamp, actor: &str, declaration: &Declaration) -> String {
+    event_body_of(ts, actor, declaration, None)
+}
+
+/// [`event_body`] naming the launch that made the declaration: every line of
+/// the body carries `actor_launch_id` when `launch` is a non-empty id.
+#[must_use]
+pub fn event_body_of(
+    ts: Timestamp,
+    actor: &str,
+    declaration: &Declaration,
+    launch: Option<&str>,
+) -> String {
     let summary = summary_of(&declaration.reason);
     let until = deadline(ts, declaration).map(|until| until.to_string());
-    let extra = match (declaration.on.as_deref(), until.as_deref()) {
-        (Some(on), _) => Some(("wait_on", on)),
-        (None, Some(until)) => Some((crate::events::QUIET_UNTIL, until)),
-        (None, None) => None,
-    };
-    let mut body = line_with(ts, actor, "state", &declaration.value, &summary, extra);
+    let launch = launch.filter(|id| !id.is_empty());
+    let mut extra: Vec<(&str, &str)> = Vec::new();
+    match (declaration.on.as_deref(), until.as_deref()) {
+        (Some(on), _) => extra.push(("wait_on", on)),
+        (None, Some(until)) => extra.push((crate::events::QUIET_UNTIL, until)),
+        (None, None) => {}
+    }
+    if let Some(id) = launch {
+        extra.push((LAUNCH_MEMBER, id));
+    }
+    let mut body = line_with(ts, actor, "state", &declaration.value, &summary, &extra);
     if declaration.value == "done" {
-        body.push_str(&event_line(ts, actor, "done", "", &summary));
+        let own: Vec<(&str, &str)> = launch.map(|id| (LAUNCH_MEMBER, id)).into_iter().collect();
+        body.push_str(&line_with(ts, actor, "done", "", &summary, &own));
     }
     body
+}
+
+/// The member that names the launch that made a declaration.
+const LAUNCH_MEMBER: &str = "actor_launch_id";
+
+/// The launch id of the seat that calls: its `launch_id.<slot>` row in the
+/// session the declaration is written into, and only when the caller is a seat
+/// of that very session. A caller of another session, a caller with no slot, a
+/// meta that does not read and a row that is empty, duplicated or malformed
+/// name no launch, so the declaration is judged by the launch baseline.
+fn caller_launch(dir: &Path, viewer: &Viewer) -> Option<String> {
+    let own = dir.file_name().and_then(|name| name.to_str())?;
+    if viewer.slot.is_empty() || viewer.session != own {
+        return None;
+    }
+    let bytes = crate::meta::read_bytes(dir).ok()?;
+    crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes))
+        .launch_id(&viewer.slot)
+        .map(str::to_owned)
 }
 
 /// The absolute deadline of a `working --until` declaration made at `ts`.
@@ -748,7 +791,8 @@ pub fn declare(
     if declaration.value == "waiting-user" && is_spawned_slot(&viewer.slot) {
         return Err(Failure::SpawnedWaitingUser);
     }
-    let body = event_body(now, &viewer.display, declaration);
+    let launch = caller_launch(dir, viewer);
+    let body = event_body_of(now, &viewer.display, declaration, launch.as_deref());
     match store::open(dir).append_event(&body) {
         Ok(()) => {}
         Err(store::Error::Lock(path, why)) => return Err(Failure::Lock(path, why)),
@@ -779,8 +823,9 @@ mod quietwork_spec;
 mod tests {
     use super::{
         CHAT_SUMMARY_CAP, Command, Declaration, Failure, Latest, REASON_MAX, REASON_MIN,
-        SPAWNED_WAITING_USER, USAGE, Usage, declare, event_body, event_line, is_spawned_slot,
-        latest, latest_for_all, parse, read, read_line, summary_for, summary_of, until_duration,
+        SPAWNED_WAITING_USER, USAGE, Usage, declare, event_body, event_body_of, event_line,
+        is_spawned_slot, latest, latest_for_all, parse, read, read_line, summary_for, summary_of,
+        until_duration,
     };
     use crate::requests::Viewer;
     use crate::time::Timestamp;
@@ -1161,6 +1206,115 @@ mod tests {
             until_secs: None,
         };
         assert_eq!(event_body(ts, "cl:lead", &working).lines().count(), 1);
+    }
+
+    /// The journal lines one declaration of `viewer` writes into a session
+    /// directory named `s` whose meta is `meta` (no meta file when `None`).
+    fn declared_lines(tag: &str, meta: Option<&str>, viewer: &Viewer, value: &str) -> Vec<String> {
+        let dir = scratch(tag).join("s");
+        std::fs::create_dir_all(&dir).unwrap();
+        if let Some(rows) = meta {
+            std::fs::write(dir.join("meta"), rows).unwrap();
+        }
+        let decl = Declaration {
+            value: value.to_owned(),
+            reason: "x".repeat(REASON_MIN),
+            on: None,
+            until_secs: None,
+        };
+        declare(&dir, viewer, &decl, Timestamp::now()).expect("the declaration is written");
+        std::fs::read_to_string(dir.join(crate::store::EVENTS))
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn launch_of(line: &str) -> crate::events::RoutingMember {
+        crate::events::Event::parse_line(line)
+            .expect("a readable record")
+            .actor_launch_id
+    }
+
+    #[test]
+    fn a_declaration_names_the_launch_of_the_seat_that_made_it() {
+        use crate::events::RoutingMember::Value;
+        let meta = "seat.main=lead\nlaunch_id.main=tok-1\nseat.worker.0=colead\nlaunch_id.worker.0=tok-2\n";
+        // Both lines of a `done` carry it: the bare `done` line is the newest
+        // declaration a reader finds.
+        let lines = declared_lines("named", Some(meta), &worker(), "done");
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        for line in &lines {
+            assert_eq!(launch_of(line), Value("tok-2".to_owned()), "{line}");
+        }
+        let lines = declared_lines("named-lead", Some(meta), &lead(), "working");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(launch_of(&lines[0]), Value("tok-1".to_owned()));
+    }
+
+    #[test]
+    fn a_declaration_without_a_provable_launch_names_none() {
+        use crate::events::RoutingMember::Absent;
+        let other = Viewer {
+            session: "elsewhere".to_owned(),
+            display: "@elsewhere:lead".to_owned(),
+            ..lead()
+        };
+        let slotless = Viewer {
+            slot: String::new(),
+            ..lead()
+        };
+        let own = lead();
+        let good = "seat.main=lead\nlaunch_id.main=tok-1\n";
+        let cases: [(&str, Option<&str>, &Viewer); 7] = [
+            ("foreign", Some(good), &other),
+            ("slotless", Some(good), &slotless),
+            ("nometa", None, &own),
+            ("norow", Some("seat.main=lead\n"), &own),
+            ("empty", Some("seat.main=lead\nlaunch_id.main=\n"), &lead()),
+            (
+                "twice",
+                Some("seat.main=lead\nlaunch_id.main=a\nlaunch_id.main=b\n"),
+                &lead(),
+            ),
+            (
+                "otherseat",
+                Some("seat.main=lead\nlaunch_id.worker.0=tok-2\n"),
+                &lead(),
+            ),
+        ];
+        for (tag, meta, viewer) in cases {
+            for line in declared_lines(tag, meta, viewer, "done") {
+                assert_eq!(launch_of(&line), Absent, "{tag}: {line}");
+                assert!(!line.contains("actor_launch_id"), "{tag}: {line}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_body_without_a_launch_is_the_bytes_it_always_was() {
+        let ts = Timestamp::parse("2026-08-26T13:00:00Z").unwrap();
+        for (value, on, until_secs) in [
+            ("done", None, None),
+            ("working", None, Some(3600)),
+            ("waiting-agent", Some("lead"), None),
+        ] {
+            let decl = Declaration {
+                value: value.to_owned(),
+                reason: "r".to_owned(),
+                on: on.map(str::to_owned),
+                until_secs,
+            };
+            let plain = event_body(ts, "cl:lead", &decl);
+            assert_eq!(plain, event_body_of(ts, "cl:lead", &decl, None));
+            assert_eq!(plain, event_body_of(ts, "cl:lead", &decl, Some("")));
+            let named = event_body_of(ts, "cl:lead", &decl, Some("tok"));
+            for (kept, line) in plain.lines().zip(named.lines()) {
+                let head = kept.trim_end_matches('}');
+                assert_eq!(line, format!("{head},\"actor_launch_id\":\"tok\"}}"));
+            }
+            assert_eq!(plain.lines().count(), named.lines().count());
+        }
     }
 
     #[test]

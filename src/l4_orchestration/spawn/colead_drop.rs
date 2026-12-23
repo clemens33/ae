@@ -353,13 +353,19 @@ struct Read {
     owed: Vec<OwedAsk>,
 }
 
+/// The lone colead of `dir`'s record and the incarnation that proves it, or
+/// the refusal said to the caller.
+fn prove(dir: &Path, session: &str) -> Result<(String, ProvenSeat), String> {
+    crate::identity::prove_colead(dir)
+        .map_err(|why| format!("'{session}' cannot drop its colead: {why}"))
+}
+
 /// Read the colead's identity, its live session and pane and what it owes,
 /// or say why ae cannot prove them. The record must name exactly the requested
 /// session and a positive tmux server; a doubtful server never falls back to
 /// the ambient one.
 fn read(dir: &Path, session: &str, now: Timestamp) -> Result<Read, String> {
-    let (name, proven) = crate::identity::prove_colead(dir)
-        .map_err(|why| format!("'{session}' cannot drop its colead: {why}"))?;
+    let (name, proven) = prove(dir, session)?;
     let facts = facts(dir)?;
     let bytes = meta::read_bytes(dir).map_err(|why| format!("cannot read the meta: {why}"))?;
     if meta::sole_value(&bytes, "session") != Some(session.as_bytes()) {
@@ -610,6 +616,13 @@ pub(crate) fn prepare(
         } else {
             Ok(Verdict::Ordinary)
         };
+    }
+    // The record's own shape answers before the caller does: a pair this drop
+    // can never take (another fixed worker, doubtful rows, no launch id) says
+    // so to an agent as it does to the owner, and an agent is told it is not
+    // its act only when the drop could happen at all.
+    if let Err(why) = prove(req.dir, req.session) {
+        return refused(err, &why);
     }
     if !req.human {
         return refused(
@@ -1422,6 +1435,45 @@ mod tests {
         std::fs::write(dir.join("meta"), pair("session=pairs\n")).expect("meta");
         let next = read(&dir, "pairs", now).err().expect("no uuid yet");
         assert!(next.contains("canonical session uuid"), "{next}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A pair that can never be dropped says so to every caller: another fixed
+    /// worker is named before the caller gate answers, and a lone colead meets
+    /// that gate as before.
+    #[test]
+    fn a_record_that_can_never_drop_says_so_before_the_caller_gate() {
+        let dir =
+            std::path::PathBuf::from(format!("/tmp/ae-colead-drop-shape-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("the scratch dir");
+        let lone = "schema=2\nsession=pairs\nlayout=lead-pair\nseat.main=lead\nlaunch_id.main=tok-m\nseat.worker.0=colead\nlaunch_id.worker.0=tok-co\n";
+        let crowded = format!("{lone}seat.worker.1=builder\nlaunch_id.worker.1=tok-b\n");
+        for (tag, rows, named, gated) in [
+            (
+                "crowded",
+                crowded.as_str(),
+                "another fixed worker 'builder'",
+                false,
+            ),
+            ("lone", lone, "is the owner's own act", true),
+        ] {
+            std::fs::write(dir.join("meta"), rows).expect("meta");
+            let request = Request {
+                dir: &dir,
+                session: "pairs",
+                yes: None,
+                now: crate::time::Timestamp::from_epoch(1_800_000_000),
+                human: false,
+                bare: true,
+            };
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let verdict = prepare(&request, &mut out, &mut err).expect("the writes");
+            assert!(matches!(verdict, Verdict::Exit(EXIT_FAILED)), "{tag}");
+            let said = String::from_utf8(err).expect("text");
+            assert!(said.contains(named), "{tag}: {said}");
+            assert_eq!(said.contains("owner's own act"), gated, "{tag}: {said}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
